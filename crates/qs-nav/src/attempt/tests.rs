@@ -138,6 +138,27 @@ fn a_jump_is_held_until_the_player_is_off_the_ground() {
     };
     assert!(!runs(35.0), "a frame more on the ground");
     assert!(runs(37.0), "the last one");
+    let mut aside = Attempt::new(east(Travel::Leap, 0.0));
+    let me = mover([20.0, 6.0, 0.0], [288.0, 0.0, 0.0], true);
+    let command = aside.steer(&me, Footing::Edge);
+    assert!(command.buttons == JUMP, "the floor ends sooner there");
+}
+
+// spec NAV-3.7: a player at the start of a leap stops first when it slides to a side or back, and
+// runs on when it slides the way that it leaps; it runs on too when it is to walk
+#[test]
+fn a_leap_begins_with_no_slide_aside() {
+    let slides = |travel, velocity| {
+        let attempt = Attempt::from_floor(east(travel, 0.0));
+        attempt.slides_aside(&mover([0.0; 3], velocity, true))
+    };
+    assert!(slides(Travel::Leap, [100.0, 61.0, 0.0]));
+    assert!(slides(Travel::Leap, [-61.0, 0.0, 0.0]));
+    assert!(!slides(Travel::Leap, [320.0, 59.0, 0.0]));
+    assert!(!slides(Travel::Walk, [0.0, 320.0, 0.0]));
+    let mut begun = Attempt::from_floor(east(Travel::Leap, 0.0));
+    begun.stage = super::Stage::Making;
+    assert!(!begun.slides_aside(&mover([0.0; 3], [0.0, 320.0, 0.0], true)));
 }
 
 // spec NAV-3.2, NAV-3.5, NAV-3.7: a player goes to the start of a move over the floor it is on,

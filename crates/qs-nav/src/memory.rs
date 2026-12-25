@@ -727,17 +727,20 @@ impl Memory {
         })
     }
 
-    /// Has the player try once more what it has tried; false when there is nothing, or when it has
-    /// done so for long and learnt nothing.
-    pub(crate) fn try_again(&mut self, journey: &mut Journey, now: f64) -> bool {
+    /// Has the player try once more what it has tried and can use now; false when there is nothing,
+    /// or when it has done so for long and learnt nothing.
+    pub(crate) fn try_again(&mut self, level: &Level<'_>, journey: &mut Journey) -> bool {
+        let now = level.world.time();
         if self.gives_up(now) {
             // A move kept out of its routes for a time may yet lead on.
             return journey.waits_for_a_way(now);
         }
         let mut any = journey.takes_up();
         for (&edict, thing) in &mut self.things {
-            let is_worth_it =
-                !matches!(thing.what, Use::Take | Use::Stand) && !thing.from.is_empty();
+            // A secret door that stands open cannot be shot until it has shut.
+            let is_worth_it = !matches!(thing.what, Use::Take | Use::Stand)
+                && !thing.from.is_empty()
+                && !thing.what.is_done(level, edict);
             if thing.tried == Tried::Yes && is_worth_it && !thing.has_moved {
                 any = true;
                 thing.tried = Tried::Again;

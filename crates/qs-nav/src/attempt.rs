@@ -14,7 +14,7 @@ use qs_units::Vec3;
 
 use crate::areas::PlaceId;
 use crate::moves::{Lands, Move, Travel};
-use crate::player::{AirSteering, Player};
+use crate::player::{AirSteering, Player, SAME_SPEED};
 use crate::scene::Scene;
 use crate::sidestep::Sidestep;
 use crate::trial::{Outcome, Trial};
@@ -192,6 +192,7 @@ impl Attempt {
             return command;
         }
         self.runs_to_start(me, || scene.moves_beside(me.at))
+            .or_else(|| self.slides_aside(me).then(|| me.stops(scene.areas)))
             .unwrap_or_else(|| {
                 let footing = self.footing(scene, me);
                 self.steer(me, footing)
@@ -234,6 +235,19 @@ impl Attempt {
         (!is_kept_off).then_some(command)
     }
 
+    /// Whether a player at the start of a leap still slides so that it would leave the edge beside
+    /// its line, or too slow: a player hardly gains speed in the air (NAV-3.7).
+    fn slides_aside(&self, me: &Player) -> bool {
+        let (way, _) = (self.planned.end - self.planned.start)
+            .with_z(0.0)
+            .normalize();
+        let across = me.velocity.with_z(0.0);
+        self.planned.travel == Travel::Leap
+            && self.stage == Stage::ToStart
+            && me.on_ground
+            && (across - way * across.dot(way).max(0.0)).length() > SAME_SPEED
+    }
+
     /// Whether a player that walks or drops has gone by the start already, near it: it does not
     /// turn back for it (NAV-3.7).
     fn is_past_start(&self, me: &Player) -> bool {
@@ -249,10 +263,17 @@ impl Attempt {
                 .place_at(me.at)
                 .is_none_or(|place| place == self.planned.to)
         };
+        let is_on_from = |at| scene.place_at(at) == Some(self.planned.from);
         if me.carried_by.is_some() && scene.goes_down_to(self.planned.to) {
             Footing::GoingDown
         } else if me.on_ground && !self.is_still_on(scene, me) && is_there() {
             Footing::There
+        } else if self.planned.travel == Travel::Leap
+            && me.on_ground
+            && is_on_from(me.at)
+            && !is_on_from(me.at_next_command())
+        {
+            Footing::Edge
         } else {
             Footing::Elsewhere
         }
@@ -298,15 +319,17 @@ impl Attempt {
                     | Travel::Ride => false,
                     Travel::Jump => !level,
                     Travel::Leap => {
-                        // The next command begins there, over the edge in the air.
-                        !self.leapt && self.along(me.at_next_command()) >= self.planned.edge
+                        // The next command begins there, over the edge in the air. Beside its line
+                        // the player may come to the edge sooner.
+                        let is_far = self.along(me.at_next_command()) >= self.planned.edge;
+                        !self.leapt && (is_far || footing == Footing::Edge)
                     }
                 });
         match footing {
             Footing::There if !jumps && far < AT_END => forward = 0.0,
             // It stands in the middle of the thing, to be near each way off.
             Footing::GoingDown if !jumps => return self.holds_on(me),
-            Footing::There | Footing::GoingDown | Footing::Elsewhere => {}
+            Footing::There | Footing::GoingDown | Footing::Edge | Footing::Elsewhere => {}
         }
         self.leapt |= jumps;
         self.holds_jump = jumps;
@@ -400,6 +423,8 @@ enum Footing {
     There,
     /// A thing that goes down to that floor already.
     GoingDown,
+    /// The last of the floor that it came from: its next command begins past that.
+    Edge,
     /// Anything else, as the floor that it came from.
     Elsewhere,
 }

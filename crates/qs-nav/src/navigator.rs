@@ -310,7 +310,7 @@ impl Navigator {
             return Step::Go(command);
         }
         if !is_hemmed_in
-            && (self.memory.try_again(&mut self.journey, now) || self.memory.goes_over_water())
+            && (self.memory.try_again(&level, &mut self.journey) || self.memory.goes_over_water())
         {
             return Step::Go(UserCmd::default());
         }

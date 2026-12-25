@@ -105,12 +105,13 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   left over the time that it falls to the end's height, less its velocity. It asks for no more than
   it can gain in one command (PHYS-9.7), since at all its speed it would gain so much in one command
   that it lands past the end or short of it.
-- **NAV-3.4** A jump is pressed on the ground while the end is a step or more above or below. A leap is
-  pressed once, on the ground, in the last frame of a 72nd of a second before the player is as far along
-  the move as the edge. A frame later it may be in the air: QuakeWorld looks for the ground after each
-  move (`PM_CatagorizePosition`, `QW/client/pmove.c`). The button is
-  held until the player is off the ground, and then let go, as id's `PlayerJump` wants it let go before
-  the next jump. While the player still holds it as it lands, it does not press it again.
+- **NAV-3.4** A jump is pressed on the ground while the end is a step or more above or below. A leap
+  is pressed once, on the ground, in the last frame of a 72nd of a second before the player is as far
+  along the move as the edge, or before the floor that it leaps from ends, when it runs beside the
+  move's line and that is sooner. A frame later it may be in the air: QuakeWorld looks for the ground
+  after each move (`PM_CatagorizePosition`, `QW/client/pmove.c`). The button is held until the player
+  is off the ground, and then let go, as id's `PlayerJump` wants it let go before the next jump. While
+  the player still holds it as it lands, it does not press it again.
 - **NAV-3.5** A move is made once the player stands on the floor that it goes to, wherever on it. A ride
   is made once the player stands on any floor of the thing at that rest, as it goes to the middle on the
   way (NAV-5.7).
@@ -130,11 +131,13 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   begins.
 - **NAV-3.7** A move may be made, and tried, from anywhere on the floor that it starts on and however
   the player moves then. The player first runs straight over the floor to within 8 units of the move's
-  start. Something may hold it up (NAV-3.10) no more than 32 units from the start, as a shut door
-  that the floor runs under. It then makes the move from where it is.
-  A player whose slide would take it past the start in its next command is at the start already.
-  One that is to walk or fall does not turn back for a start that it has gone by, no more than 32 units
-  from it.
+  start. Something may hold it up (NAV-3.10) no more than 32 units from the start, as a shut door that
+  the floor runs under. It then makes the move from where it is. A player whose slide would take it
+  past the start in its next command is at the start already. One that is to walk or fall does not
+  turn back for a start that it has gone by, no more than 32 units from it. A player at the start of a
+  leap that slides more than 60 units a second to a side or back first stops, as it would leave the
+  edge beside its line and too slow. In the air it hardly gains speed: id's `SV_AirAccelerate` has
+  "`if (wishspd > 30)`", "`wishspd = 30;`" (`WinQuake/sv_user.c`).
 
 - **NAV-3.8** A swimmer goes straight to its move's end, and swims up or down until it is within 2 units
   of the end's height. One that climbs out swims up with the jump held until it is out, as id's
@@ -426,12 +429,13 @@ person can find one.
   goes over those too before it says that there is none, once trying again what it has tried has shown
   it nothing (NAV-6.7). A player on its way to a point goes over them too, but not within 10 seconds
   after a thing set off: that may be about to let it by.
-- **NAV-6.7** Before it goes over the parts of the floors, the player goes once into each thing that it
-  knows to send it to a place. It has tried that only in a copy of the game (NAV-6.10), and what it
+- **NAV-6.7** Before it goes over the parts of the floors, the player goes once into each thing that
+  it knows to send it to a place. It has tried that only in a copy of the game (NAV-6.10), and what it
   touches on the way in may open a door. With nothing left, it uses each thing again, as what a thing
-  does may depend on the time. It does not do so with an item, nor stand once more on a thing that
-  moves. A thing that it has gone into it only tries again in a copy of the game, and goes in when that
-  leads elsewhere now (NAV-6.16). It has no way out in any of these cases:
+  does may depend on the time. It does not do so with an item, nor with a thing that cannot be shot
+  now, as a secret door that stands open, nor stand once more on a thing that moves. A thing that it
+  has gone into it only tries again in a copy of the game, and goes in when that leads elsewhere now
+  (NAV-6.16). It has no way out in any of these cases:
   - it knows no such thing;
   - it has used them again, and has come no further than 32 units from where it was for 30 seconds, on a
     floor that goes no more than 64 units from there: it is under a crusher that can neither kill it nor
