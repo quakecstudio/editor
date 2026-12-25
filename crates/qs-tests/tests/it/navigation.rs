@@ -2921,27 +2921,35 @@ fn a_player_goes_round_a_crate_after_one_that_walks() {
     block.set(b"classname", b"misc_crate").unwrap();
     block.set(b"origin", b"-200 0 0").unwrap();
     map.push_entity(block);
-    let (mut world, areas, moves) = played(&progs, &compiled(&map));
-    let id = ClientId::FIRST;
-    let mut journey = Journey::new(moves.into());
-    let is_past = (0..360_u16).any(|frame| {
-        let level = Level {
-            areas: &areas,
-            world: &world,
-            progs: &progs,
-            id,
-        };
-        let to = Vec3::new(-90.0, f32::from(frame % 16) - 8.0, 24.0);
-        let step = journey.step(level, to);
-        let Step::Go(command) = step else {
-            return step == Step::Arrived;
-        };
-        world.set_command(id, command);
-        world.frame(&progs, FRAME).unwrap();
-        drop(world.take_messages(id));
-        false
-    });
-    assert!(is_past);
+    let bsp = compiled(&map);
+    // How many units to a side the other goes at a time, and after how many frames.
+    for (units, frames) in [(1.0, 1_u16), (30.0, 7), (100.0, 10), (100.0, 72)] {
+        let (mut world, areas, moves) = played(&progs, &bsp);
+        let id = ClientId::FIRST;
+        let mut journey = Journey::new(moves.into());
+        let is_past = (0..360).any(|frame| {
+            let level = Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id,
+            };
+            let side = if frame % (2 * frames) < frames {
+                -0.5
+            } else {
+                0.5
+            };
+            let step = journey.step(level, Vec3::new(-60.0, side * units, 24.0));
+            let Step::Go(command) = step else {
+                return step == Step::Arrived;
+            };
+            world.set_command(id, command);
+            world.frame(&progs, FRAME).unwrap();
+            drop(world.take_messages(id));
+            world.player_view(id).unwrap().0.x() > -150.0
+        });
+        assert!(is_past, "{units} units each {frames} frames");
+    }
 }
 
 // spec NAV-3.10: a player that goes round a crate, and is to go back all at once, runs straight there
