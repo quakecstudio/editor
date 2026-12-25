@@ -13,6 +13,8 @@ use crate::mind::{View, alive, has_flag, standing};
 /// How long, in seconds, a bot goes back to one foe after the other and kills none, before it goes
 /// to none any more.
 const MOST_IN_VAIN: f64 = 300.0;
+/// How far from where it was first seen, in units, a foe still stands there.
+const STAYS: f32 = 64.0;
 /// `FL_ONGROUND` (`WinQuake/server.h`).
 const FL_ONGROUND: u32 = 512;
 
@@ -50,8 +52,7 @@ struct Foe {
     state: State,
     /// Where the bot last saw it.
     last: Sighting,
-    /// Where the bot first saw it, from the ground if it has: about there it stands again when the
-    /// level begins again.
+    /// Where the bot first saw it, as it stands there again when the level begins again.
     first: Sighting,
     approach: Approach,
 }
@@ -108,8 +109,9 @@ impl Hunt {
             }
             foe.last.at = at;
             foe.last.from = from.or(foe.last.from);
-            if foe.first.from.is_none() {
-                foe.first = met;
+            // Once it has gone, where the bot stands says nothing of where that foe can be seen from.
+            if (at - foe.first.at).length() < STAYS {
+                foe.first.from = foe.first.from.or(from);
             }
         }
         has_died
@@ -141,9 +143,14 @@ impl Hunt {
         })?
     }
 
-    /// Where the bot last saw the foe `edict`.
-    pub(crate) fn last_seen(&self, edict: EdictNumber) -> Option<Vec3> {
-        self.foes.get(&edict).map(|foe| foe.last.at)
+    /// Where a bot that has come to where it saw the foe `edict` from looks for it, `None` for one
+    /// that has come to where the foe stood.
+    pub(crate) fn looks_to(&self, edict: EdictNumber) -> Option<Vec3> {
+        let foe = self.foes.get(&edict)?;
+        match foe.approach {
+            Approach::There => None,
+            Approach::InSight => Some(foe.last.at),
+        }
     }
 
     /// The foes that the bot could go back to.

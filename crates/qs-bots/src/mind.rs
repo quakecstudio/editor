@@ -558,15 +558,16 @@ impl Mind {
                 if goes_back {
                     still
                 } else {
-                    // It looks before it fights another: that one would keep its view.
-                    if let Some(yaw) = self.goes_no_further(view, &step) {
+                    let yaw = self.goes_no_further(view, &step);
+                    yaw.map_or(still, |yaw| {
                         let [pitch, yaw] = self.fight.turns(view, [0.0, yaw]);
-                        return UserCmd {
+                        UserCmd {
                             angles: [pitch, yaw, 0.0],
+                            // It keeps its view from a foe in sight, and in water its height.
+                            up: 1.0,
                             ..still
-                        };
-                    }
-                    still
+                        }
+                    })
                 }
             }
         };
@@ -591,9 +592,11 @@ impl Mind {
             && *step == Step::Arrived
         {
             let edict = EdictNumber::new(n);
-            let [_, yaw] = angles_to(eye(view.me), self.hunt.last_seen(edict)?);
-            if angle_between(view.me.v_angle[1], yaw).abs() > LOOKS_AT {
-                return Some(yaw);
+            if let Some(there) = self.hunt.looks_to(edict) {
+                let [_, yaw] = angles_to(eye(view.me), there);
+                if angle_between(view.me.v_angle[1], yaw).abs() > LOOKS_AT {
+                    return Some(yaw);
+                }
             }
             self.sought.retain(|sought| sought.edict != n);
             self.hunt.loses(edict);

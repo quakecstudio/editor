@@ -134,6 +134,6 @@ fn a_foe_is_not_fought_from_the_air() {
     assert_eq!(
         first,
         Some(Vec3::new(10.0, 0.0, 0.0)),
-        "the first time that it stood"
+        "once it stood, with the foe still there"
     );
 }
