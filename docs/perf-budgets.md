@@ -169,8 +169,10 @@ slow in a way no time budget shows (TEST-13). `cargo xtask bench` reads the tabl
 - **`soak_reload`:** id 1.01's QuakeC on LibreQuake's start map, 1,000 rounds. Each round makes
   `id1_recompile`'s edit or takes it back, compiles, reloads the progs in the running game, and runs
   and draws a frame.
-- **`soak_map_change`:** deathmatch with four bots, 100 rounds. Each round changes to the other of
-  LibreQuake's `start` and `lq_e0m1`, runs a second of server frames and draws one.
+- **`soak_map_change`:** deathmatch with four bots, 100 rounds. Each round runs a
+  second of server frames, changes to the other of LibreQuake's `start` and `lq_e0m1` and draws a frame.
+  So the count is of a level that has just begun. What a level holds later depends on what its bots have
+  seen.
 - **`soak_open_project`:** the app with no window opens the 50,000-line project and a small one in
   turn, 200 rounds.
 - **`soak_type_undo`:** a line typed in the 50,000-line project, the check after typing taken, then
@@ -225,7 +227,7 @@ What is left is what a process makes once and keeps, such as a table built when 
 | Soak | Found |
 | --- | --- |
 | `soak_reload` | No leak. On ref-mac the heap after 1,000 rounds is the heap after 20, to the byte, and one buffer of 592 B grows after the tenth round. On Linux it is the same to the byte after 100, 500, 1,000, 2,000 and 4,000 rounds (2026-12-23, `ubuntu-latest`). There it first grows by 11 KiB, and once by 15.5 KiB from a tenth round that held less. dhat finds that growth in the lists of barriers that wgpu-hal's Vulkan encoders keep to use again, and with nothing drawn it is 592 B. So the budget is 32 KiB, which over 1,000 rounds is a leak of 33 B a round. |
-| `soak_map_change` | No leak. The heap after 100 rounds is no more than after ten. What a level holds differs by a few KiB with how its bots have played, so the budget is 16 KiB. |
+| `soak_map_change` | No leak. On ref-mac the heap after 100 rounds is the heap after ten, to the byte (2026-12-25). |
 | `soak_open_project`, `soak_type_undo`, `soak_language_server` | No leak, and no growth at all. |
 | `soak_agent_session` | No leak. The run keeps its conversation, about 4.2 KiB a turn here, and drops the oldest of it at 80% of the model's context (P4-31). Without the run, the session holds the same bytes after 20, 60 and 200 turns. |
 | `soak_map_edit` | A step kept a copy of the whole map, 25 MB for this one. It now keeps 2.7 KB a move, so 100 moves keep 0.24 MB (2026-12-23, ref-mac). |

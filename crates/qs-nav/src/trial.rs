@@ -11,11 +11,11 @@ use qs_units::Vec3;
 
 use crate::attempt::{Attempt, RUN};
 use crate::edicts::Edicts;
-use crate::moves::{Lands, Move, Travel};
+use crate::moves::{Move, Travel};
 use crate::player::{FRAMES_A_SECOND, Player, SAME_SPEED};
 use crate::scene::Scene;
 
-/// The most frames of a trial besides those a jump is in the air: over two seconds.
+/// The most frames of a trial besides those of a run to its end: over two seconds.
 const FRAMES: u16 = 160;
 /// Under this many frames, a trial has run one.
 const FIRST_FRAME: f32 = 1.5;
@@ -24,7 +24,7 @@ const STILL_FRAMES: u16 = 40;
 /// How near where a trial began, and how near its speed, a player is for the trial to hold for it.
 const SAME_PLACE: f32 = 24.0;
 /// The most frames of a trial that the player waits in, for a thing to come, to take it along or to
-/// let it by: twenty seconds.
+/// let it by, or to come down, which a wind may put off: twenty seconds.
 const WAITS: f32 = 1440.0;
 /// The frames that it waits in for a thing that nothing in the game is about to move: a second.
 const WAITS_IN_VAIN: f32 = 72.0;
@@ -74,7 +74,7 @@ impl Trial {
             outcome: None,
             frames: 0.0,
             waited: 0.0,
-            most: f32::from(FRAMES) + (me.motion.jump_time() + me.runs_for(way)) * FRAMES_A_SECOND,
+            most: f32::from(FRAMES) + me.runs_for(way) * FRAMES_A_SECOND,
             still: 0,
             is_sent: false,
         })
@@ -156,10 +156,9 @@ impl Trial {
         if self.waited >= WAITS_IN_VAIN && self.attempt.waits_in_vain(&now) {
             return Some(Outcome::Missed(self.me.at));
         }
-        let is_sent_up = self.attempt.planned.lands == Lands::Elsewhere && self.me.is_in_the_air();
         let waits = self.waited < WAITS
             && (self.me.carried_by.is_some()
-                || is_sent_up
+                || self.me.is_in_the_air()
                 || self.attempt.waits(&now, &self.me)
                 || (self.still > 0 && now.moves_beside(self.me.at)));
         let command = self.attempt.command(&now, &self.me);

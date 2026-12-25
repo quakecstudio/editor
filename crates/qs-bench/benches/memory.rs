@@ -240,9 +240,12 @@ fn soak_map_change(rounds: u32, freed: Rounds) -> Held {
     let mut gpu = GpuSteady::new();
     let mut kept = Vec::new();
     soaked(rounds, || {
+        // The count is of a level that has just begun: what one holds later depends on what its bots
+        // have seen.
+        game.frames(SECOND).expect("the game runs");
         let next = if game.map() == first { second } else { first };
         game.change_level(next);
-        game.frames(SECOND).expect("the game runs");
+        game.frames(1).expect("the level changes");
         assert_eq!(game.map(), next, "the level changed");
         freed.keep(&mut kept, || vec![1_u8; KEPT_BYTES]);
         game.draw().expect("the frame is drawn");

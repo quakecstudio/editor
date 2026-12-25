@@ -995,7 +995,7 @@ jobs:
           done
       # TEST-13: twenty rounds of each soak of docs/perf-budgets.md grow by no more than their row,
       # and fail it when they leak on purpose. They are optimized in every run, which the steps
-      # above are not: the bots' graph takes a minute to make unoptimized, and a round makes one.
+      # above are not: each round plays a second of a level with four bots.
       - name: Soak the game, the editor, the language server and the agent
         if: env.CI_PATH == 'full' && github.event_name != 'push' && runner.os == 'Linux'
         env:

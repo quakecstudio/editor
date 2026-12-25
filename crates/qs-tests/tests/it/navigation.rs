@@ -302,6 +302,12 @@ void() lifts = { if (other.classname == \"player\") other.velocity = '0 0 300'; 
 void() stings = { if (!(other.flags & 64)) other.deadflag = 2; };
 void() trigger_sting = { becomes_trigger(stings); };
 void() trigger_wind = { self.classname = \"trigger_push\"; becomes_trigger(lifts); };
+void() slows = {
+    if (other.classname == \"player\")
+        if (other.velocity_z < -50)
+            other.velocity_z = -50;
+};
+void() trigger_updraft = { becomes_trigger(slows); };
 void() info_teleport_destination = {};
 void() goes_about = {
     self.cnt = self.cnt + 1;
@@ -669,6 +675,28 @@ fn a_trial_changes_nothing_and_says_where_the_player_ended() {
     };
     assert!(ended.z() < -200.0, "at the pit's bottom: {ended:?}");
     assert_eq!(Player::of(&world, &progs, ClientId::FIRST), Some(before));
+}
+
+// spec NAV-3.6: a trial lasts until a player that a wind lets down slowly has landed
+#[test]
+fn a_trial_of_a_slow_fall_goes_on_to_the_floor() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[], None);
+    put(
+        &mut map,
+        b"trigger_updraft",
+        [0.0, -128.0, -256.0],
+        [512.0, 128.0, 0.0],
+    );
+    let (world, areas, moves) = played(&progs, &compiled(&map));
+    let falls = |made: &&Move| made.travel == Travel::Fall && made.end.z() < -200.0;
+    let fall = moves.iter().find(falls).unwrap();
+    let outcome = tried(fall, &areas, &world, &progs);
+    assert!(
+        matches!(outcome, Outcome::Made(time) if time > 4.0),
+        "{outcome:?}"
+    );
 }
 
 // spec NAV-3.6: a move whose start is in something solid is not tried, as the game puts the player

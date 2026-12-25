@@ -118,7 +118,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   put at its start, at rest, or for a leap at its top speed. The trial says that the player made the
   move, or where it ended. It ends when the player was sent more than 60 units in a frame and has
   landed, when the level ended, when the player stood still for more than 40 frames, or after 160 frames
-  and as many as a jump is in the air. The game it was copied from does not change. No one is sent
+  and as many as a run to its end takes. The frames that the player is in the air are not counted, for up
+  to 20 seconds, as a wind may let it down slowly. The game it was copied from does not change. No one is sent
   datagrams from the copy, as no one plays it: that takes a third of a frame. No breakpoint stops it. A player sent in the first
   frame was put in something solid, as a shut door, and is back where it was before (PHYS-8.7): the move
   was not tried. A trial goes at the pace of the player's own client. QuakeWorld's client sends its
@@ -650,12 +651,12 @@ of these:
 | `attempt::RUN` | `400.0` | worked out from: above `sv_maxspeed`, 320 | The speed a player asks for, more than any game lets it run at |
 | `attempt::JUMP` | `2` | the game: `button2`, the bit 2 of a move | The button a jump holds |
 | `player::FRAMES_A_SECOND` | `72.0` | the game: `Host_FilterTime`, `host.c` | The frames of a second of a trial |
-| `trial::FRAMES` | `160` | chosen | The most frames of a trial besides those a jump is in the air: over two seconds |
+| `trial::FRAMES` | `160` | chosen | The most frames of a trial besides those of a run to its end: over two seconds |
 | `trial::FIRST_FRAME` | `1.5` | chosen | Under this many frames a trial has run one |
 | `trial::STILL_FRAMES` | `40` | chosen | How many frames in a row a player may stand still before the trial has failed |
 | `trial::SAME_PLACE` | `24.0` | chosen | How near where a trial began, and how near its speed, a player is for the trial to hold for it |
 | `player::SAME_SPEED` | `60.0` | chosen | as the one above |
-| `trial::WAITS` | `1440.0` | chosen | The most frames of a trial that the player waits in, for a thing to come, to take it along or to let it by: twenty seconds |
+| `trial::WAITS` | `1440.0` | chosen | The most frames of a trial that the player waits in, for a thing to come, to take it along or to let it by, or to come down, which a wind may put off: twenty seconds |
 | `trial::WAITS_IN_VAIN` | `72.0` | chosen | The frames of a trial that the player waits in for a thing that nothing is about to move: a second (NAV-5.6) |
 | `trial::STILL` | `0.2` | chosen | How far a player moves in a frame, at least, not to be still |
 | `trial::SENT` | `60.0` | chosen | How far a player goes in a frame at most, unless something sends it |
