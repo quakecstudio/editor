@@ -564,11 +564,11 @@ person can find one.
   to the exit goes in at once where one leads to a place that it has not been on and knows no other
   way to, as the wind of id's `e3m5` leads to the floor of the exit only now and then. It comes to
   rest before it tries where one leads, as what it finds out while it still runs does not hold for
-  where it stops. A player that has been in one spot for a second does not wait longer, as a wind may
-  hold it there. Nor does one in water that has not used the thing yet, as it may glide on out of
-  reach. It does not go in while one leads into lava, as the one of id's `end` does for most of the
-  train's way. It stands by until the train is where the teleporter ends the level. One that sends it
-  to no place that it knows has worked too, and may lead on later.
+  where it stops. It waits for that for a second at most, counted from when it first came to the
+  thing, as a wind may hold it against a wall or carry it on. It does not go in while one leads into
+  lava, as the one of id's `end` does for most of the train's way. It stands by until the train is
+  where the teleporter ends the level. One that sends it to no place that it knows has worked too, and
+  may lead on later.
 - **NAV-6.17** A thing that the player tried in vain may move later, as the bars of id's `e1m6` do once
   the player has the key. When it moves for the first time, the player means to go there once more, to
   see what it hid. That comes after the things that the player has not used and the floors that it has
@@ -785,7 +785,7 @@ of these:
 | `memory::FURTHER_IN` | `32.0` | worked out from: a player's width, 32 | How much further on than where a player was as a thing set off it goes to set that off again (NAV-6.13) |
 | `memory::AWAY` | `16.0` | chosen | How far a thing is from where it was at rest first when it sets off for there: more than it goes in a frame (NAV-6.13) |
 | `memory::MOVED` | `1.0` | chosen | How far a thing is from where it was seen first when it has moved from there |
-| `navigator::COMES_TO_REST` | `1.0` | chosen | How long, in seconds, a player that has come to one spot waits at most to be at rest there before it finds out where a thing leads (NAV-6.16) |
+| `navigator::COMES_TO_REST` | `1.0` | chosen | How long, in seconds, a player waits at most to be at rest before it finds out where a thing leads (NAV-6.16) |
 | `navigator::GOES_IN` | `1.0` | chosen | How long, in seconds, a player waits at most for a thing that it has set going to come to rest (NAV-6.4) |
 | `memory::GOES_BACK` | `30.0` | chosen | How long, in seconds, a thing stays at most where another has moved it before it goes back by itself (NAV-6.13) |
 | `navigator::ASIDE` | `16.0` | worked out from: a player's width, 32 | How far to the side of the point that it touches a thing from a player runs straight at the thing |
