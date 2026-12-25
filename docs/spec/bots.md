@@ -353,6 +353,9 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
   - Once the foe is within 128 units across, twice the reach, and a step, 18, up or down, it runs
     straight at it from where it looks in place of walking its route.
 
+  A bot that is in a level to leave it, or to see all of it, chases no foe. It strikes at those in its
+  reach as it goes.
+
   With a weapon that strikes from afar, or with no foe, it chooses its goals as BOT-4.25 says; with
   no level to go about in it stands (BOT-7.2).
 

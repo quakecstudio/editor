@@ -608,7 +608,10 @@ impl Mind {
             self.passes_over(edict, view.time);
             self.begins_anew();
         }
-        let chased = self.fight.chased(view, weapons).map(|foe| foe.number);
+        let chased = match self.purpose {
+            Purpose::Play => self.fight.chased(view, weapons).map(|foe| foe.number),
+            Purpose::Leave | Purpose::SeeAll => None,
+        };
         let chased = chased.filter(|&foe| !self.is_passed_over(foe, view.time));
         let find = |n: usize| view.bodies.iter().find(|body| body.number == n);
         let is_over = match self.goal {

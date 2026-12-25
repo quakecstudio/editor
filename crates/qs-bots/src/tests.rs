@@ -792,6 +792,27 @@ fn a_bot_that_leaves_takes_only_what_it_is_short_of() {
     assert_eq!(goes_to(Purpose::Play, "item_health", 100.0), Goal::Anywhere);
 }
 
+// spec BOT-6.4: a bot with a blade chases a foe when it is there to play, and goes on when it is there to leave
+#[test]
+fn a_bot_that_leaves_chases_no_foe() {
+    let goes_to = |purpose| {
+        let me = Body {
+            weapon: AXE,
+            ..body(2, Vec3::ZERO)
+        };
+        let bodies = [me, body(3, Vec3::new(100.0, 0.0, 0.0))];
+        let mut mind = Mind::new(bot(), BotSkill::Normal, 1).with_purpose(purpose);
+        mind.picks(
+            &view(&bodies[0], &bodies, &[3], 0.0),
+            &Weapons::id(),
+            &ALONG,
+        )
+    };
+    assert!(matches!(goes_to(Purpose::Play), Goal::Place(_)));
+    assert_eq!(goes_to(Purpose::Leave), Goal::Exit);
+    assert_eq!(goes_to(Purpose::SeeAll), Goal::Everywhere);
+}
+
 // spec BOT-3.3: a dead bot keeps looking where it looked
 #[test]
 fn a_dead_bot_keeps_its_view() {

@@ -420,7 +420,10 @@ can find one.
   used another. When the player has used that other one twice in a row and the thing has not set off, the
   other one is no longer taken to move it. Twice, as a button may still be in the first time. A move that fails for the third time is given
   up all the same (NAV-4.3): the player goes to use nothing more for it. It is in its routes again when the
-  player uses the thing for another reason and the door opens or the lift rises. Quake III's bots go back to what opens a door that blocks them
+  player uses the thing for another reason and the door opens or the lift rises.
+  What the player used may itself have put the thing in the way, as raised stairs stand before a ledge.
+  The player does not use it again for that before the thing has gone back, or has stood there for 30
+  seconds, as one that moves only when it is used. Quake III's bots go back to what opens a door that blocks them
   (`BotAIBlocked` and `BotGetActivateGoal`, `code/game/ai_dmq3.c`).
   A thing may set off while the player uses nothing, as when the player runs through a trigger that no
   one sees. The player notes where it was then, a little further on the way that it ran, as it had
@@ -612,4 +615,5 @@ of these:
 | `memory::FURTHER_IN` | `32.0` | worked out from: a player's width, 32 | How much further on than where a player was as a thing set off it goes to set that off again (NAV-6.13) |
 | `memory::MOVED` | `1.0` | chosen | How far a thing is from where it was seen first when it has moved from there |
 | `navigator::GOES_IN` | `1.0` | chosen | How long, in seconds, a player waits at most for a thing that it has set going to come to rest (NAV-6.4) |
+| `memory::GOES_BACK` | `30.0` | chosen | How long, in seconds, a thing stays at most where another has moved it before it goes back by itself (NAV-6.13) |
 | `navigator::THERE` | `6.0` | chosen | How near the point that it touches a thing from a player turns to the thing |
