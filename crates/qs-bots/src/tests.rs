@@ -15,6 +15,7 @@ use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_nav::Goal;
 use qs_sim::collision::Collision;
+use qs_sim::protocol::Protocol;
 use qs_sim::{Body, BotSkill, ClientId, GameBody, Motion, Team, UserCmd};
 use qs_units::{Bounds, DBounds, DVec3, Vec3};
 
@@ -694,6 +695,29 @@ fn a_bot_runs_on_as_it_looks_at_its_foe() {
         (cmd.side - 400.0 * sin).abs() < 0.1,
         "to its right: {cmd:?}"
     );
+}
+
+// spec BOT-4.30: a bot looks all round though the game cuts its view to steps, wherever it looks first and
+// however slowly it turns
+#[test]
+fn a_bot_looks_round_by_steps_that_the_game_keeps() {
+    let fight = Fight::new(BotSkill::Easy);
+    let mut view_yaw = 0.0;
+    for frame in 0..200 {
+        let me = Body {
+            v_angle: [0.0, view_yaw, 0.0],
+            ..body(2, Vec3::ZERO)
+        };
+        let bodies = [me];
+        let view = View {
+            frametime: 1.0 / 144.0,
+            ..view(&bodies[0], &bodies, &[], 0.0)
+        };
+        let [_, yaw, _] = fight.turns_round(&view);
+        let turned = angle_between(view_yaw, Protocol::NETQUAKE.wire_angle(yaw));
+        assert!(turned > 0.0, "frame {frame}: from {view_yaw} to {yaw}");
+        view_yaw = Protocol::NETQUAKE.wire_angle(yaw);
+    }
 }
 
 // spec NAV-6.4: a player shoots at the thing that it uses though it sees a foe, at its middle, or

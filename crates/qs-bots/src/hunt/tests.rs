@@ -134,18 +134,20 @@ fn a_foe_is_not_fought_from_the_air() {
     assert_eq!(first, Some((THERE, Some(stood))));
 }
 
-// spec BOT-4.30: a bot that came back to a foe looks all round for it, for each foe that it goes back to
+// spec BOT-4.30: a bot that came back to a foe looks all round for it, by as much as its view has turned,
+// and from the start once it has gone on
 #[test]
 fn a_foe_is_looked_for_all_round() {
     let mut hunt = Hunt::default();
-    let _ = looks(&mut hunt, 100.0, &[3]);
     for _ in 0..2 {
-        let quarries = hunt.quarries().into_iter();
-        let quarries = quarries.map(|quarry| (quarry, Some(200.0), None));
-        assert!(hunt.goes_back(quarries).is_some());
-        hunt.turns(179.0);
-        assert!(hunt.is_looking());
-        hunt.turns(1.0);
-        assert!(!hunt.is_looking(), "it sees half of the circle at once");
+        assert!(hunt.looks_round(170.0));
+        assert!(hunt.looks_round(170.0), "it has not turned");
+        assert!(hunt.looks_round(-100.0), "90 degrees on");
+        assert!(hunt.looks_round(-11.0), "179 degrees on");
+        assert!(
+            !hunt.looks_round(-10.0),
+            "it sees half of the circle at once"
+        );
+        hunt.looks_no_more();
     }
 }

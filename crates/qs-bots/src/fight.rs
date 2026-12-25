@@ -9,7 +9,7 @@ use qs_units::Vec3;
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
 use crate::menu;
-use crate::mind::{ATTACK, View, distance, drinks, eye, middle};
+use crate::mind::{ATTACK, SIGHT_CONE, View, distance, drinks, eye, middle};
 use crate::rng::BotRng;
 use crate::weapons::{Keeps, Weapon, Weapons};
 
@@ -110,6 +110,13 @@ impl Fight {
     pub(crate) fn turns(&self, view: &View<'_>, want: [f32; 2]) -> [f32; 2] {
         let [pitch, yaw, _] = view.me.v_angle;
         turned([pitch, yaw], want, self.aim.turn * view.seconds())
+    }
+
+    /// The view turned on to its left, by steps that the game does not cut off.
+    pub(crate) fn turns_round(&self, view: &View<'_>) -> [f32; 3] {
+        let [_, yaw, _] = view.me.v_angle;
+        let [pitch, yaw] = self.turns(view, [0.0, yaw + SIGHT_CONE]).map(sent);
+        [pitch, yaw, 0.0]
     }
 
     /// The foe it fights, when its weapon in hand strikes only within reach, so it chases it

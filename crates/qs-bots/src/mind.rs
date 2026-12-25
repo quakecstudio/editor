@@ -554,7 +554,10 @@ impl Mind {
             return still;
         }
         let going = match step {
-            Step::Go(going) => going,
+            Step::Go(going) => {
+                self.hunt.looks_no_more();
+                going
+            }
             Step::Arrived | Step::NoWay => {
                 if goes_back {
                     still
@@ -583,18 +586,18 @@ impl Mind {
         };
         // It fights the foe from where it is, until it has gone for it too long.
         if hunted.is_some_and(|n| view.seen.contains(&n)) {
+            self.hunt.looks_no_more();
             return None;
         }
         if let Some(n) = hunted
             && *step == Step::Arrived
         {
             let edict = EdictNumber::new(n);
-            if self.hunt.is_looking() {
-                let [_, yaw, _] = view.me.v_angle;
-                let [pitch, on] = self.fight.turns(view, [0.0, yaw + SIGHT_CONE]);
-                self.hunt.turns(angle_between(yaw, on).abs());
-                return Some([pitch, on, 0.0]);
+            let [_, yaw, _] = view.me.v_angle;
+            if self.hunt.looks_round(yaw) {
+                return Some(self.fight.turns_round(view));
             }
+            self.hunt.looks_no_more();
             self.sought.retain(|sought| sought.edict != n);
             self.hunt.loses(edict);
         }

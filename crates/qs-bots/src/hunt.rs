@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use qs_sim::EdictNumber;
 use qs_units::Vec3;
 
+use crate::aim::angle_between;
 use crate::mind::{View, alive, has_flag, standing};
 
 /// How long, in seconds, a bot goes back to one foe after the other and kills none, before it goes
@@ -67,14 +68,23 @@ pub(crate) struct Quarry {
     pub(crate) seen_from: Option<Vec3>,
 }
 
+/// How far a bot has looked round from one place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Round {
+    /// How far its view has turned, in degrees.
+    turned: f32,
+    /// Where its view was last, in degrees.
+    yaw: f32,
+}
+
 /// The foes that a bot has met, by their edicts, and how going back to them goes.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Hunt {
     foes: BTreeMap<EdictNumber, Foe>,
     /// How long it has gone back to foes since it last killed one so.
     in_vain: f64,
-    /// How far, in degrees, it has turned to look for the foe that it goes back to.
-    turned: f32,
+    /// How it looks round for the foe that it came back to, `None` when it does not.
+    round: Option<Round>,
     /// Whether it has killed one and not looked since for what that opened.
     has_slain: bool,
 }
@@ -144,14 +154,19 @@ impl Hunt {
         })?
     }
 
-    /// Whether the bot that came back to a foe has yet to look all round for it.
-    pub(crate) fn is_looking(&self) -> bool {
-        self.turned < LOOKS_ROUND
+    /// Whether the bot that came back to a foe, and has its view at `yaw` now, has yet to look all
+    /// round for it.
+    pub(crate) fn looks_round(&mut self, yaw: f32) -> bool {
+        let round = self.round.get_or_insert(Round { turned: 0.0, yaw });
+        // What it asked for is not what it turned: the game cuts a view to steps (PHYS-9.6).
+        round.turned += angle_between(round.yaw, yaw).abs();
+        round.yaw = yaw;
+        round.turned < LOOKS_ROUND
     }
 
-    /// The bot has turned `degrees` more as it looks for the foe.
-    pub(crate) fn turns(&mut self, degrees: f32) {
-        self.turned += degrees;
+    /// The bot sees the foe or goes on to it: the next time it looks all round from the start.
+    pub(crate) const fn looks_no_more(&mut self) {
+        self.round = None;
     }
 
     /// The foes that the bot could go back to.
@@ -179,7 +194,6 @@ impl Hunt {
             })
             .min_by(|a, b| a.2.total_cmp(&b.2))?;
         self.foes.get_mut(&edict)?.approach = approach;
-        self.turned = 0.0;
         Some((edict, length))
     }
 
