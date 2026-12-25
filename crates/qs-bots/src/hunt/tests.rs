@@ -30,8 +30,8 @@ fn quarries(hunt: &Hunt) -> Vec<usize> {
         .collect()
 }
 
-// spec BOT-4.30: a bot goes back to a foe that it has seen and that is alive, and once the game has put a
-// dead one back, to that one too
+// spec BOT-4.30: a bot goes back to a foe that it has seen and that is alive, and once the level has
+// begun again, to each, though not to another that took a dead one's edict
 #[test]
 fn a_foe_is_gone_back_to_while_it_is_alive() {
     let mut hunt = Hunt::default();
@@ -43,7 +43,9 @@ fn a_foe_is_gone_back_to_while_it_is_alive() {
     assert!(!looks(&mut hunt, 0.0, &[]), "once");
     assert_eq!(quarries(&hunt), [0; 0]);
     assert!(!looks(&mut hunt, 100.0, &[]));
-    assert_eq!(quarries(&hunt), [3], "the level has begun again");
+    assert_eq!(quarries(&hunt), [0; 0], "one that it has not seen");
+    hunt.level_begins_again();
+    assert_eq!(quarries(&hunt), [3], "it is where it was");
 }
 
 // spec BOT-4.30: a bot goes to the foe itself where it knows a way, else to where it saw it from, and to
@@ -65,7 +67,7 @@ fn a_foe_out_of_reach_is_fought_from_where_it_was_seen() {
     assert_eq!(goes(&mut hunt, None, None).0, None);
 }
 
-// spec BOT-4.30: a foe given up is not gone back to, though it is seen, until the bot begins again; one
+// spec BOT-4.30: a foe given up is not gone back to, though it is seen, until the level does; one
 // that was not where it was looked for is, once it is seen
 #[test]
 fn a_foe_given_up_is_left_alone() {
@@ -74,7 +76,7 @@ fn a_foe_given_up_is_left_alone() {
     hunt.gives_up(EdictNumber::new(3));
     let _ = looks(&mut hunt, 100.0, &[3]);
     assert_eq!(quarries(&hunt), [0; 0]);
-    hunt.begins_anew();
+    hunt.level_begins_again();
     assert_eq!(quarries(&hunt), [3]);
     hunt.loses(EdictNumber::new(3));
     assert_eq!(quarries(&hunt), [0; 0]);
@@ -97,4 +99,24 @@ fn a_hunt_in_vain_ends() {
     assert_eq!(hunt.way_to(EdictNumber::new(3)), None);
     assert!(hunt.has_slain());
     assert!(!hunt.has_slain(), "it has looked since");
+}
+
+// spec BOT-4.30: a bot in the air keeps in mind where it last stood and saw the foe
+#[test]
+fn a_foe_is_not_fought_from_the_air() {
+    let mut hunt = Hunt::default();
+    let mut from = |x: f32, flags: f32| {
+        let me = Body {
+            flags,
+            ..body(2, Vec3::new(x, 0.0, 0.0))
+        };
+        let bodies = [me, body(3, THERE)];
+        hunt.look(&view(&bodies[0], &bodies, &[3], 0.0));
+        let foe = hunt.quarries().first().map(|foe| foe.seen_from.x());
+        foe.unwrap_or(f32::NAN).to_bits()
+    };
+    let on_ground = body(2, Vec3::ZERO).flags;
+    assert_eq!(from(10.0, on_ground), 10.0_f32.to_bits());
+    assert_eq!(from(20.0, 0.0), 10.0_f32.to_bits());
+    assert_eq!(from(30.0, on_ground), 30.0_f32.to_bits());
 }

@@ -326,19 +326,20 @@ opens them.
   mind where each foe that it met stood when it last saw it, and where it stood itself then. When it
   finds no way on from where it is, it goes back to the foe alive that it comes to the soonest by the
   ways that it knows (NAV-6.9), and fights it. It goes to where the foe stood. With no way there, as
-  to one that flies or stands on a ledge, it goes to where it saw the foe from. It leaves off that foe
-  in any of these cases:
+  to one that flies or stands on a ledge, a bot whose weapon strikes from afar goes to where it stood
+  when it saw the foe. It leaves off that foe in any of these cases:
   - the foe is dead;
-  - the bot came to where it goes for the foe, and does not see it: it goes back to that one only when
-    it has seen it again;
+  - the bot came to where it goes for the foe, looked to where that stood, and does not see it: it
+    goes back to that one only when it has seen it again;
   - the bot finds no way there and does not see the foe, or has gone for it for longer than a minute
     and one second more for each 160 units of the way, or two minutes in all: it does not go back to
     that one again.
 
   When five minutes have gone by with none killed, it goes back to no other: id's zombie is never
   killed by an axe or a shotgun. When it goes back to none and has killed one so, it tries again what
-  it has tried (NAV-6.5). Only then has it no way on (BOT-4.28). One that begins again may go back to
-  each foe that is alive, those among them that the game has put back.
+  it has tried (NAV-6.5). Only then has it no way on (BOT-4.28). When the game begins the level again,
+  as id's does in single player, each foe is alive again where the bot first saw it, and the five
+  minutes begin anew.
 
 ## BOT-5 Aim
 

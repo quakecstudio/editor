@@ -40,6 +40,8 @@ const DOUBLES: u8 = 6;
 const GOES_FOR: f64 = 10.0;
 const GOES_ALONG: f32 = 160.0;
 const GOES_AT_MOST: f64 = 60.0;
+/// How near to where a foe was, in degrees, a bot looks before it says that the foe is not there.
+const LOOKS_AT: f32 = 10.0;
 /// How near a foe is, across, that a bot with a blade in hand runs straight at it, twice the
 /// blade's reach of 64 (BOT-6.4).
 const CLOSE_IN: f32 = 128.0;
@@ -317,7 +319,7 @@ impl Mind {
 
     /// The mind with what it is in the level for, to play when none is given.
     #[must_use]
-    pub fn with_purpose(mut self, purpose: Purpose) -> Self {
+    pub const fn with_purpose(mut self, purpose: Purpose) -> Self {
         self.set_purpose(purpose);
         self
     }
@@ -335,11 +337,16 @@ impl Mind {
     }
 
     /// It is in the level for something else from now on.
-    pub fn set_purpose(&mut self, purpose: Purpose) {
+    pub const fn set_purpose(&mut self, purpose: Purpose) {
         self.purpose = purpose;
         self.fight.keeps = purpose.keeps();
         self.has_no_way_on = false;
-        self.hunt.begins_anew();
+    }
+
+    /// The game has begun the level that it is in again, as id's does in single player when the
+    /// player dies: what it knows of the level holds, and each foe is alive again (BOT-4.30).
+    pub fn level_begins_again(&mut self) {
+        self.hunt.level_begins_again();
     }
 
     /// Whether it has found no way on from where it is: no way out of the level that it is to
@@ -498,7 +505,6 @@ impl Mind {
     fn dies(&mut self) {
         self.begins_anew();
         self.fight.forget();
-        self.hunt.begins_anew();
     }
 
     /// A dead bot's move (BOT-3.3): fire released, then pressed, in turn.
@@ -534,7 +540,7 @@ impl Mind {
         let step = view.steps(weapons, navigator, to, level);
         let is_at_a_loss =
             self.purpose != Purpose::Play && to == self.purpose.looks_for() && step == Step::NoWay;
-        let goes_back = is_at_a_loss && self.goes_back(view, navigator, level);
+        let goes_back = is_at_a_loss && self.goes_back(view, weapons, navigator, level);
         self.has_no_way_on = is_at_a_loss && !goes_back;
         let still = UserCmd {
             angles: view.me.v_angle,
@@ -549,10 +555,15 @@ impl Mind {
         let going = match step {
             Step::Go(going) => going,
             Step::Arrived | Step::NoWay => {
-                if !goes_back {
-                    self.goes_no_further(view, &step);
+                if goes_back {
+                    still
+                } else {
+                    let yaw = self.goes_no_further(view, &step);
+                    UserCmd {
+                        angles: yaw.map_or(still.angles, |yaw| [0.0, yaw, 0.0]),
+                        ..still
+                    }
                 }
-                still
             }
         };
         let target = view.target(navigator);
@@ -560,39 +571,58 @@ impl Mind {
             .on_the_way(view, weapons, &mut self.rng, going, target)
     }
 
-    /// It has come to its goal, or found no way there, as `step` says.
-    fn goes_no_further(&mut self, view: &View<'_>, step: &Step) {
-        let is_hunted = self.purpose != Purpose::Play;
-        match self.goal {
-            // It fights the foe from where it is, until it has gone for it too long.
-            Goal::Foe(n) if is_hunted && view.seen.contains(&n) => {}
-            Goal::Foe(n) if is_hunted && *step == Step::Arrived => {
-                self.is_done = true;
-                self.sought.retain(|sought| sought.edict != n);
-                self.hunt.loses(EdictNumber::new(n));
-            }
-            goal => {
-                self.is_done = true;
-                if let Some(edict) = goal.sought() {
-                    self.passes_over(edict, view.time);
-                }
-            }
+    /// It has come to its goal, or found no way there, as `step` says; which way it looks for the
+    /// foe that it came back to.
+    fn goes_no_further(&mut self, view: &View<'_>, step: &Step) -> Option<f32> {
+        let hunted = match (self.purpose, self.goal) {
+            (Purpose::Leave | Purpose::SeeAll, Goal::Foe(n)) => Some(n),
+            (Purpose::Play, _)
+            | (_, Goal::Item(_) | Goal::Friend(_) | Goal::LookAbout | Goal::Wander(_)) => None,
+        };
+        // It fights the foe from where it is, until it has gone for it too long.
+        if hunted.is_some_and(|n| view.seen.contains(&n)) {
+            return None;
         }
+        if let Some(n) = hunted
+            && *step == Step::Arrived
+        {
+            let edict = EdictNumber::new(n);
+            let [_, yaw] = angles_to(eye(view.me), self.hunt.last_seen(edict)?);
+            if angle_between(view.me.v_angle[1], yaw).abs() > LOOKS_AT {
+                return Some(yaw);
+            }
+            self.sought.retain(|sought| sought.edict != n);
+            self.hunt.loses(edict);
+        }
+        self.is_done = true;
+        if let Some(edict) = self.goal.sought() {
+            self.passes_over(edict, view.time);
+        }
+        None
     }
 
     /// It has no way on. It goes back to the foe that it met and left alive that it comes to the
     /// soonest, or, when it has killed one so, looks once more for what that opened (BOT-4.30).
     /// `false` when there is neither.
-    fn goes_back(&mut self, view: &View<'_>, navigator: &mut Navigator, level: Level<'_>) -> bool {
+    fn goes_back(
+        &mut self,
+        view: &View<'_>,
+        weapons: &Weapons,
+        navigator: &mut Navigator,
+        level: Level<'_>,
+    ) -> bool {
         let quarries = self.hunt.quarries();
         let there: Vec<Vec3> = quarries.iter().map(|foe| foe.at).collect();
         let in_sight: Vec<Vec3> = quarries.iter().map(|foe| foe.seen_from).collect();
         let ways = navigator.ways_to(level, &there).into_iter();
         let ways = ways.zip(navigator.ways_to(level, &in_sight));
+        // From where it saw the foe it can only shoot at it.
+        let weapon = weapons.against_foes(view.me, self.purpose.keeps());
+        let shoots = weapon.is_some_and(|weapon| weapon.reach == Reach::Ranged);
         let quarries = quarries.into_iter().zip(ways);
-        let soonest = self
-            .hunt
-            .goes_back(quarries.map(|(foe, (there, in_sight))| (foe, there, in_sight)));
+        let quarries =
+            quarries.map(|(foe, (there, in_sight))| (foe, there, in_sight.filter(|_| shoots)));
+        let soonest = self.hunt.goes_back(quarries);
         self.is_done = false;
         if let Some((foe, length)) = soonest {
             let foe = foe.index();

@@ -8,11 +8,13 @@ use std::collections::BTreeMap;
 use qs_sim::EdictNumber;
 use qs_units::Vec3;
 
-use crate::mind::{View, standing};
+use crate::mind::{View, alive, has_flag, standing};
 
 /// How long, in seconds, a bot goes back to one foe after the other and kills none, before it goes
 /// to none any more.
 const MOST_IN_VAIN: f64 = 300.0;
+/// `FL_ONGROUND` (`WinQuake/server.h`).
+const FL_ONGROUND: u32 = 512;
 
 /// How it is with a foe that a bot has met.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,13 +34,21 @@ enum Approach {
     InSight,
 }
 
+/// Where a foe stood when a bot saw it, and where the bot stood.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Sighting {
+    at: Vec3,
+    from: Vec3,
+}
+
 /// A foe that a bot has met.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Foe {
     state: State,
-    /// Where it stood when the bot last saw it, and where the bot stood then.
-    at: Vec3,
-    seen_from: Vec3,
+    /// Where the bot last saw it.
+    last: Sighting,
+    /// Where the bot first saw it, as it stands there again when the level begins again.
+    first: Sighting,
     approach: Approach,
 }
 
@@ -61,35 +71,40 @@ pub(crate) struct Hunt {
 }
 
 impl Hunt {
-    /// Notes where the foes in `view` are and which are dead or alive again, and says whether one
-    /// died.
+    /// Notes where the foes in `view` are and which are dead, and says whether one died.
     pub(crate) fn look(&mut self, view: &View<'_>) -> bool {
         let find = |n: usize| view.bodies.iter().find(|body| body.number == n);
-        let is_foe = |n: usize| find(n).is_some_and(|body| view.mode.is_foe(view.me, body));
         let mut has_died = false;
         for (n, foe) in &mut self.foes {
-            match (foe.state, is_foe(n.index())) {
-                (State::Alive | State::InVain, false) => {
-                    foe.state = State::Dead;
-                    has_died = true;
-                }
-                // The level has begun again.
-                (State::Dead, true) => foe.state = State::Alive,
-                (State::Alive | State::InVain, true) | (State::Dead, false) => {}
+            if foe.state != State::Dead && !find(n.index()).is_some_and(alive) {
+                foe.state = State::Dead;
+                has_died = true;
             }
         }
-        let seen_from = standing(view.me);
+        let here = standing(view.me);
+        let is_in_the_air = !has_flag(view.me, FL_ONGROUND) && view.me.waterlevel <= 0.0;
         for body in view.seen.iter().filter_map(|&n| find(n)) {
-            let at = standing(body);
-            let foe = self.foes.entry(EdictNumber::new(body.number));
-            let foe = foe.or_insert(Foe {
+            let met = Sighting {
+                at: standing(body),
+                from: here,
+            };
+            let begins = Foe {
                 state: State::Alive,
-                at,
-                seen_from,
+                last: met,
+                first: met,
                 approach: Approach::There,
-            });
-            foe.at = at;
-            foe.seen_from = seen_from;
+            };
+            let foe = self.foes.entry(EdictNumber::new(body.number));
+            let foe = foe.or_insert(begins);
+            if foe.state == State::Dead {
+                // The game has given a dead one's edict to another.
+                *foe = begins;
+            }
+            foe.last.at = met.at;
+            // It could not stand in the air to fight from there.
+            if !is_in_the_air {
+                foe.last.from = here;
+            }
         }
         has_died
     }
@@ -114,9 +129,14 @@ impl Hunt {
     pub(crate) fn way_to(&self, edict: EdictNumber) -> Option<Vec3> {
         let foe = self.foes.get(&edict).filter(|_| !self.is_over())?;
         (foe.state == State::Alive).then_some(match foe.approach {
-            Approach::There => foe.at,
-            Approach::InSight => foe.seen_from,
+            Approach::There => foe.last.at,
+            Approach::InSight => foe.last.from,
         })
+    }
+
+    /// Where the bot last saw the foe `edict`.
+    pub(crate) fn last_seen(&self, edict: EdictNumber) -> Option<Vec3> {
+        self.foes.get(&edict).map(|foe| foe.last.at)
     }
 
     /// The foes that the bot could go back to.
@@ -125,8 +145,8 @@ impl Hunt {
         foes.filter(|(_, foe)| foe.state == State::Alive)
             .map(|(&edict, foe)| Quarry {
                 edict,
-                at: foe.at,
-                seen_from: foe.seen_from,
+                at: foe.last.at,
+                seen_from: foe.last.from,
             })
             .collect()
     }
@@ -159,13 +179,12 @@ impl Hunt {
         }
     }
 
-    /// The bot begins again, and may go back to each foe that is alive.
-    pub(crate) fn begins_anew(&mut self) {
+    /// The game has begun the level again, and put each foe back where it was.
+    pub(crate) fn level_begins_again(&mut self) {
         self.in_vain = 0.0;
         for foe in self.foes.values_mut() {
-            if foe.state == State::InVain {
-                foe.state = State::Alive;
-            }
+            foe.state = State::Alive;
+            foe.last = foe.first;
         }
     }
 

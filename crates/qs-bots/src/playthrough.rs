@@ -193,6 +193,7 @@ impl Playthrough {
                 let now = world.time();
                 world = begun.clone();
                 world.set_time(now);
+                mind.level_begins_again();
             } else if has_left_level(&world, progs, id, asked.as_ref()) {
                 ending = Ending::Left;
                 break;

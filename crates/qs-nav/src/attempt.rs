@@ -12,7 +12,7 @@ mod tests;
 use qs_sim::{ClientId, STEP_HEIGHT, UserCmd};
 use qs_units::Vec3;
 
-use crate::areas::PlaceId;
+use crate::areas::{PlaceId, STANDS_OVER};
 use crate::moves::{Lands, Move, Travel};
 use crate::player::{AirSteering, Player, SAME_SPEED};
 use crate::scene::Scene;
@@ -284,7 +284,7 @@ impl Attempt {
             && me.on_ground
             // What carries it is no floor of the level's.
             && me.carried_by.is_none()
-            && scene.is_over_a_drop(me.at_next_command(), STEP_HEIGHT)
+            && scene.is_over_a_drop(me.at_next_command(), STANDS_OVER)
         {
             Footing::Edge
         } else {
