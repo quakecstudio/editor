@@ -321,6 +321,18 @@ opens them.
   QuakeWorld's server reads its settings once, when the level spawns (QW-7.3), and keeps a gravity
   scale and a top speed for each client (QW-11.4). There the numbers are what the server keeps, and
   not a setting changed since.
+- **BOT-4.30** A way on may open only once some foes are dead, as a gate of a generated level does
+  with a `trigger_counter`. So a bot that is in a level to leave it, or to see all of it, keeps in
+  mind where it last saw each foe that it met and that is not dead. When it finds no way on from where
+  it is, it goes back to the foe whose way is the shortest of those that it knows (NAV-6.9), and
+  fights it from there. It leaves off that foe in any of these cases:
+  - the foe is dead;
+  - the bot came to where it last saw the foe, and does not see it;
+  - the bot finds no way there and does not see the foe, or has gone for it for longer than a minute:
+    it does not go back to that one again.
+
+  When it knows a way to none that is left, and has killed one so, it tries again what it has tried
+  (NAV-6.5). Only then has it no way on (BOT-4.28).
 
 ## BOT-5 Aim
 
@@ -370,8 +382,8 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
   - Once the foe is within 128 units across, twice the reach, and a step, 18, up or down, it runs
     straight at it from where it looks in place of walking its route.
 
-  A bot that is in a level to leave it, or to see all of it, chases no foe. It strikes at those in its
-  reach as it goes.
+  A bot that is in a level to leave it, or to see all of it, chases no foe but one that it goes back to
+  (BOT-4.30). It strikes at those in its reach as it goes.
 
   With a weapon that strikes from afar, or with no foe, it chooses its goals as BOT-4.25 says; with
   no level to go about in it stands (BOT-7.2).

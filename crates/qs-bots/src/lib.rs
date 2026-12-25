@@ -15,6 +15,7 @@ mod aim;
 mod fight;
 mod goals;
 mod menu;
+mod met;
 mod mind;
 mod playthrough;
 mod rng;

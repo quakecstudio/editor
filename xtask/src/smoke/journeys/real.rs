@@ -7,7 +7,7 @@
 //!   the next level, e1m2, follows. Then e1m1 is played with no cheat, which is only reported.
 //! - Quake, coop on e1m1 with a bot: the bot moves.
 //! - The rerelease's mission pack and add-on, through `game.play_installed`: hip1m1 and mg1's
-//!   start load, draw, and take play with no error.
+//!   start load, draw, and take play with no error. An install without them does not run them.
 //! - QuakeWorld, deathmatch on dm3 with three bots: a frag is scored within five minutes.
 //! - Hexen II, uHexen2's progs built by our compiler: demo1 with each class, which loads as
 //!   that class and takes play that reaches a door.
@@ -122,18 +122,23 @@ fn quake(run: &mut Run, surface: &mut dyn Surface, _project: &Path) {
         surface,
         coop,
     );
-    let Some((install, _)) = run.install(Game::Quake) else {
+    let Some(install) = run.install(Game::Quake).map(|(dir, _)| dir.to_path_buf()) else {
         return;
     };
-    let install = install.display().to_string();
     for (folder, map) in [("hipnotic", "hip1m1"), ("mg1", "start")] {
-        case(
-            run,
-            Journey::Real,
-            &format!("quake {folder} {map}"),
-            surface,
-            |surface| installed(surface, &install, folder, map),
-        );
+        let name = format!("quake {folder} {map}");
+        if !install.join(folder).is_dir() {
+            run.not_run(
+                Journey::Real,
+                &name,
+                format!("no {folder} in the install: give the rerelease's, --game quake=<dir>"),
+            );
+            continue;
+        }
+        let install = install.display().to_string();
+        case(run, Journey::Real, &name, surface, |surface| {
+            installed(surface, &install, folder, map)
+        });
     }
 }
 

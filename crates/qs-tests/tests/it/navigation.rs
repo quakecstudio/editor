@@ -153,6 +153,30 @@ void() monster_guard = {
     self.think = goes_away;
     self.nextthink = 50;
 };
+void() is_caught = {
+    local entity player;
+    player = find(world, classname, \"player\");
+    if (time > 200)
+    if (player.origin_x < self.origin_x + 60)
+    if (player.origin_y > self.origin_y - 60) {
+        self.health = 0;
+        opens_door();
+        goes_away();
+        return;
+    }
+    self.think = is_caught;
+    self.nextthink = time + 0.1;
+};
+void() monster_shy = {
+    self.solid = 3;
+    self.health = 100;
+    self.takedamage = 2;
+    self.flags = 32;
+    setsize(self, '-16 -16 -24', '16 16 32');
+    setorigin(self, self.origin);
+    self.think = is_caught;
+    self.nextthink = 1;
+};
 void() is_tried_ajar = {
     if (self.origin_z > -1)
         return;
@@ -433,7 +457,7 @@ void() shoots = {
     if (self.items & 4096)
         far = 64;
     traceline(self.origin + '0 0 16', self.origin + '0 0 16' + v_forward * far, 0, self);
-    if (trace_ent.takedamage) {
+    if (trace_ent.takedamage && trace_ent.classname != \"monster_shy\") {
         trace_ent.takedamage = 0;
         if (trace_ent.classname == \"func_shutter\") {
             self = trace_ent;

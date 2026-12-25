@@ -9,13 +9,15 @@ use qc_vm::convert::{double_to_float, float_to_int};
 use qs_nav::{Goal as To, Level, Navigator, Reach, Step};
 use qs_sim::collision::Collision;
 use qs_sim::{
-    Body, BotSkill, ClientId, GameBody, PLAYER_FEET, STEP_HEIGHT, UserCmd, World, WorldError,
+    Body, BotSkill, ClientId, EdictNumber, GameBody, PLAYER_FEET, STEP_HEIGHT, UserCmd, World,
+    WorldError,
 };
 use qs_units::Vec3;
 
 use crate::aim::{angle_between, angles_to};
 use crate::fight::Fight;
 use crate::goals::{HELD_WEAPON, choose, follow_need};
+use crate::met::MetFoes;
 use crate::rng::BotRng;
 use crate::weapons::{Keeps, Weapons};
 
@@ -171,7 +173,8 @@ enum Goal {
     Item(usize),
     /// The friend of this edict.
     Friend(usize),
-    /// The foe of this edict, which it chases with a blade in hand (BOT-6.4).
+    /// The foe of this edict, which it chases with a blade in hand (BOT-6.4), or goes back to as it
+    /// knows no way on (BOT-4.30).
     Foe(usize),
     /// What it has not seen of the level.
     LookAbout,
@@ -255,6 +258,10 @@ pub struct Mind {
     has_no_way_on: bool,
     /// The foe it last chose its goal for, with or without a way to it (BOT-6.4).
     chased: Option<usize>,
+    /// The foes that it has met and not killed, when it is to leave the level or to see all of it.
+    met: MetFoes,
+    /// Whether it has killed one that it went back to and not looked since for what that opened.
+    has_slain: bool,
 }
 
 /// How far apart `a` and `b` are across, and up or down.
@@ -306,6 +313,8 @@ impl Mind {
             is_done: false,
             has_no_way_on: false,
             chased: None,
+            met: MetFoes::default(),
+            has_slain: false,
         }
     }
 
@@ -365,6 +374,8 @@ impl Mind {
     pub(crate) fn enters_level(&mut self) {
         self.navigator = None;
         self.sought.clear();
+        self.met.clear();
+        self.has_slain = false;
         self.begins_anew();
     }
 
@@ -399,6 +410,9 @@ impl Mind {
                 .on_the_way(view, weapons, &mut self.rng, still, None);
         };
         self.fight.pick_foe(view);
+        if self.purpose != Purpose::Play {
+            self.met.look(view);
+        }
         let to = self.heads_for(view, weapons, &mut Ways::Known(level, &mut navigator));
         let foe = self.fight.chased(view, weapons);
         let foe = foe.filter(|foe| self.goal == Goal::Foe(foe.number) && is_close(me, foe));
@@ -516,6 +530,13 @@ impl Mind {
         let step = view.steps(weapons, navigator, to, level);
         self.has_no_way_on =
             self.purpose != Purpose::Play && to == self.purpose.looks_for() && step == Step::NoWay;
+        if self.has_no_way_on && self.goes_back(view, navigator, level) {
+            self.has_no_way_on = false;
+            return UserCmd {
+                angles: view.me.v_angle,
+                ..UserCmd::default()
+            };
+        }
         if self.has_no_way_on {
             // The `kill` that this asks for has it begin again at once, with no death that it sees.
             self.dies();
@@ -528,9 +549,22 @@ impl Mind {
         let going = match step {
             Step::Go(going) => going,
             Step::Arrived | Step::NoWay => {
-                self.is_done = true;
-                if let Some(edict) = self.goal.sought() {
-                    self.passes_over(edict, view.time);
+                match self.goal {
+                    // It fights the foe from where it is, until it has gone for it too long.
+                    Goal::Foe(n)
+                        if self.met.last_seen(EdictNumber::new(n)).is_some()
+                            && view.seen.contains(&n) => {}
+                    Goal::Foe(n) if step == Step::Arrived => {
+                        self.is_done = true;
+                        self.met.loses(EdictNumber::new(n));
+                        self.passes_over(n, view.time);
+                    }
+                    goal => {
+                        self.is_done = true;
+                        if let Some(edict) = goal.sought() {
+                            self.passes_over(edict, view.time);
+                        }
+                    }
                 }
                 UserCmd {
                     angles: view.me.v_angle,
@@ -541,6 +575,38 @@ impl Mind {
         let target = view.target(navigator);
         self.fight
             .on_the_way(view, weapons, &mut self.rng, going, target)
+    }
+
+    /// It has no way on. It goes back to the foe that it has met and not killed whose way is the
+    /// shortest, or, when it has killed one so, looks once more for what that opened (BOT-4.30).
+    /// `false` when there is neither.
+    fn goes_back(&mut self, view: &View<'_>, navigator: &mut Navigator, level: Level<'_>) -> bool {
+        let foes = self.met.all();
+        let points: Vec<Vec3> = foes.iter().map(|&(_, at)| at).collect();
+        let ways = foes.iter().zip(navigator.ways_to(level, &points));
+        let nearest = ways
+            .filter_map(|(&(foe, _), way)| Some((foe, way?)))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        self.is_done = false;
+        if let Some((foe, _)) = nearest {
+            let foe = foe.index();
+            self.goal = Goal::Foe(foe);
+            self.chased = Some(foe);
+            self.chosen_at = view.time;
+            self.goes_for(foe, GOES_AT_MOST);
+            return true;
+        }
+        let has_slain = std::mem::take(&mut self.has_slain);
+        if has_slain {
+            navigator.tries_again();
+        }
+        has_slain
+    }
+
+    /// Where it goes for `foe`: where it last saw it, when it goes back to it (BOT-4.30).
+    fn place_of(&self, foe: &Body) -> Vec3 {
+        let last_seen = self.met.last_seen(EdictNumber::new(foe.number));
+        last_seen.unwrap_or_else(|| standing(foe))
     }
 
     /// Where it goes this frame, with a way to each point as long as `long` says.
@@ -590,6 +656,7 @@ impl Mind {
 
     /// It passes over what `edict` is from now on, twice as long as the last time (BOT-4.26).
     fn passes_over(&mut self, edict: usize, now: f64) {
+        self.met.gives_up(EdictNumber::new(edict));
         if let Some(sought) = self.sought.iter_mut().find(|sought| sought.edict == edict) {
             sought.spent = 0.0;
             sought.most = 0.0;
@@ -603,9 +670,8 @@ impl Mind {
         sought.any(|sought| sought.edict == edict && now < sought.until)
     }
 
-    /// It goes for `edict`, whose way is so long.
-    fn goes_for(&mut self, edict: usize, length: f32) {
-        let most = (GOES_FOR + f64::from(length / GOES_ALONG)).min(GOES_AT_MOST);
+    /// It goes for `edict`, for `most` seconds at most.
+    fn goes_for(&mut self, edict: usize, most: f64) {
         if let Some(sought) = self.sought.iter_mut().find(|sought| sought.edict == edict) {
             sought.most = sought.most.max(most);
         } else {
@@ -642,7 +708,10 @@ impl Mind {
         }
         let chased = match self.purpose {
             Purpose::Play => self.fight.chased(view, weapons).map(|foe| foe.number),
-            Purpose::Leave | Purpose::SeeAll => None,
+            Purpose::Leave | Purpose::SeeAll => match self.goal {
+                Goal::Foe(n) => self.met.last_seen(EdictNumber::new(n)).map(|_| n),
+                Goal::Item(_) | Goal::Friend(_) | Goal::LookAbout | Goal::Wander(_) => None,
+            },
         };
         let chased = chased.filter(|&foe| !self.is_passed_over(foe, view.time));
         let find = |n: usize| view.bodies.iter().find(|body| body.number == n);
@@ -661,6 +730,7 @@ impl Mind {
         };
         if let Some(edict) = self.goal.sought().filter(|_| is_got) {
             self.sought.retain(|sought| sought.edict != edict);
+            self.has_slain |= self.purpose != Purpose::Play && matches!(self.goal, Goal::Foe(_));
         }
         // One that only looks about may have seen something to go to.
         let is_idle = self.is_done || matches!(self.goal, Goal::LookAbout | Goal::Wander(_));
@@ -673,9 +743,8 @@ impl Mind {
         }
         match self.goal {
             Goal::Item(n) => find(n).map_or(To::Anywhere, |item| To::Place(taken_from(item))),
-            Goal::Friend(n) | Goal::Foe(n) => {
-                find(n).map_or(To::Anywhere, |body| To::Place(standing(body)))
-            }
+            Goal::Friend(n) => find(n).map_or(To::Anywhere, |body| To::Place(standing(body))),
+            Goal::Foe(n) => find(n).map_or(To::Anywhere, |foe| To::Place(self.place_of(foe))),
             Goal::LookAbout => self.purpose.looks_for(),
             Goal::Wander(at) => To::Place(at),
         }
@@ -693,7 +762,7 @@ impl Mind {
         // Each goal with its need, a foe's over all others, and where it is.
         let mut goals: Vec<(Goal, f32, Vec3)> = Vec::new();
         let foe = view.bodies.iter().find(|body| Some(body.number) == chased);
-        goals.extend(foe.map(|foe| (Goal::Foe(foe.number), f32::INFINITY, standing(foe))));
+        goals.extend(foe.map(|foe| (Goal::Foe(foe.number), f32::INFINITY, self.place_of(foe))));
         let least = match self.purpose {
             Purpose::Play => 0.0,
             Purpose::Leave | Purpose::SeeAll => HELD_WEAPON,
@@ -723,7 +792,8 @@ impl Mind {
         {
             let length = weighed.get(best).and_then(|&(_, length)| length);
             if let Some(edict) = goal.sought() {
-                self.goes_for(edict, length.unwrap_or(0.0));
+                let along = f64::from(length.unwrap_or(0.0) / GOES_ALONG);
+                self.goes_for(edict, (GOES_FOR + along).min(GOES_AT_MOST));
             }
             return goal;
         }

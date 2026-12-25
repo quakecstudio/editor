@@ -45,10 +45,15 @@ fn played_in(game: &str, map: &MapFile, most: f64, last: usize) -> (Playthrough,
 
 /// Puts a key at `origin` in `map`.
 fn put_key(map: &mut MapFile, origin: &[u8]) {
-    let mut key = Entity::new();
-    key.set(b"classname", b"item_key").unwrap();
-    key.set(b"origin", origin).unwrap();
-    map.push_entity(key);
+    put_at(map, b"item_key", origin);
+}
+
+/// Puts a `classname` at `origin` in `map`.
+fn put_at(map: &mut MapFile, classname: &[u8], origin: &[u8]) {
+    let mut entity = Entity::new();
+    entity.set(b"classname", classname).unwrap();
+    entity.set(b"origin", origin).unwrap();
+    map.push_entity(entity);
 }
 
 // spec BOT-12.1, BOT-12.4: a player presses the button that opens the door, takes the key on the floor and
@@ -147,6 +152,17 @@ fn a_level_with_no_way_out_is_said_to_have_none() {
     let (found, _) = played(&shut_room(), MOST, 0);
     assert_eq!(found.ending, Ending::NoWayOut);
     assert!(!found.traps.is_empty());
+}
+
+// spec BOT-4.30: a door opens when a monster is dead, which cannot be killed when the player first meets
+// it: with nothing else left, the player goes back to it, and leaves by the door
+#[test]
+fn a_player_goes_back_to_a_foe_that_it_left() {
+    let mut map = shut_room();
+    put_at(&mut map, b"monster_shy", b"-470 90 24");
+    let (found, _) = played(&map, MOST, 0);
+    assert_eq!(found.ending, Ending::Left, "{found:?}");
+    assert_eq!(found.traps, []);
 }
 
 // spec BOT-12.6: in a game that asks for its level again when the player sends `kill`, as id's does in
