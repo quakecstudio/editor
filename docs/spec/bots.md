@@ -327,7 +327,7 @@ opens them.
   finds no way on from where it is, it goes back to the foe alive that it comes to the soonest by the
   ways that it knows (NAV-6.9), and fights it. It goes to where the foe stood. With no way there, as
   to one that flies or stands on a ledge, a bot whose weapon strikes from afar goes to where it stood
-  when it saw the foe. It leaves off that foe in any of these cases:
+  when it saw the foe, unless it was in the air. It leaves off that foe in any of these cases:
   - the foe is dead;
   - the bot came to where it goes for the foe, looked to where that stood, and does not see it: it
     goes back to that one only when it has seen it again;

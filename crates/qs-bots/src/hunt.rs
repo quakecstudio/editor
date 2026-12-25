@@ -107,7 +107,6 @@ impl Hunt {
             }
             foe.last.at = at;
             foe.last.from = from.or(foe.last.from);
-            foe.first.from = foe.first.from.or(from);
         }
         has_died
     }
@@ -178,9 +177,11 @@ impl Hunt {
         }
     }
 
-    /// The bot could not get the foe `edict`, and does not go back to it.
+    /// The bot could not get the foe `edict`, and does not go back to it. One that it lost it still
+    /// goes back to once it sees it again.
     pub(crate) fn gives_up(&mut self, edict: EdictNumber) {
-        if let Some(foe) = self.foes.get_mut(&edict) {
+        let foe = self.foes.get_mut(&edict);
+        if let Some(foe) = foe.filter(|foe| foe.state == State::Alive) {
             foe.state = State::InVain;
         }
     }

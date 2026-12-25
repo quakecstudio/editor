@@ -83,6 +83,8 @@ fn a_foe_given_up_is_left_alone() {
     hunt.level_begins_again();
     assert_eq!(quarries(&hunt), [3], "where it was first");
     hunt.loses(EdictNumber::new(3));
+    // As a bot does with each goal that it is done with.
+    hunt.gives_up(EdictNumber::new(3));
     let _ = looks(&mut hunt, 100.0, &[3]);
     assert_eq!(quarries(&hunt), [3]);
 }
@@ -126,4 +128,11 @@ fn a_foe_is_not_fought_from_the_air() {
     assert_eq!(from(10.0, on_ground), 10.0_f32.to_bits());
     assert_eq!(from(20.0, 0.0), 10.0_f32.to_bits());
     assert_eq!(from(30.0, on_ground), 30.0_f32.to_bits());
+    hunt.level_begins_again();
+    let first = hunt.quarries();
+    assert_eq!(
+        first.first().map(|foe| foe.seen_from),
+        Some(None),
+        "it first saw it from the air"
+    );
 }

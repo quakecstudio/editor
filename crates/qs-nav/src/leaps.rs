@@ -69,7 +69,7 @@ impl Landings {
     ) {
         let past = (edge.at + edge.out * OUT.last().copied().unwrap_or(0.0)).to_f32();
         let over = past.with_z(past.z() + 1.0);
-        let drops = ground.fits(over) && ground.floor_under(over, DROP).is_none();
+        let drops = ground.fits(over) && ground.floor_under(over, DROP + 1.0).is_none();
         if !drops {
             return;
         }
