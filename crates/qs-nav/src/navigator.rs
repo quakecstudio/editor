@@ -500,7 +500,10 @@ impl Navigator {
         let at_it = (nearest - me.at).with_z(0.0);
         let (toward, far) = at_it.normalize();
         let aside = (there - toward * there.dot(toward)).length();
-        let way = if !is_beside || aside >= ASIDE {
+        // Against the wall beside a thing that is flush with it, the wall stops the player.
+        let is_before = |at: Vec3| level.areas.is_open_into(thing.bounds, at);
+        let is_blocked = !is_before(me.at) && is_before(using.at);
+        let way = if !is_beside || aside >= ASIDE || is_blocked {
             there
         } else if far > 0.0 {
             at_it

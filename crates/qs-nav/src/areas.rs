@@ -12,7 +12,7 @@ pub(crate) mod tests;
 use std::sync::{Arc, OnceLock};
 
 use qs_bsp::{Bsp, ClipNode, Plane};
-use qs_sim::Motion;
+use qs_sim::{Motion, STEP_HEIGHT};
 use qs_units::{Bounds, DVec3, Vec3};
 
 use crate::floor::Floor;
@@ -38,6 +38,9 @@ const CORNERS: usize = 3;
 pub(crate) const STANDS_OVER: f32 = 20.0;
 /// How far outside a floor's edge a point is still taken to be over it, in units.
 pub(crate) const EDGE: f64 = 1.0;
+/// How far to the side of a thing's box a player's origin is once the player has run into the thing
+/// by a unit or two: half its own box, less those.
+const INTO: f32 = 14.0;
 /// The most squares along a floor.
 const MOST_SQUARES: u16 = 128;
 /// The most pieces the floors are cut into before the map is refused.
@@ -338,6 +341,17 @@ impl Areas {
     #[must_use]
     pub fn at(&self, point: Vec3) -> Option<AreaId> {
         self.leaf_at(self.head, point)
+    }
+
+    /// Whether a player that runs from `at` straight at a thing in `bounds` is stopped by the thing:
+    /// the world would let it run on into that. Beside a thing that is flush with a wall it is the
+    /// wall that stops the player, and the game never tells the thing. A step is no wall (NAV-6.4).
+    pub(crate) fn is_open_into(&self, bounds: Bounds, at: Vec3) -> bool {
+        let around = Vec3::new(INTO, INTO, 0.0);
+        let into = at.max(bounds.mins() - around).min(bounds.maxs() + around);
+        let over = [OVER, STEP_HEIGHT];
+        let mut points = over.map(|up| into.with_z(at.z() + up)).into_iter();
+        points.any(|point| self.at(point).is_some())
     }
 
     /// The brush model `*model` of the level, `None` for the world and for one it does not have.

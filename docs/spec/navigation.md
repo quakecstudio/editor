@@ -409,8 +409,14 @@ person can find one.
   (NAV-3.10), until it is there or has failed (NAV-4.13). It is there too once it is against a thing
   that it is to touch. Then it runs against the thing for 1.5 seconds, stands on one for 3 and shoots
   at one for 6. Before it shoots it comes to rest, so that it does not slide off a ledge meanwhile. In
-  water it swims up as it shoots, so that it does not sink. It runs straight at the nearest point of
-  the thing. The middle of a wide door may lie so far along it that a player that ran at that would
+  water it swims up as it shoots, so that it does not sink.
+
+  The player runs at a thing from where the thing itself stops it, when there is such a point. Beside
+  a button that is flush with a wall the player's box meets the wall as well. Then the wall may stop
+  the player, and the game never tells the button that it was touched (`SV_Impact` is called with what
+  stopped the player). Such a button that is 48 wide leaves 16 units to press it from, as in id's
+  `e3m3`. A step before the thing is no wall. Of those points the player takes the one nearest to the
+  thing's middle. From there it runs straight at the nearest point of the thing. The middle of a wide door may lie so far along it that a player that ran at that would
   slide by the door and never touch it. It stops sooner when an item is touched or gone, when a thing
   shot at takes no more damage, or when the thing moves. A thing that it ran against or shot at, and
   that moves, it waits for until that is at rest, for a second at most. A button of id's uses its
@@ -619,6 +625,7 @@ of these:
 | `areas::CORNERS` | `3` | worked out from: a triangle | The corners of the least piece of a plane that has an area |
 | `areas::STANDS_OVER` | `20.0` | worked out from: a step, 18, and a little | How far down a player that stands on a floor may be above it, as on a step's edge |
 | `areas::EDGE` | `1.0` | chosen | How far outside a floor's edge a point is still taken to be over it, in units |
+| `areas::INTO` | `14.0` | worked out from: half a player's box, 16, less 2 | How far to the side of a thing's box a player's origin is once the player has run into the thing by a unit or two (NAV-6.4) |
 | `areas::MOST_SQUARES` | `128` | chosen | The most squares along a floor |
 | `areas::MOST_PIECES` | `4000000` | chosen | The most pieces the floors are cut into before the map is refused |
 | `moves::JUMP_RISE` | `45.0` | worked out from: 270 a second under id's gravity, 800 | How high a ledge a player jumps onto: what `JUMP_SPEED` under id's gravity rises, 45.6, less what the game's frames take off it |
@@ -751,7 +758,7 @@ of these:
 | `ground::UNDER` | `32.0` | worked out from: the top of a player's box | How far under and over a thing's box a player's origin is as it touches it |
 | `ground::OVER_BOX` | `24.0` | worked out from: the bottom of a player's box | as the one above |
 | `memory::STRIKES` | `60.0` | worked out from: `W_FireAxe`, `weapons.qc` | How far under a thing's box a player's origin is as it strikes it from beside it: the 64 units that `W_FireAxe` reaches, less what the thing is off to the side, from 16 over the origin |
-| `ground::APART` | `12.0` | chosen | How far apart the points round a thing that a player may touch it from are |
+| `ground::APART` | `[12.0, 4.0]` | chosen; the second worked out from: a button 36 wide less a player's width, 32 | How far apart the points round a thing that a player may touch it from are. The second is for a thing that the first finds no point to press it from (NAV-6.4) |
 | `ground::POINTS` | `24` | chosen | The most of those points along one side |
 | `memory::SQUARE` | `64.0` | chosen | The side of the squares that a player goes over a level by |
 | `things::PRESSES` | `1.5` | chosen | How long, in seconds, a player runs at a thing to touch it, and stands on one to be taken along |

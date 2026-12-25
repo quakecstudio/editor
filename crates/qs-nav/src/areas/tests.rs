@@ -12,9 +12,10 @@
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_sim::collision::HullSet;
-use qs_units::{Axis, DBounds, DVec3, Vec3};
+use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use super::{Areas, CONTENTS_SOLID, Floor, NavError};
+use crate::ground::{Ground, UNDER};
 
 /// Half a room's length and width, its height, and how thick its walls are.
 const LONG: f64 = 256.0;
@@ -255,4 +256,40 @@ fn a_map_whose_clipnodes_are_no_tree_is_refused() {
     let mut past = read();
     past.clipnodes[head].children = [i32::MAX; 2];
     assert_eq!(Areas::of(&past).unwrap_err(), NavError::BadNode);
+}
+
+// spec NAV-6.4: a button flush with a wall is pressed from where it stops the player, not the wall,
+// though that is no more than 4 units wide
+#[test]
+fn a_button_flush_with_a_wall_is_pressed_from_before_its_middle() {
+    for half in [18.0_f32, 20.0, 24.0, 40.0] {
+        // A niche in the face of a wall at y 0, with the button in it up to that face.
+        let wide = f64::from(half);
+        let areas = areas(vec![
+            slab(-LONG, LONG, 0.0),
+            cuboid([-LONG, 0.0, 0.0], [-wide, 32.0, 128.0]),
+            cuboid([wide, 0.0, 0.0], [LONG, 32.0, 128.0]),
+            cuboid([-wide, 24.0, 0.0], [wide, 32.0, 128.0]),
+        ]);
+        let button = Bounds::new(Vec3::new(-half, 0.0, 16.0), Vec3::new(half, 24.0, 64.0));
+        let before = |x: f32| areas.is_open_into(button, Vec3::new(x, -17.0, STANDS));
+        let free = half - 16.0;
+        assert!(before(0.0) && before(1.0 - free) && before(free - 1.0));
+        assert!(!before(-free - 1.0) && !before(free + 1.0), "{half}");
+
+        let from = Ground::new(&areas, Vec::new()).touched_from(button, UNDER);
+        let is_before = |at: &Vec3| at.x().abs() <= free;
+        assert!(!from.is_empty() && from.values().all(is_before), "{half}");
+    }
+}
+
+// spec NAV-6.4: the step up to a door is no wall, so the door is pressed from before the step
+#[test]
+fn a_door_over_a_step_is_pressed_from_before_the_step() {
+    let areas = areas(vec![
+        slab(-LONG, LONG, 0.0),
+        cuboid([-LONG, 0.0, 0.0], [LONG, 32.0, 16.0]),
+    ]);
+    let door = Bounds::new(Vec3::new(-32.0, 1.0, 16.0), Vec3::new(32.0, 9.0, 128.0));
+    assert!(areas.is_open_into(door, Vec3::new(0.0, -17.0, STANDS)));
 }
