@@ -2271,6 +2271,25 @@ fn a_walk_to_a_shot_button_goes_where_it_is_shot_from() {
     }
 }
 
+// spec NAV-6.4, AGPLAY-4.33: a walk to a place behind a wall shoots at the button that it sees on its way,
+// and fires at nothing with no button there, in each game
+#[test]
+fn a_walk_shoots_at_a_button_on_its_way() {
+    let button = cuboid([-216.0, 120.0, 200.0], [-184.0, 128.0, 232.0]);
+    let button = entity("func_button", &[("health", "1")], vec![button]);
+    for spec in COURSES {
+        let game = spec.game;
+        for (more, fires) in [(vec![button.clone()], true), (Vec::new(), false)] {
+            let mut host = on_map(spec, "behind", &halved(more));
+            let mut fired = false;
+            walked_with(&mut host, &json!({ "point": [256.0, 0.0, 24.0] }), |host| {
+                fired |= host.float("button0") > 0.0;
+            });
+            assert_eq!(fired, fires, "{game:?}");
+        }
+    }
+}
+
 // spec NAV-4.13, NAV-6.13: a walk stuck at a door that shut again before it came there plans its route
 // again from where the player is, back by the trigger and through, in each game
 #[test]

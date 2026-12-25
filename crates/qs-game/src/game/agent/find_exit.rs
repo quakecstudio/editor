@@ -77,7 +77,7 @@ impl Game {
 
     /// The player's next move from its mind (AGPLAY-6.3), or the end that it has no way out from where it is.
     fn steer_to_exit(&mut self, progs: &Progs<'_>) -> Option<WalkEnd> {
-        self.with_mind(progs, |_, _| ())?;
+        self.with_mind(progs, |_, _, _| ())?;
         let mut mind = self.agent.mind.take()?;
         let command = self
             .bots

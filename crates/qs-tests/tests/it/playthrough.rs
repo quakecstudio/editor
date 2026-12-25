@@ -24,7 +24,12 @@ const MOST: f64 = 1200.0;
 
 /// The playthrough of `map` for at most `most` seconds, and the edicts of its last `last` entities.
 fn played(map: &MapFile, most: f64, last: usize) -> (Playthrough, Vec<EdictNumber>) {
-    let progs_bytes = progs_of(GAME);
+    played_in(GAME, map, most, last)
+}
+
+/// [`played`] with the QuakeC `game`.
+fn played_in(game: &str, map: &MapFile, most: f64, last: usize) -> (Playthrough, Vec<EdictNumber>) {
+    let progs_bytes = progs_of(game);
     let progs = Progs::read(&progs_bytes).unwrap();
     let bytes = compiled(map);
     let bsp = Bsp::read(&bytes, BspLoader::default()).unwrap();
@@ -142,6 +147,21 @@ fn a_level_with_no_way_out_is_said_to_have_none() {
     let (found, _) = played(&shut_room(), MOST, 0);
     assert_eq!(found.ending, Ending::NoWayOut);
     assert!(!found.traps.is_empty());
+}
+
+// spec BOT-12.6: in a game that asks for its level again when the player sends `kill`, as id's does in
+// single player, that is no way out: the player goes on with what it knows, in the level as it was
+#[test]
+fn a_level_that_begins_again_is_not_left() {
+    let kill = "void() ClientKill = { PutClientInServer(); };";
+    assert!(GAME.contains(kill));
+    let restarts = "void(string s) localcmd = #46;
+void() ClientKill = { localcmd(\"restart\\n\"); };";
+    let game = GAME.replace(kill, restarts);
+    // A pit, and no exit.
+    let map = room_map(&[([0.0, 512.0], -200.0)], None);
+    let (found, _) = played_in(&game, &map, MOST, 0);
+    assert_eq!(found.ending, Ending::NoWayOut);
 }
 
 // spec BOT-12.1: the playthrough ends when its time is over

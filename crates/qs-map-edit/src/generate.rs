@@ -191,9 +191,10 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
         several shapes on several floors, joined by passages, stairs and doors, from a start to an \
         exit. It has loops, a balcony dropped from, locks (keys, a button, an arena), a secret \
         room, lights, monsters split by skill, and weapons. It is textured from the game's own \
-        levels, and has no trap a player cannot leave. A seed whose level shows more faces at \
+        levels. A seed whose level shows more faces at \
         once than the game's own levels do gives way to the seeds after it. One seed gives one \
-        level. map.playability checks that a level can be finished.";
+        level. map.playability plays a level, and says whether it can be finished and \
+        where a player is trapped.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = GenerateParams;
     type Output = MapGenerated;

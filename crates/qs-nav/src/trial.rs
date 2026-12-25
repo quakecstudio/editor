@@ -6,7 +6,7 @@
 //! Implements NAV-3.6 and NAV-3.7.
 
 use qc_progs::Progs;
-use qs_sim::{ClientId, EdictNumber, QcValue, World};
+use qs_sim::{ClientId, EdictNumber, HostCommand, QcValue, World};
 use qs_units::Vec3;
 
 use crate::attempt::{Attempt, RUN};
@@ -178,7 +178,8 @@ impl Trial {
         };
         let moved = me.at - self.me.at;
         self.me = me;
-        if has_left_level(&mut self.copy, progs, self.id) {
+        let asked = self.copy.take_host_command();
+        if has_left_level(&self.copy, progs, self.id, asked.as_ref()) {
             return Some(Outcome::LevelEnd);
         }
         let is_sent_now = moved.with_z(0.0).length() > SENT;
@@ -222,13 +223,29 @@ pub enum Outcome {
     Untried,
 }
 
-/// Whether client `id` has left the level: another is to load, or the intermission holds the
-/// player, as id's `execute_changelevel` does ("`other.movetype = MOVETYPE_NONE;`", "`other.solid =
-/// SOLID_NOT;`").
-pub fn has_left_level(world: &mut World, progs: &Progs<'_>, id: ClientId) -> bool {
+/// Whether client `id` is out of the level that `world` runs, when the game has just asked its host
+/// for `asked`: the intermission holds it, as id's `execute_changelevel` does ("`other.movetype =
+/// MOVETYPE_NONE;`", "`other.solid = SOLID_NOT;`"), or another level is to load. A level asked for
+/// again, as single player does when the player dies (PHYS-10.6), is not left.
+#[must_use]
+pub fn has_left_level(
+    world: &World,
+    progs: &Progs<'_>,
+    id: ClientId,
+    asked: Option<&HostCommand>,
+) -> bool {
     let (edicts, me) = (Edicts::of(world, progs), EdictNumber::new(id.edict()));
     let is_held = edicts.is_zero(me, "movetype") && edicts.is_zero(me, "solid");
-    is_held || world.take_host_command().is_some()
+    let loads_another = asked.is_some_and(|asked| match asked {
+        HostCommand::Changelevel { .. }
+        | HostCommand::Changelevel2 { .. }
+        | HostCommand::Map(_) => true,
+        HostCommand::Restart(_)
+        | HostCommand::Save(_)
+        | HostCommand::Load(_)
+        | HostCommand::Quit => false,
+    });
+    is_held || loads_another
 }
 
 impl Move {

@@ -6,7 +6,7 @@
 //! Implements AGPLAY-4.
 
 use qc_progs::Progs;
-use qs_bots::Mind;
+use qs_bots::{Mind, Mode, View};
 use qs_bridge::{Foes, Id, RpcError, ViewTurn};
 use qs_client::Client;
 use qs_nav::{Areas, Goal as To, Level, Step};
@@ -18,7 +18,7 @@ use super::digest::float;
 use super::until::box_distance;
 use super::view;
 use super::{Advance, AdvanceEnd, Course, Waiting, frames_asked, refused};
-use crate::game::{Game, f64_to_f32};
+use crate::game::{Game, STEP_FRAME, f64_to_f32};
 
 /// How far from a brush entity that opens when shot a place it is shot from may be,
 /// `AGPLAY_SHOT_REACH` (AGPLAY-4.36): as far as id's bullets go, "`traceline (src, src +
@@ -520,7 +520,7 @@ impl Game {
         let goes_on = left_off.is_some_and(|before| before.is_same(asked.to));
         let begun = self.with_progs(|game, progs| {
             if !goes_on {
-                game.with_mind(progs, |mind, level| mind.tries_again(level));
+                game.with_mind(progs, |mind, _, level| mind.tries_again(level));
             }
             game.walk_frame(progs, client, 0, 1)
         });
@@ -752,15 +752,26 @@ impl Game {
         if let Some(walking) = self.walking() {
             walking.stand = Some(stand);
         }
-        self.with_mind(progs, |mind, level| mind.goes(level, To::Place(stand.at)))
-            .unwrap_or(Step::NoWay)
+        let step = self.with_mind(progs, |mind, weapons, level| {
+            let view = View {
+                me,
+                bodies,
+                collision: level.world.collision(),
+                seen: &[],
+                mode: Mode::of(level.world),
+                time,
+                frametime: STEP_FRAME,
+            };
+            mind.goes(&view, weapons, level, To::Place(stand.at))
+        });
+        step.unwrap_or(Step::NoWay)
     }
 
     /// Where the player stands to be at `to`: of the points that nothing is in the way from, the one that
     /// it comes to soonest (AGPLAY-4.34). `None` when there is none.
     fn stands_for(&mut self, progs: &Progs<'_>, to: Goal, me: &Body) -> Option<Vec3> {
         let here = qs_bots::standing(me);
-        let mut points = self.with_mind(progs, |mind, level| {
+        let mut points = self.with_mind(progs, |mind, _, level| {
             mind.looks(level);
             to.points(mind, level, here)
         })?;
@@ -771,7 +782,7 @@ impl Game {
                     false
                 })
         });
-        self.with_mind(progs, |mind, level| mind.nearest(level, here, &points))?
+        self.with_mind(progs, |mind, _, level| mind.nearest(level, here, &points))?
     }
 
     /// The move of the player's mind that the walk is made by, or `None` when it makes none.

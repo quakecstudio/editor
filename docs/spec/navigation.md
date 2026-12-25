@@ -119,7 +119,7 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   move, or where it ended. It ends when the player was sent more than 60 units in a frame and has
   landed, when the level ended, when the player stood still for more than 40 frames, or after 160 frames
   and as many as a jump is in the air. The game it was copied from does not change. No one is sent
-  datagrams from the copy, as no one plays it: that takes a third of a frame. A player sent in the first
+  datagrams from the copy, as no one plays it: that takes a third of a frame. No breakpoint stops it. A player sent in the first
   frame was put in something solid, as a shut door, and is back where it was before (PHYS-8.7): the move
   was not tried. A trial goes at the pace of the player's own client. QuakeWorld's client sends its
   commands in packets, so there the player's next command begins some frames later and lasts longer than

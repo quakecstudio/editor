@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_progs::{Game as GameKind, Progs};
-use qs_bots::{Mind, Purpose};
+use qs_bots::{Mind, Purpose, Weapons};
 use qs_bridge::{
     ErrorCode, Id, Look, MOST_ADVANCE_FRAMES, PlayerButton, PlayerInput, RpcError, Until, ViewTurn,
 };
@@ -423,7 +423,7 @@ impl Game {
     fn with_mind<T>(
         &mut self,
         progs: &Progs<'_>,
-        act: impl FnOnce(&mut Mind, Level<'_>) -> T,
+        act: impl FnOnce(&mut Mind, &Weapons, Level<'_>) -> T,
     ) -> Option<T> {
         let areas = self.bots.areas()?;
         let mind = self.agent.mind.get_or_insert_with(|| {
@@ -436,7 +436,7 @@ impl Game {
             progs,
             id: ClientId::FIRST,
         };
-        Some(act(mind, level))
+        Some(act(mind, self.bots.weapons(), level))
     }
 
     /// Whether an `advance` runs frames on the stopped clock (AGPLAY-1.5).
@@ -610,7 +610,7 @@ impl Game {
         let looked = self.with_progs(|game, progs| {
             game.mark_visited(progs);
             if game.advancing() {
-                game.with_mind(progs, |mind, level| mind.looks(level));
+                game.with_mind(progs, |mind, _, level| mind.looks(level));
             }
         });
         if let Err(error) = looked {

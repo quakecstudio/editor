@@ -93,6 +93,20 @@ fn a_run_root_links_the_install_and_the_mod() {
     assert_eq!(Flavour::Rerelease.dir_name(), "rerelease");
 }
 
+// spec AGPLAY-6.5: a request that finds the player's way waits AGPLAY_WAYS_WAIT times as long as
+// another; a client set to wait for nothing waits for nothing on either
+#[test]
+fn a_request_that_finds_a_way_waits_longer() {
+    let mut client = Client::over(std::io::empty(), std::io::sink());
+    let usual = client.waits_for("advance");
+    assert_eq!(usual, Duration::from_secs(30));
+    for method in ["state", "goto", "find_exit"] {
+        assert_eq!(client.waits_for(method), usual * 20, "{method}");
+    }
+    client.answer_within(Duration::ZERO);
+    assert_eq!(client.waits_for("goto"), Duration::ZERO);
+}
+
 // ADR-0008: the rerelease's run root links QuakeEX.kpf on macOS and Linux, and passes it with
 // -kpf on Windows, where a junction cannot link a file
 #[test]

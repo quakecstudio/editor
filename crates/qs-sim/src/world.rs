@@ -1211,12 +1211,13 @@ impl World {
         self.builtins.messages.game = game;
     }
 
-    /// A copy of the game to try moves in (NAV-3.6): its clients are sent no datagrams, and one of
-    /// QuakeWorld's outside the world moves by [`World::set_command`] too.
+    /// A copy of the game to try moves in (NAV-3.6): its clients are sent no datagrams, one of
+    /// QuakeWorld's outside the world moves by [`World::set_command`] too, and no breakpoint stops it.
     #[must_use]
     pub fn copy_to_try(&self) -> Self {
         let mut copy = self.clone();
         copy.builtins.messages.listeners = Listeners::Gone;
+        copy.set_debugger(None);
         let clock = self.builtins.mock.engine().clock;
         for slot in copy.builtins.messages.clients.iter_mut() {
             let last = match slot.lifecycle() {
@@ -2059,6 +2060,12 @@ impl World {
     #[must_use]
     pub fn time(&self) -> f64 {
         self.builtins.mock.engine().clock
+    }
+
+    /// Moves the server's time on to `time` with no frame run, as for a level that begins again while
+    /// its player goes on (BOT-12.6). What was to think before then thinks in the next frame.
+    pub fn set_time(&mut self, time: f64) {
+        self.builtins.mock.engine_mut().clock = time;
     }
 
     /// The string the progs last set for light style `style` with `lightstyle`, if any

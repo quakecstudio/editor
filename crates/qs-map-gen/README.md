@@ -2,7 +2,8 @@
 
 Makes a random playable level from a seed (L-48, L-74): `Request::generate` gives a `.map`
 on several floors with a start, an exit, loops, locks and what opens them, a secret, lights,
-monsters and weapons, and no trap a player cannot leave. One seed gives one level.
+monsters and weapons. One seed gives one level. Its rules leave no trap a player cannot get out of. What
+proves it is a bot that plays the level: `map.playability`, and generated levels in the tests.
 
 - **The plan** (`layout`): rooms on a grid of columns, each on a storey 128 apart, joined into
   a path from the start to the exit. The path hooks back onto an atrium's balcony, a place

@@ -1619,9 +1619,15 @@ impl SimCall<'_, '_, '_> {
             if !slot.is_active() {
                 continue;
             }
-            let is_sent =
-                slot.kind == SlotKind::Local && self.sim.messages.listeners == Listeners::Here;
-            let is_driven = slot.is_spawned() && !is_sent;
+            let is_listening = self.sim.messages.listeners == Listeners::Here;
+            let is_sent = slot.kind == SlotKind::Local && is_listening;
+            let is_driven = slot.is_spawned()
+                && match slot.kind {
+                    SlotKind::Local => !is_listening,
+                    SlotKind::HostBot => true,
+                    // Its mod turns it (BUILTIN-18.45).
+                    SlotKind::Bot => false,
+                };
             // NET-7.3: a bot is sent no datagram.
             if slot.is_spawned() && is_sent {
                 let datagram = self.client_datagram(id)?;

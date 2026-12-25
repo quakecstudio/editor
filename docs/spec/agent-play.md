@@ -415,6 +415,8 @@ checkpoint keeps the whole game to go back to.
 | `AGPLAY_MOST_CONDITIONS` | 16 | this design: more than an agent waits on at once, and few enough to check every frame |
 | `AGPLAY_MOST_CHECKPOINTS` | 32 | this design: a copy holds a whole world; enough for an agent's places on a level and the levels before it |
 | `AGPLAY_NAME_BYTES` | 64 | this design: a name an agent writes, not a document |
+- **AGPLAY-3.12** A `map/swap` (BRIDGE-4.14) drops all the copies, as a `reload` does (AGPLAY-3.8). The
+  player's mind and the bots' in a copy know the places of the build that the copy was made in.
 
 ## AGPLAY-4 Walking to a place
 
@@ -763,6 +765,7 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
 | `AGPLAY_SURFACE_REACH` | 8 | this design: a line that stops on the face itself, which a solid face's texture does, still sees it |
 | `AGPLAY_AIM_SEARCH` | 4 | this design: two of a Quake move's byte steps of 360/256 degrees, and one for the whole degree an angle is cut to first, so the nearest of the steps either side is among them |
 | `AGPLAY_GUN_HEIGHT` | 16 | the rerelease's `weapons.qc`: `launch_spike (self.origin + '0 0 16', dir);`, the height its nails and rockets leave from |
+| `AGPLAY_WAYS_WAIT` | 20 | this design: ten minutes of the client's 30 seconds, for a debug build (AGPLAY-6.5) |
 
 ## AGPLAY-6 A bot's mind looks for the exit
 
@@ -797,3 +800,6 @@ its mind to the player, so that a level can be shown to have a way out that a pl
 - **AGPLAY-6.4** What the mind knows of the level is kept from one `find_exit` to the next. A
   checkpoint keeps it and its restore puts it back (AGPLAY-3.5, AGPLAY-3.6). It is forgotten when a
   level loads.
+- **AGPLAY-6.5** The bridge client waits `AGPLAY_WAYS_WAIT` times as long for the answer to `state`,
+  `goto` and `find_exit` as for the answer to another request. The first of them on a level cuts it into
+  its areas (NAV-1). The frames of a walk or a search also try moves in copies of the game (NAV-3.6).

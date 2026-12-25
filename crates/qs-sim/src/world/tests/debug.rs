@@ -84,6 +84,25 @@ fn replay(run: &mut Running, snapshot: &World) -> Option<Stop> {
     }
 }
 
+// spec NAV-3.6: a breakpoint does not stop a copy to try moves in, and still stops the game itself
+#[test]
+fn a_breakpoint_does_not_stop_a_copy_to_try() {
+    let (mut run, lines) = ticking();
+    let progs_bytes = run.progs.clone();
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let health = resolve(&progs, &lines, "t.qc", line_of("self.health = 2")).unwrap();
+    run.world
+        .debugger_mut()
+        .unwrap()
+        .set_breakpoint(health, BreakpointEdit::Set);
+    let mut copy = run.world.copy_to_try();
+    for _ in 0..5 {
+        copy.frame(&progs, 0.1).unwrap();
+    }
+    assert_eq!(copy.float(2, "health"), 2.0);
+    until_stopped(&mut run);
+}
+
 // spec WORLD-9.4: a breakpoint at a file and line is the first statement on that line of a
 // function in that file; a line with none resolves to nothing
 // spec WORLD-9.6: a frame stops before the breakpoint's statement, nothing of it run

@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use qc_progs::Progs;
 use qs_bsp::Bsp;
 use qs_nav::has_left_level;
-use qs_sim::{Body, BotSkill, ClientId, EdictNumber, World, WorldError};
+use qs_sim::{Body, BotSkill, ClientId, EdictNumber, HostCommand, World, WorldError};
 use qs_units::Vec3;
 
 use crate::mind::{has_flag, standing};
@@ -142,6 +142,7 @@ impl Playthrough {
                 .map(|body| EdictNumber::new(body.number))
                 .collect()
         };
+        let begun = world.clone();
         let there = edicts(&world);
         let seed = crate::DEFAULT_SEED.wrapping_add(run);
         let mut mind = Mind::new(id, BotSkill::Hard, seed).with_purpose(Purpose::SeeAll);
@@ -186,7 +187,13 @@ impl Playthrough {
             drop(world.take_messages(id));
             drop(world.take_sounds());
             self.seconds = before + world.time();
-            if has_left_level(&mut world, progs, id) {
+            let asked = world.take_host_command();
+            if let Some(HostCommand::Restart(_)) = asked {
+                self.met.extend(there.difference(&edicts(&world)));
+                let now = world.time();
+                world = begun.clone();
+                world.set_time(now);
+            } else if has_left_level(&world, progs, id, asked.as_ref()) {
                 ending = Ending::Left;
                 break;
             }

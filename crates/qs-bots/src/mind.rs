@@ -134,6 +134,26 @@ impl<'a> View<'a> {
         double_to_float(self.frametime)
     }
 
+    /// The next step of `navigator`'s player to come to `to` in `level`, which may shoot at things
+    /// from afar when the best of its `weapons` strikes there.
+    fn steps(
+        &self,
+        weapons: &Weapons,
+        navigator: &mut Navigator,
+        to: To,
+        level: Level<'_>,
+    ) -> Step {
+        let best = weapons.best(self.me);
+        navigator.set_reach(best.map_or(Reach::Ranged, |weapon| weapon.reach));
+        navigator.step(level, to)
+    }
+
+    /// The thing that `navigator`'s player is to shoot at now, if any (NAV-6.4).
+    fn target(&self, navigator: &Navigator) -> Option<&'a Body> {
+        let thing = navigator.target()?;
+        self.bodies.iter().find(|body| body.number == thing.index())
+    }
+
     /// The nearest other client that is alive (BOT-3.1).
     fn nearest_friend(&self) -> Option<&'a Body> {
         let me = self.me;
@@ -425,13 +445,19 @@ impl Mind {
 
     /// What the player that it plays does this frame to come to `to` in `level`, with no thought
     /// for the foes that it meets (AGPLAY-4.33).
-    pub fn goes(&mut self, level: Level<'_>, to: To) -> Step {
+    pub fn goes(&mut self, view: &View<'_>, weapons: &Weapons, level: Level<'_>, to: To) -> Step {
         let Some(mut navigator) = self.takes_navigator(level) else {
             return Step::NoWay;
         };
-        let step = navigator.step(level, to);
+        let step = view.steps(weapons, &mut navigator, to, level);
+        let target = view.target(&navigator);
         self.navigator = Some(navigator);
-        step
+        match (step, target) {
+            (Step::Go(going), Some(target)) => {
+                Step::Go(self.fight.shoots_at(view, weapons, going, target))
+            }
+            (step, _) => step,
+        }
     }
 
     /// Which of `points` the player that it plays comes to soonest in `level` by the ways that it
@@ -487,9 +513,7 @@ impl Mind {
             return self.respawn(view.me);
         }
         self.pressed = false;
-        let best = weapons.best(view.me);
-        navigator.set_reach(best.map_or(Reach::Ranged, |weapon| weapon.reach));
-        let step = navigator.step(level, to);
+        let step = view.steps(weapons, navigator, to, level);
         self.has_no_way_on =
             self.purpose != Purpose::Play && to == self.purpose.looks_for() && step == Step::NoWay;
         if self.has_no_way_on {
@@ -514,11 +538,7 @@ impl Mind {
                 }
             }
         };
-        let target = navigator.target();
-        let target = target.and_then(|thing| {
-            let mut bodies = view.bodies.iter();
-            bodies.find(|body| body.number == thing.index())
-        });
+        let target = view.target(navigator);
         self.fight
             .on_the_way(view, weapons, &mut self.rng, going, target)
     }

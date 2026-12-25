@@ -155,6 +155,14 @@ const PUMP_WAIT: Duration = Duration::from_millis(1);
 /// How long [`Client::request`] waits for its response.
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 
+/// The requests that find the player's way: the first of them on a level cuts it into its areas,
+/// and the frames of the last two try moves in copies of the game (AGPLAY-6.5).
+const FIND_WAYS: [&str; 3] = ["state", "goto", "find_exit"];
+
+/// How many times [`ANSWER_WITHIN`] a request of [`FIND_WAYS`] waits, `AGPLAY_WAYS_WAIT`: ten
+/// minutes, as a debug build is many times slower than a release build (AGPLAY-6.5).
+const WAYS_WAIT: u32 = 20;
+
 /// The entity an edit or a removal names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntityTarget {
@@ -357,6 +365,16 @@ impl Client {
         }
     }
 
+    /// How long it waits for the answer to `method` (AGPLAY-6.5).
+    #[must_use]
+    pub fn waits_for(&self, method: &str) -> Duration {
+        if FIND_WAYS.contains(&method) {
+            self.answer_within.saturating_mul(WAYS_WAIT)
+        } else {
+            self.answer_within
+        }
+    }
+
     /// Waits `within` for each answer from now on instead of the default, as a test of a host
     /// that does not answer waits for none.
     pub const fn answer_within(&mut self, within: Duration) {
@@ -442,7 +460,7 @@ impl Client {
             params,
         };
         write_frame(&mut self.write, &message.to_bytes()).map_err(ClientError::Io)?;
-        let deadline = deadline_after(self.answer_within);
+        let deadline = deadline_after(self.waits_for(method));
         loop {
             let message = match self.next_message(deadline) {
                 Ok(Some(message)) => message,
@@ -906,8 +924,9 @@ impl Client {
         self.request("restore", json!({ "name": name }))
     }
 
-    /// `goto` (AGPLAY-4): the player walked to `to` as a bot walks, meeting foes as `foes` says, for at most `frames` host frames, the host's own most
-    /// when `None`; the frames run, how the walk ended, the server's time and the state digest.
+    /// `goto` (AGPLAY-4): the player walked to `to` as a bot walks, meeting foes as `foes` says,
+    /// for at most `frames` host frames, the host's own most when `None`; the frames run, how the
+    /// walk ended, the server's time and the state digest.
     ///
     /// # Errors
     ///
@@ -933,9 +952,9 @@ impl Client {
         self.request("goto", params)
     }
 
-    /// `find_exit` (AGPLAY-6): the player played by a bot's mind that looks for the level's exit, for at
-    /// most `frames` host frames, the host's own most when `None`; the frames run, how it ended, the
-    /// server's time and the state digest.
+    /// `find_exit` (AGPLAY-6): the player played by a bot's mind that looks for the level's exit,
+    /// for at most `frames` host frames, the host's own most when `None`; the frames run, how it
+    /// ended, the server's time and the state digest.
     ///
     /// # Errors
     ///

@@ -162,6 +162,43 @@ impl Fight {
         }
     }
 
+    /// `going` with the view on `target`, a thing that is no foe, and shots at it once the view is
+    /// there (NAV-6.4).
+    pub(crate) fn shoots_at(
+        &mut self,
+        view: &View<'_>,
+        weapons: &Weapons,
+        going: UserCmd,
+        target: &Body,
+    ) -> UserCmd {
+        // It takes its time over what does not move, and does not miss.
+        let gun = view.me.origin + Vec3::new(0.0, 0.0, GUN);
+        let strikes = weapons.in_hand(view.me).map(|weapon| weapon.reach) == Some(Reach::Melee);
+        let point = if strikes {
+            let inside = Vec3::splat(INSIDE);
+            gun.max(target.abs.mins() + inside)
+                .min(target.abs.maxs() - inside)
+        } else {
+            middle(target)
+        };
+        let want = angles_to(gun, point).map(sent);
+        let [pitch, yaw] = self.turns(view, want);
+        let mut cmd = looking(going, [pitch, yaw, 0.0]);
+        let far = (point - gun).length();
+        let holds = weapons.against_thing(view.me, far);
+        self.acts(view, weapons, holds, None, &mut cmd);
+        // One that bursts it puts away first, when it has another (BOT-6.6).
+        let in_hand = weapons.in_hand(view.me);
+        let may_fire = in_hand.is_none_or(|weapon| weapon.blast < far || holds == Some(weapon));
+        if may_fire
+            && angle_between(yaw, want[1]).abs() < ON_TARGET
+            && angle_between(pitch, want[0]).abs() < ON_TARGET
+        {
+            cmd.buttons |= ATTACK;
+        }
+        cmd
+    }
+
     /// `going` with the foes `view` sees fought on the way: the view is on the foe, and the speeds
     /// take the bot where `going` does. One that swims up looks where it goes, by which the QuakeC
     /// finds the rim that it climbs over (`CheckWaterJump`). While it stands to shoot at `target`,
@@ -176,32 +213,7 @@ impl Fight {
     ) -> UserCmd {
         self.pick_foe(view);
         if let Some(target) = target {
-            // It takes its time over what does not move, and does not miss.
-            let gun = view.me.origin + Vec3::new(0.0, 0.0, GUN);
-            let strikes = weapons.in_hand(view.me).map(|weapon| weapon.reach) == Some(Reach::Melee);
-            let point = if strikes {
-                let inside = Vec3::splat(INSIDE);
-                gun.max(target.abs.mins() + inside)
-                    .min(target.abs.maxs() - inside)
-            } else {
-                middle(target)
-            };
-            let want = angles_to(gun, point).map(sent);
-            let [pitch, yaw] = self.turns(view, want);
-            let mut cmd = looking(going, [pitch, yaw, 0.0]);
-            let far = (point - gun).length();
-            let holds = weapons.against_thing(view.me, far);
-            self.acts(view, weapons, holds, None, &mut cmd);
-            // One that bursts it puts away first, when it has another (BOT-6.6).
-            let in_hand = weapons.in_hand(view.me);
-            let may_fire = in_hand.is_none_or(|weapon| weapon.blast < far || holds == Some(weapon));
-            if may_fire
-                && angle_between(yaw, want[1]).abs() < ON_TARGET
-                && angle_between(pitch, want[0]).abs() < ON_TARGET
-            {
-                cmd.buttons |= ATTACK;
-            }
-            return cmd;
+            return self.shoots_at(view, weapons, going, target);
         }
         let aim = self.aim_at(view, rng);
         let mut cmd = match aim {

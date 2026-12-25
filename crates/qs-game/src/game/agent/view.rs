@@ -519,7 +519,7 @@ impl Game {
             tracing::warn!(error = %error.message, "the player has no view of the level's places");
             return Value::Null;
         }
-        let on_things = self.with_mind(progs, |mind, level| {
+        let on_things = self.with_mind(progs, |mind, _, level| {
             mind.looks(level);
             let navigator = mind.navigator();
             navigator.map_or_default(|navigator| navigator.places_on_things(level).collect())

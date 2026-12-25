@@ -552,6 +552,9 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
 - **BOT-12.5** A foe may drive the player into an exit before the player has seen all of the level. The
   player then plays the level from its start once more, three times at most. What it came to counts
   from all of the runs. The playthrough says whether the player has seen all that it can come to.
+- **BOT-12.6** In single player the game asks for its level again when the player dies or sends `kill`
+  (PHYS-10.6). That is not a way out. The level begins again as it was at first, and the server's time
+  goes on. The player still knows what it has seen.
 
 ### Constants
 
