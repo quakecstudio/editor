@@ -349,8 +349,11 @@ can find one.
   uses it in the way of now, and still knows whether it has tried it and whether it did something.
 - **NAV-6.4** A thing is used from the places that a player touches it from. The tops of other things that
   move are among them. The player runs against a thing for 1.5 seconds, stands on one for 3 and shoots
-  at one for 6, besides the time that it takes to run there over the floor. It stops sooner when the
-  thing moves, when an item is touched or gone, or when a thing shot at takes no more damage.
+  at one for 6, besides the time that it takes to run there over the floor. It stops sooner when
+  an item is touched or gone, when a thing shot at takes no more damage, or when the thing moves. A thing
+  that it ran against or shot at, and that moves, it waits for until that is at rest, for a second at
+  most. A button of id's uses its targets only once it is all the way in (`button_wait`, `buttons.qc`). So
+  a player that stands on a lift is still there when the button sends the lift up.
 - **NAV-6.5** A thing may do nothing when the player uses it, as a door that wants a key. When another thing
   has worked for the first time since, the player goes back to each that did nothing. So it does when
   it has an item more, as a key that stays where it lies in a game of several players. It does not go
@@ -416,7 +419,8 @@ can find one.
   afar it would be shut again before the player is there. A thing may have set off by chance just as the player
   used another. When the player has used that other one twice in a row and the thing has not set off, the
   other one is no longer taken to move it. Twice, as a button may still be in the first time. A move that fails for the third time is given
-  up all the same (NAV-4.3). Quake III's bots go back to what opens a door that blocks them
+  up all the same (NAV-4.3): the player goes to use nothing more for it. It is in its routes again when the
+  player uses the thing for another reason and the door opens or the lift rises. Quake III's bots go back to what opens a door that blocks them
   (`BotAIBlocked` and `BotGetActivateGoal`, `code/game/ai_dmq3.c`).
   A thing may set off while the player uses nothing, as when the player runs through a trigger that no
   one sees. The player notes where it was then, a little further on the way that it ran, as it had
@@ -445,6 +449,8 @@ can find one.
 - **NAV-6.19** A point that a player is to go to is at a place of the world, or at one of any rest
   of a thing that the player has seen, though the thing is away. It is no place when no player fits
   there.
+- **NAV-6.20** A player may shoot at a thing in vain, as from the far end of another room. It shoots at the
+  thing again once it has seen it from no more than half as far.
 
 ## Constants
 
@@ -605,4 +611,5 @@ of these:
 | `memory::COMES_BACK` | `10.0` | chosen | How long after a thing set off a player waits for it to open a way, in seconds (NAV-6.18) |
 | `memory::FURTHER_IN` | `32.0` | worked out from: a player's width, 32 | How much further on than where a player was as a thing set off it goes to set that off again (NAV-6.13) |
 | `memory::MOVED` | `1.0` | chosen | How far a thing is from where it was seen first when it has moved from there |
+| `navigator::GOES_IN` | `1.0` | chosen | How long, in seconds, a player waits at most for a thing that it has set going to come to rest (NAV-6.4) |
 | `navigator::THERE` | `6.0` | chosen | How near the point that it touches a thing from a player turns to the thing |

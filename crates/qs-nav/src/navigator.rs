@@ -27,6 +27,8 @@ const STANDS: f64 = 3.0;
 const WATCHES: f64 = 30.0;
 /// How long, in seconds, it shoots at a thing.
 const SHOOTS: f64 = 6.0;
+/// How long, in seconds, it waits at most for a thing that it has set going to come to rest.
+const GOES_IN: f64 = 1.0;
 /// How near the point that it touches a thing from a player turns to the thing.
 const THERE: f32 = 6.0;
 
@@ -41,6 +43,8 @@ struct CurrentUse {
     is_there: bool,
     began: f64,
     until: f64,
+    /// When the thing began to move, once it has.
+    set_off: Option<f64>,
 }
 
 /// Where a player goes (NAV-6.8). It looks for the way to a goal that it knows no way to.
@@ -278,6 +282,7 @@ impl Navigator {
                 is_there: false,
                 began: level.world.time(),
                 until: level.world.time() + me.runs_to(at) + lasts,
+                set_off: None,
             });
             return Step::Go(UserCmd::default());
         }
@@ -295,6 +300,7 @@ impl Navigator {
                 is_there: false,
                 began: level.world.time(),
                 until: level.world.time() + me.runs_to(at) + STANDS,
+                set_off: None,
             });
             return Step::Go(UserCmd::default());
         }
@@ -411,23 +417,39 @@ impl Navigator {
                 ..using
             });
         }
-        let moves = level.edicts().is_moving(edict);
+        let now = level.world.time();
+        let is_moving = level.edicts().is_moving(edict);
+        if is_moving && matches!(using.what, Use::Press | Use::Shoot) {
+            // A button sets off what it opens only once it is all the way in (NAV-6.4).
+            let set_off = using.set_off.unwrap_or(now);
+            if now - set_off < GOES_IN {
+                self.using = Some(CurrentUse {
+                    set_off: Some(set_off),
+                    ..using
+                });
+                return Some(me.stops(level.areas));
+            }
+        }
+        let moves = is_moving || using.set_off.is_some();
         let is_touched = using.what == Use::Take && self.memory.is_touched(edict, me);
         if is_over || is_touched || (moves && using.what != Use::Exit) {
             self.memory.used = Some(LastUse {
                 edict,
                 what: using.what,
                 began: using.began,
-                ended: level.world.time(),
+                ended: now,
             });
             if let Some(thing) = self.memory.things.get_mut(&edict) {
                 thing.is_tried = true;
-                thing.used = level.world.time();
+                thing.used = now;
                 // A door that opens each time is news once.
                 let works = !thing.has_worked && (moves || is_done);
                 thing.has_worked |= works;
                 if thing.what == Use::Press && !moves {
                     thing.keys = level.edicts().items(edict);
+                }
+                if thing.what == Use::Shoot && self.memory.reach != Reach::Melee && !works {
+                    thing.miss_from(me.at);
                 }
                 if works {
                     self.memory.learns();

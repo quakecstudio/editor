@@ -125,6 +125,8 @@ pub(crate) struct Usable {
     pub(crate) has_moved: bool,
     /// Whether the player has gone into it for what it touches on the way, though it knew where it leads.
     pub(crate) is_entered: bool,
+    /// From how far the player shot at it last and nothing came of it.
+    pub(crate) missed_from: Option<f32>,
 }
 
 impl Usable {
@@ -142,6 +144,7 @@ impl Usable {
             used: 0.0,
             has_moved: false,
             is_entered: false,
+            missed_from: None,
         }
     }
 
@@ -150,6 +153,42 @@ impl Usable {
         match (self.what, reach) {
             (Use::Shoot, Reach::Melee) => &self.beside,
             _ => &self.from,
+        }
+    }
+
+    /// How far its middle is from `at`.
+    fn distance(&self, at: Vec3) -> f32 {
+        (at - self.bounds.mins().midpoint(self.bounds.maxs())).length()
+    }
+
+    /// Whether `at` is no more than half as far from it as where the player shot at it in vain (NAV-6.20).
+    fn is_much_nearer(&self, at: Vec3) -> bool {
+        self.missed_from
+            .is_some_and(|missed| self.distance(at) <= missed / 2.0)
+    }
+
+    /// The player sees it from `at` on `place`: that is where it shoots at it from there, when it is the
+    /// nearest such point. A player that shot at it in vain does so again from much nearer (NAV-6.20).
+    pub(crate) fn see_from(&mut self, place: PlaceId, at: Vec3) {
+        if self.is_tried && !self.has_worked && self.is_much_nearer(at) {
+            self.from.clear();
+            self.is_tried = false;
+        }
+        let best = self.from.get(&place);
+        if best.is_none_or(|&best| self.distance(at) < self.distance(best)) {
+            self.from.insert(place, at);
+        }
+    }
+
+    /// The player has shot at it from `at` in vain. It does so again at once from where it has seen it from
+    /// much nearer (NAV-6.20).
+    pub(crate) fn miss_from(&mut self, at: Vec3) {
+        self.missed_from = Some(self.distance(at));
+        if self.from.values().any(|&from| self.is_much_nearer(from)) {
+            let mut from = std::mem::take(&mut self.from);
+            from.retain(|_, from| self.is_much_nearer(*from));
+            self.from = from;
+            self.is_tried = false;
         }
     }
 
@@ -211,5 +250,48 @@ impl Usable {
                 self.from.entry(place).or_insert(at);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a failed test"
+    )]
+
+    use super::*;
+
+    // spec NAV-6.20: a player that shot at a thing in vain shoots at it again from half as far, whether it has
+    // seen it from there before or sees it so later, and not from a little nearer
+    #[test]
+    fn a_thing_shot_at_in_vain_is_shot_at_again_from_nearer() {
+        let place = |n| PlaceId::numbered(n).unwrap();
+        let [far, nearer, near] = [400.0, 210.0, 200.0].map(|x| Vec3::new(x, 0.0, 0.0));
+        let missed = |also: Option<Vec3>| {
+            let mut thing = Usable::new(Use::Shoot, Bounds::at(Vec3::ZERO));
+            thing.see_from(place(1), far);
+            if let Some(at) = also {
+                thing.see_from(place(2), at);
+            }
+            thing.is_tried = true;
+            thing.miss_from(far);
+            thing
+        };
+        let mut thing = missed(None);
+        thing.see_from(place(2), nearer);
+        assert!(thing.is_tried);
+        thing.see_from(place(3), near);
+        assert!(!thing.is_tried);
+        assert_eq!(thing.from, BTreeMap::from([(place(3), near)]));
+
+        let thing = missed(Some(near));
+        assert!(!thing.is_tried);
+        assert_eq!(thing.from, BTreeMap::from([(place(2), near)]));
+
+        let mut worked = missed(None);
+        worked.has_worked = true;
+        worked.see_from(place(3), near);
+        assert!(worked.is_tried, "it has nothing more to shoot at");
     }
 }

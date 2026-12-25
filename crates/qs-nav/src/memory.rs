@@ -665,11 +665,7 @@ impl Memory {
                 let ground = Ground::new(scene.areas, Vec::new());
                 thing.beside = ground.touched_from(body.abs, STRIKES);
             }
-            let far = |at: Vec3| (at - middle).length();
-            let best = thing.from.entry(here).or_insert(me);
-            if far(me) < far(*best) {
-                *best = me;
-            }
+            thing.see_from(here, me);
             return;
         }
         let mut thing = Usable::new(what, body.abs);

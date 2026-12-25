@@ -199,10 +199,10 @@ impl Failures {
         failed.any(|failed| failed.until > now && !failed.is_given_up())
     }
 
-    /// Has the moves that `thing` stopped before `opened`, and that are not given up, in routes again.
+    /// Has the moves that `thing` stopped before `opened` in routes again, given up or not.
     pub(crate) fn lets_by(&mut self, thing: EdictNumber, opened: f64) {
         for failed in self.moves.values_mut() {
-            if !failed.is_given_up() && failed.last < opened && failed.is_by(thing) {
+            if failed.last < opened && failed.is_by(thing) {
                 failed.until = failed.until.min(opened);
                 self.to.remove(&failed.to);
             }
@@ -345,20 +345,29 @@ mod tests {
         assert!(!failures.is_waited_for(41.0));
     }
 
-    // spec NAV-4.3: a move given up is in routes again once what stopped it is found to move
+    // spec NAV-4.3, NAV-6.13: a move given up is in routes again once what stopped it is found to move, or
+    // sets off again; when it fails then it is given up at once
     #[test]
     fn a_move_is_taken_up_when_what_stopped_it_moves() {
         let mut failures = Failures::default();
-        for now in [1.0, 20.0, 40.0] {
+        let fail = |failures: &mut Failures, now| {
             failures.add(
                 (MoveId::numbered(3), PlaceId::numbered(1).unwrap()),
                 now,
                 Vec3::ZERO,
                 vec![(EdictNumber::new(5), Hindrance::InTheWay)],
             );
+        };
+        for now in [1.0, 20.0, 40.0] {
+            fail(&mut failures, now);
         }
-        failures.lets_by(EdictNumber::new(5), 50.0);
+        failures.lets_by(EdictNumber::new(5), 30.0);
+        failures.lets_by(EdictNumber::new(6), 50.0);
         failures.may_pass(EdictNumber::new(6));
+        assert!(failures.keep_out(MoveId::numbered(3), 1000.0));
+        failures.lets_by(EdictNumber::new(5), 50.0);
+        assert!(!failures.keep_out(MoveId::numbered(3), 50.0));
+        fail(&mut failures, 51.0);
         assert!(failures.keep_out(MoveId::numbered(3), 1000.0));
         failures.may_pass(EdictNumber::new(5));
         assert!(!failures.keep_out(MoveId::numbered(3), 51.0));

@@ -143,6 +143,14 @@ void() func_ajar = { func_wall(); self.touch = is_tried_ajar; };
 void() func_step = { func_wall(); };
 void() func_brief = { func_wall(); };
 void() func_pressed = { func_wall(); self.touch = opens_door; };
+void() is_in = { self.velocity = '0 0 0'; opens_door(); };
+void() goes_in = {
+    self.touch = does_nothing;
+    self.velocity = '0 0 -10';
+    self.think = is_in;
+    self.nextthink = self.ltime + 0.5;
+};
+void() func_slow_button = { func_wall(); self.touch = goes_in; };
 void() moves_and_opens = { opens_door(); door_opens(); };
 void() func_button = { func_wall(); self.touch = moves_and_opens; };
 void() func_shot = { func_wall(); self.takedamage = 1; self.health = 1; };
@@ -1583,7 +1591,7 @@ fn an_explorer_goes_back_once_to_what_has_opened() {
         [420.0, 127.0, 60.0],
     );
     // Later on it walks all over the room, and so against the panel.
-    for frames in [650, 850] {
+    for frames in [750, 950] {
         assert!(
             explored(&progs, &map, frames, Goal::Exit).has_key,
             "{frames}"
@@ -1635,6 +1643,50 @@ fn an_explorer_runs_far_to_a_button() {
     key.set(b"origin", b"-480 0 32").unwrap();
     map.push_entity(key);
     assert!(explored(&progs, &map, 1440, Goal::Anywhere).has_key);
+}
+
+// spec NAV-6.4: a player that has pressed a button that opens the door only once it is in, half a second later,
+// is still there when it does
+#[test]
+fn an_explorer_waits_until_a_button_is_in() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = shut_room();
+    let button = [-420.0, 110.0, 0.0];
+    put(&mut map, b"func_slow_button", button, [-380.0, 127.0, 60.0]);
+    let id = ClientId::FIRST;
+    let (mut world, areas, _) = played(&progs, &compiled(&map));
+    let mut navigator = Navigator::new(&areas, &Player::of(&world, &progs, id).unwrap());
+    let is_moving = |world: &World, class: &[u8]| {
+        let bodies = world.bodies(&progs);
+        let body = bodies.iter().find(|body| body.classname == class).unwrap();
+        !body.velocity.is_zero()
+    };
+    let mut pressed_at = None;
+    for _ in 0..1440 {
+        let level = Level {
+            areas: &areas,
+            world: &world,
+            progs: &progs,
+            id,
+        };
+        let me = Player::of(&world, &progs, id).unwrap();
+        if pressed_at.is_none() && is_moving(&world, b"func_slow_button") {
+            pressed_at = Some(me.at);
+        }
+        if is_moving(&world, b"func_door") {
+            let moved = (me.at - pressed_at.unwrap()).length();
+            assert!(moved < 32.0, "{moved}");
+            return;
+        }
+        let Step::Go(command) = navigator.step(level, Goal::Exit) else {
+            panic!("no way at {}", world.time());
+        };
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    panic!("the door has not opened");
 }
 
 // spec NAV-6.5, NAV-6.12: a player with a key that stays where it lies goes back to the door with it; it
