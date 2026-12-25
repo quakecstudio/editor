@@ -38,7 +38,7 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   it, in one of the areas over that place, and that the place is on or at most 1 unit outside. Of
   several it is the one the place is farthest inside.
 - **NAV-1.8** A player swims where the point 1 above its feet and the middle of its box are both in
-  water, slime or lava (PHYS-8.4, BOT-2.49), as the world's hull 0 has them, and its box fits. There it
+  water, slime or lava (PHYS-8.4), as the world's hull 0 has them, and its box fits. There it
   goes between points of the liquid, not floors: one in each cube of 48 units on a side in which it
   swims at the cube's middle, or else at a point off that by 16 aside, or by 8, 16 or 23 up or down, or
   by several of these. Two cubes side by side may have places that the player does not swim straight
@@ -226,7 +226,7 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   depends on what it wants there (NAV-6.8):
   - On the way to its goal such a move costs 60 seconds more, so it goes down when nothing else
     leads there.
-  - While it looks for a way out of the level the same holds.
+  - While it looks for a way out of the level, or goes everywhere, the same holds.
   - While it only looks for a way to a point, or for what there is to see, it makes no such move.
 
   Whether there is a way back goes by the moves that the player knows as it asks for the route.
@@ -370,16 +370,19 @@ can find one.
   though the two minutes are over.
 
   When it dies the two minutes begin anew, as it begins again elsewhere.
-- **NAV-6.8** A player has one of three goals:
+- **NAV-6.8** A player has one of four goals:
   - Out of the level. Its goal is then each exit, a `trigger_changelevel`, that it knows.
   - A point on a floor. It comes to the floor and then runs over it to the point.
   - Anywhere, to see what there is.
+  - Everywhere, to see all that there is. It goes about as a player does that looks for the way out: also
+    where it knows no way back from (NAV-4.12), over every part of the floors (NAV-6.6) and to each thing
+    again (NAV-6.7).
 
-  With either of the last two it does not use an exit, and makes no move whose trial ends the level.
-  With the last it has no way once it has seen all that it can and has used each thing once: it does
+  With any of the last three it does not use an exit, and makes no move whose trial ends the level.
+  With the third it has no way once it has seen all that it can and has used each thing once: it does
   neither of what NAV-6.6 and NAV-6.7 say.
   A player on its way to a point stays where it can come back from while it looks for the way
-  (NAV-4.12). It has no way there once it has done all that a player does with the last goal, and
+  (NAV-4.12). It has no way there once it has done all that a player does that goes anywhere, and
   nothing that it waits for may open one (NAV-6.18).
 - **NAV-6.9** A player that has several points to choose from asks how long the way to each is. It first
   looks about, so that one that has just come into a level knows where it stands. A way's

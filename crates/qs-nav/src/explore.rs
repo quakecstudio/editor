@@ -343,6 +343,8 @@ pub enum Goal {
     Place(Vec3),
     /// To what it has not seen or used yet, but not out of the level.
     Anywhere,
+    /// As [`Goal::Anywhere`], and also where the player knows no way back from, as a pit.
+    Everywhere,
 }
 
 /// A player that finds its way through a level it has not seen (NAV-6): each frame, what it does next to
@@ -489,7 +491,7 @@ impl Navigator {
         };
         self.journey.on_level_end(match goal {
             Goal::Exit => LevelEnd::Taken,
-            Goal::Place(_) | Goal::Anywhere => LevelEnd::KeptOut,
+            Goal::Place(_) | Goal::Anywhere | Goal::Everywhere => LevelEnd::KeptOut,
         });
         self.looks(&level, &me);
         let stands = match goal {
@@ -497,7 +499,7 @@ impl Navigator {
                 let place = level.scene(self.journey.rests()).place_ever_at(at);
                 place.map(|place| (place, at))
             }
-            Goal::Exit | Goal::Anywhere => None,
+            Goal::Exit | Goal::Anywhere | Goal::Everywhere => None,
         };
         self.journey.goes_to(stands);
         let was_using = self.using.is_some();
@@ -592,7 +594,7 @@ impl Navigator {
             return Step::Go(command);
         }
         match goal {
-            Goal::Exit => {}
+            Goal::Exit | Goal::Everywhere => {}
             // It has seen what there is, and may only have to wait for a door or a lift.
             Goal::Place(_) if self.waits(now) => return Step::Go(me.stops(level.areas)),
             Goal::Place(_) | Goal::Anywhere => return Step::NoWay,
@@ -769,13 +771,13 @@ impl Known {
         let ends = match goal {
             Goal::Exit => used(&|thing| thing.what == Use::Exit && !thing.is_tried),
             Goal::Place(to) => scene.place_ever_at(to).into_iter().collect(),
-            Goal::Anywhere => BTreeSet::new(),
+            Goal::Anywhere | Goal::Everywhere => BTreeSet::new(),
         };
         let now = scene.world.time();
         let is_end = |there: Stand| {
             let is_kept_off = match goal {
                 Goal::Place(to) => journey.is_kept_from(scene, there, to),
-                Goal::Exit | Goal::Anywhere => false,
+                Goal::Exit | Goal::Anywhere | Goal::Everywhere => false,
             };
             ends.contains(&there.place) && !is_kept_off
         };
@@ -789,7 +791,7 @@ impl Known {
         }
         // It looks for a way to a place only where it can come back from.
         let dares = match goal {
-            Goal::Exit => Dares::NoReturn,
+            Goal::Exit | Goal::Everywhere => Dares::NoReturn,
             Goal::Place(_) | Goal::Anywhere => Dares::Return,
         };
         let first = used(&|thing| thing.is_wanted(goal) && self.comes_first(thing));
@@ -837,7 +839,7 @@ impl Known {
     fn covers_more(&self, goal: Goal, now: f64) -> bool {
         match goal {
             _ if self.back_to.is_some() => true,
-            Goal::Exit => true,
+            Goal::Exit | Goal::Everywhere => true,
             Goal::Place(_) => !self.has_set_off_since(now - COMES_BACK),
             Goal::Anywhere => false,
         }

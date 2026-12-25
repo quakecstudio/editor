@@ -27,7 +27,7 @@ pub(crate) const MAP_BUILD_ROOM: &str = "map.build_room";
 /// The id of `map.build_passage`.
 pub(crate) const MAP_BUILD_PASSAGE: &str = "map.build_passage";
 
-/// The key of a Hexen II door that names the puzzle piece it needs (BOT-2.17).
+/// The key of a Hexen II door that names the puzzle piece it needs (`check_puzzle_pieces`).
 const PUZZLE_PIECE: &str = "puzzle_piece_1";
 
 /// The shape of a room to build.

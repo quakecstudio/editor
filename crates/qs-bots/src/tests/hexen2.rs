@@ -5,8 +5,6 @@
 #![expect(
     clippy::unwrap_used,
     clippy::as_conversions,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
     clippy::cast_precision_loss,
     reason = "test code: a failed unwrap is a failed test, and a class number is a small integer"
 )]

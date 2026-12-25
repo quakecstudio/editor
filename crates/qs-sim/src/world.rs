@@ -207,8 +207,6 @@ pub struct World {
     /// The map's entities waiting to spawn, from [`World::prepare`] until
     /// [`World::spawn_map`] (WORLD-9.7).
     pending_spawn: Option<PendingSpawn>,
-    /// What the map's spawn frees by the settings, kept for the bots' graph (BOT-2.4).
-    inhibit: Inhibit,
     /// The entity text the map spawned from: the lump's, or the `.ent` file's (BSP-19.1).
     map_text: Vec<u8>,
     /// QuakeSpasm's `sv_protocol`, which the console's `sv_protocol` sets and the next map
@@ -895,7 +893,6 @@ impl World {
             map_entities: map_entities::MapEntities::default(),
             pending_spawn: None,
             // Set below, from the settings, before the world is returned.
-            inhibit: Inhibit::QuakeWorld,
             map_text: Vec::new(),
             protocol,
             reconnect: Reconnect::NotDue,
@@ -1093,7 +1090,6 @@ impl World {
             }
             Game::Quake | Game::Hexen2 => {}
         }
-        world.inhibit = inhibit;
         world.pending_spawn = Some(PendingSpawn {
             entities: entities.to_vec(),
             inhibit,
@@ -2203,13 +2199,6 @@ impl World {
     #[must_use]
     pub fn game(&self) -> Game {
         self.machine.edicts().layout().game()
-    }
-
-    /// What the map's spawn frees by the game's settings (EDICT-8.4, QW-7.2, H2-13.8), which the
-    /// bots' graph keeps to (BOT-2.4).
-    #[must_use]
-    pub const fn inhibit(&self) -> Inhibit {
-        self.inhibit
     }
 
     /// The format of the map it runs, which every other BSP of its level is read in (H2-10.1).

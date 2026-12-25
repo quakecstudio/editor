@@ -319,7 +319,7 @@
                     "type": "boolean"
                   },
                   "hurts": {
-                    "description": "Whether a player standing there is in slime or lava (BOT-2.4)",
+                    "description": "Whether a player standing there is in slime or lava",
                     "type": "boolean"
                   }
                 },

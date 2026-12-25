@@ -40,11 +40,11 @@ source is a `.map` file, except the `orig/` and `test/` folders of id's vault.
 - **Faces in view** count, for each leaf a player reaches, the faces of that leaf and of every
   leaf its PVS holds. The count is an upper bound on what `r_speeds` reports there. Up to 400
   leaves of each level are counted. A level with no graph has no count.
-- **Rooms and passages** come from the playability graph: the places a player reaches, 16
-  units apart, from the start on normal skill. Each place has a clearance, its distance to the
+- **Rooms and passages** come from the level's floors (NAV-1): points of them 16 units
+  apart, joined to the start by a player's moves and by teleporters. Each place has a clearance, its distance to the
   nearest wall. A shape of rock under 192 units across both ways, such as a pillar, does not
   count as a wall. A place is in a room when a disc 192 across, standing wholly on its floor,
-  covers it. Otherwise it is narrow. The graph starts from the level's `info_player_start`
+  covers it. Otherwise it is narrow. It starts from the level's `info_player_start`
   alone, so an area only a deathmatch spawn stands in is left out.
   - A room is a group of at least 32 room places that touch.
   - A passage is a group of at least 8 narrow places that touch, at least twice as long as it

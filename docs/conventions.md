@@ -630,8 +630,7 @@ that something outside the code reads:
 - A struct that mirrors a file: qs-bsp's `Node`, `Leaf`, `Model` and their `Disk` forms.
 - A struct that mirrors the VM's fields: qc-builtins' and qs-differential's `ModelBounds`.
 - A command's parameters or result whose JSON names `min` and `max`: qs-map-edit's
-  `BrushCreateParams` and `BrushShapeParams`, qs-workbench's `CompileRegion::Box`, and
-  qs-map-gen's `TrapRegion` in `map.playability`'s answer.
+  `BrushCreateParams` and `BrushShapeParams`, and qs-workbench's `CompileRegion::Box`.
 
 A `Bounds` is written to JSON as `[mins, maxs]`, the same as a `[Vec3; 2]`.
 

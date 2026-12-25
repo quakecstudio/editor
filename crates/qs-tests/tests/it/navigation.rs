@@ -26,7 +26,7 @@ use crate::shape_stairs::{FRAME, progs_of};
 
 /// A player that jumps as id's `PlayerJump` does: on the ground, with the button let go since; and out of
 /// the water as id's `CheckWaterJump` (`client.qc`) has it, before a wall it can see over.
-const GAME: &str = "\
+pub(crate) const GAME: &str = "\
 void(entity e, vector o) setorigin = #2;
 void(entity e, string m) setmodel = #3;
 void(entity e, vector min, vector max) setsize = #4;
@@ -251,6 +251,8 @@ void() trigger_teleport = { becomes_trigger(sends); };
 void() blows = { if (other.classname == \"player\") other.velocity = '120 0 300'; };
 void() trigger_push = { becomes_trigger(blows); };
 void() lifts = { if (other.classname == \"player\") other.velocity = '0 0 300'; };
+void() stings = { if (!(other.flags & 64)) other.deadflag = 2; };
+void() trigger_sting = { becomes_trigger(stings); };
 void() trigger_wind = { self.classname = \"trigger_push\"; becomes_trigger(lifts); };
 void() info_teleport_destination = {};
 void() goes_about = {
@@ -469,7 +471,7 @@ fn cuboid(min: [f64; 3], max: [f64; 3], texture: &str) -> Brush {
 
 /// The map of [`room`], with a `func_wall` across the room from x 200 to 216 in it, from the south wall
 /// to `wall`: the areas, cut from the world alone, have nothing there.
-fn room_map(east: &[([f64; 2], f64)], wall: Option<f64>) -> MapFile {
+pub(crate) fn room_map(east: &[([f64; 2], f64)], wall: Option<f64>) -> MapFile {
     let mut file = MapFile::parse(
         b"{\n\"classname\" \"worldspawn\"\n}\n\
           {\n\"classname\" \"info_player_start\"\n\"origin\" \"-400 0 32\"\n}\n",
@@ -501,7 +503,7 @@ fn room_map(east: &[([f64; 2], f64)], wall: Option<f64>) -> MapFile {
     file
 }
 
-fn compiled(file: &MapFile) -> Vec<u8> {
+pub(crate) fn compiled(file: &MapFile) -> Vec<u8> {
     let compiled = qs_map_bsp::Compiler::default().compile(&file.to_bytes(), None);
     compiled.unwrap().bsp
 }
@@ -1330,7 +1332,7 @@ fn explored(progs: &Progs<'_>, map: &MapFile, frames: u32, goal: Goal) -> Explor
 }
 
 /// Puts an entity of `class` with the brush from `min` to `max` in `map`.
-fn put(map: &mut MapFile, class: &[u8], min: [f64; 3], max: [f64; 3]) {
+pub(crate) fn put(map: &mut MapFile, class: &[u8], min: [f64; 3], max: [f64; 3]) {
     let mut entity = Entity::new();
     entity.set(b"classname", class).unwrap();
     entity
@@ -1355,7 +1357,7 @@ fn put(map: &mut MapFile, class: &[u8], min: [f64; 3], max: [f64; 3]) {
 }
 
 /// A room with a door across it at x 0 that something opens, and the way out at its far end.
-fn shut_room() -> MapFile {
+pub(crate) fn shut_room() -> MapFile {
     let mut map = room_map(&[([0.0, 40.0], 0.0), ([40.0, 512.0], 8.0)], None);
     put(
         &mut map,
@@ -2112,7 +2114,7 @@ fn trapped_at(
                 id,
             }),
         );
-        if mind.is_trapped() || health <= 0.0 {
+        if mind.has_no_way_on() || health <= 0.0 {
             return Some(world.time() - began);
         }
         world.set_command(id, command);

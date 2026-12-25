@@ -1,28 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `map.playability` (L-77, MAP-36): whether the open map can be finished, checked by
-//! `qs_map_gen::playable` on the BSP `map.compile` compiles it to, or the BSP it was opened from:
-//! the exit reached from the player start, each key, weapon, item and secret never reached,
-//! each place a player cannot leave, and each entity the check could not judge, named by its
-//! place in the open map. The findings join `map.issues` until the map changes.
+//! `map.playability` (L-77, MAP-36): whether the open map can be finished, found out by a bot that plays
+//! it (BOT-12) with the project's own QuakeC, compiled in memory, in the BSP `map.compile` compiles it
+//! to, or the BSP it was opened from. It answers whether the player left the level, each key, weapon,
+//! item and secret that it never came to, and each point it found no way out from, the entities named
+//! by their places in the open map. The findings join `map.issues` until the map changes.
 
-use qs_units::DVec3;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use qs_bsp::{Bsp, BspFormat, BspLoader};
+use qs_bots::{Ending, Playthrough, Seen};
+use qs_bsp::BspFormat;
 use qs_commands::{Command, NoParams, Outcome, Precondition, RegisterError, Registry};
 use qs_map::{Entity, MapFile};
 use qs_map_edit::{EntityIndex, EntityProblem, MapGame as _, MapSource};
+use qs_sim::{EdictNumber, MapPlace};
+use qs_units::{DVec3, Vec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub use qs_map_gen::playable::{
-    ExitReach, Ground, JUMP, LEAP, Moves, NotJudged, PlayError, Playability, Skill, Sought,
-    TrapRegion, Unreached,
-};
-
 use crate::map_compile::COMPILE_DIALECT;
+use crate::map_filter::{GameMode, MapSpawn, Skill};
 use crate::preview::HasPreview;
 use crate::{Workbench, WorkbenchError};
 
@@ -31,9 +30,111 @@ pub const MAP_PLAYABILITY: &str = "map.playability";
 /// The id of `map.playability_found`.
 pub const MAP_PLAYABILITY_FOUND: &str = "map.playability_found";
 
+/// How long the player plays at most, in seconds of the game.
+const MOST_PLAYED: f64 = 1800.0;
+
+/// The class of an exit.
+const EXIT: &str = "trigger_changelevel";
+
+/// The issue of a place that a player cannot leave.
+const TRAP: &str = "a player finds no way out of the level from here";
+
 /// The issue of a map whose exit is not reached.
 const NO_EXIT: &str = "no exit (trigger_changelevel) is reached from the player start: the \
     map cannot be finished";
+
+/// What became of the player that looked for an exit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExitReach {
+    /// It left the level.
+    Reached,
+    /// It found no way out.
+    NotReached,
+    /// It was still looking when its time was over.
+    OutOfTime,
+    /// The map has no exit at that skill.
+    NoExit,
+}
+
+/// How much of a level the player has seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SeenLevel {
+    /// All that it can come to.
+    All,
+    /// A part, so what it never came to is not told.
+    Part,
+}
+
+/// What a player looks for in a level, besides its exit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Sought {
+    /// A key (`item_key1`, `item_key2`), or a Hexen II `puzzle_piece`.
+    Key,
+    /// A weapon (`weapon_*`).
+    Weapon,
+    /// Any other item (`item_*`).
+    Item,
+    /// A secret (`trigger_secret`).
+    Secret,
+}
+
+impl Sought {
+    /// What an entity of `classname` is to a player that looks for things; `None` for any other.
+    fn of(classname: &str) -> Option<Self> {
+        match classname {
+            "item_key1" | "item_key2" | "puzzle_piece" => Some(Self::Key),
+            "trigger_secret" => Some(Self::Secret),
+            _ if classname.starts_with("weapon_") => Some(Self::Weapon),
+            _ if classname.starts_with("item_") => Some(Self::Item),
+            _ => None,
+        }
+    }
+}
+
+/// A key, weapon, item or secret that the player never came to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Unreached {
+    /// The entity.
+    pub entity: EntityIndex,
+    /// What it is.
+    pub kind: Sought,
+    /// Its classname.
+    pub classname: String,
+}
+
+impl Unreached {
+    /// What is wrong, in words.
+    fn message(&self) -> String {
+        let what = match self.kind {
+            Sought::Key => "this key",
+            Sought::Weapon => "this weapon",
+            Sought::Item => "this item",
+            Sought::Secret => "this secret",
+        };
+        let classname = &self.classname;
+        format!("{what} ({classname}) is never reached from the player start")
+    }
+}
+
+/// Whether a map can be finished: what a player that played it came to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Playability {
+    /// Whether the player left the level.
+    pub exit: ExitReach,
+    /// The map's exits, its `trigger_changelevel` entities.
+    pub exits: Vec<EntityIndex>,
+    /// How much of the level the player has seen.
+    pub seen: SeenLevel,
+    /// Each key, weapon, item and secret that the player never came to, once it has seen all.
+    pub unreached: Vec<Unreached>,
+    /// Each point from which the player found no way out of the level.
+    pub traps: Vec<Vec3>,
+    /// How long the player played, in seconds of the game.
+    pub seconds: f64,
+}
 
 /// What `map.playability` last found, for `map.issues` and `map.playability_found`, while the
 /// map is the same.
@@ -42,14 +143,14 @@ pub(crate) struct PlayFound {
     /// The map's text when they were found.
     map: Vec<u8>,
     problems: Vec<EntityProblem>,
-    found: Option<Playability<EntityIndex>>,
+    found: Option<Playability>,
 }
 
 impl PlayFound {
     /// What `found` makes of `map`, whose text is `text`, as issues of it (`map.issues`): an
     /// exit not reached, each key, weapon, item and secret never reached, and each trap, at its
     /// point.
-    fn of(found: &Playability<EntityIndex>, map: &MapFile, text: Vec<u8>) -> Self {
+    fn of(found: &Playability, map: &MapFile, text: Vec<u8>) -> Self {
         let line = |entity: EntityIndex| map.entities.get(entity.get()).map_or(0, Entity::line);
         let mut problems = Vec::new();
         if found.exit == ExitReach::NotReached {
@@ -71,13 +172,13 @@ impl PlayFound {
                 point: None,
             });
         }
-        for trap in &found.traps {
+        for &trap in &found.traps {
             problems.push(EntityProblem {
                 entity: None,
                 line: 0,
-                message: trap.message(),
+                message: TRAP.to_owned(),
                 fix: None,
-                point: Some(DVec3::from(trap.at)),
+                point: Some(DVec3::from(trap)),
             });
         }
         Self {
@@ -88,7 +189,7 @@ impl PlayFound {
     }
 
     /// What was found, while the map's text is still `map`.
-    fn found(&self, map: &[u8]) -> Option<Playability<EntityIndex>> {
+    fn found(&self, map: &[u8]) -> Option<Playability> {
         self.found.clone().filter(|_| self.map == map)
     }
 
@@ -106,13 +207,10 @@ impl PlayFound {
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlayabilityParams {
-    /// The moves the player is taken to have: a player's, with a jump, when not given.
-    #[serde(default)]
-    pub moves: Moves,
     /// The skill the map is played at, which decides the entities the game keeps (EDICT-8.4).
     #[serde(default)]
     pub skill: Skill,
-    /// When the answer is given: at once, the default, or later, the search run on its own
+    /// When the answer is given: at once, the default, or later, the map played on its own
     /// thread and its answer taken with `map.playability_found`.
     #[serde(default)]
     pub answer: Answer,
@@ -122,49 +220,91 @@ pub struct PlayabilityParams {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
-    /// The search runs, and its answer is given.
+    /// The map is played, and the answer is given.
     #[default]
     Now,
-    /// The map is compiled, the search started on its own thread, and nothing is answered:
-    /// `map.playability_found` gives the answer once the search is done, so that a window
-    /// stays live while a large map is searched.
+    /// The map is compiled and played on its own thread, and nothing is answered:
+    /// `map.playability_found` gives the answer once it is done, so that a window stays live
+    /// while a large map is played.
     Later,
 }
 
-/// What a search needs, all of it its own, to run on any thread: the compiled map, the place
-/// in the open map of each entity of its lump, the moves and the skill.
+/// A map to play, all of it its own, to run on any thread.
 struct PlaySearch {
-    bsp: Vec<u8>,
-    maps: BspFormat,
-    places: Vec<usize>,
-    path: PathBuf,
-    moves: Moves,
+    spawn: MapSpawn,
     skill: Skill,
+    /// The classname of each entity of the map's lump, in its order.
+    classes: Vec<String>,
 }
 
 impl PlaySearch {
-    /// The search's answer, each entity named by its place in the open map.
-    fn answer(&self) -> Result<Playability<EntityIndex>, WorkbenchError> {
-        let bsp =
-            Bsp::read_format(&self.bsp, BspLoader::default(), self.maps, &[]).map_err(|error| {
-                crate::MapEditError::Bsp {
-                    path: self.path.clone(),
-                    error,
-                }
-            })?;
-        Ground::new(&bsp, self.moves, self.skill)
-            .and_then(|ground| {
-                ground.playability(|n| self.places.get(n).copied().map(EntityIndex::new))
+    /// What the player came to while `is_wanted`, each entity named by its place in the open map.
+    fn answer(&self, is_wanted: &dyn Fn() -> bool) -> Result<Playability, WorkbenchError> {
+        let bsp = self.spawn.bsp()?;
+        let goes_on = |seconds| seconds < MOST_PLAYED && is_wanted();
+        self.spawn
+            .world(self.skill, GameMode::Single, |progs, world| {
+                // The entities that the game keeps at that skill, by the edicts that they took.
+                let kept: Vec<(EntityIndex, &str, EdictNumber)> = self
+                    .spawn
+                    .places()
+                    .iter()
+                    .zip(&self.classes)
+                    .enumerate()
+                    .filter_map(|(n, (&entity, class))| {
+                        let edict = EdictNumber::new(world.map_edict(MapPlace::new(n))?);
+                        Some((EntityIndex::new(entity), class.as_str(), edict))
+                    })
+                    .collect();
+                let played = Playthrough::of(&world, progs, &bsp, &goes_on)
+                    .map_err(|error| WorkbenchError::Playability { error })?;
+                let exits: Vec<EntityIndex> = kept
+                    .iter()
+                    .filter(|(_, class, ..)| *class == EXIT)
+                    .map(|&(entity, ..)| entity)
+                    .collect();
+                // Of a level seen in part it is not known what cannot be reached.
+                let unreached = kept
+                    .iter()
+                    .filter(|(.., edict)| played.seen == Seen::All && !played.met.contains(edict));
+                let unreached = unreached
+                    .filter_map(|&(entity, class, _)| {
+                        Some(Unreached {
+                            entity,
+                            kind: Sought::of(class)?,
+                            classname: class.to_owned(),
+                        })
+                    })
+                    .collect();
+                let (exit, traps) = match played.ending {
+                    // With no way out there is no place that the player should have got out of.
+                    _ if exits.is_empty() => (ExitReach::NoExit, Vec::new()),
+                    Ending::Left => (ExitReach::Reached, played.traps),
+                    Ending::NoWayOut => (ExitReach::NotReached, played.traps),
+                    Ending::OutOfTime => (ExitReach::OutOfTime, played.traps),
+                };
+                Ok(Playability {
+                    exit,
+                    exits,
+                    seen: match played.seen {
+                        Seen::All => SeenLevel::All,
+                        Seen::Part => SeenLevel::Part,
+                    },
+                    unreached,
+                    traps,
+                    seconds: played.seconds,
+                })
             })
-            .map_err(|error| WorkbenchError::Playability { error })
     }
 }
 
-/// A search running on its own thread, for the map whose text is `map`.
+/// A map being played on its own thread, for the map whose text is `map`.
 #[derive(Debug)]
 pub(crate) struct PlayRun {
     map: Vec<u8>,
-    done: Receiver<Result<Playability<EntityIndex>, WorkbenchError>>,
+    done: Receiver<Result<Playability, WorkbenchError>>,
+    /// Held as long as the answer is wanted: the thread ends once it is dropped.
+    _wanted: Arc<()>,
 }
 
 /// The whole open map as `compile_map` last compiled it: its text and its BSP, which
@@ -185,7 +325,7 @@ impl LastCompile {
 }
 
 impl<L: crate::Loader> Workbench<L> {
-    /// What a search of the open map needs: its `.map` compiled as `map.compile` compiles it,
+    /// What playing the open map needs: the project built, and the map's `.map` compiled as `map.compile` compiles it,
     /// with its WADs found in the game at `game`, or the compile kept while the map is the same;
     /// or the BSP it was opened from. Its text too.
     fn play_search(
@@ -193,16 +333,10 @@ impl<L: crate::Loader> Workbench<L> {
         game: Option<&Path>,
         params: &PlayabilityParams,
     ) -> Result<(PlaySearch, Vec<u8>), WorkbenchError> {
-        // A BSP opened is read as it was opened; a map's compile is in the played game's
-        // format (H2-31.4).
+        let spawn = self.map_spawn()?;
         let played = self.played_game().maps();
         let document = self.map().ok_or(WorkbenchError::NoMap)?;
         let text = document.file().to_bytes();
-        let path = document.path().to_path_buf();
-        let maps = match document.source() {
-            MapSource::Bsp(_) => document.maps(),
-            MapSource::Map => played,
-        };
         let (bsp, places) = match document.source() {
             MapSource::Bsp(bytes) => (bytes.clone(), (0..document.file().entities.len()).collect()),
             MapSource::Map => {
@@ -237,12 +371,15 @@ impl<L: crate::Loader> Workbench<L> {
                 (bsp, places)
             }
         };
+        let entities = &self.map().ok_or(WorkbenchError::NoMap)?.file().entities;
+        let class = |&place: &usize| {
+            let entity = entities.get(place);
+            let class = entity.and_then(Entity::classname);
+            class.map_or_default(|class| String::from_utf8_lossy(class).into_owned())
+        };
         let search = PlaySearch {
-            bsp,
-            maps,
-            places,
-            path,
-            moves: params.moves,
+            classes: places.iter().map(class).collect(),
+            spawn: spawn.compiled_to(bsp, places)?,
             skill: params.skill,
         };
         Ok((search, text))
@@ -250,7 +387,7 @@ impl<L: crate::Loader> Workbench<L> {
 
     /// Keeps `found`, the answer for the map whose text was `text`, for `map.issues` and
     /// `map.playability_found`, while the map is still that.
-    fn keep_playability(&mut self, found: &Playability<EntityIndex>, text: Vec<u8>) {
+    fn keep_playability(&mut self, found: &Playability, text: Vec<u8>) {
         if let Some(document) = self.map()
             && document.file().to_bytes() == text
         {
@@ -264,21 +401,27 @@ impl<L: crate::Loader> Workbench<L> {
         &mut self,
         game: Option<&Path>,
         params: &PlayabilityParams,
-    ) -> Result<Option<Playability<EntityIndex>>, WorkbenchError> {
+    ) -> Result<Option<Playability>, WorkbenchError> {
         let (search, text) = self.play_search(game, params)?;
         match params.answer {
             Answer::Now => {
-                let found = search.answer()?;
+                let found = search.answer(&|| true)?;
                 self.keep_playability(&found, text);
                 Ok(Some(found))
             }
             Answer::Later => {
                 let (send, done) = mpsc::channel();
+                let wanted = Arc::new(());
+                let waits = Arc::downgrade(&wanted);
                 std::thread::spawn(move || {
-                    // A run the workbench dropped, for a later one, is waited on by no one.
-                    drop(send.send(search.answer()));
+                    // A run the workbench dropped, for a later one, is waited on by no one and ends.
+                    drop(send.send(search.answer(&|| waits.strong_count() > 0)));
                 });
-                self.play_run = Some(PlayRun { map: text, done });
+                self.play_run = Some(PlayRun {
+                    map: text,
+                    done,
+                    _wanted: wanted,
+                });
                 Ok(None)
             }
         }
@@ -291,7 +434,7 @@ impl<L: crate::Loader> Workbench<L> {
     /// # Errors
     ///
     /// What the search failed with.
-    fn playability_found(&mut self) -> Result<Option<Playability<EntityIndex>>, WorkbenchError> {
+    fn playability_found(&mut self) -> Result<Option<Playability>, WorkbenchError> {
         if let Some(run) = self.play_run.take() {
             match run.done.try_recv() {
                 Ok(answer) => {
@@ -316,25 +459,23 @@ struct MapPlayability;
 impl<C: HasPreview + 'static> Command<C> for MapPlayability {
     const ID: &'static str = MAP_PLAYABILITY;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
-    const SUMMARY: &'static str = "Checks that the open map can be finished, as a player moves \
-        through it compiled: walking, falling, swimming, riding lifts and teleporters, opening \
-        doors with keys, buttons and triggers, and jumping (or with moves \"generator\", no jump). \
-        Answers whether an exit is reached from the player start. It also answers each key, \
-        weapon, item and secret never reached. It answers each place from which the exit can no \
-        longer be reached, with a point inside it. It answers each entity whose class the check \
-        does not follow. Its findings join map.issues until the map changes. With answer \"later\" \
-        it answers null at once and searches on its own thread; map.playability_found gives the \
-        answer.";
-    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
+    const SUMMARY: &'static str = "Checks that the open map can be finished: a player plays it from \
+        the player start, with the project's own QuakeC compiled in memory. The player goes \
+        everywhere that it can, and then leaves the level. Answers whether it reached an exit, or \
+        was still looking after 30 minutes of the game. It also answers each key, weapon, item and \
+        secret that the player never came to, when it has seen all of the level, and each point from which it found no way out. Its \
+        findings join map.issues until the map changes. With answer \"later\" it answers null at \
+        once and plays on its own thread; map.playability_found gives the answer.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project, Precondition::Map];
     type Params = PlayabilityParams;
-    type Output = Option<Playability<EntityIndex>>;
+    type Output = Option<Playability>;
     type Error = WorkbenchError;
 
     fn run(
         &self,
         context: &mut C,
         params: PlayabilityParams,
-    ) -> Result<Outcome<Option<Playability<EntityIndex>>, C>, WorkbenchError> {
+    ) -> Result<Outcome<Option<Playability>, C>, WorkbenchError> {
         let (workbench, preview) = context.workbench_and_preview();
         let game = preview.game_base_path(workbench.played_game());
         let found = workbench.map_playability(game.as_deref(), &params)?;
@@ -349,18 +490,18 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayabilityFound {
     const ID: &'static str = MAP_PLAYABILITY_FOUND;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Answers what map.playability found of the open map as it is \
-        now. That is the answer of a search started with answer \"later\" once it is done, or the \
-        last answer while the map has not changed since. It is null while a search runs, and when \
+        now. That is the answer of a check started with answer \"later\" once it is done, or the \
+        last answer while the map has not changed since. It is null while the map is played, and when \
         there is none.";
     type Params = NoParams;
-    type Output = Option<Playability<EntityIndex>>;
+    type Output = Option<Playability>;
     type Error = WorkbenchError;
 
     fn run(
         &self,
         context: &mut C,
         _: NoParams,
-    ) -> Result<Outcome<Option<Playability<EntityIndex>>, C>, WorkbenchError> {
+    ) -> Result<Outcome<Option<Playability>, C>, WorkbenchError> {
         let (workbench, _) = context.workbench_and_preview();
         Ok(Outcome::outside_history(workbench.playability_found()?))
     }

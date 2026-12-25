@@ -3437,7 +3437,7 @@ own clipping hulls; the version number does not say which, so each tool is told 
   model lump's size being no multiple of Quake's models (H2-10.1).
 - **H2-31.4** The workbench compiles, vises and lights a map, and reads an opened BSP, as the
   played game's (PRJ-3.13): `map.compile`, Play from here, the full build, the map profile's
-  steps, `map.generate`'s check, the spawn `map.logic_issues` reads, and what `map.open`,
+  steps, `map.generate`'s count of the faces in view, the spawn `map.logic_issues` reads, and what `map.open`,
   `map.playability`, the budget, the release checklist and the editor's views read of a BSP.
 - **H2-31.5** The workbench spawns a map of a project that plays Hexen II with the program read as
   Hexen II's, its header CRC Hexen II's (H2-1.1). This covers `map.logic_issues`, `map.filter`,

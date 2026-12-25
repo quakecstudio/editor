@@ -974,37 +974,36 @@ fn a_bot_with_nowhere_to_go_chooses_twice_a_second() {
     assert_eq!(goal(&mut mind, &with_rocket, 0.5), Some(9));
 }
 
-// spec BOT-2.27: a key door opens to the touch of a player that holds its key: in Quake every key
-// bit of the door's `items`, in Hexen II every puzzle piece the door names. A door with no key, a
-// player without it, or one holding only some of the pieces, it does not open to
+// spec BOT-1.11: a box that stands is a thing, and so is a brush model that can be broken; what moves,
+// a client, a monster, a trigger, a wall and a door that takes damage are not
 #[test]
-fn a_key_door_opens_to_a_player_with_its_key() {
-    // `defs.qc`: "`float IT_KEY1 = 131072;`" and "`float IT_KEY2 = 262144;`".
-    const IT_KEY1: f32 = 131_072.0;
-    const IT_KEY2: f32 = 262_144.0;
-    let door = |items: f32, pieces: &[&[u8]]| Body {
-        items,
-        pieces: pieces.iter().map(|piece| piece.to_vec()).collect(),
+fn a_thing_stands_in_the_way() {
+    let of = |solid: f32| Body {
+        solid,
+        velocity: Vec3::ZERO,
+        flags: 0.0,
+        takedamage: 0.0,
         ..body(9, Vec3::ZERO)
     };
-    let player = |items: f32, pieces: &[&[u8]]| Body {
-        items,
-        pieces: pieces.iter().map(|piece| piece.to_vec()).collect(),
-        ..body(1, Vec3::ZERO)
+    let breakable = |classname: &[u8]| Body {
+        classname: classname.to_vec(),
+        takedamage: 1.0,
+        ..of(4.0)
     };
-    let gold = door(IT_KEY2, &[]);
-    assert!(gold.opens_to(&player(IT_KEY2, &[])), "the gold key");
-    assert!(gold.opens_to(&player(IT_KEY1 + IT_KEY2, &[])), "both keys");
-    assert!(!gold.opens_to(&player(IT_KEY1, &[])), "the silver key");
-    assert!(!gold.opens_to(&player(0.0, &[])), "no key");
-    assert!(
-        !door(0.0, &[]).opens_to(&player(IT_KEY2, &[b"gem"])),
-        "no key door"
-    );
-    let gems = door(0.0, &[b"gem", b"crown"]);
-    assert!(
-        gems.opens_to(&player(0.0, &[b"crown", b"gem", b"cup"])),
-        "every piece"
-    );
-    assert!(!gems.opens_to(&player(0.0, &[b"gem"])), "one piece");
+    assert!(of(2.0).is_thing() && of(3.0).is_thing(), "a box");
+    assert!(breakable(b"breakable_brush").is_thing(), "a crate");
+    let moves = Body {
+        velocity: Vec3::new(1.0, 0.0, 0.0),
+        ..of(2.0)
+    };
+    assert!(!moves.is_thing(), "it moves");
+    // `FL_CLIENT` and `FL_MONSTER`.
+    for flags in [8.0, 32.0] {
+        assert!(!Body { flags, ..of(3.0) }.is_thing(), "{flags}");
+    }
+    assert!(!of(1.0).is_thing(), "a trigger");
+    assert!(!of(4.0).is_thing(), "a wall");
+    for class in [b"door".as_slice(), b"door_rotating", b"func_button"] {
+        assert!(!breakable(class).is_thing(), "{class:?}");
+    }
 }

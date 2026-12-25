@@ -664,8 +664,7 @@ fn halved(more: Vec<Entity>) -> MapFile {
     file
 }
 
-/// A room cut across by a chasm 216 wide, as wide as the graph leaps from a place at its edge
-/// to one past it (`playable::LEAP`), with the player's start in the west half.
+/// A room cut across by a chasm 216 wide, which a running jump just clears, with the player's start in the west half.
 pub(super) fn chasm() -> MapFile {
     chasm_from(-512.0, [0.0, 216.0])
 }
@@ -2867,7 +2866,7 @@ fn a_leap_follows_the_games_gravity_and_speed() {
     }
 }
 
-// spec BOT-2.45: a train that comes to a corner with a `wait` below 0 stays there as solid as a
+// spec NAV-3.4: a train that comes to a corner with a `wait` below 0 stays there as solid as a
 // ledge: its deck, a jump above the floor, is jumped onto, not walked into, in each game
 #[test]
 fn a_walk_jumps_onto_a_train_parked_for_good() {

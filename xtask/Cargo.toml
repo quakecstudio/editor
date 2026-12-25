@@ -49,6 +49,7 @@ qs-map-light = { workspace = true }
 # A WAD of every texture a map names, for the light differential (LIGHT-11.2).
 qs-wad = { workspace = true }
 qs-pak = { workspace = true }
+qs-nav = { workspace = true }
 qs-vfs = { workspace = true }
 qs-bsp = { workspace = true }
 # smoke: the app's cache folder, where the last run is kept (L-254).

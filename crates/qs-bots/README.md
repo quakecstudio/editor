@@ -9,8 +9,8 @@ server stays id-exact.
   `qc-progs`, `qc-vm`, `qs-bsp` and `qs-units` (L0 and L1, `Vec3` for where a bot is and
   aims); its tests compile maps with `qs-map` and
   `qs-map-bsp`.
-- **Spec:** [`docs/spec/bots.md`](../../docs/spec/bots.md), BOT-2 to BOT-9 and BOT-10.3 to
-  BOT-10.5, Hexen II's bots, this project's design; BOT-1, BOT-10.1 and BOT-10.2 are `qs-sim`'s.
+- **Spec:** [`docs/spec/bots.md`](../../docs/spec/bots.md), BOT-3 to BOT-9, BOT-10.3 to
+  BOT-10.5 (Hexen II's bots) and BOT-12 (the playthrough), this project's design; BOT-1, BOT-10.1 and BOT-10.2 are `qs-sim`'s.
 - **Shipped:** yes, in the preview host (`qs-game`) and `scenario.run` (`qs-workbench`).
 
 ## Public shape

@@ -20,11 +20,9 @@
 //! levels `qs-map-gen` makes are fired too, and any issue in one of them, or one that does not
 //! spawn, fails the check: the generator is ours.
 //!
-//! With `--playable`, each map's BSP is checked as `map.playability` checks it (L-77, MAP-36),
-//! with a player's moves: whether its exit is reached from its start, the keys, weapons, items
-//! and secrets never reached, the places from which the exit no longer is, and the entities the
-//! check could not judge, each printed. A corpus map's findings fail nothing, as `--logic`'s
-//! do: each is looked at, and the counts are the record of a run.
+//! With `--playable`, four levels `qs-map-gen` makes are played with each codebase's program, as
+//! `map.playability` plays a map (L-77, MAP-36, BOT-12). The check fails when the player does not reach the
+//! exit of one, is trapped in one, or never comes to a key of one: the generator is ours.
 //!
 //! With `--balance`, each map is opened with each codebase and its balance sheets made as
 //! `map.balance` makes them (L-78, BALANCE-2): on every skill and in every kind of game, the
@@ -56,14 +54,14 @@ use crate::codegen_corpus::server_progs;
 use crate::evals::Context;
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::MapFile;
-use qs_map_edit::{EntityIndex, MAP_ISSUES, MAP_OPEN, MapGame as _, MapIssues};
-use qs_map_gen::playable::{ExitReach, Ground, Moves, Skill};
+use qs_map_edit::{MAP_ISSUES, MAP_OPEN, MapGame as _, MapIssues};
 use qs_pak::Pak;
 use qs_workbench::entity_classes::PROJECT_ENTITIES;
 use qs_workbench::map_balance::{MAP_BALANCE, MapBalance, SKILLS};
 use qs_workbench::map_budget::{MAP_BUDGET, MapBudget, MapLimit, Used};
-use qs_workbench::map_filter::GameMode;
+use qs_workbench::map_filter::{GameMode, Skill};
 use qs_workbench::map_logic::MAP_LOGIC_ISSUES;
+use qs_workbench::map_playable::{ExitReach, MAP_PLAYABILITY, Playability, Sought};
 use qs_workbench::{
     Config, Dialect, FsLoader, OPEN_PROJECT, RELEASE_CHECKLIST, Workbench, register,
 };
@@ -88,7 +86,7 @@ pub(crate) struct Args {
     /// issues (`map.logic_issues`).
     #[arg(long)]
     logic: bool,
-    /// Also check that each map can be finished (`map.playability`).
+    /// Also play generated levels with each codebase's program (`map.playability`).
     #[arg(long)]
     playable: bool,
     /// Also make each map's balance sheets with each codebase's program (`map.balance`).
@@ -117,16 +115,13 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
                 let classname = String::from_utf8_lossy(classname).into_owned();
                 used.entry(classname).or_default().insert(label.clone());
             }
-            if args.logic || args.playable || args.balance || args.budget || args.release {
+            if args.logic || args.balance || args.budget || args.release {
                 compiled.push((label.clone(), bsp));
             }
             maps.push((label, map));
         }
     }
     let mut ok = true;
-    if args.playable {
-        check_playable(&compiled)?;
-    }
     if args.release {
         ok &= check_release(&compiled)?;
     }
@@ -138,6 +133,9 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
         }
         if args.logic {
             ok &= check_logic(codebase, &compiled)?;
+        }
+        if args.playable {
+            ok &= check_playable(codebase)?;
         }
         if args.balance {
             ok &= check_balance(codebase, &corpus)?;
@@ -664,55 +662,80 @@ fn balance_maps(
     Ok(ok)
 }
 
-/// Checks that each of `maps` can be finished, as `map.playability` does with a player's moves
-/// (L-77), and prints what each gives.
-fn check_playable(maps: &[(String, Vec<u8>)]) -> Result<(), String> {
-    for (label, bytes) in maps {
-        let bsp = Bsp::read(bytes, BspLoader::default()).map_err(|e| format!("{label}: {e}"))?;
-        let found = Ground::new(&bsp, Moves::Player, Skill::Normal)
-            .and_then(|ground| ground.playability(|n| Some(EntityIndex::new(n))));
-        let found = match found {
-            Ok(found) => found,
-            Err(error) => {
-                println!("info  {label}: not checked: {error}");
-                continue;
-            }
+/// Plays the generated levels with the program of the codebase at `dir` (BOT-12), each on its own thread:
+/// whether the player leaves each by its exit, is trapped nowhere in it and comes to each of its keys.
+fn check_playable(dir: &Path) -> Result<bool, String> {
+    let game = playing(dir)?.context().played_game();
+    let levels = generated_levels(game.maps(), game.roster())?;
+    let scratch = std::env::temp_dir().join(format!("xtask-play-corpus-{}", std::process::id()));
+    fs::create_dir_all(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
+    let played = std::thread::scope(|scope| {
+        let play = |(label, bsp)| {
+            let scratch = &scratch;
+            scope.spawn(move || play_level(dir, scratch, label, bsp))
         };
-        let exit = match found.exit {
-            ExitReach::Reached => "the exit is reached",
-            ExitReach::NoExit => "no exit",
-            ExitReach::NotReached => "the exit is NOT reached",
-        };
-        println!(
-            "info  {label}: {exit}, {} places; {} unreached, {} traps, {} not judged",
-            found.places,
-            found.unreached.len(),
-            found.traps.len(),
-            found.not_judged.len()
-        );
-        for unreached in &found.unreached {
-            let [x, y, z] = unreached.at.get();
-            println!(
-                "        unreached {:?} {} (entity {}) at {x} {y} {z}",
-                unreached.kind, unreached.classname, unreached.entity
-            );
-        }
-        for trap in &found.traps {
-            let [x, y, z] = trap.at.get();
-            let ([x0, y0, z0], [x1, y1, z1]) = (trap.min.get(), trap.max.get());
-            println!("        trap at {x} {y} {z}, over {x0} {y0} {z0} to {x1} {y1} {z1}");
-        }
-        let unjudged: BTreeSet<&str> = found
-            .not_judged
+        #[expect(
+            clippy::needless_collect,
+            reason = "every level's thread starts before the first is waited for"
+        )]
+        let runs: Vec<_> = levels
             .iter()
-            .map(|n| n.classname.as_str())
+            .map(|(label, bsp)| play((label, bsp)))
             .collect();
-        if !unjudged.is_empty() {
-            let unjudged: Vec<&str> = unjudged.into_iter().collect();
-            println!("        not judged: {}", unjudged.join(", "));
-        }
-    }
-    Ok(())
+        let over = runs.into_iter().map(|run| {
+            let result = run.join();
+            result.map_err(|_| "a level's thread panicked".to_owned())?
+        });
+        over.collect::<Result<Vec<bool>, String>>()
+    });
+    // The scratch directory holds nothing else, and goes whether the levels were played or not.
+    fs::remove_dir_all(&scratch).ok();
+    Ok(played?.into_iter().all(|is_ok| is_ok))
+}
+
+/// A session with the codebase at `dir` open.
+fn playing(dir: &Path) -> Result<qs_commands::Session<Context>, String> {
+    let mut registry = qs_commands::Registry::new();
+    register(&mut registry).map_err(|e| e.to_string())?;
+    qs_workbench::register_preview(&mut registry).map_err(|e| e.to_string())?;
+    let config = Config {
+        dialect: Some(dialect_of(dir)?),
+        ..Config::default()
+    };
+    let mut session = qs_commands::Session::new(Context::new(None, config), registry);
+    session
+        .execute(OPEN_PROJECT, serde_json::json!({ "path": dir }))
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    Ok(session)
+}
+
+/// [`check_playable`]'s play of the level `label`, compiled to `bsp`, which it writes to `scratch`.
+fn play_level(dir: &Path, scratch: &Path, label: &str, bsp: &[u8]) -> Result<bool, String> {
+    let failed = |error: &dyn std::fmt::Display| format!("{label}: {error}");
+    let path = scratch.join(format!("{label}.bsp"));
+    fs::write(&path, bsp).map_err(|e| failed(&e))?;
+    let mut session = playing(dir)?;
+    session
+        .execute(MAP_OPEN, serde_json::json!({ "path": path }))
+        .map_err(|e| failed(&e))?;
+    let found = session
+        .execute(MAP_PLAYABILITY, serde_json::json!({}))
+        .map_err(|e| failed(&e))?;
+    let found: Playability = serde_json::from_value(found).map_err(|e| failed(&e))?;
+    let has_missed_key = found.unreached.iter().any(|one| one.kind == Sought::Key);
+    let is_finished = found.exit == ExitReach::Reached;
+    let is_ok = is_finished && found.traps.is_empty() && !has_missed_key;
+    println!(
+        "{}  {}: {label}: {:?} after {:.0} s of play, saw {:?}, trapped at {:?}, never came to {:?}",
+        if is_ok { "ok  " } else { "FAIL" },
+        dir.display(),
+        found.exit,
+        found.seconds,
+        found.seen,
+        found.traps,
+        found.unreached
+    );
+    Ok(is_ok)
 }
 
 /// A LibreQuake level Ironwail's whole checklist passes: lit and vised, two
@@ -726,7 +749,7 @@ fn check_release(maps: &[(String, Vec<u8>)]) -> Result<bool, String> {
     let mut registry = qs_commands::Registry::new();
     register(&mut registry).map_err(|e| e.to_string())?;
     qs_workbench::register_preview(&mut registry).map_err(|e| e.to_string())?;
-    let mut session = qs_commands::Session::new(Context::new(None), registry);
+    let mut session = qs_commands::Session::new(Context::new(None, Config::default()), registry);
     let scratch = std::env::temp_dir().join(format!("xtask-release-corpus-{}", std::process::id()));
     fs::create_dir_all(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
     let checked = release_maps(&mut session, &scratch, maps);
@@ -780,7 +803,7 @@ fn release_maps(
     }
 }
 
-/// How many generated levels `--logic` fires (L-76).
+/// How many generated levels `--logic` fires (L-76) and `--playable` plays (L-77).
 const GENERATED_LEVELS: u64 = 4;
 /// The textures the generated levels are painted from: names of id's, which the firing does
 /// not read.

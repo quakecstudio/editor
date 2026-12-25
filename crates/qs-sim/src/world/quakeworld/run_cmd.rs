@@ -63,7 +63,7 @@ const MOVE_LIMIT: i32 = 127 * 4;
 impl MoveCmd {
     /// How long it lasts, in seconds.
     pub(crate) fn lasts(&self) -> f32 {
-        f32::from(self.msec) / 1000.0
+        double_to_float(f64::from(self.msec) * MSEC)
     }
 
     /// `CL_FinishMove` (QW-11.1): the command the oracle's client sends for `cmd`. Its angles

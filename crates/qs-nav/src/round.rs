@@ -111,6 +111,7 @@ mod tests {
     use qs_sim::Motion;
 
     use super::*;
+    use crate::making::EACH_FRAME;
 
     /// The ways that a player on the ground at each of `speeds` along east is turned to, in degrees.
     fn turned(speeds: impl IntoIterator<Item = f32>) -> Vec<f32> {
@@ -123,7 +124,7 @@ mod tests {
             carried_at: None,
             swims: false,
             motion: Motion::DECLARED,
-            command: crate::making::EACH_FRAME,
+            command: EACH_FRAME,
         };
         let east = Vec3::new(64.0, 0.0, 0.0);
         let ways = speeds

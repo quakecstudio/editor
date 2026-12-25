@@ -270,13 +270,14 @@ impl World {
         }
     }
 
-    /// When a command that client `id` makes now is run, for one outside the world (QW-14.9). `None` for any
-    /// other, whose commands last a frame each.
+    /// When a command that client `id` makes now is run, for one outside the world (QW-14.9). `None`
+    /// for any other, whose commands last a frame each.
     #[must_use]
     pub fn command_times(&self, id: ClientId) -> Option<CommandTimes> {
         let slot = self.builtins.messages.clients.get(id)?;
-        let Lifecycle::QuakeWorld(client) = slot.lifecycle() else {
-            return None;
+        let client = match slot.lifecycle() {
+            Lifecycle::QuakeWorld(client) => client,
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => return None,
         };
         let clock = self.builtins.mock.engine().clock;
         let lasts = client.lastcmd.lasts();
@@ -490,7 +491,7 @@ impl World {
                 return Ok(());
             };
             return SimCall::frame(&mut self.machine, progs, &mut self.builtins)
-                .client_move(id, [cmd; 3], 0)
+                .client_move(id, [cmd, cmd, cmd], 0)
                 .map_err(WorldError::Frame);
         }
         let commands = core::mem::take(&mut slot.commands);

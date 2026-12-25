@@ -4015,13 +4015,9 @@ dependencies = [
 name = "qs-map-gen"
 version = "2026.12.1"
 dependencies = [
- "qs-bsp",
  "qs-map",
- "qs-map-bsp",
  "qs-sim",
  "qs-units",
- "schemars",
- "serde",
 ]
 
 [[package]]
@@ -6579,6 +6575,7 @@ dependencies = [
  "qs-map-vis",
  "qs-mdl",
  "qs-models",
+ "qs-nav",
  "qs-pak",
  "qs-paths",
  "qs-render",

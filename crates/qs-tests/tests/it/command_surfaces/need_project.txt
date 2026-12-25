@@ -21,6 +21,7 @@ map.entities_removed_by_skill
 map.fire
 map.generate
 map.logic_issues
+map.playability
 map.prefabs
 map.save_prefab
 model.copy_from_game

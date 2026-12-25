@@ -749,7 +749,7 @@ impl Trying {
         };
         let moved = me.at - self.me.at;
         self.me = me;
-        if has_ended(&mut self.copy, progs, self.id) {
+        if has_left_level(&mut self.copy, progs, self.id) {
             return Some(Trial::LevelEnd);
         }
         let is_sent_now = moved.with_z(0.0).length() > SENT;
@@ -841,10 +841,10 @@ impl Move {
     }
 }
 
-/// Whether the level has ended for client `id`: another is to load, or the intermission holds the
+/// Whether client `id` has left the level: another is to load, or the intermission holds the
 /// player, as id's `execute_changelevel` does ("`other.movetype = MOVETYPE_NONE;`", "`other.solid =
 /// SOLID_NOT;`").
-fn has_ended(world: &mut World, progs: &Progs<'_>, id: ClientId) -> bool {
+pub fn has_left_level(world: &mut World, progs: &Progs<'_>, id: ClientId) -> bool {
     let is_zero = |name| matches!(world.edict_field(progs, id.edict(), name), Some(QcValue::Float(value)) if value.abs() < 1.0);
     (is_zero("movetype") && is_zero("solid")) || world.take_host_command().is_some()
 }

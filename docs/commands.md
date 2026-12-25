@@ -48,7 +48,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`game.add_bot`](#gameadd_bot) | Brings a bot into the running game, which needs room for another player: a coop or deathmatch game, as preview.play's game or preview.set_game starts one. Answers what the console printed. |
 | [`game.checkpoint`](#gamecheckpoint) | Keeps a copy of the running game under a name, to put back with game.restore. The copy has the world, the player's client and input, the bots and the buttons game.act holds, as they are between frames. Edits made while paused are not kept, and a restore drops them. A copy is kept until the game stops or its progs are reloaded; up to 32 at once. Answers the name, the map and the server's time. |
 | [`game.find_exit`](#gamefind_exit) | Has a bot play the player, which looks for the level's exit, in Quake and Hexen II. It goes by what it has seen, uses what it finds, and fights the foes it meets, for at most the frames given. It pauses the game first. It stops at the first of these: the player died (death), the level's end showed (level_end), a level loaded (level_change), every frame run (done), or no way out found from where the player is (no_route). What it has learnt of the level is kept for the next call, until a level loads. Called with the player dead, it begins again first. Answers as game.act does: the frames run, the end, the server's time and the state digest. |
-| [`game.goto`](#gamegoto) | Walks the player to a point or an edict along the route the bots take, holding the player's own buttons. It runs, jumps gaps and ledges, swims and waits on lifts, for at most the frames given. It pauses the game first. The walk stops at the first of these: the player died (death), the level's end showed (level_end), a level loaded (level_change), damage taken (damage), a foe the state has not listed coming into sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict touched (arrived), no progress in two seconds (stuck), or every frame run (done). With no route it runs no frame (no_route). The next walks' routes go round the door or wall a walk was stuck on, the way it was going, until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict is taken only once the state has listed it on the level, in entities or view.foes. With wading dry the route keeps out of slime and lava; with foes pass the walk runs on past foes and through damage. Answers as game.act does: the frames run, the end, the server's time and the state digest, and with a route its length, the straight distance to the place and how far from it the walk ended. |
+| [`game.goto`](#gamegoto) | Walks the player to a point or an edict as a bot walks. It runs, jumps gaps and ledges, swims, rides lifts and keeps out of slime and lava where there is another way, for at most the frames given. It knows what the player has seen of the level. With no way there that it knows it looks for one, and tries the buttons and doors it finds. It pauses the game first. The walk stops at the first of these: the player died (death), the level's end showed (level_end), a level loaded (level_change), damage taken (damage), a foe the state has not listed coming into sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict touched (arrived), no way there found (no_route), or every frame run (done). Ask again after done to go on. An edict is taken only once the state has listed it on the level, in entities or view.foes. With foes pass the walk runs on past foes and through damage. Answers as game.act does: the frames run, the end, the server's time and the state digest, how far the player went, the straight distance to the place and how far from it the walk ended. |
 | [`game.installed`](#gameinstalled) | Lists the games of the Quake and Hexen II installs chosen for Play and of every one the stores' folders hold on this machine, each with its install folder, its release and its game folders, which game.play_installed plays. |
 | [`game.play_installed`](#gameplay_installed) | Starts a game installed on this machine in the preview host, its base game or one of its game folders, with no project and nothing built or written into the install, stopping a game already running. |
 | [`game.remove_bot`](#gameremove_bot) | Drops a bot from the running game, the one named or the last brought in, and answers what the console printed. |
@@ -119,7 +119,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`map.fire`](#mapfire) | Fires an entity of the open map as the game would, its use or its touch run in the simulation with the project's program. It answers what the QuakeC did about it in order. That is each use, touch and think the firing reached, each entity looked up by its targetname, removed or spawned, each centerprint and sound, and the fields written. Changes nothing: not the map, not a game that is playing it. |
 | [`map.flip`](#mapflip) | Mirrors entities and brushes along an axis through the middle of their box: brushes and point entities' origins, and their facing, as TrenchBroom's Flip. |
 | [`map.game_files`](#mapgame_files) | Lists the levels, models and sounds, or those of one kind, of the project's folder and the game's search path. Each has where it is and the name the engine is given: a level as map takes it, a model by its path, a sound by its path under sound/. The project's takes the game's place for a name both have. |
-| [`map.generate`](#mapgenerate) | Makes a random playable level and opens it. Its rooms are of several shapes on several floors, joined by passages, stairs and doors, from a start to an exit. It has loops, a balcony dropped from, locks (keys, a button, an arena), a secret room, lights, monsters split by skill, and weapons. It is textured from the game's own levels, and has no trap a player cannot leave. Each level is compiled and checked as map.playability checks a map, with no jump. A seed whose level fails gives way to the seeds after it, as does one whose level shows more faces at once than the game's own levels do. One seed gives one level. |
+| [`map.generate`](#mapgenerate) | Makes a random playable level and opens it. Its rooms are of several shapes on several floors, joined by passages, stairs and doors, from a start to an exit. It has loops, a balcony dropped from, locks (keys, a button, an arena), a secret room, lights, monsters split by skill, and weapons. It is textured from the game's own levels, and has no trap a player cannot leave. A seed whose level shows more faces at once than the game's own levels do gives way to the seeds after it. One seed gives one level. map.playability checks that a level can be finished. |
 | [`map.group`](#mapgroup) | Puts entities and brushes of the world in a new group, in the layer or group the first is in, as TrenchBroom writes a group. |
 | [`map.hide`](#maphide) | Hides entities of the open map in the editor until map.show_all (TrenchBroom's Hide Selection); the map is not changed. |
 | [`map.isolate`](#mapisolate) | Hides every entity of the open map but these in the editor until map.show_all (TrenchBroom's Isolate Selection); the map is not changed. |
@@ -142,8 +142,8 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`map.place_entity`](#mapplace_entity) | Places a point entity of a classname at an origin in the open map, with the keys given, and selects it; it says when the class's box is in a solid brush there, with the nearest place out of it, and when the class is a brush class, which needs brushes (map.make_brush_entity). |
 | [`map.place_prefab`](#mapplace_prefab) | Copies a prefab into the open map with its origin at a point on the grid: its world's brushes into the world, its other entities after the map's. |
 | [`map.play_from_here`](#mapplay_from_here) | Compiles the open map fast, with no vis and fast light, into the project's build, and starts the game on it. It puts the player's eye at a point, facing a way, as the map view's camera does (MAP-13). With no eye given the player starts at the map's own player start. It answers where the player was put, the light there and the entities that stand in the dark. With start paused the game waits there with its monsters not yet awake, for a screenshot of the map as it was built. |
-| [`map.playability`](#mapplayability) | Checks that the open map can be finished, as a player moves through it compiled: walking, falling, swimming, riding lifts and teleporters, opening doors with keys, buttons and triggers, and jumping (or with moves "generator", no jump). Answers whether an exit is reached from the player start. It also answers each key, weapon, item and secret never reached. It answers each place from which the exit can no longer be reached, with a point inside it. It answers each entity whose class the check does not follow. Its findings join map.issues until the map changes. With answer "later" it answers null at once and searches on its own thread; map.playability_found gives the answer. |
-| [`map.playability_found`](#mapplayability_found) | Answers what map.playability found of the open map as it is now. That is the answer of a search started with answer "later" once it is done, or the last answer while the map has not changed since. It is null while a search runs, and when there is none. |
+| [`map.playability`](#mapplayability) | Checks that the open map can be finished: a player plays it from the player start, with the project's own QuakeC compiled in memory. The player goes everywhere that it can, and then leaves the level. Answers whether it reached an exit, or was still looking after 30 minutes of the game. It also answers each key, weapon, item and secret that the player never came to, when it has seen all of the level, and each point from which it found no way out. Its findings join map.issues until the map changes. With answer "later" it answers null at once and plays on its own thread; map.playability_found gives the answer. |
+| [`map.playability_found`](#mapplayability_found) | Answers what map.playability found of the open map as it is now. That is the answer of a check started with answer "later" once it is done, or the last answer while the map has not changed since. It is null while the map is played, and when there is none. |
 | [`map.portals`](#mapportals) | Reads the portal file the open map's last compile wrote beside it, each portal's points, to show where the map's leaves meet. |
 | [`map.prefabs`](#mapprefabs) | Lists the .map files in the project's prefabs folder. |
 | [`map.profiles`](#mapprofiles) | Lists the compile profiles: the built-in Full and Fast, then the project's own from compile-profiles.toml, each its name and its tasks. |
@@ -1677,7 +1677,7 @@ Parameters:
               "type": "object"
             },
             {
-              "description": "An edict: its box, `absmin` to `absmax`, for `near`; where a player stands on it for\n`goto` (AGPLAY-4.31).",
+              "description": "An edict: its box, `absmin` to `absmax`, for `near`; where a player stands on it for\n`goto` (AGPLAY-4.34).",
               "properties": {
                 "edict": {
                   "description": "Its number.",
@@ -2013,7 +2013,7 @@ Parameters:
 
 ## `game.goto`
 
-Walks the player to a point or an edict along the route the bots take, holding the player's own buttons. It runs, jumps gaps and ledges, swims and waits on lifts, for at most the frames given. It pauses the game first. The walk stops at the first of these: the player died (death), the level's end showed (level_end), a level loaded (level_change), damage taken (damage), a foe the state has not listed coming into sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict touched (arrived), no progress in two seconds (stuck), or every frame run (done). With no route it runs no frame (no_route). The next walks' routes go round the door or wall a walk was stuck on, the way it was going, until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict is taken only once the state has listed it on the level, in entities or view.foes. With wading dry the route keeps out of slime and lava; with foes pass the walk runs on past foes and through damage. Answers as game.act does: the frames run, the end, the server's time and the state digest, and with a route its length, the straight distance to the place and how far from it the walk ended.
+Walks the player to a point or an edict as a bot walks. It runs, jumps gaps and ledges, swims, rides lifts and keeps out of slime and lava where there is another way, for at most the frames given. It knows what the player has seen of the level. With no way there that it knows it looks for one, and tries the buttons and doors it finds. It pauses the game first. The walk stops at the first of these: the player died (death), the level's end showed (level_end), a level loaded (level_change), damage taken (damage), a foe the state has not listed coming into sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict touched (arrived), no way there found (no_route), or every frame run (done). Ask again after done to go on. An edict is taken only once the state has listed it on the level, in entities or view.foes. With foes pass the walk runs on past foes and through damage. Answers as game.act does: the frames run, the end, the server's time and the state digest, how far the player went, the straight distance to the place and how far from it the walk ended.
 
 Needs the game running: press Play (preview.play).
 
@@ -2039,21 +2039,6 @@ Parameters:
         {
           "const": "pass",
           "description": "Runs on past them, and through damage.",
-          "type": "string"
-        }
-      ]
-    },
-    "Wading": {
-      "description": "Whether a walk's route may go through slime and lava (AGPLAY-4.29): `goto`'s `wading`.",
-      "oneOf": [
-        {
-          "const": "through",
-          "description": "Through them where no dry way is shorter by far, as a bot goes.",
-          "type": "string"
-        },
-        {
-          "const": "dry",
-          "description": "Keeping out of them: a place only through them has no route.",
           "type": "string"
         }
       ]
@@ -2104,11 +2089,6 @@ Parameters:
         "array",
         "null"
       ]
-    },
-    "wading": {
-      "$ref": "#/$defs/Wading",
-      "default": "through",
-      "description": "Whether the route may go through slime and lava: `through` (the default), as a bot\ngoes where no dry way is shorter by far, or `dry`, keeping out of them."
     }
   },
   "title": "GameGotoParams",
@@ -5530,12 +5510,12 @@ Parameters:
       "oneOf": [
         {
           "const": "now",
-          "description": "The search runs, and its answer is given.",
+          "description": "The map is played, and the answer is given.",
           "type": "string"
         },
         {
           "const": "later",
-          "description": "The map is compiled, the search started on its own thread, and nothing is answered:\n`map.playability_found` gives the answer once the search is done, so that a window\nstays live while a large map is searched.",
+          "description": "The map is compiled and played on its own thread, and nothing is answered:\n`map.playability_found` gives the answer once it is done, so that a window stays live\nwhile a large map is played.",
           "type": "string"
         }
       ]
@@ -7228,7 +7208,7 @@ Parameters:
 
 ## `map.generate`
 
-Makes a random playable level and opens it. Its rooms are of several shapes on several floors, joined by passages, stairs and doors, from a start to an exit. It has loops, a balcony dropped from, locks (keys, a button, an arena), a secret room, lights, monsters split by skill, and weapons. It is textured from the game's own levels, and has no trap a player cannot leave. Each level is compiled and checked as map.playability checks a map, with no jump. A seed whose level fails gives way to the seeds after it, as does one whose level shows more faces at once than the game's own levels do. One seed gives one level.
+Makes a random playable level and opens it. Its rooms are of several shapes on several floors, joined by passages, stairs and doors, from a start to an exit. It has loops, a balcony dropped from, locks (keys, a button, an arena), a secret room, lights, monsters split by skill, and weapons. It is textured from the game's own levels, and has no trap a player cannot leave. A seed whose level shows more faces at once than the game's own levels do gives way to the seeds after it. One seed gives one level. map.playability checks that a level can be finished.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -8413,7 +8393,9 @@ Parameters:
 
 ## `map.playability`
 
-Checks that the open map can be finished, as a player moves through it compiled: walking, falling, swimming, riding lifts and teleporters, opening doors with keys, buttons and triggers, and jumping (or with moves "generator", no jump). Answers whether an exit is reached from the player start. It also answers each key, weapon, item and secret never reached. It answers each place from which the exit can no longer be reached, with a point inside it. It answers each entity whose class the check does not follow. Its findings join map.issues until the map changes. With answer "later" it answers null at once and searches on its own thread; map.playability_found gives the answer.
+Checks that the open map can be finished: a player plays it from the player start, with the project's own QuakeC compiled in memory. The player goes everywhere that it can, and then leaves the level. Answers whether it reached an exit, or was still looking after 30 minutes of the game. It also answers each key, weapon, item and secret that the player never came to, when it has seen all of the level, and each point from which it found no way out. Its findings join map.issues until the map changes. With answer "later" it answers null at once and plays on its own thread; map.playability_found gives the answer.
+
+Needs an open project: open a folder or create a new project (project.open, project.new).
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -8427,27 +8409,12 @@ Parameters:
       "oneOf": [
         {
           "const": "now",
-          "description": "The search runs, and its answer is given.",
+          "description": "The map is played, and the answer is given.",
           "type": "string"
         },
         {
           "const": "later",
-          "description": "The map is compiled, the search started on its own thread, and nothing is answered:\n`map.playability_found` gives the answer once the search is done, so that a window\nstays live while a large map is searched.",
-          "type": "string"
-        }
-      ]
-    },
-    "Moves": {
-      "description": "The moves a player is taken to have.",
-      "oneOf": [
-        {
-          "const": "player",
-          "description": "A player's: walking, swimming, lifts, teleporters and a jump of [`JUMP`].",
-          "type": "string"
-        },
-        {
-          "const": "generator",
-          "description": "The level generator's: a player's with no jump, so that a ledge or a rail a player\ncould jump over counts as a wall.",
+          "description": "The map is compiled and played on its own thread, and nothing is answered:\n`map.playability_found` gives the answer once it is done, so that a window stays live\nwhile a large map is played.",
           "type": "string"
         }
       ]
@@ -8485,12 +8452,7 @@ Parameters:
     "answer": {
       "$ref": "#/$defs/Answer",
       "default": "now",
-      "description": "When the answer is given: at once, the default, or later, the search run on its own\nthread and its answer taken with `map.playability_found`."
-    },
-    "moves": {
-      "$ref": "#/$defs/Moves",
-      "default": "player",
-      "description": "The moves the player is taken to have: a player's, with a jump, when not given."
+      "description": "When the answer is given: at once, the default, or later, the map played on its own\nthread and its answer taken with `map.playability_found`."
     },
     "skill": {
       "$ref": "#/$defs/Skill",
@@ -8505,7 +8467,7 @@ Parameters:
 
 ## `map.playability_found`
 
-Answers what map.playability found of the open map as it is now. That is the answer of a search started with answer "later" once it is done, or the last answer while the map has not changed since. It is null while a search runs, and when there is none.
+Answers what map.playability found of the open map as it is now. That is the answer of a check started with answer "later" once it is done, or the last answer while the map has not changed since. It is null while the map is played, and when there is none.
 
 Parameters:
 

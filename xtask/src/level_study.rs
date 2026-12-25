@@ -452,7 +452,7 @@ const TABLES: [(&str, &[Metric]); 5] = [
         &[Metric::ViewMedian, Metric::ViewHigh],
     ),
     (
-        "Rooms and passages, from the player's graph",
+        "Rooms and passages, from the level's floors",
         &[
             Metric::Rooms,
             Metric::RoomArea,
@@ -766,8 +766,7 @@ fn report(columns: &[Column]) -> String {
         "Each cell is the median over the column's single player levels, then the 10th to the \
          90th centile. A level with no monster on hard is left out: deathmatch levels, start \
          maps and end maps. The column's name gives the levels measured, then those left out, then \
-         those measured whose search passed a million places and states, which have no rooms \
-         and passages.\n",
+         those measured with no player start, which have no rooms and passages.\n",
     );
     for (title, rows) in TABLES {
         _ = write!(

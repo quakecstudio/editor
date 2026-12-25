@@ -35,7 +35,6 @@ use qs_workbench::debug::Location;
 use qs_workbench::engine::BotSkillParam;
 use qs_workbench::game_files::{GameFiles, GameState};
 use qs_workbench::map_budget::{Engine, MapLimit, Used};
-use qs_workbench::map_playable::ExitReach;
 use qs_workbench::terminal::RunTaskParams;
 use qs_workbench::{GameMode, PlayState};
 use serde_json::json;
@@ -59,8 +58,8 @@ use crate::shell::{
 };
 use crate::strings::{
     Text, command_count, command_ran, command_unknown, exit_status, game_mode, help_for, icon_hint,
-    match_count, menu_title, missing_textures, panel_button, replace_with, review_waiting,
-    select_all_of, version_line,
+    match_count, menu_title, missing_textures, not_played, panel_button, replace_with,
+    review_waiting, select_all_of, version_line,
 };
 use crate::theme::{Contrast, Mode, Motion, Theme, ThemeError, Token, semibold};
 use crate::{App, AppError};
@@ -4661,7 +4660,7 @@ fn a_compile_shows_the_engine_limits() {
 // No spec statement: P6-11, QBSP-9.8, MAP-6.8, L-77: with a wall gone, Check for leaks reports the
 // leak and draws its trail; Fly along the leak takes the camera from the entity the void reaches
 // along the trail to its end; an edit leaves the report out of date. Check for leaks also checks
-// that the map can be finished, and says so, until an edit
+// that the map can be finished, and says why it could not
 #[test]
 fn a_leak_is_found_and_flown_along() {
     let dir = keep_copy("leak");
@@ -4686,36 +4685,20 @@ fn a_leak_is_found_and_flown_along() {
     let sealed = editor(&harness).unwrap();
     assert!(sealed.leak.is_empty(), "{:?}", sealed.leak);
     assert!(harness.query_by_label(Text::MapSealed.get()).is_some());
-    // The check that the map can be finished runs on its own thread; each frame looks for its
-    // answer without waiting.
-    let checked = |harness: &Harness<'static, Option<App>>| {
-        let shell = harness.state().as_ref().unwrap().shell();
-        shell.map_editor().playable().found().is_some()
+    // The keep's QuakeC puts no player in the game, so the map cannot be played (ADR-0036).
+    let says_why = |harness: &Harness<'static, Option<App>>| {
+        harness.query_by_label_contains(&not_played("")).is_some()
     };
-    while !checked(&harness) {
-        harness.step();
-        std::thread::yield_now();
-    }
-    harness.run();
-    let shell = harness.state().as_ref().unwrap().shell();
-    let found = shell.map_editor().playable().found().unwrap();
-    assert_eq!(
-        found.exit,
-        ExitReach::NoExit,
-        "the keep has no trigger_changelevel"
-    );
-    assert!(harness.query_by_label(Text::MapNoExit.get()).is_some());
+    assert!(says_why(&harness));
     let shell = &mut harness.state_mut().as_mut().unwrap().shell;
     shell
         .execute("map.brush_delete", json!({ "entity": 0, "brush": 2 }))
         .unwrap();
-    shell.execute("map.find_leaks", json!({})).unwrap();
     harness.run();
-    let shell = harness.state().as_ref().unwrap().shell();
-    assert!(
-        shell.map_editor().playable().found().is_none(),
-        "an edit forgets it"
-    );
+    assert!(!says_why(&harness), "an edit forgets it");
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell.execute("map.find_leaks", json!({})).unwrap();
+    settle_playability(&mut harness);
     let trail = editor(&harness).unwrap().leak;
     assert!(trail.len() >= 2, "{trail:?}");
     harness.get_by_label(Text::MapFlyLeak.get()).click();

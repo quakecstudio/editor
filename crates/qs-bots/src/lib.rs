@@ -16,6 +16,7 @@ mod fight;
 mod goals;
 mod menu;
 mod mind;
+mod playthrough;
 mod rng;
 #[cfg(test)]
 mod tests;
@@ -34,6 +35,7 @@ pub use aim::Aim;
 pub(crate) use goals::follow_need;
 pub use goals::{choose, weigh};
 pub use mind::{Mind, Mode, Purpose, View, standing};
+pub use playthrough::{Ending, PlayError, Playthrough, Seen};
 pub use rng::BotRng;
 pub use weapons::{Ammo, Pickup, Reach, Water, Weapon, Weapons};
 

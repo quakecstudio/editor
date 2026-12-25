@@ -831,6 +831,8 @@ pub enum Text {
     MapExitReached,
     /// What the playability check says of a map whose exit is not reached (L-77).
     MapExitNotReached,
+    /// What the playability check says when the player was still looking for the exit (L-77).
+    MapExitOutOfTime,
     /// What the playability check says of a map with no exit (L-77).
     MapNoExit,
     /// What the leak check says of a map with no entity in empty space (P6-11, QBSP-9.2).
@@ -1440,7 +1442,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 684] = [
+    pub const ALL: [Self; 685] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1845,6 +1847,7 @@ impl Text {
         Self::MapBudgetRest,
         Self::MapExitReached,
         Self::MapExitNotReached,
+        Self::MapExitOutOfTime,
         Self::MapNoExit,
         Self::MapNoOccupant,
         Self::MapLayoutSingle,
@@ -2624,6 +2627,9 @@ impl Text {
             Self::MapExitReached => "A player can reach the exit from the start.",
             Self::MapExitNotReached => {
                 "No exit is reached from the start: the map cannot be finished."
+            }
+            Self::MapExitOutOfTime => {
+                "A player was still looking for the exit after 30 minutes of play."
             }
             Self::MapNoExit => "The map has no exit (trigger_changelevel) to reach.",
             Self::MapNoOccupant => {
@@ -3716,6 +3722,12 @@ pub fn leak_found(at: Vec3) -> String {
     format!("The map leaks: the void reaches the entity at {x} {y} {z}.")
 }
 
+/// What the playability check says of a map that it could not play, and why (L-77, ADR-0036).
+#[must_use]
+pub fn not_played(why: &str) -> String {
+    format!("Not checked that the map can be finished: {why}")
+}
+
 /// How many places of the map a player can come to and not leave (L-77).
 #[must_use]
 pub fn trap_count(traps: usize) -> String {
@@ -3756,15 +3768,6 @@ pub fn unreached_count(unreached: usize) -> String {
     match unreached {
         1 => "1 key, weapon, item or secret is never reached".to_owned(),
         count => format!("{count} keys, weapons, items or secrets are never reached"),
-    }
-}
-
-/// How many entities the playability check does not follow (L-77, PRIN-8).
-#[must_use]
-pub fn not_judged_count(entities: usize) -> String {
-    match entities {
-        1 => "1 entity moves a player in a way the check does not follow".to_owned(),
-        count => format!("{count} entities move a player in ways the check does not follow"),
     }
 }
 

@@ -174,6 +174,19 @@ pub enum Purpose {
     Play,
     /// To find the way out, taking only what it is short of.
     Leave,
+    /// To see all that there is, taking only what it is short of.
+    SeeAll,
+}
+
+impl Purpose {
+    /// Where one goes that has nothing better to do.
+    const fn looks_for(self) -> To {
+        match self {
+            Self::Play => To::Anywhere,
+            Self::SeeAll => To::Everywhere,
+            Self::Leave => To::Exit,
+        }
+    }
 }
 
 /// An item or a foe that a bot has gone for (BOT-4.26).
@@ -208,8 +221,8 @@ pub struct Mind {
     sought: Vec<Sought>,
     /// Whether it has come to its goal, or found no way there.
     is_done: bool,
-    /// Whether it has found no way out of the level from where it is (BOT-4.28).
-    is_trapped: bool,
+    /// Whether it has found no way on from where it is (BOT-4.28).
+    has_no_way_on: bool,
     /// The foe it last chose its goal for, with or without a way to it (BOT-6.4).
     chased: Option<usize>,
 }
@@ -261,7 +274,7 @@ impl Mind {
             pressed: false,
             sought: Vec::new(),
             is_done: false,
-            is_trapped: false,
+            has_no_way_on: false,
             chased: None,
         }
     }
@@ -279,11 +292,24 @@ impl Mind {
         self.navigator.as_ref()
     }
 
-    /// Whether it is to leave the level and has found no way out from where it is. Its host then has it send
-    /// `kill`, as a person would that is trapped (BOT-4.28).
+    /// What it is in the level for.
     #[must_use]
-    pub const fn is_trapped(&self) -> bool {
-        self.is_trapped
+    pub const fn purpose(&self) -> Purpose {
+        self.purpose
+    }
+
+    /// It is in the level for something else from now on.
+    pub const fn set_purpose(&mut self, purpose: Purpose) {
+        self.purpose = purpose;
+        self.has_no_way_on = false;
+    }
+
+    /// Whether it has found no way on from where it is: no way out of the level that it is to leave, or
+    /// nothing more to see. The host of one that is to leave then has it send `kill`, as a person would that
+    /// is trapped (BOT-4.28).
+    #[must_use]
+    pub const fn has_no_way_on(&self) -> bool {
+        self.has_no_way_on
     }
 
     /// Its slot.
@@ -423,7 +449,7 @@ impl Mind {
     /// A dead bot's move (BOT-3.3): fire released, then pressed, in turn.
     fn respawn(&mut self, me: &Body) -> UserCmd {
         self.pressed = !self.pressed;
-        self.is_trapped = false;
+        self.has_no_way_on = false;
         self.dies();
         if let Some(navigator) = &mut self.navigator {
             navigator.dies();
@@ -456,8 +482,9 @@ impl Mind {
             Some(Reach::Ranged) | None => Hits::Afar,
         });
         let step = navigator.step(level, to);
-        self.is_trapped = to == To::Exit && step == Step::NoWay;
-        if self.is_trapped {
+        self.has_no_way_on =
+            self.purpose != Purpose::Play && to == self.purpose.looks_for() && step == Step::NoWay;
+        if self.has_no_way_on {
             // The `kill` that this asks for has it begin again at once, with no death that it sees.
             self.dies();
             navigator.dies();
@@ -614,10 +641,7 @@ impl Mind {
             Goal::Friend(n) | Goal::Foe(n) => {
                 find(n).map_or(To::Anywhere, |body| To::Place(standing(body)))
             }
-            Goal::LookAbout => match self.purpose {
-                Purpose::Play => To::Anywhere,
-                Purpose::Leave => To::Exit,
-            },
+            Goal::LookAbout => self.purpose.looks_for(),
             Goal::Wander(at) => To::Place(at),
         }
     }
@@ -637,7 +661,7 @@ impl Mind {
         goals.extend(foe.map(|foe| (Goal::Foe(foe.number), f32::INFINITY, standing(foe))));
         let least = match self.purpose {
             Purpose::Play => 0.0,
-            Purpose::Leave => HELD_WEAPON,
+            Purpose::Leave | Purpose::SeeAll => HELD_WEAPON,
         };
         for item in view.bodies {
             let need = weapons.item_need(me, item);

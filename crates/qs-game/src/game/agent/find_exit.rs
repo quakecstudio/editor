@@ -82,7 +82,7 @@ impl Game {
         let command = self
             .bots
             .command(&mut mind, &mut self.world, progs, STEP_FRAME);
-        let is_trapped = mind.is_trapped();
+        let has_no_way_on = mind.has_no_way_on();
         self.agent.mind = Some(mind);
         match command {
             Ok(Some(command)) => {
@@ -93,6 +93,6 @@ impl Game {
             Ok(None) => {}
             Err(error) => tracing::warn!(%error, "the player's move was not made"),
         }
-        is_trapped.then_some(WalkEnd::NoRoute)
+        has_no_way_on.then_some(WalkEnd::NoRoute)
     }
 }

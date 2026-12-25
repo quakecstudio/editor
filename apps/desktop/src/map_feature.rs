@@ -621,20 +621,22 @@ impl MapFeature {
         }
     }
 
-    /// Starts checking that the open map, just compiled, can be finished (L-77), the search on
+    /// Starts checking that the open map, just compiled, can be finished (L-77), the map played on
     /// its own thread so that the window stays live; [`MapFeature::poll_playability`] takes the
-    /// answer. A map that cannot be checked, such as one with no player start, which its issues
-    /// say, shows nothing of it.
+    /// answer. A map that cannot be checked, such as one whose project does not
+    /// build, says why (ADR-0036).
     fn check_playability(&mut self, commands: &mut Commands<'_>) {
         let params = PlayabilityParams {
             answer: Answer::Later,
             ..PlayabilityParams::default()
         };
-        let started: Result<Option<Playability<EntityIndex>>, ShellError> =
+        let started: Result<Option<Playability>, ShellError> =
             commands.attempt(MAP_PLAYABILITY, &params);
-        self.playing = started
-            .is_ok()
-            .then(|| commands.session().context().map_edits());
+        let at = commands.session().context().map_edits();
+        self.playing = started.is_ok().then_some(at);
+        if let Err(error) = started {
+            self.map_editor.set_not_played(error.to_string(), at);
+        }
     }
 
     /// Whether a budget [`MapFeature::refresh_map_budget`] started has not answered yet, for
@@ -663,7 +665,7 @@ impl MapFeature {
             self.playing = None;
             return false;
         }
-        let found: Result<Option<Playability<EntityIndex>>, ShellError> =
+        let found: Result<Option<Playability>, ShellError> =
             commands.attempt(MAP_PLAYABILITY_FOUND, &serde_json::json!({}));
         match found {
             Ok(None) => true,
@@ -673,8 +675,9 @@ impl MapFeature {
                 drop(self.check_map_issues(commands));
                 false
             }
-            Err(_) => {
+            Err(error) => {
                 self.playing = None;
+                self.map_editor.set_not_played(error.to_string(), at);
                 false
             }
         }

@@ -744,7 +744,9 @@ impl Game {
         let stand = stand.filter(|stand| time - stand.looked < LOOKS_AGAIN);
         let stand = stand.unwrap_or_else(|| {
             // One where nothing stands now, as over a lift that is away, the player goes to look for.
-            let at = self.stands_for(progs, to, me).unwrap_or(to.middle());
+            let at = self
+                .stands_for(progs, to, me)
+                .unwrap_or_else(|| to.middle());
             Stand { at, looked: time }
         });
         if let Some(walking) = self.walking() {

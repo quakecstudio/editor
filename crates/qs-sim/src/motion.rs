@@ -41,8 +41,7 @@ pub struct Motion {
 }
 
 impl Motion {
-    /// What id's `sv_phys.c` and `sv_user.c` declare each setting with: the numbers the jump and
-    /// the leap of a map's graph were measured under (BOT-2.4).
+    /// What id's `sv_phys.c` and `sv_user.c` declare each setting with.
     pub const DECLARED: Self = Self {
         gravity: 800.0,
         friction: 4.0,

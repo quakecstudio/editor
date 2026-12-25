@@ -23,8 +23,6 @@ use qs_sim::Motion;
 use qs_sim::collision::{Hull, HullSet};
 use qs_units::{DVec3, Vec3};
 
-use qs_map_gen::playable::{Ground, Moves, Skill};
-
 /// `CONTENTS_SOLID` (BSP-10.2).
 const SOLID: i32 = -2;
 /// How far a walk's steps are apart, the height it climbs (`STEPSIZE`, PHYS-8.3), and how
@@ -151,8 +149,7 @@ pub(crate) fn walked(hull: &Hull<'_>, head: i32, start: [f32; 3]) -> Vec<[f32; 3
 }
 
 /// Checks `level` and compiles it: the map's own checks find nothing, it is sealed, and
-/// every room's standing place, the exit's among them, is open to the player's box and walked
-/// to from the start.
+/// every room's standing place, the exit's among them, is open to the player's box and on a floor.
 fn check(level: &Level, what: &str) {
     // The map's own checks find one thing: it names no WAD, since its textures are those of
     // the game's levels, which a compile in the IDE is given (P6-43).
@@ -209,29 +206,11 @@ fn check(level: &Level, what: &str) {
             "{what}: a button at {middle:?} is not set in a wall"
         );
     }
-    let exit = stand(level.exit);
-    // Its monsters differ by skill (EDICT-8.4): none of the three leaves a trap.
-    for skill in [Skill::Easy, Skill::Hard] {
-        let ground = Ground::new(&bsp, Moves::Generator, skill).unwrap();
-        assert_eq!(
-            ground.check(stand(0), exit),
-            Ok(()),
-            "{what}: a trap on {skill:?}"
-        );
-    }
-    let ground = Ground::new(&bsp, Moves::Generator, Skill::Normal).unwrap();
-    assert_eq!(ground.check(stand(0), exit), Ok(()), "{what}: a trap");
-    // A player who walks, swims, rides lifts, picks up keys and presses buttons.
-    let reached = ground.reached(stand(0)).unwrap();
-    let near = |[x, y, z]: [f32; 3]| {
-        reached.iter().any(|at| {
-            (at.x() - x).abs() <= NEAR && (at.y() - y).abs() <= NEAR && (at.z() - z).abs() <= NEAR
-        })
-    };
+    let areas = Areas::of(&bsp).unwrap();
     for (place, room) in level.rooms.iter().enumerate() {
         assert!(
-            near(stand(place).get()),
-            "{what}: room {place}, a {}, is not reached",
+            areas.place_at(stand(place)).is_some(),
+            "{what}: room {place}, a {}, has no floor to stand on",
             room.shape.name()
         );
     }
@@ -239,8 +218,8 @@ fn check(level: &Level, what: &str) {
     for passage in &level.passages {
         if passage.form != PassageForm::Straight {
             assert!(
-                near(passage.bend.to_f32().get()),
-                "{what}: the bend of a {} at {:?} is not reached",
+                areas.place_at(passage.bend.to_f32()).is_some(),
+                "{what}: the bend of a {} at {:?} has no floor to stand on",
                 passage.form.name(),
                 passage.bend
             );
@@ -447,12 +426,10 @@ fn nothing_a_level_places_stands_in_the_dark() {
 }
 
 // No spec statement: L-258, a generated Hexen II level's exit is a way on, as in Raven's levels:
-// a trigger a doorway's size, thin, across a passage that leaves the exit's room, which the
-// player reaches from the start; the level is sealed and every room walked to
+// a trigger a doorway's size, thin, across a passage that leaves the exit's room, with
+// open floor on both sides of it; the level is sealed
 #[test]
 fn a_hexen2_levels_exit_is_a_doorway_across_a_passage() {
-    use qs_map_gen::playable::ExitReach;
-
     let textures: Vec<String> = ID_TEXTURES.iter().map(|name| (*name).to_owned()).collect();
     for seed in 0..seeds() {
         for size in [Size::Small, Size::Medium, Size::Large] {
@@ -524,29 +501,20 @@ fn a_hexen2_levels_exit_is_a_doorway_across_a_passage() {
                 SOLID,
                 "{what}: open beside the exit"
             );
-            let found = Ground::new(&bsp, Moves::Generator, Skill::Normal)
-                .unwrap()
-                .playability(Some)
-                .unwrap();
-            assert_eq!(
-                found.exit,
-                ExitReach::Reached,
-                "{what}: the exit is not reached"
-            );
         }
     }
 }
 
-// No spec statement: L-48, a generated level painted from id's textures compiles sealed, and a
-// player who walks reaches every room and the exit from the start
+// No spec statement: L-48, a generated level painted from id's textures compiles sealed, with a
+// floor to stand on in every room (`cargo xtask entity-corpus --playable` plays the levels)
 #[test]
-fn levels_of_ids_textures_are_sealed_and_walked() {
+fn levels_of_ids_textures_are_sealed() {
     check_all(0..seeds(), ID_TEXTURES);
 }
 
 // No spec statement: L-48, the same of a level painted from LibreQuake's textures
 #[test]
-fn levels_of_librequakes_textures_are_sealed_and_walked() {
+fn levels_of_librequakes_textures_are_sealed() {
     let seeds = seeds();
     check_all(seeds..seeds * 2, LIBREQUAKE_TEXTURES);
 }

@@ -201,7 +201,7 @@ from the server what the client does not hold, so an agent's reading agrees with
 - **AGPLAY-2.8** The digest's `liquid` is the liquid the player's feet are in, by its edict's
   `watertype` (PHYS-8.4). It is `water` for `CONTENTS_WATER` (-3), `slime` for `CONTENTS_SLIME`
   (-4), `lava` for `CONTENTS_LAVA` (-5), and `null` for any other, as out of a liquid. So an agent
-  knows the damage it takes there is the liquid's (BOT-2.4), as a player sees the screen tinted.
+  knows the damage it takes there is the liquid's, as a player sees the screen tinted.
 - **AGPLAY-2.9** Of the entities of AGPLAY-2.6, the digest lists only those the player could see by
   looking round. A line from the player's eye (its `origin` plus `view_ofs`) must reach the edict:
   it meets nothing, or meets that edict first. The line goes to the middle of the edict's box
@@ -461,7 +461,7 @@ through each game's own client and networking; it never moves the player itself.
   after it opened, so a door shot open had `no_route` through it; replaced by AGPLAY-4.21.
 - **AGPLAY-4.21** **Withdrawn** 2026-12-21: a box noted with no edict in it kept every move
   through it out of the routes until a walk to an edict arrived. A walk stuck in a fight, against
-  monsters, which are no things (BOT-2.15), then left the rest of the level with `no_route`, and no
+  monsters, which are no things (BOT-1.11), then left the rest of the level with `no_route`, and no
   walk could arrive. Replaced by AGPLAY-4.28.
 - **AGPLAY-4.29** **Withdrawn** 2026-12-24: `wading` is gone from `goto`: the navigator goes through
   slime only when no other way is left, and through lava only out of it (NAV-4.7).
@@ -497,7 +497,7 @@ through each game's own client and networking; it never moves the player itself.
   So a foe already in sight, however far, does not stop a walk away from it. A known one going in
   and out of sight far off stops none, and one coming back near does.
 
-  A walk to an edict that stops a player, a thing (BOT-2.15) or `SOLID_BSP`, neither over nor under
+  A walk to an edict that stops a player, a thing (BOT-1.11) or `SOLID_BSP`, neither over nor under
   the player, ends `arrived` only once it has run at the nearest point of the edict's box. An
   edict's box is a unit larger each way than what stops the player, whose move against it runs its
   `touch`. So a button walked to is pressed. The walk runs at it until the first of these:
@@ -727,7 +727,7 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
   not. A close look finds what a wide one passes over: a doorway, or a corner, in a cube the player
   has crossed. `look` changes nothing else in the digest. `game.state` takes `look` and sends it.
 
-- **AGPLAY-5.10** **Withdrawn** 2026-12-24: it had the winds of the bots' graph (BOT-2.32). A player
+- **AGPLAY-5.10** **Withdrawn** 2026-12-24: it had the winds of the bots' graph. A player
   that goes into a wind learns where that leads (NAV-6.7).
 - **AGPLAY-5.11** The top of a thing that moves, as of a lift or a bridge, is a place of AGPLAY-5.14
   too when the player has seen the thing (NAV-5.2) and it is there now. A bridge that is drawn back
@@ -750,7 +750,7 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
   sight. A place is in sight when the line from the player's eye, its origin raised by its
   `view_ofs`, to the place raised by the same, meets nothing in the world or its brush models
   (`MOVE_NOMONSTERS`, WORLD-8.4). So a closed door hides what is behind it. A cube is not listed
-  while a thing (BOT-2.15) stands on its place. Each has its `point`, its `distance` from the
+  while a thing (BOT-1.11) stands on its place. Each has its `point`, its `distance` from the
   player's origin, whether it is `visited` (AGPLAY-5.13) and whether it `hurts`; nearest first, then
   by point.
 
