@@ -46,8 +46,8 @@ pub(crate) const UNDER: f32 = 32.0;
 pub(crate) const OVER_BOX: f32 = 24.0;
 /// How far apart the points round a thing that a player may touch it from are.
 const APART: f32 = 12.0;
-/// How far apart they are for a thing that those find no point to press from: a button 36 wide that
-/// is flush with a wall leaves 4 units.
+/// How far apart they are for a thing that is pressed: a button 36 wide that is flush with a wall
+/// leaves 4 units.
 const APART_CLOSE: f32 = 4.0;
 /// The most of those points along one side, and of the close ones: as far along it.
 const POINTS: u16 = 24;
@@ -350,12 +350,10 @@ impl<'a> Ground<'a> {
     }
 
     /// The same for a thing that is pressed: from where the thing stops the player and not the
-    /// world, when any place has such a point. The close points are for the places that the wide
-    /// ones find none in (NAV-6.4).
+    /// world, when any place has such a point (NAV-6.4).
     pub(crate) fn pressed_from(&self, bounds: Bounds, under: f32) -> BTreeMap<PlaceId, Vec3> {
         let is_open = |at: Vec3| self.areas.is_open_into(bounds, at);
-        let mut found = self.points_round(bounds, under, Apart::CLOSE, is_open);
-        found.extend(self.points_round(bounds, under, Apart::WIDE, is_open));
+        let found = self.points_round(bounds, under, Apart::CLOSE, is_open);
         if found.is_empty() {
             return self.touched_from(bounds, under);
         }

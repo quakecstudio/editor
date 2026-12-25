@@ -349,7 +349,7 @@ impl Areas {
     pub(crate) fn is_open_into(&self, bounds: Bounds, at: Vec3) -> bool {
         let around = Vec3::new(INTO, INTO, 0.0);
         let into = at.max(bounds.mins() - around).min(bounds.maxs() + around);
-        let over = [OVER, STEP_HEIGHT];
+        let over = [OVER, STEP_HEIGHT + OVER];
         let mut points = over.map(|up| into.with_z(at.z() + up)).into_iter();
         points.any(|point| self.at(point).is_some())
     }

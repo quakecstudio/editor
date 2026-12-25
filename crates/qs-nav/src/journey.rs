@@ -93,6 +93,8 @@ struct FloorRun {
     last: f64,
     /// Where a thing stopped it last.
     stopped: Vec3,
+    /// How it goes round what holds it up (NAV-3.10).
+    sidestep: Sidestep,
 }
 
 /// A move being made, and when it has taken too long.
@@ -232,8 +234,6 @@ pub struct Journey {
     /// What it does in the air with no move under way.
     air: AirSteering,
     level_end: LevelEnd,
-    /// How it runs over the floor that it is on, and where to.
-    sidestep: Sidestep,
     floor_run: Option<FloorRun>,
     /// How many frames of trials it has left this frame.
     left: u8,
@@ -265,7 +265,6 @@ impl Journey {
             carrier: None,
             air: AirSteering::NEW,
             level_end: LevelEnd::KeptOut,
-            sidestep: Sidestep::NEW,
             floor_run: None,
             left: 0,
             things: MovingThings::default(),
@@ -284,7 +283,7 @@ impl Journey {
         self.is_carried = false;
         self.carried = 0;
         self.air = AirSteering::NEW;
-        self.sidestep = Sidestep::NEW;
+        self.floor_run = None;
     }
 
     /// Has the moves that it gave up in its routes again (NAV-4.3); false when it gave none up.
@@ -957,6 +956,7 @@ impl Journey {
             nearest: f32::INFINITY,
             since: now,
             stopped: me.at,
+            sidestep: Sidestep::NEW,
         });
         run.last = now;
         if away < run.nearest - NEARER {
@@ -1031,19 +1031,24 @@ impl Journey {
         if self.is_held_off(level, me, to) {
             return Step::NoWay;
         }
+        let mut sidestep = self.floor_run.map_or(Sidestep::NEW, |run| run.sidestep);
         // One that slides the other way, as after a jump, stops first, and so does one that would
-        // slide over an edge.
+        // slide over an edge. One that goes round a thing may go away from its goal for that.
         let scene = level.scene(&self.things);
         let slides_off = me.on_ground && scene.is_over_a_drop(me.slides_to(), SLIDES_OFF);
-        if (me.velocity.dot(way) < 0.0 || slides_off) && !me.is_at_rest() {
+        let slides_back = me.velocity.dot(way) < 0.0 && !sidestep.is_held_up();
+        if (slides_back || slides_off) && !me.is_at_rest() {
             return Step::Go(me.stops(level.areas));
         }
         let is_let_by = || scene.moves_beside(me.at);
         let across = if is_over {
             UserCmd::default()
         } else {
-            self.sidestep.command(me, way, is_let_by)
+            sidestep.command(me, way, is_let_by)
         };
+        if let Some(run) = &mut self.floor_run {
+            run.sidestep = sidestep;
+        }
         let up = if is_level { 0.0 } else { RUN.copysign(up) };
         Step::Go(UserCmd { up, ..across })
     }

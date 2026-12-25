@@ -264,7 +264,7 @@ fn a_map_whose_clipnodes_are_no_tree_is_refused() {
 // though that is no more than 4 units wide
 #[test]
 fn a_button_flush_with_a_wall_is_pressed_from_before_its_middle() {
-    for half in [18.0_f32, 20.0, 24.0, 40.0] {
+    for half in [18.0_f32, 20.0, 22.0, 24.0, 40.0] {
         // A niche in the face of a wall at y 0, with the button in it up to that face.
         let wide = f64::from(half);
         let areas = areas(vec![
@@ -280,7 +280,7 @@ fn a_button_flush_with_a_wall_is_pressed_from_before_its_middle() {
         assert!(!before(-free - 1.0) && !before(free + 1.0), "{half}");
 
         let from = Ground::new(&areas, Vec::new()).pressed_from(button, UNDER);
-        let is_before = |at: &Vec3| at.x().abs() <= free;
+        let is_before = |at: &Vec3| at.x().abs() <= 2.0;
         assert!(!from.is_empty() && from.values().all(is_before), "{half}");
     }
 }
@@ -290,10 +290,13 @@ fn a_button_flush_with_a_wall_is_pressed_from_before_its_middle() {
 fn a_door_over_a_step_is_pressed_from_before_the_step() {
     let areas = areas(vec![
         slab(-LONG, LONG, 0.0),
-        cuboid([-LONG, 0.0, 0.0], [LONG, 32.0, 16.0]),
+        cuboid([-LONG, 0.0, 0.0], [LONG, 32.0, 18.0]),
     ]);
-    let door = Bounds::new(Vec3::new(-32.0, 1.0, 16.0), Vec3::new(32.0, 9.0, 128.0));
-    assert!(areas.is_open_into(door, Vec3::new(0.0, -17.0, STANDS)));
+    let door = Bounds::new(Vec3::new(-32.0, 1.0, 18.0), Vec3::new(32.0, 9.0, 128.0));
+    // A floor's height may be a rounding error under what the map says.
+    for height in [STANDS, STANDS - 0.001] {
+        assert!(areas.is_open_into(door, Vec3::new(0.0, -17.0, height)));
+    }
 }
 
 // spec NAV-6.4: a panel over a sill that no player steps on is pressed as well as may be: from

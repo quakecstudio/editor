@@ -351,19 +351,28 @@ impl Usable {
         }
     }
 
-    /// Where a player uses it from on `ground`, by touching it.
-    fn used_from(&self, ground: &Ground<'_>) -> BTreeMap<PlaceId, Vec3> {
-        match self.what {
-            Use::Press => ground.pressed_from(self.bounds, self.under()),
+    /// Adds where a player uses it from on `ground`, by touching it. One that is pressed is not used
+    /// from where the world stops the player, once there is a point where it does not (NAV-6.4).
+    fn used_on(&mut self, ground: &Ground<'_>) {
+        let under = self.under();
+        let points = match self.what {
+            Use::Press => ground.pressed_from(self.bounds, under),
             Use::Shoot | Use::Take | Use::Stand | Use::Enter | Use::Exit | Use::Cover => {
-                ground.touched_from(self.bounds, self.under())
+                ground.touched_from(self.bounds, under)
             }
+        };
+        for (place, at) in points {
+            self.from.entry(place).or_insert(at);
+        }
+        let is_open = |at: &Vec3| ground.areas.is_open_into(self.bounds, *at);
+        if self.what == Use::Press && self.from.values().any(is_open) {
+            self.from.retain(|_, at| is_open(at));
         }
     }
 
     /// Finds where it is touched from on the floors of the world.
     pub(crate) fn touched_on_world(&mut self, areas: &Areas) {
-        self.from = self.used_from(&Ground::new(areas, Vec::new()));
+        self.used_on(&Ground::new(areas, Vec::new()));
     }
 
     /// Finds where it is touched from on the tops of the things that move, those of `rests` not
@@ -374,11 +383,8 @@ impl Usable {
             .skip(self.stops_seen)
         {
             self.stops_seen = self.stops_seen.saturating_add(1);
-            let Some(ground) = ground else {
-                continue;
-            };
-            for (place, at) in self.used_from(&ground) {
-                self.from.entry(place).or_insert(at);
+            if let Some(ground) = ground {
+                self.used_on(&ground);
             }
         }
     }
@@ -392,6 +398,35 @@ mod tests {
     )]
 
     use super::*;
+    use crate::areas::tests::{areas, cuboid, slab};
+
+    // spec NAV-6.4: a panel is pressed from the floor, though the wall stops the player there, only
+    // until there is a point where the panel itself stops it, as on a lift that has come up
+    #[test]
+    fn a_blocked_point_is_left_for_an_open_one() {
+        let floor = slab(-256.0, 256.0, 0.0);
+        let wall = |from: f64, to: f64, front: f64| cuboid([from, front, 0.0], [to, 64.0, 200.0]);
+        let shut = areas(vec![floor.clone(), wall(-256.0, 256.0, 0.0)]);
+        let niche = [
+            wall(-256.0, -24.0, 0.0),
+            wall(-24.0, 24.0, 24.0),
+            wall(24.0, 256.0, 0.0),
+        ];
+        let lift = cuboid([-64.0, -64.0, 0.0], [64.0, 24.0, 60.0]);
+        let raised = areas([floor, lift].into_iter().chain(niche).collect());
+
+        let panel = Bounds::new(Vec3::new(-24.0, 0.0, 40.0), Vec3::new(24.0, 24.0, 100.0));
+        let mut thing = Usable::new(Use::Press, panel);
+        let mut heights_on = |areas: &Areas| {
+            thing.touched_on_world(areas);
+            let heights: Vec<f32> = thing.from.values().map(|at| at.z()).collect();
+            heights
+        };
+        let low = heights_on(&shut);
+        assert!(!low.is_empty() && low.iter().all(|&z| z < 50.0), "{low:?}");
+        let up = heights_on(&raised);
+        assert!(!up.is_empty() && up.iter().all(|&z| z > 80.0), "{up:?}");
+    }
 
     // spec NAV-6.17: a door that the player tried in vain, and that has opened since, is wanted,
     // but not as something new

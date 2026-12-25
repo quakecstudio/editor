@@ -152,7 +152,9 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   or another player. After 8 frames under 40 units a second along its way, it runs to its right for 20
   frames and then goes on. When it is held up on that side too, it runs to the other. It does not do so
   while it gains speed along its way, as it does when it turns round. Nor does it do so beside a thing
-  that moves, as a door that opens for it. This is what Quake III's `BotAIBlocked` does.
+  that moves, as a door that opens for it. This is after Quake III's `BotAIBlocked`. While it goes to the
+  side it does not brake, though that may take it away from where it is to go. Each run over a floor
+  begins with none of this.
 
 ## NAV-4 The way from one floor to another
 
@@ -760,7 +762,7 @@ of these:
 | `ground::OVER_BOX` | `24.0` | worked out from: the bottom of a player's box | as the one above |
 | `memory::STRIKES` | `60.0` | worked out from: `W_FireAxe`, `weapons.qc` | How far under a thing's box a player's origin is as it strikes it from beside it: the 64 units that `W_FireAxe` reaches, less what the thing is off to the side, from 16 over the origin |
 | `ground::APART` | `12.0` | chosen | How far apart the points round a thing that a player may touch it from are |
-| `ground::APART_CLOSE` | `4.0` | worked out from: a button 36 wide less a player's width, 32 | How far apart they are for a thing that those find no point to press from (NAV-6.4) |
+| `ground::APART_CLOSE` | `4.0` | worked out from: a button 36 wide less a player's width, 32 | How far apart they are for a thing that is pressed (NAV-6.4) |
 | `ground::POINTS` | `24` | chosen | The most of those points along one side |
 | `ground::POINTS_CLOSE` | `72` | worked out from: as far along as `POINTS`, 24 * 12 / 4 | The most of the close ones along one side |
 | `memory::SQUARE` | `64.0` | chosen | The side of the squares that a player goes over a level by |
