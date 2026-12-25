@@ -311,14 +311,14 @@ const SEEDS_TRIED: u64 = 8;
 /// The most faces a player of a generated level may see from the 90th centile of its rooms'
 /// standing places and its passages' middles (`Bsp::faces_seen`), by the game whose maps are
 /// of a format: the 90th
-/// centile over each game's levels of the faces seen from their 90th centile leaf, id1's 1228
-/// and Hexen II's data1's 827 (`docs/level-study.md`, "90th centile leaf").
+/// centile over each game's levels of the faces seen from their 90th centile leaf, id1's 1194
+/// and Hexen II's data1's 839 (`docs/level-study.md`, "90th centile leaf").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FaceBudget(usize);
 
 /// id1's and Hexen II's data1's faces seen from the 90th centile leaf, at their 90th centile.
-const ID1_FACES: usize = 1228;
-const DATA1_FACES: usize = 827;
+const ID1_FACES: usize = 1194;
+const DATA1_FACES: usize = 839;
 
 /// The centile of the faces seen from a level's places that its [`FaceBudget`] holds, and what
 /// a centile is out of.

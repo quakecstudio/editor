@@ -168,8 +168,8 @@ Source: [`crates/qs-map-gen`](../../crates/qs-map-gen/README.md) (L-48, L-74).
 - `map.generate` makes a random playable level in the project and opens it. One `seed` and
   `size` (`small`, `medium`, `large`) give one level, the best of eight plans drawn from the
   seed by a score of its loops, floors, teasers, secret, kinds of lock and shapes of room. A
-  level that shows more faces from a room or a passage than the game's own levels do (1228 in
-  Quake, 827 in Hexen II) gives way to the next seed's.
+  level that shows more faces from a room or a passage than the game's own levels do (1194 in
+  Quake, 839 in Hexen II) gives way to the next seed's.
 - Its rooms are on storeys 128 apart. The path hooks back on itself. It leaves an `atrium` on its
   floor, climbs a storey through two rooms and comes onto the atrium's balcony. The player has seen
   the balcony from below, and drops from it, one way, back to its floor.
