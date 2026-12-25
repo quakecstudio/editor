@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Moves between the areas of a room (NAV-2, NAV-3), tried in `qs-sim` by a player that the room's own
-//! QuakeC plays: a floor from x -512 to 0, and east of it what each test puts there.
+//! Moves between the areas of a room (NAV-2, NAV-3), tried in `qs-sim` by a player that the room's
+//! own QuakeC plays: a floor from x -512 to 0, and east of it what each test puts there.
 
 #![expect(
     clippy::unwrap_used,
@@ -25,8 +25,8 @@ use qs_units::{DBounds, DVec3, Vec3};
 
 use crate::shape_stairs::{FRAME, progs_of};
 
-/// A player that jumps as id's `PlayerJump` does: on the ground, with the button let go since; and out of
-/// the water as id's `CheckWaterJump` (`client.qc`) has it, before a wall it can see over.
+/// A player that jumps as id's `PlayerJump` does: on the ground, with the button let go since; and
+/// out of the water as id's `CheckWaterJump` (`client.qc`) has it, before a wall it can see over.
 pub(crate) const GAME: &str = "\
 void(entity e, vector o) setorigin = #2;
 void(entity e, string m) setmodel = #3;
@@ -517,8 +517,8 @@ fn cuboid(min: [f64; 3], max: [f64; 3], texture: &str) -> Brush {
     Brush::cuboid(bounds, &surface).unwrap()
 }
 
-/// The map of [`room`], with a `func_wall` across the room from x 200 to 216 in it, from the south wall
-/// to `wall`: the areas, cut from the world alone, have nothing there.
+/// The map of [`room`], with a `func_wall` across the room from x 200 to 216 in it, from the south
+/// wall to `wall`: the areas, cut from the world alone, have nothing there.
 pub(crate) fn room_map(east: &[([f64; 2], f64)], wall: Option<f64>) -> MapFile {
     let mut file = MapFile::parse(
         b"{\n\"classname\" \"worldspawn\"\n}\n\
@@ -592,8 +592,8 @@ pub(crate) fn tried(made: &Move, areas: &Areas, world: &World, progs: &Progs<'_>
     made.tried(&scene(areas, &things, world, progs), ClientId::FIRST)
 }
 
-/// The moves of `travel` that go east from the west floor, whose edge a player's middle, 16 from the
-/// side of its box, meets a ledge before and leaves a drop after.
+/// The moves of `travel` that go east from the west floor, whose edge a player's middle, 16 from
+/// the side of its box, meets a ledge before and leaves a drop after.
 pub(crate) fn over(moves: &[Move], travel: Travel) -> Vec<Move> {
     let east = |made: &&Move| made.start.x() < 17.0 && made.end.x() > made.start.x() + 1.0;
     let of_kind = moves.iter().filter(|made| made.travel == travel);
@@ -601,8 +601,8 @@ pub(crate) fn over(moves: &[Move], travel: Travel) -> Vec<Move> {
 }
 
 // spec NAV-2.1, NAV-2.2, NAV-2.3, NAV-3.2, NAV-3.4, NAV-3.5: a step is walked up, a ledge a jump
-// reaches is jumped onto, and a player falls off an edge onto the floor below; each works in the game,
-// and none is proposed onto a ledge no jump reaches
+// reaches is jumped onto, and a player falls off an edge onto the floor below; each works in the
+// game, and none is proposed onto a ledge no jump reaches
 #[test]
 fn a_step_a_ledge_and_a_drop_are_each_got_over_in_their_way() {
     let progs_bytes = progs_of(GAME);
@@ -630,8 +630,8 @@ fn a_step_a_ledge_and_a_drop_are_each_got_over_in_their_way() {
     assert_eq!(up.count(), 0);
 }
 
-// spec NAV-2.4, NAV-3.3, NAV-3.4, NAV-3.6: a pit 160 across is leapt from the floor's edge at a run, and
-// one 300 across is proposed no leap over
+// spec NAV-2.4, NAV-3.3, NAV-3.4, NAV-3.6: a pit 160 across is leapt from the floor's edge at a
+// run, and one 300 across is proposed no leap over
 #[test]
 fn a_pit_is_leapt_when_a_running_jump_clears_it() {
     let progs_bytes = progs_of(GAME);
@@ -649,8 +649,8 @@ fn a_pit_is_leapt_when_a_running_jump_clears_it() {
     assert_eq!(far, [], "one into the pit is no way over it");
 }
 
-// spec NAV-3.6: a trial leaves the game it was copied from as it was, and says where the player ended
-// when it does not make the move, as a walk over a pit
+// spec NAV-3.6: a trial leaves the game it was copied from as it was, and says where the player
+// ended when it does not make the move, as a walk over a pit
 #[test]
 fn a_trial_changes_nothing_and_says_where_the_player_ended() {
     let progs_bytes = progs_of(GAME);
@@ -671,8 +671,8 @@ fn a_trial_changes_nothing_and_says_where_the_player_ended() {
     assert_eq!(Player::of(&world, &progs, ClientId::FIRST), Some(before));
 }
 
-// spec NAV-3.6: a move whose start is in something solid is not tried, as the game puts the player back
-// where it was before
+// spec NAV-3.6: a move whose start is in something solid is not tried, as the game puts the player
+// back where it was before
 #[test]
 fn a_move_that_starts_in_solid_is_not_tried() {
     let progs_bytes = progs_of(GAME);
@@ -687,8 +687,8 @@ fn a_move_that_starts_in_solid_is_not_tried() {
     assert_eq!(trial, Outcome::Untried);
 }
 
-// spec NAV-3.1, NAV-3.2: the routine that tried a move makes it for the player in the game, from where
-// that stands
+// spec NAV-3.1, NAV-3.2: the routine that tried a move makes it for the player in the game, from
+// where that stands
 #[test]
 fn a_move_is_made_in_the_game_as_it_was_tried() {
     let progs_bytes = progs_of(GAME);
@@ -710,8 +710,8 @@ fn a_move_is_made_in_the_game_as_it_was_tried() {
     assert!(made, "{:?}", Player::of(&world, &progs, ClientId::FIRST));
 }
 
-/// How many frames in a row a player with no way waits for one: as long as the room's lift takes to come
-/// back, and less than the six seconds that a move that failed is kept out for.
+/// How many frames in a row a player with no way waits for one: as long as the room's lift takes to
+/// come back, and less than the six seconds that a move that failed is kept out for.
 const LOST: u16 = 390;
 
 /// Plays `frames` of the game of `bsp`, its player on its way to `to`, and says how that ended with
@@ -748,8 +748,8 @@ fn travelled(progs: &Progs<'_>, bsp: &[u8], to: Vec3, frames: u16) -> (Option<St
     (None, at(&world))
 }
 
-// spec NAV-3.7, NAV-4.1, NAV-4.2: a player goes up a step, over a pit by a running jump and up a ledge
-// to the far end of the room, each move tried from where it is and then made
+// spec NAV-3.7, NAV-4.1, NAV-4.2: a player goes up a step, over a pit by a running jump and up a
+// ledge to the far end of the room, each move tried from where it is and then made
 #[test]
 fn a_player_travels_over_a_step_a_pit_and_a_ledge() {
     let progs_bytes = progs_of(GAME);
@@ -765,8 +765,8 @@ fn a_player_travels_over_a_step_a_pit_and_a_ledge() {
     assert!((at - to).length() < 30.0, "{at:?}");
 }
 
-// spec NAV-4.3: with a pit no jump clears before the place it goes to, the player finds no way, having
-// tried what there is, and stays out of the pit
+// spec NAV-4.3: with a pit no jump clears before the place it goes to, the player finds no way,
+// having tried what there is, and stays out of the pit
 #[test]
 fn a_player_with_no_way_says_so() {
     let progs_bytes = progs_of(GAME);
@@ -777,8 +777,8 @@ fn a_player_with_no_way_says_so() {
     assert!(at.z() > 20.0 && at.x() < 0.0, "{at:?}");
 }
 
-// spec NAV-1.8, NAV-2.6, NAV-3.8: a player falls into a pool across the room, swims it and climbs out
-// over its far rim, 16 over the water
+// spec NAV-1.8, NAV-2.6, NAV-3.8: a player falls into a pool across the room, swims it and climbs
+// out over its far rim, 16 over the water
 #[test]
 fn a_player_swims_a_pool_and_climbs_out() {
     let progs_bytes = progs_of(GAME);
@@ -806,8 +806,8 @@ fn add_pool(map: &mut MapFile, to: f64) {
     map.push_entity(group);
 }
 
-// spec NAV-1.8: a pool that a wall parts but for a passage 64 high at its bottom, where no straight way
-// goes from the middle of the water before it into it, is swum through, as e2m5's sewer
+// spec NAV-1.8: a pool that a wall parts but for a passage 64 high at its bottom, where no straight
+// way goes from the middle of the water before it into it, is swum through, as e2m5's sewer
 #[test]
 fn a_low_passage_under_water_is_swum_through() {
     let progs_bytes = progs_of(GAME);
@@ -827,8 +827,9 @@ fn walled(wall: f64) -> Vec<u8> {
     compiled(&room_map(&east, Some(wall)))
 }
 
-// spec NAV-4.1, NAV-4.3: a wall that the areas do not show stops the trial of the step past it, so the
-// player does not go to make it; it keeps the step out of its routes and soon says that it has no way
+// spec NAV-4.1, NAV-4.3: a wall that the areas do not show stops the trial of the step past it, so
+// the player does not go to make it; it keeps the step out of its routes and soon says that it has
+// no way
 #[test]
 fn a_wall_the_areas_do_not_show_is_found_by_trying() {
     let progs_bytes = progs_of(GAME);
@@ -865,8 +866,8 @@ fn a_player_in_the_air_waits_to_land() {
     assert_eq!(step, Step::Go(UserCmd::default()));
 }
 
-/// The room with a floor 160 up from x 128 on, and a lift before it as wide as the room that goes up to
-/// it in a second and down again, two seconds at each.
+/// The room with a floor 160 up from x 128 on, and a lift before it as wide as the room that goes
+/// up to it in a second and down again, two seconds at each.
 fn lift_room() -> Vec<u8> {
     let mut map = room_map(&[([0.0, 128.0], -16.0), ([128.0, 512.0], 160.0)], None);
     let mut lift = Entity::new();
@@ -878,8 +879,8 @@ fn lift_room() -> Vec<u8> {
     compiled(&map)
 }
 
-// spec NAV-5.1, NAV-5.2, NAV-5.3, NAV-5.4, NAV-5.5: a player that has seen a lift rest at the foot of a
-// floor no jump reaches and at its top goes on to it, rides it and gets off
+// spec NAV-5.1, NAV-5.2, NAV-5.3, NAV-5.4, NAV-5.5: a player that has seen a lift rest at the foot
+// of a floor no jump reaches and at its top goes on to it, rides it and gets off
 #[test]
 fn a_player_rides_a_lift_it_has_seen_go_up_and_down() {
     let progs_bytes = progs_of(GAME);
@@ -889,8 +890,8 @@ fn a_player_rides_a_lift_it_has_seen_go_up_and_down() {
     assert_eq!(end, Some(Step::Arrived), "{at:?}");
 }
 
-// spec NAV-5.4: a player crosses from a lift to a second one that was away when the first was seen at its top,
-// as was the first when the second was seen
+// spec NAV-5.4: a player crosses from a lift to a second one that was away when the first was seen
+// at its top, as was the first when the second was seen
 #[test]
 fn an_explorer_crosses_between_things_that_meet_later() {
     let progs_bytes = progs_of(GAME);
@@ -926,7 +927,8 @@ fn an_explorer_crosses_between_things_that_meet_later() {
     assert!(explored.left, "{}", explored.frame);
 }
 
-// spec NAV-5.5: a step that has sunk for good is not waited for, as the player has not seen it come back
+// spec NAV-5.5: a step that has sunk for good is not waited for, as the player has not seen it come
+// back
 #[test]
 fn a_player_does_not_wait_for_what_has_sunk_for_good() {
     let progs_bytes = progs_of(GAME);
@@ -943,8 +945,8 @@ fn a_player_does_not_wait_for_what_has_sunk_for_good() {
     assert_eq!(end, Some(Step::NoWay), "{at:?}");
 }
 
-// spec NAV-5.8: a player on a ferry over a pit, which stops at each end for a tenth of a second, too short
-// for a trial of the leap off it, leaps off as it moves
+// spec NAV-5.8: a player on a ferry over a pit, which stops at each end for a tenth of a second,
+// too short for a trial of the leap off it, leaps off as it moves
 #[test]
 fn a_player_leaps_off_a_ferry_that_hardly_stops() {
     let progs_bytes = progs_of(GAME);
@@ -962,7 +964,8 @@ fn a_player_leaps_off_a_ferry_that_hardly_stops() {
     assert_eq!(end, Some(Step::Arrived), "{at:?}");
 }
 
-// spec NAV-5.12: a player that swims beside a thing climbs out on to it, over the surface or just under it
+// spec NAV-5.12: a player that swims beside a thing climbs out on to it, over the surface or just
+// under it
 #[test]
 fn a_player_climbs_out_of_water_onto_a_thing() {
     let progs_bytes = progs_of(GAME);
@@ -1004,8 +1007,8 @@ fn a_player_swims_off_a_thing_under_water() {
     assert_eq!(end, Some(Step::Arrived), "{at:?}");
 }
 
-// spec NAV-4.10: a gate that is shut across a pool, or a hatch over the bottom of it, stops all the ways through
-// it at once, and none past it
+// spec NAV-4.10: a gate that is shut across a pool, or a hatch over the bottom of it, stops all the
+// ways through it at once, and none past it
 #[test]
 fn a_gate_under_water_is_tried_once() {
     let progs_bytes = progs_of(GAME);
@@ -1068,8 +1071,8 @@ fn a_gate_under_water_is_tried_once() {
     }
 }
 
-// spec NAV-4.10: a player that is stopped at a gate under water still swims away from it, though its box
-// touches the gate where it is
+// spec NAV-4.10: a player that is stopped at a gate under water still swims away from it, though
+// its box touches the gate where it is
 #[test]
 fn a_player_swims_away_from_a_gate() {
     let progs_bytes = progs_of(GAME);
@@ -1133,8 +1136,8 @@ fn a_player_steers_out_of_a_wind_that_holds_it_up() {
     assert_eq!(end, Some(Step::Arrived), "{at:?}");
 }
 
-// spec NAV-4.11: a blow throws a player that has no way to where it is to go towards a pit. The player goes
-// against its flight, and comes down before the edge
+// spec NAV-4.11: a blow throws a player that has no way to where it is to go towards a pit. The
+// player goes against its flight, and comes down before the edge
 #[test]
 fn a_player_does_not_fly_on_over_an_edge() {
     let progs_bytes = progs_of(GAME);
@@ -1155,7 +1158,8 @@ fn a_player_does_not_fly_on_over_an_edge() {
     assert!(at.x() > -99.0 && at.z() > 0.0, "{at:?}");
 }
 
-// spec NAV-4.7: a player goes into a pool of water or of slime, and into lava only when it is in it already
+// spec NAV-4.7: a player goes into a pool of water or of slime, and into lava only when it is in it
+// already
 #[test]
 fn a_player_keeps_out_of_lava() {
     let id = ClientId::FIRST;
@@ -1212,8 +1216,9 @@ fn a_player_keeps_off_a_thing_that_lava_covers() {
     }
 }
 
-// spec NAV-4.7: a player on an island in lava, with nothing left to try there, goes through the lava to the
-// shore, and leaves by the way out there; one on the shore, which has two floors, does not go to the island
+// spec NAV-4.7: a player on an island in lava, with nothing left to try there, goes through the
+// lava to the shore, and leaves by the way out there; one on the shore, which has two floors, does
+// not go to the island
 #[test]
 fn a_player_goes_through_lava_when_there_is_no_other_way() {
     let progs_bytes = progs_of(GAME);
@@ -1235,7 +1240,8 @@ fn a_player_goes_through_lava_when_there_is_no_other_way() {
     }
 }
 
-// spec NAV-4.3: a player that has tried three times to come to a floor that a thing lies over gives it up
+// spec NAV-4.3: a player that has tried three times to come to a floor that a thing lies over gives
+// it up
 #[test]
 fn a_player_gives_up_a_move_that_goes_on_failing() {
     let id = ClientId::FIRST;
@@ -1273,8 +1279,8 @@ fn a_player_gives_up_a_move_that_goes_on_failing() {
     assert!(tried_in[0] > 0 && tried_in[1] == 0, "{tried_in:?}");
 }
 
-// spec NAV-4.3, NAV-6.7: a door opens by itself after a minute, when the player has long given up the way
-// past it, and the player takes that way up again
+// spec NAV-4.3, NAV-6.7: a door opens by itself after a minute, when the player has long given up
+// the way past it, and the player takes that way up again
 #[test]
 fn an_explorer_takes_up_a_way_that_it_gave_up() {
     let progs_bytes = progs_of(GAME);
@@ -1296,8 +1302,8 @@ fn an_explorer_takes_up_a_way_that_it_gave_up() {
     assert!(explored.left && explored.frame > 4320, "{}", explored.frame);
 }
 
-// spec NAV-4.14: a monster stands on a ledge for 50 seconds. The player has not given up the jumps up there
-// when it is gone
+// spec NAV-4.14: a monster stands on a ledge for 50 seconds. The player has not given up the jumps
+// up there when it is gone
 #[test]
 fn a_player_waits_for_a_monster_to_go() {
     let id = ClientId::FIRST;
@@ -1334,8 +1340,8 @@ fn a_player_waits_for_a_monster_to_go() {
     assert!(came_at.is_some(), "{came_at:?}");
 }
 
-// spec NAV-4.3, NAV-6.5: a player that uses each thing once has given up the way past a door, and takes it
-// up when the button works that opens the door
+// spec NAV-4.3, NAV-6.5: a player that uses each thing once has given up the way past a door, and
+// takes it up when the button works that opens the door
 #[test]
 fn an_explorer_takes_up_a_way_when_something_works() {
     let progs_bytes = progs_of(GAME);
@@ -1368,7 +1374,8 @@ fn a_player_crosses_the_sill_of_a_narrow_doorway() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
     let mut map = room_map(&[([0.0, 200.0], 0.0), ([232.0, 512.0], 0.0)], None);
-    // Walls 200 to 232 with a doorway of 40 between them, 60 high over a sill that goes far into both.
+    // Walls 200 to 232 with a doorway of 40 between them, 60 high over a sill that goes far into
+    // both.
     for [from, to, low] in [[-128.0, 40.0, 0.0], [80.0, 128.0, 0.0], [40.0, 80.0, 76.0]] {
         let wall = cuboid([200.0, from, low], [232.0, to, 256.0], "rock");
         map.entities[0].items.push(Item::Brush(wall));
@@ -1413,8 +1420,8 @@ struct Explored {
     path: Vec<Vec3>,
 }
 
-/// The game of `map`, with a player in it that knows nothing of it and shoots at what its navigator has it
-/// shoot at, until it is out of the level or `frames` are over.
+/// The game of `map`, with a player in it that knows nothing of it and shoots at what its navigator
+/// has it shoot at, until it is out of the level or `frames` are over.
 fn explored(progs: &Progs<'_>, map: &MapFile, frames: u32, goal: Goal) -> Explored {
     let id = ClientId::FIRST;
     let (mut world, areas, _) = played(progs, &compiled(map));
@@ -1508,9 +1515,9 @@ pub(crate) fn shut_room() -> MapFile {
     map
 }
 
-// spec NAV-6.1, NAV-6.2, NAV-6.3, NAV-6.4: a player that knows nothing of a level does not know what is
-// behind its shut door; it shoots a button that it cannot reach, which opens the door, and leaves by the
-// way out
+// spec NAV-6.1, NAV-6.2, NAV-6.3, NAV-6.4: a player that knows nothing of a level does not know
+// what is behind its shut door; it shoots a button that it cannot reach, which opens the door, and
+// leaves by the way out
 #[test]
 fn an_explorer_shoots_a_button_it_cannot_reach() {
     let progs_bytes = progs_of(GAME);
@@ -1545,8 +1552,9 @@ fn an_explorer_shoots_at_an_altar() {
     assert!(explored(&progs, &map, 1440, Goal::Exit).left);
 }
 
-// spec NAV-6.3: a panel opens when the player comes near, before the player can press it, and shuts behind it.
-// The player does not come back to press it, and goes to the key that has come to lie far off
+// spec NAV-6.3: a panel opens when the player comes near, before the player can press it, and shuts
+// behind it. The player does not come back to press it, and goes to the key that has come to lie
+// far off
 #[test]
 fn an_explorer_does_not_come_back_to_what_opens_by_itself() {
     let progs_bytes = progs_of(GAME);
@@ -1562,8 +1570,8 @@ fn an_explorer_does_not_come_back_to_what_opens_by_itself() {
     assert!(explored(&progs, &map, 1080, Goal::Exit).has_key);
 }
 
-// spec NAV-6.13: a player shoots a shutter open from far off, finds it shut again when it comes there, and
-// shoots it again at once
+// spec NAV-6.13: a player shoots a shutter open from far off, finds it shut again when it comes
+// there, and shoots it again at once
 #[test]
 fn an_explorer_opens_again_what_has_shut() {
     let progs_bytes = progs_of(GAME);
@@ -1585,7 +1593,32 @@ fn an_explorer_opens_again_what_has_shut() {
     assert!(explored.left && explored.frame < 720, "{}", explored.frame);
 }
 
-// spec NAV-6.13: a door shuts before the player is at it; the player presses the button again that opened it
+// spec NAV-5.6: the top of a shutter that is shot open is the bridge over a pit for half a second.
+// A player that has seen it there does not wait for it once it has shut, as nothing is about to
+// move it, and shoots it again
+#[test]
+fn an_explorer_does_not_wait_for_what_nothing_moves() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([64.0, 512.0], 0.0)], None);
+    put(
+        &mut map,
+        b"func_shutter",
+        [2.0, -127.0, 0.0],
+        [62.0, 127.0, 210.0],
+    );
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [480.0, -120.0, 8.0],
+        [510.0, 120.0, 100.0],
+    );
+    let explored = explored(&progs, &map, 14400, Goal::Exit);
+    assert!(explored.left && explored.frame < 1000, "{}", explored.frame);
+}
+
+// spec NAV-6.13: a door shuts before the player is at it; the player presses the button again that
+// opened it
 #[test]
 fn an_explorer_presses_again_what_opened_a_door() {
     let progs_bytes = progs_of(GAME);
@@ -1633,8 +1666,8 @@ fn an_explorer_uses_the_nearest_first() {
     assert!(explored.left && explored.frame < 600, "{}", explored.frame);
 }
 
-// spec NAV-6.14: a player that ran at a locked door takes its key and goes straight back to it, past other
-// things to press
+// spec NAV-6.14: a player that ran at a locked door takes its key and goes straight back to it,
+// past other things to press
 #[test]
 fn an_explorer_takes_a_key_straight_to_its_door() {
     let progs_bytes = progs_of(GAME);
@@ -1686,8 +1719,8 @@ fn an_explorer_with_an_axe_goes_up_to_the_button() {
     assert!(explored(&progs, &map, 1440, Goal::Exit).left);
 }
 
-// spec NAV-6.3, NAV-6.5: a player runs at a door that stays shut, takes the key that lies further off, and
-// goes back to the door, which opens now
+// spec NAV-6.3, NAV-6.5: a player runs at a door that stays shut, takes the key that lies further
+// off, and goes back to the door, which opens now
 #[test]
 fn an_explorer_goes_back_to_a_door_with_its_key() {
     let progs_bytes = progs_of(GAME);
@@ -1713,8 +1746,9 @@ fn an_explorer_goes_back_to_a_door_with_its_key() {
     assert!(explored.left && explored.has_key);
 }
 
-// spec NAV-6.5, NAV-6.17: a player runs at a panel that stays shut, and presses two buttons further off, the
-// first of which moves it; it goes back to the panel once to see, and not again for the second
+// spec NAV-6.5, NAV-6.17: a player runs at a panel that stays shut, and presses two buttons further
+// off, the first of which moves it; it goes back to the panel once to see, and not again for the
+// second
 #[test]
 fn an_explorer_goes_back_once_to_what_has_opened() {
     let progs_bytes = progs_of(GAME);
@@ -1741,8 +1775,8 @@ fn an_explorer_goes_back_once_to_what_has_opened() {
     }
 }
 
-// spec NAV-6.13: a step that a button raises for half a second, and later for longer, is gone before the player
-// is there: it presses the button once more and goes up
+// spec NAV-6.13: a step that a button raises for half a second, and later for longer, is gone
+// before the player is there: it presses the button once more and goes up
 #[test]
 fn an_explorer_raises_again_a_step_that_has_sunk() {
     let progs_bytes = progs_of(GAME);
@@ -1752,8 +1786,8 @@ fn an_explorer_raises_again_a_step_that_has_sunk() {
     assert!(explored.left && explored.frame < 1440, "{}", explored.frame);
 }
 
-/// A room with a button at its near end that raises a step for half a second, and later for five, and the way
-/// out over that.
+/// A room with a button at its near end that raises a step for half a second, and later for five,
+/// and the way out over that.
 fn sinking_step() -> MapFile {
     let mut map = room_map(&[([0.0, 300.0], 0.0), ([300.0, 512.0], 80.0)], None);
     for (class, min, max) in [
@@ -1802,8 +1836,8 @@ fn an_explorer_goes_up_what_it_has_raised_first() {
     assert!(up.is_some_and(|frame| frame < 432), "{up:?}");
 }
 
-// spec NAV-6.13: a player takes an item and then presses the button beside it: it is the button that raised the
-// step, and that it presses again
+// spec NAV-6.13: a player takes an item and then presses the button beside it: it is the button
+// that raised the step, and that it presses again
 #[test]
 fn an_explorer_knows_what_it_used_last() {
     let progs_bytes = progs_of(GAME);
@@ -1814,8 +1848,8 @@ fn an_explorer_knows_what_it_used_last() {
     assert!(explored.left && explored.frame < 1440, "{}", explored.frame);
 }
 
-// spec NAV-4.2: a slab that the player sets off as it comes by stands across the short way for a while; the
-// player goes by the other at once
+// spec NAV-4.2: a slab that the player sets off as it comes by stands across the short way for a
+// while; the player goes by the other at once
 #[test]
 fn a_player_goes_round_what_has_risen() {
     let progs_bytes = progs_of(GAME);
@@ -1886,8 +1920,8 @@ fn put_item(map: &mut MapFile, origin: &str, comes_at: &str) {
     map.push_entity(item);
 }
 
-// spec NAV-6.17: a player goes to where an item has fallen when it sees it there, and not only to where it
-// was when it saw it first
+// spec NAV-6.17: a player goes to where an item has fallen when it sees it there, and not only to
+// where it was when it saw it first
 #[test]
 fn an_explorer_takes_an_item_where_it_has_fallen() {
     let progs_bytes = progs_of(GAME);
@@ -1900,8 +1934,19 @@ fn an_explorer_takes_an_item_where_it_has_fallen() {
     assert!(explored(&progs, &map, 720, Goal::Everywhere).has_key);
 }
 
-// spec NAV-6.21: an item comes to lie nearer to a player than the one that it is on its way to: the player goes
-// there first when it lies on its way, and does not turn back for it
+// spec NAV-6.3: a player takes an item that hangs over its middle and that only its head comes to
+#[test]
+fn an_explorer_takes_an_item_over_its_head() {
+    for height in [54, 74, 78] {
+        let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+        put_item(&mut map, &format!("450 100 {height}"), "0.1");
+        let (_, frame) = takes_first(&map);
+        assert!(frame < 720, "{height}: {frame}");
+    }
+}
+
+// spec NAV-6.21: an item comes to lie nearer to a player than the one that it is on its way to: the
+// player goes there first when it lies on its way, and does not turn back for it
 #[test]
 fn an_explorer_goes_on_to_where_it_set_out_for() {
     let steps = [0.0, 64.0, 128.0, 192.0, 256.0, 320.0, 384.0, 448.0];
@@ -1917,8 +1962,8 @@ fn an_explorer_goes_on_to_where_it_set_out_for() {
     }
 }
 
-// spec NAV-6.2: a player that presses buttons again that did nothing leaves them for an item that it has not seen
-// before, though that lies further off
+// spec NAV-6.2: a player that presses buttons again that did nothing leaves them for an item that
+// it has not seen before, though that lies further off
 #[test]
 fn an_explorer_goes_to_what_is_new_first() {
     let mut map = room_map(&[([0.0, 512.0], 8.0)], None);
@@ -1931,8 +1976,8 @@ fn an_explorer_goes_to_what_is_new_first() {
     assert!(frame < 2400, "{frame}");
 }
 
-// spec NAV-6.2: a player goes to a floor that it has only seen, and finds the item behind a wall there, before
-// it presses again the buttons that did nothing
+// spec NAV-6.2: a player goes to a floor that it has only seen, and finds the item behind a wall
+// there, before it presses again the buttons that did nothing
 #[test]
 fn an_explorer_goes_to_a_floor_it_has_seen_before_it_tries_again() {
     let mut map = room_map(&[([0.0, 440.0], 8.0), ([440.0, 512.0], 16.0)], None);
@@ -1956,8 +2001,8 @@ fn an_explorer_goes_to_a_floor_it_has_seen_before_it_tries_again() {
     assert!(frame < 1400, "{frame}");
 }
 
-// spec NAV-6.3: a block that a button has sunk for five seconds is there to go over, and not to press, as it
-// could be where it rests
+// spec NAV-6.3: a block that a button has sunk for five seconds is there to go over, and not to
+// press, as it could be where it rests
 #[test]
 fn an_explorer_does_not_press_what_has_been_set_off() {
     let progs_bytes = progs_of(GAME);
@@ -1978,8 +2023,9 @@ fn an_explorer_does_not_press_what_has_been_set_off() {
     assert!(explored.has_key);
 }
 
-// spec NAV-6.4: a player that uses each thing once presses a button at the other end of a floor that takes
-// longer to run over than it runs against the button, and has the key behind the door that this opens
+// spec NAV-6.4: a player that uses each thing once presses a button at the other end of a floor
+// that takes longer to run over than it runs against the button, and has the key behind the door
+// that this opens
 #[test]
 fn an_explorer_runs_far_to_a_button() {
     let progs_bytes = progs_of(GAME);
@@ -2018,8 +2064,8 @@ fn an_explorer_goes_round_what_stands_before_a_button() {
     assert!(explored.left && explored.frame < 720, "{}", explored.frame);
 }
 
-// spec NAV-6.4: a player that has pressed a button that opens the door only once it is in, half a second later,
-// is still there when it does
+// spec NAV-6.4: a player that has pressed a button that opens the door only once it is in, half a
+// second later, is still there when it does
 #[test]
 fn an_explorer_waits_until_a_button_is_in() {
     let progs_bytes = progs_of(GAME);
@@ -2062,8 +2108,8 @@ fn an_explorer_waits_until_a_button_is_in() {
     panic!("the door has not opened");
 }
 
-// spec NAV-6.5, NAV-6.12: a player with a key that stays where it lies goes back to the door with it; it
-// dies on the way there, and fetches the key again
+// spec NAV-6.5, NAV-6.12: a player with a key that stays where it lies goes back to the door with
+// it; it dies on the way there, and fetches the key again
 #[test]
 fn an_explorer_that_dies_fetches_its_key_again() {
     let progs_bytes = progs_of(GAME);
@@ -2080,7 +2126,8 @@ fn an_explorer_that_dies_fetches_its_key_again() {
     key.set(b"classname", b"item_shared").unwrap();
     key.set(b"origin", b"-480 -100 32").unwrap();
     map.push_entity(key);
-    // It has been past the door, and one that only looks about does not come by the key on its rounds.
+    // It has been past the door, and one that only looks about does not come by the key on its
+    // rounds.
     let explored = explored(&progs, &map, 1440, Goal::Anywhere);
     assert!(explored.known[1] > 1 && explored.has_key);
 }
@@ -2114,8 +2161,8 @@ fn an_explorer_that_dies_fetches_the_key_first() {
     assert!(explored.left && explored.frame < 600, "{}", explored.frame);
 }
 
-// spec NAV-6.3: a player runs over an item that lies still, and goes after none that flies about, as a ball
-// of lava does
+// spec NAV-6.3: a player runs over an item that lies still, and goes after none that flies about,
+// as a ball of lava does
 #[test]
 fn an_explorer_takes_what_lies_still_and_not_what_flies() {
     let progs_bytes = progs_of(GAME);
@@ -2131,8 +2178,8 @@ fn an_explorer_takes_what_lies_still_and_not_what_flies() {
     }
 }
 
-// spec NAV-6.2, NAV-6.6: a player with nothing else to go to walks all over a room, and so crosses the
-// trigger in its corner, which it does not see and which opens the door
+// spec NAV-6.2, NAV-6.6: a player with nothing else to go to walks all over a room, and so crosses
+// the trigger in its corner, which it does not see and which opens the door
 #[test]
 fn an_explorer_walks_all_over_a_room() {
     let progs_bytes = progs_of(GAME);
@@ -2147,8 +2194,8 @@ fn an_explorer_walks_all_over_a_room() {
     assert!(explored(&progs, &map, 2880, Goal::Exit).left);
 }
 
-// spec NAV-4.5, NAV-6.4: a player stands on a plate it has never seen move, is taken up to a floor that
-// nothing else leads to, and leaves by the way out there
+// spec NAV-4.5, NAV-6.4: a player stands on a plate it has never seen move, is taken up to a floor
+// that nothing else leads to, and leaves by the way out there
 #[test]
 fn an_explorer_finds_where_a_lift_goes() {
     let progs_bytes = progs_of(GAME);
@@ -2169,8 +2216,8 @@ fn an_explorer_finds_where_a_lift_goes() {
     assert!(explored(&progs, &map, 2880, Goal::Exit).left);
 }
 
-// spec NAV-6.4: a player that stands on a lift goes to the middle of it, as a lift of the game's goes up only
-// when it is touched there
+// spec NAV-6.4: a player that stands on a lift goes to the middle of it, as a lift of the game's
+// goes up only when it is touched there
 #[test]
 fn an_explorer_stands_in_the_middle_of_a_lift() {
     let progs_bytes = progs_of(GAME);
@@ -2198,8 +2245,8 @@ fn an_explorer_stands_in_the_middle_of_a_lift() {
     assert!(explored.left && explored.frame < 360, "{}", explored.frame);
 }
 
-// spec NAV-4.4, BOT-4.28: a bot under a press that knocks it ten times a second, between four walls, goes on
-// with what it tries, and is trapped once it has tried it all
+// spec NAV-4.4, BOT-4.28: a bot under a press that knocks it ten times a second, between four
+// walls, goes on with what it tries, and is trapped once it has tried it all
 #[test]
 fn a_bot_that_is_knocked_goes_on_trying() {
     let progs_bytes = progs_of(GAME);
@@ -2227,8 +2274,8 @@ fn a_bot_that_is_knocked_goes_on_trying() {
     assert!(trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).is_some());
 }
 
-// spec NAV-6.7: a player goes into a teleporter that leads where it has been once it has nothing else left,
-// as what it touches on the way in may open a door
+// spec NAV-6.7: a player goes into a teleporter that leads where it has been once it has nothing
+// else left, as what it touches on the way in may open a door
 #[test]
 fn an_explorer_goes_by_a_teleporter_for_what_lies_before_it() {
     let progs_bytes = progs_of(GAME);
@@ -2258,7 +2305,8 @@ fn an_explorer_goes_by_a_teleporter_for_what_lies_before_it() {
     assert!(explored(&progs, &map, 8640, Goal::Exit).left);
 }
 
-/// A pool 240 units deep with a lift in it whose top is at `top` at rest, and a ledge by it over the water.
+/// A pool 240 units deep with a lift in it whose top is at `top` at rest, and a ledge by it over
+/// the water.
 fn pool_with(lift: &[u8], top: f64) -> MapFile {
     let mut map = room_map(&[], None);
     for (min, max, texture) in [
@@ -2328,8 +2376,8 @@ fn a_player_rides_a_lift_up_out_of_water() {
     }
 }
 
-// spec NAV-5.11: a floor that slides away as soon as the player is on it is run over, and jumped off before its
-// end, where it has gone from under the player by then
+// spec NAV-5.11: a floor that slides away as soon as the player is on it is run over, and jumped
+// off before its end, where it has gone from under the player by then
 #[test]
 fn a_player_jumps_off_a_floor_that_slides_away() {
     let progs_bytes = progs_of(GAME);
@@ -2346,7 +2394,8 @@ fn a_player_jumps_off_a_floor_that_slides_away() {
     assert_eq!(end, Some(Step::Arrived), "{at:?}");
 }
 
-// spec NAV-6.3: a player comes down on to a lift under water that it has not seen move, to see where that goes
+// spec NAV-6.3: a player comes down on to a lift under water that it has not seen move, to see
+// where that goes
 #[test]
 fn an_explorer_stands_on_a_lift_under_water() {
     let progs_bytes = progs_of(GAME);
@@ -2371,8 +2420,8 @@ fn an_explorer_stands_on_a_lift_under_water() {
     assert!(explored.left && explored.frame < 1440, "{}", explored.frame);
 }
 
-// spec NAV-6.16: a teleporter whose destination moves leads out of the level only now and then, as the one at
-// the end of id's `end` does, and the player goes into it when it does
+// spec NAV-6.16: a teleporter whose destination moves leads out of the level only now and then, as
+// the one at the end of id's `end` does, and the player goes into it when it does
 #[test]
 fn an_explorer_waits_for_a_teleporter_to_lead_out() {
     let progs_bytes = progs_of(GAME);
@@ -2400,8 +2449,8 @@ fn an_explorer_waits_for_a_teleporter_to_lead_out() {
     assert!(explored(&progs, &map, 14_400, Goal::Exit).left);
 }
 
-// spec NAV-6.19: a point over a lift is one to go to once the player has seen the lift there, also while
-// the lift is away; one higher up never is
+// spec NAV-6.19: a point over a lift is one to go to once the player has seen the lift there, also
+// while the lift is away; one higher up never is
 #[test]
 fn a_point_over_a_lift_is_a_place_though_the_lift_is_away() {
     let progs_bytes = progs_of(GAME);
@@ -2432,7 +2481,8 @@ fn a_point_over_a_lift_is_a_place_though_the_lift_is_away() {
     assert!(has_seen_it && was_away);
 }
 
-// spec NAV-6.7: a player in a room with nothing in it that leads out says so once it has been all over it
+// spec NAV-6.7: a player in a room with nothing in it that leads out says so once it has been all
+// over it
 #[test]
 fn an_explorer_with_no_way_out_says_so() {
     let progs_bytes = progs_of(GAME);
@@ -2465,8 +2515,8 @@ fn an_explorer_with_no_way_out_says_so() {
     );
 }
 
-/// A room with the way out at its end, and a lift under the player that takes it up against a block, with
-/// `walls` around it.
+/// A room with the way out at its end, and a lift under the player that takes it up against a
+/// block, with `walls` around it.
 fn jammed_lift(walls: &[[[f64; 3]; 2]]) -> MapFile {
     let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
     put(
@@ -2501,8 +2551,8 @@ fn a_player_gets_off_a_lift_that_is_stuck() {
     assert!(explored(&progs, &jammed_lift(&[]), 1440, Goal::Exit).left);
 }
 
-/// How long bot `mind` with `health` left plays until it is trapped, or for a frame when it is dead; `None`
-/// when it has left, or is not within five minutes.
+/// How long bot `mind` with `health` left plays until it is trapped, or for a frame when it is
+/// dead; `None` when it has left, or is not within five minutes.
 fn trapped_at(
     world: &mut World,
     areas: &Areas,
@@ -2567,8 +2617,9 @@ fn a_bot_on_a_lift_that_is_stuck_between_walls_is_trapped() {
     assert!((120.0..200.0).contains(&at), "{at}");
 }
 
-// spec NAV-6.7, BOT-4.28: a bot shut in with a door that never opens tries it again for two minutes and is
-// trapped then; it tries for two minutes more once it has asked for a `kill`, which shows it no death
+// spec NAV-6.7, BOT-4.28: a bot shut in with a door that never opens tries it again for two minutes
+// and is trapped then; it tries for two minutes more once it has asked for a `kill`, which shows it
+// no death
 #[test]
 fn a_bot_with_no_way_out_is_trapped() {
     let progs_bytes = progs_of(GAME);
@@ -2589,8 +2640,9 @@ fn a_bot_with_no_way_out_is_trapped() {
     assert!((120.0..200.0).contains(&again), "{again}");
 }
 
-// spec NAV-6.12, BOT-4.28: a bot goes down a pit to a wall that does nothing, and is trapped there; it begins
-// again and does not go back to it, but walks all over the floor and so crosses what opens the door
+// spec NAV-6.12, BOT-4.28: a bot goes down a pit to a wall that does nothing, and is trapped there;
+// it begins again and does not go back to it, but walks all over the floor and so crosses what
+// opens the door
 #[test]
 fn a_bot_that_was_trapped_does_not_go_back() {
     let progs_bytes = progs_of(GAME);
@@ -2628,8 +2680,8 @@ fn a_bot_that_was_trapped_does_not_go_back() {
     assert!(took < 6.5, "{took}");
 }
 
-// spec NAV-6.3: a player finds where to touch a thing under a low ceiling, which only one of the heights
-// between the floor and the ceiling is free at
+// spec NAV-6.3: a player finds where to touch a thing under a low ceiling, which only one of the
+// heights between the floor and the ceiling is free at
 #[test]
 fn an_explorer_goes_through_a_teleporter_in_a_low_passage() {
     let progs_bytes = progs_of(GAME);
@@ -2663,8 +2715,8 @@ fn an_explorer_goes_through_a_teleporter_in_a_low_passage() {
     assert!(explored.left && explored.frame < 720, "{}", explored.frame);
 }
 
-// spec NAV-4.4: a player stands while its first move is tried, 24 frames of it in each of its own, and
-// does not stand again before it arrives, as it tries each next move while it makes one
+// spec NAV-4.4: a player stands while its first move is tried, 24 frames of it in each of its own,
+// and does not stand again before it arrives, as it tries each next move while it makes one
 #[test]
 fn a_player_thinks_ahead() {
     let progs_bytes = progs_of(GAME);
@@ -2755,8 +2807,8 @@ fn a_player_at_no_place_steps_off_to_one() {
     assert_eq!(end, Some(Step::Arrived));
 }
 
-// spec NAV-4.6: a player at a place that no move leads from goes to the nearest other, by a move that it
-// tries first
+// spec NAV-4.6: a player at a place that no move leads from goes to the nearest other, by a move
+// that it tries first
 #[test]
 fn a_player_at_a_place_with_no_moves_goes_to_another() {
     let progs_bytes = progs_of(GAME);
@@ -2800,8 +2852,8 @@ fn a_player_at_a_place_with_no_moves_goes_to_another() {
     assert_eq!(end, Some(Step::Arrived));
 }
 
-// spec NAV-4.6: a player at a place that no move leads from, between walls that go down after a minute, tries
-// the ways to the other places again until then
+// spec NAV-4.6: a player at a place that no move leads from, between walls that go down after a
+// minute, tries the ways to the other places again until then
 #[test]
 fn a_player_at_a_place_with_no_moves_tries_again() {
     let progs_bytes = progs_of(GAME);
@@ -2845,8 +2897,8 @@ fn a_player_at_a_place_with_no_moves_tries_again() {
     assert_eq!(end, Step::Arrived);
 }
 
-// spec NAV-6.2, NAV-6.8, NAV-6.9: a player that is to go to a point behind a shut door knows no way there
-// at first; it finds what opens the door, and goes to the point, by the way out but not out
+// spec NAV-6.2, NAV-6.8, NAV-6.9: a player that is to go to a point behind a shut door knows no way
+// there at first; it finds what opens the door, and goes to the point, by the way out but not out
 #[test]
 fn a_player_finds_the_way_to_a_point_it_has_not_seen() {
     let progs_bytes = progs_of(GAME);
@@ -2901,7 +2953,8 @@ fn a_player_finds_the_way_to_a_point_it_has_not_seen() {
     assert!(known.iter().any(|&far| far > 100.0), "{known:?}");
 }
 
-// spec NAV-6.8: a player that is not to leave the level goes all over it, but not out by the way that it sees
+// spec NAV-6.8: a player that is not to leave the level goes all over it, but not out by the way
+// that it sees
 #[test]
 fn a_player_that_is_not_to_leave_stays() {
     let progs_bytes = progs_of(GAME);
@@ -2961,8 +3014,8 @@ fn a_player_goes_by_a_teleporter() {
     assert!(explored.left && explored.frame < 300, "{}", explored.frame);
 }
 
-// spec NAV-6.10: a teleporter under water sends a player into the air over a shelf, where it comes to rest only
-// once it has fallen, as in the tunnel of id's e4m7
+// spec NAV-6.10: a teleporter under water sends a player into the air over a shelf, where it comes
+// to rest only once it has fallen, as in the tunnel of id's e4m7
 #[test]
 fn a_player_is_sent_out_of_water() {
     let progs_bytes = progs_of(GAME);
@@ -2991,8 +3044,8 @@ fn a_player_is_sent_out_of_water() {
     assert!(explored(&progs, &map, 2880, Goal::Exit).left);
 }
 
-// spec NAV-6.10: a wind that hangs over the floor is jumped up into, and what it blows the player on to is
-// come to by it
+// spec NAV-6.10: a wind that hangs over the floor is jumped up into, and what it blows the player
+// on to is come to by it
 #[test]
 fn a_player_jumps_into_a_wind_that_takes_it_up() {
     let progs_bytes = progs_of(GAME);
@@ -3007,14 +3060,15 @@ fn a_player_jumps_into_a_wind_that_takes_it_up() {
     assert!(explored(&progs, &map, 1440, Goal::Exit).left);
 }
 
-// spec NAV-4.11, NAV-6.10: a wind that holds a player up beside a shelf leads to the shelf, as the player
-// steers there from it
+// spec NAV-4.11, NAV-6.10: a wind that holds a player up beside a shelf leads to the shelf, as the
+// player steers there from it
 #[test]
 fn a_player_leaves_a_wind_for_a_shelf() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
     let mut map = shelf_room();
-    // A shaft with an opening at the floor on one side, and open to the shelf at the top of the other.
+    // A shaft with an opening at the floor on one side, and open to the shelf at the top of the
+    // other.
     for (min, max) in [
         ([-160.0, 50.0, 0.0], [0.0, 128.0, 256.0]),
         ([-160.0, -128.0, 0.0], [0.0, -50.0, 256.0]),
@@ -3034,8 +3088,8 @@ fn a_player_leaves_a_wind_for_a_shelf() {
     assert!(explored.left && explored.frame < 900, "{}", explored.frame);
 }
 
-// spec NAV-6.16: a player on its way to the exit goes in at once where a teleporter leads to a floor that it
-// has only seen, and leaves what it has not pressed for later
+// spec NAV-6.16: a player on its way to the exit goes in at once where a teleporter leads to a
+// floor that it has only seen, and leaves what it has not pressed for later
 #[test]
 fn a_player_goes_in_at_once_where_a_teleporter_leads_on() {
     let progs_bytes = progs_of(GAME);
@@ -3091,8 +3145,8 @@ fn a_player_goes_into_no_teleporter_that_leads_into_lava() {
     }
 }
 
-// spec NAV-6.7, NAV-6.10: a player does not go again into a teleporter that leads where it did, and says
-// that it has no way out once it has been everywhere and has used all again for two minutes
+// spec NAV-6.7, NAV-6.10: a player does not go again into a teleporter that leads where it did, and
+// says that it has no way out once it has been everywhere and has used all again for two minutes
 #[test]
 fn a_player_leaves_a_teleporter_that_leads_where_it_did() {
     let progs_bytes = progs_of(GAME);
@@ -3140,8 +3194,8 @@ fn a_player_leaves_a_teleporter_that_leads_where_it_did() {
     panic!("it still tries: {:?}", navigator.known());
 }
 
-// spec NAV-3.8, NAV-4.4: a player in water by a wall is thrown up by the game as it stands and thinks, and
-// thinks on until it knows what to do
+// spec NAV-3.8, NAV-4.4: a player in water by a wall is thrown up by the game as it stands and
+// thinks, and thinks on until it knows what to do
 #[test]
 fn a_player_thinks_on_as_the_water_throws_it_up() {
     let progs_bytes = progs_of(GAME);
@@ -3219,8 +3273,8 @@ fn a_way_is_as_long_as_the_run_over_its_floors() {
     assert!((695.0..760.0).contains(&way), "{way}");
 }
 
-// spec NAV-6.8, NAV-6.11: a player that only looks about soon has seen a room and has no way on, and does
-// not go over all of its floors; it may then go to any of the places that it has seen
+// spec NAV-6.8, NAV-6.11: a player that only looks about soon has seen a room and has no way on,
+// and does not go over all of its floors; it may then go to any of the places that it has seen
 #[test]
 fn a_player_that_looks_about_is_done_once_it_has_seen_the_level() {
     let id = ClientId::FIRST;

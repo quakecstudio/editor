@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The places of a level's liquids (NAV-1.8), and the moves through them (NAV-2.6). The hull a player
-//! moves in has no liquid, so the world's drawn hull says where it is, and the player is at points of
-//! it rather than on floors.
+//! The places of a level's liquids (NAV-1.8), and the moves through them (NAV-2.6). The hull a
+//! player moves in has no liquid, so the world's drawn hull says where it is, and the player is at
+//! points of it rather than on floors.
 //!
 //! Implements NAV-1.8 and NAV-2.6.
 
@@ -31,8 +31,8 @@ const NEXT: [Vec3; 3] = [
 const OFFSETS: [f32; 3] = [0.0, -16.0, 16.0];
 /// The same along the height, closer together, as in a shallow pool a player swims in a thin layer.
 const HEIGHTS: [f32; 7] = [0.0, -8.0, 8.0, -16.0, 16.0, -23.0, 23.0];
-/// Where a player's feet and its middle are, from its origin: with a liquid 1 over the one and at the
-/// other, it swims (PHYS-8.4).
+/// Where a player's feet and its middle are, from its origin: with a liquid 1 over the one and at
+/// the other, it swims (PHYS-8.4).
 const FEET: f32 = -23.0;
 const MIDDLE: f32 = 4.0;
 /// How far apart the points of a way through a liquid are that are looked at.
@@ -43,8 +43,8 @@ const TO_SURFACE: f32 = 64.0;
 const RIMS: [f32; 4] = [24.0, 40.0, 56.0, 72.0];
 /// The directions in which a rim is sought.
 const WAYS: u16 = 16;
-/// How far over a player at the surface a rim is looked for from, the lowest at which the player fits:
-/// more than a jump out of the water rises, 31, and a step.
+/// How far over a player at the surface a rim is looked for from, the lowest at which the player
+/// fits: more than a jump out of the water rises, 31, and a step.
 const RIM_RISES: [f32; 3] = [20.0, 40.0, 64.0];
 /// How far under a player at the surface the floor past a rim is at most.
 const RIM_DROP: f32 = 24.0;
@@ -236,8 +236,8 @@ impl Areas {
         self.swims(to)
     }
 
-    /// Finds the places of the liquids of `bsp`: one in each cube where a player swims, and those that
-    /// join two cubes (NAV-1.8).
+    /// Finds the places of the liquids of `bsp`: one in each cube where a player swims, and those
+    /// that join two cubes (NAV-1.8).
     pub(crate) fn flood(&mut self, bsp: &Bsp<'_>) -> Result<(), NavError> {
         for leaf in bsp
             .leafs

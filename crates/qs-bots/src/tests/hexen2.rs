@@ -305,8 +305,9 @@ fn a_hexen2_bot_fights() {
     assert!(fired, "it fires within a second");
 }
 
-// spec NAV-3.1: a player is measured from 24 above its feet, whose height is its `absmin` and the 1 that
-// `SV_LinkEdict` takes off, in Hexen II with the origin at the feet as in Quake with it 24 above them
+// spec NAV-3.1: a player is measured from 24 above its feet, whose height is its `absmin` and the 1
+// that `SV_LinkEdict` takes off, in Hexen II with the origin at the feet as in Quake with it 24
+// above them
 #[test]
 fn a_player_stands_24_above_its_feet_in_each_game() {
     let at = Vec3::new(10.0, 20.0, 64.0);

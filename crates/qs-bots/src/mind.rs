@@ -17,7 +17,7 @@ use crate::aim::{angle_between, angles_to};
 use crate::fight::Fight;
 use crate::goals::{HELD_WEAPON, choose, follow_need};
 use crate::rng::BotRng;
-use crate::weapons::Weapons;
+use crate::weapons::{Keeps, Weapons};
 
 /// The button of a move that fires (PHYS-9.6).
 pub(crate) const ATTACK: u8 = 1;
@@ -28,13 +28,13 @@ const RECHOOSE: f64 = 4.0;
 /// How long a bot that has come to its goal, or found no way there, waits before it chooses again
 /// (BOT-4.25), so that one with nowhere to go asks for ways twice a second, not each frame.
 const RETRY: f64 = 0.5;
-/// How long an item or a foe that a bot did not get is passed over the first time (BOT-4.26), in seconds, and
-/// the most times that this doubles.
+/// How long an item or a foe that a bot did not get is passed over the first time (BOT-4.26), in
+/// seconds, and the most times that this doubles.
 const PASSED_OVER: f64 = 10.0;
 const DOUBLES: u8 = 6;
-/// How long a bot goes for an item or a foe (BOT-4.26): this many seconds, and one more for each so many
-/// units of its way there, half of what it runs in one, up to a minute. The length counts what the moves that
-/// failed on the way cost too, which has no bound (NAV-4.9).
+/// How long a bot goes for an item or a foe (BOT-4.26): this many seconds, and one more for each so
+/// many units of its way there, half of what it runs in one, up to a minute. The length counts what
+/// the moves that failed on the way cost too, which has no bound (NAV-4.9).
 const GOES_FOR: f64 = 10.0;
 const GOES_ALONG: f32 = 160.0;
 const GOES_AT_MOST: f64 = 60.0;
@@ -189,6 +189,14 @@ impl Purpose {
             Self::Leave => To::Exit,
         }
     }
+
+    /// What one keeps of its ammunition as it fights (BOT-6.5).
+    const fn keeps(self) -> Keeps {
+        match self {
+            Self::Play => Keeps::Nothing,
+            Self::Leave | Self::SeeAll => Keeps::LastShots,
+        }
+    }
 }
 
 /// An item or a foe that a bot has gone for (BOT-4.26).
@@ -240,8 +248,8 @@ pub(crate) fn middle(body: &Body) -> Vec3 {
     body.abs.mins().midpoint(body.abs.maxs())
 }
 
-/// Where `body` stands as `qs-nav` has a player's place (NAV-3.1): its feet, `absmin` and the margin
-/// `SV_LinkEdict` took off it, and [`PLAYER_FEET`] above them, a Quake player's origin.
+/// Where `body` stands as `qs-nav` has a player's place (NAV-3.1): its feet, `absmin` and the
+/// margin `SV_LinkEdict` took off it, and [`PLAYER_FEET`] above them, a Quake player's origin.
 #[must_use]
 pub fn standing(body: &Body) -> Vec3 {
     body.origin
@@ -284,7 +292,7 @@ impl Mind {
     /// The mind with what it is in the level for, to play when none is given.
     #[must_use]
     pub const fn with_purpose(mut self, purpose: Purpose) -> Self {
-        self.purpose = purpose;
+        self.set_purpose(purpose);
         self
     }
 
@@ -303,12 +311,13 @@ impl Mind {
     /// It is in the level for something else from now on.
     pub const fn set_purpose(&mut self, purpose: Purpose) {
         self.purpose = purpose;
+        self.fight.keeps = purpose.keeps();
         self.has_no_way_on = false;
     }
 
-    /// Whether it has found no way on from where it is: no way out of the level that it is to leave, or
-    /// nothing more to see. The host of one that is to leave then has it send `kill`, as a person would that
-    /// is trapped (BOT-4.28).
+    /// Whether it has found no way on from where it is: no way out of the level that it is to
+    /// leave, or nothing more to see. The host of one that is to leave then has it send `kill`, as
+    /// a person would that is trapped (BOT-4.28).
     #[must_use]
     pub const fn has_no_way_on(&self) -> bool {
         self.has_no_way_on
@@ -346,8 +355,8 @@ impl Mind {
         self.chosen_at = f64::NEG_INFINITY;
     }
 
-    /// The move it sends this frame in `level` (BOT-3 to BOT-7). With no level that it can go about in, it
-    /// stands where it is and fights (BOT-7.2).
+    /// The move it sends this frame in `level` (BOT-3 to BOT-7). With no level that it can go about
+    /// in, it stands where it is and fights (BOT-7.2).
     pub fn decide(
         &mut self,
         view: &View<'_>,
@@ -390,8 +399,8 @@ impl Mind {
         cmd
     }
 
-    /// What it knows of `level`, which is nothing before its first move there; `None` with no player in
-    /// its slot. Its caller puts it back.
+    /// What it knows of `level`, which is nothing before its first move there; `None` with no
+    /// player in its slot. Its caller puts it back.
     fn takes_navigator(&mut self, level: Level<'_>) -> Option<Navigator> {
         let begins = || Some(Navigator::new(level.areas, &level.player()?));
         self.navigator.take().or_else(begins)
@@ -405,8 +414,8 @@ impl Mind {
         }
     }
 
-    /// The player that it plays is to try again in `level` what did nothing when it tried it: the game may
-    /// have changed since (AGPLAY-4.33).
+    /// The player that it plays is to try again in `level` what did nothing when it tried it: the
+    /// game may have changed since (AGPLAY-4.33).
     pub fn tries_again(&mut self, level: Level<'_>) {
         if let Some(mut navigator) = self.takes_navigator(level) {
             navigator.tries_again();
@@ -414,8 +423,8 @@ impl Mind {
         }
     }
 
-    /// What the player that it plays does this frame to come to `to` in `level`, with no thought for the
-    /// foes that it meets (AGPLAY-4.33).
+    /// What the player that it plays does this frame to come to `to` in `level`, with no thought
+    /// for the foes that it meets (AGPLAY-4.33).
     pub fn goes(&mut self, level: Level<'_>, to: To) -> Step {
         let Some(mut navigator) = self.takes_navigator(level) else {
             return Step::NoWay;
@@ -425,8 +434,8 @@ impl Mind {
         step
     }
 
-    /// Which of `points` the player that it plays comes to soonest in `level` by the ways that it knows, or
-    /// the nearest to `me` when it knows a way to none; `None` of no points.
+    /// Which of `points` the player that it plays comes to soonest in `level` by the ways that it
+    /// knows, or the nearest to `me` when it knows a way to none; `None` of no points.
     pub fn nearest(&mut self, level: Level<'_>, me: Vec3, points: &[Vec3]) -> Option<Vec3> {
         let mut navigator = self.takes_navigator(level)?;
         let ways = navigator.ways_to(level, points);
@@ -463,8 +472,8 @@ impl Mind {
         }
     }
 
-    /// The move it sends this frame as it goes where `navigator` takes it to come to `to` in `level`,
-    /// fighting the foes it sees on the way.
+    /// The move it sends this frame as it goes where `navigator` takes it to come to `to` in
+    /// `level`, fighting the foes it sees on the way.
     pub fn explore(
         &mut self,
         view: &View<'_>,
@@ -602,7 +611,8 @@ impl Mind {
             })
     }
 
-    /// Where it goes this frame (BOT-4.25), a goal chosen when it needs one, by the ways that it knows.
+    /// Where it goes this frame (BOT-4.25), a goal chosen when it needs one, by the ways that it
+    /// knows.
     fn heads_for(&mut self, view: &View<'_>, weapons: &Weapons, ways: &mut Ways<'_>) -> To {
         if self.is_too_long(view.frametime)
             && let Some(edict) = self.goal.sought()

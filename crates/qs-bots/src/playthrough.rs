@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A level played from its start by one bot, to find out whether it can be finished and what a player
-//! comes to in it (BOT-12). The game's own compiled QuakeC opens its doors, moves its lifts and gives its
-//! items, so nothing here knows what any entity does.
+//! A level played from its start by one bot, to find out whether it can be finished and what a
+//! player comes to in it (BOT-12). The game's own compiled QuakeC opens its doors, moves its lifts
+//! and gives its items, so nothing here knows what any entity does.
 //!
 //! Implements BOT-12.
 
@@ -87,10 +87,10 @@ pub struct Playthrough {
 }
 
 impl Playthrough {
-    /// Plays the level of `world`, just loaded from the map `bsp`, while `goes_on` says so of the seconds
-    /// played (BOT-12.1). The
-    /// player first sees all that it can, and then leaves the level. A player that is trapped begins again
-    /// at the start (BOT-12.3), and so does one that went out before it had seen it all (BOT-12.5).
+    /// Plays the level of `world`, just loaded from the map `bsp`, while `goes_on` says so of the
+    /// seconds played (BOT-12.1). The player first sees all that it can, and then leaves the level.
+    /// A player that is trapped begins again at the start (BOT-12.3), and so does one that went out
+    /// before it had seen it all (BOT-12.5).
     ///
     /// # Errors
     ///
@@ -123,8 +123,8 @@ impl Playthrough {
         Ok(played)
     }
 
-    /// Plays `world` from its start with the `run`th player, until that is out of it, has no way out, or
-    /// `goes_on` ends it.
+    /// Plays `world` from its start with the `run`th player, until that is out of it, has no way
+    /// out, or `goes_on` ends it.
     fn plays(
         &mut self,
         mut world: World,

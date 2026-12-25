@@ -55,7 +55,8 @@ fn a_player_that_thinks_stops() {
     assert_eq!(slow, qs_sim::UserCmd::default());
 }
 
-// spec NAV-4.11: a player that flies runs against the way that it goes across, however fast it falls
+// spec NAV-4.11: a player that flies runs against the way that it goes across, however fast it
+// falls
 #[test]
 fn a_player_that_flies_goes_against_its_flight() {
     let level = areas(vec![slab(-256.0, 256.0, 0.0)]);
@@ -84,8 +85,9 @@ fn a_player_in_water_faces_away_from_a_wall() {
     assert!((yaw(20.0) - 90.0).abs() < 1.0, "{}", yaw(20.0));
 }
 
-// spec NAV-3.3: in the air over the end's height it runs on while its speed brings it down by the end,
-// and back when that would carry it past, by no more than takes off what is too much; one that has yet to rise to a ledge runs on
+// spec NAV-3.3: in the air over the end's height it runs on while its speed brings it down by the
+// end, and back when that would carry it past, by no more than takes off what is too much; one that
+// has yet to rise to a ledge runs on
 #[test]
 fn a_player_in_the_air_runs_back_when_it_would_fly_past() {
     let mut attempt = Attempt::new(east(Travel::Leap, 0.0));
@@ -95,8 +97,8 @@ fn a_player_in_the_air_runs_back_when_it_would_fly_past() {
         attempt.steer(&me, Footing::Elsewhere).forward
     };
     assert!(runs(200.0, 64.0) > 0.0, "80 along of 100");
-    // It falls 0.393 seconds, as the first frame takes its whole share of the gravity. So it is 5.6 a
-    // second too fast, and a frame at 10 times what it asks for takes that off with 40.
+    // It falls 0.393 seconds, as the first frame takes its whole share of the gravity. So it is 5.6
+    // a second too fast, and a frame at 10 times what it asks for takes that off with 40.
     let back = runs(260.0, 64.0);
     assert!((back + 40.3).abs() < 1.0, "{back}");
     let back = runs(500.0, 64.0);
@@ -138,9 +140,9 @@ fn a_jump_is_held_until_the_player_is_off_the_ground() {
     assert!(runs(37.0), "the last one");
 }
 
-// spec NAV-3.2, NAV-3.5, NAV-3.7: a player goes to the start of a move over the floor it is on, then
-// faces the end and runs; the move is made once it stands on the floor it goes to, not in the air over
-// it nor by its edge
+// spec NAV-3.2, NAV-3.5, NAV-3.7: a player goes to the start of a move over the floor it is on,
+// then faces the end and runs; the move is made once it stands on the floor it goes to, not in the
+// air over it nor by its edge
 #[test]
 fn a_move_is_made_on_the_floor_it_goes_to() {
     let level = areas(vec![slab(-256.0, 0.0, 0.0), slab(0.0, 256.0, 16.0)]);
@@ -164,8 +166,8 @@ fn a_move_is_made_on_the_floor_it_goes_to() {
     assert!(!on(x, z), "still on the first");
 }
 
-// spec NAV-2.5: between two floors there are at most three moves of each way, the shortest, and none
-// starts by another
+// spec NAV-2.5: between two floors there are at most three moves of each way, the shortest, and
+// none starts by another
 #[test]
 fn there_are_three_moves_of_each_way_between_two_floors() {
     let level = areas(vec![slab(-256.0, 0.0, 0.0), slab(120.0, 256.0, 0.0)]);
@@ -188,15 +190,17 @@ fn there_are_three_moves_of_each_way_between_two_floors() {
         .flatten()
         .filter(|mv| mv.travel == Travel::Leap && (mv.end.z() - mv.start.z()).abs() < 1.0);
     let shortest = leaps.map(Move::across).reduce(f32::min).unwrap();
-    // The pit is 88 across between where the player's middle leaves one floor and comes to the other.
+    // The pit is 88 across between where the player's middle leaves one floor and comes to the
+    // other.
     assert!(shortest > 88.0 && shortest < 180.0, "{shortest}");
 }
 
-// spec NAV-2.3: a floor 40 wide between walls meets the middle of one 512 wide, between two of the points
-// that moves are proposed from on the wide one's edge, and a player goes both ways
+// spec NAV-2.3: a floor 40 wide between walls meets the middle of one 512 wide, between two of the
+// points that moves are proposed from on the wide one's edge, and a player goes both ways
 #[test]
 fn a_narrow_way_is_proposed_both_in_and_out() {
-    // The player's middle has 8 to go along, from y 4 to 12, past the wide floor's points at 0 and 48.
+    // The player's middle has 8 to go along, from y 4 to 12, past the wide floor's points at 0 and
+    // 48.
     let level = areas(vec![
         slab(-256.0, 0.0, 0.0),
         cuboid([0.0, -256.0, -256.0], [256.0, -12.0, 256.0]),
@@ -217,8 +221,8 @@ fn a_narrow_way_is_proposed_both_in_and_out() {
     assert!(goes(wide, narrow), "in");
 }
 
-// spec NAV-3.9: near the end of its move a player stops once it is on the floor that the move goes to, and
-// runs on while it is still on the one it came from
+// spec NAV-3.9: near the end of its move a player stops once it is on the floor that the move goes
+// to, and runs on while it is still on the one it came from
 #[test]
 fn a_player_stops_on_the_floor_it_goes_to_and_not_short_of_it() {
     let mv = east(Travel::Walk, 0.0);
@@ -228,8 +232,8 @@ fn a_player_stops_on_the_floor_it_goes_to_and_not_short_of_it() {
     assert!(runs(Footing::There).abs() < 1.0);
 }
 
-// spec NAV-3.7: a player that has gone by the start of a walk, near it, does not turn back for it; one that
-// has yet to come there, is far aside of it, or is to run at a leap, does
+// spec NAV-3.7: a player that has gone by the start of a walk, near it, does not turn back for it;
+// one that has yet to come there, is far aside of it, or is to run at a leap, does
 #[test]
 fn a_player_does_not_turn_back_for_a_start_that_it_has_passed() {
     let goes_there = |travel, at: [f32; 3]| {
@@ -244,8 +248,8 @@ fn a_player_does_not_turn_back_for_a_start_that_it_has_passed() {
     assert!(goes_there(Travel::Leap, [20.0, 10.0, 0.0]), "a run at it");
 }
 
-// spec NAV-5.7: a player that something carries goes to the middle of it, and stands there; one that
-// nothing carries stands where it is
+// spec NAV-5.7: a player that something carries goes to the middle of it, and stands there; one
+// that nothing carries stands where it is
 #[test]
 fn a_carried_player_goes_to_the_middle_of_what_carries_it() {
     let carried = |x: f32| Player {

@@ -99,8 +99,8 @@ fn stands_at(floors: &[Floor], point: [f64; 2]) -> Vec<f64> {
     heights
 }
 
-// spec NAV-1.1, NAV-1.2: a point where a player's box fits is in an area, one where it would be in the
-// floor or a wall in none, though the point itself is in the open
+// spec NAV-1.1, NAV-1.2: a point where a player's box fits is in an area, one where it would be in
+// the floor or a wall in none, though the point itself is in the open
 #[test]
 fn a_point_is_in_an_area_where_the_player_fits() {
     let areas = areas(vec![slab(-LONG, LONG, 0.0)]);
@@ -150,8 +150,8 @@ fn an_area_is_convex_and_solid_is_the_hulls() {
     }
 }
 
-// spec NAV-1.3: a floor is where a player's origin is as it stands: 24 over the ground, on a step and
-// at the bottom of a pit too, and there is none on a wall's top that the player cannot get to
+// spec NAV-1.3: a floor is where a player's origin is as it stands: 24 over the ground, on a step
+// and at the bottom of a pit too, and there is none on a wall's top that the player cannot get to
 #[test]
 fn a_floor_is_where_the_player_stands() {
     let areas = areas(vec![slab(-LONG, 0.0, 0.0), slab(100.0, LONG, 16.0)]);
@@ -183,8 +183,8 @@ fn ramp(height: f64) -> Brush {
     brush
 }
 
-// spec NAV-1.3: a slope of 45 degrees, whose normal points up by 0.71, is a floor, and one of 50, by
-// 0.64, is none
+// spec NAV-1.3: a slope of 45 degrees, whose normal points up by 0.71, is a floor, and one of 50,
+// by 0.64, is none
 #[test]
 fn a_slope_too_steep_to_stand_on_is_no_floor() {
     for (height, stands) in [(127.0, true), (152.5, false)] {
@@ -204,8 +204,8 @@ fn a_slope_too_steep_to_stand_on_is_no_floor() {
     }
 }
 
-// spec NAV-1.6, NAV-1.7: the floors on the two sides of a pit are two, though the air over both is one
-// area; a player stands on the one under it, and on none over the pit
+// spec NAV-1.6, NAV-1.7: the floors on the two sides of a pit are two, though the air over both is
+// one area; a player stands on the one under it, and on none over the pit
 #[test]
 fn a_player_place_at_the_floor_under_it() {
     let areas = areas(vec![slab(-LONG, -40.0, 0.0), slab(60.0, LONG, 0.0)]);
@@ -223,8 +223,8 @@ fn a_player_place_at_the_floor_under_it() {
     assert_eq!(named.map(|(_, named)| named), Some(floor));
 }
 
-// spec NAV-1.4: a player falls to the first solid under it, and nowhere from a point in solid or when
-// that is farther down than asked
+// spec NAV-1.4: a player falls to the first solid under it, and nowhere from a point in solid or
+// when that is farther down than asked
 #[test]
 fn a_player_falls_to_the_first_solid_under_it() {
     let areas = areas(vec![slab(-LONG, 0.0, 0.0)]);
@@ -236,8 +236,8 @@ fn a_player_falls_to_the_first_solid_under_it() {
     assert_eq!(areas.floor_under(inside, 1000.0), None, "in the floor");
 }
 
-// spec NAV-1.5: a map with no model has no areas, nor one whose clipnodes come round again or name a
-// plane that is not there
+// spec NAV-1.5: a map with no model has no areas, nor one whose clipnodes come round again or name
+// a plane that is not there
 #[test]
 fn a_map_whose_clipnodes_are_no_tree_is_refused() {
     let bytes = room(vec![slab(-LONG, LONG, 0.0)]);

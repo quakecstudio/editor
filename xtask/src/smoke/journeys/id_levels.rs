@@ -3,12 +3,13 @@
 //! The id journey: every level of id's Quake, played to its exit. It runs only over a Quake
 //! install `--game` names, on id 1.01 built by our compiler.
 //!
-//! Each level is started afresh, as `map <level>` starts it. A bot whose goal is the exit plays it with
-//! `god` (ADR-0036) and must reach the level's end. In a level that is not the first of its episode it
-//! has the weapons of the levels before: e4m7 has none of its own but for deathmatch, and its last door opens
-//! once two vores are dead. Then the button is pressed through the
-//! intermission, and another level must load. The end map is the one exception: the game ends there,
-//! so reaching its end is enough. A few games play at once, each the next level that is left.
+//! Each level is started afresh, as `map <level>` starts it. A bot whose goal is the exit plays it
+//! with `god` (ADR-0036) and must reach the level's end. In a level that is not the first of its
+//! episode it has the weapons of the levels before: e4m7 has none of its own but for deathmatch,
+//! and its last door opens once two vores are dead. Then the button is pressed through the
+//! intermission, and another level must load. The end map is the one exception: the game ends
+//! there, so reaching its end is enough. A few games play at once, each the next level that is
+//! left.
 
 use std::path::Path;
 use std::sync::{Mutex, mpsc};

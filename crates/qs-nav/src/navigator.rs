@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What a player knows of a level, and where it goes to find out more (NAV-6). It knows the places and the
-//! things that it has had in sight. It goes to the nearest place that it has not seen, or thing that it
-//! has not tried, until it sees a way out of the level, and then it goes there.
+//! What a player knows of a level, and where it goes to find out more (NAV-6). It knows the places
+//! and the things that it has had in sight. It goes to the nearest place that it has not seen, or
+//! thing that it has not tried, until it sees a way out of the level, and then it goes there.
 //!
 //! Implements NAV-6.
 
@@ -21,8 +21,8 @@ use crate::things::{Entry, Reach, Tried, Use};
 
 /// How long, in seconds, it waits at most for a thing that it has set going to come to rest.
 const GOES_IN: f64 = 1.0;
-/// How far to the side of the point that it touches a thing from a player runs straight at the thing: half its
-/// width.
+/// How far to the side of the point that it touches a thing from a player runs straight at the
+/// thing: half its width.
 const ASIDE: f32 = 16.0;
 
 /// A thing that a player uses, or is on its way to over the floor.
@@ -30,6 +30,8 @@ const ASIDE: f32 = 16.0;
 struct CurrentUse {
     /// The edict of the thing, `None` for a floor.
     edict: Option<EdictNumber>,
+    /// Where the thing was as the player set out for it.
+    bounds: Option<Bounds>,
     what: Use,
     at: Vec3,
     began: f64,
@@ -52,8 +54,8 @@ pub enum Goal {
     Everywhere,
 }
 
-/// A player that finds its way through a level it has not seen (NAV-6): each frame, what it does next to
-/// come to its [`Goal`].
+/// A player that finds its way through a level it has not seen (NAV-6): each frame, what it does
+/// next to come to its [`Goal`].
 #[derive(Clone)]
 pub struct Navigator {
     journey: Journey,
@@ -86,8 +88,8 @@ impl Navigator {
         self.memory.reach = reach;
     }
 
-    /// The player has died, and with it what it was doing and the items that it had: it goes for them again
-    /// where they still are, and knows the level as before (NAV-6.12).
+    /// The player has died, and with it what it was doing and the items that it had: it goes for
+    /// them again where they still are, and knows the level as before (NAV-6.12).
     pub fn dies(&mut self) {
         self.journey.dies();
         self.using = None;
@@ -102,15 +104,16 @@ impl Navigator {
         }
     }
 
-    /// The player looks about without going anywhere, as it does at each [`Navigator::step`] (NAV-6.1).
+    /// The player looks about without going anywhere, as it does at each [`Navigator::step`]
+    /// (NAV-6.1).
     pub fn look(&mut self, level: Level<'_>) {
         if let Some(me) = level.player() {
             self.looks(&level, &me);
         }
     }
 
-    /// The player goes back, before it gives up, to what did nothing when it tried it, as it does when it
-    /// has found out that something works (NAV-6.5).
+    /// The player goes back, before it gives up, to what did nothing when it tried it, as it does
+    /// when it has found out that something works (NAV-6.5).
     pub const fn tries_again(&mut self) {
         self.memory.learns();
         self.memory.looks = 0.0;
@@ -126,8 +129,8 @@ impl Navigator {
         from.into_values().collect()
     }
 
-    /// Whether a player may stand or swim at `point`, now or once a thing that it has seen there is back
-    /// (NAV-6.19).
+    /// Whether a player may stand or swim at `point`, now or once a thing that it has seen there is
+    /// back (NAV-6.19).
     #[must_use]
     pub fn is_place(&self, level: Level<'_>, point: Vec3) -> bool {
         level
@@ -156,16 +159,16 @@ impl Navigator {
         (self.memory.seen.len(), self.memory.been.len())
     }
 
-    /// The middle of one of the places that the player has seen, the one numbered `n` of them, `None` when
-    /// it has seen fewer or that one is not there now (NAV-6.11).
+    /// The middle of one of the places that the player has seen, the one numbered `n` of them,
+    /// `None` when it has seen fewer or that one is not there now (NAV-6.11).
     #[must_use]
     pub fn place_seen(&self, level: Level<'_>, n: usize) -> Option<Vec3> {
         let &place = self.memory.seen.iter().nth(n)?;
         level.scene(self.journey.things()).middle_of(place)
     }
 
-    /// How long the way to each of `points` is that the player of `level` knows, in the units that it runs
-    /// in as long, `None` for one that it knows no way to (NAV-6.9). It looks about first.
+    /// How long the way to each of `points` is that the player of `level` knows, in the units that
+    /// it runs in as long, `None` for one that it knows no way to (NAV-6.9). It looks about first.
     pub fn ways_to(&mut self, level: Level<'_>, points: &[Vec3]) -> Vec<Option<f32>> {
         let Some(me) = level.player() else {
             return vec![None; points.len()];
@@ -186,7 +189,8 @@ impl Navigator {
         points.iter().map(to).collect()
     }
 
-    /// What the player of `level` does this frame to come to `goal` (NAV-6.2). It has no way when it has been everywhere that it can and tried all it has seen.
+    /// What the player of `level` does this frame to come to `goal` (NAV-6.2). It has no way when
+    /// it has been everywhere that it can and tried all it has seen.
     pub fn step(&mut self, level: Level<'_>, goal: Goal) -> Step {
         let Some(me) = level.player() else {
             return Step::NoWay;
@@ -262,6 +266,7 @@ impl Navigator {
             }
             self.using = Some(CurrentUse {
                 edict: Some(edict),
+                bounds: Some(thing.bounds),
                 what: thing.what,
                 at,
                 began: now,
@@ -280,6 +285,7 @@ impl Navigator {
         {
             self.using = Some(CurrentUse {
                 edict: None,
+                bounds: None,
                 what: Use::Cover,
                 at,
                 began: now,
@@ -317,9 +323,9 @@ impl Navigator {
         Step::NoWay
     }
 
-    /// The command of a player with no way on that is where a thing that moves comes to: it goes where none
-    /// does, as from under a lift that would not come down on it, on the floor that it is on or else on
-    /// another (NAV-6.18). `None` when it is there, or has no way there.
+    /// The command of a player with no way on that is where a thing that moves comes to: it goes
+    /// where none does, as from under a lift that would not come down on it, on the floor that it
+    /// is on or else on another (NAV-6.18). `None` when it is there, or has no way there.
     fn stands_clear(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
         let scene = level.scene(self.journey.things());
         let is_clear = |at: Vec3| !scene.is_in_the_way_of_a_thing(at);
@@ -348,8 +354,8 @@ impl Navigator {
         self.journey.advance(level, me, &choose)
     }
 
-    /// Whether a way may open by itself soon: a move is kept out for a time only, or something that moves
-    /// set off a short time ago, as a lift that comes back (NAV-6.18).
+    /// Whether a way may open by itself soon: a move is kept out for a time only, or something that
+    /// moves set off a short time ago, as a lift that comes back (NAV-6.18).
     fn waits(&mut self, now: f64) -> bool {
         self.journey.waits_for_a_way(now)
             || (self.memory.has_set_off_since(now - COMES_BACK) && !self.memory.gives_up(now))
@@ -390,7 +396,8 @@ impl Navigator {
             }
             return Some(command);
         };
-        if using.what == Use::Take && self.memory.has_fallen_from(edict, using.at) {
+        let bounds = self.memory.things.get(&edict).map(|thing| thing.bounds);
+        if using.what == Use::Take && bounds != using.bounds {
             self.using = None;
             return None;
         }
@@ -484,7 +491,7 @@ impl Navigator {
         }
         // First to where it is touched from, then straight at it: its middle may be far along it.
         if using.what == Use::Shoot {
-            return Some(UserCmd::default());
+            return Some(me.stops(level.areas));
         }
         let middle = thing.bounds.mins().midpoint(thing.bounds.maxs());
         let there = (using.at - me.at).with_z(0.0);

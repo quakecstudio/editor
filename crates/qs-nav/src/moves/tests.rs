@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Where a player gets on and off a thing. Moves made in a game are tested in `qs-tests`, `navigation`.
+//! Where a player gets on and off a thing. Moves made in a game are tested in `qs-tests`,
+//! `navigation`.
 
 #![expect(
     clippy::unwrap_used,
@@ -12,8 +13,8 @@ use qs_units::DVec3;
 use crate::areas::tests::{areas, cuboid, slab};
 use crate::floor::Floor;
 
-// spec NAV-5.2, NAV-5.4: of the top of a thing that goes far into the walls beside a doorway 40 wide, a
-// player gets on and off, and stands, only in the 8 units of the doorway where it fits
+// spec NAV-5.2, NAV-5.4: of the top of a thing that goes far into the walls beside a doorway 40
+// wide, a player gets on and off, and stands, only in the 8 units of the doorway where it fits
 #[test]
 fn a_thing_in_a_doorway_is_used_where_a_player_fits() {
     let level = areas(vec![

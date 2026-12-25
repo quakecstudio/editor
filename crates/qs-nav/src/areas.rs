@@ -55,9 +55,9 @@ impl AreaId {
     }
 }
 
-/// A place a player goes between (NAV-1.6): a floor, by its place among [`Areas::floors`], as it walks
-/// straight from any point of one to any other; or, numbered after the floors, a point of the water
-/// ([`Areas::waters`], NAV-1.8).
+/// A place a player goes between (NAV-1.6): a floor, by its place among [`Areas::floors`], as it
+/// walks straight from any point of one to any other; or, numbered after the floors, a point of the
+/// water ([`Areas::waters`], NAV-1.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PlaceId(u32);
 
@@ -88,7 +88,8 @@ pub(crate) struct Shape {
 pub enum NavError {
     /// The map has no model or no player's hull.
     NoHull,
-    /// A clipnode names a clipnode or a plane that the map does not have, or one that another names.
+    /// A clipnode names a clipnode or a plane that the map does not have, or one that another
+    /// names.
     BadNode,
     /// The floors come to more pieces than a map's do.
     TooLarge,
@@ -183,7 +184,8 @@ pub struct Areas {
     water: Water,
     /// What a liquid does to a player at each place.
     harms: Vec<Harm>,
-    /// The moves of the level for a player that first asked, as those of one level mostly move alike.
+    /// The moves of the level for a player that first asked, as those of one level mostly move
+    /// alike.
     moves: OnceLock<(Motion, Arc<[Move]>)>,
 }
 
@@ -268,8 +270,8 @@ impl Areas {
         floors.chain(self.named_waters())
     }
 
-    /// The points of a grid of squares with sides of `side` that are on the floor `place`; none for one
-    /// of the water.
+    /// The points of a grid of squares with sides of `side` that are on the floor `place`; none for
+    /// one of the water.
     #[must_use]
     pub fn points_over(&self, place: PlaceId, side: f32) -> Vec<Vec3> {
         let Some(floor) = self.floor(place) else {
@@ -305,8 +307,8 @@ impl Areas {
     }
 
     /// The floor that a player whose origin is at `point` stands on, or is at most a step over;
-    /// `None` in the air and in solid (NAV-1.7). One that swims is at the point of the water nearest it
-    /// (NAV-1.8).
+    /// `None` in the air and in solid (NAV-1.7). One that swims is at the point of the water
+    /// nearest it (NAV-1.8).
     #[must_use]
     pub fn place_at(&self, point: Vec3) -> Option<PlaceId> {
         if self.swims(point) {
@@ -343,14 +345,14 @@ impl Areas {
         self.models.get(model.checked_sub(1)?)
     }
 
-    /// Whether a player whose origin is at `point` is in the solid of `shape`, which has its own origin
-    /// at `origin` (NAV-5.1).
+    /// Whether a player whose origin is at `point` is in the solid of `shape`, which has its own
+    /// origin at `origin` (NAV-5.1).
     pub(crate) fn is_in(&self, shape: &Shape, origin: Vec3, point: Vec3) -> bool {
         self.leaf_at(shape.head, point - origin).is_none()
     }
 
-    /// The height at which a player falling from `point` stops on `shape`, as [`Areas::floor_under`]
-    /// has it for the world.
+    /// The height at which a player falling from `point` stops on `shape`, as
+    /// [`Areas::floor_under`] has it for the world.
     pub(crate) fn top_under(
         &self,
         shape: &Shape,
@@ -383,8 +385,8 @@ impl Areas {
         self.areas.get(leaf)
     }
 
-    /// The height at which a player falling from `point` stops, `None` when that is more than `most`
-    /// below or `point` is in solid (NAV-1.4).
+    /// The height at which a player falling from `point` stops, `None` when that is more than
+    /// `most` below or `point` is in solid (NAV-1.4).
     #[must_use]
     pub fn floor_under(&self, point: Vec3, most: f32) -> Option<f32> {
         self.first_under(self.head, point, most)
@@ -422,8 +424,8 @@ impl Areas {
         None
     }
 
-    /// The moves of [`Areas::moves`] for a player that the level moves by `motion`, worked out once for
-    /// all that move alike, in the order of the places they start from.
+    /// The moves of [`Areas::moves`] for a player that the level moves by `motion`, worked out once
+    /// for all that move alike, in the order of the places they start from.
     pub(crate) fn moves_for(&self, motion: &Motion) -> Arc<[Move]> {
         let of = || Arc::from(self.moves(motion));
         let (known, moves) = self.moves.get_or_init(|| (*motion, of()));
@@ -530,8 +532,8 @@ impl Areas {
         Ok(())
     }
 
-    /// The leaves under the child `(num, side)` of `node` that `face` lies in, each with its contents
-    /// and its piece of the face.
+    /// The leaves under the child `(num, side)` of `node` that `face` lies in, each with its
+    /// contents and its piece of the face.
     fn leaves_on(
         &self,
         (num, side): (i32, Side),

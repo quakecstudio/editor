@@ -228,14 +228,14 @@ opens them.
 
 - **BOT-4.1** **Withdrawn** 2026-12-23: it had a bot route along a graph of the whole map; replaced by
   BOT-4.25.
-- **BOT-4.2** A bot's need of an item that lies where it can be picked up (`solid` is
-  `SOLID_TRIGGER`), by its classname: a weapon of the weapon table it does not hold, the
-  weapon's value; one it holds, 5. `item_health`, its missing health below 100. `item_armor1`, `item_armor2` and `item_armorInv`, 30, 50
+- **BOT-4.2** A bot's need of an item that lies where it can be picked up (`solid` is `SOLID_TRIGGER`),
+  by its classname: a weapon of the weapon table it does not hold, the weapon's value; one it holds, 5.
+  `item_health`, its missing health below 100. `item_armor1`, `item_armor2` and `item_armorInv`, 30, 50
   and 80, when its `armorvalue` is below 100, 150 and 200. An ammunition box, `item_shells`,
-  `item_spikes`, `item_rockets` or `item_cells`, 20 when it holds a weapon of the table that
-  uses it and has less than half of 100 of it (200 for nails), else 2. A powerup
-  (`item_artifact_super_damage`, `item_artifact_invulnerability`, `item_artifact_invisibility`
-  or `item_artifact_envirosuit`), 60. Anything else, nothing.
+  `item_spikes`, `item_rockets` or `item_cells`, 20 when it holds a weapon of the table that uses it and
+  has less than half of 100 of it (200 for nails), else 2. A powerup (`item_artifact_super_damage`,
+  `item_artifact_invulnerability`, `item_artifact_invisibility` or `item_artifact_envirosuit`), 60.
+  Anything else, nothing.
 - **BOT-4.3** In coop, a bot that is more than 256 units from its nearest friend needs to go to
   that friend, 100, plus 1 for each unit past 256, so that it follows the player.
 - **BOT-4.4** **Withdrawn** 2026-12-14: a bot in water waited under a place it had to swim
@@ -244,28 +244,44 @@ opens them.
   by BOT-4.26.
 - **BOT-4.6** **Withdrawn** 2026-12-23: it passed an item over by how little the bot had moved; replaced
   by BOT-4.26.
-- **BOT-4.7** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
-- **BOT-4.8** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
-- **BOT-4.9** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
-- **BOT-4.10** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
-- **BOT-4.11** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
-- **BOT-4.12** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
-- **BOT-4.13** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
-- **BOT-4.14** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
-- **BOT-4.15** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.7** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
+- **BOT-4.8** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
+- **BOT-4.9** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
+- **BOT-4.10** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
+- **BOT-4.11** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
+- **BOT-4.12** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
+- **BOT-4.13** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
+- **BOT-4.14** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
+- **BOT-4.15** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
 - **BOT-4.16** **Withdrawn** 2026-12-24: it told how a walker along the graph works out its leaps,
   too; replaced by BOT-4.29.
-- **BOT-4.17** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
-- **BOT-4.18** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
-- **BOT-4.19** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
-- **BOT-4.20** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.17** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
+- **BOT-4.18** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
+- **BOT-4.19** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
+- **BOT-4.20** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
 - **BOT-4.21** **Withdrawn** 2026-12-23: it kept a bot's routes out of shut doors; replaced by BOT-4.25,
   as a bot tries each move in the game as it is now (NAV-3.6).
-- **BOT-4.22** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
-- **BOT-4.23** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
-- **BOT-4.24** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
-- **BOT-4.25** A bot knows of a level only what it has seen there ([NAV-6](navigation.md)), and goes about
-  in it as NAV-4 has it. It chooses where to go again when any of these holds:
+- **BOT-4.22** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
+- **BOT-4.23** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
+- **BOT-4.24** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and
+  NAV-4.
+- **BOT-4.25** A bot knows of a level only what it has seen there ([NAV-6](navigation.md)), and goes
+  about in it as NAV-4 has it. It chooses where to go again when any of these holds:
   - its goal is over: the item is taken or needed no more, or the friend is dead or near enough;
   - the foe that it chases (BOT-6.4) is another than when it last chose, or none;
   - it has had a goal for four seconds;
@@ -282,12 +298,13 @@ opens them.
 - **BOT-4.26** An item that a bot goes for, and a foe that it chases, is passed over as a goal for ten
   seconds in either of these cases:
   - the bot came to it or found no way there, and it is still its goal;
-  - the bot has gone for it for longer than ten seconds and one more for each 160 units of the way, or for
-    more than a minute, all the times together that it did since it last passed it over.
+  - the bot has gone for it for longer than ten seconds and one more for each 160 units of the way, or
+    for more than a minute, all the times together that it did since it last passed it over.
 
   Each further time doubles how long it is passed over, up to six times. So what a bot cannot get does
   not hold it there: a weapon it holds in coop, an item behind a window, or id's zombie, which no axe
-  kills ("`self.health = 60;`", `zombie_pain` in `zombie.qc`). An item taken and a foe killed count anew.
+  kills ("`self.health = 60;`", `zombie_pain` in `zombie.qc`). An item taken and a foe killed count
+  anew.
 - **BOT-4.28** A bot that is in a level to leave it may have no way out from where it is
   ([NAV-6.7](navigation.md)), as in a pit whose way out has shut for good. It then sends the console
   command `kill`, which a person that is trapped there types. It begins again where the level puts it,
@@ -358,6 +375,22 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
 
   With a weapon that strikes from afar, or with no foe, it chooses its goals as BOT-4.25 says; with
   no level to go about in it stands (BOT-7.2).
+- **BOT-6.5** A bot that is in a level to leave it, or to see all of it, keeps its last shots for the
+  things that it is to shoot at (NAV-6.4). Some of id's levels have no way out for a player with only an
+  axe: a door of `e4m8` opens when a panel behind bars is shot. Such a bot does two things:
+  - It fights with the first weapon that has 5 more of its ammunition than one shot takes (BOT-6.2).
+  - It does not fire a weapon that has less at a foe.
+
+  It shoots at a thing with the best weapon that it has, down to the last shot, but for BOT-6.6.
+- **BOT-6.6** A weapon of the table says how far its shot harms from where it strikes. id's rockets and
+  grenades harm within 160 units: "`T_RadiusDamage (self, self.owner, 120, other);`" (`weapons.qc`)
+  looks in "`findradius(inflictor.origin, damage+40)`" (`combat.qc`). The Crusader's meteor and the
+  Assassin's grenade in Hexen II, of 100 damage, harm within 140. A bot that shoots at a thing (NAV-6.4)
+  and is nearer to it than that takes the best other weapon that strikes from afar. It does not fire
+  until it holds that one. With no other it fires what it has. The blast would push it off the ledge
+  that it stands on, as before the shutters of id's `e4m2`. Quake III's bots do not fire such a weapon
+  either at what is so near and is no player: "`if (trace.fraction * 1000 < wi.proj.radius)`"
+  (`BotCheckAttack`, `code/game/ai_dmq3.c`).
 
 ## BOT-7 How a bot moves
 
@@ -368,7 +401,8 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
 - **BOT-7.1** A bot moves at 400 units a second toward where it goes, as forward and side
   speeds from the angle between where it moves and where it looks, which `sv_maxspeed` then
   limits; it does not move while it waits.
-- **BOT-7.2** A bot in a level whose areas were not found (NAV-1) stands where it is and still fights and respawns.
+- **BOT-7.2** A bot in a level whose areas were not found (NAV-1) stands where it is and still fights
+  and respawns.
 - **BOT-7.3** A bot that a `centerprint` (BOT-1.9) shows a menu takes one of its choices at random,
   with its own random numbers. It sends the choice's number as its impulse, as `default.cfg`'s `bind
   1 "impulse 1"` has a person's key do. It sends it when it may next send one (BOT-6.2), before a
@@ -418,8 +452,9 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
 - **BOT-9.6** When `game.add_bot` is refused because every client slot is taken, its answer adds
   after the console's line how to start a game with room for bots: a coop or deathmatch game,
   from `preview.play`'s `game`, `preview.set_game` or the toolbar's Play options.
-- **BOT-9.7** The host gives the bots of a game with room for them the level's areas (NAV-1) as the level
-  loads, and those of the new map after it is swapped in play (BRIDGE-4.14). They know nothing of it yet.
+- **BOT-9.7** The host gives the bots of a game with room for them the level's areas (NAV-1) as the
+  level loads, and those of the new map after it is swapped in play (BRIDGE-4.14). They know nothing of
+  it yet.
 
 ## BOT-10 Hexen II's bots
 
@@ -500,19 +535,20 @@ mod's buttons, counters and doors open what its code opens.
 To find out whether a level can be finished, one bot plays it in a game of its own. The level's compiled
 QuakeC opens the doors, moves the lifts and gives the items. So the check knows nothing of any entity.
 
-- **BOT-12.1** The bot plays from the player start, as a bot does in a game (BOT-4, NAV-6). First it goes
-  everywhere in the level (NAV-6.8), but not out of it. Once it has no way on, it looks for the way out. The playthrough
-  ends in one of these ways:
+- **BOT-12.1** The bot plays from the player start, as a bot does in a game (BOT-4, NAV-6). First it
+  goes everywhere in the level (NAV-6.8), but not out of it. Once it has no way on, it looks for the way
+  out. The playthrough ends in one of these ways:
   - the player leaves the level;
   - the player finds no way out (BOT-12.3);
   - the time to play is over.
-- **BOT-12.2** The player is in `god`, so no foe ends the playthrough. A player that is not in it, as after
-  a death, asks for it again a second after it last asked.
+- **BOT-12.2** The player is in `god`, so no foe ends the playthrough. A player that is not in it, as
+  after a death, asks for it again a second after it last asked.
 - **BOT-12.3** A player that looks for the way out and has none is trapped where it stands. The point is
   noted. The player sends `kill`, begins again at the start and goes everywhere once more. When it
   is trapped within 32 units of a point noted before, there is no way out.
-- **BOT-12.4** The playthrough gives every edict that the player came to. Those are the edicts whose box,
-  `absmin` to `absmax`, the player's box met, and those that the game removed while the player played.
+- **BOT-12.4** The playthrough gives every edict that the player came to. Those are the edicts whose
+  box, `absmin` to `absmax`, the player's box met, and those that the game removed while the player
+  played.
 - **BOT-12.5** A foe may drive the player into an exit before the player has seen all of the level. The
   player then plays the level from its start once more, three times at most. What it came to counts
   from all of the runs. The playthrough says whether the player has seen all that it can come to.
@@ -526,3 +562,6 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
 | `ASKS_AGAIN` | 1 s | This design (BOT-12.2) |
 | `SAME_TRAP` | 32 units | This design: a player's width (BOT-12.3) |
 | `RUNS` | 3 | This design (BOT-12.5) |
+| `LAST_SHOTS` | 5 | This design (BOT-6.5) |
+| `BLAST` | 160 | id's `T_RadiusDamage` of 120 (BOT-6.6) |
+| `H2_BLAST` | 140 | Hexen II's `T_RadiusDamage` of 100 (BOT-6.6) |

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The way from one floor to another (NAV-4). A route is planned over moves that no one has tried, and
-//! each is tried from where the player is, in a copy of the game as it is then, just before it is made.
-//! So what a door or a lift does at that moment is in the trial, and nothing is tried that no one goes
-//! to make. Quake III keeps a player off a move that failed it for a while (`BotAddToAvoidReach`).
+//! The way from one floor to another (NAV-4). A route is planned over moves that no one has tried,
+//! and each is tried from where the player is, in a copy of the game as it is then, just before it
+//! is made. So what a door or a lift does at that moment is in the trial, and nothing is tried that
+//! no one goes to make. Quake III keeps a player off a move that failed it for a while
+//! (`BotAddToAvoidReach`).
 //!
 //! Implements NAV-4.
 
@@ -17,7 +18,7 @@ use qs_units::Vec3;
 
 use crate::areas::PlaceId;
 use crate::attempt::{Attempt, RUN};
-use crate::failures::{Blocked, Failures, KEPT_OUT, TRIES};
+use crate::failures::{Blocked, Failures, KEPT_OUT, Stopped, TRIES};
 use crate::goals::{Goals, Pursuit};
 use crate::known_moves::{KnownMoves, MoveId};
 use crate::level::Level;
@@ -29,16 +30,17 @@ use crate::stops::{AT_REST, MovingThings};
 use crate::trial::{Outcome, Trial};
 use crate::water::Harm;
 
-/// How many times in a row, each within [`KEPT_OUT`] of the last, a player makes a move before that counts
-/// as a failure: it goes to and fro. Quake III's `AVOIDREACH_TRIES`.
+/// How many times in a row, each within [`KEPT_OUT`] of the last, a player makes a move before that
+/// counts as a failure: it goes to and fro. Quake III's `AVOIDREACH_TRIES`.
 const IN_A_ROW: u32 = 4;
-/// The most frames of trials in a frame of the player's: past them it stands, and goes on with the trial in
-/// its next (NAV-4.4).
+/// The most frames of trials in a frame of the player's: past them it stands, and goes on with the
+/// trial in its next (NAV-4.4).
 const FRAMES_TRIED: u8 = 24;
 /// How much longer than its trial a move may take before it has failed.
 const LONGER: f64 = 1.0;
-/// How long a player runs over a floor and comes no nearer before the run has failed, in seconds, and how
-/// much nearer counts. One that it has not gone on with for `LEFT_OFF` seconds it has left off.
+/// How long a player runs over a floor and comes no nearer before the run has failed, in seconds,
+/// and how much nearer counts. One that it has not gone on with for `LEFT_OFF` seconds it has left
+/// off.
 const HELD_OFF: f64 = 2.0;
 const LEFT_OFF: f64 = 0.2;
 const NEARER: f32 = 8.0;
@@ -48,14 +50,15 @@ const THERE: f32 = 24.0;
 pub(crate) const RUNS: f32 = 320.0;
 /// The same for a ride, and for a thing that is to come first.
 pub(crate) const RIDE_COST: u32 = 3000;
-/// The same for a run that something which has moved there stands across: the way round it, or a try in vain.
+/// The same for a run that something which has moved there stands across: the way round it, or a
+/// try in vain.
 const ROUND_COST: u32 = 3000;
 /// The same for going into slime, so much that a player does it when it has nowhere else to go.
 const SLIME_COST: u32 = 60_000;
 /// The same for going where the player knows no way back from, as down into a pit (NAV-4.12).
 const TRAP_COST: u32 = 60_000;
-/// How long the thing that carries a player is stuck before the player gets off it, and before that has no
-/// way on from there, in seconds (NAV-5.9).
+/// How long the thing that carries a player is stuck before the player gets off it, and before that
+/// has no way on from there, in seconds (NAV-5.9).
 const GETS_OFF_STUCK: f64 = 2.0;
 const GIVES_UP_STUCK: f64 = 20.0;
 /// How often, in seconds, a player looks about, and where the things that move are.
@@ -101,12 +104,24 @@ struct Current {
     until: f64,
 }
 
-/// A route: the first of its moves, by its place among those the player goes by, and where the player has set
-/// out for, to which it goes on when it goes elsewhere first (NAV-6.21).
+/// A route: the first of its moves, by its place among those the player goes by, and where the
+/// player has set out for, to which it goes on when it goes elsewhere first (NAV-6.21). `None` when
+/// it goes to what comes before all that it sets out for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Route {
     first: MoveId,
-    sets_out_for: PlaceId,
+    sets_out_for: Option<PlaceId>,
+}
+
+impl Route {
+    /// The same way, to what comes before all that the player sets out for: it goes there first,
+    /// and then on to what it had set out for (NAV-6.22).
+    pub(crate) const fn to_first(self) -> Self {
+        Self {
+            sets_out_for: None,
+            ..self
+        }
+    }
 }
 
 /// Where a player goes on to from a place.
@@ -183,8 +198,8 @@ pub(crate) enum LevelEnd {
     KeptOut,
 }
 
-/// One player's way round a level (NAV-4): the moves of the level, those that have failed the player
-/// lately, and the one it is making.
+/// One player's way round a level (NAV-4): the moves of the level, those that have failed the
+/// player lately, and the one it is making.
 #[derive(Clone)]
 pub struct Journey {
     moves: KnownMoves,
@@ -196,19 +211,20 @@ pub struct Journey {
     stands: Option<(PlaceId, Vec3)>,
     /// The moves that it has made lately, and the one that it made last, until it plans the next.
     lately: BTreeMap<MoveId, Repeats>,
-    /// How often each move that it made has left it elsewhere than the move goes to, since it last came
-    /// there by that move.
+    /// How often each move that it made has left it elsewhere than the move goes to, since it last
+    /// came there by that move.
     strayed: BTreeMap<MoveId, u32>,
     last_made: Option<MoveId>,
     current: Option<Current>,
     /// The game as the trial of the move being made left it, from which the next is planned.
     ahead: Option<Box<World>>,
-    /// The trial of the move that it makes next, by that move's place in `moves` as [`Current`] has it.
+    /// The trial of the move that it makes next, by that move's place in `moves` as [`Current`] has
+    /// it.
     trial: Option<(Option<MoveId>, Box<Trial>)>,
     /// How many ways back to a place have failed since the player was last at one.
     lost: usize,
-    /// Whether a thing carries the player, and how many times one has set off with it since the player last
-    /// made a move.
+    /// Whether a thing carries the player, and how many times one has set off with it since the
+    /// player last made a move.
     is_carried: bool,
     carried: u8,
     /// Where the thing that carries the player was when it moved last, and when that was.
@@ -276,31 +292,32 @@ impl Journey {
         self.failed.take_up()
     }
 
-    /// Whether a move that is kept out of its routes at `now` comes back into them by itself (NAV-4.3).
+    /// Whether a move that is kept out of its routes at `now` comes back into them by itself
+    /// (NAV-4.3).
     pub(crate) fn waits_for_a_way(&mut self, now: f64) -> bool {
         self.failed.waits_for_one(now)
     }
 
-    /// The things that stopped the player in the moves that it means to make again, by their edicts, with
-    /// the last time that each did (NAV-6.13).
+    /// The things that stopped the player in the moves that it means to make again, by their
+    /// edicts, with the last time that each did (NAV-6.13).
     pub(crate) fn stopped_by(&self, now: f64) -> BTreeMap<EdictNumber, Blocked> {
         self.failed.stopped_by(now)
     }
 
-    /// Has the moves that `thing` stopped, and that are not given up, in its routes again, as that set off at
-    /// `opened`.
+    /// Has the moves that `thing` stopped, and that are not given up, in its routes again, as that
+    /// set off at `opened`.
     pub(crate) fn lets_by(&mut self, thing: EdictNumber, opened: f64) {
         self.failed.lets_by(thing, opened);
     }
 
-    /// Has the moves that `thing` stopped in its routes again, given up or not, as the player has set it off
-    /// at `opened` by what it used.
+    /// Has the moves that `thing` stopped in its routes again, given up or not, as the player has
+    /// set it off at `opened` by what it used.
     pub(crate) fn moved_by_use(&mut self, thing: EdictNumber, opened: f64) {
         self.failed.moved_by_use(thing, opened);
     }
 
-    /// Has all the moves that `thing` stopped in its routes again, given up or not, as the player has found
-    /// out that it moves.
+    /// Has all the moves that `thing` stopped in its routes again, given up or not, as the player
+    /// has found out that it moves.
     pub(crate) fn may_pass(&mut self, thing: EdictNumber) {
         self.failed.may_pass(thing);
     }
@@ -312,7 +329,8 @@ impl Journey {
         }
     }
 
-    /// What the player of `level` does this frame to come to `to`, a place on one of its floors (NAV-4.1).
+    /// What the player of `level` does this frame to come to `to`, a place on one of its floors
+    /// (NAV-4.1).
     pub fn step(&mut self, level: Level<'_>, to: Vec3) -> Step {
         let Some(me) = level.player() else {
             return Step::NoWay;
@@ -365,7 +383,8 @@ impl Journey {
         self.stands = stands;
     }
 
-    /// Has the player look where the things that move are at its next step, and not when it is time to.
+    /// Has the player look where the things that move are at its next step, and not when it is time
+    /// to.
     pub(crate) const fn looks_now(&mut self) {
         self.looks = 0.0;
     }
@@ -375,9 +394,9 @@ impl Journey {
         &self.things
     }
 
-    /// The command of a player that makes the moves that `choose` gives from each place it comes to, `None`
-    /// when that gives it none from where it is (NAV-4.1). While it makes one it tries the next, from
-    /// the game as the trial of the one left it (NAV-4.4).
+    /// The command of a player that makes the moves that `choose` gives from each place it comes
+    /// to, `None` when that gives it none from where it is (NAV-4.1). While it makes one it tries
+    /// the next, from the game as the trial of the one left it (NAV-4.4).
     pub(crate) fn advance(
         &mut self,
         level: &Level<'_>,
@@ -405,7 +424,8 @@ impl Journey {
         if stuck > GIVES_UP_STUCK {
             return None;
         }
-        // What it tried while it made the last move it makes at once, though what it is on sets off.
+        // What it tried while it made the last move it makes at once, though what it is on sets
+        // off.
         let goes_on = |(_, trial): &(Option<MoveId>, Box<Trial>)| {
             matches!(trial.outcome, Some(Outcome::Made(_))) && trial.holds_for(me)
         };
@@ -419,8 +439,8 @@ impl Journey {
         if let Some(edict) = me.carried_by.filter(|_| gets_off) {
             return Some(self.gets_off(level, me, edict, choose));
         }
-        // It plans from where it lands, or where it is taken. What it was trying in water goes on: by a wall
-        // the game throws it up there and it falls back, again and again.
+        // It plans from where it lands, or where it is taken. What it was trying in water goes on:
+        // by a wall the game throws it up there and it falls back, again and again.
         if me.carried_by.is_some() || me.is_in_the_air() {
             self.trial.take_if(|(_, trial)| !trial.began_in_water());
             self.goes_on_trying(level);
@@ -445,8 +465,9 @@ impl Journey {
         )
     }
 
-    /// The command of a player in the air, or on a thing that moves. One that has been in the air for longer
-    /// than a fall takes is held up there, as by a wind: it steers one way after another (NAV-4.11).
+    /// The command of a player in the air, or on a thing that moves. One that has been in the air
+    /// for longer than a fall takes is held up there, as by a wind: it steers one way after another
+    /// (NAV-4.11).
     fn comes_down(&mut self, level: &Level<'_>, me: &Player) -> UserCmd {
         if me.carried_by.is_some() {
             self.air = AirSteering::NEW;
@@ -456,8 +477,8 @@ impl Journey {
         steers.unwrap_or_else(|| me.stops(level.areas))
     }
 
-    /// How long the thing that carries the player has not moved by `now`, in seconds, as something is in
-    /// its way (NAV-5.9). 0 when none carries it.
+    /// How long the thing that carries the player has not moved by `now`, in seconds, as something
+    /// is in its way (NAV-5.9). 0 when none carries it.
     fn stuck_for(&mut self, me: &Player, now: f64) -> f64 {
         let Some(at) = me.carried_at else {
             self.carrier = None;
@@ -471,8 +492,8 @@ impl Journey {
         now - since
     }
 
-    /// The player is at rest at `place` after a move, or goes on from there: the move has not failed it
-    /// when that is where it goes to, and the player has not slid on (NAV-4.8).
+    /// The player is at rest at `place` after a move, or goes on from there: the move has not
+    /// failed it when that is where it goes to, and the player has not slid on (NAV-4.8).
     fn has_come(&mut self, place: Option<PlaceId>, at: Vec3, now: f64) {
         let Some(way) = self.last_made.take() else {
             return;
@@ -488,12 +509,19 @@ impl Journey {
             && let Some(mv) = self.moves.get(way)
         {
             self.failed.strays(way);
-            self.failed.add((way, mv.to), now, at, Vec::new());
+            self.failed.add(
+                (way, mv.to),
+                now,
+                Stopped {
+                    at,
+                    ..Stopped::default()
+                },
+            );
         }
     }
 
-    /// Notes that the player makes the move `way` from `now`, which has failed when the player goes to and
-    /// fro by it (NAV-4.8).
+    /// Notes that the player makes the move `way` from `now`, which has failed when the player goes
+    /// to and fro by it (NAV-4.8).
     fn makes(&mut self, way: MoveId, now: f64, at: Vec3) {
         self.lately.retain(|_, mv| now - mv.last < KEPT_OUT);
         let mv = self.lately.entry(way).or_insert(Repeats {
@@ -505,14 +533,21 @@ impl Journey {
         if mv.times > IN_A_ROW {
             self.lately.remove(&way);
             if let Some(mv) = self.moves.get(way) {
-                self.failed.add((way, mv.to), now, at, Vec::new());
+                self.failed.add(
+                    (way, mv.to),
+                    now,
+                    Stopped {
+                        at,
+                        ..Stopped::default()
+                    },
+                );
             }
         }
     }
 
-    /// The command of a player that the thing `edict` carries, and has set off with again before the player
-    /// could leave it: it tries the moves off the thing from where that is now, and makes the first that
-    /// can be made and has a way on (NAV-5.8).
+    /// The command of a player that the thing `edict` carries, and has set off with again before
+    /// the player could leave it: it tries the moves off the thing from where that is now, and
+    /// makes the first that can be made and has a way on (NAV-5.8).
     fn gets_off(
         &mut self,
         level: &Level<'_>,
@@ -550,8 +585,8 @@ impl Journey {
         self.sets_out(level, me).unwrap_or_else(|| me.holds_on())
     }
 
-    /// The command of a player that no route leads on for from where it is but through lava: it goes that
-    /// way (NAV-4.7). `None` when another does, or none does.
+    /// The command of a player that no route leads on for from where it is but through lava: it
+    /// goes that way (NAV-4.7). `None` when another does, or none does.
     pub(crate) fn breaks_out(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
         let choose = |journey: &Self, scene: &Scene<'_>, here: Position| {
             let to_dry = |place| place != here.place && scene.harm(place) != Harm::Kills;
@@ -564,10 +599,9 @@ impl Journey {
                     (risk, None),
                     |_| true,
                     |there, _, first| {
-                        let sets_out_for = there.place;
-                        found = first.filter(|_| is_goal(sets_out_for)).map(|first| Route {
+                        found = first.filter(|_| is_goal(there.place)).map(|first| Route {
                             first,
-                            sets_out_for,
+                            sets_out_for: None,
                         });
                         found.is_none()
                     },
@@ -584,8 +618,8 @@ impl Journey {
         self.advance(level, me, &choose)
     }
 
-    /// The command that goes on with the move being made, `None` when there is none, or it is made or has
-    /// failed.
+    /// The command that goes on with the move being made, `None` when there is none, or it is made
+    /// or has failed.
     fn makes_on(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
         let now = level.world.time();
         let current = self.current.as_mut()?;
@@ -606,8 +640,8 @@ impl Journey {
         None
     }
 
-    /// Tries the moves that `choose` gives from the player's place in `level` until one can be made or
-    /// this frame's share is used up; false when `choose` gives none.
+    /// Tries the moves that `choose` gives from the player's place in `level` until one can be made
+    /// or this frame's share is used up; false when `choose` gives none.
     fn tries(
         &mut self,
         level: &Level<'_>,
@@ -639,8 +673,8 @@ impl Journey {
                     })) => {
                         self.lost = 0;
                         // It chooses again, with that left alone.
-                        if self.goals.goes_for(sets_out_for, level.world.time()) == Pursuit::LeftOff
-                        {
+                        let now = level.world.time();
+                        if self.goals.goes_for(sets_out_for, now) == Pursuit::LeftOff {
                             continue;
                         }
                         let mv = self.moves.get(way).copied();
@@ -675,8 +709,10 @@ impl Journey {
                 return false;
             }
             self.goes_on_trying(level);
-            self.notes_failure(level);
-            if self.trial.is_some() {
+            let failed = self.notes_failure(level);
+            // What it is to do about a thing in its way it knows only in the next frame.
+            let is_stopped = failed.is_some_and(|way| self.failed.is_by_a_thing(way));
+            if is_stopped || self.trial.is_some() {
                 return true;
             }
         }
@@ -695,20 +731,19 @@ impl Journey {
             .is_some_and(|returns| returns.from.contains(&place) && !returns.from.contains(&to))
     }
 
-    /// Notes that the trial under way has failed, when it has, and what it found (NAV-4.3, NAV-4.5).
-    fn notes_failure(&mut self, level: &Level<'_>) {
+    /// Notes that the trial under way has failed, when it has, and what it found (NAV-4.3,
+    /// NAV-4.5). Gives the move that failed.
+    fn notes_failure(&mut self, level: &Level<'_>) -> Option<MoveId> {
         let level_end = self.level_end;
         let failed = self.trial.take_if(|(_, trial)| match trial.outcome {
             Some(Outcome::LevelEnd) => level_end == LevelEnd::KeptOut,
             Some(Outcome::Missed(_) | Outcome::Untried) => true,
             Some(Outcome::Made(_)) | None => false,
         });
-        let Some((way, trial)) = failed else {
-            return;
-        };
+        let (way, trial) = failed?;
         let Some(way) = way else {
             self.lost = self.lost.saturating_add(1);
-            return;
+            return None;
         };
         let after = Level {
             world: trial.world(),
@@ -719,6 +754,7 @@ impl Journey {
         self.failed
             .stop(&self.moves, &scene, (way, at), level.world.time());
         self.finds(level, way, &trial, |_| false);
+        Some(way)
     }
 
     /// Goes on with the trial under way until it is over or this frame's share is used up.
@@ -733,8 +769,8 @@ impl Journey {
         }
     }
 
-    /// Begins to try `made`, a move from the player's place that leads no one knows where, to find out
-    /// (NAV-4.5).
+    /// Begins to try `made`, a move from the player's place that leads no one knows where, to find
+    /// out (NAV-4.5).
     pub(crate) fn finds_out(&mut self, level: &Level<'_>, mv: Move) {
         let way = self.moves.add(mv);
         let attempt = Attempt::from_floor(mv);
@@ -754,8 +790,8 @@ impl Journey {
         (mv.lands == Lands::Elsewhere).then_some(mv)
     }
 
-    /// Goes where `entered` was found to lead, by the move that the player learnt then (NAV-6.7); false
-    /// when it has not found that out from there.
+    /// Goes where `entered` was found to lead, by the move that the player learnt then (NAV-6.7);
+    /// false when it has not found that out from there.
     pub(crate) fn enters(&mut self, level: &Level<'_>, entered: &Move) -> bool {
         let mut ways = self.moves.from(entered.from);
         let known = ways.find_map(|way| {
@@ -776,8 +812,8 @@ impl Journey {
         self.trial.is_some()
     }
 
-    /// Goes on finding out where that move leads: `None` until it is over, and then whether it leads to
-    /// another place. The player goes in at once where it leads to one that `is_wanted`.
+    /// Goes on finding out where that move leads: `None` until it is over, and then whether it
+    /// leads to another place. The player goes in at once where it leads to one that `is_wanted`.
     pub(crate) fn found_out(
         &mut self,
         level: &Level<'_>,
@@ -825,8 +861,9 @@ impl Journey {
         Some(found.finding)
     }
 
-    /// Learns where the move `way` leads when its trial ended in another place than it was to: up on a lift
-    /// that the player did not know, or past a teleporter (NAV-4.5). Gives the move there.
+    /// Learns where the move `way` leads when its trial ended in another place than it was to: up
+    /// on a lift that the player did not know, or past a teleporter (NAV-4.5). Gives the move
+    /// there.
     fn finds(
         &mut self,
         level: &Level<'_>,
@@ -906,8 +943,8 @@ impl Journey {
         Some(command)
     }
 
-    /// Whether the player, on its way over the floor to `to`, has come no nearer for long, as a shut door
-    /// stands across. The run is then a move that has failed it (NAV-4.13).
+    /// Whether the player, on its way over the floor to `to`, has come no nearer for long, as a
+    /// shut door stands across. The run is then a move that has failed it (NAV-4.13).
     fn is_held_off(&mut self, level: &Level<'_>, me: &Player, to: Vec3) -> bool {
         let now = level.world.time();
         let away = (to - me.at).length();
@@ -955,7 +992,8 @@ impl Journey {
         true
     }
 
-    /// The run over the floor `place` to `to` that has failed the player, by its number among the moves.
+    /// The run over the floor `place` to `to` that has failed the player, by its number among the
+    /// moves.
     fn run_over(&self, place: PlaceId, to: Vec3) -> Option<MoveId> {
         self.moves.from(place).find(|&way| {
             let mv = self.moves.get(way);
@@ -963,8 +1001,8 @@ impl Journey {
         })
     }
 
-    /// Whether the run to `to` over the floor that a player at `here` is on has failed it and is kept out
-    /// of its way now, as what stopped it then is between them (NAV-4.13).
+    /// Whether the run to `to` over the floor that a player at `here` is on has failed it and is
+    /// kept out of its way now, as what stopped it then is between them (NAV-4.13).
     pub(crate) fn is_kept_from(&self, scene: &Scene<'_>, here: Position, to: Vec3) -> bool {
         let Some(way) = self.run_over(here.place, to) else {
             return false;
@@ -993,8 +1031,8 @@ impl Journey {
         if self.is_held_off(level, me, to) {
             return Step::NoWay;
         }
-        // One that slides the other way, as after a jump, stops first, and so does one that would slide
-        // over an edge.
+        // One that slides the other way, as after a jump, stops first, and so does one that would
+        // slide over an edge.
         let scene = level.scene(&self.things);
         let slides_off = me.on_ground && scene.is_over_an_edge(me.slides_to());
         if (me.velocity.dot(way) < 0.0 || slides_off) && !me.is_at_rest() {
@@ -1010,9 +1048,10 @@ impl Journey {
         Step::Go(UserCmd { up, ..across })
     }
 
-    /// The quickest route from `here` to a place that `is_goal`, `None` when there is none (NAV-4.2). It
-    /// goes only through places that the player `knows`. When the player has set out for another such place, it
-    /// goes there, and to the nearest first only when that is on its way (NAV-6.21).
+    /// The quickest route from `here` to a place that `is_goal`, `None` when there is none
+    /// (NAV-4.2). It goes only through places that the player `knows`. When the player has set out
+    /// for another such place, it goes there, and to the nearest first only when that is on its way
+    /// (NAV-6.21).
     pub(crate) fn route(
         &self,
         scene: &Scene<'_>,
@@ -1040,7 +1079,7 @@ impl Journey {
         let (first, end, _) = quickest(here, &is_goal)?;
         let nearest = Route {
             first,
-            sets_out_for: end.place,
+            sets_out_for: Some(end.place),
         };
         let Some(kept) = self.goals.place().filter(|&kept| kept != end.place) else {
             return Some(nearest);
@@ -1053,12 +1092,12 @@ impl Journey {
         let is_on_the_way = on_from_there.is_some_and(|(_, _, cost)| cost <= left);
         Some(Route {
             first: if is_on_the_way { nearest.first } else { first },
-            sets_out_for: kept,
+            sets_out_for: Some(kept),
         })
     }
 
-    /// How long the way from `here` to each place that the player `knows` is, in the units that it runs in
-    /// the time, and where it comes to the place (NAV-6.9).
+    /// How long the way from `here` to each place that the player `knows` is, in the units that it
+    /// runs in the time, and where it comes to the place (NAV-6.9).
     pub(crate) fn lengths(
         &self,
         scene: &Scene<'_>,
@@ -1082,10 +1121,11 @@ impl Journey {
         lengths
     }
 
-    /// Goes on from `here` to one place after another, the nearest first, through those that the player
-    /// `knows`, while `goes_on` with where it comes to the place, its cost and the first move of the way.
-    /// When it goes to stand somewhere, the run there over the last floor counts, so that it leaves a doorway
-    /// on the far side when the floor on both sides is one place (NAV-4.2).
+    /// Goes on from `here` to one place after another, the nearest first, through those that the
+    /// player `knows`, while `goes_on` with where it comes to the place, its cost and the first
+    /// move of the way. When it goes to stand somewhere, the run there over the last floor counts,
+    /// so that it leaves a doorway on the far side when the floor on both sides is one place
+    /// (NAV-4.2).
     fn search(
         &self,
         scene: &Scene<'_>,
@@ -1188,7 +1228,8 @@ mod tests {
         }
     }
 
-    // spec NAV-4.8: a move made more than four times, each within six seconds of the last, has failed
+    // spec NAV-4.8: a move made more than four times, each within six seconds of the last, has
+    // failed
     #[test]
     fn a_move_made_over_and_over_has_failed() {
         for (apart, is_out) in [(5.0, true), (7.0, false)] {
@@ -1208,8 +1249,9 @@ mod tests {
         }
     }
 
-    // spec NAV-4.8: a move that leaves the player elsewhere than it goes to three times in a row has failed,
-    // however long it is between them; one that the player comes to the end of begins anew
+    // spec NAV-4.8: a move that leaves the player elsewhere than it goes to three times in a row
+    // has failed, however long it is between them; one that the player comes to the end of begins
+    // anew
     #[test]
     fn a_move_that_leaves_the_player_elsewhere_has_failed() {
         let mv = walk();

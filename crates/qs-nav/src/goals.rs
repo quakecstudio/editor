@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The places that a player has set out for lately, and which of them it leaves alone for now (NAV-6.22).
-//! Quake III's bots avoid a goal for a while once they have chosen it (`BotAddToAvoidGoals`).
+//! The places that a player has set out for lately, and which of them it leaves alone for now
+//! (NAV-6.22). Quake III's bots avoid a goal for a while once they have chosen it
+//! (`BotAddToAvoidGoals`).
 //!
 //! Implements NAV-6.21 and NAV-6.22.
 
@@ -9,11 +10,11 @@ use std::collections::BTreeMap;
 
 use crate::areas::PlaceId;
 
-/// How long a player goes for a place before it leaves that alone, in seconds, doubled each time it has set
-/// out for it. Quake III's bots choose anew after 20, in levels of its deathmatch.
+/// How long a player goes for a place before it leaves that alone, in seconds, doubled each time it
+/// has set out for it. Quake III's bots choose anew after 20, in levels of its deathmatch.
 const GOES_FOR: f64 = 60.0;
-/// How long a player leaves a place alone that it has set out for, in seconds, doubled each time. Quake
-/// III's `AVOID_DEFAULT_TIME`.
+/// How long a player leaves a place alone that it has set out for, in seconds, doubled each time.
+/// Quake III's `AVOID_DEFAULT_TIME`.
 const LEFT_ALONE: f64 = 30.0;
 
 /// A place that the player goes for, since when.
@@ -51,8 +52,12 @@ impl Goals {
         self.now.map(|set_out| set_out.place)
     }
 
-    /// The player goes for `place` at `now`. It leaves alone what it went for before.
-    pub(crate) fn goes_for(&mut self, place: PlaceId, now: f64) -> Pursuit {
+    /// The player goes for `place` at `now`. It leaves alone what it went for before. `None` is
+    /// what comes before all that it sets out for: it still goes for the same afterwards.
+    pub(crate) fn goes_for(&mut self, place: Option<PlaceId>, now: f64) -> Pursuit {
+        let Some(place) = place else {
+            return Pursuit::GoesOn;
+        };
         match self.now {
             Some(set_out) if set_out.place == place => {
                 let times = self.avoided.get(&place).map_or(0, |avoided| avoided.times);
@@ -70,7 +75,8 @@ impl Goals {
         }
     }
 
-    /// The player goes no more for the place that it had set out for, and leaves it alone from `now`.
+    /// The player goes no more for the place that it had set out for, and leaves it alone from
+    /// `now`.
     fn leaves(&mut self, now: f64) {
         let Some(set_out) = self.now.take() else {
             return;
@@ -106,23 +112,35 @@ mod tests {
 
     use super::*;
 
-    // spec NAV-6.22: a player leaves a place alone for 30 seconds once it goes for another, and for 60 the next
-    // time
+    // spec NAV-6.22: a player leaves a place alone for 30 seconds once it goes for another, and for
+    // 60 the next time
     #[test]
     fn a_place_set_out_for_is_left_alone_for_longer_each_time() {
         let [here, there] = [1, 2].map(|n| PlaceId::numbered(n).unwrap());
         let mut goals = Goals::default();
-        assert_eq!(goals.goes_for(there, 1.0), Pursuit::GoesOn);
+        assert_eq!(goals.goes_for(Some(there), 1.0), Pursuit::GoesOn);
         assert!(!goals.avoids(there, 1.0));
-        goals.goes_for(here, 10.0);
+        goals.goes_for(Some(here), 10.0);
         assert_eq!(goals.place(), Some(here));
         assert!(goals.avoids(there, 39.0) && !goals.avoids(there, 40.0));
         assert!(!goals.avoids(here, 10.0));
-        goals.goes_for(there, 50.0);
-        goals.goes_for(here, 60.0);
+        goals.goes_for(Some(there), 50.0);
+        goals.goes_for(Some(here), 60.0);
         assert!(goals.avoids(there, 119.0) && !goals.avoids(there, 120.0));
         goals.has_more_at(&[there]);
         assert!(!goals.avoids(there, 61.0), "something new is there");
+    }
+
+    // spec NAV-6.22: a player that goes to what comes first still goes for the same place
+    // afterwards, and does not leave that alone
+    #[test]
+    fn what_comes_first_does_not_put_off_a_goal() {
+        let there = PlaceId::numbered(2).unwrap();
+        let mut goals = Goals::default();
+        goals.goes_for(Some(there), 1.0);
+        assert_eq!(goals.goes_for(None, 5.0), Pursuit::GoesOn);
+        assert_eq!(goals.place(), Some(there));
+        assert!(!goals.avoids(there, 6.0));
     }
 
     // spec NAV-6.22: a player goes for one place for a minute, and for two the next time
@@ -130,14 +148,14 @@ mod tests {
     fn a_player_leaves_off_what_it_does_not_reach() {
         let there = PlaceId::numbered(2).unwrap();
         let mut goals = Goals::default();
-        goals.goes_for(there, 1.0);
-        assert_eq!(goals.goes_for(there, 61.0), Pursuit::GoesOn);
-        assert_eq!(goals.goes_for(there, 61.5), Pursuit::LeftOff);
+        goals.goes_for(Some(there), 1.0);
+        assert_eq!(goals.goes_for(Some(there), 61.0), Pursuit::GoesOn);
+        assert_eq!(goals.goes_for(Some(there), 61.5), Pursuit::LeftOff);
         assert!(goals.place().is_none() && goals.avoids(there, 62.0));
-        goals.goes_for(there, 100.0);
-        assert_eq!(goals.goes_for(there, 220.0), Pursuit::GoesOn);
-        assert_eq!(goals.goes_for(there, 220.5), Pursuit::LeftOff);
-        goals.goes_for(there, 300.0);
+        goals.goes_for(Some(there), 100.0);
+        assert_eq!(goals.goes_for(Some(there), 220.0), Pursuit::GoesOn);
+        assert_eq!(goals.goes_for(Some(there), 220.5), Pursuit::LeftOff);
+        goals.goes_for(Some(there), 300.0);
         goals.forgets();
         assert!(goals.place().is_none());
     }

@@ -20,6 +20,33 @@ const IT_ROCKET_LAUNCHER: u32 = 32;
 const IT_LIGHTNING: u32 = 64;
 const IT_AXE: u32 = 4096;
 
+/// How much of a weapon's ammunition, over what one shot takes, a bot keeps of its last (BOT-6.5).
+const LAST_SHOTS: f32 = 5.0;
+
+/// How far from where it strikes a rocket or a grenade of id's harms: `T_RadiusDamage (self,
+/// self.owner, 120, other)` finds what is within `damage+40` (`weapons.qc`, `combat.qc`, BOT-6.6).
+const BLAST: f32 = 160.0;
+/// The same for the Crusader's meteor and the Assassin's grenade of Hexen II, of 100 damage
+/// (`meteor.hc`, `assgren.hc`, `damage.hc`).
+const H2_BLAST: f32 = 140.0;
+
+/// What a bot keeps of its ammunition as it fights, for the things that it is to shoot at
+/// (BOT-6.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Keeps {
+    Nothing,
+    LastShots,
+}
+
+impl Keeps {
+    const fn amount(self) -> f32 {
+        match self {
+            Self::Nothing => 0.0,
+            Self::LastShots => LAST_SHOTS,
+        }
+    }
+}
+
 /// The ammunition a weapon uses, one of the four counts of a player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ammo {
@@ -139,6 +166,9 @@ pub struct Weapon {
     pub water: Water,
     /// How far it strikes (BOT-6.4).
     pub reach: Reach,
+    /// How far from where its shot strikes that harms, its holder too; 0 when it does not burst
+    /// (BOT-6.6).
+    pub blast: f32,
 }
 
 /// A weapon's pickup: its classname, and the bit in `items` a player who took it holds, the
@@ -201,11 +231,27 @@ const H2_VALUE_4: f32 = 100.0;
 /// Each class's least mana for its fourth, third and second weapons, `W_CheckNoAmmo` without
 /// the Tome of Power (BOT-10.3), and how far its second weapon strikes: the Paladin's vorpal
 /// sword is a blade, `vorpal_normal_fire` calling `vorpal_melee` (BOT-6.4).
-const H2_CLASSES: [(PlayerClass, [f32; 3], Reach); 4] = [
-    (PlayerClass::PALADIN, [2.0, 2.0, 0.0], Reach::Melee),
-    (PlayerClass::CRUSADER, [2.0, 8.0, 1.0], Reach::Ranged),
-    (PlayerClass::NECROMANCER, [8.0, 1.0, 2.0], Reach::Ranged),
-    (PlayerClass::ASSASSIN, [1.0, 3.0, 3.0], Reach::Ranged),
+/// Last is how far the shots of its third weapon burst (BOT-6.6).
+const H2_CLASSES: [(PlayerClass, [f32; 3], Reach, f32); 4] = [
+    (PlayerClass::PALADIN, [2.0, 2.0, 0.0], Reach::Melee, 0.0),
+    (
+        PlayerClass::CRUSADER,
+        [2.0, 8.0, 1.0],
+        Reach::Ranged,
+        H2_BLAST,
+    ),
+    (
+        PlayerClass::NECROMANCER,
+        [8.0, 1.0, 2.0],
+        Reach::Ranged,
+        0.0,
+    ),
+    (
+        PlayerClass::ASSASSIN,
+        [1.0, 3.0, 3.0],
+        Reach::Ranged,
+        H2_BLAST,
+    ),
 ];
 
 /// One weapon of id's table: its bit, impulse, ammunition, the least it fires with
@@ -316,6 +362,11 @@ impl Weapon {
         self.held(body) && self.ammo.of(body) >= self.least && !drowned
     }
 
+    /// Whether `body` may fire it at a foe and still has what it `keeps` (BOT-6.5).
+    pub(crate) fn has_to_spare(&self, body: &Body, keeps: Keeps) -> bool {
+        self.ammo.of(body) - self.least >= keeps.amount()
+    }
+
     /// Whether `body` holds it: it has the weapon's bit, and for a class's weapon, is of that
     /// class (BOT-10.3).
     #[must_use]
@@ -381,6 +432,10 @@ impl Weapons {
             value,
             water,
             reach,
+            blast: match ammo {
+                Ammo::Rockets => BLAST,
+                _ => 0.0,
+            },
         };
         Self(ID_WEAPONS.into_iter().map(weapon).collect())
     }
@@ -390,7 +445,7 @@ impl Weapons {
     #[must_use]
     pub fn hexen2() -> Self {
         let mut weapons = Vec::new();
-        for (class, [fourth, third, second], second_reach) in H2_CLASSES {
+        for (class, [fourth, third, second], second_reach, third_blast) in H2_CLASSES {
             for (bit, impulse, ammo, least, pickups, value, reach) in [
                 (
                     H2_WEAPON4,
@@ -446,6 +501,7 @@ impl Weapons {
                     value,
                     water: Water::Fires,
                     reach,
+                    blast: if bit == H2_WEAPON3 { third_blast } else { 0.0 },
                 });
             }
         }
@@ -466,6 +522,23 @@ impl Weapons {
     #[must_use]
     pub fn best(&self, body: &Body) -> Option<&Weapon> {
         self.0.iter().find(|weapon| weapon.ready(body))
+    }
+
+    /// The weapon that `body` should fight with: the best that leaves it what it `keeps` (BOT-6.5).
+    pub(crate) fn against_foes(&self, body: &Body, keeps: Keeps) -> Option<&Weapon> {
+        let mut weapons = self.0.iter();
+        weapons.find(|weapon| weapon.ready(body) && weapon.has_to_spare(body, keeps))
+    }
+
+    /// The weapon that `body` should shoot with at a thing `far` off: the best that strikes there
+    /// and does not burst so near its holder, else the best that it has (BOT-6.6).
+    pub(crate) fn against_thing(&self, body: &Body, far: f32) -> Option<&Weapon> {
+        let mut weapons = self.0.iter();
+        weapons
+            .find(|weapon| {
+                weapon.ready(body) && weapon.reach == Reach::Ranged && weapon.blast < far
+            })
+            .or_else(|| self.best(body))
     }
 
     /// `body`'s weapon in hand, when it is one of the table.

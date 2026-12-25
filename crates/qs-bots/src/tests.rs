@@ -20,6 +20,7 @@ use qs_units::{Bounds, DBounds, DVec3, Vec3};
 
 use crate::aim::{FIRE_CONE, angle_between};
 use crate::fight::Fight;
+use crate::weapons::Keeps;
 use crate::{
     Aim, Ammo, BotRng, Bots, Mind, Mode, Purpose, Reach, View, Weapons, choose, follow_need,
 };
@@ -70,8 +71,8 @@ fn entity(classname: &str, pairs: &[(&str, &str)], brushes: Vec<Brush>) -> Entit
     entity
 }
 
-/// A sealed room from x -512 to 512 and y -128 to 128, its floor at 0, with the start at its west end,
-/// `world` in it and `entities`.
+/// A sealed room from x -512 to 512 and y -128 to 128, its floor at 0, with the start at its west
+/// end, `world` in it and `entities`.
 fn sealed(world: Vec<Brush>, entities: Vec<Entity>) -> Vec<u8> {
     let (long, wide, high, wall) = (512.0, 128.0, 256.0, 16.0);
     let (far, side) = (long + wall, wide + wall);
@@ -511,8 +512,9 @@ fn each_bot_draws_its_own_numbers() {
     assert_eq!(rng.below(0), 0);
 }
 
-// spec BOT-6.4: a bot whose weapon in hand strikes only within reach, id's axe, chases the foe it fights
-// before all else, when it knows a way to it; with a weapon that strikes from afar it does not
+// spec BOT-6.4: a bot whose weapon in hand strikes only within reach, id's axe, chases the foe it
+// fights before all else, when it knows a way to it; with a weapon that strikes from afar it does
+// not
 #[test]
 fn a_bot_with_a_blade_chases_its_foe() {
     let weapons = Weapons::id();
@@ -664,8 +666,8 @@ fn a_bot_aims_at_its_foes_middle() {
     );
 }
 
-// spec BOT-7.1: a bot that looks at its foe runs on the way it goes, as fast: its speeds are split between
-// forward and side by where it looks
+// spec BOT-7.1: a bot that looks at its foe runs on the way it goes, as fast: its speeds are split
+// between forward and side by where it looks
 #[test]
 fn a_bot_runs_on_as_it_looks_at_its_foe() {
     let bodies = [body(2, Vec3::ZERO), body(3, Vec3::new(0.0, 300.0, 0.0))];
@@ -694,8 +696,8 @@ fn a_bot_runs_on_as_it_looks_at_its_foe() {
     );
 }
 
-// spec NAV-6.4: a player shoots at the thing that it uses though it sees a foe, at its middle, or with an
-// axe at what is nearest of it
+// spec NAV-6.4: a player shoots at the thing that it uses though it sees a foe, at its middle, or
+// with an axe at what is nearest of it
 #[test]
 fn a_bot_shoots_at_a_thing_before_its_foes() {
     let panel = Body {
@@ -727,8 +729,64 @@ fn a_bot_shoots_at_a_thing_before_its_foes() {
     }
 }
 
-// spec BOT-7.2: a bot in no level that it can go about in stands, though there is something it needs,
-// and still fires at the foe it sees
+// spec BOT-6.5: a bot that looks for the way out fires its last five shells at no foe, takes the
+// axe, and shoots at a panel with the last one; one that plays fires them all
+#[test]
+fn a_bot_that_leaves_keeps_its_last_shots() {
+    let panel = body(4, Vec3::new(200.0, 0.0, 0.0));
+    let acts = |keeps, shells, target: Option<&Body>| {
+        let me = Body {
+            weapon: SHOTGUN,
+            items: SHOTGUN + AXE,
+            ammo: [shells, 0.0, 0.0, 0.0],
+            ..body(2, Vec3::ZERO)
+        };
+        let bodies = [me, body(3, Vec3::new(200.0, 0.0, 0.0)), panel.clone()];
+        let mut fight = Fight::new(BotSkill::Nightmare);
+        fight.keeps = keeps;
+        let mut rng = BotRng::new(1, bot());
+        let mut at = |time| {
+            let view = view(&bodies[0], &bodies, &[3], time);
+            fight.on_the_way(&view, &Weapons::id(), &mut rng, UserCmd::default(), target)
+        };
+        let first = at(0.0);
+        (first.impulse, at(5.0).buttons & 1)
+    };
+    assert_eq!(acts(Keeps::LastShots, 5.0, None), (1, 0));
+    assert_eq!(acts(Keeps::LastShots, 6.0, None), (0, 1));
+    assert_eq!(acts(Keeps::LastShots, 1.0, Some(&panel)), (0, 1));
+    assert_eq!(acts(Keeps::Nothing, 1.0, None), (0, 1));
+}
+
+// spec BOT-6.6: a bot shoots at a thing near it with a weapon that does not burst, waiting until it
+// holds that; at one far off, or with nothing else, it fires its rockets
+#[test]
+fn a_bot_does_not_blow_itself_off_a_ledge() {
+    let acts = |far: f32, shells| {
+        let me = Body {
+            weapon: ROCKETS,
+            items: SHOTGUN + ROCKETS + AXE,
+            ammo: [shells, 0.0, 5.0, 0.0],
+            ..body(2, Vec3::ZERO)
+        };
+        let bodies = [me, body(4, Vec3::new(far, 0.0, 0.0))];
+        let mut fight = Fight::new(BotSkill::Nightmare);
+        let mut rng = BotRng::new(1, bot());
+        let mut at = |time| {
+            let view = view(&bodies[0], &bodies, &[], time);
+            let going = UserCmd::default();
+            fight.on_the_way(&view, &Weapons::id(), &mut rng, going, Some(&bodies[1]))
+        };
+        let first = at(0.0);
+        (first.impulse, at(5.0).buttons & 1)
+    };
+    assert_eq!(acts(100.0, 10.0), (2, 0));
+    assert_eq!(acts(300.0, 10.0), (0, 1));
+    assert_eq!(acts(100.0, 0.0), (0, 1));
+}
+
+// spec BOT-7.2: a bot in no level that it can go about in stands, though there is something it
+// needs, and still fires at the foe it sees
 #[test]
 fn a_bot_with_no_level_stands_and_fights() {
     let bodies = [
@@ -747,8 +805,8 @@ fn a_bot_with_no_level_stands_and_fights() {
     assert!(fires);
 }
 
-/// When a bot that chooses ten times a second goes for `goal`, in seconds: whether it does in each of
-/// `spans`, all along.
+/// When a bot that chooses ten times a second goes for `goal`, in seconds: whether it does in each
+/// of `spans`, all along.
 fn goes_for_all_along(
     bodies: &[Body],
     seen: &[usize],
@@ -779,8 +837,8 @@ fn goes_for_all_along(
 }
 
 // spec BOT-4.26: an item that a bot has gone for longer than its way takes is passed over for ten
-// seconds, and the next time for twice as long, and so is a foe that a bot with a blade does not get the
-// better of
+// seconds, and the next time for twice as long, and so is a foe that a bot with a blade does not
+// get the better of
 #[test]
 fn what_is_not_got_in_time_is_passed_over() {
     let spans = [
@@ -803,8 +861,8 @@ fn what_is_not_got_in_time_is_passed_over() {
     goes_for_all_along(&foe, &[3], &spans, 160.0, Mind::foe_goal);
 }
 
-// spec BOT-4.25: a bot that is there to leave takes only what it is short of, and heads for the exit
-// otherwise; one that plays takes all it needs, and looks about with nothing to take
+// spec BOT-4.25: a bot that is there to leave takes only what it is short of, and heads for the
+// exit otherwise; one that plays takes all it needs, and looks about with nothing to take
 #[test]
 fn a_bot_that_leaves_takes_only_what_it_is_short_of() {
     let goes_to = |purpose, classname: &str, health| {
@@ -828,7 +886,8 @@ fn a_bot_that_leaves_takes_only_what_it_is_short_of() {
     assert_eq!(goes_to(Purpose::Play, "item_health", 100.0), Goal::Anywhere);
 }
 
-// spec BOT-6.4: a bot with a blade chases a foe when it is there to play, and goes on when it is there to leave
+// spec BOT-6.4: a bot with a blade chases a foe when it is there to play, and goes on when it is
+// there to leave
 #[test]
 fn a_bot_that_leaves_chases_no_foe() {
     let goes_to = |purpose| {
@@ -1007,8 +1066,8 @@ fn a_bot_in_water_does_not_hold_the_lightning_gun() {
     assert_eq!(rockets.water, Water::Fires);
 }
 
-// spec BOT-4.25: a bot that only looks about, or has come to its goal, chooses again at most every half
-// second
+// spec BOT-4.25: a bot that only looks about, or has come to its goal, chooses again at most every
+// half second
 #[test]
 fn a_bot_with_nowhere_to_go_chooses_twice_a_second() {
     let rocket = Body {
@@ -1031,8 +1090,8 @@ fn a_bot_with_nowhere_to_go_chooses_twice_a_second() {
     assert_eq!(goal(&mut mind, &with_rocket, 0.5), Some(9));
 }
 
-// spec BOT-1.11: a box that stands is a thing, and so is a brush model that can be broken; what moves,
-// a client, a monster, a trigger, a wall and a door that takes damage are not
+// spec BOT-1.11: a box that stands is a thing, and so is a brush model that can be broken; what
+// moves, a client, a monster, a trigger, a wall and a door that takes damage are not
 #[test]
 fn a_thing_stands_in_the_way() {
     let of = |solid: f32| Body {

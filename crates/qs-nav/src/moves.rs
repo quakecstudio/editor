@@ -23,8 +23,8 @@ use crate::journey::{RIDE_COST, RUNS};
 /// How high a ledge a player jumps onto: what [`JUMP_SPEED`] under id's gravity rises, 45.6, less
 /// what the game's frames take off it.
 pub(crate) const JUMP_RISE: f32 = 45.0;
-/// The length of the parts of an edge of a thing that are looked at for whether a player fits there, and
-/// the most of them.
+/// The length of the parts of an edge of a thing that are looked at for whether a player fits
+/// there, and the most of them.
 const PART: f64 = 4.0;
 const MOST_PARTS: u32 = 256;
 /// How far back from an edge a move starts, the farthest first that is over the same floor.
@@ -124,8 +124,9 @@ impl Move {
         }
     }
 
-    /// Whether the player's middle goes through `bounds` on the way, when it walks or swims straight to the
-    /// end (NAV-4.10). Its box may touch them at a place from which it goes away from them.
+    /// Whether the player's middle goes through `bounds` on the way, when it walks or swims
+    /// straight to the end (NAV-4.10). Its box may touch them at a place from which it goes away
+    /// from them.
     pub(crate) fn is_through(&self, bounds: Bounds) -> bool {
         if !matches!(self.travel, Travel::Walk | Travel::Swim) {
             return false;
@@ -181,9 +182,9 @@ enum Heading {
     South,
 }
 
-/// The moves proposed so far: of each kind between two floors the shortest few each way, apart from one
-/// another, as one may fail where another does not, and as one floor may lie on both sides of another
-/// (NAV-2.5).
+/// The moves proposed so far: of each kind between two floors the shortest few each way, apart from
+/// one another, as one may fail where another does not, and as one floor may lie on both sides of
+/// another (NAV-2.5).
 #[derive(Default)]
 pub(crate) struct Proposed(BTreeMap<(PlaceId, PlaceId, Travel, Heading), Vec<Move>>);
 
@@ -227,8 +228,8 @@ pub(crate) fn running(length: f32) -> u32 {
 }
 
 impl Areas {
-    /// The points of the edges of `floor`, the top of a thing, along the parts where a player fits: a
-    /// thing may be in an opening narrower than itself (NAV-5.4).
+    /// The points of the edges of `floor`, the top of a thing, along the parts where a player fits:
+    /// a thing may be in an opening narrower than itself (NAV-5.4).
     pub(crate) fn edges_of(&self, floor: &Floor) -> Vec<Edge> {
         let middle = floor.middle();
         floor.edges_along(|a, b| {
@@ -253,8 +254,8 @@ impl Areas {
         })
     }
 
-    /// The point of `floor`, the top of a thing, nearest its middle where a player fits, `None` when it
-    /// fits nowhere on it (NAV-5.2).
+    /// The point of `floor`, the top of a thing, nearest its middle where a player fits, `None`
+    /// when it fits nowhere on it (NAV-5.2).
     pub(crate) fn stands_on(&self, floor: &Floor) -> Option<DVec3> {
         let middle = floor.middle();
         let edges = self.edges_of(floor).into_iter();

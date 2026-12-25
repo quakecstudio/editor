@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The tops of things that move (NAV-5): lifts, trains, bridges and floors that a trigger raises. Each
-//! is a brush model that the game moves about. Where one was seen at rest its floors are places, as the
-//! world's are, and moves lead on to them, off them and, by riding, from one of its rests to another.
-//! What sets it moving is the game's own business: a player finds out by standing on it.
+//! The tops of things that move (NAV-5): lifts, trains, bridges and floors that a trigger raises.
+//! Each is a brush model that the game moves about. Where one was seen at rest its floors are
+//! places, as the world's are, and moves lead on to them, off them and, by riding, from one of its
+//! rests to another. What sets it moving is the game's own business: a player finds out by standing
+//! on it.
 //!
 //! Implements NAV-5.
 
@@ -76,8 +77,9 @@ impl Stop {
             .zip(self.stands.iter().copied())
     }
 
-    /// Where a player gets on it as it goes from this rest, at which no player stands on it, to `to`: the
-    /// first point of the way of each floor where one is at a place, each with where it gets off (NAV-5.10).
+    /// Where a player gets on it as it goes from this rest, at which no player stands on it, to
+    /// `to`: the first point of the way of each floor where one is at a place, each with where it
+    /// gets off (NAV-5.10).
     fn boards_on_way<'a>(
         &'a self,
         areas: &'a Areas,
@@ -185,8 +187,8 @@ impl MovingThings {
         self.of(place).map(|stop| stop.edict)
     }
 
-    /// The level with each of the rests in it alone, `None` for those of `edict` itself and those that no
-    /// player stands at while it touches `bounds`.
+    /// The level with each of the rests in it alone, `None` for those of `edict` itself and those
+    /// that no player stands at while it touches `bounds`.
     pub(crate) fn grounds<'a>(
         &'a self,
         areas: &'a Areas,
@@ -221,8 +223,8 @@ impl MovingThings {
         )
     }
 
-    /// Looks where the things of `world` are, and gives the moves that come of each that is at a rest
-    /// for the first time (NAV-5.2 to NAV-5.4), `None` when there is none.
+    /// Looks where the things of `world` are, and gives the moves that come of each that is at a
+    /// rest for the first time (NAV-5.2 to NAV-5.4), `None` when there is none.
     pub(crate) fn look(
         &mut self,
         areas: &Areas,
@@ -277,9 +279,9 @@ impl MovingThings {
         (!is_new || has_met).then(|| found.into_moves())
     }
 
-    /// Proposes the moves between each of the rests `come`, by their first places, which a thing has just
-    /// come to, and those of other things near it that are at rest now, once for each two (NAV-5.4). Says
-    /// whether there were any two.
+    /// Proposes the moves between each of the rests `come`, by their first places, which a thing
+    /// has just come to, and those of other things near it that are at rest now, once for each two
+    /// (NAV-5.4). Says whether there were any two.
     fn meet(
         &mut self,
         areas: &Areas,
@@ -326,7 +328,8 @@ impl MovingThings {
         let (mut numbers, mut floors, mut stands) = (Vec::new(), Vec::new(), Vec::new());
         let mut wet = Vec::new();
         for (number, floor) in tops.enumerate() {
-            // The top of a shut door is mostly in the wall over it, and over one in water a player swims.
+            // The top of a shut door is mostly in the wall over it, and over one in water a player
+            // swims.
             let Some(at) = areas.stands_on(&floor).map(DVec3::to_f32) else {
                 continue;
             };
@@ -361,8 +364,8 @@ impl MovingThings {
         }
     }
 
-    /// Proposes the moves on to `rest` and off it, as the world's are proposed, and the rides from it and
-    /// to it.
+    /// Proposes the moves on to `rest` and off it, as the world's are proposed, and the rides from
+    /// it and to it.
     fn propose(&self, areas: &Areas, motion: &Motion, stop: &Stop, found: &mut Proposed) {
         let alone = Ground::new(areas, vec![stop]);
         let mut by = Proposed::default();
@@ -427,8 +430,8 @@ mod tests {
         }
     }
 
-    // spec NAV-3.5: the floors of a thing at one rest are one end to a ride, and those of its other rests and
-    // of the world are not
+    // spec NAV-3.5: the floors of a thing at one rest are one end to a ride, and those of its other
+    // rests and of the world are not
     #[test]
     fn the_floors_of_one_rest_are_one_end() {
         let level = areas(vec![slab(-256.0, 0.0, 0.0), slab(0.0, 256.0, 16.0)]);

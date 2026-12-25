@@ -38,8 +38,8 @@ const LEVEL: f32 = 2.0;
 /// The speed up that a player asks for to stay at its height in water: id's `SV_WaterMove`
 /// (`WinQuake/sv_user.c`) has one that asks for no speed at all sink ("`wishvel[2] -= 60;`").
 pub(crate) const HOVERS: f32 = 1.0;
-/// How near the start of its move a player makes the move from where it is, when something keeps it from
-/// the start: a player's width.
+/// How near the start of its move a player makes the move from where it is, when something keeps it
+/// from the start: a player's width.
 const BY_START: f32 = 32.0;
 
 /// A move being made (NAV-3).
@@ -86,7 +86,8 @@ impl Attempt {
         }
     }
 
-    /// The same, to stand at `stand` on the thing that takes the player there, and not in its middle.
+    /// The same, to stand at `stand` on the thing that takes the player there, and not in its
+    /// middle.
     pub(crate) const fn to_stand_at(self, stand: Option<Vec3>) -> Self {
         Self { stand, ..self }
     }
@@ -109,8 +110,8 @@ impl Attempt {
         &self.planned
     }
 
-    /// Whether the player stands and waits now (NAV-5.5): for the thing that it goes on to to come, or
-    /// for the one it stands on to take it along.
+    /// Whether the player stands and waits now (NAV-5.5): for the thing that it goes on to to come,
+    /// or for the one it stands on to take it along.
     pub(crate) fn waits(&self, scene: &Scene<'_>, me: &Player) -> bool {
         let off = (self.planned.start - me.at).with_z(0.0).length();
         match (self.stage, self.planned.travel) {
@@ -127,12 +128,20 @@ impl Attempt {
         }
     }
 
-    /// Whether the thing that the move goes on to is yet to come. A player drops after one that goes down
-    /// there already (NAV-5.13).
+    /// Whether the thing that the move goes on to is yet to come. A player drops after one that
+    /// goes down there already (NAV-5.13).
     fn is_to_come(&self, scene: &Scene<'_>) -> bool {
         self.planned.lands == Lands::AtEnd
             && !scene.is_there(self.planned.to)
             && !scene.goes_down_to(self.planned.to)
+    }
+
+    /// Whether the thing that the player waits for is at rest elsewhere, and is not about to set
+    /// off (NAV-5.6).
+    pub(crate) fn waits_in_vain(&self, scene: &Scene<'_>) -> bool {
+        self.stage == Stage::ToStart
+            && self.is_to_come(scene)
+            && !scene.sets_off_by_itself(self.planned.to)
     }
 
     /// The command of a player that waits for the thing that it goes on to: it stands back from the
@@ -151,7 +160,8 @@ impl Attempt {
             .command(me, away, || scene.moves_beside(me.at))
     }
 
-    /// The command of the next frame, for the player as `me` has it in `scene` (NAV-3.2 to NAV-3.4).
+    /// The command of the next frame, for the player as `me` has it in `scene` (NAV-3.2 to
+    /// NAV-3.4).
     pub fn command(&mut self, scene: &Scene<'_>, me: &Player) -> UserCmd {
         if self.planned.travel == Travel::Ride && me.swims {
             return self.boards(me);
@@ -168,7 +178,8 @@ impl Attempt {
             self.holds_jump = false;
             return self.holds_on(me);
         }
-        // What moves takes the player aside, so that it passes the start and is never at it (NAV-5.11).
+        // What moves takes the player aside, so that it passes the start and is never at it
+        // (NAV-5.11).
         let is_leaving = self.planned.travel == Travel::Leap && !scene.is_there(self.planned.from);
         if is_leaving && self.along(me.at) >= 0.0 {
             self.stage = Stage::Making;
@@ -187,8 +198,8 @@ impl Attempt {
             })
     }
 
-    /// The command of a player that gets on a thing in water: it comes down on to it, and waits at that
-    /// height while the thing is away (NAV-5.10).
+    /// The command of a player that gets on a thing in water: it comes down on to it, and waits at
+    /// that height while the thing is away (NAV-5.10).
     fn boards(&self, me: &Player) -> UserCmd {
         let way = self.planned.start - me.at;
         let up = if way.z() < 0.0 {
@@ -204,7 +215,8 @@ impl Attempt {
         }
     }
 
-    /// The command of a player that still goes over the floor to the move's start, `None` at it (NAV-3.7).
+    /// The command of a player that still goes over the floor to the move's start, `None` at it
+    /// (NAV-3.7).
     fn runs_to_start(&mut self, me: &Player, is_let_by: impl FnOnce() -> bool) -> Option<UserCmd> {
         let way = (self.planned.start - me.at).with_z(0.0);
         if self.stage == Stage::Making
@@ -222,8 +234,8 @@ impl Attempt {
         (!is_kept_off).then_some(command)
     }
 
-    /// Whether a player that walks or drops has gone by the start already, near it: it does not turn back
-    /// for it (NAV-3.7).
+    /// Whether a player that walks or drops has gone by the start already, near it: it does not
+    /// turn back for it (NAV-3.7).
     fn is_past_start(&self, me: &Player) -> bool {
         let walks = matches!(self.planned.travel, Travel::Walk | Travel::Fall);
         let off = (self.planned.start - me.at).with_z(0.0).length();
@@ -256,7 +268,8 @@ impl Attempt {
         let mut forward = RUN;
         let mut side = 0.0;
         let flies = !me.on_ground && !me.swims;
-        // Over the top of a thing that sends it up, it has been sent, and goes no more to that thing.
+        // Over the top of a thing that sends it up, it has been sent, and goes no more to that
+        // thing.
         self.is_sent |= self.planned.lands == Lands::Elsewhere && flies && me.at.z() > end.z();
         if self.is_sent {
             forward = 0.0;
@@ -326,7 +339,8 @@ impl Attempt {
         (at - self.planned.start).with_z(0.0).dot(way)
     }
 
-    /// Whether the player has made the move: it stands on the floor that the move goes to (NAV-3.5).
+    /// Whether the player has made the move: it stands on the floor that the move goes to
+    /// (NAV-3.5).
     #[must_use]
     pub fn is_made(&self, scene: &Scene<'_>, me: &Player) -> bool {
         (me.on_ground || me.swims)
@@ -334,8 +348,8 @@ impl Attempt {
             && !self.is_still_on(scene, me)
     }
 
-    /// The place at `at`, which is the end of a ride wherever that is on the top of what the player rides: on its
-    /// way to the middle it may come to another floor there.
+    /// The place at `at`, which is the end of a ride wherever that is on the top of what the player
+    /// rides: on its way to the middle it may come to another floor there.
     fn reaches(&self, scene: &Scene<'_>, at: Vec3) -> Option<PlaceId> {
         let place = scene.place_at(at)?;
         let rides_there =
@@ -343,8 +357,8 @@ impl Attempt {
         Some(if rides_there { self.planned.to } else { place })
     }
 
-    /// Whether the player still stands on a thing that it is to get off, though the floor beside that is as
-    /// near under it.
+    /// Whether the player still stands on a thing that it is to get off, though the floor beside
+    /// that is as near under it.
     fn is_still_on(&self, scene: &Scene<'_>, me: &Player) -> bool {
         me.carried_by.is_some() && scene.things.thing(self.planned.to) != me.carried_by
     }

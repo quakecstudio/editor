@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The trial of a move in a copy of the game (NAV-3.6). Quake III tries a jump so before it keeps it
-//! (`AAS_PredictClientMovement`), with movement code of its own; here it is the game's.
+//! The trial of a move in a copy of the game (NAV-3.6). Quake III tries a jump so before it keeps
+//! it (`AAS_PredictClientMovement`), with movement code of its own; here it is the game's.
 //!
 //! Implements NAV-3.6 and NAV-3.7.
 
@@ -23,9 +23,11 @@ const FIRST_FRAME: f32 = 1.5;
 const STILL_FRAMES: u16 = 40;
 /// How near where a trial began, and how near its speed, a player is for the trial to hold for it.
 const SAME_PLACE: f32 = 24.0;
-/// The most frames of a trial that the player waits in, for a thing to come, to take it along or to let
-/// it by: twenty seconds.
+/// The most frames of a trial that the player waits in, for a thing to come, to take it along or to
+/// let it by: twenty seconds.
 const WAITS: f32 = 1440.0;
+/// The frames that it waits in for a thing that nothing in the game is about to move: a second.
+const WAITS_IN_VAIN: f32 = 72.0;
 /// How far a player moves in a frame, at least, not to be still.
 const STILL: f32 = 0.2;
 /// How far a player goes in a frame at most, unless something sends it.
@@ -83,8 +85,9 @@ impl Trial {
         f64::from(self.frames / FRAMES_A_SECOND)
     }
 
-    /// Whether what the trial says holds for the player as `me` has it: it began from about there and
-    /// moving about so, or it ended the level, which may not wait for the player to stand still (NAV-4.4).
+    /// Whether what the trial says holds for the player as `me` has it: it began from about there
+    /// and moving about so, or it ended the level, which may not wait for the player to stand still
+    /// (NAV-4.4).
     pub(crate) fn holds_for(&self, me: &Player) -> bool {
         let is_knocked = self.began.is_at_rest() && !me.is_at_rest();
         (me.at - self.began.at).length() < SAME_PLACE
@@ -150,6 +153,9 @@ impl Trial {
             world: &self.copy,
             ..*scene
         };
+        if self.waited >= WAITS_IN_VAIN && self.attempt.waits_in_vain(&now) {
+            return Some(Outcome::Missed(self.me.at));
+        }
         let is_sent_up = self.attempt.planned.lands == Lands::Elsewhere && self.me.is_in_the_air();
         let waits = self.waited < WAITS
             && (self.me.carried_by.is_some()
@@ -226,7 +232,8 @@ pub fn has_left_level(world: &mut World, progs: &Progs<'_>, id: ClientId) -> boo
 }
 
 impl Move {
-    /// Tries it with client `id` in a copy of the game of `scene`, which it leaves as it was (NAV-3.6).
+    /// Tries it with client `id` in a copy of the game of `scene`, which it leaves as it was
+    /// (NAV-3.6).
     #[must_use]
     pub fn tried(&self, scene: &Scene<'_>, id: ClientId) -> Outcome {
         let progs = scene.progs;

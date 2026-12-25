@@ -138,7 +138,8 @@ struct Flight {
 }
 
 impl Flight {
-    /// The flight with `room` over the start, `None` when a player at its top speed does not get there.
+    /// The flight with `room` over the start, `None` when a player at its top speed does not get
+    /// there.
     fn of(from: DVec3, to: DVec3, room: f64, motion: &Motion) -> Option<Self> {
         let gravity = f64::from(motion.gravity);
         let up = f64::from(JUMP_SPEED);

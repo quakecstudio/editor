@@ -114,7 +114,8 @@ mod tests {
     use super::*;
     use crate::player::EACH_FRAME;
 
-    /// The ways that a player on the ground at each of `speeds` along east is turned to, in degrees.
+    /// The ways that a player on the ground at each of `speeds` along east is turned to, in
+    /// degrees.
     fn turned(speeds: impl IntoIterator<Item = f32>) -> Vec<f32> {
         let mut round = Sidestep::NEW;
         let of = |speed| Player {
@@ -134,8 +135,8 @@ mod tests {
         ways.map(|command| command.angles[1]).collect()
     }
 
-    // spec NAV-3.10: a player that turns round is slow along its new way for as long as one that is held
-    // up, but gains speed, and goes straight on
+    // spec NAV-3.10: a player that turns round is slow along its new way for as long as one that is
+    // held up, but gains speed, and goes straight on
     #[test]
     fn a_player_that_turns_round_is_not_held_up() {
         let turns = (0_u8..20).map(|frame| f32::from(frame).mul_add(30.0, -400.0));

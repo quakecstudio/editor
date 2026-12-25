@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The level with some of the things that move in it, each where it stopped (NAV-5.3): where a player fits,
-//! what it comes down on, and the moves out over an edge (NAV-2.3).
+//! The level with some of the things that move in it, each where it stopped (NAV-5.3): where a
+//! player fits, what it comes down on, and the moves out over an edge (NAV-2.3).
 //!
 //! Implements NAV-2.3 and NAV-5.3.
 
@@ -24,19 +24,20 @@ const FURTHER: f64 = 8.0;
 const BY_EDGE: f32 = 60.0;
 /// How far down a player may fall: the height of a map.
 const FALL: f32 = 8192.0;
-/// How far over a player that swims beside a thing it may still climb out on to that: what a rim of the world
-/// may be over one at the surface (NAV-2.6).
+/// How far over a player that swims beside a thing it may still climb out on to that: what a rim of
+/// the world may be over one at the surface (NAV-2.6).
 const OUT_OF_WATER: f32 = 64.0;
 /// How far over a floor a point is, to be in the area over it.
 pub(crate) const OVER: f32 = 0.05;
 /// How far apart, in units, the heights are that the room over a jump is looked for at.
 const ROOM_STEP: f32 = 8.0;
-/// How far across from a thing the floors lie that moves lead on to it from: a running jump's length.
+/// How far across from a thing the floors lie that moves lead on to it from: a running jump's
+/// length.
 pub(crate) const NEAR: f64 = 300.0;
 /// How far across from a thing a floor has a corner that may have an edge as near as that.
 const FAR: f64 = 1500.0;
-/// How far before its edge, in units, a player jumps off a thing that may be on its way out from under it: as
-/// far as a running jump goes with a player's box still on the edge at each end.
+/// How far before its edge, in units, a player jumps off a thing that may be on its way out from
+/// under it: as far as a running jump goes with a player's box still on the edge at each end.
 const EARLY: f32 = 224.0;
 /// How far to the side of a thing's box a player's origin is as it touches it, and a little more.
 pub(crate) const TOUCHES: f32 = 20.0;
@@ -48,8 +49,8 @@ const APART: f32 = 12.0;
 /// The most of those points along one side.
 const POINTS: u16 = 24;
 
-/// The level with some things in it that move, each at a rest (NAV-5.3): where a player fits and what it
-/// comes down on.
+/// The level with some things in it that move, each at a rest (NAV-5.3): where a player fits and
+/// what it comes down on.
 #[derive(Clone, Debug)]
 pub(crate) struct Ground<'a> {
     pub(crate) areas: &'a Areas,
@@ -78,7 +79,8 @@ impl<'a> Ground<'a> {
         way: DVec3,
     ) -> Option<Vec3> {
         let point = (edge.at - way * back).to_f32();
-        // The floor may rise from its edge, and the opening over it may be hardly higher than a player.
+        // The floor may rise from its edge, and the opening over it may be hardly higher than a
+        // player.
         let height = [STEP_HEIGHT / 2.0, 1.0]
             .iter()
             .find_map(|up| self.floor_under(point.with_z(point.z() + up), BY_EDGE))?;
@@ -192,8 +194,8 @@ impl<'a> Ground<'a> {
             .max_by(|a, b| a.0.total_cmp(&b.0))
     }
 
-    /// The height at which a player falling from `point` stops, `None` when that is more than `most`
-    /// below or it does not fit there.
+    /// The height at which a player falling from `point` stops, `None` when that is more than
+    /// `most` below or it does not fit there.
     pub(crate) fn floor_under(&self, point: Vec3, most: f32) -> Option<f32> {
         if !self.fits(point) {
             return None;
@@ -206,8 +208,8 @@ impl<'a> Ground<'a> {
         }
     }
 
-    /// The place that a player whose origin is at `point` is at, as [`Areas::place_at`] has it for the
-    /// world alone.
+    /// The place that a player whose origin is at `point` is at, as [`Areas::place_at`] has it for
+    /// the world alone.
     pub(crate) fn place_at(&self, point: Vec3) -> Option<PlaceId> {
         let world = || self.areas.place_at(point);
         let under = self.thing_under(point, STANDS_OVER);
@@ -259,8 +261,9 @@ impl<'a> Ground<'a> {
         }
     }
 
-    /// Proposes, for each walk off `rest` straight on to another floor, a jump that begins well before the
-    /// edge, as the thing may be on its way out from under the player by then (NAV-5.11).
+    /// Proposes, for each walk off `rest` straight on to another floor, a jump that begins well
+    /// before the edge, as the thing may be on its way out from under the player by then
+    /// (NAV-5.11).
     pub(crate) fn jumps_off(&self, stop: &Stop, walks: &[Move], found: &mut Proposed) {
         for walk in walks.iter().filter(|mv| mv.travel == Travel::Walk) {
             let (way, _) = (walk.end - walk.start).with_z(0.0).normalize();
@@ -310,8 +313,8 @@ impl<'a> Ground<'a> {
         }
     }
 
-    /// The places from which a player touches a thing in `bounds`, its origin up to `under` below that,
-    /// with a point in each (NAV-6.3).
+    /// The places from which a player touches a thing in `bounds`, its origin up to `under` below
+    /// that, with a point in each (NAV-6.3).
     pub(crate) fn touched_from(&self, bounds: Bounds, under: f32) -> BTreeMap<PlaceId, Vec3> {
         let low = bounds.mins() - Vec3::new(TOUCHES, TOUCHES, under);
         let high = bounds.maxs() + Vec3::new(TOUCHES, TOUCHES, OVER_BOX);
@@ -328,8 +331,9 @@ impl<'a> Ground<'a> {
         let mut found = BTreeMap::new();
         for x in along(low.x(), high.x()) {
             for y in along(low.y(), high.y()) {
-                // From each height, the highest first, as a thing may have more than one floor beside it, and
-                // a passage may be low. From all those down to a floor the player falls on to that floor.
+                // From each height, the highest first, as a thing may have more than one floor
+                // beside it, and a passage may be low. From all those down to a floor the player
+                // falls on to that floor.
                 let mut floor = f32::INFINITY;
                 for &z in heights.iter().rev() {
                     let over = Vec3::new(x, y, z);

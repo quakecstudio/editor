@@ -17,8 +17,8 @@ use crate::moves::{Lands, Move, Proposed, Travel};
 use crate::stops::{Comes, MovingThings, Stop};
 use crate::water::Harm;
 
-/// How far across from a player's origin what its box is against is, and a little more, and how far that
-/// box goes under its origin, with a step that stops no one, and over it.
+/// How far across from a player's origin what its box is against is, and a little more, and how far
+/// that box goes under its origin, with a step that stops no one, and over it.
 const AGAINST: f32 = 18.0;
 const FEET: f32 = 6.0;
 const HEAD: f32 = 32.0;
@@ -28,7 +28,8 @@ pub(crate) const ON_WAY: f32 = 16.0;
 const MOST_ON_WAY: usize = 256;
 /// How near a player, in units, a thing that moves may be about to let it by.
 const BESIDE: f32 = 64.0;
-/// How far off, across, someone may be that has stopped a player: it goes a little to the side and back.
+/// How far off, across, someone may be that has stopped a player: it goes a little to the side and
+/// back.
 const OFF_SOMEONE: f32 = 32.0;
 /// How far a player at no place looks for one, and the most points that it tries in turn.
 const BACK: f32 = 256.0;
@@ -53,8 +54,8 @@ impl<'a> Scene<'a> {
         Edicts::of(self.world, self.progs)
     }
 
-    /// The place that a player whose origin is at `point` is at now: on the top of a thing at one of its
-    /// rests, or of the world (NAV-5.3).
+    /// The place that a player whose origin is at `point` is at now: on the top of a thing at one
+    /// of its rests, or of the world (NAV-5.3).
     #[must_use]
     pub fn place_at(&self, point: Vec3) -> Option<PlaceId> {
         let at = DVec3::from(point);
@@ -68,8 +69,8 @@ impl<'a> Scene<'a> {
         place.or_else(|| self.place_just_left(point))
     }
 
-    /// The place that a player at `point` is at on a thing that has only just set off from there, as a
-    /// button does that sinks when it is stood on (NAV-5.14).
+    /// The place that a player at `point` is at on a thing that has only just set off from there,
+    /// as a button does that sinks when it is stood on (NAV-5.14).
     fn place_just_left(&self, point: Vec3) -> Option<PlaceId> {
         let at = DVec3::from(point);
         let near = self.things.stops.iter().filter(|stop| stop.is_by(at, EDGE));
@@ -84,8 +85,8 @@ impl<'a> Scene<'a> {
         .next()
     }
 
-    /// The place that a player whose origin is at `point` is at now, or would be at with one of the things
-    /// at another of its rests, as over a lift that is away (NAV-6.19).
+    /// The place that a player whose origin is at `point` is at now, or would be at with one of the
+    /// things at another of its rests, as over a lift that is away (NAV-6.19).
     pub(crate) fn place_ever_at(&self, point: Vec3) -> Option<PlaceId> {
         let at = DVec3::from(point);
         self.place_at(point).or_else(|| {
@@ -95,8 +96,8 @@ impl<'a> Scene<'a> {
         })
     }
 
-    /// Whether a thing goes through where a player at `at` stands, on its way from one of its rests to
-    /// another; the thing that the player stands on does not (NAV-6.18).
+    /// Whether a thing goes through where a player at `at` stands, on its way from one of its rests
+    /// to another; the thing that the player stands on does not (NAV-6.18).
     pub(crate) fn is_in_the_way_of_a_thing(&self, at: Vec3) -> bool {
         let under = self.place_at(at).and_then(|place| self.things.thing(place));
         let stops = self.things.stops.iter();
@@ -139,7 +140,8 @@ impl<'a> Scene<'a> {
         stop.is_there(self.edicts()).then_some(at)
     }
 
-    /// What a player that stands at the middle of `place` stands in, on a thing or on the world (NAV-4.7).
+    /// What a player that stands at the middle of `place` stands in, on a thing or on the world
+    /// (NAV-4.7).
     pub(crate) fn harm(&self, place: PlaceId) -> Harm {
         let Some(stop) = self.things.of(place) else {
             return self.areas.harm(place);
@@ -165,6 +167,15 @@ impl<'a> Scene<'a> {
         })
     }
 
+    /// Whether the thing of `place` moves now, or the game is to have it think, as a door that is
+    /// to shut.
+    pub(crate) fn sets_off_by_itself(&self, place: PlaceId) -> bool {
+        self.things.thing(place).is_some_and(|thing| {
+            let thinks = self.edicts().float(thing, "nextthink");
+            self.edicts().is_moving(thing) || thinks.is_some_and(|due| due > 0.0)
+        })
+    }
+
     /// Whether the thing of `place` is on its way down to it now (NAV-5.13).
     pub(crate) fn goes_down_to(&self, place: PlaceId) -> bool {
         let vector = |stop: &Stop, name| self.edicts().vector(stop.edict, name);
@@ -174,8 +185,8 @@ impl<'a> Scene<'a> {
         })
     }
 
-    /// The moves off the thing `edict` from where it is now, though it moves, to the world, the shortest
-    /// first (NAV-5.8). They start from a place that is no other's.
+    /// The moves off the thing `edict` from where it is now, though it moves, to the world, the
+    /// shortest first (NAV-5.8). They start from a place that is no other's.
     pub(crate) fn ways_off(&self, edict: EdictNumber, motion: &Motion) -> Vec<Move> {
         let entities = self.world.entities();
         let thing = entities.iter().find(|entity| entity.number == edict);
@@ -202,7 +213,8 @@ impl<'a> Scene<'a> {
             .is_none_or(|stop| stop.comes == Comes::Back)
     }
 
-    /// The things that stop a player at `at`: those that its box is against, by their edicts (NAV-6.13).
+    /// The things that stop a player at `at`: those that its box is against, by their edicts
+    /// (NAV-6.13).
     pub(crate) fn against(&self, at: Vec3) -> Vec<EdictNumber> {
         // What one stands on stops no one, but one that swims goes down too.
         let under = if self.areas.swims(at) { OVER_BOX } else { FEET };
@@ -224,8 +236,8 @@ impl<'a> Scene<'a> {
             .flatten()
     }
 
-    /// The box of the thing `edict` where it is now: that of its model, as Hexen II's `SV_LinkEdict` makes
-    /// `absmin` and `absmax` a cube round a thing that has an angle.
+    /// The box of the thing `edict` where it is now: that of its model, as Hexen II's
+    /// `SV_LinkEdict` makes `absmin` and `absmax` a cube round a thing that has an angle.
     pub(crate) fn bounds_of(&self, edict: EdictNumber) -> Option<Bounds> {
         let vector = |name| self.edicts().vector(edict, name);
         let origin = vector("origin")?;
@@ -235,7 +247,8 @@ impl<'a> Scene<'a> {
         ))
     }
 
-    /// The boxes of the things that stand elsewhere than they did first, as stairs that have risen (NAV-4.2).
+    /// The boxes of the things that stand elsewhere than they did first, as stairs that have risen
+    /// (NAV-4.2).
     pub(crate) fn moved_away(&self) -> Vec<Bounds> {
         let stops = self.things.stops.iter();
         stops
@@ -253,8 +266,8 @@ impl<'a> Scene<'a> {
         things.filter(|&n| self.edicts().is_moving(n))
     }
 
-    /// Whether what stops a player at `at` goes away by itself: a thing moves there, or someone else that is
-    /// alive is by it (NAV-4.14).
+    /// Whether what stops a player at `at` goes away by itself: a thing moves there, or someone
+    /// else that is alive is by it (NAV-4.14).
     pub(crate) fn passes_by(&self, at: Vec3) -> bool {
         let is_someone = |body: &Body| {
             let nearest = at.max(body.abs.mins()).min(body.abs.maxs());
@@ -298,9 +311,9 @@ impl<'a> Scene<'a> {
             .collect()
     }
 
-    /// The move from `at`, which is at no place or at `here` that no move leads from, to the nearest point
-    /// of another that a player may land on, leaving out the first `failed` of those and beginning again
-    /// after the last (NAV-4.6).
+    /// The move from `at`, which is at no place or at `here` that no move leads from, to the
+    /// nearest point of another that a player may land on, leaving out the first `failed` of those
+    /// and beginning again after the last (NAV-4.6).
     pub(crate) fn way_back(&self, at: Vec3, here: Option<PlaceId>, failed: usize) -> Option<Move> {
         let floors = self.areas.named_floors().chain(self.things.places());
         let mut points: Vec<(PlaceId, Vec3)> = floors

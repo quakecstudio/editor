@@ -20,8 +20,8 @@ impl MoveId {
     }
 }
 
-/// The moves that a player goes by: those of the level, which all its players have, and then those that this
-/// one has found.
+/// The moves that a player goes by: those of the level, which all its players have, and then those
+/// that this one has found.
 #[derive(Clone, Debug)]
 pub(crate) struct KnownMoves {
     /// In the order of the places that they start from.

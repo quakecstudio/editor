@@ -109,19 +109,21 @@ impl Bots {
         self
     }
 
-    /// The bots are in the level of the compiled map `bsp` from now on, of which they know nothing yet
-    /// (BOT-9.7).
+    /// The bots are in the level of the compiled map `bsp` from now on, of which they know nothing
+    /// yet (BOT-9.7).
     ///
     /// # Errors
     ///
-    /// [`BotError::Areas`] for a map that they cannot go about in: they stand where they are (BOT-7.2).
+    /// [`BotError::Areas`] for a map that they cannot go about in: they stand where they are
+    /// (BOT-7.2).
     pub fn enter_level(&mut self, bsp: &Bsp<'_>) -> Result<(), BotError> {
         self.leave_level();
         self.areas = Some(Areas::of(bsp).map_err(BotError::Areas)?);
         Ok(())
     }
 
-    /// The bots are in no level: they know nothing of the one that they were in, and stand where they are.
+    /// The bots are in no level: they know nothing of the one that they were in, and stand where
+    /// they are.
     pub fn leave_level(&mut self) {
         for mind in self.minds.values_mut() {
             mind.enters_level();
@@ -214,8 +216,8 @@ impl Bots {
         Ok(())
     }
 
-    /// The move of `mind`, which plays the client in its slot in the level that the bots are in, for a
-    /// server frame of `frametime` seconds; `None` for a slot with no player in `world`.
+    /// The move of `mind`, which plays the client in its slot in the level that the bots are in,
+    /// for a server frame of `frametime` seconds; `None` for a slot with no player in `world`.
     ///
     /// # Errors
     ///

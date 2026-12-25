@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The floors that a player stands on (NAV-1.3), and the points of their edges that moves lead out over
-//! (NAV-2.2).
+//! The floors that a player stands on (NAV-1.3), and the points of their edges that moves lead out
+//! over (NAV-2.2).
 //!
 //! Implements NAV-1.3 and NAV-2.2.
 
@@ -32,8 +32,8 @@ pub struct Floor {
 }
 
 impl Floor {
-    /// How far `at` is outside its edges, across, or how far off its plane when that is more; below 0
-    /// inside. A point far under or over it is far off.
+    /// How far `at` is outside its edges, across, or how far off its plane when that is more; below
+    /// 0 inside. A point far under or over it is far off.
     pub(crate) fn off(&self, at: DVec3) -> f64 {
         let (Some(&a), Some(&b), Some(&c)) = (
             self.corners.first(),
@@ -70,8 +70,8 @@ impl Floor {
         self.edges_along(|_, _| vec![(0.0, 1.0)])
     }
 
-    /// The points of its edges, spread along the parts of each that `parts` gives for the edge from one
-    /// corner to another, as shares of its length.
+    /// The points of its edges, spread along the parts of each that `parts` gives for the edge from
+    /// one corner to another, as shares of its length.
     pub(crate) fn edges_along(&self, parts: impl Fn(DVec3, DVec3) -> Vec<(f64, f64)>) -> Vec<Edge> {
         let middle = self.middle();
         let mut edges = Vec::new();
@@ -101,8 +101,8 @@ impl Floor {
         edges
     }
 
-    /// The points of it that a leap may land on: those by its edges, for the nearest edge of a long floor
-    /// may be in reach where its middle and its corners are not, and its [`Floor::insides`].
+    /// The points of it that a leap may land on: those by its edges, for the nearest edge of a long
+    /// floor may be in reach where its middle and its corners are not, and its [`Floor::insides`].
     pub(crate) fn landings(&self) -> Vec<DVec3> {
         let middle = self.middle();
         let by_edges = self.edges().into_iter().map(|edge| {
