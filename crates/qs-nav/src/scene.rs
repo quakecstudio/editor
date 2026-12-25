@@ -11,7 +11,7 @@ use qs_units::{Bounds, DVec3, Vec3};
 use crate::areas::{Areas, EDGE, PlaceId};
 use crate::edicts::Edicts;
 use crate::failures::Hindrance;
-use crate::ground::Ground;
+use crate::ground::{Ground, OVER_BOX};
 use crate::memory::SQUARE;
 use crate::moves::{Lands, Move, Proposed, Travel};
 use crate::stops::{Comes, MovingThings, Stop};
@@ -204,11 +204,13 @@ impl<'a> Scene<'a> {
 
     /// The things that stop a player at `at`: those that its box is against, by their edicts (NAV-6.13).
     pub(crate) fn against(&self, at: Vec3) -> Vec<EdictNumber> {
+        // What one stands on stops no one, but one that swims goes down too.
+        let under = if self.areas.swims(at) { OVER_BOX } else { FEET };
         let is_against = |n| {
             let bounds = self.edicts().bounds(n)?;
             let (low, high) = (bounds.mins(), bounds.maxs());
             let [x, y, _] = (at.max(low).min(high) - at).get().map(f32::abs);
-            let is_level = low.z() < at.z() + HEAD && high.z() > at.z() - FEET;
+            let is_level = low.z() < at.z() + HEAD && high.z() > at.z() - under;
             Some(x < AGAINST && y < AGAINST && is_level)
         };
         let things = self.things.edicts.iter().copied();

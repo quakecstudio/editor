@@ -237,7 +237,7 @@ impl Memory {
         {
             return Choice::Go(route);
         }
-        let new = used(&|thing| thing.is_wanted(goal) && thing.tried == Tried::No);
+        let new = used(&|thing| thing.is_wanted(goal) && thing.is_new());
         if new.contains(&here.place) {
             return Choice::Here;
         }
@@ -406,9 +406,10 @@ impl Memory {
             if before.is_none()
                 && let Some(tried) = self.things.get_mut(&thing)
                 && tried.what == Use::Press
+                && tried.tried != Tried::No
                 && !tried.has_worked
             {
-                tried.tried = Tried::No;
+                tried.tried = Tried::Opened;
             }
         }
         self.moving = moving;
@@ -515,7 +516,8 @@ impl Memory {
         for (&edict, thing) in &mut self.things {
             let is_worth_it =
                 !matches!(thing.what, Use::Take | Use::Stand) && !thing.from.is_empty();
-            if thing.tried == Tried::Yes && is_worth_it && !thing.is_entered {
+            let is_back = !thing.has_moved && !thing.is_entered;
+            if thing.tried == Tried::Yes && is_worth_it && is_back {
                 any = true;
                 thing.tried = Tried::Again;
                 self.again.insert(edict);
@@ -697,12 +699,17 @@ impl Memory {
             }
             return;
         };
+        // It may have been seen first where something else had moved it.
+        let has_moved = |thing: &Usable| match scene.things.starts_at(edict) {
+            Some(start) => (body.origin - start).length() > MOVED,
+            None => (body.abs.mins() - thing.bounds.mins()).length() > MOVED,
+        };
         // What is shot at is shot from where it was seen.
         if what != Use::Shoot
             && let Some(thing) = self.things.get_mut(&edict)
             && thing.what == what
         {
-            thing.has_moved = (body.abs.mins() - thing.bounds.mins()).length() > MOVED;
+            thing.has_moved = has_moved(thing);
             return;
         }
         let middle = body.abs.mins().midpoint(body.abs.maxs());
@@ -740,6 +747,7 @@ impl Memory {
             thing.keys = before.keys;
             thing.used = before.used;
         }
+        thing.has_moved = has_moved(&thing);
         thing.from = Ground::new(scene.areas, Vec::new()).touched_from(body.abs, thing.under());
         self.things.insert(edict, thing);
     }

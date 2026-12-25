@@ -129,6 +129,8 @@ pub(crate) enum Tried {
     Yes,
     /// It has, and means to once more when there is nothing new (NAV-6.2).
     Again,
+    /// It has, in vain, and since then the thing has moved for the first time (NAV-6.17).
+    Opened,
 }
 
 /// A thing that a player has seen.
@@ -150,7 +152,7 @@ pub(crate) struct Usable {
     pub(crate) keys: u32,
     /// When the player used it last.
     pub(crate) used: f64,
-    /// Whether it is elsewhere than where the player saw it first, as a door that stands open.
+    /// Whether it is elsewhere than where it was at rest first, as a door that stands open.
     pub(crate) has_moved: bool,
     /// Whether the player has gone into it for what it touches on the way, though it knew where it leads.
     pub(crate) is_entered: bool,
@@ -230,7 +232,18 @@ impl Usable {
 
     /// Whether a player on its way to `goal` tries it: an exit only to leave by it.
     pub(crate) fn is_wanted(&self, goal: Goal) -> bool {
-        self.tried != Tried::Yes && (self.what != Use::Exit || goal == Goal::Exit)
+        let is_set_off = self.what == Use::Press && self.has_moved;
+        let is_due = match self.tried {
+            Tried::No | Tried::Again => !is_set_off,
+            Tried::Yes => false,
+            Tried::Opened => true,
+        };
+        is_due && (self.what != Use::Exit || goal == Goal::Exit)
+    }
+
+    /// Whether what it does would be news to the player, and so comes before what it uses again (NAV-6.2).
+    pub(crate) const fn is_new(&self) -> bool {
+        matches!(self.tried, Tried::No | Tried::Opened)
     }
 
     /// Whether it is a door that has not opened to the player yet, and wants a key.

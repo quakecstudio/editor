@@ -219,7 +219,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-4.10** A move may fail because a thing that does not move stands across it, as a shut gate. Then every
   other move that walks or swims straight through that thing has failed with it, and is kept out of routes or
   given up as in NAV-4.3. A move goes through a thing when the player's middle does. One from a place beside the
-  thing, where only the player's box touches it, may still lead away from it. These do not add to the cost of NAV-4.9. So a player tries a gate under water once,
+  thing, where only the player's box touches it, may still lead away from it. What lies under a player
+  stops only one that swims, as a hatch over the bottom of a pool. These do not add to the cost of NAV-4.9. So a player tries a gate under water once,
   and not from each of the hundreds of places before it. Quake III's bots do the same: they take the areas
   that a shut door stands in out of their routes until they have opened it (`BotEnableActivateGoalAreas`,
   `code/game/ai_dmq3.c`).
@@ -340,7 +341,9 @@ can find one.
   Of several of one kind it goes to the nearest, unless it has set out for another (NAV-6.21).
 - **NAV-6.3** These are the things that a player uses, each in its way:
   - An exit is run over. So is an item, a trigger with a model that does not move.
-  - A brush model with a `touch` function is run against, as a door or a button.
+  - A brush model with a `touch` function is run against, as a door or a button. It is so only where it was
+    at rest first. Elsewhere something has set it off already, as a button that is in, a door that stands
+    open or a stair that has risen: the player goes on by it while it may.
   - A brush model or a box with no model that takes damage is shot at from where the player saw it, as a
     button that no one reaches. A player whose best weapon strikes only what is before it, as an axe,
     goes up to the thing.

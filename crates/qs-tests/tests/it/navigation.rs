@@ -95,8 +95,9 @@ void() brief_shuts = {
     self.think = door_stops;
     self.nextthink = self.ltime + 0.7;
 };
+.float goes_up;
 void() step_sinks = {
-    self.velocity = '0 0 -100';
+    self.velocity = '0 0 -100' * self.goes_up;
     self.think = door_stops;
     self.nextthink = self.ltime + 0.4;
 };
@@ -112,7 +113,7 @@ void() opens_door = {
     if (door.classname == \"func_step\") {
         if (door.velocity_z == 0 && door.origin_z < 1 && time > door.shut_until) {
             door.shut_until = time + 3;
-            door.velocity = '0 0 100';
+            door.velocity = '0 0 100' * door.goes_up;
             door.think = step_waits;
             door.nextthink = door.ltime + 0.4;
         }
@@ -140,8 +141,15 @@ void() is_tried_ajar = {
     self.shut_until = time + 1;
 };
 void() func_ajar = { func_wall(); self.touch = is_tried_ajar; };
-void() func_step = { func_wall(); };
+void() func_step = { func_wall(); self.goes_up = 1; };
 void() func_brief = { func_wall(); };
+void() func_block = {
+    func_wall();
+    self.classname = \"func_step\";
+    self.goes_up = -1;
+    self.cnt = 0.8;
+    self.touch = does_nothing;
+};
 void() func_pressed = { func_wall(); self.touch = opens_door; };
 void() is_in = { self.velocity = '0 0 0'; opens_door(); };
 void() goes_in = {
@@ -967,23 +975,44 @@ fn a_player_swims_off_a_thing_under_water() {
     assert_eq!(end, Some(Step::Arrived), "{at:?}");
 }
 
-// spec NAV-4.10: a gate that is shut across a pool stops all the ways through it at once, and none past it
+// spec NAV-4.10: a gate that is shut across a pool, or a hatch over the bottom of it, stops all the ways through
+// it at once, and none past it
 #[test]
 fn a_gate_under_water_is_tried_once() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
-    let to = Vec3::new(400.0, 0.0, -95.0);
-    for (north, end) in [(128.0, Step::NoWay), (30.0, Step::Arrived)] {
+    let (gate, hatch) = ([250.0, -128.0, -256.0], [0.0, -128.0, -168.0]);
+    for (min, max, to, end) in [
+        (
+            gate,
+            [258.0, 128.0, 100.0],
+            [400.0, 0.0, -95.0],
+            Step::NoWay,
+        ),
+        (
+            gate,
+            [258.0, 30.0, 100.0],
+            [400.0, 0.0, -95.0],
+            Step::Arrived,
+        ),
+        (
+            hatch,
+            [512.0, 128.0, -160.0],
+            [100.0, 0.0, -220.0],
+            Step::NoWay,
+        ),
+        (
+            hatch,
+            [300.0, 128.0, -160.0],
+            [100.0, 0.0, -220.0],
+            Step::Arrived,
+        ),
+    ] {
         let mut map = room_map(&[], None);
         let pool = cuboid([0.0, -128.0, -256.0], [512.0, 128.0, -16.0], "*water1");
         map.entities[0].items.push(Item::Brush(pool));
         map.entities[1].set(b"origin", b"100 0 -95").unwrap();
-        put(
-            &mut map,
-            b"func_wall",
-            [250.0, -128.0, -256.0],
-            [258.0, north, 100.0],
-        );
+        put(&mut map, b"func_wall", min, max);
         let (mut world, areas, moves) = played(&progs, &compiled(&map));
         let mut journey = Journey::new(moves.into());
         let mut step = None;
@@ -996,7 +1025,7 @@ fn a_gate_under_water_is_tried_once() {
                     progs: &progs,
                     id: ClientId::FIRST,
                 },
-                to,
+                Vec3::from(to),
             );
             let Step::Go(command) = now else {
                 step = Some(now);
@@ -1006,7 +1035,7 @@ fn a_gate_under_water_is_tried_once() {
             world.frame(&progs, FRAME).unwrap();
             drop(world.take_messages(ClientId::FIRST));
         }
-        assert_eq!(step, Some(end), "{north}");
+        assert_eq!(step, Some(end), "{min:?} {max:?}");
     }
 }
 
@@ -1354,6 +1383,7 @@ pub(crate) fn put(map: &mut MapFile, class: &[u8], min: [f64; 3], max: [f64; 3])
                 b"func_brief",
                 b"func_ajar",
                 b"func_step",
+                b"func_block",
             ]
             .contains(&class)
             {
@@ -1692,6 +1722,28 @@ fn an_explorer_goes_to_what_is_new_first() {
     put_item(&mut map, "480 0 40", "30");
     let (_, frame) = takes_first(&map);
     assert!(frame < 2300, "{frame}");
+}
+
+// spec NAV-6.3: a block that a button has sunk for five seconds is there to go over, and not to press, as it
+// could be where it rests
+#[test]
+fn an_explorer_does_not_press_what_has_been_set_off() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 300.0], 0.0), ([300.0, 512.0], 32.0)], None);
+    for (class, min, max) in [
+        (
+            b"func_block".as_slice(),
+            [200.0, -128.0, 0.0],
+            [300.0, 128.0, 56.0],
+        ),
+        (b"func_pressed", [-420.0, 110.0, 0.0], [-380.0, 127.0, 60.0]),
+    ] {
+        put(&mut map, class, min, max);
+    }
+    put_item(&mut map, "460 0 64", "0.1");
+    let explored = explored(&progs, &map, 396, Goal::Everywhere);
+    assert!(explored.has_key);
 }
 
 // spec NAV-6.4: a player that uses each thing once presses a button at the other end of a floor that takes

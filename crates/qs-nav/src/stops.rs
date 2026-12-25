@@ -154,6 +154,12 @@ impl MovingThings {
         })
     }
 
+    /// Where the thing `edict` was at rest first, before anything moved it, as far as is known.
+    pub(crate) fn starts_at(&self, edict: EdictNumber) -> Option<Vec3> {
+        let first = self.stops.iter().find(|stop| stop.edict == edict)?;
+        Some(first.origin)
+    }
+
     /// How many rests of the thing `edict` are known.
     fn known(&self, edict: EdictNumber) -> usize {
         self.stops.iter().filter(|stop| stop.edict == edict).count()
