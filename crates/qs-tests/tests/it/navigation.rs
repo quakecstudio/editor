@@ -279,6 +279,8 @@ void() leaves = {
     other.movetype = 0;
 };
 void() trigger_changelevel = { becomes_trigger(leaves); };
+void() leaves_late = { if (time > 8) leaves(); };
+void() trigger_late = { becomes_trigger(leaves_late); };
 void() sends = {
     local entity to;
     if (other.classname != \"player\")
@@ -675,6 +677,33 @@ fn a_trial_changes_nothing_and_says_where_the_player_ended() {
     };
     assert!(ended.z() < -200.0, "at the pit's bottom: {ended:?}");
     assert_eq!(Player::of(&world, &progs, ClientId::FIRST), Some(before));
+}
+
+// spec NAV-3.6: a player that hops at a ledge too high for it gives up in a few seconds, before the
+// level ends where it stands
+#[test]
+fn a_trial_of_a_jump_too_high_is_soon_over() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 100.0)], None);
+    put(
+        &mut map,
+        b"trigger_late",
+        [-200.0, -128.0, 0.0],
+        [0.0, 128.0, 90.0],
+    );
+    let (world, areas, moves) = played(&progs, &compiled(&map));
+    let [start, end] = [[-20.0, 0.0, 24.0], [20.0, 0.0, 124.0]].map(Vec3::from_array);
+    let jump = Move {
+        from: areas.place_at(start).unwrap(),
+        to: areas.place_at(end).unwrap(),
+        travel: Travel::Jump,
+        start,
+        end,
+        ..moves[0]
+    };
+    let outcome = tried(&jump, &areas, &world, &progs);
+    assert!(matches!(outcome, Outcome::Missed(_)), "{outcome:?}");
 }
 
 // spec NAV-3.6: a trial lasts until a player that a wind lets down slowly has landed
@@ -2222,17 +2251,43 @@ fn an_explorer_walks_all_over_a_room() {
     assert!(explored(&progs, &map, 2880, Goal::Exit).left);
 }
 
-// spec NAV-6.6: a player that looks for the way out has been all through a pool of over 100
-// places in 25 seconds, as it does not swim to each
+// spec NAV-6.6: a player that looks for the way out crosses a pool of over 100 places without a swim
+// to each, and is out of it in 20 seconds
 #[test]
-fn an_explorer_swims_all_through_a_pool() {
+fn an_explorer_does_not_swim_to_each_part_of_a_pool() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
     let mut map = room_map(&[([384.0, 512.0], 0.0)], None);
     add_pool(&mut map, 384.0);
     let path = explored(&progs, &map, 2880, Goal::Exit).path;
-    let swam = path.iter().filter(|at| at.z() < -20.0).count();
-    assert!(swam > 0 && swam < 1800, "{swam} frames in the water");
+    let across = path.iter().position(|at| at.x() > 376.0 && at.z() > 0.0);
+    assert!(across.is_some_and(|frame| frame < 1440), "{across:?}");
+}
+
+// spec NAV-6.6: a trigger in the corner of a pool, which a player only swims by at first, opens the
+// door to the way out once the player goes over the parts of the pool
+#[test]
+fn an_explorer_goes_over_the_parts_of_a_pool_last() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([384.0, 512.0], 0.0)], None);
+    add_pool(&mut map, 384.0);
+    for (class, min, max) in [
+        (
+            b"trigger_once".as_slice(),
+            [2.0, -126.0, -254.0],
+            [50.0, -84.0, -200.0],
+        ),
+        (b"func_door", [440.0, -127.0, 0.0], [450.0, 127.0, 200.0]),
+        (
+            b"trigger_changelevel",
+            [470.0, -120.0, 0.0],
+            [510.0, 120.0, 100.0],
+        ),
+    ] {
+        put(&mut map, class, min, max);
+    }
+    assert!(explored(&progs, &map, 14400, Goal::Exit).left);
 }
 
 // spec NAV-4.5, NAV-6.4: a player stands on a plate it has never seen move, is taken up to a floor

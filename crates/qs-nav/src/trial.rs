@@ -11,7 +11,7 @@ use qs_units::Vec3;
 
 use crate::attempt::{Attempt, RUN};
 use crate::edicts::Edicts;
-use crate::moves::{Move, Travel};
+use crate::moves::{Lands, Move, Travel};
 use crate::player::{FRAMES_A_SECOND, Player, SAME_SPEED};
 use crate::scene::Scene;
 
@@ -24,10 +24,16 @@ const STILL_FRAMES: u16 = 40;
 /// How near where a trial began, and how near its speed, a player is for the trial to hold for it.
 const SAME_PLACE: f32 = 24.0;
 /// The most frames of a trial that the player waits in, for a thing to come, to take it along or to
-/// let it by, or to come down, which a wind may put off: twenty seconds.
+/// let it by: twenty seconds.
 const WAITS: f32 = 1440.0;
 /// The frames that it waits in for a thing that nothing in the game is about to move: a second.
 const WAITS_IN_VAIN: f32 = 72.0;
+/// The frames of one flight that are taken off the trial's: a second, longer than a jump. A player
+/// that hops at a ledge too high for it is not to go on so.
+const FLIGHT: f32 = 72.0;
+/// The most frames in the air besides those, as in a wind that lets the player down slowly: twenty
+/// seconds.
+const ALOFT: f32 = 1440.0;
 /// How far a player moves in a frame, at least, not to be still.
 const STILL: f32 = 0.2;
 /// How far a player goes in a frame at most, unless something sends it.
@@ -47,7 +53,10 @@ pub(crate) struct Trial {
     /// The frames made, and those of them that the player waited in.
     frames: f32,
     waited: f32,
-    /// The most frames besides those waited in.
+    /// The frames of the flight that the player is in now, and those over [`FLIGHT`] of each.
+    flight: f32,
+    aloft: f32,
+    /// The most frames besides those waited in and those aloft.
     most: f32,
     /// How many frames in a row the player has stood still.
     still: u16,
@@ -74,6 +83,8 @@ impl Trial {
             outcome: None,
             frames: 0.0,
             waited: 0.0,
+            flight: 0.0,
+            aloft: 0.0,
             most: f32::from(FRAMES) + me.runs_for(way) * FRAMES_A_SECOND,
             still: 0,
             is_sent: false,
@@ -145,7 +156,7 @@ impl Trial {
 
     /// Makes one frame more, and says what the trial came to when that ended it.
     fn frame(&mut self, scene: &Scene<'_>) -> Option<Outcome> {
-        if self.frames >= self.most + self.waited {
+        if self.frames >= self.most + self.waited + self.aloft {
             return Some(Outcome::Missed(self.me.at));
         }
         let progs = scene.progs;
@@ -156,9 +167,10 @@ impl Trial {
         if self.waited >= WAITS_IN_VAIN && self.attempt.waits_in_vain(&now) {
             return Some(Outcome::Missed(self.me.at));
         }
+        let is_sent_up = self.attempt.planned.lands == Lands::Elsewhere && self.me.is_in_the_air();
         let waits = self.waited < WAITS
             && (self.me.carried_by.is_some()
-                || self.me.is_in_the_air()
+                || is_sent_up
                 || self.attempt.waits(&now, &self.me)
                 || (self.still > 0 && now.moves_beside(self.me.at)));
         let command = self.attempt.command(&now, &self.me);
@@ -169,8 +181,15 @@ impl Trial {
         }
         drop(self.copy.take_messages(self.id));
         self.frames += 1.0;
+        self.flight = if self.me.is_in_the_air() {
+            self.flight + 1.0
+        } else {
+            0.0
+        };
         if waits {
             self.waited += 1.0;
+        } else if self.flight > FLIGHT && self.aloft < ALOFT {
+            self.aloft += 1.0;
         }
         let Some(me) = Player::of(&self.copy, progs, self.id) else {
             return Some(Outcome::Untried);

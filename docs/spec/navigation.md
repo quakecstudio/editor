@@ -117,15 +117,17 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-3.6** A move is tried in a copy of the game, by the same routine that makes it. The player is
   put at its start, at rest, or for a leap at its top speed. The trial says that the player made the
   move, or where it ended. It ends when the player was sent more than 60 units in a frame and has
-  landed, when the level ended, when the player stood still for more than 40 frames, or after 160 frames
-  and as many as a run to its end takes. The frames that the player is in the air are not counted, for up
-  to 20 seconds, as a wind may let it down slowly. The game it was copied from does not change. No one is sent
-  datagrams from the copy, as no one plays it: that takes a third of a frame. No breakpoint stops it. A player sent in the first
-  frame was put in something solid, as a shut door, and is back where it was before (PHYS-8.7): the move
-  was not tried. A trial goes at the pace of the player's own client. QuakeWorld's client sends its
-  commands in packets, so there the player's next command begins some frames later and lasts longer than
-  a frame. What a player works out about its next command, as where it leaps, it works out for the place
-  where that begins.
+  landed, when the level ended, when the player stood still for more than 40 frames, or after 160
+  frames and as many as a run to its end takes. The frames of a flight after its first 72 are not
+  counted, up to 20 seconds of them in all, as a wind may let the player down slowly. A jump takes
+  fewer than 72, so a player that hops at a ledge too high for it soon gives up. The game it was
+  copied from does not change. No one is sent datagrams from the copy, as no one plays it: that takes
+  a third of a frame. No breakpoint stops it. A player sent in the first frame was put in something
+  solid, as a shut door, and is back where it was before (PHYS-8.7): the move was not tried. A trial
+  goes at the pace of the player's own client. QuakeWorld's client sends its commands in packets, so
+  there the player's next command begins some frames later and lasts longer than a frame. What a
+  player works out about its next command, as where it leaps, it works out for the place where that
+  begins.
 - **NAV-3.7** A move may be made, and tried, from anywhere on the floor that it starts on and however
   the player moves then. The player first runs straight over the floor to within 8 units of the move's
   start. Something may hold it up (NAV-3.10) no more than 32 units from the start, as a shut door
@@ -417,10 +419,12 @@ person can find one.
   go back so to what is elsewhere than where it saw it first, as a door that a button has opened
   (NAV-6.17).
 - **NAV-6.6** The parts of a floor are squares of 64 units. A trigger in a large room is crossed by a
-  player that goes over all of them. It leaves out those where it would touch an exit that it knows, or
-  slide into one. The parts of a liquid are its places. A swimmer has been at each that it knows in its
-  cube and the 26 round it, when it swims straight there (NAV-1.8), so that it does not swim to every one. A player on its way to a point goes over them too, but not within 10 seconds after a
-  thing set off: that may be about to let it by.
+  player that goes over all of them. It leaves out those where it would touch an exit that it knows,
+  or slide into one. The parts of a liquid are its places. A swimmer has been at each that it knows in
+  its cube and the 26 round it, when it swims straight there (NAV-1.8), so that it does not swim to
+  every one. The places that it has not swum to itself stay among the parts it goes over last, as a
+  trigger may lie there. A player on its way to a point goes over them too, but not within 10 seconds
+  after a thing set off: that may be about to let it by.
 - **NAV-6.7** Before it goes over the parts of the floors, the player goes once into each thing that it
   knows to send it to a place. It has tried that only in a copy of the game (NAV-6.10), and what it
   touches on the way in may open a door. With nothing left, it uses each thing again, as what a thing
@@ -656,7 +660,9 @@ of these:
 | `trial::STILL_FRAMES` | `40` | chosen | How many frames in a row a player may stand still before the trial has failed |
 | `trial::SAME_PLACE` | `24.0` | chosen | How near where a trial began, and how near its speed, a player is for the trial to hold for it |
 | `player::SAME_SPEED` | `60.0` | chosen | as the one above |
-| `trial::WAITS` | `1440.0` | chosen | The most frames of a trial that the player waits in, for a thing to come, to take it along or to let it by, or to come down, which a wind may put off: twenty seconds |
+| `trial::WAITS` | `1440.0` | chosen | The most frames of a trial that the player waits in, for a thing to come, to take it along or to let it by: twenty seconds |
+| `trial::FLIGHT` | `72.0` | chosen | The frames of one flight that are taken off the trial's: a second, longer than a jump (NAV-3.6) |
+| `trial::ALOFT` | `1440.0` | chosen | The most frames in the air besides those: twenty seconds (NAV-3.6) |
 | `trial::WAITS_IN_VAIN` | `72.0` | chosen | The frames of a trial that the player waits in for a thing that nothing is about to move: a second (NAV-5.6) |
 | `trial::STILL` | `0.2` | chosen | How far a player moves in a frame, at least, not to be still |
 | `trial::SENT` | `60.0` | chosen | How far a player goes in a frame at most, unless something sends it |
