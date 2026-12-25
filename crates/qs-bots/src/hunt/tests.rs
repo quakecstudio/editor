@@ -111,7 +111,6 @@ fn a_hunt_in_vain_ends() {
 #[test]
 fn a_foe_is_not_fought_from_the_air() {
     let mut hunt = Hunt::default();
-    let foe = EdictNumber::new(3);
     let on_ground = body(2, Vec3::ZERO).flags;
     let far = THERE + Vec3::new(0.0, 500.0, 0.0);
     let mut sees = |from: f32, flags: f32, at: Vec3| {
@@ -128,11 +127,25 @@ fn a_foe_is_not_fought_from_the_air() {
     assert_eq!(sees(10.0, on_ground, far), Some(10.0_f32.to_bits()));
     assert_eq!(sees(20.0, 0.0, far), Some(10.0_f32.to_bits()));
     assert_eq!(sees(200.0, on_ground, far), Some(200.0_f32.to_bits()));
-    let yaw = hunt.heading_of(foe).unwrap_or(f32::NAN);
-    assert!((yaw - 90.0).abs() < 0.1, "it saw it in the north: {yaw}");
     hunt.level_begins_again();
     let first = hunt.quarries();
     let first = first.first().map(|foe| (foe.at, foe.seen_from));
     let stood = Vec3::new(10.0, 0.0, 0.0);
     assert_eq!(first, Some((THERE, Some(stood))));
+}
+
+// spec BOT-4.30: a bot that came back to a foe looks all round for it, for each foe that it goes back to
+#[test]
+fn a_foe_is_looked_for_all_round() {
+    let mut hunt = Hunt::default();
+    let _ = looks(&mut hunt, 100.0, &[3]);
+    for _ in 0..2 {
+        let quarries = hunt.quarries().into_iter();
+        let quarries = quarries.map(|quarry| (quarry, Some(200.0), None));
+        assert!(hunt.goes_back(quarries).is_some());
+        hunt.turns(179.0);
+        assert!(hunt.is_looking());
+        hunt.turns(1.0);
+        assert!(!hunt.is_looking(), "it sees half of the circle at once");
+    }
 }

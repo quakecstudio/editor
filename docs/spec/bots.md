@@ -329,8 +329,8 @@ opens them.
   to one that flies or stands on a ledge, a bot whose weapon strikes from afar goes to where it stood
   when it saw the foe, unless it was in the air. It leaves off that foe in any of these cases:
   - the foe is dead;
-  - the bot came to where it goes for the foe, looked the way that it saw the foe in, and does not see
-    it: it goes back to that one only when it has seen it again;
+  - the bot came to where it goes for the foe, looked all round, and does not see it: it goes back to
+    that one only when it has seen it again;
   - the bot finds no way there and does not see the foe, or has gone for it for longer than a minute
     and one second more for each 160 units of the way, or two minutes in all: it does not go back to
     that one again.
@@ -338,8 +338,9 @@ opens them.
   When five minutes have gone by with none killed, it goes back to no other: id's zombie is never
   killed by an axe or a shotgun. When it goes back to none and has killed one so, it tries again what
   it has tried (NAV-6.5). Only then has it no way on (BOT-4.28). When the game begins the level again,
-  as id's does in single player, each foe is alive again where the bot first saw it, and the five
-  minutes begin anew.
+  as id's does in single player, each foe is alive again where the bot first saw it. The bot
+  goes there, or to where it stood when it first saw the foe from the ground, and the five minutes
+  begin anew.
 
 ## BOT-5 Aim
 

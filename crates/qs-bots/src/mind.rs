@@ -43,9 +43,6 @@ const GOES_AT_MOST: f64 = 60.0;
 /// How fast, in units a second, a bot that looks for a foe asks to swim up. It does not sink then, and
 /// fights another with its view where it looks ([`Fight::on_the_way`]).
 const STAYS_UP: f32 = 1.0;
-/// How near to the way that it saw a foe in, in degrees, a bot looks before it says that the foe is
-/// not there.
-const LOOKS_AT: f32 = 10.0;
 /// How near a foe is, across, that a bot with a blade in hand runs straight at it, twice the
 /// blade's reach of 64 (BOT-6.4).
 const CLOSE_IN: f32 = 128.0;
@@ -562,14 +559,11 @@ impl Mind {
                 if goes_back {
                     still
                 } else {
-                    let yaw = self.goes_no_further(view, &step);
-                    yaw.map_or(still, |yaw| {
-                        let [pitch, yaw] = self.fight.turns(view, [0.0, yaw]);
-                        UserCmd {
-                            angles: [pitch, yaw, 0.0],
-                            up: STAYS_UP,
-                            ..still
-                        }
+                    let looks = self.goes_no_further(view, &step);
+                    looks.map_or(still, |angles| UserCmd {
+                        angles,
+                        up: STAYS_UP,
+                        ..still
                     })
                 }
             }
@@ -579,9 +573,9 @@ impl Mind {
             .on_the_way(view, weapons, &mut self.rng, going, target)
     }
 
-    /// It has come to its goal, or found no way there, as `step` says; which way it looks for the
-    /// foe that it came back to.
-    fn goes_no_further(&mut self, view: &View<'_>, step: &Step) -> Option<f32> {
+    /// It has come to its goal, or found no way there, as `step` says; its view as it looks round
+    /// for the foe that it came back to.
+    fn goes_no_further(&mut self, view: &View<'_>, step: &Step) -> Option<[f32; 3]> {
         let hunted = match (self.purpose, self.goal) {
             (Purpose::Leave | Purpose::SeeAll, Goal::Foe(n)) => Some(n),
             (Purpose::Play, _)
@@ -595,10 +589,11 @@ impl Mind {
             && *step == Step::Arrived
         {
             let edict = EdictNumber::new(n);
-            let yaw = self.hunt.heading_of(edict);
-            let yaw = yaw.filter(|&yaw| angle_between(view.me.v_angle[1], yaw).abs() > LOOKS_AT);
-            if yaw.is_some() {
-                return yaw;
+            if self.hunt.is_looking() {
+                let [_, yaw, _] = view.me.v_angle;
+                let [pitch, on] = self.fight.turns(view, [0.0, yaw + SIGHT_CONE]);
+                self.hunt.turns(angle_between(yaw, on).abs());
+                return Some([pitch, on, 0.0]);
             }
             self.sought.retain(|sought| sought.edict != n);
             self.hunt.loses(edict);
