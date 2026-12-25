@@ -239,6 +239,8 @@ void() is_shared = {
     other.items = other.items | 1;
 };
 void() item_shared = { item_key(); self.touch = is_shared; };
+void() falls = { setorigin(self, self.origin + '-900 -200 0'); };
+void() item_falls = { item_key(); self.think = falls; self.nextthink = time + 1; };
 .float comes_at;
 void() item_late = { self.think = item_key; self.nextthink = self.comes_at; };
 void() item_dull = { item_key(); self.touch = does_nothing; };
@@ -1884,6 +1886,20 @@ fn put_item(map: &mut MapFile, origin: &str, comes_at: &str) {
     map.push_entity(item);
 }
 
+// spec NAV-6.17: a player goes to where an item has fallen when it sees it there, and not only to where it
+// was when it saw it first
+#[test]
+fn an_explorer_takes_an_item_where_it_has_fallen() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+    let mut item = Entity::new();
+    item.set(b"classname", b"item_falls").unwrap();
+    item.set(b"origin", b"450 100 32").unwrap();
+    map.push_entity(item);
+    assert!(explored(&progs, &map, 720, Goal::Everywhere).has_key);
+}
+
 // spec NAV-6.21: an item comes to lie nearer to a player than the one that it is on its way to: the player goes
 // there first when it lies on its way, and does not turn back for it
 #[test]
@@ -3018,10 +3034,67 @@ fn a_player_leaves_a_wind_for_a_shelf() {
     assert!(explored.left && explored.frame < 900, "{}", explored.frame);
 }
 
-// spec NAV-6.7, NAV-6.10: a player does not find out again where a teleporter leads, and says that it has no
-// way out once it has been everywhere
+// spec NAV-6.16: a player on its way to the exit goes in at once where a teleporter leads to a floor that it
+// has only seen, and leaves what it has not pressed for later
 #[test]
-fn a_player_that_knows_a_teleporter_does_not_try_it_again() {
+fn a_player_goes_in_at_once_where_a_teleporter_leads_on() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 160.0)], None);
+    put(
+        &mut map,
+        b"trigger_teleport",
+        [-420.0, 108.0, 0.0],
+        [-350.0, 127.0, 80.0],
+    );
+    for x in [-300.0, -240.0, -180.0, -120.0, -60.0] {
+        put(
+            &mut map,
+            b"func_dull",
+            [x, 115.0, 0.0],
+            [x + 20.0, 127.0, 60.0],
+        );
+    }
+    let mut to = Entity::new();
+    to.set(b"classname", b"info_teleport_destination").unwrap();
+    to.set(b"origin", b"100 0 190").unwrap();
+    map.push_entity(to);
+    let explored = explored(&progs, &map, 2160, Goal::Exit);
+    let up = explored.path.iter().position(|at| at.z() > 160.0);
+    assert!(up.is_some_and(|frame| frame < 300), "{up:?}");
+}
+
+// spec NAV-6.16: a player goes into no teleporter that leads into lava
+#[test]
+fn a_player_goes_into_no_teleporter_that_leads_into_lava() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    for (liquid, goes_in) in [("*water1", true), ("*lava1", false)] {
+        let mut map = room_map(&[([0.0, 512.0], -240.0)], None);
+        let pool = cuboid([0.0, -128.0, -240.0], [512.0, 128.0, -100.0], liquid);
+        map.entities[0].items.push(Item::Brush(pool));
+        let wall = cuboid([-16.0, -128.0, 0.0], [0.0, 128.0, 256.0], "rock");
+        map.entities[0].items.push(Item::Brush(wall));
+        put(
+            &mut map,
+            b"trigger_teleport",
+            [-420.0, 108.0, 0.0],
+            [-350.0, 127.0, 80.0],
+        );
+        let mut to = Entity::new();
+        to.set(b"classname", b"info_teleport_destination").unwrap();
+        to.set(b"origin", b"200 0 -130").unwrap();
+        map.push_entity(to);
+        let explored = explored(&progs, &map, 2160, Goal::Exit);
+        let went_in = explored.path.iter().any(|at| at.x() > 0.0);
+        assert_eq!(went_in, goes_in, "{liquid}");
+    }
+}
+
+// spec NAV-6.7, NAV-6.10: a player does not go again into a teleporter that leads where it did, and says
+// that it has no way out once it has been everywhere and has used all again for two minutes
+#[test]
+fn a_player_leaves_a_teleporter_that_leads_where_it_did() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
     let id = ClientId::FIRST;
@@ -3038,9 +3111,12 @@ fn a_player_that_knows_a_teleporter_does_not_try_it_again() {
     map.push_entity(to);
     let (mut world, areas, _) = played(&progs, &compiled(&map));
     let mut navigator = Navigator::new(&areas, &Player::of(&world, &progs, id).unwrap());
-    let mut was_up = false;
-    for _ in 0..8640 {
-        was_up |= Player::of(&world, &progs, id).unwrap().at.z() > 160.0;
+    let mut was_up = 0.0;
+    for _ in 0..12_960 {
+        let is_up = Player::of(&world, &progs, id).unwrap().at.z() > 160.0;
+        if is_up {
+            was_up = world.time();
+        }
         let Step::Go(command) = navigator.step(
             Level {
                 areas: &areas,
@@ -3050,7 +3126,11 @@ fn a_player_that_knows_a_teleporter_does_not_try_it_again() {
             },
             Goal::Exit,
         ) else {
-            assert!(was_up);
+            // It has gone up again to be on all of the floor there, and then no more.
+            assert!(
+                (1.0..30.0).contains(&was_up) && world.time() > 120.0,
+                "{was_up}"
+            );
             return;
         };
         world.set_command(id, command);

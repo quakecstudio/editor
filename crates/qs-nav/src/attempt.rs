@@ -330,8 +330,17 @@ impl Attempt {
     #[must_use]
     pub fn is_made(&self, scene: &Scene<'_>, me: &Player) -> bool {
         (me.on_ground || me.swims)
-            && self.ends_at(scene.place_at(me.at))
+            && self.ends_at(self.reaches(scene, me.at))
             && !self.is_still_on(scene, me)
+    }
+
+    /// The place at `at`, which is the end of a ride wherever that is on the top of what the player rides: on its
+    /// way to the middle it may come to another floor there.
+    fn reaches(&self, scene: &Scene<'_>, at: Vec3) -> Option<PlaceId> {
+        let place = scene.place_at(at)?;
+        let rides_there =
+            self.planned.travel == Travel::Ride && scene.things.are_on_one(place, self.planned.to);
+        Some(if rides_there { self.planned.to } else { place })
     }
 
     /// Whether the player still stands on a thing that it is to get off, though the floor beside that is as

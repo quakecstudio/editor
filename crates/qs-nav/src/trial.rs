@@ -50,7 +50,7 @@ pub(crate) struct Trial {
     /// How many frames in a row the player has stood still.
     still: u16,
     /// Whether something sent the player elsewhere, as a teleporter does.
-    is_sent: bool,
+    pub(crate) is_sent: bool,
 }
 
 impl Trial {
@@ -84,11 +84,13 @@ impl Trial {
     }
 
     /// Whether what the trial says holds for the player as `me` has it: it began from about there and
-    /// moving about so (NAV-4.4).
+    /// moving about so, or it ended the level, which may not wait for the player to stand still (NAV-4.4).
     pub(crate) fn holds_for(&self, me: &Player) -> bool {
         let is_knocked = self.began.is_at_rest() && !me.is_at_rest();
         (me.at - self.began.at).length() < SAME_PLACE
-            && (is_knocked || (me.velocity - self.began.velocity).length() < SAME_SPEED)
+            && (is_knocked
+                || self.outcome == Some(Outcome::LevelEnd)
+                || (me.velocity - self.began.velocity).length() < SAME_SPEED)
     }
 
     /// Where the player is in the trial now.
@@ -99,6 +101,12 @@ impl Trial {
     /// Whether the player was swimming as the trial began.
     pub(crate) const fn began_in_water(&self) -> bool {
         self.began.swims
+    }
+
+    /// The trial is of `mv` from now on, which ends where it did, and so it has made it.
+    pub(crate) fn leads_by(&mut self, mv: Move) {
+        self.attempt.planned = mv;
+        self.outcome = Some(Outcome::Made(self.frames / FRAMES_A_SECOND));
     }
 
     /// How the player is as the trial left it, when it has come to rest or was sent there.

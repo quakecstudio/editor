@@ -11,12 +11,12 @@ use std::collections::BTreeSet;
 
 use qc_progs::Progs;
 use qs_sim::{EdictNumber, Motion, QcValue, World};
-use qs_units::{DBounds, DVec3, Vec3};
+use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use crate::areas::{Areas, PlaceId, Shape};
 use crate::edicts::Edicts;
 use crate::floor::Floor;
-use crate::ground::{Ground, NEAR};
+use crate::ground::{Ground, NEAR, TOUCHES};
 use crate::moves::{Lands, Move, Proposed, Travel};
 use crate::scene::ON_WAY;
 
@@ -107,6 +107,15 @@ impl Stop {
             && !edicts.is_moving(self.edict)
     }
 
+    /// Whether a player on one of its floors may touch `bounds`, as far as those are apart across.
+    fn is_beside(&self, bounds: Bounds) -> bool {
+        let (low, high) = (self.bounds.mins().to_f32(), self.bounds.maxs().to_f32());
+        let near = bounds.grown(Vec3::splat(TOUCHES + AT_REST));
+        [Axis::X, Axis::Y]
+            .into_iter()
+            .all(|axis| near.mins()[axis] <= high[axis] && low[axis] <= near.maxs()[axis])
+    }
+
     /// Whether `at` is no more than `near` across from its floors.
     pub(crate) fn is_by(&self, at: DVec3, near: f64) -> bool {
         let (low, high) = (self.bounds.mins(), self.bounds.maxs());
@@ -154,6 +163,12 @@ impl MovingThings {
         })
     }
 
+    /// Whether two places are on one thing at one of its rests.
+    pub(crate) fn are_on_one(&self, place: PlaceId, other: PlaceId) -> bool {
+        let first = |place| self.of(place).map(|stop| stop.first);
+        first(place).is_some_and(|there| Some(there) == first(other))
+    }
+
     /// Where the thing `edict` was at rest first, before anything moved it, as far as is known.
     pub(crate) fn starts_at(&self, edict: EdictNumber) -> Option<Vec3> {
         let first = self.stops.iter().find(|stop| stop.edict == edict)?;
@@ -170,15 +185,18 @@ impl MovingThings {
         self.of(place).map(|stop| stop.edict)
     }
 
-    /// The level with each of the rests in it alone, `None` for those of `edict` itself.
+    /// The level with each of the rests in it alone, `None` for those of `edict` itself and those that no
+    /// player stands at while it touches `bounds`.
     pub(crate) fn grounds<'a>(
         &'a self,
         areas: &'a Areas,
         edict: EdictNumber,
+        bounds: Bounds,
     ) -> impl Iterator<Item = Option<Ground<'a>>> {
-        self.stops
-            .iter()
-            .map(move |stop| (stop.edict != edict).then(|| Ground::new(areas, vec![stop])))
+        self.stops.iter().map(move |stop| {
+            let is_other = stop.edict != edict && stop.is_beside(bounds);
+            is_other.then(|| Ground::new(areas, vec![stop]))
+        })
     }
 
     /// The places on things, each with its floor.
@@ -379,5 +397,53 @@ impl MovingThings {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a failed test"
+    )]
+
+    use super::*;
+    use crate::areas::tests::{areas, slab};
+
+    /// A thing at a rest, whose floors are the places from `first` on.
+    fn at_rest(first: usize, floors: Vec<Floor>) -> Stop {
+        Stop {
+            edict: EdictNumber::new(8),
+            model: 1,
+            origin: Vec3::ZERO,
+            first,
+            floors,
+            stands: Vec::new(),
+            numbers: vec![0, 1],
+            wet: Vec::new(),
+            bounds: DBounds::at(DVec3::ZERO),
+            comes: Comes::Back,
+            was_there: true,
+        }
+    }
+
+    // spec NAV-3.5: the floors of a thing at one rest are one end to a ride, and those of its other rests and
+    // of the world are not
+    #[test]
+    fn the_floors_of_one_rest_are_one_end() {
+        let level = areas(vec![slab(-256.0, 0.0, 0.0), slab(0.0, 256.0, 16.0)]);
+        let floors: Vec<Floor> = level.floors().iter().take(2).cloned().collect();
+        let world = level.floors().len();
+        let stop = |first| at_rest(first, floors.clone());
+        let things = MovingThings {
+            stops: vec![stop(world), stop(world + 2)],
+            ..MovingThings::default()
+        };
+        let place = |n| PlaceId::numbered(n).unwrap();
+        let foot = [world, world + 1].map(place);
+        let top = [world + 2, world + 3].map(place);
+        assert!(things.are_on_one(foot[0], foot[1]) && things.are_on_one(top[1], top[0]));
+        assert!(!things.are_on_one(foot[1], top[0]));
+        assert!(!things.are_on_one(place(0), foot[0]) && !things.are_on_one(place(0), place(1)));
     }
 }

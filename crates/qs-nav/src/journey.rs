@@ -134,14 +134,24 @@ pub(crate) struct Position {
     pub(crate) at: Vec3,
 }
 
+/// A move that a trial has found to lead to another place than it was to.
+#[derive(Clone, Copy, Debug)]
+struct Found {
+    way: MoveId,
+    mv: Move,
+    finding: Finding,
+}
+
 /// What a player found out of where a move leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Finding {
-    /// To a place that it did not know this way to.
+    /// To another place, or to none that it knows, as in the midst of a pool.
     Way,
     Nothing,
     /// To where the player knew it to lead.
     Known,
+    /// To a place that it wants to go to, and knew no way to.
+    Wanted,
     /// Out of the level, and the player means to leave it.
     LevelEnd,
 }
@@ -708,7 +718,7 @@ impl Journey {
         let scene = after.scene(&self.things);
         self.failed
             .stop(&self.moves, &scene, (way, at), level.world.time());
-        self.finds(level, way, &trial);
+        self.finds(level, way, &trial, |_| false);
     }
 
     /// Goes on with the trial under way until it is over or this frame's share is used up.
@@ -731,6 +741,17 @@ impl Journey {
         let scene = level.scene(&self.things);
         self.trial = Trial::new(attempt, &scene, level.world.copy_to_try(), level.id)
             .map(|trial| (Some(way), Box::new(trial)));
+    }
+
+    /// Does not make the move that it has tried last.
+    pub(crate) fn stays(&mut self) {
+        self.trial = None;
+    }
+
+    /// The move under way, when it leads where something sends the player.
+    pub(crate) fn is_sent_by(&self) -> Option<&Move> {
+        let mv = self.moves.get(self.current.as_ref()?.way?)?;
+        (mv.lands == Lands::Elsewhere).then_some(mv)
     }
 
     /// Goes where `entered` was found to lead, by the move that the player learnt then (NAV-6.7); false
@@ -756,8 +777,12 @@ impl Journey {
     }
 
     /// Goes on finding out where that move leads: `None` until it is over, and then whether it leads to
-    /// another place.
-    pub(crate) fn found_out(&mut self, level: &Level<'_>) -> Option<Finding> {
+    /// another place. The player goes in at once where it leads to one that `is_wanted`.
+    pub(crate) fn found_out(
+        &mut self,
+        level: &Level<'_>,
+        is_wanted: impl Fn(PlaceId) -> bool,
+    ) -> Option<Finding> {
         self.goes_on_trying(level);
         if self
             .trial
@@ -766,11 +791,13 @@ impl Journey {
         {
             return None;
         }
+        let scene = level.scene(&self.things);
+        let kills = |place| scene.harm(place) == Harm::Kills;
         let found = self.trial.as_ref().and_then(|(_, trial)| {
             let mv = trial.attempt.planned();
             match trial.outcome? {
                 Outcome::LevelEnd if self.level_end == LevelEnd::Taken => Some(Finding::LevelEnd),
-                Outcome::Made(_) if mv.to != mv.from => Some(Finding::Known),
+                Outcome::Made(_) if mv.to != mv.from && !kills(mv.to) => Some(Finding::Known),
                 Outcome::LevelEnd | Outcome::Made(_) | Outcome::Missed(_) | Outcome::Untried => {
                     None
                 }
@@ -780,23 +807,34 @@ impl Journey {
         if found.is_some() {
             return found;
         }
-        let known = self.moves.len();
-        if let Some((Some(way), trial)) = self.trial.take() {
-            self.finds(level, way, &trial);
+        // What it has seen on the way is no way that this leads.
+        let Some((Some(way), mut trial)) = self.trial.take() else {
+            return Some(Finding::Nothing);
+        };
+        let Some(found) = self.finds(level, way, &trial, is_wanted) else {
+            return Some(if trial.is_sent {
+                Finding::Way
+            } else {
+                Finding::Nothing
+            });
+        };
+        if found.finding == Finding::Wanted {
+            trial.leads_by(found.mv);
+            self.trial = Some((Some(found.way), trial));
         }
-        Some(if self.moves.len() > known {
-            Finding::Way
-        } else {
-            Finding::Nothing
-        })
+        Some(found.finding)
     }
 
     /// Learns where the move `way` leads when its trial ended in another place than it was to: up on a lift
-    /// that the player did not know, or past a teleporter (NAV-4.5).
-    fn finds(&mut self, level: &Level<'_>, way: MoveId, trial: &Trial) {
-        let Some((&mv, ended)) = self.moves.get(way).zip(trial.ended()) else {
-            return;
-        };
+    /// that the player did not know, or past a teleporter (NAV-4.5). Gives the move there.
+    fn finds(
+        &mut self,
+        level: &Level<'_>,
+        way: MoveId,
+        trial: &Trial,
+        is_wanted: impl Fn(PlaceId) -> bool,
+    ) -> Option<Found> {
+        let (&mv, ended) = self.moves.get(way).zip(trial.ended())?;
         let after = Level {
             world: trial.world(),
             ..*level
@@ -807,20 +845,40 @@ impl Journey {
         {
             self.learn(moves);
         }
-        let Some(to) = after.scene(&self.things).place_at(ended.at) else {
-            return;
-        };
-        let ways = self.moves.from(mv.from);
-        let is_known = ways
-            .filter_map(|way| self.moves.get(way))
-            .any(|known| known.to == to && known.lands == Lands::Elsewhere);
-        if to != mv.from && !is_known {
-            self.learn(vec![Move {
-                to,
-                lands: Lands::Elsewhere,
-                ..mv
-            }]);
+        let to = after.scene(&self.things).place_at(ended.at)?;
+        if to == mv.from {
+            return None;
         }
+        let known = self.moves.from(mv.from).find(|&way| {
+            let known = self.moves.get(way);
+            known.is_some_and(|known| known.to == to && known.lands == Lands::Elsewhere)
+        });
+        let mv = Move {
+            to,
+            lands: Lands::Elsewhere,
+            ..mv
+        };
+        if let Some(way) = known {
+            let finding = Finding::Way;
+            return Some(Found { way, mv, finding });
+        }
+        let here = Position {
+            place: mv.from,
+            at: mv.start,
+        };
+        let scene = level.scene(&self.things);
+        let kills = scene.harm(to) == Harm::Kills;
+        let has_way = || self.lengths(&scene, here, |_| true).contains_key(&to);
+        let finding = if is_wanted(to) && !kills && !has_way() {
+            Finding::Wanted
+        } else {
+            Finding::Way
+        };
+        Some(Found {
+            way: self.moves.add(mv),
+            mv,
+            finding,
+        })
     }
 
     /// Begins to make the move whose trial said that it can be made; `None` while that is not over.

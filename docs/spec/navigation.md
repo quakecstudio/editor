@@ -112,7 +112,9 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   move (`PM_CatagorizePosition`, `QW/client/pmove.c`). The button is
   held until the player is off the ground, and then let go, as id's `PlayerJump` wants it let go before
   the next jump. While the player still holds it as it lands, it does not press it again.
-- **NAV-3.5** A move is made once the player stands on the floor that it goes to, wherever on it.
+- **NAV-3.5** A move is made once the player stands on the floor that it goes to, wherever on it. A ride is
+  made once the player stands on any floor of the thing at that rest, as it goes to the middle on the way
+  (NAV-5.7).
 - **NAV-3.6** A move is tried in a copy of the game, by the same routine that makes it. The player is put
   at its start, at rest, or for a leap at its top speed. The trial says that the player made the move,
   or where it ended. It ends when the player was sent more than 60 units in a frame and has landed, when
@@ -186,9 +188,12 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
     second there, as `SV_WaterMove` (`WinQuake/sv_user.c`) has a player that asks for none sink, and what
     a trial says would soon hold no more.
   - What a trial says holds only for a player that is within 24 units of where the trial began, and
-    within 60 units a second of its velocity then. Otherwise the move is tried again. With one exception:
-    a player that stood still as the trial began, and that a blow has given a speed since, goes on with
-    the trial, as a blow a second would have it begin for ever anew.
+    within 60 units a second of its velocity then. Otherwise the move is tried again. With two
+    exceptions, whatever its speed is now:
+    - A player that stood still as the trial began, and that a blow has given a speed since, goes on with
+      the trial, as a blow a second would have it begin for ever anew.
+    - A player that wants to leave follows a trial that ended the level, as the way out may not wait: it
+      may lead elsewhere soon (NAV-6.16).
   Its command to stop takes off no more speed than it has, so it does not run back.
 - **NAV-4.5** A trial may end with the player at rest at another place than the move goes to, as on a lift
   that it did not know or past a teleporter. The player then knows a new move, which leads to that
@@ -353,7 +358,9 @@ can find one.
   3. a place that it does not know, or a thing that it has not used;
   4. a floor of the world's that it has seen and has not been on, when it looks for the way out or for all
      there is (NAV-6.8). The top of a thing that moves is no such floor at each of the places where it stops;
-  5. a thing that it has used, and means to use again (NAV-6.5, NAV-6.7);
+  5. a thing that it has used, and means to use again (NAV-6.5, NAV-6.7). Those that it has used least
+     often come first, so that two doors near the player that never open do not keep it from a button
+     further off, as in id's `e1m7`;
   6. a part of a floor where it has not been.
 
   Of several of one kind it goes to the nearest, unless it has set out for another (NAV-6.21).
@@ -377,7 +384,9 @@ can find one.
 - **NAV-6.4** A thing is used from the places that a player touches it from. The tops of other things that
   move are among them. The player runs there over the floor, and round what holds it up (NAV-3.10), until
   it is there or has failed (NAV-4.13). It is there too once it is against a thing that it is to touch. Then
-  it runs against the thing for 1.5 seconds, stands on one for 3 and shoots at one for 6. It stops sooner when
+  it runs against the thing for 1.5 seconds, stands on one for 3 and shoots at one for 6. It runs straight at
+  the nearest point of the thing. The middle of a wide door may lie so far along it that a player that ran
+  at that would slide by the door and never touch it. It stops sooner when
   an item is touched or gone, when a thing shot at takes no more damage, or when the thing moves. A thing
   that it ran against or shot at, and that moves, it waits for until that is at rest, for a second at
   most. A button of id's uses its targets only once it is all the way in (`button_wait`, `buttons.qc`). So
@@ -400,6 +409,8 @@ can find one.
   knows to send it to a place. It has tried that only in a copy of the game (NAV-6.10), and what it
   touches on the way in may open a door. With nothing left, it uses each thing again, as what a thing
   does may depend on the time. It does not do so with an item, nor stand once more on a thing that moves.
+  A thing that it has gone into it only tries again in a copy of the game, and goes in when that leads
+  elsewhere now (NAV-6.16).
   It has no way out in any of these cases:
   - it knows no such thing;
   - it has used them again, and has come no further than 32 units from where it was for 30 seconds, on a
@@ -441,22 +452,24 @@ can find one.
 - **NAV-6.11** A player with nothing else to do asks for one of the places that it has seen, by its
   number among them, to go there.
 - **NAV-6.12** A player that dies leaves off what it was doing. It knows the level as before. It goes for
-  the items again that are still there, as it has lost what it had. What it begins again with is no item
+  the items again that are still there, as it has lost what it had. It leaves alone an item that lies
+  only where it was when it had no way on, as it would be trapped there once more. A key it goes for all the same. What it begins again with is no item
   more (NAV-6.5). It does not go on using again what it
   had used before (NAV-6.7), as that may be where it was trapped.
 - **NAV-6.13** What sets off while a player uses a thing, or within 3.5 seconds after, was moved by that
   thing. The player uses a thing from when it is at it. So a door that opens as the player runs against it
   was not opened by the item that the player took a second before. One that begins to move less than half a second after it last did has not set off again: it goes on,
   as a lift that comes down on a player turns back again and again. A player knows all the things that have
-  moved a thing, as two buttons may move one door. An item that it took, or the top of a lift that it stood on,
+  moved a thing, as two buttons may move one door. A thing that has once gone back to where it was first with nothing else to
+  move it, as a door that shuts after a while, does so by itself whenever it has been away for as long: then nothing that the player uses has moved it. Sooner than that something has, as the bolt of id's `e1m7` sends its electrodes back. An item that it took, or the top of a lift that it stood on,
   counts only when nothing else is known to move the thing. When one of them moves it that another had moved last, it
   has undone what that did. The player means to use the other again then. So it does with the electrodes of
   id's `e1m7`, which two buttons set and a third fires. It does so three times for each of them: two buttons
   that move one door would else send it to and fro for ever. A move may fail for something that a thing has moved before. Either the player is against it, as
   a door that has shut again, or it is not there to go on to, as the stairs of id's `e2m6` that a button
   raises for ten seconds. The player then uses each thing that moves it once more, and at once has the move in its routes again
-  when the door opens or the stairs rise. A door that is itself shot open is shot from where it stopped the player: from
-  afar it would be shut again before the player is there. A thing may have set off by chance just as the player
+  when the door opens or the stairs rise. A door that is itself shot open, or by a part of it that touches it, is shot from where it stopped the player: from
+  afar it would be shut again before the player is there. The game makes one door of those that touch (`LinkDoors`, `doors.qc`). A thing may have set off by chance just as the player
   used another. When the player has used that other one twice in a row and the thing has not set off, the
   other one is no longer taken to move it. Twice, as a button may still be in the first time. A move that fails for the third time is given
   up all the same (NAV-4.3): the player goes to use nothing more for it. It is in its routes again when the
@@ -475,10 +488,12 @@ can find one.
   2. an item that gave the player such a key before, when the player has lost the key.
 
   With the door and the key comes the top of a thing that the player has set off by what it used, where that
-  stands now: the player goes up on it, once each time. It does so until the thing sets off again, or for 30 seconds. The
+  stands now: the player goes up on it where it has never stood. So it does not leap on the electrodes of id's
+  `e1m7`, which hang over lava, each time that it has set them. It does so until the thing sets off again, or for 30 seconds. The
   stairs of id's `e2m6` stand for ten.
 - **NAV-6.15** Of several things that a player can use from the place where it is, it uses the nearest
-  first, after an exit that it wants and what comes first (NAV-6.14).
+  first, after an exit that it wants and what comes first (NAV-6.14). What is new comes before what it
+  has used, and of that what it has used least often.
 - **NAV-6.16** A teleporter's destination may move, as the train that is one in id's `end` does. The player
   finds that out when it is about to go in again (NAV-6.7) and the trial does not come to where the
   teleporter led before. It then stands by the teleporter for up to 30 seconds, and tries again and again
@@ -486,11 +501,18 @@ can find one.
   does this again each time that it uses again what it has used.
   A teleporter that has once led out in a trial is not done with while the player looks for the exit: it
   waits by that one until it leads out again, also when it leads to a place that the player knows.
+  A player on its way to the exit goes in at once where one leads to a place that it has not been on and
+  knows no other way to, as the wind of id's `e3m5` leads to the floor of the exit only now and then. It
+  does not go in while one leads into lava, as the one of id's `end` does for most of the train's way. It
+  stands by until the train is where the teleporter ends the level. One that sends it to no place that it
+  knows has worked too, and may lead on later.
 - **NAV-6.17** A thing that the player tried in vain may move later, as the bars of id's `e1m6` do once
   the player has the key. When it moves for the first time, the player means to go there once more, to see what
   it hid. That comes after the things that the player has not used and the floors that it has not been on
   (NAV-6.2). The stairs of id's `e2m6` stand for ten seconds, and lead to a button: the player runs up
   to that, and not to the side of each stair.
+  An item that has moved is no longer where the player means to take it. It is new to the player once it
+  sees it again, as the silver key of id's `e3m2`, which falls with the pillar under it.
 - **NAV-6.18** A player with nothing left to try may only have to wait. These come before it says
   that it has no way:
   1. It may stand where a thing comes to, and hold it up with its box, as a lift that would come
@@ -685,7 +707,8 @@ of these:
 | `memory::REDONE` | `3` | worked out from: the three hits that id's `e1m7` asks for | How often a player uses a thing again because another has undone what it did (NAV-6.13) |
 | `memory::COMES_BACK` | `10.0` | chosen | How long after a thing set off a player waits for it to open a way, in seconds (NAV-6.18) |
 | `memory::FURTHER_IN` | `32.0` | worked out from: a player's width, 32 | How much further on than where a player was as a thing set off it goes to set that off again (NAV-6.13) |
+| `memory::AWAY` | `16.0` | chosen | How far a thing is from where it was at rest first when it sets off for there: more than it goes in a frame (NAV-6.13) |
 | `memory::MOVED` | `1.0` | chosen | How far a thing is from where it was seen first when it has moved from there |
 | `navigator::GOES_IN` | `1.0` | chosen | How long, in seconds, a player waits at most for a thing that it has set going to come to rest (NAV-6.4) |
 | `memory::GOES_BACK` | `30.0` | chosen | How long, in seconds, a thing stays at most where another has moved it before it goes back by itself (NAV-6.13) |
-| `navigator::THERE` | `6.0` | chosen | How near the point that it touches a thing from a player turns to the thing |
+| `navigator::ASIDE` | `16.0` | worked out from: a player's width, 32 | How far to the side of the point that it touches a thing from a player runs straight at the thing |

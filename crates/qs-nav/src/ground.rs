@@ -324,18 +324,24 @@ impl<'a> Ground<'a> {
         let middle = bounds.mins().midpoint(bounds.maxs());
         // From straight before it, as by its corner a player may miss it.
         let across = |at: Vec3| (at - middle).with_z(0.0).length();
+        let heights: Vec<f32> = along(low.z(), high.z()).collect();
         let mut found = BTreeMap::new();
         for x in along(low.x(), high.x()) {
             for y in along(low.y(), high.y()) {
-                // From each height, as a thing may have more than one floor beside it, and a passage may
-                // be low.
-                for z in along(low.z(), high.z()) {
+                // From each height, the highest first, as a thing may have more than one floor beside it, and
+                // a passage may be low. From all those down to a floor the player falls on to that floor.
+                let mut floor = f32::INFINITY;
+                for &z in heights.iter().rev() {
                     let over = Vec3::new(x, y, z);
-                    let Some(height) = self.floor_under(over, z - low.z()) else {
+                    if z >= floor || !self.fits(over) {
                         continue;
+                    }
+                    let Some(height) = self.floor_under(over, z - low.z()) else {
+                        break;
                     };
+                    floor = height;
                     let at = over.with_z(height);
-                    let Some(place) = self.place_at(at) else {
+                    let Some(place) = self.place_at(at.with_z(height + OVER)) else {
                         continue;
                     };
                     let best = found.entry(place).or_insert(at);

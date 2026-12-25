@@ -416,7 +416,8 @@ in CI. It builds the release `quakec-ide` and runs these journeys, each over MCP
   II's demo1 with each class.
 - **id's levels**, with a Quake install: every level of id's Quake, from the start map through
   the four episodes and their secret levels to the end map. The same bot plays each with
-  `god` and must reach its exit, and then the next level must load. In a level that is not the
+  `god` and must reach its exit, and then the next level must load. `god` saves the bot from its foes only:
+  when it stays in lava for two to four seconds it dies, as it would without. In a level that is not the
   first of its episode the bot has every weapon, as a player that came from the level before may.
   The end map is the one
   exception: the game ends there, so reaching its end is enough. Four levels play at once, each in

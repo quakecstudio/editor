@@ -17,12 +17,13 @@ use crate::level::Level;
 use crate::memory::{COMES_BACK, LastUse, Memory};
 use crate::player::Player;
 use crate::scene::Scene;
-use crate::things::{Reach, Tried, Use};
+use crate::things::{Entry, Reach, Tried, Use};
 
 /// How long, in seconds, it waits at most for a thing that it has set going to come to rest.
 const GOES_IN: f64 = 1.0;
-/// How near the point that it touches a thing from a player turns to the thing.
-const THERE: f32 = 6.0;
+/// How far to the side of the point that it touches a thing from a player runs straight at the thing: half its
+/// width.
+const ASIDE: f32 = 16.0;
 
 /// A thing that a player uses, or is on its way to over the floor.
 #[derive(Clone, Copy, Debug)]
@@ -90,13 +91,9 @@ impl Navigator {
     pub fn dies(&mut self) {
         self.journey.dies();
         self.using = None;
-        self.memory.items = None;
         self.memory.at_a_loss_since = None;
         self.memory.stays = None;
-        let things = self.memory.things.values_mut();
-        for item in things.filter(|thing| thing.what == Use::Take) {
-            item.tried = Tried::No;
-        }
+        self.memory.loses_items();
         // It would go back to what it tried again where it was trapped, and be trapped once more.
         for edict in std::mem::take(&mut self.memory.again) {
             if let Some(thing) = self.memory.things.get_mut(&edict) {
@@ -207,7 +204,7 @@ impl Navigator {
             Goal::Exit | Goal::Anywhere | Goal::Everywhere => None,
         };
         self.journey.goes_to(stands);
-        let command = self.uses(&level, &me);
+        let command = self.uses(&level, &me, goal);
         // What that set off counts before the player chooses where to go (NAV-6.13).
         self.memory.opens(&level, &mut self.journey, &me);
         if let Some(command) = command {
@@ -217,6 +214,9 @@ impl Navigator {
         let choose =
             |journey: &Journey, scene: &Scene<'_>, here| memory.choose(journey, scene, here, goal);
         if let Some(command) = self.journey.advance(&level, &me, &choose) {
+            if let Some(mv) = self.journey.is_sent_by() {
+                self.memory.enters(mv);
+            }
             return Step::Go(command);
         }
         // Where it is may be where it wants to be.
@@ -245,14 +245,14 @@ impl Navigator {
                 step => step,
             };
         }
-        if let Some((&edict, thing)) = self.memory.wanted_at(here, me.at, goal) {
+        if let Some((edict, thing)) = self.memory.wanted_at(here, me.at, goal) {
             let now = level.world.time();
             let from = thing.from(self.memory.reach);
             let at = from.get(&here).copied().unwrap_or(me.at);
             let mut until = None;
             if thing.what == Use::Enter {
                 let entered = thing.entered(here, at);
-                if thing.has_worked && !me.is_at_rest() {
+                if thing.has_worked && !me.is_at_rest() && !me.is_in_the_air() {
                     return Step::Go(me.stops(level.areas));
                 }
                 if !(thing.has_worked && self.journey.enters(&level, &entered)) {
@@ -268,6 +268,7 @@ impl Navigator {
                 until,
                 set_off: None,
             });
+            self.memory.sets_out_to_use(edict);
             return Step::Go(UserCmd::default());
         }
         if self.memory.goes_back(&mut self.journey) || self.memory.goes_in(goal) {
@@ -302,12 +303,17 @@ impl Navigator {
         if let Some(command) = self.journey.breaks_out(&level, &me) {
             return Step::Go(command);
         }
-        if is_hemmed_in {
-            return Step::NoWay;
-        }
-        if self.memory.try_again(&mut self.journey, level.world.time()) {
+        if !is_hemmed_in && self.memory.try_again(&mut self.journey, now) {
             return Step::Go(UserCmd::default());
         }
+        let scene = level.scene(self.journey.things());
+        let here = Position {
+            place: here,
+            at: me.at,
+        };
+        let seen = |place| self.memory.seen.contains(&place);
+        let left = self.journey.lengths(&scene, here, seen);
+        self.memory.trapped_in.extend(left.into_keys());
         Step::NoWay
     }
 
@@ -366,7 +372,7 @@ impl Navigator {
 
     /// The command that goes on with using a thing, `None` when none is used or that is over
     /// (NAV-6.4).
-    fn uses(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
+    fn uses(&mut self, level: &Level<'_>, me: &Player, goal: Goal) -> Option<UserCmd> {
         let using = self.using?;
         let is_done = using.edict.is_some_and(|n| using.what.is_done(level, n));
         let now = level.world.time();
@@ -384,17 +390,28 @@ impl Navigator {
             }
             return Some(command);
         };
+        if using.what == Use::Take && self.memory.has_fallen_from(edict, using.at) {
+            self.using = None;
+            return None;
+        }
         if using.what == Use::Enter {
-            let Some(finding) = self.journey.found_out(level) else {
+            // It goes in at once where it has not been yet.
+            let goes_on = matches!(goal, Goal::Exit | Goal::Everywhere);
+            let entered = &self.memory.entered;
+            let is_wanted = |to| goes_on && !entered.contains(&to);
+            let Some(finding) = self.journey.found_out(level, is_wanted) else {
                 return Some(me.stops(level.areas));
             };
             let here = level.scene(self.journey.things()).place_at(me.at);
             let thing = self.memory.things.get_mut(&edict);
             if let Some((thing, here)) = thing.zip(here) {
-                // One that led it to a place before, and to another now, may lead out the next time.
-                if thing.has_worked && !thing.is_to_be_gone_into(finding) && !is_over {
+                let entry = thing.entry(finding);
+                if entry == Entry::Waits && !is_over {
                     self.journey.finds_out(level, thing.entered(here, using.at));
                     return Some(me.stops(level.areas));
+                }
+                if entry != Entry::GoesIn {
+                    self.journey.stays();
                 }
                 thing.has_been_tried(finding);
             }
@@ -465,16 +482,21 @@ impl Navigator {
         if using.what == Use::Stand {
             return Some(me.keeps_to(using.at));
         }
-        // First to where it is touched from, then at it.
+        // First to where it is touched from, then straight at it: its middle may be far along it.
         if using.what == Use::Shoot {
             return Some(UserCmd::default());
         }
         let middle = thing.bounds.mins().midpoint(thing.bounds.maxs());
         let there = (using.at - me.at).with_z(0.0);
-        let way = if is_beside && there.length() < THERE {
-            (middle - me.at).with_z(0.0)
-        } else {
+        let at_it = (nearest - me.at).with_z(0.0);
+        let (toward, far) = at_it.normalize();
+        let aside = (there - toward * there.dot(toward)).length();
+        let way = if !is_beside || aside >= ASIDE {
             there
+        } else if far > 0.0 {
+            at_it
+        } else {
+            (middle - me.at).with_z(0.0)
         };
         Some(UserCmd {
             angles: [0.0, way.y().atan2(way.x()).to_degrees(), 0.0],

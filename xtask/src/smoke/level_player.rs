@@ -3,7 +3,7 @@
 //! The player that finishes a level in the smoke test: `game.find_exit`, which has a bot's mind look
 //! for the exit from what the player has seen (AGPLAY-6, ADR-0036). What is here is only what a person
 //! at the keyboard does about it: starts the gating run with `god`, types `kill` where there is
-//! no way out, and starts again after a death.
+//! no way out or in lava, and starts again after a death.
 //!
 //! The level is played as a coop game with one player. There a death puts the player back at the
 //! start with the level, and what it knows of it, as they were; alone, id's game loads the level anew.
@@ -22,10 +22,9 @@ const FRAMES: u64 = 144;
 const BEGINS_AGAIN: u64 = 36;
 /// How long one call may take.
 const WAIT: Duration = Duration::from_secs(300);
-/// The deaths, `kill`s among them, that the run without cheats takes before it stops.
+/// The deaths, `kill`s among them, that the run without cheats takes before it stops. The run with `god`
+/// takes as many as its frames allow.
 const MAX_DEATHS: u32 = 20;
-/// The same of the run with `god`, whose player dies only by its own `kill` or in what crushes it.
-const MAX_FALLS: u32 = 10;
 
 /// How near a door a player is at it.
 const AT_DOOR: f64 = 128.0;
@@ -146,15 +145,16 @@ impl<'s> LevelPlayer<'s> {
     }
 
     fn run(&mut self) -> Result<Outcome, CallError> {
-        let deaths = match self.mode {
-            Mode::Gating => MAX_FALLS,
-            Mode::Reported => MAX_DEATHS,
-        };
         self.equips()?;
+        let mut was_in_lava = false;
         while self.tally.frames < self.budget {
             let end = self.find_exit(FRAMES)?;
+            // `god` is to save it from its foes, and not to have it swim about where the game would kill it.
+            let is_in_lava = self.last.get("liquid").and_then(Value::as_str) == Some("lava");
+            let stays_in_lava = std::mem::replace(&mut was_in_lava, is_in_lava) && is_in_lava;
             match end.as_str() {
                 "level_end" | "level_change" => return Ok(Outcome::LevelEnd),
+                "done" if stays_in_lava => self.types("kill")?,
                 "done" => continue,
                 "death" => {}
                 "no_route" => self.types("kill")?,
@@ -163,7 +163,8 @@ impl<'s> LevelPlayer<'s> {
                 }
             }
             self.tally.deaths = self.tally.deaths.saturating_add(1);
-            if self.tally.deaths > deaths {
+            was_in_lava = false;
+            if self.mode == Mode::Reported && self.tally.deaths > MAX_DEATHS {
                 return Ok(Outcome::Died);
             }
             if let Some(outcome) = self.begins_again()? {
@@ -264,7 +265,12 @@ mod tests {
             }
             let (end, player) = self.ends.pop_front().unwrap_or(("done", "alive"));
             let frames = params.get("frames").unwrap();
-            Ok(json!({ "end": end, "frames": frames, "state": { "player": player } }))
+            let (player, liquid) = match player {
+                "in lava" => ("alive", Some("lava")),
+                player => (player, None),
+            };
+            let state = json!({ "player": player, "liquid": liquid });
+            Ok(json!({ "end": end, "frames": frames, "state": state }))
         }
     }
 
@@ -300,6 +306,21 @@ mod tests {
         assert_eq!((outcome, tally.deaths), (Outcome::LevelEnd, 1));
         assert_eq!(typed, ["god", "give 4", "kill", "god", "give 4"]);
         assert_eq!(tally.frames, 3 * FRAMES + 2 * BEGINS_AGAIN);
+    }
+
+    // No spec statement: L-265, a player with god that stays in lava types kill, and one that only comes by
+    // does not
+    #[test]
+    fn god_does_not_save_a_player_from_lava() {
+        let kills = |ends: &[(&'static str, &'static str)]| {
+            let (_, typed) = played(Mode::Gating, ends.iter().copied());
+            typed.iter().filter(|command| *command == "kill").count()
+        };
+        let (wet, dry) = (("done", "in lava"), ("done", "alive"));
+        assert_eq!(kills(&[wet, dry, wet, dry]), 0);
+        assert_eq!(kills(&[wet, wet, dry]), 1);
+        assert_eq!(kills(&[wet, wet, dry, wet, dry]), 1);
+        assert_eq!(kills(&[wet, ("level_end", "in lava")]), 0);
     }
 
     // No spec statement: L-254, the reported run has no cheat and stops after so many deaths

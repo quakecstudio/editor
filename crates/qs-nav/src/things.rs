@@ -134,6 +134,15 @@ pub(crate) enum Tried {
     Opened,
 }
 
+/// What a player does by a thing that sends it to a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Entry {
+    GoesIn,
+    /// It stands by, as the thing may lead elsewhere soon.
+    Waits,
+    StaysOut,
+}
+
 /// A thing that a player has seen.
 #[derive(Clone, Debug)]
 pub(crate) struct Usable {
@@ -151,11 +160,13 @@ pub(crate) struct Usable {
     /// The bits of `items` that a door said it wants when the player ran at it, or that the player had
     /// from an item (NAV-6.14).
     pub(crate) keys: u32,
+    /// How often the player has set out to use it.
+    pub(crate) uses: u32,
     /// When the player used it last.
     pub(crate) used: f64,
     /// Whether it is elsewhere than where it was at rest first, as a door that stands open.
     pub(crate) has_moved: bool,
-    /// Whether the player has gone into it for what it touches on the way, though it knew where it leads.
+    /// Whether the player has gone into it.
     pub(crate) is_entered: bool,
     /// Whether the player has found that it leads out of the level, though it may lead elsewhere now.
     pub(crate) leads_out: bool,
@@ -175,6 +186,7 @@ impl Usable {
             tried: Tried::No,
             has_worked: false,
             keys: 0,
+            uses: 0,
             used: 0.0,
             has_moved: false,
             is_entered: false,
@@ -269,13 +281,15 @@ impl Usable {
         }
     }
 
-    /// Whether the player goes into it now that it leads where `finding` says: into one that leads out of
-    /// the level now and then only when it does (NAV-6.16).
-    pub(crate) const fn is_to_be_gone_into(&self, finding: Finding) -> bool {
+    /// What the player does by it now that it leads where `finding` says (NAV-6.7, NAV-6.16).
+    pub(crate) const fn entry(&self, finding: Finding) -> Entry {
         match finding {
-            Finding::LevelEnd => true,
-            Finding::Known => !self.leads_out,
-            Finding::Way | Finding::Nothing => false,
+            Finding::LevelEnd => Entry::GoesIn,
+            Finding::Known | Finding::Wanted if self.leads_out => Entry::Waits,
+            Finding::Known if self.is_entered => Entry::StaysOut,
+            Finding::Known | Finding::Wanted => Entry::GoesIn,
+            Finding::Way | Finding::Nothing if self.has_worked || self.leads_out => Entry::Waits,
+            Finding::Way | Finding::Nothing => Entry::StaysOut,
         }
     }
 
@@ -284,11 +298,9 @@ impl Usable {
     pub(crate) const fn has_been_tried(&mut self, finding: Finding) {
         self.tried = Tried::Yes;
         match finding {
-            Finding::Way => self.has_worked = true,
-            Finding::Known => self.is_entered = !self.leads_out,
+            Finding::Way | Finding::Known | Finding::Wanted => self.has_worked = true,
             Finding::LevelEnd => {
                 self.tried = Tried::No;
-                self.has_worked = true;
                 self.leads_out = true;
             }
             Finding::Nothing => {}
@@ -319,7 +331,10 @@ impl Usable {
     /// yet; `edict` is its own.
     pub(crate) fn touched_on(&mut self, areas: &Areas, things: &MovingThings, edict: EdictNumber) {
         let under = self.under();
-        for ground in things.grounds(areas, edict).skip(self.stops_seen) {
+        for ground in things
+            .grounds(areas, edict, self.bounds)
+            .skip(self.stops_seen)
+        {
             self.stops_seen = self.stops_seen.saturating_add(1);
             for (place, at) in ground
                 .into_iter()
@@ -405,17 +420,19 @@ mod tests {
         let mut teleporter = Usable::new(Use::Enter, Bounds::at(Vec3::ZERO));
         teleporter.has_been_tried(Finding::Way);
         assert!(teleporter.has_worked && !teleporter.is_wanted(Goal::Exit));
-        assert!(teleporter.is_to_be_gone_into(Finding::Known));
-        let mut known = teleporter;
-        known.has_been_tried(Finding::Known);
-        assert!(known.is_entered);
+        assert_eq!(teleporter.entry(Finding::Known), Entry::GoesIn);
+        assert_eq!(teleporter.entry(Finding::Nothing), Entry::Waits);
+        teleporter.is_entered = true;
+        assert_eq!(teleporter.entry(Finding::Known), Entry::StaysOut);
+        assert_eq!(teleporter.entry(Finding::Wanted), Entry::GoesIn);
 
         let mut leads_out = Usable::new(Use::Enter, Bounds::at(Vec3::ZERO));
-        assert!(leads_out.is_to_be_gone_into(Finding::LevelEnd));
+        assert_eq!(leads_out.entry(Finding::Nothing), Entry::StaysOut);
+        assert_eq!(leads_out.entry(Finding::LevelEnd), Entry::GoesIn);
         leads_out.has_been_tried(Finding::LevelEnd);
-        assert!(leads_out.has_worked && leads_out.is_wanted(Goal::Exit));
-        assert!(!leads_out.is_to_be_gone_into(Finding::Known));
-        leads_out.has_been_tried(Finding::Known);
-        assert!(!leads_out.is_entered, "it may lead out again");
+        assert!(leads_out.is_wanted(Goal::Exit));
+        for finding in [Finding::Known, Finding::Wanted, Finding::Nothing] {
+            assert_eq!(leads_out.entry(finding), Entry::Waits);
+        }
     }
 }
