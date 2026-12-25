@@ -68,13 +68,14 @@ pub(crate) struct Quarry {
     pub(crate) seen_from: Option<Vec3>,
 }
 
-/// How far a bot has looked round from one place.
+/// How far a bot has looked round for a foe that it came back to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Round {
+    edict: EdictNumber,
     /// How far its view has turned, in degrees.
     turned: f32,
-    /// Where its view was last, in degrees.
-    yaw: f32,
+    /// Where its view was a frame ago, in degrees, `None` once it has moved.
+    yaw: Option<f32>,
 }
 
 /// The foes that a bot has met, by their edicts, and how going back to them goes.
@@ -105,7 +106,10 @@ impl Hunt {
         for body in view.seen.iter().filter_map(|&n| find(n)) {
             let at = standing(body);
             let met = Sighting { at, from };
-            let foe = self.foes.entry(EdictNumber::new(body.number));
+            let edict = EdictNumber::new(body.number);
+            // Once it has seen the foe, it looks for it from the start again.
+            self.round = self.round.filter(|round| round.edict != edict);
+            let foe = self.foes.entry(edict);
             let foe = foe.or_insert(Foe {
                 state: State::Alive,
                 last: met,
@@ -154,19 +158,29 @@ impl Hunt {
         })?
     }
 
-    /// Whether the bot that came back to a foe, and has its view at `yaw` now, has yet to look all
-    /// round for it.
-    pub(crate) fn looks_round(&mut self, yaw: f32) -> bool {
-        let round = self.round.get_or_insert(Round { turned: 0.0, yaw });
+    /// Whether the bot that came back to the foe `edict`, and has its view at `yaw` now, has yet to look
+    /// all round for it.
+    pub(crate) fn looks_round(&mut self, edict: EdictNumber, yaw: f32) -> bool {
+        let begins = Round {
+            edict,
+            turned: 0.0,
+            yaw: None,
+        };
+        let round = self.round.filter(|round| round.edict == edict);
+        let mut round = round.unwrap_or(begins);
         // What it asked for is not what it turned: the game cuts a view to steps (PHYS-9.6).
-        round.turned += angle_between(round.yaw, yaw).abs();
-        round.yaw = yaw;
+        let turned = round.yaw.map(|last| angle_between(last, yaw).abs());
+        round.turned += turned.unwrap_or(0.0);
+        round.yaw = Some(yaw);
+        self.round = Some(round);
         round.turned < LOOKS_ROUND
     }
 
-    /// The bot sees the foe or goes on to it: the next time it looks all round from the start.
-    pub(crate) const fn looks_no_more(&mut self) {
-        self.round = None;
+    /// The bot moves on. How its view turns on the way is no look round.
+    pub(crate) fn moves(&mut self) {
+        if let Some(round) = &mut self.round {
+            round.yaw = None;
+        }
     }
 
     /// The foes that the bot could go back to.
@@ -216,6 +230,7 @@ impl Hunt {
     /// The game has begun the level again, and put each foe back where it was.
     pub(crate) fn level_begins_again(&mut self) {
         self.in_vain = 0.0;
+        self.round = None;
         for foe in self.foes.values_mut() {
             foe.state = State::Alive;
             foe.last = foe.first;
