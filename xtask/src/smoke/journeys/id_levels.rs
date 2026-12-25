@@ -6,18 +6,21 @@
 //! Each level is started afresh, as `map <level>` starts it. A bot whose goal is the exit plays it with
 //! `god` (ADR-0036) and must reach the level's end. Then the button is pressed through the
 //! intermission, and another level must load. The end map is the one exception: the game ends there,
-//! so reaching its end is enough.
+//! so reaching its end is enough. A few games play at once, each the next level that is left.
 
 use std::path::Path;
+use std::sync::{Mutex, mpsc};
+use std::thread;
 
 use serde_json::json;
 
 use super::real::{
-    GLANCE, STEP_FRAMES, STEPS, call, case, keep, keep_walks, map_of, start, summary,
+    GLANCE, STEP_FRAMES, STEPS, call, keep, keep_walks, map_of, row, start, summary,
 };
 use crate::smoke::level_player::{LevelPlayer, Mode, Outcome, options};
+use crate::smoke::mcp::Mcp;
 use crate::smoke::surface::Surface;
-use crate::smoke::{Game, Journey, Named, Project, Run, on_mcp};
+use crate::smoke::{Game, Journey, Named, Project, Run, Setup, fail_start};
 
 /// id's levels in the order the game reaches them: the start map, the four episodes with each
 /// one's secret level, and the end map.
@@ -26,6 +29,8 @@ pub(crate) const LEVELS: [&str; 32] = [
     "e2m3", "e2m4", "e2m5", "e2m6", "e2m7", "e3m1", "e3m2", "e3m3", "e3m4", "e3m5", "e3m6", "e3m7",
     "e4m1", "e4m2", "e4m3", "e4m4", "e4m5", "e4m6", "e4m7", "e4m8", "end",
 ];
+/// How many levels are played at once, each in a game of its own.
+const AT_ONCE: usize = 4;
 /// The level where the game ends, after which no level loads.
 const LAST: &str = "end";
 /// The frames the player may run to finish one level: fifty minutes.
@@ -47,28 +52,49 @@ pub(crate) fn run(run: &mut Run, assets: &Path) {
         );
         return;
     }
-    on_mcp(
-        run,
-        Journey::Id,
-        Project::Id1,
-        assets,
-        &mut |run, surface, _| {
-            let levels: Vec<&str> = LEVELS
-                .into_iter()
-                .filter(|level| run.levels.is_empty() || run.levels.contains(level))
-                .collect();
-            for level in levels {
-                let dir = run.dir.clone();
-                case(
-                    run,
-                    Journey::Id,
-                    &format!("quake {level}"),
-                    surface,
-                    |surface| finish(surface, level, &dir),
-                );
-            }
-        },
-    );
+    let chosen: Vec<&str> = LEVELS
+        .into_iter()
+        .filter(|level| run.levels.is_empty() || run.levels.contains(level))
+        .collect();
+    let mut games: Vec<(Setup, Mcp)> = Vec::new();
+    for n in 1..=AT_ONCE.min(chosen.len()) {
+        let label = format!("id quake game {n}");
+        let setup = Setup::labelled(run, Journey::Id, Project::Id1, assets, label);
+        let Some(setup) = setup else {
+            continue;
+        };
+        match setup.start(run) {
+            Ok(server) => games.push((setup, server)),
+            Err(why) => fail_start(run, &setup.label, why.to_string()),
+        }
+    }
+    let dir = run.dir.clone();
+    let left = Mutex::new(chosen.into_iter());
+    let (rows, played) = mpsc::channel();
+    thread::scope(|scope| {
+        for (_, server) in &mut games {
+            let (rows, left, dir) = (rows.clone(), &left, &dir);
+            scope.spawn(move || {
+                // Each game takes the next level that no other plays.
+                while let Some(level) = left.lock().ok().and_then(|mut left| left.next()) {
+                    let name = format!("quake {level}");
+                    let row = row(Journey::Id, &name, server, |surface| {
+                        finish(surface, level, dir)
+                    });
+                    if rows.send(row).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        drop(rows);
+        for row in played {
+            run.add(row);
+        }
+    });
+    for (setup, server) in games {
+        setup.stop(run, server);
+    }
 }
 
 /// `level` finished with `god`, and the level after it loaded.

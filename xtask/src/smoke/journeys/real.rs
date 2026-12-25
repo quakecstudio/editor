@@ -137,8 +137,7 @@ fn quake(run: &mut Run, surface: &mut dyn Surface, _project: &Path) {
     }
 }
 
-/// Runs one case and adds its row: what it measured and whether its reported run finished,
-/// or why it failed.
+/// Runs one case and adds its row.
 pub(crate) fn case(
     run: &mut Run,
     journey: Journey,
@@ -146,12 +145,23 @@ pub(crate) fn case(
     surface: &mut dyn Surface,
     play: impl FnOnce(&mut dyn Surface) -> Result<(String, Option<bool>), String>,
 ) {
+    run.add(row(journey, name, surface, play));
+}
+
+/// Runs one case and gives its row: what it measured and whether its reported run finished,
+/// or why it failed.
+pub(super) fn row(
+    journey: Journey,
+    name: &str,
+    surface: &mut dyn Surface,
+    play: impl FnOnce(&mut dyn Surface) -> Result<(String, Option<bool>), String>,
+) -> Row {
     let started = Instant::now();
     let (verdict, detail, finished) = match play(surface) {
         Ok((detail, finished)) => (Verdict::Pass, detail, finished),
         Err(why) => (Verdict::Fail, why, None),
     };
-    run.add(Row {
+    Row {
         journey: journey.name().to_owned(),
         case: name.to_owned(),
         surface: "mcp".to_owned(),
@@ -159,7 +169,7 @@ pub(crate) fn case(
         detail,
         secs: started.elapsed().as_secs_f64(),
         finished,
-    });
+    }
 }
 
 pub(crate) fn call(

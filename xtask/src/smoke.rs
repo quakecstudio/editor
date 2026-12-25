@@ -513,8 +513,19 @@ impl Setup {
         project: Project,
         assets: &Path,
     ) -> Option<Self> {
-        let game = project.game();
         let label = format!("{} {} {}", journey.name(), project.name(), run.via.name());
+        Self::labelled(run, journey, project, assets, label)
+    }
+
+    /// The same, called `label`, for a journey that has more than one project open at once.
+    pub(crate) fn labelled(
+        run: &mut Run,
+        journey: Journey,
+        project: Project,
+        assets: &Path,
+        label: String,
+    ) -> Option<Self> {
+        let game = project.game();
         let Some((install, _)) = run.install(game) else {
             run.not_run(
                 journey,
