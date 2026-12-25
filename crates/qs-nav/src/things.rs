@@ -10,7 +10,7 @@ use qs_sim::{Body, EdictNumber, QcValue};
 use qs_units::{Bounds, Vec3};
 
 use crate::areas::{Areas, PlaceId};
-use crate::ground::{OVER_BOX, UNDER};
+use crate::ground::{Ground, OVER_BOX, UNDER};
 use crate::journey::Finding;
 use crate::level::Level;
 use crate::moves::{Lands, Move, Travel};
@@ -351,21 +351,33 @@ impl Usable {
         }
     }
 
+    /// Where a player uses it from on `ground`, by touching it.
+    fn used_from(&self, ground: &Ground<'_>) -> BTreeMap<PlaceId, Vec3> {
+        match self.what {
+            Use::Press => ground.pressed_from(self.bounds, self.under()),
+            Use::Shoot | Use::Take | Use::Stand | Use::Enter | Use::Exit | Use::Cover => {
+                ground.touched_from(self.bounds, self.under())
+            }
+        }
+    }
+
+    /// Finds where it is touched from on the floors of the world.
+    pub(crate) fn touched_on_world(&mut self, areas: &Areas) {
+        self.from = self.used_from(&Ground::new(areas, Vec::new()));
+    }
+
     /// Finds where it is touched from on the tops of the things that move, those of `rests` not
     /// looked at yet; `edict` is its own.
     pub(crate) fn touched_on(&mut self, areas: &Areas, things: &MovingThings, edict: EdictNumber) {
-        let under = self.under();
         for ground in things
             .grounds(areas, edict, self.bounds)
             .skip(self.stops_seen)
         {
             self.stops_seen = self.stops_seen.saturating_add(1);
-            for (place, at) in ground.into_iter().flat_map(|g| match self.what {
-                Use::Press => g.pressed_from(self.bounds, under),
-                Use::Shoot | Use::Take | Use::Stand | Use::Enter | Use::Exit | Use::Cover => {
-                    g.touched_from(self.bounds, under)
-                }
-            }) {
+            let Some(ground) = ground else {
+                continue;
+            };
+            for (place, at) in self.used_from(&ground) {
                 self.from.entry(place).or_insert(at);
             }
         }

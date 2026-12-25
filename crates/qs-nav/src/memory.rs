@@ -1020,7 +1020,7 @@ impl Memory {
             thing.used = before.used;
         }
         thing.has_moved = has_moved(&thing);
-        thing.from = Ground::new(scene.areas, Vec::new()).touched_from(body.abs, thing.under());
+        thing.touched_on_world(scene.areas);
         self.things.insert(edict, thing);
     }
 }

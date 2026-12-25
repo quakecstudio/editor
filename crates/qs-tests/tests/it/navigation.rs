@@ -2125,6 +2125,29 @@ fn an_explorer_runs_far_to_a_button() {
     assert!(explored(&progs, &map, 1440, Goal::Anywhere).has_key);
 }
 
+// spec NAV-6.4: a player presses a button that is flush with a wall at its first try, from before
+// its middle: elsewhere the wall stops the player, and the button is never touched
+#[test]
+fn an_explorer_presses_a_button_flush_with_a_wall() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    for wide in [36.0, 40.0, 48.0] {
+        for from in [-440.0, -300.0, -200.0, -120.0] {
+            let mut map = shut_room();
+            let walls = [[-512.0, from], [from + wide, -1.0]]
+                .map(|[from, to]| cuboid([from, 100.0, 0.0], [to, 128.0, 256.0], "rock"));
+            map.entities[0]
+                .items
+                .extend(walls.into_iter().map(Item::Brush));
+            let (min, max) = ([from, 100.0, 0.0], [from + wide, 127.0, 60.0]);
+            put(&mut map, b"func_pressed", min, max);
+            let explored = explored(&progs, &map, 1440, Goal::Exit);
+            let what = format!("{wide} wide at {from}: {}", explored.frame);
+            assert!(explored.left && explored.frame < 400, "{what}");
+        }
+    }
+}
+
 // spec NAV-6.4: a player goes round a wall that stands before the button that it is to press
 #[test]
 fn an_explorer_goes_round_what_stands_before_a_button() {

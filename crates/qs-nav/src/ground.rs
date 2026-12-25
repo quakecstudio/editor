@@ -350,14 +350,16 @@ impl<'a> Ground<'a> {
     }
 
     /// The same for a thing that is pressed: from where the thing stops the player and not the
-    /// world, when there is such a point (NAV-6.4).
+    /// world, when any place has such a point. The close points are for the places that the wide
+    /// ones find none in (NAV-6.4).
     pub(crate) fn pressed_from(&self, bounds: Bounds, under: f32) -> BTreeMap<PlaceId, Vec3> {
         let is_open = |at: Vec3| self.areas.is_open_into(bounds, at);
-        [Apart::WIDE, Apart::CLOSE]
-            .into_iter()
-            .map(|apart| self.points_round(bounds, under, apart, is_open))
-            .find(|found| !found.is_empty())
-            .unwrap_or_else(|| self.touched_from(bounds, under))
+        let mut found = self.points_round(bounds, under, Apart::CLOSE, is_open);
+        found.extend(self.points_round(bounds, under, Apart::WIDE, is_open));
+        if found.is_empty() {
+            return self.touched_from(bounds, under);
+        }
+        found
     }
 
     /// The points round a thing in `bounds` that a player touches it from and that are `wanted`,
