@@ -562,12 +562,13 @@ person can find one.
   once led out in a trial is not done with while the player looks for the exit: it waits by that one
   until it leads out again, also when it leads to a place that the player knows. A player on its way
   to the exit goes in at once where one leads to a place that it has not been on and knows no other
-  way to, as the wind of id's `e3m5` leads to the floor of the exit only now and then. A player that
-  ran up to one slides on while it finds that out. When it means to go in, it comes to rest first and
-  tries the same way once more from where it stands. It does not go in while one leads into lava, as
-  the one of id's `end` does for most of the train's way. It stands by until the train is where the
-  teleporter ends the level. One that sends it to no place that it knows has worked too, and may lead
-  on later.
+  way to, as the wind of id's `e3m5` leads to the floor of the exit only now and then. It comes to
+  rest before it tries where one leads, as what it finds out while it still runs does not hold for
+  where it stops. A player that has been in one spot for a second does not wait longer, as a wind may
+  hold it there. Nor does one in water that has not used the thing yet, as it may glide on out of
+  reach. It does not go in while one leads into lava, as the one of id's `end` does for most of the
+  train's way. It stands by until the train is where the teleporter ends the level. One that sends it
+  to no place that it knows has worked too, and may lead on later.
 - **NAV-6.17** A thing that the player tried in vain may move later, as the bars of id's `e1m6` do once
   the player has the key. When it moves for the first time, the player means to go there once more, to
   see what it hid. That comes after the things that the player has not used and the floors that it has
@@ -683,7 +684,6 @@ of these:
 | `trial::FRAMES` | `160` | chosen | The most frames of a trial besides those of a run to its end: over two seconds |
 | `trial::FIRST_FRAME` | `1.5` | chosen | Under this many frames a trial has run one |
 | `trial::STILL_FRAMES` | `40` | chosen | How many frames in a row a player may stand still before the trial has failed |
-| `trial::SLIDES` | `64.0` | chosen | How far, in units, a player slides at most before it comes to rest (NAV-6.16). One that swims glides 41 |
 | `trial::SAME_PLACE` | `24.0` | chosen | How near where a trial began, and how near its speed, a player is for the trial to hold for it |
 | `player::SAME_SPEED` | `60.0` | chosen | as the one above |
 | `trial::WAITS` | `1440.0` | chosen | The most frames of a trial that the player waits in, for a thing to come, to take it along or to let it by: twenty seconds |
@@ -785,6 +785,7 @@ of these:
 | `memory::FURTHER_IN` | `32.0` | worked out from: a player's width, 32 | How much further on than where a player was as a thing set off it goes to set that off again (NAV-6.13) |
 | `memory::AWAY` | `16.0` | chosen | How far a thing is from where it was at rest first when it sets off for there: more than it goes in a frame (NAV-6.13) |
 | `memory::MOVED` | `1.0` | chosen | How far a thing is from where it was seen first when it has moved from there |
+| `navigator::COMES_TO_REST` | `1.0` | chosen | How long, in seconds, a player that has come to one spot waits at most to be at rest there before it finds out where a thing leads (NAV-6.16) |
 | `navigator::GOES_IN` | `1.0` | chosen | How long, in seconds, a player waits at most for a thing that it has set going to come to rest (NAV-6.4) |
 | `memory::GOES_BACK` | `30.0` | chosen | How long, in seconds, a thing stays at most where another has moved it before it goes back by itself (NAV-6.13) |
 | `navigator::ASIDE` | `16.0` | worked out from: a player's width, 32 | How far to the side of the point that it touches a thing from a player runs straight at the thing |

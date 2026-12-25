@@ -23,8 +23,6 @@ const FIRST_FRAME: f32 = 1.5;
 const STILL_FRAMES: u16 = 40;
 /// How near where a trial began, and how near its speed, a player is for the trial to hold for it.
 const SAME_PLACE: f32 = 24.0;
-/// How far a player slides at most before it comes to rest. One that swims glides 41 units.
-const SLIDES: f32 = 64.0;
 /// The most frames of a trial that the player waits in, for a thing to come, to take it along or to
 /// let it by: twenty seconds.
 const WAITS: f32 = 1440.0;
@@ -107,11 +105,6 @@ impl Trial {
             && (is_knocked
                 || self.outcome == Some(Outcome::LevelEnd)
                 || (me.velocity - self.began.velocity).length() < SAME_SPEED)
-    }
-
-    /// Whether the player is no further from where the trial began than it slides.
-    pub(crate) fn is_near(&self, me: &Player) -> bool {
-        (me.at - self.began.at).length() < SLIDES
     }
 
     /// Where the player is in the trial now.

@@ -24,6 +24,9 @@ const GOES_IN: f64 = 1.0;
 /// How far to the side of the point that it touches a thing from a player runs straight at the
 /// thing: half its width.
 const ASIDE: f32 = 16.0;
+/// How long a player that has come to one spot waits at most to be at rest there before it finds out
+/// where a thing leads, in seconds, as a wind may hold it against a wall for good (NAV-6.16).
+const COMES_TO_REST: f64 = 1.0;
 
 /// A thing that a player uses, or is on its way to over the floor.
 #[derive(Clone, Copy, Debug)]
@@ -39,8 +42,6 @@ struct CurrentUse {
     until: Option<f64>,
     /// When the thing began to move, once it has.
     set_off: Option<f64>,
-    /// Whether it is to go into the thing, once it has come to rest.
-    goes_in: bool,
 }
 
 /// Where a player goes (NAV-6.8). It looks for the way to a goal that it knows no way to.
@@ -258,6 +259,13 @@ impl Navigator {
             let mut until = None;
             if thing.what == Use::Enter {
                 let entered = thing.entered(here, at);
+                let slides = !me.is_at_rest() && !me.is_in_the_air();
+                // In water it may glide on out of reach, and does not wait the first time.
+                let waits = thing.has_worked || !me.swims;
+                let stays = self.memory.stays.map_or(now, |(_, since)| since);
+                if slides && waits && now - stays < COMES_TO_REST {
+                    return Step::Go(me.stops(level.areas));
+                }
                 if !(thing.has_worked && self.journey.enters(&level, &entered)) {
                     self.journey.finds_out(&level, entered);
                 }
@@ -271,7 +279,6 @@ impl Navigator {
                 began: now,
                 until,
                 set_off: None,
-                goes_in: false,
             });
             self.memory.sets_out_to_use(edict);
             return Step::Go(UserCmd::default());
@@ -291,7 +298,6 @@ impl Navigator {
                 began: now,
                 until: Some(now + me.runs_to(at) + Use::Cover.lasts()),
                 set_off: None,
-                goes_in: false,
             });
             return Step::Go(UserCmd::default());
         }
@@ -404,14 +410,6 @@ impl Navigator {
             self.using = None;
             return None;
         }
-        if using.goes_in {
-            if !me.is_at_rest() && !me.is_in_the_air() && !is_over {
-                return Some(me.stops(level.areas));
-            }
-            self.journey.tries_again(level, me);
-            self.using = None;
-            return None;
-        }
         if using.what == Use::Enter {
             // It goes in at once where it has not been yet.
             let goes_on = matches!(goal, Goal::Exit | Goal::Everywhere);
@@ -428,16 +426,10 @@ impl Navigator {
                     self.journey.finds_out(level, thing.entered(here, using.at));
                     return Some(me.stops(level.areas));
                 }
-                thing.has_been_tried(finding);
                 if entry != Entry::GoesIn {
                     self.journey.stays();
-                } else if !self.journey.is_ready(me) {
-                    self.using = Some(CurrentUse {
-                        goes_in: true,
-                        ..using
-                    });
-                    return Some(me.stops(level.areas));
                 }
+                thing.has_been_tried(finding);
             }
             self.using = None;
             return None;
