@@ -24,9 +24,9 @@ const GOES_IN: f64 = 1.0;
 /// How far to the side of the point that it touches a thing from a player runs straight at the
 /// thing: half its width.
 const ASIDE: f32 = 16.0;
-/// How long a player waits at most to be at rest before it finds out where a thing leads, in
-/// seconds, as a wind may hold it against a wall for good (NAV-6.16).
-const COMES_TO_REST: f64 = 1.0;
+/// The most frames that a player brakes by a thing before it finds out where that leads: a second. A
+/// wind may hold it against a wall for good (NAV-6.16).
+const COMES_TO_REST: u16 = 72;
 
 /// A thing that a player uses, or is on its way to over the floor.
 #[derive(Clone, Copy, Debug)]
@@ -64,8 +64,6 @@ pub struct Navigator {
     journey: Journey,
     memory: Memory,
     using: Option<CurrentUse>,
-    /// The thing that it means to find out about once it is at rest, and since when.
-    stops_by: Option<(EdictNumber, f64)>,
 }
 
 impl core::fmt::Debug for Navigator {
@@ -85,7 +83,6 @@ impl Navigator {
             journey: Journey::new(areas.moves_for(&me.motion)),
             memory: Memory::default(),
             using: None,
-            stops_by: None,
         }
     }
 
@@ -263,15 +260,15 @@ impl Navigator {
             if thing.what == Use::Enter {
                 let entered = thing.entered(here, at);
                 let slides = !me.is_at_rest() && !me.is_in_the_air();
-                let since = self.stops_by.filter(|&(by, _)| by == edict);
-                let (_, since) = *self.stops_by.insert(since.unwrap_or((edict, now)));
-                if slides && now - since < COMES_TO_REST {
+                if slides && thing.braked < COMES_TO_REST {
+                    if let Some(thing) = self.memory.things.get_mut(&edict) {
+                        thing.braked = thing.braked.saturating_add(1);
+                    }
                     return Step::Go(me.stops(level.areas));
                 }
                 if !(thing.has_worked && self.journey.enters(&level, &entered)) {
                     self.journey.finds_out(&level, entered);
                 }
-                self.stops_by = None;
                 until = Some(now + thing.what.lasts());
             }
             self.using = Some(CurrentUse {

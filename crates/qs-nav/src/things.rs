@@ -169,6 +169,8 @@ pub(crate) struct Usable {
     pub(crate) has_moved: bool,
     /// Whether the player has gone into it.
     pub(crate) is_entered: bool,
+    /// The frames that the player has braked by it since it last found out where it leads (NAV-6.16).
+    pub(crate) braked: u16,
     /// Whether the player has found that it leads out of the level, though it may lead elsewhere
     /// now.
     pub(crate) leads_out: bool,
@@ -192,6 +194,7 @@ impl Usable {
             used: 0.0,
             has_moved: false,
             is_entered: false,
+            braked: 0,
             leads_out: false,
             missed_from: None,
         }
@@ -321,6 +324,7 @@ impl Usable {
     /// again (NAV-6.16).
     pub(crate) const fn has_been_tried(&mut self, finding: Finding) {
         self.tried = Tried::Yes;
+        self.braked = 0;
         match finding {
             Finding::Way | Finding::Known | Finding::Wanted => self.has_worked = true,
             Finding::LevelEnd => {
