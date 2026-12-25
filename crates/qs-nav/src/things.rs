@@ -29,6 +29,15 @@ const JUMPS: f32 = 40.0;
 const FL_CLIENT: f32 = 8.0;
 const FL_MONSTER: f32 = 32.0;
 
+/// How long, in seconds, a player runs at a thing to touch it, and stands on one to be taken along.
+const PRESSES: f64 = 1.5;
+const STANDS: f64 = 3.0;
+/// How long, in seconds, a player tries again and again where a teleporter leads that leads elsewhere each
+/// time.
+const WATCHES: f64 = 30.0;
+/// How long, in seconds, it shoots at a thing.
+const SHOOTS: f64 = 6.0;
+
 /// How far a player's weapon strikes, and so where it goes to hit a thing (NAV-6.4, BOT-6.4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Reach {
@@ -92,6 +101,16 @@ impl Use {
         (is_brush && is_touched).then_some(Self::Press)
     }
 
+    /// How long, in seconds, a player goes on with it once it is there (NAV-6.4).
+    pub(crate) const fn lasts(self) -> f64 {
+        match self {
+            Self::Exit | Self::Press => PRESSES,
+            Self::Stand | Self::Cover | Self::Take => STANDS,
+            Self::Shoot => SHOOTS,
+            Self::Enter => WATCHES,
+        }
+    }
+
     /// Whether the thing `edict` has done what the player uses it for.
     pub(crate) fn is_done(self, level: &Level<'_>, edict: EdictNumber) -> bool {
         match self {
@@ -100,6 +119,16 @@ impl Use {
             Self::Exit | Self::Press | Self::Stand | Self::Enter | Self::Cover => false,
         }
     }
+}
+
+/// Whether a player has used a thing that it has seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tried {
+    /// Not yet, or not as the thing is now.
+    No,
+    Yes,
+    /// It has, and means to once more when there is nothing new (NAV-6.2).
+    Again,
 }
 
 /// A thing that a player has seen.
@@ -113,7 +142,7 @@ pub(crate) struct Usable {
     pub(crate) beside: BTreeMap<PlaceId, Vec3>,
     /// How many of the rests of things that move have been looked at for such a point.
     pub(crate) stops_seen: usize,
-    pub(crate) is_tried: bool,
+    pub(crate) tried: Tried,
     /// Whether it did something when it was tried.
     pub(crate) has_worked: bool,
     /// The bits of `items` that a door said it wants when the player ran at it, or that the player had
@@ -138,7 +167,7 @@ impl Usable {
             from: BTreeMap::new(),
             beside: BTreeMap::new(),
             stops_seen: 0,
-            is_tried: false,
+            tried: Tried::No,
             has_worked: false,
             keys: 0,
             used: 0.0,
@@ -170,9 +199,9 @@ impl Usable {
     /// The player sees it from `at` on `place`: that is where it shoots at it from there, when it is the
     /// nearest such point. A player that shot at it in vain does so again from much nearer (NAV-6.20).
     pub(crate) fn see_from(&mut self, place: PlaceId, at: Vec3) {
-        if self.is_tried && !self.has_worked && self.is_much_nearer(at) {
+        if self.tried == Tried::Yes && !self.has_worked && self.is_much_nearer(at) {
             self.from.clear();
-            self.is_tried = false;
+            self.tried = Tried::No;
         }
         let best = self.from.get(&place);
         if best.is_none_or(|&best| self.distance(at) < self.distance(best)) {
@@ -188,7 +217,7 @@ impl Usable {
             let mut from = std::mem::take(&mut self.from);
             from.retain(|_, from| self.is_much_nearer(*from));
             self.from = from;
-            self.is_tried = false;
+            self.tried = Tried::No;
         }
     }
 
@@ -201,7 +230,7 @@ impl Usable {
 
     /// Whether a player on its way to `goal` tries it: an exit only to leave by it.
     pub(crate) fn is_wanted(&self, goal: Goal) -> bool {
-        !self.is_tried && (self.what != Use::Exit || goal == Goal::Exit)
+        self.tried != Tried::Yes && (self.what != Use::Exit || goal == Goal::Exit)
     }
 
     /// Whether it is a door that has not opened to the player yet, and wants a key.
@@ -274,24 +303,24 @@ mod tests {
             if let Some(at) = also {
                 thing.see_from(place(2), at);
             }
-            thing.is_tried = true;
+            thing.tried = Tried::Yes;
             thing.miss_from(far);
             thing
         };
         let mut thing = missed(None);
         thing.see_from(place(2), nearer);
-        assert!(thing.is_tried);
+        assert_eq!(thing.tried, Tried::Yes);
         thing.see_from(place(3), near);
-        assert!(!thing.is_tried);
+        assert_eq!(thing.tried, Tried::No);
         assert_eq!(thing.from, BTreeMap::from([(place(3), near)]));
 
         let thing = missed(Some(near));
-        assert!(!thing.is_tried);
+        assert_eq!(thing.tried, Tried::No);
         assert_eq!(thing.from, BTreeMap::from([(place(2), near)]));
 
         let mut worked = missed(None);
         worked.has_worked = true;
         worked.see_from(place(3), near);
-        assert!(worked.is_tried, "it has nothing more to shoot at");
+        assert_eq!(worked.tried, Tried::Yes, "it has nothing more to shoot at");
     }
 }

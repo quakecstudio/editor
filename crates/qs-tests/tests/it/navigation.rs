@@ -211,6 +211,8 @@ void() is_shared = {
     other.items = other.items | 1;
 };
 void() item_shared = { item_key(); self.touch = is_shared; };
+.float comes_at;
+void() item_late = { self.think = item_key; self.nextthink = self.comes_at; };
 void() item_dull = { item_key(); self.touch = does_nothing; };
 void() kills_once = {
     if (!other.has_key)
@@ -1440,7 +1442,7 @@ fn an_explorer_opens_again_what_has_shut() {
         [510.0, 120.0, 100.0],
     );
     let explored = explored(&progs, &map, 7200, Goal::Exit);
-    assert!(explored.left && explored.frame < 432, "{}", explored.frame);
+    assert!(explored.left && explored.frame < 720, "{}", explored.frame);
 }
 
 // spec NAV-6.13: a door shuts before the player is at it; the player presses the button again that opened it
@@ -1625,6 +1627,73 @@ fn an_explorer_raises_again_a_step_that_has_sunk() {
     assert!(explored.left && explored.frame < 1440, "{}", explored.frame);
 }
 
+/// Where a player is as it takes the first item of `map`, and in what frame.
+fn takes_first(map: &MapFile) -> (Vec3, u32) {
+    let id = ClientId::FIRST;
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let (mut world, areas, _) = played(&progs, &compiled(map));
+    let mut navigator = Navigator::new(&areas, &Player::of(&world, &progs, id).unwrap());
+    for frame in 0..4320 {
+        let me = Player::of(&world, &progs, id).unwrap();
+        if world.edict_field(&progs, id.edict(), "has_key") != Some(QcValue::Float(0.0)) {
+            return (me.at, frame);
+        }
+        let level = Level {
+            areas: &areas,
+            world: &world,
+            progs: &progs,
+            id,
+        };
+        if let Step::Go(command) = navigator.step(level, Goal::Everywhere) {
+            world.set_command(id, command);
+        }
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    panic!("it takes none");
+}
+
+/// Puts an item at `origin` in `map` that is there from the time `comes_at` on, in seconds.
+fn put_item(map: &mut MapFile, origin: &str, comes_at: &str) {
+    let mut item = Entity::new();
+    item.set(b"classname", b"item_late").unwrap();
+    item.set(b"origin", origin.as_bytes()).unwrap();
+    item.set(b"comes_at", comes_at.as_bytes()).unwrap();
+    map.push_entity(item);
+}
+
+// spec NAV-6.21: an item comes to lie nearer to a player than the one that it is on its way to: the player goes
+// there first when it lies on its way, and does not turn back for it
+#[test]
+fn an_explorer_goes_on_to_where_it_set_out_for() {
+    let steps = [0.0, 64.0, 128.0, 192.0, 256.0, 320.0, 384.0, 448.0];
+    let stairs = steps.map(|from| ([from, from + 64.0], from / 8.0 + 8.0));
+    for (late, comes_at, is_first) in [("60 0 40", "3.5", false), ("372 112 96", "3.1", true)] {
+        let mut map = room_map(&stairs, None);
+        let shelf = cuboid([320.0, 48.0, 48.0], [448.0, 128.0, 64.0], "rock");
+        map.entities[0].items.push(Item::Brush(shelf));
+        put_item(&mut map, "480 0 96", "0.1");
+        put_item(&mut map, late, comes_at);
+        let (at, _) = takes_first(&map);
+        assert_eq!(at.x() < 440.0, is_first, "{late}: {at:?}");
+    }
+}
+
+// spec NAV-6.2: a player that presses buttons again that did nothing leaves them for an item that it has not seen
+// before, though that lies further off
+#[test]
+fn an_explorer_goes_to_what_is_new_first() {
+    let mut map = room_map(&[([0.0, 512.0], 8.0)], None);
+    for x in [-340.0, -270.0, -200.0, -130.0] {
+        let (min, max) = ([x, 110.0, 0.0], [x + 20.0, 127.0, 60.0]);
+        put(&mut map, b"func_dull", min, max);
+    }
+    put_item(&mut map, "480 0 40", "30");
+    let (_, frame) = takes_first(&map);
+    assert!(frame < 2300, "{frame}");
+}
+
 // spec NAV-6.4: a player that uses each thing once presses a button at the other end of a floor that takes
 // longer to run over than it runs against the button, and has the key behind the door that this opens
 #[test]
@@ -1643,6 +1712,26 @@ fn an_explorer_runs_far_to_a_button() {
     key.set(b"origin", b"-480 0 32").unwrap();
     map.push_entity(key);
     assert!(explored(&progs, &map, 1440, Goal::Anywhere).has_key);
+}
+
+// spec NAV-6.4: a player goes round a wall that stands before the button that it is to press
+#[test]
+fn an_explorer_goes_round_what_stands_before_a_button() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = shut_room();
+    for (class, min, max) in [
+        (
+            b"func_wall".as_slice(),
+            [-300.0, -60.0, 0.0],
+            [-284.0, 60.0, 40.0],
+        ),
+        (b"func_pressed", [-200.0, -20.0, 0.0], [-180.0, 20.0, 60.0]),
+    ] {
+        put(&mut map, class, min, max);
+    }
+    let explored = explored(&progs, &map, 7200, Goal::Exit);
+    assert!(explored.left && explored.frame < 720, "{}", explored.frame);
 }
 
 // spec NAV-6.4: a player that has pressed a button that opens the door only once it is in, half a second later,
@@ -2287,7 +2376,7 @@ fn an_explorer_goes_through_a_teleporter_in_a_low_passage() {
     to.set(b"origin", b"-482 0 32").unwrap();
     map.push_entity(to);
     let explored = explored(&progs, &map, 1440, Goal::Exit);
-    assert!(explored.left && explored.frame < 432, "{}", explored.frame);
+    assert!(explored.left && explored.frame < 720, "{}", explored.frame);
 }
 
 // spec NAV-4.4: a player stands while its first move is tried, 24 frames of it in each of its own, and

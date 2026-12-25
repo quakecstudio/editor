@@ -98,10 +98,12 @@ struct Current {
     until: f64,
 }
 
-/// The start of a route: the first of its moves, by its place among those the player goes by.
+/// A route: the first of its moves, by its place among those the player goes by, and where the player has set
+/// out for, to which it goes on when it goes elsewhere first (NAV-6.21).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Route {
     first: MoveId,
+    sets_out_for: PlaceId,
 }
 
 /// Where a player goes on to from a place.
@@ -175,6 +177,8 @@ pub struct Journey {
     moves: KnownMoves,
     failed: Failures,
     returns: Option<WaysBack>,
+    /// Where it has set out for (NAV-6.21).
+    sets_out_for: Option<PlaceId>,
     /// Where the player goes to stand, and the place of that.
     stands: Option<(PlaceId, Vec3)>,
     /// The moves that it has made lately, and the one that it made last, until it plans the next.
@@ -218,6 +222,7 @@ impl Journey {
             moves: KnownMoves::of(moves),
             failed: Failures::default(),
             returns: None,
+            sets_out_for: None,
             stands: None,
             lately: BTreeMap::new(),
             strayed: BTreeMap::new(),
@@ -543,11 +548,15 @@ impl Journey {
                     (risk, None),
                     |_| true,
                     |there, _, first| {
-                        found = first.filter(|_| is_goal(there.place));
+                        let sets_out_for = there.place;
+                        found = first.filter(|_| is_goal(sets_out_for)).map(|first| Route {
+                            first,
+                            sets_out_for,
+                        });
                         found.is_none()
                     },
                 );
-                found.map(|first| Route { first })
+                found
             };
             // It has tried the ways back to a place already.
             if route(Risk::NoReturn, &to_any).is_some() {
@@ -608,8 +617,12 @@ impl Journey {
                 let is_cut_off =
                     || place.is_some_and(|here| self.moves.from(here).next().is_none());
                 let (way, attempt) = match choice {
-                    Some(Choice::Go(Route { first: way })) => {
+                    Some(Choice::Go(Route {
+                        first: way,
+                        sets_out_for,
+                    })) => {
                         self.lost = 0;
+                        self.sets_out_for = Some(sets_out_for);
                         let mv = self.moves.get(way).copied();
                         let stand = |mv: &Move| {
                             let goal = self.stands.filter(|(place, _)| *place == mv.to);
@@ -930,7 +943,8 @@ impl Journey {
     }
 
     /// The quickest route from `here` to a place that `is_goal`, `None` when there is none (NAV-4.2). It
-    /// goes only through places that the player `knows`.
+    /// goes only through places that the player `knows`. When the player has set out for another such place, it
+    /// goes there, and to the nearest first only when that is on its way (NAV-6.21).
     pub(crate) fn route(
         &self,
         scene: &Scene<'_>,
@@ -939,20 +953,40 @@ impl Journey {
         is_goal: impl Fn(Position) -> bool,
         knows: impl Fn(PlaceId) -> bool,
     ) -> Option<Route> {
-        let mut found = None;
-        self.search(
-            scene,
-            here,
-            (risk, self.stands),
-            knows,
-            |there, _, first| {
-                found = first
-                    .filter(|_| is_goal(there))
-                    .map(|first| Route { first });
-                found.is_none()
-            },
-        );
-        found
+        let quickest = |from, is_end: &dyn Fn(Position) -> bool| {
+            let mut found = None;
+            self.search(
+                scene,
+                from,
+                (risk, self.stands),
+                &knows,
+                |there, cost, first| {
+                    found = first
+                        .filter(|_| is_end(there))
+                        .map(|first| (first, there, cost));
+                    found.is_none()
+                },
+            );
+            found
+        };
+        let (first, end, _) = quickest(here, &is_goal)?;
+        let nearest = Route {
+            first,
+            sets_out_for: end.place,
+        };
+        let Some(kept) = self.sets_out_for.filter(|&kept| kept != end.place) else {
+            return Some(nearest);
+        };
+        let Some((first, _, left)) = quickest(here, &|there| there.place == kept && is_goal(there))
+        else {
+            return Some(nearest);
+        };
+        let on_from_there = quickest(end, &|there| there.place == kept);
+        let is_on_the_way = on_from_there.is_some_and(|(_, _, cost)| cost <= left);
+        Some(Route {
+            first: if is_on_the_way { nearest.first } else { first },
+            sets_out_for: kept,
+        })
     }
 
     /// How long the way from `here` to each place that the player `knows` is, in the units that it runs in
@@ -1043,7 +1077,7 @@ impl Journey {
                     .saturating_add(running((mv.start - at).with_z(0.0).length()))
                     .saturating_add(mv.cost())
                     .saturating_add(waits)
-                    .saturating_add(self.failed.puts_off(mv.to))
+                    .saturating_add(self.failed.puts_off(way, mv.to))
                     .saturating_add(hurts)
                     .saturating_add(traps);
                 left.push((Reverse(cost), mv.to, Some(way), first.or(Some(way))));

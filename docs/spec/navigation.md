@@ -167,7 +167,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   A player that explores takes such moves up again when it goes back to the things that did nothing
   (NAV-6.5) and when it has nothing left (NAV-6.7). A move that fails again then is given up again at once.
   It sits out the next time that the player takes its moves up, then three times, then seven, unless no
-  other move is left to take up. The player takes up those that a thing stopped as soon as it
+  other move is left to take up. A move that has been given up costs 60 seconds more in a route from then on,
+  until the player has made it, so that any other way comes first. The player takes up those that a thing stopped as soon as it
   finds out that the thing moves (NAV-6.13). Quake III keeps a move out for 6 seconds
   (`AVOIDREACH_TIME`), and only once it has been tried more than 4 times (`AVOIDREACH_TRIES`). With no
   route left the player has no way there.
@@ -332,8 +333,11 @@ can find one.
   know. The player goes to the first of these that has a route:
   1. its goal, when it knows it (NAV-6.8), though it knows no way back from there (NAV-4.12);
   2. what comes first (NAV-6.14);
-  3. the nearest place that it does not know, or thing that it has not used;
-  4. the nearest part of a floor where it has not been.
+  3. a place that it does not know, or a thing that it has not used;
+  4. a thing that it has used, and means to use again (NAV-6.5, NAV-6.7);
+  5. a part of a floor where it has not been.
+
+  Of several of one kind it goes to the nearest, unless it has set out for another (NAV-6.21).
 - **NAV-6.3** These are the things that a player uses, each in its way:
   - An exit is run over. So is an item, a trigger with a model that does not move.
   - A brush model with a `touch` function is run against, as a door or a button.
@@ -348,8 +352,9 @@ can find one.
   The way of a thing may change, as id's secret door takes damage only while it is shut. Then the player
   uses it in the way of now, and still knows whether it has tried it and whether it did something.
 - **NAV-6.4** A thing is used from the places that a player touches it from. The tops of other things that
-  move are among them. The player runs against a thing for 1.5 seconds, stands on one for 3 and shoots
-  at one for 6, besides the time that it takes to run there over the floor. It stops sooner when
+  move are among them. The player runs there over the floor, and round what holds it up (NAV-3.10), until
+  it is there or has failed (NAV-4.13). It is there too once it is against a thing that it is to touch. Then
+  it runs against the thing for 1.5 seconds, stands on one for 3 and shoots at one for 6. It stops sooner when
   an item is touched or gone, when a thing shot at takes no more damage, or when the thing moves. A thing
   that it ran against or shot at, and that moves, it waits for until that is at rest, for a second at
   most. A button of id's uses its targets only once it is all the way in (`button_wait`, `buttons.qc`). So
@@ -367,7 +372,8 @@ can find one.
 - **NAV-6.7** Before it goes over the parts of the floors, the player goes once into each thing that it
   knows to send it to a place. It has tried that only in a copy of the game (NAV-6.10), and what it
   touches on the way in may open a door. With nothing left, it uses each thing again, as what a thing
-  does may depend on the time. It does not do so with an item. It has no way out in any of these cases:
+  does may depend on the time. It does not do so with an item, nor stand once more on a thing that moves.
+  It has no way out in any of these cases:
   - it knows no such thing;
   - it has used them again, and has come no further than 32 units from where it was for 30 seconds, on a
     floor that goes no more than 64 units from there: it is under a crusher that can neither kill it nor
@@ -454,6 +460,12 @@ can find one.
   there.
 - **NAV-6.20** A player may shoot at a thing in vain, as from the far end of another room. It shoots at the
   thing again once it has seen it from no more than half as far.
+- **NAV-6.21** A player keeps the place that it has set out for while it still wants to go there and has a
+  way there. It goes to a nearer place first when that is on its way: when the way on from there takes no
+  longer than the way that it has left. Without this a player may go to and fro for ever between two places
+  that are each the nearer one in turn. Quake III's bots keep a long-term goal in the same way. They leave
+  it for a nearby item only "if the travel back is possible and doesn't take too long", which is
+  `t <= ltg_time` (`BotChooseNBGItem`, `code/botlib/be_ai_goal.c`).
 
 ## Constants
 
@@ -582,6 +594,7 @@ of these:
 | `moves::LEAP_COST` | `900` | chosen | as the one above |
 | `journey::RIDE_COST` | `3000` | chosen | The same for a ride, and for a thing that is to come first |
 | `failures::FAILED_COST` | `3000` | chosen | The same for each move to a place that has failed since the player was there |
+| `failures::GIVEN_UP_COST` | `60000` | chosen | The same for a move that was given up before (NAV-4.3) |
 | `journey::SLIME_COST` | `60000` | chosen | The same for going into slime, so much that a player does it when it has nowhere else to go |
 | `journey::TRAP_COST` | `60000` | chosen | The same for going where the player knows no way back from (NAV-4.12) |
 | `journey::GETS_OFF_STUCK` | `2.0` | chosen | How long the thing that carries a player is stuck before the player gets off it, and before that has no way on from there, in seconds (NAV-5.9) |
@@ -601,12 +614,12 @@ of these:
 | `ground::APART` | `12.0` | chosen | How far apart the points round a thing that a player may touch it from are |
 | `ground::POINTS` | `24` | chosen | The most of those points along one side |
 | `memory::SQUARE` | `64.0` | chosen | The side of the squares that a player goes over a level by |
-| `navigator::PRESSES` | `1.5` | chosen | How long, in seconds, a player runs at a thing to touch it, and stands on one to be taken along |
-| `navigator::STANDS` | `3.0` | chosen | as the one above |
-| `navigator::WATCHES` | `30.0` | chosen | How long, in seconds, a player tries again and again where a teleporter leads that leads elsewhere each time |
+| `things::PRESSES` | `1.5` | chosen | How long, in seconds, a player runs at a thing to touch it, and stands on one to be taken along |
+| `things::STANDS` | `3.0` | chosen | as the one above |
+| `things::WATCHES` | `30.0` | chosen | How long, in seconds, a player tries again and again where a teleporter leads that leads elsewhere each time |
 | `memory::SETS_OFF` | `3.5` | chosen | How long, in seconds, after a player has used a thing another that sets off is moved by it: a button does what it does once it is in, and what it fires may have a `delay`, in id's levels mostly of 1 to 3 |
 | `memory::IN_VAIN` | `2` | chosen | How often in a row a player uses a thing to no end before it is not what moves another: a button may still be in the first time |
-| `navigator::SHOOTS` | `6.0` | chosen | How long, in seconds, it shoots at a thing |
+| `things::SHOOTS` | `6.0` | chosen | How long, in seconds, it shoots at a thing |
 | `things::FL_CLIENT` | `8.0` | the game: `server.h` | `FL_CLIENT` and `FL_MONSTER` |
 | `things::FL_MONSTER` | `32.0` | the game: `server.h` | as the one above |
 | `memory::HEMMED_IN` | `30.0` | chosen | How long it does so on a floor that is no more than the spot where it stays, in seconds |

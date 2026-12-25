@@ -21,7 +21,7 @@ use crate::navigator::Goal;
 use crate::player::Player;
 use crate::scene::Scene;
 use crate::stops::MovingThings;
-use crate::things::{Reach, Usable, Use};
+use crate::things::{Reach, Tried, Usable, Use};
 
 /// The most places a look is cast at.
 const CASTS: usize = 256;
@@ -200,7 +200,7 @@ impl Memory {
                 .collect()
         };
         let ends = match goal {
-            Goal::Exit => used(&|thing| thing.what == Use::Exit && !thing.is_tried),
+            Goal::Exit => used(&|thing| thing.what == Use::Exit && thing.tried != Tried::Yes),
             Goal::Place(to) => scene.place_ever_at(to).into_iter().collect(),
             Goal::Anywhere | Goal::Everywhere => BTreeSet::new(),
         };
@@ -237,12 +237,20 @@ impl Memory {
         {
             return Choice::Go(route);
         }
-        let wanted = used(&|thing| thing.is_wanted(goal));
-        if wanted.contains(&here.place) {
+        let new = used(&|thing| thing.is_wanted(goal) && thing.tried == Tried::No);
+        if new.contains(&here.place) {
             return Choice::Here;
         }
-        let is_new = |there: Position| !seen(there.place) || wanted.contains(&there.place);
+        let is_new = |there: Position| !seen(there.place) || new.contains(&there.place);
         if let Some(route) = journey.route(scene, here, risk, is_new, seen) {
+            return Choice::Go(route);
+        }
+        let again = used(&|thing| thing.is_wanted(goal));
+        if again.contains(&here.place) {
+            return Choice::Here;
+        }
+        let is_again = |there: Position| again.contains(&there.place);
+        if let Some(route) = journey.route(scene, here, risk, is_again, seen) {
             return Choice::Go(route);
         }
         if self.has_changed || self.not_entered(goal).is_some() || !self.covers_more(goal, now) {
@@ -362,8 +370,9 @@ impl Memory {
         self.again.clear();
         let mut any = journey.takes_up();
         for thing in self.things.values_mut() {
-            if thing.is_tried && !thing.has_worked && !thing.has_moved && thing.what != Use::Take {
-                thing.is_tried = false;
+            let is_vain = thing.tried == Tried::Yes && !thing.has_worked;
+            if is_vain && !thing.has_moved && thing.what != Use::Take {
+                thing.tried = Tried::Again;
                 any = true;
             }
         }
@@ -399,7 +408,7 @@ impl Memory {
                 && tried.what == Use::Press
                 && !tried.has_worked
             {
-                tried.is_tried = false;
+                tried.tried = Tried::No;
             }
         }
         self.moving = moving;
@@ -458,13 +467,13 @@ impl Memory {
                 continue;
             }
             if opener.edict != stopper {
-                thing.is_tried = false;
+                thing.tried = Tried::No;
             } else if opener.what == Use::Shoot
                 && let Some(place) = scene.place_at(stop.at)
             {
                 // Shot from afar it may be shut again before the player is there.
                 thing.what = Use::Shoot;
-                thing.is_tried = false;
+                thing.tried = Tried::No;
                 thing.from = BTreeMap::from([(place, stop.at)]);
             }
         }
@@ -504,9 +513,11 @@ impl Memory {
         }
         let mut any = journey.takes_up();
         for (&edict, thing) in &mut self.things {
-            if thing.is_tried && thing.what != Use::Take && !thing.is_entered {
+            let is_worth_it =
+                !matches!(thing.what, Use::Take | Use::Stand) && !thing.from.is_empty();
+            if thing.tried == Tried::Yes && is_worth_it && !thing.is_entered {
                 any = true;
-                thing.is_tried = thing.from.is_empty();
+                thing.tried = Tried::Again;
                 self.again.insert(edict);
             }
         }
@@ -518,7 +529,7 @@ impl Memory {
     fn not_entered(&self, goal: Goal) -> Option<EdictNumber> {
         let goes_in = matches!(goal, Goal::Exit | Goal::Everywhere);
         let is_left = |(edict, thing): &(&EdictNumber, &Usable)| {
-            let is_known = thing.is_tried && thing.has_worked && !thing.is_entered;
+            let is_known = thing.tried == Tried::Yes && thing.has_worked && !thing.is_entered;
             thing.what == Use::Enter && is_known && !self.again.contains(edict)
         };
         let mut things = self.things.iter().filter(|_| goes_in);
@@ -532,7 +543,7 @@ impl Memory {
             any = true;
             self.again.insert(edict);
             if let Some(thing) = self.things.get_mut(&edict) {
-                thing.is_tried = false;
+                thing.tried = Tried::No;
             }
         }
         any
@@ -586,11 +597,11 @@ impl Memory {
             let Some(bounds) = level.edicts().bounds(edict) else {
                 continue;
             };
-            let is_tried = self.ridden.contains(&edict);
+            let is_ridden = self.ridden.contains(&edict);
             // A lift's number is its button's too when it is both; standing on it is another use.
             let thing = self.things.entry(edict).or_insert_with(|| Usable {
-                is_tried,
-                has_worked: is_tried,
+                tried: if is_ridden { Tried::Yes } else { Tried::No },
+                has_worked: is_ridden,
                 ..Usable::new(Use::Stand, bounds)
             });
             if thing.what == Use::Stand {
@@ -613,7 +624,7 @@ impl Memory {
             if thing.what == Use::Take && thing.is_at(at, TOUCHES) {
                 thing.keys |= more;
             } else if thing.is_locked() && thing.keys & more != 0 {
-                thing.is_tried = false;
+                thing.tried = Tried::No;
             }
         }
     }
@@ -682,7 +693,7 @@ impl Memory {
             {
                 thing.from.clear();
                 thing.beside.clear();
-                thing.is_tried = true;
+                thing.tried = Tried::Yes;
             }
             return;
         };
@@ -724,7 +735,7 @@ impl Memory {
         }
         let mut thing = Usable::new(what, body.abs);
         if let Some(before) = self.things.get(&edict) {
-            thing.is_tried = before.is_tried;
+            thing.tried = before.tried;
             thing.has_worked = before.has_worked;
             thing.keys = before.keys;
             thing.used = before.used;
@@ -774,7 +785,7 @@ mod tests {
     /// A player's memory of a thing for `what` that it has tried.
     fn of_tried(what: Use, has_worked: bool) -> Memory {
         let mut thing = Usable::new(what, Bounds::at(Vec3::ZERO));
-        thing.is_tried = true;
+        thing.tried = Tried::Yes;
         thing.has_worked = has_worked;
         let mut memory = Memory::default();
         memory.things.insert(EdictNumber::new(7), thing);
@@ -805,8 +816,8 @@ mod tests {
         assert!(!memory.goes_in(Goal::Anywhere));
         assert!(memory.goes_in(Goal::Exit));
         let thing = EdictNumber::new(7);
-        assert!(!memory.things[&thing].is_tried);
-        memory.things.get_mut(&thing).unwrap().is_tried = true;
+        assert_ne!(memory.things[&thing].tried, Tried::Yes);
+        memory.things.get_mut(&thing).unwrap().tried = Tried::Yes;
         assert!(!memory.goes_in(Goal::Exit), "once");
         assert!(
             !of_tried(Use::Enter, false).goes_in(Goal::Exit),

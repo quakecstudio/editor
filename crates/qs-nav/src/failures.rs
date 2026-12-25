@@ -27,6 +27,9 @@ const AROUND: Vec3 = Vec3::splat(32.0);
 /// What each move to a place that has failed since the player was there adds to the cost of going there, in
 /// milliseconds.
 const FAILED_COST: u32 = 3000;
+/// The same for a move that the player has given up before and has in its routes again, so much that it does it
+/// when it has nowhere else to go.
+const GIVEN_UP_COST: u32 = 60_000;
 
 /// A move that failed a player.
 #[derive(Clone, Debug)]
@@ -252,11 +255,15 @@ impl Failures {
         stops.into_iter().collect()
     }
 
-    /// What the failed moves to `place` add to the cost of one there, in milliseconds (NAV-4.9).
-    pub(crate) fn puts_off(&self, place: PlaceId) -> u32 {
-        self.to
-            .get(&place)
-            .map_or(0, |&times| times.saturating_mul(FAILED_COST))
+    /// What the failed moves to `place` add to the cost of the move `way` there (NAV-4.9), and more when it was
+    /// itself given up before (NAV-4.3), in milliseconds.
+    pub(crate) fn puts_off(&self, way: MoveId, place: PlaceId) -> u32 {
+        let failed = self.to.get(&place).copied().unwrap_or(0);
+        let given_up = match self.moves.get(&way) {
+            Some(failed) if failed.given_up > 0 => GIVEN_UP_COST,
+            Some(_) | None => 0,
+        };
+        failed.saturating_mul(FAILED_COST).saturating_add(given_up)
     }
 
     /// Whether the move `way` is kept out of routes at `now`.
@@ -284,11 +291,25 @@ mod tests {
         let mut failures = Failures::default();
         for (way, cost) in [(3, 3000), (4, 6000), (4, 9000)] {
             failures.add((MoveId::numbered(way), there), 1.0, Vec3::ZERO, Vec::new());
-            assert_eq!(failures.puts_off(there), cost);
+            assert_eq!(failures.puts_off(MoveId::numbered(way), there), cost);
         }
-        assert_eq!(failures.puts_off(other), 0);
+        assert_eq!(failures.puts_off(MoveId::numbered(5), other), 0);
         failures.take_up();
-        assert_eq!(failures.puts_off(there), 9000);
+        assert_eq!(failures.puts_off(MoveId::numbered(3), there), 9000);
+    }
+
+    // spec NAV-4.3: a move that the player had given up costs a minute more than another to the same place
+    #[test]
+    fn a_move_given_up_before_comes_last() {
+        let there = PlaceId::numbered(1).unwrap();
+        let [given_up, other] = [3, 4].map(MoveId::numbered);
+        let mut failures = Failures::default();
+        for _ in 0..TRIES {
+            failures.add((given_up, there), 1.0, Vec3::ZERO, Vec::new());
+        }
+        assert!(failures.take_up() && !failures.keep_out(given_up, 2.0));
+        let more = failures.puts_off(given_up, there) - failures.puts_off(other, there);
+        assert_eq!(more, 60_000);
     }
 
     // spec NAV-4.3: a move that is given up again sits out one taking up of moves, and then three; with no

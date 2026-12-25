@@ -17,32 +17,23 @@ use crate::level::Level;
 use crate::memory::{COMES_BACK, LastUse, Memory};
 use crate::player::Player;
 use crate::scene::Scene;
-use crate::things::{Reach, Use};
+use crate::things::{Reach, Tried, Use};
 
-/// How long, in seconds, a player runs at a thing to touch it, and stands on one to be taken along.
-const PRESSES: f64 = 1.5;
-const STANDS: f64 = 3.0;
-/// How long, in seconds, a player tries again and again where a teleporter leads that leads elsewhere each
-/// time.
-const WATCHES: f64 = 30.0;
-/// How long, in seconds, it shoots at a thing.
-const SHOOTS: f64 = 6.0;
 /// How long, in seconds, it waits at most for a thing that it has set going to come to rest.
 const GOES_IN: f64 = 1.0;
 /// How near the point that it touches a thing from a player turns to the thing.
 const THERE: f32 = 6.0;
 
-/// A thing being used, and until when.
+/// A thing that a player uses, or is on its way to over the floor.
 #[derive(Clone, Copy, Debug)]
 struct CurrentUse {
     /// The edict of the thing, `None` for a floor.
     edict: Option<EdictNumber>,
     what: Use,
     at: Vec3,
-    /// Whether the player has come to there.
-    is_there: bool,
     began: f64,
-    until: f64,
+    /// Until when it uses the thing, once it is there.
+    until: Option<f64>,
     /// When the thing began to move, once it has.
     set_off: Option<f64>,
 }
@@ -104,12 +95,12 @@ impl Navigator {
         self.memory.stays = None;
         let things = self.memory.things.values_mut();
         for item in things.filter(|thing| thing.what == Use::Take) {
-            item.is_tried = false;
+            item.tried = Tried::No;
         }
         // It would go back to what it tried again where it was trapped, and be trapped once more.
         for edict in std::mem::take(&mut self.memory.again) {
             if let Some(thing) = self.memory.things.get_mut(&edict) {
-                thing.is_tried = true;
+                thing.tried = Tried::Yes;
             }
         }
     }
@@ -257,31 +248,26 @@ impl Navigator {
             };
         }
         if let Some((&edict, thing)) = self.memory.wanted_at(here, me.at, goal) {
-            let lasts = match thing.what {
-                Use::Exit | Use::Press => PRESSES,
-                Use::Stand | Use::Cover | Use::Take => STANDS,
-                Use::Shoot => SHOOTS,
-                Use::Enter => {
-                    let at = thing.from.get(&here).copied().unwrap_or(me.at);
-                    let entered = thing.entered(here, at);
-                    if thing.has_worked && !me.is_at_rest() {
-                        return Step::Go(me.stops(level.areas));
-                    }
-                    if !(thing.has_worked && self.journey.enters(&level, &entered)) {
-                        self.journey.finds_out(&level, entered);
-                    }
-                    WATCHES
-                }
-            };
+            let now = level.world.time();
             let from = thing.from(self.memory.reach);
             let at = from.get(&here).copied().unwrap_or(me.at);
+            let mut until = None;
+            if thing.what == Use::Enter {
+                let entered = thing.entered(here, at);
+                if thing.has_worked && !me.is_at_rest() {
+                    return Step::Go(me.stops(level.areas));
+                }
+                if !(thing.has_worked && self.journey.enters(&level, &entered)) {
+                    self.journey.finds_out(&level, entered);
+                }
+                until = Some(now + thing.what.lasts());
+            }
             self.using = Some(CurrentUse {
                 edict: Some(edict),
                 what: thing.what,
                 at,
-                is_there: false,
-                began: level.world.time(),
-                until: level.world.time() + me.runs_to(at) + lasts,
+                began: now,
+                until,
                 set_off: None,
             });
             return Step::Go(UserCmd::default());
@@ -297,9 +283,8 @@ impl Navigator {
                 edict: None,
                 what: Use::Cover,
                 at,
-                is_there: false,
-                began: level.world.time(),
-                until: level.world.time() + me.runs_to(at) + STANDS,
+                began: now,
+                until: Some(now + me.runs_to(at) + Use::Cover.lasts()),
                 set_off: None,
             });
             return Step::Go(UserCmd::default());
@@ -364,7 +349,7 @@ impl Navigator {
     #[must_use]
     pub fn target(&self) -> Option<EdictNumber> {
         self.using
-            .filter(|using| using.what == Use::Shoot && using.is_there)
+            .filter(|using| using.what == Use::Shoot && using.until.is_some())
             .and_then(|using| using.edict)
     }
 
@@ -373,7 +358,8 @@ impl Navigator {
     fn uses(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
         let using = self.using?;
         let is_done = using.edict.is_some_and(|n| using.what.is_done(level, n));
-        let is_over = is_done || level.world.time() > using.until;
+        let now = level.world.time();
+        let is_over = is_done || using.until.is_some_and(|until| now > until);
         let Some(edict) = using.edict else {
             let Step::Go(command) = self.journey.over_floor(level, me, using.at) else {
                 self.using = None;
@@ -400,24 +386,13 @@ impl Navigator {
                     self.journey.finds_out(level, thing.entered(here, using.at));
                     return Some(me.stops(level.areas));
                 }
-                thing.is_tried = true;
+                thing.tried = Tried::Yes;
                 thing.has_worked |= finding == Finding::Way;
                 thing.is_entered |= finding == Finding::Known;
             }
             self.using = None;
             return None;
         }
-        // It shoots at a thing from where that lets it by at once, and not on its way there.
-        if using.what == Use::Shoot && !using.is_there && level.world.time() <= using.until {
-            if let Step::Go(command) = self.journey.over_floor(level, me, using.at) {
-                return Some(command);
-            }
-            self.using = Some(CurrentUse {
-                is_there: true,
-                ..using
-            });
-        }
-        let now = level.world.time();
         let is_moving = level.edicts().is_moving(edict);
         if is_moving && matches!(using.what, Use::Press | Use::Shoot) {
             // A button sets off what it opens only once it is all the way in (NAV-6.4).
@@ -440,7 +415,7 @@ impl Navigator {
                 ended: now,
             });
             if let Some(thing) = self.memory.things.get_mut(&edict) {
-                thing.is_tried = true;
+                thing.tried = Tried::Yes;
                 thing.used = now;
                 // A door that opens each time is news once.
                 let works = !thing.has_worked && (moves || is_done);
@@ -463,19 +438,30 @@ impl Navigator {
             }
             return None;
         }
+        // One that it runs against or over it may come to before it is where it meant to touch it.
+        let thing = self.memory.things.get(&edict)?;
+        let nearest = me.at.max(thing.bounds.mins()).min(thing.bounds.maxs());
+        let is_beside = (nearest - me.at).with_z(0.0).length() <= TOUCHES + 1.0
+            && matches!(using.what, Use::Press | Use::Exit | Use::Take);
+        if using.until.is_none() {
+            if !is_beside && let Step::Go(command) = self.journey.over_floor(level, me, using.at) {
+                return Some(command);
+            }
+            self.using = Some(CurrentUse {
+                until: Some(now + using.what.lasts()),
+                ..using
+            });
+        }
         if using.what == Use::Stand {
             return Some(me.keeps_to(using.at));
         }
         // First to where it is touched from, then at it.
-        let thing = self.memory.things.get(&edict)?;
         if using.what == Use::Shoot {
             return Some(UserCmd::default());
         }
-        let nearest = me.at.max(thing.bounds.mins()).min(thing.bounds.maxs());
         let middle = thing.bounds.mins().midpoint(thing.bounds.maxs());
         let there = (using.at - me.at).with_z(0.0);
-        let beside = (nearest - me.at).with_z(0.0).length() <= TOUCHES + 1.0;
-        let way = if beside && there.length() < THERE {
+        let way = if is_beside && there.length() < THERE {
             (middle - me.at).with_z(0.0)
         } else {
             there
