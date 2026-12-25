@@ -211,6 +211,7 @@ impl Attempt {
             || me.swims
             || way.length() <= AT_START
             || me.passes(self.planned.start)
+            || self.is_past_start(me)
         {
             return None;
         }
@@ -219,6 +220,14 @@ impl Attempt {
         // The start may be in a door that is shut now, over the same floor.
         let is_kept_off = self.sidestep.is_held_up() && way.length() <= BY_START;
         (!is_kept_off).then_some(command)
+    }
+
+    /// Whether a player that walks or drops has gone by the start already, near it: it does not turn back
+    /// for it (NAV-3.7).
+    fn is_past_start(&self, me: &Player) -> bool {
+        let walks = matches!(self.planned.travel, Travel::Walk | Travel::Fall);
+        let off = (self.planned.start - me.at).with_z(0.0).length();
+        walks && self.planned.lands == Lands::AtEnd && self.along(me.at) >= 0.0 && off <= BY_START
     }
 
     fn footing(&self, scene: &Scene<'_>, me: &Player) -> Footing {

@@ -217,6 +217,22 @@ fn a_player_stops_on_the_floor_it_goes_to_and_not_short_of_it() {
     assert!(runs(Footing::There).abs() < 1.0);
 }
 
+// spec NAV-3.7: a player that has gone by the start of a walk, near it, does not turn back for it; one that
+// has yet to come there, is far aside of it, or is to run at a leap, does
+#[test]
+fn a_player_does_not_turn_back_for_a_start_that_it_has_passed() {
+    let goes_there = |travel, at: [f32; 3]| {
+        let mut attempt = Attempt::from_floor(east(travel, 0.0));
+        let me = mover(at, [0.0; 3], true);
+        attempt.runs_to_start(&me, || false).is_some()
+    };
+    assert!(!goes_there(Travel::Walk, [20.0, 10.0, 0.0]));
+    assert!(!goes_there(Travel::Fall, [20.0, 10.0, 0.0]));
+    assert!(goes_there(Travel::Walk, [-20.0, 10.0, 0.0]), "short of it");
+    assert!(goes_there(Travel::Walk, [20.0, 40.0, 0.0]), "far aside");
+    assert!(goes_there(Travel::Leap, [20.0, 10.0, 0.0]), "a run at it");
+}
+
 // spec NAV-5.7: a player that something carries goes to the middle of it, and stands there; one that
 // nothing carries stands where it is
 #[test]

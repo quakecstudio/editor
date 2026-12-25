@@ -42,6 +42,8 @@ const SETS_OFF: f64 = 3.5;
 const IN_VAIN: u8 = 2;
 /// How long a player goes on trying what it has tried when it learns nothing by that, in seconds.
 const AT_A_LOSS: f64 = 120.0;
+/// How long it does so on a floor that is no more than the spot where it stays, in seconds.
+const HEMMED_IN: f64 = 30.0;
 /// How long after a thing set off a player waits for it to open a way, in seconds.
 pub(crate) const COMES_BACK: f64 = 10.0;
 /// How much further on than where a player was as a thing set off it goes to set that off again: its width,
@@ -132,6 +134,8 @@ pub(crate) struct Memory {
     has_changed: bool,
     /// Since when the player tries again what it has tried, having learnt nothing since (NAV-6.7).
     pub(crate) at_a_loss_since: Option<f64>,
+    /// Where it has been since when, no further than its width from there.
+    pub(crate) stays: Option<(Vec3, f64)>,
     /// The things that it tries again so, by their edicts.
     pub(crate) again: BTreeSet<EdictNumber>,
     /// Where among the level's places the next look begins, and when that is.
@@ -201,7 +205,7 @@ impl Memory {
         if let Some(route) = journey.route(scene, here, risk, is_new, seen) {
             return Choice::Go(route);
         }
-        if self.has_changed || !self.covers_more(goal, now) {
+        if self.has_changed || self.not_entered(goal).is_some() || !self.covers_more(goal, now) {
             return Choice::Nowhere;
         }
         if let Some((place, _)) = self.back_to {
@@ -428,6 +432,15 @@ impl Memory {
         now - *self.at_a_loss_since.get_or_insert(now) > AT_A_LOSS
     }
 
+    /// Whether the player has been in one spot for long, on a floor with these `points` that is no more than
+    /// that spot: all that it can try is there (NAV-6.7).
+    pub(crate) fn is_hemmed_in(&self, points: &[Vec3], now: f64) -> bool {
+        self.stays.is_some_and(|(at, since)| {
+            let is_by = |&point: &Vec3| (point - at).length() < SQUARE;
+            now - since > HEMMED_IN && points.iter().all(is_by)
+        })
+    }
+
     /// Has the player try once more what it has tried; false when there is nothing, or when it has done so
     /// for long and learnt nothing.
     pub(crate) fn try_again(&mut self, journey: &mut Journey, now: f64) -> bool {
@@ -446,10 +459,40 @@ impl Memory {
         any || journey.waits_for_a_way(now)
     }
 
+    /// A thing that a player on its way to `goal` knows to send it to a place, and that it has not gone
+    /// into yet (NAV-6.7).
+    fn not_entered(&self, goal: Goal) -> Option<EdictNumber> {
+        let goes_in = matches!(goal, Goal::Exit | Goal::Everywhere);
+        let is_left = |(edict, thing): &(&EdictNumber, &Usable)| {
+            let is_known = thing.is_tried && thing.has_worked && !thing.is_entered;
+            thing.what == Use::Enter && is_known && !self.again.contains(edict)
+        };
+        let mut things = self.things.iter().filter(|_| goes_in);
+        things.find(is_left).map(|(&edict, _)| edict)
+    }
+
+    /// Has the player go into each such thing; false when there is none.
+    pub(crate) fn goes_in(&mut self, goal: Goal) -> bool {
+        let mut any = false;
+        while let Some(edict) = self.not_entered(goal) {
+            any = true;
+            self.again.insert(edict);
+            if let Some(thing) = self.things.get_mut(&edict) {
+                thing.is_tried = false;
+            }
+        }
+        any
+    }
+
     /// Looks about from where the player is (NAV-6.1).
     pub(crate) fn look(&mut self, level: &Level<'_>, things: &MovingThings, me: &Player) {
         let scene = level.scene(things);
         self.ridden.extend(me.carried_by);
+        let is_there = |(at, _): &(Vec3, f64)| (me.at - *at).length() < FURTHER_IN;
+        self.stays = self
+            .stays
+            .filter(is_there)
+            .or_else(|| Some((me.at, level.world.time())));
         if let Some(here) = scene.place_at(me.at).filter(|_| me.on_ground || me.swims) {
             self.sees(&scene, here);
             self.covers(me.at);
@@ -670,10 +713,56 @@ impl Eye<'_> {
 mod tests {
     #![expect(
         clippy::indexing_slicing,
+        clippy::unwrap_used,
         reason = "test code: a missing entry is a failed test"
     )]
 
+    use qs_units::Bounds;
+
     use super::*;
+
+    /// A player's memory of a thing for `what` that it has tried.
+    fn of_tried(what: Use, has_worked: bool) -> Memory {
+        let mut thing = Usable::new(what, Bounds::at(Vec3::ZERO));
+        thing.is_tried = true;
+        thing.has_worked = has_worked;
+        let mut memory = Memory::default();
+        memory.things.insert(EdictNumber::new(7), thing);
+        memory
+    }
+
+    // spec NAV-6.7: a player that has been in one spot for 30 seconds gives up on a floor that is no more than
+    // that spot, and not in a room that it may go about in
+    #[test]
+    fn a_player_in_a_pocket_gives_up_sooner() {
+        let mut memory = Memory {
+            stays: Some((Vec3::ZERO, 10.0)),
+            ..Memory::default()
+        };
+        let pocket = [Vec3::new(40.0, 0.0, 0.0)];
+        assert!(!memory.is_hemmed_in(&pocket, 40.0));
+        assert!(memory.is_hemmed_in(&pocket, 40.5));
+        assert!(!memory.is_hemmed_in(&[pocket[0], Vec3::new(100.0, 0.0, 0.0)], 40.5));
+        memory.stays = Some((Vec3::ZERO, 20.0));
+        assert!(!memory.is_hemmed_in(&pocket, 40.5), "it has moved since");
+    }
+
+    // spec NAV-6.7: a player goes once into a teleporter that it knows to lead somewhere, and only when it
+    // looks for the way out or for all there is
+    #[test]
+    fn a_player_goes_once_into_a_teleporter_it_knows() {
+        let mut memory = of_tried(Use::Enter, true);
+        assert!(!memory.goes_in(Goal::Anywhere));
+        assert!(memory.goes_in(Goal::Exit));
+        let thing = EdictNumber::new(7);
+        assert!(!memory.things[&thing].is_tried);
+        memory.things.get_mut(&thing).unwrap().is_tried = true;
+        assert!(!memory.goes_in(Goal::Exit), "once");
+        assert!(
+            !of_tried(Use::Enter, false).goes_in(Goal::Exit),
+            "leads nowhere"
+        );
+    }
 
     // spec NAV-6.13: a stair that a button raised is moved by the button still, though the player stepped on
     // another stair as it rose

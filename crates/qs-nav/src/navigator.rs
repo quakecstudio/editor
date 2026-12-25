@@ -97,6 +97,7 @@ impl Navigator {
         self.using = None;
         self.memory.items = None;
         self.memory.at_a_loss_since = None;
+        self.memory.stays = None;
         let things = self.memory.things.values_mut();
         for item in things.filter(|thing| thing.what == Use::Take) {
             item.is_tried = false;
@@ -280,7 +281,7 @@ impl Navigator {
             });
             return Step::Go(UserCmd::default());
         }
-        if self.memory.goes_back(&mut self.journey) {
+        if self.memory.goes_back(&mut self.journey) || self.memory.goes_in(goal) {
             return Step::Go(UserCmd::default());
         }
         let now = level.world.time();
@@ -307,8 +308,13 @@ impl Navigator {
             Goal::Place(_) if self.waits(now) => return Step::Go(me.stops(level.areas)),
             Goal::Place(_) | Goal::Anywhere => return Step::NoWay,
         }
+        let scene = level.scene(self.journey.things());
+        let is_hemmed_in = !me.swims && self.memory.is_hemmed_in(&scene.points_over(here), now);
         if let Some(command) = self.journey.breaks_out(&level, &me) {
             return Step::Go(command);
+        }
+        if is_hemmed_in {
+            return Step::NoWay;
         }
         if self.memory.try_again(&mut self.journey, level.world.time()) {
             return Step::Go(UserCmd::default());

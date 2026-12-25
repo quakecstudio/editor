@@ -130,6 +130,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   start. Something may hold it up (NAV-3.10) no more than 32 units from the start, as a shut door
   that the floor runs under. It then makes the move from where it is.
   A player whose slide would take it past the start in its next command is at the start already.
+  One that is to walk or fall does not turn back for a start that it has gone by, no more than 32 units
+  from it.
 
 - **NAV-3.8** A swimmer goes straight to its move's end, and swims up or down until it is within 2 units
   of the end's height. One that climbs out swims up with the jump held until it is out, as id's
@@ -359,11 +361,14 @@ can find one.
   into one.
   A player on its way to a point goes over them too, but not within 10 seconds after a thing set off:
   that may be about to let it by.
-- **NAV-6.7** With nothing left, the player uses each thing again, as what a thing does may depend on the
-  time. It does not do so with an item. It goes once into each thing that it knows to send it to a place,
-  as it has tried that only in a copy of the game (NAV-6.10): what it touches on the way in may open a
-  door. It has no way out in any of these cases:
+- **NAV-6.7** Before it goes over the parts of the floors, the player goes once into each thing that it
+  knows to send it to a place. It has tried that only in a copy of the game (NAV-6.10), and what it
+  touches on the way in may open a door. With nothing left, it uses each thing again, as what a thing
+  does may depend on the time. It does not do so with an item. It has no way out in any of these cases:
   - it knows no such thing;
+  - it has used them again, and has come no further than 32 units from where it was for 30 seconds, on a
+    floor that goes no more than 64 units from there: it is under a crusher that can neither kill it nor
+    pass it;
   - it is at no place, and has come to none for two minutes (NAV-4.6);
   - it has used them again for two minutes, and since then has seen no new place and had nothing work that
     had not worked before.
@@ -595,6 +600,7 @@ of these:
 | `navigator::SHOOTS` | `6.0` | chosen | How long, in seconds, it shoots at a thing |
 | `things::FL_CLIENT` | `8.0` | the game: `server.h` | `FL_CLIENT` and `FL_MONSTER` |
 | `things::FL_MONSTER` | `32.0` | the game: `server.h` | as the one above |
+| `memory::HEMMED_IN` | `30.0` | chosen | How long it does so on a floor that is no more than the spot where it stays, in seconds |
 | `memory::AT_A_LOSS` | `120.0` | chosen | How long a player goes on trying what it has tried when it learns nothing by that, in seconds |
 | `memory::COMES_BACK` | `10.0` | chosen | How long after a thing set off a player waits for it to open a way, in seconds (NAV-6.18) |
 | `memory::FURTHER_IN` | `32.0` | worked out from: a player's width, 32 | How much further on than where a player was as a thing set off it goes to set that off again (NAV-6.13) |
