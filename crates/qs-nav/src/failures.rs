@@ -199,10 +199,24 @@ impl Failures {
         failed.any(|failed| failed.until > now && !failed.is_given_up())
     }
 
-    /// Has the moves that `thing` stopped before `opened` in routes again, given up or not.
+    /// Has the moves that `thing` stopped before `opened`, and that are not given up, in routes again.
     pub(crate) fn lets_by(&mut self, thing: EdictNumber, opened: f64) {
+        self.let_in(
+            |failed| !failed.is_given_up() && failed.last < opened && failed.is_by(thing),
+            opened,
+        );
+    }
+
+    /// Has the moves that `thing` stopped in routes again, those given up too, as the player itself has set
+    /// it off at `opened`. One that goes to and fro by itself would have them back for ever.
+    pub(crate) fn moved_by_use(&mut self, thing: EdictNumber, opened: f64) {
+        self.let_in(|failed| failed.last < opened && failed.is_by(thing), opened);
+    }
+
+    /// Has the moves that `is_let_in` says in routes again from `opened` on.
+    fn let_in(&mut self, is_let_in: impl Fn(&Failed) -> bool, opened: f64) {
         for failed in self.moves.values_mut() {
-            if failed.last < opened && failed.is_by(thing) {
+            if is_let_in(failed) {
                 failed.until = failed.until.min(opened);
                 self.to.remove(&failed.to);
             }
@@ -346,7 +360,7 @@ mod tests {
     }
 
     // spec NAV-4.3, NAV-6.13: a move given up is in routes again once what stopped it is found to move, or
-    // sets off again; when it fails then it is given up at once
+    // the player sets it off again, and not when it sets off by itself; when it fails then it is given up at once
     #[test]
     fn a_move_is_taken_up_when_what_stopped_it_moves() {
         let mut failures = Failures::default();
@@ -361,11 +375,13 @@ mod tests {
         for now in [1.0, 20.0, 40.0] {
             fail(&mut failures, now);
         }
-        failures.lets_by(EdictNumber::new(5), 30.0);
-        failures.lets_by(EdictNumber::new(6), 50.0);
+        failures.moved_by_use(EdictNumber::new(5), 30.0);
+        failures.moved_by_use(EdictNumber::new(6), 50.0);
+        // It set off by itself, as a platform that goes to and fro.
+        failures.lets_by(EdictNumber::new(5), 50.0);
         failures.may_pass(EdictNumber::new(6));
         assert!(failures.keep_out(MoveId::numbered(3), 1000.0));
-        failures.lets_by(EdictNumber::new(5), 50.0);
+        failures.moved_by_use(EdictNumber::new(5), 50.0);
         assert!(!failures.keep_out(MoveId::numbered(3), 50.0));
         fail(&mut failures, 51.0);
         assert!(failures.keep_out(MoveId::numbered(3), 1000.0));

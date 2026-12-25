@@ -268,9 +268,16 @@ impl Journey {
         self.failed.stopped_by(now)
     }
 
-    /// Has the moves that `thing` stopped in its routes again, as the player has opened it at `opened`.
+    /// Has the moves that `thing` stopped, and that are not given up, in its routes again, as that set off at
+    /// `opened`.
     pub(crate) fn lets_by(&mut self, thing: EdictNumber, opened: f64) {
         self.failed.lets_by(thing, opened);
+    }
+
+    /// Has the moves that `thing` stopped in its routes again, given up or not, as the player has set it off
+    /// at `opened` by what it used.
+    pub(crate) fn moved_by_use(&mut self, thing: EdictNumber, opened: f64) {
+        self.failed.moved_by_use(thing, opened);
     }
 
     /// Has all the moves that `thing` stopped in its routes again, given up or not, as the player has found

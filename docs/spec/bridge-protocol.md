@@ -122,7 +122,7 @@ is required."
   `major` is its own and answers with its own version; a different `major` is answered with `-32001`
   (incompatible version) and the host closes the connection. A client reading a higher `minor` than
   it knows proceeds; it ignores what it does not know (BRIDGE-6). This document describes version
-  `2.3`. The versions are:
+  `3.0`. The versions are:
   - `1.1` added `window/place` (BRIDGE-6.3).
   - `1.2` spawns an entity in play as at the map's load (BRIDGE-4.12).
   - `1.3` added `map/swap` (BRIDGE-4.14).
@@ -136,7 +136,8 @@ is required."
   - `2.1` added the digest's `sounds` (AGPLAY-2.16) and the `sound` condition and walk end
     (AGPLAY-3.11, AGPLAY-4.20).
   - `2.2` gave `goto` its `foes` (AGPLAY-4.24).
-  - `2.3` added `find_exit` (AGPLAY-6).
+  - `3.0` added `find_exit` (AGPLAY-6), and took `wading` from `goto` (AGPLAY-4.29) and `stuck` from
+    the ends of its walk (AGPLAY-4.28). So a `2` client, which may ask for them, is refused.
 
 ## BRIDGE-3 Events
 

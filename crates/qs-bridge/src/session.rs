@@ -14,7 +14,7 @@ use crate::message::{ErrorCode, Id, Message, RpcError};
 use crate::schemas::SCHEMAS;
 
 /// The protocol version this crate speaks, `major.minor` (BRIDGE-2.25).
-pub const BRIDGE_PROTOCOL_VERSION: (u32, u32) = (2, 3);
+pub const BRIDGE_PROTOCOL_VERSION: (u32, u32) = (3, 0);
 
 /// Every command, and whether a capability flags it (BRIDGE-2.24, BRIDGE-4.9).
 pub(crate) const BRIDGE_COMMANDS: [(&str, bool); 27] = [

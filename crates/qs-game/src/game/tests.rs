@@ -223,7 +223,7 @@ pub(crate) fn game_with(entities: &str) -> (Game, Session) {
     let init = request(
         0,
         "initialize",
-        &json!({ "protocolVersion": "2.0", "client": { "name": "test" } }),
+        &json!({ "protocolVersion": "3.0", "client": { "name": "test" } }),
     );
     session.handle(&mut game, init);
     game.take_events();
@@ -305,7 +305,7 @@ fn the_game_offers_its_commands() {
         request(
             5,
             "initialize",
-            &json!({ "protocolVersion": "2.0", "client": { "name": "again" } }),
+            &json!({ "protocolVersion": "3.0", "client": { "name": "again" } }),
         ),
     );
     drop(reply);
@@ -315,7 +315,7 @@ fn the_game_offers_its_commands() {
         request(
             1,
             "initialize",
-            &json!({ "protocolVersion": "2.0", "client": { "name": "test" } }),
+            &json!({ "protocolVersion": "3.0", "client": { "name": "test" } }),
         ),
     );
     let Some(Message::Response {
@@ -1889,7 +1889,7 @@ fn a_breakpoint_in_a_spawn_function_stops_the_next_level() {
     let init = request(
         0,
         "initialize",
-        &json!({ "protocolVersion": "2.0", "client": { "name": "test" } }),
+        &json!({ "protocolVersion": "3.0", "client": { "name": "test" } }),
     );
     next_session.handle(&mut next, init);
     call(&mut next, &mut next_session, "resume", &json!({})).unwrap();
@@ -2370,7 +2370,7 @@ fn a_swap_puts_the_bots_in_the_new_map() {
     let init = request(
         0,
         "initialize",
-        &json!({ "protocolVersion": "2.0", "client": { "name": "test" } }),
+        &json!({ "protocolVersion": "3.0", "client": { "name": "test" } }),
     );
     session.handle(&mut game, init);
     call(

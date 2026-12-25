@@ -57,7 +57,7 @@ Quake III is read at `id-Software/Quake-III-Arena@dbe4ddb10315479fc00086f08e25d9
 
 ## Decision
 
-The recommendation is A, in these parts:
+Option A, in these parts:
 
 - **What can be moved through** is the level's areas and the moves between them. A move that is not
   plain walking is kept only once it was made in a copy of the running game.

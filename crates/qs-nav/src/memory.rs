@@ -418,7 +418,12 @@ impl Memory {
                 if learns_opener(&mut self.moved_by, thing, used, at) {
                     journey.may_pass(thing);
                 }
-                journey.lets_by(thing, at);
+                let moves_it = self.moved_by.get(&thing);
+                if moves_it.is_some_and(|by| by.used.edict == used.edict) {
+                    journey.moved_by_use(thing, at);
+                } else {
+                    journey.lets_by(thing, at);
+                }
             }
         }
         let scene = level.scene(journey.things());
