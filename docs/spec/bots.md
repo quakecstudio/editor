@@ -588,11 +588,12 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
 
   A place that leads only into a trap is not told apart from it. One part of a pool of lava is not told
   apart from another that is a trap. That a player gets out of one part does not say that it gets out of
-  another. A point on the way where the level killed the player does not stand for the pits beside it. When
-  something stands at the middle of the place, the player is put at another point of it. A game that asks
-  for its level again while the player is in the place has trapped it. The time that each such player plays
-  counts toward the time to play. The place has not been settled when no point of it has room for a player,
-  or when the player still looks after 60 seconds.
+  another. The places of the way itself are not looked at. A point on the way where the level killed the
+  player does not stand for the pits beside it. When something stands at the middle of the place, the
+  player is put at another point of it. A game that asks for its level again while the player is in the
+  place has trapped it. The time that each such player plays counts toward the time to play. The place
+  has not been settled when no point of it has room for a player, or when the player still looks after
+  60 seconds.
 - **BOT-12.9** The playthrough says which of the edicts it was asked for a player cannot come to. An edict
   that the player has come to is not such a one. Nor is one that it would touch from a place to which moves
   lead from its way, though a door may stand between. For the rest the game goes back to a second or two

@@ -62,6 +62,8 @@ pub(super) struct Pits<'a> {
     back: Links,
     /// The links between two places of one deadly pool, both ways.
     pool: Links,
+    /// The places of the way.
+    way: BTreeSet<PlaceId>,
     /// The places that moves lead to from the way.
     reached: BTreeSet<PlaceId>,
     /// The places that moves lead from to the way, none of them deadly.
@@ -94,6 +96,7 @@ impl<'a> Pits<'a> {
             areas,
             reached: on.all_along(run.way.clone()),
             safe: back_to(areas, &back, run.way.clone()),
+            way: run.way.clone(),
             moves,
             on,
             back,
@@ -117,11 +120,13 @@ impl<'a> Pits<'a> {
         dangers: &mut Dangers,
     ) -> Result<Seen, PlayError> {
         let middles: BTreeMap<PlaceId, Vec3> = self.areas.middles().collect();
-        let mut left: BTreeSet<PlaceId> = self.reached.difference(&self.safe).copied().collect();
+        let is_beside = |place: &PlaceId| !self.safe.contains(place) && !self.way.contains(place);
+        let reached = self.reached.iter().copied();
+        let mut left: BTreeSet<PlaceId> = reached.filter(is_beside).collect();
         // A player that died in a place on the way has said nothing of the pits beside it.
         let known = dangers.traps.iter();
         let known = known.filter_map(|&at| self.areas.place_at(at));
-        for place in known.filter(|place| !self.safe.contains(place)) {
+        for place in known.filter(is_beside) {
             self.leaves_out(&mut left, &self.pit_of(place));
         }
         // One place of each pit, with how many the pit has. The places that lead to each other have one
@@ -138,6 +143,8 @@ impl<'a> Pits<'a> {
             pits.insert((pit.len(), place));
         }
         let mut seen = Seen::All;
+        // Where the game stopped on the way in, until another way into the same pit is found.
+        let mut unentered: BTreeSet<PlaceId> = BTreeSet::new();
         while let Some((size, place)) = pits.pop_first() {
             // Each place is tried once.
             if !left.remove(&place) {
@@ -159,23 +166,26 @@ impl<'a> Pits<'a> {
                 Tried::Trapped => match self.lead_in(play, world, place, &pit) {
                     LeadIn::Made => {
                         dangers.traps.push(at);
+                        unentered.retain(|place| !pit.contains(place));
                         self.leaves_out(&mut left, &pit);
                     }
                     // Where the game would go on, a player may get in.
                     LeadIn::Stops(at) => {
                         let message = STOPS_ON_THE_WAY.to_owned();
                         dangers.stops_at(GameStop { at, message });
-                        seen = Seen::Part;
+                        unentered.insert(place);
                     }
                     LeadIn::None => {}
                 },
                 Tried::Stopped(stop) => {
                     match self.lead_in(play, world, place, &pit) {
-                        LeadIn::Made | LeadIn::Stops(_) => dangers.stops_at(stop),
+                        // What leads there may be a trap all the same.
+                        LeadIn::Made | LeadIn::Stops(_) => {
+                            dangers.stops_at(stop);
+                            left.retain(|place| !pit.contains(place));
+                        }
                         LeadIn::None => {}
                     }
-                    // What leads there may be a trap all the same.
-                    left.retain(|place| !pit.contains(place));
                 }
                 Tried::Unsettled => {
                     seen = Seen::Part;
@@ -188,7 +198,11 @@ impl<'a> Pits<'a> {
                 pits.insert((size, other));
             }
         }
-        Ok(seen)
+        Ok(if unentered.is_empty() {
+            seen
+        } else {
+            Seen::Part
+        })
     }
 
     /// The places that moves lead to from `place`, with the whole of each deadly pool among them.
