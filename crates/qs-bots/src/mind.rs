@@ -907,7 +907,7 @@ fn is_close(me: &Body, foe: &Body) -> bool {
 
 /// `FL_CLIENT` and `FL_MONSTER` (`defs.qc`).
 const FL_CLIENT: u32 = 8;
-const FL_MONSTER: u32 = 32;
+pub(crate) const FL_MONSTER: u32 = 32;
 
 /// Whether `body`'s `flags` hold `flag`.
 pub(crate) fn has_flag(body: &Body, flag: u32) -> bool {

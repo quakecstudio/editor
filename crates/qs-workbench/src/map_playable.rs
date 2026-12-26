@@ -37,7 +37,7 @@ const MOST_PLAYED: f64 = 1800.0;
 const EXIT: &str = "trigger_changelevel";
 
 /// The issue of a place that a player cannot leave.
-const TRAP: &str = "a player finds no way out of the level from here";
+const TRAP: &str = "a player dies here, or finds no way out of the level";
 
 /// The issue of a map whose exit is not reached.
 const NO_EXIT: &str = "no exit (trigger_changelevel) is reached from the player start: the \
@@ -130,7 +130,7 @@ pub struct Playability {
     pub seen: SeenLevel,
     /// Each key, weapon, item and secret that a player cannot come to, once all is settled.
     pub unreached: Vec<Unreached>,
-    /// Each point that a player comes to and finds no way out of the level from.
+    /// Each point that a player comes to and dies at, or finds no way out of the level from.
     pub traps: Vec<Vec3>,
     /// How long the player played, in seconds of the game.
     pub seconds: f64,
@@ -465,9 +465,10 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayability {
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Checks quickly that the open map can be finished: a player plays \
         it from the player start to its exit, with the project's own QuakeC compiled in memory, so \
-        it needs the keys, buttons and triggers that your code asks for. The player cannot die. \
+        it needs the keys, buttons and triggers that your code asks for. Lava, slime and other harm \
+        in the level can kill the player, and monsters cannot. \
         Answers whether it reached an exit, or was still looking after 30 minutes of the game. It \
-        also answers each trap beside its way, a place that a player gets into and not out of, and \
+        also answers each trap, a place that a player gets into and dies in or does not get out of, and \
         each key, weapon, item and secret that a player cannot come to. Its findings join \
         map.issues until the map changes. With answer \"later\" it answers null at once and plays \
         on its own thread; map.playability_found gives the answer.";

@@ -13,10 +13,13 @@ use std::collections::BTreeSet;
 use qc_progs::Progs;
 use qs_bsp::Bsp;
 use qs_nav::{Level, PlaceId, has_left_level};
-use qs_sim::{BotSkill, ClientId, EdictNumber, HostCommand, World, WorldError};
+use qs_sim::{
+    Body, BotSkill, ClientId, EdictNumber, EditError, HostCommand, QcValue, World, WorldError,
+    collision::Solid,
+};
 use qs_units::Vec3;
 
-use crate::mind::{has_flag, standing};
+use crate::mind::{FL_MONSTER, has_flag, standing};
 use crate::{BotError, Bots, Mind, Purpose};
 use pits::Pits;
 
@@ -30,6 +33,12 @@ const ASKS_AGAIN: f64 = 1.0;
 const KEPT_EVERY: f64 = 1.0;
 /// How near a point where it was trapped before a player is trapped there again: a player's width.
 const SAME_TRAP: f32 = 32.0;
+
+/// How near a trigger is, in units, that a player may touch in the next frame: `sv_maxvelocity`'s 2000 a
+/// second go 28 in it.
+const NEXT_FRAME: f32 = 28.0;
+/// How often a player may die, or go out of the level by chance, and begin again.
+const MOST_LIVES: u8 = 10;
 
 /// How a playthrough ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +60,16 @@ pub enum Seen {
     Part,
 }
 
+impl Seen {
+    /// What two parts of the check have settled together.
+    const fn and(self, other: Self) -> Self {
+        match self {
+            Self::All => other,
+            Self::Part => Self::Part,
+        }
+    }
+}
+
 /// Why a level was not played.
 #[derive(Debug)]
 pub enum PlayError {
@@ -58,6 +77,8 @@ pub enum PlayError {
     Bot(BotError),
     /// The game stopped.
     World(WorldError),
+    /// The game refused a change to one of its edicts.
+    Edit(EditError),
     /// The game has no free place for a player.
     Full,
 }
@@ -67,6 +88,7 @@ impl core::fmt::Display for PlayError {
         match self {
             Self::Bot(why) => why.fmt(f),
             Self::World(why) => why.fmt(f),
+            Self::Edit(why) => why.fmt(f),
             Self::Full => f.write_str("the game has no free place for a player"),
         }
     }
@@ -81,11 +103,11 @@ pub struct Playthrough {
     pub ending: Ending,
     /// How much of the level it has settled.
     pub seen: Seen,
-    /// How long it was, in seconds of the game.
+    /// How long it was to that end, in seconds of the game.
     pub seconds: f64,
     /// The edicts sought that the player cannot come to, once each has been settled.
     pub missed: Vec<EdictNumber>,
-    /// Each point that a player comes to and finds no way out of the level from.
+    /// Each point that a player comes to and dies at, or finds no way out of the level from.
     pub traps: Vec<Vec3>,
 }
 
@@ -117,42 +139,40 @@ impl Playthrough {
             begun,
             goes_on,
         };
-        let mut run = Run::new(&play);
+        let mut run = Run::from(&play, play.begun.clone());
         let mut traps = Vec::new();
         let ending = run.leaves(&play, &mut traps)?;
-        let mut played = Self {
-            ending,
-            seen: Seen::Part,
-            seconds: run.seconds(),
-            missed: Vec::new(),
-            traps,
-        };
+        let seconds = run.seconds();
         let mut missing = run.missing(&play, sought);
-        match ending {
-            Ending::OutOfTime => return Ok(played),
-            Ending::NoWayOut => {}
+        let mut seen = match ending {
+            Ending::OutOfTime => Seen::Part,
+            Ending::NoWayOut => Seen::All,
             Ending::Left => {
                 run.goes_back();
-                let Some(areas) = play.bots.areas() else {
-                    return Ok(played);
-                };
-                let pits = Pits::beside(&run.way, areas, &run.world.motion());
-                missing.retain(|&edict| !run.may_touch(&play, &pits, edict));
-                let (found, seen) = pits.traps(&play, &run)?;
-                played.traps.extend(found);
-                played.seen = seen;
+                if let Some(areas) = play.bots.areas() {
+                    let mut pits = Pits::beside(&run, areas);
+                    missing.retain(|&edict| !run.may_touch(&play, &pits, edict));
+                    let seen = pits.traps(&play, &run.world, &mut traps)?;
+                    run.has_played(pits.seconds);
+                    seen
+                } else {
+                    Seen::Part
+                }
             }
+        };
+        if ending != Ending::OutOfTime && !missing.is_empty() {
+            seen = seen.and(run.comes_to(&play, &mut missing)?);
         }
-        if !missing.is_empty() {
-            played.seen = run.comes_to(&play, &mut missing)?;
-            played.seconds = run.seconds();
-        } else if ending == Ending::NoWayOut {
-            played.seen = Seen::All;
+        if seen == Seen::Part {
+            missing.clear();
         }
-        if played.seen == Seen::All {
-            played.missed = missing;
-        }
-        Ok(played)
+        Ok(Self {
+            ending,
+            seen,
+            seconds,
+            missed: missing,
+            traps,
+        })
     }
 }
 
@@ -168,6 +188,16 @@ struct Play<'a> {
     goes_on: &'a dyn Fn(f64) -> bool,
 }
 
+impl Play<'_> {
+    /// The player in the game `world`, `None` when it is not in it.
+    fn player(&self, world: &World) -> Option<Body> {
+        let bodies = world.bodies(self.progs);
+        bodies
+            .into_iter()
+            .find(|body| body.number == self.id.edict())
+    }
+}
+
 /// What came of a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Frame {
@@ -175,6 +205,17 @@ enum Frame {
     InLevel,
     /// The player has left it.
     Left,
+    /// The level has killed the player.
+    Died,
+}
+
+/// What the player is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Meets {
+    /// A liquid, or a trigger that it touches or may touch in the next frame, which may harm it.
+    Harmful,
+    /// Neither.
+    Nothing,
 }
 
 /// A game and the mind of the player in it, at one moment.
@@ -188,7 +229,7 @@ struct Kept {
 struct Run {
     world: World,
     mind: Mind,
-    /// The places that the player has been at.
+    /// The places that the player has been at since the level began.
     way: BTreeSet<PlaceId>,
     /// The edicts whose boxes the player's met, and those that the game removed as it played.
     met: BTreeSet<EdictNumber>,
@@ -203,11 +244,6 @@ struct Run {
 }
 
 impl Run {
-    /// A player that comes into the level.
-    fn new(play: &Play<'_>) -> Self {
-        Self::from(play, play.begun.clone())
-    }
-
     /// A player that knows nothing of the level, in the game `world`.
     fn from(play: &Play<'_>, world: World) -> Self {
         let mind = Mind::new(play.id, BotSkill::Hard, crate::DEFAULT_SEED);
@@ -240,49 +276,123 @@ impl Run {
         self.mind = mind;
     }
 
+    /// Counts `seconds` as played.
+    fn has_played(&mut self, seconds: f64) {
+        self.began = self.world.time() - seconds;
+    }
+
+    /// The level begins again as it was at first, and the player with it, which still knows what it
+    /// has seen (BOT-12.6). What the game removed is there again, so the player has come to that. The
+    /// way that it went is no way out.
+    fn begins_again(&mut self, play: &Play<'_>) {
+        let there: BTreeSet<usize> = self.numbers(play).collect();
+        let bodies = play.begun.bodies(play.progs);
+        let removed = bodies.iter().filter(|body| !there.contains(&body.number));
+        self.met
+            .extend(removed.map(|body| EdictNumber::new(body.number)));
+        let now = self.world.time();
+        self.world = play.begun.clone();
+        self.world.set_time(now);
+        self.mind.level_begins_again();
+        self.way.clear();
+        self.asked_at = f64::NEG_INFINITY;
+        self.kept = self.now();
+        self.kept_before = self.now();
+    }
+
+    /// The numbers of the edicts in the game.
+    fn numbers(&self, play: &Play<'_>) -> impl Iterator<Item = usize> {
+        let bodies = self.world.bodies(play.progs);
+        bodies.into_iter().map(|body| body.number)
+    }
+
+    /// The game and the player's mind as they are.
+    fn now(&self) -> Kept {
+        Kept {
+            world: self.world.clone(),
+            mind: self.mind.clone(),
+        }
+    }
+
+    /// Notes in `stuck` that the player has no way on from where it stands, and says whether it had
+    /// none there before.
+    fn is_stuck_again(&self, play: &Play<'_>, stuck: &mut Vec<Vec3>) -> bool {
+        let at = self.stands_at(play);
+        let is_again = stuck.iter().any(|&was| (was - at).length() < SAME_TRAP);
+        stuck.push(at);
+        is_again
+    }
+
     /// Goes for the way out until it has left the level, has no way out, or the time is over. Adds
-    /// each point where it was trapped to `traps` (BOT-12.3).
+    /// each point where it was trapped or died to `traps` (BOT-12.10).
     fn leaves(&mut self, play: &Play<'_>, traps: &mut Vec<Vec3>) -> Result<Ending, PlayError> {
+        let mut stuck = Vec::new();
+        let mut lives = MOST_LIVES;
         while (play.goes_on)(self.seconds()) {
             if self.world.time() - self.kept.world.time() > KEPT_EVERY {
-                let now = Kept {
-                    world: self.world.clone(),
-                    mind: self.mind.clone(),
-                };
+                let now = self.now();
                 self.kept_before = std::mem::replace(&mut self.kept, now);
             }
-            if self.frame(play)? == Frame::Left {
-                return Ok(Ending::Left);
-            }
-            if self.mind.has_no_way_on() {
-                let at = self.stands_at(play).unwrap_or_default();
-                if traps.iter().any(|&trap| (trap - at).length() < SAME_TRAP) {
-                    return Ok(Ending::NoWayOut);
+            let is_over = match self.frame(play)? {
+                Frame::Left => return Ok(Ending::Left),
+                Frame::Died => {
+                    lives = lives.saturating_sub(1);
+                    lives == 0
                 }
+                Frame::InLevel if self.mind.has_no_way_on() => {
+                    self.is_stuck_again(play, &mut stuck)
+                }
+                Frame::InLevel => continue,
+            };
+            let at = self.stands_at(play);
+            if !traps.iter().any(|&was| (was - at).length() < SAME_TRAP) {
                 traps.push(at);
-                self.world.client_command(play.id, "kill");
             }
+            if is_over {
+                return Ok(Ending::NoWayOut);
+            }
+            self.begins_again(play);
         }
         Ok(Ending::OutOfTime)
     }
 
     /// Goes all over the level until it has come to each of `missing`, which are left out as it
-    /// does (BOT-12.9).
+    /// does. With no way on, dead or out of the level, it begins again (BOT-12.9).
     fn comes_to(
         &mut self,
         play: &Play<'_>,
         missing: &mut Vec<EdictNumber>,
     ) -> Result<Seen, PlayError> {
         self.mind.set_purpose(Purpose::SeeAll);
+        let mut stuck = Vec::new();
+        let (mut lives, mut left_by_chance) = (MOST_LIVES, 0_u8);
         while (play.goes_on)(self.seconds()) {
             let frame = self.frame(play)?;
             *missing = self.missing(play, missing);
-            if missing.is_empty() || self.mind.has_no_way_on() {
+            if missing.is_empty() {
                 return Ok(Seen::All);
             }
-            if frame == Frame::Left {
-                break;
+            match frame {
+                Frame::Left => {
+                    left_by_chance = left_by_chance.saturating_add(1);
+                    if left_by_chance == MOST_LIVES {
+                        break;
+                    }
+                }
+                Frame::Died => {
+                    lives = lives.saturating_sub(1);
+                    if lives == 0 {
+                        return Ok(Seen::All);
+                    }
+                }
+                Frame::InLevel if self.mind.has_no_way_on() => {
+                    if self.is_stuck_again(play, &mut stuck) {
+                        return Ok(Seen::All);
+                    }
+                }
+                Frame::InLevel => continue,
             }
+            self.begins_again(play);
         }
         Ok(Seen::Part)
     }
@@ -290,7 +400,7 @@ impl Run {
     /// Plays a frame of the game.
     fn frame(&mut self, play: &Play<'_>) -> Result<Frame, PlayError> {
         let (progs, id) = (play.progs, play.id);
-        self.looks_round(play);
+        let meets = self.looks_round(play);
         let command = play
             .bots
             .command(&mut self.mind, &mut self.world, progs, FRAME)
@@ -298,30 +408,78 @@ impl Run {
         if let Some(command) = command {
             self.world.set_command(id, command);
         }
+        let harm = match meets {
+            Meets::Harmful => self.harm(play)?,
+            Meets::Nothing => 0.0,
+        };
         self.world.frame(progs, FRAME).map_err(PlayError::World)?;
         // No one reads what the game sends or sounds.
         drop(self.world.take_messages(id));
         drop(self.world.take_sounds());
         let asked = self.world.take_host_command();
         if let Some(HostCommand::Restart(_)) = asked {
-            let now = self.world.time();
-            self.world = play.begun.clone();
-            self.world.set_time(now);
-            self.mind.level_begins_again();
+            self.begins_again(play);
         } else if has_left_level(&self.world, progs, id, asked.as_ref()) {
             return Ok(Frame::Left);
+        } else if harm > 0.0
+            && let Some(me) = play.player(&self.world)
+        {
+            let health = me.health - harm;
+            if health <= 0.0 {
+                return Ok(Frame::Died);
+            }
+            self.world
+                .set_field_value(progs, me.number, "health", &QcValue::Float(health))
+                .map_err(PlayError::Edit)?;
         }
         Ok(Frame::InLevel)
     }
 
+    /// The health that the level takes from the player in the next frame, all of it when the player
+    /// dies: what the game does in a copy where the player is not in `god`, and no foe nor missile is
+    /// there (BOT-12.11).
+    fn harm(&self, play: &Play<'_>) -> Result<f32, PlayError> {
+        let Some(before) = play.player(&self.world) else {
+            return Ok(0.0);
+        };
+        let mut world = self.world.copy_to_try();
+        for body in world.bodies(play.progs) {
+            let flies = match Solid::from_float(body.solid) {
+                Solid::BBox | Solid::SlideBox => !body.velocity.is_zero(),
+                Solid::Not | Solid::Trigger | Solid::Bsp | Solid::Other(_) => false,
+            };
+            if body.number != before.number && (flies || has_flag(&body, FL_MONSTER)) {
+                world
+                    .remove_entity(play.progs, body.number)
+                    .map_err(PlayError::Edit)?;
+            }
+        }
+        if has_flag(&before, FL_GODMODE) {
+            world.client_command(play.id, "god");
+        }
+        world.frame(play.progs, FRAME).map_err(PlayError::World)?;
+        let after = play.player(&world);
+        let alive = after.filter(|me| me.health > 0.0 && me.deadflag <= 0.0);
+        Ok(alive.map_or(before.health, |me| (before.health - me.health).max(0.0)))
+    }
+
     /// Notes where the player is and what it meets there, and has it ask for `god` when it is not in
-    /// it: a foe that kills the player says nothing of the level (BOT-12.2).
-    fn looks_round(&mut self, play: &Play<'_>) {
+    /// it: a foe that kills the player says nothing of the level (BOT-12.2). Says whether what it
+    /// meets may harm it.
+    fn looks_round(&mut self, play: &Play<'_>) -> Meets {
         let bodies = self.world.bodies(play.progs);
         let Some(me) = bodies.iter().find(|body| body.number == play.id.edict()) else {
-            return;
+            return Meets::Nothing;
         };
         let met = bodies.iter().filter(|body| body.abs.touches(me.abs));
+        let near = me.abs.grown(Vec3::splat(NEXT_FRAME));
+        let is_trigger =
+            |body: &Body| Solid::from_float(body.solid) == Solid::Trigger && body.abs.touches(near);
+        let meets = if me.waterlevel > 0.0 || bodies.iter().any(is_trigger) {
+            Meets::Harmful
+        } else {
+            Meets::Nothing
+        };
         self.met
             .extend(met.map(|body| EdictNumber::new(body.number)));
         let areas = play.bots.areas();
@@ -331,19 +489,18 @@ impl Run {
             self.world.client_command(play.id, "god");
             self.asked_at = self.world.time();
         }
+        meets
     }
 
-    /// Where the player stands, `None` when there is none.
-    fn stands_at(&self, play: &Play<'_>) -> Option<Vec3> {
-        let bodies = self.world.bodies(play.progs);
-        let me = bodies.iter().find(|body| body.number == play.id.edict());
-        me.map(standing)
+    /// Where the player stands.
+    fn stands_at(&self, play: &Play<'_>) -> Vec3 {
+        play.player(&self.world).map_or_default(|me| standing(&me))
     }
 
     /// Those of `sought` that are in the game and that the player has not come to (BOT-12.4).
     fn missing(&self, play: &Play<'_>, sought: &[EdictNumber]) -> Vec<EdictNumber> {
-        let bodies = self.world.bodies(play.progs);
-        let is_there = |edict: EdictNumber| bodies.iter().any(|body| body.number == edict.index());
+        let there: BTreeSet<usize> = self.numbers(play).collect();
+        let is_there = |edict: EdictNumber| there.contains(&edict.index());
         let left = sought.iter().copied();
         left.filter(|&edict| !self.met.contains(&edict) && is_there(edict))
             .collect()
@@ -360,13 +517,12 @@ impl Run {
         };
         let bodies = self.world.bodies(play.progs);
         let body = bodies.iter().find(|body| body.number == edict.index());
-        let points = body
+        let places = body
             .zip(self.mind.navigator())
             .map(|(body, navigator)| navigator.touches(level, body.abs));
-        points
+        places
             .into_iter()
             .flatten()
-            .filter_map(|point| areas.place_at(point))
-            .any(|place| pits.is_reached(place))
+            .any(|(place, _)| pits.is_reached(place))
     }
 }

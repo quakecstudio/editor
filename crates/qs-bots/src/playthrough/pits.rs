@@ -6,15 +6,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use qs_nav::{Areas, Links, Move, MovingThings, Outcome, PlaceId, Scene};
-use qs_sim::{Motion, World};
+use qs_nav::{Areas, Harm, Links, Move, MovingThings, Outcome, PlaceId, Scene};
+use qs_sim::{STEP_HEIGHT, World};
 use qs_units::Vec3;
+
+use crate::mind::standing;
 
 use super::{Frame, Play, PlayError, Run, Seen};
 
 /// How long, in seconds, a player looks for the way out of a place that may be a trap.
 const LOOKS_FOR: f64 = 60.0;
 
+/// How far apart the points of a place are that a player is put at.
+const APART: f32 = 32.0;
 /// The angles that a player looks at when it is put in a place: straight along the x axis.
 const AHEAD: [f32; 3] = [0.0; 3];
 
@@ -22,9 +26,10 @@ const AHEAD: [f32; 3] = [0.0; 3];
 enum Tried {
     /// It came to these places, and from the last of them to the way or out of the level.
     GotOut(BTreeSet<PlaceId>),
+    /// It found no way out, or died.
     Trapped,
-    /// It was still looking when its time was over.
-    OutOfTime,
+    /// It was still looking when its time was over, or there was no room for it.
+    Unsettled,
 }
 
 /// The places that moves lead to from a player's way through a level, with those that lead back.
@@ -33,28 +38,44 @@ pub(super) struct Pits<'a> {
     moves: Arc<[Move]>,
     on: Links,
     back: Links,
+    /// The links between two places of one deadly pool, both ways.
+    pool: Links,
     /// The places that moves lead to from the way.
     reached: BTreeSet<PlaceId>,
     /// The places that moves lead from to the way.
     safe: BTreeSet<PlaceId>,
+    /// How long the level has been played, with each look round a place that may be a trap.
+    pub(super) seconds: f64,
 }
 
 impl<'a> Pits<'a> {
-    /// Those beside `way`, for a player that the level moves by `motion`.
-    pub(super) fn beside(way: &BTreeSet<PlaceId>, areas: &'a Areas, motion: &Motion) -> Self {
-        let moves = areas.moves_for(motion);
-        let (mut on, mut back) = (Links::default(), Links::default());
+    /// Those beside the way of `run`.
+    pub(super) fn beside(run: &Run, areas: &'a Areas) -> Self {
+        let moves = areas.moves_for(&run.world.motion());
+        let (mut on, mut back, mut pool) = <(Links, Links, Links)>::default();
         for mv in moves.iter() {
-            on.add(mv.from, mv.to);
-            back.add(mv.to, mv.from);
+            // No move leads on out of lava, as a player dies there.
+            match (areas.harm(mv.from), areas.harm(mv.to)) {
+                (Harm::Kills, Harm::Kills) => {
+                    pool.add(mv.from, mv.to);
+                    pool.add(mv.to, mv.from);
+                }
+                (Harm::Kills, Harm::None | Harm::Hurts) => {}
+                (Harm::None | Harm::Hurts, _) => {
+                    on.add(mv.from, mv.to);
+                    back.add(mv.to, mv.from);
+                }
+            }
         }
         Self {
             areas,
-            reached: on.all_along(way.clone()),
-            safe: back.all_along(way.clone()),
+            reached: on.all_along(run.way.clone()),
+            safe: back.all_along(run.way.clone()),
             moves,
             on,
             back,
+            pool,
+            seconds: run.seconds(),
         }
     }
 
@@ -63,65 +84,114 @@ impl<'a> Pits<'a> {
         self.reached.contains(&place)
     }
 
-    /// The traps in the game of `run`, a point of each, and whether each place that may be one has
-    /// been settled. A player is put in each such place, those that lead to the fewest others first.
-    /// The place is a trap when the player finds no way out, and a move made from outside it leads in.
+    /// Adds to `traps`, those known, a point of each other in the game `world`, and says whether each
+    /// place that may be one has been settled. A player is put in each such place, those that lead to
+    /// the fewest others first (BOT-12.8).
     pub(super) fn traps(
-        mut self,
+        &mut self,
         play: &Play<'_>,
-        run: &Run,
-    ) -> Result<(Vec<Vec3>, Seen), PlayError> {
+        world: &World,
+        traps: &mut Vec<Vec3>,
+    ) -> Result<Seen, PlayError> {
         let middles: BTreeMap<PlaceId, Vec3> = self.areas.middles().collect();
         let mut left: BTreeSet<PlaceId> = self.reached.difference(&self.safe).copied().collect();
-        let (mut traps, mut seen) = (Vec::new(), Seen::All);
+        for place in traps.iter().filter_map(|&at| self.areas.place_at(at)) {
+            self.leaves_out(&mut left, &self.pit_of(place));
+        }
+        let mut seen = Seen::All;
         loop {
-            let within = |&place: &PlaceId| (place, self.on.all_along(BTreeSet::from([place])));
+            let within = |&place: &PlaceId| (place, self.pit_of(place));
             let fewest = left.iter().map(within).min_by_key(|(_, pit)| pit.len());
             let Some((place, pit)) = fewest else {
                 break;
             };
             left.remove(&place);
-            if !(play.goes_on)(run.seconds()) {
-                return Ok((traps, Seen::Part));
+            if !(play.goes_on)(self.seconds) {
+                return Ok(Seen::Part);
             }
             let Some(&at) = middles.get(&place) else {
                 continue;
             };
-            match self.tries(play, &run.world, at)? {
+            match self.tries(play, world, place, at)? {
                 Tried::GotOut(been) => {
                     self.safe.extend(self.back.all_along(been));
                     left.retain(|place| !self.safe.contains(place));
                 }
-                Tried::Trapped if self.lead_in(play, &run.world, &pit) => {
+                Tried::Trapped if self.lead_in(play, world, &pit) => {
                     traps.push(at);
-                    // What leads to it only is the way into the same trap.
-                    let into = self.back.all_along(pit);
-                    left.retain(|place| !into.contains(place));
+                    self.leaves_out(&mut left, &pit);
                 }
                 Tried::Trapped => {}
-                Tried::OutOfTime => seen = Seen::Part,
+                Tried::Unsettled => {
+                    seen = Seen::Part;
+                    left.retain(|place| !pit.contains(place));
+                }
             }
         }
-        Ok((traps, seen))
+        Ok(seen)
     }
 
-    /// Puts a player that knows nothing of the level at `at` in a copy of `world`.
-    fn tries(&self, play: &Play<'_>, world: &World, at: Vec3) -> Result<Tried, PlayError> {
-        let mut world = world.clone();
-        if world.move_player(play.progs, at, AHEAD).is_err() {
-            return Ok(Tried::OutOfTime);
-        }
+    /// The places that moves lead to from `place`, with the whole of each deadly pool among them.
+    fn pit_of(&self, place: PlaceId) -> BTreeSet<PlaceId> {
+        let on = self.on.all_along(BTreeSet::from([place]));
+        self.pool.all_along(on)
+    }
+
+    /// Takes `pit`, a trap, from `left`, with what leads to it: that is the way into the same trap.
+    fn leaves_out(&self, left: &mut BTreeSet<PlaceId>, pit: &BTreeSet<PlaceId>) {
+        let into = self.back.all_along(pit.clone());
+        left.retain(|place| !into.contains(place));
+    }
+
+    /// Puts a player that knows nothing of the level at `place`, whose middle is `at`, in a copy of
+    /// `world`.
+    fn tries(
+        &mut self,
+        play: &Play<'_>,
+        world: &World,
+        place: PlaceId,
+        at: Vec3,
+    ) -> Result<Tried, PlayError> {
+        let Some(world) = self.with_player_in(play, world, place, at) else {
+            return Ok(Tried::Unsettled);
+        };
         let mut run = Run::from(play, world);
-        while run.seconds() < LOOKS_FOR {
+        let mut tried = Tried::Unsettled;
+        while run.seconds() < LOOKS_FOR && (play.goes_on)(self.seconds + run.seconds()) {
             let frame = run.frame(play)?;
             if frame == Frame::Left || run.way.iter().any(|place| self.safe.contains(place)) {
-                return Ok(Tried::GotOut(run.way));
+                tried = Tried::GotOut(std::mem::take(&mut run.way));
+                break;
             }
-            if run.mind.has_no_way_on() {
-                return Ok(Tried::Trapped);
+            if frame == Frame::Died || run.mind.has_no_way_on() {
+                tried = Tried::Trapped;
+                break;
             }
         }
-        Ok(Tried::OutOfTime)
+        self.seconds += run.seconds();
+        Ok(tried)
+    }
+
+    /// A copy of `world` with the player at `at`, the middle of `place`, or at another point of it
+    /// when something stands there; `None` when there is no room at any.
+    fn with_player_in(
+        &self,
+        play: &Play<'_>,
+        world: &World,
+        place: PlaceId,
+        at: Vec3,
+    ) -> Option<World> {
+        let me = play.player(world)?;
+        // Hexen II has a player's origin at its feet (NAV-3.1).
+        let raised = standing(&me).z() - me.origin.z();
+        let others = self.areas.points_over(place, APART);
+        let mut points = core::iter::once(at).chain(others);
+        points.find_map(|point| {
+            let origin = point.with_z(point.z() - raised);
+            let mut copy = world.clone();
+            let put = copy.place_player(play.progs, origin, AHEAD).ok()?;
+            ((put - origin).length() < STEP_HEIGHT).then_some(copy)
+        })
     }
 
     /// Whether a player in `world` makes a move into `pit` from outside it.

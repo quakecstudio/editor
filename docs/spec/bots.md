@@ -559,10 +559,10 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
 - **BOT-12.1** **Withdrawn** 2026-12-25: the bot went everywhere before it looked for the way out;
   replaced by BOT-12.7.
 - **BOT-12.2** The player is in `god`, so no foe ends the playthrough. A player that is not in it, as
-  after a death, asks for it again a second after it last asked.
-- **BOT-12.3** A player that looks for the way out and has none is trapped where it stands. The point is
-  noted. The player sends `kill`, begins again at the start and looks for the way out once more. When it
-  is trapped within 32 units of a point noted before, there is no way out.
+  after a death, asks for it again a second after it last asked. What the level itself does to the player
+  still counts (BOT-12.11).
+- **BOT-12.3** **Withdrawn** 2026-12-26: the player sent `kill` to begin again, which a mod need not
+  answer with its level as it was; replaced by BOT-12.10.
 - **BOT-12.4** A player has come to an edict when one of these holds:
   - the box of the edict, `absmin` to `absmax`, met the player's box;
   - the game removed the edict while the player played.
@@ -575,24 +575,42 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
   the way out from the first. It takes the keys and uses the buttons and triggers that it finds, as far
   as the way out needs them. The playthrough ends in one of these ways:
   - the player leaves the level;
-  - the player finds no way out (BOT-12.3);
+  - the player finds no way out (BOT-12.10);
   - the time to play is over.
 - **BOT-12.8** Once the player has left, the places beside its way are looked at for traps. A place may be
   one when the level's moves (NAV-2) lead there from where the player has been, and none lead back. In a
   copy of the game as it was a second or two before the player left, with all that the player had, a
-  player that knows nothing of the level is put in the place. The place is a trap when both of these
-  hold:
-  - that player finds no way out of the level, nor back to a place from which moves lead to the way;
+  player that knows nothing of the level is put in the place. No move counts that leads on out of lava.
+  The place is a trap when both of these hold:
+  - that player dies there (BOT-12.11), or finds no way out of the level, nor back to a place from which
+    moves lead to the way;
   - a move into the place, or into one that it leads on to, is made in the game from outside.
 
-  A place that leads only into a trap is not told apart from it. A player that still looks after 60
-  seconds has settled nothing.
+  A place that leads only into a trap is not told apart from it, nor one part of a pool of lava from
+  another. When something stands at the middle of the place, the player is put at another point of it. The
+  place has not been settled when no point has room, or when the player still looks after 60 seconds. The
+  time that each such player plays counts toward the time to play.
 - **BOT-12.9** The playthrough says which of the edicts it was asked for a player cannot come to. An edict
   that the player has come to is not such a one. Nor is one that it would touch from a place to which moves
   lead from its way, though a door may stand between. For the rest the game goes back to a second or two
-  before the player left, and the player goes everywhere (NAV-6.8) until it has come to each or has no
-  way on. A player that found no way out goes everywhere for each that it has not come to. The playthrough
-  also says whether it has settled every such edict and every place that may be a trap.
+  before the player left, and the player goes everywhere (NAV-6.8) until it has come to each. A player
+  that found no way out begins the level again (BOT-12.6) and goes everywhere for each that it has not
+  come to. In both cases a player with no way on, dead, or out of the level by chance, begins the level
+  again. It cannot come to the rest when it has no way on within 32 units of a point where it had none
+  before, or when the level has killed it ten times. The rest has not been settled when it has gone out
+  of the level ten times. The playthrough also says whether it has settled every such edict and every
+  place that may be a trap.
+- **BOT-12.10** A player that looks for the way out is trapped where it stands when it has no way on, or
+  when the level kills it. The point is noted as a trap. The level begins again, as in BOT-12.6, and the
+  player looks for the way out once more. There is no way out when one of these holds:
+  - it has no way on within 32 units of a point where it had none before;
+  - the level has killed it ten times.
+- **BOT-12.11** The level can kill the player, though it is in `god`: lava, slime, water that it drowns in
+  and a trigger that hurts take what they would take from a player in a game. In a frame where the player
+  is in a liquid, or within 28 units of a trigger, the frame is played first in a copy of the game. There
+  the player is not in `god`, and there is no monster and no missile. The health that the player loses in
+  the copy is taken from it in the game. It is dead when it has none left, or when `deadflag` is above 0
+  in the copy. What a door that shuts on the player, a fall or a trap's missile takes is not counted.
 
 ### Constants
 
@@ -601,9 +619,12 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
 | `FRAME` | 1/72 s | `Host_FilterTime`'s frame (BOT-12.7) |
 | `FL_GODMODE` | 64 | `WinQuake/server.h` (BOT-12.2) |
 | `ASKS_AGAIN` | 1 s | This design (BOT-12.2) |
-| `SAME_TRAP` | 32 units | This design: a player's width (BOT-12.3) |
+| `SAME_TRAP` | 32 units | This design: a player's width (BOT-12.9, BOT-12.10) |
 | `KEPT_EVERY` | 1 s | This design (BOT-12.8) |
 | `LOOKS_FOR` | 60 s | This design (BOT-12.8) |
+| `APART` | 32 units | This design: a player's width (BOT-12.8) |
+| `MOST_LIVES` | 10 | This design (BOT-12.9, BOT-12.10) |
+| `NEXT_FRAME` | 28 units | `sv_maxvelocity`, 2000 a second, for a frame (BOT-12.11) |
 | `LAST_SHOTS` | 5 | This design (BOT-6.5) |
 | `BLAST` | 160 | id's `T_RadiusDamage` of 120 (BOT-6.6) |
 | `H2_BLAST` | 140 | Hexen II's `T_RadiusDamage` of 100 (BOT-6.6) |

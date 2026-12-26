@@ -538,7 +538,7 @@ pub(crate) fn room(east: &[([f64; 2], f64)]) -> Vec<u8> {
     compiled(&room_map(east, None))
 }
 
-fn cuboid(min: [f64; 3], max: [f64; 3], texture: &str) -> Brush {
+pub(crate) fn cuboid(min: [f64; 3], max: [f64; 3], texture: &str) -> Brush {
     let surface = Surface {
         texture: texture.as_bytes().to_vec(),
         texdef: TexDef::Standard {

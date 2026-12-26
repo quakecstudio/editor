@@ -13,14 +13,23 @@ use std::rc::Rc;
 use qc_progs::Progs;
 use qs_bots::{Ending, Playthrough, Seen};
 use qs_bsp::{Bsp, BspLoader};
-use qs_map::{Entity, MapFile};
+use qs_map::{Brush, Entity, Item, MapFile};
 use qs_sim::{EdictNumber, LoadOptions, MapPlace, World};
 
-use crate::navigation::{GAME, compiled, put, room_map, shut_room};
+use crate::navigation::{GAME, compiled, cuboid, put, room_map, shut_room};
 use crate::shape_stairs::progs_of;
 
 /// The longest a level is played, in seconds.
 const MOST: f64 = 1200.0;
+
+/// Walls across a room from x -420 to -110, each with its south and north end, that make the way there
+/// wind.
+const WINDING: [(f64, [f64; 2]); 4] = [
+    (-120.0, [-60.0, 127.0]),
+    (-220.0, [-127.0, 60.0]),
+    (-320.0, [-60.0, 127.0]),
+    (-420.0, [-127.0, 60.0]),
+];
 
 /// The playthrough of `map` for at most `most` seconds, and the edicts of its last `last` entities.
 fn played(map: &MapFile, most: f64, last: usize) -> (Playthrough, Vec<EdictNumber>) {
@@ -46,6 +55,19 @@ fn played_in(game: &str, map: &MapFile, most: f64, last: usize) -> (Playthrough,
 /// Puts a key at `origin` in `map`.
 fn put_key(map: &mut MapFile, origin: &[u8]) {
     put_at(map, b"item_key", origin);
+}
+
+/// Adds `brush` to the world of `map`.
+fn put_in_world(map: &mut MapFile, brush: Brush) {
+    let world = map.entities.first_mut().unwrap();
+    world.items.push(Item::Brush(brush));
+}
+
+/// Has the player of `map` begin at `origin`.
+fn begin_at(map: &mut MapFile, origin: &[u8]) {
+    let is_start = |entity: &&mut Entity| entity.classname() == Some(b"info_player_start");
+    let start = map.entities.iter_mut().find(is_start).unwrap();
+    start.set(b"origin", origin).unwrap();
 }
 
 /// Puts a `classname` at `origin` in `map`.
@@ -81,24 +103,145 @@ fn a_level_is_played_to_its_exit() {
     assert_eq!(Some(found.missed.as_slice()), keys.get(1..), "{keys:?}");
 }
 
-// spec BOT-12.2: a player goes through what would kill it, as it is in `god`, and leaves behind it
-#[test]
-fn nothing_kills_the_player() {
-    let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
-    put(
-        &mut map,
-        b"trigger_sting",
-        [-100.0, -127.0, 0.0],
-        [-80.0, 127.0, 250.0],
-    );
+/// [`GAME`] with id's lava, which takes 10 times the player's `waterlevel` every fifth of a second
+/// (`client.qc`, `WaterMove`), a trigger that takes 30 once, and a monster that kills at any distance.
+fn game_that_harms() -> String {
+    let idle = "void() PlayerPostThink = {};";
+    assert!(GAME.contains(idle));
+    let burns = ".float burns_at;
+void(entity who, float much) harms = {
+    if (who.flags & 64) return;
+    who.health = who.health - much;
+};
+void() PlayerPostThink = {
+    if (self.watertype != -5 || !self.waterlevel || time < self.burns_at) return;
+    self.burns_at = time + 0.2;
+    harms(self, 10 * self.waterlevel);
+};";
+    format!(
+        "{}
+void() burns_once = {{ self.touch = does_nothing; harms(other, 30); }};
+void() trigger_burn = {{ becomes_trigger(burns_once); }};
+void() kills_all = {{
+    local entity who;
+    who = find(world, classname, \"player\");
+    harms(who, 1000);
+    self.nextthink = time + 0.1;
+}};
+void() monster_killer = {{ self.flags = 32; self.think = kills_all; self.nextthink = time + 1; }};",
+        GAME.replace(idle, burns)
+    )
+}
+
+/// A room with its way out at its far east end, `east` its floors from x 0.
+fn long_room(east: &[([f64; 2], f64)]) -> MapFile {
+    let mut map = room_map(east, None);
     put(
         &mut map,
         b"trigger_changelevel",
         [480.0, -120.0, 0.0],
         [510.0, 120.0, 100.0],
     );
-    let (found, _) = played(&map, MOST, 0);
+    map
+}
+
+/// Fills the pit of `map` with lava up to `top`, from x 0 to 448.
+fn put_lava(map: &mut MapFile, top: f64) {
+    let pool = cuboid([0.0, -128.0, -256.0], [448.0, 128.0, top], "*lava1");
+    put_in_world(map, pool);
+}
+
+// spec BOT-12.2: a monster that kills a player does not end the playthrough, though the player is in a
+// trigger as well
+#[test]
+fn a_foe_does_not_kill_the_player() {
+    let mut map = long_room(&[([0.0, 512.0], 0.0)]);
+    put_at(&mut map, b"monster_killer", b"300 100 24");
+    put(
+        &mut map,
+        b"trigger_burn",
+        [-500.0, -127.0, 0.0],
+        [400.0, 127.0, 250.0],
+    );
+    let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
     assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(found.traps, []);
+}
+
+// spec BOT-12.10, BOT-12.11: a level whose way out is behind nothing but lava cannot be finished: the
+// player dies in the lava, which is named
+#[test]
+fn a_level_across_lava_cannot_be_finished() {
+    let mut map = long_room(&[([448.0, 512.0], 0.0)]);
+    put_lava(&mut map, -16.0);
+    let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+    assert_eq!(found.ending, Ending::NoWayOut, "{found:?}");
+    assert!(
+        found.traps.iter().any(|at| (0.0..448.0).contains(&at.x())),
+        "{found:?}"
+    );
+}
+
+// spec BOT-12.10, BOT-12.11: nor can one whose way out is behind a trigger that kills
+#[test]
+fn a_level_across_a_deadly_trigger_cannot_be_finished() {
+    let mut map = long_room(&[([0.0, 512.0], 0.0)]);
+    put(
+        &mut map,
+        b"trigger_sting",
+        [-100.0, -127.0, 0.0],
+        [-80.0, 127.0, 250.0],
+    );
+    let (found, _) = played(&map, MOST, 0);
+    assert_eq!(found.ending, Ending::NoWayOut);
+    assert!(!found.traps.is_empty());
+}
+
+// spec BOT-12.11: what the level takes adds up: a player of 100 health goes through three triggers that
+// take 30 each, and dies at the fourth
+#[test]
+fn harm_adds_up_until_the_player_dies() {
+    for (burns, ending) in [(3, Ending::Left), (4, Ending::NoWayOut)] {
+        let mut map = long_room(&[([0.0, 512.0], 0.0)]);
+        for at in 0..burns {
+            let west = 60.0f64.mul_add(f64::from(at), -300.0);
+            put(
+                &mut map,
+                b"trigger_burn",
+                [west, -127.0, 0.0],
+                [west + 8.0, 127.0, 250.0],
+            );
+        }
+        let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+        assert_eq!(found.ending, ending, "{burns}: {found:?}");
+    }
+}
+
+// spec BOT-12.8, BOT-12.9, BOT-12.11: a key that only lava leads to is one that a player cannot come to.
+// The pit of lava is a trap when its rim is too high to climb out over before the player dies
+#[test]
+fn a_key_across_lava_is_missed() {
+    for (top, traps) in [(-100.0, 1), (-16.0, 0)] {
+        let mut map = room_map(&[([448.0, 512.0], 0.0)], None);
+        put_lava(&mut map, top);
+        // A winding way to the exit, so that the player has looked round before it leaves.
+        begin_at(&mut map, b"-60 100 32");
+        for (x, [south, north]) in WINDING {
+            let wall = cuboid([x, south, 0.0], [x + 10.0, north, 256.0], "rock");
+            put_in_world(&mut map, wall);
+        }
+        put(
+            &mut map,
+            b"trigger_changelevel",
+            [-511.0, -120.0, 0.0],
+            [-490.0, 120.0, 100.0],
+        );
+        put_key(&mut map, b"480 0 25");
+        let (found, keys) = played_in(&game_that_harms(), &map, MOST, 1);
+        assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+        assert_eq!(found.missed, keys, "{top}");
+        assert_eq!(found.traps.len(), traps, "{top}: {found:?}");
+    }
 }
 
 /// The room with a pit 200 deep for its east half, and the exit across its west end.
@@ -111,6 +254,18 @@ fn pit_room() -> MapFile {
         [-490.0, 120.0, 100.0],
     );
     map
+}
+
+/// Puts a lift that comes up out of the pit of [`pit_room`] in `map`, `across` from west to east.
+fn put_lift(map: &mut MapFile, [west, east]: [f64; 2]) {
+    put(
+        map,
+        b"func_lift",
+        [west, -127.0, -216.0],
+        [east, 127.0, -199.0],
+    );
+    let lift = map.entities.last_mut().unwrap();
+    lift.set(b"rises", b"0 0 199").unwrap();
 }
 
 // spec BOT-12.8: a player that goes straight to the exit does not fall into the pit beside its way, from
@@ -131,17 +286,111 @@ fn a_pit_with_no_way_out_is_a_trap() {
 #[test]
 fn a_pit_with_a_lift_is_no_trap() {
     let mut map = pit_room();
-    put(
-        &mut map,
-        b"func_lift",
-        [2.0, -127.0, -216.0],
-        [130.0, 127.0, -199.0],
-    );
-    let lift = map.entities.last_mut().unwrap();
-    lift.set(b"rises", b"0 0 199").unwrap();
+    put_lift(&mut map, [2.0, 130.0]);
     let (found, _) = played(&map, MOST, 0);
     assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
     assert_eq!(found.traps, []);
+}
+
+// spec BOT-12.8: with a thing over the middle of the pit's floor, a player is put beside it, and not in it
+#[test]
+fn a_lift_takes_a_player_out_past_what_stands_in_the_pit() {
+    let mut map = pit_room();
+    put(
+        &mut map,
+        b"func_wall",
+        [160.0, -90.0, -200.0],
+        [400.0, 90.0, -100.0],
+    );
+    put_lift(&mut map, [2.0, 130.0]);
+    let (found, _) = played(&map, MOST, 0);
+    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(found.traps, []);
+}
+
+// spec BOT-12.8, BOT-12.11: a pit that kills the player is a trap, though a lift leads out of it
+#[test]
+fn a_deadly_pit_is_a_trap() {
+    let mut map = pit_room();
+    put_lift(&mut map, [2.0, 130.0]);
+    put(
+        &mut map,
+        b"trigger_sting",
+        [1.0, -127.0, -200.0],
+        [511.0, 127.0, -100.0],
+    );
+    let (found, _) = played(&map, MOST, 0);
+    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(found.traps.len(), 1, "{found:?}");
+}
+
+// spec BOT-12.9: a player that is trapped in a pit begins again to look for a key, which stands where it
+// began
+#[test]
+fn a_key_out_of_the_pit_is_not_missed() {
+    let mut map = room_map(&[([0.0, 512.0], -200.0)], None);
+    put_key(&mut map, b"-450 -100 25");
+    let (found, _) = played(&map, MOST, 1);
+    assert_eq!((found.ending, found.seen), (Ending::NoWayOut, Seen::All));
+    assert_eq!(found.missed, []);
+}
+
+// spec BOT-12.9: the way out is down a drop, and a lift behind it leads to a key: with no way back up, a
+// player begins again and rides the lift
+#[test]
+fn a_key_up_a_lift_before_a_drop_is_not_missed() {
+    let mut map = room_map(&[([0.0, 512.0], -200.0)], None);
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [480.0, -120.0, -200.0],
+        [510.0, 120.0, -100.0],
+    );
+    put(
+        &mut map,
+        b"func_wall",
+        [-511.0, 40.0, 0.0],
+        [-300.0, 127.0, 100.0],
+    );
+    put(
+        &mut map,
+        b"func_lift",
+        [-299.0, 40.0, -16.0],
+        [-200.0, 127.0, 1.0],
+    );
+    let lift = map.entities.last_mut().unwrap();
+    lift.set(b"rises", b"0 0 99").unwrap();
+    put_key(&mut map, b"-450 85 125");
+    let (found, _) = played(&map, MOST, 1);
+    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(found.missed, []);
+}
+
+// spec BOT-12.4: a player that sets off what removes a key has come to that, though the level begins
+// again with the key there and out of its way, and nothing removes it then
+#[test]
+fn a_key_that_the_game_removed_is_not_missed() {
+    let game = format!(
+        "{GAME}\nvoid(entity e) remove = #15;
+void() takes_key = {{
+    local entity key;
+    key = find(world, classname, \"item_key\");
+    if (time < 5)
+        if (key) remove(key);
+}};
+void() trigger_takes = {{ becomes_trigger(takes_key); }};"
+    );
+    let mut map = shut_room();
+    put(
+        &mut map,
+        b"trigger_takes",
+        [-420.0, -100.0, 0.0],
+        [-380.0, 100.0, 60.0],
+    );
+    put_key(&mut map, b"250 0 33");
+    let (found, _) = played_in(&game, &map, MOST, 1);
+    assert_eq!((found.ending, found.seen), (Ending::NoWayOut, Seen::All));
+    assert_eq!(found.missed, []);
 }
 
 // spec BOT-12.8: a pit behind the exit is no trap, as a player leaves the level before it falls in
@@ -159,7 +408,7 @@ fn a_pit_behind_the_exit_is_no_trap() {
     assert_eq!(found.traps, []);
 }
 
-// spec BOT-12.3: a player shut in with a door that never opens finds no way out
+// spec BOT-12.10: a player shut in with a door that never opens finds no way out
 #[test]
 fn a_level_with_no_way_out_is_said_to_have_none() {
     let (found, _) = played(&shut_room(), MOST, 0);
@@ -179,6 +428,28 @@ fn a_key_behind_a_shut_door_is_missed() {
     assert_eq!(Some(found.missed.as_slice()), keys.get(1..), "{keys:?}");
 }
 
+// spec BOT-12.9: when the player leaves on its own side of a shut door, a key behind the door is not said
+// to be missed, as moves lead there but for the door
+#[test]
+fn a_key_behind_a_door_beside_the_way_is_not_missed() {
+    let mut map = shut_room();
+    begin_at(&mut map, b"-60 100 32");
+    for (x, [south, north]) in WINDING {
+        let wall = cuboid([x, south, 0.0], [x + 10.0, north, 256.0], "rock");
+        put_in_world(&mut map, wall);
+    }
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [-511.0, -120.0, 0.0],
+        [-490.0, 120.0, 100.0],
+    );
+    put_key(&mut map, b"250 0 33");
+    let (found, _) = played(&map, MOST, 1);
+    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(found.missed, []);
+}
+
 // spec BOT-4.30: a door opens when a monster is dead, which cannot be killed when the player first meets
 // it: with nothing else left, the player goes back to it, and leaves by the door
 #[test]
@@ -190,19 +461,32 @@ fn a_player_goes_back_to_a_foe_that_it_left() {
     assert_eq!(found.traps, []);
 }
 
-// spec BOT-12.6: in a game that asks for its level again when the player sends `kill`, as id's does in
-// single player, that is no way out: the player goes on with what it knows, in the level as it was
+// spec BOT-12.6: a game that asks for its level again, as id's does in single player when the player
+// dies, does not end the playthrough: the server's time goes on, and the player leaves by the exit
+// behind the trigger that asks, once that asks no more
 #[test]
 fn a_level_that_begins_again_is_not_left() {
-    let kill = "void() ClientKill = { PutClientInServer(); };";
-    assert!(GAME.contains(kill));
-    let restarts = "void(string s) localcmd = #46;
-void() ClientKill = { localcmd(\"restart\\n\"); };";
-    let game = GAME.replace(kill, restarts);
-    // A pit, and no exit.
-    let map = room_map(&[([0.0, 512.0], -200.0)], None);
+    let game = format!(
+        "{GAME}\nvoid(string s) localcmd = #46;
+void() asks_again = {{ if (time < 10) localcmd(\"restart\\n\"); }};
+void() trigger_again = {{ becomes_trigger(asks_again); }};"
+    );
+    let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+    put(
+        &mut map,
+        b"trigger_again",
+        [-100.0, -127.0, 0.0],
+        [-80.0, 127.0, 250.0],
+    );
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [480.0, -120.0, 0.0],
+        [510.0, 120.0, 100.0],
+    );
     let (found, _) = played_in(&game, &map, MOST, 0);
-    assert_eq!(found.ending, Ending::NoWayOut);
+    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert!(found.seconds > 8.0, "{}", found.seconds);
 }
 
 // spec BOT-12.7: the playthrough ends when its time is over

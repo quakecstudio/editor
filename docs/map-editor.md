@@ -94,17 +94,18 @@ it too.
   own QuakeC, compiled in memory, much faster than the game runs. So doors, lifts, keys and buttons do
   what your code does. It needs a project. A map that was opened as a `.map` is compiled first, as
   `map.compile` does. The bot goes straight for the exit, and finds the keys, buttons and triggers
-  that it needs on its way ([`spec/bots.md`](spec/bots.md), BOT-12). It cannot die, so the check does
-  not say whether a player survives the level.
+  that it needs on its way ([`spec/bots.md`](spec/bots.md), BOT-12). Lava, slime, drowning and
+  hurting triggers can kill it, so a level that can only be crossed through lava is not finished.
+  Monsters cannot kill it, so the check does not say whether a player survives them.
 
   It answers:
   - whether the bot left the level by an exit (`trigger_changelevel`);
-  - each trap beside its way: a place that a player gets into and finds no way out of;
+  - each trap: a place that a player gets into and dies in, as deep lava, or finds no way out of;
   - each key, weapon, item and secret that a player cannot come to.
 
-  A place is called a trap only when a bot put there finds no way out. What a shut door leaves out of
-  reach is found only when the exit is out of reach too. The findings join the issue browser's until the
-  map changes. The entities the game removes at the skill chosen (normal when none
+  A place is called a trap only when a bot put there dies or finds no way out. What a shut
+  door leaves out of reach is found only when the exit is out of reach too. The findings join the issue
+  browser's until the map changes. The entities the game removes at the skill chosen (normal when none
   is) are left out.
 
   In the window, Check for leaks and a compile profile's run also run it. The Properties panel says
