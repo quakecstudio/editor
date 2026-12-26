@@ -231,6 +231,25 @@ impl Play<'_> {
             .into_iter()
             .find(|body| body.number == self.id.edict())
     }
+
+    /// The game `world` with its player not in `god`.
+    fn unguarded(&self, mut world: World) -> World {
+        if self
+            .player(&world)
+            .is_some_and(|me| has_flag(&me, FL_GODMODE))
+        {
+            world.client_command(self.id, "god");
+        }
+        world
+    }
+
+    /// What the next frame leaves of the player in `world`.
+    fn plays_out(&self, mut world: World) -> Result<Fate, PlayError> {
+        world.frame(self.progs, FRAME).map_err(PlayError::World)?;
+        let me = self.player(&world);
+        let alive = me.filter(|me| me.health > 0.0 && me.deadflag <= 0.0);
+        Ok(alive.map_or(Fate::Dead, |me| Fate::Alive(me.health)))
+    }
 }
 
 /// What came of a frame.
@@ -252,25 +271,6 @@ enum Fate {
     /// It is alive, with this health.
     Alive(f32),
     Dead,
-}
-
-/// The game `world` with its player not in `god`.
-fn unguarded(play: &Play<'_>, mut world: World) -> World {
-    if play
-        .player(&world)
-        .is_some_and(|me| has_flag(&me, FL_GODMODE))
-    {
-        world.client_command(play.id, "god");
-    }
-    world
-}
-
-/// What the next frame leaves of the player in `world`.
-fn play_out(play: &Play<'_>, mut world: World) -> Result<Fate, PlayError> {
-    world.frame(play.progs, FRAME).map_err(PlayError::World)?;
-    let me = play.player(&world);
-    let alive = me.filter(|me| me.health > 0.0 && me.deadflag <= 0.0);
-    Ok(alive.map_or(Fate::Dead, |me| Fate::Alive(me.health)))
 }
 
 /// What the player is in.
@@ -496,7 +496,7 @@ impl Run {
         let alone = match meets {
             Meets::Harmful => {
                 let alone = self.alone(play)?;
-                let unguarded = play_out(play, unguarded(play, alone.clone()))?;
+                let unguarded = play.plays_out(play.unguarded(alone.clone()))?;
                 Some((alone, unguarded))
             }
             Meets::Nothing => None,
@@ -519,7 +519,7 @@ impl Run {
                 // it, as what heals it, holds.
                 if let Some(me) = play.player(&self.world)
                     && health < me.health
-                    && let Fate::Alive(guarded) = play_out(play, alone)?
+                    && let Fate::Alive(guarded) = play.plays_out(alone)?
                 {
                     let health = QcValue::Float((me.health - (guarded - health)).max(health));
                     self.world
