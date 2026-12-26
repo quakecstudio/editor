@@ -88,6 +88,43 @@ impl core::fmt::Display for PlayError {
 
 impl core::error::Error for PlayError {}
 
+/// A place where the game stops with an error, as at a teleporter that leads nowhere.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameStop {
+    /// Where the player stood.
+    pub at: Vec3,
+    /// What the game said.
+    pub message: String,
+}
+
+/// The places that a player is better off not to come to.
+#[derive(Debug, Default)]
+struct Dangers {
+    traps: Vec<Vec3>,
+    stops: Vec<GameStop>,
+}
+
+impl Dangers {
+    /// Notes that the player was trapped or died at `at`.
+    fn traps_at(&mut self, at: Vec3) {
+        if !self
+            .traps
+            .iter()
+            .any(|&was| (was - at).length() < SAME_TRAP)
+        {
+            self.traps.push(at);
+        }
+    }
+
+    /// Notes that the game stopped.
+    fn stops_at(&mut self, stop: GameStop) {
+        let mut known = self.stops.iter();
+        if !known.any(|was| (was.at - stop.at).length() < SAME_TRAP) {
+            self.stops.push(stop);
+        }
+    }
+}
+
 /// What a player came to in a level.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Playthrough {
@@ -101,6 +138,8 @@ pub struct Playthrough {
     pub missed: Vec<EdictNumber>,
     /// Each point that a player comes to and dies at, or finds no way out of the level from.
     pub traps: Vec<Vec3>,
+    /// Each place beside the way where the game stops with an error (BOT-12.12).
+    pub stops: Vec<GameStop>,
 }
 
 impl Playthrough {
@@ -132,8 +171,8 @@ impl Playthrough {
             goes_on,
         };
         let mut run = Run::from(&play, play.begun.clone());
-        let mut traps = Vec::new();
-        let ending = run.leaves(&play, &mut traps)?;
+        let mut dangers = Dangers::default();
+        let ending = run.leaves(&play, &mut dangers)?;
         let seconds = run.seconds();
         let mut missing = run.missing(&play, sought);
         let mut seen = match ending {
@@ -147,7 +186,7 @@ impl Playthrough {
                 if let Some(areas) = play.bots.areas() {
                     let mut pits = Pits::beside(&play, &run, areas);
                     missing.retain(|&edict| !run.may_touch(&play, &pits, edict));
-                    let seen = pits.traps(&play, &run.world, &mut traps)?;
+                    let seen = pits.find(&play, &run.world, &mut dangers)?;
                     run.has_played(pits.seconds);
                     seen
                 } else {
@@ -156,7 +195,7 @@ impl Playthrough {
             }
         };
         if seen == Seen::All && !missing.is_empty() {
-            seen = run.comes_to(&play, &mut missing)?;
+            seen = run.comes_to(&play, &mut missing, &mut dangers)?;
         }
         if seen == Seen::Part {
             missing.clear();
@@ -166,7 +205,8 @@ impl Playthrough {
             seen,
             seconds,
             missed: missing,
-            traps,
+            traps: dangers.traps,
+            stops: dangers.stops,
         })
     }
 }
@@ -206,12 +246,31 @@ enum Frame {
     BeginsAgain,
 }
 
-/// What a frame leaves of a player that is not in `god`.
+/// What a frame leaves of a player.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Unguarded {
+enum Fate {
     /// It is alive, with this health.
     Alive(f32),
     Dead,
+}
+
+/// The game `world` with its player not in `god`.
+fn unguarded(play: &Play<'_>, mut world: World) -> World {
+    if play
+        .player(&world)
+        .is_some_and(|me| has_flag(&me, FL_GODMODE))
+    {
+        world.client_command(play.id, "god");
+    }
+    world
+}
+
+/// What the next frame leaves of the player in `world`.
+fn play_out(play: &Play<'_>, mut world: World) -> Result<Fate, PlayError> {
+    world.frame(play.progs, FRAME).map_err(PlayError::World)?;
+    let me = play.player(&world);
+    let alive = me.filter(|me| me.health > 0.0 && me.deadflag <= 0.0);
+    Ok(alive.map_or(Fate::Dead, |me| Fate::Alive(me.health)))
 }
 
 /// What the player is in.
@@ -328,9 +387,9 @@ impl Run {
         is_again
     }
 
-    /// Goes for the way out until it has left the level, has no way out, or the time is over. Adds
-    /// each point where it was trapped or died to `traps` (BOT-12.10).
-    fn leaves(&mut self, play: &Play<'_>, traps: &mut Vec<Vec3>) -> Result<Ending, PlayError> {
+    /// Goes for the way out until it has left the level, has no way out, or the time is over. Notes
+    /// each point where it was trapped or died in `dangers` (BOT-12.10).
+    fn leaves(&mut self, play: &Play<'_>, dangers: &mut Dangers) -> Result<Ending, PlayError> {
         let mut stuck = Vec::new();
         let mut lives = MOST_LIVES;
         while (play.goes_on)(self.seconds()) {
@@ -353,10 +412,7 @@ impl Run {
                 }
                 Frame::InLevel => continue,
             };
-            let at = self.stands_at(play);
-            if !traps.iter().any(|&was| (was - at).length() < SAME_TRAP) {
-                traps.push(at);
-            }
+            dangers.traps_at(self.stands_at(play));
             if is_over {
                 return Ok(Ending::NoWayOut);
             }
@@ -366,17 +422,28 @@ impl Run {
     }
 
     /// Goes all over the level until it has come to each of `missing`, which are left out as it
-    /// does. With no way on, dead or out of the level, it begins again (BOT-12.9).
+    /// does. With no way on, dead or out of the level, it begins again (BOT-12.9), and so it does when
+    /// the game stops, which `dangers` notes (BOT-12.12).
     fn comes_to(
         &mut self,
         play: &Play<'_>,
         missing: &mut Vec<EdictNumber>,
+        dangers: &mut Dangers,
     ) -> Result<Seen, PlayError> {
         self.mind.set_purpose(Purpose::SeeAll);
         let mut stuck = Vec::new();
         let (mut lives, mut left_by_chance) = (MOST_LIVES, 0_u8);
         while (play.goes_on)(self.seconds()) {
-            let frame = self.frame(play)?;
+            let frame = match self.frame(play) {
+                Ok(frame) => frame,
+                Err(PlayError::World(why)) => {
+                    dangers.stops_at(self.stopped(play, &why));
+                    Frame::Died
+                }
+                Err(why @ (PlayError::Bot(_) | PlayError::Edit(_) | PlayError::Full)) => {
+                    return Err(why);
+                }
+            };
             *missing = self.missing(play, missing);
             if missing.is_empty() {
                 return Ok(Seen::All);
@@ -407,6 +474,14 @@ impl Run {
         Ok(Seen::Part)
     }
 
+    /// Where the game stopped, and that it said `why`.
+    fn stopped(&self, play: &Play<'_>, why: &WorldError) -> GameStop {
+        GameStop {
+            at: self.stands_at(play),
+            message: why.to_string(),
+        }
+    }
+
     /// Plays a frame of the game.
     fn frame(&mut self, play: &Play<'_>) -> Result<Frame, PlayError> {
         let (progs, id) = (play.progs, play.id);
@@ -418,8 +493,12 @@ impl Run {
         if let Some(command) = command {
             self.world.set_command(id, command);
         }
-        let unguarded = match meets {
-            Meets::Harmful => Some(self.unguarded(play)?),
+        let alone = match meets {
+            Meets::Harmful => {
+                let alone = self.alone(play)?;
+                let unguarded = play_out(play, unguarded(play, alone.clone()))?;
+                Some((alone, unguarded))
+            }
             Meets::Nothing => None,
         };
         self.world.frame(progs, FRAME).map_err(PlayError::World)?;
@@ -433,14 +512,18 @@ impl Run {
         if has_left_level(&self.world, progs, id, asked.as_ref()) {
             return Ok(Frame::Left);
         }
-        match unguarded {
-            Some(Unguarded::Dead) => return Ok(Frame::Died),
-            Some(Unguarded::Alive(health)) => {
+        match alone {
+            Some((_, Fate::Dead)) => return Ok(Frame::Died),
+            Some((alone, Fate::Alive(health))) => {
+                // What `god` kept from the player is what the level takes. The rest of what happened to
+                // it, as what heals it, holds.
                 if let Some(me) = play.player(&self.world)
                     && health < me.health
+                    && let Fate::Alive(guarded) = play_out(play, alone)?
                 {
+                    let health = QcValue::Float((me.health - (guarded - health)).max(health));
                     self.world
-                        .set_field_value(progs, me.number, "health", &QcValue::Float(health))
+                        .set_field_value(progs, me.number, "health", &health)
                         .map_err(PlayError::Edit)?;
                 }
             }
@@ -449,9 +532,8 @@ impl Run {
         Ok(Frame::InLevel)
     }
 
-    /// What the next frame leaves of the player when it is not in `god`: what the game does in a copy
-    /// with no foe nor missile in it (BOT-12.11).
-    fn unguarded(&self, play: &Play<'_>) -> Result<Unguarded, PlayError> {
+    /// A copy of the game with no foe nor missile in it (BOT-12.11).
+    fn alone(&self, play: &Play<'_>) -> Result<World, PlayError> {
         let mut world = self.world.copy_to_try();
         for body in world.bodies(play.progs) {
             // A grenade that lies still is no less a missile. What else has a box does no harm.
@@ -465,10 +547,6 @@ impl Run {
                     .map_err(PlayError::Edit)?;
             }
         }
-        let me = play.player(&world);
-        if me.is_some_and(|me| has_flag(&me, FL_GODMODE)) {
-            world.client_command(play.id, "god");
-        }
         // The player does not come up for air as a person does, so that it drowns says nothing of the
         // level. A game that has no such field keeps no such time.
         #[expect(
@@ -480,10 +558,7 @@ impl Run {
             Ok(()) | Err(EditError::NoSuchField(_)) => {}
             Err(why) => return Err(PlayError::Edit(why)),
         }
-        world.frame(play.progs, FRAME).map_err(PlayError::World)?;
-        let me = play.player(&world);
-        let alive = me.filter(|me| me.health > 0.0 && me.deadflag <= 0.0);
-        Ok(alive.map_or(Unguarded::Dead, |me| Unguarded::Alive(me.health)))
+        Ok(world)
     }
 
     /// Notes where the player is and what it meets there, and has it ask for `god` when it is not in

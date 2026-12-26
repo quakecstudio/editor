@@ -155,6 +155,19 @@ void() kills_all = {{
     harms(who, 1000);
     self.nextthink = time + 0.1;
 }};
+void() heals_all = {{
+    local entity who;
+    who = find(world, classname, \"player\");
+    if (who.health < 100) who.health = who.health + 10;
+    self.nextthink = time + 0.1;
+}};
+void() healer = {{
+    self.solid = 2;
+    setsize(self, '-4 -4 -4', '4 4 4');
+    self.think = heals_all;
+    self.nextthink = time + 0.5;
+}};
+void() trigger_quiet = {{ becomes_trigger(does_nothing); }};
 void() monster_killer = {{ self.flags = 32; self.think = kills_all; self.nextthink = time + 1; }};",
         GAME.replace(idle, burns)
             .replace(moves, "void() swims_or_jumps = {")
@@ -250,13 +263,13 @@ fn a_death_on_the_way_hides_no_pit() {
     assert_eq!(found.traps.len(), 2, "{found:?}");
 }
 
-// spec BOT-12.6, BOT-12.8: a pit where the game asks for its level again is a trap. One where the game
-// stops has not been settled, and does not stop the check
+// spec BOT-12.6, BOT-12.8: a pit where the game asks for its level again is a trap
+// spec BOT-12.12: one where the game stops is named with what the game said, and does not stop the check
 #[test]
 fn a_pit_that_begins_the_level_again_is_a_trap() {
-    for (class, seen, traps) in [
-        (b"trigger_again".as_slice(), Seen::All, 1),
-        (b"trigger_stops", Seen::Part, 0),
+    for (class, traps, stops) in [
+        (b"trigger_again".as_slice(), 1, 0),
+        (b"trigger_stops", 0, 1),
     ] {
         let mut map = pit_room();
         put_lift(&mut map, [2.0, 130.0]);
@@ -267,8 +280,13 @@ fn a_pit_that_begins_the_level_again_is_a_trap() {
             [511.0, 127.0, -100.0],
         );
         let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
-        assert_eq!((found.ending, found.seen), (Ending::Left, seen));
+        assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
         assert_eq!(found.traps.len(), traps, "{found:?}");
+        assert_eq!(found.stops.len(), stops, "{found:?}");
+        for stop in &found.stops {
+            assert!(stop.at.z() < -50.0, "{found:?}");
+            assert!(stop.message.contains("nowhere"), "{found:?}");
+        }
     }
 }
 
@@ -324,6 +342,34 @@ fn harm_adds_up_until_the_player_dies() {
         }
         let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
         assert_eq!(found.ending, ending, "{burns}: {found:?}");
+    }
+}
+
+// spec BOT-12.11: only what `god` kept from the player is taken from it, so what heals it does so though it
+// is in a trigger all the while, and it lives through more than kills it otherwise
+#[test]
+fn what_heals_a_player_does_so_in_a_trigger() {
+    for (heals, ending) in [(false, Ending::NoWayOut), (true, Ending::Left)] {
+        let mut map = long_room(&[([0.0, 512.0], 0.0)]);
+        put(
+            &mut map,
+            b"trigger_quiet",
+            [-511.0, -127.0, 0.0],
+            [470.0, 127.0, 250.0],
+        );
+        for west in [-300.0, -140.0, 20.0, 180.0] {
+            put(
+                &mut map,
+                b"trigger_burn",
+                [west, -127.0, 0.0],
+                [west + 8.0, 127.0, 250.0],
+            );
+        }
+        if heals {
+            put_at(&mut map, b"healer", b"300 100 24");
+        }
+        let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+        assert_eq!(found.ending, ending, "{found:?}");
     }
 }
 
@@ -400,6 +446,31 @@ fn a_pit_with_a_lift_is_no_trap() {
     let (found, _) = played(&map, MOST, 0);
     assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
     assert_eq!(found.traps, []);
+}
+
+// spec BOT-12.8: a pit that a lift leads out of has a deeper one in it, which nothing leads out of: the
+// deeper one is a trap, though the player gets out of the first
+#[test]
+fn a_deeper_pit_in_one_with_a_lift_is_a_trap() {
+    let mut map = room_map(&[([0.0, 320.0], -100.0), ([320.0, 512.0], -250.0)], None);
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [-511.0, -120.0, 0.0],
+        [-490.0, 120.0, 100.0],
+    );
+    put(
+        &mut map,
+        b"func_lift",
+        [2.0, -127.0, -116.0],
+        [130.0, 127.0, -99.0],
+    );
+    let lift = map.entities.last_mut().unwrap();
+    lift.set(b"rises", b"0 0 99").unwrap();
+    let (found, _) = played(&map, MOST, 0);
+    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(found.traps.len(), 1, "{found:?}");
+    assert!(found.traps.iter().all(|at| at.z() < -200.0), "{found:?}");
 }
 
 // spec BOT-12.8: with a thing over the middle of the pit's floor, a player is put beside it, and not in it

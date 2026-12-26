@@ -590,10 +590,8 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
   another. A point on the way where the level killed the player does not stand for the pits beside it. When
   something stands at the middle of the place, the player is put at another point of it. A game that asks
   for its level again while the player is in the place has trapped it. The time that each such player plays
-  counts toward the time to play. The place has not been settled when one of these holds:
-  - no point of it has room for a player;
-  - the player still looks after 60 seconds;
-  - the game stops with an error there, as id's `start` does at a teleporter that leads nowhere.
+  counts toward the time to play. The place has not been settled when no point of it has room for a player,
+  or when the player still looks after 60 seconds.
 - **BOT-12.9** The playthrough says which of the edicts it was asked for a player cannot come to. An edict
   that the player has come to is not such a one. Nor is one that it would touch from a place to which moves
   lead from its way, though a door may stand between. For the rest the game goes back to a second or two
@@ -614,11 +612,18 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
   take what they would take from a player in a game. In a frame where the player is in a liquid, or within
   28 units of a trigger, the frame is played first in a copy of the game. There the player is not in `god`.
   Each monster is taken out of the copy, and so is each other edict that is `SOLID_BBOX` or
-  `SOLID_SLIDEBOX`, as a missile is. The health that the player loses in the copy is taken from it in the
-  game. It is dead when it has none left, or when `deadflag` is above 0 in the copy. These are not counted:
+  `SOLID_SLIDEBOX`, as a missile is. It is dead when it has no health left there, or when `deadflag` is above 0.
+  Else the same copy is played with the player in `god`, and the player loses in the game as much health
+  as it has less in the first copy than in the second. So what heals it still does. These are not counted:
   - what a door that shuts on the player, a fall or a trap's missile takes;
   - that the player drowns, as the bot does not come up for air as a person does: in the copy its
     `air_finished` is 12 seconds ahead.
+- **BOT-12.12** The game may stop with an error at a place beside the way, as id's `start` does at a
+  teleporter that leads nowhere. That ends the look at that place and not the check. The playthrough names
+  the point where the player stood, with what the game said, when a player gets into the place as into a
+  trap (BOT-12.8), or the game stops as it goes in. The game may also stop while the player goes everywhere (BOT-12.9). That point is named
+  too, and counts as a death. When the game stops before the player has left the level, there is no answer
+  but that error.
 
 ### Constants
 

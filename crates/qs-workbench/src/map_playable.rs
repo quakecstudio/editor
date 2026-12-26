@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use qs_bots::{Ending, Playthrough, Seen};
+use qs_bots::{Ending, GameStop, Playthrough, Seen};
 use qs_bsp::BspFormat;
 use qs_commands::{Command, NoParams, Outcome, Precondition, RegisterError, Registry};
 use qs_map::{Entity, MapFile};
@@ -119,6 +119,15 @@ impl Unreached {
     }
 }
 
+/// A place where the game stops with an error, as at a teleporter that leads nowhere.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Stop {
+    /// Where the player stood.
+    pub at: Vec3,
+    /// What the game said.
+    pub message: String,
+}
+
 /// Whether a map can be finished: what a player that played it came to.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Playability {
@@ -132,6 +141,8 @@ pub struct Playability {
     pub unreached: Vec<Unreached>,
     /// Each point that a player comes to and dies at, or finds no way out of the level from.
     pub traps: Vec<Vec3>,
+    /// Each place beside the way to the exit where the game stops with an error.
+    pub stops: Vec<Stop>,
     /// How long the player played, in seconds of the game.
     pub seconds: f64,
 }
@@ -148,8 +159,8 @@ pub(crate) struct PlayFound {
 
 impl PlayFound {
     /// What `found` makes of `map`, whose text is `text`, as issues of it (`map.issues`): an
-    /// exit not reached, each key, weapon, item and secret never reached, and each trap, at its
-    /// point.
+    /// exit not reached, each key, weapon, item and secret never reached, and each trap and each place
+    /// where the game stops, at its point.
     fn of(found: &Playability, map: &MapFile, text: Vec<u8>) -> Self {
         let line = |entity: EntityIndex| map.entities.get(entity.get()).map_or(0, Entity::line);
         let mut problems = Vec::new();
@@ -172,13 +183,16 @@ impl PlayFound {
                 point: None,
             });
         }
-        for &trap in &found.traps {
+        let traps = found.traps.iter().map(|&at| (at, TRAP.to_owned()));
+        let stops = found.stops.iter();
+        let stops = stops.map(|stop| (stop.at, format!("the game stops here: {}", stop.message)));
+        for (at, message) in traps.chain(stops) {
             problems.push(EntityProblem {
                 entity: None,
                 line: 0,
-                message: TRAP.to_owned(),
+                message,
                 fix: None,
-                point: Some(DVec3::from(trap)),
+                point: Some(DVec3::from(at)),
             });
         }
         Self {
@@ -296,6 +310,11 @@ impl PlaySearch {
                     },
                     unreached,
                     traps,
+                    stops: played
+                        .stops
+                        .into_iter()
+                        .map(|GameStop { at, message }| Stop { at, message })
+                        .collect(),
                     seconds: played.seconds,
                 })
             })
@@ -469,7 +488,8 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayability {
         in the level can kill the player, and monsters cannot. \
         Answers whether it reached an exit, or was still looking after 30 minutes of the game. It \
         also answers each trap, a place that a player gets into and dies in or does not get out of, and \
-        each key, weapon, item and secret that a player cannot come to. Its findings join \
+        each key, weapon, item and secret that a player cannot come to, and each place where the \
+        game stops with an error. Its findings join \
         map.issues until the map changes. With answer \"later\" it answers null at once and plays \
         on its own thread; map.playability_found gives the answer.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project, Precondition::Map];

@@ -3737,6 +3737,15 @@ pub fn trap_count(traps: usize) -> String {
     }
 }
 
+/// In how many places of the map the game stops with an error (MAP-36).
+#[must_use]
+pub fn stop_count(stops: usize) -> String {
+    match stops {
+        1 => "1 place where the game stops with an error, marked in the view".to_owned(),
+        count => format!("{count} places where the game stops with an error, marked in the view"),
+    }
+}
+
 /// One meter of the map's engine limits (L-79): what the map uses of a limit and the limit,
 /// such as `601 of 8192 edicts`.
 #[must_use]

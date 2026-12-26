@@ -12,7 +12,7 @@ use qs_units::Vec3;
 
 use crate::mind::standing;
 
-use super::{Frame, Play, PlayError, Run, Seen};
+use super::{Dangers, Frame, GameStop, Play, PlayError, Run, Seen};
 
 /// How long, in seconds, a player looks for the way out of a place that may be a trap.
 const LOOKS_FOR: f64 = 60.0;
@@ -28,7 +28,9 @@ enum Tried {
     GotOut(BTreeSet<PlaceId>),
     /// It found no way out, or died.
     Trapped,
-    /// It was still looking when its time was over, there was no room for it, or the game stopped.
+    /// The game stopped.
+    Stopped(GameStop),
+    /// It was still looking when its time was over, or there was no room for it.
     Unsettled,
 }
 
@@ -85,28 +87,39 @@ impl<'a> Pits<'a> {
         self.reached.contains(&place)
     }
 
-    /// Adds to `traps`, those known, a point of each other in the game `world`, and says whether each
-    /// place that may be one has been settled. A player is put in each such place, those that lead to
+    /// Adds to `dangers`, those known, a point of each other trap in the game `world`, and of each place
+    /// where the game stops, and says whether each place that may be one has been settled. A player is put in each such place, those that lead to
     /// the fewest others first (BOT-12.8).
-    pub(super) fn traps(
+    pub(super) fn find(
         &mut self,
         play: &Play<'_>,
         world: &World,
-        traps: &mut Vec<Vec3>,
+        dangers: &mut Dangers,
     ) -> Result<Seen, PlayError> {
         let middles: BTreeMap<PlaceId, Vec3> = self.areas.middles().collect();
         let mut left: BTreeSet<PlaceId> = self.reached.difference(&self.safe).copied().collect();
         // A player that died in a place on the way has said nothing of the pits beside it.
-        let known = traps.iter().filter_map(|&at| self.areas.place_at(at));
+        let known = dangers.traps.iter();
+        let known = known.filter_map(|&at| self.areas.place_at(at));
         for place in known.filter(|place| !self.safe.contains(place)) {
             self.leaves_out(&mut left, &self.pit_of(place));
         }
-        let within = |&place: &PlaceId| (place, self.pit_of(place));
-        let mut pits: Vec<(PlaceId, BTreeSet<PlaceId>)> = left.iter().map(within).collect();
-        pits.sort_by_key(|(_, pit)| pit.len());
+        // One place of each pit, with how many the pit has. The places that lead to each other have one
+        // pit. A large level has too many places to keep each one's.
+        let mut pits: Vec<(usize, PlaceId)> = Vec::new();
+        let mut others = left.clone();
+        while let Some(place) = others.pop_first() {
+            if !(play.goes_on)(self.seconds) {
+                return Ok(Seen::Part);
+            }
+            let pit = self.pit_of(place);
+            let into = self.leads_into(place);
+            others.retain(|other| !(pit.contains(other) && into.contains(other)));
+            pits.push((pit.len(), place));
+        }
+        pits.sort_unstable();
         let mut seen = Seen::All;
-        for (place, pit) in &pits {
-            let place = *place;
+        for (_, place) in pits {
             if !left.contains(&place) {
                 continue;
             }
@@ -116,21 +129,21 @@ impl<'a> Pits<'a> {
             let Some(&at) = middles.get(&place) else {
                 continue;
             };
+            let pit = self.pit_of(place);
             match self.tries(play, world, place, at)? {
                 Tried::GotOut(been) => {
                     self.safe.extend(self.back.all_along(been));
                     left.retain(|place| !self.safe.contains(place));
                 }
-                Tried::Trapped if self.lead_in(play, world, pit) => {
-                    traps.push(at);
-                    self.leaves_out(&mut left, pit);
-                }
-                // No player gets in, wherever in it the place is.
+                // No player gets in.
+                Tried::Trapped | Tried::Stopped(_) if !self.lead_in(play, world, &pit) => {}
                 Tried::Trapped => {
-                    let same = pits.iter().filter(|(_, other)| other == pit);
-                    for (other, _) in same {
-                        left.remove(other);
-                    }
+                    dangers.traps.push(at);
+                    self.leaves_out(&mut left, &pit);
+                }
+                Tried::Stopped(stop) => {
+                    dangers.stops_at(stop);
+                    self.leaves_out(&mut left, &pit);
                 }
                 Tried::Unsettled => {
                     seen = Seen::Part;
@@ -145,6 +158,12 @@ impl<'a> Pits<'a> {
     fn pit_of(&self, place: PlaceId) -> BTreeSet<PlaceId> {
         let on = self.on.all_along(BTreeSet::from([place]));
         self.pool.all_along(on)
+    }
+
+    /// The places whose pits `place` is in ([`Self::pit_of`]).
+    fn leads_into(&self, place: PlaceId) -> BTreeSet<PlaceId> {
+        self.back
+            .all_along(self.pool.all_along(BTreeSet::from([place])))
     }
 
     /// Takes `pit`, a trap, from `left`, with what leads to it: that is the way into the same trap.
@@ -171,7 +190,10 @@ impl<'a> Pits<'a> {
             let frame = match run.frame(play) {
                 Ok(frame) => frame,
                 // The game stops there, as at a teleporter that leads nowhere: the rest goes on.
-                Err(PlayError::World(_)) => break,
+                Err(PlayError::World(why)) => {
+                    tried = Tried::Stopped(run.stopped(play, &why));
+                    break;
+                }
                 Err(why @ (PlayError::Bot(_) | PlayError::Edit(_) | PlayError::Full)) => {
                     return Err(why);
                 }
@@ -215,7 +237,7 @@ impl<'a> Pits<'a> {
         })
     }
 
-    /// Whether a player in `world` makes a move into `pit` from outside it.
+    /// Whether a player in `world` makes a move into `pit` from outside it, or the game stops as it does.
     fn lead_in(&self, play: &Play<'_>, world: &World, pit: &BTreeSet<PlaceId>) -> bool {
         let things = MovingThings::default();
         let scene = Scene {
@@ -233,6 +255,9 @@ impl<'a> Pits<'a> {
         self.moves
             .iter()
             .filter(is_in)
-            .any(|mv| matches!(mv.tried(&scene, play.id), Outcome::Made(_)))
+            .any(|mv| match mv.tried(&scene, play.id) {
+                Outcome::Made(_) | Outcome::Stopped => true,
+                Outcome::Missed(_) | Outcome::LevelEnd | Outcome::Untried => false,
+            })
     }
 }
