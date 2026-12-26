@@ -586,7 +586,8 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
     moves lead to the way;
   - a move into the place, or into one that it leads on to, is made in the game from outside.
 
-  A place that leads only into a trap is not told apart from it, nor one part of a pool of lava from
+  A place that leads only into a trap is not told apart from it. One part of a pool of lava is not told
+  apart from another that is a trap. That a player gets out of one part does not say that it gets out of
   another. A point on the way where the level killed the player does not stand for the pits beside it. When
   something stands at the middle of the place, the player is put at another point of it. A game that asks
   for its level again while the player is in the place has trapped it. The time that each such player plays
@@ -623,7 +624,7 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
   the point where the player stood, with what the game said, when a player gets into the place as into a
   trap (BOT-12.8), or the game stops as it goes in. The places that lead there are still looked at. A place
   that a player finds no way out of, and that it only gets into by a move that stops the game, has not been
-  settled.
+  settled. The point where such a move begins is named.
 
   The game may also stop while the player goes everywhere (BOT-12.9). That point is named too, and counts
   as a death. What the player had then not come to when it gives up has not been settled.

@@ -475,13 +475,13 @@ fn a_deeper_pit_in_one_with_a_lift_is_a_trap() {
 }
 
 // spec BOT-12.12: a pit with a hole in it where the game stops is looked at too, not taken for settled, and
-// the hole is named. A pit that the game stops on the way into has not been settled, and is no trap
+// the hole is named. A pit that the game stops on the way into is named so too, and is no trap
 #[test]
 fn a_pit_that_the_game_stops_in_part_of_is_not_settled() {
     let hole = [([0.0, 320.0], -100.0), ([320.0, 512.0], -250.0)];
     for (floors, [low, high], stops) in [
         (hole.as_slice(), [-249.0, -180.0], 1),
-        (&[([0.0, 512.0], -200.0)], [-80.0, -60.0], 0),
+        (&[([0.0, 512.0], -200.0)], [-80.0, -60.0], 1),
     ] {
         let mut map = room_map(floors, None);
         put(
@@ -735,20 +735,28 @@ fn a_playthrough_ends_when_its_time_is_over() {
     assert!((1.0..1.1).contains(&found.seconds), "{}", found.seconds);
 }
 
-// spec BOT-12.8: a pool of lava that a player climbs out of over one rim is a trap where its rim is too high
+// spec BOT-12.8: a pool of lava that a player climbs out of over one rim is a trap where its rim is too
+// high, unless no player gets in there
 #[test]
 fn a_pool_with_one_low_rim_is_a_trap_at_the_other() {
     for [south, north] in [[-128.0, 0.0], [0.0, 128.0]] {
-        let mut map = pit_room();
-        put_lava(&mut map, -16.0);
-        let rim = cuboid([-80.0, south, 0.0], [0.0, north, 40.0], "rock");
-        put_in_world(&mut map, rim);
-        let between = cuboid([0.0, -8.0, -200.0], [200.0, 8.0, 200.0], "rock");
-        put_in_world(&mut map, between);
-        let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
-        assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
-        assert_eq!(found.traps.len(), 1, "{found:?}");
-        let is_there = |at: &Vec3| (south..north).contains(&f64::from(at.y()));
-        assert!(found.traps.iter().all(is_there), "{found:?}");
+        // Past the end of a short wall the player swims through lava that another got out of.
+        for (is_shut, wall, traps) in [(false, 200.0, 1), (false, 40.0, 1), (true, 200.0, 0)] {
+            let mut map = pit_room();
+            put_lava(&mut map, -16.0);
+            let rim = cuboid([-80.0, south, 0.0], [0.0, north, 40.0], "rock");
+            put_in_world(&mut map, rim);
+            let between = cuboid([0.0, -8.0, -200.0], [wall, 8.0, 200.0], "rock");
+            put_in_world(&mut map, between);
+            if is_shut {
+                let (from, to) = ([-24.0, south, 40.0], [-1.0, north, 250.0]);
+                put(&mut map, b"func_wall", from, to);
+            }
+            let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+            assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+            assert_eq!(found.traps.len(), traps, "{found:?}");
+            let is_there = |at: &Vec3| (south..north).contains(&f64::from(at.y()));
+            assert!(found.traps.iter().all(is_there), "{found:?}");
+        }
     }
 }
