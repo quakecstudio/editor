@@ -8135,3 +8135,33 @@ groups:
     verify:
     - cargo xtask bench soak
     - cargo xtask ci
+  - key: L-267
+    title: Check quickly that a map can be finished, and find the traps beside the way
+    labels:
+    - L4-bridges
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-36
+    - MAP-7
+    summary: |
+      Justin, 2026-12-25: "map.playability needs to be a quick check to ensure a map is completable", and "it needs to be aware of traps, keys, triggers, etc." Since PR 1496 the bot of `map.playability` went everywhere in the level before it looked for the exit, and named only the traps that it fell into.
+
+      Measured on 2026-12-25 on four generated medium levels played at once with id 1.01: going everywhere first took 4.9 to 11.9 seconds a level, going straight for the exit 1.1 to 1.9 seconds. Looking for traps beside the way took at most 0.13 seconds more.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; main at 79eedd159, release build of xtask; id 1.01 built with our compiler
+    depends:
+    - L-265
+    deliverable:
+    - 'crates/qs-bots/src/playthrough.rs: the player goes straight for the exit, by the project''s own keys, buttons and triggers'
+    - 'crates/qs-bots/src/playthrough/pits.rs: each place that moves lead to from the way, and none back from, is tried in the game, and named a trap when a player gets in and not out'
+    - 'docs/spec/bots.md BOT-12.7 to BOT-12.9'
+    acceptance:
+    - 'A test: a pit beside the way that nothing leads out of is a trap, though the player never falls in'
+    - 'Tests: a pit with a lift out of it, and one behind the exit, are no traps'
+    - 'A test: a level that cannot be left names the key behind the shut door'
+    - 'A generated medium level is checked in under 3 seconds, recorded in the PR'
+    verify:
+    - cargo xtask entity-corpus --playable <id 1.01 codebase>
+    - cargo xtask ci

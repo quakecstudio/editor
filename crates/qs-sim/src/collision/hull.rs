@@ -234,14 +234,14 @@ impl<'a> Hull<'a> {
         if num < self.first || num > self.last {
             return Err(CollisionError::BadNode(name));
         }
-        let node = usize::try_from(num)
-            .ok()
-            .and_then(|n| self.nodes.get(n))
-            .ok_or(CollisionError::BadNode(name))?;
-        let plane = self
-            .planes
-            .get(node.plane)
-            .ok_or(CollisionError::BadNode(name))?;
+        // An error made for each node only to be dropped would take a tenth of a bot's time.
+        let node = usize::try_from(num).ok().and_then(|n| self.nodes.get(n));
+        let Some(node) = node else {
+            return Err(CollisionError::BadNode(name));
+        };
+        let Some(plane) = self.planes.get(node.plane) else {
+            return Err(CollisionError::BadNode(name));
+        };
         Ok((*node, *plane))
     }
 
@@ -255,9 +255,10 @@ impl<'a> Hull<'a> {
         let mut num = num;
         let mut budget = self.nodes.len();
         while num >= 0 {
-            budget = budget
-                .checked_sub(1)
-                .ok_or(CollisionError::BadNode(POINT_BAD_NODE))?;
+            let Some(left) = budget.checked_sub(1) else {
+                return Err(CollisionError::BadNode(POINT_BAD_NODE));
+            };
+            budget = left;
             let (node, plane) = self.node(num, POINT_BAD_NODE)?;
             let [front, back] = node.children;
             num = if self.distance(&plane, p) < 0.0 {

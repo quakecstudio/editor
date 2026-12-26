@@ -3,8 +3,8 @@
 //! `map.playability` (L-77, MAP-36): whether the open map can be finished, found out by a bot that plays
 //! it (BOT-12) with the project's own QuakeC, compiled in memory, in the BSP `map.compile` compiles it
 //! to, or the BSP it was opened from. It answers whether the player left the level, each key, weapon,
-//! item and secret that it never came to, and each point it found no way out from, the entities named
-//! by their places in the open map. The findings join `map.issues` until the map changes.
+//! item and secret that a player cannot come to, and each trap, the entities named by their places in
+//! the open map. The findings join `map.issues` until the map changes.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -57,13 +57,13 @@ pub enum ExitReach {
     NoExit,
 }
 
-/// How much of a level the player has seen.
+/// How much of a level the check has settled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SeenLevel {
-    /// All that it can come to.
+    /// Each key, weapon, item and secret, and each place that may be a trap.
     All,
-    /// A part, so what it never came to is not told.
+    /// A part, so what cannot be come to is not told, and there may be more traps.
     Part,
 }
 
@@ -94,7 +94,7 @@ impl Sought {
     }
 }
 
-/// A key, weapon, item or secret that the player never came to.
+/// A key, weapon, item or secret that a player cannot come to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Unreached {
     /// The entity.
@@ -126,11 +126,11 @@ pub struct Playability {
     pub exit: ExitReach,
     /// The map's exits, its `trigger_changelevel` entities.
     pub exits: Vec<EntityIndex>,
-    /// How much of the level the player has seen.
+    /// How much of the level the check has settled.
     pub seen: SeenLevel,
-    /// Each key, weapon, item and secret that the player never came to, once it has seen all.
+    /// Each key, weapon, item and secret that a player cannot come to, once all is settled.
     pub unreached: Vec<Unreached>,
-    /// Each point from which the player found no way out of the level.
+    /// Each point that a player comes to and finds no way out of the level from.
     pub traps: Vec<Vec3>,
     /// How long the player played, in seconds of the game.
     pub seconds: f64,
@@ -256,18 +256,22 @@ impl PlaySearch {
                         Some((EntityIndex::new(entity), class.as_str(), edict))
                     })
                     .collect();
-                let played = Playthrough::of(&world, progs, &bsp, &goes_on)
+                let sought: Vec<EdictNumber> = kept
+                    .iter()
+                    .filter(|(_, class, _)| Sought::of(class).is_some())
+                    .map(|&(.., edict)| edict)
+                    .collect();
+                let played = Playthrough::of(&world, progs, &bsp, &sought, &goes_on)
                     .map_err(|error| WorkbenchError::Playability { error })?;
                 let exits: Vec<EntityIndex> = kept
                     .iter()
                     .filter(|(_, class, ..)| *class == EXIT)
                     .map(|&(entity, ..)| entity)
                     .collect();
-                // Of a level seen in part it is not known what cannot be reached.
-                let unreached = kept
+                let missed = kept
                     .iter()
-                    .filter(|(.., edict)| played.seen == Seen::All && !played.met.contains(edict));
-                let unreached = unreached
+                    .filter(|(.., edict)| played.missed.contains(edict));
+                let unreached = missed
                     .filter_map(|&(entity, class, _)| {
                         Some(Unreached {
                             entity,
@@ -459,13 +463,14 @@ struct MapPlayability;
 impl<C: HasPreview + 'static> Command<C> for MapPlayability {
     const ID: &'static str = MAP_PLAYABILITY;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
-    const SUMMARY: &'static str = "Checks that the open map can be finished: a player plays it from \
-        the player start, with the project's own QuakeC compiled in memory. The player goes \
-        everywhere that it can, and then leaves the level. Answers whether it reached an exit, or \
-        was still looking after 30 minutes of the game. It also answers each key, weapon, item and \
-        secret that the player never came to, when it has seen all of the level, and each point from which it found no way out. Its \
-        findings join map.issues until the map changes. With answer \"later\" it answers null at \
-        once and plays on its own thread; map.playability_found gives the answer.";
+    const SUMMARY: &'static str = "Checks quickly that the open map can be finished: a player plays \
+        it from the player start to its exit, with the project's own QuakeC compiled in memory, so \
+        it needs the keys, buttons and triggers that your code asks for. The player cannot die. \
+        Answers whether it reached an exit, or was still looking after 30 minutes of the game. It \
+        also answers each trap beside its way, a place that a player gets into and not out of, and \
+        each key, weapon, item and secret that a player cannot come to. Its findings join \
+        map.issues until the map changes. With answer \"later\" it answers null at once and plays \
+        on its own thread; map.playability_found gives the answer.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project, Precondition::Map];
     type Params = PlayabilityParams;
     type Output = Option<Playability>;

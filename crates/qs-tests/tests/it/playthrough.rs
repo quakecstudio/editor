@@ -36,10 +36,10 @@ fn played_in(game: &str, map: &MapFile, most: f64, last: usize) -> (Playthrough,
     let files = Rc::new(|_: &str| None);
     let world = World::load(&progs, "room", &bsp, files, LoadOptions::default()).unwrap();
     let first = map.entities.len().saturating_sub(last);
-    let edicts = (first..map.entities.len())
+    let edicts: Vec<EdictNumber> = (first..map.entities.len())
         .map(|place| EdictNumber::new(world.map_edict(MapPlace::new(place)).unwrap()))
         .collect();
-    let found = Playthrough::of(&world, &progs, &bsp, &|seconds| seconds < most).unwrap();
+    let found = Playthrough::of(&world, &progs, &bsp, &edicts, &|seconds| seconds < most).unwrap();
     (found, edicts)
 }
 
@@ -56,8 +56,8 @@ fn put_at(map: &mut MapFile, classname: &[u8], origin: &[u8]) {
     map.push_entity(entity);
 }
 
-// spec BOT-12.1, BOT-12.4: a player presses the button that opens the door, takes the key on the floor and
-// leaves; the key on a shelf too high to come to is not among what it met
+// spec BOT-12.7, BOT-12.4, BOT-12.9: a player presses the button that opens the door and leaves; it can
+// come to the key on the floor, and not to the one on a shelf too high for it
 #[test]
 fn a_level_is_played_to_its_exit() {
     let mut map = shut_room();
@@ -78,8 +78,7 @@ fn a_level_is_played_to_its_exit() {
     let (found, keys) = played(&map, MOST, 2);
     assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
     assert_eq!(found.traps, []);
-    let met: Vec<bool> = keys.iter().map(|key| found.met.contains(key)).collect();
-    assert_eq!(met, [true, false], "{keys:?}");
+    assert_eq!(Some(found.missed.as_slice()), keys.get(1..), "{keys:?}");
 }
 
 // spec BOT-12.2: a player goes through what would kill it, as it is in `god`, and leaves behind it
@@ -102,33 +101,8 @@ fn nothing_kills_the_player() {
     assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
 }
 
-// spec BOT-12.5: a player that is thrown out of the level as it comes in has left it, but not seen it all,
-// though it begins three times. What throws it does so all the way, as it would brake in the air
-#[test]
-fn a_player_thrown_out_has_not_seen_the_level() {
-    let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
-    put(
-        &mut map,
-        b"trigger_push",
-        [-420.0, -20.0, 0.0],
-        [-340.0, 20.0, 250.0],
-    );
-    put(
-        &mut map,
-        b"trigger_changelevel",
-        [-360.0, -127.0, 0.0],
-        [-340.0, 127.0, 250.0],
-    );
-    let (found, _) = played(&map, MOST, 0);
-    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::Part));
-    // Each time it is out within a third of a second.
-    assert!((0.75..1.0).contains(&found.seconds), "{}", found.seconds);
-}
-
-// spec BOT-12.3: a player falls into a pit that nothing leads out of, begins again, and leaves by the exit
-// that lies on the floor above
-#[test]
-fn a_pit_with_no_way_out_is_a_trap() {
+/// The room with a pit 200 deep for its east half, and the exit across its west end.
+fn pit_room() -> MapFile {
     let mut map = room_map(&[([0.0, 512.0], -200.0)], None);
     put(
         &mut map,
@@ -136,8 +110,15 @@ fn a_pit_with_no_way_out_is_a_trap() {
         [-511.0, -120.0, 0.0],
         [-490.0, 120.0, 100.0],
     );
-    let (found, _) = played(&map, MOST, 0);
-    assert_eq!(found.ending, Ending::Left);
+    map
+}
+
+// spec BOT-12.8: a player that goes straight to the exit does not fall into the pit beside its way, from
+// which nothing leads out; the pit is found to be a trap
+#[test]
+fn a_pit_with_no_way_out_is_a_trap() {
+    let (found, _) = played(&pit_room(), MOST, 0);
+    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
     assert_eq!(found.traps.len(), 1, "{found:?}");
     assert!(
         found.traps.iter().all(|at| at.z() < -100.0),
@@ -146,12 +127,56 @@ fn a_pit_with_no_way_out_is_a_trap() {
     );
 }
 
+// spec BOT-12.8: no move leads out of a pit but by a lift, which takes a player out: it is no trap
+#[test]
+fn a_pit_with_a_lift_is_no_trap() {
+    let mut map = pit_room();
+    put(
+        &mut map,
+        b"func_lift",
+        [2.0, -127.0, -216.0],
+        [130.0, 127.0, -199.0],
+    );
+    let lift = map.entities.last_mut().unwrap();
+    lift.set(b"rises", b"0 0 199").unwrap();
+    let (found, _) = played(&map, MOST, 0);
+    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(found.traps, []);
+}
+
+// spec BOT-12.8: a pit behind the exit is no trap, as a player leaves the level before it falls in
+#[test]
+fn a_pit_behind_the_exit_is_no_trap() {
+    let mut map = room_map(&[([0.0, 512.0], -200.0)], None);
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [-40.0, -127.0, 0.0],
+        [-8.0, 127.0, 250.0],
+    );
+    let (found, _) = played(&map, MOST, 0);
+    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(found.traps, []);
+}
+
 // spec BOT-12.3: a player shut in with a door that never opens finds no way out
 #[test]
 fn a_level_with_no_way_out_is_said_to_have_none() {
     let (found, _) = played(&shut_room(), MOST, 0);
     assert_eq!(found.ending, Ending::NoWayOut);
     assert!(!found.traps.is_empty());
+}
+
+// spec BOT-12.9: a level that cannot be left says which key a player cannot come to: the one behind the
+// door that never opens
+#[test]
+fn a_key_behind_a_shut_door_is_missed() {
+    let mut map = shut_room();
+    put_key(&mut map, b"-250 -90 25");
+    put_key(&mut map, b"250 0 33");
+    let (found, keys) = played(&map, MOST, 2);
+    assert_eq!((found.ending, found.seen), (Ending::NoWayOut, Seen::All));
+    assert_eq!(Some(found.missed.as_slice()), keys.get(1..), "{keys:?}");
 }
 
 // spec BOT-4.30: a door opens when a monster is dead, which cannot be killed when the player first meets
@@ -180,7 +205,7 @@ void() ClientKill = { localcmd(\"restart\\n\"); };";
     assert_eq!(found.ending, Ending::NoWayOut);
 }
 
-// spec BOT-12.1: the playthrough ends when its time is over
+// spec BOT-12.7: the playthrough ends when its time is over
 #[test]
 fn a_playthrough_ends_when_its_time_is_over() {
     let (found, _) = played(&shut_room(), 1.0, 0);

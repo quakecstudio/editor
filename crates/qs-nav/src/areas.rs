@@ -440,7 +440,8 @@ impl Areas {
 
     /// The moves of [`Areas::moves`] for a player that the level moves by `motion`, worked out once
     /// for all that move alike, in the order of the places they start from.
-    pub(crate) fn moves_for(&self, motion: &Motion) -> Arc<[Move]> {
+    #[must_use]
+    pub fn moves_for(&self, motion: &Motion) -> Arc<[Move]> {
         let of = || Arc::from(self.moves(motion));
         let (known, moves) = self.moves.get_or_init(|| (*motion, of()));
         if known == motion {

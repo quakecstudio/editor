@@ -556,36 +556,54 @@ mod's buttons, counters and doors open what its code opens.
 To find out whether a level can be finished, one bot plays it in a game of its own. The level's compiled
 QuakeC opens the doors, moves the lifts and gives the items. So the check knows nothing of any entity.
 
-- **BOT-12.1** The bot plays from the player start, as a bot does in a game (BOT-4, NAV-6). First it
-  goes everywhere in the level (NAV-6.8), but not out of it. Once it has no way on, it looks for the way
-  out. The playthrough ends in one of these ways:
-  - the player leaves the level;
-  - the player finds no way out (BOT-12.3);
-  - the time to play is over.
+- **BOT-12.1** **Withdrawn** 2026-12-25: the bot went everywhere before it looked for the way out;
+  replaced by BOT-12.7.
 - **BOT-12.2** The player is in `god`, so no foe ends the playthrough. A player that is not in it, as
   after a death, asks for it again a second after it last asked.
 - **BOT-12.3** A player that looks for the way out and has none is trapped where it stands. The point is
-  noted. The player sends `kill`, begins again at the start and goes everywhere once more. When it
+  noted. The player sends `kill`, begins again at the start and looks for the way out once more. When it
   is trapped within 32 units of a point noted before, there is no way out.
-- **BOT-12.4** The playthrough gives every edict that the player came to. Those are the edicts whose
-  box, `absmin` to `absmax`, the player's box met, and those that the game removed while the player
-  played.
-- **BOT-12.5** A foe may drive the player into an exit before the player has seen all of the level. The
-  player then plays the level from its start once more, three times at most. What it came to counts
-  from all of the runs. The playthrough says whether the player has seen all that it can come to.
+- **BOT-12.4** A player has come to an edict when one of these holds:
+  - the box of the edict, `absmin` to `absmax`, met the player's box;
+  - the game removed the edict while the player played.
+- **BOT-12.5** **Withdrawn** 2026-12-25: a player that goes straight for the way out plays the level once;
+  replaced by BOT-12.9.
 - **BOT-12.6** In single player the game asks for its level again when the player dies or sends `kill`
   (PHYS-10.6). That is not a way out. The level begins again as it was at first, and the server's time
   goes on. The player still knows what it has seen.
+- **BOT-12.7** The bot plays from the player start, as a bot does in a game (BOT-4, NAV-6), and looks for
+  the way out from the first. It takes the keys and uses the buttons and triggers that it finds, as far
+  as the way out needs them. The playthrough ends in one of these ways:
+  - the player leaves the level;
+  - the player finds no way out (BOT-12.3);
+  - the time to play is over.
+- **BOT-12.8** Once the player has left, the places beside its way are looked at for traps. A place may be
+  one when the level's moves (NAV-2) lead there from where the player has been, and none lead back. In a
+  copy of the game as it was a second or two before the player left, with all that the player had, a
+  player that knows nothing of the level is put in the place. The place is a trap when both of these
+  hold:
+  - that player finds no way out of the level, nor back to a place from which moves lead to the way;
+  - a move into the place, or into one that it leads on to, is made in the game from outside.
+
+  A place that leads only into a trap is not told apart from it. A player that still looks after 60
+  seconds has settled nothing.
+- **BOT-12.9** The playthrough says which of the edicts it was asked for a player cannot come to. An edict
+  that the player has come to is not such a one. Nor is one that it would touch from a place to which moves
+  lead from its way, though a door may stand between. For the rest the game goes back to a second or two
+  before the player left, and the player goes everywhere (NAV-6.8) until it has come to each or has no
+  way on. A player that found no way out goes everywhere for each that it has not come to. The playthrough
+  also says whether it has settled every such edict and every place that may be a trap.
 
 ### Constants
 
 | Name | Value | Source |
 | --- | --- | --- |
-| `FRAME` | 1/72 s | `Host_FilterTime`'s frame (BOT-12.1) |
+| `FRAME` | 1/72 s | `Host_FilterTime`'s frame (BOT-12.7) |
 | `FL_GODMODE` | 64 | `WinQuake/server.h` (BOT-12.2) |
 | `ASKS_AGAIN` | 1 s | This design (BOT-12.2) |
 | `SAME_TRAP` | 32 units | This design: a player's width (BOT-12.3) |
-| `RUNS` | 3 | This design (BOT-12.5) |
+| `KEPT_EVERY` | 1 s | This design (BOT-12.8) |
+| `LOOKS_FOR` | 60 s | This design (BOT-12.8) |
 | `LAST_SHOTS` | 5 | This design (BOT-6.5) |
 | `BLAST` | 160 | id's `T_RadiusDamage` of 120 (BOT-6.6) |
 | `H2_BLAST` | 140 | Hexen II's `T_RadiusDamage` of 100 (BOT-6.6) |
