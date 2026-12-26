@@ -167,6 +167,7 @@ void() healer = {{
     self.think = heals_all;
     self.nextthink = time + 0.5;
 }};
+void() stops_later = {{ self.think = stops; self.nextthink = time + 3; }};
 void() trigger_quiet = {{ becomes_trigger(does_nothing); }};
 void() monster_killer = {{ self.flags = 32; self.think = kills_all; self.nextthink = time + 1; }};",
         GAME.replace(idle, burns)
@@ -473,6 +474,62 @@ fn a_deeper_pit_in_one_with_a_lift_is_a_trap() {
     assert!(found.traps.iter().all(|at| at.z() < -200.0), "{found:?}");
 }
 
+// spec BOT-12.12: a pit with a hole in it where the game stops is looked at too, not taken for settled, and
+// the hole is named. A pit that the game stops on the way into has not been settled, and is no trap
+#[test]
+fn a_pit_that_the_game_stops_in_part_of_is_not_settled() {
+    let hole = [([0.0, 320.0], -100.0), ([320.0, 512.0], -250.0)];
+    for (floors, [low, high], stops) in [
+        (hole.as_slice(), [-249.0, -180.0], 1),
+        (&[([0.0, 512.0], -200.0)], [-80.0, -60.0], 0),
+    ] {
+        let mut map = room_map(floors, None);
+        put(
+            &mut map,
+            b"trigger_changelevel",
+            [-511.0, -120.0, 0.0],
+            [-490.0, 120.0, 100.0],
+        );
+        put(
+            &mut map,
+            b"trigger_stops",
+            [1.0, -127.0, low],
+            [511.0, 127.0, high],
+        );
+        let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+        assert_eq!(
+            (found.ending, found.seen),
+            (Ending::Left, Seen::Part),
+            "{found:?}"
+        );
+        let said = (found.traps.len(), found.stops.len());
+        assert_eq!(said, (0, stops), "{found:?}");
+    }
+}
+
+// spec BOT-12.12: a key that the player had not come to when the game stopped is not said to be out of reach
+#[test]
+fn a_key_is_not_missed_because_the_game_stops() {
+    let mut map = long_room(&[([0.0, 512.0], 0.0)]);
+    put_at(&mut map, b"stops_later", b"300 100 24");
+    put(
+        &mut map,
+        b"func_wall",
+        [-300.0, 60.0, 0.0],
+        [-200.0, 127.0, 120.0],
+    );
+    begin_at(&mut map, b"300 0 24");
+    put_key(&mut map, b"-250 95 145");
+    let (found, _) = played_in(&game_that_harms(), &map, MOST, 1);
+    assert_eq!(
+        (found.ending, found.seen),
+        (Ending::Left, Seen::Part),
+        "{found:?}"
+    );
+    assert_eq!(found.missed, []);
+    assert!(!found.stops.is_empty());
+}
+
 // spec BOT-12.8: with a thing over the middle of the pit's floor, a player is put beside it, and not in it
 #[test]
 fn a_lift_takes_a_player_out_past_what_stands_in_the_pit() {
@@ -676,4 +733,22 @@ fn a_playthrough_ends_when_its_time_is_over() {
     let (found, _) = played(&shut_room(), 1.0, 0);
     assert_eq!((found.ending, found.seen), (Ending::OutOfTime, Seen::Part));
     assert!((1.0..1.1).contains(&found.seconds), "{}", found.seconds);
+}
+
+// spec BOT-12.8: a pool of lava that a player climbs out of over one rim is a trap where its rim is too high
+#[test]
+fn a_pool_with_one_low_rim_is_a_trap_at_the_other() {
+    for [south, north] in [[-128.0, 0.0], [0.0, 128.0]] {
+        let mut map = pit_room();
+        put_lava(&mut map, -16.0);
+        let rim = cuboid([-80.0, south, 0.0], [0.0, north, 40.0], "rock");
+        put_in_world(&mut map, rim);
+        let between = cuboid([0.0, -8.0, -200.0], [200.0, 8.0, 200.0], "rock");
+        put_in_world(&mut map, between);
+        let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+        assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+        assert_eq!(found.traps.len(), 1, "{found:?}");
+        let is_there = |at: &Vec3| (south..north).contains(&f64::from(at.y()));
+        assert!(found.traps.iter().all(is_there), "{found:?}");
+    }
 }

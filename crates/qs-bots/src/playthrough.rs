@@ -138,7 +138,7 @@ pub struct Playthrough {
     pub missed: Vec<EdictNumber>,
     /// Each point that a player comes to and dies at, or finds no way out of the level from.
     pub traps: Vec<Vec3>,
-    /// Each place beside the way where the game stops with an error (BOT-12.12).
+    /// Each place that it came upon where the game stops with an error (BOT-12.12).
     pub stops: Vec<GameStop>,
 }
 
@@ -433,11 +433,14 @@ impl Run {
         self.mind.set_purpose(Purpose::SeeAll);
         let mut stuck = Vec::new();
         let (mut lives, mut left_by_chance) = (MOST_LIVES, 0_u8);
+        // What the player could come to if the game went on is not known.
+        let mut at_last = Seen::All;
         while (play.goes_on)(self.seconds()) {
             let frame = match self.frame(play) {
                 Ok(frame) => frame,
                 Err(PlayError::World(why)) => {
                     dangers.stops_at(self.stopped(play, &why));
+                    at_last = Seen::Part;
                     Frame::Died
                 }
                 Err(why @ (PlayError::Bot(_) | PlayError::Edit(_) | PlayError::Full)) => {
@@ -459,12 +462,12 @@ impl Run {
                 Frame::Died => {
                     lives = lives.saturating_sub(1);
                     if lives == 0 {
-                        return Ok(Seen::All);
+                        return Ok(at_last);
                     }
                 }
                 Frame::InLevel if self.mind.has_no_way_on() => {
                     if self.is_stuck_again(play, &mut stuck) {
-                        return Ok(Seen::All);
+                        return Ok(at_last);
                     }
                 }
                 Frame::InLevel => continue,

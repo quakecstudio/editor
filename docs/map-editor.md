@@ -101,7 +101,7 @@ it too.
   It answers:
   - whether the bot left the level by an exit (`trigger_changelevel`);
   - each trap: a place that a player gets into and dies in, as deep lava, or finds no way out of;
-  - each place beside the way where the game stops with an error;
+  - each place that it came upon where the game stops with an error, though it does not look for them;
   - each key, weapon, item and secret that a player cannot come to.
 
   A place is called a trap only when a bot put there dies or finds no way out. What a shut

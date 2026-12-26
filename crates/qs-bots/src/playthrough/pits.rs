@@ -34,6 +34,16 @@ enum Tried {
     Unsettled,
 }
 
+/// How a player gets into a pit.
+enum LeadIn {
+    /// It makes a move into it.
+    Made,
+    /// It makes none, and the game stops as it tries one.
+    Stops,
+    /// It does not.
+    None,
+}
+
 /// The places that moves lead to from a player's way through a level, with those that lead back.
 pub(super) struct Pits<'a> {
     pub(super) areas: &'a Areas,
@@ -106,7 +116,7 @@ impl<'a> Pits<'a> {
         }
         // One place of each pit, with how many the pit has. The places that lead to each other have one
         // pit. A large level has too many places to keep each one's.
-        let mut pits: Vec<(usize, PlaceId)> = Vec::new();
+        let mut pits: BTreeSet<(usize, PlaceId)> = BTreeSet::new();
         let mut others = left.clone();
         while let Some(place) = others.pop_first() {
             if !(play.goes_on)(self.seconds) {
@@ -115,11 +125,10 @@ impl<'a> Pits<'a> {
             let pit = self.pit_of(place);
             let into = self.leads_into(place);
             others.retain(|other| !(pit.contains(other) && into.contains(other)));
-            pits.push((pit.len(), place));
+            pits.insert((pit.len(), place));
         }
-        pits.sort_unstable();
         let mut seen = Seen::All;
-        for (_, place) in pits {
+        while let Some((size, place)) = pits.pop_first() {
             if !left.contains(&place) {
                 continue;
             }
@@ -134,16 +143,29 @@ impl<'a> Pits<'a> {
                 Tried::GotOut(been) => {
                     self.safe.extend(self.back.all_along(been));
                     left.retain(|place| !self.safe.contains(place));
+                    // Out of one part of a deadly pool is not out of each.
+                    let into = self.leads_into(place);
+                    let mut rest = pit.intersection(&into);
+                    if let Some(&other) = rest.find(|other| left.contains(other)) {
+                        pits.insert((size, other));
+                    }
                 }
-                // No player gets in.
-                Tried::Trapped | Tried::Stopped(_) if !self.lead_in(play, world, &pit) => {}
-                Tried::Trapped => {
-                    dangers.traps.push(at);
-                    self.leaves_out(&mut left, &pit);
-                }
+                Tried::Trapped => match self.lead_in(play, world, &pit) {
+                    LeadIn::Made => {
+                        dangers.traps.push(at);
+                        self.leaves_out(&mut left, &pit);
+                    }
+                    // Where the game would go on, a player may get in.
+                    LeadIn::Stops => seen = Seen::Part,
+                    LeadIn::None => {}
+                },
                 Tried::Stopped(stop) => {
-                    dangers.stops_at(stop);
-                    self.leaves_out(&mut left, &pit);
+                    match self.lead_in(play, world, &pit) {
+                        LeadIn::Made | LeadIn::Stops => dangers.stops_at(stop),
+                        LeadIn::None => {}
+                    }
+                    // What leads there may be a trap all the same.
+                    left.retain(|place| !pit.contains(place));
                 }
                 Tried::Unsettled => {
                     seen = Seen::Part;
@@ -237,8 +259,8 @@ impl<'a> Pits<'a> {
         })
     }
 
-    /// Whether a player in `world` makes a move into `pit` from outside it, or the game stops as it does.
-    fn lead_in(&self, play: &Play<'_>, world: &World, pit: &BTreeSet<PlaceId>) -> bool {
+    /// How a player in `world` gets into `pit` by a move from outside it.
+    fn lead_in(&self, play: &Play<'_>, world: &World, pit: &BTreeSet<PlaceId>) -> LeadIn {
         let things = MovingThings::default();
         let scene = Scene {
             areas: self.areas,
@@ -252,12 +274,14 @@ impl<'a> Pits<'a> {
                 && !pit.contains(&mv.from)
                 && pit.contains(&mv.to)
         };
-        self.moves
-            .iter()
-            .filter(is_in)
-            .any(|mv| match mv.tried(&scene, play.id) {
-                Outcome::Made(_) | Outcome::Stopped => true,
-                Outcome::Missed(_) | Outcome::LevelEnd | Outcome::Untried => false,
-            })
+        let mut found = LeadIn::None;
+        for mv in self.moves.iter().filter(is_in) {
+            match mv.tried(&scene, play.id) {
+                Outcome::Made(_) => return LeadIn::Made,
+                Outcome::Stopped => found = LeadIn::Stops,
+                Outcome::Missed(_) | Outcome::LevelEnd | Outcome::Untried => {}
+            }
+        }
+        found
     }
 }

@@ -141,7 +141,7 @@ pub struct Playability {
     pub unreached: Vec<Unreached>,
     /// Each point that a player comes to and dies at, or finds no way out of the level from.
     pub traps: Vec<Vec3>,
-    /// Each place beside the way to the exit where the game stops with an error.
+    /// Each place that the check came upon where the game stops with an error. It does not look for them.
     pub stops: Vec<Stop>,
     /// How long the player played, in seconds of the game.
     pub seconds: f64,
@@ -488,8 +488,8 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayability {
         in the level can kill the player, and monsters cannot. \
         Answers whether it reached an exit, or was still looking after 30 minutes of the game. It \
         also answers each trap, a place that a player gets into and dies in or does not get out of, and \
-        each key, weapon, item and secret that a player cannot come to, and each place where the \
-        game stops with an error. Its findings join \
+        each key, weapon, item and secret that a player cannot come to, and names a place where \
+        the game stops with an error when it comes upon one. Its findings join \
         map.issues until the map changes. With answer \"later\" it answers null at once and plays \
         on its own thread; map.playability_found gives the answer.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project, Precondition::Map];

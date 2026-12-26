@@ -618,12 +618,19 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
   - what a door that shuts on the player, a fall or a trap's missile takes;
   - that the player drowns, as the bot does not come up for air as a person does: in the copy its
     `air_finished` is 12 seconds ahead.
-- **BOT-12.12** The game may stop with an error at a place beside the way, as id's `start` does at a
+- **BOT-12.12** The game may stop with an error at a place that may be a trap, as id's `start` does at a
   teleporter that leads nowhere. That ends the look at that place and not the check. The playthrough names
   the point where the player stood, with what the game said, when a player gets into the place as into a
-  trap (BOT-12.8), or the game stops as it goes in. The game may also stop while the player goes everywhere (BOT-12.9). That point is named
-  too, and counts as a death. When the game stops before the player has left the level, there is no answer
-  but that error.
+  trap (BOT-12.8), or the game stops as it goes in. The places that lead there are still looked at. A place
+  that a player finds no way out of, and that it only gets into by a move that stops the game, has not been
+  settled.
+
+  The game may also stop while the player goes everywhere (BOT-12.9). That point is named too, and counts
+  as a death. What the player had then not come to when it gives up has not been settled.
+
+  The playthrough does not look for such places. The player tries a move in a copy of the game first
+  (NAV-3.6), and does not make one that stops the copy. When the game stops before the player has left the
+  level, there is no answer but that error.
 
 ### Constants
 

@@ -259,8 +259,9 @@ Source: [`docs/spec/bots.md`](../spec/bots.md), BOT-12 (L-77, MAP-36).
   - `unreached`: each key, weapon, item and secret that a player cannot come to, with its entity. Empty
     when `seen` is `part`.
   - `traps`: each point that a player comes to and dies at, or finds no way out from.
-  - `stops`: each place beside the way where the game stops with an error, with what it said. A teleporter
-    whose target is missing does that.
+  - `stops`: each place that the check came upon where the game stops with an error, with what it said. A
+    teleporter whose target is missing does that. The check does not look for such places, so there may be
+    others.
   - `seconds`: how long it played, in the game's time.
 
   Run it after a compile, and fix every finding before the map is played. A trap is a pit or a one-way
