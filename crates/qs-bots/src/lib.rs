@@ -36,7 +36,7 @@ pub use aim::Aim;
 pub(crate) use goals::follow_need;
 pub use goals::{choose, weigh};
 pub use mind::{Mind, Mode, Purpose, View, standing};
-pub use playthrough::{Ending, PlayError, Playthrough, Seen};
+pub use playthrough::{Ending, GameStop, PlayError, Playthrough, Seen};
 pub use qs_nav::Reach;
 pub use rng::BotRng;
 pub use weapons::{Ammo, Pickup, Water, Weapon, Weapons};

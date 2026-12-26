@@ -61,7 +61,7 @@ use qs_workbench::map_balance::{MAP_BALANCE, MapBalance, SKILLS};
 use qs_workbench::map_budget::{MAP_BUDGET, MapBudget, MapLimit, Used};
 use qs_workbench::map_filter::{GameMode, Skill};
 use qs_workbench::map_logic::MAP_LOGIC_ISSUES;
-use qs_workbench::map_playable::{ExitReach, MAP_PLAYABILITY, Playability, Sought};
+use qs_workbench::map_playable::{ExitReach, MAP_PLAYABILITY, Playability, SeenLevel, Sought};
 use qs_workbench::{
     Config, Dialect, FsLoader, OPEN_PROJECT, RELEASE_CHECKLIST, Workbench, register,
 };
@@ -724,15 +724,17 @@ fn play_level(dir: &Path, scratch: &Path, label: &str, bsp: &[u8]) -> Result<boo
     let found: Playability = serde_json::from_value(found).map_err(|e| failed(&e))?;
     let has_missed_key = found.unreached.iter().any(|one| one.kind == Sought::Key);
     let is_finished = found.exit == ExitReach::Reached;
-    let is_ok = is_finished && found.traps.is_empty() && !has_missed_key;
+    let is_settled = found.seen == SeenLevel::All && found.stops.is_empty();
+    let is_ok = is_finished && is_settled && found.traps.is_empty() && !has_missed_key;
     println!(
-        "{}  {}: {label}: {:?} after {:.0} s of play, saw {:?}, trapped at {:?}, never came to {:?}",
+        "{}  {}: {label}: {:?} after {:.0} s of play, saw {:?}, trapped at {:?}, stopped at {:?}, never came to {:?}",
         if is_ok { "ok  " } else { "FAIL" },
         dir.display(),
         found.exit,
         found.seconds,
         found.seen,
         found.traps,
+        found.stops,
         found.unreached
     );
     Ok(is_ok)

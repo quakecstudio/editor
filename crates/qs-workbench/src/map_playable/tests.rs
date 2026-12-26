@@ -5,7 +5,7 @@
     reason = "test code: a failed unwrap is a failed test"
 )]
 
-use qs_units::{DBounds, DVec3};
+use qs_units::{DBounds, DVec3, Vec3};
 use std::path::{Path, PathBuf};
 
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
@@ -13,7 +13,10 @@ use qs_map_edit::testing::{Opening, room};
 use qs_map_edit::{EntityIndex, MAP_ISSUES, MapIssues};
 use serde_json::json;
 
-use super::{ExitReach, MAP_PLAYABILITY, MAP_PLAYABILITY_FOUND, Playability, Sought};
+use super::{
+    ExitReach, MAP_PLAYABILITY, MAP_PLAYABILITY_FOUND, PlayFound, Playability, SeenLevel, Sought,
+    Stop,
+};
 use crate::OPEN_PROJECT;
 use crate::map_compile::tests::{Context, open};
 use crate::vm_run::tests::system_defs;
@@ -248,4 +251,29 @@ fn what_is_sought_goes_by_its_class() {
     ] {
         assert_eq!(Sought::of(class), kind, "{class}");
     }
+}
+
+// No spec statement: MAP-36, a place where the game stops is an issue of the map at its point, with what
+// the game said
+#[test]
+fn a_place_where_the_game_stops_is_an_issue() {
+    let at = Vec3::new(1.0, 2.0, 3.0);
+    let found = Playability {
+        exit: ExitReach::Reached,
+        exits: Vec::new(),
+        seen: SeenLevel::All,
+        unreached: Vec::new(),
+        traps: Vec::new(),
+        stops: vec![Stop {
+            at,
+            message: "no target".to_owned(),
+        }],
+        seconds: 1.0,
+    };
+    let kept = PlayFound::of(&found, &MapFile::default(), Vec::new());
+    let problems = kept.problems(&[]);
+    assert_eq!(problems.len(), 1);
+    let problem = problems.first().unwrap();
+    assert!(problem.message.contains("no target"));
+    assert_eq!(problem.point, Some(DVec3::from(at)));
 }

@@ -556,36 +556,98 @@ mod's buttons, counters and doors open what its code opens.
 To find out whether a level can be finished, one bot plays it in a game of its own. The level's compiled
 QuakeC opens the doors, moves the lifts and gives the items. So the check knows nothing of any entity.
 
-- **BOT-12.1** The bot plays from the player start, as a bot does in a game (BOT-4, NAV-6). First it
-  goes everywhere in the level (NAV-6.8), but not out of it. Once it has no way on, it looks for the way
-  out. The playthrough ends in one of these ways:
-  - the player leaves the level;
-  - the player finds no way out (BOT-12.3);
-  - the time to play is over.
+- **BOT-12.1** **Withdrawn** 2026-12-25: the bot went everywhere before it looked for the way out;
+  replaced by BOT-12.7.
 - **BOT-12.2** The player is in `god`, so no foe ends the playthrough. A player that is not in it, as
-  after a death, asks for it again a second after it last asked.
-- **BOT-12.3** A player that looks for the way out and has none is trapped where it stands. The point is
-  noted. The player sends `kill`, begins again at the start and goes everywhere once more. When it
-  is trapped within 32 units of a point noted before, there is no way out.
-- **BOT-12.4** The playthrough gives every edict that the player came to. Those are the edicts whose
-  box, `absmin` to `absmax`, the player's box met, and those that the game removed while the player
-  played.
-- **BOT-12.5** A foe may drive the player into an exit before the player has seen all of the level. The
-  player then plays the level from its start once more, three times at most. What it came to counts
-  from all of the runs. The playthrough says whether the player has seen all that it can come to.
+  after a death, asks for it again a second after it last asked. What the level itself does to the player
+  still counts (BOT-12.11).
+- **BOT-12.3** **Withdrawn** 2026-12-26: the player sent `kill` to begin again, which a mod need not
+  answer with its level as it was; replaced by BOT-12.10.
+- **BOT-12.4** A player has come to an edict when one of these holds:
+  - the box of the edict, `absmin` to `absmax`, met the player's box;
+  - the game removed the edict while the player played.
+- **BOT-12.5** **Withdrawn** 2026-12-25: a player that goes straight for the way out plays the level once;
+  replaced by BOT-12.9.
 - **BOT-12.6** In single player the game asks for its level again when the player dies or sends `kill`
   (PHYS-10.6). That is not a way out. The level begins again as it was at first, and the server's time
   goes on. The player still knows what it has seen.
+- **BOT-12.7** The bot plays from the player start, as a bot does in a game (BOT-4, NAV-6), and looks for
+  the way out from the first. It takes the keys and uses the buttons and triggers that it finds, as far
+  as the way out needs them. The playthrough ends in one of these ways:
+  - the player leaves the level;
+  - the player finds no way out (BOT-12.10);
+  - the time to play is over.
+- **BOT-12.8** Once the player has left, the places beside its way are looked at for traps. A place may be
+  one when the level's moves (NAV-2) lead there from where the player has been, and none lead back. In a
+  copy of the game as it was a second or two before the player left, with all that the player had, a
+  player that knows nothing of the level is put in the place. No move counts that leads on out of lava.
+  The place is a trap when both of these hold:
+  - that player dies there (BOT-12.11), or finds no way out of the level, nor back to a place from which
+    moves lead to the way;
+  - a move into the place, or into one that it leads on to, is made in the game from outside.
+
+  A place that leads only into a trap is not told apart from it. One part of a pool of lava is not told
+  apart from another that is a trap. That a player gets out of one part does not say that it gets out of
+  another. The places of the way itself are not looked at. A point on the way where the level killed the
+  player does not stand for the pits beside it. When something stands at the middle of the place, the
+  player is put at another point of it. A game that asks for its level again while the player is in the
+  place has trapped it. The time that each such player plays counts toward the time to play. The place
+  has not been settled when no point of it has room for a player, or when the player still looks after
+  60 seconds.
+- **BOT-12.9** The playthrough says which of the edicts it was asked for a player cannot come to. An edict
+  that the player has come to is not such a one. Nor is one that it would touch from a place to which moves
+  lead from its way, though a door may stand between. For the rest the game goes back to a second or two
+  before the player left, and the player goes everywhere (NAV-6.8) until it has come to each. A player
+  that found no way out begins the level again (BOT-12.6) and goes everywhere for each that it has not
+  come to. In both cases a player with no way on, dead, or out of the level by chance, begins the level
+  again. It cannot come to the rest when it has no way on within 32 units of a point where it had none
+  before, or when the level has killed it ten times. The rest has not been settled when it has gone out
+  of the level ten times. When a place that may be a trap has not been settled, the player does not go
+  everywhere, and the rest has not been settled either. The playthrough also says whether it has settled every such edict and every
+  place that may be a trap.
+- **BOT-12.10** A player that looks for the way out is trapped where it stands when it has no way on, or
+  when the level kills it. The point is noted as a trap. The level begins again, as in BOT-12.6, and the
+  player looks for the way out once more. There is no way out when one of these holds:
+  - it has no way on within 32 units of a point where it had none before;
+  - the level has killed it ten times.
+- **BOT-12.11** The level can kill the player, though it is in `god`: lava, slime and a trigger that hurts
+  take what they would take from a player in a game. In a frame where the player is in a liquid, or within
+  28 units of a trigger, the frame is played first in a copy of the game. There the player is not in `god`.
+  Each monster is taken out of the copy, and so is each other edict that is `SOLID_BBOX` or
+  `SOLID_SLIDEBOX`, as a missile is. It is dead when it has no health left there, or when `deadflag` is above 0.
+  Else the same copy is played with the player in `god`, and the player loses in the game as much health
+  as it has less in the first copy than in the second. So what heals it still does. These are not counted:
+  - what a door that shuts on the player, a fall or a trap's missile takes;
+  - that the player drowns, as the bot does not come up for air as a person does: in the copy its
+    `air_finished` is 12 seconds ahead.
+- **BOT-12.12** The game may stop with an error at a place that may be a trap, as id's `start` does at a
+  teleporter that leads nowhere. That ends the look at that place and not the check. The playthrough names
+  the point where the player stood, with what the game said, when a player gets into the place as into a
+  trap (BOT-12.8), or the game stops as it goes in. The places that lead there are still looked at. A place
+  that a player finds no way out of, and that it only gets into by a move that stops the game, has not been
+  settled. The point where such a move begins is named.
+
+  The game may also stop while the player goes everywhere (BOT-12.9). That point is named too, and counts
+  as a death. What the player had then not come to when it gives up has not been settled.
+
+  The playthrough does not look for such places. The player tries a move in a copy of the game first
+  (NAV-3.6), and does not make one that stops the copy. When the game stops before the player has left the
+  level, there is no answer but that error.
 
 ### Constants
 
 | Name | Value | Source |
 | --- | --- | --- |
-| `FRAME` | 1/72 s | `Host_FilterTime`'s frame (BOT-12.1) |
+| `FRAME` | 1/72 s | `Host_FilterTime`'s frame (BOT-12.7) |
 | `FL_GODMODE` | 64 | `WinQuake/server.h` (BOT-12.2) |
 | `ASKS_AGAIN` | 1 s | This design (BOT-12.2) |
-| `SAME_TRAP` | 32 units | This design: a player's width (BOT-12.3) |
-| `RUNS` | 3 | This design (BOT-12.5) |
+| `SAME_TRAP` | 32 units | This design: a player's width (BOT-12.9, BOT-12.10) |
+| `KEPT_EVERY` | 1 s | This design (BOT-12.8) |
+| `LOOKS_FOR` | 60 s | This design (BOT-12.8) |
+| `APART` | 32 units | This design: a player's width (BOT-12.8) |
+| `MOST_LIVES` | 10 | This design (BOT-12.9, BOT-12.10) |
+| `NEXT_FRAME` | 28 units | `sv_maxvelocity`, 2000 a second, for a frame (BOT-12.11) |
+| `BREATH` | 12 s | id's `WaterMove`: `air_finished = time + 12` (BOT-12.11) |
 | `LAST_SHOTS` | 5 | This design (BOT-6.5) |
 | `BLAST` | 160 | id's `T_RadiusDamage` of 120 (BOT-6.6) |
 | `H2_BLAST` | 140 | Hexen II's `T_RadiusDamage` of 100 (BOT-6.6) |

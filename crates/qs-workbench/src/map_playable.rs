@@ -3,14 +3,14 @@
 //! `map.playability` (L-77, MAP-36): whether the open map can be finished, found out by a bot that plays
 //! it (BOT-12) with the project's own QuakeC, compiled in memory, in the BSP `map.compile` compiles it
 //! to, or the BSP it was opened from. It answers whether the player left the level, each key, weapon,
-//! item and secret that it never came to, and each point it found no way out from, the entities named
-//! by their places in the open map. The findings join `map.issues` until the map changes.
+//! item and secret that a player cannot come to, and each trap, the entities named by their places in
+//! the open map. The findings join `map.issues` until the map changes.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use qs_bots::{Ending, Playthrough, Seen};
+use qs_bots::{Ending, GameStop, Playthrough, Seen};
 use qs_bsp::BspFormat;
 use qs_commands::{Command, NoParams, Outcome, Precondition, RegisterError, Registry};
 use qs_map::{Entity, MapFile};
@@ -37,7 +37,7 @@ const MOST_PLAYED: f64 = 1800.0;
 const EXIT: &str = "trigger_changelevel";
 
 /// The issue of a place that a player cannot leave.
-const TRAP: &str = "a player finds no way out of the level from here";
+const TRAP: &str = "a player dies here, or finds no way out of the level";
 
 /// The issue of a map whose exit is not reached.
 const NO_EXIT: &str = "no exit (trigger_changelevel) is reached from the player start: the \
@@ -57,13 +57,13 @@ pub enum ExitReach {
     NoExit,
 }
 
-/// How much of a level the player has seen.
+/// How much of a level the check has settled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SeenLevel {
-    /// All that it can come to.
+    /// Each key, weapon, item and secret, and each place that may be a trap.
     All,
-    /// A part, so what it never came to is not told.
+    /// A part, so what cannot be come to is not told, and there may be more traps.
     Part,
 }
 
@@ -94,7 +94,7 @@ impl Sought {
     }
 }
 
-/// A key, weapon, item or secret that the player never came to.
+/// A key, weapon, item or secret that a player cannot come to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Unreached {
     /// The entity.
@@ -119,6 +119,15 @@ impl Unreached {
     }
 }
 
+/// A place where the game stops with an error, as at a teleporter that leads nowhere.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Stop {
+    /// Where the player stood.
+    pub at: Vec3,
+    /// What the game said.
+    pub message: String,
+}
+
 /// Whether a map can be finished: what a player that played it came to.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Playability {
@@ -126,12 +135,14 @@ pub struct Playability {
     pub exit: ExitReach,
     /// The map's exits, its `trigger_changelevel` entities.
     pub exits: Vec<EntityIndex>,
-    /// How much of the level the player has seen.
+    /// How much of the level the check has settled.
     pub seen: SeenLevel,
-    /// Each key, weapon, item and secret that the player never came to, once it has seen all.
+    /// Each key, weapon, item and secret that a player cannot come to, once all is settled.
     pub unreached: Vec<Unreached>,
-    /// Each point from which the player found no way out of the level.
+    /// Each point that a player comes to and dies at, or finds no way out of the level from.
     pub traps: Vec<Vec3>,
+    /// Each place that the check came upon where the game stops with an error. It does not look for them.
+    pub stops: Vec<Stop>,
     /// How long the player played, in seconds of the game.
     pub seconds: f64,
 }
@@ -148,8 +159,8 @@ pub(crate) struct PlayFound {
 
 impl PlayFound {
     /// What `found` makes of `map`, whose text is `text`, as issues of it (`map.issues`): an
-    /// exit not reached, each key, weapon, item and secret never reached, and each trap, at its
-    /// point.
+    /// exit not reached, each key, weapon, item and secret never reached, and each trap and each place
+    /// where the game stops, at its point.
     fn of(found: &Playability, map: &MapFile, text: Vec<u8>) -> Self {
         let line = |entity: EntityIndex| map.entities.get(entity.get()).map_or(0, Entity::line);
         let mut problems = Vec::new();
@@ -172,13 +183,16 @@ impl PlayFound {
                 point: None,
             });
         }
-        for &trap in &found.traps {
+        let traps = found.traps.iter().map(|&at| (at, TRAP.to_owned()));
+        let stops = found.stops.iter();
+        let stops = stops.map(|stop| (stop.at, format!("the game stops here: {}", stop.message)));
+        for (at, message) in traps.chain(stops) {
             problems.push(EntityProblem {
                 entity: None,
                 line: 0,
-                message: TRAP.to_owned(),
+                message,
                 fix: None,
-                point: Some(DVec3::from(trap)),
+                point: Some(DVec3::from(at)),
             });
         }
         Self {
@@ -256,18 +270,22 @@ impl PlaySearch {
                         Some((EntityIndex::new(entity), class.as_str(), edict))
                     })
                     .collect();
-                let played = Playthrough::of(&world, progs, &bsp, &goes_on)
+                let sought: Vec<EdictNumber> = kept
+                    .iter()
+                    .filter(|(_, class, _)| Sought::of(class).is_some())
+                    .map(|&(.., edict)| edict)
+                    .collect();
+                let played = Playthrough::of(&world, progs, &bsp, &sought, &goes_on)
                     .map_err(|error| WorkbenchError::Playability { error })?;
                 let exits: Vec<EntityIndex> = kept
                     .iter()
                     .filter(|(_, class, ..)| *class == EXIT)
                     .map(|&(entity, ..)| entity)
                     .collect();
-                // Of a level seen in part it is not known what cannot be reached.
-                let unreached = kept
+                let missed = kept
                     .iter()
-                    .filter(|(.., edict)| played.seen == Seen::All && !played.met.contains(edict));
-                let unreached = unreached
+                    .filter(|(.., edict)| played.missed.contains(edict));
+                let unreached = missed
                     .filter_map(|&(entity, class, _)| {
                         Some(Unreached {
                             entity,
@@ -292,6 +310,11 @@ impl PlaySearch {
                     },
                     unreached,
                     traps,
+                    stops: played
+                        .stops
+                        .into_iter()
+                        .map(|GameStop { at, message }| Stop { at, message })
+                        .collect(),
                     seconds: played.seconds,
                 })
             })
@@ -459,13 +482,16 @@ struct MapPlayability;
 impl<C: HasPreview + 'static> Command<C> for MapPlayability {
     const ID: &'static str = MAP_PLAYABILITY;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
-    const SUMMARY: &'static str = "Checks that the open map can be finished: a player plays it from \
-        the player start, with the project's own QuakeC compiled in memory. The player goes \
-        everywhere that it can, and then leaves the level. Answers whether it reached an exit, or \
-        was still looking after 30 minutes of the game. It also answers each key, weapon, item and \
-        secret that the player never came to, when it has seen all of the level, and each point from which it found no way out. Its \
-        findings join map.issues until the map changes. With answer \"later\" it answers null at \
-        once and plays on its own thread; map.playability_found gives the answer.";
+    const SUMMARY: &'static str = "Checks quickly that the open map can be finished: a player plays \
+        it from the player start to its exit, with the project's own QuakeC compiled in memory, so \
+        it needs the keys, buttons and triggers that your code asks for. Lava, slime and other harm \
+        in the level can kill the player, and monsters cannot. \
+        Answers whether it reached an exit, or was still looking after 30 minutes of the game. It \
+        also answers each trap, a place that a player gets into and dies in or does not get out of, and \
+        each key, weapon, item and secret that a player cannot come to, and names a place where \
+        the game stops with an error when it comes upon one. Its findings join \
+        map.issues until the map changes. With answer \"later\" it answers null at once and plays \
+        on its own thread; map.playability_found gives the answer.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project, Precondition::Map];
     type Params = PlayabilityParams;
     type Output = Option<Playability>;

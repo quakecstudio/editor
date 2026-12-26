@@ -140,9 +140,9 @@ impl Hull<'_> {
             }
             return Ok(true);
         }
-        let depth = depth
-            .checked_sub(1)
-            .ok_or(CollisionError::BadNode(BAD_NODE))?;
+        let Some(depth) = depth.checked_sub(1) else {
+            return Err(CollisionError::BadNode(BAD_NODE));
+        };
         let (node, plane) = self.node(num, BAD_NODE)?;
         let [front, back] = node.children;
         // WORLD-3.3

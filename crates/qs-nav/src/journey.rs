@@ -736,7 +736,7 @@ impl Journey {
         let level_end = self.level_end;
         let failed = self.trial.take_if(|(_, trial)| match trial.outcome {
             Some(Outcome::LevelEnd) => level_end == LevelEnd::KeptOut,
-            Some(Outcome::Missed(_) | Outcome::Untried) => true,
+            Some(Outcome::Missed(_) | Outcome::Stopped | Outcome::Untried) => true,
             Some(Outcome::Made(_)) | None => false,
         });
         let (way, trial) = failed?;
@@ -833,9 +833,11 @@ impl Journey {
             match trial.outcome? {
                 Outcome::LevelEnd if self.level_end == LevelEnd::Taken => Some(Finding::LevelEnd),
                 Outcome::Made(_) if mv.to != mv.from && !kills(mv.to) => Some(Finding::Known),
-                Outcome::LevelEnd | Outcome::Made(_) | Outcome::Missed(_) | Outcome::Untried => {
-                    None
-                }
+                Outcome::LevelEnd
+                | Outcome::Made(_)
+                | Outcome::Missed(_)
+                | Outcome::Stopped
+                | Outcome::Untried => None,
             }
         });
         // The trial stays, for the player to set out by.

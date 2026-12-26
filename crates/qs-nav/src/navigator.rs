@@ -6,10 +6,12 @@
 //!
 //! Implements NAV-6.
 
+use std::collections::BTreeMap;
+
 use qs_sim::{EdictNumber, UserCmd};
 use qs_units::{Bounds, Vec3};
 
-use crate::areas::Areas;
+use crate::areas::{Areas, PlaceId};
 use crate::attempt::RUN;
 use crate::ground::{TOUCHES, UNDER};
 use crate::journey::{Choice, Journey, LevelEnd, Position, Risk, Step};
@@ -131,13 +133,12 @@ impl Navigator {
         self.journey.looks_now();
     }
 
-    /// The points that a player touches what is in `bounds` from, one in each place, on the world's
-    /// floors and on the things that are there now (NAV-6.3).
+    /// The places that a player touches what is in `bounds` from, with a point in each, on the
+    /// world's floors and on the things that are there now (NAV-6.3).
     #[must_use]
-    pub fn touches(&self, level: Level<'_>, bounds: Bounds) -> Vec<Vec3> {
+    pub fn touches(&self, level: Level<'_>, bounds: Bounds) -> BTreeMap<PlaceId, Vec3> {
         let scene = level.scene(self.journey.things());
-        let from = scene.ground().touched_from(bounds, UNDER);
-        from.into_values().collect()
+        scene.ground().touched_from(bounds, UNDER)
     }
 
     /// Whether a player may stand or swim at `point`, now or once a thing that it has seen there is

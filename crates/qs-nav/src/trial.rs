@@ -177,7 +177,7 @@ impl Trial {
         self.copy.set_command(self.id, command);
         let frametime = f64::from(1.0 / FRAMES_A_SECOND);
         if self.copy.frame(progs, frametime).is_err() {
-            return Some(Outcome::Untried);
+            return Some(Outcome::Stopped);
         }
         drop(self.copy.take_messages(self.id));
         self.frames += 1.0;
@@ -237,7 +237,9 @@ pub enum Outcome {
     Missed(Vec3),
     /// The level ended.
     LevelEnd,
-    /// The game did not put the player at the start, or stopped.
+    /// The game stopped with an error.
+    Stopped,
+    /// The game did not put the player at the start.
     Untried,
 }
 

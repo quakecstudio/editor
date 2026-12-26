@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::areas::PlaceId;
+use crate::links::Links;
 use crate::moves::Move;
 
 /// A move among those that a player goes by, by its number.
@@ -29,15 +30,22 @@ pub(crate) struct KnownMoves {
     found: Vec<Move>,
     /// The found ones from each place, by their numbers among all.
     from: BTreeMap<PlaceId, Vec<MoveId>>,
+    /// Each place to those that a move leads from to it.
+    before: Links,
 }
 
 impl KnownMoves {
     /// Those of a level, in the order of the places that they start from.
-    pub(crate) const fn of(level: Arc<[Move]>) -> Self {
+    pub(crate) fn of(level: Arc<[Move]>) -> Self {
+        let mut before = Links::default();
+        for mv in level.iter() {
+            before.add(mv.to, mv.from);
+        }
         Self {
             level,
             found: Vec::new(),
             from: BTreeMap::new(),
+            before,
         }
     }
 
@@ -64,20 +72,7 @@ impl KnownMoves {
 
     /// The places that lead to `to`, by any of the moves.
     pub(crate) fn leading_to(&self, to: PlaceId) -> BTreeSet<PlaceId> {
-        let mut before: BTreeMap<PlaceId, Vec<PlaceId>> = BTreeMap::new();
-        for (_, mv) in self.numbered() {
-            before.entry(mv.to).or_default().push(mv.from);
-        }
-        let mut found = BTreeSet::from([to]);
-        let mut left = vec![to];
-        while let Some(place) = left.pop() {
-            for &from in before.get(&place).into_iter().flatten() {
-                if found.insert(from) {
-                    left.push(from);
-                }
-            }
-        }
-        found
+        self.before.all_along(BTreeSet::from([to]))
     }
 
     /// The numbers of the moves from `place`.
@@ -92,6 +87,7 @@ impl KnownMoves {
     pub(crate) fn add(&mut self, mv: Move) -> MoveId {
         let way = MoveId(self.len());
         self.from.entry(mv.from).or_default().push(way);
+        self.before.add(mv.to, mv.from);
         self.found.push(mv);
         way
     }

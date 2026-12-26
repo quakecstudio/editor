@@ -9,7 +9,7 @@ use qs_map_edit::MapRevision;
 use qs_workbench::map_playable::{ExitReach, Playability};
 
 use crate::map_panes::Projection;
-use crate::strings::{Text, not_played, trap_count, unreached_count};
+use crate::strings::{Text, not_played, stop_count, trap_count, unreached_count};
 use crate::theme::{Theme, Token};
 
 /// The radius of the dot of a trap, in points.
@@ -78,6 +78,9 @@ impl PlayView {
         if !found.traps.is_empty() {
             ui.label(RichText::new(trap_count(found.traps.len())).color(error));
         }
+        if !found.stops.is_empty() {
+            ui.label(RichText::new(stop_count(found.stops.len())).color(error));
+        }
         if !found.unreached.is_empty() {
             let warn = theme.color(Token::StatusWarn);
             ui.label(RichText::new(unreached_count(found.unreached.len())).color(warn));
@@ -85,16 +88,15 @@ impl PlayView {
         ui.separator();
     }
 
-    /// Draws a dot through `projection` at each point that the player found no way out from.
+    /// Draws a dot through `projection` at each point that the player found no way out from, or where the
+    /// game stops.
     pub(crate) fn draw(&self, painter: &Painter, projection: &Projection, theme: &Theme) {
         let Some(found) = self.found() else {
             return;
         };
-        for at in found
-            .traps
-            .iter()
-            .filter_map(|&trap| projection.point(trap))
-        {
+        let stops = found.stops.iter().map(|stop| stop.at);
+        let points = found.traps.iter().copied().chain(stops);
+        for at in points.filter_map(|point| projection.point(point)) {
             painter.circle_filled(at, TRAP_DOT, theme.color(Token::StatusError));
         }
     }
@@ -109,21 +111,26 @@ mod tests {
 
     use egui_kittest::kittest::Queryable;
     use qs_units::Vec3;
-    use qs_workbench::map_playable::{ExitReach, Playability, SeenLevel};
+    use qs_workbench::map_playable::{ExitReach, Playability, SeenLevel, Stop};
 
     use super::{MapRevision, PlayView};
-    use crate::strings::{Text, trap_count};
+    use crate::strings::{Text, stop_count, trap_count};
     use crate::theme::{Mode, Theme};
 
-    /// Whether the panel of a map played with the end `exit` and `traps` says `text`.
-    fn says(exit: ExitReach, traps: usize, text: &str) -> bool {
+    /// Whether the panel of a map played with the end `exit`, `traps` and `stops` says `text`.
+    fn says(exit: ExitReach, traps: usize, stops: usize, text: &str) -> bool {
         let mut view = PlayView::default();
+        let stop = Stop {
+            at: Vec3::ZERO,
+            message: "no target".to_owned(),
+        };
         let found = Playability {
             exit,
             exits: Vec::new(),
             seen: SeenLevel::All,
             unreached: Vec::new(),
             traps: vec![Vec3::ZERO; traps],
+            stops: vec![stop; stops],
             seconds: 1.0,
         };
         view.set(found, MapRevision::default());
@@ -133,7 +140,7 @@ mod tests {
     }
 
     // No spec statement: L-77, the panel says how the player that played the map ended, and in how many
-    // places it was trapped
+    // places it was trapped or the game stops
     #[test]
     fn the_panel_says_what_the_player_came_to() {
         for (exit, text) in [
@@ -142,9 +149,11 @@ mod tests {
             (ExitReach::OutOfTime, Text::MapExitOutOfTime),
             (ExitReach::NoExit, Text::MapNoExit),
         ] {
-            assert!(says(exit, 0, text.get()), "{exit:?}");
+            assert!(says(exit, 0, 0, text.get()), "{exit:?}");
         }
-        assert!(says(ExitReach::Reached, 2, &trap_count(2)));
-        assert!(!says(ExitReach::Reached, 0, &trap_count(0)));
+        assert!(says(ExitReach::Reached, 2, 0, &trap_count(2)));
+        assert!(!says(ExitReach::Reached, 0, 0, &trap_count(0)));
+        assert!(says(ExitReach::Reached, 0, 2, &stop_count(2)));
+        assert!(!says(ExitReach::Reached, 0, 0, &stop_count(0)));
     }
 }

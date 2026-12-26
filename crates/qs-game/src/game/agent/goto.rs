@@ -158,12 +158,20 @@ impl Goal {
                 .into_iter()
                 .map(|up| at.with_z(at.z() + up))
                 .find(|&at| navigator.is_place(level, at))
-                .map_or_else(|| navigator.touches(level, Bounds::at(at)), |at| vec![at]),
+                .map_or_else(
+                    || {
+                        navigator
+                            .touches(level, Bounds::at(at))
+                            .into_values()
+                            .collect()
+                    },
+                    |at| vec![at],
+                ),
             Self::Edict {
                 abs,
                 reach: Reach::Touch,
                 ..
-            } => navigator.touches(level, abs),
+            } => navigator.touches(level, abs).into_values().collect(),
             Self::Edict {
                 abs,
                 reach: Reach::Shot,

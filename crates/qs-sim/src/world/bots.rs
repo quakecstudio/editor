@@ -546,17 +546,70 @@ impl World {
 
     /// Every edict in use as a bot's mind reads it, the world first (BOT-1.6).
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one list of the fields a bot reads, each named where its slot is found and where it is read"
+    )]
     pub fn bodies(&self, progs: &Progs<'_>) -> Vec<Body> {
-        let float = |n: usize, name: &str| self.field(n, name).as_f32();
-        let vector = |n: usize, name: &str| {
-            let Some(first) = self.field_slot(name) else {
-                return Vec3::ZERO.get();
-            };
-            [0, 1, 2].map(|i| {
-                self.slot_of(n, FieldOffset::new(first.saturating_add(i)))
-                    .as_f32()
-            })
+        // Each field's slot is found once, not for each edict.
+        let float = |name: &str| {
+            let slot = self.field_slot(name);
+            move |n: usize| {
+                slot.map_or(0.0, |slot| self.slot_of(n, FieldOffset::new(slot)).as_f32())
+            }
         };
+        let vector = |name: &str| {
+            let first = self.field_slot(name);
+            move |n: usize| {
+                first.map_or(Vec3::ZERO.get(), |first| {
+                    [0, 1, 2].map(|i| {
+                        self.slot_of(n, FieldOffset::new(first.saturating_add(i)))
+                            .as_f32()
+                    })
+                })
+            }
+        };
+        let [
+            nextthink,
+            health,
+            armorvalue,
+            items,
+            weapon,
+            ammo_shells,
+            ammo_nails,
+            ammo_rockets,
+            ammo_cells,
+            deadflag,
+            flags,
+            solid,
+            takedamage,
+            frags,
+            modelindex,
+            waterlevel,
+        ] = [
+            "nextthink",
+            "health",
+            "armorvalue",
+            "items",
+            "weapon",
+            "ammo_shells",
+            "ammo_nails",
+            "ammo_rockets",
+            "ammo_cells",
+            "deadflag",
+            "flags",
+            "solid",
+            "takedamage",
+            "frags",
+            "modelindex",
+            "waterlevel",
+        ]
+        .map(float);
+        let [origin, velocity, absmin, absmax, view_ofs, v_angle] = [
+            "origin", "velocity", "absmin", "absmax", "view_ofs", "v_angle",
+        ]
+        .map(vector);
+        let team_number = float("team");
         // BOT-10.2: a player's Hexen II fields, each resolved once; a client's only.
         let hexen2 = match self.game() {
             Game::Hexen2 => Some(H2_BODY_FIELDS.map(|name| self.field_slot(name))),
@@ -618,7 +671,7 @@ impl World {
         };
         let team = |n: usize| match self.game() {
             Game::Quake | Game::Hexen2 => {
-                let number = float(n, "team");
+                let number = team_number(n);
                 if number > 0.0 {
                     Team::Number(number)
                 } else {
@@ -641,33 +694,30 @@ impl World {
                 classname: self
                     .string_value(progs, self.field(n, "classname"))
                     .unwrap_or_default(),
-                origin: Vec3::from(vector(n, "origin")),
-                velocity: Vec3::from(vector(n, "velocity")),
-                nextthink: float(n, "nextthink"),
-                abs: Bounds::new(
-                    Vec3::from(vector(n, "absmin")),
-                    Vec3::from(vector(n, "absmax")),
-                ),
-                view_ofs: Vec3::from(vector(n, "view_ofs")),
-                v_angle: vector(n, "v_angle"),
-                health: float(n, "health"),
-                armorvalue: float(n, "armorvalue"),
-                items: float(n, "items"),
-                weapon: float(n, "weapon"),
+                origin: Vec3::from(origin(n)),
+                velocity: Vec3::from(velocity(n)),
+                nextthink: nextthink(n),
+                abs: Bounds::new(Vec3::from(absmin(n)), Vec3::from(absmax(n))),
+                view_ofs: Vec3::from(view_ofs(n)),
+                v_angle: v_angle(n),
+                health: health(n),
+                armorvalue: armorvalue(n),
+                items: items(n),
+                weapon: weapon(n),
                 ammo: [
-                    float(n, "ammo_shells"),
-                    float(n, "ammo_nails"),
-                    float(n, "ammo_rockets"),
-                    float(n, "ammo_cells"),
+                    ammo_shells(n),
+                    ammo_nails(n),
+                    ammo_rockets(n),
+                    ammo_cells(n),
                 ],
-                deadflag: float(n, "deadflag"),
-                flags: float(n, "flags"),
-                solid: float(n, "solid"),
-                takedamage: float(n, "takedamage"),
-                frags: float(n, "frags"),
+                deadflag: deadflag(n),
+                flags: flags(n),
+                solid: solid(n),
+                takedamage: takedamage(n),
+                frags: frags(n),
                 team: team(n),
-                modelindex: float(n, "modelindex"),
-                waterlevel: float(n, "waterlevel"),
+                modelindex: modelindex(n),
+                waterlevel: waterlevel(n),
                 motion: client(n).map_or(level, |id| self.motion_of(progs, id, level)),
                 game: match self.game() {
                     Game::Quake => GameBody::Quake,

@@ -81,6 +81,10 @@ Option A, in these parts:
 - Bots play a deathmatch map worse until they have seen it.
 - `id-Software/Quake-III-Arena` becomes a porting upstream (`docs/porting.md`).
 
+Since 2026-12-25 ([#1497](https://github.com/quakecstudio/editor/issues/1497)) the player of
+`map.playability` goes straight for the exit. A generated medium level then takes one to two seconds,
+not about 20. `map.generate` still does not check what it makes.
+
 The two premises that a proposal could not answer, the generator's speed and the areas, were checked
 on the system as built, and their rows above say how.
 

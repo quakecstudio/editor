@@ -95,12 +95,19 @@ impl World {
         if !self.in_use(n) {
             return None;
         }
-        let def = progs
-            .field_defs()
-            .iter()
-            .skip(1)
-            .find(|def| progs.string(def.s_name) == Some(name.as_bytes()))?;
-        self.field_value(progs, n, def).map(|field| field.value)
+        // A system field is found by its name at once, and has the same slot in the progs' own list.
+        let own = || {
+            let mut defs = progs.field_defs().iter().skip(1);
+            let def = defs.find(|def| progs.string(def.s_name) == Some(name.as_bytes()))?;
+            let (_, etype, first) = named(progs, def)?;
+            Some((etype, first))
+        };
+        let system = self.defs().field_by_name(name);
+        let (etype, first) = system.map(|var| (var.etype, var.slot)).or_else(own)?;
+        let slot = |i| self.slot_of(n, FieldOffset::new(first.saturating_add(i)));
+        let slots = [slot(0), slot(1), slot(2)];
+        let held = slots.get(..etype.slot_count())?;
+        Some(self.value(progs, etype, held))
     }
 
     /// Field `def` of edict `n` with its value, `None` for a definition [`named`] skips.

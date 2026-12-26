@@ -251,19 +251,26 @@ game. The rules are [`docs/spec/fire.md`](../spec/fire.md).
 Source: [`docs/spec/bots.md`](../spec/bots.md), BOT-12 (L-77, MAP-36).
 
 - `map.playability` has a bot play the open map from its `info_player_start` with the project's own
-  QuakeC, compiled in memory. It needs a project that compiles. It takes about 20 seconds for a medium
-  generated level. It answers:
+  QuakeC, compiled in memory. It needs a project that compiles. It takes a few seconds for a medium
+  generated level, and up to a minute or more for a large one. It answers:
   - `exit`: `reached`, `not_reached`, `out_of_time` after half an hour of the game's time, or `no_exit`
     for a map with no `trigger_changelevel`.
-  - `seen`: `all` when the bot saw all of the level that it can come to, else `part`.
-  - `unreached`: each key, weapon, item and secret that it never came to, with its entity. Empty when
-    `seen` is `part`.
-  - `traps`: each point from which it found no way out.
+  - `seen`: `all` when each thing and each place that may be a trap was settled, else `part`.
+  - `unreached`: each key, weapon, item and secret that a player cannot come to, with its entity. Empty
+    when `seen` is `part`.
+  - `traps`: each point that a player comes to and dies at, or finds no way out from.
+  - `stops`: each place that the check came upon where the game stops with an error, with what it said. A
+    teleporter whose target is missing does that. The check does not look for such places, so there may be
+    others.
   - `seconds`: how long it played, in the game's time.
 
-  Run it after a compile, and fix every finding before the map is played: a trap is a pit or a
-  one-way drop with no way back to the exit. No trap found does not prove that there is none, only
-  that the bot fell into none.
+  Run it after a compile, and fix every finding before the map is played. A trap is a pit or a one-way
+  drop with no way back to the exit, or a place that kills the player, as deep lava does. Lava, slime
+  and hurting triggers can kill the bot, so a level whose exit is behind nothing but lava is
+  `not_reached`. Monsters cannot, so the check does not say whether a player survives them.
+  Falls, crushing doors, the missiles of traps and drowning are not counted either.
+  `not_reached` says that the bot found no way out: on a large level with many one-way drops it may miss
+  one, as on id's `e3m6` and `end`.
 - `skill` (`easy`, `normal`, `hard`, `nightmare`) chooses the entities the game keeps (EDICT-8.4).
 - The findings join `map.issues` until the map changes. `map.generate` does not run it: run it on the
   level it makes.

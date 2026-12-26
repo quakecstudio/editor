@@ -93,22 +93,26 @@ it too.
 - **Can it be finished (L-77, MAP-36):** `map.playability` has a bot play the open map with your mod's
   own QuakeC, compiled in memory, much faster than the game runs. So doors, lifts, keys and buttons do
   what your code does. It needs a project. A map that was opened as a `.map` is compiled first, as
-  `map.compile` does. The bot sees all of the level that it can, then looks for the exit
-  ([`spec/bots.md`](spec/bots.md), BOT-12). It cannot die.
+  `map.compile` does. The bot goes straight for the exit, and finds the keys, buttons and triggers
+  that it needs on its way ([`spec/bots.md`](spec/bots.md), BOT-12). Lava, slime and
+  hurting triggers can kill it, so a level that can only be crossed through lava is not finished.
+  Monsters cannot kill it, so the check does not say whether a player survives them.
 
   It answers:
   - whether the bot left the level by an exit (`trigger_changelevel`);
-  - each key, weapon, item and secret that it never came to, when it saw all it could;
-  - each point from which it found no way out.
+  - each trap: a place that a player gets into and dies in, as deep lava, or finds no way out of;
+  - each place that it came upon where the game stops with an error, though it does not look for them;
+  - each key, weapon, item and secret that a player cannot come to.
 
-  It finds the traps that the bot fell into, not every trap there may be. The findings join the issue
+  A place is called a trap only when a bot put there dies or finds no way out. What a shut
+  door leaves out of reach is found only when the exit is out of reach too. The findings join the issue
   browser's until the map changes. The entities the game removes at the skill chosen (normal when none
   is) are left out.
 
   In the window, Check for leaks and a compile profile's run also run it. The Properties panel says
   whether the exit is reached, how many places a player cannot leave and how many things are never
   reached. With no project, or one whose QuakeC does not compile, it says that the level was not
-  checked, and why. Every pane draws a dot where the bot found no way out. A click on its issue frames
+  checked, and why. Every pane draws a dot at each trap. A click on its issue frames
   it in the view.
 - **Balance on each skill (L-78, MAP-37):** `map.balance` spawns the open map with your mod's QuakeC
   on each skill, 0 to 3, in single player, coop and deathmatch. It counts what the game holds:

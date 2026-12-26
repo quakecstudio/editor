@@ -8135,3 +8135,64 @@ groups:
     verify:
     - cargo xtask bench soak
     - cargo xtask ci
+  - key: L-267
+    title: Check quickly that a map can be finished, and find the traps beside the way
+    labels:
+    - L4-bridges
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-36
+    - MAP-7
+    summary: |
+      Justin, 2026-12-25: "map.playability needs to be a quick check to ensure a map is completable", and "it needs to be aware of traps, keys, triggers, etc." Since PR 1496 the bot of `map.playability` went everywhere in the level before it looked for the exit, and named only the traps that it fell into.
+
+      Measured on 2026-12-25 on four generated medium levels played at once with id 1.01: going everywhere first took 4.9 to 11.9 seconds a level, going straight for the exit 1.1 to 1.9 seconds. Looking for traps beside the way took at most 0.13 seconds more.
+
+      Justin, 2026-12-26: "a lava pit sure sounds like a trap to me", and a level that is all lava must not be called playable. The bot was in `god`, so it waded through lava and left. Lava, slime and hurting triggers now take the bot's health, as the project's own QuakeC says.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; main at 79eedd159, release build of xtask; id 1.01 built with our compiler
+    depends:
+    - L-265
+    deliverable:
+    - 'crates/qs-bots/src/playthrough.rs: the player goes straight for the exit, by the project''s own keys, buttons and triggers'
+    - 'crates/qs-bots/src/playthrough/pits.rs: each place that moves lead to from the way, and none back from, is tried in the game, and named a trap when a player gets in and not out'
+    - 'docs/spec/bots.md BOT-12.7 to BOT-12.11'
+    acceptance:
+    - 'A test: a pit beside the way that nothing leads out of is a trap, though the player never falls in'
+    - 'Tests: a pit with a lift out of it, and one behind the exit, are no traps'
+    - 'A test: a level that cannot be left names the key behind the shut door'
+    - 'Tests: a level whose exit only lava leads to cannot be finished, and a deep pit of lava is a trap'
+    - 'A generated medium level is checked in under 3 seconds, recorded in the PR'
+    verify:
+    - cargo xtask entity-corpus --playable <id 1.01 codebase>
+    - cargo xtask ci
+  - key: L-268
+    title: The bot finds the way out of id's e3m6 and end
+    labels:
+    - L4-bridges
+    - area:map
+    - type:bug
+    size: M
+    reqs:
+    - MAP-36
+    summary: |
+      `map.playability` says that id's `e3m6` cannot be finished. The bot drops into the pit where the red armour lies, about (-856, -544, -224), and finds no way out of it. It begins the level again, goes back into the same pit, and the check gives up (BOT-12.10).
+
+      Measured on 2026-12-26 on the branch of L-267 with id 1.01: seven random seeds of seven end there, after 43 to 528 seconds of play. More lives do not help: with up to ten returns to one point allowed, the bot ended in the pit thirteen times. It was the same before L-267's rule that the level can kill the player. Not checked: whether the pit has a way out that the bot does not find.
+
+      It says so of id's `end` too. There the bot comes to every item, and the level kills it ten times near Shub-Niggurath, about (-620, 1720, 24).
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; branch fix/1497-playability-quick, release build; id 1.01 built with our compiler
+    depends:
+    - L-267
+    deliverable:
+    - 'crates/qs-nav/src: a player that has begun a level again leaves a place that it was trapped in for last, after all else that it has not tried'
+    - 'docs/spec/navigation.md: the rule, as a statement of NAV-6'
+    acceptance:
+    - 'A test: a player that was trapped in a pit beside a longer way to the exit takes the longer way the next time'
+    - 'map.playability on id''s e3m6 and end ends at the exit with three seeds each, recorded in the PR'
+    verify:
+    - cargo nextest run -p qs-tests playthrough
+    - cargo xtask ci
