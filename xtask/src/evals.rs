@@ -27,6 +27,7 @@ use qs_map_bsp::{Compiler, Dialect as BspDialect, Warning};
 use qs_map_edit::{MAP_OPEN, MapReport};
 use qs_models::{MemoryKeys, ProviderConfig, ProviderKind, ProviderModel, Secret, Usage};
 use qs_templates::{Folder, Template};
+use qs_workbench::games::GameName;
 use qs_workbench::map_compile::MAP_COMPILE;
 use qs_workbench::{
     Config, HasPreview, HasWorkbench, OPEN_PROJECT, Preview, PreviewConfig, Workbench,
@@ -208,14 +209,19 @@ impl qs_commands::Preconditions for Context {
 }
 
 impl Context {
-    /// A workbench with no project and a preview of the game at `game`, when one is given.
-    pub(crate) fn new(game: Option<&Path>) -> Self {
+    /// A workbench of `config` with no project, and a preview of the game at `game`, when one is given.
+    pub(crate) fn new(game: Option<&Path>, config: Config) -> Self {
         let mut preview = PreviewConfig::from_env(std::env::current_exe().unwrap_or_default());
         preview.game = game.map(Path::to_path_buf);
         Self {
-            workbench: Workbench::new(FsLoader, Config::default()),
+            workbench: Workbench::new(FsLoader, config),
             preview: Preview::new(preview),
         }
+    }
+
+    /// The game that the open project is played in.
+    pub(crate) fn played_game(&self) -> GameName {
+        self.workbench.played_game()
     }
 }
 
@@ -411,7 +417,7 @@ fn session(dir: &Path, game: &Path) -> Result<Session<Context>, String> {
     let mut registry = Registry::new();
     qs_workbench::register(&mut registry).map_err(|e| e.to_string())?;
     qs_workbench::register_preview(&mut registry).map_err(|e| e.to_string())?;
-    let mut session = Session::new(Context::new(Some(game)), registry);
+    let mut session = Session::new(Context::new(Some(game), Config::default()), registry);
     session
         .execute(OPEN_PROJECT, json!({ "path": dir }))
         .map_err(|e| e.to_string())?;

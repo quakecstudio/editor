@@ -12,9 +12,9 @@ use qs_client::Client;
 use qs_sim::{CLIENT_EDICT, QcValue};
 use qs_units::{Axis, Bounds, Vec3};
 
-use super::super::{Game, f64_to_f32};
 use super::digest::PlayerStatus;
 use super::goto::KNOWN_FOE_NEAR;
+use crate::game::{Game, f64_to_f32};
 
 /// How near the player something made a sound it heard (AGPLAY-4.20).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

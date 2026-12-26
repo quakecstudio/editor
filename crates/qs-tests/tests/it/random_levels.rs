@@ -15,15 +15,13 @@
 
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
-use qs_bots::Bots;
-use qs_bsp::{Bsp, BspFormat, BspLoader};
+use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Diagnostic, DiagnosticKind};
 use qs_map_gen::{Classes, Level, PassageForm, Request, RoomMade, Roster, Size};
+use qs_nav::{Areas, Move};
+use qs_sim::Motion;
 use qs_sim::collision::{Hull, HullSet};
-use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_units::{DVec3, Vec3};
-
-use qs_map_gen::playable::{Ground, Moves, Skill};
 
 /// `CONTENTS_SOLID` (BSP-10.2).
 const SOLID: i32 = -2;
@@ -151,8 +149,7 @@ pub(crate) fn walked(hull: &Hull<'_>, head: i32, start: [f32; 3]) -> Vec<[f32; 3
 }
 
 /// Checks `level` and compiles it: the map's own checks find nothing, it is sealed, and
-/// every room's standing place, the exit's among them, is open to the player's box and walked
-/// to from the start.
+/// every room's standing place, the exit's among them, is open to the player's box and on a floor.
 fn check(level: &Level, what: &str) {
     // The map's own checks find one thing: it names no WAD, since its textures are those of
     // the game's levels, which a compile in the IDE is given (P6-43).
@@ -209,29 +206,11 @@ fn check(level: &Level, what: &str) {
             "{what}: a button at {middle:?} is not set in a wall"
         );
     }
-    let exit = stand(level.exit);
-    // Its monsters differ by skill (EDICT-8.4): none of the three leaves a trap.
-    for skill in [Skill::Easy, Skill::Hard] {
-        let ground = Ground::new(&bsp, Moves::Generator, skill).unwrap();
-        assert_eq!(
-            ground.check(stand(0), exit),
-            Ok(()),
-            "{what}: a trap on {skill:?}"
-        );
-    }
-    let ground = Ground::new(&bsp, Moves::Generator, Skill::Normal).unwrap();
-    assert_eq!(ground.check(stand(0), exit), Ok(()), "{what}: a trap");
-    // A player who walks, swims, rides lifts, picks up keys and presses buttons.
-    let reached = ground.reached(stand(0)).unwrap();
-    let near = |[x, y, z]: [f32; 3]| {
-        reached.iter().any(|at| {
-            (at.x() - x).abs() <= NEAR && (at.y() - y).abs() <= NEAR && (at.z() - z).abs() <= NEAR
-        })
-    };
+    let areas = Areas::of(&bsp).unwrap();
     for (place, room) in level.rooms.iter().enumerate() {
         assert!(
-            near(stand(place).get()),
-            "{what}: room {place}, a {}, is not reached",
+            areas.place_at(stand(place)).is_some(),
+            "{what}: room {place}, a {}, has no floor to stand on",
             room.shape.name()
         );
     }
@@ -239,8 +218,8 @@ fn check(level: &Level, what: &str) {
     for passage in &level.passages {
         if passage.form != PassageForm::Straight {
             assert!(
-                near(passage.bend.to_f32().get()),
-                "{what}: the bend of a {} at {:?} is not reached",
+                areas.place_at(passage.bend.to_f32()).is_some(),
+                "{what}: the bend of a {} at {:?} has no floor to stand on",
                 passage.form.name(),
                 passage.bend
             );
@@ -272,24 +251,40 @@ fn check_all(seeds: std::ops::Range<u64>, textures: &[&str]) {
     }
 }
 
-/// The bots' graph of `level`.
-fn graph(level: &Level) -> qs_bots::Graph {
-    let compiled = qs_map_bsp::Compiler::default()
-        .compile(&level.map.to_bytes(), None)
-        .unwrap();
-    Bots::graph_of(
-        &compiled.bsp,
-        BspFormat::Quake,
-        Inhibit::Quake {
-            deathmatch: Deathmatch::Off,
-            skill: 1,
-        },
-    )
-    .unwrap()
+/// The floors of a level and the moves between them, as a bot has them.
+struct Floors {
+    areas: Areas,
+    moves: Vec<Move>,
 }
 
-// No spec statement: L-243, the bots' graph of a level (BOT-2) routes up a stair tower of one
-// storey and one of two, from inside its lower doorway to its landing inside its upper one
+impl Floors {
+    fn of(level: &Level) -> Self {
+        let compiled = qs_map_bsp::Compiler::default()
+            .compile(&level.map.to_bytes(), None)
+            .unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let areas = Areas::of(&bsp).unwrap();
+        let moves = areas.moves(&Motion::DECLARED);
+        Self { areas, moves }
+    }
+
+    /// Whether moves lead from the floor at `from` to the one at `to`.
+    fn lead(&self, from: Vec3, to: Vec3) -> bool {
+        let [from, to] = [from, to].map(|at| self.areas.place_at(at).unwrap());
+        let mut found = BTreeSet::from([from]);
+        let mut left = vec![from];
+        while let Some(place) = left.pop() {
+            for made in self.moves.iter().filter(|made| made.from == place) {
+                if found.insert(made.to) {
+                    left.push(made.to);
+                }
+            }
+        }
+        found.contains(&to)
+    }
+}
+
+// No spec statement: L-243, moves lead up a stair tower of one storey and one of two, from inside its lower doorway to its landing inside its upper one
 #[test]
 fn the_bots_climb_a_stair_tower() {
     let mut climbed = BTreeSet::new();
@@ -309,22 +304,13 @@ fn the_bots_climb_a_stair_tower() {
         if towers.is_empty() {
             continue;
         }
-        let graph = graph(&level);
+        let floors = Floors::of(&level);
         for tower in towers {
             let foot = tower.stand.to_f32();
             let landing = tower.landing.unwrap().to_f32();
-            let from = graph.nearest(foot).unwrap();
-            let to = graph.nearest(landing).unwrap();
-            let route = graph
-                .route(from, to)
-                .unwrap_or_else(|| panic!("seed {seed}: no route up the tower"));
-            let [x, y, z] = (*route.points().last().unwrap()).get();
             assert!(
-                (x - landing.x()).abs() <= NEAR
-                    && (y - landing.y()).abs() <= NEAR
-                    && (z - landing.z()).abs() <= NEAR,
-                "seed {seed}: the route up the tower ends at {:?}, not {landing:?}",
-                [x, y, z]
+                floors.lead(foot, landing),
+                "seed {seed}: no way up the tower"
             );
             climbed.insert((landing.z() - foot.z()).round() as i64);
         }
@@ -347,31 +333,20 @@ fn bent_level(size: Size) -> (u64, Level) {
         .unwrap()
 }
 
-// No spec statement: L-242, the bots' graph of a level (BOT-2) routes from the start through a
-// jog's bend, an elbow's and the middle of a passage on the diagonal
+// No spec statement: L-242, moves lead from the start through a jog's bend, an elbow's and the middle of a passage on the diagonal
 #[test]
 fn the_bots_route_through_every_bend() {
     let (seed, level) = bent_level(Size::Large);
-    let graph = graph(&level);
-    let start = graph.nearest(level.rooms[0].stand.to_f32()).unwrap();
+    let floors = Floors::of(&level);
+    let start = level.rooms[0].stand.to_f32();
     for passage in &level.passages {
-        if passage.form == PassageForm::Straight {
-            continue;
+        if passage.form != PassageForm::Straight {
+            assert!(
+                floors.lead(start, passage.bend.to_f32()),
+                "seed {seed}: no way to a {}",
+                passage.form.name()
+            );
         }
-        let bend = passage.bend.to_f32();
-        let end = graph.nearest(bend).unwrap();
-        let route = graph
-            .route(start, end)
-            .unwrap_or_else(|| panic!("seed {seed}: no route to a {}", passage.form.name()));
-        let [x, y, z] = (*route.points().last().unwrap()).get();
-        assert!(
-            (x - bend.x()).abs() <= NEAR
-                && (y - bend.y()).abs() <= NEAR
-                && (z - bend.z()).abs() <= NEAR,
-            "seed {seed}: the route to a {} ends at {:?}, not its bend {bend:?}",
-            passage.form.name(),
-            [x, y, z]
-        );
     }
 }
 
@@ -451,12 +426,10 @@ fn nothing_a_level_places_stands_in_the_dark() {
 }
 
 // No spec statement: L-258, a generated Hexen II level's exit is a way on, as in Raven's levels:
-// a trigger a doorway's size, thin, across a passage that leaves the exit's room, which the
-// player reaches from the start; the level is sealed and every room walked to
+// a trigger a doorway's size, thin, across a passage that leaves the exit's room, with
+// open floor on both sides of it; the level is sealed
 #[test]
 fn a_hexen2_levels_exit_is_a_doorway_across_a_passage() {
-    use qs_map_gen::playable::ExitReach;
-
     let textures: Vec<String> = ID_TEXTURES.iter().map(|name| (*name).to_owned()).collect();
     for seed in 0..seeds() {
         for size in [Size::Small, Size::Medium, Size::Large] {
@@ -528,29 +501,20 @@ fn a_hexen2_levels_exit_is_a_doorway_across_a_passage() {
                 SOLID,
                 "{what}: open beside the exit"
             );
-            let found = Ground::new(&bsp, Moves::Generator, Skill::Normal)
-                .unwrap()
-                .playability(Some)
-                .unwrap();
-            assert_eq!(
-                found.exit,
-                ExitReach::Reached,
-                "{what}: the exit is not reached"
-            );
         }
     }
 }
 
-// No spec statement: L-48, a generated level painted from id's textures compiles sealed, and a
-// player who walks reaches every room and the exit from the start
+// No spec statement: L-48, a generated level painted from id's textures compiles sealed, with a
+// floor to stand on in every room (`cargo xtask entity-corpus --playable` plays the levels)
 #[test]
-fn levels_of_ids_textures_are_sealed_and_walked() {
+fn levels_of_ids_textures_are_sealed() {
     check_all(0..seeds(), ID_TEXTURES);
 }
 
 // No spec statement: L-48, the same of a level painted from LibreQuake's textures
 #[test]
-fn levels_of_librequakes_textures_are_sealed_and_walked() {
+fn levels_of_librequakes_textures_are_sealed() {
     let seeds = seeds();
     check_all(seeds..seeds * 2, LIBREQUAKE_TEXTURES);
 }

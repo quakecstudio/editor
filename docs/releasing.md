@@ -408,16 +408,20 @@ compared in the compiler differential, and the issues that track each gap.
 in CI. It builds the release `quakec-ide` and runs these journeys, each over MCP unless named:
 
 - **Generated levels**: `map.generate`, a full `map.compile`, `map.playability`, then
-  `preview.play`. A discovery player plays the level twice from `game.state` alone:
-  - with `god` and `notarget`, when it must reach the exit;
+  `preview.play`. A bot whose goal is the exit plays the level twice (`game.find_exit`):
+  - with `god`, when it must reach the exit;
   - with no cheats, when the report only records how far it got.
 - **Real levels**, for each game whose install `--game` names: id 1.01's e1m1 to e1m2, e1m1 in
   coop with a bot, the rerelease's hip1m1 and mg1, QuakeWorld's dm3 with three bots, and Hexen
   II's demo1 with each class.
 - **id's levels**, with a Quake install: every level of id's Quake, from the start map through
-  the four episodes and their secret levels to the end map. The discovery player plays each with
-  `god` and must reach its exit, and then the next level must load. The end map is the one
-  exception: the game ends there, so reaching its end is enough. A full run takes hours.
+  the four episodes and their secret levels to the end map. The same bot plays each with
+  `god` and must reach its exit, and then the next level must load. `god` saves the bot from its foes only:
+  when it stays in lava for two to four seconds it dies, as it would without. In a level that is not the
+  first of its episode the bot has every weapon, as a player that came from the level before may.
+  The end map is the one
+  exception: the game ends there, so reaching its end is enough. Four levels play at once, each in
+  a game of its own, and the 32 take about 20 minutes. `--level e1m3,e2m6` plays only those named.
 - **A mod**: QuakeC edited, checked, fixed with a quick fix, undone, played (the edit shows in
   the player's health), committed with git and restored from a checkpoint.
 - **A map built by hand**: rooms, a passage, a brush moved, undone, saved, reopened, compiled
@@ -436,7 +440,7 @@ in CI. It builds the release `quakec-ide` and runs these journeys, each over MCP
 cargo xtask smoke --game quake=<Quake dir> --game hexen2=<Hexen II dir> [--on-screen] [--live-agent]
 ```
 
-`--journey`, `--size` and `--seed` narrow the run. `--on-screen` also runs one generated level,
+`--journey`, `--size`, `--seed` and `--level` narrow the run. `--on-screen` also runs one generated level,
 the mod, the map, the stub agent and the sweep in the desktop app, whose window opens on the screen: through its
 socket, then through `quakec-ide mcp --connect`. Every server and app runs with its home and
 data folders in the run's scratch folder, so the run never touches the user's settings.

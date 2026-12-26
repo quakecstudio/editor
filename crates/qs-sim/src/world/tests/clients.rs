@@ -488,6 +488,25 @@ fn spawnclient_makes_a_bot() {
     assert_eq!(slot_kind(&run, id(2)), Some(SlotKind::Bot));
 }
 
+// spec BOT-1.10: a bot that the mod made with `spawnclient` is not the host's, and its mod turns it: the
+// server leaves its `fixangle` and its `v_angle` alone
+#[test]
+fn a_mods_own_bot_is_not_turned() {
+    let more = format!(
+        "{BOT_BUILTINS}entity bot;\n\
+         void() StartFrame = {{ if (!bot) bot = spawnclient(); \
+         bot.fixangle = 1; bot.angles = '0 90 0'; }};\n"
+    );
+    let mut run = server(2, "", &more, EngineProfile::VkQuake);
+    connect(&mut run);
+    run.frames(3, FRAME).unwrap();
+    let bot = global_entity(&run, "bot");
+    assert_eq!(run.world.float(bot, "fixangle"), 1.0);
+    let progs = Progs::read(&run.progs).unwrap();
+    let turned = run.world.edict_field(&progs, bot, "v_angle");
+    assert_eq!(turned, Some(QcValue::Vector([0.0; 3])));
+}
+
 // spec BUILTIN-18.46: dropclient drops an active client slot and passes over anything else
 #[test]
 fn dropclient_drops_a_bot() {
@@ -811,7 +830,7 @@ fn a_host_bot_moves_by_the_hosts_command() {
     );
 }
 
-// spec BOT-4.16: a player is moved by the settings as they are, and its own `gravity`, when it is not
+// spec BOT-4.29: a player is moved by the settings as they are, and its own `gravity`, when it is not
 // 0, scales the level's; what is no player has the level's
 #[test]
 fn a_players_motion_follows_the_settings_and_its_gravity() {

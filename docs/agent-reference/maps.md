@@ -168,8 +168,8 @@ Source: [`crates/qs-map-gen`](../../crates/qs-map-gen/README.md) (L-48, L-74).
 - `map.generate` makes a random playable level in the project and opens it. One `seed` and
   `size` (`small`, `medium`, `large`) give one level, the best of eight plans drawn from the
   seed by a score of its loops, floors, teasers, secret, kinds of lock and shapes of room. A
-  level that shows more faces from a room or a passage than the game's own levels do (1228 in
-  Quake, 827 in Hexen II) gives way to the next seed's.
+  level that shows more faces from a room or a passage than the game's own levels do (1194 in
+  Quake, 839 in Hexen II) gives way to the next seed's.
 - Its rooms are on storeys 128 apart. The path hooks back on itself. It leaves an `atrium` on its
   floor, climbs a storey through two rooms and comes onto the atrium's balcony. The player has seen
   the balcony from below, and drops from it, one way, back to its floor.
@@ -215,9 +215,7 @@ Source: [`crates/qs-map-gen`](../../crates/qs-map-gen/README.md) (L-48, L-74).
   chosen by the theme. A frame goes around neither a secret door, which it would show, nor a
   lift passage's end, which is open to the passage's full height.
 - No level holds a trap: every pit's liquid comes to within 28 of its rim, and lava is
-  railed. The check of every generated level in `crates/qs-tests` (`no_trap.rs`) requires the
-  exit reachable from every place and set of keys and switches the start reaches, by
-  walking, steps of 18, falls, swimming, climbing out within 28, lifts and teleporters.
+  railed. CI has a bot play generated levels to their exits with real QuakeC (BOT-12).
 - The level is a map like any other: edit it with the map tools, and `map.compile` and
   `map.issues` check it.
 
@@ -250,34 +248,25 @@ game. The rules are [`docs/spec/fire.md`](../spec/fire.md).
 
 ## Checking that a map can be finished
 
-Source: [`crates/qs-map-gen`](../../crates/qs-map-gen/README.md), `playable` (L-77, MAP-36).
+Source: [`docs/spec/bots.md`](../spec/bots.md), BOT-12 (L-77, MAP-36).
 
-- `map.playability` compiles the open map and searches the places a player reaches from the
-  `info_player_start`. It answers:
-  - `exit`: `reached`, `not_reached`, or `no_exit` for a map with no `trigger_changelevel`.
-  - `unreached`: each key, weapon, item and secret never reached, with its entity.
-  - `traps`: each place a player can come to and not leave, `at` a point inside it, `min` and `max`
-    the box of the player's origins there.
-  - `not_judged`: each entity whose effect on a player the check does not follow.
+- `map.playability` has a bot play the open map from its `info_player_start` with the project's own
+  QuakeC, compiled in memory. It needs a project that compiles. It takes about 20 seconds for a medium
+  generated level. It answers:
+  - `exit`: `reached`, `not_reached`, `out_of_time` after half an hour of the game's time, or `no_exit`
+    for a map with no `trigger_changelevel`.
+  - `seen`: `all` when the bot saw all of the level that it can come to, else `part`.
+  - `unreached`: each key, weapon, item and secret that it never came to, with its entity. Empty when
+    `seen` is `part`.
+  - `traps`: each point from which it found no way out.
+  - `seconds`: how long it played, in the game's time.
 
   Run it after a compile, and fix every finding before the map is played: a trap is a pit or a
-  one-way drop with no way back to the exit.
-- `moves` is one of:
-  - `player`, the default: steps of 18, a jump onto a ledge of 43 and across a gap of 240, falls,
-    swimming and climbing out over a rim of 28, lifts, trains and teleporters.
-  - `generator`: no jump, so a ledge a player must jump onto counts as a wall.
-
-  `skill` (`easy`, `normal`, `hard`, `nightmare`) chooses the entities the game keeps (EDICT-8.4).
-- Doors open as id's QuakeC opens them: with their key, when something fires their
-  `targetname`, when shot (`health`), or when touched. An open door is solid where it opened
-  to, so one that sinks into the floor leaves a step; one with `wait` other than -1 comes back.
-  A `func_door_secret` is out of the way once opened. A wall a `killtarget` names is removed
-  when it fires. A monster with a `target` is taken to die once the player sees it, or once its
-  `targetname` fires when it waits in a closet. An item is where `droptofloor` puts it and
-  rides the door under it.
-- The findings join `map.issues` until the map changes. `map.generate` checks each level it
-  makes the same way, with `generator` moves, and moves on to the next seed when it finds a
-  trap.
+  one-way drop with no way back to the exit. No trap found does not prove that there is none, only
+  that the bot fell into none.
+- `skill` (`easy`, `normal`, `hard`, `nightmare`) chooses the entities the game keeps (EDICT-8.4).
+- The findings join `map.issues` until the map changes. `map.generate` does not run it: run it on the
+  level it makes.
 
 ## Balancing a map on each skill
 

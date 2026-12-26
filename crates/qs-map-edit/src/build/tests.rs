@@ -225,7 +225,7 @@ fn a_passage_is_built_between_two_doorways() {
     assert_eq!(file.entities[2].value(b"spawnflags"), None);
 }
 
-// spec BOT-2.17: a passage built locked in a Hexen II project opens only to a player with the piece
+// No spec statement: L-76, a passage built locked in a Hexen II project opens only to a player with the piece
 // given, which its door names in place of a key's flag
 #[test]
 fn a_locked_hexen_ii_door_needs_a_piece() {

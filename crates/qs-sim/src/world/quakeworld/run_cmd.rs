@@ -61,6 +61,11 @@ const MOVE_STEP_MASK: i32 = !3;
 const MOVE_LIMIT: i32 = 127 * 4;
 
 impl MoveCmd {
+    /// How long it lasts, in seconds.
+    pub(crate) fn lasts(&self) -> f32 {
+        double_to_float(f64::from(self.msec) * MSEC)
+    }
+
     /// `CL_FinishMove` (QW-11.1): the command the oracle's client sends for `cmd`. Its angles
     /// are kept to 16-bit steps, `cmd->angles[i] = ((int)(cmd->angles[i]*65536.0/360)&65535) *
     /// (360.0/65536.0);`, and `MSG_WriteAngle16` sends them again (QW-11.5); its moves go to

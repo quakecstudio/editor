@@ -119,9 +119,9 @@ mod agent {
     use qs_vfs::testing::hexen2_demo_pak;
     use serde_json::{Value, json};
 
-    use super::super::{Headless, Pass};
     use crate::args::{Args, engine_style};
     use crate::game::tests::floor_file;
+    use crate::headless::{Headless, Pass};
     use crate::load::{ClientLink, Startup};
     use crate::screenshot::Drawer;
 
@@ -1208,6 +1208,7 @@ void() PlayerPreThink = {
         }
     }
 
+    mod find_exit;
     mod goto;
     mod sound;
     mod until;

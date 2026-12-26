@@ -10,18 +10,24 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use qc_progs::Game as GameKind;
-use qs_bots::Walk;
+use qc_progs::{Game as GameKind, Progs};
+use qs_bots::{Mind, Purpose, Weapons};
 use qs_bridge::{
     ErrorCode, Id, Look, MOST_ADVANCE_FRAMES, PlayerButton, PlayerInput, RpcError, Until, ViewTurn,
 };
+use qs_nav::Level;
+use qs_sim::{BotSkill, ClientId, UserCmd};
 use serde_json::{Value, json};
 
-use super::{Game, GraphMaking, Reason, Server, State};
+use super::{Game, Reason, Server, State};
 use checkpoint::{Checkpoint, LevelAsked};
 pub(crate) use checkpoint::{PlayerCopy, PlayerSide};
 use digest::{PlayerStatus, Stop};
 use goto::{WalkEnd, Walking};
+
+/// The seed of the random numbers of the mind that plays the player, so that a level is played the same
+/// each time.
+const MIND_SEED: u64 = 1996;
 
 /// How an `advance` ended (AGPLAY-1.6, AGPLAY-3.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,8 +50,7 @@ pub(crate) enum AdvanceEnd {
 }
 
 /// An `advance` running: its request, the frames it asked for, those run and those its
-/// conditions were checked after, the conditions (AGPLAY-3.1), and for a `goto` the walk
-/// (AGPLAY-4.16).
+/// conditions were checked after, the conditions (AGPLAY-3.1), and what plays the player.
 #[derive(Clone, Debug)]
 pub(crate) struct Advance {
     id: Id,
@@ -53,7 +58,28 @@ pub(crate) struct Advance {
     ran: u32,
     checked: u32,
     until: Vec<Until>,
-    walk: Option<Walking>,
+    course: Course,
+}
+
+/// What plays the player while an `advance` runs.
+#[derive(Clone, Debug)]
+enum Course {
+    /// The buttons that the agent holds (AGPLAY-1.5).
+    Held,
+    /// A `goto`'s walk (AGPLAY-4.33).
+    Walk(Box<Walking>),
+    /// A bot's mind that looks for the exit (AGPLAY-6.2).
+    FindExit,
+}
+
+impl Course {
+    /// The walk, if it is one.
+    const fn walk_mut(&mut self) -> Option<&mut Walking> {
+        match self {
+            Self::Walk(walk) => Some(walk),
+            Self::Held | Self::FindExit => None,
+        }
+    }
 }
 
 /// What the last check after a frame's read saw (AGPLAY-3.3, AGPLAY-3.10, AGPLAY-3.11): the
@@ -95,67 +121,30 @@ pub(crate) struct AgentPlay {
     advance: Option<Advance>,
     waiting: Vec<Waiting>,
     checkpoints: BTreeMap<String, Checkpoint>,
-    /// A `goto` waiting for the bots' graph (AGPLAY-4.31).
-    routing: Option<goto::Routing>,
+    /// A `goto` that has not set out (AGPLAY-4.33).
+    asked_walk: Option<goto::Asked>,
+    /// Where the last walk went when its frames ran out (AGPLAY-4.33).
+    left_off: Option<goto::Goal>,
     /// Whether a walk that ended still owes letting go of its buttons (AGPLAY-4.10).
     let_go: LetGo,
     /// The levels loaded since the game started (AGPLAY-3.3).
     levels: u32,
     seen: Seen,
-    /// The places and surfaces of the level's graph, made once the graph is (AGPLAY-5.2).
+    /// The places and surfaces of the level, made once a view needs them (AGPLAY-5.14).
     sights: Option<view::Sights>,
-    /// The cubes the player has been in on the level (AGPLAY-5.3).
+    /// The cubes the player has been in on the level (AGPLAY-5.13).
     visited: view::Visited,
     /// The edicts a digest has listed on the level, which a walk may go to (AGPLAY-4.13).
     listed: BTreeSet<usize>,
     /// The edicts a digest has told a sound of on the level, each with how near the nearest of
     /// its sounds told was, which end no walk again (AGPLAY-4.20).
     heard: BTreeMap<usize, until::Heard>,
-    /// Where walks were stuck since one last arrived at an edict, and the way each was going,
-    /// which routes go round (AGPLAY-4.28).
-    avoided: Vec<goto::Stuck>,
-    /// The last walk on the level, whose call of a plat the next goes on with (BOT-4.8).
-    walked: Walk,
-    /// What touching each button and trigger of the level moves, measured from the level's
-    /// QuakeC once a walk first needs it (AGPLAY-4.30).
-    openings: Option<Openings>,
     told: Told,
-}
-
-/// What touching each button and trigger of the level moves (AGPLAY-4.30).
-#[derive(Clone, Debug, Default)]
-struct Openings {
-    known: Vec<qs_bots::Opening>,
-    /// The server's time when they were measured last, in seconds.
-    measured: f64,
-}
-
-impl Openings {
-    /// How long after a measurement what opens nothing then is measured again, in seconds
-    /// (`AGPLAY_MEASURE_AGAIN`): a button may have been pressed in as it was measured.
-    const AGAIN: f64 = 5.0;
-
-    /// Takes in what `found` moves, with what was known before: whether any of it is new.
-    fn learn(&mut self, found: Vec<qs_bots::Opening>) -> bool {
-        let mut is_new = false;
-        for opening in found {
-            match self.known.iter_mut().find(|known| known.by == opening.by) {
-                Some(known) => {
-                    for model in opening.moves {
-                        if !known.moves.contains(&model) {
-                            known.moves.push(model);
-                            is_new = true;
-                        }
-                    }
-                }
-                None => {
-                    self.known.push(opening);
-                    is_new = true;
-                }
-            }
-        }
-        is_new
-    }
+    /// The mind that a `goto` and a `find_exit` play the player with, with what it knows of the level
+    /// (AGPLAY-4.33, AGPLAY-6.2).
+    mind: Option<Mind>,
+    /// The move that it makes next in place of the one that the buttons make (AGPLAY-6.3).
+    steers: Option<UserCmd>,
 }
 
 /// How much of what the player's client had read when a digest last gave it: the next gives
@@ -182,92 +171,22 @@ enum LetGo {
     Owed,
 }
 
-impl Waiting {
-    /// Whether its answer is a digest that waits for its view (AGPLAY-5.1).
-    const fn shows_view(&self) -> bool {
-        match self {
-            Self::State { .. } => true,
-            Self::Advance { .. } | Self::Checkpoint { .. } | Self::Restore { .. } => false,
-        }
-    }
-}
-
 impl AgentPlay {
-    /// What touching each button and trigger of the level moves, measured from its QuakeC in
-    /// `world` the first time it is asked for on the level with the player in the game, whom the
-    /// touches are by (AGPLAY-4.30); none before then.
-    pub(crate) fn openings(
-        &mut self,
-        world: &qs_sim::World,
-        progs: &qc_progs::Progs<'_>,
-    ) -> &[qs_bots::Opening] {
-        if self.openings.is_none() && world.is_spawned(qs_sim::ClientId::FIRST) {
-            self.openings = Some(Openings {
-                known: qs_bots::measured_openings(world, progs),
-                measured: world.time(),
-            });
-        }
-        self.openings
-            .as_ref()
-            .map_or(&[], |openings| openings.known.as_slice())
-    }
-
-    /// Measures the level's openings again, for a walk that found no way (AGPLAY-4.30), and keeps
-    /// what each was known to move before: whether it learned of any more. It measures once in
-    /// [`Openings::AGAIN`] of the server's time.
-    pub(crate) fn measure_again(
-        &mut self,
-        world: &qs_sim::World,
-        progs: &qc_progs::Progs<'_>,
-    ) -> bool {
-        let now = world.time();
-        let Some(openings) = self
-            .openings
-            .as_mut()
-            .filter(|openings| now - openings.measured >= Openings::AGAIN)
-        else {
-            return false;
-        };
-        openings.measured = now;
-        openings.learn(qs_bots::measured_openings(world, progs))
-    }
-
-    /// The level runs another compiled map, whose brush models and edicts are numbered anew: what
-    /// opens its ways is measured again when it is next asked for.
+    /// The level runs another compiled map: nothing is known of its places.
     pub(crate) fn map_changed(&mut self) {
-        self.openings = None;
-    }
-
-    /// Whether the level's openings are still to be measured, the player in the game now
-    /// (AGPLAY-4.30): a graph made before it was has none of them.
-    pub(crate) fn openings_owed(&self, world: &qs_sim::World) -> bool {
-        self.openings.is_none() && world.is_spawned(qs_sim::ClientId::FIRST)
+        self.sights = None;
+        self.mind = None;
     }
 
     /// A level was loaded, and the copies and what was asked go on to it (AGPLAY-1.5,
     /// AGPLAY-3.3, AGPLAY-3.8).
     pub(crate) fn level_loaded(&mut self) {
+        self.map_changed();
         self.levels = self.levels.wrapping_add(1);
         self.visited.forget();
         self.listed.clear();
         self.heard.clear();
-        self.avoided.clear();
-        self.walked = Walk::default();
-        self.openings = None;
-        // BOT-4.8: the walk going on ends, and is kept as the last, with no plat of the level's.
-        if let Some(walk) = self
-            .advance
-            .as_mut()
-            .and_then(|advance| advance.walk.as_mut())
-        {
-            walk.forget_call();
-        }
-    }
-
-    /// The bots' graph was made, of the map the level runs now: the sights are made of it
-    /// again (AGPLAY-5.2).
-    pub(crate) fn graph_made(&mut self) {
-        self.sights = None;
+        self.steers = None;
     }
 
     /// The copies are dropped: the progs they ran were replaced (AGPLAY-3.8).
@@ -393,7 +312,7 @@ impl Game {
         self.report_console();
     }
 
-    /// `held` held from now on and every other button let go (AGPLAY-1.2, AGPLAY-4.16).
+    /// `held` held from now on and every other button let go (AGPLAY-1.2, AGPLAY-4.33).
     fn hold(&mut self, progs: &qc_progs::Progs<'_>, held: &BTreeSet<PlayerButton>) {
         let lines = self.hold_lines(held);
         self.run_lines(progs, lines);
@@ -415,6 +334,12 @@ impl Game {
         }
     }
 
+    /// The move `cmd` of the player's buttons, or that of the mind that plays the player in its place
+    /// (AGPLAY-6.3).
+    pub(crate) fn steered(&mut self, cmd: UserCmd) -> UserCmd {
+        self.agent.steers.take().unwrap_or(cmd)
+    }
+
     /// The turn `input` asked for since the last call, for the next move (AGPLAY-1.3).
     pub(crate) const fn take_turn(&mut self) -> Option<ViewTurn> {
         self.agent.turn.take()
@@ -424,24 +349,7 @@ impl Game {
     /// run as if it ran, until one of the conditions `until` lists holds, the answer coming
     /// once they have.
     pub(super) fn ask_advance(&mut self, id: &Id, params: &Value) -> Result<(), RpcError> {
-        self.require_between_frames()?;
-        self.settle_let_go();
-        if self.server == Server::Inactive || self.loading.holds() {
-            return Err(RpcError::new(ErrorCode::InvalidParams, "no level runs"));
-        }
-        if self.agent.advance.is_some() || self.agent.routing.is_some() {
-            return Err(RpcError::new(
-                ErrorCode::InvalidParams,
-                "an advance or a walk is running",
-            ));
-        }
-        // AGPLAY-3.8: a copy asked for is made, or put back, before frames run.
-        if self.agent.copying() {
-            return Err(RpcError::new(
-                ErrorCode::InvalidParams,
-                "a checkpoint or restore is waiting",
-            ));
-        }
+        self.require_playable()?;
         let asked = params
             .get("frames")
             .and_then(Value::as_u64)
@@ -458,6 +366,37 @@ impl Game {
             Some(until) => Until::list(until)
                 .map_err(|why| RpcError::new(ErrorCode::InvalidParams, why.to_string()))?,
         };
+        self.pause_to_play();
+        self.agent.advance = Some(Advance {
+            id: id.clone(),
+            asked,
+            ran: 0,
+            checked: 0,
+            until,
+            course: Course::Held,
+        });
+        Ok(())
+    }
+
+    /// Refuses a request that runs frames when none may run now (AGPLAY-1.5): with no level running, an
+    /// `advance` or a walk under way, or a copy still to be made or put back (AGPLAY-3.8).
+    pub(super) fn require_playable(&mut self) -> Result<(), RpcError> {
+        self.require_between_frames()?;
+        self.settle_let_go();
+        if self.server == Server::Inactive || self.loading.holds() {
+            return Err(refused("no level runs"));
+        }
+        if self.agent.advance.is_some() || self.agent.asked_walk.is_some() {
+            return Err(refused("an advance or a walk is running"));
+        }
+        if self.agent.copying() {
+            return Err(refused("a checkpoint or restore is waiting"));
+        }
+        Ok(())
+    }
+
+    /// Pauses the game if it runs, for the frames that a request runs on the stopped clock.
+    pub(super) fn pause_to_play(&mut self) {
         if self.state == State::Running {
             self.state = State::Paused;
             self.state_changed(Some(Reason::Pause), None);
@@ -467,15 +406,37 @@ impl Game {
         if let Err(error) = self.with_progs(Self::apply_held) {
             tracing::warn!(error = %error.message, "the held edits were not applied");
         }
-        self.agent.advance = Some(Advance {
-            id: id.clone(),
-            asked,
-            ran: 0,
-            checked: 0,
-            until,
-            walk: None,
+    }
+
+    /// The bots, and the mind that plays the player, are in the level from now on, when they are not yet
+    /// (BOT-9.7): refused for a map that none can go about in.
+    fn require_areas(&mut self) -> Result<(), RpcError> {
+        if self.bots.areas().is_some() {
+            return Ok(());
+        }
+        self.enter_level()
+            .map_err(|error| RpcError::new(ErrorCode::InternalError, error.to_string()))
+    }
+
+    /// What `act` does with the mind that plays the player and the level that it is in; `None` when the
+    /// level has no areas.
+    fn with_mind<T>(
+        &mut self,
+        progs: &Progs<'_>,
+        act: impl FnOnce(&mut Mind, &Weapons, Level<'_>) -> T,
+    ) -> Option<T> {
+        let areas = self.bots.areas()?;
+        let mind = self.agent.mind.get_or_insert_with(|| {
+            let skill = BotSkill::from_setting(self.world.setting("skill").unwrap_or(0.0));
+            Mind::new(ClientId::FIRST, skill, MIND_SEED).with_purpose(Purpose::Leave)
         });
-        Ok(())
+        let level = Level {
+            areas,
+            world: &self.world,
+            progs,
+            id: ClientId::FIRST,
+        };
+        Some(act(mind, self.bots.weapons(), level))
     }
 
     /// Whether an `advance` runs frames on the stopped clock (AGPLAY-1.5).
@@ -484,10 +445,10 @@ impl Game {
     }
 
     /// Whether a request waits on a host frame for its answer (AGPLAY-1.11): an `advance`
-    /// running, a request answered once the client has read a frame, or a walk waiting for the
-    /// bots' graph.
+    /// running, a request answered once the client has read a frame, or a walk that has not set
+    /// out.
     pub(crate) const fn answer_pending(&self) -> bool {
-        self.advancing() || !self.agent.waiting.is_empty() || self.agent.routing.is_some()
+        self.advancing() || !self.agent.waiting.is_empty() || self.agent.asked_walk.is_some()
     }
 
     /// Counts a host frame of the running `advance` that ended as `end`, answering it at once
@@ -527,7 +488,7 @@ impl Game {
             AdvanceEnd::Stopped(stop) => stop.name(),
         };
         // AGPLAY-4.10: a walk lets go every button as it ends; AGPLAY-3.10: so does a stop.
-        if advance.walk.is_some() || matches!(end, AdvanceEnd::Stopped(_)) {
+        if matches!(advance.course, Course::Walk(_)) || matches!(end, AdvanceEnd::Stopped(_)) {
             self.agent.let_go = LetGo::Owed;
             self.settle_let_go();
         }
@@ -539,8 +500,8 @@ impl Game {
         if let (AdvanceEnd::Met(at), Some(ended)) = (end, ended.as_object_mut()) {
             ended.insert("met".to_owned(), json!(at));
         }
-        // AGPLAY-4.12.
-        if let (Some(walk), Some(ended)) = (&advance.walk, ended.as_object_mut()) {
+        // AGPLAY-4.37.
+        if let (Course::Walk(walk), Some(ended)) = (&advance.course, ended.as_object_mut()) {
             let me = self
                 .with_progs(|game, progs| game.world.bodies(progs))
                 .unwrap_or_default()
@@ -552,9 +513,6 @@ impl Game {
             id: advance.id,
             ended,
         });
-        if let Some(walk) = advance.walk {
-            self.agent.walked = walk.walked();
-        }
     }
 
     /// The level after this one is played by a client of its own, which counts what it reads from
@@ -596,31 +554,11 @@ impl Game {
         self.settle_let_go();
         self.check_advance(side);
         self.start_walk(side.client());
-        let mut making = self.take_bot_graph();
-        // AGPLAY-5.1: a view waited for needs the bots' graph, made as a walk has it made.
-        if making != GraphMaking::Busy && self.agent.waiting.iter().any(Waiting::shows_view) {
-            if self.bots.graph().is_none()
-                && self.bot_graph_failed.is_none()
-                && !self.map_bsp.is_empty()
-            {
-                self.make_bot_graph();
-                making = GraphMaking::Busy;
-            } else {
-                making = self.graph_from_here();
-            }
-        }
-        self.mark_visited();
+        self.looks_about();
         let waiting = core::mem::take(&mut self.agent.waiting);
         let mut left = waiting.into_iter();
         while let Some(waiting) = left.next() {
             let answered = match waiting {
-                // AGPLAY-5.1: `state` waits for the graph its view is made of, and what was
-                // asked after it waits behind it.
-                Waiting::State { id, listing } if making == GraphMaking::Busy => {
-                    self.agent.waiting.push(Waiting::State { id, listing });
-                    self.agent.waiting.extend(left);
-                    break;
-                }
                 Waiting::State { id, listing } => {
                     let digest =
                         self.with_progs(|game, progs| game.digest(progs, side.client(), listing));
@@ -642,19 +580,6 @@ impl Game {
                 }
                 Waiting::Restore { id, name, asked } => {
                     match self.restore_checkpoint(&name, asked, side) {
-                        // AGPLAY-5.1: a copy put back answers its digest once the graph of its
-                        // level is made, as `state` does; the rest waits behind it.
-                        checkpoint::Restored::Done(Ok(_))
-                            if self.bot_graph.is_some()
-                                || (self.bots.graph().is_none() && !self.map_bsp.is_empty()) =>
-                        {
-                            self.agent.waiting.push(Waiting::State {
-                                id,
-                                listing: digest::Listing::default(),
-                            });
-                            self.agent.waiting.extend(left);
-                            break;
-                        }
                         checkpoint::Restored::Done(outcome) => (id, outcome),
                         // AGPLAY-3.6: the copy's level loads first; the rest waits behind it.
                         checkpoint::Restored::Loading => {
@@ -679,6 +604,20 @@ impl Game {
         };
     }
 
+    /// The player looks about as the agent plays it, so that a walk knows what it has passed
+    /// (AGPLAY-4.33).
+    fn looks_about(&mut self) {
+        let looked = self.with_progs(|game, progs| {
+            game.mark_visited(progs);
+            if game.advancing() {
+                game.with_mind(progs, |mind, _, level| mind.looks(level));
+            }
+        });
+        if let Err(error) = looked {
+            tracing::warn!(error = %error.message, "the player did not look about");
+        }
+    }
+
     /// AGPLAY-3.2: the running `advance` after a frame its conditions were not checked after,
     /// ended as the first condition that holds, or as done once its frames have run.
     fn check_advance(&mut self, side: &impl PlayerSide) {
@@ -689,21 +628,25 @@ impl Game {
             return;
         }
         let (ran, asked) = (advance.ran, advance.asked);
-        let walks = advance.walk.is_some();
         let until = advance.until.clone();
         let ended = self
             .with_progs(|game, progs| {
-                if walks {
-                    // AGPLAY-4.16, AGPLAY-4.10.
-                    game.walk_frame(progs, side.client(), ran, asked)
-                } else {
-                    let stopped = game.stopped_playing(side.client());
-                    match (game.met(progs, side.client(), &until), stopped) {
-                        (Some(at), _) => Some(AdvanceEnd::Met(at)),
-                        // AGPLAY-3.10.
-                        (None, Some(stop)) => Some(AdvanceEnd::Stopped(stop)),
-                        (None, None) if ran >= asked => Some(AdvanceEnd::Done),
-                        (None, None) => None,
+                let course = game.agent.advance.as_ref().map(|advance| &advance.course);
+                match course {
+                    // AGPLAY-4.33, AGPLAY-4.10.
+                    Some(Course::Walk(_)) => game.walk_frame(progs, side.client(), ran, asked),
+                    Some(Course::FindExit) => {
+                        game.find_exit_frame(progs, side.client(), ran, asked)
+                    }
+                    Some(Course::Held) | None => {
+                        let stopped = game.stopped_playing(side.client());
+                        match (game.met(progs, side.client(), &until), stopped) {
+                            (Some(at), _) => Some(AdvanceEnd::Met(at)),
+                            // AGPLAY-3.10.
+                            (None, Some(stop)) => Some(AdvanceEnd::Stopped(stop)),
+                            (None, None) if ran >= asked => Some(AdvanceEnd::Done),
+                            (None, None) => None,
+                        }
                     }
                 }
             })
@@ -721,6 +664,23 @@ impl Game {
     }
 }
 
+/// The most frames that a request may run (AGPLAY-4.17, AGPLAY-6.1): its `frames`, all that one may when
+/// absent.
+fn frames_asked(params: &Value) -> Result<u32, RpcError> {
+    match params.get("frames") {
+        None | Some(Value::Null) => Ok(MOST_ADVANCE_FRAMES),
+        Some(frames) => frames
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| (1..=MOST_ADVANCE_FRAMES).contains(n))
+            .ok_or_else(|| {
+                refused(&format!(
+                    "frames is a whole number from 1 to {MOST_ADVANCE_FRAMES}"
+                ))
+            }),
+    }
+}
+
 /// `-32602` (invalid params) saying `why`.
 fn refused(why: &str) -> RpcError {
     RpcError::new(ErrorCode::InvalidParams, why)
@@ -728,6 +688,7 @@ fn refused(why: &str) -> RpcError {
 
 mod checkpoint;
 mod digest;
+mod find_exit;
 mod goto;
 #[cfg(test)]
 mod tests;

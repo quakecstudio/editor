@@ -21,6 +21,7 @@ use crate::collision::{
 use crate::messages::{LERP_FINISH_STEPS, TENTH_STEPS, ThinkInterval, ThinkMark};
 use crate::protocol::q_rint;
 use crate::settings::Setting;
+use crate::world::SOLID_BSP;
 
 pub(crate) mod hexen2;
 pub(crate) mod quakeworld;
@@ -385,6 +386,13 @@ impl SimCall<'_, '_, '_> {
         Ok(())
     }
 
+    /// The `solid` that `pusher` has once it has pushed something: `SOLID_BSP`, as id sets it, or
+    /// what it has now when its model is no brush model (PHYS-3.7).
+    fn solid_after_push(&self, pusher: usize) -> f32 {
+        let model = self.sim.collision.model(self.float(pusher, "modelindex"));
+        model.map_or_else(|| self.float(pusher, "solid"), |_| SOLID_BSP)
+    }
+
     /// `SV_PushMove` (PHYS-3.2 to PHYS-3.5).
     fn push_move(&mut self, pusher: usize, movetime: f32) -> Result<(), RunError> {
         let velocity = self.vector(pusher, "velocity");
@@ -429,9 +437,10 @@ impl SimCall<'_, '_, '_> {
             }
             let entorig = self.vector(n, "origin");
             moved.push((n, entorig));
+            let solid = self.solid_after_push(pusher);
             self.set_float(pusher, "solid", 0.0);
             self.push_entity(n, step)?;
-            self.set_float(pusher, "solid", 4.0);
+            self.set_float(pusher, "solid", solid);
             if test_entity_position(self, n).map_err(|e| self.error(e))? {
                 let (mins_n, maxs_n) = (self.vector(n, "mins"), self.vector(n, "maxs"));
                 if mins_n.x().to_bits() == maxs_n.x().to_bits() {

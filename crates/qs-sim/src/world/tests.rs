@@ -1689,6 +1689,27 @@ fn a_pusher_is_solid_bsp_after_it_pushes() {
     assert_eq!(run.world.float(2, "health"), 1.0, "blocked ran");
 }
 
+// spec PHYS-3.7: a ball that flies about with no brush model, as the end map's, stays SOLID_NOT once
+// it has pushed something, and the game goes on
+#[test]
+fn a_pusher_with_no_brush_model_stays_as_solid_as_it_was() {
+    let source = format!(
+        "void() ball = {{ self.movetype = 7; self.velocity = '0 0 10'; self.nextthink = 5; \
+         self.think = ball; setorigin(self, self.origin); }};\n\
+         void() stuck = {{ self.solid = 3; self.movetype = 4; self.flags = 512; {PLAYER_SIZE} \
+         setorigin(self, self.origin); }};\n"
+    );
+    let entities = [
+        entity("ball", "250 0 -10", ""),
+        entity("stuck", "250 0 -10", ""),
+    ]
+    .concat();
+    let mut run = run_on(&ledge(), &source, &entities);
+    run.frames(3, 0.1).unwrap();
+    assert_eq!(run.world.float(3, "flags"), 0.0, "it was pushed");
+    assert_eq!(run.world.float(2, "solid"), 0.0);
+}
+
 // spec PHYS-3.5: a pusher that would crush something goes back, runs blocked, and puts back
 // what it moved
 #[test]

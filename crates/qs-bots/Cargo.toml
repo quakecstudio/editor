@@ -13,10 +13,10 @@ publish.workspace = true
 qc-progs = { workspace = true }
 # A float field's bits as the QuakeC holds them (`items`).
 qc-vm = { workspace = true }
-# The compiled map a bot's graph is made from.
+# The compiled map that the bots go about in.
 qs-bsp = { workspace = true }
-# The ground a player moves on, as a graph a bot routes along (BOT-2).
-qs-map-gen = { workspace = true }
+# How a player finds its way round a level (NAV).
+qs-nav = { workspace = true }
 # The server: the bots' slots, the edicts they read and the moves they send (BOT-1).
 qs-sim = { workspace = true }
 qs-units = { workspace = true }

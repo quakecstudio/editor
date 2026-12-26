@@ -527,10 +527,22 @@ fn a_checkpoint_of_another_level_loads_it_first() {
 // with
 #[test]
 fn a_reload_drops_the_checkpoints() {
+    drops_the_checkpoints("reload", &json!({}));
+}
+
+// spec AGPLAY-3.12: a `map/swap` drops the copies, whose minds know the build they were made in
+#[test]
+fn a_swap_drops_the_checkpoints() {
+    let swap = json!({ "bsp": "maps/floor.bsp", "models": [] });
+    drops_the_checkpoints("map/swap", &swap);
+}
+
+/// Asserts that a checkpoint is gone once `method` was called with `params`.
+fn drops_the_checkpoints(method: &str, params: &Value) {
     let (name, spec) = GAMES[0];
     let mut host = settled_as(spec);
     host.call("checkpoint", &json!({ "name": "a" }));
-    host.call("reload", &json!({}));
+    host.call(method, params);
     let id = qs_bridge::Id::Number(999);
     let answer = qs_bridge::Host::call(
         &mut host.world.game,

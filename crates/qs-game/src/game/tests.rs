@@ -223,7 +223,7 @@ pub(crate) fn game_with(entities: &str) -> (Game, Session) {
     let init = request(
         0,
         "initialize",
-        &json!({ "protocolVersion": "2.0", "client": { "name": "test" } }),
+        &json!({ "protocolVersion": "3.0", "client": { "name": "test" } }),
     );
     session.handle(&mut game, init);
     game.take_events();
@@ -296,7 +296,7 @@ pub(crate) fn float_field(
         .map_or(Value::Null, |f| f["value"]["value"].clone())
 }
 
-// spec BRIDGE-2.20: the game offers every command it implements, and no other
+// spec BRIDGE-2.24: the game offers every command it implements, and no other
 #[test]
 fn the_game_offers_its_commands() {
     let (mut game, mut session) = game();
@@ -305,7 +305,7 @@ fn the_game_offers_its_commands() {
         request(
             5,
             "initialize",
-            &json!({ "protocolVersion": "2.0", "client": { "name": "again" } }),
+            &json!({ "protocolVersion": "3.0", "client": { "name": "again" } }),
         ),
     );
     drop(reply);
@@ -315,7 +315,7 @@ fn the_game_offers_its_commands() {
         request(
             1,
             "initialize",
-            &json!({ "protocolVersion": "2.0", "client": { "name": "test" } }),
+            &json!({ "protocolVersion": "3.0", "client": { "name": "test" } }),
         ),
     );
     let Some(Message::Response {
@@ -973,7 +973,7 @@ fn the_next_level_carries_what_the_last_one_owed() {
     assert_eq!(responses[0].0, Id::Number(7));
 }
 
-// spec BRIDGE-2.20: a headless host with a GPU device draws offscreen, so it offers screenshot
+// spec BRIDGE-2.24: a headless host with a GPU device draws offscreen, so it offers screenshot
 // as the window does; a frame it could not draw answers each waiting screenshot with an error
 #[test]
 fn an_offscreen_host_offers_screenshot_and_reports_a_failed_frame() {
@@ -1008,7 +1008,7 @@ fn an_offscreen_host_offers_screenshot_and_reports_a_failed_frame() {
     }
 }
 
-// spec BRIDGE-2.20: a headless host with no GPU device draws nothing, so it leaves screenshot
+// spec BRIDGE-2.24: a headless host with no GPU device draws nothing, so it leaves screenshot
 // out of its capabilities and the session refuses one as unsupported; the rest are as the
 // window's
 #[test]
@@ -1889,7 +1889,7 @@ fn a_breakpoint_in_a_spawn_function_stops_the_next_level() {
     let init = request(
         0,
         "initialize",
-        &json!({ "protocolVersion": "2.0", "client": { "name": "test" } }),
+        &json!({ "protocolVersion": "3.0", "client": { "name": "test" } }),
     );
     next_session.handle(&mut next, init);
     call(&mut next, &mut next_session, "resume", &json!({})).unwrap();
@@ -2356,21 +2356,21 @@ fn bots_wait_for_a_held_load() {
     assert_eq!(loaded.world().client_name(first), Some(b"Moss".to_vec()));
 }
 
-// spec BOT-9.5: after a map swap a game with room for bots makes their graph again
+// spec BOT-9.7: after a map swap the bots of a game with room for them go about in the new map
 #[test]
-fn a_swap_makes_the_bots_graph_again() {
+fn a_swap_puts_the_bots_in_the_new_map() {
     let mut game = game_with_room_for_bots();
     let bytes = floor_file(-30.0, qs_bsp::BspFormat::Quake);
     game.set_files(Rc::new(move |name: &str| {
         (name == "maps/new.bsp").then(|| bytes.clone())
     }));
     game.set_screen(Screen::Headless);
-    assert!(game.bot_graph.is_none());
+    assert!(game.bots.areas().is_none());
     let mut session = Session::new();
     let init = request(
         0,
         "initialize",
-        &json!({ "protocolVersion": "2.0", "client": { "name": "test" } }),
+        &json!({ "protocolVersion": "3.0", "client": { "name": "test" } }),
     );
     session.handle(&mut game, init);
     call(
@@ -2380,40 +2380,7 @@ fn a_swap_makes_the_bots_graph_again() {
         &json!({ "bsp": "maps/new.bsp", "models": [] }),
     )
     .unwrap();
-    assert!(
-        game.bot_graph.is_some(),
-        "the new map's graph is being made"
-    );
-}
-
-// spec AGPLAY-4.22: a place the graph cannot be made from leaves the graph as it was, and the next
-// is made without it
-#[test]
-fn a_place_with_no_graph_is_not_made_from_again() {
-    let mut game = game_with_room_for_bots();
-    let floor = floor_file(-30.0, qs_bsp::BspFormat::Quake);
-    let (format, inhibit) = (game.world.bsp_format(), game.world.inhibit());
-    let made = |bsp: &[u8]| qs_bots::Bots::graph_of(bsp, format, inhibit);
-    let taken = |game: &mut Game, graph| {
-        let (send, receive) = std::sync::mpsc::channel();
-        send.send(graph).unwrap();
-        game.bot_graph = Some(receive);
-        game.take_bot_graph()
-    };
-    let (walked, failed) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0));
-    taken(&mut game, made(&floor));
-    let before = game.bots.graph().map(qs_bots::Graph::len);
-    assert!(before.is_some());
-    game.stood = vec![walked, failed];
-    assert_eq!(
-        taken(&mut game, made(b"not a bsp")),
-        super::GraphMaking::Idle
-    );
-    assert_eq!(game.stood, [walked]);
-    assert_eq!(game.unwalkable, [failed]);
-    assert_eq!(game.bots.graph().map(qs_bots::Graph::len), before);
-    game.set_map_bsp(floor);
-    assert_eq!((game.stood.len(), game.unwalkable.len()), (0, 0));
+    assert!(game.bots.areas().is_some());
 }
 
 /// Models that are all there, each a brush model, for clients with no install to read.

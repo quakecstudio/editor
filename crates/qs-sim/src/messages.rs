@@ -539,6 +539,17 @@ pub(crate) struct ServerMessages {
     pub(crate) counts: ServerCounts,
     /// What a Hexen II server keeps beside these (H2-13).
     pub(crate) hexen2: hexen2::Hexen2Server,
+    pub(crate) listeners: Listeners,
+}
+
+/// Whether the local clients are sent their datagrams.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Listeners {
+    /// They are, as in id's engine.
+    #[default]
+    Here,
+    /// They are not: no one plays this copy of the game (NAV-3.6).
+    Gone,
 }
 
 /// A progs' two CRCs, which the engine keeps apart.
@@ -591,6 +602,7 @@ impl ServerMessages {
             send_intervals: Vec::new(),
             counts: ServerCounts::default(),
             hexen2: hexen2::Hexen2Server::default(),
+            listeners: Listeners::Here,
         }
     }
 
@@ -1607,9 +1619,17 @@ impl SimCall<'_, '_, '_> {
             if !slot.is_active() {
                 continue;
             }
-            let is_driven = slot.is_spawned() && slot.kind == SlotKind::HostBot;
+            let is_listening = self.sim.messages.listeners == Listeners::Here;
+            let is_sent = slot.kind == SlotKind::Local && is_listening;
+            let is_driven = slot.is_spawned()
+                && match slot.kind {
+                    SlotKind::Local => !is_listening,
+                    SlotKind::HostBot => true,
+                    // Its mod turns it (BUILTIN-18.45).
+                    SlotKind::Bot => false,
+                };
             // NET-7.3: a bot is sent no datagram.
-            if slot.is_spawned() && slot.kind == SlotKind::Local {
+            if slot.is_spawned() && is_sent {
                 let datagram = self.client_datagram(id)?;
                 let time = double_to_float(self.clock());
                 if let Some(slot) = self.sim.messages.clients.get_mut(id) {

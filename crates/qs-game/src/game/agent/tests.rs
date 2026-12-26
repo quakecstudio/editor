@@ -9,19 +9,18 @@
     reason = "test code: a failed unwrap, index or panic is a failed test"
 )]
 
-use qs_bots::{Stride, Walk};
 use qs_bridge::{
-    Answer, ErrorCode, Host as _, Id, MOST_ADVANCE_FRAMES, Message, RpcError, Session, ViewTurn,
-    check_schema,
+    Answer, ErrorCode, Foes, Host as _, Id, MOST_ADVANCE_FRAMES, Message, RpcError, Session,
+    ViewTurn, check_schema,
 };
 use qs_client::{Client, MissionPacks};
+use qs_sim::ClientCommand;
 use qs_sim::input::Button;
-use qs_sim::{Body, ClientCommand};
-use qs_units::{Bounds, Vec3};
+use qs_units::Vec3;
 use serde_json::{Value, json};
 
-use super::goto::{Goal, WalkEnd, Walking};
-use super::{Advance, AdvanceEnd, LetGo, Openings};
+use super::goto::{Goal, Walking};
+use super::{Advance, Course, LetGo};
 use crate::game::tests::{CRATE, events_named, float_field, game_with, source_line};
 use crate::game::{Game, PlayerCopy, PlayerSide, Server, State};
 
@@ -733,26 +732,6 @@ fn a_walk_that_cannot_start_is_refused() {
     assert_eq!(refusal(walk), ErrorCode::InvalidParams);
 }
 
-// spec AGPLAY-4.29: goto with wading neither through nor dry is refused with -32602 and nothing
-// runs; through and dry are taken
-#[test]
-fn a_walk_wades_through_or_keeps_dry() {
-    let (mut game, _session) = game_with("");
-    for wading in [json!("swim"), json!(true), json!(1)] {
-        let params = json!({ "point": [0, 0, 0], "wading": wading });
-        let answer = game.call(&Id::Number(1), "goto", &params);
-        assert_eq!(refusal(answer), ErrorCode::InvalidParams, "{params}");
-    }
-    assert!(!game.paused(), "a refused walk does not pause the game");
-    for wading in ["through", "dry"] {
-        let (mut game, _session) = game_with("");
-        let params = json!({ "point": [0, 0, 0], "wading": wading });
-        // With no map to make a graph of, a walk taken is answered with an internal error.
-        let answer = game.call(&Id::Number(1), "goto", &params);
-        assert_eq!(refusal(answer), ErrorCode::InternalError, "{params}");
-    }
-}
-
 // spec AGPLAY-4.24: goto with foes neither stop nor pass is refused with -32602 and nothing runs;
 // stop and pass are taken
 #[test]
@@ -773,7 +752,7 @@ fn a_walk_stops_at_foes_or_passes_them() {
     }
 }
 
-// spec AGPLAY-4.31: a game with no map to make the bots' graph of answers goto with -32603
+// spec AGPLAY-4.35, AGPLAY-5.12: a game whose map has no areas answers goto with -32603
 #[test]
 fn a_walk_with_no_graph_to_make_is_an_internal_error() {
     let (mut game, _session) = game_with("");
@@ -803,6 +782,10 @@ fn a_walk_stopped_at_a_breakpoint_lets_go_once_the_frame_ends() {
     ) else {
         panic!("the breakpoint was not set");
     };
+    let me = game
+        .with_progs(|game, progs| game.world.bodies(progs))
+        .unwrap()
+        .remove(0);
     game.state = State::Paused;
     game.agent.advance = Some(Advance {
         id: Id::Number(9),
@@ -810,12 +793,11 @@ fn a_walk_stopped_at_a_breakpoint_lets_go_once_the_frame_ends() {
         ran: 0,
         checked: 0,
         until: Vec::new(),
-        walk: Some(Walking::new(
-            Vec3::ZERO,
-            &[Vec3::new(512.0, 0.0, 24.0)],
+        course: Course::Walk(Box::new(Walking::new(
+            &me,
             Goal::Point(Vec3::new(512.0, 0.0, 24.0)),
-            Walk::default(),
-        )),
+            Foes::Stop,
+        ))),
     });
     for _ in 0..10 {
         game.frame(1.0 / 72.0);
@@ -846,75 +828,4 @@ fn a_walk_stopped_at_a_breakpoint_lets_go_once_the_frame_ends() {
         game.world_mut().take_client_commands(),
         [ClientCommand::Release(Button::Forward, None)]
     );
-}
-
-// spec BOT-4.8: a walk that a level's load ends leaves the next no plat called on the level before,
-// whose time it was waited for by
-#[test]
-fn a_level_loaded_forgets_the_plat_called() {
-    let (mut game, _) = game_with(CRATE);
-    let body = game
-        .with_progs(|game, progs| game.world.bodies(progs))
-        .unwrap()
-        .remove(0);
-    let at = |origin: [f32; 3]| Body {
-        origin: Vec3::from(origin),
-        abs: Bounds::new(
-            Vec3::new(origin[0] - 17.0, origin[1] - 17.0, origin[2] - 25.0),
-            body.abs.maxs(),
-        ),
-        flags: 512.0,
-        waterlevel: 0.0,
-        velocity: Vec3::ZERO,
-        ..body.clone()
-    };
-    let route = vec![
-        Vec3::new(0.0, 0.0, 24.0),
-        Vec3::new(160.0, 0.0, 24.0),
-        Vec3::new(160.0, 0.0, 38.0),
-        Vec3::new(160.0, 0.0, 338.0),
-    ];
-    let under = at([160.0, 0.0, 24.0]);
-    let strides = |walk: &mut Walk, times: &[f64]| {
-        walk.advance(&at([0.0, 0.0, 24.0]));
-        walk.advance(&under);
-        let mut last = None;
-        for &time in times {
-            walk.progress(time, &under);
-            last = walk.stride(&under);
-        }
-        last
-    };
-    let mut called = Walk::new(route.clone());
-    let clear = strides(&mut called, &[300.0, 300.4, 300.4, 300.4]);
-    assert!(matches!(clear, Some(Stride::Run { .. })), "{clear:?}");
-    game.agent.advance = Some(Advance {
-        id: Id::Number(9),
-        asked: 100,
-        ran: 0,
-        checked: 0,
-        until: Vec::new(),
-        walk: Some(Walking::new(
-            Vec3::ZERO,
-            &route,
-            Goal::Point(route[3]),
-            called,
-        )),
-    });
-    game.agent.level_loaded();
-    game.end_advance(AdvanceEnd::Walked(WalkEnd::LevelChange));
-    let before = std::mem::take(&mut game.agent.walked);
-    let mut next = Walk::after(before, route, 1.0);
-    let stands = strides(&mut next, &[1.0, 1.1, 1.2]);
-    assert_eq!(stands, Some(Stride::Wait), "it calls the plat anew");
-}
-
-// spec AGPLAY-4.30: another compiled map numbers its brush models and edicts anew, so what opened
-// the ways of the map before is forgotten with it
-#[test]
-fn another_compiled_map_forgets_what_opened_the_last() {
-    let (mut game, _) = game_with("");
-    game.agent.openings = Some(Openings::default());
-    game.set_map_bsp(Vec::new());
-    assert!(game.agent.openings.is_none());
 }

@@ -23,14 +23,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use super::super::cli::Cli;
-use super::super::mcp::Mcp;
-use super::super::report::{Row, Verdict};
-use super::super::socket::Socket;
-use super::super::surface::{CallError, Surface};
-use super::super::{Journey, Project, Run, Setup, Via, fail_start};
 use super::git_init;
 use crate::commands;
+use crate::smoke::cli::Cli;
+use crate::smoke::mcp::Mcp;
+use crate::smoke::report::{Row, Verdict};
+use crate::smoke::socket::Socket;
+use crate::smoke::surface::{CallError, Surface};
+use crate::smoke::{Journey, Project, Run, Setup, Via, fail_start};
 
 /// How long one command may take: the ones that build a project or compile a level take the
 /// longest.

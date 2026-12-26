@@ -10,10 +10,10 @@ use crate::weapons::{Ammo, Weapons};
 
 /// `SOLID_TRIGGER` (`defs.qc`): an item that lies where it can be picked up.
 pub(crate) const SOLID_TRIGGER: f32 = 1.0;
-/// How far a route's length halves a need (BOT-4.1).
+/// How far a route's length halves a need (BOT-4.25).
 const HALF_WEIGHT_LENGTH: f32 = 256.0;
 /// What a bot needs a weapon it holds, for its ammunition.
-const HELD_WEAPON: f32 = 5.0;
+pub(crate) const HELD_WEAPON: f32 = 5.0;
 /// Full health, above which only a megahealth is taken (`items.qc`, `health_touch`).
 const FULL_HEALTH: f32 = 100.0;
 /// The armours: classname, the `armorvalue` below which a bot needs it, and how much.
@@ -128,7 +128,7 @@ pub(crate) fn follow_need(distance: f32) -> f32 {
     }
 }
 
-/// A need weighed by its route's length (BOT-4.1).
+/// A need weighed by its route's length (BOT-4.25).
 #[must_use]
 pub fn weigh(need: f32, length: f32) -> f32 {
     need / (1.0 + length / HALF_WEIGHT_LENGTH)

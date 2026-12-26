@@ -1107,7 +1107,7 @@ pub enum WorkbenchError {
     /// The open map's playability could not be checked (L-77).
     Playability {
         /// Why.
-        error: map_playable::PlayError,
+        error: qs_bots::PlayError,
     },
     /// The entity cannot be fired (FIRE-1.3).
     NotFired {

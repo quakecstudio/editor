@@ -13,7 +13,7 @@ use std::time::Duration;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::{
     BridgeEvent, Client, ClientError, Foes, InspectWhat, InventoryKey, Look, MOST_ADVANCE_FRAMES,
-    MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, Wading, base64_decode,
+    MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, base64_decode,
 };
 use qs_sim::{ADDBOT_NO_ROOM, BotSkill};
 use qs_units::Vec3;
@@ -53,6 +53,9 @@ pub(crate) const GAME_RESTORE: &str = "game.restore";
 
 /// The id of the command that walks the player to a place.
 pub(crate) const GAME_GOTO: &str = "game.goto";
+
+/// The id of the command that has a bot's mind look for the level's exit.
+pub(crate) const GAME_FIND_EXIT: &str = "game.find_exit";
 
 /// How long `engine.console` waits for the first line a command prints.
 pub(crate) const CONSOLE_WAIT: Duration = Duration::from_secs(2);
@@ -192,10 +195,6 @@ pub(crate) struct GameGotoParams {
     #[serde(default)]
     #[schemars(range(min = 1, max = MOST_ADVANCE_FRAMES))]
     pub frames: Option<u32>,
-    /// Whether the route may go through slime and lava: `through` (the default), as a bot
-    /// goes where no dry way is shorter by far, or `dry`, keeping out of them.
-    #[serde(default)]
-    pub wading: Wading,
     /// What the walk does about the foes it meets: `stop` (the default), ending at `foe`,
     /// `sound` and `damage`, or `pass`, running on past them and through damage.
     #[serde(default)]
@@ -224,24 +223,34 @@ impl GameGotoParams {
             (Some(_), _) | (None, None) => Err(bad()),
         }
     }
+}
 
-    /// The most frames the walk runs, the host's own when absent (AGPLAY-4.17).
-    ///
-    /// # Errors
-    ///
-    /// [`PreviewError::BadValue`] for a number outside 1 to [`MOST_ADVANCE_FRAMES`], before
-    /// anything is sent.
-    fn frames(&self) -> Result<Option<u32>, PreviewError> {
-        match self.frames {
-            Some(frames) if !(1..=MOST_ADVANCE_FRAMES).contains(&frames) => {
-                Err(PreviewError::BadValue {
-                    field: "frames".to_owned(),
-                    kind: format!("whole number from 1 to {MOST_ADVANCE_FRAMES}"),
-                })
-            }
-            frames => Ok(frames),
+/// `frames` as a command that runs at most so many takes them, the host's own most when absent
+/// (AGPLAY-4.17, AGPLAY-6.1).
+///
+/// # Errors
+///
+/// [`PreviewError::BadValue`] for a number outside 1 to [`MOST_ADVANCE_FRAMES`], before anything is sent.
+fn most_frames(frames: Option<u32>) -> Result<Option<u32>, PreviewError> {
+    match frames {
+        Some(frames) if !(1..=MOST_ADVANCE_FRAMES).contains(&frames) => {
+            Err(PreviewError::BadValue {
+                field: "frames".to_owned(),
+                kind: format!("whole number from 1 to {MOST_ADVANCE_FRAMES}"),
+            })
         }
+        frames => Ok(frames),
     }
+}
+
+/// The parameters of `game.find_exit` (AGPLAY-6.1).
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GameFindExitParams {
+    /// The most whole host frames it runs, from 1 to 720; 720 when absent.
+    #[serde(default)]
+    #[schemars(range(min = 1, max = MOST_ADVANCE_FRAMES))]
+    pub frames: Option<u32>,
 }
 
 /// The parameters of `game.state` (AGPLAY-2.7).
@@ -810,19 +819,18 @@ struct GameGoto;
 
 impl<C: HasPreview + 'static> Command<C> for GameGoto {
     const ID: &'static str = GAME_GOTO;
-    const SUMMARY: &'static str = "Walks the player to a point or an edict along the route the \
-        bots take, holding the player's own buttons. It runs, jumps gaps and ledges, swims and \
-        waits on lifts, for at most the frames given. It pauses the game first. The walk stops at \
+    const SUMMARY: &'static str = "Walks the player to a point or an edict as a bot walks. It runs, \
+        jumps gaps and ledges, swims, rides lifts and keeps out of slime and lava where there is \
+        another way, for at most the frames given. It knows what the player has seen of the level. \
+        With no way there that it knows it looks for one, and tries the buttons and doors it finds. It pauses the game first. The walk stops at \
         the first of these: the player died (death), the level's end showed (level_end), a level \
         loaded (level_change), damage taken (damage), a foe the state has not listed coming into \
         sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict \
-        touched (arrived), no progress in two seconds (stuck), or every frame run (done). With no \
-        route it runs no frame (no_route). The next walks' routes go round the door or wall a walk \
-        was stuck on, the way it was going, until a walk to an edict arrives, a level loads or a \
-        checkpoint is restored. An edict is taken only once the state has listed it on the level, \
-        in entities or view.foes. With wading dry the route keeps out of slime and lava; with foes \
+        touched (arrived), no way there found (no_route), or every frame run (done). Ask again \
+        after done to go on. An edict is taken only once the state has listed it on the level, \
+        in entities or view.foes. With foes \
         pass the walk runs on past foes and through damage. Answers as game.act does: the frames \
-        run, the end, the server's time and the state digest, and with a route its length, the \
+        run, the end, the server's time and the state digest, how far the player went, the \
         straight distance to the place and how far from it the walk ended.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameGotoParams;
@@ -835,14 +843,43 @@ impl<C: HasPreview + 'static> Command<C> for GameGoto {
         params: GameGotoParams,
     ) -> Result<Outcome<Value, C>, PreviewError> {
         let to = params.place()?;
-        let frames = params.frames()?;
+        let frames = most_frames(params.frames)?;
         let (_, preview) = context.workbench_and_preview();
         Ok(Outcome::outside_history(preview.goto(
             to,
             frames,
-            params.wading,
             params.foes,
         )?))
+    }
+}
+
+/// `game.find_exit`: has a bot's mind play the player (AGPLAY-6.1).
+struct GameFindExit;
+
+impl<C: HasPreview + 'static> Command<C> for GameFindExit {
+    const ID: &'static str = GAME_FIND_EXIT;
+    const SUMMARY: &'static str = "Has a bot play the player, which looks for the level's exit, in \
+        Quake and Hexen II. It \
+        goes by what it has seen, uses what it finds, and fights the foes it meets, for at most the \
+        frames given. It pauses the game first. It stops at the first of these: the player died \
+        (death), the level's end showed (level_end), a level loaded (level_change), every frame run \
+        (done), or no way out found from where the player is (no_route). What it has learnt of the \
+        level is kept for the next call, until a level loads. Called with the player dead, it begins \
+        again first. Answers as game.act does: the frames run, the end, the server's time and the \
+        state digest.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
+    type Params = GameFindExitParams;
+    type Output = Value;
+    type Error = PreviewError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: GameFindExitParams,
+    ) -> Result<Outcome<Value, C>, PreviewError> {
+        let frames = most_frames(params.frames)?;
+        let (_, preview) = context.workbench_and_preview();
+        Ok(Outcome::outside_history(preview.find_exit(frames)?))
     }
 }
 
@@ -892,7 +929,8 @@ pub(crate) fn register_engine<C: HasPreview + 'static>(
     registry.register(GameStateCommand)?;
     registry.register(GameCheckpoint)?;
     registry.register(GameRestore)?;
-    registry.register(GameGoto)
+    registry.register(GameGoto)?;
+    registry.register(GameFindExit)
 }
 
 #[cfg(test)]

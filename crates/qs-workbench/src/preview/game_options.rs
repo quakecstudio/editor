@@ -6,12 +6,12 @@
 //! server with a number of players and a window for each.
 
 use qs_commands::{Command, Outcome};
-use qs_map_gen::playable::Skill;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::engine::BotSkillParam;
 use super::{HasPreview, PreviewError};
+use crate::map_filter::Skill;
 
 pub use qs_sim::{MAX_LOCAL_PLAYERS, MAX_SCOREBOARD};
 
@@ -134,7 +134,7 @@ impl GameOptions {
         }
         let mut words = Vec::new();
         if let Some(skill) = self.skill {
-            words.extend(["--skill".to_owned(), skill.level().to_string()]);
+            words.extend(["--skill".to_owned(), skill.setting().to_owned()]);
         }
         if !self.mode.is_multiplayer() {
             return if clients > 1 {

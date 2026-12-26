@@ -856,14 +856,13 @@ impl MapEditor {
     }
 
     /// Takes what `map.playability` found in the map at `at` (L-77).
-    pub(crate) fn set_playability(&mut self, found: Playability<EntityIndex>, at: MapRevision) {
+    pub(crate) fn set_playability(&mut self, found: Playability, at: MapRevision) {
         self.playable.set(found, at);
     }
 
-    /// What the playability check last found, for tests.
-    #[cfg(test)]
-    pub(crate) const fn playable(&self) -> &PlayView {
-        &self.playable
+    /// The map at `at` could not be played, for the reason `why` (L-77).
+    pub(crate) fn set_not_played(&mut self, why: String, at: MapRevision) {
+        self.playable.set_not_played(why, at);
     }
 
     /// Takes the issues `map.issues` found in the map at `at` (P6-19).

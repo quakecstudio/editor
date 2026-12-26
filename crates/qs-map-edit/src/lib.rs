@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use qs_bsp::{Bsp, BspFormat, BspLoader, ent_file_names};
-use qs_commands::{BoxError, Command, Outcome, Precondition, RegisterError, Registry, UndoStep};
+use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_map::{Entity, Item, MapFile};
 
 pub use brush_tools::{
@@ -53,6 +53,7 @@ pub use disk::{
     Keep, MAP_COMPARE, MAP_RESOLVE, MapDifference, MapOnDisk, ResolveParams, map_files_changed,
     map_put_back,
 };
+use edits::{MapStep, edit_map, edit_map_from};
 pub use error::{MapEditError, Needed};
 pub use flags::{FlagChange, MAP_SET_FLAG, SetFlagParams};
 pub use game_files::{FileOrigin, GameFile, GameFileKind, GameFilesParams, MAP_GAME_FILES};
@@ -96,6 +97,7 @@ mod build;
 mod classes;
 mod containers;
 mod disk;
+mod edits;
 mod error;
 mod flags;
 mod game_files;
@@ -249,6 +251,9 @@ pub struct MapDocument {
     /// The last value [`MapDocument::edits`] was given, which only grows, so an undo step
     /// knows its own map.
     stamped: MapRevision,
+    /// The value [`MapDocument::edits`] had when the map was opened: a step to or from an earlier one is
+    /// another map's.
+    opened: MapRevision,
     /// The file the entities were last read from or written to: the `.map`, the `.ent` beside
     /// a BSP, or the BSP (P5-17).
     origin: PathBuf,
@@ -750,10 +755,12 @@ impl MapStore {
             origin,
             disk,
         } = MapRead::of(path, maps)?;
-        let stamped = self
+        let revision = self
             .document
             .as_ref()
-            .map_or_else(MapRevision::default, |old| old.stamped.next());
+            .map_or_else(MapRevision::default, |old| old.revision.next());
+        self.close_map();
+        let stamped = self.closed.next();
         Ok(self.document.insert(MapDocument {
             path: path.to_path_buf(),
             source,
@@ -761,12 +768,10 @@ impl MapStore {
             selected: None,
             view: groups::ViewState::default(),
             unsaved: false,
-            revision: self
-                .document
-                .as_ref()
-                .map_or_else(MapRevision::default, |old| old.revision.next()),
+            revision,
             edits: stamped,
             stamped,
+            opened: stamped,
             origin,
             disk,
             conflict: None,
@@ -774,6 +779,13 @@ impl MapStore {
             staged: None,
             maps,
         }))
+    }
+
+    /// Closes the open map, if any.
+    pub(crate) fn close_map(&mut self) {
+        if let Some(document) = self.document.take() {
+            self.closed = document.stamped;
+        }
     }
 
     pub(crate) fn map_mut(&mut self) -> Result<&mut MapDocument, MapEditError> {
@@ -938,124 +950,6 @@ pub(crate) fn entity_keys<C: HasMap>(
 /// lump is `lump` (BSP-19.1).
 fn ent_files(path: &Path, lump: &[u8]) -> [PathBuf; 2] {
     ent_file_names(&path.to_string_lossy(), lump).map(PathBuf::from)
-}
-
-/// Runs `edit` on the open map of `context` and returns its answer and the step that undoes
-/// it, sending the change to the game when one runs on the map (P5-07); an edit that fails
-/// leaves the map as it was.
-pub(crate) fn edit_map<C: HasMap, T>(
-    context: &mut C,
-    edit: impl FnOnce(&mut MapDocument) -> Result<T, MapEditError>,
-) -> Result<(T, MapStep), MapEditError> {
-    let document = context.map_store().map_mut()?;
-    let before = (
-        document.file.clone(),
-        document.selected,
-        document.staged.clone(),
-    );
-    let view = document.view.clone();
-    let edits = document.edits;
-    match edit(document).and_then(|answer| document.after_edit(&before.0).map(|()| answer)) {
-        Ok(answer) => {
-            document.unsaved = true;
-            // An edit that takes the map back to where its review began ends the review.
-            document.settle_review();
-            document.touch_map();
-            let step = MapStep {
-                before: edits,
-                after: document.edits,
-                other: before,
-            };
-            send_changes(context, &step.other.0);
-            Ok((answer, step))
-        }
-        Err(error) => {
-            (document.file, document.selected, document.staged) = before;
-            document.view = view;
-            Err(error)
-        }
-    }
-}
-
-/// Sends what changed from the entities of `before` to the open map's to the game of
-/// `context`, when it runs on that map (P5-07, MAP-12).
-fn send_changes<C: HasMap>(context: &mut C, before: &MapFile) {
-    let Some(path) = context
-        .map_store()
-        .document
-        .as_ref()
-        .map(|d| d.path.clone())
-    else {
-        return;
-    };
-    if !context
-        .live_map()
-        .is_some_and(|live| live.plays_in_step(&path))
-    {
-        return;
-    }
-    let Some(document) = context.map_store().document.as_ref() else {
-        return;
-    };
-    let changes = LiveChange::between(&before.entities, &document.file.entities);
-    if let Some(live) = context.live_map()
-        && !changes.is_empty()
-    {
-        live.send_changes(&path, &before.entities, &changes);
-    }
-}
-
-/// The open map's other state: what undo puts back, then what redo does.
-pub(crate) struct MapStep {
-    /// The map's [`MapDocument::edits`] before the edit, which undo gives back.
-    before: MapRevision,
-    /// Its edits after, which redo gives back. A map opened since has had neither.
-    after: MapRevision,
-    /// The map, the selection and the review snapshot (P6-21) the step swaps in.
-    other: (MapFile, Option<EntityIndex>, Option<MapFile>),
-}
-
-impl MapStep {
-    /// Swaps the map and selection of the open map at `from` edits with the other state,
-    /// leaving it at `to`.
-    fn apply<C: HasMap>(
-        &mut self,
-        context: &mut C,
-        from: MapRevision,
-        to: MapRevision,
-    ) -> Result<(), BoxError> {
-        let document = context
-            .map_store()
-            .document
-            .as_mut()
-            .filter(|document| document.edits == from)
-            .ok_or(MapEditError::NoMap)?;
-        core::mem::swap(&mut document.file, &mut self.other.0);
-        core::mem::swap(&mut document.selected, &mut self.other.1);
-        // A rejection undone opens its review again; one that leaves nothing to decide ends it.
-        core::mem::swap(&mut document.staged, &mut self.other.2);
-        document.settle_review();
-        // What is hidden and locked is outside history; when undo or redo changes how many
-        // entities there are, its places no longer name the same entities, so it is forgotten.
-        if document.file.entities.len() != self.other.0.entities.len() {
-            document.view.forget();
-        }
-        document.unsaved = true;
-        document.edits = to;
-        document.touch();
-        send_changes(context, &self.other.0);
-        Ok(())
-    }
-}
-
-impl<C: HasMap + 'static> UndoStep<C> for MapStep {
-    fn undo(&mut self, context: &mut C) -> Result<(), BoxError> {
-        self.apply(context, self.after, self.before)
-    }
-
-    fn redo(&mut self, context: &mut C) -> Result<(), BoxError> {
-        self.apply(context, self.before, self.after)
-    }
 }
 
 /// A number as a map writes it: whole numbers with no point.

@@ -157,6 +157,7 @@ slow in a way no time budget shows (TEST-13). `cargo xtask bench` reads the tabl
 | `soak_type_undo` | TEST-13 | 0 B | growth | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
 | `soak_language_server` | TEST-13 | 0 B | growth | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
 | `soak_agent_session` | TEST-13 | 5 KiB | growth per round | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
+| `soak_map_edit` | TEST-13 | 4 KiB | growth per round | [#1495](https://github.com/quakecstudio/editor/issues/1495) L-266 | active |
 <!-- /memory-budgets -->
 
 - **`peak_open_project`:** the 50,000-line project of `open_project_and_type` opened in the app with
@@ -168,8 +169,10 @@ slow in a way no time budget shows (TEST-13). `cargo xtask bench` reads the tabl
 - **`soak_reload`:** id 1.01's QuakeC on LibreQuake's start map, 1,000 rounds. Each round makes
   `id1_recompile`'s edit or takes it back, compiles, reloads the progs in the running game, and runs
   and draws a frame.
-- **`soak_map_change`:** deathmatch with four bots, 100 rounds. Each round changes to the other of
-  LibreQuake's `start` and `lq_e0m1`, runs a second of server frames and draws one.
+- **`soak_map_change`:** deathmatch with four bots, 100 rounds. Each round runs a
+  second of server frames, changes to the other of LibreQuake's `start` and `lq_e0m1` and draws a frame.
+  So the count is of a level that has just begun. What a level holds later depends on what its bots have
+  seen.
 - **`soak_open_project`:** the app with no window opens the 50,000-line project and a small one in
   turn, 200 rounds.
 - **`soak_type_undo`:** a line typed in the 50,000-line project, the check after typing taken, then
@@ -178,6 +181,8 @@ slow in a way no time budget shows (TEST-13). `cargo xtask bench` reads the tabl
   round sends an edit, then asks for completion, hover and references at the edit.
 - **`soak_agent_session`:** one agent's run, its replies written in the benchmark, 200 turns. Each
   turn edits a file and compiles, and then the edit is accepted and a checkpoint is taken.
+- **`soak_map_edit`:** LibreQuake's e2m5 open in a session, one brush of its world moved each round, 100
+  rounds. Each move leaves an undo step (ADR-0035).
 
 ### How the heap is counted
 
@@ -222,12 +227,14 @@ What is left is what a process makes once and keeps, such as a table built when 
 | Soak | Found |
 | --- | --- |
 | `soak_reload` | No leak. On ref-mac the heap after 1,000 rounds is the heap after 20, to the byte, and one buffer of 592 B grows after the tenth round. On Linux it is the same to the byte after 100, 500, 1,000, 2,000 and 4,000 rounds (2026-12-23, `ubuntu-latest`). There it first grows by 11 KiB, and once by 15.5 KiB from a tenth round that held less. dhat finds that growth in the lists of barriers that wgpu-hal's Vulkan encoders keep to use again, and with nothing drawn it is 592 B. So the budget is 32 KiB, which over 1,000 rounds is a leak of 33 B a round. |
-| `soak_map_change` | No leak. The heap after 100 rounds is no more than after ten. What a level holds differs by a few KiB with how its bots have played, so the budget is 16 KiB. |
+| `soak_map_change` | No leak. On ref-mac the heap after 100 rounds is the heap after ten, to the byte (2026-12-25). |
 | `soak_open_project`, `soak_type_undo`, `soak_language_server` | No leak, and no growth at all. |
 | `soak_agent_session` | No leak. The run keeps its conversation, about 4.2 KiB a turn here, and drops the oldest of it at 80% of the model's context (P4-31). Without the run, the session holds the same bytes after 20, 60 and 200 turns. |
+| `soak_map_edit` | A step kept a copy of the whole map, 25 MB for this one. It now keeps 2.7 KB a move, so 100 moves keep 0.24 MB (2026-12-23, ref-mac). |
 
-The editor's undo and the commands' undo have no limit. They keep what a person may still take back.
-Whether to limit them is [#1491](https://github.com/quakecstudio/editor/issues/1491).
+The editor's undo and the commands' undo have no limit, as Zed's has none
+([ADR-0035](adr/0035-undo-history-limit.md)). A step keeps what the edit changed, and the steps of a
+file go when it is closed.
 
 The first measurement of `peak_loaded_mg1` found something that was no leak: 1,531 MB, of which 1,082
 MB were the PVS rows of the hub's 65,000 leaves, all unpacked when the map loads. The server now

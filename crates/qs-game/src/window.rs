@@ -1142,7 +1142,8 @@ impl Viewer {
         let settings = MoveSettings::read(&|name| world.setting(name).unwrap_or(0.0));
         let motion = mouse_motion(self.dest, core::mem::take(&mut self.motion));
         let mut angles = [self.camera.pitch.get(), self.camera.yaw.get(), 0.0];
-        let (mut cmd, drift) = self.input.frame(&settings, seconds, &mut angles, motion);
+        let (cmd, drift) = self.input.frame(&settings, seconds, &mut angles, motion);
+        let mut cmd = self.game.steered(cmd);
         // H2-17.6: the inventory slot the status bar chose rides with the move.
         self.client.select_into(&mut cmd);
         self.camera.pitch = Degrees::new(angles[0]);

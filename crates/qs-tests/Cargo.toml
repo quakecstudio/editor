@@ -39,6 +39,7 @@ qs-map-gen = { workspace = true }
 qs-map-light = { workspace = true }
 qs-map-vis = { workspace = true }
 qs-mdl = { workspace = true }
+qs-nav = { workspace = true }
 qs-pak = { workspace = true }
 qs-paths = { workspace = true }
 qs-render = { workspace = true }

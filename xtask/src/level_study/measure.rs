@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What the level study measures of one level (L-241): its walls by direction, the faces each
-//! place a player reaches may see, its rooms and passages as the player's graph finds them, and
+//! place a player may stand at sees, its rooms and passages as its floors (NAV-1) make them, and
 //! its entities on each skill. Each measure is a number for the level, which the study reduces
 //! over a pack's levels; nothing of the level itself is kept.
 
@@ -9,8 +9,9 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
 
 use qs_bsp::{BSP_CONTENTS_SKY, BSP_CONTENTS_SOLID, Bsp};
-use qs_map::MapFile;
-use qs_map_gen::playable::{Graph, Ground, Moves, Place};
+use qs_map::{Entity, MapFile};
+use qs_nav::{Areas, PlaceId};
+use qs_sim::Motion;
 use qs_sim::spawn::{Deathmatch, Hexen2Play, Inhibit, PlayerClass};
 use qs_units::Vec3;
 
@@ -26,7 +27,7 @@ const DIAGONAL: f64 = 45.0;
 /// A right angle, in degrees.
 const RIGHT_ANGLE: f64 = 90.0;
 
-/// The spacing of the graph's places, `PACE` in qs-map-gen's playable check.
+/// The spacing of the points taken of the floors.
 const PACE: f64 = 16.0;
 /// How far the player's origin is above its feet, `PLAYER_FEET` negated (`-24` in client.qc's
 /// `setsize`).
@@ -66,10 +67,6 @@ const STOREY_SHARE: f64 = 0.03;
 
 /// The most leaves whose view is counted in one level, spread evenly over those reached.
 const SIGHT_LEAVES: usize = 400;
-/// The most places and states the study's search of a level takes. The largest levels of the
-/// expansions pass the playability check's own bound only after hours; past this one a level
-/// has no rooms and passages measured, and the report counts it.
-const MOST_PLACES: usize = 1_000_000;
 /// The leaves one byte of a PVS row holds (BSP-6).
 const BYTE_BITS: usize = 8;
 
@@ -286,7 +283,7 @@ impl Sight {
     }
 }
 
-/// A room or a passage: places of the graph of one kind that touch.
+/// A room or a passage: places of one kind that touch.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Part {
     /// Its places, by index.
@@ -305,7 +302,7 @@ enum Span {
     Wide,
 }
 
-/// The rooms and passages of a level, as its player graph finds them.
+/// The rooms and passages of a level, as its floors make them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Layout {
     /// How many rooms.
@@ -335,52 +332,106 @@ pub(crate) struct Layout {
     pub(crate) rise: f64,
 }
 
-/// The places of a graph by where they stand on the lattice.
+/// The points of a level's floors, by where they stand on the lattice.
+#[derive(Default)]
 struct Lattice {
     /// Each place's point.
     points: Vec<[f64; 3]>,
+    /// The floor that each place is on.
+    floors: Vec<PlaceId>,
     /// The places over each square of the lattice.
     squares: HashMap<[i64; 2], Vec<usize>>,
-    /// Where the lattice starts.
-    origin: [f64; 2],
 }
 
 impl Lattice {
-    /// The lattice of `graph`'s places.
-    fn of(graph: &Graph) -> Self {
-        let points: Vec<[f64; 3]> = (0..graph.len())
-            .filter_map(|n| graph.place(n).and_then(|place| graph.point(place)))
-            .map(|p| p.get().map(f64::from))
-            .collect();
-        let origin = points.first().map_or([0.0; 2], |p| [p[0], p[1]]);
-        let mut lattice = Self {
-            points,
-            squares: HashMap::new(),
-            origin,
-        };
-        for n in 0..lattice.points.len() {
-            if let Some(&point) = lattice.points.get(n) {
-                let square = lattice.square(point);
-                lattice.squares.entry(square).or_default().push(n);
+    /// The lattice of the floors of `areas` that are joined to the one nearest `start`, by a player's moves
+    /// or by a teleporter from the first point of a pair in `teleports` to the second.
+    fn of(areas: &Areas, start: Vec3, teleports: &[(Vec3, Vec3)]) -> Self {
+        let mut all = Self::default();
+        for (floor, _) in areas.named_floors() {
+            for point in areas.points_over(floor, single(PACE)) {
+                all.add(floor, point.get().map(f64::from));
             }
         }
-        lattice
+        let mut joined = Joined::new(all.points.len());
+        for (from, to) in all.moves(areas) {
+            joined.join(from, to);
+        }
+        for &(from, to) in teleports {
+            if let Some((from, to)) = all.nearest(from).zip(all.nearest(to)) {
+                joined.join(from, to);
+            }
+        }
+        let root = all.nearest(start).map(|place| joined.root(place));
+        let mut kept = Self::default();
+        for (place, (&floor, &point)) in all.floors.iter().zip(&all.points).enumerate() {
+            if Some(joined.root(place)) == root {
+                kept.add(floor, point);
+            }
+        }
+        kept
+    }
+
+    /// Adds the place at `point` on `floor`.
+    fn add(&mut self, floor: PlaceId, point: [f64; 3]) {
+        let places = self.squares.entry(Self::square(point)).or_default();
+        places.push(self.points.len());
+        self.points.push(point);
+        self.floors.push(floor);
+    }
+
+    /// The place nearest `to`; `None` when there is none.
+    fn nearest(&self, to: Vec3) -> Option<usize> {
+        self.nearest_of(0..self.points.len(), to)
+    }
+
+    /// The one of `places` nearest `to`.
+    fn nearest_of(&self, places: impl Iterator<Item = usize>, to: Vec3) -> Option<usize> {
+        let to = to.get().map(f64::from);
+        let far = |place: &usize| {
+            let point = self.points.get(*place);
+            point.map_or(f64::INFINITY, |point| {
+                point.iter().zip(to).map(|(a, b)| (a - b).powi(2)).sum()
+            })
+        };
+        places.min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
+    /// The moves of a player from place to place: a step to each side, and those of `areas` over ledges
+    /// and drops and through water (NAV-2), each from the place nearest its start to the one nearest its
+    /// end.
+    fn moves(&self, areas: &Areas) -> Vec<(usize, usize)> {
+        let mut on: HashMap<PlaceId, Vec<usize>> = HashMap::new();
+        for (place, &floor) in self.floors.iter().enumerate() {
+            on.entry(floor).or_default().push(place);
+        }
+        let nearest =
+            |floor: PlaceId, at: Vec3| self.nearest_of(on.get(&floor)?.iter().copied(), at);
+        let steps = (0..self.points.len()).flat_map(|from| {
+            self.around(from)
+                .filter_map(move |(_, to)| Some((from, to?)))
+        });
+        let made = areas.moves(&Motion::DECLARED);
+        let made = made.iter().filter_map(|made| {
+            Some((nearest(made.from, made.start)?, nearest(made.to, made.end)?))
+        });
+        steps.chain(made).collect()
     }
 
     /// The square `point` stands over.
-    fn square(&self, point: [f64; 3]) -> [i64; 2] {
+    fn square(point: [f64; 3]) -> [i64; 2] {
         #[expect(
             clippy::cast_possible_truncation,
             reason = "a map's coordinates over the pace are far inside i64's range"
         )]
-        let at = |c: f64, o: f64| ((c - o) / PACE).round() as i64;
-        [at(point[0], self.origin[0]), at(point[1], self.origin[1])]
+        let at = |c: f64| (c / PACE).floor() as i64;
+        [at(point[0]), at(point[1])]
     }
 
     /// The place on the square `steps` from `place` on the same floor, if one is there.
     fn beside(&self, place: usize, [dx, dy]: [i64; 2]) -> Option<usize> {
         let point = *self.points.get(place)?;
-        let [x, y] = self.square(point);
+        let [x, y] = Self::square(point);
         let found = self
             .squares
             .get(&[x.saturating_add(dx), y.saturating_add(dy)])?;
@@ -456,7 +507,7 @@ impl Lattice {
     fn clearances(&self) -> Vec<f64> {
         let mut edges: Vec<(usize, [f64; 2], [i64; 2], f64)> = Vec::new();
         for (place, point) in self.points.iter().enumerate() {
-            let [x, y] = self.square(*point);
+            let [x, y] = Self::square(*point);
             for (step, beside) in self.around(place) {
                 if beside.is_none() {
                     let [sx, sy] = step.map(|s| f64::from(i32::try_from(s).unwrap_or(0)));
@@ -601,29 +652,17 @@ pub(crate) fn centile(values: &mut [f64], share: f64) -> Option<f64> {
 }
 
 impl Layout {
-    /// The layout of `bsp` from its graph; with it, each leaf a place of the graph stands in.
-    pub(crate) fn of(bsp: &Bsp<'_>, start: Vec3, graph: &Graph) -> (Self, Vec<usize>) {
-        let lattice = Lattice::of(graph);
+    /// The layout of `bsp` from its floors, `areas`; with it, each leaf a place of them is in.
+    pub(crate) fn of(bsp: &Bsp<'_>, start: Vec3, areas: &Areas) -> (Self, Vec<usize>) {
+        let lattice = Lattice::of(areas, start, &teleports(bsp));
         let count = lattice.points.len();
         let clearance = lattice.clearances();
         let spans = lattice.spans(&clearance);
-        let index: HashMap<Place, usize> = (0..count)
-            .filter_map(|n| graph.place(n).map(|place| (place, n)))
-            .collect();
         let mut joined = Joined::new(count);
-        let mut moves: Vec<(usize, usize)> = Vec::new();
-        for from in 0..count {
-            let Some(place) = graph.place(from) else {
-                continue;
-            };
-            for to in graph.moves_from(place) {
-                let Some(&to) = index.get(&to) else {
-                    continue;
-                };
-                moves.push((from, to));
-                if spans.get(from) == spans.get(to) {
-                    joined.join(from, to);
-                }
+        let moves = lattice.moves(areas);
+        for &(from, to) in &moves {
+            if spans.get(from) == spans.get(to) {
+                joined.join(from, to);
             }
         }
         let mut parts: HashMap<usize, Part> = HashMap::new();
@@ -1014,26 +1053,51 @@ fn line_spread(points: &[[f64; 2]]) -> (f64, f64) {
 /// Where the first `info_player_start` of `bsp` stands: the single player start.
 fn start_point(bsp: &Bsp<'_>) -> Option<Vec3> {
     let map = MapFile::parse(bsp.entities()).ok()?;
-    let start = map
-        .entities
-        .iter()
-        .find(|entity| entity.classname() == Some(b"info_player_start"))?;
-    let text = std::str::from_utf8(start.value(b"origin")?).ok()?;
+    let mut entities = map.entities.iter();
+    origin(entities.find(|entity| entity.classname() == Some(b"info_player_start"))?)
+}
+
+/// The point that the `origin` of `entity` names.
+fn origin(entity: &Entity) -> Option<Vec3> {
+    let text = std::str::from_utf8(entity.value(b"origin")?).ok()?;
     let mut parts = text.split_whitespace().map(|part| part.parse::<f32>().ok());
     Some(Vec3::new(parts.next()??, parts.next()??, parts.next()??))
+}
+
+/// The middle of the brush model of `entity` in `bsp`.
+fn middle(bsp: &Bsp<'_>, entity: &Entity) -> Option<Vec3> {
+    let model = entity.value(b"model")?.strip_prefix(b"*")?;
+    let index: usize = std::str::from_utf8(model).ok()?.parse().ok()?;
+    let found = bsp.models.get(index)?;
+    Some(Vec3::from(found.mins).midpoint(Vec3::from(found.maxs)))
 }
 
 /// The middle of the first `trigger_changelevel`'s model in `bsp`.
 fn exit_point(bsp: &Bsp<'_>) -> Option<Vec3> {
     let map = MapFile::parse(bsp.entities()).ok()?;
-    let exit = map
-        .entities
+    let mut entities = map.entities.iter();
+    middle(
+        bsp,
+        entities.find(|entity| entity.classname() == Some(b"trigger_changelevel"))?,
+    )
+}
+
+/// The middle of each `trigger_teleport` in `bsp`, with the point it sends a player to.
+fn teleports(bsp: &Bsp<'_>) -> Vec<(Vec3, Vec3)> {
+    let Ok(map) = MapFile::parse(bsp.entities()) else {
+        return Vec::new();
+    };
+    let leads = |entity: &Entity| {
+        let target = entity.value(b"target")?;
+        let mut entities = map.entities.iter();
+        let to = entities.find(|to| to.value(b"targetname") == Some(target))?;
+        Some((middle(bsp, entity)?, origin(to)?))
+    };
+    map.entities
         .iter()
-        .find(|entity| entity.classname() == Some(b"trigger_changelevel"))?;
-    let model = exit.value(b"model")?.strip_prefix(b"*")?;
-    let index: usize = std::str::from_utf8(model).ok()?.parse().ok()?;
-    let found = bsp.models.get(index)?;
-    Some(Vec3::from(found.mins).midpoint(Vec3::from(found.maxs)))
+        .filter(|entity| entity.classname() == Some(b"trigger_teleport"))
+        .filter_map(leads)
+        .collect()
 }
 
 /// A count on easy, normal and hard.
@@ -1307,7 +1371,7 @@ pub(crate) struct Level {
     pub(crate) walls: Walls,
     /// What may be seen from where a player goes; `None` with no visibility.
     pub(crate) sight: Option<Sight>,
-    /// Its rooms and passages; `None` when its graph could not be made.
+    /// Its rooms and passages; `None` with no player start.
     pub(crate) layout: Option<Layout>,
     /// Its entities; `None` when its lump does not parse.
     pub(crate) entities: Option<Entities>,
@@ -1327,21 +1391,10 @@ impl Level {
     pub(crate) fn of(bsp: &Bsp<'_>, game: Game) -> Self {
         let walls = Walls::of_bsp(bsp);
         let entities = Entities::of(bsp.entities(), game);
-        let ground = Ground::in_game(bsp, Moves::Player, game.inhibit(Skill::Normal.level()))
-            .ok()
-            .map(|ground| ground.with_most_places(MOST_PLACES));
-        let start = ground
-            .as_ref()
-            .and_then(|ground| start_point(bsp).or_else(|| ground.spawns().first().copied()));
-        let graph = ground
-            .as_ref()
-            .zip(start)
-            .and_then(|(ground, start)| ground.graph(&[start]));
-        // A level whose graph was not made has neither: what a player sees is measured only
-        // from where a player goes.
-        let (layout, sight) = match (start, &graph) {
-            (Some(start), Some(graph)) if !graph.is_empty() => {
-                let (layout, leaves) = Layout::of(bsp, start, graph);
+        // What a player sees is measured only of a level that a player starts in.
+        let (layout, sight) = match (start_point(bsp), Areas::of(bsp)) {
+            (Some(start), Ok(areas)) if !areas.floors().is_empty() => {
+                let (layout, leaves) = Layout::of(bsp, start, &areas);
                 (Some(layout), Sight::of(bsp, &leaves))
             }
             _ => (None, None),

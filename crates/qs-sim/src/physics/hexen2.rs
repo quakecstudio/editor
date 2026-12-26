@@ -35,8 +35,6 @@ const HOVER_INC: f32 = 0.4;
 const HOVER_BAND: f32 = 6.0;
 /// The share of the player's vertical speed taken off once the key is released (H2-12.6).
 const HOVER_FRICTION: f64 = 0.1;
-/// `SOLID_BSP`, the pusher's solid put back after each push (H2-12.5).
-const SOLID_BSP: f32 = 4.0;
 /// No move: the first `testmove`, and try 3's (H2-12.5).
 const STILL: Vec3 = Vec3::ZERO;
 /// How far tries 9 and 12 move along the vector to the centre's z (H2-12.5).
@@ -295,6 +293,7 @@ impl SimCall<'_, '_, '_> {
             };
             if t != TRY_NONE {
                 // "THIS IS VERY BAD BAD HACK..."
+                let solid = self.solid_after_push(pusher);
                 self.set_float(pusher, "solid", 0.0);
                 self.push_entity(n, move3)?;
                 let mut angles = self.angles(n, "angles");
@@ -302,7 +301,7 @@ impl SimCall<'_, '_, '_> {
                     *yaw += amove.get(YAW).copied().unwrap_or(0.0);
                 }
                 self.set_angles(n, "angles", angles);
-                self.set_float(pusher, "solid", SOLID_BSP);
+                self.set_float(pusher, "solid", solid);
             }
             blocked = test_entity_position(self, n).map_err(|e| self.error(e))?;
             if !blocked {

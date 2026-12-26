@@ -43,12 +43,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use self::quakeworld::{KeptClients, Reconnect};
 use crate::builtins::{self, ModelFiles, SimBuiltins, SimCall};
 use crate::client::{UserCmd, move_angle};
-use crate::clients::{ClientId, ConnectParms, Lifecycle, MaxPlayers, NUM_SPAWN_PARMS, SlotKind};
+use crate::clients::{
+    ClientId, ConnectParms, Driver, Lifecycle, MaxPlayers, NUM_SPAWN_PARMS, SlotKind,
+};
 use crate::console::{CommandLine, ConsoleKind};
 use crate::debug::Debugger;
 use crate::host_commands::{COLOR_MASK, COLOR_SHIFT, ClientStage, KickBy, SignonCommand, Words};
 use crate::input::Button;
-use crate::messages::{ClientMessages, GameKind, ProgsCrc, ServerCounts, ServerMessages};
+use crate::messages::{
+    ClientMessages, GameKind, Listeners, ProgsCrc, ServerCounts, ServerMessages,
+};
 use crate::offsets::{FieldOffset, GlobalOffset};
 use crate::physics::MoveType;
 use crate::physics::Sound;
@@ -74,7 +78,7 @@ const H2_DEATHMATCH_OBJECTIVES: u32 = 0x8000_0000;
 /// `MAP_START_TIME` (EDICT-8.1): the server's clock while the map's entities spawn.
 const MAP_START_TIME: f64 = 1.0;
 /// `SOLID_BSP` (EDICT-10.3): the world is solid.
-const SOLID_BSP: f32 = 4.0;
+pub(crate) const SOLID_BSP: f32 = 4.0;
 /// The first client's edict, the host's own player (EDICT-5.1).
 pub const CLIENT_EDICT: usize = ClientId::FIRST.edict();
 /// The first client's edict, as the world's own code names it.
@@ -203,8 +207,6 @@ pub struct World {
     /// The map's entities waiting to spawn, from [`World::prepare`] until
     /// [`World::spawn_map`] (WORLD-9.7).
     pending_spawn: Option<PendingSpawn>,
-    /// What the map's spawn frees by the settings, kept for the bots' graph (BOT-2.4).
-    inhibit: Inhibit,
     /// The entity text the map spawned from: the lump's, or the `.ent` file's (BSP-19.1).
     map_text: Vec<u8>,
     /// QuakeSpasm's `sv_protocol`, which the console's `sv_protocol` sets and the next map
@@ -891,7 +893,6 @@ impl World {
             map_entities: map_entities::MapEntities::default(),
             pending_spawn: None,
             // Set below, from the settings, before the world is returned.
-            inhibit: Inhibit::QuakeWorld,
             map_text: Vec::new(),
             protocol,
             reconnect: Reconnect::NotDue,
@@ -1089,7 +1090,6 @@ impl World {
             }
             Game::Quake | Game::Hexen2 => {}
         }
-        world.inhibit = inhibit;
         world.pending_spawn = Some(PendingSpawn {
             entities: entities.to_vec(),
             inhibit,
@@ -1209,6 +1209,26 @@ impl World {
     /// the weapon is sent (NET-4.4); standard by default.
     pub fn set_game(&mut self, game: GameKind) {
         self.builtins.messages.game = game;
+    }
+
+    /// A copy of the game to try moves in (NAV-3.6): its clients are sent no datagrams, one of
+    /// QuakeWorld's outside the world moves by [`World::set_command`] too, and no breakpoint stops it.
+    #[must_use]
+    pub fn copy_to_try(&self) -> Self {
+        let mut copy = self.clone();
+        copy.builtins.messages.listeners = Listeners::Gone;
+        copy.set_debugger(None);
+        let clock = self.builtins.mock.engine().clock;
+        for slot in copy.builtins.messages.clients.iter_mut() {
+            let last = match slot.lifecycle() {
+                Lifecycle::QuakeWorld(client) => client.lastcmd,
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => continue,
+            };
+            if let Some(link) = slot.link_mut() {
+                link.driver = Driver::Tried(link.pace(last, clock));
+            }
+        }
+        copy
     }
 
     /// The messages sent to client `id` since the last call (NET-1.6): each packet a
@@ -2042,6 +2062,12 @@ impl World {
         self.builtins.mock.engine().clock
     }
 
+    /// Moves the server's time on to `time` with no frame run, as for a level that begins again while
+    /// its player goes on (BOT-12.6). What was to think before then thinks in the next frame.
+    pub fn set_time(&mut self, time: f64) {
+        self.builtins.mock.engine_mut().clock = time;
+    }
+
     /// The string the progs last set for light style `style` with `lightstyle`, if any
     /// (BUILTIN-12.6), which the renderer animates (REND-5).
     #[must_use]
@@ -2180,13 +2206,6 @@ impl World {
     #[must_use]
     pub fn game(&self) -> Game {
         self.machine.edicts().layout().game()
-    }
-
-    /// What the map's spawn frees by the game's settings (EDICT-8.4, QW-7.2, H2-13.8), which the
-    /// bots' graph keeps to (BOT-2.4).
-    #[must_use]
-    pub const fn inhibit(&self) -> Inhibit {
-        self.inhibit
     }
 
     /// The format of the map it runs, which every other BSP of its level is read in (H2-10.1).

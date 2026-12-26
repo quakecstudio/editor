@@ -69,6 +69,15 @@ const PALADIN_SWIM_SCALES: [(f32, f32); 8] = [
 /// The alternate noclip's up move, "doubled to match running speed" (H2-17.2).
 const NOCLIP_UP_SCALE: f32 = 2.0;
 
+/// When a command is run, in seconds of the player's own moves from now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CommandTimes {
+    /// How long it is until it begins.
+    pub begins: f32,
+    /// How long it lasts.
+    pub lasts: f32,
+}
+
 /// What a client asks for in a frame, `usercmd_t` and the move message (PHYS-9).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct UserCmd {

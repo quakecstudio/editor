@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use crate::full_build::tests::{Scratch, compiled_room};
 use crate::map_compile::tests::Context as MapContext;
 use crate::preview::engine::{
-    GAME_ACT, GAME_CHECKPOINT, GAME_GOTO, GAME_RESTORE, GAME_STATE, register_engine,
+    GAME_ACT, GAME_CHECKPOINT, GAME_FIND_EXIT, GAME_GOTO, GAME_RESTORE, GAME_STATE, register_engine,
 };
 use crate::preview::{HasPreview, PreviewConfig, PreviewError};
 use crate::vm_run::tests::{system_defs, system_defs_of};
@@ -75,6 +75,7 @@ impl Host for Recording {
             "checkpoint",
             "restore",
             "goto",
+            "find_exit",
         ])
     }
 
@@ -95,7 +96,7 @@ impl Host for Recording {
         }
         Answer::Now(Ok(match method {
             "entity/spawn" => json!({ "edict": 9 }),
-            "advance" | "goto" => json!({
+            "advance" | "goto" | "find_exit" => json!({
                 "frames": params["frames"],
                 "end": "done",
                 "time": 1.5,
@@ -1486,11 +1487,41 @@ fn game_checkpoint_and_restore_send_the_name() {
     );
 }
 
+// spec AGPLAY-6.1: game.find_exit sends find_exit with the frames, none when absent, and answers its
+// answer; frames out of range are refused before anything is sent
+#[test]
+fn game_find_exit_sends_the_frames() {
+    let (preview, seen) = playing_test();
+    let mut registry = Registry::new();
+    register_engine(&mut registry).unwrap();
+    let context = Context {
+        workbench: Workbench::new(FsLoader, Config::default()),
+        preview,
+    };
+    let mut session = Session::new(context, registry);
+    let played = session
+        .execute(GAME_FIND_EXIT, json!({ "frames": 300 }))
+        .unwrap();
+    assert_eq!(played["state"]["player"], "no_level");
+    session.execute(GAME_FIND_EXIT, json!({})).unwrap();
+    for frames in [0, 721] {
+        let params = json!({ "frames": frames });
+        assert!(session.execute(GAME_FIND_EXIT, params).is_err(), "{frames}");
+    }
+    let sent = seen.lock().unwrap();
+    assert_eq!(
+        *sent,
+        [
+            ("find_exit".to_owned(), json!({ "frames": 300 })),
+            ("find_exit".to_owned(), json!({})),
+        ]
+    );
+}
+
 // spec AGPLAY-4.19: game.goto sends goto with the point or the edict and the frames, none when
 // absent, and answers its answer; both places, neither, a point that is not finite and frames
 // out of range are refused before anything is sent
-// spec AGPLAY-4.29: game.goto sends wading only when it is dry, and refuses another word
-// spec AGPLAY-4.24: and foes only when it is pass
+// spec AGPLAY-4.24: game.goto sends foes only when it is pass, and refuses another word
 #[test]
 fn game_go_to_sends_the_place() {
     let (preview, seen) = playing_test();
@@ -1511,19 +1542,12 @@ fn game_go_to_sends_the_place() {
     assert_eq!(walked["state"]["player"], "no_level");
     session.execute(GAME_GOTO, json!({ "edict": 12 })).unwrap();
     session
-        .execute(GAME_GOTO, json!({ "edict": 12, "wading": "through" }))
-        .unwrap();
-    session
-        .execute(GAME_GOTO, json!({ "edict": 12, "wading": "dry" }))
-        .unwrap();
-    session
         .execute(GAME_GOTO, json!({ "edict": 12, "foes": "stop" }))
         .unwrap();
     session
         .execute(GAME_GOTO, json!({ "edict": 12, "foes": "pass" }))
         .unwrap();
     for params in [
-        json!({ "edict": 12, "wading": "swim" }),
         json!({ "edict": 12, "foes": "fight" }),
         json!({ "point": [0, 0, 0], "edict": 12 }),
         json!({}),
@@ -1552,8 +1576,6 @@ fn game_go_to_sends_the_place() {
                 json!({ "point": [64.0, -32.0, 24.5], "frames": 300 })
             ),
             ("goto".to_owned(), json!({ "edict": 12 })),
-            ("goto".to_owned(), json!({ "edict": 12 })),
-            ("goto".to_owned(), json!({ "edict": 12, "wading": "dry" })),
             ("goto".to_owned(), json!({ "edict": 12 })),
             ("goto".to_owned(), json!({ "edict": 12, "foes": "pass" })),
         ]

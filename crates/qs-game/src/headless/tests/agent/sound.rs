@@ -14,6 +14,8 @@ use super::{Host, HostSpec, advanced_state};
 
 /// Behind the player, who starts at `-448 0 24` looking along x, and to its left.
 const BEHIND_LEFT: [f32; 3] = [-480.0, 160.0, 24.0];
+/// Behind a player that sets out from the start to go east.
+const BEHIND: [f32; 3] = [-480.0, 60.0, 24.0];
 /// Behind the player and to its right.
 const BEHIND_RIGHT: [f32; 3] = [-480.0, -160.0, 24.0];
 /// In the far room, past where a sound of attenuation 3 is heard.
@@ -160,17 +162,17 @@ fn a_walk_ends_on_the_sound_of_a_foe_out_of_sight() {
             // The client is sent it, and the digest lists what the player sees.
             advanced_state(&mut host, 12);
             state(&mut host, None);
-            host.call("goto", &json!({ "point": [-64.0, 128.0, 24.0] }))
+            host.call("goto", &json!({ "point": [-64.0, -128.0, 24.0] }))
                 .0
         };
-        let heard = walked("waker", BEHIND_LEFT);
+        let heard = walked("waker", BEHIND);
         assert_eq!(heard["end"], "sound", "{game:?}: {heard}");
         assert!(
             heard["route"]["left"].as_f64().unwrap() > 64.0,
             "{game:?}: {heard}"
         );
         for (classname, at) in [
-            ("knocker", BEHIND_LEFT),
+            ("knocker", BEHIND),
             ("shooter", FAR),
             ("waker", [-64.0, -100.0, 24.0]),
         ] {
@@ -239,14 +241,13 @@ fn a_sound_of_the_level_before_ends_no_walk_on_the_next() {
             }
             GameKind::Quake | GameKind::Hexen2 => assert!(sounds.is_empty(), "{game:?}: {given}"),
         }
-        // The graph a walk is made on, waited for.
         state(&mut host, None);
-        let waker = spawned(&mut host, "waker", BEHIND_LEFT);
+        let waker = spawned(&mut host, "waker", BEHIND);
         assert_eq!(waker, before, "{game:?}: the next level's has its edict");
         // Sent and listed before it wakes, so that it ends no walk as it comes into sight.
         advanced_state(&mut host, 18);
         state(&mut host, None);
-        let (ended, _) = host.call("goto", &json!({ "point": [-64.0, 128.0, 24.0] }));
+        let (ended, _) = host.call("goto", &json!({ "point": [-64.0, -128.0, 24.0] }));
         assert_eq!(ended["end"], "sound", "{game:?}: {ended}");
     }
 }

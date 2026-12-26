@@ -13,9 +13,9 @@ use std::rc::Rc;
 
 use qc_progs::Progs;
 use qs_bsp::{Bsp, BspLoader};
-use qs_map_gen::playable::Skill;
 use qs_sim::{LoadOptions, MapPlace, World};
 use qs_workbench::GameOptions;
+use qs_workbench::map_filter::Skill;
 
 use crate::play_from_here::map;
 use crate::shape_stairs::{PLAYER, progs_of};

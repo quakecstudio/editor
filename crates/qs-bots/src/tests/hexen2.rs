@@ -5,21 +5,17 @@
 #![expect(
     clippy::unwrap_used,
     clippy::as_conversions,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
     clippy::cast_precision_loss,
     reason = "test code: a failed unwrap is a failed test, and a class number is a small integer"
 )]
 
 use qc_progs::Game;
-use qs_bsp::BspFormat;
 use qs_sim::spawn::PlayerClass;
-use qs_sim::spawn::{Deathmatch, Hexen2Play, Inhibit};
 use qs_sim::{Body, BotSkill, GameBody, Hexen2Body};
 use qs_units::{Bounds, Vec3};
 
 use super::{bot, item, view};
-use crate::{Bots, Mind, Reach, Weapons};
+use crate::{Mind, Reach, Weapons};
 
 /// `IT_WEAPON1` to `IT_WEAPON4` (`constant.hc`).
 const WEAPON1: f32 = 4096.0;
@@ -252,7 +248,7 @@ fn a_hurt_bot_drinks_a_flask() {
     let impulse = |body: &Body, time| {
         let bodies = [body.clone()];
         let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-        mind.decide(&view(&bodies[0], &bodies, &[], time), None, &weapons)
+        mind.decide(&view(&bodies[0], &bodies, &[], time), &weapons, None)
             .impulse
     };
     let hurt = with(
@@ -275,7 +271,7 @@ fn a_hurt_bot_drinks_a_flask() {
     let bodies = [hurt];
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
     let mut send = |time| {
-        mind.decide(&view(&bodies[0], &bodies, &[], time), None, &weapons)
+        mind.decide(&view(&bodies[0], &bodies, &[], time), &weapons, None)
             .impulse
     };
     assert_eq!(send(1.0), FLASK);
@@ -302,116 +298,25 @@ fn a_hexen2_bot_fights() {
     let mut fired = false;
     for frame in 0..72_u32 {
         let time = f64::from(frame) / 72.0;
-        let cmd = mind.decide(&view(&bodies[0], &bodies, &[3], time), None, &weapons);
+        let cmd = mind.decide(&view(&bodies[0], &bodies, &[3], time), &weapons, None);
         assert_eq!(cmd.impulse, 0, "its second weapon is in hand");
         fired |= cmd.buttons & 1 != 0;
     }
     assert!(fired, "it fires within a second");
 }
 
-/// `LUMP_MODELS`, the models' place in the BSP's lump directory, after the version.
-const LUMP_MODELS: usize = 14;
-/// Quake's `dmodel_t`: its six bounds and origin floats come before the head nodes.
-const HEADNODES_AT: usize = 36;
-/// Quake's four head nodes, and Hexen II's four more (H2-10.1).
-const QUAKE_HULLS: usize = 4;
-const QUAKE_MODEL: usize = 64;
-
-/// The Quake BSP `quake` written in Hexen II's format: each model given four head nodes more,
-/// 0, its lump moved to the end of the file (H2-10.1).
-fn as_hexen2(quake: &[u8]) -> Vec<u8> {
-    let word = |at: usize| {
-        usize::try_from(u32::from_le_bytes(quake[at..at + 4].try_into().unwrap())).unwrap()
-    };
-    let entry = 4 + LUMP_MODELS * 8;
-    let (offset, length) = (word(entry), word(entry + 4));
-    let mut models = Vec::new();
-    for model in quake[offset..offset + length].chunks(QUAKE_MODEL) {
-        let headnodes_end = HEADNODES_AT + QUAKE_HULLS * 4;
-        models.extend_from_slice(&model[..headnodes_end]);
-        models.extend_from_slice(&[0; QUAKE_HULLS * 4]);
-        models.extend_from_slice(&model[headnodes_end..]);
-    }
-    let mut file = quake.to_vec();
-    let at = u32::try_from(file.len()).unwrap();
-    file[entry..entry + 4].copy_from_slice(&at.to_le_bytes());
-    file[entry + 4..entry + 8].copy_from_slice(&u32::try_from(models.len()).unwrap().to_le_bytes());
-    file.extend_from_slice(&models);
-    file
-}
-
-// spec BOT-10.6: a map's graph is read in its game's format, so a Hexen II map routes as the
-// same Quake map does, and read as the other game's it is an error
+// spec NAV-3.1: a player is measured from 24 above its feet, whose height is its `absmin` and the 1
+// that `SV_LinkEdict` takes off, in Hexen II with the origin at the feet as in Quake with it 24
+// above them
 #[test]
-fn a_hexen2_maps_graph_reads_in_its_format() {
-    let quake = super::compiled(&super::lift_and_door());
-    let hexen2 = as_hexen2(&quake);
-    let of = |bsp: &[u8], format| Bots::graph_of(bsp, format, super::quake(Deathmatch::Off));
-    let graph = of(&hexen2, BspFormat::Hexen2).unwrap();
-    assert_eq!(graph.len(), of(&quake, BspFormat::Quake).unwrap().len());
-    let start = graph.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap();
-    let high = graph.nearest(Vec3::new(448.0, 0.0, 152.0)).unwrap();
-    assert!(
-        graph.route(start, high).is_some(),
-        "through the door and up the lift"
-    );
-    assert!(of(&hexen2, BspFormat::Quake).is_err());
-    assert!(of(&quake, BspFormat::Hexen2).is_err());
-}
-
-/// Hexen II's `SPAWNFLAG_NOT_COOP` (H2-13.8), which Quake's rule does not read.
-const NOT_COOP: &str = "65536";
-
-// spec BOT-2.4, BOT-10.6: the graph keeps the entities the game keeps, by Hexen II's own flags
-// for a Hexen II game: a lift flagged not in coop is freed in coop, so the high floor has no
-// route from the start, while Quake's rule keeps it
-#[test]
-fn a_hexen2_graph_keeps_what_the_game_keeps() {
-    let map = String::from_utf8(super::lift_and_door()).unwrap();
-    let plain = "\"height\" \"128\"";
-    assert_eq!(map.matches(plain).count(), 1);
-    let flagged = map.replace(plain, &format!("{plain}\n\"spawnflags\" \"{NOT_COOP}\""));
-    let hexen2 = as_hexen2(&super::compiled(flagged.as_bytes()));
-    let up = |inhibit| {
-        let graph = Bots::graph_of(&hexen2, BspFormat::Hexen2, inhibit).unwrap();
-        let start = graph.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap();
-        let high = graph.nearest(Vec3::new(448.0, 0.0, 152.0)).unwrap();
-        graph.route(start, high).is_some()
-    };
-    let coop = |play| Inhibit::Hexen2 { play, skill: 1 };
-    assert!(!up(coop(Hexen2Play::Coop)), "the lift is freed in coop");
-    assert!(up(coop(Hexen2Play::Deathmatch)));
-    assert!(up(super::quake(Deathmatch::Off)));
-}
-
-// spec BOT-10.7: a bot measures where it stands against its graph from its feet, so a Hexen II
-// player, whose origin is at its feet, takes the place it stands on and runs for the next
-#[test]
-fn a_hexen2_bot_walks_its_route_from_its_feet() {
-    // `setsize (self, '-16 -16 0', '16 16 56')`, and SV_LinkEdict's margin of 1.
-    let me = Body {
-        abs: Bounds::new(Vec3::new(-17.0, -17.0, -1.0), Vec3::new(17.0, 17.0, 57.0)),
+fn a_player_stands_24_above_its_feet_in_each_game() {
+    let at = Vec3::new(10.0, 20.0, 64.0);
+    let hexen2 = Body {
+        origin: at,
+        // `setsize (self, '-16 -16 0', '16 16 56')`.
+        abs: Bounds::new(Vec3::new(-7.0, 3.0, 63.0), Vec3::new(27.0, 37.0, 121.0)),
         ..player(PlayerClass::PALADIN, 0.0, 0.0)
     };
-    let me = Body {
-        origin: Vec3::ZERO,
-        ..me
-    };
-    let bodies = [me];
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-    // The graph's places are at a Quake player's origin, 24 above the floor.
-    mind.follow(
-        vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(0.0, 200.0, 24.0)],
-        0.0,
-    );
-    let cmd = mind.decide(
-        &view(&bodies[0], &bodies, &[], 0.0),
-        None,
-        &Weapons::hexen2(),
-    );
-    // It looks east and the next place is north: to its left.
-    assert!(
-        cmd.forward.abs() < 100.0 && cmd.side.abs() > 350.0,
-        "{cmd:?}"
-    );
+    assert_eq!(crate::standing(&hexen2), at.with_z(88.0));
+    assert_eq!(crate::standing(&super::body(2, at)), at);
 }

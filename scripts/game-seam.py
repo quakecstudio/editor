@@ -56,7 +56,6 @@ GAME_TYPES = {
     ("qs-workbench", "GameName"): "choice",
     ("qs-workbench", "StatedGame"): "choice",
     ("qs-map-gen", "Roster"): "rule",
-    ("qs-map-gen", "Rules"): "rule",
     ("qs-sim", "Inhibit"): "rule",
     ("qs-sim", "ParseRules"): "rule",
     ("qs-sim", "Lifecycle"): "rule",

@@ -87,7 +87,8 @@ The agent decides every move itself, as a player would:
 - finds keys and the doors they open;
 - rides lifts and finds the exit.
 
-Nothing plays the game for it; `game.goto` only walks a route, as a player's legs do.
+Nothing plays the game for it; `game.goto` only walks a route, as a player's legs do. A round does
+not use `game.find_exit`, which has a bot play the level.
 
 What it may know is what the player knows:
 
@@ -98,8 +99,9 @@ What it may know is what the player knows:
 - `engine.screenshot` shows the frame the player sees, for what the digest does not say: a
   button's face, a sign, a crack in a wall, a ledge.
 - A `game.goto` goes only to a place or an edict the agent has seen; an edict no
-  `game.state` has listed on the level is refused (AGPLAY-4.13). With `"wading": "dry"`
-  it keeps out of slime and lava (AGPLAY-4.29); a walk through them is the agent's choice.
+  `game.state` has listed on the level is refused (AGPLAY-4.13). It goes through slime only when
+  it knows no other way, and through lava only to get out of it or when nothing else is left to
+  try (NAV-4.7).
   With `"foes": "pass"` it runs on past foes and through damage (AGPLAY-4.24), for leaving a
   crowd; ask for few `frames`, since nothing but death then stops it.
 - Never the `.map`, the BSP's entity lump, `map.playability` or the level's source on disk, and
@@ -125,15 +127,8 @@ level:
 Rounds are run by an agent in a session, not in CI. A bug found is filed through `plan/`
 (`/plan-change`), and the run names it.
 
-The smoke test's discovery player (`xtask/src/smoke/player.rs`) plays by these rules, as code. It
-does the first of these that applies, in order:
-
-1. It shoots the nearest foe it has a clear shot at, with the best weapon it holds.
-2. It walks to the nearest item, key, button, door, lift or train it has seen and not reached.
-3. It walks to the nearest slipgate it has seen.
-4. It walks to the nearest place it has seen and not visited.
-
-It gives up on a target after two walks to it fail.
+The smoke test's player (`xtask/src/smoke/level_player.rs`) finishes a level by `game.find_exit`. A
+bot looks for the exit from what it has seen, by the rules of [`navigation.md`](../spec/navigation.md).
 
 A round can start from it: `cargo xtask smoke --journey generated,real` plays the same levels the
 same way each time, and keeps each walk of a level that failed in `walks.txt`

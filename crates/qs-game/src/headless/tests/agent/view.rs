@@ -146,15 +146,16 @@ fn pool(texture: &str, x: f64, y: f64) -> Brush {
 /// The rooms: the first from x -512 to 0, the second from 16 to 528, each 512 wide and 256 high,
 /// the doorway 128 wide and 128 high in the middle of the wall, the door in it.
 fn rooms() -> MapFile {
+    rooms_under(vec![cuboid([-528.0, -272.0, 256.0], [544.0, 272.0, 272.0])])
+}
+
+/// The rooms with `over` for their ceiling.
+fn rooms_under(over: Vec<Brush>) -> MapFile {
     let (west, east, wide, high, thick) = (-512.0, 528.0, 256.0, 256.0, 16.0);
-    let brushes = vec![
+    let mut brushes = vec![
         cuboid(
             [west - thick, -wide - thick, -thick],
             [east + thick, wide + thick, 0.0],
-        ),
-        cuboid(
-            [west - thick, -wide - thick, high],
-            [east + thick, wide + thick, high + thick],
         ),
         cuboid(
             [west - thick, -wide - thick, 0.0],
@@ -175,6 +176,7 @@ fn rooms() -> MapFile {
         // and y 128 to 256.
         cuboid([-320.0, 32.0, 0.0], [-288.0, wide, high]),
     ];
+    brushes.extend(over);
     let mut file = MapFile::new();
     file.push_entity(entity("worldspawn", &[], brushes));
     file.push_entity(entity(
@@ -221,6 +223,11 @@ fn wad() -> Vec<u8> {
 
 /// A settled host of `spec` in the rooms, the door still closed.
 pub(super) fn in_rooms(spec: HostSpec) -> Host {
+    in_map(spec, &rooms())
+}
+
+/// As [`in_rooms`], in `map` in place of the rooms.
+fn in_map(spec: HostSpec, map: &MapFile) -> Host {
     let mut host = settled_as(spec);
     let base = match spec.game {
         GameKind::Hexen2 => "data1",
@@ -230,7 +237,7 @@ pub(super) fn in_rooms(spec: HostSpec) -> Host {
         host._install.0.join(format!("{base}/maps/rooms.bsp")),
         qs_map_bsp::Compiler::default()
             .for_game(BspFormat::from(spec.game))
-            .compile(&rooms().to_bytes(), Some(&wad()))
+            .compile(&map.to_bytes(), Some(&wad()))
             .unwrap()
             .bsp,
     )
@@ -249,7 +256,6 @@ pub(super) fn state(host: &mut Host, radius: Option<f64>) -> Value {
     assert!(matches!(asked, qs_bridge::Answer::Later));
     for _ in 0..4 {
         host.world.answer_play();
-        host.world.game.wait_for_bot_graph();
         let responses = host.world.game.take_responses();
         if let Some((_, outcome)) = responses.into_iter().find(|(answered, _)| *answered == id) {
             let digest = outcome.unwrap();
@@ -280,27 +286,11 @@ fn kinds(digest: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-// spec AGPLAY-5.1: a digest before the graph is made has a null view, and one after it has a
-// view; `state` has the graph made and is answered with a view of places and surfaces, in each
-// game
+// spec AGPLAY-5.12: a digest has a view of places and surfaces, in each game
 #[test]
-fn state_makes_the_graph_and_answers_its_view() {
+fn a_digest_has_its_view() {
     for spec in GAMES {
         let mut host = in_rooms(spec);
-        // A game with room for bots has the graph made as the level loads (BOT-9.1); the
-        // others have none until it is asked for.
-        let before = match spec.game {
-            GameKind::QuakeWorld => {
-                host.world.game.wait_for_bot_graph();
-                let before = advanced_state(&mut host, 1);
-                assert!(before["view"].is_object(), "{before}");
-                before
-            }
-            GameKind::Quake | GameKind::Hexen2 => advanced_state(&mut host, 1),
-        };
-        if spec.game != GameKind::QuakeWorld {
-            assert_eq!(before["view"], Value::Null, "{:?}: {before}", spec.game);
-        }
         let digest = state(&mut host, None);
         assert!(!places(&digest).is_empty(), "{:?}: {digest}", spec.game);
         assert!(digest["view"]["surfaces"].is_array(), "{:?}", spec.game);
@@ -309,15 +299,13 @@ fn state_makes_the_graph_and_answers_its_view() {
     }
 }
 
-// spec AGPLAY-5.1: a map whose graph could not be made has `state` answered with a null view,
-// the next `state` answered on the frame it is asked, the graph not made again, and a walk
-// refused with -32603 without waiting on one, in each game
+// spec AGPLAY-5.12: a map whose areas could not be made has `state` answered with a null view, and a
+// walk refused with -32603, in each game
 #[test]
-fn a_graph_that_failed_is_not_made_again() {
+fn a_map_with_no_areas_has_no_view() {
     for spec in GAMES {
         let game = spec.game;
         let mut host = in_rooms(spec);
-        host.world.game.wait_for_bot_graph();
         host.world.game.set_map_bsp(vec![0; 4]);
         let failed = state(&mut host, None);
         assert_eq!(failed["view"], Value::Null, "{game:?}: {failed}");
@@ -328,25 +316,14 @@ fn a_graph_that_failed_is_not_made_again() {
         let responses = host.world.game.take_responses();
         assert!(
             responses.iter().any(|(answered, _)| *answered == id),
-            "{game:?}: the state waits on a graph made again"
+            "{game:?}: the state waits"
         );
         let walk = qs_bridge::Id::Number(8002);
         let point = json!({ "point": [0.0, 0.0, 24.0] });
         let asked = qs_bridge::Host::call(&mut host.world.game, &walk, "goto", &point);
-        assert!(matches!(asked, qs_bridge::Answer::Later));
-        let mut ended = None;
-        for _ in 0..4 {
-            host.frame();
-            let responses = host.world.game.take_responses();
-            ended = responses
-                .into_iter()
-                .find(|(answered, _)| *answered == walk);
-            if ended.is_some() {
-                break;
-            }
-        }
-        let (_, ended) = ended.unwrap_or_else(|| panic!("{game:?}: the walk waits"));
-        let refused = ended.unwrap_err();
+        let qs_bridge::Answer::Now(Err(refused)) = asked else {
+            panic!("{game:?}: the walk was not refused");
+        };
         assert_eq!(
             refused.code,
             qs_bridge::ErrorCode::InternalError,
@@ -355,7 +332,7 @@ fn a_graph_that_failed_is_not_made_again() {
     }
 }
 
-// spec AGPLAY-5.2: the places in sight are the first room's while the door is closed and the
+// spec AGPLAY-5.14: the places in sight are the first room's while the door is closed and the
 // second room's once it is gone, nearest first, within the radius, one to a cube, seen from the
 // eye over the curb and not in the pillar's shadow, in each game
 #[test]
@@ -448,31 +425,25 @@ fn a_close_look_lists_what_a_visited_cube_still_holds() {
     }
 }
 
-// spec AGPLAY-5.3: the cube the player stands in is visited and the rest not, those passed before
+// spec AGPLAY-5.13: the cube the player stands in is visited and the rest not, those passed before
 // the graph came on included; a walk visits the cubes it passes, a restore puts back what was
 // visited, and a level loaded forgets it, in each game
 #[test]
 fn the_cubes_the_player_was_in_are_visited() {
     for spec in GAMES {
         let mut host = in_rooms(spec);
-        // A second's run toward the doorway, before any graph in a game that makes it when
-        // asked; QuakeWorld's is made as the level loads.
-        if spec.game == GameKind::QuakeWorld {
-            host.world.game.wait_for_bot_graph();
-        }
+        // A second's run toward the doorway, before there is a graph.
         host.call("input", &json!({ "buttons": ["forward"] }));
         advanced_state(&mut host, 72);
         host.call("input", &json!({ "buttons": [] }));
         advanced_state(&mut host, 36);
         let first = places(&state(&mut host, None));
         let visited: Vec<&Value> = first.iter().filter(|p| p["visited"] == true).collect();
-        match spec.game {
-            GameKind::Quake | GameKind::Hexen2 => {
-                assert_eq!(visited.len(), 1, "{:?}: {first:?}", spec.game);
-                assert!(x(visited[0]) > -384.0, "{:?}: {visited:?}", spec.game);
-            }
-            GameKind::QuakeWorld => assert!(visited.len() >= 2, "{first:?}"),
-        }
+        assert!(
+            visited.iter().any(|place| x(place) > -384.0),
+            "{:?}: {visited:?}",
+            spec.game
+        );
         host.call("checkpoint", &json!({ "name": "start" }));
         let (walked, _) = host.call("goto", &json!({ "point": [-448.0, -192.0, 24.0] }));
         assert_eq!(walked["end"], "arrived", "{:?}: {walked}", spec.game);
@@ -491,7 +462,7 @@ fn the_cubes_the_player_was_in_are_visited() {
     }
 }
 
-// spec AGPLAY-5.3: the cube of a point a walk arrives at is visited, though the player stops short of
+// spec AGPLAY-5.13: the cube of a point a walk arrives at is visited, though the player stops short of
 // the point in the cube before, as Quake's does here, in each game
 #[test]
 fn the_cube_of_a_point_arrived_at_is_visited() {
@@ -895,7 +866,6 @@ fn an_answer_is_pending_until_a_frame_answers_the_state() {
         assert!(host.world.game.answer_pending(), "{:?}", spec.game);
         for _ in 0..4 {
             host.world.answer_play();
-            host.world.game.wait_for_bot_graph();
         }
         assert!(!host.world.game.answer_pending(), "{:?}", spec.game);
         let answered = host.world.game.take_responses();

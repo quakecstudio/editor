@@ -39,6 +39,8 @@ const ID1: &str = "id-1.01";
 /// The corpus map `play_from_here_e1m1` compiles and lights (P6-37), fetched into the asset
 /// cache and named to the benchmark by `QS_BENCH_MAP`.
 const E1M1: &str = "lq-e1m1";
+/// The corpus map whose brushes `soak_map_edit` moves (L-266), named by `QS_BENCH_LARGE_MAP`.
+const E2M5: &str = "lq-e2m5";
 const CRITERION_HOME: &str = "target/xtask/bench/criterion";
 /// Where the WAD written for the benchmarks' map goes, named to them by `QS_BENCH_WAD`.
 const WAD_DIR: &str = "target/xtask/bench/wad";
@@ -229,7 +231,12 @@ pub(crate) fn main(root: &Path, options: &Args) -> Result<bool, String> {
         Some(Show::Soak { rounds }) => {
             let id1 = fetch_id1(root)?;
             let librequake = fetch_librequake(root)?;
-            let env = [(ID1_DIR, id1.as_path()), (LIBREQUAKE_DIR, &librequake)];
+            let large = fetch_map(root, E2M5)?;
+            let env = [
+                (ID1_DIR, id1.as_path()),
+                (LIBREQUAKE_DIR, &librequake),
+                (LARGE_MAP_FILE, &large),
+            ];
             let profile = std::env::var(SOAK_PROFILE).unwrap_or_else(|_| "bench".to_owned());
             return memory::soak(root, &memory_budgets, &env, (*rounds, &profile));
         }
@@ -237,7 +244,8 @@ pub(crate) fn main(root: &Path, options: &Args) -> Result<bool, String> {
     let budgets = parse_budgets(&doc)?;
     let criterion_home = root.join(CRITERION_HOME);
     let id1 = fetch_id1(root)?;
-    let map = fetch_e1m1(root)?;
+    let map = fetch_map(root, E1M1)?;
+    let large = fetch_map(root, E2M5)?;
     let wad = write_e1m1_wad(root, &map)?;
     let librequake = fetch_librequake(root)?;
     run_benchmarks(root, &criterion_home, &id1, (&map, &wad))?;
@@ -255,6 +263,7 @@ pub(crate) fn main(root: &Path, options: &Args) -> Result<bool, String> {
             (MAP_FILE, &map),
             (WAD_FILE, &wad),
             (LIBREQUAKE_DIR, &librequake),
+            (LARGE_MAP_FILE, &large),
         ],
         |name| lacks_game(name, set),
     )?;
@@ -422,14 +431,14 @@ fn fetch_librequake(root: &Path) -> Result<PathBuf, String> {
     Ok(corpus::cache_dest(root, None)?.join("librequake-lite"))
 }
 
-/// Fetches lq-e1m1's source into the asset cache and returns its path.
-fn fetch_e1m1(root: &Path) -> Result<PathBuf, String> {
-    if !corpus::main(root, &corpus::Args::fetch(vec![E1M1.to_owned()]))? {
-        return Err(format!("cannot fetch {E1M1} for play_from_here_e1m1"));
+/// Fetches the source of the corpus map `id` into the asset cache and returns its path.
+fn fetch_map(root: &Path, id: &str) -> Result<PathBuf, String> {
+    if !corpus::main(root, &corpus::Args::fetch(vec![id.to_owned()]))? {
+        return Err(format!("cannot fetch {id} for the benchmarks"));
     }
     Ok(corpus::cache_dest(root, None)?
         .join("map")
-        .join(format!("{E1M1}.map")))
+        .join(format!("{id}.map")))
 }
 
 /// Writes a WAD of blank textures for the map at `map` beside the criterion data and returns
@@ -614,6 +623,7 @@ enum Machine {
 /// The variables naming id 1.01's QuakeC, lq-e1m1's source and its textures to the benchmarks.
 const ID1_DIR: &str = "QS_BENCH_ID1";
 const MAP_FILE: &str = "QS_BENCH_MAP";
+const LARGE_MAP_FILE: &str = "QS_BENCH_LARGE_MAP";
 const WAD_FILE: &str = "QS_BENCH_WAD";
 /// The variable naming LibreQuake's game root to the soaks.
 const LIBREQUAKE_DIR: &str = "QS_BENCH_LIBREQUAKE";

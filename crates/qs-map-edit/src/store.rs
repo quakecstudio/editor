@@ -16,12 +16,14 @@ use qs_map::{Entity, MapFile};
 use qs_map_gen::Roster;
 
 use crate::textures::{Game, GameTextures};
-use crate::{ClassInfo, EntityIndex, LiveChange, MapDocument, QuickFix};
+use crate::{ClassInfo, EntityIndex, LiveChange, MapDocument, MapRevision, QuickFix};
 
 /// The map open in the map view, if one is.
 #[derive(Debug, Default)]
 pub struct MapStore {
     pub(crate) document: Option<MapDocument>,
+    /// The last value the edits of a map now closed were given, past which the next map's begin.
+    pub(crate) closed: MapRevision,
     /// The names of the textures of the game's levels, with the base directory and the map
     /// format they were read for: every level's BSP is read to list them, so they are read
     /// once for a game.

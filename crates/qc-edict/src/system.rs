@@ -794,11 +794,97 @@ impl Hexen2Global {
     }
 }
 
+/// How many buckets a [`NameIndex`] has, a power of two more than three times the most variables.
+const BUCKETS: usize = 512;
+
+/// Where each variable of a table is, by its name: the simulation finds fields by name many times for
+/// each entity in each frame.
+#[derive(Debug, PartialEq, Eq)]
+struct NameIndex([Option<u8>; BUCKETS]);
+
+impl NameIndex {
+    /// The index of `table`.
+    #[expect(
+        clippy::indexing_slicing,
+        clippy::cast_possible_truncation,
+        clippy::as_conversions,
+        clippy::arithmetic_side_effects,
+        reason = "const evaluation only: a table of over 255 variables fails the build, never a run"
+    )]
+    const fn of(table: &[SysVar]) -> Self {
+        assert!(table.len() <= u8::MAX as usize, "too many variables");
+        let mut buckets = [None; BUCKETS];
+        let mut at = 0;
+        while at < table.len() {
+            let mut bucket = Self::bucket(table[at].name);
+            while buckets[bucket].is_some() {
+                bucket = Self::after(bucket);
+            }
+            buckets[bucket] = Some(at as u8);
+            at += 1;
+        }
+        Self(buckets)
+    }
+
+    /// The bucket that `name` is in, or before: its FNV-1a hash.
+    const fn bucket(name: &str) -> usize {
+        const BASIS: u32 = 0x811c_9dc5;
+        const PRIME: u32 = 0x0100_0193;
+        let mut hash = BASIS;
+        let mut rest = name.as_bytes();
+        while let [byte, tail @ ..] = rest {
+            hash = (hash ^ widened(*byte)).wrapping_mul(PRIME);
+            rest = tail;
+        }
+        let [low, high, ..] = hash.to_le_bytes();
+        Self::wrapped(usize::from_le_bytes([low, high, 0, 0, 0, 0, 0, 0]))
+    }
+
+    /// The bucket after `bucket`, the first after the last.
+    const fn after(bucket: usize) -> usize {
+        Self::wrapped(bucket.wrapping_add(1))
+    }
+
+    const fn wrapped(bucket: usize) -> usize {
+        bucket & BUCKETS.wrapping_sub(1)
+    }
+
+    /// The variable of `table`, which this is the index of, named `name`.
+    fn find(&self, table: &'static [SysVar], name: &str) -> Option<&'static SysVar> {
+        let mut bucket = Self::bucket(name);
+        loop {
+            let at = self.0.get(bucket).copied().flatten()?;
+            let var = table.get(usize::from(at))?;
+            if var.name == name {
+                return Some(var);
+            }
+            bucket = Self::after(bucket);
+        }
+    }
+}
+
+/// `byte` as wide as a hash, in const evaluation.
+const fn widened(byte: u8) -> u32 {
+    u32::from_le_bytes([byte, 0, 0, 0])
+}
+
+static QUAKE_FIELD_NAMES: NameIndex = NameIndex::of(SYSTEM_FIELDS);
+static QW_FIELD_NAMES: NameIndex = NameIndex::of(QW_SYSTEM_FIELDS);
+static H2_FIELD_NAMES: NameIndex = NameIndex::of(H2_SYSTEM_FIELDS);
+static QUAKE_GLOBAL_NAMES: NameIndex = NameIndex::of(SYSTEM_GLOBALS);
+static QW_GLOBAL_NAMES: NameIndex = NameIndex::of(QW_SYSTEM_GLOBALS);
+static H2_V103_GLOBAL_NAMES: NameIndex = NameIndex::of(H2_V103_SYSTEM_GLOBALS);
+static H2_V111_GLOBAL_NAMES: NameIndex = NameIndex::of(H2_V111_SYSTEM_GLOBALS);
+static H2_V112_GLOBAL_NAMES: NameIndex = NameIndex::of(H2_V112_SYSTEM_GLOBALS);
+
 /// A game's system globals and fields, the slots its engine and QuakeC share.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SystemDefs {
     globals: &'static [SysVar],
     fields: &'static [SysVar],
+    /// Where each of them is, by its name.
+    global_names: &'static NameIndex,
+    field_names: &'static NameIndex,
     /// Each Quake system global's slot in this game, indexed by its Quake slot (QW-1.5).
     global_slots: &'static [Option<usize>],
     /// Each Quake system field's slot in this game, indexed by its Quake slot (QW-1.5).
@@ -876,6 +962,8 @@ impl SystemDefs {
     pub const QUAKE: Self = Self {
         globals: SYSTEM_GLOBALS,
         fields: SYSTEM_FIELDS,
+        global_names: &QUAKE_GLOBAL_NAMES,
+        field_names: &QUAKE_FIELD_NAMES,
         global_slots: &QUAKE_GLOBAL_SLOTS,
         field_slots: &QUAKE_FIELD_SLOTS,
     };
@@ -884,6 +972,8 @@ impl SystemDefs {
     pub const QUAKE_WORLD: Self = Self {
         globals: QW_SYSTEM_GLOBALS,
         fields: QW_SYSTEM_FIELDS,
+        global_names: &QW_GLOBAL_NAMES,
+        field_names: &QW_FIELD_NAMES,
         global_slots: &QW_GLOBAL_SLOTS,
         field_slots: &QW_FIELD_SLOTS,
     };
@@ -892,6 +982,8 @@ impl SystemDefs {
     pub const HEXEN2_V103: Self = Self {
         globals: H2_V103_SYSTEM_GLOBALS,
         fields: H2_SYSTEM_FIELDS,
+        global_names: &H2_V103_GLOBAL_NAMES,
+        field_names: &H2_FIELD_NAMES,
         global_slots: &H2_V103_GLOBAL_SLOTS,
         field_slots: &H2_FIELD_SLOTS,
     };
@@ -900,6 +992,8 @@ impl SystemDefs {
     pub const HEXEN2_V111: Self = Self {
         globals: H2_V111_SYSTEM_GLOBALS,
         fields: H2_SYSTEM_FIELDS,
+        global_names: &H2_V111_GLOBAL_NAMES,
+        field_names: &H2_FIELD_NAMES,
         global_slots: &H2_V111_GLOBAL_SLOTS,
         field_slots: &H2_FIELD_SLOTS,
     };
@@ -909,6 +1003,8 @@ impl SystemDefs {
     pub const HEXEN2_V112: Self = Self {
         globals: H2_V112_SYSTEM_GLOBALS,
         fields: H2_SYSTEM_FIELDS,
+        global_names: &H2_V112_GLOBAL_NAMES,
+        field_names: &H2_FIELD_NAMES,
         global_slots: &H2_V112_GLOBAL_SLOTS,
         field_slots: &H2_FIELD_SLOTS,
     };
@@ -1003,7 +1099,7 @@ impl SystemDefs {
     /// The engine never does this (EDICT-2.3); it is for tools over the fixed table.
     #[must_use]
     pub fn global_by_name(self, name: &str) -> Option<&'static SysVar> {
-        self.globals.iter().find(|var| var.name == name)
+        self.global_names.find(self.globals, name)
     }
 
     /// The system field named `name`, if one is.
@@ -1011,7 +1107,7 @@ impl SystemDefs {
     /// The engine never does this (EDICT-3.2); it is for tools over the fixed table.
     #[must_use]
     pub fn field_by_name(self, name: &str) -> Option<&'static SysVar> {
-        self.fields.iter().find(|var| var.name == name)
+        self.field_names.find(self.fields, name)
     }
 
     /// The QuakeC that declares the system globals and fields as id's `defs.qc` does: each

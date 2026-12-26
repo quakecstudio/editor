@@ -15,10 +15,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::super::cli::Cli;
-use super::super::report::{Row, Verdict};
-use super::super::surface::Surface;
-use super::super::{Game, Journey, Project, Run, Via};
+use crate::smoke::cli::Cli;
+use crate::smoke::report::{Row, Verdict};
+use crate::smoke::surface::Surface;
+use crate::smoke::{Game, Journey, Project, Run, Via};
 
 /// How long one program may take.
 const WAIT: Duration = Duration::from_secs(600);

@@ -570,7 +570,7 @@ fn an_overflowed_client_is_sent_only_its_disconnect() {
     );
 }
 
-// spec BOT-4.16: a player is moved by what the server read of the settings when the level spawned,
+// spec BOT-4.29: a player is moved by what the server read of the settings when the level spawned,
 // and not by one changed since, scaled and limited as the server has it for the client
 #[test]
 fn a_players_motion_is_what_the_server_keeps() {

@@ -233,6 +233,17 @@ impl<C: Preconditions + 'static> Session<C> {
         }
     }
 
+    /// Drops the changes to what the last command closed.
+    fn drop_over(&mut self) {
+        for history in [&mut self.undo, &mut self.redo] {
+            let context = &mut self.context;
+            let over = history.extract_if(.., |change| {
+                guard(|| change.step.is_over(context)).unwrap_or(true)
+            });
+            discard(over.collect::<Vec<_>>());
+        }
+    }
+
     /// Turns what a guarded command did into its result, recording its change.
     fn record(
         &mut self,
@@ -255,6 +266,7 @@ impl<C: Preconditions + 'static> Session<C> {
                         });
                     }
                 }
+                self.drop_over();
                 output.map_err(|error| CommandError::Output { command, error })
             }
             Ok(Err(error)) => Err(error),

@@ -165,11 +165,11 @@ pub struct Body {
     pub modelindex: f32,
     /// `waterlevel`: 0 out of water to 3 under it.
     pub waterlevel: f32,
-    /// The numbers its moves are made with, as a player (BOT-4.16).
+    /// The numbers its moves are made with, as a player (BOT-4.29).
     pub motion: Motion,
     /// What its game keeps of it besides (BOT-10.2).
     pub game: GameBody,
-    /// The Hexen II puzzle pieces it names, each once and none empty (BOT-2.27): those a door
+    /// The Hexen II puzzle pieces it names, each once and none empty (AGPLAY-2.4): those a door
     /// needs before a touch opens it (`puzzle_piece_1` to `puzzle_piece_4`), or those a player
     /// holds (`puzzle_inv1` to `puzzle_inv8`). Empty in Quake.
     pub pieces: Vec<Vec<u8>>,
@@ -179,7 +179,13 @@ impl Body {
     /// What `SV_LinkEdict` takes off each side of the box of an edict that is not an item.
     pub const LINK_MARGIN: f32 = 1.0;
 
-    /// Whether it is a thing that stands in a player's way (BOT-2.15): `solid` 2 or 3 (`SOLID_BBOX`,
+    /// Whether it is a player or a monster that is alive, and that others cannot pass through.
+    #[must_use]
+    pub fn is_alive_in_the_way(&self) -> bool {
+        Solid::from_float(self.solid) == Solid::SlideBox && self.health > 0.0
+    }
+
+    /// Whether it is a thing that stands in a player's way (BOT-1.11): `solid` 2 or 3 (`SOLID_BBOX`,
     /// `SOLID_SLIDEBOX`), or a brush model that takes damage and is no door or button, not moving,
     /// and neither a client nor a monster by its `flags`.
     #[must_use]
@@ -194,7 +200,7 @@ impl Body {
             && self.velocity.is_zero()
     }
 
-    /// Whether a shot is what sets it off (AGPLAY-4.32): it takes damage (`takedamage` above 0),
+    /// Whether a shot is what sets it off (AGPLAY-4.36): it takes damage (`takedamage` above 0),
     /// stops a shot (`solid` neither `SOLID_NOT` nor `SOLID_TRIGGER`), and is neither a client
     /// nor a monster by its `flags`. Such are id's button and door with `health`, and a trigger
     /// with `health`, which `InitTrigger`'s caller makes "`self.solid = SOLID_BBOX;`" with
@@ -206,32 +212,14 @@ impl Body {
             && float_to_int(self.flags) & (FL_CLIENT | FL_MONSTER) == 0
     }
 
-    /// Whether a touch of `player`'s opens it, a key door, as `door_touch` has it (BOT-2.27). A
-    /// door with no key returns before it opens. Quake's opens to a player that holds every key
-    /// bit of its `items`: "`if ( (self.items & other.items) != self.items )`" refuses any other.
-    /// Hexen II's opens to a player that holds every puzzle piece it names
-    /// (`check_puzzle_pieces`).
-    #[must_use]
-    pub fn opens_to(&self, player: &Body) -> bool {
-        let keys = float_to_int(self.items);
-        if keys != 0 {
-            return keys & float_to_int(player.items) == keys;
-        }
-        !self.pieces.is_empty()
-            && self
-                .pieces
-                .iter()
-                .all(|piece| player.pieces.contains(piece))
-    }
-
-    /// Whether it stops a player that walks (AGPLAY-4.28): a thing or a brush model.
+    /// Whether it stops a player that walks (AGPLAY-4.10): a thing or a brush model.
     #[must_use]
     pub fn stops_walkers(&self) -> bool {
         self.is_thing() || Solid::from_float(self.solid) == Solid::Bsp
     }
 
     /// Whether a player with its feet at `feet` would touch it or pass closer by it than `clear`, and
-    /// could not step over it (BOT-2.15). A brush model is met as `collision` has its shape, which
+    /// could not step over it (BOT-1.11). A brush model is met as `collision` has its shape, which
     /// may leave room inside its box.
     #[must_use]
     pub fn blocks_at(&self, collision: &Collision, feet: Vec3, clear: f32) -> bool {
@@ -329,7 +317,7 @@ const H2_BODY_FIELDS: [&str; 11] = [
     "armor_helmet",
 ];
 
-/// The fields that name Hexen II puzzle pieces (BOT-2.27): those a door or trigger needs
+/// The fields that name Hexen II puzzle pieces (AGPLAY-2.4): those a door or trigger needs
 /// (`puzzle_piece_1` to `puzzle_piece_4`, `check_puzzle_pieces`) and those a player holds
 /// (`puzzle_inv1` to `puzzle_inv8`, `client_has_piece`). An edict has the fields of both.
 const PIECE_FIELDS: [&str; 12] = [
@@ -574,7 +562,7 @@ impl World {
             Game::Hexen2 => Some(H2_BODY_FIELDS.map(|name| self.field_slot(name))),
             Game::Quake | Game::QuakeWorld => None,
         };
-        // BOT-2.27: the fields that name Hexen II puzzle pieces, each resolved once.
+        // The fields that name Hexen II puzzle pieces, each resolved once.
         let pieces = match self.game() {
             Game::Hexen2 => PIECE_FIELDS
                 .iter()

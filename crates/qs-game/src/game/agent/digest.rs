@@ -17,9 +17,9 @@ use qs_sim::{CLIENT_EDICT, ClientId, QcValue, plain_text};
 use qs_units::{Axis, Bounds, Vec3};
 use serde_json::{Map, Value, json};
 
-use super::super::{Game, Server};
 use super::until::{Heard, box_distance, vector};
 use super::view::GUN_HEIGHT;
+use crate::game::{Game, Server};
 
 /// How far from the player `state` lists the entities when not told (AGPLAY-2.6).
 pub(crate) const DEFAULT_RADIUS: f64 = 1024.0;
@@ -219,15 +219,15 @@ impl Game {
         )
     }
 
-    /// Where the player stands in the graph's heights, which are above its feet (AGPLAY-5.3): Hexen
-    /// II's player has its origin at its feet.
+    /// Where the player stands as a place has it, 24 units above its feet (AGPLAY-5.13): Hexen II's player
+    /// has its origin at its feet.
     pub(super) fn player_place(&self, progs: &Progs<'_>) -> Option<Vec3> {
         let bodies = self.world.bodies(progs);
         let me = bodies.iter().find(|body| body.number == CLIENT_EDICT)?;
         Some(qs_bots::standing(me))
     }
 
-    /// The state digest (AGPLAY-2.1 to AGPLAY-2.6, AGPLAY-5.1), reading `client` as it read the
+    /// The state digest (AGPLAY-2.1 to AGPLAY-2.6, AGPLAY-5.12), reading `client` as it read the
     /// last frame's messages, listing the entities it was sent and the places as `listing` says.
     pub(super) fn digest(&mut self, progs: &Progs<'_>, client: &Client, listing: Listing) -> Value {
         let radius = listing.radius;

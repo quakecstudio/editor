@@ -458,6 +458,7 @@ mod tests {
                 "zed-industries/zed",
                 "ericwa/ericw-tools",
                 "sezero/uhexen2",
+                "id-Software/Quake-III-Arena",
                 "graphitemaster/gmqcc",
             ]
         );
@@ -475,6 +476,7 @@ mod tests {
                 ZED_COPYRIGHT,
                 "Copyright (C) 1996-1997 Id Software, Inc.",
                 "Copyright (C) 1996-1997 Id Software, Inc.",
+                "Copyright (C) 1999-2005 Id Software, Inc.",
                 "Copyright (C) 2012, 2013, 2014, 2015 Dale Weiler, Wolfgang Bumiller",
             ]
         );
@@ -483,7 +485,7 @@ mod tests {
         // two common lines and the two of its light's files (docs/porting.md).
         // FTEQW's row for `iqm/` lists Lee Salzman's line and its own (ADR-0030); uHexen2's lists
         // id's, Raven's and O.Sezer's, and the two of `snd_dma.c`.
-        assert_eq!(counts, [1, 1, 1, 2, 5, 5, 6, 1, 4, 5, 1]);
+        assert_eq!(counts, [1, 1, 1, 2, 5, 5, 6, 1, 4, 5, 1, 1]);
         assert!(upstreams[5].copyrights.contains(&SPIKE.to_owned()));
         assert!(super::upstreams("## Upstreams\n| `a/b` | `not a copyright` |\n").is_err());
         assert!(super::upstreams("# no table\n").is_err());

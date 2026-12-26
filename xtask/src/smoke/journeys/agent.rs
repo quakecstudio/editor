@@ -10,7 +10,7 @@
 //!
 //! The agent is one of these:
 //!
-//! - The stub ([`super::super::acp_agent`]), every run. The journey checks that its read, its
+//! - The stub ([`crate::smoke::acp_agent`]), every run. The journey checks that its read, its
 //!   permission request, its write and each of its commands arrived, and what it said.
 //! - Claude Code through its ACP adapter, with `--live-agent`. It needs Node and a signed-in
 //!   `claude`, and costs tokens. The journey checks that a level was written and that the
@@ -27,9 +27,9 @@ use qs_acp::{
     Outcome, StopReason, ToolStatus,
 };
 
-use super::super::acp_agent::{NOTE, SCRIPT};
-use super::super::report::{Row, Verdict};
-use super::super::{Journey, Project, Run, Setup, Via, fail_start, home_vars};
+use crate::smoke::acp_agent::{NOTE, SCRIPT};
+use crate::smoke::report::{Row, Verdict};
+use crate::smoke::{Journey, Project, Run, Setup, Via, fail_start, home_vars};
 
 /// How long the stub's turn may take: it compiles a level.
 const STUB_WAIT: Duration = Duration::from_secs(1200);

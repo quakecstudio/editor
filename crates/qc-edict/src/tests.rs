@@ -444,6 +444,30 @@ fn system_fields_end_at_105() {
     assert!(SYSTEM_FIELDS.iter().all(|v| v.slot <= 104));
 }
 
+// spec EDICT-2.1, EDICT-3.1, QW-1.3, H2-1.3: each system global and field of each game is found by its own
+// name, and no other name finds one
+#[test]
+fn a_system_variable_is_found_by_its_name() {
+    for defs in [
+        SystemDefs::QUAKE,
+        SystemDefs::QUAKE_WORLD,
+        SystemDefs::HEXEN2_V103,
+        SystemDefs::HEXEN2_V111,
+        SystemDefs::HEXEN2_V112,
+    ] {
+        for var in defs.fields() {
+            assert_eq!(defs.field_by_name(var.name), Some(var));
+        }
+        for var in defs.globals() {
+            assert_eq!(defs.global_by_name(var.name), Some(var));
+        }
+        for name in ["", "Origin", "origin_x", "end_sys_fields", "no_such_name"] {
+            assert_eq!(defs.field_by_name(name), None);
+            assert_eq!(defs.global_by_name(name), None);
+        }
+    }
+}
+
 // spec EDICT-3.3: a progs whose entityfields is below 105 cannot hold the system fields and is
 // refused with a typed error.
 #[test]

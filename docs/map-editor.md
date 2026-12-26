@@ -90,29 +90,26 @@ it too.
   issues. The entity is fired at the skill and in the kind of game the view shows, normal single
   player when it shows every entity. A `.map` is compiled in memory first, as id's qbsp compiles it,
   so doors and other brush entities have their models; nothing is written.
-- **Can it be finished (L-77, MAP-36):** `map.playability` compiles the open map as `map.compile`
-  does, or reads the BSP it was opened from. It searches the places a player reaches from the start,
-  as id's QuakeC does:
-  - walking up steps of 18, falling, swimming, and climbing out of water over a rim of 28;
-  - riding lifts, trains and teleporters;
-  - jumping onto a ledge of 43 and across a gap of 240;
-  - opening doors with keys, buttons, triggers, shot buttons and doors, monsters killed and relays.
+- **Can it be finished (L-77, MAP-36):** `map.playability` has a bot play the open map with your mod's
+  own QuakeC, compiled in memory, much faster than the game runs. So doors, lifts, keys and buttons do
+  what your code does. It needs a project. A map that was opened as a `.map` is compiled first, as
+  `map.compile` does. The bot sees all of the level that it can, then looks for the exit
+  ([`spec/bots.md`](spec/bots.md), BOT-12). It cannot die.
 
   It answers:
-  - whether an exit (`trigger_changelevel`) is reached;
-  - each key, weapon, item and secret never reached;
-  - each place a player can come to and not leave, with a point inside it;
-  - each entity whose effect on a player it does not follow, which may make its answer wrong.
+  - whether the bot left the level by an exit (`trigger_changelevel`);
+  - each key, weapon, item and secret that it never came to, when it saw all it could;
+  - each point from which it found no way out.
 
-  Such an entity is, for example, a `trigger_push`, since it does not follow where that carries a
-  player (it goes against none that is always on). Others are a mod's class and a train between its
-  corners. The findings join the issue browser's until the map changes, and the entities the game
-  removes at the skill chosen (normal when none is) are left out.
+  It finds the traps that the bot fell into, not every trap there may be. The findings join the issue
+  browser's until the map changes. The entities the game removes at the skill chosen (normal when none
+  is) are left out.
 
   In the window, Check for leaks and a compile profile's run also run it. The Properties panel says
   whether the exit is reached, how many places a player cannot leave and how many things are never
-  reached. Every pane draws each such place as a box with a dot where a player comes into it. A
-  click on its issue frames it in the view.
+  reached. With no project, or one whose QuakeC does not compile, it says that the level was not
+  checked, and why. Every pane draws a dot where the bot found no way out. A click on its issue frames
+  it in the view.
 - **Balance on each skill (L-78, MAP-37):** `map.balance` spawns the open map with your mod's QuakeC
   on each skill, 0 to 3, in single player, coop and deathmatch. It counts what the game holds:
   - the monsters by class with the health their spawn functions give them, counted as the program

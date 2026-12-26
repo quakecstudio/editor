@@ -10,6 +10,7 @@
 use core::fmt;
 use core::marker::PhantomData;
 use core::ops::Range;
+use std::collections::HashMap;
 
 use qc_types::Slot;
 
@@ -322,6 +323,9 @@ pub struct Progs<'a> {
     header: Header,
     fte_header: Option<FteHeader>,
     extents: Extents,
+    /// The number of the first field definition of each name: a game finds fields by name many times
+    /// for each entity in each frame.
+    field_names: HashMap<&'a [u8], usize>,
 }
 
 impl<'a> Progs<'a> {
@@ -410,16 +414,22 @@ impl<'a> Progs<'a> {
             line_numbers: fte_line_numbers(bytes, fte_header.as_ref(), header.numstatements)?,
             bodyless: fte_bodyless(bytes, fte_header.as_ref())?,
         };
-        let progs = Self {
+        let mut progs = Self {
             bytes,
             format,
             header,
             fte_header,
             extents,
+            field_names: HashMap::new(),
         };
         progs.check_field_defs()?;
         progs.check_string_refs()?;
         progs.check_parm_counts()?;
+        for (index, def) in progs.field_defs().iter().enumerate() {
+            if let Some(name) = progs.string(def.s_name) {
+                progs.field_names.entry(name).or_insert(index);
+            }
+        }
         Ok(progs)
     }
 
@@ -601,10 +611,8 @@ impl<'a> Progs<'a> {
     /// Names compare byte for byte, as `strcmp` does; `name` ends at its first NUL, if any.
     #[must_use]
     pub fn ed_find_field(&self, name: &[u8]) -> Option<Def> {
-        let name = c_string(name);
-        self.field_defs()
-            .iter()
-            .find(|def| self.string(def.s_name) == Some(name))
+        let index = *self.field_names.get(c_string(name))?;
+        self.field_defs().get(index)
     }
 
     /// The first global definition named `name`, id's `ED_FindGlobal` (PROGS-9.6).

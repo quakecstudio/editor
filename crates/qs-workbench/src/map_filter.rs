@@ -18,7 +18,7 @@ use qc_project::ModuleKind;
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_commands::{Command, Outcome, Precondition};
 use qs_map::qbsp::load_map_file;
-use qs_sim::{LoadOptions, MapPlace, Room, World};
+use qs_sim::{Cheats, LoadOptions, MapPlace, Room, World};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -29,7 +29,34 @@ use qs_map_edit::{BSP_EXTENSION, EntityIndex, MapGame as _, MapSource};
 /// The id of `map.entities_removed_by_skill`.
 pub const MAP_FILTER: &str = "map.entities_removed_by_skill";
 
-pub use qs_map_gen::playable::Skill;
+/// The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the
+/// game keeps (EDICT-8.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Skill {
+    /// 0.
+    Easy,
+    /// 1, the game's own default.
+    #[default]
+    Normal,
+    /// 2.
+    Hard,
+    /// 3.
+    Nightmare,
+}
+
+impl Skill {
+    /// The value of the `skill` setting.
+    #[must_use]
+    pub const fn setting(self) -> &'static str {
+        match self {
+            Self::Easy => "0",
+            Self::Normal => "1",
+            Self::Hard => "2",
+            Self::Nightmare => "3",
+        }
+    }
+}
 
 /// The kind of game a map is spawned for: the `coop` and `deathmatch` settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -102,6 +129,31 @@ impl MapSpawn {
         &self.places
     }
 
+    /// This spawn in the map compiled to `bsp`, whose entity lump holds the entities at `places` in the
+    /// document.
+    pub(crate) fn compiled_to(
+        mut self,
+        bsp: Vec<u8>,
+        places: Vec<usize>,
+    ) -> Result<Self, WorkbenchError> {
+        self.compiled = Some(bsp);
+        self.entities = self.bsp()?.entity_lump.to_vec();
+        self.places = places;
+        Ok(self)
+    }
+
+    /// The map it spawns in, its entities as its BSP has them.
+    pub(crate) fn bsp(&self) -> Result<Bsp<'_>, WorkbenchError> {
+        let Some(bytes) = &self.compiled else {
+            return Ok(Bsp::empty(&self.entities));
+        };
+        let bsp = Bsp::read_format(bytes, BspLoader::default(), self.game.maps(), &[]);
+        bsp.map_err(|error| {
+            let path = self.path.clone();
+            crate::MapEditError::Bsp { path, error }.into()
+        })
+    }
+
     /// This spawn with `room` past id's limits (BUDGET-2.4).
     pub(crate) const fn with_room(mut self, room: Room) -> Self {
         self.room = Some(room);
@@ -119,14 +171,7 @@ impl MapSpawn {
         let header = ReadOptions::of(StatedGame::of(self.game).game());
         let progs =
             Progs::read_with(&self.program, header).map_err(|_| WorkbenchError::NotBuilt)?;
-        let mut bsp = match &self.compiled {
-            Some(bytes) => Bsp::read_format(bytes, BspLoader::default(), self.game.maps(), &[])
-                .map_err(|error| crate::MapEditError::Bsp {
-                    path: self.path.clone(),
-                    error,
-                })?,
-            None => Bsp::empty(&self.entities),
-        };
+        let mut bsp = self.bsp()?;
         bsp.entity_lump = &self.entities;
         let root = self.root.clone();
         let files: qs_sim::ModelFiles = Rc::new(move |name: &str| {
@@ -139,6 +184,8 @@ impl MapSpawn {
             settings,
             room: self.room,
             edition: self.game.spawned_edition(),
+            // The player that plays a map to check it asks for `god` (BOT-12.2).
+            cheats: Cheats::Allowed,
             ..LoadOptions::default()
         };
         let name = self

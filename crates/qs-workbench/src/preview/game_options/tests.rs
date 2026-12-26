@@ -9,8 +9,8 @@ use super::{GameMode, GameOptions, GameOptionsError, MAX_LOCAL_PLAYERS};
 
 /// Every client slot, players and bots together, as a count of bots.
 const MAX_CLIENTS: u8 = 16;
+use crate::map_filter::Skill;
 use crate::preview::engine::BotSkillParam;
-use qs_map_gen::playable::Skill;
 
 fn words(options: GameOptions) -> Vec<String> {
     options.host_words().unwrap()

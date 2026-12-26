@@ -7714,7 +7714,7 @@ groups:
 
       `cargo xtask smoke` runs five journeys. Each checks the outcome, not only that a call answered:
 
-      1. Generated levels. For Quake and Hexen II, each size and a fixed list of seeds, plus one fresh seed a run: `map.generate`, `map.compile` with no leak, `map.playability`, `preview.play`, then a discovery player plays to `level_end`. The gating run has `god` and `notarget`. A second run, at skill 1 with no cheats, is reported and compared with the last run.
+      1. Generated levels. For Quake and Hexen II, each size and a fixed list of seeds, plus one fresh seed a run: `map.generate`, `map.compile` with no leak, `map.playability`, `preview.play`, then a bot whose goal is the exit plays to `level_end` (`game.find_exit`, ADR-0036). The gating run has `god`. A second run, at skill 1 with no cheats, is reported and compared with the last run.
       2. Shipped levels, when `--game` names the install: e1m1 and e1m2 of id 1.01 built by our compiler, the rerelease's hip1m1 and mg1 start through `game.play_installed`, Hexen II's demo1 with each class, QuakeWorld's dm3 with three bots, and Quake's dm3 in coop with a bot. With a Quake install, every level of id's Quake too, from the start map through the four episodes and their secret levels to the end map: each played with `god` to its exit, and then the next level loads (Justin, 2026-12-21: "we're going to need to reliably complete all of id's original game levels").
       3. A mod: a QuakeC edit, a check, a quick fix, a build, and the change read back in the running game with `engine.inspect`; then undo, a checkpoint round trip and a git commit.
       4. A map: rooms and a passage built by hand, edited, undone, saved, reopened, compiled and played with `map.play_from_here`, then walked through.
@@ -7730,13 +7730,7 @@ groups:
 
       After the journeys, a sweep calls every command of the registry once on each surface that offers it. Its parameters are built from the command's JSON Schema. A refusal or a parameter error passes. A panic, a crash, a transport error or no answer in 30 s fails. So a new command is covered without a table to keep. The report lists the commands only the sweep touched.
 
-      The discovery player follows `docs/agents/play-testing.md`. It plays from `game.state` only, never from the map. Each step it does the first of these that applies:
-
-      1. It shoots the nearest foe whose shot is clear, with the best weapon it holds.
-      2. It walks to the nearest item, key, button, door, lift or train not yet taken or touched.
-      3. It walks to the nearest place seen and not visited.
-
-      It keeps checkpoints and restores one after a death. The next play-test rounds use it too.
+      The bot knows only what it has had in sight, never the map. It goes to the nearest place that it has not seen, or thing that it has not tried, until it sees the exit (`docs/spec/navigation.md`, NAV-6). The levels are played as a coop game with one player, so that a death puts it back in the same level.
 
       Premises, each checked on main at ffb669a0c on 2026-12-21:
 
@@ -7749,7 +7743,7 @@ groups:
 
       L-251, L-252 and L-253 may stop the discovery player on e1m1 and mg1. The first full run reports what it finds, and each new defect is filed as its own issue.
     deliverable:
-    - '`cargo xtask smoke`, in `xtask/src/smoke.rs` and `xtask/src/smoke/`: the five journeys, the discovery player (`player.rs`), the surface drivers, the sweep, the ACP stub agent and the report'
+    - '`cargo xtask smoke`, in `xtask/src/smoke.rs` and `xtask/src/smoke/`: the five journeys, the level player (`level_player.rs`), the surface drivers, the sweep, the ACP stub agent and the report'
     - '`apps/desktop/src/smoke.rs`: the headless IDE journeys and the menu and palette sweep, run by `cargo nextest run -p quakec-studio smoke`'
     - '`target/smoke/<run>/report.md` and `report.json` for each run, compared with the last run''s, kept in the cache directory'
     - '`docs/releasing.md` runs the smoke test before a tag; `CLAUDE.md` lists the command; `docs/agents/play-testing.md` names the player as a round''s script'
@@ -8087,8 +8081,57 @@ groups:
     depends:
     - L-263
     deliverable:
-    - 'docs/adr/00NN-undo-history-limit.md: an ADR that measures the bytes a day of typing and a day of map edits keep, and records the option Justin picks'
+    - 'docs/adr/0035-undo-history-limit.md: an ADR that measures the bytes a day of typing and a day of map edits keep, and records the option Justin picks'
     acceptance:
     - 'The ADR is Accepted, and a limit it chooses is filed in plan/ as its own issue'
     verify:
     - ADR link
+  - key: L-265
+    title: Play id's levels side by side in the smoke test
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:test
+    size: S
+    reqs:
+    - AGT-11
+    - QA-18
+    summary: |
+      Justin, 2026-12-21: "we're going to need to reliably complete all of id's original game levels to be confident we've addressed all the issues". The smoke test (L-254) plays all 32 to their exits. One after another they take over an hour, so a regression is found late.
+
+      This issue was first a walk of the route that the level checker gave. ADR-0036 removed that checker and its routes: a level is checked by a bot that plays it. So the quick check is the same play, a few levels at once, each in a game of its own. Four at a time took 18 minutes for all 32 on 2026-12-25, on a Mac with 10 cores.
+    depends: []
+    deliverable:
+    - 'xtask/src/smoke/journeys/id_levels.rs: `cargo xtask smoke --journey id` plays four levels at once, each in its own project and server, with a row for each level'
+    acceptance:
+    - 'One run of the journey plays all 32 levels, four at once, and reports a row for each'
+    - '`--level` names the levels to play, so that one is played again alone'
+    - 'docs/releasing.md says so'
+    verify:
+    - cargo xtask smoke --journey id --game quake=<install>, its report in the PR
+    - cargo xtask ci
+  - key: L-266
+    title: Keep only what a map edit changed in its undo step
+    labels:
+    - L5-commands
+    - area:map
+    - type:feature
+    size: M
+    reqs:
+    - TEST-13
+    - PRIN-3
+    summary: |
+      ADR-0035 (Justin, 2026-12-23: "we need to follow what Zed does in their IDE"): an undo history has no limit, and a step holds what the edit changed. A map edit's step holds a copy of the whole map (`MapStep` in crates/qs-map-edit/src/lib.rs). A copy of LibreQuake's e2m5 is 24.9 MB and one of its e1m1 11.3 MB, measured on 2026-12-23 with an allocator that counts `MapFile::clone`. So a hundred edits of e2m5 keep about 2.5 GB.
+    depends:
+    - L-264
+    deliverable:
+    - '`MapStep` holds the entities that the edit changed, added or removed with their places, the selection, and the review snapshot only when the edit changed it'
+    - 'The steps of a map are dropped when its file is closed, as a text file''s are'
+    - 'A soak of map edits in crates/qs-bench/benches/memory.rs, with its budget in docs/perf-budgets.md'
+    acceptance:
+    - 'A property test: any run of map edits, undone and then redone, gives the map back byte for byte at each step'
+    - 'Moving one brush of LibreQuake''s e2m5 a hundred times keeps under 10 MB'
+    - 'The soak fails when a step keeps a copy of the map'
+    verify:
+    - cargo xtask bench soak
+    - cargo xtask ci

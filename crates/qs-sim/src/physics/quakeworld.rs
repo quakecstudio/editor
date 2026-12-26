@@ -37,8 +37,6 @@ const NEWMIS_FRAMETIME: f64 = 0.05;
 /// `SV_Physics_Pusher`'s `if (l > 1.0/64)`: a think that moved its pusher further is pushed
 /// (QW-6.6).
 const SNAP_LENGTH: f64 = 1.0 / 64.0;
-/// `SOLID_BSP`, the pusher's solid while `SV_Push` tests the others (QW-6.4).
-const SOLID_BSP: f32 = 4.0;
 
 /// QuakeWorld's server state the physics read: its clocks and the level's movement settings.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -330,9 +328,10 @@ impl SimCall<'_, '_, '_> {
                 continue;
             }
             // Already stuck with the pusher out of the way: left where it is.
+            let solid = self.solid_after_push(pusher);
             self.set_float(pusher, "solid", 0.0);
             let block = self.stuck(n)?;
-            self.set_float(pusher, "solid", SOLID_BSP);
+            self.set_float(pusher, "solid", solid);
             if block {
                 continue;
             }

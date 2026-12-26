@@ -1,53 +1,51 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! A bot's mind (BOT-3 to BOT-7): each frame, from what it sees, the move a client in its place
-//! sends: where it goes along the graph, what it fights and aims at, which weapon it holds, and
+//! sends: where it goes in the level, what it fights and aims at, which weapon it holds, and
 //! fire pressed to respawn.
 
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
-use qs_map_gen::playable::{Avoid, Graph, Mover, Place, Route, Touch, Wading};
+use qs_nav::{Goal as To, Level, Navigator, Reach, Step};
 use qs_sim::collision::Collision;
 use qs_sim::{
-    Body, BotSkill, ClientId, GameBody, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, UserCmd,
-    World, WorldError,
+    Body, BotSkill, ClientId, EdictNumber, GameBody, PLAYER_FEET, STEP_HEIGHT, UserCmd, World,
+    WorldError,
 };
-use qs_units::{Axis, Vec3};
+use qs_units::Vec3;
 
-use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
-use crate::goals::{choose, follow_need};
-use crate::menu;
+use crate::aim::{angle_between, angles_to};
+use crate::fight::Fight;
+use crate::goals::{HELD_WEAPON, choose, follow_need};
+use crate::hunt::Hunt;
 use crate::rng::BotRng;
-use crate::walk::{Leap, Progress, REACHED_ACROSS, REACHED_HEIGHT, Stride, Swim, Walk};
-use crate::weapons::{Reach, Weapons};
+use crate::weapons::{Keeps, Weapons};
 
-/// The buttons of a move (PHYS-9.6): attack, and jump.
-const ATTACK: u8 = 1;
-const JUMP: u8 = 2;
-/// How fast a bot asks to move (BOT-7.1), in units a second, and to swim up.
+/// The button of a move that fires (PHYS-9.6).
+pub(crate) const ATTACK: u8 = 1;
+/// How fast a bot asks to move, in units a second.
 pub(crate) const RUN: f32 = 400.0;
-const SWIM_UP: f32 = 200.0;
-/// How long a bot keeps a route before choosing again, in seconds (BOT-4.1).
+/// How long a bot keeps a goal before choosing again, in seconds (BOT-4.25).
 const RECHOOSE: f64 = 4.0;
-/// How long a bot whose route is done, or that found none, waits before it chooses again
-/// (BOT-4.1), so that one with nowhere to go searches the graph twice a second, not each frame.
+/// How long a bot that has come to its goal, or found no way there, waits before it chooses again
+/// (BOT-4.25), so that one with nowhere to go asks for ways twice a second, not each frame.
 const RETRY: f64 = 0.5;
-/// How long an item a bot reached is passed over (BOT-4.5), in seconds.
-const VISITED: f64 = 10.0;
+/// How long an item or a foe that a bot did not get is passed over the first time (BOT-4.26), in
+/// seconds, and the most times that this doubles.
+const PASSED_OVER: f64 = 10.0;
+const DOUBLES: u8 = 6;
+/// How long a bot goes for an item or a foe (BOT-4.26): this many seconds, and one more for each so
+/// many units of its way there, half of what it runs in one, up to a minute. The length counts what
+/// the moves that failed on the way cost too, which has no bound (NAV-4.9).
+const GOES_FOR: f64 = 10.0;
+const GOES_ALONG: f32 = 160.0;
+const GOES_AT_MOST: f64 = 60.0;
+/// How fast, in units a second, a bot that looks for a foe asks to swim up. It does not sink then, and
+/// fights another with its view where it looks ([`Fight::on_the_way`]).
+const STAYS_UP: f32 = 1.0;
 /// How near a foe is, across, that a bot with a blade in hand runs straight at it, twice the
 /// blade's reach of 64 (BOT-6.4).
 const CLOSE_IN: f32 = 128.0;
-/// How long apart a bot draws a fresh aim error, and sends a weapon's impulse, in seconds
-/// (BOT-5.1, BOT-6.2).
-const ERROR_TIME: f64 = 0.5;
-const IMPULSE_TIME: f64 = 0.5;
-/// How far a route keeps the side of a walker's box from a thing that stands in its way (BOT-2.15): half a pace of the
-/// graph, as a walker passes near the places of its route and not through them.
-const THING_CLEAR: f32 = 8.0;
-/// How many places a bot with nothing to go to tries at random (BOT-4.1).
-const WANDER_TRIES: usize = 4;
-/// No aim error.
-const NO_ERROR: [f32; 2] = [0.0, 0.0];
 
 /// Which kind of game a bot plays, from the `deathmatch` and `teamplay` settings (BOT-3.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,103 +133,30 @@ pub struct View<'a> {
     pub frametime: f64,
 }
 
-/// What a route of `graph` keeps out of as the game has the level now (BOT-2.7): the places whose
-/// door, train or plat is none of `bodies` where it bears a player there, or on its way back, and
-/// the doors shut to `me` (BOT-2.23, BOT-2.27). It goes round the places that a thing standing in
-/// the level takes up (BOT-2.15), a brush model as `collision` has its shape.
-#[must_use]
-pub fn away(graph: &Graph, bodies: &[Body], me: &Body, collision: &Collision) -> Avoid {
-    let things: Vec<&Body> = bodies.iter().filter(|body| body.is_thing()).collect();
-    movers_away(graph, bodies, me).and_taken(graph.places_where(|at| {
-        let mut feet = at;
-        feet[Axis::Z] -= PLAYER_FEET;
-        things
-            .iter()
-            .any(|thing| thing.blocks_at(collision, feet, THING_CLEAR))
-    }))
-}
-
-/// What a route of `graph` keeps out of for the level's movers alone (BOT-2.7): the places whose
-/// door, train or plat bears no player there now, and the doors shut to `me`.
-#[must_use]
-pub fn movers_away(graph: &Graph, bodies: &[Body], me: &Body) -> Avoid {
-    graph.away(|model| mover(bodies, me, model))
-}
-
-/// Where `bodies` have the map's brush model `model` now, and whether a touch of `me`'s opens it
-/// (BOT-2.27); `None` when there is none.
-pub(crate) fn mover(bodies: &[Body], me: &Body, model: usize) -> Option<Mover> {
-    bodies
-        .iter()
-        .find(|body| is_model(body, model))
-        .map(|body| Mover {
-            origin: body.origin,
-            nextthink: body.nextthink,
-            velocity: body.velocity,
-            touch: if body.opens_to(me) {
-                Touch::Opens
-            } else {
-                Touch::Shut
-            },
-        })
-}
-
-/// Whether a plat on its way back down will bear a walker that stands at `at` at the point
-/// `place` of `graph`, and is not under it already (BOT-4.9). `me` is the walker.
-pub(crate) fn lift_comes(graph: &Graph, bodies: &[Body], me: &Body, place: Vec3) -> bool {
-    let at = standing(me);
-    let ridden = |model| {
-        bodies
-            .iter()
-            .any(|body| is_model(body, model) && is_under(body, at))
-    };
-    graph
-        .coming(place, |model| mover(bodies, me, model))
-        .is_some_and(|model| !ridden(model))
-}
-
-/// Whether `body` is the map's brush model `model`: the map's own is 1, and `*n` is n + 1.
-fn is_model(body: &Body, model: usize) -> bool {
-    u16::try_from(model)
-        .ok()
-        .and_then(|model| model.checked_add(1))
-        .is_some_and(|index| body.modelindex.total_cmp(&f32::from(index)).is_eq())
-}
-
-/// The place of `graph` a route starts from for a walker that stands at `at`, in the graph's
-/// heights, as the game has the level now (BOT-2.7): the nearest of those `away` does not keep it
-/// out of, as beside a bridge that is not in; but the nearest of all for one on a door or a train
-/// that bears a player somewhere, as a boat between its stops, from which no other is walked to. One on
-/// top of a thing starts from the nearest place the thing does not take up (BOT-2.15).
-#[must_use]
-pub fn route_start(graph: &Graph, bodies: &[Body], at: Vec3, away: &Avoid) -> Option<Place> {
-    let borne = bodies
-        .iter()
-        .filter(|body| is_under(body, at))
-        .any(|body| graph.bearers().any(|model| is_model(body, model)));
-    let on_thing = bodies
-        .iter()
-        .any(|body| body.is_thing() && is_under(body, at));
-    if borne {
-        graph.nearest(at)
-    } else if on_thing {
-        graph.nearest_free(at, away)
-    } else {
-        graph.nearest_not_in(at, away)
-    }
-}
-
-/// Whether a walker that stands at `at` has its feet at the top of the box of `body`, its own box
-/// over it.
-fn is_under(body: &Body, at: Vec3) -> bool {
-    body.is_across(at, PLAYER_HALF_WIDTH)
-        && (at.z() - PLAYER_FEET - body.top()).abs() <= Body::LINK_MARGIN
-}
-
 impl<'a> View<'a> {
     /// The frame's length as an `f32`.
-    fn seconds(&self) -> f32 {
+    pub(crate) fn seconds(&self) -> f32 {
         double_to_float(self.frametime)
+    }
+
+    /// The next step of `navigator`'s player to come to `to` in `level`, which may shoot at things
+    /// from afar when the best of its `weapons` strikes there.
+    fn steps(
+        &self,
+        weapons: &Weapons,
+        navigator: &mut Navigator,
+        to: To,
+        level: Level<'_>,
+    ) -> Step {
+        let best = weapons.best(self.me);
+        navigator.set_reach(best.map_or(Reach::Ranged, |weapon| weapon.reach));
+        navigator.step(level, to)
+    }
+
+    /// The thing that `navigator`'s player is to shoot at now, if any (NAV-6.4).
+    fn target(&self, navigator: &Navigator) -> Option<&'a Body> {
+        let thing = navigator.target()?;
+        self.bodies.iter().find(|body| body.number == thing.index())
     }
 
     /// The nearest other client that is alive (BOT-3.1).
@@ -244,17 +169,73 @@ impl<'a> View<'a> {
     }
 }
 
-/// Where a bot is going.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where a bot is going (BOT-4.25).
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Goal {
     /// The item of this edict.
     Item(usize),
     /// The friend of this edict.
     Friend(usize),
-    /// The foe of this edict, which it chases with a blade in hand (BOT-6.4).
+    /// The foe of this edict, which it chases with a blade in hand (BOT-6.4), or goes back to as it
+    /// knows no way on (BOT-4.30).
     Foe(usize),
-    /// A place of the graph.
-    Wander,
+    /// What it has not seen of the level.
+    LookAbout,
+    /// A place that it knows, with nothing else to do.
+    Wander(Vec3),
+}
+
+impl Goal {
+    /// The edict of what it goes for to have done with it, an item or a foe.
+    const fn sought(self) -> Option<usize> {
+        match self {
+            Self::Item(n) | Self::Foe(n) => Some(n),
+            Self::Friend(_) | Self::LookAbout | Self::Wander(_) => None,
+        }
+    }
+}
+
+/// What a bot is in a level for (BOT-4.25).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    /// To play there, with or against the others.
+    Play,
+    /// To find the way out, taking only what it is short of.
+    Leave,
+    /// To see all that there is, taking only what it is short of.
+    SeeAll,
+}
+
+impl Purpose {
+    /// Where one goes that has nothing better to do.
+    const fn looks_for(self) -> To {
+        match self {
+            Self::Play => To::Anywhere,
+            Self::SeeAll => To::Everywhere,
+            Self::Leave => To::Exit,
+        }
+    }
+
+    /// What one keeps of its ammunition as it fights (BOT-6.5).
+    const fn keeps(self) -> Keeps {
+        match self {
+            Self::Play => Keeps::Nothing,
+            Self::Leave | Self::SeeAll => Keeps::LastShots,
+        }
+    }
+}
+
+/// An item or a foe that a bot has gone for (BOT-4.26).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Sought {
+    /// Its edict.
+    edict: usize,
+    /// How long the bot has gone for it since it last passed it over, and how long it does at most.
+    spent: f64,
+    most: f64,
+    /// Until when the bot passes it over, and how many times it has.
+    until: f64,
+    times: u8,
 }
 
 /// A bot's mind (BOT-3 to BOT-8).
@@ -262,29 +243,26 @@ enum Goal {
 pub struct Mind {
     id: ClientId,
     skill: BotSkill,
-    aim: Aim,
+    purpose: Purpose,
+    fight: Fight,
     rng: BotRng,
-    /// The route it walks, and the place of it it goes to next (BOT-4.8).
-    walk: Walk,
-    goal: Option<Goal>,
+    /// What it knows of the level it is in, and the way that it goes there.
+    navigator: Option<Navigator>,
+    goal: Goal,
     /// When it chose.
     chosen_at: f64,
-    /// The foe it fights, and since when it has seen it.
-    foe: Option<(usize, f64)>,
-    /// Its aim's error, and when it was drawn.
-    error: ([f32; 2], f64),
-    /// When it last sent a weapon's impulse.
-    impulse_at: f64,
-    /// The impulse of the menu's choice it took and has not yet sent (BOT-7.3).
-    choice: Option<u8>,
     /// Whether it pressed fire last frame while dead (BOT-3.3).
     pressed: bool,
-    /// The items it reached, each with when (BOT-4.5).
-    visited: Vec<(usize, f64)>,
-    /// Whether its route is done and it should choose again.
-    stale: bool,
-    /// The foe it last chose its goal for, with or without a route to it (BOT-6.4).
+    /// The items and the foes that it has gone for (BOT-4.26).
+    sought: Vec<Sought>,
+    /// Whether it has come to its goal, or found no way there.
+    is_done: bool,
+    /// Whether it has found no way on from where it is (BOT-4.28).
+    has_no_way_on: bool,
+    /// The foe it last chose its goal for, with or without a way to it (BOT-6.4).
     chased: Option<usize>,
+    /// The foes that it has met, when it is to leave the level or to see all of it.
+    hunt: Hunt,
 }
 
 /// How far apart `a` and `b` are across, and up or down.
@@ -298,8 +276,8 @@ pub(crate) fn middle(body: &Body) -> Vec3 {
     body.abs.mins().midpoint(body.abs.maxs())
 }
 
-/// Where `body` stands in its graph's heights (BOT-10.7): its feet, `absmin` and the margin
-/// `SV_LinkEdict` took off it, and [`PLAYER_FEET`] above them, a Quake player's origin.
+/// Where `body` stands as `qs-nav` has a player's place (NAV-3.1): its feet, `absmin` and the
+/// margin `SV_LinkEdict` took off it, and [`PLAYER_FEET`] above them, a Quake player's origin.
 #[must_use]
 pub fn standing(body: &Body) -> Vec3 {
     body.origin
@@ -325,20 +303,59 @@ impl Mind {
         Self {
             id,
             skill,
-            aim: Aim::of(skill),
+            purpose: Purpose::Play,
+            fight: Fight::new(skill),
             rng: BotRng::new(seed, id),
-            walk: Walk::default(),
-            goal: None,
+            navigator: None,
+            goal: Goal::LookAbout,
             chosen_at: f64::NEG_INFINITY,
-            foe: None,
-            error: (NO_ERROR, f64::NEG_INFINITY),
-            impulse_at: f64::NEG_INFINITY,
-            choice: None,
             pressed: false,
-            visited: Vec::new(),
-            stale: true,
+            sought: Vec::new(),
+            is_done: false,
+            has_no_way_on: false,
             chased: None,
+            hunt: Hunt::default(),
         }
+    }
+
+    /// The mind with what it is in the level for, to play when none is given.
+    #[must_use]
+    pub const fn with_purpose(mut self, purpose: Purpose) -> Self {
+        self.set_purpose(purpose);
+        self
+    }
+
+    /// What it knows of the level it is in, `None` before its first move there.
+    #[must_use]
+    pub const fn navigator(&self) -> Option<&Navigator> {
+        self.navigator.as_ref()
+    }
+
+    /// What it is in the level for.
+    #[must_use]
+    pub const fn purpose(&self) -> Purpose {
+        self.purpose
+    }
+
+    /// It is in the level for something else from now on.
+    pub const fn set_purpose(&mut self, purpose: Purpose) {
+        self.purpose = purpose;
+        self.fight.keeps = purpose.keeps();
+        self.has_no_way_on = false;
+    }
+
+    /// The game has begun the level that it is in again, as id's does in single player when the
+    /// player dies: what it knows of the level holds, and each foe is alive again (BOT-4.30).
+    pub fn level_begins_again(&mut self) {
+        self.hunt.level_begins_again();
+    }
+
+    /// Whether it has found no way on from where it is: no way out of the level that it is to
+    /// leave, or nothing more to see. The host of one that is to leave then has it send `kill`, as
+    /// a person would that is trapped (BOT-4.28).
+    #[must_use]
+    pub const fn has_no_way_on(&self) -> bool {
+        self.has_no_way_on
     }
 
     /// Its slot.
@@ -356,97 +373,149 @@ impl Mind {
     /// Reads the `text` a `centerprint` shows it: of a menu it takes one choice at random, which
     /// its next move that may send an impulse sends (BOT-7.3).
     pub fn read(&mut self, text: &[u8]) {
-        let choices = menu::choices(text);
-        if !choices.is_empty() {
-            self.choice = choices.get(self.rng.below(choices.len())).copied();
-        }
+        self.fight.read(text, &mut self.rng);
     }
 
-    /// The move it sends this frame (BOT-3 to BOT-7).
-    pub fn decide(&mut self, view: &View<'_>, graph: Option<&Graph>, weapons: &Weapons) -> UserCmd {
+    /// It is in another level, of which it knows nothing.
+    pub(crate) fn enters_level(&mut self) {
+        self.navigator = None;
+        self.sought.clear();
+        self.hunt = Hunt::default();
+        self.begins_anew();
+    }
+
+    /// It has no goal, and chooses one at its next move.
+    fn begins_anew(&mut self) {
+        self.goal = Goal::LookAbout;
+        self.is_done = false;
+        self.chosen_at = f64::NEG_INFINITY;
+    }
+
+    /// The move it sends this frame in `level` (BOT-3 to BOT-7). With no level that it can go about
+    /// in, it stands where it is and fights (BOT-7.2).
+    pub fn decide(
+        &mut self,
+        view: &View<'_>,
+        weapons: &Weapons,
+        level: Option<Level<'_>>,
+    ) -> UserCmd {
         let me = view.me;
         if me.deadflag != 0.0 {
             return self.respawn(me);
         }
-        self.pressed = false;
-        let look = [me.v_angle[0], me.v_angle[1]];
-        let step = self.aim.turn * view.seconds();
-        let mut cmd = UserCmd::default();
-        // What to fight (BOT-3.2): the foe it fights while it still sees it, else the nearest.
-        self.foe = self.pick_foe(view);
-        let aim = self.aim_at(view);
-        // Where to go (BOT-4), after the foe it fights with a blade in hand (BOT-6.4).
-        let chase = self.chased(view, weapons);
-        if let Some(graph) = graph {
-            self.walk(view, graph, weapons, chase, &mut cmd);
-        }
-        self.walk.advance(me);
-        let want = aim.unwrap_or_else(|| {
-            let toward = self.walk.next_place();
-            toward.map_or(look, |point| {
-                let [_, yaw] = angles_to(me.origin, point);
-                [0.0, yaw]
-            })
-        });
-        let [pitch, yaw] = turned(look, want, step);
-        cmd.angles = [pitch, yaw, 0.0];
-        // The move asked for is where it goes, from where it now looks (BOT-7.1): straight at
-        // the foe it chases once it is close and level (BOT-6.4), else along its route.
-        match chase.filter(|foe| graph.is_some() && is_close(me, foe)) {
-            Some(foe) => {
-                let [_, toward] = angles_to(me.origin, foe.origin);
-                run_along(yaw, toward, &mut cmd);
-            }
-            None => self.steer(me, yaw, &mut cmd),
-        }
-        // Fire (BOT-5.3).
-        if let (Some(aim), Some((_, since))) = (aim, self.foe) {
-            let seen_long = view.time - since >= f64::from(self.aim.reaction);
-            let on_target = angle_between(yaw, aim[1]).abs() <= FIRE_CONE
-                && angle_between(pitch, aim[0]).abs() <= FIRE_CONE;
-            if seen_long && on_target {
-                cmd.buttons |= ATTACK;
+        let still = UserCmd {
+            angles: me.v_angle,
+            ..UserCmd::default()
+        };
+        let known = level.and_then(|level| Some((level, self.takes_navigator(level)?)));
+        let Some((level, mut navigator)) = known else {
+            self.pressed = false;
+            return self
+                .fight
+                .on_the_way(view, weapons, &mut self.rng, still, None);
+        };
+        self.fight.pick_foe(view);
+        if self.purpose != Purpose::Play {
+            let has_died = self.hunt.look(view);
+            if let Goal::Foe(_) = self.goal {
+                self.hunt.goes_on(view.frametime);
+                if has_died {
+                    self.hunt.slays();
+                }
             }
         }
-        // A menu's choice (BOT-7.3), else a flask (BOT-10.5), else the weapon (BOT-6.2).
-        if view.time - self.impulse_at >= IMPULSE_TIME {
-            let impulse = if let Some(choice) = self.choice.take() {
-                Some(choice)
-            } else if drinks(me) {
-                Some(IMPULSE_FLASK)
-            } else {
-                weapons
-                    .best(me)
-                    .filter(|best| !best.in_hand(me))
-                    .map(|best| best.impulse)
+        let to = self.heads_for(view, weapons, &mut Ways::Known(level, &mut navigator));
+        let foe = self.fight.chased(view, weapons);
+        let foe = foe.filter(|foe| self.goal == Goal::Foe(foe.number) && is_close(me, foe));
+        let cmd = if let Some(foe) = foe {
+            // Straight at the foe it chases, once that is close and level (BOT-6.4).
+            let [_, toward] = angles_to(me.origin, foe.origin);
+            let going = UserCmd {
+                angles: [0.0, toward, 0.0],
+                forward: RUN,
+                ..UserCmd::default()
             };
-            if let Some(impulse) = impulse {
-                cmd.impulse = impulse;
-                self.impulse_at = view.time;
-            }
-        }
+            self.fight
+                .on_the_way(view, weapons, &mut self.rng, going, None)
+        } else {
+            self.explore(view, weapons, &mut navigator, to, level)
+        };
+        self.navigator = Some(navigator);
         cmd
     }
 
-    /// Where it aims, pitch and yaw, at the foe it fights (BOT-5.1): the middle of the foe's box
-    /// from its eye, off by its error, drawn afresh every half second.
-    pub(crate) fn aim_at(&mut self, view: &View<'_>) -> Option<[f32; 2]> {
-        let (foe, _) = self.foe?;
-        let body = view.bodies.iter().find(|b| b.number == foe)?;
-        let [pitch, yaw] = angles_to(eye(view.me), middle(body));
-        if view.time - self.error.1 >= ERROR_TIME {
-            self.error = (self.aim.draw_error(&mut self.rng), view.time);
+    /// What it knows of `level`, which is nothing before its first move there; `None` with no
+    /// player in its slot. Its caller puts it back.
+    fn takes_navigator(&mut self, level: Level<'_>) -> Option<Navigator> {
+        let begins = || Some(Navigator::new(level.areas, &level.player()?));
+        self.navigator.take().or_else(begins)
+    }
+
+    /// The player that it plays looks about in `level`, as someone else moves it (AGPLAY-4.33).
+    pub fn looks(&mut self, level: Level<'_>) {
+        if let Some(mut navigator) = self.takes_navigator(level) {
+            navigator.look(level);
+            self.navigator = Some(navigator);
         }
-        let [ep, ey] = self.error.0;
-        Some([pitch + ep, yaw + ey])
+    }
+
+    /// The player that it plays is to try again in `level` what did nothing when it tried it: the
+    /// game may have changed since (AGPLAY-4.33).
+    pub fn tries_again(&mut self, level: Level<'_>) {
+        if let Some(mut navigator) = self.takes_navigator(level) {
+            navigator.tries_again();
+            self.navigator = Some(navigator);
+        }
+    }
+
+    /// What the player that it plays does this frame to come to `to` in `level`, with no thought
+    /// for the foes that it meets (AGPLAY-4.33).
+    pub fn goes(&mut self, view: &View<'_>, weapons: &Weapons, level: Level<'_>, to: To) -> Step {
+        let Some(mut navigator) = self.takes_navigator(level) else {
+            return Step::NoWay;
+        };
+        let step = view.steps(weapons, &mut navigator, to, level);
+        let target = view.target(&navigator);
+        self.navigator = Some(navigator);
+        match (step, target) {
+            (Step::Go(going), Some(target)) => {
+                Step::Go(self.fight.shoots_at(view, weapons, going, target))
+            }
+            (step, _) => step,
+        }
+    }
+
+    /// Which of `points` the player that it plays comes to soonest in `level` by the ways that it
+    /// knows, or the nearest to `me` when it knows a way to none; `None` of no points.
+    pub fn nearest(&mut self, level: Level<'_>, me: Vec3, points: &[Vec3]) -> Option<Vec3> {
+        let mut navigator = self.takes_navigator(level)?;
+        let ways = navigator.ways_to(level, points);
+        self.navigator = Some(navigator);
+        let ways = points.iter().zip(ways);
+        let soonest = ways
+            .filter_map(|(&point, way)| Some((way?, point)))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        soonest.map(|(_, point)| point).or_else(|| {
+            let far = |point: &Vec3| (*point - me).length();
+            let points = points.iter().copied();
+            points.min_by(|a, b| far(a).total_cmp(&far(b)))
+        })
+    }
+
+    /// It leaves off what it was doing, to begin again elsewhere.
+    fn dies(&mut self) {
+        self.begins_anew();
+        self.fight.forget();
     }
 
     /// A dead bot's move (BOT-3.3): fire released, then pressed, in turn.
     fn respawn(&mut self, me: &Body) -> UserCmd {
         self.pressed = !self.pressed;
-        self.walk = Walk::default();
-        self.stale = true;
-        self.foe = None;
+        self.has_no_way_on = false;
+        self.dies();
+        if let Some(navigator) = &mut self.navigator {
+            navigator.dies();
+        }
         UserCmd {
             angles: me.v_angle,
             buttons: if self.pressed { ATTACK } else { 0 },
@@ -454,95 +523,174 @@ impl Mind {
         }
     }
 
-    /// The foe it fights (BOT-3.2): the one it fights when it still sees it, else the nearest
-    /// it sees, with since when it has seen it.
-    fn pick_foe(&self, view: &View<'_>) -> Option<(usize, f64)> {
-        if let Some((foe, since)) = self.foe
-            && view.seen.contains(&foe)
-        {
-            return Some((foe, since));
-        }
-        let me = view.me.origin;
-        view.seen
-            .iter()
-            .filter_map(|&n| view.bodies.iter().find(|b| b.number == n))
-            .map(|body| (body.number, distance(me, body.origin)))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(n, _)| (n, view.time))
-    }
-
-    /// Walks its route, choosing a goal and a route to it when it needs one (BOT-4.1,
-    /// BOT-4.8).
-    fn walk(
+    /// The move it sends this frame as it goes where `navigator` takes it to come to `to` in
+    /// `level`, fighting the foes it sees on the way.
+    pub fn explore(
         &mut self,
         view: &View<'_>,
-        graph: &Graph,
         weapons: &Weapons,
-        chase: Option<&Body>,
-        cmd: &mut UserCmd,
-    ) {
-        let me = view.me;
-        self.visited.retain(|&(_, at)| view.time - at < VISITED);
-        if let Some(Goal::Item(item)) = self.goal
-            && let Some(body) = view.bodies.iter().find(|b| b.number == item)
-        {
-            let (across, up) = apart(me.origin, body.origin);
-            if across <= REACHED_ACROSS * 2.0 && up.abs() <= REACHED_HEIGHT {
-                self.visited.push((item, view.time));
-                self.stale = true;
+        navigator: &mut Navigator,
+        to: To,
+        level: Level<'_>,
+    ) -> UserCmd {
+        if view.me.deadflag != 0.0 {
+            navigator.dies();
+            return self.respawn(view.me);
+        }
+        self.pressed = false;
+        let step = view.steps(weapons, navigator, to, level);
+        let is_at_a_loss =
+            self.purpose != Purpose::Play && to == self.purpose.looks_for() && step == Step::NoWay;
+        let goes_back = is_at_a_loss && self.goes_back(view, weapons, navigator, level);
+        self.has_no_way_on = is_at_a_loss && !goes_back;
+        let still = UserCmd {
+            angles: view.me.v_angle,
+            ..UserCmd::default()
+        };
+        if self.has_no_way_on {
+            // The `kill` that this asks for has it begin again at once, with no death that it sees.
+            self.dies();
+            navigator.dies();
+            return still;
+        }
+        let going = match step {
+            Step::Go(going) => {
+                self.hunt.moves();
+                going
             }
-        }
-        if self.walk.progress(view.time, me) == Progress::Stuck {
-            self.stale = true;
-            cmd.buttons |= JUMP;
-            // An item it is stuck short of is passed over as one reached is (BOT-4.6).
-            if let Some(Goal::Item(item)) = self.goal {
-                self.visited.push((item, view.time));
+            Step::Arrived | Step::NoWay => {
+                if goes_back {
+                    still
+                } else {
+                    let looks = self.goes_no_further(view, &step);
+                    looks.map_or(still, |angles| UserCmd {
+                        angles,
+                        up: STAYS_UP,
+                        ..still
+                    })
+                }
             }
-        }
-        let since = view.time - self.chosen_at;
-        let done = self.walk.is_done() && since >= RETRY;
-        // A foe it chases moves: its route to it is chosen afresh every half second, and when
-        // it starts or stops chasing, or chases another; a foe with no route to it leaves the
-        // goal it chose instead as BOT-4.1 says (BOT-6.4).
-        let chased = chase.map(|foe| foe.number);
-        let chasing = matches!(self.goal, Some(Goal::Foe(_)));
-        let rechase = chased != self.chased || chasing && since >= RETRY;
-        if self.stale || done || rechase || since >= RECHOOSE {
-            self.choose(view, graph, weapons, chase);
-        }
-        self.walk.watch_lifts(graph, view.bodies, me);
+        };
+        let target = view.target(navigator);
+        self.fight
+            .on_the_way(view, weapons, &mut self.rng, going, target)
     }
 
-    /// Walks `route` from its start, as though it had chosen it.
+    /// It has come to its goal, or found no way there, as `step` says; its view as it looks round
+    /// for the foe that it came back to.
+    fn goes_no_further(&mut self, view: &View<'_>, step: &Step) -> Option<[f32; 3]> {
+        let hunted = match (self.purpose, self.goal) {
+            (Purpose::Leave | Purpose::SeeAll, Goal::Foe(n)) => Some(n),
+            (Purpose::Play, _)
+            | (_, Goal::Item(_) | Goal::Friend(_) | Goal::LookAbout | Goal::Wander(_)) => None,
+        };
+        // It fights the foe from where it is, until it has gone for it too long.
+        if hunted.is_some_and(|n| view.seen.contains(&n)) {
+            return None;
+        }
+        if let Some(n) = hunted
+            && *step == Step::Arrived
+        {
+            let edict = EdictNumber::new(n);
+            let [_, yaw, _] = view.me.v_angle;
+            if self.hunt.looks_round(edict, yaw) {
+                return Some(self.fight.turns_round(view));
+            }
+            self.sought.retain(|sought| sought.edict != n);
+            self.hunt.loses(edict);
+        }
+        self.is_done = true;
+        if let Some(edict) = self.goal.sought() {
+            self.passes_over(edict, view.time);
+        }
+        None
+    }
+
+    /// It has no way on. It goes back to the foe that it met and left alive that it comes to the
+    /// soonest, or, when it has killed one so, looks once more for what that opened (BOT-4.30).
+    /// `false` when there is neither.
+    fn goes_back(
+        &mut self,
+        view: &View<'_>,
+        weapons: &Weapons,
+        navigator: &mut Navigator,
+        level: Level<'_>,
+    ) -> bool {
+        let quarries = self.hunt.quarries();
+        let there: Vec<Vec3> = quarries.iter().map(|foe| foe.at).collect();
+        // A foe that it saw only from the air has the one way.
+        let in_sight = quarries.iter().map(|foe| foe.seen_from.unwrap_or(foe.at));
+        let in_sight: Vec<Vec3> = in_sight.collect();
+        let ways = navigator.ways_to(level, &there).into_iter();
+        let ways = ways.zip(navigator.ways_to(level, &in_sight));
+        // From where it saw the foe it can only shoot at it.
+        let weapon = weapons.against_foes(view.me, self.purpose.keeps());
+        let shoots = weapon.map_or_else(
+            // One that the table does not have may strike from afar; with none it cannot.
+            || float_to_int(view.me.weapon) != 0 && weapons.in_hand(view.me).is_none(),
+            |weapon| weapon.reach == Reach::Ranged,
+        );
+        let quarries = quarries.into_iter().zip(ways);
+        let quarries =
+            quarries.map(|(foe, (there, in_sight))| (foe, there, in_sight.filter(|_| shoots)));
+        let soonest = self.hunt.goes_back(quarries);
+        self.is_done = false;
+        if let Some((foe, length)) = soonest {
+            let foe = foe.index();
+            self.goal = Goal::Foe(foe);
+            self.chased = Some(foe);
+            self.chosen_at = view.time;
+            // The way there, and then as long as it takes to kill it.
+            let along = f64::from(length / GOES_ALONG).min(GOES_AT_MOST);
+            self.goes_for(foe, GOES_AT_MOST + along);
+            return true;
+        }
+        let has_slain = self.hunt.has_slain();
+        if has_slain {
+            navigator.tries_again();
+        }
+        has_slain
+    }
+
+    /// Where it goes for `foe`: by what it knows of it, when it goes back to it (BOT-4.30).
+    fn place_of(&self, foe: &Body) -> Vec3 {
+        let way = self.hunt.way_to(EdictNumber::new(foe.number));
+        way.unwrap_or_else(|| standing(foe))
+    }
+
+    /// Where it goes this frame, with a way to each point as long as `long` says.
     #[cfg(test)]
-    pub(crate) fn follow(&mut self, route: Vec<Vec3>, time: f64) {
-        self.walk.follow(route, time);
-        self.stale = false;
-        self.chosen_at = time;
+    pub(crate) fn picks(
+        &mut self,
+        view: &View<'_>,
+        weapons: &Weapons,
+        long: &dyn Fn(Vec3) -> Option<f32>,
+    ) -> To {
+        self.fight.pick_foe(view);
+        self.heads_for(view, weapons, &mut Ways::Long(long))
+    }
+
+    /// Where it aims at the foe it fights.
+    #[cfg(test)]
+    pub(crate) fn aim_at(&mut self, view: &View<'_>) -> Option<[f32; 2]> {
+        self.fight.aim_at(view, &mut self.rng)
     }
 
     /// The friend it goes to, if any.
     #[cfg(test)]
     pub(crate) const fn friend_goal(&self) -> Option<usize> {
         match self.goal {
-            Some(Goal::Friend(n)) => Some(n),
-            Some(Goal::Item(_) | Goal::Foe(_) | Goal::Wander) | None => None,
+            Goal::Friend(n) => Some(n),
+            Goal::Item(_) | Goal::Foe(_) | Goal::LookAbout | Goal::Wander(_) => None,
         }
-    }
-
-    /// The route it walks.
-    #[cfg(test)]
-    pub(crate) fn route(&self) -> &[Vec3] {
-        self.walk.route()
     }
 
     /// The foe it chases, if any.
     #[cfg(test)]
     pub(crate) const fn foe_goal(&self) -> Option<usize> {
         match self.goal {
-            Some(Goal::Foe(n)) => Some(n),
-            Some(Goal::Item(_) | Goal::Friend(_) | Goal::Wander) | None => None,
+            Goal::Foe(n) => Some(n),
+            Goal::Item(_) | Goal::Friend(_) | Goal::LookAbout | Goal::Wander(_) => None,
         }
     }
 
@@ -550,55 +698,129 @@ impl Mind {
     #[cfg(test)]
     pub(crate) const fn item_goal(&self) -> Option<usize> {
         match self.goal {
-            Some(Goal::Item(n)) => Some(n),
-            Some(Goal::Friend(_) | Goal::Foe(_) | Goal::Wander) | None => None,
+            Goal::Item(n) => Some(n),
+            Goal::Friend(_) | Goal::Foe(_) | Goal::LookAbout | Goal::Wander(_) => None,
         }
     }
 
-    /// Chooses a goal and its route (BOT-4.1 to BOT-4.3, BOT-4.5): the foe it chases, when it
-    /// has a route to it (BOT-6.4).
-    fn choose(&mut self, view: &View<'_>, graph: &Graph, weapons: &Weapons, chase: Option<&Body>) {
-        self.chosen_at = view.time;
-        self.stale = false;
-        self.chased = chase.map(|foe| foe.number);
-        let (goal, route) = self.pick_goal(view, graph, weapons, chase).unzip();
-        self.goal = goal;
-        // Followed once, with the route it walks from now on, which a plat it called is kept for.
-        let route = route.map_or_else(Vec::new, |route| route.points().to_vec());
-        self.walk.follow(route, view.time);
-        self.walk.start_clear(graph);
+    /// It passes over what `edict` is from now on, twice as long as the last time (BOT-4.26).
+    fn passes_over(&mut self, edict: usize, now: f64) {
+        self.hunt.gives_up(EdictNumber::new(edict));
+        if let Some(sought) = self.sought.iter_mut().find(|sought| sought.edict == edict) {
+            sought.spent = 0.0;
+            sought.most = 0.0;
+            sought.until = now + PASSED_OVER * f64::from(sought.times).exp2();
+            sought.times = sought.times.saturating_add(1).min(DOUBLES);
+        }
     }
 
-    /// The goal it chooses and its route there, `None` when no place it tries has one.
+    fn is_passed_over(&self, edict: usize, now: f64) -> bool {
+        let mut sought = self.sought.iter();
+        sought.any(|sought| sought.edict == edict && now < sought.until)
+    }
+
+    /// It goes for `edict`, for `most` seconds at most.
+    fn goes_for(&mut self, edict: usize, most: f64) {
+        if let Some(sought) = self.sought.iter_mut().find(|sought| sought.edict == edict) {
+            sought.most = sought.most.max(most);
+        } else {
+            self.sought.push(Sought {
+                edict,
+                spent: 0.0,
+                most,
+                until: f64::NEG_INFINITY,
+                times: 0,
+            });
+        }
+    }
+
+    /// Whether it has gone for its goal too long by now, `seconds` after the last frame.
+    fn is_too_long(&mut self, seconds: f64) -> bool {
+        let edict = self.goal.sought();
+        let sought = self.sought.iter_mut();
+        sought
+            .filter(|sought| Some(sought.edict) == edict)
+            .any(|sought| {
+                sought.spent += seconds;
+                sought.spent > sought.most
+            })
+    }
+
+    /// Where it goes this frame (BOT-4.25), a goal chosen when it needs one, by the ways that it
+    /// knows.
+    fn heads_for(&mut self, view: &View<'_>, weapons: &Weapons, ways: &mut Ways<'_>) -> To {
+        if self.is_too_long(view.frametime)
+            && let Some(edict) = self.goal.sought()
+        {
+            self.passes_over(edict, view.time);
+            self.begins_anew();
+        }
+        let chased = match self.purpose {
+            Purpose::Play => {
+                let foe = self.fight.chased(view, weapons).map(|foe| foe.number);
+                foe.filter(|&foe| !self.is_passed_over(foe, view.time))
+            }
+            Purpose::Leave | Purpose::SeeAll => match self.goal {
+                Goal::Foe(n) => self.hunt.way_to(EdictNumber::new(n)).map(|_| n),
+                Goal::Item(_) | Goal::Friend(_) | Goal::LookAbout | Goal::Wander(_) => None,
+            },
+        };
+        let find = |n: usize| view.bodies.iter().find(|body| body.number == n);
+        let is_over = match self.goal {
+            // It is taken, or needed no more.
+            Goal::Item(n) => find(n).is_none_or(|item| weapons.item_need(view.me, item) <= 0.0),
+            Goal::Friend(n) => find(n).is_none_or(|friend| {
+                !alive(friend) || follow_need(distance(view.me.origin, friend.origin)) <= 0.0
+            }),
+            Goal::Foe(n) => chased != Some(n),
+            Goal::LookAbout | Goal::Wander(_) => false,
+        };
+        let is_got = match self.goal {
+            Goal::Foe(n) => find(n).is_none_or(|foe| !alive(foe)),
+            Goal::Item(_) | Goal::Friend(_) | Goal::LookAbout | Goal::Wander(_) => is_over,
+        };
+        if let Some(edict) = self.goal.sought().filter(|_| is_got) {
+            self.sought.retain(|sought| sought.edict != edict);
+        }
+        // One that only looks about may have seen something to go to.
+        let is_idle = self.is_done || matches!(self.goal, Goal::LookAbout | Goal::Wander(_));
+        let keeps = if is_idle { RETRY } else { RECHOOSE };
+        if is_over || chased != self.chased || view.time - self.chosen_at >= keeps {
+            self.goal = self.pick_goal(view, weapons, chased, ways);
+            self.chosen_at = view.time;
+            self.chased = chased;
+            self.is_done = false;
+        }
+        match self.goal {
+            Goal::Item(n) => find(n).map_or(To::Anywhere, |item| To::Place(taken_from(item))),
+            Goal::Friend(n) => find(n).map_or(To::Anywhere, |body| To::Place(standing(body))),
+            Goal::Foe(n) => find(n).map_or(To::Anywhere, |foe| To::Place(self.place_of(foe))),
+            Goal::LookAbout => self.purpose.looks_for(),
+            Goal::Wander(at) => To::Place(at),
+        }
+    }
+
+    /// The goal it chooses (BOT-4.25).
     fn pick_goal(
         &mut self,
         view: &View<'_>,
-        graph: &Graph,
         weapons: &Weapons,
-        chase: Option<&Body>,
-    ) -> Option<(Goal, Route)> {
+        chased: Option<usize>,
+        ways: &mut Ways<'_>,
+    ) -> Goal {
         let me = view.me;
-        // BOT-4.21: a bot's routes go through no shut door; one blocked by a door chooses again.
-        let away = away(graph, view.bodies, me, view.collision);
-        let from = route_start(graph, view.bodies, standing(me), &away)?;
-        let way = |to: Place| graph.route_avoiding(from, to, &away, Wading::Through);
-        if let Some(foe) = chase
-            && let Some(route) = graph.nearest(standing(foe)).and_then(way)
-        {
-            return Some((Goal::Foe(foe.number), route));
-        }
-        let mut goals: Vec<(Goal, f32, Place)> = Vec::new();
-        for body in view.bodies {
-            if self.visited.iter().any(|&(n, _)| n == body.number) {
-                continue;
-            }
-            let need = weapons.item_need(me, body);
-            if need <= 0.0 {
-                continue;
-            }
-            let [x, y, z] = body.origin.get();
-            if let Some(place) = graph.nearest(Vec3::new(x, y, z + PLAYER_FEET)) {
-                goals.push((Goal::Item(body.number), need, place));
+        // Each goal with its need, a foe's over all others, and where it is.
+        let mut goals: Vec<(Goal, f32, Vec3)> = Vec::new();
+        let foe = view.bodies.iter().find(|body| Some(body.number) == chased);
+        goals.extend(foe.map(|foe| (Goal::Foe(foe.number), f32::INFINITY, self.place_of(foe))));
+        let least = match self.purpose {
+            Purpose::Play => 0.0,
+            Purpose::Leave | Purpose::SeeAll => HELD_WEAPON,
+        };
+        for item in view.bodies {
+            let need = weapons.item_need(me, item);
+            if need > least && !self.is_passed_over(item.number, view.time) {
+                goals.push((Goal::Item(item.number), need, taken_from(item)));
             }
         }
         if view.mode == Mode::Coop
@@ -606,81 +828,74 @@ impl Mind {
         {
             // A friend near enough weighs nothing, which `choose` passes over.
             let need = follow_need(distance(me.origin, friend.origin));
-            if let Some(place) = graph.nearest(standing(friend)) {
-                goals.push((Goal::Friend(friend.number), need, place));
-            }
+            goals.push((Goal::Friend(friend.number), need, standing(friend)));
         }
-        let places: Vec<Place> = goals.iter().map(|&(_, _, place)| place).collect();
-        let routes = graph.routes(from, &places, &away);
+        let points: Vec<Vec3> = goals.iter().map(|&(_, _, at)| at).collect();
+        let lengths = ways.to(&points);
         let weighed: Vec<(f32, Option<f32>)> = goals
             .iter()
-            .zip(&routes)
-            .map(|(&(_, need, _), route)| (need, route.as_ref().map(|r| r.length())))
+            .zip(lengths)
+            .map(|(&(_, need, _), length)| (need, length))
             .collect();
         if let Some(best) = choose(&weighed)
-            && let (Some(&(goal, _, _)), Some(Some(route))) = (goals.get(best), routes.get(best))
+            && let Some(&(goal, _, _)) = goals.get(best)
         {
-            return Some((goal, route.clone()));
-        }
-        // Nothing to go to: a place at random.
-        for _ in 0..WANDER_TRIES {
-            let Some(place) = graph.place(self.rng.below(graph.len())) else {
-                break;
-            };
-            if let Some(route) = way(place) {
-                return Some((Goal::Wander, route));
+            let length = weighed.get(best).and_then(|&(_, length)| length);
+            if let Some(edict) = goal.sought() {
+                let along = f64::from(length.unwrap_or(0.0) / GOES_ALONG);
+                self.goes_for(edict, (GOES_FOR + along).min(GOES_AT_MOST));
             }
+            return goal;
         }
-        None
-    }
-
-    /// The foe it fights, when its weapon in hand strikes only within reach, so it chases it
-    /// (BOT-6.4).
-    fn chased<'a>(&self, view: &View<'a>, weapons: &Weapons) -> Option<&'a Body> {
-        let (foe, _) = self.foe?;
-        weapons
-            .in_hand(view.me)
-            .filter(|weapon| weapon.reach == Reach::Melee)?;
-        view.bodies.iter().find(|body| body.number == foe)
-    }
-
-    /// Looks for floor behind it as it goes back to run up to a gap (BOT-4.8).
-    ///
-    /// # Errors
-    ///
-    /// [`WorldError::Frame`] when the trace stops the engine.
-    pub(crate) fn watch_floor(
-        &mut self,
-        world: &mut World,
-        progs: &Progs<'_>,
-        me: &Body,
-    ) -> Result<(), WorldError> {
-        self.walk.watch_floor(world, progs, me)
-    }
-
-    /// The speeds, jump and swim of its stride toward the next place of its route, along the
-    /// stride's heading, from where it looks at `yaw` (BOT-4.8, BOT-7.1).
-    fn steer(&mut self, me: &Body, yaw: f32, cmd: &mut UserCmd) {
-        let Some(Stride::Run {
-            toward: _,
-            yaw: heading,
-            leap,
-            swim,
-        }) = self.walk.stride(me)
-        else {
-            return;
-        };
-        run_along(yaw, heading, cmd);
-        match leap {
-            Leap::Jump => cmd.buttons |= JUMP,
-            Leap::Run => {}
+        if matches!(self.goal, Goal::Wander(_)) && !self.is_done {
+            return self.goal;
         }
-        match swim {
-            Swim::Up => cmd.up = SWIM_UP,
-            Swim::Down => cmd.up = -SWIM_UP,
-            Swim::Level => {}
+        // Once it has seen what there is, it goes where it has been.
+        if self.goal == Goal::LookAbout
+            && self.is_done
+            && let Some(at) = ways.anywhere(&mut self.rng)
+        {
+            return Goal::Wander(at);
+        }
+        Goal::LookAbout
+    }
+}
+
+/// The ways that a bot knows as it chooses where to go.
+enum Ways<'a> {
+    /// Those that it has found in the level.
+    Known(Level<'a>, &'a mut Navigator),
+    /// One to each point, so long.
+    #[cfg(test)]
+    Long(&'a dyn Fn(Vec3) -> Option<f32>),
+}
+
+impl Ways<'_> {
+    /// How long the bot's way to each of `points` is, `None` for one it knows no way to.
+    fn to(&mut self, points: &[Vec3]) -> Vec<Option<f32>> {
+        match self {
+            Self::Known(level, navigator) => navigator.ways_to(*level, points),
+            #[cfg(test)]
+            Self::Long(long) => points.iter().map(|&point| long(point)).collect(),
         }
     }
+
+    /// A place that the bot has seen, by `rng`.
+    fn anywhere(&self, rng: &mut BotRng) -> Option<Vec3> {
+        match self {
+            Self::Known(level, navigator) => {
+                let n = rng.below(navigator.known().0);
+                navigator.place_seen(*level, n)
+            }
+            #[cfg(test)]
+            Self::Long(_) => Some(Vec3::from_array([rng.signed(), 0.0, 0.0])),
+        }
+    }
+}
+
+/// Where a player stands as it takes `item`: over its middle, its feet at the item's.
+fn taken_from(item: &Body) -> Vec3 {
+    middle(item).with_z(item.origin.z() + PLAYER_FEET)
 }
 
 /// Whether `foe` is close enough to `me`, across, and level enough, within a step, that a bot
@@ -690,19 +905,9 @@ fn is_close(me: &Body, foe: &Body) -> bool {
     across <= CLOSE_IN && up.abs() <= STEP_HEIGHT
 }
 
-/// The forward and side speeds of a run along `heading`, from where it looks at `yaw`
-/// (BOT-7.1): its stride's heading along its route (BOT-4.8), or straight at a foe it chases.
-fn run_along(yaw: f32, heading: f32, cmd: &mut UserCmd) {
-    let off = angle_between(yaw, heading).to_radians();
-    cmd.forward = RUN * off.cos();
-    // `side` is to the right, a negative angle from the view.
-    cmd.side = -RUN * off.sin();
-}
-
-/// `FL_CLIENT`, `FL_MONSTER` and `FL_ONGROUND` (`defs.qc`).
+/// `FL_CLIENT` and `FL_MONSTER` (`defs.qc`).
 const FL_CLIENT: u32 = 8;
 const FL_MONSTER: u32 = 32;
-pub(crate) const FL_ONGROUND: u32 = 512;
 
 /// Whether `body`'s `flags` hold `flag`.
 pub(crate) fn has_flag(body: &Body, flag: u32) -> bool {
@@ -721,17 +926,13 @@ pub(crate) fn alive(body: &Body) -> bool {
     body.deadflag == 0.0 && body.health > 0.0
 }
 
-/// Hexen II's impulse that uses the health flask, `Inventory_Quick(self.impulse - 99)` of
-/// `INV_HP_BOOST` 2 (`impulse.hc`, BOT-10.5).
-const IMPULSE_FLASK: u8 = 101;
-
 /// `FL_CHAINED` of `flags2` (`constant.hc`), held by chains: `UseInventoryItem` refuses the
 /// flask then.
 const FL_CHAINED: u32 = 2048;
 
 /// Whether a Hexen II player `me` drinks a flask (BOT-10.5): it carries one, its health is
 /// below half its `max_health`, and it is not held by chains.
-fn drinks(me: &Body) -> bool {
+pub(crate) fn drinks(me: &Body) -> bool {
     match &me.game {
         GameBody::Hexen2(h2) => h2.as_ref(),
         GameBody::Quake | GameBody::QuakeWorld => None,

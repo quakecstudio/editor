@@ -8,13 +8,12 @@ use qs_bridge::{Answer, ErrorCode, Host as _, Id, check_schema};
 use qs_bsp::BspFormat;
 use qs_map::geometry::plane;
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef, TextureLock};
-use qs_map_gen::playable::{JUMP, QW_JUMP};
 use qs_units::{DBounds, DVec3};
 use serde_json::{Value, json};
 
 use super::{Host, HostSpec, settled_as};
 
-/// The course's QuakeC, after `$jump`: the player put at its start, and a lift that rises 128
+/// The course's QuakeC, after `$jump`: the player put at its start, and there again by `kill`, and a lift that rises 128
 /// at 128 units a second when a player touches it at the bottom, waits three seconds at the top
 /// and comes back down, or turns back where a player is in its way (`plat_crush`), as id's
 /// `func_plat` moves (`plats.qc`) with no trigger field of its
@@ -32,7 +31,7 @@ use super::{Host, HostSpec, settled_as};
 /// hurts the player every quarter second from 0.3 seconds after it spawns, `ambush` hurts it once
 /// then and is a monster from then on, `changer` loads the course again then, `doom` kills the
 /// player then with no damage sent, and `ender` writes the game's `svc_intermission`
-/// (`$intermission`) then.
+/// (`$intermission`) then; a `trigger_changelevel` writes it when a player touches it.
 macro_rules! course_setup {
     ($jump:expr, $intermission:literal) => {
         concat!(
@@ -48,6 +47,7 @@ void(float to, float f) WriteAngle = #57;
 .float state;
 entity the_player;
 void() setup = { the_player = self; setorigin(self, '-448 0 24'); };
+void() ClientKill = { setup(); };
 void() shove = { the_player.velocity = the_player.velocity + self.origin; };
 void() item_thing = {
     self.solid = 1;
@@ -159,6 +159,14 @@ void() ender_think = { ",
             $intermission,
             " };
 void() ender = { self.think = ender_think; self.nextthink = time + 0.3; };
+void() exit_touch = { if (other.classname == \"player\") ender_think(); };
+void() trigger_changelevel = {
+    self.solid = 1;
+    setmodel(self, self.model);
+    self.modelindex = 0;
+    self.model = \"\";
+    self.touch = exit_touch;
+};
 void() plat_go_down;
 void() plat_hit_top = {
     self.velocity = '0 0 0';
@@ -247,12 +255,24 @@ void() far_touch = {
 };
 // A gate with `again` set opens again at each touch; any other, once, then goes.
 .float again;
-void() gate_shut = {
+void() gate_is_shut = {
+    self.velocity = '0 0 0';
     setorigin(self, '0 0 0');
     if (self.again)
         self.state = 0;
     else
         self.state = 2;
+};
+void() gate_shuts = {
+    self.velocity = '0 0 1920';
+    self.think = gate_is_shut;
+    self.nextthink = self.ltime + 0.1;
+};
+void() gate_is_open = {
+    self.velocity = '0 0 0';
+    setorigin(self, '0 0 -192');
+    self.think = gate_shuts;
+    self.nextthink = self.ltime + self.wait;
 };
 void() gate_touch = {
     local entity door;
@@ -261,9 +281,9 @@ void() gate_touch = {
         if (door) {
             if (door.wait > 0 && door.state == 0) {
                 door.state = 1;
-                setorigin(door, '0 0 -192');
-                door.think = gate_shut;
-                door.nextthink = door.ltime + door.wait;
+                door.velocity = '0 0 -1920';
+                door.think = gate_is_open;
+                door.nextthink = door.ltime + 0.1;
             } else if (door.state != 1)
                 remove(door);
         }
@@ -371,7 +391,7 @@ void() PlayerPreThink = {
 }
 
 /// The course of each game, with its setup.
-const COURSES: [HostSpec; 3] = [
+pub(super) const COURSES: [HostSpec; 3] = [
     HostSpec {
         game: GameKind::Quake,
         pack: None,
@@ -441,7 +461,7 @@ pub(super) fn entity(classname: &str, pairs: &[(&str, &str)], brushes: Vec<Brush
 /// A sealed course from x -512 to 1280 along a corridor 256 wide: the start's floor, a pit 96
 /// across to jump, a floor, a pool 256 long to swim with steps up out of its far end, a floor,
 /// a lift (`func_plat`) that rises 128, and the high floor at the far end.
-fn course() -> MapFile {
+pub(super) fn course() -> MapFile {
     let (west, east, wide, high, wall) = (-512.0, 1280.0, 128.0, 384.0, 16.0);
     let bottom = -320.0;
     let floor = |from: f64, to: f64, top: f64| cuboid([from, -wide, bottom], [to, wide, top]);
@@ -644,9 +664,8 @@ fn halved(more: Vec<Entity>) -> MapFile {
     file
 }
 
-/// A room cut across by a chasm 216 wide, as wide as the graph leaps from a place at its edge
-/// to one past it (`playable::LEAP`), with the player's start in the west half.
-fn chasm() -> MapFile {
+/// A room cut across by a chasm 216 wide, which a running jump just clears, with the player's start in the west half.
+pub(super) fn chasm() -> MapFile {
     chasm_from(-512.0, [0.0, 216.0])
 }
 
@@ -848,7 +867,7 @@ fn on_course(spec: HostSpec) -> Host {
 
 /// A settled host of `spec` with `map` compiled as `name` in place of the floor, the player at
 /// its start.
-fn on_map(spec: HostSpec, name: &str, map: &MapFile) -> Host {
+pub(super) fn on_map(spec: HostSpec, name: &str, map: &MapFile) -> Host {
     let mut host = settled_as(spec);
     let base = match spec.game {
         GameKind::Hexen2 => "data1",
@@ -867,7 +886,10 @@ fn on_map(spec: HostSpec, name: &str, map: &MapFile) -> Host {
     host
 }
 
-/// `goto` with `params` in `host`, the graph waited for: its answer, checked against its
+/// The most frames that a walk is asked for again in.
+const LONGEST: usize = 10_000;
+
+/// `goto` with `params` in `host`, asked for again while it is not over: its answer, checked against its
 /// schema, and the player's origin and `waterlevel` after each frame.
 fn walked(host: &mut Host, params: &Value) -> (Value, Vec<([f32; 3], f32)>) {
     walked_with(host, params, |_| {})
@@ -885,9 +907,7 @@ fn walked_with(
     // AGPLAY-1.11: the walk's answer is pending from when it is asked until it is answered.
     assert!(host.world.game.answer_pending(), "{params}");
     let mut origins = Vec::new();
-    while origins.len() < 2000 {
-        // The first, and the one made again from where the player is (AGPLAY-4.22).
-        host.world.game.wait_for_bot_graph();
+    while origins.len() < LONGEST {
         host.frame();
         origins.push((host.origin(), host.float("waterlevel")));
         let responses = host.world.game.take_responses();
@@ -895,11 +915,19 @@ fn walked_with(
             let ended = outcome.unwrap();
             check_schema("goto.result", &ended).unwrap();
             assert!(!host.world.game.answer_pending(), "{ended}");
+            // AGPLAY-4.17: asked for no number of frames, a walk is asked for again until it is over.
+            if ended["end"] == "done" && params.get("frames").is_none() {
+                assert!(matches!(
+                    host.world.game.call(&id, "goto", params),
+                    Answer::Later
+                ));
+                continue;
+            }
             return (ended, origins);
         }
         each(host);
     }
-    panic!("goto was never answered");
+    panic!("{params}: goto was never answered, at {:?}", host.origin());
 }
 
 /// An entity of `classname` spawned at `origin` in `host`, and its edict.
@@ -938,8 +966,8 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 // spec AGPLAY-1.11: the walk's answer is pending from when it is asked until it is answered
-// spec AGPLAY-4.7: no move reaches the game with jump held while FL_JUMPRELEASED is clear
-// spec AGPLAY-4.31, AGPLAY-4.16, AGPLAY-4.18: the player walks the bots' route to a far point
+// spec NAV-3.4: no move reaches the game with jump held while FL_JUMPRELEASED is clear
+// spec AGPLAY-4.33, AGPLAY-4.18: the player walks the bots' route to a far point
 // across a gap it jumps, a pool it swims and a lift it waits on and rides, holding its own
 // buttons, and the walk is answered `arrived` with the frames, the time and the digest, the
 // game paused, in Quake, QuakeWorld and Hexen II
@@ -1052,15 +1080,13 @@ fn random_small_2000() -> (MapFile, [f64; 3], [f64; 3]) {
     (map, around.mins().get(), around.maxs().get())
 }
 
-// spec BOT-4.10, BOT-4.11: on the level of the 2026-12-18 play test (L-246), with its monsters
+// spec NAV-5.5: on the level of the 2026-12-18 play test (L-246), with its monsters
 // gone: once the player has ridden the lift up and stands on its top landing, and the plat has gone
 // back down, a walk to the lower floor past the lift arrives within one walk, in Quake
 #[test]
 fn a_walk_goes_down_a_lift_from_its_top_landing() {
     /// How far the lift goes down: its `height`.
     const HEIGHT: f64 = 128.0;
-    /// How many walks of a walk's frames the first may take, from the level's start, far off.
-    const FIRST_WALKS: usize = 4;
     /// Frames to wait on the landing for the plat to go back down: 3 seconds at its top
     /// (`plat_hit_top`), and its way down.
     const PLAT_BACK: u32 = 600;
@@ -1084,13 +1110,7 @@ fn a_walk_goes_down_a_lift_from_its_top_landing() {
     let mut host = on_map(COURSES[0], "random", &map);
     // Onto the plat at its bottom, which carries the player up.
     let on_plat = standing((lo[0] + hi[0]) / 2.0, hi[2] - HEIGHT);
-    let (mut ended, _) = walked(&mut host, &on_plat);
-    for _ in 1..FIRST_WALKS {
-        if ended["end"] != "done" {
-            break;
-        }
-        (ended, _) = walked(&mut host, &on_plat);
-    }
+    let (ended, _) = walked(&mut host, &on_plat);
     assert_eq!(ended["end"], "arrived", "onto the plat: {ended}");
     let (ended, _) = walked(&mut host, &standing(lo[0] - 32.0, hi[2]));
     assert_eq!(ended["end"], "arrived", "to the landing: {ended}");
@@ -1099,7 +1119,80 @@ fn a_walk_goes_down_a_lift_from_its_top_landing() {
     assert_eq!(ended["end"], "arrived", "down the lift: {ended}");
 }
 
-// spec AGPLAY-4.7: the player jumps three pits in a row, each with a jump of its own as soon as it
+/// A sealed corridor 112 wide with a lift as long as the generator makes one, with id's trigger
+/// field: from the landing the player starts on, whose floor is at 0, x 0 to 224 down 128 to a
+/// floor to the east, whose way in is 112 high.
+fn long_lift() -> MapFile {
+    let (west, east, wide, high, low, wall) = (-512.0, 736.0, 56.0, 256.0, -128.0, 16.0);
+    let block = |from: f64, to: f64, [bottom, top]: [f64; 2]| {
+        cuboid([from, -wide, bottom], [to, wide, top])
+    };
+    let under = low - 2.0 * wall;
+    let (south, north) = (-wide - wall, wide + wall);
+    let brushes = vec![
+        cuboid(
+            [west - wall, south, under - wall],
+            [east + wall, north, under],
+        ),
+        cuboid(
+            [west - wall, south, high],
+            [east + wall, north, high + wall],
+        ),
+        cuboid([west - wall, south, under], [west, north, high]),
+        cuboid([east, south, under], [east + wall, north, high]),
+        cuboid([west, south, under], [east, -wide, high]),
+        cuboid([west, wide, under], [east, north, high]),
+        block(west, 0.0, [under, 0.0]),
+        block(0.0, 224.0, [under, low - wall]),
+        block(224.0, east, [under, low]),
+        block(224.0, 240.0, [-wall, high]),
+    ];
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file.push_entity(entity(
+        "func_plat",
+        &[("height", "128"), ("spawnflags", "128")],
+        vec![block(0.0, 224.0, [-wall, 0.0])],
+    ));
+    file
+}
+
+// spec NAV-5.13, NAV-5.5: down a lift 224 long that takes a second to go down, a walk arrives within one
+// walk, though the plat is at its bottom when it starts and the way off is at the far end: to the
+// floor past the lift, from its landing and from the raised lift, in each game. Before, the walker waited a run's slide away, leapt over the plat going down and was
+// carried up again (Hexen II, seed 1798012236)
+#[test]
+fn a_walk_goes_down_a_long_lift_in_one_go() {
+    let on_lift = [100.0, 0.0];
+    for spec in COURSES {
+        let game = spec.game;
+        for from in [None, Some(on_lift)] {
+            let mut host = on_map(spec, "longlift", &long_lift());
+            if let Some([x, y]) = from {
+                let under = host.origin()[2] - 100.0;
+                let onto = json!({ "type": "vector", "value": [x, y, under] });
+                let put = json!({ "edict": 1, "field": "origin", "value": onto });
+                let id = Id::Number(8000);
+                assert!(matches!(
+                    host.world.game.call(&id, "field/set", &put),
+                    Answer::Now(Ok(_))
+                ));
+                // The lift carries the player up, and waits at its top while it stands there.
+                super::advanced_state(&mut host, 300);
+                assert!(host.origin()[2] > -30.0, "{game:?}: {:?}", host.origin());
+            }
+            let (ended, _) = walked(&mut host, &json!({ "point": [400.0, 0.0, -104.0] }));
+            assert_eq!(ended["end"], "arrived", "{game:?}, {from:?}: {ended}");
+        }
+    }
+}
+
+// spec NAV-3.4: the player jumps three pits in a row, each with a jump of its own as soon as it
 // lands, and no move reaches the game with jump held while FL_JUMPRELEASED is clear, though in
 // QuakeWorld the client sends fewer moves than the host runs frames, in Quake and QuakeWorld
 #[test]
@@ -1125,7 +1218,7 @@ fn the_player_jumps_pit_after_pit() {
     }
 }
 
-// spec AGPLAY-4.17, AGPLAY-4.31, AGPLAY-4.10: an edict is walked toward where a player stands on
+// spec AGPLAY-4.17, AGPLAY-4.34, AGPLAY-4.10: an edict is walked toward where a player stands on
 // it until the player touches it, and a second walk takes the graph the first made without
 // waiting, in each game
 #[test]
@@ -1170,25 +1263,28 @@ fn a_walk_to_a_button_presses_it() {
     }
 }
 
-// spec AGPLAY-4.10: a walk to an edict over a pit stops at the pit's edge, in each game
+// spec NAV-4.12, AGPLAY-4.35: a walk to an edict over a pit, which nowhere is touched from, has no route, and does
+// not go down into the pit, in each game
 #[test]
-fn a_walk_to_a_button_over_a_pit_stops_at_the_edge() {
+fn a_walk_to_a_button_over_a_pit_has_no_route() {
     for spec in COURSES {
         let game = spec.game;
         let mut host = on_course(spec);
         let over = spawned(&mut host, "button", [48.0, 0.0, 1.0]);
         listed(&mut host, over);
         let (ended, origins) = walked(&mut host, &json!({ "edict": over }));
-        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
-        let [x, _, z] = host.origin();
-        assert!(x < 16.0 && z > -8.0, "{game:?}: {:?}", host.origin());
-        assert!(origins.len() < 720, "{game:?}: {} frames", origins.len());
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+        let lowest = origins
+            .iter()
+            .map(|(origin, _)| origin[2])
+            .fold(f32::INFINITY, f32::min);
+        assert!(lowest > PIT[2], "{game:?}: it went down to {lowest}");
     }
 }
 
-// spec BOT-2.7, AGPLAY-4.31: a walk over a bridge that has not been brought in has no route, and
+// spec NAV-5.3, AGPLAY-4.35: a walk over a bridge that has not been brought in has no route, and
 // arrives once it is in, in each game
-// spec AGPLAY-5.2: the places on it are in the view only once it is in
+// spec AGPLAY-5.11: the places on it are in the view only once it is in
 #[test]
 fn a_walk_waits_for_a_bridge_to_be_in() {
     let bridge = || {
@@ -1214,9 +1310,14 @@ fn a_walk_waits_for_a_bridge_to_be_in() {
         let mut host = on_map(spec, "pool", &pool(bridge()));
         let over = json!({ "point": [384.0, 0.0, 24.0] });
         let (ended, _) = walked(&mut host, &over);
-        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+        // Hexen II's player leaps the pool.
+        let end = match game {
+            GameKind::Hexen2 => "arrived",
+            GameKind::Quake | GameKind::QuakeWorld => "no_route",
+        };
+        assert_eq!(ended["end"], end, "{game:?}: {ended}");
         let on_bridge = |host: &mut Host| {
-            let (state, _) = host.call("state", &json!({ "radius": 2048 }));
+            let (state, _) = host.call("state", &json!({ "radius": 2048, "look": "close" }));
             let places = state["view"]["places"].as_array().unwrap().clone();
             places
                 .iter()
@@ -1228,6 +1329,7 @@ fn a_walk_waits_for_a_bridge_to_be_in() {
         };
         assert_eq!(on_bridge(&mut host), 0, "{game:?}: away");
         spawned(&mut host, "bridge_in", [0.0; 3]);
+        host.call("advance", &json!({ "frames": SENDS }));
         assert_ne!(on_bridge(&mut host), 0, "{game:?}: in");
         let (ended, _) = walked(&mut host, &over);
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
@@ -1235,14 +1337,15 @@ fn a_walk_waits_for_a_bridge_to_be_in() {
     }
 }
 
-// spec BOT-2.7, BOT-2.18: a walk crosses a pit too wide to leap over a button in it, which sinks as
+// spec NAV-5.14, NAV-5.5: a walk crosses a pit too wide to leap over a button in it, which sinks as
 // it is stood on; it goes back over one that has come back up by itself, and has no route over one
 // that stays down, out of a jump's reach, in each game
 #[test]
 fn a_walk_crosses_a_pit_over_a_button() {
     for spec in COURSES {
         let game = spec.game;
-        for (wait, back) in [("1", "arrived"), ("-1", "no_route")] {
+        // It stands on the button that stays down before it learns that there is no way on.
+        for (wait, back, least) in [("1", "arrived", -60.0), ("-1", "no_route", -100.0)] {
             let mut map = chasm_from(-512.0, [-128.0, 272.0]);
             let block = cuboid([40.0, -32.0, -100.0], [104.0, 32.0, 0.0]);
             let pairs = [("angle", "-2"), ("wait", wait)];
@@ -1255,7 +1358,7 @@ fn a_walk_crosses_a_pit_over_a_button() {
                     .iter()
                     .map(|(origin, _)| origin[2])
                     .fold(f32::INFINITY, f32::min);
-                assert!(lowest > -60.0, "{game:?}, wait {wait}: it fell to {lowest}");
+                assert!(lowest > least, "{game:?}, wait {wait}: it fell to {lowest}");
                 if frames > 0 {
                     host.call("advance", &json!({ "frames": frames }));
                 }
@@ -1264,7 +1367,7 @@ fn a_walk_crosses_a_pit_over_a_button() {
     }
 }
 
-// spec AGPLAY-4.31, BOT-2.7: with a ledge round the pit a walk goes over by it while the bridge is
+// spec NAV-5.5: with a ledge round the pit a walk goes over by it while the bridge is
 // away, and over the bridge once it is in, in each game
 #[test]
 fn a_walk_goes_round_a_bridge_that_is_away() {
@@ -1289,47 +1392,22 @@ fn a_walk_goes_round_a_bridge_that_is_away() {
         for (to, ledge) in [([320.0, -96.0, 24.0], true), ([-64.0, -96.0, 24.0], false)] {
             let (ended, track) = walked(&mut host, &json!({ "point": to }));
             assert_eq!(ended["end"], "arrived", "{game:?}, {to:?}: {ended}");
-            // Over the middle of the pit.
+            // Over the middle of the pit, while there is no bridge by the ledge, in a leap or by swimming.
             let over = track.iter().find(|(at, _)| (at[0] - 128.0).abs() < 24.0);
             let ([_, y, z], _) = over.unwrap();
-            assert_eq!(*y > 48.0, ledge, "{game:?}, {to:?}: {y}");
-            assert!(*z > 0.0, "{game:?}, {to:?}: {z}");
+            let is_on_bridge = *y < 0.0 && (*z - 24.0).abs() < 8.0;
+            assert_eq!(is_on_bridge, !ledge, "{game:?}, {to:?}: {y} {z}");
             spawned(&mut host, "bridge_in", [0.0; 3]);
         }
     }
 }
 
-// spec AGPLAY-4.25, BOT-2.22: a walkway two thirds of the way over a pool of slime leaves a gap
-// leapt to the far floor; a dry walk there has no route and stays on the walkway's side, and a
-// walk through leaps it, in each game
-#[test]
-fn a_dry_walk_makes_no_leap_over_slime() {
-    let walkway = cuboid([0.0, -32.0, -16.0], [160.0, 32.0, 0.0]);
-    let map = pool(vec![entity("func_group", &[], vec![walkway])]);
-    let over = [384.0, 0.0, 24.0];
-    for spec in COURSES {
-        let game = spec.game;
-        let mut host = on_map(spec, "walkway", &map);
-        let dry = json!({ "point": over, "wading": "dry" });
-        let (ended, _) = walked(&mut host, &dry);
-        assert_eq!(ended["end"], "no_route", "{game:?}, dry: {ended}");
-        assert!(host.origin()[0] < 0.0, "{game:?}: {:?}", host.origin());
-        let (ended, track) = walked(&mut host, &json!({ "point": over }));
-        assert_eq!(ended["end"], "arrived", "{game:?}, through: {ended}");
-        let lowest = track
-            .iter()
-            .map(|(origin, _)| origin[2])
-            .fold(f32::INFINITY, f32::min);
-        assert!(lowest > -60.0, "{game:?}: it fell to {lowest}");
-    }
-}
-
-// spec BOT-2.7, AGPLAY-4.31: a train's deck is walked onto at the stop it is at, and off it only at
+// spec NAV-5.5: a train's deck is walked onto at the stop it is at, and off it only at
 // the stop it has come to: between two there is no route off it, in each game
 #[test]
 fn a_walk_leaves_a_train_only_at_its_stop() {
     let train = || {
-        let deck = cuboid([-32.0, -64.0, -8.0], [32.0, 64.0, 8.0]);
+        let deck = cuboid([-288.0, -64.0, -8.0], [-224.0, 64.0, 8.0]);
         let corner = |name: &str, next: &str, origin: &str| {
             entity(
                 "path_corner",
@@ -1339,30 +1417,36 @@ fn a_walk_leaves_a_train_only_at_its_stop() {
         };
         vec![
             entity("func_train", &[("target", "near")], vec![deck]),
-            corner("near", "far", "-32 -64 -8"),
+            corner("near", "far", "-288 -64 -8"),
             corner("far", "near", "224 -64 -8"),
         ]
     };
     for spec in COURSES {
         let game = spec.game;
-        let mut host = on_map(spec, "pool", &pool(train()));
+        let mut map = chasm_from(-512.0, [-256.0, 256.0]);
+        for thing in train() {
+            map.push_entity(thing);
+        }
+        let mut host = on_map(spec, "train", &map);
         let over = json!({ "point": [384.0, 0.0, 24.0] });
         let (ended, _) = walked(&mut host, &over);
         assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
-        let deck = json!({ "point": [-8.0, 0.0, 32.0] });
+        let deck = json!({ "point": [-264.0, 0.0, 32.0] });
         let (ended, _) = walked(&mut host, &deck);
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
         spawned(&mut host, "boat_on", [0.0; 3]);
         let (ended, _) = walked(&mut host, &over);
         assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
-        spawned(&mut host, "boat_on", [0.0; 3]);
+        for _ in 0..3 {
+            spawned(&mut host, "boat_on", [0.0; 3]);
+        }
         let (ended, _) = walked(&mut host, &over);
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
         assert!(host.origin()[2] > -8.0, "{game:?}: {:?}", host.origin());
     }
 }
 
-// spec AGPLAY-4.31, AGPLAY-4.10: an edict whose middle is farther than AGPLAY_PLACE_REACH from
+// spec AGPLAY-4.34, AGPLAY-4.10: an edict whose middle is farther than AGPLAY_PLACE_REACH from
 // any place, a slab across the corridor, is walked to until the player touches its box
 #[test]
 fn the_player_walks_to_a_wide_edict() {
@@ -1423,34 +1507,7 @@ fn a_walk_goes_only_to_an_edict_the_player_has_seen() {
 /// half widths, 16 each, and the unit each box is widened by, with room for a stride.
 const TOUCHING: f32 = 48.0;
 
-// spec AGPLAY-4.28: where a walk was stuck, a wall across the only corridor, every move through it
-// stays out of the routes, while the way back is open and after a walk to a point before it
-// arrives, so the far point has no route; a walk to an edict that arrives lets them back in, in
-// each game
-#[test]
-fn a_move_stuck_on_stays_out_until_an_edict_is_reached() {
-    for spec in COURSES {
-        let game = spec.game;
-        let mut host = on_course(spec);
-        spawned(&mut host, "wall", [224.0, 0.0, 1.0]);
-        let far = json!({ "point": FAR });
-        let ends = |host: &mut Host, params: &Value| walked(host, params).0["end"].clone();
-        assert_eq!(ends(&mut host, &far), "stuck", "{game:?}");
-        let back = json!({ "point": [128.0, -64.0, 24.0] });
-        assert_eq!(ends(&mut host, &back), "arrived", "{game:?}");
-        assert_eq!(ends(&mut host, &far), "no_route", "{game:?}");
-        let item = spawned(&mut host, "item_thing", [160.0, 64.0, 1.0]);
-        listed(&mut host, item);
-        assert_eq!(
-            ends(&mut host, &json!({ "edict": item })),
-            "arrived",
-            "{game:?}"
-        );
-        assert_eq!(ends(&mut host, &far), "stuck", "{game:?}");
-    }
-}
-
-// spec AGPLAY-5.2: the place a thing stands on is not listed, in each game
+// spec AGPLAY-5.14: the place a thing stands on is not listed, in each game
 #[test]
 fn a_place_a_thing_stands_on_is_not_listed() {
     for spec in COURSES {
@@ -1468,80 +1525,6 @@ fn a_place_a_thing_stands_on_is_not_listed() {
     }
 }
 
-// spec AGPLAY-4.28: a walk stuck jumping for a ledge, held off it by what is no edict it notes,
-// notes where the player stands under its jump, so the next walk tries another way up, in each game
-#[test]
-fn a_walk_stuck_in_a_jump_goes_another_way_next() {
-    for spec in COURSES {
-        let game = spec.game;
-        let mut host = on_map(spec, "ledge", &ledged(32.0));
-        spawned(&mut host, "hedge", [8.0, 0.0, 33.0]);
-        let up = json!({ "point": [64.0, 0.0, 56.0] });
-        let (ended, origins) = walked(&mut host, &up);
-        assert_eq!(ended["end"], "stuck", "{game:?}: {ended}");
-        assert!(origins.iter().all(|(at, _)| at[1].abs() < 8.0), "{game:?}");
-        let (ended, origins) = walked(&mut host, &up);
-        assert_eq!(ended["end"], "stuck", "{game:?}: {ended}");
-        assert!(origins.iter().any(|(at, _)| at[1].abs() > 12.0), "{game:?}");
-    }
-}
-
-// spec AGPLAY-4.28: a place behind what a walk was stuck on has no route while that stays, and
-// once it moved away, stopped being solid or was removed a walk goes through where it was, in
-// each game
-#[test]
-fn what_opened_after_a_walk_was_stuck_on_it_is_walked_through() {
-    /// Frames past what is left of the 12 seconds the blockers stand, the walk before having
-    /// taken more than two: ten seconds at 72 a second.
-    const PAST_OPEN: u32 = 720;
-    for spec in COURSES {
-        let game = spec.game;
-        for blocker in ["gate", "veil", "crate"] {
-            let mut host = on_course(spec);
-            spawned(&mut host, blocker, [224.0, 0.0, 1.0]);
-            let far = json!({ "point": FAR });
-            let end = |host: &mut Host| walked(host, &far).0["end"].clone();
-            assert_eq!(end(&mut host), "stuck", "{game:?} {blocker}");
-            assert_eq!(end(&mut host), "no_route", "{game:?} {blocker}");
-            let (waited, _) = host.call("advance", &json!({ "frames": PAST_OPEN }));
-            assert_eq!(waited["end"], "done", "{game:?} {blocker}: {waited}");
-            assert_eq!(end(&mut host), "arrived", "{game:?} {blocker}");
-        }
-    }
-}
-
-// spec AGPLAY-4.28: a walk stuck on a crowd of monsters, no thing, notes a box with no edict; once
-// the crowd has gone, a walk through where it stood arrives, though no walk to an edict has, and
-// while it stands the walk goes that way again, there being no other, in each game; L-255: no walk
-// answers no_route through a doorway that monsters stood in
-#[test]
-fn a_walk_stuck_on_monsters_goes_that_way_again() {
-    /// The most frames one `advance` runs.
-    const ADVANCE_MOST: u32 = 720;
-    /// The advances that pass the 60 seconds the mob stands: a minute at 72 frames a second.
-    const ADVANCES_PAST_GONE: u32 = 6;
-    /// Walks into the mob: more than the ways past it, which are fewer than the mob's 256
-    /// units across over the 16-unit boxes noted.
-    const TRIES: usize = 6;
-    for spec in COURSES {
-        let game = spec.game;
-        let mut host = on_course(spec);
-        spawned(&mut host, "mob", [224.0, 0.0, 1.0]);
-        let far = json!({ "point": FAR });
-        let end = |host: &mut Host| walked(host, &far).0["end"].clone();
-        // Each walk stuck notes another box, till they cover every way past the mob; then it
-        // goes through them again rather than finding no route.
-        for walk in 0..TRIES * 2 {
-            assert_eq!(end(&mut host), "stuck", "{game:?}: walk {walk}");
-        }
-        for _ in 0..ADVANCES_PAST_GONE {
-            let (waited, _) = host.call("advance", &json!({ "frames": ADVANCE_MOST }));
-            assert_eq!(waited["end"], "done", "{game:?}: {waited}");
-        }
-        assert_eq!(end(&mut host), "arrived", "{game:?}");
-    }
-}
-
 /// The end of a walk to the far point in a host of `spec` set up by `prepare`.
 fn ended_as(spec: HostSpec, prepare: fn(&mut Host), params: &Value) -> Value {
     let mut host = on_course(spec);
@@ -1553,9 +1536,9 @@ fn ended_as(spec: HostSpec, prepare: fn(&mut Host), params: &Value) -> Value {
 type Ending = (&'static str, fn(&mut Host), Value);
 
 // spec AGPLAY-4.10: a walk ends with `done` once its frames ran, `damage` when the client reads a
-// svc_damage, `foe` when a monster in the pit, hidden by the start's floor, comes into sight,
-// `level_change` when a level loads and `stuck` when the player moves less than 32 units in two
-// seconds, in each game
+// svc_damage, `foe` when a monster in the pit, hidden by the start's floor, comes into sight and
+// `level_change` when a level loads; spec AGPLAY-4.35: and with `no_route` when a wall across the
+// corridor lets no one by, in each game
 #[test]
 fn a_walk_ends_on_the_first_of_its_ends() {
     let far = json!({ "point": FAR });
@@ -1583,7 +1566,7 @@ fn a_walk_ends_on_the_first_of_its_ends() {
             far.clone(),
         ),
         (
-            "stuck",
+            "no_route",
             |host| {
                 spawned(host, "wall", [224.0, 0.0, 1.0]);
             },
@@ -1658,7 +1641,7 @@ fn a_walk_out_of_frames_in_the_air_ends_with_the_end_kept() {
     }
 }
 
-// spec AGPLAY-4.16: a player swimming in the pool, 31 above the graph's place under the water,
+// spec NAV-3.8: a player swimming in the pool, 31 above the graph's place under the water,
 // dives to it, holding `movedown`, rather than taking it from where it swims, in each game
 #[test]
 fn a_walk_dives_to_a_place_under_water() {
@@ -1675,7 +1658,7 @@ fn a_walk_dives_to_a_place_under_water() {
     }
 }
 
-// spec AGPLAY-4.15: a player falling into the pit walks from where it lands, the pit's
+// spec NAV-4.1: a player falling into the pit walks from where it lands, the pit's
 // bottom, so a walk back to the start, which no route leads out of the pit to, has none, though
 // the start's floor is nearer the player as it falls than the pit's bottom, in each game
 #[test]
@@ -1816,7 +1799,7 @@ fn a_walk_passes_foes_and_goes_through_damage() {
     }
 }
 
-// spec AGPLAY-4.12: a walk's answer gives its route's length, no shorter than the straight
+// spec AGPLAY-4.37: a walk's answer gives its route's length, no shorter than the straight
 // distance from where it started, and how far from the place it ended: near once arrived, far
 // once stopped by a monster in the way coming near; one with no route gives none, in each game
 #[test]
@@ -1849,10 +1832,10 @@ fn a_walk_says_how_long_its_route_was_and_how_near_it_got() {
             ended["route"]["left"].as_f64().unwrap() > 512.0,
             "{game:?}: {ended}"
         );
-        // Far outside the level, with no place of the graph near it.
+        // Far outside the level.
         let (ended, _) = walked(&mut host, &json!({ "point": [4096.0, 4096.0, 4096.0] }));
         assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
-        assert!(ended.get("route").is_none(), "{game:?}: {ended}");
+        assert_eq!(ended["frames"], 0, "{game:?}: {ended}");
     }
 }
 
@@ -1877,26 +1860,7 @@ fn damage_comes_before_a_foe_seen_on_the_same_frame() {
     }
 }
 
-// spec AGPLAY-4.31: a graph a walk made is made again from the next compiled map the level
-// runs, as map/swap gives it: with the lift gone, no route leads to the high floor, in each game
-#[test]
-fn the_graph_is_made_again_from_the_next_map() {
-    for spec in COURSES {
-        let game = spec.game;
-        let mut host = on_course(spec);
-        let (ended, _) = walked(&mut host, &json!({ "point": [160.0, 0.0, 24.0] }));
-        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
-        let mut no_lift = course();
-        no_lift
-            .entities
-            .retain(|entity| entity.value(b"classname") != Some(b"func_plat".as_slice()));
-        host.world.game.set_map_bsp(compiled(game, &no_lift));
-        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
-        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
-    }
-}
-
-// spec BOT-2.11: a lift whose QuakeC takes it to be drawn at its bottom, as Arcane Dimensions'
+// spec NAV-5.2: a lift whose QuakeC takes it to be drawn at its bottom, as Arcane Dimensions'
 // with spawnflags 16, is ridden from there to 128 above, in each game
 #[test]
 fn a_walk_rides_a_lift_drawn_at_its_bottom() {
@@ -1915,7 +1879,7 @@ fn a_walk_rides_a_lift_drawn_at_its_bottom() {
     }
 }
 
-// spec BOT-2.13, BOT-4.8: a lift with a trigger of its own, over the far 32 of its 128 alone, as
+// spec NAV-5.5: a lift with a trigger of its own, over the far 32 of its 128 alone, as
 // Copper's plats may name one, is ridden from where the player touches that, in each game
 #[test]
 fn a_walk_rides_a_lift_from_its_own_trigger() {
@@ -1932,7 +1896,7 @@ fn a_walk_rides_a_lift_from_its_own_trigger() {
     }
 }
 
-// spec BOT-4.11: a walk whose route crosses the top of a lift goes down with the lift when that
+// spec NAV-5.5: a walk whose route crosses the top of a lift goes down with the lift when that
 // leaves on the way, and walks off it unhurt, in each game
 #[test]
 fn a_walk_goes_back_down_a_lift() {
@@ -1958,7 +1922,7 @@ fn a_walk_goes_back_down_a_lift() {
     }
 }
 
-// spec BOT-2.20: a trigger in a lift's shaft, which the player passes through as the lift carries it
+// spec NAV-6.13: a trigger in a lift's shaft, which the player passes through as the lift carries it
 // up, fires: the door it opens leads off the lift's top. From the raised lift a walk to the floor past
 // that door arrives, and a walk to an item there takes it, in each game. The level is e1m1's, whose
 // secret door by the green armour opens so (L-251)
@@ -1984,11 +1948,7 @@ fn a_walk_leaves_a_lift_by_the_door_its_ride_opened() {
     for spec in COURSES {
         let game = spec.game;
         let mut host = on_map(spec, "gate", &map);
-        let (mut ended, _) = walked(&mut host, &json!({ "point": [928.0, 0.0, 152.0] }));
-        // Hexen II's slower player takes more than a walk's frames to get there.
-        if ended["end"] == "done" {
-            (ended, _) = walked(&mut host, &json!({ "point": [928.0, 0.0, 152.0] }));
-        }
+        let (ended, _) = walked(&mut host, &json!({ "point": [928.0, 0.0, 152.0] }));
         assert_eq!(ended["end"], "arrived", "{game:?}, onto the lift: {ended}");
         assert!(host.origin()[2] > 150.0, "{game:?}: {:?}", host.origin());
         let item = spawned(&mut host, "item_thing", [1100.0, 64.0, 129.0]);
@@ -2006,7 +1966,7 @@ fn a_walk_leaves_a_lift_by_the_door_its_ride_opened() {
     }
 }
 
-// spec BOT-2.27: a gold key door across the corridor, with its key on the start's side, is shut to
+// spec NAV-6.5: a gold key door across the corridor, with its key on the start's side, is shut to
 // a player without the key: a walk past it has no route and stays on the start's side. Once the
 // player holds the key, the walk
 // touches the door open and arrives, in Quake and QuakeWorld (e2m1, e4m1)
@@ -2031,7 +1991,7 @@ fn a_walk_goes_through_a_key_door_only_with_its_key() {
     }
 }
 
-// spec AGPLAY-4.30: a door that only a trigger opens is gone through by a walk that goes to the
+// spec NAV-6.2: a door that only a trigger opens is gone through by a walk that goes to the
 // trigger first: with the trigger across the corridor before the door, or in a dead end behind the
 // start, in each game
 // (L-252)
@@ -2063,7 +2023,7 @@ fn a_walk_goes_through_a_shut_door_by_its_trigger() {
     }
 }
 
-// spec AGPLAY-4.30, BOT-11.1, BOT-11.2, BOT-11.4: a door that only the level's QuakeC opens, from a
+// spec NAV-6.2, NAV-6.3: a door that only the level's QuakeC opens, from a
 // trigger or a lever in a dead end behind the start that names no target, is gone through by a walk
 // that goes to the opener first: one the touch removes, and one it moves away from where it was, in
 // each game
@@ -2213,7 +2173,7 @@ fn cut_corner_to_corner() -> MapFile {
 /// The middle of [`cut_corner_to_corner`]'s room.
 const DIAGONAL_MIDDLE: [f64; 2] = [-598.0, -150.0];
 
-// spec BOT-2.23: a shut door on the diagonal keeps out the moves through its slab, not every
+// spec NAV-4.10: a shut door on the diagonal keeps out the moves through its slab, not every
 // move into its box, so a walk in its box on one side of it goes to another point on that side,
 // in each game (a generated Hexen II level's door across a passage on the diagonal)
 #[test]
@@ -2229,7 +2189,7 @@ fn a_walk_beside_a_diagonal_door_goes_round_in_its_box() {
     }
 }
 
-// spec AGPLAY-4.30, BOT-11.1, BOT-2.7: a walk to the room under a door that a lever sends down
+// spec NAV-6.3, NAV-5.4: a walk to the room under a door that a lever sends down
 // presses the lever, rides the door down and arrives, in each game (L-257, e1m1's lift)
 #[test]
 fn a_walk_rides_down_on_a_door_a_lever_lowers() {
@@ -2245,34 +2205,7 @@ fn a_walk_rides_down_on_a_door_a_lever_lowers() {
     }
 }
 
-// spec AGPLAY-4.30: a lever that did nothing as the level's openings were measured, the door it
-// lowers being down already, is measured again by a walk that needs it once the door has come back,
-// in each game
-#[test]
-fn a_lever_in_use_when_first_measured_is_found_later() {
-    let mut map = shaft();
-    for entity in &mut map.entities {
-        if entity.value(b"classname") == Some(b"func_door".as_slice()) {
-            entity.set(b"wait", b"3").unwrap();
-            entity.set(b"again", b"1").unwrap();
-        }
-    }
-    let below = json!({ "point": [300.0, 0.0, -184.0] });
-    for spec in COURSES {
-        let game = spec.game;
-        let mut host = on_map(spec, "shaft", &map);
-        // Back into the lever, before any walk or digest measures it.
-        host.call("input", &json!({ "buttons": ["back"] }));
-        host.call("advance", &json!({ "frames": 60 }));
-        host.call("input", &json!({ "buttons": [] }));
-        super::view::state(&mut host, None);
-        host.call("advance", &json!({ "frames": 500 }));
-        let (ended, _) = walked(&mut host, &below);
-        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
-    }
-}
-
-// spec AGPLAY-4.31, AGPLAY-4.10: a walk to a button on a wall goes to the floor before its face, not
+// spec AGPLAY-4.34, AGPLAY-4.10: a walk to a button on a wall goes to the floor before its face, not
 // to a ledge beside it nearer the button's place but walled off from it, and presses it, in each
 // game (e1m1's three buttons)
 #[test]
@@ -2303,7 +2236,7 @@ fn a_walk_to_a_button_goes_before_its_face() {
     }
 }
 
-// spec AGPLAY-4.32: a walk to a button that opens when shot, high on a wall with no floor within
+// spec AGPLAY-4.36: a walk to a button that opens when shot, high on a wall with no floor within
 // reach of it, goes to a place the player's gun has a clear shot at it from, in each game (e1m4's
 // two buttons that bring its bridge)
 #[test]
@@ -2338,7 +2271,26 @@ fn a_walk_to_a_shot_button_goes_where_it_is_shot_from() {
     }
 }
 
-// spec AGPLAY-4.27: a walk stuck at a door that shut again before it came there plans its route
+// spec NAV-6.4, AGPLAY-4.33: a walk to a place behind a wall shoots at the button that it sees on its way,
+// and fires at nothing with no button there, in each game
+#[test]
+fn a_walk_shoots_at_a_button_on_its_way() {
+    let button = cuboid([-216.0, 120.0, 200.0], [-184.0, 128.0, 232.0]);
+    let button = entity("func_button", &[("health", "1")], vec![button]);
+    for spec in COURSES {
+        let game = spec.game;
+        for (more, fires) in [(vec![button.clone()], true), (Vec::new(), false)] {
+            let mut host = on_map(spec, "behind", &halved(more));
+            let mut fired = false;
+            walked_with(&mut host, &json!({ "point": [256.0, 0.0, 24.0] }), |host| {
+                fired |= host.float("button0") > 0.0;
+            });
+            assert_eq!(fired, fires, "{game:?}");
+        }
+    }
+}
+
+// spec NAV-4.13, NAV-6.13: a walk stuck at a door that shut again before it came there plans its route
 // again from where the player is, back by the trigger and through, in each game
 #[test]
 fn a_walk_goes_back_to_a_trigger_once_its_door_has_shut() {
@@ -2361,34 +2313,6 @@ fn a_walk_goes_back_to_a_trigger_once_its_door_has_shut() {
     }
 }
 
-// spec AGPLAY-4.27: a walk plans again once for each move at a shut door: a door that shuts each
-// time before the player comes to it ends the walk as stuck, in each game
-#[test]
-fn a_walk_plans_again_once_at_a_door() {
-    let mut map = course();
-    let slab = cuboid([-208.0, -128.0, 0.0], [-192.0, 128.0, 192.0]);
-    let door = [
-        ("targetname", "gate"),
-        ("angle", "-1"),
-        ("wait", "0.1"),
-        ("again", "1"),
-    ];
-    map.push_entity(entity("func_door", &door, vec![slab]));
-    let trigger = cuboid([-528.0, -64.0, 0.0], [-480.0, 64.0, 64.0]);
-    map.push_entity(entity(
-        "trigger_multiple",
-        &[("target", "gate")],
-        vec![trigger],
-    ));
-    let past = json!({ "point": [-100.0, 0.0, 24.0] });
-    for spec in COURSES {
-        let game = spec.game;
-        let mut host = on_map(spec, "shuts", &map);
-        let (ended, _) = walked(&mut host, &past);
-        assert_eq!(ended["end"], "stuck", "{game:?}: {ended}");
-    }
-}
-
 // No spec statement: L-256, from the foot of a lift that was sent up, a walk to another place on
 // the same floor arrives, and a walk to the floor above waits for the lift and rides it, in each
 // game
@@ -2402,10 +2326,7 @@ fn a_walk_from_the_foot_of_a_raised_lift_arrives() {
         spawned(&mut host, "lift_up", [0.0; 3]);
         host.call("advance", &json!({ "frames": 100 }));
         for point in [[760.0, 96.0, 24.0], FAR] {
-            let (mut ended, _) = walked(&mut host, &json!({ "point": point }));
-            if ended["end"] == "done" {
-                (ended, _) = walked(&mut host, &json!({ "point": point }));
-            }
+            let (ended, _) = walked(&mut host, &json!({ "point": point }));
             assert_eq!(ended["end"], "arrived", "{game:?}, to {point:?}: {ended}");
         }
         let [x, _, z] = host.origin();
@@ -2413,7 +2334,7 @@ fn a_walk_from_the_foot_of_a_raised_lift_arrives() {
     }
 }
 
-// spec BOT-4.22: from under a lift that was sent up, whose trigger the player touches and so holds
+// spec NAV-6.18: from under a lift that was sent up, whose trigger the player touches and so holds
 // it there, a walk to a place on the same floor and one to the floor above step clear, let the lift
 // come down and arrive, in each game (L-256)
 #[test]
@@ -2441,10 +2362,7 @@ fn a_walk_from_under_a_raised_lift_steps_clear_of_it() {
             ));
             host.call("advance", &json!({ "frames": 20 }));
             assert!(host.origin()[2] < 60.0, "{game:?}: {:?}", host.origin());
-            let (mut ended, _) = walked(&mut host, &json!({ "point": point }));
-            if ended["end"] == "done" {
-                (ended, _) = walked(&mut host, &json!({ "point": point }));
-            }
+            let (ended, _) = walked(&mut host, &json!({ "point": point }));
             assert_eq!(ended["end"], "arrived", "{game:?}, to {point:?}: {ended}");
         }
     }
@@ -2466,17 +2384,14 @@ fn a_walk_rides_a_plat_down_from_its_top() {
         let (ended, _) = walked(&mut host, &json!({ "point": [928.0, 0.0, 152.0] }));
         assert_eq!(ended["end"], "arrived", "{game:?}, up: {ended}");
         assert!(host.origin()[2] > 120.0, "{game:?}: {:?}", host.origin());
-        let (mut ended, _) = walked(&mut host, &json!({ "point": [800.0, 0.0, 24.0] }));
-        if ended["end"] == "done" {
-            (ended, _) = walked(&mut host, &json!({ "point": [800.0, 0.0, 24.0] }));
-        }
+        let (ended, _) = walked(&mut host, &json!({ "point": [800.0, 0.0, 24.0] }));
         assert_eq!(ended["end"], "arrived", "{game:?}, down: {ended}");
         let [x, _, z] = host.origin();
         assert!(x < 864.0 && z < 40.0, "{game:?}: {:?}", host.origin());
     }
 }
 
-// spec BOT-2.7: a lift that waits at its top until something fires it is not walked under, so there
+// spec NAV-5.5: a lift that waits at its top until something fires it is not walked under, so there
 // is no route up by it until it is down, in each game
 #[test]
 fn a_walk_waits_for_a_lift_to_be_fired() {
@@ -2500,7 +2415,7 @@ fn a_walk_waits_for_a_lift_to_be_fired() {
     }
 }
 
-// spec BOT-2.7, BOT-4.9: a lift once fired comes back down by itself, so a walk asked for while it
+// spec NAV-5.5: a lift once fired comes back down by itself, so a walk asked for while it
 // rises, or while it waits at its top, waits clear of it and rides it, in each game
 #[test]
 fn a_walk_waits_for_a_fired_lift_to_come_back() {
@@ -2520,56 +2435,9 @@ fn a_walk_waits_for_a_fired_lift_to_come_back() {
             spawned(&mut host, "lift_up", [0.0; 3]);
             host.call("advance", &json!({ "frames": risen }));
             // The way there and the wait take Hexen II's slower player more than a walk's frames.
-            let (mut ended, _) = walked(&mut host, &json!({ "point": FAR }));
-            if ended["end"] == "done" {
-                (ended, _) = walked(&mut host, &json!({ "point": FAR }));
-            }
+            let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
             assert_eq!(ended["end"], "arrived", "{game:?}, {risen}: {ended}");
         }
-    }
-}
-
-// spec AGPLAY-4.31: a map given while the graph is made is made again, so the walk routes on
-// it; spec AGPLAY-4.10: a level loaded while the graph is made ends the walk after no frame with
-// `level_change`, in each game
-#[test]
-fn a_walk_waiting_for_its_graph_follows_the_level() {
-    for spec in COURSES {
-        let game = spec.game;
-        let mut host = on_course(spec);
-        let asked = host
-            .world
-            .game
-            .call(&Id::Number(1), "goto", &json!({ "point": FAR }));
-        assert!(matches!(asked, Answer::Later));
-        let mut no_lift = course();
-        no_lift
-            .entities
-            .retain(|entity| entity.value(b"classname") != Some(b"func_plat".as_slice()));
-        host.world.game.set_map_bsp(compiled(game, &no_lift));
-        host.world.game.wait_for_bot_graph();
-        host.frame();
-        let responses = host.world.game.take_responses();
-        let ended = responses[0].1.as_ref().unwrap();
-        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
-
-        let mut host = on_course(spec);
-        let asked = host
-            .world
-            .game
-            .call(&Id::Number(2), "goto", &json!({ "point": FAR }));
-        assert!(matches!(asked, Answer::Later));
-        host.call("console", &json!({ "command": "map course" }));
-        let ended = (0..72)
-            .find_map(|_| {
-                host.frame();
-                host.world.game.take_responses().into_iter().next()
-            })
-            .unwrap()
-            .1
-            .unwrap();
-        assert_eq!(ended["end"], "level_change", "{game:?}: {ended}");
-        assert_eq!(ended["frames"], 0);
     }
 }
 
@@ -2611,7 +2479,7 @@ fn a_walk_stops_where_it_arrives() {
     }
 }
 
-// spec AGPLAY-4.16, AGPLAY-4.10: a walk that ends before its first frame, at the place already,
+// spec AGPLAY-4.33, AGPLAY-4.10: a walk that ends before its first frame, at the place already,
 // runs no frame and lets go the buttons held before it, in each game
 #[test]
 fn a_walk_at_its_place_already_runs_no_frame() {
@@ -2631,11 +2499,11 @@ fn a_walk_at_its_place_already_runs_no_frame() {
     }
 }
 
-// spec AGPLAY-4.31: with no place of the graph within AGPLAY_PLACE_REACH of the place, or no route
-// from where the player stands to it, `goto` is answered after no frame with `no_route`;
+// spec AGPLAY-4.35: a point high in the air, or one the player finds no way to from where it is, ends
+// `goto` with `no_route`;
 // spec AGPLAY-4.10: every button is let go as a walk ends, in each game
 #[test]
-fn a_walk_with_no_route_runs_no_frame() {
+fn a_walk_that_finds_no_way_ends_with_no_route() {
     for spec in COURSES {
         let game = spec.game;
         let mut host = on_course(spec);
@@ -2653,16 +2521,13 @@ fn a_walk_with_no_route_runs_no_frame() {
             distance(before, host.origin()) < 1.0,
             "{game:?}: a button was still held: {rested}"
         );
-        let (ended, origins) = walked(&mut host, &json!({ "point": FAR }));
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
         assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
-        assert_eq!(ended["frames"], 0);
-        assert!(origins.len() <= 1, "{game:?}");
     }
 }
 
-// spec AGPLAY-4.22: a player put on a floor the spawn does not lead to, as by a lift left partway,
-// walks about there, and its view lists the places there; the graph is made again once, not for
-// each walk, and not while the player is in the air, in each game
+// spec AGPLAY-4.33: a player put on a floor the spawn does not lead to, as by a lift left partway,
+// walks about there, and its view lists the places there, in each game
 #[test]
 fn a_floor_the_spawn_does_not_lead_to_is_walked_from_where_the_player_is() {
     for spec in COURSES {
@@ -2670,21 +2535,18 @@ fn a_floor_the_spawn_does_not_lead_to_is_walked_from_where_the_player_is() {
         let mut host = on_map(spec, "halves", &halves());
         let (ended, _) = walked(&mut host, &json!({ "point": [-300.0, 0.0, 24.0] }));
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
-        assert!(host.world.game.stood().is_empty(), "{game:?}");
         host.call("player/spawn_at", &json!({ "origin": [300.0, 0.0, 30.0] }));
         host.call("advance", &json!({ "frames": 36 }));
         let (ended, _) = walked(&mut host, &json!({ "point": [400.0, 64.0, 24.0] }));
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
         let places = ended["state"]["view"]["places"].as_array().unwrap();
         assert!(!places.is_empty(), "{game:?}: {ended}");
-        assert_eq!(host.world.game.stood().len(), 1, "{game:?}");
         let (ended, _) = walked(&mut host, &json!({ "point": [100.0, -64.0, 24.0] }));
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
-        assert_eq!(host.world.game.stood().len(), 1, "{game:?}");
     }
 }
 
-// spec AGPLAY-4.22: a player swimming where the spawn does not lead, who last stood on a door,
+// spec AGPLAY-4.33: a player swimming where the spawn does not lead, who last stood on a door,
 // whose `groundentity` the game leaves as it was, walks on from there; spec AGPLAY-4.23: and a walk
 // that ends as it swims, with nothing under it to stop on, ends at its speed, in each game
 #[test]
@@ -2715,7 +2577,6 @@ fn a_swimmer_is_walked_from_where_it_is_and_not_stopped() {
         host.call("advance", &json!({ "frames": SENDS }));
         let (ended, _) = walked(&mut host, &json!({ "point": [400.0, 0.0, 100.0] }));
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
-        assert_eq!(host.world.game.stood().len(), 1, "{game:?}");
         // A foe comes into sight halfway back.
         let mut met = false;
         let (ended, _) = walked_with(
@@ -2734,23 +2595,21 @@ fn a_swimmer_is_walked_from_where_it_is_and_not_stopped() {
     }
 }
 
-// spec AGPLAY-4.31: a point past a wall, though places of the start's room are within
-// AGPLAY_PLACE_REACH of it, has no place in line with it, so `goto` is answered after no frame
-// with `no_route`, while a point on the start's side of the wall is walked to, in each game
+// spec AGPLAY-4.35: a point past a wall ends `goto` with `no_route`, while a point on the start's side
+// of the wall is walked to, in each game
 #[test]
 fn a_place_behind_a_wall_is_not_gone_to() {
     for spec in COURSES {
         let game = spec.game;
         let mut host = on_map(spec, "halves", &halves());
-        let (ended, origins) = walked(&mut host, &json!({ "point": [20.0, 0.0, 24.0] }));
+        let (ended, _) = walked(&mut host, &json!({ "point": [20.0, 0.0, 24.0] }));
         assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
-        assert!(origins.len() <= 1, "{game:?}");
         let (ended, _) = walked(&mut host, &json!({ "point": [-24.0, 0.0, 24.0] }));
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
     }
 }
 
-// spec BOT-4.8: a walk to a chasm as wide as the graph leaps jumps it from the place at its
+// spec NAV-3.4: a walk to a chasm as wide as the graph leaps jumps it from the place at its
 // edge, not before it, and clears it, in each game
 #[test]
 fn a_wide_chasm_is_leapt_from_its_edge() {
@@ -2767,7 +2626,7 @@ fn a_wide_chasm_is_leapt_from_its_edge() {
     }
 }
 
-// spec BOT-4.8: a walker carried sideways as it jumps, 150 a second across a gap to a floor 64 wide
+// spec NAV-3.3: a walker carried sideways as it jumps, 150 a second across a gap to a floor 64 wide
 // or 320 up to a ledge 32 wide over a pit, takes the drift off in the air and lands on it, in each
 // game
 #[test]
@@ -2799,7 +2658,7 @@ fn a_jump_with_a_drift_lands_on_its_place() {
     }
 }
 
-// spec BOT-4.8: a walker on a floor 48 long with a pit behind it, too slow for the chasm before it,
+// spec NAV-3.7: a walker on a floor 48 long with a pit behind it, too slow for the chasm before it,
 // does not go back off the floor to run up: it runs up from where the floor ends, in each game
 #[test]
 fn a_run_up_keeps_to_the_floor_behind() {
@@ -2816,7 +2675,7 @@ fn a_run_up_keeps_to_the_floor_behind() {
     }
 }
 
-// spec BOT-4.8: a walker going to a point off the end of a beam as wide as a place's footing
+// spec NAV-3.2: a walker going to a point off the end of a beam as wide as a place's footing
 // keeps to the line of the route along it and crosses it without falling, in each game
 #[test]
 fn a_narrow_beam_is_walked_along_its_line() {
@@ -2833,7 +2692,7 @@ fn a_narrow_beam_is_walked_along_its_line() {
     }
 }
 
-// spec BOT-4.13, BOT-4.14, BOT-4.15: a walker that climbs out of water on to a bank 32 wide lands
+// spec NAV-3.4: a walker that climbs out of water on to a bank 32 wide lands
 // on a ledge across a gap at its first jump, straight ahead or on a slant, where its speed would
 // carry it off the bank on its way back to run up, and where it strikes the ledge's side, in each
 // game
@@ -2862,7 +2721,7 @@ fn a_ledge_across_a_gap_from_a_bank_is_leapt_at_once() {
     }
 }
 
-// spec BOT-4.8: a walker that leaps at a full run on to a strip as wide as a player comes down on
+// spec NAV-3.3: a walker that leaps at a full run on to a strip as wide as a player comes down on
 // it and not over it, and walks on along it, in each game
 #[test]
 fn a_leap_comes_down_on_a_short_floor() {
@@ -2879,7 +2738,7 @@ fn a_leap_comes_down_on_a_short_floor() {
     }
 }
 
-// spec BOT-4.8: a walker jumps for a ledge only where the graph's move climbs more than a step:
+// spec NAV-3.4: a walker jumps for a ledge only where the graph's move climbs more than a step:
 // up a ramp, where a place ahead is more than a step above it, it runs on the slope, in each game
 #[test]
 fn a_ramp_is_run_up_not_jumped() {
@@ -2904,7 +2763,7 @@ fn a_ramp_is_run_up_not_jumped() {
     }
 }
 
-// spec BOT-4.8: a walker that leaps from a beam's side to the far floor and lands past the
+// spec NAV-3.5: a walker that leaps from a beam's side to the far floor and lands past the
 // leap's place walks on, rather than turning back for the place into the pit, in each game
 #[test]
 fn a_leap_landed_past_its_place_walks_on() {
@@ -2921,50 +2780,17 @@ fn a_leap_landed_past_its_place_walks_on() {
     }
 }
 
-/// The highest ledge the graph takes a jump to reach in `game` (`playable::JUMP`,
-/// `playable::QW_JUMP`).
-const fn highest_jump(game: GameKind) -> f32 {
-    match game {
-        GameKind::QuakeWorld => QW_JUMP,
-        GameKind::Quake | GameKind::Hexen2 => JUMP,
-    }
-}
-
-// spec BOT-4.8: a walk climbs a ledge as high as the graph takes a jump to reach with a jump,
-// and has no route onto one a unit higher, in each game
+// spec AGPLAY-4.33: a walk climbs a ledge 40 high with a jump; spec AGPLAY-4.35: and has no route
+// onto one 56 high, in each game
 #[test]
 fn a_walk_jumps_onto_the_highest_ledge() {
     for spec in COURSES {
         let game = spec.game;
-        let highest = highest_jump(game);
-        for (height, end) in [(highest, "arrived"), (highest + 1.0, "no_route")] {
-            let mut host = on_map(spec, "ledged", &ledged(f64::from(height)));
+        for (height, end) in [(40.0, "arrived"), (56.0, "no_route")] {
+            let mut host = on_map(spec, "ledged", &ledged(height));
             let point = json!({ "point": [200.0, 0.0, height + 24.0] });
             let (ended, _) = walked(&mut host, &point);
             assert_eq!(ended["end"], end, "{game:?}, {height} high: {ended}");
-        }
-    }
-}
-
-// No spec statement: L-77, a player running into a ledge with jump held gets onto one as high as
-// the graph takes a jump to reach, and not onto one a unit higher, in each game: the measure of
-// `playable::QW_JUMP` for QuakeWorld's own `JumpButton`
-#[test]
-fn a_jump_reaches_the_graphs_jump_and_no_higher() {
-    for spec in COURSES {
-        let game = spec.game;
-        let highest = highest_jump(game);
-        for (height, onto) in [(highest, true), (highest + 1.0, false)] {
-            let mut host = on_map(spec, "ledged", &ledged(f64::from(height)));
-            let at = json!({ "origin": [-40.0, 0.0, 24.0], "angles": [0, 0, 0] });
-            host.call("player/spawn_at", &at);
-            host.call("advance", &json!({ "frames": SENDS }));
-            host.call("input", &json!({ "buttons": ["forward"] }));
-            host.call("advance", &json!({ "frames": 5 }));
-            host.call("input", &json!({ "buttons": ["forward", "jump"] }));
-            host.call("advance", &json!({ "frames": 150 }));
-            let [x, _, _] = host.origin();
-            assert_eq!(x > 0.0, onto, "{game:?}: a ledge {height} high");
         }
     }
 }
@@ -3025,7 +2851,7 @@ fn on_map_with(spec: HostSpec, map: &MapFile, settings: &[(&str, f32)]) -> Host 
     host
 }
 
-// spec BOT-2.40, BOT-4.16, BOT-4.17, BOT-4.18: a walker leaps a gap and comes down on a floor 64 long
+// spec NAV-2.4, NAV-3.4: a walker leaps a gap and comes down on a floor 64 long
 // past it, or on one that goes on, 40 up or level, at a gravity of 100 and 50 and with a run of 200.
 // So it does over a gap a leap clears at a gravity of 1600, and it has no route across a wider one
 // there, in each game
@@ -3059,7 +2885,7 @@ fn a_leap_follows_the_games_gravity_and_speed() {
     }
 }
 
-// spec BOT-2.45: a train that comes to a corner with a `wait` below 0 stays there as solid as a
+// spec NAV-3.4: a train that comes to a corner with a `wait` below 0 stays there as solid as a
 // ledge: its deck, a jump above the floor, is jumped onto, not walked into, in each game
 #[test]
 fn a_walk_jumps_onto_a_train_parked_for_good() {

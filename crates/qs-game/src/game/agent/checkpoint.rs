@@ -8,17 +8,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use qs_bots::{BotMinds, Walk};
+use qs_bots::{BotMinds, Mind};
 use qs_bridge::{ErrorCode, Id, PlayerButton, RpcError};
 use qs_client::Client;
 use qs_sim::World;
 use qs_sim::input::Input;
 use serde_json::{Value, json};
 
-use super::super::{Game, Reason, Server, State};
 use super::until::Heard;
 use super::view::Visited;
 use super::{Told, Waiting, digest, refused};
+use crate::game::{Game, Reason, Server, State};
 use crate::load::Rand;
 use crate::seats::{LocalPlayer, Seat};
 
@@ -80,7 +80,7 @@ impl PlayerSide for Client {
 pub(super) struct Checkpoint {
     world: World,
     held: BTreeSet<PlayerButton>,
-    /// The cubes visited on the level (AGPLAY-5.3).
+    /// The cubes visited on the level (AGPLAY-5.13).
     visited: Visited,
     /// The edicts listed on the level (AGPLAY-4.13).
     listed: BTreeSet<usize>,
@@ -88,6 +88,8 @@ pub(super) struct Checkpoint {
     heard: BTreeMap<usize, Heard>,
     /// How much of what was heard the digests had given (AGPLAY-2.17).
     told: Told,
+    /// The mind that plays the player (AGPLAY-4.33, AGPLAY-6.4).
+    mind: Option<Mind>,
     bots: BotMinds,
     local_players: Vec<LocalPlayer>,
     player: PlayerCopy,
@@ -149,7 +151,7 @@ impl Game {
     /// advance running.
     fn require_copyable(&self) -> Result<(), RpcError> {
         self.require_level()?;
-        if self.agent.advance.is_some() || self.agent.routing.is_some() {
+        if self.agent.advance.is_some() || self.agent.asked_walk.is_some() {
             return Err(refused("an advance or a walk is running"));
         }
         Ok(())
@@ -168,7 +170,7 @@ impl Game {
     }
 
     /// `checkpoint` (AGPLAY-3.5): the copy is made once the client has read the frame.
-    pub(in super::super) fn ask_checkpoint(
+    pub(in crate::game) fn ask_checkpoint(
         &mut self,
         id: &Id,
         params: &Value,
@@ -186,11 +188,7 @@ impl Game {
     }
 
     /// `restore` (AGPLAY-3.6): the copy is put back once the client has read the frame.
-    pub(in super::super) fn ask_restore(
-        &mut self,
-        id: &Id,
-        params: &Value,
-    ) -> Result<(), RpcError> {
+    pub(in crate::game) fn ask_restore(&mut self, id: &Id, params: &Value) -> Result<(), RpcError> {
         self.require_copyable()?;
         let name = name_param(params)?;
         let pending = self.agent.waiting.iter().any(
@@ -235,6 +233,7 @@ impl Game {
             listed: self.agent.listed.clone(),
             heard: self.agent.heard.clone(),
             told: self.agent.told,
+            mind: self.agent.mind.clone(),
             bots: self.bots.minds(),
             local_players: self.local_players.clone(),
             player: side.copy(),
@@ -299,8 +298,8 @@ impl Game {
         self.agent.listed = checkpoint.listed.clone();
         self.agent.heard = checkpoint.heard.clone();
         self.agent.told = checkpoint.told;
-        self.agent.avoided.clear();
-        self.agent.walked = Walk::default();
+        self.agent.mind.clone_from(&checkpoint.mind);
+        self.agent.steers = None;
         self.agent.turn = None;
         self.bots.set_minds(checkpoint.bots.clone());
         self.local_players = checkpoint.local_players.clone();

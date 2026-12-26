@@ -3755,7 +3755,7 @@ dependencies = [
  "qs-bsp",
  "qs-map",
  "qs-map-bsp",
- "qs-map-gen",
+ "qs-nav",
  "qs-sim",
  "qs-units",
 ]
@@ -3908,6 +3908,7 @@ dependencies = [
  "qs-map-bsp",
  "qs-map-gen",
  "qs-mdl",
+ "qs-nav",
  "qs-paths",
  "qs-render",
  "qs-sim",
@@ -3993,6 +3994,7 @@ name = "qs-map-edit"
 version = "2026.12.1"
 dependencies = [
  "image",
+ "proptest",
  "qs-bsp",
  "qs-commands",
  "qs-diff",
@@ -4013,13 +4015,9 @@ dependencies = [
 name = "qs-map-gen"
 version = "2026.12.1"
 dependencies = [
- "qs-bsp",
  "qs-map",
- "qs-map-bsp",
  "qs-sim",
  "qs-units",
- "schemars",
- "serde",
 ]
 
 [[package]]
@@ -4087,6 +4085,19 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+]
+
+[[package]]
+name = "qs-nav"
+version = "2026.12.1"
+dependencies = [
+ "qc-progs",
+ "qc-vm",
+ "qs-bsp",
+ "qs-map",
+ "qs-map-bsp",
+ "qs-sim",
+ "qs-units",
 ]
 
 [[package]]
@@ -4213,6 +4224,7 @@ dependencies = [
  "qs-map-light",
  "qs-map-vis",
  "qs-mdl",
+ "qs-nav",
  "qs-pak",
  "qs-paths",
  "qs-render",
@@ -6563,6 +6575,7 @@ dependencies = [
  "qs-map-vis",
  "qs-mdl",
  "qs-models",
+ "qs-nav",
  "qs-pak",
  "qs-paths",
  "qs-render",

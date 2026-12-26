@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quakecstudio.com/spec/bridge-schema/find_exit.params.json",
+  "title": "find_exit request params (AGPLAY-6.1)",
+  "type": "object",
+  "properties": {
+    "frames": {
+      "description": "The most host frames that run (AGPLAY-6.1)",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 720
+    }
+  }
+}

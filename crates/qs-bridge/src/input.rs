@@ -137,22 +137,11 @@ pub enum Place {
         point: [f32; 3],
     },
     /// An edict: its box, `absmin` to `absmax`, for `near`; where a player stands on it for
-    /// `goto` (AGPLAY-4.31).
+    /// `goto` (AGPLAY-4.34).
     Edict {
         /// Its number.
         edict: usize,
     },
-}
-
-/// Whether a walk's route may go through slime and lava (AGPLAY-4.29): `goto`'s `wading`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Wading {
-    /// Through them where no dry way is shorter by far, as a bot goes.
-    #[default]
-    Through,
-    /// Keeping out of them: a place only through them has no route.
-    Dry,
 }
 
 /// How closely the digest's view lists the places in sight (AGPLAY-5.9): `state`'s `look`.

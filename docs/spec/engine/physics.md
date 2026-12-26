@@ -86,6 +86,12 @@ Doors, platforms and trains are `SOLID_BSP` with `MOVETYPE_PUSH`. Their clock is
   `SOLID_NOT` entity, else `MOVE_NORMAL`, ignoring itself. Its `origin` becomes the trace's end,
   it is linked touching triggers, and when the trace names an entity the two touch (PHYS-6.1).
   `velocity` is not changed.
+- **PHYS-3.7** Not id's: a pusher whose model is no brush model keeps the `solid` that it had when it
+  pushes something, in each of the three games (PHYS-3.4, QW-6.4, H2-12.5). id's makes it `SOLID_BSP`,
+  and the next trace against it stops the engine with `MOVETYPE_PUSH with a non bsp model` (WORLD-1.4).
+  id's own `end` has such a pusher, the ball of its `misc_teleporttrain`, which is `SOLID_NOT`.
+  QuakeSpasm puts the `solid` back too (`Quake/sv_phys.c`, `SV_PushMove`, at the commit in
+  `docs/porting.md`).
 
 ## PHYS-4 Toss, bounce and fly
 

@@ -3,7 +3,7 @@
 //! The bridge client (BRIDGE-1 to BRIDGE-7): requests framed and numbered, each answered by
 //! the response with its id; the host's events kept, in order, as they come between them; and
 //! one method per command, refused before it is sent when the host's capabilities leave it
-//! out (BRIDGE-2.20).
+//! out (BRIDGE-2.24).
 
 use qc_edict::EdictNumber;
 use std::collections::{BTreeMap, VecDeque};
@@ -18,7 +18,7 @@ use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::{GenericFilePath, Stream, ToFsName as _};
 use qs_bridge::{
     Applied, BRIDGE_PROTOCOL_VERSION, BreakpointId, ErrorCode, Foes, Id, Look, Message, Place,
-    PlayerInput, Until, Wading, is_flagged, read_frame, write_frame,
+    PlayerInput, Until, is_flagged, read_frame, write_frame,
 };
 use serde_json::{Value, json};
 
@@ -45,7 +45,7 @@ pub enum ClientError {
         /// Its message, for the person.
         message: String,
     },
-    /// The host's capabilities leave the command out (BRIDGE-2.20).
+    /// The host's capabilities leave the command out (BRIDGE-2.24).
     Unsupported(String),
     /// No answer came within the time given.
     Timeout,
@@ -155,14 +155,13 @@ const PUMP_WAIT: Duration = Duration::from_millis(1);
 /// How long [`Client::request`] waits for its response.
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 
-/// The requests whose answer waits for the bots' graph of the level's map to be made
-/// (AGPLAY-5.1).
-const MAKE_GRAPH: [&str; 3] = ["state", "restore", "goto"];
+/// The requests that find the player's way: the first of them on a level cuts it into its areas,
+/// and the frames of the last two try moves in copies of the game (AGPLAY-6.5).
+const FIND_WAYS: [&str; 3] = ["state", "goto", "find_exit"];
 
-/// How many times [`ANSWER_WITHIN`] a request of [`MAKE_GRAPH`] waits (AGPLAY-5.1): ten
-/// minutes. The graph's search stops at 4,000,000 places and states, which r1m1 reached in 180
-/// seconds of a release build before its places shared one lattice; a debug build is slower.
-const GRAPH_WAITS: u32 = 20;
+/// How many times [`ANSWER_WITHIN`] a request of [`FIND_WAYS`] waits, `AGPLAY_WAYS_WAIT`: ten
+/// minutes, as a debug build is many times slower than a release build (AGPLAY-6.5).
+const WAYS_WAIT: u32 = 20;
 
 /// The entity an edit or a removal names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -366,12 +365,11 @@ impl Client {
         }
     }
 
-    /// How long it waits for the answer to `method`: [`GRAPH_WAITS`] times as long for a request
-    /// that may make the bots' graph (AGPLAY-5.1).
+    /// How long it waits for the answer to `method` (AGPLAY-6.5).
     #[must_use]
     pub fn waits_for(&self, method: &str) -> Duration {
-        if MAKE_GRAPH.contains(&method) {
-            self.answer_within.saturating_mul(GRAPH_WAITS)
+        if FIND_WAYS.contains(&method) {
+            self.answer_within.saturating_mul(WAYS_WAIT)
         } else {
             self.answer_within
         }
@@ -416,7 +414,7 @@ impl Client {
         Ok(result)
     }
 
-    /// Whether the host offers `method` (BRIDGE-2.20): every command a capability does not
+    /// Whether the host offers `method` (BRIDGE-2.24): every command a capability does not
     /// flag, and each flagged one the host said it has.
     #[must_use]
     pub fn offers(&self, method: &str) -> bool {
@@ -926,9 +924,9 @@ impl Client {
         self.request("restore", json!({ "name": name }))
     }
 
-    /// `goto` (AGPLAY-4): the player walked along the bots' route to `to`, wading as `wading` lets
-    /// it and meeting foes as `foes` says, for at most `frames` host frames, the host's own most
-    /// when `None`; the frames run, how the walk ended, the server's time and the state digest.
+    /// `goto` (AGPLAY-4): the player walked to `to` as a bot walks, meeting foes as `foes` says,
+    /// for at most `frames` host frames, the host's own most when `None`; the frames run, how the
+    /// walk ended, the server's time and the state digest.
     ///
     /// # Errors
     ///
@@ -937,19 +935,12 @@ impl Client {
         &mut self,
         to: Place,
         frames: Option<u32>,
-        wading: Wading,
         foes: Foes,
     ) -> Result<Value, ClientError> {
         let mut params = serde_json::to_value(to).map_err(|_| ClientError::Unreadable("to"))?;
         if let Some(object) = params.as_object_mut() {
             if let Some(frames) = frames {
                 object.insert("frames".to_owned(), json!(frames));
-            }
-            match wading {
-                Wading::Through => {}
-                Wading::Dry => {
-                    object.insert("wading".to_owned(), json!(wading));
-                }
             }
             match foes {
                 Foes::Stop => {}
@@ -959,6 +950,18 @@ impl Client {
             }
         }
         self.request("goto", params)
+    }
+
+    /// `find_exit` (AGPLAY-6): the player played by a bot's mind that looks for the level's exit,
+    /// for at most `frames` host frames, the host's own most when `None`; the frames run, how it
+    /// ended, the server's time and the state digest.
+    ///
+    /// # Errors
+    ///
+    /// The request's [`ClientError`].
+    pub fn find_exit(&mut self, frames: Option<u32>) -> Result<Value, ClientError> {
+        let params = frames.map_or_else(|| json!({}), |frames| json!({ "frames": frames }));
+        self.request("find_exit", params)
     }
 
     /// `state` (AGPLAY-2.1): the state digest, the entities within `radius` of the player, the

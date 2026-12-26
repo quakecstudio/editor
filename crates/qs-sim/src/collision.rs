@@ -168,6 +168,16 @@ pub struct Body {
     pub spawnflags: f32,
 }
 
+/// What tells of most entities that a move or a touch does not concern them, which the world reads of
+/// every one that is near.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outline {
+    /// `solid`.
+    pub solid: Solid,
+    /// `absmin` and `absmax`: its box in the world.
+    pub abs: Bounds,
+}
+
 /// The server the world queries: its entities, and the touch of a trigger.
 pub trait Host {
     /// The world's collision state.
@@ -176,6 +186,13 @@ pub trait Host {
     fn collision_mut(&mut self) -> &mut Collision;
     /// Entity `n`, or `None` past the last edict.
     fn body(&self, n: usize) -> Option<Body>;
+    /// The outline of entity `n`, or `None` past the last edict.
+    fn outline(&self, n: usize) -> Option<Outline> {
+        self.body(n).map(|body| Outline {
+            solid: body.solid,
+            abs: body.abs,
+        })
+    }
     /// Entity `n`'s classname, which Hexen II's errors name (H2-11.4).
     fn classname(&self, n: usize) -> String;
     /// Sets entity `n`'s `absmin` and `absmax` to the corners of `abs` (WORLD-6.2).

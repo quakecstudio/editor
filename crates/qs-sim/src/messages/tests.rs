@@ -276,6 +276,39 @@ fn a_frame_sends_the_datagram_then_the_reliable_message() {
     assert_eq!(rest.len(), 12, "the last frame's particle is gone");
 }
 
+// spec NAV-3.6: a copy to try moves in sends no datagrams, and the game in it goes on as in the one
+// it was copied from
+#[test]
+fn a_copy_to_try_moves_in_sends_no_datagram() {
+    let mut run = framed(
+        "particle('1 2 3', '0 0 1', 7, 2);",
+        "self.fixangle = 1; self.angles_y = self.angles_y + 10;",
+    );
+    run.packets();
+    let mut copy = Running {
+        world: run.world.copy_to_try(),
+        progs: run.progs.clone(),
+    };
+    for _ in 0..3 {
+        run.frames(1, 0.1).unwrap();
+        copy.frames(1, 0.1).unwrap();
+        assert_eq!(run.packets().len(), 1);
+        assert_eq!(copy.packets(), Vec::<Vec<u8>>::new());
+    }
+    let progs = Progs::read(&run.progs).unwrap();
+    // The one who plays the copy turns at once, as no client is told to (BOT-1.10).
+    let fields = |run: &Running| {
+        let mut fields = run.world.edict_fields(&progs, 1).unwrap();
+        fields.retain(|field| field.name != "v_angle");
+        format!("{fields:?}")
+    };
+    assert_eq!(fields(&copy), fields(&run));
+    assert_eq!(
+        copy.world.edict_field(&progs, 1, "v_angle"),
+        copy.world.edict_field(&progs, 1, "angles")
+    );
+}
+
 // spec RRE-1.9: with a localization loaded, bprint's text is its localized format with the
 // placeholders filled, and WriteString writes its string localized
 // spec RRE-1.6: with none, the text and the string are written as they are; the file is the

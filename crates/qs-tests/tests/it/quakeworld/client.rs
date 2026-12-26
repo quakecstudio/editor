@@ -17,12 +17,14 @@ use qs_client::{
     Client, Event, MissionPacks, ModelInfo, Models, QuakeWorldSettings, Random, Stage,
 };
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
+use qs_nav::{Areas, Move, MovingThings, Outcome, Scene, Travel};
 use qs_sim::quakeworld_client::Collision;
 use qs_sim::{ClientId, Files, LoadOptions, MemoryFiles, NetAdr, QcValue, UserCmd, World};
 
 use super::server::{
     TIC, checked_models, compiled, quake_world, read, settled, source, two_players,
 };
+use crate::navigation::{over, room};
 use crate::play_from_here::map;
 
 /// Models that are all there, each a brush model: the test reads no install.
@@ -607,4 +609,44 @@ fn a_recorded_demo_plays_back_the_server() {
             "{played:?} against {recorded:?}"
         );
     }
+}
+
+// spec NAV-3.4: a QuakeWorld bot leaps over a pit too, though QuakeWorld has it in the air in the frame
+// that it runs over the edge
+#[test]
+fn a_bot_leaps_over_a_pit() {
+    let bsp_bytes = room(&[([160.0, 512.0], 0.0)]);
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let bytes = quake_world(&source(
+        "",
+        ".float gravity, maxspeed;\n\
+         void() info_player_start = {};\n\
+         void() PutClientInServer = {\n\
+             self.solid = 3; self.movetype = 3; self.health = 100;\n\
+             self.gravity = 1; self.maxspeed = 320;\n\
+             setsize(self, '-16 -16 -24', '16 16 32');\n\
+             setorigin(self, '-400 0 24');\n\
+         };",
+    ));
+    let progs = read(&bytes);
+    let mut world = two_players(&progs, &bsp);
+    let bot = world
+        .add_bot(&progs, qs_sim::BotSkill::from_setting(1.0), None)
+        .unwrap()
+        .unwrap();
+    for _ in 0..72 {
+        world.frame(&progs, TIC).unwrap();
+    }
+    let areas = Areas::of(&bsp).unwrap();
+    let things = MovingThings::default();
+    let scene = Scene {
+        areas: &areas,
+        things: &things,
+        world: &world,
+        progs: &progs,
+    };
+    let mut leaps = over(&areas.moves(&world.motion()), Travel::Leap);
+    leaps.retain(|leap| leap.end.z() > 0.0);
+    let made = |leap: &Move| matches!(leap.tried(&scene, bot), Outcome::Made(_));
+    assert!(leaps.iter().any(made), "{leaps:?}");
 }
