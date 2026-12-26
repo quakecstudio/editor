@@ -345,9 +345,11 @@ impl Mind {
     }
 
     /// The game has begun the level that it is in again, as id's does in single player when the
-    /// player dies: what it knows of the level holds, and each foe is alive again (BOT-4.30).
+    /// player dies: what it knows of the level holds, each foe is alive again (BOT-4.30), and what it
+    /// had and was doing is gone.
     pub fn level_begins_again(&mut self) {
         self.hunt.level_begins_again();
+        self.begins_elsewhere();
     }
 
     /// Whether it has found no way on from where it is: no way out of the level that it is to
@@ -508,14 +510,19 @@ impl Mind {
         self.fight.forget();
     }
 
-    /// A dead bot's move (BOT-3.3): fire released, then pressed, in turn.
-    fn respawn(&mut self, me: &Body) -> UserCmd {
-        self.pressed = !self.pressed;
+    /// It dies, and what it knows of its level has it begin again elsewhere too.
+    fn begins_elsewhere(&mut self) {
         self.has_no_way_on = false;
         self.dies();
         if let Some(navigator) = &mut self.navigator {
             navigator.dies();
         }
+    }
+
+    /// A dead bot's move (BOT-3.3): fire released, then pressed, in turn.
+    fn respawn(&mut self, me: &Body) -> UserCmd {
+        self.pressed = !self.pressed;
+        self.begins_elsewhere();
         UserCmd {
             angles: me.v_angle,
             buttons: if self.pressed { ATTACK } else { 0 },
@@ -958,4 +965,25 @@ pub(crate) fn in_sight(me: &Body, body: &Body) -> Option<(Vec3, Vec3)> {
     }
     let [_, yaw] = angles_to(from, to);
     (angle_between(me.v_angle[1], yaw).abs() <= SIGHT_CONE).then_some((from, to))
+}
+
+#[cfg(test)]
+mod tests {
+    use qs_sim::ClientId;
+
+    use super::{BotSkill, Goal, Mind};
+
+    // spec NAV-6.12, BOT-12.6: a player whose level begins again has left off what it was doing, and is
+    // no longer without a way on
+    #[test]
+    fn a_player_begins_its_level_again_with_nothing_in_hand() {
+        let mut mind = Mind::new(ClientId::FIRST, BotSkill::Normal, 1);
+        (mind.has_no_way_on, mind.is_done, mind.chosen_at) = (true, true, 3.0);
+        mind.level_begins_again();
+        assert!(!mind.has_no_way_on() && !mind.is_done);
+        assert_eq!(
+            (mind.goal, mind.chosen_at),
+            (Goal::LookAbout, f64::NEG_INFINITY)
+        );
+    }
 }

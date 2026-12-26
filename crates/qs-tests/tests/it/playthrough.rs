@@ -15,6 +15,7 @@ use qs_bots::{Ending, Playthrough, Seen};
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile};
 use qs_sim::{EdictNumber, LoadOptions, MapPlace, World};
+use qs_units::Vec3;
 
 use crate::navigation::{GAME, compiled, cuboid, put, room_map, shut_room};
 use crate::shape_stairs::progs_of;
@@ -104,10 +105,12 @@ fn a_level_is_played_to_its_exit() {
 }
 
 /// [`GAME`] with id's lava, which takes 10 times the player's `waterlevel` every fifth of a second
-/// (`client.qc`, `WaterMove`), a trigger that takes 30 once, and a monster that kills at any distance.
+/// (`client.qc`, `WaterMove`), a trigger that takes 30 once, a monster that kills at any distance, and
+/// others that a test says more of.
 fn game_that_harms() -> String {
     let idle = "void() PlayerPostThink = {};";
-    assert!(GAME.contains(idle));
+    let moves = "void() PlayerPreThink = {";
+    assert!(GAME.contains(idle) && GAME.contains(moves));
     let burns = ".float burns_at;
 void(entity who, float much) harms = {
     if (who.flags & 64) return;
@@ -117,11 +120,35 @@ void() PlayerPostThink = {
     if (self.watertype != -5 || !self.waterlevel || time < self.burns_at) return;
     self.burns_at = time + 0.2;
     harms(self, 10 * self.waterlevel);
-};";
+};
+.float air_finished;
+void(string s) localcmd = #46;
+void(string s) objerror = #11;";
     format!(
         "{}
+void() PlayerPreThink = {{
+    if (self.waterlevel == 3 && self.air_finished < time) harms(self, 1000);
+    swims_or_jumps();
+}};
 void() burns_once = {{ self.touch = does_nothing; harms(other, 30); }};
 void() trigger_burn = {{ becomes_trigger(burns_once); }};
+void() burns_all = {{ self.touch = does_nothing; other.health = other.health - 30; }};
+void() trigger_burn_all = {{ becomes_trigger(burns_all); }};
+void() asks_again = {{ localcmd(\"restart\\n\"); }};
+void() trigger_again = {{ becomes_trigger(asks_again); }};
+void() stops = {{ objerror(\"nowhere\"); }};
+void() trigger_stops = {{ becomes_trigger(stops); }};
+void() kills_early = {{ if (time < 2) harms(other, 1000); }};
+void() trigger_early = {{ becomes_trigger(kills_early); }};
+void() robs_early = {{ if (time < 8) if (other.has_key) harms(other, 1000); }};
+void() trigger_robber = {{ becomes_trigger(robs_early); }};
+void() hisses = {{ harms(find(world, classname, \"player\"), 1000); self.nextthink = time + 0.1; }};
+void() still_grenade = {{
+    self.solid = 2;
+    setsize(self, '-4 -4 -4', '4 4 4');
+    self.think = hisses;
+    self.nextthink = time + 0.5;
+}};
 void() kills_all = {{
     local entity who;
     who = find(world, classname, \"player\");
@@ -130,6 +157,7 @@ void() kills_all = {{
 }};
 void() monster_killer = {{ self.flags = 32; self.think = kills_all; self.nextthink = time + 1; }};",
         GAME.replace(idle, burns)
+            .replace(moves, "void() swims_or_jumps = {")
     )
 }
 
@@ -155,17 +183,93 @@ fn put_lava(map: &mut MapFile, top: f64) {
 // trigger as well
 #[test]
 fn a_foe_does_not_kill_the_player() {
+    for foe in [b"monster_killer".as_slice(), b"still_grenade"] {
+        let mut map = long_room(&[([0.0, 512.0], 0.0)]);
+        put_at(&mut map, foe, b"300 100 24");
+        put(
+            &mut map,
+            b"trigger_burn",
+            [-500.0, -127.0, 0.0],
+            [400.0, 127.0, 250.0],
+        );
+        let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+        assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+        assert_eq!(found.traps, []);
+    }
+}
+
+// spec BOT-12.11: that a player drowns is not counted, as it does not come up for air
+#[test]
+fn a_player_does_not_drown() {
     let mut map = long_room(&[([0.0, 512.0], 0.0)]);
-    put_at(&mut map, b"monster_killer", b"300 100 24");
+    let water = cuboid([-512.0, -128.0, 0.0], [512.0, 128.0, 200.0], "*water1");
+    put_in_world(&mut map, water);
+    let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+}
+
+// spec BOT-12.6: a player that dies with a key begins again without it, takes it once more and leaves by
+// the door that it opens
+#[test]
+fn a_player_that_dies_takes_its_key_again() {
+    let mut map = long_room(&[([0.0, 512.0], 0.0)]);
     put(
         &mut map,
-        b"trigger_burn",
-        [-500.0, -127.0, 0.0],
-        [400.0, 127.0, 250.0],
+        b"func_locked",
+        [-200.0, -127.0, 0.0],
+        [-184.0, 127.0, 200.0],
+    );
+    put(
+        &mut map,
+        b"trigger_robber",
+        [-280.0, -127.0, 0.0],
+        [-270.0, 127.0, 250.0],
+    );
+    begin_at(&mut map, b"-320 -90 24");
+    put_key(&mut map, b"-480 90 25");
+    let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+    assert_eq!(found.ending, Ending::Left, "{found:?}");
+    // It died once, and was not stuck at the door as well.
+    assert_eq!(found.traps.len(), 1, "{found:?}");
+}
+
+// spec BOT-12.8: a place on the way that killed a player once does not hide the pit beside the way
+#[test]
+fn a_death_on_the_way_hides_no_pit() {
+    let mut map = pit_room();
+    put(
+        &mut map,
+        b"trigger_early",
+        [-460.0, -127.0, 0.0],
+        [-450.0, 127.0, 250.0],
     );
     let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
     assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
-    assert_eq!(found.traps, []);
+    let is_pit = |at: &&Vec3| at.z() < -100.0;
+    assert_eq!(found.traps.iter().filter(is_pit).count(), 1, "{found:?}");
+    assert_eq!(found.traps.len(), 2, "{found:?}");
+}
+
+// spec BOT-12.6, BOT-12.8: a pit where the game asks for its level again is a trap. One where the game
+// stops has not been settled, and does not stop the check
+#[test]
+fn a_pit_that_begins_the_level_again_is_a_trap() {
+    for (class, seen, traps) in [
+        (b"trigger_again".as_slice(), Seen::All, 1),
+        (b"trigger_stops", Seen::Part, 0),
+    ] {
+        let mut map = pit_room();
+        put_lift(&mut map, [2.0, 130.0]);
+        put(
+            &mut map,
+            class,
+            [1.0, -127.0, -200.0],
+            [511.0, 127.0, -100.0],
+        );
+        let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+        assert_eq!((found.ending, found.seen), (Ending::Left, seen));
+        assert_eq!(found.traps.len(), traps, "{found:?}");
+    }
 }
 
 // spec BOT-12.10, BOT-12.11: a level whose way out is behind nothing but lava cannot be finished: the
@@ -201,13 +305,19 @@ fn a_level_across_a_deadly_trigger_cannot_be_finished() {
 // take 30 each, and dies at the fourth
 #[test]
 fn harm_adds_up_until_the_player_dies() {
-    for (burns, ending) in [(3, Ending::Left), (4, Ending::NoWayOut)] {
+    for (class, burns, ending) in [
+        (b"trigger_burn".as_slice(), 3, Ending::Left),
+        (b"trigger_burn", 4, Ending::NoWayOut),
+        // One that does not ask whether the player is in `god`.
+        (b"trigger_burn_all", 3, Ending::Left),
+        (b"trigger_burn_all", 4, Ending::NoWayOut),
+    ] {
         let mut map = long_room(&[([0.0, 512.0], 0.0)]);
         for at in 0..burns {
             let west = 60.0f64.mul_add(f64::from(at), -300.0);
             put(
                 &mut map,
-                b"trigger_burn",
+                class,
                 [west, -127.0, 0.0],
                 [west + 8.0, 127.0, 250.0],
             );

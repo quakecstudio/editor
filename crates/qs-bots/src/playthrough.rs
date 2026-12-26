@@ -37,6 +37,8 @@ const SAME_TRAP: f32 = 32.0;
 /// How near a trigger is, in units, that a player may touch in the next frame: `sv_maxvelocity`'s 2000 a
 /// second go 28 in it.
 const NEXT_FRAME: f32 = 28.0;
+/// How long, in seconds, a player has air under water, as id's `WaterMove` (`client.qc`) has it.
+const BREATH: f64 = 12.0;
 /// How often a player may die, or go out of the level by chance, and begin again.
 const MOST_LIVES: u8 = 10;
 
@@ -58,16 +60,6 @@ pub enum Seen {
     All,
     /// A part, as the time was over or the player went out by chance.
     Part,
-}
-
-impl Seen {
-    /// What two parts of the check have settled together.
-    const fn and(self, other: Self) -> Self {
-        match self {
-            Self::All => other,
-            Self::Part => Self::Part,
-        }
-    }
 }
 
 /// Why a level was not played.
@@ -146,11 +138,14 @@ impl Playthrough {
         let mut missing = run.missing(&play, sought);
         let mut seen = match ending {
             Ending::OutOfTime => Seen::Part,
-            Ending::NoWayOut => Seen::All,
+            Ending::NoWayOut => {
+                run.begins_again(&play);
+                Seen::All
+            }
             Ending::Left => {
                 run.goes_back();
                 if let Some(areas) = play.bots.areas() {
-                    let mut pits = Pits::beside(&run, areas);
+                    let mut pits = Pits::beside(&play, &run, areas);
                     missing.retain(|&edict| !run.may_touch(&play, &pits, edict));
                     let seen = pits.traps(&play, &run.world, &mut traps)?;
                     run.has_played(pits.seconds);
@@ -160,8 +155,8 @@ impl Playthrough {
                 }
             }
         };
-        if ending != Ending::OutOfTime && !missing.is_empty() {
-            seen = seen.and(run.comes_to(&play, &mut missing)?);
+        if seen == Seen::All && !missing.is_empty() {
+            seen = run.comes_to(&play, &mut missing)?;
         }
         if seen == Seen::Part {
             missing.clear();
@@ -207,6 +202,16 @@ enum Frame {
     Left,
     /// The level has killed the player.
     Died,
+    /// The game asks for its level again.
+    BeginsAgain,
+}
+
+/// What a frame leaves of a player that is not in `god`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Unguarded {
+    /// It is alive, with this health.
+    Alive(f32),
+    Dead,
 }
 
 /// What the player is in.
@@ -335,6 +340,10 @@ impl Run {
             }
             let is_over = match self.frame(play)? {
                 Frame::Left => return Ok(Ending::Left),
+                Frame::BeginsAgain => {
+                    self.begins_again(play);
+                    continue;
+                }
                 Frame::Died => {
                     lives = lives.saturating_sub(1);
                     lives == 0
@@ -373,6 +382,7 @@ impl Run {
                 return Ok(Seen::All);
             }
             match frame {
+                Frame::BeginsAgain => {}
                 Frame::Left => {
                     left_by_chance = left_by_chance.saturating_add(1);
                     if left_by_chance == MOST_LIVES {
@@ -408,9 +418,9 @@ impl Run {
         if let Some(command) = command {
             self.world.set_command(id, command);
         }
-        let harm = match meets {
-            Meets::Harmful => self.harm(play)?,
-            Meets::Nothing => 0.0,
+        let unguarded = match meets {
+            Meets::Harmful => Some(self.unguarded(play)?),
+            Meets::Nothing => None,
         };
         self.world.frame(progs, FRAME).map_err(PlayError::World)?;
         // No one reads what the game sends or sounds.
@@ -418,49 +428,62 @@ impl Run {
         drop(self.world.take_sounds());
         let asked = self.world.take_host_command();
         if let Some(HostCommand::Restart(_)) = asked {
-            self.begins_again(play);
-        } else if has_left_level(&self.world, progs, id, asked.as_ref()) {
+            return Ok(Frame::BeginsAgain);
+        }
+        if has_left_level(&self.world, progs, id, asked.as_ref()) {
             return Ok(Frame::Left);
-        } else if harm > 0.0
-            && let Some(me) = play.player(&self.world)
-        {
-            let health = me.health - harm;
-            if health <= 0.0 {
-                return Ok(Frame::Died);
+        }
+        match unguarded {
+            Some(Unguarded::Dead) => return Ok(Frame::Died),
+            Some(Unguarded::Alive(health)) => {
+                if let Some(me) = play.player(&self.world)
+                    && health < me.health
+                {
+                    self.world
+                        .set_field_value(progs, me.number, "health", &QcValue::Float(health))
+                        .map_err(PlayError::Edit)?;
+                }
             }
-            self.world
-                .set_field_value(progs, me.number, "health", &QcValue::Float(health))
-                .map_err(PlayError::Edit)?;
+            None => {}
         }
         Ok(Frame::InLevel)
     }
 
-    /// The health that the level takes from the player in the next frame, all of it when the player
-    /// dies: what the game does in a copy where the player is not in `god`, and no foe nor missile is
-    /// there (BOT-12.11).
-    fn harm(&self, play: &Play<'_>) -> Result<f32, PlayError> {
-        let Some(before) = play.player(&self.world) else {
-            return Ok(0.0);
-        };
+    /// What the next frame leaves of the player when it is not in `god`: what the game does in a copy
+    /// with no foe nor missile in it (BOT-12.11).
+    fn unguarded(&self, play: &Play<'_>) -> Result<Unguarded, PlayError> {
         let mut world = self.world.copy_to_try();
         for body in world.bodies(play.progs) {
-            let flies = match Solid::from_float(body.solid) {
-                Solid::BBox | Solid::SlideBox => !body.velocity.is_zero(),
+            // A grenade that lies still is no less a missile. What else has a box does no harm.
+            let has_box = match Solid::from_float(body.solid) {
+                Solid::BBox | Solid::SlideBox => true,
                 Solid::Not | Solid::Trigger | Solid::Bsp | Solid::Other(_) => false,
             };
-            if body.number != before.number && (flies || has_flag(&body, FL_MONSTER)) {
+            if body.number != play.id.edict() && (has_box || has_flag(&body, FL_MONSTER)) {
                 world
                     .remove_entity(play.progs, body.number)
                     .map_err(PlayError::Edit)?;
             }
         }
-        if has_flag(&before, FL_GODMODE) {
+        let me = play.player(&world);
+        if me.is_some_and(|me| has_flag(&me, FL_GODMODE)) {
             world.client_command(play.id, "god");
         }
+        // The player does not come up for air as a person does, so that it drowns says nothing of the
+        // level. A game that has no such field keeps no such time.
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "QuakeC's `time` is a float"
+        )]
+        let has_air = QcValue::Float((world.time() + BREATH) as f32);
+        match world.set_field_value(play.progs, play.id.edict(), "air_finished", &has_air) {
+            Ok(()) | Err(EditError::NoSuchField(_)) => {}
+            Err(why) => return Err(PlayError::Edit(why)),
+        }
         world.frame(play.progs, FRAME).map_err(PlayError::World)?;
-        let after = play.player(&world);
-        let alive = after.filter(|me| me.health > 0.0 && me.deadflag <= 0.0);
-        Ok(alive.map_or(before.health, |me| (before.health - me.health).max(0.0)))
+        let me = play.player(&world);
+        let alive = me.filter(|me| me.health > 0.0 && me.deadflag <= 0.0);
+        Ok(alive.map_or(Unguarded::Dead, |me| Unguarded::Alive(me.health)))
     }
 
     /// Notes where the player is and what it meets there, and has it ask for `god` when it is not in

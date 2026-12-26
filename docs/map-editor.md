@@ -94,7 +94,7 @@ it too.
   own QuakeC, compiled in memory, much faster than the game runs. So doors, lifts, keys and buttons do
   what your code does. It needs a project. A map that was opened as a `.map` is compiled first, as
   `map.compile` does. The bot goes straight for the exit, and finds the keys, buttons and triggers
-  that it needs on its way ([`spec/bots.md`](spec/bots.md), BOT-12). Lava, slime, drowning and
+  that it needs on its way ([`spec/bots.md`](spec/bots.md), BOT-12). Lava, slime and
   hurting triggers can kill it, so a level that can only be crossed through lava is not finished.
   Monsters cannot kill it, so the check does not say whether a player survives them.
 

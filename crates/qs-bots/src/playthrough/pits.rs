@@ -28,7 +28,7 @@ enum Tried {
     GotOut(BTreeSet<PlaceId>),
     /// It found no way out, or died.
     Trapped,
-    /// It was still looking when its time was over, or there was no room for it.
+    /// It was still looking when its time was over, there was no room for it, or the game stopped.
     Unsettled,
 }
 
@@ -49,9 +49,10 @@ pub(super) struct Pits<'a> {
 }
 
 impl<'a> Pits<'a> {
-    /// Those beside the way of `run`.
-    pub(super) fn beside(run: &Run, areas: &'a Areas) -> Self {
-        let moves = areas.moves_for(&run.world.motion());
+    /// Those beside the way of `run`, by the moves that its player makes.
+    pub(super) fn beside(play: &Play<'_>, run: &Run, areas: &'a Areas) -> Self {
+        let me = play.player(&run.world);
+        let moves = areas.moves_for(&me.map_or_else(|| run.world.motion(), |me| me.motion));
         let (mut on, mut back, mut pool) = <(Links, Links, Links)>::default();
         for mv in moves.iter() {
             // No move leads on out of lava, as a player dies there.
@@ -95,17 +96,20 @@ impl<'a> Pits<'a> {
     ) -> Result<Seen, PlayError> {
         let middles: BTreeMap<PlaceId, Vec3> = self.areas.middles().collect();
         let mut left: BTreeSet<PlaceId> = self.reached.difference(&self.safe).copied().collect();
-        for place in traps.iter().filter_map(|&at| self.areas.place_at(at)) {
+        // A player that died in a place on the way has said nothing of the pits beside it.
+        let known = traps.iter().filter_map(|&at| self.areas.place_at(at));
+        for place in known.filter(|place| !self.safe.contains(place)) {
             self.leaves_out(&mut left, &self.pit_of(place));
         }
+        let within = |&place: &PlaceId| (place, self.pit_of(place));
+        let mut pits: Vec<(PlaceId, BTreeSet<PlaceId>)> = left.iter().map(within).collect();
+        pits.sort_by_key(|(_, pit)| pit.len());
         let mut seen = Seen::All;
-        loop {
-            let within = |&place: &PlaceId| (place, self.pit_of(place));
-            let fewest = left.iter().map(within).min_by_key(|(_, pit)| pit.len());
-            let Some((place, pit)) = fewest else {
-                break;
-            };
-            left.remove(&place);
+        for (place, pit) in &pits {
+            let place = *place;
+            if !left.contains(&place) {
+                continue;
+            }
             if !(play.goes_on)(self.seconds) {
                 return Ok(Seen::Part);
             }
@@ -117,11 +121,17 @@ impl<'a> Pits<'a> {
                     self.safe.extend(self.back.all_along(been));
                     left.retain(|place| !self.safe.contains(place));
                 }
-                Tried::Trapped if self.lead_in(play, world, &pit) => {
+                Tried::Trapped if self.lead_in(play, world, pit) => {
                     traps.push(at);
-                    self.leaves_out(&mut left, &pit);
+                    self.leaves_out(&mut left, pit);
                 }
-                Tried::Trapped => {}
+                // No player gets in, wherever in it the place is.
+                Tried::Trapped => {
+                    let same = pits.iter().filter(|(_, other)| other == pit);
+                    for (other, _) in same {
+                        left.remove(other);
+                    }
+                }
                 Tried::Unsettled => {
                     seen = Seen::Part;
                     left.retain(|place| !pit.contains(place));
@@ -158,12 +168,23 @@ impl<'a> Pits<'a> {
         let mut run = Run::from(play, world);
         let mut tried = Tried::Unsettled;
         while run.seconds() < LOOKS_FOR && (play.goes_on)(self.seconds + run.seconds()) {
-            let frame = run.frame(play)?;
+            let frame = match run.frame(play) {
+                Ok(frame) => frame,
+                // The game stops there, as at a teleporter that leads nowhere: the rest goes on.
+                Err(PlayError::World(_)) => break,
+                Err(why @ (PlayError::Bot(_) | PlayError::Edit(_) | PlayError::Full)) => {
+                    return Err(why);
+                }
+            };
             if frame == Frame::Left || run.way.iter().any(|place| self.safe.contains(place)) {
                 tried = Tried::GotOut(std::mem::take(&mut run.way));
                 break;
             }
-            if frame == Frame::Died || run.mind.has_no_way_on() {
+            let is_over = match frame {
+                Frame::Died | Frame::BeginsAgain => true,
+                Frame::InLevel | Frame::Left => run.mind.has_no_way_on(),
+            };
+            if is_over {
                 tried = Tried::Trapped;
                 break;
             }
@@ -204,7 +225,10 @@ impl<'a> Pits<'a> {
             progs: play.progs,
         };
         let is_in = |mv: &&Move| {
-            self.is_reached(mv.from) && !pit.contains(&mv.from) && pit.contains(&mv.to)
+            self.is_reached(mv.from)
+                && self.areas.harm(mv.from) != Harm::Kills
+                && !pit.contains(&mv.from)
+                && pit.contains(&mv.to)
         };
         self.moves
             .iter()

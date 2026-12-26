@@ -8150,7 +8150,7 @@ groups:
 
       Measured on 2026-12-25 on four generated medium levels played at once with id 1.01: going everywhere first took 4.9 to 11.9 seconds a level, going straight for the exit 1.1 to 1.9 seconds. Looking for traps beside the way took at most 0.13 seconds more.
 
-      Justin, 2026-12-26: "a lava pit sure sounds like a trap to me", and a level that is all lava must not be called playable. The bot was in `god`, so it waded through lava and left. Lava, slime, drowning and hurting triggers now take the bot's health, as the project's own QuakeC says.
+      Justin, 2026-12-26: "a lava pit sure sounds like a trap to me", and a level that is all lava must not be called playable. The bot was in `god`, so it waded through lava and left. Lava, slime and hurting triggers now take the bot's health, as the project's own QuakeC says.
     environment: |
       macOS (Darwin 27.3), Apple silicon; main at 79eedd159, release build of xtask; id 1.01 built with our compiler
     depends:
@@ -8169,7 +8169,7 @@ groups:
     - cargo xtask entity-corpus --playable <id 1.01 codebase>
     - cargo xtask ci
   - key: L-268
-    title: A bot that looks for the exit does not go back into a pit that it cannot leave
+    title: The bot finds the way out of id's e3m6 and end
     labels:
     - L4-bridges
     - area:map
@@ -8181,6 +8181,8 @@ groups:
       `map.playability` says that id's `e3m6` cannot be finished. The bot drops into the pit where the red armour lies, about (-856, -544, -224), and finds no way out of it. It begins the level again, goes back into the same pit, and the check gives up (BOT-12.10).
 
       Measured on 2026-12-26 on the branch of L-267 with id 1.01: seven random seeds of seven end there, after 43 to 528 seconds of play. More lives do not help: with up to ten returns to one point allowed, the bot ended in the pit thirteen times. It was the same before L-267's rule that the level can kill the player. Not checked: whether the pit has a way out that the bot does not find.
+
+      It says so of id's `end` too. There the bot comes to every item, and the level kills it ten times near Shub-Niggurath, about (-620, 1720, 24).
     environment: |
       macOS (Darwin 27.3), Apple silicon; branch fix/1497-playability-quick, release build; id 1.01 built with our compiler
     depends:
@@ -8190,7 +8192,7 @@ groups:
     - 'docs/spec/navigation.md: the rule, as a statement of NAV-6'
     acceptance:
     - 'A test: a player that was trapped in a pit beside a longer way to the exit takes the longer way the next time'
-    - 'map.playability on id''s e3m6 ends at the exit with three seeds, recorded in the PR'
+    - 'map.playability on id''s e3m6 and end ends at the exit with three seeds each, recorded in the PR'
     verify:
     - cargo nextest run -p qs-tests playthrough
     - cargo xtask ci

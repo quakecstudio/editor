@@ -587,9 +587,13 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
   - a move into the place, or into one that it leads on to, is made in the game from outside.
 
   A place that leads only into a trap is not told apart from it, nor one part of a pool of lava from
-  another. When something stands at the middle of the place, the player is put at another point of it. The
-  place has not been settled when no point has room, or when the player still looks after 60 seconds. The
-  time that each such player plays counts toward the time to play.
+  another. A point on the way where the level killed the player does not stand for the pits beside it. When
+  something stands at the middle of the place, the player is put at another point of it. A game that asks
+  for its level again while the player is in the place has trapped it. The time that each such player plays
+  counts toward the time to play. The place has not been settled when one of these holds:
+  - no point of it has room for a player;
+  - the player still looks after 60 seconds;
+  - the game stops with an error there, as id's `start` does at a teleporter that leads nowhere.
 - **BOT-12.9** The playthrough says which of the edicts it was asked for a player cannot come to. An edict
   that the player has come to is not such a one. Nor is one that it would touch from a place to which moves
   lead from its way, though a door may stand between. For the rest the game goes back to a second or two
@@ -598,19 +602,23 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
   come to. In both cases a player with no way on, dead, or out of the level by chance, begins the level
   again. It cannot come to the rest when it has no way on within 32 units of a point where it had none
   before, or when the level has killed it ten times. The rest has not been settled when it has gone out
-  of the level ten times. The playthrough also says whether it has settled every such edict and every
+  of the level ten times. When a place that may be a trap has not been settled, the player does not go
+  everywhere, and the rest has not been settled either. The playthrough also says whether it has settled every such edict and every
   place that may be a trap.
 - **BOT-12.10** A player that looks for the way out is trapped where it stands when it has no way on, or
   when the level kills it. The point is noted as a trap. The level begins again, as in BOT-12.6, and the
   player looks for the way out once more. There is no way out when one of these holds:
   - it has no way on within 32 units of a point where it had none before;
   - the level has killed it ten times.
-- **BOT-12.11** The level can kill the player, though it is in `god`: lava, slime, water that it drowns in
-  and a trigger that hurts take what they would take from a player in a game. In a frame where the player
-  is in a liquid, or within 28 units of a trigger, the frame is played first in a copy of the game. There
-  the player is not in `god`, and there is no monster and no missile. The health that the player loses in
-  the copy is taken from it in the game. It is dead when it has none left, or when `deadflag` is above 0
-  in the copy. What a door that shuts on the player, a fall or a trap's missile takes is not counted.
+- **BOT-12.11** The level can kill the player, though it is in `god`: lava, slime and a trigger that hurts
+  take what they would take from a player in a game. In a frame where the player is in a liquid, or within
+  28 units of a trigger, the frame is played first in a copy of the game. There the player is not in `god`.
+  Each monster is taken out of the copy, and so is each other edict that is `SOLID_BBOX` or
+  `SOLID_SLIDEBOX`, as a missile is. The health that the player loses in the copy is taken from it in the
+  game. It is dead when it has none left, or when `deadflag` is above 0 in the copy. These are not counted:
+  - what a door that shuts on the player, a fall or a trap's missile takes;
+  - that the player drowns, as the bot does not come up for air as a person does: in the copy its
+    `air_finished` is 12 seconds ahead.
 
 ### Constants
 
@@ -625,6 +633,7 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
 | `APART` | 32 units | This design: a player's width (BOT-12.8) |
 | `MOST_LIVES` | 10 | This design (BOT-12.9, BOT-12.10) |
 | `NEXT_FRAME` | 28 units | `sv_maxvelocity`, 2000 a second, for a frame (BOT-12.11) |
+| `BREATH` | 12 s | id's `WaterMove`: `air_finished = time + 12` (BOT-12.11) |
 | `LAST_SHOTS` | 5 | This design (BOT-6.5) |
 | `BLAST` | 160 | id's `T_RadiusDamage` of 120 (BOT-6.6) |
 | `H2_BLAST` | 140 | Hexen II's `T_RadiusDamage` of 100 (BOT-6.6) |

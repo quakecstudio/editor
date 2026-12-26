@@ -262,11 +262,12 @@ Source: [`docs/spec/bots.md`](../spec/bots.md), BOT-12 (L-77, MAP-36).
   - `seconds`: how long it played, in the game's time.
 
   Run it after a compile, and fix every finding before the map is played. A trap is a pit or a one-way
-  drop with no way back to the exit, or a place that kills the player, as deep lava does. Lava, slime,
-  drowning and hurting triggers can kill the bot, so a level whose exit is behind nothing but lava is
+  drop with no way back to the exit, or a place that kills the player, as deep lava does. Lava, slime
+  and hurting triggers can kill the bot, so a level whose exit is behind nothing but lava is
   `not_reached`. Monsters cannot, so the check does not say whether a player survives them.
+  Falls, crushing doors, the missiles of traps and drowning are not counted either.
   `not_reached` says that the bot found no way out: on a large level with many one-way drops it may miss
-  one, as on id's `e3m6`.
+  one, as on id's `e3m6` and `end`.
 - `skill` (`easy`, `normal`, `hard`, `nightmare`) chooses the entities the game keeps (EDICT-8.4).
 - The findings join `map.issues` until the map changes. `map.generate` does not run it: run it on the
   level it makes.
