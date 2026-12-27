@@ -453,6 +453,10 @@ What each statement is about:
   when it has an item more, as a key that stays where it lies in a game of several players. It does not
   go back so to what is elsewhere than where it saw it first, as a door that a button has opened
   (NAV-6.17).
+
+  A change of weapon gives it no item more. id's `W_SetCurrentAmmo` (`weapons.qc`) keeps the kind of
+  ammunition of the weapon in hand in `items` too. So a bit that is new as the weapon in hand changes
+  counts only when the player is at an item that it may have taken.
 - **NAV-6.6** The parts of a floor are squares of 64 units. A trigger in a large room is crossed by a
   player that goes over all of them. It leaves out those where it would touch an exit that it knows,
   or slide into one. The parts of a liquid are its places. A swimmer has been at each that it knows in
@@ -633,7 +637,8 @@ What each statement is about:
   - the place where the level itself killed the player, as a trigger that hurts does (BOT-12.11);
   - the whole of the pool, when that was in slime;
   - the place that the player had set out for, when it died in a liquid or in the air and had not come
-    to a place that does no harm since.
+    to a place that does no harm since. A place in lava is none: a player goes there only when nothing
+    else is left (NAV-4.7).
 
   A liquid counts where the player itself is, as a floor may be only partly in it. When the level
   killed the player as it ran over a floor, the point or the thing that it ran to comes after all that

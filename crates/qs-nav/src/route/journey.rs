@@ -592,7 +592,8 @@ impl Journey {
         let scene = level.scene(&self.entities);
         let command = attempt.command(&scene, me);
         if scene.areas.harm_at(me.position) == Harm::None {
-            self.last_destination = Some(reach.to);
+            // No route into a trap goes into lava.
+            self.last_destination = Some(reach.to).filter(|&to| scene.harm(to) != Harm::Kills);
         }
         if let Some(way) = way {
             let now = level.world.time();

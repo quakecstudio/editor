@@ -4249,6 +4249,34 @@ fn a_player_in_lava_goes_to_a_trap_last() {
     }
 }
 
+// spec NAV-6.23: a player that dies as it crosses lava has found no trap there, as it goes into lava
+// only when nothing else is left
+#[test]
+fn a_player_that_dies_as_it_crosses_lava_has_found_no_trap() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([160.0, 240.0], 0.0)], None);
+    for [from, to] in [[0.0, 160.0], [240.0, 512.0]] {
+        let pool = cuboid([from, -128.0, -256.0], [to, 128.0, -16.0], "*lava1");
+        // The player does not leap over the first, but swims under what parts it.
+        let wall = cuboid([64.0, -128.0, -120.0], [96.0, 128.0, 256.0], "rock");
+        map.entities[0].items.extend([pool, wall].map(Item::Brush));
+    }
+    let (world, nav, _) = played(&progs, &compiled(&map));
+    let mut player = Wanderer::new(world, &nav, &progs);
+    let island = Vec3::new(200.0, 0.0, 24.0);
+    player.put(island);
+    let mut frames = 0;
+    while player.at().z() > 0.0 {
+        assert_eq!(player.goes(Goal::Exit, 1), None);
+        frames += 1;
+        assert!(frames < 14_400, "it goes into the lava");
+    }
+    player.is_killed(island);
+    let (navigator, level) = player.parts();
+    assert!(!navigator.begin_entering_traps(level, Goal::Exit));
+}
+
 // spec NAV-2.7: a player that stands in shallow lava runs on through it as over any floor
 #[test]
 fn a_player_in_shallow_lava_does_not_brake() {

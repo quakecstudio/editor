@@ -13,7 +13,7 @@ use qs_units::Vec3;
 use crate::areas::PlaceId;
 use crate::explore::activations::Activations;
 use crate::explore::explored::{ExploredPlaces, SightLine};
-use crate::explore::known_entities::KnownEntities;
+use crate::explore::known_entities::{Held, KnownEntities};
 use crate::explore::navigator::{Goal, TrapPolicy};
 use crate::explore::retries::Retries;
 use crate::motion::level::Level;
@@ -139,8 +139,12 @@ impl Memory {
             self.seen
                 .note_water_passed(level.map.areas.waters_round(me.position));
         }
-        let items = level.edicts().items(EdictNumber::new(level.id.edict()));
-        if self.entities.note_items(items, me.position) {
+        let edict = EdictNumber::new(level.id.edict());
+        let held = Held {
+            items: level.edicts().items(edict),
+            weapon: level.edicts().weapon(edict),
+        };
+        if self.entities.note_items(held, me.position) {
             self.retries.note_news();
         }
         let Some((eye, _)) = level.world.player_view(level.id) else {
