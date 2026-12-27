@@ -130,11 +130,14 @@ impl Journey {
     pub(crate) fn note_killed_by_level(&mut self, level: &Level<'_>, at: Option<Vec3>) {
         let scene = level.scene(&self.entities);
         // A floor may be only partly in a liquid.
-        let stood = at.and_then(|at| Some((scene.place_at(at)?, scene.areas.harm_at(at))));
+        let stood = at.and_then(|point| {
+            let place = scene.place_at(point)?;
+            Some((Location { place, point }, scene.areas.harm_at(point)))
+        });
         match stood {
-            Some((place, Harm::None)) => self.planner.note_deadly_place(place),
-            Some((place, Harm::Hurts)) => {
-                self.planner.note_deadly_pool(&scene, place);
+            Some((there, Harm::None)) => self.planner.note_deadly_place(there.place),
+            Some((there, Harm::Hurts)) => {
+                self.planner.note_deadly_pool(&scene, there);
                 self.note_deadly_destination();
             }
             Some((_, Harm::Kills)) | None => self.note_deadly_destination(),

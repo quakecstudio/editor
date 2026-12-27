@@ -196,18 +196,30 @@ impl Planner {
         self.note_killed_in(BTreeSet::from([place]));
     }
 
-    /// The level killed the player in slime at `place`: the whole of that pool is a trap, and not
-    /// the part of it alone (NAV-6.23). A floor that is only partly in the slime is no part of it.
-    pub(crate) fn note_deadly_pool(&mut self, scene: &Scene<'_>, place: PlaceId) {
-        let mut pool = BTreeSet::from([place]);
-        let mut left = vec![place];
+    /// The level killed the player in slime at `died`: the whole of that pool is a trap, and not
+    /// the part of it alone (NAV-6.23). A floor that is only partly in the slime is no part of it,
+    /// and may lie by other pools too.
+    pub(crate) fn note_deadly_pool(&mut self, scene: &Scene<'_>, died: Location) {
+        let mut pool = BTreeSet::from([died.place]);
+        let mut left = vec![died.place];
         while let Some(part) = left.pop() {
+            let is_slime = scene.harm(part) == Harm::Hurts;
             for reach in self
                 .reachabilities
                 .from(part)
                 .filter_map(|way| self.reachabilities.get(way))
             {
-                if scene.harm(reach.to) == Harm::Hurts && pool.insert(reach.to) {
+                let stays_in = match reach.travel_type {
+                    TravelType::Leap | TravelType::Elevator => false,
+                    TravelType::Walk
+                    | TravelType::BarrierJump
+                    | TravelType::WalkOffLedge
+                    | TravelType::Swim
+                    | TravelType::WaterJump => {
+                        is_slime || scene.areas.hurts_between(died.point, reach.start)
+                    }
+                };
+                if stays_in && scene.harm(reach.to) == Harm::Hurts && pool.insert(reach.to) {
                     left.push(reach.to);
                 }
             }

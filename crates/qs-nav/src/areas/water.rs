@@ -219,17 +219,27 @@ impl Areas {
 
     /// Whether a player swims straight from one point to the other.
     pub(crate) fn swims_between(&self, from: Vec3, to: Vec3) -> bool {
+        Self::is_all_the_way(from, to, |at| self.swims(at))
+    }
+
+    /// Whether a player is in slime all the way straight from one point to the other.
+    pub(crate) fn hurts_between(&self, from: Vec3, to: Vec3) -> bool {
+        Self::is_all_the_way(from, to, |at| self.harm_at(at) == Harm::Hurts)
+    }
+
+    /// Whether each of the points looked at from `from` straight to `to` is one that `is_so`.
+    fn is_all_the_way(from: Vec3, to: Vec3, is_so: impl Fn(Vec3) -> bool) -> bool {
         let way = to - from;
         let length = way.length();
         let mut along = 0.0;
         while along <= length {
             let share = if length > 0.0 { along / length } else { 0.0 };
-            if !self.swims(from + way * share) {
+            if !is_so(from + way * share) {
                 return false;
             }
             along += LIQUID_SAMPLE_STEP;
         }
-        self.swims(to)
+        is_so(to)
     }
 
     /// Finds the places of the liquids of `bsp`: one in each cube where a player swims, and those

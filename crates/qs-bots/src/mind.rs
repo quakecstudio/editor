@@ -587,6 +587,8 @@ impl Mind {
         {
             navigator.note_dead(level, at);
         }
+        // It may still lie dead, and learns nothing more from that.
+        self.life = Life::Dead;
         self.begins_elsewhere();
     }
 

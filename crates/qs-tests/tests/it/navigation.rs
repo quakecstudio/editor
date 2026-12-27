@@ -3003,6 +3003,49 @@ fn a_bot_that_lies_dead_in_slime_leaves_that_pool() {
     }
 }
 
+// spec NAV-6.23, BOT-4.28: a bot that a `kill` left dead learns from that once, and not again as a
+// frame shows it dead
+#[test]
+fn a_bot_learns_once_from_a_kill() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([96.0, 192.0], 0.0)], None);
+    for [from, to] in [[0.0, 96.0], [192.0, 512.0]] {
+        let pool = cuboid([from, -128.0, -256.0], [to, 128.0, -16.0], "*slime0");
+        map.entities[0].items.push(Item::Brush(pool));
+    }
+    let [near, far] = [48.0, 350.0].map(|x| Vec3::new(x, 0.0, -100.0));
+    let (mut world, nav, _) = played(&progs, &compiled(&map));
+    let mut mind = Mind::new(ClientId::FIRST, Skill::Hard, 1).with_purpose(Purpose::Leave);
+    let put = |world: &mut World, at: Vec3| {
+        let at = QcValue::Vector([at.x(), at.y(), at.z()]);
+        let edict = ClientId::FIRST.edict();
+        world.set_field_value(&progs, edict, "origin", &at).unwrap();
+    };
+    for at in [near, Vec3::new(144.0, 0.0, 24.0), SHORE, far] {
+        put(&mut world, at);
+        let _ = trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, 8);
+    }
+    let level = Level {
+        map: &nav,
+        world: &world,
+        progs: &progs,
+        id: ClientId::FIRST,
+    };
+    // The game has thrown the body into the other pool since.
+    mind.is_killed(level, near);
+    mind.note_life(Life::Dead, Some(level));
+    put(&mut world, SHORE);
+    let _ = trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, 8);
+    let level = Level {
+        map: &nav,
+        world: &world,
+        progs: &progs,
+        id: ClientId::FIRST,
+    };
+    assert_eq!(mind.nearest(level, SHORE, &[near, far]), Some(far));
+}
+
 // spec NAV-6.23, BOT-4.30: a bot in lava that has only the slime left that killed it goes into that
 // at once, and does not stay in the lava to fight a foe that it sees
 #[test]
@@ -4139,6 +4182,37 @@ fn a_floor_that_is_partly_in_lava_is_no_trap() {
     player.put(dry);
     player.is_killed(SHORE);
     assert!(!player.has_way(dry, TrapPolicy::Avoid));
+}
+
+// spec NAV-6.23: a player that died where slime covers the end of a dry floor leaves the pool alone
+// that this slime is part of, and not one at the other end of the floor
+#[test]
+fn a_pool_by_the_floor_that_a_player_died_on_is_no_trap() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([100.0, 430.0], -16.0)], None);
+    for [min, max] in [
+        [[0.0, -128.0, -256.0], [100.0, 128.0, -2.0]],
+        [[330.0, -128.0, -16.0], [430.0, 128.0, -2.0]],
+        [[430.0, -128.0, -256.0], [512.0, 128.0, -2.0]],
+    ] {
+        let slime = cuboid(min, max, "*slime0");
+        map.entities[0].items.push(Item::Brush(slime));
+    }
+    let (world, nav, _) = played(&progs, &compiled(&map));
+    let mut player = Wanderer::new(world, &nav, &progs);
+    let [near, far] = [50.0, 470.0].map(|x| Vec3::new(x, 0.0, -100.0));
+    let [surface, dip, dry] =
+        [[470.0, 0.0, -20.0], [380.0, 0.0, 8.0], [200.0, 0.0, 8.0]].map(Vec3::from_array);
+    for at in [near, far, surface, dip, dry] {
+        player.put(at);
+    }
+    let ways =
+        |player: &mut Wanderer<'_>| [near, far].map(|to| player.has_way(to, TrapPolicy::Avoid));
+    assert_eq!(ways(&mut player), [true, true]);
+    player.put(dip);
+    player.is_killed(SHORE);
+    assert_eq!(ways(&mut player), [true, false]);
 }
 
 // spec NAV-6.23: a player on an island in lava goes through that to the farther shore, as the nearer
