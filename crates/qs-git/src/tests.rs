@@ -513,7 +513,8 @@ fn a_merge_that_keeps_our_side_commits() {
     );
 }
 
-// No spec statement: L-269, the words the commands read and write a change, a conflict's side, a commit, a blamed line and a branch as
+// No spec statement: L-269, the words the commands read and write a change, a conflict's side, a
+// commit, a blamed line and a branch as
 #[test]
 fn git_words() {
     use crate::{BlameLine, Branch, Commit};
