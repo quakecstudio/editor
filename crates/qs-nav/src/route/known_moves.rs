@@ -61,6 +61,11 @@ impl KnownMoves {
         }
     }
 
+    /// Those that the player has found.
+    pub(crate) fn found(&self) -> &[Move] {
+        &self.found
+    }
+
     /// All of them, each with its number.
     pub(crate) fn numbered(&self) -> impl Iterator<Item = (MoveId, &Move)> {
         self.level

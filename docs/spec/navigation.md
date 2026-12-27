@@ -626,27 +626,33 @@ What each statement is about:
   20`, and when there is none to choose they call `trap_BotResetAvoidGoals` (`BotGetItemLongTermGoal`,
   `code/game/ai_dmnet.c`). "Add the chosen goal to the goals to avoid for a while" is a comment of
   `BotChooseLTGItem` (`code/botlib/be_ai_goal.c`).
-- **NAV-6.23** A player that begins again leaves the places that trapped it for last. These are such
-  places:
-  - each place that the player could still go to when it had no way on (NAV-6.12), unless it went on
-    after that, as to a foe (BOT-4.30);
+- **NAV-6.23** A player that begins again leaves the places that trapped it for last. Each of these is
+  such a trap:
+  - all the places that the player could still go to when it had no way on (NAV-6.12), unless it went on
+    after that;
   - the place where the level itself killed the player, as a trigger that hurts does (BOT-12.11);
   - the whole of the pool, when that was in slime;
   - the place that the player had set out for, when it died in a liquid or in the air and had not come
     to a place that does no harm since.
 
-  No route leads into such a place from outside while anything else of NAV-6.2 is left to do. A player
-  that is in one goes about in it as before. When nothing else is left, these players go into them:
-  - One that looks for the way out, or goes everywhere, goes through the list of NAV-6.2 once more,
-    with these places in its routes.
-  - One that was sent to a point goes there.
-  - One that goes back to a foe (BOT-4.30) does so when it comes to none another way.
+  A liquid counts where the player itself is, as a floor may be only partly in it.
 
-  Each move into one then costs 60 seconds more. A player that only looks about does not go into one.
-  The items of a place where the level killed the player it goes for again, unlike those of NAV-6.12.
+  No route leads into a trap from outside it, nor does the player go into a teleporter that it knows to
+  lead into one (NAV-6.7), while anything else is left to do. A player that is in a trap goes about in
+  it as before. A player that looks for the way out, or goes everywhere, does these in order:
+  - It goes through the list of NAV-6.2 with no route into a trap.
+  - It goes back to the foes that it left, by ways that lead into no trap (BOT-4.30). When one dies, it
+    begins this list again.
+  - It goes through the list of NAV-6.2 once more, with routes into traps, and tries all again
+    (NAV-6.7).
+  - It goes back to the foes by any way.
 
-  In id's `end` a shambler on an island in lava opens the gate as it dies. A player that fell short of
-  the island once goes back to where it saw the shambler from, and shoots at it from there.
+  A player that was sent to a point goes there through a trap when it knows no other way and need not
+  wait for one (NAV-6.18). A player that only looks about does not go into one. One that stands clear
+  of a thing goes into one when there is nowhere else (NAV-6.18).
+
+  Each move into a trap costs 60 seconds more. The items of a place where the level killed the player it
+  goes for again, unlike those of NAV-6.12.
 
 ## Constants
 

@@ -56,6 +56,8 @@ pub struct Navigator {
     journey: Journey,
     memory: Memory,
     using: Option<Using>,
+    /// Whether it goes into what trapped it before, as nothing else is left (NAV-6.23).
+    into: IntoTraps,
     /// When it was asked last what to do.
     last: f64,
 }
@@ -84,6 +86,7 @@ impl Navigator {
             journey: Journey::new(map.moves_for(&me.motion)),
             memory: Memory::default(),
             using: None,
+            into: IntoTraps::No,
             last: 0.0,
         }
     }
@@ -98,7 +101,34 @@ impl Navigator {
     pub fn dies(&mut self) {
         self.journey.note_death();
         self.using = None;
-        self.memory.note_death(self.journey.planner.note_death());
+        self.into = IntoTraps::No;
+        self.memory.note_death(&self.journey.planner.note_death());
+    }
+
+    /// The player has no way on, and is asked to begin again. It leaves off what it was doing, and
+    /// tries all again when it is not made to (NAV-6.7).
+    pub fn leaves_off(&mut self) {
+        self.journey.note_death();
+        self.using = None;
+        self.into = IntoTraps::No;
+        self.memory.leave_off();
+    }
+
+    /// The player has nothing left to do but in the places that trapped it before, and goes into
+    /// them from now on, until it begins again or something works. False when it does so already or
+    /// there is none (NAV-6.23).
+    pub fn goes_into_traps(&mut self) -> bool {
+        let goes = self.into == IntoTraps::No && self.journey.planner.has_traps();
+        if goes {
+            self.into = IntoTraps::Yes;
+        }
+        goes
+    }
+
+    /// Whether the player goes into the places that trapped it before.
+    #[must_use]
+    pub const fn enters_traps(&self) -> IntoTraps {
+        self.into
     }
 
     /// The level itself has killed the player, as with lava, and not a foe: it leaves that place
@@ -118,6 +148,7 @@ impl Navigator {
     /// The player goes back, before it gives up, to what did nothing when it tried it, as it does
     /// when it has found out that something works (NAV-6.5).
     pub const fn tries_again(&mut self) {
+        self.into = IntoTraps::No;
         self.memory.retries.note_news();
         self.memory.look_now();
         self.journey.look_now();
@@ -243,6 +274,7 @@ impl Navigator {
             // It may itself hold up the lift that it is to go by.
             .or_else(|| self.stand_clear(&frame).map(Step::Go))
             .or_else(|| self.wait_or_give_up(&frame))
+            .or_else(|| self.leaves_traps())
             .or_else(|| self.take_up_all(&frame, here))
             .unwrap_or_else(|| self.give_up(&frame, here))
     }
@@ -277,14 +309,28 @@ impl Navigator {
             level, me, goal, ..
         }: &Frame<'_>,
     ) -> Option<UserCmd> {
+        let into = self.goes_into(goal, level.world.time());
         let memory = &self.memory;
-        let choose =
-            |planner: &Planner, scene: &Scene<'_>, here| memory.choose(planner, scene, here, goal);
+        let choose = |planner: &Planner, scene: &Scene<'_>, here| {
+            memory.choose(planner, scene, here, (goal, into))
+        };
         let command = self.journey.advance(level, me, &choose)?;
         if let Some(mv) = self.journey.is_sent_by() {
             self.memory.usables.note_entered(mv);
         }
         Some(command)
+    }
+
+    /// Whether a player on its way to `goal` goes into what trapped it before. One that was sent to a
+    /// place does when it need not wait for another way (NAV-6.18, NAV-6.23).
+    fn goes_into(&mut self, goal: Goal, now: f64) -> IntoTraps {
+        match goal {
+            Goal::Exit | Goal::Everywhere => self.into,
+            Goal::Place(_) if self.journey.planner.has_traps() && !self.waits(now) => {
+                IntoTraps::Yes
+            }
+            Goal::Place(_) | Goal::Anywhere => IntoTraps::No,
+        }
     }
 
     /// At the place that it was sent to it runs to the point there.
@@ -313,7 +359,9 @@ impl Navigator {
 
     /// Something works now that did not, or a teleporter is left to go into (NAV-6.5, NAV-6.7).
     fn take_up_some(&mut self, frame: &Frame<'_>) -> Option<Step> {
-        let any = self.memory.take_up_some(&mut self.journey, frame.goal);
+        let any = self
+            .memory
+            .take_up_some(&mut self.journey, (frame.goal, self.into));
         any.then(|| Step::Go(UserCmd::default()))
     }
 
@@ -328,6 +376,12 @@ impl Navigator {
             }
             Goal::Place(_) | Goal::Anywhere => Some(Step::NoWay),
         }
+    }
+
+    /// A player that has only the places left that trapped it before says that it has no way, before
+    /// it tries all once more: a foe that it left may open one (NAV-6.23, BOT-4.30).
+    fn leaves_traps(&self) -> Option<Step> {
+        (self.into == IntoTraps::No && self.journey.planner.has_traps()).then_some(Step::NoWay)
     }
 
     /// The player goes through lava when nothing else leads on, or tries all once more (NAV-4.7,
@@ -385,7 +439,9 @@ impl Navigator {
                 there.place != here.place
                     && middle.is_some_and(|at| !scene.is_in_the_way_of_a_thing(at))
             };
-            Choice::of(planner.route(scene, here, Risk::Return, is_clear, |_| true))
+            let route = |risk| planner.route(scene, here, risk, is_clear, |_| true);
+            let into_a_trap = || route(Risk::Trap).filter(|_| planner.has_traps());
+            Choice::of(route(Risk::Return).or_else(into_a_trap))
         };
         self.journey.advance(level, me, &choose)
     }

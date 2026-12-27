@@ -10,12 +10,13 @@ use std::collections::BTreeSet;
 use qs_sim::EdictNumber;
 use qs_units::Vec3;
 
-use crate::explore::navigator::Goal;
+use crate::explore::navigator::{Goal, IntoTraps};
 use crate::explore::usable::{Tried, Usable, Use};
 use crate::explore::usables::Usables;
 use crate::motion::level::Level;
 use crate::moving::scene::SQUARE;
 use crate::route::journey::Journey;
+use crate::route::planner::Planner;
 
 /// How long a player goes on trying what it has tried when it learns nothing by that, in seconds.
 const AT_A_LOSS: f64 = 120.0;
@@ -69,8 +70,13 @@ impl Retries {
 
     /// Whether the player has something to try again that needs no route: what did nothing, now
     /// that something else has worked, or a teleporter that it has not gone into.
-    pub(crate) fn has_any(&self, usables: &Usables, goal: Goal) -> bool {
-        self.has_changed || self.not_entered(usables, goal).is_some()
+    pub(crate) fn has_any(
+        &self,
+        usables: &Usables,
+        going: (Goal, IntoTraps),
+        planner: &Planner,
+    ) -> bool {
+        self.has_changed || self.not_entered(usables, going, planner).is_some()
     }
 
     /// Has the player go back to what did nothing when it tried it, once something else has worked
@@ -92,9 +98,14 @@ impl Retries {
     }
 
     /// Has the player go into each such thing; false when there is none.
-    pub(crate) fn take_up_unentered(&mut self, usables: &mut Usables, goal: Goal) -> bool {
+    pub(crate) fn take_up_unentered(
+        &mut self,
+        usables: &mut Usables,
+        going: (Goal, IntoTraps),
+        planner: &Planner,
+    ) -> bool {
         let mut any = false;
-        while let Some(edict) = self.not_entered(usables, goal) {
+        while let Some(edict) = self.not_entered(usables, going, planner) {
             any = true;
             self.again.insert(edict);
             if let Some(thing) = usables.by_edict.get_mut(&edict) {
@@ -105,12 +116,21 @@ impl Retries {
     }
 
     /// A thing that a player on its way to `goal` knows to send it to a place, and that it has not
-    /// gone into yet (NAV-6.7).
-    fn not_entered(&self, usables: &Usables, goal: Goal) -> Option<EdictNumber> {
+    /// gone into yet (NAV-6.7). One that leads into what trapped it before it leaves for last
+    /// (NAV-6.23).
+    fn not_entered(
+        &self,
+        usables: &Usables,
+        (goal, into): (Goal, IntoTraps),
+        planner: &Planner,
+    ) -> Option<EdictNumber> {
         let goes_in = matches!(goal, Goal::Exit | Goal::Everywhere);
         let is_left = |(edict, thing): &(&EdictNumber, &Usable)| {
             let is_known = thing.tried == Tried::Yes && thing.has_worked && !thing.is_entered;
-            thing.what == Use::Enter && is_known && !self.again.contains(edict)
+            thing.what == Use::Enter
+                && is_known
+                && !self.again.contains(edict)
+                && (into == IntoTraps::Yes || !thing.leads_into_a_trap(planner))
         };
         let mut things = usables.by_edict.iter().filter(|_| goes_in);
         things.find(is_left).map(|(&edict, _)| edict)
@@ -173,6 +193,9 @@ mod tests {
 
     use qs_units::Bounds;
 
+    use crate::areas::PlaceId;
+    use crate::moves::{Lands, Move, Travel};
+
     use super::*;
 
     /// A player that has tried a teleporter, the thing 7, which led somewhere when it `has_worked`.
@@ -203,17 +226,48 @@ mod tests {
     // when it looks for the way out or for all there is
     #[test]
     fn a_player_goes_once_into_a_teleporter_it_knows() {
+        let planner = Planner::new([].into());
         let (mut retries, mut usables) = teleporter(true);
-        assert!(!retries.take_up_unentered(&mut usables, Goal::Anywhere));
-        assert!(retries.take_up_unentered(&mut usables, Goal::Exit));
+        assert!(!retries.take_up_unentered(
+            &mut usables,
+            (Goal::Anywhere, IntoTraps::No),
+            &planner
+        ));
+        assert!(retries.take_up_unentered(&mut usables, (Goal::Exit, IntoTraps::No), &planner));
         let thing = EdictNumber::new(7);
         assert_ne!(usables.by_edict[&thing].tried, Tried::Yes);
         usables.by_edict.get_mut(&thing).unwrap().tried = Tried::Yes;
-        assert!(!retries.take_up_unentered(&mut usables, Goal::Exit), "once");
+        assert!(
+            !retries.take_up_unentered(&mut usables, (Goal::Exit, IntoTraps::No), &planner),
+            "once"
+        );
         let (mut retries, mut usables) = teleporter(false);
         assert!(
-            !retries.take_up_unentered(&mut usables, Goal::Exit),
+            !retries.take_up_unentered(&mut usables, (Goal::Exit, IntoTraps::No), &planner),
             "leads nowhere"
         );
+    }
+
+    // spec NAV-6.7, NAV-6.23: a player leaves a teleporter for last that sends it to what trapped it
+    #[test]
+    fn a_player_leaves_a_teleporter_into_a_trap_for_last() {
+        let [hall, pit] = [0, 1].map(|n| PlaceId::numbered(n).unwrap());
+        let mut planner = Planner::new([].into());
+        planner.moves.add(Move {
+            from: hall,
+            to: pit,
+            start: Vec3::ZERO,
+            end: Vec3::ZERO,
+            travel: Travel::Walk,
+            edge: 0.0,
+            lands: Lands::Elsewhere,
+        });
+        let (retries, usables) = teleporter(true);
+        let has_any =
+            |into, planner: &Planner| retries.has_any(&usables, (Goal::Exit, into), planner);
+        assert!(has_any(IntoTraps::No, &planner));
+        planner.note_killed_at(pit);
+        assert!(!has_any(IntoTraps::No, &planner));
+        assert!(has_any(IntoTraps::Yes, &planner));
     }
 }

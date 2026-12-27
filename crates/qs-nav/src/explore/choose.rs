@@ -13,9 +13,9 @@
 //!
 //! It goes through 3 to 7 without what it has set out for lately, and then with that (NAV-6.22).
 //! Before 6 it takes up what did nothing when it tried it, which needs no way anywhere (NAV-6.5).
-//! When all that leads nowhere, a player that looks for the way out goes through the list once more
-//! with the places that trapped it before, and one that was sent to a place goes there through them
-//! (NAV-6.23).
+//! When all that leads nowhere, a player that looks for the way out goes back to the foes that it left
+//! (BOT-4.30), and then through the list once more with the places that trapped it before. One that
+//! was sent to a place goes there through them (NAV-6.23).
 //!
 //! A new kind of thing to go for is a method of [`Search`], at its place in this list.
 //!
@@ -29,7 +29,7 @@ use qs_units::Vec3;
 use crate::areas::PlaceId;
 use crate::explore::causes::COMES_BACK;
 use crate::explore::memory::Memory;
-use crate::explore::navigator::Goal;
+use crate::explore::navigator::{Goal, IntoTraps};
 use crate::explore::usable::{Tried, Usable, Use};
 use crate::moving::rests::Comes;
 use crate::moving::scene::Scene;
@@ -51,6 +51,7 @@ struct Search<'a> {
     scene: &'a Scene<'a>,
     here: Position,
     goal: Goal,
+    into: IntoTraps,
     /// What it goes into on the way to what it looks for.
     risk: Risk,
     leaves: Leaves,
@@ -63,7 +64,7 @@ impl Memory {
         planner: &Planner,
         scene: &Scene<'_>,
         here: Position,
-        goal: Goal,
+        (goal, into): (Goal, IntoTraps),
     ) -> Choice {
         let search = Search {
             memory: self,
@@ -71,6 +72,7 @@ impl Memory {
             scene,
             here,
             goal,
+            into: IntoTraps::No,
             // It looks for a way to a place only where it can come back from.
             risk: match goal {
                 Goal::Exit | Goal::Everywhere => Risk::NoReturn,
@@ -83,6 +85,7 @@ impl Memory {
             ..search
         };
         let into_traps = Search {
+            into: IntoTraps::Yes,
             risk: Risk::Trap,
             ..search
         };
@@ -96,6 +99,7 @@ impl Memory {
             .or_else(|| but_what_it_avoids.what_may_show_the_way())
             .or_else(|| search.what_may_show_the_way())
             .or_else(|| match goal {
+                _ if into == IntoTraps::No => None,
                 Goal::Exit | Goal::Everywhere => into_traps
                     .goal_itself()
                     .or_else(|| into_traps.what_comes_first())
@@ -226,7 +230,10 @@ impl Search<'_> {
             return choice;
         }
         let memory = self.memory;
-        if memory.retries.has_any(&memory.usables, self.goal) {
+        if memory
+            .retries
+            .has_any(&memory.usables, (self.goal, self.into), self.planner)
+        {
             return Some(Choice::Nowhere);
         }
         if !memory.covers_floors(self.goal, self.now()) {

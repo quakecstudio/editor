@@ -2840,6 +2840,7 @@ fn a_bot_that_was_trapped_does_not_go_back() {
     let mut mind = Mind::new(ClientId::FIRST, Skill::Hard, 1).with_purpose(Purpose::Leave);
     assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0).is_some());
     world.client_command(ClientId::FIRST, "kill");
+    mind.begins_elsewhere();
     world.frame(&progs, FRAME).unwrap();
     let began = world.time();
     assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0).is_none());
@@ -3664,8 +3665,10 @@ impl<'a> Wanderer<'a> {
         for _ in 0..frames {
             let (navigator, level) = self.parts();
             let step = navigator.step(level, goal);
-            let Step::Go(command) = step else {
-                return Some(step);
+            let command = match step {
+                Step::Go(command) => command,
+                Step::NoWay if navigator.goes_into_traps() => UserCmd::default(),
+                Step::Arrived | Step::NoWay => return Some(step),
             };
             self.world.set_command(ClientId::FIRST, command);
             self.frame();
@@ -3722,8 +3725,9 @@ fn a_place_is_a_trap_once_the_player_begins_again() {
     let pit = Vec3::new(300.0, 0.0, -176.0);
     player.put(pit);
     assert_eq!(player.goes(Goal::Exit, 4320), Some(Step::NoWay));
+    player.navigator.leaves_off();
     player.put(SHORE);
-    assert!(player.has_way(pit, IntoTraps::No));
+    assert!(player.has_way(pit, IntoTraps::No), "it has not died");
     player.navigator.dies();
     player.put(SHORE);
     assert!(!player.has_way(pit, IntoTraps::No));
@@ -3753,6 +3757,27 @@ fn a_floor_that_a_player_came_to_is_no_trap() {
         player.is_killed(SHORE);
         assert_eq!(player.has_way(ledge, IntoTraps::No), came);
     }
+}
+
+// spec NAV-6.23: a player that lava killed at the end of a floor whose middle is dry has not found that
+// floor to be a trap
+#[test]
+fn a_floor_that_is_partly_in_lava_is_no_trap() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], -16.0)], None);
+    let pool = cuboid([360.0, -128.0, -16.0], [512.0, 128.0, -2.0], "*lava1");
+    map.entities[0].items.push(Item::Brush(pool));
+    let (world, nav, _) = played(&progs, &compiled(&map));
+    let mut player = Wanderer::new(world, &nav, &progs);
+    let dry = Vec3::new(100.0, 0.0, 8.0);
+    player.put(dry);
+    player.put(Vec3::new(450.0, 0.0, 8.0));
+    player.is_killed(SHORE);
+    assert!(player.has_way(dry, IntoTraps::No));
+    player.put(dry);
+    player.is_killed(SHORE);
+    assert!(!player.has_way(dry, IntoTraps::No));
 }
 
 // spec NAV-6.23: a player on an island in lava goes through that to the farther shore, as the nearer

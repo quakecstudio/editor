@@ -11,12 +11,14 @@ use qs_units::{Bounds, Vec3};
 
 use crate::areas::{Areas, PlaceId};
 use crate::explore::navigator::Goal;
+use crate::explore::usables::TOUCHED;
 use crate::motion::level::Level;
 use crate::moves::{Lands, Move, Travel};
 use crate::moving::ground::{Ground, OVER_BOX, UNDER};
 use crate::moving::rests::{MovingThings, SOLID_BSP};
 use crate::moving::scene::Scene;
 use crate::route::journey::finding::Finding;
+use crate::route::planner::Planner;
 
 /// `SOLID_TRIGGER`.
 const SOLID_TRIGGER: f32 = 1.0;
@@ -334,6 +336,14 @@ impl Usable {
             }
             Finding::Nothing => {}
         }
+    }
+
+    /// Whether the player knows that it sends it to a place that trapped it before (NAV-6.23).
+    pub(crate) fn leads_into_a_trap(&self, planner: &Planner) -> bool {
+        let mut sent = planner.moves.found().iter();
+        sent.any(|mv| {
+            mv.lands == Lands::Elsewhere && self.is_at(mv.end, TOUCHED) && planner.is_trap(mv.to)
+        })
     }
 
     /// The move into it of a player that goes to `at` on `place` first, which leads where it sends

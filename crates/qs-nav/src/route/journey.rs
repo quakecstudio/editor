@@ -129,8 +129,12 @@ impl Journey {
     /// out.
     pub(crate) fn note_killed_by_level(&mut self, level: &Level<'_>) {
         let scene = level.scene(&self.things);
-        let stood = level.player().and_then(|me| scene.place_at(me.at));
-        match stood.map(|place| (place, scene.harm(place))) {
+        // A floor may be only partly in a liquid.
+        let stood = level.player().and_then(|me| {
+            let place = scene.place_at(me.at)?;
+            Some((place, scene.areas.harm_at(me.at)))
+        });
+        match stood {
             Some((place, Harm::None)) => self.planner.note_killed_at(place),
             Some((place, Harm::Hurts)) => {
                 self.planner.note_killed_in_pool(&scene, place);
@@ -138,6 +142,16 @@ impl Journey {
             }
             Some((_, Harm::Kills)) | None => self.note_did_not_come_there(),
         }
+    }
+
+    /// The player has come to where it set out for, or to another place, when it stands or swims
+    /// where nothing harms it, on the world or on a thing that carries it.
+    fn note_came_somewhere(&mut self, level: &Level<'_>, me: &Player) {
+        let scene = level.scene(&self.things);
+        let is_safe = (me.on_ground || me.swims)
+            && scene.areas.harm_at(me.at) == Harm::None
+            && scene.place_at(me.at).is_some();
+        self.set_out_for.take_if(|_| is_safe);
     }
 
     /// The level killed the player before it came to where it had set out for.
@@ -284,6 +298,7 @@ impl Journey {
             }
             return Some(command);
         }
+        self.note_came_somewhere(level, me);
         let ride = self.carrier.note(me, level.world.time());
         if ride == Ride::GivesUp {
             return None;
@@ -313,10 +328,6 @@ impl Journey {
         // At the top of its way up it hardly moves, and is in the air still.
         if me.on_ground || me.swims {
             self.air = AirSteering::NEW;
-            let scene = level.scene(&self.things);
-            let is_safe = |place| scene.harm(place) == Harm::None;
-            self.set_out_for
-                .take_if(|_| scene.place_at(me.at).is_some_and(is_safe));
         }
         self.trial.take_if(|(_, trial)| !trial.holds_for(me));
         if me.has_stopped() {
@@ -546,7 +557,7 @@ impl Journey {
         };
         let scene = level.scene(&self.things);
         let command = attempt.command(&scene, me);
-        if scene.harm(mv.from) == Harm::None {
+        if scene.areas.harm_at(me.at) == Harm::None {
             self.set_out_for = Some(mv.to);
         }
         if let Some(way) = way {

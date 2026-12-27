@@ -21,7 +21,7 @@ use crate::moving::rests::MovingThings;
 use crate::moving::scene::Scene;
 
 /// How far to the side of it a player's origin is with its box in it.
-const TOUCHED: f32 = 15.0;
+pub(crate) const TOUCHED: f32 = 15.0;
 /// How far under a thing's box a player's origin is as it strikes it from beside it: the 64 units
 /// that `W_FireAxe` reaches, less what the thing is off to the side, from 16 over the origin.
 const STRIKES: f32 = 60.0;

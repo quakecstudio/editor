@@ -1334,6 +1334,7 @@ impl Game {
         self.world.console(text);
         self.world.console("\n");
         self.world.execute_console(progs);
+        self.note_kill(text);
         self.report_console();
         json!({})
     }
@@ -1365,6 +1366,7 @@ impl Game {
         {
             tracing::warn!("the progs did not read for the console");
         }
+        self.note_kill(&String::from_utf8_lossy(line));
         self.report_console()
     }
 

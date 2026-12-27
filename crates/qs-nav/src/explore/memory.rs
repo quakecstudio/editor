@@ -12,7 +12,7 @@ use qs_units::Vec3;
 
 use crate::areas::PlaceId;
 use crate::explore::causes::Causes;
-use crate::explore::navigator::Goal;
+use crate::explore::navigator::{Goal, IntoTraps};
 use crate::explore::retries::Retries;
 use crate::explore::seen::{Eye, Seen};
 use crate::explore::usables::Usables;
@@ -40,6 +40,11 @@ impl Memory {
         self.retries.note_death(&mut self.usables);
     }
 
+    /// The player leaves off what it was trying again.
+    pub(crate) fn leave_off(&mut self) {
+        self.retries.note_death(&mut self.usables);
+    }
+
     /// The player has been at `at`, or has tried to come there.
     pub(crate) fn note_been(&mut self, at: Vec3) {
         self.causes.note_been(at);
@@ -58,9 +63,15 @@ impl Memory {
 
     /// Whether the player takes up again what did nothing, or goes into a teleporter that it has
     /// not gone into; false when there is neither (NAV-6.5, NAV-6.7).
-    pub(crate) fn take_up_some(&mut self, journey: &mut Journey, goal: Goal) -> bool {
+    pub(crate) fn take_up_some(
+        &mut self,
+        journey: &mut Journey,
+        (goal, into): (Goal, IntoTraps),
+    ) -> bool {
         self.retries.take_up_vain(&mut self.usables, journey)
-            || self.retries.take_up_unentered(&mut self.usables, goal)
+            || self
+                .retries
+                .take_up_unentered(&mut self.usables, (goal, into), &journey.planner)
     }
 
     /// Whether the player tries once more all that it has tried, or goes over the water that it has

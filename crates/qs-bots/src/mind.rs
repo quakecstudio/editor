@@ -499,12 +499,16 @@ impl Mind {
     /// knows, or the nearest to `me` when it knows a way to none; `None` of no points.
     pub fn nearest(&mut self, level: Level<'_>, me: Vec3, points: &[Vec3]) -> Option<Vec3> {
         let mut navigator = self.takes_navigator(level)?;
-        let ways = navigator.ways_to(level, points, IntoTraps::No);
+        // Through what trapped it before only to a point that it comes to no other way (NAV-6.23).
+        let soonest = [IntoTraps::No, IntoTraps::Yes]
+            .into_iter()
+            .find_map(|into| {
+                let ways = navigator.ways_to(level, points, into);
+                let ways = points.iter().zip(ways);
+                ways.filter_map(|(&point, way)| Some((way?, point)))
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+            });
         self.navigator = Some(navigator);
-        let ways = points.iter().zip(ways);
-        let soonest = ways
-            .filter_map(|(&point, way)| Some((way?, point)))
-            .min_by(|a, b| a.0.total_cmp(&b.0));
         soonest.map(|(_, point)| point).or_else(|| {
             let far = |point: &Vec3| (*point - me).length();
             let points = points.iter().copied();
@@ -518,8 +522,9 @@ impl Mind {
         self.fight.forget();
     }
 
-    /// It dies, and what it knows of its level has it begin again elsewhere too.
-    fn begins_elsewhere(&mut self) {
+    /// It has died, and begins again elsewhere, and so does what it knows of its level. The host of
+    /// one that a `kill` moved says so, as no frame shows it dead (BOT-4.28).
+    pub fn begins_elsewhere(&mut self) {
         self.has_no_way_on = false;
         self.dies();
         if let Some(navigator) = &mut self.navigator {
@@ -556,16 +561,17 @@ impl Mind {
         let step = view.steps(weapons, navigator, to, level);
         let is_at_a_loss =
             self.purpose != Purpose::Play && to == self.purpose.looks_for() && step == Step::NoWay;
-        let goes_back = is_at_a_loss && self.goes_back(view, weapons, navigator, level);
-        self.has_no_way_on = is_at_a_loss && !goes_back;
+        let goes_on = is_at_a_loss
+            && (self.goes_back(view, weapons, navigator, level) || navigator.goes_into_traps());
+        self.has_no_way_on = is_at_a_loss && !goes_on;
         let still = UserCmd {
             angles: view.me.v_angle,
             ..UserCmd::default()
         };
         if self.has_no_way_on {
-            // The `kill` that this asks for has it begin again at once, with no death that it sees.
+            // The host that sends the `kill` that this asks for says that it begins again.
             self.dies();
-            navigator.dies();
+            navigator.leaves_off();
             return still;
         }
         let going = match step {
@@ -574,7 +580,7 @@ impl Mind {
                 going
             }
             Step::Arrived | Step::NoWay => {
-                if goes_back {
+                if goes_on {
                     still
                 } else {
                     let looks = self.goes_no_further(view, &step);
@@ -643,17 +649,13 @@ impl Mind {
             || float_to_int(view.me.weapon) != 0 && weapons.in_hand(view.me).is_none(),
             |weapon| weapon.reach == Reach::Ranged,
         );
-        // Into what trapped it before only when it comes to none another way (NAV-6.23).
-        let soonest = [IntoTraps::No, IntoTraps::Yes]
-            .into_iter()
-            .find_map(|into| {
-                let ways = navigator.ways_to(level, &there, into).into_iter();
-                let ways = ways.zip(navigator.ways_to(level, &in_sight, into));
-                let quarries = quarries.iter().copied().zip(ways);
-                let quarries = quarries
-                    .map(|(foe, (there, in_sight))| (foe, there, in_sight.filter(|_| shoots)));
-                self.hunt.goes_back(quarries)
-            });
+        let into = navigator.enters_traps();
+        let ways = navigator.ways_to(level, &there, into).into_iter();
+        let ways = ways.zip(navigator.ways_to(level, &in_sight, into));
+        let quarries = quarries.into_iter().zip(ways);
+        let quarries =
+            quarries.map(|(foe, (there, in_sight))| (foe, there, in_sight.filter(|_| shoots)));
+        let soonest = self.hunt.goes_back(quarries);
         self.is_done = false;
         if let Some((foe, length)) = soonest {
             let foe = foe.index();
@@ -894,7 +896,9 @@ impl Ways<'_> {
     /// How long the bot's way to each of `points` is, `None` for one it knows no way to.
     fn to(&mut self, points: &[Vec3]) -> Vec<Option<f32>> {
         match self {
-            Self::Known(level, navigator) => navigator.ways_to(*level, points, IntoTraps::No),
+            Self::Known(level, navigator) => {
+                navigator.ways_to(*level, points, navigator.enters_traps())
+            }
             #[cfg(test)]
             Self::Long(long) => points.iter().map(|&point| long(point)).collect(),
         }

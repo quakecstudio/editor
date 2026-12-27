@@ -97,21 +97,36 @@ struct WaysBack {
     from: BTreeSet<PlaceId>,
 }
 
-/// The places that trapped a player (NAV-6.23).
+/// The places that trapped a player (NAV-6.23), each with the number of the trap that it is part of.
 #[derive(Clone, Debug, Default)]
 struct Traps {
     /// Those that it could still go to where it had no way on, before it last began again.
-    no_way_on: BTreeSet<PlaceId>,
+    no_way_on: BTreeMap<PlaceId, u32>,
     /// Those that it can still go to now, when it has no way on.
     no_way_on_now: BTreeSet<PlaceId>,
     /// Those where the level killed it.
-    killed_in: BTreeSet<PlaceId>,
+    killed_in: BTreeMap<PlaceId, u32>,
+    /// How many traps there are.
+    count: u32,
 }
 
 impl Traps {
     /// Whether the player leaves `place` for last.
     fn has(&self, place: PlaceId) -> bool {
-        self.no_way_on.contains(&place) || self.killed_in.contains(&place)
+        self.no_way_on.contains_key(&place) || self.killed_in.contains_key(&place)
+    }
+
+    /// Whether a player that goes from `place` to `to` comes into a trap that it is not in yet.
+    fn is_entered(&self, place: PlaceId, to: PlaceId) -> bool {
+        [&self.no_way_on, &self.killed_in]
+            .into_iter()
+            .any(|traps| traps.contains_key(&to) && traps.get(&place) != traps.get(&to))
+    }
+
+    /// The number of one more trap.
+    const fn next(&mut self) -> u32 {
+        self.count = self.count.saturating_add(1);
+        self.count
     }
 }
 
@@ -157,28 +172,48 @@ impl Planner {
     /// The level killed the player at a place that does no harm of itself, or as it was on its way to
     /// one (NAV-6.23).
     pub(crate) fn note_killed_at(&mut self, place: PlaceId) {
-        self.traps.killed_in.insert(place);
+        let trap = self.traps.next();
+        self.traps.killed_in.insert(place, trap);
     }
 
     /// The level killed the player in slime at `place`: the whole of that pool is a trap, and not
-    /// the part of it alone (NAV-6.23).
+    /// the part of it alone (NAV-6.23). A floor that is only partly in the slime is no part of it.
     pub(crate) fn note_killed_in_pool(&mut self, scene: &Scene<'_>, place: PlaceId) {
+        let mut pool = BTreeSet::from([place]);
         let mut left = vec![place];
         while let Some(part) = left.pop() {
-            if scene.harm(part) != Harm::Hurts || !self.traps.killed_in.insert(part) {
-                continue;
+            for mv in self.moves.from(part).filter_map(|way| self.moves.get(way)) {
+                if scene.harm(mv.to) == Harm::Hurts && pool.insert(mv.to) {
+                    left.push(mv.to);
+                }
             }
-            let on = self.moves.from(part).filter_map(|way| self.moves.get(way));
-            left.extend(on.map(|mv| mv.to));
         }
+        let trap = self.traps.next();
+        let pool = pool
+            .into_iter()
+            .filter(|&part| scene.harm(part) == Harm::Hurts);
+        self.traps.killed_in.extend(pool.map(|part| (part, trap)));
+    }
+
+    /// Whether any place has trapped the player.
+    pub(crate) fn has_traps(&self) -> bool {
+        !self.traps.no_way_on.is_empty() || !self.traps.killed_in.is_empty()
+    }
+
+    /// Whether `place` has trapped the player.
+    pub(crate) fn is_trap(&self, place: PlaceId) -> bool {
+        self.traps.has(place)
     }
 
     /// The player begins again: gives the places where it has had no way on (NAV-6.12).
-    pub(crate) fn note_death(&mut self) -> &BTreeSet<PlaceId> {
+    pub(crate) fn note_death(&mut self) -> BTreeSet<PlaceId> {
         let now = std::mem::take(&mut self.traps.no_way_on_now);
-        self.traps.no_way_on.extend(now);
+        let trap = self.traps.next();
+        self.traps
+            .no_way_on
+            .extend(now.into_iter().map(|place| (place, trap)));
         self.goals.note_death();
-        &self.traps.no_way_on
+        self.traps.no_way_on.keys().copied().collect()
     }
 
     /// The quickest route from `here` to a place that `is_goal`, `None` when there is none
@@ -295,11 +330,11 @@ impl Planner {
                 if !is_there && !scene.may_come(mv.to) {
                     continue;
                 }
-                let trapped = match self.traps.has(mv.to) {
-                    // One that is in a trap goes about in it.
-                    true if risk < Risk::Trap && !self.traps.has(place) => continue,
-                    true if risk >= Risk::Trap => TRAP_COST,
-                    true | false => 0,
+                // One that is in a trap goes about in it.
+                let trapped = match self.traps.is_entered(place, mv.to) {
+                    true if risk < Risk::Trap => continue,
+                    true => TRAP_COST,
+                    false => 0,
                 };
                 let hurts = match (scene.harm(place), scene.harm(mv.to)) {
                     (Harm::None | Harm::Hurts, Harm::Kills) if risk < Risk::Lava => continue,
@@ -425,6 +460,24 @@ mod tests {
 
     use super::*;
 
+    // spec NAV-6.23: a player goes about in the trap that it is in, and into no other from there: not
+    // into another where it had no way on, nor into a part of the same where the level killed it
+    #[test]
+    fn a_player_in_one_trap_leaves_another_alone() {
+        let [hall, room, island, pit] = [0, 1, 2, 3].map(|n| PlaceId::numbered(n).unwrap());
+        let mut planner = Planner::new(Arc::from([]));
+        planner.note_no_way_on([pit]);
+        planner.note_death();
+        planner.note_no_way_on([hall, room, island]);
+        planner.note_death();
+        planner.note_killed_at(island);
+        let enters = |to| planner.traps.is_entered(hall, to);
+        assert!(!enters(room));
+        assert!(enters(island));
+        assert!(enters(pit));
+        assert!(!planner.traps.is_entered(island, hall));
+    }
+
     // spec NAV-6.23: a place without a way on is a trap once the player begins again, unless it went on
     // before, and one where the level killed it at once; the player leaves the items alone of the first only
     #[test]
@@ -437,7 +490,7 @@ mod tests {
         planner.note_no_way_on([pit]);
         planner.note_killed_at(killing);
         assert!(!planner.traps.has(pit) && planner.traps.has(killing));
-        assert_eq!(*planner.note_death(), BTreeSet::from([pit]));
+        assert_eq!(planner.note_death(), BTreeSet::from([pit]));
         assert!(planner.traps.has(pit) && planner.traps.has(killing));
     }
 }
