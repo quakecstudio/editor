@@ -3872,7 +3872,19 @@ fn a_player_does_not_wait_in_slime() {
     player.put(ledge);
     player.is_killed(slime);
     assert!(!player.has_way(ledge, TrapPolicy::Avoid));
+    let mut elsewhere = player.navigator.clone();
+    for _ in 0..8 {
+        let (navigator, level) = player.parts();
+        let step = navigator.step(level, Goal::Place(ledge));
+        assert!(matches!(step, Step::Move(_)), "a foe is given up for less");
+        player.frame();
+    }
     assert_eq!(player.goes(Goal::Place(ledge), 720), Some(Step::Arrived));
+    // It waits when no way leads there through a trap either.
+    player.put(slime);
+    let under_the_ceiling = Goal::Place(Vec3::new(470.0, 0.0, 200.0));
+    let step = elsewhere.step(player.parts().1, under_the_ceiling);
+    assert!(matches!(step, Step::Move(_)), "{step:?}");
 }
 
 // spec NAV-6.23: a player that has no way on though it goes into traps is trapped in all the places that

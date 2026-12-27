@@ -413,19 +413,16 @@ impl Navigator {
 
     /// A player that was sent to a place, or that keeps out of what it cannot come back from, waits
     /// for a way or has none. One that was sent to a place, and need not wait, goes there through
-    /// what trapped it before once it goes into that. In lava or slime it does not wait when it can
+    /// what trapped it before once it goes into that. In lava or slime it goes there at once
     /// (NAV-6.23).
     fn wait_for_route(&mut self, frame: &Frame<'_>, here: Location) -> Option<Step> {
         let harm = frame.level.map.areas.harm_at(frame.me.position);
-        if matches!(frame.goal, Goal::Place(_)) && harm != Harm::None {
-            if let Some(command) = self.go_through_a_trap(frame, here) {
-                return Some(Step::Move(command));
-            }
-            // It says so, to be asked whether it goes into traps.
-            if self.trap_policy(frame.goal) == TrapPolicy::Avoid && self.journey.planner.has_traps()
-            {
-                return Some(Step::NoRoute);
-            }
+        if matches!(frame.goal, Goal::Place(_))
+            && harm != Harm::None
+            && self.leads_through_a_trap(frame, here)
+            && let Some(command) = self.follow_route(frame, TrapPolicy::Enter)
+        {
+            return Some(Step::Move(command));
         }
         match frame.goal {
             Goal::Exit | Goal::ExploreEverything => None,
@@ -442,20 +439,24 @@ impl Navigator {
     }
 
     /// The command of a player that goes to its goal through what trapped it before; `None` when it
-    /// knows no such way (NAV-6.23).
+    /// does not go into that, or knows no such way (NAV-6.23).
     fn go_through_a_trap(&mut self, frame: &Frame<'_>, here: Location) -> Option<UserCmd> {
-        let planner = &self.journey.planner;
-        let scene = frame.level.scene(self.journey.entities());
-        let going = (frame.goal, TrapPolicy::Enter);
-        let is_known = self.memory.retries.trap_policy(frame.goal) == TrapPolicy::Enter
-            && matches!(
-                self.memory.choose(planner, &scene, here, going),
-                Choice::Follow(_)
-            );
-        if !is_known {
+        let goes = self.trap_policy(frame.goal) == TrapPolicy::Enter
+            && self.leads_through_a_trap(frame, here);
+        if !goes {
             return None;
         }
         self.follow_route(frame, TrapPolicy::Enter)
+    }
+
+    /// Whether the player knows a way to its goal that may go through what trapped it before.
+    fn leads_through_a_trap(&self, frame: &Frame<'_>, here: Location) -> bool {
+        let scene = frame.level.scene(self.journey.entities());
+        let going = (frame.goal, TrapPolicy::Enter);
+        let choice = self
+            .memory
+            .choose(&self.journey.planner, &scene, here, going);
+        matches!(choice, Choice::Follow(_))
     }
 
     /// A player that has only the places left that trapped it before says that it has no way,

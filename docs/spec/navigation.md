@@ -657,8 +657,9 @@ What each statement is about:
   come to the foe that it goes back to, or has no way there.
 
   A player that was sent to a point goes there through a trap when it knows no other way and need not
-  wait for one (NAV-6.18). It does not wait in lava or slime. A player that only looks about does not go into one. One that stands clear
-  of a thing goes into one when there is nowhere else (NAV-6.18).
+  wait for one (NAV-6.18). In lava or slime it does not wait, but goes there at once. A player that
+  only looks about does not go into one. One that stands clear of a thing goes into one when there is
+  nowhere else (NAV-6.18).
 
   Each move into a trap costs 60 seconds more. The items of a place where the level killed the player it
   goes for again, unlike those of NAV-6.12.
