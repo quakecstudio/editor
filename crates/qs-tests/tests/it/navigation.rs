@@ -20,7 +20,7 @@ use qs_nav::{
     Areas, Goal, Journey, Level, LevelMap, MovingEntities, Navigator, Player, PredictionResult,
     Reachability, Scene, Step, TrapPolicy, TravelState, TravelType,
 };
-use qs_sim::{ClientId, LoadOptions, QcValue, Skill, UserCmd, World};
+use qs_sim::{ClientId, LoadOptions, MapPlace, QcValue, Skill, UserCmd, World};
 use qs_units::{DBounds, DVec3, Vec3};
 
 use crate::shape_stairs::{FRAME, progs_of};
@@ -2752,12 +2752,30 @@ fn trapped_at(
     health: f32,
     frames: u32,
 ) -> Option<f64> {
+    trapped_in_sight_of(&[], world, nav, progs, mind, health, frames)
+}
+
+/// [`trapped_at`] of a bot that sees the foes of the edicts `seen`, with a gun in hand if there are
+/// any.
+fn trapped_in_sight_of(
+    seen: &[usize],
+    world: &mut World,
+    nav: &LevelMap,
+    progs: &Progs<'_>,
+    mind: &mut Mind,
+    health: f32,
+    frames: u32,
+) -> Option<f64> {
     let id = mind.id();
     let began = world.time();
     for _ in 0..frames {
         let mut bodies = world.bodies(progs);
         for me in bodies.iter_mut().filter(|body| body.number == id.edict()) {
             me.deadflag = if health > 0.0 { 0.0 } else { 2.0 };
+            if !seen.is_empty() {
+                // One that `Weapons` does not have strikes from afar.
+                me.weapon = 3.0;
+            }
         }
         let me = bodies.iter().find(|b| b.number == id.edict())?;
         if me.solid < 1.0 {
@@ -2767,7 +2785,7 @@ fn trapped_at(
             me,
             bodies: &bodies,
             collision: world.collision(),
-            seen: &[],
+            seen,
             mode: Mode::of(world),
             time: world.time(),
             frametime: FRAME,
@@ -2973,6 +2991,49 @@ fn a_bot_that_lies_dead_in_slime_leaves_that_pool() {
         let goes = mind.nearest(level, SHORE, &[near, far]);
         assert_eq!(goes, Some(nearest), "{purpose:?} {is_moved}");
     }
+}
+
+// spec NAV-6.23, BOT-4.30: a bot in lava that has only the slime left that killed it goes into that
+// at once, and does not stay in the lava to fight a foe that it sees
+#[test]
+fn a_bot_in_lava_does_not_stay_to_fight() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    // Both pools lie too deep to climb out of.
+    let mut map = room_map(&[], None);
+    for (from, to, liquid) in [(0.0, 256.0, "*lava1"), (256.0, 512.0, "*slime0")] {
+        let pool = cuboid([from, -128.0, -256.0], [to, 128.0, -120.0], liquid);
+        map.entities[0].items.push(Item::Brush(pool));
+    }
+    let mut foe = Entity::new();
+    foe.set(b"classname", b"monster_shy").unwrap();
+    foe.set(b"origin", b"-60 0 24").unwrap();
+    map.push_entity(foe);
+    let (mut world, nav, _) = played(&progs, &compiled(&map));
+    let foe = world.map_edict(MapPlace::new(2)).unwrap();
+    let mut mind = Mind::new(ClientId::FIRST, Skill::Hard, 1).with_purpose(Purpose::Leave);
+    let put = |world: &mut World, at: Vec3| {
+        let at = QcValue::Vector([at.x(), at.y(), at.z()]);
+        let edict = ClientId::FIRST.edict();
+        world.set_field_value(&progs, edict, "origin", &at).unwrap();
+    };
+    let [lava, slime] = [100.0, 400.0].map(|x| Vec3::new(x, 0.0, -180.0));
+    for at in [slime, lava] {
+        put(&mut world, at);
+        let _ = trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, 8);
+    }
+    let level = Level {
+        map: &nav,
+        world: &world,
+        progs: &progs,
+        id: ClientId::FIRST,
+    };
+    mind.is_killed(level, slime);
+    put(&mut world, lava);
+    // Ten seconds.
+    let _ = trapped_in_sight_of(&[foe], &mut world, &nav, &progs, &mut mind, 100.0, 720);
+    let me = Player::of(&world, &progs, ClientId::FIRST).unwrap();
+    assert!(me.position.x() > 256.0, "{:?}", me.position);
 }
 
 // spec NAV-6.12: a player that lies dead does not look about, as what it has then is not what it begins
@@ -3969,6 +4030,31 @@ fn a_player_tries_all_again_before_it_goes_into_a_trap() {
     }
     let took = player.world.time() - began;
     assert!((120.0..200.0).contains(&took), "{took}");
+}
+
+// spec NAV-6.23: a player that has only a trap left, and dies on its way there, has not been
+// trapped where it was
+#[test]
+fn a_player_on_its_way_to_a_trap_is_not_trapped() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let (world, nav, _) = played(&progs, &room(&[([0.0, 512.0], 40.0)]));
+    let mut player = Wanderer::new(world, &nav, &progs);
+    let ledge = Vec3::new(300.0, 0.0, 64.0);
+    player.put(ledge);
+    player.is_killed(SHORE);
+    for _ in 0..14_400 {
+        let (navigator, level) = player.parts();
+        let Step::Move(command) = navigator.step(level, Goal::Exit) else {
+            break;
+        };
+        player.world.set_command(ClientId::FIRST, command);
+        player.frame();
+    }
+    assert!(player.navigator.begin_entering_traps(Goal::Exit));
+    player.navigator.note_death();
+    player.put(ledge);
+    assert!(player.has_way(SHORE, TrapPolicy::Avoid));
 }
 
 // spec NAV-6.23: a pit that a player has no way out of is a trap once it begins again, unless it had come

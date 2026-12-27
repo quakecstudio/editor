@@ -647,8 +647,8 @@ What each statement is about:
   it as before. A player that looks for the way out, or goes everywhere, does these in order:
   - It goes through the list of NAV-6.2 with no route into a trap.
   - It tries all again (NAV-6.7), but not in lava or slime.
-  - It goes back to the foes that it left, by ways that lead into no trap (BOT-4.30). When one dies, it
-    begins this list again.
+  - It goes back to the foes that it left, by ways that lead into no trap (BOT-4.30), but not from lava
+    or slime. When one dies, it begins this list again.
   - It goes through the list of NAV-6.2 once more, with routes into traps, and tries all again
     (NAV-6.7).
   - It goes back to the foes by any way, and to those again that it had no way to before. For these the

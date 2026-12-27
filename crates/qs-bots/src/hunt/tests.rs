@@ -121,6 +121,17 @@ fn a_foe_with_no_way_to_it_begins_the_hunt_anew() {
     }
 }
 
+// spec NAV-6.23, BOT-4.30: the same of a foe that it meets only when the five minutes are over
+#[test]
+fn a_foe_met_after_the_hunt_begins_it_anew() {
+    let mut hunt = Hunt::default();
+    hunt.goes_on(301.0);
+    let _ = looks(&mut hunt, 100.0, &[3]);
+    assert_eq!(quarries(&hunt), [0; 0]);
+    hunt.takes_up_unreached();
+    assert_eq!(quarries(&hunt), [3]);
+}
+
 // spec BOT-4.30: after five minutes with none killed the bot goes back to no foe, and a kill begins them
 // anew
 #[test]

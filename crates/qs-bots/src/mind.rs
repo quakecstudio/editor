@@ -634,11 +634,13 @@ impl Mind {
         let is_at_a_loss = self.purpose != Purpose::Play
             && to == self.purpose.looks_for()
             && step == Step::NoRoute;
-        let goes_back = is_at_a_loss && self.goes_back(view, weapons, navigator, level);
+        // From lava or slime it goes into a trap at once, and does not stay there to fight.
+        let hurries = is_at_a_loss && level.is_player_in_harm() && self.goes_into_traps(navigator);
+        let goes_back = is_at_a_loss && !hurries && self.goes_back(view, weapons, navigator, level);
         if goes_back {
             navigator.clear_dead_end();
         }
-        let goes_on = goes_back || (is_at_a_loss && self.goes_into_traps(navigator));
+        let goes_on = hurries || goes_back || (is_at_a_loss && self.goes_into_traps(navigator));
         self.has_no_way_on = is_at_a_loss && !goes_on;
         let still = UserCmd {
             angles: view.me.v_angle,

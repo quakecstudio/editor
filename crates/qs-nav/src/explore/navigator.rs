@@ -487,9 +487,11 @@ impl Navigator {
         any.then(|| Step::Move(UserCmd::default()))
     }
 
-    /// The player has no way on, and knows where that was (NAV-6.12).
+    /// The player has no way on, and knows where that was (NAV-6.12). It is not trapped yet while
+    /// it has the places left that trapped it before (NAV-6.23).
     fn give_up(&mut self, &Frame { level, goal, .. }: &Frame<'_>, here: Location) -> Step {
         let risk = match self.route_trap_policy(goal) {
+            TrapPolicy::Avoid if self.journey.planner.has_traps() => return Step::NoRoute,
             TrapPolicy::Avoid => Risk::NoReturn,
             TrapPolicy::Enter => Risk::Trap,
         };

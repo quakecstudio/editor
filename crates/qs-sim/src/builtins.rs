@@ -171,7 +171,7 @@ pub struct SimBuiltins {
     /// Whether the server is paused, `sv.paused` (PHYS-11.8).
     pub(crate) paused: bool,
     /// The players' edicts that a `kill` had die or begin again since it was last asked of each, and
-    /// where each was then.
+    /// where each was then, [`PLAYER_FEET`](crate::PLAYER_FEET) over its feet whatever its game.
     pub(crate) killed: BTreeMap<usize, Vec3>,
     /// The PVS of the client `checkclient` chose last, id's `checkpvs`.
     checkpvs: Vec<u8>,

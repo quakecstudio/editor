@@ -1782,8 +1782,9 @@ impl World {
     }
 
     /// Where player `id` was when a `kill` last had it die or begin again elsewhere, `None` when none
-    /// has since this was last asked (PHYS-11.4). id's `ClientKill` calls `respawn` at once, so no
-    /// frame need show the player dead.
+    /// has since this was last asked (PHYS-11.4). It is [`PLAYER_FEET`](crate::PLAYER_FEET) over its
+    /// feet, whatever its game. id's `ClientKill` calls `respawn` at once, so no frame need show the
+    /// player dead.
     pub fn take_killed(&mut self, id: ClientId) -> Option<Vec3> {
         self.builtins.killed.remove(&id.edict())
     }

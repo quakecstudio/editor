@@ -58,7 +58,7 @@ struct Foe {
     /// bot was when it first saw it from the ground.
     first: Sighting,
     approach: Approach,
-    /// Whether the bot knew no way to it when it last looked for the soonest.
+    /// Whether the bot knew no way to it when it last looked for one, or has not looked yet.
     is_unreached: bool,
 }
 
@@ -117,7 +117,7 @@ impl Hunt {
                 last: met,
                 first: met,
                 approach: Approach::There,
-                is_unreached: false,
+                is_unreached: true,
             });
             match foe.state {
                 State::Alive | State::InVain => {}
@@ -126,6 +126,7 @@ impl Hunt {
                 State::Dead => {
                     foe.state = State::Alive;
                     foe.last = met;
+                    foe.is_unreached = true;
                 }
             }
             foe.last.at = at;
