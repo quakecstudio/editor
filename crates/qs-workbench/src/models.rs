@@ -1164,16 +1164,6 @@ const fn whole_byte(steps: f32) -> u8 {
     steps as u8
 }
 
-/// Which axis of a mesh's file points up.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum UpAxis {
-    /// y is up and -z forward, as most programs write an `.obj`.
-    Y,
-    /// z is up and x forward, as Quake has them.
-    Z,
-}
-
 /// How an imported model's vertices lie on its skin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -1204,7 +1194,7 @@ pub(crate) struct ImportParams {
     /// when not given. A y-up file is turned so that its -z is forward, Quake's +x, which
     /// is how programs write a model that faces its viewer's way.
     #[serde(default)]
-    pub up: Option<UpAxis>,
+    pub up: Option<Up>,
     /// What every position is multiplied by, to make the model the size Quake's are (a
     /// player is 56 units high); 1 when not given.
     #[serde(default)]
@@ -1237,11 +1227,7 @@ impl ImportParams {
             path: source.clone(),
             error,
         })?;
-        let up = |or: Up| match self.up {
-            Some(UpAxis::Y) => Up::Y,
-            Some(UpAxis::Z) => Up::Z,
-            None => or,
-        };
+        let up = |or: Up| self.up.unwrap_or(or);
         let bytes = text;
         let text = String::from_utf8_lossy(&bytes);
         // Each animation file with the name its frames take: the file's, without its ending.

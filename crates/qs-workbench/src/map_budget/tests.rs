@@ -12,9 +12,11 @@ use std::path::{Path, PathBuf};
 
 use qc_engines::{Bound, Bsp2, Engine, MapFormat, MapLimit, Measure, Past};
 use qc_project::FsLoader;
+use qs_bsp::LumpId;
+use qs_bsp::write::BspCounts;
 use qs_commands::{Registry, Session};
 use qs_map_edit::testing::level_bsp;
-use qs_map_edit::{BspLump, LumpCounts, MAP_ISSUES, MAP_OPEN, MAP_SET_KEY, MapIssues, Written};
+use qs_map_edit::{MAP_ISSUES, MAP_OPEN, MAP_SET_KEY, MapIssues, Written};
 use serde_json::{Value, json};
 
 use super::{
@@ -24,10 +26,10 @@ use super::{
 };
 use crate::map_compile::MAP_COMPILE;
 use crate::map_compile::tests::Context;
-use crate::map_filter::Skill;
 use crate::preview::{Preview, PreviewConfig};
 use crate::vm_run::tests::system_defs;
 use crate::{Config, OPEN_PROJECT, Workbench, register, register_preview};
+use qs_sim::Skill;
 
 /// A program whose `info_thing` takes an edict and precaches a model and a sound, and whose
 /// world sets light styles 0 and 5.
@@ -172,7 +174,7 @@ fn issue_messages(session: &mut Session<Context>) -> Vec<String> {
 
 /// What a map measures as: every lump and spawn count `count`, in `format`.
 fn measured(count: usize, format: MapFormat) -> Measured {
-    let lumps = LumpCounts {
+    let lumps = BspCounts {
         models: count,
         entities: count,
         entity_text: count,
@@ -494,7 +496,7 @@ fn past_bsp29_is_offered_bsp2() {
         lumps.clipnodes = 40000;
     }
     let written = Written::Bsp2 {
-        lump: Some(BspLump::Clipnodes),
+        lump: Some(LumpId::Clipnodes),
     };
     let quakespasm = measured.engine_budget(Engine::QuakeSpasm);
     // QuakeSpasm's 32767 is BSP29's loader's: a BSP2 map is within.

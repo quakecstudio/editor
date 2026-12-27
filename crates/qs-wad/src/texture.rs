@@ -5,6 +5,8 @@
 //! mip levels.
 
 use core::ops::RangeInclusive;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
 
@@ -571,7 +573,8 @@ pub enum Glow {
 }
 
 /// Whether to spread each pixel's error to its neighbours (WAD-7.6).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Dither {
     /// Each pixel matched alone.
     #[default]

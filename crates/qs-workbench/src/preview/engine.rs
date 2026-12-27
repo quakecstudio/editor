@@ -15,7 +15,7 @@ use qs_engine::{
     BridgeEvent, Client, ClientError, Foes, InspectWhat, InventoryKey, Look, MOST_ADVANCE_FRAMES,
     MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, base64_decode,
 };
-use qs_sim::{ADDBOT_NO_ROOM, BotSkill};
+use qs_sim::{ADDBOT_NO_ROOM, Skill};
 use qs_units::Vec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -96,40 +96,13 @@ pub(crate) struct EngineConsoleParams {
     pub command: String,
 }
 
-/// How well a bot plays (BOT-1.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum BotSkillParam {
-    /// Skill 0.
-    Easy,
-    /// Skill 1.
-    Normal,
-    /// Skill 2.
-    Hard,
-    /// Skill 3.
-    Nightmare,
-}
-
-impl BotSkillParam {
-    /// The skill's number, as `addbot` takes it.
-    pub(crate) const fn level(self) -> u8 {
-        let skill = match self {
-            Self::Easy => BotSkill::Easy,
-            Self::Normal => BotSkill::Normal,
-            Self::Hard => BotSkill::Hard,
-            Self::Nightmare => BotSkill::Nightmare,
-        };
-        skill.level()
-    }
-}
-
 /// The parameters of `game.add_bot`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GameAddBotParams {
     /// How well it plays; the game's `skill` setting when absent.
     #[serde(default)]
-    pub skill: Option<BotSkillParam>,
+    pub skill: Option<Skill>,
     /// Its name; the first free name of the list when absent.
     #[serde(default)]
     pub name: Option<String>,

@@ -25,6 +25,8 @@ mod tests;
 mod theme;
 
 use qs_units::{DBounds, DVec3};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -49,7 +51,8 @@ use score::Score;
 use theme::Paints;
 
 /// How large a level is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Size {
     /// Five rooms.
     Small,
@@ -60,41 +63,71 @@ pub enum Size {
     Large,
 }
 
+impl Size {
+    /// Its name, as a level's default file name holds it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+        }
+    }
+}
+
 /// The shape of a room.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum RoomShape {
-    /// A hall with pillars, its ceiling raised in the middle.
+    /// Four pillars in from its corners, the ceiling raised in the middle, pilasters with
+    /// torches. At least 192 in each half-width and 192 high.
     Hall,
-    /// An eight-sided chamber under a stepped dome.
+    /// Eight walls under a dome of two steps, a dais of two steps in the middle; as wide as
+    /// long. At least 224 in each half-width and 192 high.
     Chamber,
-    /// A hall around a pit of liquid crossed by bridges.
+    /// A walk around a pit of liquid, two bridges crossing in its middle. At least 224 in
+    /// each half-width and 192 high.
     Pit,
-    /// A room on two levels joined by stairs.
+    /// The part toward the side it is turned to raised by 64, stairs up to it in the middle.
+    /// At least 224 in each half-width and 256 high.
     Split,
-    /// A courtyard under the sky.
+    /// High walls open to the sky, an obelisk in the middle. At least 192 in each half-width
+    /// and 256 high.
     Court,
-    /// Two aisles that cross under a lantern.
+    /// Two aisles 256 wide through the middle, the one toward the side it is turned to the
+    /// higher, a lantern over their crossing. At least 224 in each half-width and 192 high.
     Cross,
-    /// A long room under a pitched vault.
+    /// A long room under a pitched ceiling, its ridge toward the side it is turned to. At
+    /// least 192 in each half-width and 224 high.
     Vault,
-    /// A room two storeys high with a balcony along one side, dropped from to its floor.
+    /// Two storeys high, a balcony 128 up along the side it is turned to, whose doorway is at
+    /// the balcony and which a player drops from to the floor and does not climb back to. At
+    /// least 224 in each half-width and 320 high.
     Atrium,
-    /// A small room where a corridor turns.
+    /// A small room where a corridor turns: a doorway on any side, a lamp. At least 96 in each
+    /// half-width and 192 high.
     Junction,
-    /// A great courtyard with a lake of water in its middle and a walk around it.
+    /// A courtyard under the sky with a lake of water in its middle and a walk around it; needs
+    /// a sky and a water texture. At least 288 in each half-width and 256 high.
     Lake,
-    /// A corridor that turns a corner, the corner cut at half a right angle: doorways on the
-    /// side it is turned to and the side a quarter turn anticlockwise from it.
+    /// A corridor turning a corner, the corner cut at 45 degrees: doorways only on the side it
+    /// is turned to and a quarter turn anticlockwise from it; as wide as long. At least 160 in
+    /// each half-width and 160 high.
     Turn,
-    /// A round tower of spiral stairs around a pillar, climbing from a doorway on one side up
-    /// to one on the side it is turned to.
+    /// A round stair tower: a ring wall, a pillar in the middle and spiral stairs round it,
+    /// climbing 128 from a doorway on the side across from the one it is turned to up to a
+    /// doorway on that side; doorways only there; as wide as long. At least 192 in each
+    /// half-width and 320 high.
     Tower,
-    /// A low corridor under a run of round arches, through from the side it is turned to the
-    /// side across from it.
+    /// A low corridor under a run of round arches, doorways only on the side it is turned to
+    /// and across from it. At least 80 in each half-width and 176 high.
     Arcade,
-    /// A hall turned half a right angle: eight sides, its corners cut back to short walls.
+    /// A hall turned 45 degrees: eight walls, four long ones at 45 degrees and four short ones
+    /// 192 long where doorways go; as wide as long. At least 224 in each half-width and 192
+    /// high.
     Diamond,
-    /// A long hall with its corners cut, its length toward the side it is turned to.
+    /// A long hall with its corners cut at 45 degrees, pilasters with torches. At least 192 in
+    /// each half-width and 192 high.
     Gallery,
 }
 

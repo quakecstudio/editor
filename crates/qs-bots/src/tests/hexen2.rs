@@ -11,7 +11,7 @@
 
 use qc_progs::Game;
 use qs_sim::spawn::PlayerClass;
-use qs_sim::{Body, BotSkill, GameBody, Hexen2Body};
+use qs_sim::{Body, GameBody, Hexen2Body, Skill};
 use qs_units::{Bounds, Vec3};
 
 use super::{bot, item, view};
@@ -247,7 +247,7 @@ fn a_hurt_bot_drinks_a_flask() {
     };
     let impulse = |body: &Body, time| {
         let bodies = [body.clone()];
-        let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+        let mut mind = Mind::new(bot(), Skill::Normal, 1);
         mind.decide(&view(&bodies[0], &bodies, &[], time), &weapons, None)
             .impulse
     };
@@ -269,7 +269,7 @@ fn a_hurt_bot_drinks_a_flask() {
     let chained = with(hurt.clone(), |h2| h2.flags2 = FL_CHAINED);
     assert_eq!(impulse(&chained, 1.0), 3, "UseInventoryItem refuses it");
     let bodies = [hurt];
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+    let mut mind = Mind::new(bot(), Skill::Normal, 1);
     let mut send = |time| {
         mind.decide(&view(&bodies[0], &bodies, &[], time), &weapons, None)
             .impulse
@@ -294,7 +294,7 @@ fn a_hexen2_bot_fights() {
         ..super::body(3, Vec3::new(512.0, 0.0, 24.0))
     };
     let bodies = [me, foe];
-    let mut mind = Mind::new(bot(), BotSkill::Nightmare, 1);
+    let mut mind = Mind::new(bot(), Skill::Nightmare, 1);
     let mut fired = false;
     for frame in 0..72_u32 {
         let time = f64::from(frame) / 72.0;

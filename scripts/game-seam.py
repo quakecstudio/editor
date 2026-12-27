@@ -54,7 +54,6 @@ GAME_TYPES = {
     ("qs-install", "Release"): "choice",
     ("qs-engine", "Flavour"): "choice",
     ("qs-workbench", "GameName"): "choice",
-    ("qs-workbench", "StatedGame"): "choice",
     ("qs-map-gen", "Roster"): "rule",
     ("qs-sim", "Inhibit"): "rule",
     ("qs-sim", "ParseRules"): "rule",

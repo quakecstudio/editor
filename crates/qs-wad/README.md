@@ -21,7 +21,8 @@ makes of it (liquid, sky, animation frame, fence); `Palette` is `gfx/palette.lmp
 dithered, fullbright colours only where a mask asks and transparency only in a `{` texture,
 and builds its four mip levels. Faults are reported, never repaired.
 
-- **Layer:** L0 formats, with no dependencies. `qs-vfs` finds `gfx.wad` with it.
+- **Layer:** L0 formats. It depends on `qs-bytes` for its reads, and on `serde` and `schemars` for
+  how `texture.import` dithers, a choice in JSON. `qs-vfs` finds `gfx.wad` with it.
 - **Spec sections:** WAD-1 to WAD-7 in [`wad2.md`](../../docs/spec/wad2.md); WAD3-1 to WAD3-3
   in [`wad3.md`](../../docs/spec/wad3.md).
 - **Not this crate's:** WAD-1.4 (finding `gfx.wad` on the search path), the filesystem's, in

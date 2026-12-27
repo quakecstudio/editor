@@ -5,7 +5,10 @@
 //! style), `=======`, their side and `>>>>>>>`, each marker at the start of a line. Each
 //! conflict is resolved by keeping our side, theirs, or both, as VS Code's merge editor offers.
 
+use schemars::JsonSchema;
 /// Where one conflict's markers are, by line from 0.
+use serde::{Deserialize, Serialize};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Conflict {
     /// The `<<<<<<<` line.
@@ -19,11 +22,12 @@ pub struct Conflict {
 }
 
 /// Which side of a conflict to keep.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Side {
-    /// Ours: the lines between `<<<<<<<` and `|||||||` or `=======`.
+    /// Ours, the checked-out branch's: the lines between `<<<<<<<` and `|||||||` or `=======`.
     Ours,
-    /// Theirs: the lines between `=======` and `>>>>>>>`.
+    /// Theirs, the merged branch's: the lines between `=======` and `>>>>>>>`.
     Theirs,
     /// Ours, then theirs.
     Both,

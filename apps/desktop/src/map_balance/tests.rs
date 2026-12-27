@@ -6,12 +6,13 @@
     reason = "test code: a failed index or unwrap is a failed test"
 )]
 
+use qs_map::RoomKind;
 use qs_map_edit::EntityIndex;
+use qs_sim::Skill;
+use qs_workbench::GameMode;
 use qs_workbench::map_balance::{
-    AmmoLine, AmountLine, BalanceSheet, Entry, Inventory, MonsterLine, RoomKindName, RoomTally,
-    Tally,
+    AmmoLine, AmountLine, BalanceSheet, Entry, Inventory, MonsterLine, RoomTally, Tally,
 };
-use qs_workbench::map_filter::{GameMode, Skill};
 
 use super::{Scope, filter_of, rows};
 use crate::map_editor::ShowFilter;
@@ -126,7 +127,7 @@ fn the_table_counts_what_is_chosen() {
     with.selection = Some(picked.clone());
     with.rooms = vec![RoomTally {
         entity: EntityIndex::new(7),
-        kind: RoomKindName::Group,
+        kind: RoomKind::Group,
         name: String::new(),
         tally: picked,
     }];

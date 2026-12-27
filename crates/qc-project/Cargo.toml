@@ -9,6 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The dialect and module kind `project.info` answers, as JSON.
+schemars = { workspace = true, features = ["derive", "std"] }
 qc-lexer = { workspace = true }
 qc-preproc = { workspace = true }
 qc-progs = { workspace = true }
@@ -17,6 +19,7 @@ toml = { workspace = true, features = ["parse", "serde", "std"] }
 toml_edit = { workspace = true, features = ["display", "parse"] }
 
 [dev-dependencies]
+serde_json = { workspace = true, features = ["std"] }
 proptest = { workspace = true, features = ["std"] }
 
 [lints]

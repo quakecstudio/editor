@@ -7,8 +7,8 @@
 use std::path::PathBuf;
 
 use eframe::egui::{self, ColorImage, RichText, TextureHandle, Vec2};
-use qs_map_edit::texture_import::{DitherChoice, quantized};
-use qs_wad::texture::{Palette, TextureName};
+use qs_map_edit::texture_import::quantized;
+use qs_wad::texture::{Dither, Palette, TextureName};
 
 use crate::help::Topic;
 use crate::strings::Text;
@@ -25,7 +25,7 @@ pub(crate) enum ImportChoice {
     /// Nothing yet.
     Waiting,
     /// Import the image with this name and dithering.
-    Save(PathBuf, String, DitherChoice),
+    Save(PathBuf, String, Dither),
     /// Close the preview without importing.
     Cancel,
 }
@@ -35,7 +35,7 @@ pub(crate) enum ImportChoice {
 /// change the pixels, so typing it does not quantize the image again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Made {
-    dither: DitherChoice,
+    dither: Dither,
     fence: bool,
 }
 
@@ -47,7 +47,7 @@ pub(crate) struct ImportPreview {
     path: PathBuf,
     png: Vec<u8>,
     name: String,
-    dither: DitherChoice,
+    dither: Dither,
     /// What the picture was made for, and the picture or why there is none.
     shown: Option<(Made, Result<TextureHandle, String>)>,
 }
@@ -73,7 +73,7 @@ impl ImportPreview {
             path,
             png,
             name,
-            dither: DitherChoice::default(),
+            dither: Dither::default(),
             shown: None,
         })
     }
@@ -146,14 +146,10 @@ impl ImportPreview {
                 });
                 ui.horizontal(|ui| {
                     ui.label(Text::MapColours.get());
+                    ui.selectable_value(&mut self.dither, Dither::None, Text::MapDitherNone.get());
                     ui.selectable_value(
                         &mut self.dither,
-                        DitherChoice::None,
-                        Text::MapDitherNone.get(),
-                    );
-                    ui.selectable_value(
-                        &mut self.dither,
-                        DitherChoice::FloydSteinberg,
+                        Dither::FloydSteinberg,
                         Text::MapDitherDiffuse.get(),
                     );
                 });

@@ -9,9 +9,10 @@
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use qs_map_edit::{EntityIndex, MapRevision};
+use qs_sim::Callback;
 use qs_sim::scenario::Seconds;
 use qs_workbench::map_logic::{
-    CallbackKind, Edict, FireEnd, Fired, FiredEvent, LogicIssue, LogicIssues, LogicKind, MapFired,
+    Edict, FireEnd, Fired, FiredEvent, LogicIssue, LogicIssues, LogicKind, MapFired,
 };
 
 use super::LogicPane;
@@ -29,11 +30,11 @@ fn of_map(edict: usize, entity: usize) -> Fired {
 /// A button, entity 1, fired: it looks its target up and the door, entity 2, is used.
 fn trace() -> MapFired {
     MapFired {
-        fired_by: CallbackKind::Use,
+        fired_by: Callback::Use,
         events: vec![
             FiredEvent::Ran {
                 time: 1.5,
-                callback: CallbackKind::Use,
+                callback: Callback::Use,
                 entity: of_map(2, 1),
                 classname: "func_button".to_owned(),
                 function: "button_use".to_owned(),
@@ -47,7 +48,7 @@ fn trace() -> MapFired {
             },
             FiredEvent::Ran {
                 time: 1.5,
-                callback: CallbackKind::Use,
+                callback: Callback::Use,
                 entity: of_map(3, 2),
                 classname: "func_door".to_owned(),
                 function: "door_use".to_owned(),

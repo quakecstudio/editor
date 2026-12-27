@@ -2723,7 +2723,7 @@ impl<'t> Fteqcc<'t, '_> {
         // FTEF-19.81: a 64-bit value is stored whole where the target has `OP_STORE_I64`.
         let wide = store == Op::StoreI64 && self.context_target(node).valid(store);
         let word = matches!(store, Op::StoreI | Op::StoreP) || wide;
-        if !plain_store(store) && !((place || field || addressed) && word) {
+        if !store.is_vanilla_store() && !((place || field || addressed) && word) {
             return Err(Gap::Store.into());
         }
         if converts && !place && !field && !addressed {
@@ -10503,14 +10503,6 @@ const fn null_zero(store: Op) -> Name {
         kind,
         words: [0, 0, 0],
     })
-}
-
-/// Whether `op` is a store of one value to a definition of its type, with no conversion.
-const fn plain_store(op: Op) -> bool {
-    matches!(
-        op,
-        Op::StoreF | Op::StoreV | Op::StoreS | Op::StoreEnt | Op::StoreFld | Op::StoreFnc
-    )
 }
 
 /// `OP_STORE_*` of a value of basic type `etype` to a definition (FTE-14.9).

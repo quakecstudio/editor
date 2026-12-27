@@ -430,6 +430,8 @@ version = "2026.12.1"
 dependencies = [
  "qc-types",
  "qs-bytes",
+ "schemars",
+ "serde",
 ]
 
 [[package]]
@@ -439,6 +441,7 @@ dependencies = [
  "qc-lexer",
  "qc-preproc",
  "qc-progs",
+ "schemars",
  "serde",
  "toml",
  "toml_edit",
@@ -495,6 +498,8 @@ dependencies = [
  "qc-progs",
  "qs-bytes",
  "qs-wad",
+ "schemars",
+ "serde",
  "tracing",
 ]
 
@@ -574,6 +579,8 @@ version = "2026.12.1"
 dependencies = [
  "qs-bytes",
  "qs-units",
+ "schemars",
+ "serde",
 ]
 
 [[package]]
@@ -584,6 +591,8 @@ dependencies = [
  "qc-progs",
  "qs-bytes",
  "qs-units",
+ "schemars",
+ "serde",
 ]
 
 [[package]]
@@ -626,6 +635,7 @@ dependencies = [
  "qs-mdl",
  "qs-units",
  "qs-vfs",
+ "schemars",
  "serde",
 ]
 
@@ -666,6 +676,8 @@ name = "qs-wad"
 version = "2026.12.1"
 dependencies = [
  "qs-bytes",
+ "schemars",
+ "serde",
 ]
 
 [[package]]

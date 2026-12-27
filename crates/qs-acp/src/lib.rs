@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub use process::{Agent, AgentCommand};
@@ -171,7 +172,8 @@ pub struct ToolCall {
 }
 
 /// What a permission option does (`tool-calls.mdx`, Permission Options).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum OptionKind {
     /// Allow this once.
     AllowOnce,
@@ -204,7 +206,8 @@ pub enum Outcome {
 }
 
 /// Why a prompt turn ended (`prompt-turn.mdx`, Stop Reasons).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum StopReason {
     /// The model finished.
     EndTurn,

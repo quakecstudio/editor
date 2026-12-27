@@ -8,7 +8,7 @@
 //! (L-182).
 
 use eframe::egui::{self, RichText, Ui};
-use qs_workbench::engine::BotSkillParam;
+use qs_sim::Skill;
 use qs_workbench::games::ModuleGame;
 use qs_workbench::{GameMode, GameOptions, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD};
 
@@ -21,11 +21,11 @@ const COLUMN_GAP: usize = 3;
 const ROW_GAP: usize = 2;
 
 /// The bot skills the list offers, after the game's own.
-const SKILLS: [(BotSkillParam, Text); 4] = [
-    (BotSkillParam::Easy, Text::MapSkillEasy),
-    (BotSkillParam::Normal, Text::MapSkillNormal),
-    (BotSkillParam::Hard, Text::MapSkillHard),
-    (BotSkillParam::Nightmare, Text::MapSkillNightmare),
+const SKILLS: [(Skill, Text); 4] = [
+    (Skill::Easy, Text::MapSkillEasy),
+    (Skill::Normal, Text::MapSkillNormal),
+    (Skill::Hard, Text::MapSkillHard),
+    (Skill::Nightmare, Text::MapSkillNightmare),
 ];
 
 impl Theme {
@@ -269,7 +269,7 @@ mod tests {
     )]
 
     use qs_game::Args;
-    use qs_workbench::engine::BotSkillParam;
+    use qs_sim::Skill;
     use qs_workbench::{GameMode, GameOptions};
 
     /// The preview host's command line for `options`, read as the host reads its own.
@@ -337,7 +337,7 @@ mod tests {
             mode: GameMode::Deathmatch,
             players: 2,
             bots: 14,
-            bot_skill: Some(BotSkillParam::Nightmare),
+            bot_skill: Some(Skill::Nightmare),
             skill: None,
         });
         assert_eq!(args.bot_lines(), vec!["addbot 3\n"; 14]);

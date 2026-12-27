@@ -6,6 +6,8 @@ server runs them. Collision, monster movement, physics and the player all follow
 
 - **Layer:** L4 bridges. It depends on `qc-builtins`, `qc-edict` and `qc-vm` (L1),
   and `qc-progs`, `qc-types`, `qs-bsp`, `qs-mdl` and `qs-units` (L0).
+  `serde` and `schemars` give the skill and the callbacks their JSON, which the commands read
+  and write.
 - **Vectors:** positions, velocities, normals and sizes are `qs_units::Vec3`, and their maths
   is its methods. A vector is a `[f32; 3]` only where it meets a format, a wire message or the
   VM's globals and fields. Angles stay `[f32; 3]`. Its tests also compile QuakeC with

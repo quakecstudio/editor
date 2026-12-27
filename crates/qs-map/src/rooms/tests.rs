@@ -169,3 +169,17 @@ fn an_entity_is_in_the_room_it_names_or_stands_in() {
     assert!(rooms.named_any("ARMORY"));
     assert!(!rooms.named_any("Amory"));
 }
+
+// No spec statement: L-269, the words the commands read and write a room's kind as
+#[test]
+fn room_kind_words() {
+    use serde_json::json;
+
+    let words = json!(["layer", "group"]);
+    let values = [RoomKind::Layer, RoomKind::Group];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[RoomKind; 2]>(words).unwrap(),
+        values
+    );
+}

@@ -583,6 +583,32 @@ is a `bool` worked out by a `match` before it. A new enum with a variant named a
 goes in `GAME_TYPES` or `NOT_GAME_TYPES`, or `cargo xtask conventions` fails. Test code is left
 out.
 
+### One definition per type
+
+A type two layers use is defined once, in the lower layer. A command that reads or writes a lower
+crate's type names that type. When the type has no JSON derives, they are added where it is
+defined:
+
+- `Serialize`, `Deserialize` and `JsonSchema`, with the `serde` attributes the JSON needs.
+- A test in the same crate that pins each variant to its word. Commands, saved files and agents
+  hold those words.
+
+Do not copy the type into the command's crate with a `From` between the two. Thirty enums of
+`qs-map-edit` and `qs-workbench` were such copies until #1500:
+
+```rust
+pub enum LockMade { SilverKey, GoldKey, Button, Arena }
+
+impl From<LockKind> for LockMade { /* each variant to the one of the same name */ }
+```
+
+After: `qs_map_gen::LockKind` derives the traits, and `map.generate` answers it.
+
+A separate type is right when its JSON holds something else than the lower type does:
+
+- It has other fields or variants, as `GitFile` adds the full path to `qs_git::FileStatus`.
+- It names things by another key, as `FiredEvent` names an entity by its place in the map.
+
 ### Newtypes for IDs and units
 
 An ID or a unit is a newtype with a private field, built by a constructor and read by an accessor. A

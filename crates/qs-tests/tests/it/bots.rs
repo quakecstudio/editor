@@ -217,7 +217,7 @@ fn a_bot_takes_a_weapon_and_respawns() {
     assert!(!bots.is_empty());
     assert_eq!(
         bots.skill(ClientId::new(1).unwrap()),
-        Some(qs_sim::BotSkill::Hard),
+        Some(qs_sim::Skill::Hard),
         "addbot 2"
     );
     assert_eq!(

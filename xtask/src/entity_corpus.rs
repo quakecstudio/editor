@@ -56,10 +56,11 @@ use qs_bsp::{Bsp, BspLoader};
 use qs_map::MapFile;
 use qs_map_edit::{MAP_ISSUES, MAP_OPEN, MapGame as _, MapIssues};
 use qs_pak::Pak;
+use qs_sim::Skill;
+use qs_workbench::GameMode;
 use qs_workbench::entity_classes::PROJECT_ENTITIES;
-use qs_workbench::map_balance::{MAP_BALANCE, MapBalance, SKILLS};
+use qs_workbench::map_balance::{MAP_BALANCE, MapBalance};
 use qs_workbench::map_budget::{MAP_BUDGET, MapBudget, MapLimit, Used};
-use qs_workbench::map_filter::{GameMode, Skill};
 use qs_workbench::map_logic::MAP_LOGIC_ISSUES;
 use qs_workbench::map_playable::{ExitReach, MAP_PLAYABILITY, Playability, SeenLevel, Sought};
 use qs_workbench::{
@@ -431,7 +432,7 @@ fn started_counts(progs: &[u8], bsp: &[u8]) -> Result<[usize; 4], String> {
     let progs = qc_progs::Progs::read(progs).map_err(|e| format!("{e:?}"))?;
     let bsp = Bsp::read(bsp, BspLoader::default()).map_err(|e| e.to_string())?;
     let mut most = [0_usize; 4];
-    for skill in SKILLS {
+    for skill in Skill::ALL {
         let files: qs_sim::ModelFiles = std::rc::Rc::new(|_: &str| None);
         let options = qs_sim::LoadOptions {
             settings: vec![("skill".to_owned(), skill.setting().to_owned())],

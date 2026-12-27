@@ -8,7 +8,7 @@ use qs_commands::params::ValueSource;
 use std::path::PathBuf;
 
 use qc_engines::{BuiltinKey, Engine};
-use qc_project::ModuleKind;
+use qc_project::{Dialect, ModuleKind};
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -78,102 +78,18 @@ pub struct SearchFound {
     pub truncated: bool,
 }
 
-/// A module's kind, as `project.info` names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum KindName {
-    /// Server QuakeC, `progs.dat`.
-    Ssqc,
-    /// Client QuakeC, `csprogs.dat`.
-    Csqc,
-    /// Menu QuakeC, `menu.dat`.
-    Menuqc,
-}
-
-impl From<ModuleKind> for KindName {
-    fn from(kind: ModuleKind) -> Self {
-        match kind {
-            ModuleKind::Ssqc => Self::Ssqc,
-            ModuleKind::Csqc => Self::Csqc,
-            ModuleKind::Menuqc => Self::Menuqc,
-        }
-    }
-}
-
-/// A module's dialect, as `project.info` names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DialectName {
-    /// id's QuakeC, as id's `qcc` accepts it.
-    Vanilla,
-    /// FTEQCC's QuakeC.
-    Fteqcc,
-    /// GMQCC's QuakeC.
-    Gmqcc,
-    /// PreQCC's QuakeC, which Team Fortress 2.5 and 2.82 are built with.
-    Preqcc,
-}
-
-impl DialectName {
-    /// Every dialect, in the order the editor offers them.
-    pub const ALL: [Self; 4] = [Self::Vanilla, Self::Fteqcc, Self::Gmqcc, Self::Preqcc];
-
-    /// What the editor calls it.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Vanilla => "id's QuakeC",
-            Self::Fteqcc => "FTEQCC",
-            Self::Gmqcc => "GMQCC",
-            Self::Preqcc => "PreQCC",
-        }
-    }
-
-    /// The project dialect it names.
-    #[must_use]
-    pub const fn dialect(self) -> qc_project::Dialect {
-        match self {
-            Self::Vanilla => qc_project::Dialect::Vanilla,
-            Self::Fteqcc => qc_project::Dialect::Fteqcc,
-            Self::Gmqcc => qc_project::Dialect::Gmqcc,
-            Self::Preqcc => qc_project::Dialect::Preqcc,
-        }
-    }
-}
-
-impl From<qc_project::Dialect> for DialectName {
-    fn from(dialect: qc_project::Dialect) -> Self {
-        match dialect {
-            qc_project::Dialect::Vanilla => Self::Vanilla,
-            qc_project::Dialect::Fteqcc => Self::Fteqcc,
-            qc_project::Dialect::Gmqcc => Self::Gmqcc,
-            qc_project::Dialect::Preqcc => Self::Preqcc,
-        }
-    }
-}
-
-impl From<qc_syntax::Dialect> for DialectName {
-    fn from(dialect: qc_syntax::Dialect) -> Self {
-        match dialect {
-            qc_syntax::Dialect::Vanilla => Self::Vanilla,
-            qc_syntax::Dialect::Fteqcc => Self::Fteqcc,
-            qc_syntax::Dialect::Gmqcc => Self::Gmqcc,
-        }
-    }
-}
-
 /// One module of the open project, as `project.info` describes it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 pub struct ModuleInfo {
     /// Its name (PRJ-2.4).
     pub name: String,
     /// What it is.
-    pub kind: KindName,
+    pub kind: ModuleKind,
     /// The dialect its project file names.
-    pub dialect: DialectName,
+    pub dialect: Dialect,
     /// The dialect it is read in, when not that one: PreQCC's QuakeC is read as FTEQCC's.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub read_as: Option<DialectName>,
+    pub read_as: Option<Dialect>,
     /// The id of the engine it targets (ENGT-3.5), which `engine.builtins` takes.
     pub engine: String,
     /// That engine's name.
@@ -196,7 +112,7 @@ pub struct ProjectInfo {
     /// The dialect it is read in when that is guessed, as for a project with no quakec.toml
     /// and no dialect given (PRJ-1.8).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub guessed_dialect: Option<DialectName>,
+    pub guessed_dialect: Option<Dialect>,
 }
 
 impl<L: qc_project::Loader> crate::Workbench<L> {
@@ -209,10 +125,10 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
             .into_iter()
             .map(|module| ModuleInfo {
                 name: module.name.to_owned(),
-                kind: module.kind.into(),
-                dialect: module.named_dialect.into(),
-                read_as: Some(DialectName::from(module.dialect))
-                    .filter(|read| *read != DialectName::from(module.named_dialect)),
+                kind: module.kind,
+                dialect: module.named_dialect,
+                read_as: Some(Dialect::from(module.dialect))
+                    .filter(|read| *read != module.named_dialect),
                 engine: module.engine.id().to_owned(),
                 engine_name: module.engine.name().to_owned(),
                 output: module.output.to_path_buf(),
@@ -223,7 +139,7 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
         Some(ProjectInfo {
             root,
             modules,
-            guessed_dialect: self.host.guessed_dialect().map(DialectName::from),
+            guessed_dialect: self.host.guessed_dialect(),
         })
     }
 

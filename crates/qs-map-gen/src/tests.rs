@@ -2020,3 +2020,96 @@ fn a_last_room_left_by_a_passage_has_rock_for_it() {
     }
     assert!(great > 0, "no room as wide as its cell holds was drawn");
 }
+
+// No spec statement: L-269, the words the commands read and write a generated level's parts as
+#[test]
+fn level_words() {
+    use serde_json::json;
+
+    let words = json!([
+        "hall", "chamber", "pit", "split", "court", "cross", "vault", "atrium", "junction", "lake",
+        "turn", "tower", "arcade", "diamond", "gallery"
+    ]);
+    let values = [
+        RoomShape::Hall,
+        RoomShape::Chamber,
+        RoomShape::Pit,
+        RoomShape::Split,
+        RoomShape::Court,
+        RoomShape::Cross,
+        RoomShape::Vault,
+        RoomShape::Atrium,
+        RoomShape::Junction,
+        RoomShape::Lake,
+        RoomShape::Turn,
+        RoomShape::Tower,
+        RoomShape::Arcade,
+        RoomShape::Diamond,
+        RoomShape::Gallery,
+    ];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[RoomShape; 15]>(words).unwrap(),
+        values
+    );
+    let words = json!([
+        "bays", "braziers", "cornice", "skirting", "columns", "arches", "fixtures", "beams",
+        "frames"
+    ]);
+    let values = [
+        RoomPart::Bays,
+        RoomPart::Braziers,
+        RoomPart::Cornice,
+        RoomPart::Skirting,
+        RoomPart::Columns,
+        RoomPart::Arches,
+        RoomPart::Fixtures,
+        RoomPart::Beams,
+        RoomPart::Frames,
+    ];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[RoomPart; 9]>(words).unwrap(),
+        values
+    );
+    let words = json!(["east", "north", "west", "south"]);
+    let values = [Side::East, Side::North, Side::West, Side::South];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(serde_json::from_value::<[Side; 4]>(words).unwrap(), values);
+    let words = json!(["square", "arch"]);
+    let values = [Arch::Square, Arch::Cut];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(serde_json::from_value::<[Arch; 2]>(words).unwrap(), values);
+    let words = json!(["none", "door", "locked"]);
+    let values = [Door::None, Door::Plain, Door::Locked];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(serde_json::from_value::<[Door; 3]>(words).unwrap(), values);
+    let words = json!(["small", "medium", "large"]);
+    let values = [Size::Small, Size::Medium, Size::Large];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(serde_json::from_value::<[Size; 3]>(words).unwrap(), values);
+    let words = json!(["silver_key", "gold_key", "button", "arena"]);
+    let values = [
+        LockKind::SilverKey,
+        LockKind::GoldKey,
+        LockKind::Button,
+        LockKind::Arena,
+    ];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[LockKind; 4]>(words).unwrap(),
+        values
+    );
+    let words = json!(["hook", "hub", "lake", "canyon"]);
+    let values = [
+        LevelForm::Hook,
+        LevelForm::Hub,
+        LevelForm::Lake,
+        LevelForm::Canyon,
+    ];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[LevelForm; 4]>(words).unwrap(),
+        values
+    );
+}

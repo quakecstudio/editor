@@ -9,7 +9,7 @@ use crate::Error;
 use qc_progs::Game;
 use qs_render::Look;
 use qs_sim::protocol::ProtocolVersion;
-use qs_sim::{BotSkill, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MaxPlayers};
+use qs_sim::{LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MaxPlayers, Skill};
 use qs_units::Vec3;
 
 /// QuakeWorld's server's `maxclients` by default.
@@ -394,12 +394,12 @@ pub enum SkillArg {
 
 impl SkillArg {
     /// The skill it names.
-    pub const fn skill(self) -> BotSkill {
+    pub const fn skill(self) -> Skill {
         match self {
-            Self::Easy => BotSkill::Easy,
-            Self::Normal => BotSkill::Normal,
-            Self::Hard => BotSkill::Hard,
-            Self::Nightmare => BotSkill::Nightmare,
+            Self::Easy => Skill::Easy,
+            Self::Normal => Skill::Normal,
+            Self::Hard => Skill::Hard,
+            Self::Nightmare => Skill::Nightmare,
         }
     }
 }

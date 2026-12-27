@@ -10,6 +10,8 @@ use qc_builtins::info::InfoTable;
 use qc_progs::{Game, Progs};
 use qc_vm::convert::float_to_int;
 use qs_units::{Bounds, Vec3};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 use super::{Signon, World, WorldError};
 use crate::builtins::SimCall;
@@ -63,12 +65,27 @@ const ROUND_HALF: f32 = 0.5;
 /// The highest skill's number.
 const NIGHTMARE_LEVEL: u8 = 3;
 
-/// How well a bot plays, 0 to 3 as the `skill` setting goes (BOT-1.4).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum BotSkill {
+/// A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps
+/// (EDICT-8.4) and how well a bot plays (BOT-1.4).
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Skill {
     /// 0.
     Easy,
-    /// 1.
+    /// 1, the game's own default.
     #[default]
     Normal,
     /// 2.
@@ -77,7 +94,7 @@ pub enum BotSkill {
     Nightmare,
 }
 
-impl BotSkill {
+impl Skill {
     /// Every skill, from the easiest.
     pub const ALL: [Self; 4] = [Self::Easy, Self::Normal, Self::Hard, Self::Nightmare];
 
@@ -91,6 +108,17 @@ impl BotSkill {
             .rev()
             .find(|skill| rounded >= f32::from(skill.level()))
             .unwrap_or(Self::Easy)
+    }
+
+    /// The value of the `skill` setting.
+    #[must_use]
+    pub const fn setting(self) -> &'static str {
+        match self {
+            Self::Easy => "0",
+            Self::Normal => "1",
+            Self::Hard => "2",
+            Self::Nightmare => "3",
+        }
     }
 
     /// The skill's number, 0 to 3.
@@ -113,7 +141,7 @@ pub enum BotChange {
         /// Its slot.
         id: ClientId,
         /// How well it plays.
-        skill: BotSkill,
+        skill: Skill,
     },
     /// The bot of slot `id` was dropped.
     Left(ClientId),
@@ -371,7 +399,7 @@ impl World {
     pub fn add_bot(
         &mut self,
         progs: &Progs<'_>,
-        skill: BotSkill,
+        skill: Skill,
         name: Option<&[u8]>,
     ) -> Result<Option<ClientId>, WorldError> {
         let Some(id) = self.builtins.messages.clients.free() else {
@@ -392,7 +420,7 @@ impl World {
         &mut self,
         progs: &Progs<'_>,
         id: ClientId,
-        skill: BotSkill,
+        skill: Skill,
         name: &[u8],
     ) -> Result<bool, WorldError> {
         let slot = self.builtins.messages.clients.get(id);
@@ -418,7 +446,7 @@ impl World {
         &mut self,
         progs: &Progs<'_>,
         id: ClientId,
-        skill: BotSkill,
+        skill: Skill,
         name: Option<&[u8]>,
     ) -> Result<(), WorldError> {
         let name = self.bot_name(name);
@@ -765,12 +793,12 @@ impl World {
         let (skill, name) = if skill_given {
             let level = first.map_or(0, |w| atoi(w));
             (
-                BotSkill::from_setting(f32::from(i16::try_from(level).unwrap_or(i16::MAX))),
+                Skill::from_setting(f32::from(i16::try_from(level).unwrap_or(i16::MAX))),
                 words.argv.get(2),
             )
         } else {
             let setting = self.setting("skill").unwrap_or(0.0);
-            (BotSkill::from_setting(setting), first)
+            (Skill::from_setting(setting), first)
         };
         match self.add_bot(progs, skill, name.map(Vec::as_slice)) {
             Ok(Some(_)) => {}

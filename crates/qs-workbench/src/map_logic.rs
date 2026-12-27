@@ -15,13 +15,14 @@ use qc_progs::Progs;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_sim::scenario::{SCN_FRAMETIME, Seconds};
 use qs_sim::{
-    Callback, FIRE_SECONDS, FireBy, FireError, FireOptions, FireTrace, MapPlace, TraceEnd,
+    Callback, FIRE_SECONDS, FireBy, FireError, FireOptions, FireTrace, MapPlace, Skill, TraceEnd,
     TraceEvent, World,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::map_filter::{GameMode, MapSpawn, Skill};
+use crate::GameMode;
+use crate::map_filter::MapSpawn;
 use crate::{EntityProblem, HasWorkbench, Workbench, WorkbenchError};
 use qs_map_edit::EntityIndex;
 
@@ -41,29 +42,6 @@ const TARGETNAME: &[u8] = b"targetname";
 /// The key id's `SUB_UseTargets` removes entities by, rather than firing them (FIRE-4.3).
 const KILLTARGET: &[u8] = b"killtarget";
 
-/// Which function fires an entity (FIRE-1.2).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FiredBy {
-    /// Its `use` when it has one, else its `touch`.
-    #[default]
-    Either,
-    /// Its `use`, as another entity's targets are fired.
-    Use,
-    /// Its `touch`, as a player walking into it.
-    Touch,
-}
-
-impl From<FiredBy> for FireBy {
-    fn from(by: FiredBy) -> Self {
-        match by {
-            FiredBy::Either => Self::Either,
-            FiredBy::Use => Self::Use,
-            FiredBy::Touch => Self::Touch,
-        }
-    }
-}
-
 /// The parameters of `map.fire`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -78,35 +56,10 @@ pub struct FireParams {
     pub mode: GameMode,
     /// Which function fires it.
     #[serde(default)]
-    pub by: FiredBy,
+    pub by: FireBy,
     /// The longest the trace runs, in simulated seconds: 10 when not given, 300 at most.
     #[serde(default)]
     pub seconds: Option<Seconds>,
-}
-
-/// One of the four functions an entity is called by (FIRE-2.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum CallbackKind {
-    /// `use`.
-    Use,
-    /// `touch`.
-    Touch,
-    /// `think`.
-    Think,
-    /// `blocked`.
-    Blocked,
-}
-
-impl From<Callback> for CallbackKind {
-    fn from(callback: Callback) -> Self {
-        match callback {
-            Callback::Use => Self::Use,
-            Callback::Touch => Self::Touch,
-            Callback::Think => Self::Think,
-            Callback::Blocked => Self::Blocked,
-        }
-    }
 }
 
 /// An edict's number in the spawned game (EDICT-1.4): 0 the world, 1 the player.
@@ -158,7 +111,7 @@ pub enum FiredEvent {
         /// The game's time.
         time: f32,
         /// Which function.
-        callback: CallbackKind,
+        callback: Callback,
         /// The entity.
         entity: Fired,
         /// Its classname.
@@ -263,7 +216,7 @@ pub enum FireEnd {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MapFired {
     /// The function the entity was fired by.
-    pub fired_by: CallbackKind,
+    pub fired_by: Callback,
     /// What happened, in order.
     pub events: Vec<FiredEvent>,
     /// Why the trace ended.
@@ -423,7 +376,7 @@ impl<'p, 'a> Stage<'p, 'a> {
                     function,
                 } => FiredEvent::Ran {
                     time,
-                    callback: callback.into(),
+                    callback,
                     entity: fired(entity),
                     classname,
                     function,
@@ -509,7 +462,7 @@ impl<'p, 'a> Stage<'p, 'a> {
             events.push(answered);
         }
         MapFired {
-            fired_by: trace.fired_by.into(),
+            fired_by: trace.fired_by,
             events,
             end: match trace.end {
                 TraceEnd::Quiet => FireEnd::Quiet,
@@ -636,7 +589,7 @@ impl Finder<'_, '_, '_> {
                     }
                 }
                 FiredEvent::Ran {
-                    callback: CallbackKind::Use,
+                    callback: Callback::Use,
                     entity:
                         Fired {
                             entity: Some(entity),
@@ -792,7 +745,7 @@ impl<L: crate::Loader> Workbench<L> {
                 .edict(entity)
                 .ok_or(WorkbenchError::NotSpawned { entity })?;
             let options = FireOptions {
-                by: params.by.into(),
+                by: params.by,
                 length: params.seconds.unwrap_or(FIRE_SECONDS),
                 frametime: SCN_FRAMETIME,
             };

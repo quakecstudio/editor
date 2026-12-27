@@ -29,7 +29,8 @@ id's qbsp is in `qutils/` of Quake-Tools, which is not a portable upstream
 nothing here is ported: the code is written from the spec, whose vectors were checked by
 running qbsp's parser.
 
-- **Layer:** L0 formats. It depends only on `qs-units`. A point, a normal and an offset are
+- **Layer:** L0 formats. It depends on `qs-units`, and on `serde` and
+  `schemars` for the choices the commands read and write as JSON. A point, a normal and an offset are
   its `DVec3`, a box is its `DBounds`, and an axis is its `Axis`. `qs-vfs`'s `walk` example reads every BSP's
   entity text with it, and `cargo xtask map-corpus` reads the corpus's maps.
 - **Spec sections:** MAP-1 to MAP-7, and MAP-9 (rooms, TrenchBroom's layers and groups, in

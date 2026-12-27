@@ -6,6 +6,9 @@
 
 use core::fmt;
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use super::{Corner, Mesh, MeshFrame};
 
 /// The name of the one frame an `.obj` file gives.
@@ -14,7 +17,8 @@ pub const OBJ_FRAME: &str = "base";
 const FACE_MIN: usize = 3;
 
 /// Which of a file's axes points up.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum Up {
     /// `y` is up and `-z` forward, as most programs write an `.obj`: a position `(x, y, z)`
     /// is Quake's `(-z, -x, y)`.

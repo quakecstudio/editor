@@ -7,6 +7,8 @@
 
 use qs_map::{Brush, Surface, TexDef};
 use qs_units::{DBounds, DVec3};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 use crate::layout::{Doorway, Form, Heading, RoomPlan, STOREY, Side, WallDoor};
 use crate::mass::Mass;
@@ -227,24 +229,28 @@ impl From<&Textures> for Paints {
 }
 
 /// How a passage's or a doorway's top is shaped.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Arch {
     /// Square.
     #[default]
     Square,
     /// Its upper corners cut at half a right angle.
+    #[serde(rename = "arch")]
     Cut,
 }
 
 /// What stands in a passage.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Door {
     /// Nothing.
     #[default]
     None,
     /// A door that opens when walked up to.
+    #[serde(rename = "door")]
     Plain,
-    /// A door that needs the silver key.
+    /// A door that needs the silver key, or in a Hexen II project the puzzle piece `piece` names.
     Locked,
 }
 

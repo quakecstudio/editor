@@ -16,7 +16,7 @@ use qs_bridge::{
     ErrorCode, Id, Look, MOST_ADVANCE_FRAMES, PlayerButton, PlayerInput, RpcError, Until, ViewTurn,
 };
 use qs_nav::Level;
-use qs_sim::{BotSkill, ClientId, UserCmd};
+use qs_sim::{ClientId, Skill, UserCmd};
 use serde_json::{Value, json};
 
 use super::{Game, Reason, Server, State};
@@ -427,7 +427,7 @@ impl Game {
     ) -> Option<T> {
         let areas = self.bots.areas()?;
         let mind = self.agent.mind.get_or_insert_with(|| {
-            let skill = BotSkill::from_setting(self.world.setting("skill").unwrap_or(0.0));
+            let skill = Skill::from_setting(self.world.setting("skill").unwrap_or(0.0));
             Mind::new(ClientId::FIRST, skill, MIND_SEED).with_purpose(Purpose::Leave)
         });
         let level = Level {

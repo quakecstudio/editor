@@ -9,11 +9,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, ColorImage, RichText, Sense, Stroke, TextureHandle, Ui, Vec2};
-use qs_map_edit::texture_import::DitherChoice;
 use qs_map_edit::textures::{BrowserTexture, MapTextures, TextureOrigin, TextureSources};
 use qs_map_edit::{MapDocument, MapRevision};
 #[cfg(test)]
 use qs_wad::texture::DecodedTexture;
+use qs_wad::texture::Dither;
 
 use crate::map_browser::{FILTER_WIDTH, filter_shows};
 use crate::strings::{Text, replace_with, texture_count, texture_of_level, wad_label};
@@ -200,7 +200,7 @@ impl TextureBrowser {
         &mut self,
         ctx: &egui::Context,
         theme: &Theme,
-    ) -> Option<(PathBuf, String, DitherChoice)> {
+    ) -> Option<(PathBuf, String, Dither)> {
         let palette = self.sources.as_ref().and_then(TextureSources::palette);
         let choice = self.import.as_mut()?.ui(ctx, theme, palette);
         match choice {

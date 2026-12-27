@@ -19,7 +19,7 @@ use qs_units::Vec3;
 use serde_json::{Map, Value, json};
 
 use qs_bots::{BotError, Bots, Weapons};
-use qs_sim::{BotSkill, ClientId};
+use qs_sim::{ClientId, Skill};
 
 use qs_sim::ClientCommand;
 
@@ -165,6 +165,16 @@ pub(crate) enum Server {
     Active,
     /// No level runs.
     Inactive,
+}
+
+impl Server {
+    /// `cls.state`'s connection: none while the host runs no server (PHYS-13.14, H2-27.15).
+    pub(crate) const fn connection(self) -> qs_client::Connection {
+        match self {
+            Self::Active => qs_client::Connection::Connected,
+            Self::Inactive => qs_client::Connection::Disconnected,
+        }
+    }
 }
 
 /// Whether the server clock runs (BRIDGE-4.9, "pause, resume").
@@ -356,7 +366,7 @@ pub(crate) struct Game {
     /// in it.
     map_bsp: Vec<u8>,
     /// The last level's bots, waiting for this level's held load to end (WORLD-9.7).
-    bots_waiting: Vec<(ClientId, Vec<u8>, BotSkill)>,
+    bots_waiting: Vec<(ClientId, Vec<u8>, Skill)>,
     /// The local players after the first, each in its slot (NET-7.13), and the last level's,
     /// waiting for this level's held load to end.
     local_players: Vec<LocalPlayer>,
@@ -515,9 +525,9 @@ impl Game {
 
     /// Each bot playing, or waiting for a held load to end, by slot: its slot, name and skill;
     /// a bot brought in since the last frame among them.
-    fn bots_playing(&mut self) -> Vec<(ClientId, Vec<u8>, BotSkill)> {
+    fn bots_playing(&mut self) -> Vec<(ClientId, Vec<u8>, Skill)> {
         self.bots.take_changes(&mut self.world);
-        let mut playing: Vec<(ClientId, Vec<u8>, BotSkill)> = self
+        let mut playing: Vec<(ClientId, Vec<u8>, Skill)> = self
             .world
             .host_bots()
             .into_iter()
@@ -528,7 +538,7 @@ impl Game {
     }
 
     /// Brings each of `bots` into this level in its own slot (BOT-1.7).
-    fn rejoin_bots(&mut self, bots: Vec<(ClientId, Vec<u8>, BotSkill)>) {
+    fn rejoin_bots(&mut self, bots: Vec<(ClientId, Vec<u8>, Skill)>) {
         let rejoined = self.with_progs(|game, progs| {
             for (id, name, skill) in bots {
                 if !game.world.rejoin_bot(progs, id, skill, &name)? {

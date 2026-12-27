@@ -984,7 +984,7 @@ impl<C: HasPreview + 'static> Command<C> for MapRunProfile {
             if let Ok(bytes) = std::fs::read(expansions.bsp())
                 && let Ok(bsp) = Bsp::read_format(&bytes, BspLoader::default(), maps, &[])
             {
-                report.lumps = bsp.counts().into();
+                report.lumps = bsp.counts();
             }
             // Each file once, and only those still there: a later task, or a tool the profile
             // runs, may have deleted one.

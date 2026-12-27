@@ -10,8 +10,9 @@ use std::path::Path;
 
 use crate::theme::{Mode, Theme};
 use egui_kittest::kittest::Queryable;
+use qs_map::TextureLock;
 use qs_map_edit::uv::{FaceIndex, FaceRef};
-use qs_map_edit::{BrushIndex, EntityIndex, Lock};
+use qs_map_edit::{BrushIndex, EntityIndex};
 use qs_units::{Axis, DVec3};
 use qs_workbench::{Config, FsLoader, Workbench};
 
@@ -77,7 +78,7 @@ fn the_panel_asks_for_brush_tools() {
             WORLD,
             vec![first],
             DVec3::splat(1.0),
-            Lock::Locked
+            TextureLock::Locked
         )]
     );
     assert_eq!(
@@ -88,7 +89,7 @@ fn the_panel_asks_for_brush_tools() {
             Axis::X,
             Axis::Z,
             0.5,
-            Lock::Locked
+            TextureLock::Locked
         )]
     );
     let sweep = format!("{} (1)", Text::MapSweep.get());
@@ -98,7 +99,7 @@ fn the_panel_asks_for_brush_tools() {
             WORLD,
             first,
             vec![DVec3::splat(0.0), DVec3::splat(0.0)],
-            Lock::Locked
+            TextureLock::Locked
         )]
     );
 }
@@ -135,7 +136,7 @@ fn a_picked_face_extrudes_and_splits() {
         vec![BrushAction::Extrude(
             face,
             16.0,
-            Lock::Locked,
+            TextureLock::Locked,
             qs_map_edit::ExtrudeMode::Extrude
         )]
     );

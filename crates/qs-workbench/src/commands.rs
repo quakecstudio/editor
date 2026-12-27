@@ -841,15 +841,6 @@ impl<C: HasWorkbench + 'static> Command<C> for CodeFix {
     }
 }
 
-/// One inlay hint: a parameter's name shown before an argument.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct InlayHint {
-    /// The byte offset of the argument.
-    pub offset: usize,
-    /// The parameter's name.
-    pub name: String,
-}
-
 /// `file.inlay_hints`: the parameter names before a file's call arguments.
 struct InlayHints;
 
@@ -860,24 +851,16 @@ impl<C: HasWorkbench + 'static> Command<C> for InlayHints {
     const SUMMARY: &'static str = "Lists a file's inlay hints: the name of the parameter each \
         argument of a call is passed as.";
     type Params = SaveFileParams;
-    type Output = Vec<InlayHint>;
+    type Output = Vec<qc_ide::ParameterHint>;
     type Error = WorkbenchError;
 
     fn run(
         &self,
         context: &mut C,
         params: SaveFileParams,
-    ) -> Result<Outcome<Vec<InlayHint>, C>, WorkbenchError> {
+    ) -> Result<Outcome<Vec<qc_ide::ParameterHint>, C>, WorkbenchError> {
         let hints = context.workbench().inlay_hints(&params.path);
-        Ok(Outcome::outside_history(
-            hints
-                .into_iter()
-                .map(|hint| InlayHint {
-                    offset: hint.offset,
-                    name: hint.name,
-                })
-                .collect(),
-        ))
+        Ok(Outcome::outside_history(hints))
     }
 }
 

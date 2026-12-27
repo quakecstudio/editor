@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText, Ui};
 
+use crate::project::shown_path;
 use crate::strings::{Text, Truncation, search_count};
 use crate::theme::{Theme, Token};
 
@@ -353,7 +354,7 @@ impl Multibuffer {
                 for (index, excerpt) in self.excerpts.iter_mut().enumerate() {
                     if previous.as_ref() != Some(&excerpt.path) {
                         ui.add_space(theme.space(1));
-                        ui.label(RichText::new(shown(&excerpt.path, root)).strong());
+                        ui.label(RichText::new(shown_path(&excerpt.path, root)).strong());
                         previous = Some(excerpt.path.clone());
                     }
                     if let Some(asked) = excerpt.excerpt_ui(ui, theme, index) {
@@ -368,21 +369,6 @@ impl Multibuffer {
 /// A heading above the excerpts.
 fn heading(ui: &mut Ui, text: Text) {
     ui.label(RichText::new(text.get()).strong());
-}
-
-/// `path` under `root`, with `/` between its folders, or the whole path when it is not under it.
-fn shown(path: &Path, root: Option<&Path>) -> String {
-    root.and_then(|root| path.strip_prefix(root).ok())
-        .map_or_else(
-            || path.display().to_string(),
-            |below| {
-                below
-                    .components()
-                    .map(|c| c.as_os_str().to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join("/")
-            },
-        )
 }
 
 impl SearchForm {

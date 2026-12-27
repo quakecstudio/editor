@@ -8,6 +8,8 @@ use crate::limits::{
     LIMIT_MAX_CLIENTS, LIMIT_MAX_EDICTS, LIMIT_MAX_STACK_DEPTH, LIMIT_NUM_BUILTINS, LIMIT_RUNAWAY,
 };
 use crate::records::Header;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 /// The header CRC of QuakeWorld's `QW/server/progdefs.h`, `PROGHEADER_CRC` (QW-1.2).
 pub const QW_PROGS_HEADER_CRC: i32 = 54730;
@@ -105,7 +107,8 @@ impl Definitions {
 
 /// A game whose engine runs QuakeC: the program file it loads and the system definitions its
 /// header CRC stands for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum Game {
     /// id's Quake, `WinQuake/`.
     #[default]
@@ -277,5 +280,26 @@ impl Game {
             Self::Quake | Self::QuakeWorld => false,
             Self::Hexen2 => true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a failed test"
+    )]
+
+    use serde_json::json;
+
+    use super::Game;
+
+    // No spec statement: L-269, the words the commands read and write a game as
+    #[test]
+    fn game_words() {
+        let words = json!(["quake", "quakeworld", "hexen2"]);
+        let values = [Game::Quake, Game::QuakeWorld, Game::Hexen2];
+        assert_eq!(serde_json::to_value(values).unwrap(), words);
+        assert_eq!(serde_json::from_value::<[Game; 3]>(words).unwrap(), values);
     }
 }

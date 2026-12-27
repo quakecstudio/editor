@@ -10,6 +10,8 @@
 //!
 //! Implements `docs/spec/fire.md` FIRE-1 to FIRE-3.
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_edict::system::SystemDefs;
@@ -50,7 +52,8 @@ const PARM2: u16 = 2;
 const ENTERED: usize = 4;
 
 /// Which of an entity's functions fires it (FIRE-1.2).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum FireBy {
     /// Its `use` when it has one, else its `touch`.
     #[default]
@@ -62,7 +65,8 @@ pub enum FireBy {
 }
 
 /// One of the four functions the engine and the program call an entity by (FIRE-2.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Callback {
     /// `use`.
     Use,

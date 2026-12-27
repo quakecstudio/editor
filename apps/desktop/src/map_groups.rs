@@ -5,7 +5,8 @@
 //! show the selection again. Each is a [`GroupAction`] the shell runs as a `map.*` command.
 
 use eframe::egui::{RichText, Ui};
-use qs_map_edit::{BrushIndex, EntityIndex, LayerInfo, LayerOption, MAP_SHOW_ALL, Switch};
+use qs_map::{LayerSetting, LayerSwitch};
+use qs_map_edit::{BrushIndex, EntityIndex, LayerInfo, MAP_SHOW_ALL};
 
 use qs_layout::ViewKey;
 
@@ -28,7 +29,7 @@ pub enum GroupAction {
     /// Unlock every entity locked in the editor.
     UnlockAll,
     /// Turn a layer's setting on or off.
-    SetLayer(EntityIndex, LayerOption, Switch),
+    SetLayer(EntityIndex, LayerSetting, LayerSwitch),
     /// Put entities and world brushes in a new group (P7-08).
     Group(Vec<EntityIndex>, Vec<BrushIndex>),
     /// Take a group's contents out of it.
@@ -101,19 +102,19 @@ impl Theme {
                 // Each setting an icon, framed while it is on, as Zed's panel toggles.
                 let settings = [
                     (
-                        LayerOption::Hidden,
+                        LayerSetting::Hidden,
                         layer.hidden,
                         Icon::Hide,
                         Text::MapLayerHidden,
                     ),
                     (
-                        LayerOption::Locked,
+                        LayerSetting::Locked,
                         layer.locked,
                         Icon::Lock,
                         Text::MapLayerLocked,
                     ),
                     (
-                        LayerOption::OmitFromExport,
+                        LayerSetting::OmitFromExport,
                         layer.omit_from_export,
                         Icon::Omit,
                         Text::MapLayerOmit,
@@ -126,7 +127,11 @@ impl Theme {
                         .toggle_named(ui, state, &name, Text::MapLayerSettingHelp.get())
                         .clicked()
                     {
-                        let switch = if set { Switch::Off } else { Switch::On };
+                        let switch = if set {
+                            LayerSwitch::Off
+                        } else {
+                            LayerSwitch::On
+                        };
                         actions.push(GroupAction::SetLayer(layer.entity, option, switch));
                     }
                 }

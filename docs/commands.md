@@ -1897,27 +1897,27 @@ Parameters:
 ```json
 {
   "$defs": {
-    "BotSkillParam": {
-      "description": "How well a bot plays (BOT-1.4).",
+    "Skill": {
+      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
       "oneOf": [
         {
           "const": "easy",
-          "description": "Skill 0.",
+          "description": "0.",
           "type": "string"
         },
         {
           "const": "normal",
-          "description": "Skill 1.",
+          "description": "1, the game's own default.",
           "type": "string"
         },
         {
           "const": "hard",
-          "description": "Skill 2.",
+          "description": "2.",
           "type": "string"
         },
         {
           "const": "nightmare",
-          "description": "Skill 3.",
+          "description": "3.",
           "type": "string"
         }
       ]
@@ -1938,7 +1938,7 @@ Parameters:
     "skill": {
       "anyOf": [
         {
-          "$ref": "#/$defs/BotSkillParam"
+          "$ref": "#/$defs/Skill"
         },
         {
           "type": "null"
@@ -2121,33 +2121,8 @@ Parameters:
 ```json
 {
   "$defs": {
-    "BotSkillParam": {
-      "description": "How well a bot plays (BOT-1.4).",
-      "oneOf": [
-        {
-          "const": "easy",
-          "description": "Skill 0.",
-          "type": "string"
-        },
-        {
-          "const": "normal",
-          "description": "Skill 1.",
-          "type": "string"
-        },
-        {
-          "const": "hard",
-          "description": "Skill 2.",
-          "type": "string"
-        },
-        {
-          "const": "nightmare",
-          "description": "Skill 3.",
-          "type": "string"
-        }
-      ]
-    },
     "GameMode": {
-      "description": "Which game a Play starts.",
+      "description": "The kind of game a Play starts and a map is spawned for: the `coop` and `deathmatch`\nsettings.",
       "oneOf": [
         {
           "const": "single",
@@ -2173,7 +2148,7 @@ Parameters:
         "bot_skill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/BotSkillParam"
+              "$ref": "#/$defs/Skill"
             },
             {
               "type": "null"
@@ -2239,7 +2214,7 @@ Parameters:
       ]
     },
     "Skill": {
-      "description": "The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the\ngame keeps (EDICT-8.4).",
+      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
       "oneOf": [
         {
           "const": "easy",
@@ -2559,17 +2534,17 @@ Parameters:
 ```json
 {
   "$defs": {
-    "GitSide": {
-      "description": "Which changes of a file.",
+    "DiffOf": {
+      "description": "Which side of the index a diff is on.",
       "oneOf": [
         {
           "const": "unstaged",
-          "description": "The working tree's changes, not staged.",
+          "description": "The working tree against the index: what is not staged.",
           "type": "string"
         },
         {
           "const": "staged",
-          "description": "The index's changes, staged.",
+          "description": "The index against `HEAD`: what is staged.",
           "type": "string"
         }
       ]
@@ -2585,7 +2560,7 @@ Parameters:
       "x-source": "project_files"
     },
     "side": {
-      "$ref": "#/$defs/GitSide",
+      "$ref": "#/$defs/DiffOf",
       "default": "unstaged",
       "description": "Its unstaged changes, or its staged ones."
     }
@@ -2682,17 +2657,17 @@ Parameters:
       "minimum": 0,
       "type": "integer"
     },
-    "ConflictSide": {
+    "Side": {
       "description": "Which side of a conflict to keep.",
       "oneOf": [
         {
           "const": "ours",
-          "description": "Ours: the checked-out branch's lines.",
+          "description": "Ours, the checked-out branch's: the lines between `<<<<<<<` and `|||||||` or `=======`.",
           "type": "string"
         },
         {
           "const": "theirs",
-          "description": "Theirs: the merged branch's lines.",
+          "description": "Theirs, the merged branch's: the lines between `=======` and `>>>>>>>`.",
           "type": "string"
         },
         {
@@ -2717,7 +2692,7 @@ Parameters:
       "x-source": "project_files"
     },
     "side": {
-      "$ref": "#/$defs/ConflictSide",
+      "$ref": "#/$defs/Side",
       "description": "The side to keep."
     }
   },
@@ -3735,17 +3710,17 @@ Parameters:
       ],
       "type": "object"
     },
-    "Lock": {
-      "description": "Whether a moved brush's textures stay fixed in the world (P6-09, MAP-11.2).",
+    "TextureLock": {
+      "description": "Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).",
       "oneOf": [
         {
           "const": "locked",
-          "description": "Texture lock on: the textures stay where they are in the world.",
+          "description": "Each face's shift follows the move, so the texture stays fixed in the world.",
           "type": "string"
         },
         {
           "const": "free",
-          "description": "Texture lock off: the textures move with the brush.",
+          "description": "The texture definitions stay as they are, so the texture moves with the brush.",
           "type": "string"
         }
       ]
@@ -3774,7 +3749,7 @@ Parameters:
       ]
     },
     "lock": {
-      "$ref": "#/$defs/Lock",
+      "$ref": "#/$defs/TextureLock",
       "default": "locked",
       "description": "Whether its texture stays fixed in the world; locked when not given."
     },
@@ -4044,17 +4019,17 @@ Parameters:
       "minimum": 0,
       "type": "integer"
     },
-    "Lock": {
-      "description": "Whether a moved brush's textures stay fixed in the world (P6-09, MAP-11.2).",
+    "TextureLock": {
+      "description": "Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).",
       "oneOf": [
         {
           "const": "locked",
-          "description": "Texture lock on: the textures stay where they are in the world.",
+          "description": "Each face's shift follows the move, so the texture stays fixed in the world.",
           "type": "string"
         },
         {
           "const": "free",
-          "description": "Texture lock off: the textures move with the brush.",
+          "description": "The texture definitions stay as they are, so the texture moves with the brush.",
           "type": "string"
         }
       ]
@@ -4096,7 +4071,7 @@ Parameters:
       ]
     },
     "lock": {
-      "$ref": "#/$defs/Lock",
+      "$ref": "#/$defs/TextureLock",
       "default": "locked",
       "description": "Whether their textures stay fixed in the world; locked when not given."
     }
@@ -4134,17 +4109,17 @@ Parameters:
       "minimum": 0,
       "type": "integer"
     },
-    "Lock": {
-      "description": "Whether a moved brush's textures stay fixed in the world (P6-09, MAP-11.2).",
+    "TextureLock": {
+      "description": "Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).",
       "oneOf": [
         {
           "const": "locked",
-          "description": "Texture lock on: the textures stay where they are in the world.",
+          "description": "Each face's shift follows the move, so the texture stays fixed in the world.",
           "type": "string"
         },
         {
           "const": "free",
-          "description": "Texture lock off: the textures move with the brush.",
+          "description": "The texture definitions stay as they are, so the texture moves with the brush.",
           "type": "string"
         }
       ]
@@ -4191,7 +4166,7 @@ Parameters:
       "type": "array"
     },
     "lock": {
-      "$ref": "#/$defs/Lock",
+      "$ref": "#/$defs/TextureLock",
       "default": "locked",
       "description": "Whether their textures stay fixed in the world; locked when not given."
     }
@@ -4217,37 +4192,28 @@ Parameters:
 ```json
 {
   "$defs": {
-    "ArchWall": {
-      "description": "Whether an arch fills its wall up to the box's top (MAP-10.6).",
-      "oneOf": [
-        {
-          "const": "open",
-          "description": "The arch alone.",
-          "type": "string"
-        },
-        {
-          "const": "filled",
-          "description": "The arch in a wall up to the box's top.",
-          "type": "string"
-        }
-      ]
-    },
-    "Circle": {
+    "CircleMode": {
       "description": "Where a round shape's corners lie (MAP-10.2).",
       "oneOf": [
         {
           "const": "vertices",
-          "description": "On the box's ellipse.",
+          "description": "On the ellipse the box holds: the shape fits inside it.",
           "type": "string"
         },
         {
           "const": "edges",
-          "description": "Outside it, each edge touching it.",
+          "description": "Outside it, each edge touching it at its middle: the shape holds the ellipse.",
           "type": "string"
         }
       ]
     },
-    "Climb": {
+    "EntityIndex": {
+      "description": "An entity of a map, by its place in the file from 0, the world first.",
+      "format": "uint",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "Facing": {
       "description": "The way stairs climb (MAP-10.10).",
       "oneOf": [
         {
@@ -4272,12 +4238,6 @@ Parameters:
         }
       ]
     },
-    "EntityIndex": {
-      "description": "An entity of a map, by its place in the file from 0, the world first.",
-      "format": "uint",
-      "minimum": 0,
-      "type": "integer"
-    },
     "ShapeSpec": {
       "description": "A shape and its settings, as `map.brush_shape` takes them (MAP-10).",
       "oneOf": [
@@ -4286,7 +4246,7 @@ Parameters:
           "description": "An upright prism around the box's ellipse; hollow with a wall thickness.",
           "properties": {
             "circle": {
-              "$ref": "#/$defs/Circle",
+              "$ref": "#/$defs/CircleMode",
               "default": "vertices",
               "description": "Where the corners lie."
             },
@@ -4321,7 +4281,7 @@ Parameters:
           "description": "A cone to the middle of the box's top.",
           "properties": {
             "circle": {
-              "$ref": "#/$defs/Circle",
+              "$ref": "#/$defs/CircleMode",
               "default": "vertices",
               "description": "Where the corners lie."
             },
@@ -4376,7 +4336,7 @@ Parameters:
               "type": "number"
             },
             "wall": {
-              "$ref": "#/$defs/ArchWall",
+              "$ref": "#/$defs/Spandrels",
               "default": "open",
               "description": "Whether its wall is filled to the box's top."
             }
@@ -4498,7 +4458,7 @@ Parameters:
           "description": "Straight stairs.",
           "properties": {
             "climb": {
-              "$ref": "#/$defs/Climb",
+              "$ref": "#/$defs/Facing",
               "default": "east",
               "description": "The way they climb."
             },
@@ -4556,6 +4516,21 @@ Parameters:
             "kind"
           ],
           "type": "object"
+        }
+      ]
+    },
+    "Spandrels": {
+      "description": "Whether an arch fills the space between its curve and the box's top (MAP-10.6).",
+      "oneOf": [
+        {
+          "const": "open",
+          "description": "The arch alone.",
+          "type": "string"
+        },
+        {
+          "const": "filled",
+          "description": "The arch in a wall up to the box's top.",
+          "type": "string"
         }
       ]
     }
@@ -4673,17 +4648,17 @@ Parameters:
       "minimum": 0,
       "type": "integer"
     },
-    "Lock": {
-      "description": "Whether a moved brush's textures stay fixed in the world (P6-09, MAP-11.2).",
+    "TextureLock": {
+      "description": "Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).",
       "oneOf": [
         {
           "const": "locked",
-          "description": "Texture lock on: the textures stay where they are in the world.",
+          "description": "Each face's shift follows the move, so the texture stays fixed in the world.",
           "type": "string"
         },
         {
           "const": "free",
-          "description": "Texture lock off: the textures move with the brush.",
+          "description": "The texture definitions stay as they are, so the texture moves with the brush.",
           "type": "string"
         }
       ]
@@ -4733,7 +4708,7 @@ Parameters:
       "type": "number"
     },
     "lock": {
-      "$ref": "#/$defs/Lock",
+      "$ref": "#/$defs/TextureLock",
       "default": "locked",
       "description": "Whether their textures stay fixed in the world; locked when not given."
     }
@@ -5098,17 +5073,17 @@ Parameters:
       "minimum": 0,
       "type": "integer"
     },
-    "Lock": {
-      "description": "Whether a moved brush's textures stay fixed in the world (P6-09, MAP-11.2).",
+    "TextureLock": {
+      "description": "Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).",
       "oneOf": [
         {
           "const": "locked",
-          "description": "Texture lock on: the textures stay where they are in the world.",
+          "description": "Each face's shift follows the move, so the texture stays fixed in the world.",
           "type": "string"
         },
         {
           "const": "free",
-          "description": "Texture lock off: the textures move with the brush.",
+          "description": "The texture definitions stay as they are, so the texture moves with the brush.",
           "type": "string"
         }
       ]
@@ -5137,7 +5112,7 @@ Parameters:
       ]
     },
     "lock": {
-      "$ref": "#/$defs/Lock",
+      "$ref": "#/$defs/TextureLock",
       "default": "locked",
       "description": "Whether the textures stay fixed in the world; locked when not given."
     },
@@ -5563,6 +5538,21 @@ Parameters:
 ```json
 {
   "$defs": {
+    "Arch": {
+      "description": "How a passage's or a doorway's top is shaped.",
+      "oneOf": [
+        {
+          "const": "square",
+          "description": "Square.",
+          "type": "string"
+        },
+        {
+          "const": "arch",
+          "description": "Its upper corners cut at half a right angle.",
+          "type": "string"
+        }
+      ]
+    },
     "BuildTextures": {
       "additionalProperties": false,
       "description": "The textures to build with. What is not named is a theme's, chosen from the textures of\nthe game's levels: one `theme` number, one choice, so rooms built with the same number\nmatch.",
@@ -5633,7 +5623,7 @@ Parameters:
       },
       "type": "object"
     },
-    "PassageDoor": {
+    "Door": {
       "description": "What stands in a passage.",
       "oneOf": [
         {
@@ -5652,21 +5642,6 @@ Parameters:
           "type": "string"
         }
       ]
-    },
-    "TopShape": {
-      "description": "How the top of a doorway or a passage is shaped.",
-      "oneOf": [
-        {
-          "const": "square",
-          "description": "Square.",
-          "type": "string"
-        },
-        {
-          "const": "arch",
-          "description": "Its upper corners cut at half a right angle.",
-          "type": "string"
-        }
-      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5674,12 +5649,12 @@ Parameters:
   "description": "The parameters of `map.build_passage`.",
   "properties": {
     "arch": {
-      "$ref": "#/$defs/TopShape",
+      "$ref": "#/$defs/Arch",
       "default": "square",
       "description": "How the passage's top is shaped; square when not given, and square with a door,\nwhich is a box."
     },
     "door": {
-      "$ref": "#/$defs/PassageDoor",
+      "$ref": "#/$defs/Door",
       "default": "none",
       "description": "What stands in it; nothing when not given."
     },
@@ -5755,6 +5730,21 @@ Parameters:
 ```json
 {
   "$defs": {
+    "Arch": {
+      "description": "How a passage's or a doorway's top is shaped.",
+      "oneOf": [
+        {
+          "const": "square",
+          "description": "Square.",
+          "type": "string"
+        },
+        {
+          "const": "arch",
+          "description": "Its upper corners cut at half a right angle.",
+          "type": "string"
+        }
+      ]
+    },
     "BuildTextures": {
       "additionalProperties": false,
       "description": "The textures to build with. What is not named is a theme's, chosen from the textures of\nthe game's levels: one `theme` number, one choice, so rooms built with the same number\nmatch.",
@@ -5840,8 +5830,58 @@ Parameters:
         }
       ]
     },
-    "RoomKind": {
-      "description": "The shape of a room to build.",
+    "RoomPart": {
+      "description": "A part a room is dressed with.",
+      "oneOf": [
+        {
+          "const": "bays",
+          "description": "A bay 80 deep out of each of up to two walls with no doorway; needs a wall of at least\n112. A hall, pit, court, vault, atrium or gallery.",
+          "type": "string"
+        },
+        {
+          "const": "braziers",
+          "description": "A brazier with its flame in each bay. Where bays are.",
+          "type": "string"
+        },
+        {
+          "const": "cornice",
+          "description": "A cornice under the ceiling along every wall. A hall, pit, split or atrium.",
+          "type": "string"
+        },
+        {
+          "const": "skirting",
+          "description": "A skirting along the floor of every wall with no doorway. A hall, pit, split, court,\nvault, atrium or lake.",
+          "type": "string"
+        },
+        {
+          "const": "columns",
+          "description": "A round column out from each corner. A court, vault, split or gallery.",
+          "type": "string"
+        },
+        {
+          "const": "arches",
+          "description": "Two round arches across the room, toward each end of the side it is turned to. A hall\nor gallery.",
+          "type": "string"
+        },
+        {
+          "const": "fixtures",
+          "description": "Lamps: a panel of the light texture, the trim when not given, on the ceiling over each\nmain light and on each pilaster where its light is. Any shape.",
+          "type": "string"
+        },
+        {
+          "const": "beams",
+          "description": "Beams across the ceiling, or across a court's sky. A hall, court or atrium.",
+          "type": "string"
+        },
+        {
+          "const": "frames",
+          "description": "A frame of trim around each doorway. Any shape.",
+          "type": "string"
+        }
+      ]
+    },
+    "RoomShape": {
+      "description": "The shape of a room.",
       "oneOf": [
         {
           "const": "hall",
@@ -5920,58 +5960,8 @@ Parameters:
         }
       ]
     },
-    "RoomPartKind": {
-      "description": "A part to dress a room with on top of its shape.",
-      "oneOf": [
-        {
-          "const": "bays",
-          "description": "A bay 80 deep out of each of up to two walls with no doorway; needs a wall of at least\n112. A hall, pit, court, vault, atrium or gallery.",
-          "type": "string"
-        },
-        {
-          "const": "braziers",
-          "description": "A brazier with its flame in each bay. Where bays are.",
-          "type": "string"
-        },
-        {
-          "const": "cornice",
-          "description": "A cornice under the ceiling along every wall. A hall, pit, split or atrium.",
-          "type": "string"
-        },
-        {
-          "const": "skirting",
-          "description": "A skirting along the floor of every wall with no doorway. A hall, pit, split, court,\nvault, atrium or lake.",
-          "type": "string"
-        },
-        {
-          "const": "columns",
-          "description": "A round column out from each corner. A court, vault, split or gallery.",
-          "type": "string"
-        },
-        {
-          "const": "arches",
-          "description": "Two round arches across the room, toward each end of the side it is turned to. A hall\nor gallery.",
-          "type": "string"
-        },
-        {
-          "const": "fixtures",
-          "description": "Lamps: a panel of the light texture, the trim when not given, on the ceiling over each\nmain light and on each pilaster where its light is. Any shape.",
-          "type": "string"
-        },
-        {
-          "const": "beams",
-          "description": "Beams across the ceiling, or across a court's sky. A hall, court or atrium.",
-          "type": "string"
-        },
-        {
-          "const": "frames",
-          "description": "A frame of trim around each doorway. Any shape.",
-          "type": "string"
-        }
-      ]
-    },
-    "RoomSide": {
-      "description": "A side of a room.",
+    "Side": {
+      "description": "A side of a room, by the way it faces.",
       "oneOf": [
         {
           "const": "east",
@@ -5994,21 +5984,6 @@ Parameters:
           "type": "string"
         }
       ]
-    },
-    "TopShape": {
-      "description": "How the top of a doorway or a passage is shaped.",
-      "oneOf": [
-        {
-          "const": "square",
-          "description": "Square.",
-          "type": "string"
-        },
-        {
-          "const": "arch",
-          "description": "Its upper corners cut at half a right angle.",
-          "type": "string"
-        }
-      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -6016,7 +5991,7 @@ Parameters:
   "description": "The parameters of `map.build_room`.",
   "properties": {
     "arch": {
-      "$ref": "#/$defs/TopShape",
+      "$ref": "#/$defs/Arch",
       "default": "square",
       "description": "How the doorways' tops are shaped; square when not given."
     },
@@ -6024,7 +5999,7 @@ Parameters:
       "default": [],
       "description": "The sides to open a doorway on, each 112 wide and 128 high, in the middle of its side;\nnone when not given, which leaves the room sealed.",
       "items": {
-        "$ref": "#/$defs/RoomSide"
+        "$ref": "#/$defs/Side"
       },
       "type": "array"
     },
@@ -6067,12 +6042,12 @@ Parameters:
       "default": [],
       "description": "The parts it is dressed with on top of its shape; none when not given. A part the\nshape does not take is passed over.",
       "items": {
-        "$ref": "#/$defs/RoomPartKind"
+        "$ref": "#/$defs/RoomPart"
       },
       "type": "array"
     },
     "shape": {
-      "$ref": "#/$defs/RoomKind",
+      "$ref": "#/$defs/RoomShape",
       "description": "The room's shape."
     },
     "textures": {
@@ -6090,7 +6065,7 @@ Parameters:
       "description": "The textures; a theme's from the game's levels when not given."
     },
     "turned": {
-      "$ref": "#/$defs/RoomSide",
+      "$ref": "#/$defs/Side",
       "default": "east",
       "description": "The side the room is turned to, which a `split`, a `cross`, a `vault` and an `atrium`\nuse; east when not given."
     },
@@ -6433,27 +6408,27 @@ Parameters:
 {
   "$defs": {
     "GameMode": {
-      "description": "The kind of game a map is spawned for: the `coop` and `deathmatch` settings.",
+      "description": "The kind of game a Play starts and a map is spawned for: the `coop` and `deathmatch`\nsettings.",
       "oneOf": [
         {
           "const": "single",
-          "description": "Single player.",
+          "description": "One player and no bots, as the game has always played.",
           "type": "string"
         },
         {
           "const": "coop",
-          "description": "Cooperative: `coop 1`.",
+          "description": "Coop: `coop` 1, the players on the same side against the map's monsters.",
           "type": "string"
         },
         {
           "const": "deathmatch",
-          "description": "Deathmatch: `deathmatch 1`.",
+          "description": "Deathmatch: `deathmatch` 1, every player against every other.",
           "type": "string"
         }
       ]
     },
     "Skill": {
-      "description": "The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the\ngame keeps (EDICT-8.4).",
+      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
       "oneOf": [
         {
           "const": "easy",
@@ -6658,21 +6633,6 @@ Parameters:
 ```json
 {
   "$defs": {
-    "Axis": {
-      "description": "A texture axis.",
-      "oneOf": [
-        {
-          "const": "s",
-          "description": "Across the texture.",
-          "type": "string"
-        },
-        {
-          "const": "t",
-          "description": "Down the texture.",
-          "type": "string"
-        }
-      ]
-    },
     "BrushIndex": {
       "description": "A brush, by the entity holding it and its place among that entity's brushes, from 0.",
       "format": "uint",
@@ -6715,32 +6675,47 @@ Parameters:
       ],
       "type": "object"
     },
-    "JustifyTo": {
-      "description": "Where `justify` puts the texture.",
+    "Justify": {
+      "description": "Where a justified texture meets the face (MAP-13.3).",
       "oneOf": [
         {
           "const": "left",
-          "description": "Its left edge on the face's.",
+          "description": "The texture's left edge on the face's, its least s.",
           "type": "string"
         },
         {
           "const": "right",
-          "description": "Its right edge on the face's.",
+          "description": "The texture's right edge on the face's, its greatest s.",
           "type": "string"
         },
         {
           "const": "top",
-          "description": "Its top edge on the face's.",
+          "description": "The texture's top edge on the face's, its least t.",
           "type": "string"
         },
         {
           "const": "bottom",
-          "description": "Its bottom edge on the face's.",
+          "description": "The texture's bottom edge on the face's, its greatest t.",
           "type": "string"
         },
         {
           "const": "centre",
-          "description": "Its centre on the face's.",
+          "description": "The texture's centre on the centre of the face's extent.",
+          "type": "string"
+        }
+      ]
+    },
+    "TexAxis": {
+      "description": "A texture axis.",
+      "oneOf": [
+        {
+          "const": "s",
+          "description": "The s axis, across the texture.",
+          "type": "string"
+        },
+        {
+          "const": "t",
+          "description": "The t axis, down the texture.",
           "type": "string"
         }
       ]
@@ -6771,7 +6746,7 @@ Parameters:
               "type": "string"
             },
             "to": {
-              "$ref": "#/$defs/JustifyTo",
+              "$ref": "#/$defs/Justify",
               "description": "Where."
             }
           },
@@ -6786,7 +6761,7 @@ Parameters:
           "description": "Mirror it along an axis about the face's centre (MAP-13.4).",
           "properties": {
             "axis": {
-              "$ref": "#/$defs/Axis",
+              "$ref": "#/$defs/TexAxis",
               "description": "The axis."
             },
             "kind": {
@@ -6939,8 +6914,8 @@ Parameters:
       "minimum": 0,
       "type": "integer"
     },
-    "FiredBy": {
-      "description": "Which function fires an entity (FIRE-1.2).",
+    "FireBy": {
+      "description": "Which of an entity's functions fires it (FIRE-1.2).",
       "oneOf": [
         {
           "const": "either",
@@ -6960,27 +6935,27 @@ Parameters:
       ]
     },
     "GameMode": {
-      "description": "The kind of game a map is spawned for: the `coop` and `deathmatch` settings.",
+      "description": "The kind of game a Play starts and a map is spawned for: the `coop` and `deathmatch`\nsettings.",
       "oneOf": [
         {
           "const": "single",
-          "description": "Single player.",
+          "description": "One player and no bots, as the game has always played.",
           "type": "string"
         },
         {
           "const": "coop",
-          "description": "Cooperative: `coop 1`.",
+          "description": "Coop: `coop` 1, the players on the same side against the map's monsters.",
           "type": "string"
         },
         {
           "const": "deathmatch",
-          "description": "Deathmatch: `deathmatch 1`.",
+          "description": "Deathmatch: `deathmatch` 1, every player against every other.",
           "type": "string"
         }
       ]
     },
     "Skill": {
-      "description": "The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the\ngame keeps (EDICT-8.4).",
+      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
       "oneOf": [
         {
           "const": "easy",
@@ -7010,7 +6985,7 @@ Parameters:
   "description": "The parameters of `map.fire`.",
   "properties": {
     "by": {
-      "$ref": "#/$defs/FiredBy",
+      "$ref": "#/$defs/FireBy",
       "default": "either",
       "description": "Which function fires it."
     },
@@ -7090,17 +7065,17 @@ Parameters:
       "minimum": 0,
       "type": "integer"
     },
-    "Lock": {
-      "description": "Whether a moved brush's textures stay fixed in the world (P6-09, MAP-11.2).",
+    "TextureLock": {
+      "description": "Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).",
       "oneOf": [
         {
           "const": "locked",
-          "description": "Texture lock on: the textures stay where they are in the world.",
+          "description": "Each face's shift follows the move, so the texture stays fixed in the world.",
           "type": "string"
         },
         {
           "const": "free",
-          "description": "Texture lock off: the textures move with the brush.",
+          "description": "The texture definitions stay as they are, so the texture moves with the brush.",
           "type": "string"
         }
       ]
@@ -7141,7 +7116,7 @@ Parameters:
       "type": "array"
     },
     "lock": {
-      "$ref": "#/$defs/Lock",
+      "$ref": "#/$defs/TextureLock",
       "default": "locked",
       "description": "Whether their textures stay fixed in the world; locked when not given."
     }
@@ -7217,8 +7192,8 @@ Parameters:
 ```json
 {
   "$defs": {
-    "LevelSize": {
-      "description": "How large a generated level is.",
+    "Size": {
+      "description": "How large a level is.",
       "oneOf": [
         {
           "const": "small",
@@ -7261,7 +7236,7 @@ Parameters:
       ]
     },
     "size": {
-      "$ref": "#/$defs/LevelSize",
+      "$ref": "#/$defs/Size",
       "default": "medium",
       "description": "How large the level is; medium when not given."
     }
@@ -7626,27 +7601,27 @@ Parameters:
 {
   "$defs": {
     "GameMode": {
-      "description": "The kind of game a map is spawned for: the `coop` and `deathmatch` settings.",
+      "description": "The kind of game a Play starts and a map is spawned for: the `coop` and `deathmatch`\nsettings.",
       "oneOf": [
         {
           "const": "single",
-          "description": "Single player.",
+          "description": "One player and no bots, as the game has always played.",
           "type": "string"
         },
         {
           "const": "coop",
-          "description": "Cooperative: `coop 1`.",
+          "description": "Coop: `coop` 1, the players on the same side against the map's monsters.",
           "type": "string"
         },
         {
           "const": "deathmatch",
-          "description": "Deathmatch: `deathmatch 1`.",
+          "description": "Deathmatch: `deathmatch` 1, every player against every other.",
           "type": "string"
         }
       ]
     },
     "Skill": {
-      "description": "The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the\ngame keeps (EDICT-8.4).",
+      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
       "oneOf": [
         {
           "const": "easy",
@@ -8120,31 +8095,6 @@ Parameters:
 ```json
 {
   "$defs": {
-    "BotSkillParam": {
-      "description": "How well a bot plays (BOT-1.4).",
-      "oneOf": [
-        {
-          "const": "easy",
-          "description": "Skill 0.",
-          "type": "string"
-        },
-        {
-          "const": "normal",
-          "description": "Skill 1.",
-          "type": "string"
-        },
-        {
-          "const": "hard",
-          "description": "Skill 2.",
-          "type": "string"
-        },
-        {
-          "const": "nightmare",
-          "description": "Skill 3.",
-          "type": "string"
-        }
-      ]
-    },
     "CompileRegion": {
       "description": "The part of the open map a compile takes (MAP-16), when it is not the whole map.",
       "oneOf": [
@@ -8212,7 +8162,7 @@ Parameters:
       "type": "integer"
     },
     "GameMode": {
-      "description": "Which game a Play starts.",
+      "description": "The kind of game a Play starts and a map is spawned for: the `coop` and `deathmatch`\nsettings.",
       "oneOf": [
         {
           "const": "single",
@@ -8238,7 +8188,7 @@ Parameters:
         "bot_skill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/BotSkillParam"
+              "$ref": "#/$defs/Skill"
             },
             {
               "type": "null"
@@ -8299,7 +8249,7 @@ Parameters:
       ]
     },
     "Skill": {
-      "description": "The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the\ngame keeps (EDICT-8.4).",
+      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
       "oneOf": [
         {
           "const": "easy",
@@ -8420,7 +8370,7 @@ Parameters:
       ]
     },
     "Skill": {
-      "description": "The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the\ngame keeps (EDICT-8.4).",
+      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
       "oneOf": [
         {
           "const": "easy",
@@ -8875,17 +8825,17 @@ Parameters:
       "minimum": 0,
       "type": "integer"
     },
-    "Lock": {
-      "description": "Whether a moved brush's textures stay fixed in the world (P6-09, MAP-11.2).",
+    "TextureLock": {
+      "description": "Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).",
       "oneOf": [
         {
           "const": "locked",
-          "description": "Texture lock on: the textures stay where they are in the world.",
+          "description": "Each face's shift follows the move, so the texture stays fixed in the world.",
           "type": "string"
         },
         {
           "const": "free",
-          "description": "Texture lock off: the textures move with the brush.",
+          "description": "The texture definitions stay as they are, so the texture moves with the brush.",
           "type": "string"
         }
       ]
@@ -8927,7 +8877,7 @@ Parameters:
       "type": "array"
     },
     "lock": {
-      "$ref": "#/$defs/Lock",
+      "$ref": "#/$defs/TextureLock",
       "default": "locked",
       "description": "Whether their textures stay fixed in the world; locked when not given."
     }
@@ -9297,8 +9247,8 @@ Parameters:
       "minimum": 0,
       "type": "integer"
     },
-    "LayerOption": {
-      "description": "Which layer setting `map.set_layer` changes (MAP-9.9).",
+    "LayerSetting": {
+      "description": "A layer setting (MAP-9.9).",
       "oneOf": [
         {
           "const": "hidden",
@@ -9317,17 +9267,17 @@ Parameters:
         }
       ]
     },
-    "Switch": {
-      "description": "Whether `map.set_layer` turns a setting on or off.",
+    "LayerSwitch": {
+      "description": "Whether a layer setting is set or cleared.",
       "oneOf": [
         {
           "const": "on",
-          "description": "On.",
+          "description": "Set it.",
           "type": "string"
         },
         {
           "const": "off",
-          "description": "Off.",
+          "description": "Clear it.",
           "type": "string"
         }
       ]
@@ -9342,11 +9292,11 @@ Parameters:
       "description": "The layer's own entity."
     },
     "setting": {
-      "$ref": "#/$defs/LayerOption",
+      "$ref": "#/$defs/LayerSetting",
       "description": "The setting."
     },
     "switch": {
-      "$ref": "#/$defs/Switch",
+      "$ref": "#/$defs/LayerSwitch",
       "description": "On or off."
     }
   },
@@ -9701,17 +9651,17 @@ Parameters:
 ```json
 {
   "$defs": {
-    "UpAxis": {
-      "description": "Which axis of a mesh's file points up.",
+    "Up": {
+      "description": "Which of a file's axes points up.",
       "oneOf": [
         {
           "const": "y",
-          "description": "y is up and -z forward, as most programs write an `.obj`.",
+          "description": "`y` is up and `-z` forward, as most programs write an `.obj`: a position `(x, y, z)`\nis Quake's `(-z, -x, y)`.",
           "type": "string"
         },
         {
           "const": "z",
-          "description": "z is up and x forward, as Quake has them.",
+          "description": "`z` is up and `x` forward, Quake's own axes.",
           "type": "string"
         }
       ]
@@ -9785,7 +9735,7 @@ Parameters:
     "up": {
       "anyOf": [
         {
-          "$ref": "#/$defs/UpAxis"
+          "$ref": "#/$defs/Up"
         },
         {
           "type": "null"
@@ -10354,33 +10304,8 @@ Parameters:
 ```json
 {
   "$defs": {
-    "BotSkillParam": {
-      "description": "How well a bot plays (BOT-1.4).",
-      "oneOf": [
-        {
-          "const": "easy",
-          "description": "Skill 0.",
-          "type": "string"
-        },
-        {
-          "const": "normal",
-          "description": "Skill 1.",
-          "type": "string"
-        },
-        {
-          "const": "hard",
-          "description": "Skill 2.",
-          "type": "string"
-        },
-        {
-          "const": "nightmare",
-          "description": "Skill 3.",
-          "type": "string"
-        }
-      ]
-    },
     "GameMode": {
-      "description": "Which game a Play starts.",
+      "description": "The kind of game a Play starts and a map is spawned for: the `coop` and `deathmatch`\nsettings.",
       "oneOf": [
         {
           "const": "single",
@@ -10406,7 +10331,7 @@ Parameters:
         "bot_skill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/BotSkillParam"
+              "$ref": "#/$defs/Skill"
             },
             {
               "type": "null"
@@ -10452,7 +10377,7 @@ Parameters:
       "type": "object"
     },
     "Skill": {
-      "description": "The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the\ngame keeps (EDICT-8.4).",
+      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
       "oneOf": [
         {
           "const": "easy",
@@ -10685,33 +10610,8 @@ Parameters:
 ```json
 {
   "$defs": {
-    "BotSkillParam": {
-      "description": "How well a bot plays (BOT-1.4).",
-      "oneOf": [
-        {
-          "const": "easy",
-          "description": "Skill 0.",
-          "type": "string"
-        },
-        {
-          "const": "normal",
-          "description": "Skill 1.",
-          "type": "string"
-        },
-        {
-          "const": "hard",
-          "description": "Skill 2.",
-          "type": "string"
-        },
-        {
-          "const": "nightmare",
-          "description": "Skill 3.",
-          "type": "string"
-        }
-      ]
-    },
     "GameMode": {
-      "description": "Which game a Play starts.",
+      "description": "The kind of game a Play starts and a map is spawned for: the `coop` and `deathmatch`\nsettings.",
       "oneOf": [
         {
           "const": "single",
@@ -10737,7 +10637,7 @@ Parameters:
         "bot_skill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/BotSkillParam"
+              "$ref": "#/$defs/Skill"
             },
             {
               "type": "null"
@@ -10783,7 +10683,7 @@ Parameters:
       "type": "object"
     },
     "Skill": {
-      "description": "The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the\ngame keeps (EDICT-8.4).",
+      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
       "oneOf": [
         {
           "const": "easy",
@@ -11480,8 +11380,8 @@ Parameters:
 ```json
 {
   "$defs": {
-    "DialectName": {
-      "description": "A module's dialect, as `project.info` names it.",
+    "Dialect": {
+      "description": "The QuakeC dialect a module is written in (PRJ-2.17).",
       "oneOf": [
         {
           "const": "vanilla",
@@ -11500,7 +11400,27 @@ Parameters:
         },
         {
           "const": "preqcc",
-          "description": "PreQCC's QuakeC, which Team Fortress 2.5 and 2.82 are built with.",
+          "description": "PreQCC, which Team Fortress 2.5 and 2.82 are built with: FTEQCC's QuakeC as `-std=preqcc`\nreads it, from a `PREPROGS.SRC` (PRJ-2.17).",
+          "type": "string"
+        }
+      ]
+    },
+    "Game": {
+      "description": "A game whose engine runs QuakeC: the program file it loads and the system definitions its\nheader CRC stands for.",
+      "oneOf": [
+        {
+          "const": "quake",
+          "description": "id's Quake, `WinQuake/`.",
+          "type": "string"
+        },
+        {
+          "const": "quakeworld",
+          "description": "id's QuakeWorld, `QW/` (QW-1).",
+          "type": "string"
+        },
+        {
+          "const": "hexen2",
+          "description": "Raven's Hexen II, as uHexen2's `engine/hexen2/` builds it (H2-1).",
           "type": "string"
         }
       ]
@@ -11510,7 +11430,7 @@ Parameters:
       "description": "One module's game to write.",
       "properties": {
         "game": {
-          "$ref": "#/$defs/StatedGame",
+          "$ref": "#/$defs/Game",
           "description": "Its game."
         },
         "module": {
@@ -11523,26 +11443,6 @@ Parameters:
         "game"
       ],
       "type": "object"
-    },
-    "StatedGame": {
-      "description": "A game `quakec.toml` can state (PRJ-2.21): its `game` key's values.",
-      "oneOf": [
-        {
-          "const": "quake",
-          "description": "`quake`.",
-          "type": "string"
-        },
-        {
-          "const": "quakeworld",
-          "description": "`quakeworld`.",
-          "type": "string"
-        },
-        {
-          "const": "hexen2",
-          "description": "`hexen2`.",
-          "type": "string"
-        }
-      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -11552,7 +11452,7 @@ Parameters:
     "dialect": {
       "anyOf": [
         {
-          "$ref": "#/$defs/DialectName"
+          "$ref": "#/$defs/Dialect"
         },
         {
           "type": "null"
@@ -12707,12 +12607,12 @@ Parameters:
 ```json
 {
   "$defs": {
-    "DitherChoice": {
-      "description": "How an imported image is matched to the palette (WAD-7).",
+    "Dither": {
+      "description": "Whether to spread each pixel's error to its neighbours (WAD-7.6).",
       "oneOf": [
         {
           "const": "none",
-          "description": "Each pixel to its nearest colour.",
+          "description": "Each pixel matched alone.",
           "type": "string"
         },
         {
@@ -12728,7 +12628,7 @@ Parameters:
   "description": "The parameters of `texture.import`.",
   "properties": {
     "dither": {
-      "$ref": "#/$defs/DitherChoice",
+      "$ref": "#/$defs/Dither",
       "default": "none",
       "description": "How the image is matched to the palette."
     },

@@ -4,6 +4,8 @@
 //! described from TrenchBroom's `isLayer`, `isGroup` and `extractContainerInfo`, not ported.
 
 use qs_units::{DBounds, DVec3};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 use crate::{ContainerId, Entity, MapError, MapFile};
 
@@ -11,7 +13,8 @@ use crate::{ContainerId, Entity, MapError, MapFile};
 const CONTAINER_CLASSNAME: &[u8] = b"func_group";
 
 /// What a room is in TrenchBroom (MAP-9.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum RoomKind {
     /// A layer: `_tb_type` `_tb_layer`.
     Layer,

@@ -9,11 +9,15 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The choices a map command takes or answers, as JSON.
+schemars = { workspace = true, features = ["derive", "std"] }
+serde = { workspace = true, features = ["derive", "std"] }
 qs-bytes = { workspace = true }
 # A shear's axes.
 qs-units = { workspace = true }
 
 [dev-dependencies]
+serde_json = { workspace = true, features = ["std"] }
 proptest = { workspace = true, features = ["std"] }
 
 [lints]

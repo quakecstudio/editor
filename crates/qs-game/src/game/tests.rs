@@ -2278,7 +2278,7 @@ fn the_game_drives_its_bots_and_carries_them_to_the_next_level() {
     }
     assert_eq!(game.bots.len(), 2);
     let [first, second] = [1, 2].map(|n| qs_sim::ClientId::new(n).unwrap());
-    assert_eq!(game.bots.skill(first), Some(qs_sim::BotSkill::Hard));
+    assert_eq!(game.bots.skill(first), Some(qs_sim::Skill::Hard));
     game.world_mut().console("removebot Moss\n");
     for _ in 0..2 {
         game.frame(1.0 / 72.0);
@@ -2299,10 +2299,10 @@ fn the_game_drives_its_bots_and_carries_them_to_the_next_level() {
     next.frame(1.0 / 72.0);
     assert_eq!(
         next.bots.skill(second),
-        Some(qs_sim::BotSkill::Easy),
+        Some(qs_sim::Skill::Easy),
         "at its skill"
     );
-    assert_eq!(next.bots.skill(first), Some(qs_sim::BotSkill::Nightmare));
+    assert_eq!(next.bots.skill(first), Some(qs_sim::Skill::Nightmare));
 }
 
 // spec BOT-9.4: a level whose load a breakpoint stopped brings the last level's bots in only once
@@ -2642,7 +2642,7 @@ fn a_deathmatch_with_three_bots_spawns_the_player_and_the_bots() {
         assert!(game.world().is_spawned(slot(n)), "bot {n}");
     }
     game.frame(1.0 / 72.0);
-    assert_eq!(game.bots.skill(slot(1)), Some(qs_sim::BotSkill::Hard));
+    assert_eq!(game.bots.skill(slot(1)), Some(qs_sim::Skill::Hard));
 }
 
 // spec CLIENT-1.8: in Quake, as in QuakeWorld, the text the server stuffed into a local client

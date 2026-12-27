@@ -18,70 +18,16 @@ use qc_project::ModuleKind;
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_commands::{Command, Outcome, Precondition};
 use qs_map::qbsp::load_map_file;
-use qs_sim::{Cheats, LoadOptions, MapPlace, Room, World};
+use qs_sim::{Cheats, LoadOptions, MapPlace, Room, Skill, World};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::games::{GameName, StatedGame};
-use crate::{HasWorkbench, Workbench, WorkbenchError};
+use crate::games::GameName;
+use crate::{GameMode, HasWorkbench, Workbench, WorkbenchError};
 use qs_map_edit::{BSP_EXTENSION, EntityIndex, MapGame as _, MapSource};
 
 /// The id of `map.entities_removed_by_skill`.
 pub const MAP_FILTER: &str = "map.entities_removed_by_skill";
-
-/// The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the
-/// game keeps (EDICT-8.4).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Skill {
-    /// 0.
-    Easy,
-    /// 1, the game's own default.
-    #[default]
-    Normal,
-    /// 2.
-    Hard,
-    /// 3.
-    Nightmare,
-}
-
-impl Skill {
-    /// The value of the `skill` setting.
-    #[must_use]
-    pub const fn setting(self) -> &'static str {
-        match self {
-            Self::Easy => "0",
-            Self::Normal => "1",
-            Self::Hard => "2",
-            Self::Nightmare => "3",
-        }
-    }
-}
-
-/// The kind of game a map is spawned for: the `coop` and `deathmatch` settings.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum GameMode {
-    /// Single player.
-    #[default]
-    Single,
-    /// Cooperative: `coop 1`.
-    Coop,
-    /// Deathmatch: `deathmatch 1`.
-    Deathmatch,
-}
-
-impl GameMode {
-    /// The settings it sets.
-    fn settings(self) -> Vec<(String, String)> {
-        let set = |name: &str| vec![(name.to_owned(), "1".to_owned())];
-        match self {
-            Self::Single => Vec::new(),
-            Self::Coop => set("coop"),
-            Self::Deathmatch => set("deathmatch"),
-        }
-    }
-}
 
 /// The parameters of `map.entities_removed_by_skill`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
@@ -168,7 +114,7 @@ impl MapSpawn {
         mode: GameMode,
         with: impl FnOnce(&Progs<'_>, World) -> Result<T, WorkbenchError>,
     ) -> Result<T, WorkbenchError> {
-        let header = ReadOptions::of(StatedGame::of(self.game).game());
+        let header = ReadOptions::of(self.game.game());
         let progs =
             Progs::read_with(&self.program, header).map_err(|_| WorkbenchError::NotBuilt)?;
         let mut bsp = self.bsp()?;

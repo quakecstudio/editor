@@ -622,3 +622,17 @@ fn a_moved_face_keeps_its_comment_and_a_scale_zero_face_is_refused() {
         );
     }
 }
+
+// No spec statement: L-269, the words the commands read and write texture lock as
+#[test]
+fn texture_lock_words() {
+    use serde_json::json;
+
+    let words = json!(["locked", "free"]);
+    let values = [TextureLock::Locked, TextureLock::Free];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[TextureLock; 2]>(words).unwrap(),
+        values
+    );
+}

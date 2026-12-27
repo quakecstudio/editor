@@ -9,7 +9,8 @@
 use crate::theme::{Mode, Theme};
 use eframe::egui::{Pos2, Rect, Vec2};
 use egui_kittest::kittest::Queryable;
-use qs_map_edit::uv::{Axis, FaceIndex, FaceRef, JustifyTo, UvChoice};
+use qs_map::{Justify, TexAxis};
+use qs_map_edit::uv::{FaceIndex, FaceRef, UvChoice};
 use qs_map_edit::{BrushIndex, EntityIndex};
 use qs_units::{DVec3, Vec3};
 
@@ -185,33 +186,23 @@ fn the_buttons_edit_the_selected_faces() {
     let both = vec![face(0), face(1)];
     for (text, choice) in [
         (Text::MapUvFit, UvChoice::Fit),
-        (
-            Text::MapUvLeft,
-            UvChoice::Justify {
-                to: JustifyTo::Left,
-            },
-        ),
-        (
-            Text::MapUvRight,
-            UvChoice::Justify {
-                to: JustifyTo::Right,
-            },
-        ),
-        (Text::MapUvTop, UvChoice::Justify { to: JustifyTo::Top }),
+        (Text::MapUvLeft, UvChoice::Justify { to: Justify::Left }),
+        (Text::MapUvRight, UvChoice::Justify { to: Justify::Right }),
+        (Text::MapUvTop, UvChoice::Justify { to: Justify::Top }),
         (
             Text::MapUvBottom,
             UvChoice::Justify {
-                to: JustifyTo::Bottom,
+                to: Justify::Bottom,
             },
         ),
         (
             Text::MapUvCentre,
             UvChoice::Justify {
-                to: JustifyTo::Centre,
+                to: Justify::Centre,
             },
         ),
-        (Text::MapUvFlipS, UvChoice::Flip { axis: Axis::S }),
-        (Text::MapUvFlipT, UvChoice::Flip { axis: Axis::T }),
+        (Text::MapUvFlipS, UvChoice::Flip { axis: TexAxis::S }),
+        (Text::MapUvFlipT, UvChoice::Flip { axis: TexAxis::T }),
         (Text::MapUvReset, UvChoice::Reset),
         (Text::MapUvSnap, UvChoice::Snap),
     ] {

@@ -30,230 +30,6 @@ pub(crate) const MAP_BUILD_PASSAGE: &str = "map.build_passage";
 /// The key of a Hexen II door that names the puzzle piece it needs (`check_puzzle_pieces`).
 const PUZZLE_PIECE: &str = "puzzle_piece_1";
 
-/// The shape of a room to build.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum RoomKind {
-    /// Four pillars in from its corners, the ceiling raised in the middle, pilasters with
-    /// torches. At least 192 in each half-width and 192 high.
-    Hall,
-    /// Eight walls under a dome of two steps, a dais of two steps in the middle; as wide as
-    /// long. At least 224 in each half-width and 192 high.
-    Chamber,
-    /// A walk around a pit of liquid, two bridges crossing in its middle. At least 224 in
-    /// each half-width and 192 high.
-    Pit,
-    /// The part toward the side it is turned to raised by 64, stairs up to it in the middle.
-    /// At least 224 in each half-width and 256 high.
-    Split,
-    /// High walls open to the sky, an obelisk in the middle. At least 192 in each half-width
-    /// and 256 high.
-    Court,
-    /// Two aisles 256 wide through the middle, the one toward the side it is turned to the
-    /// higher, a lantern over their crossing. At least 224 in each half-width and 192 high.
-    Cross,
-    /// A long room under a pitched ceiling, its ridge toward the side it is turned to. At
-    /// least 192 in each half-width and 224 high.
-    Vault,
-    /// Two storeys high, a balcony 128 up along the side it is turned to, whose doorway is at
-    /// the balcony and which a player drops from to the floor and does not climb back to. At
-    /// least 224 in each half-width and 320 high.
-    Atrium,
-    /// A small room where a corridor turns: a doorway on any side, a lamp. At least 96 in each
-    /// half-width and 192 high.
-    Junction,
-    /// A courtyard under the sky with a lake of water in its middle and a walk around it; needs
-    /// a sky and a water texture. At least 288 in each half-width and 256 high.
-    Lake,
-    /// A corridor turning a corner, the corner cut at 45 degrees: doorways only on the side it
-    /// is turned to and a quarter turn anticlockwise from it; as wide as long. At least 160 in
-    /// each half-width and 160 high.
-    Turn,
-    /// A round stair tower: a ring wall, a pillar in the middle and spiral stairs round it,
-    /// climbing 128 from a doorway on the side across from the one it is turned to up to a
-    /// doorway on that side; doorways only there; as wide as long. At least 192 in each
-    /// half-width and 320 high.
-    Tower,
-    /// A low corridor under a run of round arches, doorways only on the side it is turned to
-    /// and across from it. At least 80 in each half-width and 176 high.
-    Arcade,
-    /// A hall turned 45 degrees: eight walls, four long ones at 45 degrees and four short ones
-    /// 192 long where doorways go; as wide as long. At least 224 in each half-width and 192
-    /// high.
-    Diamond,
-    /// A long hall with its corners cut at 45 degrees, pilasters with torches. At least 192 in
-    /// each half-width and 192 high.
-    Gallery,
-}
-
-/// A part to dress a room with on top of its shape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum RoomPartKind {
-    /// A bay 80 deep out of each of up to two walls with no doorway; needs a wall of at least
-    /// 112. A hall, pit, court, vault, atrium or gallery.
-    Bays,
-    /// A brazier with its flame in each bay. Where bays are.
-    Braziers,
-    /// A cornice under the ceiling along every wall. A hall, pit, split or atrium.
-    Cornice,
-    /// A skirting along the floor of every wall with no doorway. A hall, pit, split, court,
-    /// vault, atrium or lake.
-    Skirting,
-    /// A round column out from each corner. A court, vault, split or gallery.
-    Columns,
-    /// Two round arches across the room, toward each end of the side it is turned to. A hall
-    /// or gallery.
-    Arches,
-    /// Lamps: a panel of the light texture, the trim when not given, on the ceiling over each
-    /// main light and on each pilaster where its light is. Any shape.
-    Fixtures,
-    /// Beams across the ceiling, or across a court's sky. A hall, court or atrium.
-    Beams,
-    /// A frame of trim around each doorway. Any shape.
-    Frames,
-}
-
-impl From<RoomPartKind> for RoomPart {
-    fn from(kind: RoomPartKind) -> Self {
-        match kind {
-            RoomPartKind::Bays => Self::Bays,
-            RoomPartKind::Braziers => Self::Braziers,
-            RoomPartKind::Cornice => Self::Cornice,
-            RoomPartKind::Skirting => Self::Skirting,
-            RoomPartKind::Columns => Self::Columns,
-            RoomPartKind::Arches => Self::Arches,
-            RoomPartKind::Fixtures => Self::Fixtures,
-            RoomPartKind::Beams => Self::Beams,
-            RoomPartKind::Frames => Self::Frames,
-        }
-    }
-}
-
-impl From<RoomShape> for RoomKind {
-    fn from(shape: RoomShape) -> Self {
-        match shape {
-            RoomShape::Hall => Self::Hall,
-            RoomShape::Chamber => Self::Chamber,
-            RoomShape::Pit => Self::Pit,
-            RoomShape::Split => Self::Split,
-            RoomShape::Court => Self::Court,
-            RoomShape::Cross => Self::Cross,
-            RoomShape::Vault => Self::Vault,
-            RoomShape::Atrium => Self::Atrium,
-            RoomShape::Junction => Self::Junction,
-            RoomShape::Lake => Self::Lake,
-            RoomShape::Turn => Self::Turn,
-            RoomShape::Tower => Self::Tower,
-            RoomShape::Arcade => Self::Arcade,
-            RoomShape::Diamond => Self::Diamond,
-            RoomShape::Gallery => Self::Gallery,
-        }
-    }
-}
-
-impl From<RoomKind> for RoomShape {
-    fn from(kind: RoomKind) -> Self {
-        match kind {
-            RoomKind::Hall => Self::Hall,
-            RoomKind::Chamber => Self::Chamber,
-            RoomKind::Pit => Self::Pit,
-            RoomKind::Split => Self::Split,
-            RoomKind::Court => Self::Court,
-            RoomKind::Cross => Self::Cross,
-            RoomKind::Vault => Self::Vault,
-            RoomKind::Atrium => Self::Atrium,
-            RoomKind::Junction => Self::Junction,
-            RoomKind::Lake => Self::Lake,
-            RoomKind::Turn => Self::Turn,
-            RoomKind::Tower => Self::Tower,
-            RoomKind::Arcade => Self::Arcade,
-            RoomKind::Diamond => Self::Diamond,
-            RoomKind::Gallery => Self::Gallery,
-        }
-    }
-}
-
-/// A side of a room.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum RoomSide {
-    /// Toward +x.
-    #[default]
-    East,
-    /// Toward +y.
-    North,
-    /// Toward -x.
-    West,
-    /// Toward -y.
-    South,
-}
-
-impl From<RoomSide> for Side {
-    fn from(side: RoomSide) -> Self {
-        match side {
-            RoomSide::East => Self::East,
-            RoomSide::North => Self::North,
-            RoomSide::West => Self::West,
-            RoomSide::South => Self::South,
-        }
-    }
-}
-
-impl From<Side> for RoomSide {
-    fn from(side: Side) -> Self {
-        match side {
-            Side::East => Self::East,
-            Side::North => Self::North,
-            Side::West => Self::West,
-            Side::South => Self::South,
-        }
-    }
-}
-
-/// How the top of a doorway or a passage is shaped.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum TopShape {
-    /// Square.
-    #[default]
-    Square,
-    /// Its upper corners cut at half a right angle.
-    Arch,
-}
-
-impl From<TopShape> for Arch {
-    fn from(top: TopShape) -> Self {
-        match top {
-            TopShape::Square => Self::Square,
-            TopShape::Arch => Self::Cut,
-        }
-    }
-}
-
-/// What stands in a passage.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PassageDoor {
-    /// Nothing.
-    #[default]
-    None,
-    /// A door that opens when walked up to.
-    Door,
-    /// A door that needs the silver key, or in a Hexen II project the puzzle piece `piece` names.
-    Locked,
-}
-
-impl From<PassageDoor> for Door {
-    fn from(door: PassageDoor) -> Self {
-        match door {
-            PassageDoor::None => Self::None,
-            PassageDoor::Door => Self::Plain,
-            PassageDoor::Locked => Self::Locked,
-        }
-    }
-}
-
 /// Whether a room's lights are put in with it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -385,7 +161,7 @@ impl BuildTextures {
 #[serde(deny_unknown_fields)]
 pub struct BuildRoomParams {
     /// The room's shape.
-    pub shape: RoomKind,
+    pub shape: RoomShape,
     /// The room's middle, in x and y. Every number here is a multiple of 16.
     pub middle: [f64; 2],
     /// The room's floor; the lower one of a `split`.
@@ -397,14 +173,14 @@ pub struct BuildRoomParams {
     /// The side the room is turned to, which a `split`, a `cross`, a `vault` and an `atrium`
     /// use; east when not given.
     #[serde(default)]
-    pub turned: RoomSide,
+    pub turned: Side,
     /// The sides to open a doorway on, each 112 wide and 128 high, in the middle of its side;
     /// none when not given, which leaves the room sealed.
     #[serde(default)]
-    pub doors: Vec<RoomSide>,
+    pub doors: Vec<Side>,
     /// How the doorways' tops are shaped; square when not given.
     #[serde(default)]
-    pub arch: TopShape,
+    pub arch: Arch,
     /// How thick the rock around the room's space is, 32 to 256; 64 when not given. The
     /// room takes this much more than its half-widths on every side, above and below.
     #[serde(default)]
@@ -418,14 +194,14 @@ pub struct BuildRoomParams {
     /// The parts it is dressed with on top of its shape; none when not given. A part the
     /// shape does not take is passed over.
     #[serde(default)]
-    pub parts: Vec<RoomPartKind>,
+    pub parts: Vec<RoomPart>,
 }
 
 /// A doorway of a room built.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct DoorwayBuilt {
     /// The side of the room it is on.
-    pub side: RoomSide,
+    pub side: Side,
     /// The middle of the doorway on the room's outer face, at the floor there: an end for
     /// `map.build_passage`.
     pub at: DVec3,
@@ -463,10 +239,10 @@ pub struct BuildPassageParams {
     /// How the passage's top is shaped; square when not given, and square with a door,
     /// which is a box.
     #[serde(default)]
-    pub arch: TopShape,
+    pub arch: Arch,
     /// What stands in it; nothing when not given.
     #[serde(default)]
-    pub door: PassageDoor,
+    pub door: Door,
     /// The `puzzle_id` of the puzzle piece that a locked door needs in a Hexen II project, such as
     /// `soul`. No key opens a door there. No piece when not given, as any other door needs none.
     #[serde(default)]
@@ -548,16 +324,16 @@ impl<C: HasMap + 'static> Command<C> for MapBuildRoom {
         let named = params.textures.named();
         let textures = params.textures.resolve(context)?;
         let room = RoomKit {
-            shape: params.shape.into(),
+            shape: params.shape,
             middle: params.middle,
             floor: params.floor,
             half: params.half,
             height: params.height,
-            turned: params.turned.into(),
-            doors: params.doors.iter().map(|&side| side.into()).collect(),
-            arch: params.arch.into(),
+            turned: params.turned,
+            doors: params.doors.clone(),
+            arch: params.arch,
             wall: params.wall.unwrap_or(KIT_WALL),
-            parts: params.parts.iter().map(|&part| part.into()).collect(),
+            parts: params.parts.clone(),
         }
         .build(&textures)
         .map_err(|error| MapEditError::Generate { error })?;
@@ -598,7 +374,7 @@ impl<C: HasMap + 'static> Command<C> for MapBuildRoom {
                     .openings
                     .iter()
                     .map(|opening| DoorwayBuilt {
-                        side: opening.side.into(),
+                        side: opening.side,
                         at: opening.at,
                     })
                     .collect(),
@@ -641,29 +417,29 @@ impl<C: HasMap + 'static> Command<C> for MapBuildPassage {
         let doorless =
             project.entity_class(WORLD_CLASSNAME).is_some() && project.entity_class(DOOR).is_none();
         match params.door {
-            PassageDoor::Door | PassageDoor::Locked if doorless => {
+            Door::Plain | Door::Locked if doorless => {
                 return Err(MapEditError::NoClass {
                     classname: DOOR.to_owned(),
                 });
             }
-            PassageDoor::Door | PassageDoor::Locked | PassageDoor::None => {}
+            Door::Plain | Door::Locked | Door::None => {}
         }
         let lock = match (params.door, project.played_game().maps(), &params.piece) {
-            (PassageDoor::Locked, BspFormat::Hexen2, Some(piece)) if !piece.is_empty() => {
+            (Door::Locked, BspFormat::Hexen2, Some(piece)) if !piece.is_empty() => {
                 Some((PUZZLE_PIECE, piece.as_str()))
             }
-            (PassageDoor::Locked, BspFormat::Hexen2, _) => return Err(MapEditError::NoPiece),
+            (Door::Locked, BspFormat::Hexen2, _) => return Err(MapEditError::NoPiece),
             (_, _, Some(_)) => return Err(MapEditError::PieceOpensNothing),
-            (PassageDoor::Locked, BspFormat::Quake, None) => Some(("spawnflags", DOOR_SILVER_KEY)),
-            (PassageDoor::Door | PassageDoor::None, _, None) => None,
+            (Door::Locked, BspFormat::Quake, None) => Some(("spawnflags", DOOR_SILVER_KEY)),
+            (Door::Plain | Door::None, _, None) => None,
         };
         let named = params.textures.named();
         let textures = params.textures.resolve(context)?;
         let passage = PassageKit {
             from: params.from,
             to: params.to,
-            arch: params.arch.into(),
-            door: params.door.into(),
+            arch: params.arch,
+            door: params.door,
             wall: params.wall.unwrap_or(KIT_WALL),
         }
         .build(&textures)

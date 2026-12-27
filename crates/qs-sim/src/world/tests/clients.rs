@@ -741,16 +741,16 @@ fn bots_are_named_from_the_list_and_coloured_by_slot() {
 // the skill setting's; each bot brought in or dropped is told once, in order
 #[test]
 fn a_bots_skill_is_given_or_the_settings() {
-    use crate::{BotChange, BotSkill};
-    assert_eq!(BotSkill::from_setting(-1.0), BotSkill::Easy);
-    assert_eq!(BotSkill::from_setting(0.4), BotSkill::Easy);
-    assert_eq!(BotSkill::from_setting(0.5), BotSkill::Normal);
-    assert_eq!(BotSkill::from_setting(2.0), BotSkill::Hard);
-    assert_eq!(BotSkill::from_setting(9.0), BotSkill::Nightmare);
-    assert_eq!(BotSkill::ALL.map(BotSkill::level), [0, 1, 2, 3]);
+    use crate::{BotChange, Skill};
+    assert_eq!(Skill::from_setting(-1.0), Skill::Easy);
+    assert_eq!(Skill::from_setting(0.4), Skill::Easy);
+    assert_eq!(Skill::from_setting(0.5), Skill::Normal);
+    assert_eq!(Skill::from_setting(2.0), Skill::Hard);
+    assert_eq!(Skill::from_setting(9.0), Skill::Nightmare);
+    assert_eq!(Skill::ALL.map(Skill::level), [0, 1, 2, 3]);
     let mut run = players(4, 1, "", "");
     typed(&mut run, "skill 2\naddbot\naddbot 7\naddbot Moss\n");
-    let joined: Vec<BotSkill> = run
+    let joined: Vec<Skill> = run
         .world
         .take_bot_changes()
         .into_iter()
@@ -759,10 +759,7 @@ fn a_bots_skill_is_given_or_the_settings() {
             BotChange::Left(_) => panic!("none left"),
         })
         .collect();
-    assert_eq!(
-        joined,
-        [BotSkill::Hard, BotSkill::Nightmare, BotSkill::Hard]
-    );
+    assert_eq!(joined, [Skill::Hard, Skill::Nightmare, Skill::Hard]);
     assert_eq!(slot_name(&run, id(3)), b"Moss");
     assert!(run.world.take_bot_changes().is_empty(), "taken once");
 }
@@ -802,7 +799,7 @@ fn a_host_bot_moves_by_the_hosts_command() {
     let progs = Progs::read(&bytes).unwrap();
     let bot = run
         .world
-        .add_bot(&progs, crate::BotSkill::Normal, None)
+        .add_bot(&progs, crate::Skill::Normal, None)
         .unwrap()
         .unwrap();
     run.frames(10, FRAME).unwrap();
@@ -880,7 +877,7 @@ fn a_host_bot_turns_once_to_the_angles_set() {
     let progs = Progs::read(&bytes).unwrap();
     let bot = run
         .world
-        .add_bot(&progs, crate::BotSkill::Normal, None)
+        .add_bot(&progs, crate::Skill::Normal, None)
         .unwrap()
         .unwrap();
     let north = UserCmd {
@@ -953,7 +950,7 @@ fn a_name_that_starts_with_a_digit_is_a_name() {
         skills,
         [crate::BotChange::Joined {
             id: id(1),
-            skill: crate::BotSkill::Nightmare
+            skill: crate::Skill::Nightmare
         }]
     );
 }
@@ -967,7 +964,7 @@ fn a_bot_rejoins_in_its_own_slot() {
     let progs = Progs::read(&bytes).unwrap();
     assert!(
         run.world
-            .rejoin_bot(&progs, id(3), crate::BotSkill::Hard, b"Cedar")
+            .rejoin_bot(&progs, id(3), crate::Skill::Hard, b"Cedar")
             .unwrap()
     );
     assert_eq!(slot_kind(&run, id(3)), Some(SlotKind::HostBot));
@@ -979,7 +976,7 @@ fn a_bot_rejoins_in_its_own_slot() {
     );
     assert!(
         !run.world
-            .rejoin_bot(&progs, ClientId::FIRST, crate::BotSkill::Hard, b"Ash")
+            .rejoin_bot(&progs, ClientId::FIRST, crate::Skill::Hard, b"Ash")
             .unwrap(),
         "the player's slot"
     );
@@ -987,7 +984,7 @@ fn a_bot_rejoins_in_its_own_slot() {
         run.world.take_bot_changes(),
         [crate::BotChange::Joined {
             id: id(3),
-            skill: crate::BotSkill::Hard
+            skill: crate::Skill::Hard
         }]
     );
 }
@@ -1219,7 +1216,7 @@ fn a_bots_stuffed_setting_is_its_own() {
     let host = run.world.setting("cl_forwardspeed");
     let bot = run
         .world
-        .add_bot(&progs, crate::BotSkill::Normal, None)
+        .add_bot(&progs, crate::Skill::Normal, None)
         .unwrap()
         .unwrap();
     run.frames(10, FRAME).unwrap();
@@ -1270,7 +1267,7 @@ fn a_bot_runs_what_it_is_stuffed() {
     drop(run.world.take_console_output());
     let bot = run
         .world
-        .add_bot(&progs, crate::BotSkill::Normal, None)
+        .add_bot(&progs, crate::Skill::Normal, None)
         .unwrap()
         .unwrap();
     run.frames(10, FRAME).unwrap();
@@ -1294,11 +1291,23 @@ fn a_bots_centre_print_is_kept_for_its_mind() {
     let progs = Progs::read(&bytes).unwrap();
     let bot = run
         .world
-        .add_bot(&progs, crate::BotSkill::Normal, None)
+        .add_bot(&progs, crate::Skill::Normal, None)
         .unwrap()
         .unwrap();
     run.frames(10, FRAME).unwrap();
     assert_eq!(run.world.take_centre_print(bot), Some(b"choose".to_vec()));
     assert_eq!(run.world.take_centre_print(bot), None);
     assert_eq!(run.world.take_centre_print(ClientId::FIRST), None);
+}
+
+// No spec statement: L-269, the words the commands read and write a skill as
+#[test]
+fn skill_words() {
+    use crate::Skill;
+    use serde_json::json;
+
+    let words = json!(["easy", "normal", "hard", "nightmare"]);
+    let values = [Skill::Easy, Skill::Normal, Skill::Hard, Skill::Nightmare];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(serde_json::from_value::<[Skill; 4]>(words).unwrap(), values);
 }

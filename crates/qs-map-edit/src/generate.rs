@@ -10,15 +10,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_commands::{Command, Outcome, Precondition};
-use qs_map_gen::{Classes, Level, LevelForm, LockKind, Request, Size};
+use qs_map_gen::{Classes, Level, LevelForm, LockKind, Request, RoomShape, Size};
 use qs_map_vis::{Mode, Vis};
 use qs_units::DVec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    HasMap, MapEditError, MapProject, RoomKind, WORLD_CLASSNAME, new_map_path, write_new_map,
-};
+use crate::{HasMap, MapEditError, MapProject, WORLD_CLASSNAME, new_map_path, write_new_map};
 
 /// The id of `map.generate`.
 pub const MAP_GENERATE: &str = "map.generate";
@@ -27,40 +25,6 @@ pub const MAP_GENERATE: &str = "map.generate";
 /// with, before its size and seed (L-233).
 const MAPS_FOLDER: &str = "maps";
 const NAME_START: &str = "random";
-
-/// How large a generated level is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum LevelSize {
-    /// Five rooms.
-    Small,
-    /// Eight rooms.
-    #[default]
-    Medium,
-    /// Twelve rooms.
-    Large,
-}
-
-impl LevelSize {
-    /// The size's name, as a level's default file name holds it.
-    fn name(self) -> &'static str {
-        match self {
-            Self::Small => "small",
-            Self::Medium => "medium",
-            Self::Large => "large",
-        }
-    }
-}
-
-impl From<LevelSize> for Size {
-    fn from(size: LevelSize) -> Self {
-        match size {
-            LevelSize::Small => Self::Small,
-            LevelSize::Medium => Self::Medium,
-            LevelSize::Large => Self::Large,
-        }
-    }
-}
 
 /// The parameters of `map.generate`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
@@ -71,7 +35,7 @@ pub struct GenerateParams {
     pub seed: Option<u64>,
     /// How large the level is; medium when not given.
     #[serde(default)]
-    pub size: LevelSize,
+    pub size: Size,
     /// The `.map` file to make, in the open project; `maps/random_<size>_<seed>.map` when not
     /// given.
     /// One that is there already is refused.
@@ -83,59 +47,9 @@ pub struct GenerateParams {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RoomMade {
     /// Its shape.
-    pub shape: RoomKind,
+    pub shape: RoomShape,
     /// Where a player's box stands in it, on its floor: a place to look at it from.
     pub stand: DVec3,
-}
-
-/// A lock a generated level has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum LockMade {
-    /// A door the silver key opens.
-    SilverKey,
-    /// A door the gold key opens.
-    GoldKey,
-    /// A door a button elsewhere opens.
-    Button,
-    /// A door that opens when the monsters of the room before it are dead.
-    Arena,
-}
-
-impl From<LockKind> for LockMade {
-    fn from(kind: LockKind) -> Self {
-        match kind {
-            LockKind::SilverKey => Self::SilverKey,
-            LockKind::GoldKey => Self::GoldKey,
-            LockKind::Button => Self::Button,
-            LockKind::Arena => Self::Arena,
-        }
-    }
-}
-
-/// The form a generated level takes besides its hook.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FormMade {
-    /// The hook alone.
-    Hook,
-    /// A great room early on, the rooms of its keys and buttons off it.
-    Hub,
-    /// A courtyard with a lake of water and a walk around it.
-    Lake,
-    /// Courtyards open into each other under the sky.
-    Canyon,
-}
-
-impl From<LevelForm> for FormMade {
-    fn from(form: LevelForm) -> Self {
-        match form {
-            LevelForm::Hook => Self::Hook,
-            LevelForm::Hub => Self::Hub,
-            LevelForm::Lake => Self::Lake,
-            LevelForm::Canyon => Self::Canyon,
-        }
-    }
 }
 
 /// What `map.generate` answers.
@@ -159,13 +73,13 @@ pub struct MapGenerated {
     /// How many loops its passages make.
     pub loops: usize,
     /// Its locks, in the order they are met.
-    pub locks: Vec<LockMade>,
+    pub locks: Vec<LockKind>,
     /// How many places are seen before they are reached: each atrium's balcony.
     pub teasers: usize,
     /// How many secret rooms it has, each behind a wall that opens when shot.
     pub secrets: usize,
     /// The form it takes besides its hook.
-    pub form: FormMade,
+    pub form: LevelForm,
     /// Its monsters.
     pub monsters: usize,
     /// Its items.
@@ -245,7 +159,7 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
         let (seed, level) = budget.first_within(folders.maps, seed, |seed| {
             Request {
                 seed,
-                size: size.into(),
+                size,
                 textures: &textures,
                 classes: &classes,
                 roster,
@@ -278,7 +192,7 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
                 .rooms
                 .iter()
                 .map(|room| RoomMade {
-                    shape: room.shape.into(),
+                    shape: room.shape,
                     stand: room.stand,
                 })
                 .collect(),
@@ -286,16 +200,10 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
             locked: level.locked,
             floors: level.report.floors,
             loops: level.report.loops,
-            locks: level
-                .report
-                .locks
-                .iter()
-                .copied()
-                .map(LockMade::from)
-                .collect(),
+            locks: level.report.locks.clone(),
             teasers: level.report.teasers,
             secrets: level.report.secrets,
-            form: level.report.form.into(),
+            form: level.report.form,
             monsters: level.monsters,
             items: level.items,
             brushes: level.brushes,

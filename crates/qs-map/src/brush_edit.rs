@@ -7,6 +7,8 @@
 //! compiler never meets a brush with a stray or duplicate face.
 
 use qs_units::{DBounds, DVec3};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 use crate::geometry::{
     MIN_CORNERS, ON_PLANE, POLYGON_REACH, Plane, paraxial_axes, plane as plane_of, polygons_on,
@@ -64,7 +66,8 @@ impl Surface {
 }
 
 /// Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum TextureLock {
     /// Each face's shift follows the move, so the texture stays fixed in the world.
     #[default]

@@ -16,18 +16,19 @@ use qc_builtins::{FatalError, Precache, PrecacheRoom, RuntimeError};
 use qc_edict::EdictCapacity;
 use qc_engines::{Bound, LimitFact, MapFormat, Measure};
 use qc_vm::ErrorKind;
+use qs_bsp::write::BspCounts;
 use qs_bsp::{Bsp, BspError, BspLoader, BspVersion};
 use qs_commands::{Command, NoParams, Outcome, Precondition, RegisterError, Registry};
-use qs_map_edit::{EntityProblem, LumpCounts, MapSource, Written};
+use qs_map_edit::{EntityProblem, MapSource, Written};
 use qs_sim::spawn::{LoadError, SpawnError};
-use qs_sim::{Room, WorldError};
+use qs_sim::{Room, Skill, WorldError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub use qc_engines::{Bsp2, Engine, MapLimit, Past};
 
-use crate::map_balance::SKILLS;
-use crate::map_filter::{GameMode, MapSpawn, Skill};
+use crate::GameMode;
+use crate::map_filter::MapSpawn;
 use crate::map_logic::SourceKey;
 use crate::map_playable::Answer;
 use crate::{HasWorkbench, Workbench, WorkbenchError};
@@ -366,7 +367,7 @@ enum LumpSource {
 
 /// What the map uses, measured once and read for each engine.
 struct Measured {
-    lumps: Result<(LumpCounts, LumpSource), Unmeasured>,
+    lumps: Result<(BspCounts, LumpSource), Unmeasured>,
     format: MapFormat,
     spawned: Result<Spawned, Unmeasured>,
 }
@@ -419,7 +420,7 @@ impl Measured {
 }
 
 /// The count of a compile-measured `limit` in `lumps`; the FitzQuake lineage's face extent.
-const fn lump_count(lumps: &LumpCounts, limit: MapLimit) -> usize {
+const fn lump_count(lumps: &BspCounts, limit: MapLimit) -> usize {
     match limit {
         MapLimit::Models => lumps.models,
         MapLimit::Entities => lumps.entities,
@@ -599,12 +600,12 @@ impl MapBudget {
     }
 
     /// The lump counts of `bsp` and the format it was written in (BUDGET-2.2).
-    fn bsp_lumps(bsp: &Bsp<'_>) -> (LumpCounts, Written) {
+    fn bsp_lumps(bsp: &Bsp<'_>) -> (BspCounts, Written) {
         let format = match bsp.version {
             BspVersion::Bsp2Psb | BspVersion::Bsp2 => Written::Bsp2 { lump: None },
             BspVersion::Bsp29 | BspVersion::Valve | BspVersion::Quake64 => Written::Bsp29,
         };
-        (bsp.counts().into(), format)
+        (bsp.counts(), format)
     }
 
     /// Its issues, the target's (BUDGET-3.1, BUDGET-3.2), each for the whole map.
@@ -704,7 +705,7 @@ fn at_least(engines: &[Engine], limit: MapLimit) -> usize {
 
 /// Everything a budget needs, all of it its own, to be made on any thread.
 struct BudgetJob {
-    lumps: Result<(LumpCounts, LumpSource), Unmeasured>,
+    lumps: Result<(BspCounts, LumpSource), Unmeasured>,
     format: Option<Written>,
     engines: Vec<Engine>,
     spawn: Result<MapSpawn, String>,
@@ -718,7 +719,7 @@ impl BudgetJob {
             .as_ref()
             .map_err(|error| Unmeasured::Spawn(error.clone()))?;
         let mut spawned = Spawned::default();
-        for skill in SKILLS {
+        for skill in Skill::ALL {
             let counted = spawn.world(skill, GameMode::Single, |progs, mut world| {
                 world.settle(progs).map_err(|error| spawn.failed(error))?;
                 SpawnUse::Counted(world.num_edicts(), skill).most(&mut spawned.edicts);

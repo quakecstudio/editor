@@ -40,6 +40,8 @@ mod tests;
 mod valve_tests;
 
 use core::fmt;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 use qs_bytes::read_array;
 
@@ -103,7 +105,8 @@ const LUMP_FILELEN: usize = 4;
 
 /// One of the lumps of the header, in the order of the lump table (BSP-1.1): id's
 /// `LUMP_ENTITIES` to `LUMP_MODELS`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum LumpId {
     /// `LUMP_ENTITIES`.
     Entities,

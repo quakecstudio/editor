@@ -17,13 +17,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{self, Painter, Pos2, Response, Stroke, Ui};
+use qs_map::TextureLock;
 use qs_map::shapes::{
-    SHAPE_MAX_RINGS, SHAPE_MAX_ROCK_POINTS, SHAPE_MAX_SIDES, SHAPE_MAX_SPHEROID_FACES,
-    SHAPE_MIN_RINGS, SHAPE_MIN_ROCK_POINTS, SHAPE_MIN_SIDES, SHAPE_STEP_DEPTH, SHAPE_STEP_HEIGHT,
+    CircleMode, Facing, SHAPE_MAX_RINGS, SHAPE_MAX_ROCK_POINTS, SHAPE_MAX_SIDES,
+    SHAPE_MAX_SPHEROID_FACES, SHAPE_MIN_RINGS, SHAPE_MIN_ROCK_POINTS, SHAPE_MIN_SIDES,
+    SHAPE_STEP_DEPTH, SHAPE_STEP_HEIGHT, Spandrels,
 };
 use qs_map_edit::ExtrudeMode;
 use qs_map_edit::uv::{FaceRef, UvChoice};
-use qs_map_edit::{ArchWall, BrushIndex, Circle, Climb, EntityIndex, KeepPart, Lock, ShapeSpec};
+use qs_map_edit::{BrushIndex, EntityIndex, KeepPart, ShapeSpec};
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use crate::icons::{Icon, Toggled};
@@ -199,7 +201,7 @@ pub enum BrushAction {
     /// Delete a brush.
     Delete(EntityIndex, BrushIndex),
     /// Move brushes of an entity by an offset, their textures fixed in the world or not.
-    Move(EntityIndex, Vec<BrushIndex>, DVec3, Lock),
+    Move(EntityIndex, Vec<BrushIndex>, DVec3, TextureLock),
     /// Set the texture or alignment of every face of brushes of an entity.
     Texture(EntityIndex, Vec<BrushIndex>, TextureChange),
     /// Fill the box from one corner to the other with a shape, in the world.
@@ -215,13 +217,13 @@ pub enum BrushAction {
     /// Replace brushes of an entity with the solid all hold (MAP-15.6).
     Intersect(EntityIndex, Vec<BrushIndex>),
     /// Scale brushes of an entity about their middle by factors along x, y and z (MAP-15.2).
-    Scale(EntityIndex, Vec<BrushIndex>, DVec3, Lock),
+    Scale(EntityIndex, Vec<BrushIndex>, DVec3, TextureLock),
     /// Shear brushes of an entity about their middle along an axis by another (MAP-15.2).
-    Shear(EntityIndex, Vec<BrushIndex>, Axis, Axis, f64, Lock),
+    Shear(EntityIndex, Vec<BrushIndex>, Axis, Axis, f64, TextureLock),
     /// Sweep a brush along a path from the origin (MAP-15.4).
-    Sweep(EntityIndex, BrushIndex, Vec<DVec3>, Lock),
+    Sweep(EntityIndex, BrushIndex, Vec<DVec3>, TextureLock),
     /// Move a face along its normal (MAP-15.3), in a mode of TrenchBroom's extrude tool (P7-08).
-    Extrude(FaceRef, f64, Lock, ExtrudeMode),
+    Extrude(FaceRef, f64, TextureLock, ExtrudeMode),
     /// Split a face by a new vertex the distance out from its middle (MAP-15.8).
     SplitFace(FaceRef, f64),
     /// Move several corners of a brush at once (MAP-15.7).
@@ -403,10 +405,10 @@ pub(crate) struct ShapeOptions {
     kind: ShapeKind,
     sides: u32,
     curve_sides: u32,
-    circle: Circle,
+    circle: CircleMode,
     fill: Fill,
     wall: f64,
-    climb: Climb,
+    climb: Facing,
 }
 
 impl Default for ShapeOptions {
@@ -415,10 +417,10 @@ impl Default for ShapeOptions {
             kind: ShapeKind::default(),
             sides: DEFAULT_SIDES,
             curve_sides: DEFAULT_CURVE_SIDES,
-            circle: Circle::default(),
+            circle: CircleMode::default(),
             fill: Fill::default(),
             wall: DEFAULT_WALL,
-            climb: Climb::default(),
+            climb: Facing::default(),
         }
     }
 }
@@ -442,7 +444,7 @@ impl ShapeOptions {
                 arc: ARCH_ARC,
                 start: 0.0,
                 thickness: self.wall,
-                wall: ArchWall::Open,
+                wall: Spandrels::Open,
             },
             ShapeKind::UvSpheroid => ShapeSpec::UvSpheroid {
                 sides,
@@ -512,10 +514,14 @@ impl ShapeOptions {
         if self.kind.takes_circle() {
             ui.selectable_value(
                 &mut self.circle,
-                Circle::Vertices,
+                CircleMode::Vertices,
                 Text::MapShapeCorners.get(),
             );
-            ui.selectable_value(&mut self.circle, Circle::Edges, Text::MapShapeEdges.get());
+            ui.selectable_value(
+                &mut self.circle,
+                CircleMode::Edges,
+                Text::MapShapeEdges.get(),
+            );
         }
         if self.kind == ShapeKind::Cylinder {
             ui.selectable_value(&mut self.fill, Fill::Solid, Text::MapShapeSolid.get());
@@ -530,10 +536,10 @@ impl ShapeOptions {
         }
         if self.kind == ShapeKind::Stairs {
             for (climb, text) in [
-                (Climb::East, Text::MapClimbEast),
-                (Climb::West, Text::MapClimbWest),
-                (Climb::North, Text::MapClimbNorth),
-                (Climb::South, Text::MapClimbSouth),
+                (Facing::East, Text::MapClimbEast),
+                (Facing::West, Text::MapClimbWest),
+                (Facing::North, Text::MapClimbNorth),
+                (Facing::South, Text::MapClimbSouth),
             ] {
                 ui.selectable_value(&mut self.climb, climb, text.get());
             }
@@ -643,7 +649,7 @@ pub(crate) struct BrushTools {
     /// The pane the drag started in, the only one that reads it.
     dragging_in: Option<Pane>,
     /// Whether moved brushes keep their textures fixed in the world (MAP-11.2).
-    lock: Lock,
+    lock: TextureLock,
     /// What the Move or Measure tool last showed.
     shown: Option<Readout>,
     /// The texture alignment fields.
@@ -840,12 +846,16 @@ impl BrushTools {
         }
         if self.tool == MapTool::Move {
             ui.separator();
-            let mut locked = self.lock == Lock::Locked;
+            let mut locked = self.lock == TextureLock::Locked;
             if ui
                 .toggle_value(&mut locked, Text::MapTextureLock.get())
                 .changed()
             {
-                self.lock = if locked { Lock::Locked } else { Lock::Free };
+                self.lock = if locked {
+                    TextureLock::Locked
+                } else {
+                    TextureLock::Free
+                };
             }
         }
         if let Some(hint) = self.tool.hint() {

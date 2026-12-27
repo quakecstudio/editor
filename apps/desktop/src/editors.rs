@@ -16,7 +16,7 @@ use qs_workbench::{
     FileText, OnLoss, OpenFile, PreviewStatus, READ_FILE, RELOAD, ReloadParams, SaveFileParams,
     UPDATE_FILE, UpdateFileParams,
 };
-use qs_workbench::{INLAY_HINTS, InlayHint};
+use qs_workbench::{INLAY_HINTS, ParameterHint};
 
 use crate::editor::Editor;
 use crate::fallback::{SystemFonts, families};
@@ -83,7 +83,7 @@ impl EditorsFeature {
         else {
             return;
         };
-        let hints: Vec<InlayHint> = commands
+        let hints: Vec<ParameterHint> = commands
             .run(INLAY_HINTS, &SaveFileParams { path })
             .unwrap_or_default();
         if let Some(editor) = self.editor.as_mut() {

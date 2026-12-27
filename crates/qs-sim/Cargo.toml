@@ -9,6 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The skill and the callbacks the map and game commands take or answer, as JSON.
+schemars = { workspace = true, features = ["derive", "std"] }
 qs-units = { workspace = true }
 qs-bytes = { workspace = true }
 qc-builtins = { workspace = true }
@@ -24,6 +26,7 @@ serde = { workspace = true, features = ["derive"] }
 qs-vfs = { workspace = true }
 
 [dev-dependencies]
+serde_json = { workspace = true, features = ["std"] }
 qc-codegen = { workspace = true }
 qc-sema = { workspace = true }
 # The examples' command lines.

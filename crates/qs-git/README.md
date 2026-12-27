@@ -4,7 +4,8 @@ Git in the window (P4-35, UI-19): a project's status, the hunks of each change t
 unstage, commits, branches, a file's history and blame, its text at `HEAD`, and its merge
 conflicts resolved one side at a time.
 
-- **Layer:** L0, beside `qs-checkpoint`. It has no dependency; it runs the `git` program.
+- **Layer:** L0, beside `qs-checkpoint`. It runs the `git` program. It depends on `serde` and
+  `schemars` for the types the commands read and write as JSON.
 - **Decision:** plan requirement UI-19, P4-35 (#812); not engine behaviour.
 - **Spec sections:** none; git's formats and command line are git's.
 - **Shipped:** yes.

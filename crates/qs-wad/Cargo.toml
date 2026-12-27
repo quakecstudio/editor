@@ -9,10 +9,14 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# How `texture.import` dithers, as JSON.
+schemars = { workspace = true, features = ["derive", "std"] }
+serde = { workspace = true, features = ["derive", "std"] }
 # The shared fixed-size reads of id's little-endian formats.
 qs-bytes = { workspace = true }
 
 [dev-dependencies]
+serde_json = { workspace = true, features = ["std"] }
 proptest = { workspace = true, features = ["std"] }
 
 [lints]

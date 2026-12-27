@@ -37,159 +37,8 @@ pub enum Written {
     /// BSP2.
     Bsp2 {
         /// The lump a value of which is too wide for BSP29; none for a BSP opened as BSP2.
-        lump: Option<BspLump>,
+        lump: Option<LumpId>,
     },
-}
-
-/// A lump of a BSP file (BSP-1.1), as `qs_bsp::LumpId` names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum BspLump {
-    /// The entity text.
-    Entities,
-    /// The planes.
-    Planes,
-    /// The textures.
-    Textures,
-    /// The vertexes.
-    Vertexes,
-    /// The visibility.
-    Visibility,
-    /// The nodes.
-    Nodes,
-    /// The texinfo.
-    Texinfo,
-    /// The faces.
-    Faces,
-    /// The lighting.
-    Lighting,
-    /// The clipnodes.
-    Clipnodes,
-    /// The leafs.
-    Leafs,
-    /// The marksurfaces.
-    Marksurfaces,
-    /// The edges.
-    Edges,
-    /// The surfedges.
-    Surfedges,
-    /// The models.
-    Models,
-}
-
-impl From<LumpId> for BspLump {
-    fn from(lump: LumpId) -> Self {
-        match lump {
-            LumpId::Entities => Self::Entities,
-            LumpId::Planes => Self::Planes,
-            LumpId::Textures => Self::Textures,
-            LumpId::Vertexes => Self::Vertexes,
-            LumpId::Visibility => Self::Visibility,
-            LumpId::Nodes => Self::Nodes,
-            LumpId::Texinfo => Self::Texinfo,
-            LumpId::Faces => Self::Faces,
-            LumpId::Lighting => Self::Lighting,
-            LumpId::Clipnodes => Self::Clipnodes,
-            LumpId::Leafs => Self::Leafs,
-            LumpId::Marksurfaces => Self::Marksurfaces,
-            LumpId::Edges => Self::Edges,
-            LumpId::Surfedges => Self::Surfedges,
-            LumpId::Models => Self::Models,
-        }
-    }
-}
-
-impl BspLump {
-    /// Its name in id's messages, such as `clipnodes`.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Entities => "entities",
-            Self::Planes => "planes",
-            Self::Textures => "textures",
-            Self::Vertexes => "vertexes",
-            Self::Visibility => "visibility",
-            Self::Nodes => "nodes",
-            Self::Texinfo => "texinfo",
-            Self::Faces => "faces",
-            Self::Lighting => "lighting",
-            Self::Clipnodes => "clipnodes",
-            Self::Leafs => "leafs",
-            Self::Marksurfaces => "marksurfaces",
-            Self::Edges => "edges",
-            Self::Surfedges => "surfedges",
-            Self::Models => "models",
-        }
-    }
-}
-
-/// What the BSP a compile wrote holds, counted (ENGT-5.4).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct LumpCounts {
-    /// Models, the world's first.
-    pub models: usize,
-    /// Entities of the entity lump.
-    pub entities: usize,
-    /// Bytes of entity text, its NUL included.
-    pub entity_text: usize,
-    /// Planes.
-    pub planes: usize,
-    /// Nodes.
-    pub nodes: usize,
-    /// Clipnodes.
-    pub clipnodes: usize,
-    /// Leaves.
-    pub leafs: usize,
-    /// The world model's `visleafs`.
-    pub visleafs: usize,
-    /// Vertexes.
-    pub vertexes: usize,
-    /// Faces.
-    pub faces: usize,
-    /// Marksurfaces.
-    pub marksurfaces: usize,
-    /// Texinfo.
-    pub texinfo: usize,
-    /// Edges.
-    pub edges: usize,
-    /// Surfedges.
-    pub surfedges: usize,
-    /// Textures.
-    pub textures: usize,
-    /// Bytes of lighting: none from a compile, which does not light the map.
-    pub lighting: usize,
-    /// Bytes of visibility: none from a compile, which does not vis the map.
-    pub visibility: usize,
-    /// The largest extent in texels of a face that is not `TEX_SPECIAL`, by id's rule.
-    pub face_extent: usize,
-    /// The same by the FitzQuake lineage's rule.
-    pub fitz_face_extent: usize,
-}
-
-impl From<BspCounts> for LumpCounts {
-    fn from(c: BspCounts) -> Self {
-        Self {
-            models: c.models,
-            entities: c.entities,
-            entity_text: c.entity_text,
-            planes: c.planes,
-            nodes: c.nodes,
-            clipnodes: c.clipnodes,
-            leafs: c.leafs,
-            visleafs: c.visleafs,
-            vertexes: c.vertexes,
-            faces: c.faces,
-            marksurfaces: c.marksurfaces,
-            texinfo: c.texinfo,
-            edges: c.edges,
-            surfedges: c.surfedges,
-            textures: c.textures,
-            lighting: c.lighting,
-            visibility: c.visibility,
-            face_extent: c.face_extent,
-            fitz_face_extent: c.fitz_face_extent,
-        }
-    }
 }
 
 /// What compiling the open map found.
@@ -212,7 +61,7 @@ pub struct MapReport {
     /// The format the BSP was written in.
     pub format: Written,
     /// What the BSP holds, counted: for `map.run_profile`, the BSP its last task left.
-    pub lumps: LumpCounts,
+    pub lumps: BspCounts,
 }
 
 impl MapReport {
@@ -233,9 +82,7 @@ impl MapReport {
                 Warning::Leak => seal = Seal::Leaks,
                 Warning::NoOccupant => seal = Seal::NoOccupant,
                 Warning::Bsp2(lump) => {
-                    format = Written::Bsp2 {
-                        lump: Some((*lump).into()),
-                    };
+                    format = Written::Bsp2 { lump: Some(*lump) };
                 }
                 Warning::NoBrushFaces | Warning::PortalClippedAway | Warning::Map(_) => {}
             }
@@ -248,7 +95,7 @@ impl MapReport {
             warnings: compiled.warnings.iter().map(ToString::to_string).collect(),
             written: Vec::new(),
             format,
-            lumps: compiled.counts.into(),
+            lumps: compiled.counts,
         }
     }
 }

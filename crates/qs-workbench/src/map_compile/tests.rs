@@ -13,14 +13,14 @@ use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_commands::{Registry, Session as Commands};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_units::{DBounds, DVec3, Vec3};
-use qs_wad::texture::Palette;
+use qs_wad::texture::{Dither, Palette};
 use serde_json::json;
 
 use super::{MAP_COMPILE, MAP_LEAKS, MAP_PORTALS, MapPortals};
 use crate::preview::{HasPreview, Preview, PreviewConfig};
 use crate::{Config, HasWorkbench, OPEN_PROJECT, Workbench, register, register_preview};
 use qs_map_edit::testing::{Opening, level_bsp, room};
-use qs_map_edit::texture_import::{DitherChoice, TEXTURE_IMPORT, quantized};
+use qs_map_edit::texture_import::{TEXTURE_IMPORT, quantized};
 use qs_map_edit::{MAP_OPEN, MapReport, Seal};
 
 /// A workbench and a preview with no game.
@@ -491,7 +491,7 @@ fn an_imported_texture_compiles_into_the_bsp() {
         &std::fs::read(&image).unwrap(),
         "brick16",
         &palette,
-        DitherChoice::None,
+        Dither::None,
     )
     .unwrap();
     assert_eq!(compiled, shown);

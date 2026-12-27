@@ -28,32 +28,13 @@ pub struct InspectParams {
     pub classname: Option<String>,
 }
 
-/// What a room is in TrenchBroom (MAP-9.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum RoomShape {
-    /// A layer.
-    Layer,
-    /// A group.
-    Group,
-}
-
-impl From<RoomKind> for RoomShape {
-    fn from(kind: RoomKind) -> Self {
-        match kind {
-            RoomKind::Layer => Self::Layer,
-            RoomKind::Group => Self::Group,
-        }
-    }
-}
-
 /// A room of the map, as `map.list_entities` answers it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RoomInfo {
     /// Its name.
     pub name: String,
     /// A layer or a group.
-    pub kind: RoomShape,
+    pub kind: RoomKind,
     /// The box around its brushes, `[min, max]`; none for a room with no brush.
     pub bounds: Option<DBounds>,
 }
@@ -144,7 +125,7 @@ impl<C: HasMap + 'static> Command<C> for MapInspect {
             .iter()
             .map(|room| RoomInfo {
                 name: room.name.clone(),
-                kind: room.kind.into(),
+                kind: room.kind,
                 bounds: room.bounds,
             })
             .collect();

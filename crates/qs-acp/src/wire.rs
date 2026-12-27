@@ -144,17 +144,7 @@ struct RawPermission {
 struct RawOption {
     option_id: String,
     name: String,
-    kind: RawOptionKind,
-}
-
-/// `PermissionOptionKind`.
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum RawOptionKind {
-    AllowOnce,
-    AllowAlways,
-    RejectOnce,
-    RejectAlways,
+    kind: OptionKind,
 }
 
 /// `InitializeResponse`.
@@ -184,18 +174,7 @@ struct RawSession {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawTurn {
-    stop_reason: RawStop,
-}
-
-/// `StopReason`.
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum RawStop {
-    EndTurn,
-    MaxTokens,
-    MaxTurnRequests,
-    Refusal,
-    Cancelled,
+    stop_reason: StopReason,
 }
 
 impl From<RawToolCall> for ToolCall {
@@ -292,12 +271,7 @@ pub(crate) fn permission(params: Value) -> Option<(SessionId, ToolCall, Vec<Perm
         .map(|option| PermissionOption {
             id: OptionId(option.option_id),
             name: option.name,
-            kind: match option.kind {
-                RawOptionKind::AllowOnce => OptionKind::AllowOnce,
-                RawOptionKind::AllowAlways => OptionKind::AllowAlways,
-                RawOptionKind::RejectOnce => OptionKind::RejectOnce,
-                RawOptionKind::RejectAlways => OptionKind::RejectAlways,
-            },
+            kind: option.kind,
         })
         .collect();
     Some((SessionId(raw.session_id), raw.tool_call.into(), options))
@@ -382,11 +356,5 @@ pub(crate) fn session_ready(result: Value) -> Option<Event> {
 /// The answer to `session/prompt`.
 pub(crate) fn turn_ended(result: Value) -> Option<Event> {
     let raw: RawTurn = serde_json::from_value(result).ok()?;
-    Some(Event::TurnEnded(match raw.stop_reason {
-        RawStop::EndTurn => StopReason::EndTurn,
-        RawStop::MaxTokens => StopReason::MaxTokens,
-        RawStop::MaxTurnRequests => StopReason::MaxTurnRequests,
-        RawStop::Refusal => StopReason::Refusal,
-        RawStop::Cancelled => StopReason::Cancelled,
-    }))
+    Some(Event::TurnEnded(raw.stop_reason))
 }

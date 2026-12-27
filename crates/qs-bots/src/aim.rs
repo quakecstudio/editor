@@ -3,7 +3,7 @@
 //! How well a bot aims at each skill (BOT-5): its error, how fast it turns, and how long it
 //! takes to react.
 
-use qs_sim::BotSkill;
+use qs_sim::Skill;
 use qs_units::Vec3;
 
 use crate::rng::BotRng;
@@ -50,12 +50,12 @@ const NIGHTMARE: Aim = Aim {
 impl Aim {
     /// The aim of `skill` (BOT-5.1, BOT-5.2, BOT-5.3).
     #[must_use]
-    pub const fn of(skill: BotSkill) -> Self {
+    pub const fn of(skill: Skill) -> Self {
         match skill {
-            BotSkill::Easy => EASY,
-            BotSkill::Normal => NORMAL,
-            BotSkill::Hard => HARD,
-            BotSkill::Nightmare => NIGHTMARE,
+            Skill::Easy => EASY,
+            Skill::Normal => NORMAL,
+            Skill::Hard => HARD,
+            Skill::Nightmare => NIGHTMARE,
         }
     }
 

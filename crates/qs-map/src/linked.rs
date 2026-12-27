@@ -10,6 +10,8 @@ use crate::cnum::{c_atof, scan_vector};
 use crate::rooms::{RoomKind, container_id};
 use crate::{Entity, Item, MapError, MapFile};
 use qs_units::DVec3;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 /// The key holding a group's link id (MAP-9.5).
 const LINK_KEY: &[u8] = b"_tb_linked_group_id";
@@ -309,7 +311,8 @@ pub struct LayerSettings {
 }
 
 /// A layer setting (MAP-9.9).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum LayerSetting {
     /// Hidden in the editor.
     Hidden,
@@ -620,7 +623,8 @@ impl Entity {
 }
 
 /// Whether a layer setting is set or cleared.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum LayerSwitch {
     /// Set it.
     On,

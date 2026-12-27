@@ -9,13 +9,13 @@ use qs_commands::{Command, Outcome};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::engine::BotSkillParam;
 use super::{HasPreview, PreviewError};
-use crate::map_filter::Skill;
+use qs_sim::Skill;
 
 pub use qs_sim::{MAX_LOCAL_PLAYERS, MAX_SCOREBOARD};
 
-/// Which game a Play starts.
+/// The kind of game a Play starts and a map is spawned for: the `coop` and `deathmatch`
+/// settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum GameMode {
@@ -40,6 +40,16 @@ impl GameMode {
             Self::Coop | Self::Deathmatch => true,
         }
     }
+
+    /// The settings it sets.
+    pub(crate) fn settings(self) -> Vec<(String, String)> {
+        let set = |name: &str| vec![(name.to_owned(), "1".to_owned())];
+        match self {
+            Self::Single => Vec::new(),
+            Self::Coop => set("coop"),
+            Self::Deathmatch => set("deathmatch"),
+        }
+    }
 }
 
 /// What a Play plays: the game, the players on this machine, the bots and how well they play,
@@ -60,7 +70,7 @@ pub struct GameOptions {
     pub bots: u8,
     /// How well the bots play; the game's `skill` setting when absent.
     #[serde(default)]
-    pub bot_skill: Option<BotSkillParam>,
+    pub bot_skill: Option<Skill>,
     /// The skill the game starts at, set as the `skill` setting before the map spawns, so it
     /// decides the entities the map keeps (EDICT-8.4); the game's own `skill` setting when
     /// absent.

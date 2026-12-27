@@ -7,6 +7,8 @@
 //! refused.
 
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 use qs_units::{Axis, DBounds, DVec3};
 
@@ -114,9 +116,11 @@ const NINETY_SIX_SIDES: u32 = 96;
 const ON_TOP: f64 = 1e-6;
 
 /// Where a round shape's corners lie (MAP-10.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum CircleMode {
     /// On the ellipse the box holds: the shape fits inside it.
+    #[default]
     Vertices,
     /// Outside it, each edge touching it at its middle: the shape holds the ellipse.
     Edges,
@@ -135,9 +139,11 @@ pub enum Wall {
 }
 
 /// Whether an arch fills the space between its curve and the box's top (MAP-10.6).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Spandrels {
     /// The arch alone.
+    #[default]
     Open,
     /// The arch in a wall up to the box's top.
     Filled,
@@ -170,9 +176,11 @@ impl CurveSides {
 }
 
 /// The way stairs climb (MAP-10.10).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Facing {
     /// Toward +x.
+    #[default]
     East,
     /// Toward -x.
     West,
