@@ -99,8 +99,9 @@ fn a_foe_behind_a_trap_is_gone_back_to_again() {
         let found = hunt.quarries().into_iter();
         let _ = hunt.goes_back(found.map(|quarry| (quarry, there, Some(8.0))));
         hunt.loses(EdictNumber::new(3));
+        hunt.goes_on(301.0);
         hunt.takes_up_unreached();
-        assert_eq!(quarries(&hunt), again);
+        assert_eq!(quarries(&hunt), again, "though it hunted in vain for long");
     }
 }
 

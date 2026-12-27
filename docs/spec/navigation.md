@@ -651,7 +651,8 @@ What each statement is about:
     begins this list again.
   - It goes through the list of NAV-6.2 once more, with routes into traps, and tries all again
     (NAV-6.7).
-  - It goes back to the foes by any way, and to those again that it had no way to before.
+  - It goes back to the foes by any way, and to those again that it had no way to before. For these the
+    five minutes of BOT-4.30 begin anew.
 
   Whatever it learns, as a new place or that something works, has it begin this list again once it has
   come to the foe that it goes back to, or has no way there.

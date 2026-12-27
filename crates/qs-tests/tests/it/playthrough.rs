@@ -497,6 +497,35 @@ fn a_player_killed_on_one_way_takes_the_other_the_next_time() {
     assert_eq!(found.traps.len(), 1, "{found:?}");
 }
 
+// spec NAV-6.23: slime kills a player in the frame that takes it on to a shore. That shore is no trap: the
+// next time the player goes to it at once, and so finds the way out there
+#[test]
+fn a_shore_that_a_player_dies_on_the_way_to_is_no_trap() {
+    let mut map = room_map(&[([400.0, 512.0], 0.0)], None);
+    let pool = cuboid([0.0, -128.0, -256.0], [400.0, 128.0, -16.0], "*slime0");
+    put_in_world(&mut map, pool);
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [-511.0, -120.0, 0.0],
+        [-490.0, 120.0, 100.0],
+    );
+    begin_at(&mut map, b"330 0 -60");
+    let moves = "void() PlayerPreThink = {";
+    let kills = format!(
+        "{moves}
+    if (self.waterlevel > 0) if (time > 1.8) if (time < 1.8139) {{
+        if (!(self.flags & 64)) self.health = 0;
+        setorigin(self, '-60 0 25');
+    }}"
+    );
+    let game = GAME.replace(moves, &kills);
+    let (found, _) = played_in(&game, &map, MOST, 0);
+    assert_eq!(found.ending, Ending::Left, "{found:?}");
+    assert_eq!(found.traps.len(), 1, "{found:?}");
+    assert!(found.seconds < 20.0, "{found:?}");
+}
+
 // spec BOT-12.8: no move leads out of a pit but by a lift, which takes a player out: it is no trap
 #[test]
 fn a_pit_with_a_lift_is_no_trap() {

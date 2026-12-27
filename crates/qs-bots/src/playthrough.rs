@@ -516,11 +516,14 @@ impl Run {
             return Ok(Frame::Left);
         }
         match alone {
-            Some((_, Fate::Dead)) => {
+            Some((before, Fate::Dead)) => {
+                // The frame may have taken it out of the liquid that killed it.
+                let swam = play.player(&before).is_some_and(|me| me.waterlevel > 0.0);
+                let world = if swam { &before } else { &self.world };
                 if let Some(map) = play.bots.map() {
                     self.mind.note_killed_by_level(Level {
                         map,
-                        world: &self.world,
+                        world,
                         progs,
                         id,
                     });
