@@ -227,3 +227,24 @@ fn kind_and_dialect_words() {
         values
     );
 }
+
+// No spec statement: L-269, what the editor calls each dialect, and the dialect a module read in
+// each of the lexer's is
+#[test]
+fn dialect_labels_and_reading() {
+    use crate::Dialect;
+
+    assert_eq!(
+        Dialect::ALL.map(Dialect::label),
+        ["id's QuakeC", "FTEQCC", "GMQCC", "PreQCC"]
+    );
+    assert_eq!(
+        Dialect::ALL.map(|dialect| Dialect::from(qc_lexer::Dialect::from(dialect))),
+        [
+            Dialect::Vanilla,
+            Dialect::Fteqcc,
+            Dialect::Gmqcc,
+            Dialect::Fteqcc
+        ]
+    );
+}

@@ -2113,3 +2113,12 @@ fn level_words() {
         values
     );
 }
+
+// No spec statement: L-233, the size's name in a level's default file name
+#[test]
+fn size_names() {
+    assert_eq!(
+        [Size::Small, Size::Medium, Size::Large].map(Size::name),
+        ["small", "medium", "large"]
+    );
+}

@@ -1311,3 +1311,12 @@ fn skill_words() {
     assert_eq!(serde_json::to_value(values).unwrap(), words);
     assert_eq!(serde_json::from_value::<[Skill; 4]>(words).unwrap(), values);
 }
+
+// spec DIFF-3.2: the `skill` setting's value for each skill, which is its number
+#[test]
+fn skill_settings() {
+    use crate::Skill;
+
+    assert_eq!(Skill::ALL.map(Skill::setting), ["0", "1", "2", "3"]);
+    assert_eq!(Skill::ALL.map(Skill::level), [0, 1, 2, 3]);
+}
