@@ -116,9 +116,8 @@ pub(crate) enum Comes {
     Back,
 }
 
-/// What a look has shown for the first time, each rest by its position in
-/// [`MovingThings::rests`] (NAV-5.4). A rest with no floors has the same first place as the next, so
-/// that does not name it.
+/// What a look has shown for the first time, each rest by its position in [`MovingThings::rests`]
+/// (NAV-5.4). A rest with no floors has the same first place as the next, so that does not name it.
 #[derive(Clone, Debug)]
 pub(crate) struct News {
     /// A rest of a thing.
@@ -258,8 +257,8 @@ impl MovingThings {
         (new.is_some() || !met.is_empty()).then_some(News { rest: new, met })
     }
 
-    /// Each of the rests `come`, by their first places, which a thing has just come to, with each of
-    /// those of other things near it that are at rest now, once for each two (NAV-5.4).
+    /// Each of the rests `come`, by their first places, which a thing has just come to, with each
+    /// of those of other things near it that are at rest now, once for each two (NAV-5.4).
     fn meet(&mut self, come: &[usize]) -> Vec<[usize; 2]> {
         let mut met = Vec::new();
         // One thing may lead to another, as the parts of a stair that rises do.
