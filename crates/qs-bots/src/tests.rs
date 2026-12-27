@@ -789,6 +789,36 @@ fn a_bot_that_leaves_keeps_its_last_shots() {
     assert_eq!(acts(Keeps::Nothing, 1.0, None), (0, 1));
 }
 
+// spec BOT-6.7: a bot waist deep in water does not fire the lightning gun that it has in hand, at a foe
+// or at a thing, while it waits to change it
+#[test]
+fn a_bot_in_water_does_not_fire_the_lightning_gun() {
+    const LIGHTNING: f32 = 64.0;
+    let panel = body(4, Vec3::new(400.0, 0.0, 0.0));
+    let fires = |waterlevel, target: Option<&Body>| {
+        let me = Body {
+            weapon: LIGHTNING,
+            items: LIGHTNING,
+            ammo: [0.0, 0.0, 0.0, 50.0],
+            waterlevel,
+            ..body(2, Vec3::ZERO)
+        };
+        let bodies = [me, body(3, Vec3::new(200.0, 0.0, 0.0)), panel.clone()];
+        let mut fight = Fight::new(Skill::Nightmare);
+        let mut rng = BotRng::new(1, bot());
+        let mut at = |time| {
+            let view = view(&bodies[0], &bodies, &[3], time);
+            fight.on_the_way(&view, &Weapons::id(), &mut rng, UserCmd::default(), target)
+        };
+        at(0.0);
+        at(5.0).buttons & 1 != 0
+    };
+    for target in [None, Some(&panel)] {
+        assert!(fires(1.0, target));
+        assert!(!fires(2.0, target));
+    }
+}
+
 // spec BOT-6.6: a bot shoots at a thing near it with a weapon that does not burst, waiting until it
 // holds that; at one far off, or with nothing else, it fires its rockets
 #[test]

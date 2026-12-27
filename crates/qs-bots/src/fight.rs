@@ -145,9 +145,10 @@ impl Fight {
             let on_target = angle_between(yaw, aim[1]).abs() <= FIRE_CONE
                 && angle_between(pitch, aim[0]).abs() <= FIRE_CONE;
             let in_hand = weapons.in_hand(view.me);
-            let has_to_spare =
-                in_hand.is_none_or(|weapon| weapon.has_to_spare(view.me, self.keeps));
-            if seen_long && on_target && has_to_spare {
+            let may_fire = in_hand.is_none_or(|weapon| {
+                weapon.has_to_spare(view.me, self.keeps) && !weapon.discharges(view.me)
+            });
+            if seen_long && on_target && may_fire {
                 cmd.buttons |= ATTACK;
             }
         }
@@ -196,7 +197,9 @@ impl Fight {
         self.acts(view, weapons, holds, None, &mut cmd);
         // One that bursts it puts away first, when it has another (BOT-6.6).
         let in_hand = weapons.in_hand(view.me);
-        let may_fire = in_hand.is_none_or(|weapon| weapon.blast < far || holds == Some(weapon));
+        let may_fire = in_hand.is_none_or(|weapon| {
+            (weapon.blast < far || holds == Some(weapon)) && !weapon.discharges(view.me)
+        });
         if may_fire
             && angle_between(yaw, want[1]).abs() < ON_TARGET
             && angle_between(pitch, want[0]).abs() < ON_TARGET

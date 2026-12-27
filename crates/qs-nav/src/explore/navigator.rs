@@ -91,7 +91,13 @@ impl Navigator {
     pub fn dies(&mut self) {
         self.journey.note_death();
         self.using = None;
-        self.memory.note_death();
+        self.memory.note_death(self.journey.planner.trapped_in());
+    }
+
+    /// The level itself has killed the player, as with lava, and not a foe: it leaves that place for
+    /// last (NAV-6.23). It is said before [`Navigator::dies`].
+    pub fn note_killed_by_level(&mut self, level: Level<'_>) {
+        self.journey.note_killed_by_level(&level);
     }
 
     /// The player looks about without going anywhere, as it does at each [`Navigator::step`]
@@ -328,7 +334,7 @@ impl Navigator {
         let scene = level.scene(self.journey.things());
         let seen = |place| self.memory.seen.has(place);
         let left = self.journey.planner.lengths(&scene, here, seen);
-        self.memory.note_trapped_in(left.into_keys());
+        self.journey.planner.note_trapped_in(left.into_keys());
         Step::NoWay
     }
 

@@ -79,11 +79,22 @@ impl Memory {
             leaves: Leaves::WhatItAvoids,
             ..search
         };
+        let into_traps = Search {
+            risk: Risk::Trap,
+            ..search
+        };
         search
             .goal_itself()
             .or_else(|| search.what_comes_first())
             .or_else(|| but_what_it_avoids.what_may_show_the_way())
             .or_else(|| search.what_may_show_the_way())
+            .or_else(|| match goal {
+                Goal::Exit | Goal::Everywhere => into_traps
+                    .goal_itself()
+                    .or_else(|| into_traps.what_comes_first())
+                    .or_else(|| into_traps.what_may_show_the_way()),
+                Goal::Place(_) | Goal::Anywhere => None,
+            })
             .unwrap_or(Choice::Nowhere)
     }
 
@@ -175,7 +186,7 @@ impl Search<'_> {
         if ends.is_empty() {
             return None;
         }
-        self.way_first(Risk::NoReturn, is_end)
+        self.way_first(self.risk.max(Risk::NoReturn), is_end)
     }
 
     /// 2. What comes before all else that it looks for (NAV-6.14).

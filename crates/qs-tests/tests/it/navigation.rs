@@ -683,6 +683,31 @@ fn a_pit_is_leapt_when_a_running_jump_clears_it() {
     assert_eq!(far, [], "one into the pit is no way over it");
 }
 
+// spec NAV-2.7: a step down is no drop to leap over, unless lava stands on it
+#[test]
+fn shallow_lava_is_leapt_over() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    for (liquid, is_leapt) in [
+        (None, false),
+        (Some("*water1"), false),
+        (Some("*lava1"), true),
+    ] {
+        let mut map = room_map(&[([0.0, 160.0], -16.0), ([160.0, 512.0], 0.0)], None);
+        if let Some(liquid) = liquid {
+            let pool = cuboid([0.0, -128.0, -16.0], [160.0, 128.0, -2.0], liquid);
+            map.entities[0].items.push(Item::Brush(pool));
+        }
+        let (world, nav, moves) = played(&progs, &compiled(&map));
+        let mut leaps = over(&moves, Travel::Leap);
+        leaps.retain(|leap| leap.end.z() > 16.0);
+        let made = leaps
+            .iter()
+            .any(|leap| matches!(tried(leap, &nav.areas, &world, &progs), Outcome::Made(_)));
+        assert_eq!(made, is_leapt, "{liquid:?}: {leaps:?}");
+    }
+}
+
 // spec NAV-3.6: a trial leaves the game it was copied from as it was, and says where the player
 // ended when it does not make the move, as a walk over a pit
 #[test]

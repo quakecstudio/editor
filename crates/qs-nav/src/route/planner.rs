@@ -26,7 +26,8 @@ use crate::route::known_moves::{KnownMoves, MoveId};
 const ROUND_COST: u32 = 3000;
 /// The same for going into slime, so much that a player does it when it has nowhere else to go.
 const SLIME_COST: u32 = 60_000;
-/// The same for going where the player knows no way back from, as down into a pit (NAV-4.12).
+/// The same for going where the player knows no way back from, as down into a pit (NAV-4.12), and
+/// into a place that trapped it before (NAV-6.23).
 const TRAP_COST: u32 = 60_000;
 
 /// A route: the first of its moves, by its place among those the player goes by, and where the
@@ -74,13 +75,15 @@ pub(crate) struct Position {
     pub(crate) at: Vec3,
 }
 
-/// What a player goes into on its way (NAV-4.7, NAV-4.12), each with all before it.
+/// What a player goes into on its way (NAV-4.7, NAV-4.12, NAV-6.23), each with all before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Risk {
     /// Only places that it can come back from.
     Return,
     /// Places that it knows no way back from, as the bottom of a pit, when no other is left.
     NoReturn,
+    /// Places that trapped it before.
+    Trap,
     /// Lava.
     Lava,
 }
@@ -104,6 +107,9 @@ pub(crate) struct Planner {
     pub(crate) goals: Goals,
     /// Where it goes to stand, and the place of that.
     pub(crate) stands: Option<(PlaceId, Vec3)>,
+    /// The places that it could still go to where it had no way on, and those where the level killed
+    /// it (NAV-6.23).
+    trapped_in: BTreeSet<PlaceId>,
     returns: Option<WaysBack>,
 }
 
@@ -115,8 +121,19 @@ impl Planner {
             failed: Failures::default(),
             goals: Goals::default(),
             stands: None,
+            trapped_in: BTreeSet::new(),
             returns: None,
         }
+    }
+
+    /// The player has been trapped in `places`.
+    pub(crate) fn note_trapped_in(&mut self, places: impl IntoIterator<Item = PlaceId>) {
+        self.trapped_in.extend(places);
+    }
+
+    /// The places that have trapped the player (NAV-6.23).
+    pub(crate) const fn trapped_in(&self) -> &BTreeSet<PlaceId> {
+        &self.trapped_in
     }
 
     /// The quickest route from `here` to a place that `is_goal`, `None` when there is none
@@ -238,6 +255,12 @@ impl Planner {
                 if !is_there && !scene.may_come(mv.to) {
                     continue;
                 }
+                let trapped = match self.trapped_in.contains(&mv.to) {
+                    // One that is in a trap goes about in it.
+                    true if risk < Risk::Trap && !self.trapped_in.contains(&place) => continue,
+                    true if risk == Risk::Trap => TRAP_COST,
+                    true | false => 0,
+                };
                 let hurts = match (scene.harm(place), scene.harm(mv.to)) {
                     (Harm::None | Harm::Hurts, Harm::Kills) if risk < Risk::Lava => continue,
                     (Harm::None, Harm::Hurts) => SLIME_COST,
@@ -270,7 +293,8 @@ impl Planner {
                     .saturating_add(goes_round)
                     .saturating_add(self.failed.cost_of_failures(way, mv.to))
                     .saturating_add(hurts)
-                    .saturating_add(traps);
+                    .saturating_add(traps)
+                    .saturating_add(trapped);
                 left.push((Reverse(cost), mv.to, Some(way), first.or(Some(way))));
             }
         }
@@ -299,7 +323,7 @@ impl Planner {
             found
         };
         // It has tried the ways back to a place already.
-        if route(Risk::NoReturn, &to_any).is_some() {
+        if route(Risk::Trap, &to_any).is_some() {
             return Choice::Here;
         }
         let route = route(Risk::Lava, &to_dry).or_else(|| route(Risk::Lava, &to_any));

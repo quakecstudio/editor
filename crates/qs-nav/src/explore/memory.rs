@@ -28,22 +28,16 @@ pub(crate) struct Memory {
     pub(crate) usables: Usables,
     pub(crate) causes: Causes,
     pub(crate) retries: Retries,
-    /// The places that it could still go to where it had no way on (NAV-6.12).
-    trapped_in: BTreeSet<PlaceId>,
     /// When it looks about next.
     looks: f64,
 }
 
 impl Memory {
-    /// The player has died: it knows the level as before, and has lost its items (NAV-6.12).
-    pub(crate) fn note_death(&mut self) {
-        self.usables.note_death(&self.trapped_in);
+    /// The player has died: it knows the level as before, and has lost its items (NAV-6.12). It was
+    /// `trapped_in` those places.
+    pub(crate) fn note_death(&mut self, trapped_in: &BTreeSet<PlaceId>) {
+        self.usables.note_death(trapped_in);
         self.retries.note_death(&mut self.usables);
-    }
-
-    /// The player has no way on, and could still go to `places`.
-    pub(crate) fn note_trapped_in(&mut self, places: impl IntoIterator<Item = PlaceId>) {
-        self.trapped_in.extend(places);
     }
 
     /// The player has been at `at`, or has tried to come there.

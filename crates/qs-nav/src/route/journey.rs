@@ -15,6 +15,7 @@ use qs_sim::{EdictNumber, Motion, UserCmd, World};
 use qs_units::Vec3;
 
 use crate::areas::PlaceId;
+use crate::areas::water::Harm;
 use crate::motion::attempt::Attempt;
 use crate::motion::level::Level;
 use crate::motion::player::{AirSteering, Player};
@@ -69,6 +70,8 @@ pub struct Journey {
     pub(crate) planner: Planner,
     made: Made,
     current: Option<Current>,
+    /// Where it last set out for from a place that does not kill.
+    set_out_for: Option<PlaceId>,
     /// The trial of the move that it makes next, by that move's place in `moves` as [`Current`] has
     /// it.
     trial: Option<(Option<MoveId>, Box<Trial>)>,
@@ -95,6 +98,7 @@ impl Journey {
             planner: Planner::new(moves),
             made: Made::default(),
             current: None,
+            set_out_for: None,
             trial: None,
             lost: 0,
             carrier: Carrier::default(),
@@ -111,12 +115,22 @@ impl Journey {
     pub(crate) fn note_death(&mut self) {
         self.planner.goals.note_death();
         self.current = None;
+        self.set_out_for = None;
         self.made.last = None;
         self.trial = None;
         self.lost = 0;
         self.carrier.note_gone();
         self.air = AirSteering::NEW;
         self.floor_run = FloorRun::default();
+    }
+
+    /// The level has killed the player in `level` (NAV-6.23): on a floor by what is there, and in lava
+    /// or in the air on its way to where it last set out for. What it did in lava was to get out.
+    pub(crate) fn note_killed_by_level(&mut self, level: &Level<'_>) {
+        let scene = level.scene(&self.things);
+        let stood = level.player().and_then(|me| scene.place_at(me.at));
+        let stood = stood.filter(|&place| scene.harm(place) != Harm::Kills);
+        self.planner.note_trapped_in(stood.or(self.set_out_for));
     }
 
     /// Has the moves that it gave up in its routes again (NAV-4.3); false when it gave none up.
@@ -185,7 +199,7 @@ impl Journey {
                 return Choice::Here;
             }
             let is_goal = |there: Position| Some(there.place) == goal;
-            Choice::of(planner.route(scene, here, Risk::NoReturn, is_goal, |_| true))
+            Choice::of(planner.route(scene, here, Risk::Trap, is_goal, |_| true))
         };
         match self.advance(&level, &me, &choose) {
             Some(command) => Step::Go(command),
@@ -512,7 +526,11 @@ impl Journey {
         } else {
             Attempt::new(mv)
         };
-        let command = attempt.command(&level.scene(&self.things), me);
+        let scene = level.scene(&self.things);
+        let command = attempt.command(&scene, me);
+        if scene.harm(mv.from) != Harm::Kills {
+            self.set_out_for = Some(mv.to);
+        }
         if let Some(way) = way {
             let now = level.world.time();
             self.made

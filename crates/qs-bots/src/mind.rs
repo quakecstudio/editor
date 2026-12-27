@@ -352,6 +352,14 @@ impl Mind {
         self.begins_elsewhere();
     }
 
+    /// The level itself has killed it, as with lava, and not a foe (BOT-12.11): it leaves that place
+    /// for last (NAV-6.23). It is said before [`Mind::level_begins_again`].
+    pub(crate) fn note_killed_by_level(&mut self, level: Level<'_>) {
+        if let Some(navigator) = &mut self.navigator {
+            navigator.note_killed_by_level(level);
+        }
+    }
+
     /// Whether it has found no way on from where it is: no way out of the level that it is to
     /// leave, or nothing more to see. The host of one that is to leave then has it send `kill`, as
     /// a person would that is trapped (BOT-4.28).

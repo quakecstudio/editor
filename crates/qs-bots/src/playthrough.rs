@@ -516,7 +516,17 @@ impl Run {
             return Ok(Frame::Left);
         }
         match alone {
-            Some((_, Fate::Dead)) => return Ok(Frame::Died),
+            Some((_, Fate::Dead)) => {
+                if let Some(map) = play.bots.map() {
+                    self.mind.note_killed_by_level(Level {
+                        map,
+                        world: &self.world,
+                        progs,
+                        id,
+                    });
+                }
+                return Ok(Frame::Died);
+            }
             Some((alone, Fate::Alive(health))) => {
                 // What `god` kept from the player is what the level takes. The rest of what happened to
                 // it, as what heals it, holds.
