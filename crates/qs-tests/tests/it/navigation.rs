@@ -13,7 +13,7 @@
 use std::rc::Rc;
 
 use qc_progs::Progs;
-use qs_bots::{Mind, Mode, Purpose, View, Weapons};
+use qs_bots::{Life, Mind, Mode, Purpose, View, Weapons};
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_nav::{
@@ -2935,6 +2935,26 @@ fn a_bot_that_lies_dead_in_slime_leaves_that_pool() {
     }
 }
 
+// spec NAV-6.12: a player that lies dead does not look about, as what it has then is not what it begins
+// again with
+#[test]
+fn a_bot_that_lies_dead_does_not_look_about() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let (world, nav, _) = played(&progs, &room(&[]));
+    let mut mind = Mind::new(ClientId::FIRST, Skill::Hard, 1).with_purpose(Purpose::Leave);
+    for (life, looks) in [(Life::Dead, false), (Life::Alive, true)] {
+        mind.note_life(life, None);
+        mind.looks(Level {
+            map: &nav,
+            world: &world,
+            progs: &progs,
+            id: ClientId::FIRST,
+        });
+        assert_eq!(mind.navigator().is_some(), looks, "{life:?}");
+    }
+}
+
 // spec NAV-6.3: a player finds where to touch a thing under a low ceiling, which only one of the
 // heights between the floor and the ceiling is free at
 #[test]
@@ -3828,7 +3848,7 @@ fn a_place_is_a_trap_once_the_player_begins_again() {
 }
 
 // spec NAV-6.23: a player that lava killed leaves the floor that it had set out for alone, unless it had
-// come to one since
+// come to one since, or something else had moved it for some time
 #[test]
 fn a_floor_that_a_player_came_to_is_no_trap() {
     let progs_bytes = progs_of(GAME);
@@ -3838,7 +3858,7 @@ fn a_floor_that_a_player_came_to_is_no_trap() {
     map.entities[0].items.push(Item::Brush(pool));
     let ledge = Vec3::new(128.0, 0.0, 64.0);
     let lava = Vec3::new(400.0, 0.0, -100.0);
-    for came in [true, false] {
+    for (came, moves) in [(true, 1), (false, 1), (false, 8)] {
         let (world, nav, _) = played(&progs, &compiled(&map));
         let mut player = Wanderer::new(world, &nav, &progs);
         player.put(ledge);
@@ -3846,9 +3866,12 @@ fn a_floor_that_a_player_came_to_is_no_trap() {
         let frames = if came { 720 } else { 2 };
         let end = player.goes(Goal::Place(ledge), frames);
         assert_eq!(end, came.then_some(Step::Arrived));
-        player.put(lava);
+        for _ in 0..moves {
+            player.put(lava);
+        }
         player.is_killed(SHORE);
-        assert_eq!(player.has_way(ledge, IntoTraps::No), came);
+        let is_safe = came || moves > 1;
+        assert_eq!(player.has_way(ledge, IntoTraps::No), is_safe, "{moves}");
     }
 }
 

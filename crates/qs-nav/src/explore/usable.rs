@@ -338,17 +338,22 @@ impl Usable {
         }
     }
 
-    /// Whether the player knows that it sends it to a place that trapped it before (NAV-6.23).
+    /// Whether the player knows that it sends it into a trap from outside that: it does so wherever
+    /// the player has found it to lead, and does not lead out of the level (NAV-6.23).
     pub(crate) fn leads_into_a_trap(&self, planner: &Planner) -> bool {
-        let mut sent = planner.moves.found().iter();
+        // One that it tried in vain ends where it began (NAV-6.10).
+        let is_sent = |mv: &&Move| {
+            mv.lands == Lands::Elsewhere && mv.to != mv.from && self.is_at(mv.end, TOUCHED)
+        };
+        let found = planner.moves.found().iter();
+        let mut into = found
+            .filter(is_sent)
+            .map(|mv| planner.enters_trap(mv))
+            .peekable();
         self.what == Use::Enter
-            && sent.any(|mv| {
-                // One that it tried in vain ends where it began (NAV-6.10).
-                mv.lands == Lands::Elsewhere
-                    && mv.to != mv.from
-                    && self.is_at(mv.end, TOUCHED)
-                    && planner.is_trap(mv.to)
-            })
+            && !self.leads_out
+            && into.peek().is_some()
+            && into.all(|enters| enters)
     }
 
     /// The move into it of a player that goes to `at` on `place` first, which leads where it sends
@@ -417,8 +422,11 @@ mod tests {
         reason = "test code: a failed unwrap is a failed test"
     )]
 
+    use std::sync::Arc;
+
     use super::*;
     use crate::areas::tests::{areas, cuboid, slab};
+    use crate::route::known_moves::KnownMoves;
 
     // spec NAV-6.4: a panel is pressed from the floor, though the wall stops the player there, only
     // until there is a point where the panel itself stops it, as on a lift that has come up
@@ -560,5 +568,32 @@ mod tests {
         for finding in [Finding::Known, Finding::Wanted, Finding::Nothing] {
             assert_eq!(leads_out.entry(finding), Entry::Waits);
         }
+    }
+
+    // spec NAV-6.23: a teleporter leads into a trap when all the places that it was found to lead to
+    // are in one that the player is not in, and never once it has led out of the level
+    #[test]
+    fn a_teleporter_within_a_trap_leads_into_none() {
+        let [hall, room, pit, ledge] = [0, 1, 2, 3].map(|n| PlaceId::numbered(n).unwrap());
+        let mut planner = Planner::new(Arc::from([]));
+        planner.note_no_way_on([hall, room]);
+        planner.note_death();
+        planner.note_killed_at(pit);
+        let mut teleporter = Usable::new(Use::Enter, Bounds::at(Vec3::ZERO));
+        let found = |planner: &mut Planner, to| {
+            let entered = teleporter.entered(hall, Vec3::ZERO);
+            planner.moves.add(Move { to, ..entered });
+            teleporter.leads_into_a_trap(planner)
+        };
+        let mut other = planner.clone();
+        assert!(!found(&mut planner, hall), "tried in vain");
+        assert!(!found(&mut planner, room), "in the trap that it is in");
+        assert!(found(&mut other, pit));
+        assert!(!found(&mut other, ledge), "it moves what it leads to");
+        let mut out = planner.clone();
+        out.moves = KnownMoves::of(Arc::from([]));
+        assert!(found(&mut out, pit));
+        teleporter.has_been_tried(Finding::LevelEnd);
+        assert!(!teleporter.leads_into_a_trap(&out));
     }
 }

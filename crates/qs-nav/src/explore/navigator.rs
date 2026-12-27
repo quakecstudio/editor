@@ -28,6 +28,10 @@ use crate::route::planner::{Choice, Planner, Position, Risk};
 
 mod using;
 
+/// How long after it was asked last what to do a player still goes there, in seconds: two of the
+/// longest frames of the game (NAV-6.23).
+const STILL_GOING: f64 = 0.2;
+
 /// Where a player goes (NAV-6.8). It looks for the way to a goal that it knows no way to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Goal {
@@ -139,6 +143,11 @@ impl Navigator {
     /// The level itself has killed the player, as with lava, and not a foe: it leaves that place
     /// for last (NAV-6.23). It is said before [`Navigator::dies`].
     pub fn note_killed_by_level(&mut self, level: Level<'_>) {
+        // Something else has moved it since it last went anywhere.
+        if level.world.time() - self.last > STILL_GOING {
+            self.using = None;
+            self.journey.note_goes_nowhere();
+        }
         self.journey.note_killed_by_level(&level);
         // It may have died at the end of a floor whose rest is safe.
         match self.using {

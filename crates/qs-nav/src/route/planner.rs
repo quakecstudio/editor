@@ -221,6 +221,11 @@ impl Planner {
         !self.traps.no_way_on.is_empty() || !self.traps.killed_in.is_empty()
     }
 
+    /// Whether `mv` takes the player into a trap that it is not in where that starts (NAV-6.23).
+    pub(crate) fn enters_trap(&self, mv: &Move) -> bool {
+        self.traps.is_entered(mv.from, mv.to)
+    }
+
     /// Whether `place` has trapped the player.
     pub(crate) fn is_trap(&self, place: PlaceId) -> bool {
         self.traps.has(place)

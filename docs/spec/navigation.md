@@ -638,7 +638,9 @@ What each statement is about:
   A liquid counts where the player itself is, as a floor may be only partly in it. When the level
   killed the player as it ran over a floor, the point or the thing that it ran to comes after all that
   is new. A game that is played does not say what killed the player. So there the level did when the
-  player lies dead in lava or slime. A bot that plays against others keeps no trap of that kind.
+  player lies dead in lava or slime. A bot that plays against others keeps no trap of that kind. What
+  the player set out for, or ran to, counts only while it still goes there: not when something else has
+  moved it for more than 0.2 seconds.
 
   No route leads into a trap from outside it, nor does the player go into a teleporter that it knows to
   lead into one (NAV-6.7), while anything else is left to do. A player that is in a trap goes about in
@@ -806,6 +808,7 @@ of these:
 | `carrier::GIVES_UP_STUCK` | `20.0` | chosen | as the one above |
 | `journey::LOOKS` | `0.1` | chosen | How often, in seconds, a player looks about, and where the things that move are |
 | `seen::CASTS` | `256` | chosen | The most places a look is cast at |
+| `navigator::STILL_GOING` | `0.2` | worked out from: two of the game's longest frames, 0.1 | How long after it was asked last what to do a player still goes there, in seconds (NAV-6.23) |
 | `seen::SIGHT` | `2048.0` | chosen | How far a player sees a place, in units |
 | `usable::SOLID_TRIGGER` | `1.0` | the game: `server.h` | `SOLID_TRIGGER` |
 | `usable::EXIT` | `b"trigger_changelevel"` | the game: the games' QuakeC | The class of what ends a level, in each of the games |

@@ -154,6 +154,11 @@ impl Journey {
         self.set_out_for.take_if(|_| is_safe);
     }
 
+    /// The player is no more on its way to where it last set out for.
+    pub(crate) const fn note_goes_nowhere(&mut self) {
+        self.set_out_for = None;
+    }
+
     /// The level killed the player before it came to where it had set out for.
     fn note_did_not_come_there(&mut self) {
         if let Some(place) = self.set_out_for {

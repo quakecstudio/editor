@@ -485,7 +485,11 @@ impl Mind {
     }
 
     /// The player that it plays looks about in `level`, as someone else moves it (AGPLAY-4.33).
+    /// One that lies dead does not: what it had is not what it begins again with (NAV-6.12).
     pub fn looks(&mut self, level: Level<'_>) {
+        if self.life == Life::Dead {
+            return;
+        }
         if let Some(mut navigator) = self.takes_navigator(level) {
             navigator.look(level);
             self.navigator = Some(navigator);
