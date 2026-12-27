@@ -227,71 +227,65 @@ fn divergence_messages_name_their_statement() {
     let cases = [
         (
             Divergence::GlobalOutOfRange { slot: 900 },
-            "global slot 900 out of range (VM-1.4)",
+            "global slot 900 out of range",
         ),
         (
             Divergence::GlobalOffsetOutOfRange {
                 base: i32::MAX,
                 offset: 2,
             },
-            "global slot 2147483647 + 2 out of range (VM-1.4)",
+            "global slot 2147483647 + 2 out of range",
         ),
-        (
-            Divergence::RunBuiltin,
-            "PR_ExecuteProgram on a builtin (VM-2.4)",
-        ),
+        (Divergence::RunBuiltin, "PR_ExecuteProgram on a builtin"),
         (
             Divergence::StatementOutOfRange { statement: -1 },
-            "statement index -1 out of range (VM-3.3)",
+            "statement index -1 out of range",
         ),
         (
             Divergence::BadString { value: -5 },
-            "string value -5 is neither a table offset nor an engine string (VM-7.3)",
+            "string value -5 is neither a table offset nor an engine string",
         ),
         (
             Divergence::Load(FieldFault::NotAnEdict),
-            "entity value does not name an edict (VM-11.4)",
+            "entity value does not name an edict",
         ),
         (
             Divergence::Load(FieldFault::FieldOutOfRange),
-            "field index out of range (VM-11.4)",
+            "field index out of range",
         ),
         (
             Divergence::Load(FieldFault::FieldSlotMissing),
-            "field slot missing (VM-11.4)",
+            "field slot missing",
         ),
         (
             Divergence::Load(FieldFault::VectorFieldOutOfRange),
-            "vector field slot out of range (VM-11.4)",
+            "vector field slot out of range",
         ),
         (
             Divergence::Pointer(FieldFault::PointerOutOfRange),
-            "pointer out of range (VM-12.5)",
+            "pointer out of range",
         ),
         (
             Divergence::Pointer(FieldFault::PointerNotAField),
-            "pointer does not name a field slot (VM-12.5)",
+            "pointer does not name a field slot",
         ),
         (
             Divergence::Pointer(FieldFault::VectorPointerOutOfRange),
-            "vector pointer out of range (VM-12.5)",
+            "vector pointer out of range",
         ),
         (
             Divergence::CallOutOfRange { index: 7 },
-            "call function index 7 out of range (VM-14.3)",
+            "call function index 7 out of range",
         ),
         (
             Divergence::UnregisteredBuiltin { number: 3 },
-            "no builtin 3 is registered (VM-14.7)",
+            "no builtin 3 is registered",
         ),
         (
             Divergence::NegativeLocals { locals: -2 },
-            "function locals -2 is negative (VM-15.6)",
+            "function locals -2 is negative",
         ),
-        (
-            Divergence::StateSelf,
-            "self does not name an edict (VM-17.4)",
-        ),
+        (Divergence::StateSelf, "self does not name an edict"),
     ];
     for (divergence, text) in cases {
         assert_eq!(ErrorKind::Divergence(divergence).to_string(), text);

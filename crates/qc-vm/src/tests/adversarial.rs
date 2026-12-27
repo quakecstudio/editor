@@ -614,10 +614,7 @@ fn storep_refuses_a_pointer_past_num_edicts() {
         error.kind,
         ErrorKind::Divergence(Divergence::Pointer(FieldFault::PointerNotAField))
     );
-    assert_eq!(
-        error.message(),
-        "pointer does not name a field slot (VM-12.5)"
-    );
+    assert_eq!(error.message(), "pointer does not name a field slot");
 }
 
 // spec VM-11.4: a LOAD whose field index is entityfields, one past the last slot, is out of range
