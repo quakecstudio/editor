@@ -6,10 +6,10 @@ use qc_progs::Progs;
 use qs_sim::{ClientId, World};
 
 use crate::motion::player::Player;
-use crate::moves::level_map::LevelMap;
 use crate::moving::edicts::Edicts;
-use crate::moving::rests::MovingThings;
+use crate::moving::rests::MovingEntities;
 use crate::moving::scene::Scene;
+use crate::reachability::level_map::LevelMap;
 
 /// The level that a player is in, as the game has it at one moment.
 #[derive(Clone, Copy)]
@@ -31,11 +31,11 @@ impl<'a> Level<'a> {
         Player::of(self.world, self.progs, self.id)
     }
 
-    /// The game with what a player knows of its things.
-    pub(crate) fn scene(self, things: &'a MovingThings) -> Scene<'a> {
+    /// The game with what a player knows of its entities.
+    pub(crate) fn scene(self, entities: &'a MovingEntities) -> Scene<'a> {
         Scene {
             areas: &self.map.areas,
-            things,
+            entities,
             world: self.world,
             progs: self.progs,
         }

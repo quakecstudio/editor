@@ -17,7 +17,7 @@ use qs_sim::collision::HullSet;
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use super::{Areas, CONTENTS_SOLID, Floor, NavError, PlaceId};
-use crate::moving::ground::{Ground, UNDER};
+use crate::moving::ground::{Ground, TOUCH_BELOW};
 
 /// Half a room's length and width, its height, and how thick its walls are.
 const LONG: f64 = 256.0;
@@ -279,7 +279,7 @@ fn a_button_flush_with_a_wall_is_pressed_from_before_its_middle() {
         assert!(before(0.0) && before(1.0 - free) && before(free - 1.0));
         assert!(!before(-free - 1.0) && !before(free + 1.0), "{half}");
 
-        let from = Ground::new(&areas, Vec::new()).pressed_from(button, UNDER);
+        let from = Ground::new(&areas, Vec::new()).push_points(button, TOUCH_BELOW);
         let is_before = |at: &Vec3| at.x().abs() <= 2.0;
         assert!(!from.is_empty() && from.values().all(is_before), "{half}");
     }
@@ -302,15 +302,15 @@ fn a_door_over_a_step_is_pressed_from_before_the_step() {
 // spec NAV-6.4: a panel over a sill that no player steps on is pressed as well as may be: from
 // before its middle, though the wall under it stops the player at every point
 #[test]
-fn a_thing_that_the_wall_is_before_everywhere_is_pressed_from_its_middle() {
+fn an_entity_that_the_wall_is_before_everywhere_is_pressed_from_its_middle() {
     let areas = areas(vec![
         slab(-LONG, LONG, 0.0),
         cuboid([-LONG, 0.0, 0.0], [LONG, 32.0, 128.0]),
     ]);
     let ground = Ground::new(&areas, Vec::new());
     let panel = Bounds::new(Vec3::new(-128.0, 0.0, 16.0), Vec3::new(128.0, 16.0, 64.0));
-    let from = ground.pressed_from(panel, UNDER);
-    assert_eq!(from, ground.touched_from(panel, UNDER));
+    let from = ground.push_points(panel, TOUCH_BELOW);
+    assert_eq!(from, ground.touch_points(panel, TOUCH_BELOW));
     assert!(from.values().any(|at| at.x().abs() < 12.0), "{from:?}");
 }
 
@@ -329,9 +329,9 @@ fn an_item_on_a_ledge_is_touched_from_below_too() {
             .collect::<BTreeSet<_>>()
     };
     let both = BTreeSet::from([false, true]);
-    assert_eq!(heights(ground.touched_from(item, UNDER)), both);
+    assert_eq!(heights(ground.touch_points(item, TOUCH_BELOW)), both);
     assert_eq!(
-        heights(ground.pressed_from(item, UNDER)),
+        heights(ground.push_points(item, TOUCH_BELOW)),
         BTreeSet::from([true])
     );
 }

@@ -161,7 +161,7 @@ impl Goal {
                 .map_or_else(
                     || {
                         navigator
-                            .touches(level, Bounds::at(at))
+                            .touch_points(level, Bounds::at(at))
                             .into_values()
                             .collect()
                     },
@@ -171,7 +171,7 @@ impl Goal {
                 abs,
                 reach: Reach::Touch,
                 ..
-            } => navigator.touches(level, abs).into_values().collect(),
+            } => navigator.touch_points(level, abs).into_values().collect(),
             Self::Edict {
                 abs,
                 reach: Reach::Shot,
@@ -709,11 +709,11 @@ impl Game {
         let walking = self.walking()?;
         if walking.press.is_none() && !walking.to.is_touched_by(me) {
             match self.goes(progs, me, &bodies) {
-                Step::Go(command) => {
+                Step::Move(command) => {
                     self.walking()?.next = Some(command);
                     return None;
                 }
-                Step::NoWay => return Some(WalkEnd::NoRoute),
+                Step::NoRoute => return Some(WalkEnd::NoRoute),
                 Step::Arrived => {}
             }
         }
@@ -742,12 +742,12 @@ impl Game {
     fn goes(&mut self, progs: &Progs<'_>, me: &Body, bodies: &[Body]) -> Step {
         let time = self.world.time();
         let Some(walking) = self.walking() else {
-            return Step::NoWay;
+            return Step::NoRoute;
         };
         walking.to = walking.to.now(bodies);
         let (to, stand) = (walking.to, walking.stand);
         if !to.is_in(self.bots.areas()) {
-            return Step::NoWay;
+            return Step::NoRoute;
         }
         let stand = stand.filter(|stand| time - stand.looked < LOOKS_AGAIN);
         let stand = stand.unwrap_or_else(|| {
@@ -772,7 +772,7 @@ impl Game {
             };
             mind.goes(&view, weapons, level, To::Place(stand.at))
         });
-        step.unwrap_or(Step::NoWay)
+        step.unwrap_or(Step::NoRoute)
     }
 
     /// Where the player stands to be at `to`: of the points that nothing is in the way from, the one that
@@ -819,8 +819,8 @@ impl Game {
         }
         // AGPLAY-4.14: with an end kept in the air the player still goes on to land.
         match self.goes(progs, me, &bodies) {
-            Step::Go(command) => Some(command),
-            Step::Arrived | Step::NoWay => None,
+            Step::Move(command) => Some(command),
+            Step::Arrived | Step::NoRoute => None,
         }
     }
 }

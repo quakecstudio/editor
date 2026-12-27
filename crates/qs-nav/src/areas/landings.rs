@@ -11,15 +11,56 @@ use qs_units::DVec3;
 use crate::areas::floor::Floor;
 use crate::areas::{Areas, PlaceId};
 
-/// How wide a square of the index of the places a leap may land on is.
-const SQUARE: f64 = 128.0;
-/// How many squares off a leap may land.
-const SQUARES: i32 = 3;
+/// The side of a [`GridCell`], in units.
+const CELL_SIZE: f64 = 128.0;
+/// How many cells off a leap may land.
+const CELL_RADIUS: i32 = 3;
 
-/// The places a leap may land on, by the square of the level they are in.
+/// A square of the level seen from above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct GridCell {
+    x: i32,
+    y: i32,
+}
+
+impl GridCell {
+    /// The one that `point` is in.
+    fn at(point: DVec3) -> Self {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a map's coordinates are far inside i32's range"
+        )]
+        let cell = |part: f64| (part / CELL_SIZE).floor() as i32;
+        Self {
+            x: cell(point.x()),
+            y: cell(point.y()),
+        }
+    }
+
+    /// Those that a leap from this one may land in, this one too.
+    fn around(self) -> impl Iterator<Item = Self> {
+        let offsets = -CELL_RADIUS..=CELL_RADIUS;
+        offsets.flat_map(move |x| {
+            (-CELL_RADIUS..=CELL_RADIUS).map(move |y| Self {
+                x: self.x.saturating_add(x),
+                y: self.y.saturating_add(y),
+            })
+        })
+    }
+}
+
+/// A point of a floor that a leap may land on.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LandingPoint {
+    pub(crate) place: PlaceId,
+    pub(crate) position: DVec3,
+}
+
+/// The points that a leap may land on, by the cell of the level that each is in, so that a leap
+/// looks only at those near it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Landings {
-    squares: HashMap<[i32; 2], Vec<(PlaceId, DVec3)>>,
+    cells: HashMap<GridCell, Vec<LandingPoint>>,
 }
 
 impl Landings {
@@ -29,37 +70,25 @@ impl Landings {
         areas: &Areas,
         floors: impl Iterator<Item = (PlaceId, &'f Floor)>,
     ) -> Self {
-        let mut squares: HashMap<[i32; 2], Vec<(PlaceId, DVec3)>> = HashMap::new();
-        for (id, floor) in floors {
-            for point in floor.landings() {
-                if areas.swims(point.to_f32()) {
+        let mut cells: HashMap<GridCell, Vec<LandingPoint>> = HashMap::new();
+        for (place, floor) in floors {
+            for position in floor.landings() {
+                if areas.swims(position.to_f32()) {
                     continue;
                 }
-                let square = squares.entry(square(point)).or_default();
-                square.push((id, point));
+                let cell = cells.entry(GridCell::at(position)).or_default();
+                cell.push(LandingPoint { place, position });
             }
         }
-        Self { squares }
+        Self { cells }
     }
 
-    /// The points in the squares round `at`, each with its place.
-    pub(crate) fn near(&self, at: DVec3) -> impl Iterator<Item = (PlaceId, DVec3)> {
-        let [x, y] = square(at);
-        let round = (-SQUARES..=SQUARES)
-            .flat_map(|east| (-SQUARES..=SQUARES).map(move |north| (east, north)))
-            .map(move |(east, north)| [x.saturating_add(east), y.saturating_add(north)]);
-        round
-            .filter_map(|near| self.squares.get(&near))
+    /// The points that a leap from `start` may land on, those of the cells around it.
+    pub(crate) fn near(&self, start: DVec3) -> impl Iterator<Item = LandingPoint> {
+        GridCell::at(start)
+            .around()
+            .filter_map(|cell| self.cells.get(&cell))
             .flatten()
             .copied()
     }
-}
-
-fn square(point: DVec3) -> [i32; 2] {
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a map's coordinates are far inside i32's range"
-    )]
-    let square = |part: f64| (part / SQUARE).floor() as i32;
-    [square(point.x()), square(point.y())]
 }

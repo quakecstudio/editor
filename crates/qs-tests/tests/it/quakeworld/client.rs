@@ -17,7 +17,7 @@ use qs_client::{
     Client, Event, MissionPacks, ModelInfo, Models, QuakeWorldSettings, Random, Stage,
 };
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
-use qs_nav::{Areas, Move, MovingThings, Outcome, Scene, Travel};
+use qs_nav::{Areas, MovingEntities, PredictionResult, Reachability, Scene, TravelType};
 use qs_sim::quakeworld_client::Collision;
 use qs_sim::{ClientId, Files, LoadOptions, MemoryFiles, NetAdr, QcValue, UserCmd, World};
 
@@ -638,15 +638,16 @@ fn a_bot_leaps_over_a_pit() {
         world.frame(&progs, TIC).unwrap();
     }
     let areas = Areas::of(&bsp).unwrap();
-    let things = MovingThings::default();
+    let things = MovingEntities::default();
     let scene = Scene {
         areas: &areas,
-        things: &things,
+        entities: &things,
         world: &world,
         progs: &progs,
     };
-    let mut leaps = over(&areas.moves(&world.motion()), Travel::Leap);
+    let mut leaps = over(&areas.reachabilities(&world.motion()), TravelType::Leap);
     leaps.retain(|leap| leap.end.z() > 0.0);
-    let made = |leap: &Move| matches!(leap.tried(&scene, bot), Outcome::Made(_));
+    let made =
+        |leap: &Reachability| matches!(leap.predict(&scene, bot), PredictionResult::Reached(_));
     assert!(leaps.iter().any(made), "{leaps:?}");
 }

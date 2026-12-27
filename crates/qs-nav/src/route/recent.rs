@@ -10,34 +10,34 @@ use std::collections::BTreeMap;
 use qs_units::Vec3;
 
 use crate::areas::PlaceId;
-use crate::route::failures::{KEPT_OUT, Stopped, TRIES};
-use crate::route::known_moves::MoveId;
+use crate::route::avoided::{AVOID_TIME, MAX_TRIES, Stopped};
+use crate::route::known_reachabilities::ReachabilityId;
 use crate::route::planner::Planner;
 
-/// How many times in a row, each within [`KEPT_OUT`] of the last, a player makes a move before that
-/// counts as a failure: it goes to and fro. Quake III's `AVOIDREACH_TRIES`.
-const IN_A_ROW: u32 = 4;
+/// How many times in a row, each within [`AVOID_TIME`] of the last, a player makes a move before
+/// that counts as a failure: it goes to and fro. Quake III's `AVOIDREACH_TRIES`.
+const MAX_REPEATS: u32 = 4;
 
 /// How often in a row a move was made, and when last.
 #[derive(Clone, Copy, Debug)]
 struct Repeats {
-    times: u32,
-    last: f64,
+    count: u32,
+    last_time: f64,
 }
 
 /// The moves that a player has made.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Made {
+pub(crate) struct RecentTravels {
     /// Those that it has made lately.
-    lately: BTreeMap<MoveId, Repeats>,
+    repeats: BTreeMap<ReachabilityId, Repeats>,
     /// How often each move that it made has left it elsewhere than the move goes to, since it last
     /// came there by that move.
-    strayed: BTreeMap<MoveId, u32>,
+    times_strayed: BTreeMap<ReachabilityId, u32>,
     /// The one that it made last, until it plans the next.
-    pub(crate) last: Option<MoveId>,
+    pub(crate) last: Option<ReachabilityId>,
 }
 
-impl Made {
+impl RecentTravels {
     /// The player is at rest at `place` after a move, or goes on from there: the move has not
     /// failed it when that is where it goes to, and the player has not slid on (NAV-4.8).
     pub(crate) fn note_arrival(
@@ -50,22 +50,22 @@ impl Made {
         let Some(way) = self.last.take() else {
             return;
         };
-        if planner.moves.get(way).map(|mv| mv.to) == place {
-            planner.failed.note_made(way, now);
-            self.strayed.remove(&way);
+        if planner.reachabilities.get(way).map(|reach| reach.to) == place {
+            planner.avoided.note_completed(way, now);
+            self.times_strayed.remove(&way);
             return;
         }
-        let times = self.strayed.entry(way).or_insert(0);
+        let times = self.times_strayed.entry(way).or_insert(0);
         *times = times.saturating_add(1);
-        if *times >= TRIES
-            && let Some(mv) = planner.moves.get(way)
+        if *times >= MAX_TRIES
+            && let Some(reach) = planner.reachabilities.get(way)
         {
-            planner.failed.note_strayed(way);
-            planner.failed.note_failed(
-                (way, mv.to),
+            planner.avoided.note_strayed(way);
+            planner.avoided.note_failed(
+                (way, reach.to),
                 now,
                 Stopped {
-                    at,
+                    position: at,
                     ..Stopped::default()
                 },
             );
@@ -74,22 +74,29 @@ impl Made {
 
     /// Notes that the player makes the move `way` from `now`, which has failed when the player goes
     /// to and fro by it (NAV-4.8).
-    pub(crate) fn note_set_out(&mut self, planner: &mut Planner, way: MoveId, now: f64, at: Vec3) {
-        self.lately.retain(|_, mv| now - mv.last < KEPT_OUT);
-        let mv = self.lately.entry(way).or_insert(Repeats {
-            times: 0,
-            last: now,
+    pub(crate) fn note_set_out(
+        &mut self,
+        planner: &mut Planner,
+        way: ReachabilityId,
+        now: f64,
+        at: Vec3,
+    ) {
+        self.repeats
+            .retain(|_, reach| now - reach.last_time < AVOID_TIME);
+        let reach = self.repeats.entry(way).or_insert(Repeats {
+            count: 0,
+            last_time: now,
         });
-        mv.times = mv.times.saturating_add(1);
-        mv.last = now;
-        if mv.times > IN_A_ROW {
-            self.lately.remove(&way);
-            if let Some(mv) = planner.moves.get(way) {
-                planner.failed.note_failed(
-                    (way, mv.to),
+        reach.count = reach.count.saturating_add(1);
+        reach.last_time = now;
+        if reach.count > MAX_REPEATS {
+            self.repeats.remove(&way);
+            if let Some(reach) = planner.reachabilities.get(way) {
+                planner.avoided.note_failed(
+                    (way, reach.to),
                     now,
                     Stopped {
-                        at,
+                        position: at,
                         ..Stopped::default()
                     },
                 );
@@ -108,18 +115,18 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::moves::{Lands, Move, Travel};
+    use crate::reachability::{Landing, Reachability, TravelType};
 
     /// A walk from one place to the next.
-    fn walk() -> Move {
-        Move {
+    fn walk() -> Reachability {
+        Reachability {
             from: PlaceId::numbered(1).unwrap(),
             to: PlaceId::numbered(2).unwrap(),
-            travel: Travel::Walk,
+            travel_type: TravelType::Walk,
             start: Vec3::ZERO,
             end: Vec3::ZERO,
-            edge: 0.0,
-            lands: Lands::AtEnd,
+            takeoff: 0.0,
+            landing: Landing::Destination,
         }
     }
 
@@ -129,16 +136,16 @@ mod tests {
     fn a_move_made_over_and_over_has_failed() {
         for (apart, is_out) in [(5.0, true), (7.0, false)] {
             let mut planner = Planner::new(Arc::from([walk()]));
-            let mut made = Made::default();
+            let mut made = RecentTravels::default();
             let mut now = 1.0;
             for times in 1..=5 {
                 now += apart;
-                made.note_set_out(&mut planner, MoveId::numbered(0), now, Vec3::ZERO);
+                made.note_set_out(&mut planner, ReachabilityId::numbered(0), now, Vec3::ZERO);
                 // To come there each time does not undo it.
-                made.last = Some(MoveId::numbered(0));
+                made.last = Some(ReachabilityId::numbered(0));
                 made.note_arrival(&mut planner, Some(walk().to), Vec3::ZERO, now + 0.5);
                 assert_eq!(
-                    planner.failed.is_kept_out(MoveId::numbered(0), now),
+                    planner.avoided.is_avoided(ReachabilityId::numbered(0), now),
                     is_out && times == 5
                 );
             }
@@ -150,9 +157,9 @@ mod tests {
     // anew
     #[test]
     fn a_move_that_leaves_the_player_elsewhere_has_failed() {
-        let mv = walk();
-        let mut planner = Planner::new(Arc::from([mv]));
-        let mut made = Made::default();
+        let reach = walk();
+        let mut planner = Planner::new(Arc::from([reach]));
+        let mut made = RecentTravels::default();
         let mut now = 1.0;
         for (comes_to, is_out) in [
             (1, false),
@@ -163,10 +170,10 @@ mod tests {
             (1, true),
         ] {
             now += 100.0;
-            made.last = Some(MoveId::numbered(0));
+            made.last = Some(ReachabilityId::numbered(0));
             made.note_arrival(&mut planner, PlaceId::numbered(comes_to), Vec3::ZERO, now);
             assert_eq!(
-                planner.failed.is_kept_out(MoveId::numbered(0), now),
+                planner.avoided.is_avoided(ReachabilityId::numbered(0), now),
                 is_out,
                 "{now}"
             );

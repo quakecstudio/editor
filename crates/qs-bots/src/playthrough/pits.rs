@@ -6,7 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use qs_nav::{Areas, Harm, LevelMap, Links, Move, MovingThings, Outcome, PlaceId, Scene};
+use qs_nav::{
+    Areas, Harm, LevelMap, Links, MovingEntities, PlaceId, PredictionResult, Reachability, Scene,
+};
 use qs_sim::{STEP_HEIGHT, World};
 use qs_units::Vec3;
 
@@ -57,7 +59,7 @@ enum LeadIn {
 /// The places that moves lead to from a player's way through a level, with those that lead back.
 pub(super) struct Pits<'a> {
     pub(super) map: &'a LevelMap,
-    moves: Arc<[Move]>,
+    moves: Arc<[Reachability]>,
     on: Links,
     back: Links,
     /// The links between two places of one deadly pool, both ways.
@@ -77,7 +79,7 @@ impl<'a> Pits<'a> {
     pub(super) fn beside(play: &Play<'_>, run: &Run, map: &'a LevelMap) -> Self {
         let me = play.player(&run.world);
         let areas = &map.areas;
-        let moves = map.moves_for(&me.map_or_else(|| run.world.motion(), |me| me.motion));
+        let moves = map.reachabilities_for(&me.map_or_else(|| run.world.motion(), |me| me.motion));
         let (mut on, mut back, mut pool) = <(Links, Links, Links)>::default();
         for mv in moves.iter() {
             // No move leads on out of lava, as a player dies there.
@@ -299,14 +301,14 @@ impl<'a> Pits<'a> {
         pit: &BTreeSet<PlaceId>,
     ) -> LeadIn {
         let on = self.on.all_along(BTreeSet::from([place]));
-        let things = MovingThings::default();
+        let things = MovingEntities::default();
         let scene = Scene {
             areas: &self.map.areas,
-            things: &things,
+            entities: &things,
             world,
             progs: play.progs,
         };
-        let is_in = |mv: &&Move| {
+        let is_in = |mv: &&Reachability| {
             self.is_reached(mv.from)
                 && self.map.areas.harm(mv.from) != Harm::Kills
                 && !pit.contains(&mv.from)
@@ -314,10 +316,12 @@ impl<'a> Pits<'a> {
         };
         let mut found = LeadIn::None;
         for mv in self.moves.iter().filter(is_in) {
-            match mv.tried(&scene, play.id) {
-                Outcome::Made(_) => return LeadIn::Made,
-                Outcome::Stopped => found = LeadIn::Stops(mv.start),
-                Outcome::Missed(_) | Outcome::LevelEnd | Outcome::Untried => {}
+            match mv.predict(&scene, play.id) {
+                PredictionResult::Reached(_) => return LeadIn::Made,
+                PredictionResult::GameError => found = LeadIn::Stops(mv.start),
+                PredictionResult::EndedAt(_)
+                | PredictionResult::LevelEnd
+                | PredictionResult::NotPlaced => {}
             }
         }
         found

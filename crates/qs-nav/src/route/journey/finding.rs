@@ -1,175 +1,194 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Finding out where a move leads that sends the player elsewhere, as a teleporter does: a trial of
-//! it ends in the place (NAV-4.5, NAV-6.7, NAV-6.10).
+//! Finding out where a move leads that sends the player elsewhere, as a teleporter does: a
+//! prediction of it ends in the place (NAV-4.5, NAV-6.7, NAV-6.10).
 //!
 //! Implements NAV-4.5.
 
 use crate::areas::PlaceId;
 use crate::areas::water::Harm;
-use crate::motion::attempt::Attempt;
 use crate::motion::level::Level;
-use crate::motion::trial::{Outcome, Trial};
-use crate::moves::{Lands, Move};
-use crate::route::journey::{Journey, LevelEnd};
-use crate::route::known_moves::MoveId;
-use crate::route::planner::Position;
+use crate::motion::prediction::{MovePrediction, PredictionResult};
+use crate::motion::travel::TravelState;
+use crate::reachability::{Landing, Reachability};
+use crate::route::journey::{ExitPolicy, Journey};
+use crate::route::known_reachabilities::ReachabilityId;
+use crate::route::planner::Location;
 
-/// A move that a trial has found to lead to another place than it was to.
+/// A move that a prediction has found to lead to another place than it was to.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Found {
-    way: MoveId,
-    mv: Move,
-    finding: Finding,
+pub(super) struct FoundReachability {
+    id: ReachabilityId,
+    reachability: Reachability,
+    destination: Destination,
 }
 
 /// What a player found out of where a move leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Finding {
+pub(crate) enum Destination {
     /// To another place, or to none that it knows, as in the midst of a pool.
-    Way,
-    Nothing,
+    OtherPlace,
+    Nowhere,
     /// To where the player knew it to lead.
-    Known,
+    KnownPlace,
     /// To a place that it wants to go to, and knew no way to.
-    Wanted,
+    WantedPlace,
     /// Out of the level, and the player means to leave it.
-    LevelEnd,
+    Exit,
 }
 
 impl Journey {
     /// Begins to try `made`, a move from the player's place that leads no one knows where, to find
     /// out (NAV-4.5).
-    pub(crate) fn begin_to_find_out(&mut self, level: &Level<'_>, mv: Move) {
-        let way = self.planner.moves.add(mv);
-        let attempt = Attempt::from_floor(mv);
-        let scene = level.scene(&self.things);
-        self.trial = Trial::new(attempt, &scene, level.world.copy_to_try(), level.id)
-            .map(|trial| (Some(way), Box::new(trial)));
+    pub(crate) fn begin_probe(&mut self, level: &Level<'_>, reach: Reachability) {
+        let way = self.planner.reachabilities.add(reach);
+        let attempt = TravelState::from_floor(reach);
+        let scene = level.scene(&self.entities);
+        self.prediction = MovePrediction::new(attempt, &scene, level.world.copy_to_try(), level.id)
+            .map(|prediction| (Some(way), Box::new(prediction)));
     }
 
     /// Does not make the move that it has tried last.
-    pub(crate) fn drop_trial(&mut self) {
-        self.trial = None;
+    pub(crate) fn drop_prediction(&mut self) {
+        self.prediction = None;
     }
 
     /// The move under way, when it leads where something sends the player.
-    pub(crate) fn is_sent_by(&self) -> Option<&Move> {
-        let mv = self.planner.moves.get(self.current.as_ref()?.way?)?;
-        (mv.lands == Lands::Elsewhere).then_some(mv)
+    pub(crate) fn teleporting_reachability(&self) -> Option<&Reachability> {
+        let reach = self
+            .planner
+            .reachabilities
+            .get(self.current.as_ref()?.reachability?)?;
+        (reach.landing == Landing::Elsewhere).then_some(reach)
     }
 
     /// Goes where `entered` was found to lead, by the move that the player learnt then (NAV-6.7);
     /// false when it has not found that out from there.
-    pub(crate) fn try_known_way_in(&mut self, level: &Level<'_>, entered: &Move) -> bool {
-        let mut ways = self.planner.moves.from(entered.from);
+    pub(crate) fn use_known_destination(
+        &mut self,
+        level: &Level<'_>,
+        entered: &Reachability,
+    ) -> bool {
+        let mut ways = self.planner.reachabilities.from(entered.from);
         let known = ways.find_map(|way| {
-            let mv = *self.planner.moves.get(way)?;
-            let is_it = mv.lands == Lands::Elsewhere && mv.to != mv.from;
-            (is_it && mv.end == entered.end).then_some((way, mv))
+            let reach = *self.planner.reachabilities.get(way)?;
+            let is_it = reach.landing == Landing::Elsewhere && reach.to != reach.from;
+            (is_it && reach.end == entered.end).then_some((way, reach))
         });
-        let scene = level.scene(&self.things);
-        self.trial = known.and_then(|(way, mv)| {
-            Trial::new(
-                Attempt::from_floor(mv),
+        let scene = level.scene(&self.entities);
+        self.prediction = known.and_then(|(way, reach)| {
+            MovePrediction::new(
+                TravelState::from_floor(reach),
                 &scene,
                 level.world.copy_to_try(),
                 level.id,
             )
-            .map(|trial| (Some(way), Box::new(trial)))
+            .map(|prediction| (Some(way), Box::new(prediction)))
         });
-        self.trial.is_some()
+        self.prediction.is_some()
     }
 
     /// Goes on finding out where that move leads: `None` until it is over, and then whether it
     /// leads to another place. The player goes in at once where it leads to one that `is_wanted`.
-    pub(crate) fn find_out(
+    pub(crate) fn continue_probe(
         &mut self,
         level: &Level<'_>,
         is_wanted: impl Fn(PlaceId) -> bool,
-    ) -> Option<Finding> {
-        self.go_on_trying(level);
+    ) -> Option<Destination> {
+        self.continue_prediction(level);
         if self
-            .trial
+            .prediction
             .as_ref()
-            .is_some_and(|(_, trial)| trial.outcome.is_none())
+            .is_some_and(|(_, prediction)| prediction.result.is_none())
         {
             return None;
         }
-        let scene = level.scene(&self.things);
+        let scene = level.scene(&self.entities);
         let kills = |place| scene.harm(place) == Harm::Kills;
-        let found = self.trial.as_ref().and_then(|(_, trial)| {
-            let mv = trial.attempt.planned();
-            match trial.outcome? {
-                Outcome::LevelEnd if self.level_end == LevelEnd::Taken => Some(Finding::LevelEnd),
-                Outcome::Made(_) if mv.to != mv.from && !kills(mv.to) => Some(Finding::Known),
-                Outcome::LevelEnd
-                | Outcome::Made(_)
-                | Outcome::Missed(_)
-                | Outcome::Stopped
-                | Outcome::Untried => None,
+        let found = self.prediction.as_ref().and_then(|(_, prediction)| {
+            let reach = prediction.travel.planned();
+            match prediction.result? {
+                PredictionResult::LevelEnd if self.exit_policy == ExitPolicy::Allowed => {
+                    Some(Destination::Exit)
+                }
+                PredictionResult::Reached(_) if reach.to != reach.from && !kills(reach.to) => {
+                    Some(Destination::KnownPlace)
+                }
+                PredictionResult::LevelEnd
+                | PredictionResult::Reached(_)
+                | PredictionResult::EndedAt(_)
+                | PredictionResult::GameError
+                | PredictionResult::NotPlaced => None,
             }
         });
-        // The trial stays, for the player to set out by.
+        // The prediction stays, for the player to set out by.
         if found.is_some() {
             return found;
         }
         // What it has seen on the way is no way that this leads.
-        let Some((Some(way), mut trial)) = self.trial.take() else {
-            return Some(Finding::Nothing);
+        let Some((Some(way), mut prediction)) = self.prediction.take() else {
+            return Some(Destination::Nowhere);
         };
-        let Some(found) = self.note_where_it_led(level, way, &trial, is_wanted) else {
-            return Some(if trial.is_sent {
-                Finding::Way
+        let Some(found) = self.note_destination(level, way, &prediction, is_wanted) else {
+            return Some(if prediction.is_teleported {
+                Destination::OtherPlace
             } else {
-                Finding::Nothing
+                Destination::Nowhere
             });
         };
-        if found.finding == Finding::Wanted {
-            trial.leads_by(found.mv);
-            self.trial = Some((Some(found.way), trial));
+        if found.destination == Destination::WantedPlace {
+            prediction.leads_by(found.reachability);
+            self.prediction = Some((Some(found.id), prediction));
         }
-        Some(found.finding)
+        Some(found.destination)
     }
 
-    /// Learns where the move `way` leads when its trial ended in another place than it was to: up
-    /// on a lift that the player did not know, or past a teleporter (NAV-4.5). Gives the move
+    /// Learns where the move `way` leads when its prediction ended in another place than it was to:
+    /// up on a lift that the player did not know, or past a teleporter (NAV-4.5). Gives the move
     /// there.
-    pub(super) fn note_where_it_led(
+    pub(super) fn note_destination(
         &mut self,
         level: &Level<'_>,
-        way: MoveId,
-        trial: &Trial,
+        way: ReachabilityId,
+        prediction: &MovePrediction,
         is_wanted: impl Fn(PlaceId) -> bool,
-    ) -> Option<Found> {
-        let (&mv, ended) = self.planner.moves.get(way).zip(trial.ended())?;
+    ) -> Option<FoundReachability> {
+        let (&reach, ended) = self
+            .planner
+            .reachabilities
+            .get(way)
+            .zip(prediction.ended())?;
         let after = Level {
-            world: trial.world(),
+            world: prediction.world(),
             ..*level
         };
-        while self.note_news_of_things(&after, &ended.motion) {}
-        let to = after.scene(&self.things).place_at(ended.at)?;
-        if to == mv.from {
+        while self.note_new_rests(&after, &ended.motion) {}
+        let to = after.scene(&self.entities).place_at(ended.position)?;
+        if to == reach.from {
             return None;
         }
-        let known = self.planner.moves.from(mv.from).find(|&way| {
-            let known = self.planner.moves.get(way);
-            known.is_some_and(|known| known.to == to && known.lands == Lands::Elsewhere)
+        let known = self.planner.reachabilities.from(reach.from).find(|&way| {
+            let known = self.planner.reachabilities.get(way);
+            known.is_some_and(|known| known.to == to && known.landing == Landing::Elsewhere)
         });
-        let mv = Move {
+        let reach = Reachability {
             to,
-            lands: Lands::Elsewhere,
-            ..mv
+            landing: Landing::Elsewhere,
+            ..reach
         };
         if let Some(way) = known {
-            let finding = Finding::Way;
-            return Some(Found { way, mv, finding });
+            let finding = Destination::OtherPlace;
+            return Some(FoundReachability {
+                id: way,
+                reachability: reach,
+                destination: finding,
+            });
         }
-        let here = Position {
-            place: mv.from,
-            at: mv.start,
+        let here = Location {
+            place: reach.from,
+            point: reach.start,
         };
-        let scene = level.scene(&self.things);
+        let scene = level.scene(&self.entities);
         let kills = scene.harm(to) == Harm::Kills;
         let has_way = || {
             self.planner
@@ -177,14 +196,14 @@ impl Journey {
                 .contains_key(&to)
         };
         let finding = if is_wanted(to) && !kills && !has_way() {
-            Finding::Wanted
+            Destination::WantedPlace
         } else {
-            Finding::Way
+            Destination::OtherPlace
         };
-        Some(Found {
-            way: self.planner.moves.add(mv),
-            mv,
-            finding,
+        Some(FoundReachability {
+            id: self.planner.reachabilities.add(reach),
+            reachability: reach,
+            destination: finding,
         })
     }
 }

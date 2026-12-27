@@ -6,7 +6,7 @@
 
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
-use qs_nav::{Goal as To, Level, Navigator, Reach, Step};
+use qs_nav::{Goal as To, Level, Navigator, Step, WeaponRange};
 use qs_sim::collision::Collision;
 use qs_sim::{
     Body, ClientId, EdictNumber, GameBody, PLAYER_FEET, STEP_HEIGHT, Skill, UserCmd, World,
@@ -149,7 +149,7 @@ impl<'a> View<'a> {
         level: Level<'_>,
     ) -> Step {
         let best = weapons.best(self.me);
-        navigator.set_reach(best.map_or(Reach::Ranged, |weapon| weapon.reach));
+        navigator.set_weapon_range(best.map_or(WeaponRange::Ranged, |weapon| weapon.reach));
         navigator.step(level, to)
     }
 
@@ -210,8 +210,8 @@ impl Purpose {
     /// Where one goes that has nothing better to do.
     const fn looks_for(self) -> To {
         match self {
-            Self::Play => To::Anywhere,
-            Self::SeeAll => To::Everywhere,
+            Self::Play => To::Explore,
+            Self::SeeAll => To::ExploreEverything,
             Self::Leave => To::Exit,
         }
     }
@@ -465,7 +465,7 @@ impl Mind {
     /// game may have changed since (AGPLAY-4.33).
     pub fn tries_again(&mut self, level: Level<'_>) {
         if let Some(mut navigator) = self.takes_navigator(level) {
-            navigator.tries_again();
+            navigator.retry_failed();
             self.navigator = Some(navigator);
         }
     }
@@ -474,14 +474,14 @@ impl Mind {
     /// for the foes that it meets (AGPLAY-4.33).
     pub fn goes(&mut self, view: &View<'_>, weapons: &Weapons, level: Level<'_>, to: To) -> Step {
         let Some(mut navigator) = self.takes_navigator(level) else {
-            return Step::NoWay;
+            return Step::NoRoute;
         };
         let step = view.steps(weapons, &mut navigator, to, level);
         let target = view.target(&navigator);
         self.navigator = Some(navigator);
         match (step, target) {
-            (Step::Go(going), Some(target)) => {
-                Step::Go(self.fight.shoots_at(view, weapons, going, target))
+            (Step::Move(going), Some(target)) => {
+                Step::Move(self.fight.shoots_at(view, weapons, going, target))
             }
             (step, _) => step,
         }
@@ -491,7 +491,7 @@ impl Mind {
     /// knows, or the nearest to `me` when it knows a way to none; `None` of no points.
     pub fn nearest(&mut self, level: Level<'_>, me: Vec3, points: &[Vec3]) -> Option<Vec3> {
         let mut navigator = self.takes_navigator(level)?;
-        let ways = navigator.ways_to(level, points);
+        let ways = navigator.route_lengths(level, points);
         self.navigator = Some(navigator);
         let ways = points.iter().zip(ways);
         let soonest = ways
@@ -515,7 +515,7 @@ impl Mind {
         self.has_no_way_on = false;
         self.dies();
         if let Some(navigator) = &mut self.navigator {
-            navigator.dies();
+            navigator.note_death();
         }
     }
 
@@ -541,13 +541,14 @@ impl Mind {
         level: Level<'_>,
     ) -> UserCmd {
         if view.me.deadflag != 0.0 {
-            navigator.dies();
+            navigator.note_death();
             return self.respawn(view.me);
         }
         self.pressed = false;
         let step = view.steps(weapons, navigator, to, level);
-        let is_at_a_loss =
-            self.purpose != Purpose::Play && to == self.purpose.looks_for() && step == Step::NoWay;
+        let is_at_a_loss = self.purpose != Purpose::Play
+            && to == self.purpose.looks_for()
+            && step == Step::NoRoute;
         let goes_back = is_at_a_loss && self.goes_back(view, weapons, navigator, level);
         self.has_no_way_on = is_at_a_loss && !goes_back;
         let still = UserCmd {
@@ -557,15 +558,15 @@ impl Mind {
         if self.has_no_way_on {
             // The `kill` that this asks for has it begin again at once, with no death that it sees.
             self.dies();
-            navigator.dies();
+            navigator.note_death();
             return still;
         }
         let going = match step {
-            Step::Go(going) => {
+            Step::Move(going) => {
                 self.hunt.moves();
                 going
             }
-            Step::Arrived | Step::NoWay => {
+            Step::Arrived | Step::NoRoute => {
                 if goes_back {
                     still
                 } else {
@@ -628,14 +629,14 @@ impl Mind {
         // A foe that it saw only from the air has the one way.
         let in_sight = quarries.iter().map(|foe| foe.seen_from.unwrap_or(foe.at));
         let in_sight: Vec<Vec3> = in_sight.collect();
-        let ways = navigator.ways_to(level, &there).into_iter();
-        let ways = ways.zip(navigator.ways_to(level, &in_sight));
+        let ways = navigator.route_lengths(level, &there).into_iter();
+        let ways = ways.zip(navigator.route_lengths(level, &in_sight));
         // From where it saw the foe it can only shoot at it.
         let weapon = weapons.against_foes(view.me, self.purpose.keeps());
         let shoots = weapon.map_or_else(
             // One that the table does not have may strike from afar; with none it cannot.
             || float_to_int(view.me.weapon) != 0 && weapons.in_hand(view.me).is_none(),
-            |weapon| weapon.reach == Reach::Ranged,
+            |weapon| weapon.reach == WeaponRange::Ranged,
         );
         let quarries = quarries.into_iter().zip(ways);
         let quarries =
@@ -654,7 +655,7 @@ impl Mind {
         }
         let has_slain = self.hunt.has_slain();
         if has_slain {
-            navigator.tries_again();
+            navigator.retry_failed();
         }
         has_slain
     }
@@ -799,9 +800,9 @@ impl Mind {
             self.is_done = false;
         }
         match self.goal {
-            Goal::Item(n) => find(n).map_or(To::Anywhere, |item| To::Place(taken_from(item))),
-            Goal::Friend(n) => find(n).map_or(To::Anywhere, |body| To::Place(standing(body))),
-            Goal::Foe(n) => find(n).map_or(To::Anywhere, |foe| To::Place(self.place_of(foe))),
+            Goal::Item(n) => find(n).map_or(To::Explore, |item| To::Place(taken_from(item))),
+            Goal::Friend(n) => find(n).map_or(To::Explore, |body| To::Place(standing(body))),
+            Goal::Foe(n) => find(n).map_or(To::Explore, |foe| To::Place(self.place_of(foe))),
             Goal::LookAbout => self.purpose.looks_for(),
             Goal::Wander(at) => To::Place(at),
         }
@@ -881,7 +882,7 @@ impl Ways<'_> {
     /// How long the bot's way to each of `points` is, `None` for one it knows no way to.
     fn to(&mut self, points: &[Vec3]) -> Vec<Option<f32>> {
         match self {
-            Self::Known(level, navigator) => navigator.ways_to(*level, points),
+            Self::Known(level, navigator) => navigator.route_lengths(*level, points),
             #[cfg(test)]
             Self::Long(long) => points.iter().map(|&point| long(point)).collect(),
         }

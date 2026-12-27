@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Diagnostic, DiagnosticKind};
 use qs_map_gen::{Classes, Level, PassageForm, Request, RoomMade, Roster, Size};
-use qs_nav::{Areas, Move};
+use qs_nav::{Areas, Reachability};
 use qs_sim::Motion;
 use qs_sim::collision::{Hull, HullSet};
 use qs_units::{DVec3, Vec3};
@@ -254,7 +254,7 @@ fn check_all(seeds: std::ops::Range<u64>, textures: &[&str]) {
 /// The floors of a level and the moves between them, as a bot has them.
 struct Floors {
     areas: Areas,
-    moves: Vec<Move>,
+    moves: Vec<Reachability>,
 }
 
 impl Floors {
@@ -264,7 +264,7 @@ impl Floors {
             .unwrap();
         let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
         let areas = Areas::of(&bsp).unwrap();
-        let moves = areas.moves(&Motion::DECLARED);
+        let moves = areas.reachabilities(&Motion::DECLARED);
         Self { areas, moves }
     }
 

@@ -411,7 +411,7 @@ impl Lattice {
             self.around(from)
                 .filter_map(move |(_, to)| Some((from, to?)))
         });
-        let made = areas.moves(&Motion::DECLARED);
+        let made = areas.reachabilities(&Motion::DECLARED);
         let made = made.iter().filter_map(|made| {
             Some((nearest(made.from, made.start)?, nearest(made.to, made.end)?))
         });

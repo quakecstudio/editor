@@ -11,7 +11,14 @@
 use std::path::{Path, PathBuf};
 
 /// The parts, the lowest first.
-const PARTS: [&str; 6] = ["areas", "moving", "moves", "motion", "route", "explore"];
+const PARTS: [&str; 6] = [
+    "areas",
+    "moving",
+    "reachability",
+    "motion",
+    "route",
+    "explore",
+];
 /// How the crate's code names one of its parts.
 const FROM_CRATE: &str = "crate::";
 
@@ -73,8 +80,8 @@ fn a_part_uses_only_those_before_it() {
 
 #[test]
 fn a_higher_part_is_found_wherever_it_is_named() {
-    let moves = part("moves").unwrap();
+    let moves = part("reachability").unwrap();
     let source = "use crate::areas::PlaceId;\nuse crate::route::planner::Planner;\n\
-                  let me = crate::motion::player::Player::of(crate::moves::X);";
+                  let me = crate::motion::player::Player::of(crate::reachability::X);";
     assert_eq!(higher_parts(moves, source), [(2, "route"), (3, "motion")]);
 }

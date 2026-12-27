@@ -18,25 +18,25 @@ const LIQUIDS: core::ops::RangeInclusive<i32> = CONTENTS_LAVA..=-3;
 const CONTENTS_LAVA: i32 = -5;
 const CONTENTS_SLIME: i32 = -4;
 /// The side of the cubes that a liquid has a place in each of.
-const CUBE: f32 = 48.0;
+const WATER_CUBE_SIZE: f32 = 48.0;
 /// The way from a cube to the next along each axis.
-const NEXT: [Vec3; 3] = [
-    Vec3::new(CUBE, 0.0, 0.0),
-    Vec3::new(0.0, CUBE, 0.0),
-    Vec3::new(0.0, 0.0, CUBE),
+const AXIS_STEPS: [Vec3; 3] = [
+    Vec3::new(WATER_CUBE_SIZE, 0.0, 0.0),
+    Vec3::new(0.0, WATER_CUBE_SIZE, 0.0),
+    Vec3::new(0.0, 0.0, WATER_CUBE_SIZE),
 ];
 /// The points of a cube tried for its place, by how far from its middle along each axis.
-const OFFSETS: [f32; 3] = [0.0, -16.0, 16.0];
+const POINT_OFFSETS: [f32; 3] = [0.0, -16.0, 16.0];
 /// The same along the height, closer together, as in a shallow pool a player swims in a thin layer.
-const HEIGHTS: [f32; 7] = [0.0, -8.0, 8.0, -16.0, 16.0, -23.0, 23.0];
+const POINT_HEIGHTS: [f32; 7] = [0.0, -8.0, 8.0, -16.0, 16.0, -23.0, 23.0];
 /// Where a player's feet and its middle are, from its origin: with a liquid 1 over the one and at
 /// the other, it swims (PHYS-8.4).
 const FEET: f32 = -23.0;
 const MIDDLE: f32 = 4.0;
 /// How far apart the points of a way through a liquid are that are looked at.
-pub(crate) const LOOK: f32 = 4.0;
+pub(crate) const LIQUID_SAMPLE_STEP: f32 = 4.0;
 /// The most places of a level's liquids before the map is refused.
-const MOST_WATERS: usize = 200_000;
+const MAX_WATER_PLACES: usize = 200_000;
 
 /// What a liquid does to a player that stands or swims in it (NAV-4.7).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -58,7 +58,7 @@ pub(crate) struct Water {
     contents: Vec<i32>,
     head: i32,
     points: Vec<Vec3>,
-    cubes: HashMap<[i32; 3], Vec<usize>>,
+    points_by_cube: HashMap<[i32; 3], Vec<usize>>,
 }
 
 impl Water {
@@ -70,7 +70,7 @@ impl Water {
             contents: bsp.leafs.iter().map(|leaf| leaf.contents).collect(),
             head: bsp.models.first().map_or(-1, |world| world.headnode[0]),
             points: Vec::new(),
-            cubes: HashMap::new(),
+            points_by_cube: HashMap::new(),
         }
     }
 
@@ -108,7 +108,7 @@ impl Water {
     /// The places in the cubes round `point`, by their number.
     pub(crate) fn near(&self, point: Vec3) -> impl Iterator<Item = (usize, Vec3)> {
         round(cube(point))
-            .filter_map(|cube| self.cubes.get(&cube))
+            .filter_map(|cube| self.points_by_cube.get(&cube))
             .flatten()
             .filter_map(|&n| Some((n, *self.points.get(n)?)))
     }
@@ -116,11 +116,11 @@ impl Water {
     /// Makes `point` a place of the cube that it is in.
     fn add(&mut self, point: Vec3) -> Result<(), NavError> {
         let n = self.points.len();
-        if n >= MOST_WATERS {
+        if n >= MAX_WATER_PLACES {
             return Err(NavError::TooLarge);
         }
         self.points.push(point);
-        self.cubes.entry(cube(point)).or_default().push(n);
+        self.points_by_cube.entry(cube(point)).or_default().push(n);
         Ok(())
     }
 }
@@ -131,7 +131,9 @@ fn cube(point: Vec3) -> [i32; 3] {
         clippy::cast_possible_truncation,
         reason = "a map's coordinates are far inside i32's range"
     )]
-    point.get().map(|part| (part / CUBE).floor() as i32)
+    point
+        .get()
+        .map(|part| (part / WATER_CUBE_SIZE).floor() as i32)
 }
 
 /// The middle of `cube`.
@@ -140,7 +142,7 @@ fn middle_of(cube: [i32; 3]) -> Vec3 {
         clippy::cast_precision_loss,
         reason = "a map's cubes are far inside what a float counts"
     )]
-    let middle = cube.map(|part| (part as f32).mul_add(CUBE, CUBE / 2.0));
+    let middle = cube.map(|part| (part as f32).mul_add(WATER_CUBE_SIZE, WATER_CUBE_SIZE / 2.0));
     Vec3::from_array(middle)
 }
 
@@ -225,7 +227,7 @@ impl Areas {
             if !self.swims(from + way * share) {
                 return false;
             }
-            along += LOOK;
+            along += LIQUID_SAMPLE_STEP;
         }
         self.swims(to)
     }
@@ -254,10 +256,10 @@ impl Areas {
     /// The points of `cube` at which a player swims, of those tried.
     fn swims_in(&self, cube: [i32; 3]) -> impl Iterator<Item = Vec3> {
         let middle = middle_of(cube);
-        OFFSETS
+        POINT_OFFSETS
             .iter()
-            .flat_map(|&x| OFFSETS.iter().map(move |&y| (x, y)))
-            .flat_map(|(x, y)| HEIGHTS.iter().map(move |&z| Vec3::new(x, y, z)))
+            .flat_map(|&x| POINT_OFFSETS.iter().map(move |&y| (x, y)))
+            .flat_map(|(x, y)| POINT_HEIGHTS.iter().map(move |&z| Vec3::new(x, y, z)))
             .map(move |off| middle + off)
             .filter(|&point| self.swims(point))
     }
@@ -268,9 +270,9 @@ impl Areas {
         let water = self.water();
         let mut joins = Vec::new();
         for &start in &water.points {
-            for across in NEXT {
+            for across in AXIS_STEPS {
                 let places = water
-                    .cubes
+                    .points_by_cube
                     .get(&cube(start + across))
                     .and_then(|places| places.first());
                 let Some(&end) = places.and_then(|&n| water.points.get(n)) else {
@@ -310,7 +312,7 @@ impl Areas {
 
     /// Gives `cube` its place, the first of its points at which a player swims.
     fn flood_cube(&mut self, cube: [i32; 3]) -> Result<(), NavError> {
-        if self.water().cubes.contains_key(&cube) {
+        if self.water().points_by_cube.contains_key(&cube) {
             return Ok(());
         }
         let found = self.swims_in(cube).next();

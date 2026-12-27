@@ -6,7 +6,7 @@
 
 use qc_progs::Game;
 use qc_vm::convert::float_to_int;
-use qs_nav::Reach;
+use qs_nav::WeaponRange;
 use qs_sim::spawn::PlayerClass;
 use qs_sim::{Body, GameBody};
 
@@ -165,7 +165,7 @@ pub struct Weapon {
     /// What it does fired in water (BOT-6.3).
     pub water: Water,
     /// How far it strikes (BOT-6.4).
-    pub reach: Reach,
+    pub reach: WeaponRange,
     /// How far from where its shot strikes that harms, its holder too; 0 when it does not burst
     /// (BOT-6.6).
     pub blast: f32,
@@ -232,24 +232,29 @@ const H2_VALUE_4: f32 = 100.0;
 /// the Tome of Power (BOT-10.3), and how far its second weapon strikes: the Paladin's vorpal
 /// sword is a blade, `vorpal_normal_fire` calling `vorpal_melee` (BOT-6.4).
 /// Last is how far the shots of its third weapon burst (BOT-6.6).
-const H2_CLASSES: [(PlayerClass, [f32; 3], Reach, f32); 4] = [
-    (PlayerClass::PALADIN, [2.0, 2.0, 0.0], Reach::Melee, 0.0),
+const H2_CLASSES: [(PlayerClass, [f32; 3], WeaponRange, f32); 4] = [
+    (
+        PlayerClass::PALADIN,
+        [2.0, 2.0, 0.0],
+        WeaponRange::Melee,
+        0.0,
+    ),
     (
         PlayerClass::CRUSADER,
         [2.0, 8.0, 1.0],
-        Reach::Ranged,
+        WeaponRange::Ranged,
         H2_BLAST,
     ),
     (
         PlayerClass::NECROMANCER,
         [8.0, 1.0, 2.0],
-        Reach::Ranged,
+        WeaponRange::Ranged,
         0.0,
     ),
     (
         PlayerClass::ASSASSIN,
         [1.0, 3.0, 3.0],
-        Reach::Ranged,
+        WeaponRange::Ranged,
         H2_BLAST,
     ),
 ];
@@ -257,7 +262,7 @@ const H2_CLASSES: [(PlayerClass, [f32; 3], Reach, f32); 4] = [
 /// One weapon of id's table: its bit, impulse, ammunition, the least it fires with
 /// (`W_ChangeWeapon`'s `am` checks), its pickup, its value as a goal, and what it does in
 /// water.
-type IdWeapon = (u32, u8, Ammo, f32, &'static str, f32, Water, Reach);
+type IdWeapon = (u32, u8, Ammo, f32, &'static str, f32, Water, WeaponRange);
 
 /// `W_ChangeWeapon`'s impulses (`weapons.qc`).
 const IMPULSE_AXE: u8 = 1;
@@ -279,7 +284,7 @@ const ID_WEAPONS: [IdWeapon; 8] = [
         "weapon_rocketlauncher",
         100.0,
         Water::Fires,
-        Reach::Ranged,
+        WeaponRange::Ranged,
     ),
     (
         IT_LIGHTNING,
@@ -289,7 +294,7 @@ const ID_WEAPONS: [IdWeapon; 8] = [
         "weapon_lightning",
         90.0,
         Water::Discharges,
-        Reach::Ranged,
+        WeaponRange::Ranged,
     ),
     (
         IT_SUPER_NAILGUN,
@@ -299,7 +304,7 @@ const ID_WEAPONS: [IdWeapon; 8] = [
         "weapon_supernailgun",
         70.0,
         Water::Fires,
-        Reach::Ranged,
+        WeaponRange::Ranged,
     ),
     (
         IT_GRENADE_LAUNCHER,
@@ -309,7 +314,7 @@ const ID_WEAPONS: [IdWeapon; 8] = [
         "weapon_grenadelauncher",
         60.0,
         Water::Fires,
-        Reach::Ranged,
+        WeaponRange::Ranged,
     ),
     (
         IT_SUPER_SHOTGUN,
@@ -319,7 +324,7 @@ const ID_WEAPONS: [IdWeapon; 8] = [
         "weapon_supershotgun",
         50.0,
         Water::Fires,
-        Reach::Ranged,
+        WeaponRange::Ranged,
     ),
     (
         IT_NAILGUN,
@@ -329,7 +334,7 @@ const ID_WEAPONS: [IdWeapon; 8] = [
         "weapon_nailgun",
         40.0,
         Water::Fires,
-        Reach::Ranged,
+        WeaponRange::Ranged,
     ),
     (
         IT_SHOTGUN,
@@ -339,7 +344,7 @@ const ID_WEAPONS: [IdWeapon; 8] = [
         "",
         0.0,
         Water::Fires,
-        Reach::Ranged,
+        WeaponRange::Ranged,
     ),
     (
         IT_AXE,
@@ -349,7 +354,7 @@ const ID_WEAPONS: [IdWeapon; 8] = [
         "",
         0.0,
         Water::Fires,
-        Reach::Melee,
+        WeaponRange::Melee,
     ),
 ];
 
@@ -454,7 +459,7 @@ impl Weapons {
                     fourth,
                     H2_PICKUPS_4,
                     H2_VALUE_4,
-                    Reach::Ranged,
+                    WeaponRange::Ranged,
                 ),
                 (
                     H2_WEAPON3,
@@ -463,7 +468,7 @@ impl Weapons {
                     third,
                     H2_PICKUPS_3,
                     H2_VALUE_3,
-                    Reach::Ranged,
+                    WeaponRange::Ranged,
                 ),
                 (
                     H2_WEAPON2,
@@ -482,7 +487,7 @@ impl Weapons {
                     0.0,
                     &[][..],
                     0.0,
-                    Reach::Melee,
+                    WeaponRange::Melee,
                 ),
             ] {
                 weapons.push(Weapon {
@@ -536,7 +541,7 @@ impl Weapons {
         let mut weapons = self.0.iter();
         weapons
             .find(|weapon| {
-                weapon.ready(body) && weapon.reach == Reach::Ranged && weapon.blast < far
+                weapon.ready(body) && weapon.reach == WeaponRange::Ranged && weapon.blast < far
             })
             .or_else(|| self.best(body))
     }
