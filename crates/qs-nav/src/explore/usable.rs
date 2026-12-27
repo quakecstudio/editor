@@ -154,7 +154,7 @@ pub(crate) struct Usable {
     /// Where it goes to strike it, when it is shot at.
     pub(crate) beside: BTreeMap<PlaceId, Vec3>,
     /// How many of the rests of things that move have been looked at for such a point.
-    pub(crate) stops_seen: usize,
+    pub(crate) rests_seen: usize,
     pub(crate) tried: Tried,
     /// Whether it did something when it was tried.
     pub(crate) has_worked: bool,
@@ -187,7 +187,7 @@ impl Usable {
             bounds,
             from: BTreeMap::new(),
             beside: BTreeMap::new(),
-            stops_seen: 0,
+            rests_seen: 0,
             tried: Tried::No,
             has_worked: false,
             keys: 0,
@@ -385,9 +385,9 @@ impl Usable {
     pub(crate) fn touched_on(&mut self, areas: &Areas, things: &MovingThings, edict: EdictNumber) {
         for ground in things
             .grounds(areas, edict, self.bounds)
-            .skip(self.stops_seen)
+            .skip(self.rests_seen)
         {
-            self.stops_seen = self.stops_seen.saturating_add(1);
+            self.rests_seen = self.rests_seen.saturating_add(1);
             if let Some(ground) = ground {
                 self.used_on(&ground);
             }

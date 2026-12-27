@@ -40,7 +40,7 @@ pub(crate) enum Finding {
 impl Journey {
     /// Begins to try `made`, a move from the player's place that leads no one knows where, to find
     /// out (NAV-4.5).
-    pub(crate) fn finds_out(&mut self, level: &Level<'_>, mv: Move) {
+    pub(crate) fn begin_to_find_out(&mut self, level: &Level<'_>, mv: Move) {
         let way = self.planner.moves.add(mv);
         let attempt = Attempt::from_floor(mv);
         let scene = level.scene(&self.things);
@@ -49,7 +49,7 @@ impl Journey {
     }
 
     /// Does not make the move that it has tried last.
-    pub(crate) fn stays(&mut self) {
+    pub(crate) fn drop_trial(&mut self) {
         self.trial = None;
     }
 
@@ -61,7 +61,7 @@ impl Journey {
 
     /// Goes where `entered` was found to lead, by the move that the player learnt then (NAV-6.7);
     /// false when it has not found that out from there.
-    pub(crate) fn enters(&mut self, level: &Level<'_>, entered: &Move) -> bool {
+    pub(crate) fn try_known_way_in(&mut self, level: &Level<'_>, entered: &Move) -> bool {
         let mut ways = self.planner.moves.from(entered.from);
         let known = ways.find_map(|way| {
             let mv = *self.planner.moves.get(way)?;
@@ -83,12 +83,12 @@ impl Journey {
 
     /// Goes on finding out where that move leads: `None` until it is over, and then whether it
     /// leads to another place. The player goes in at once where it leads to one that `is_wanted`.
-    pub(crate) fn found_out(
+    pub(crate) fn find_out(
         &mut self,
         level: &Level<'_>,
         is_wanted: impl Fn(PlaceId) -> bool,
     ) -> Option<Finding> {
-        self.goes_on_trying(level);
+        self.go_on_trying(level);
         if self
             .trial
             .as_ref()
@@ -118,7 +118,7 @@ impl Journey {
         let Some((Some(way), mut trial)) = self.trial.take() else {
             return Some(Finding::Nothing);
         };
-        let Some(found) = self.finds(level, way, &trial, is_wanted) else {
+        let Some(found) = self.note_where_it_led(level, way, &trial, is_wanted) else {
             return Some(if trial.is_sent {
                 Finding::Way
             } else {
@@ -135,7 +135,7 @@ impl Journey {
     /// Learns where the move `way` leads when its trial ended in another place than it was to: up
     /// on a lift that the player did not know, or past a teleporter (NAV-4.5). Gives the move
     /// there.
-    pub(super) fn finds(
+    pub(super) fn note_where_it_led(
         &mut self,
         level: &Level<'_>,
         way: MoveId,
@@ -147,7 +147,7 @@ impl Journey {
             world: trial.world(),
             ..*level
         };
-        while self.sees_news(&after, &ended.motion) {}
+        while self.note_news_of_things(&after, &ended.motion) {}
         let to = after.scene(&self.things).place_at(ended.at)?;
         if to == mv.from {
             return None;

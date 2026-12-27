@@ -259,7 +259,7 @@ impl Causes {
     ) {
         let now = level.world.time();
         // What it kept the player from may be open for a while now.
-        journey.lets_by(thing, now);
+        journey.note_set_off(thing, now);
         let before = self.set_off.get(&thing).map(|set_off| set_off.last);
         let went_home = self.is_going_home(level, journey, thing).then_some(now);
         let set_off = SetOff {
@@ -305,7 +305,7 @@ impl Causes {
                 continue;
             };
             if !self.moved_by.contains_key(&thing) {
-                journey.may_pass(thing);
+                journey.note_movable(thing);
             }
             let undone = self.moved_by.entry(thing).or_default().note_moved(used, at);
             if let Some(other) = undone.and_then(|other| usables.by_edict.get_mut(&other))
@@ -314,7 +314,7 @@ impl Causes {
             {
                 other.tried = Tried::Again;
             }
-            journey.moved_by_use(thing, at);
+            journey.note_moved_by_use(thing, at);
         }
     }
 

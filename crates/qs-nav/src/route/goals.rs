@@ -54,7 +54,7 @@ impl Goals {
 
     /// The player goes for `place` at `now`. It leaves alone what it went for before. `None` is
     /// what comes before all that it sets out for: it still goes for the same afterwards.
-    pub(crate) fn goes_for(&mut self, place: Option<PlaceId>, now: f64) -> Pursuit {
+    pub(crate) fn set_out_for(&mut self, place: Option<PlaceId>, now: f64) -> Pursuit {
         let Some(place) = place else {
             return Pursuit::GoesOn;
         };
@@ -64,11 +64,11 @@ impl Goals {
                 if now - set_out.since <= GOES_FOR * f64::from(times).exp2() {
                     return Pursuit::GoesOn;
                 }
-                self.leaves(now);
+                self.leave(now);
                 Pursuit::LeftOff
             }
             Some(_) | None => {
-                self.leaves(now);
+                self.leave(now);
                 self.now = Some(SetOut { place, since: now });
                 Pursuit::GoesOn
             }
@@ -77,7 +77,7 @@ impl Goals {
 
     /// The player goes no more for the place that it had set out for, and leaves it alone from
     /// `now`.
-    fn leaves(&mut self, now: f64) {
+    fn leave(&mut self, now: f64) {
         let Some(set_out) = self.now.take() else {
             return;
         };
@@ -87,12 +87,12 @@ impl Goals {
     }
 
     /// The player has seen something new to go to `places` for.
-    pub(crate) fn has_more_at(&mut self, places: &[PlaceId]) {
+    pub(crate) fn note_new_at(&mut self, places: &[PlaceId]) {
         self.avoided.retain(|place, _| !places.contains(place));
     }
 
     /// The player has died, and has set out for nothing.
-    pub(crate) const fn forgets(&mut self) {
+    pub(crate) const fn note_death(&mut self) {
         self.now = None;
     }
 
@@ -118,16 +118,16 @@ mod tests {
     fn a_place_set_out_for_is_left_alone_for_longer_each_time() {
         let [here, there] = [1, 2].map(|n| PlaceId::numbered(n).unwrap());
         let mut goals = Goals::default();
-        assert_eq!(goals.goes_for(Some(there), 1.0), Pursuit::GoesOn);
+        assert_eq!(goals.set_out_for(Some(there), 1.0), Pursuit::GoesOn);
         assert!(!goals.avoids(there, 1.0));
-        goals.goes_for(Some(here), 10.0);
+        goals.set_out_for(Some(here), 10.0);
         assert_eq!(goals.place(), Some(here));
         assert!(goals.avoids(there, 39.0) && !goals.avoids(there, 40.0));
         assert!(!goals.avoids(here, 10.0));
-        goals.goes_for(Some(there), 50.0);
-        goals.goes_for(Some(here), 60.0);
+        goals.set_out_for(Some(there), 50.0);
+        goals.set_out_for(Some(here), 60.0);
         assert!(goals.avoids(there, 119.0) && !goals.avoids(there, 120.0));
-        goals.has_more_at(&[there]);
+        goals.note_new_at(&[there]);
         assert!(!goals.avoids(there, 61.0), "something new is there");
     }
 
@@ -137,8 +137,8 @@ mod tests {
     fn what_comes_first_does_not_put_off_a_goal() {
         let there = PlaceId::numbered(2).unwrap();
         let mut goals = Goals::default();
-        goals.goes_for(Some(there), 1.0);
-        assert_eq!(goals.goes_for(None, 5.0), Pursuit::GoesOn);
+        goals.set_out_for(Some(there), 1.0);
+        assert_eq!(goals.set_out_for(None, 5.0), Pursuit::GoesOn);
         assert_eq!(goals.place(), Some(there));
         assert!(!goals.avoids(there, 6.0));
     }
@@ -148,15 +148,15 @@ mod tests {
     fn a_player_leaves_off_what_it_does_not_reach() {
         let there = PlaceId::numbered(2).unwrap();
         let mut goals = Goals::default();
-        goals.goes_for(Some(there), 1.0);
-        assert_eq!(goals.goes_for(Some(there), 61.0), Pursuit::GoesOn);
-        assert_eq!(goals.goes_for(Some(there), 61.5), Pursuit::LeftOff);
+        goals.set_out_for(Some(there), 1.0);
+        assert_eq!(goals.set_out_for(Some(there), 61.0), Pursuit::GoesOn);
+        assert_eq!(goals.set_out_for(Some(there), 61.5), Pursuit::LeftOff);
         assert!(goals.place().is_none() && goals.avoids(there, 62.0));
-        goals.goes_for(Some(there), 100.0);
-        assert_eq!(goals.goes_for(Some(there), 220.0), Pursuit::GoesOn);
-        assert_eq!(goals.goes_for(Some(there), 220.5), Pursuit::LeftOff);
-        goals.goes_for(Some(there), 300.0);
-        goals.forgets();
+        goals.set_out_for(Some(there), 100.0);
+        assert_eq!(goals.set_out_for(Some(there), 220.0), Pursuit::GoesOn);
+        assert_eq!(goals.set_out_for(Some(there), 220.5), Pursuit::LeftOff);
+        goals.set_out_for(Some(there), 300.0);
+        goals.note_death();
         assert!(goals.place().is_none());
     }
 }

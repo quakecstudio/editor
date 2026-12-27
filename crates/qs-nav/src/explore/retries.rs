@@ -80,7 +80,7 @@ impl Retries {
             return false;
         }
         self.again.clear();
-        let mut any = journey.takes_up();
+        let mut any = journey.take_up_failed();
         for thing in usables.by_edict.values_mut() {
             let is_vain = thing.tried == Tried::Yes && !thing.has_worked;
             if is_vain && !thing.has_moved && thing.what != Use::Take {
@@ -129,7 +129,7 @@ impl Retries {
             // A move kept out of its routes for a time may yet lead on.
             return journey.waits_for_a_way(now);
         }
-        let mut any = journey.takes_up();
+        let mut any = journey.take_up_failed();
         for (&edict, thing) in &mut usables.by_edict {
             let is_worth_it =
                 !matches!(thing.what, Use::Take | Use::Stand) && !thing.from.is_empty();

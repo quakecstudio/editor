@@ -106,8 +106,8 @@ impl Navigator {
                 }
                 return Some(Step::Go(me.stops(&level.map.areas)));
             }
-            if !(thing.has_worked && self.journey.enters(level, &entered)) {
-                self.journey.finds_out(level, entered);
+            if !(thing.has_worked && self.journey.try_known_way_in(level, &entered)) {
+                self.journey.begin_to_find_out(level, entered);
             }
             phase = Phase::Uses {
                 until: now + thing.what.lasts(),
@@ -185,7 +185,7 @@ impl Navigator {
         let goes_on = matches!(frame.goal, Goal::Exit | Goal::Everywhere);
         let seen = &self.memory.seen;
         let is_wanted = |to| goes_on && !seen.has_entered(to);
-        let Some(finding) = self.journey.found_out(level, is_wanted) else {
+        let Some(finding) = self.journey.find_out(level, is_wanted) else {
             self.using = Some(Using::Thing(using));
             return Some(me.stops(&level.map.areas));
         };
@@ -193,12 +193,13 @@ impl Navigator {
         let thing = self.memory.usables.by_edict.get_mut(&using.edict)?;
         let entry = thing.entry(finding);
         if entry == Entry::Waits && !using.phase.is_over(level.world.time()) {
-            self.journey.finds_out(level, thing.entered(here, using.at));
+            self.journey
+                .begin_to_find_out(level, thing.entered(here, using.at));
             self.using = Some(Using::Thing(using));
             return Some(me.stops(&level.map.areas));
         }
         if entry != Entry::GoesIn {
-            self.journey.stays();
+            self.journey.drop_trial();
         }
         thing.has_been_tried(finding);
         None

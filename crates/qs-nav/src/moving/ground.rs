@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use qs_units::{Bounds, DVec3, Vec3};
 
 use crate::areas::{Areas, EDGE, OVER, PlaceId, STANDS_OVER, Shape};
-use crate::moving::rests::Stop;
+use crate::moving::rests::Rest;
 
 /// How far to the side of a thing's box a player's origin is as it touches it, and a little more.
 pub(crate) const TOUCHES: f32 = 20.0;
@@ -57,35 +57,35 @@ impl Apart {
 #[derive(Clone, Debug)]
 pub(crate) struct Ground<'a> {
     pub(crate) areas: &'a Areas,
-    stops: Vec<(&'a Stop, &'a Shape)>,
+    rests: Vec<(&'a Rest, &'a Shape)>,
 }
 
 impl<'a> Ground<'a> {
     /// The level `areas` with `rests` in it.
-    pub(crate) fn new(areas: &'a Areas, stops: Vec<&'a Stop>) -> Self {
-        let stops = stops
+    pub(crate) fn new(areas: &'a Areas, rests: Vec<&'a Rest>) -> Self {
+        let rests = rests
             .into_iter()
-            .filter_map(|stop| Some((stop, areas.model(stop.model)?)))
+            .filter_map(|rest| Some((rest, areas.model(rest.model)?)))
             .collect();
-        Self { areas, stops }
+        Self { areas, rests }
     }
 
     /// Whether a player whose origin is at `point` fits there.
     pub(crate) fn fits(&self, point: Vec3) -> bool {
         self.areas.at(point).is_some()
             && !self
-                .stops
+                .rests
                 .iter()
-                .any(|(stop, shape)| self.areas.is_in(shape, stop.origin, point))
+                .any(|(rest, shape)| self.areas.is_in(shape, rest.origin, point))
     }
 
     /// The highest thing at most `most` under `point` that a player falling from there stops on.
-    fn thing_under(&self, point: Vec3, most: f32) -> Option<(f32, &'a Stop)> {
-        self.stops
+    fn thing_under(&self, point: Vec3, most: f32) -> Option<(f32, &'a Rest)> {
+        self.rests
             .iter()
-            .filter_map(|(stop, shape)| {
-                let top = self.areas.top_under(shape, stop.origin, point, most)?;
-                Some((top, *stop))
+            .filter_map(|(rest, shape)| {
+                let top = self.areas.top_under(shape, rest.origin, point, most)?;
+                Some((top, *rest))
             })
             .max_by(|a, b| a.0.total_cmp(&b.0))
     }
@@ -109,7 +109,7 @@ impl<'a> Ground<'a> {
     pub(crate) fn place_at(&self, point: Vec3) -> Option<PlaceId> {
         let world = || self.areas.place_at(point);
         let under = self.thing_under(point, STANDS_OVER);
-        let Some((top, stop)) = under.filter(|_| !self.areas.swims(point)) else {
+        let Some((top, rest)) = under.filter(|_| !self.areas.swims(point)) else {
             return world();
         };
         let lower = self.areas.floor_under(point, STANDS_OVER);
@@ -117,7 +117,7 @@ impl<'a> Ground<'a> {
             return world();
         }
         let at = DVec3::from(point.with_z(top));
-        stop.places()
+        rest.places()
             .map(|(id, floor)| (floor.off(at), id))
             .filter(|&(off, _)| off <= EDGE)
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))

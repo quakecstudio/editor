@@ -109,7 +109,7 @@ pub(crate) struct Failures {
 impl Failures {
     /// The move `way` among `moves` has failed at `now`: the player was stopped at `at`, in
     /// `scene`. The others through what stands across it have failed with it (NAV-4.10).
-    pub(crate) fn stop(
+    pub(crate) fn note_stopped(
         &mut self,
         moves: &KnownMoves,
         scene: &Scene<'_>,
@@ -141,7 +141,7 @@ impl Failures {
                 }
             }
         }
-        self.add((way, mv.to), now, Stopped { from, at, by });
+        self.note_failed((way, mv.to), now, Stopped { from, at, by });
     }
 
     /// Whether something that moves kept the player from making the move `way` the last time.
@@ -152,7 +152,7 @@ impl Failures {
 
     /// The move `way` to `to` has failed: it is kept out of routes, and the place put off
     /// (NAV-4.9).
-    pub(crate) fn add(&mut self, (way, to): (MoveId, PlaceId), now: f64, stop: Stopped) {
+    pub(crate) fn note_failed(&mut self, (way, to): (MoveId, PlaceId), now: f64, stop: Stopped) {
         if !self.made.contains(&way) {
             let times = self.to.entry(to).or_insert(0);
             *times = times.saturating_add(1);
@@ -163,8 +163,8 @@ impl Failures {
     /// The player has made the move `way` by `now`: it has not failed, and may be made again
     /// (NAV-4.8, NAV-4.14). One that is kept out of routes by then has failed as the player set
     /// out, as it goes to and fro by it.
-    pub(crate) fn makes(&mut self, way: MoveId, now: f64) {
-        if self.keep_out(way, now) {
+    pub(crate) fn note_made(&mut self, way: MoveId, now: f64) {
+        if self.is_kept_out(way, now) {
             return;
         }
         self.moves.remove(&way);
@@ -173,7 +173,7 @@ impl Failures {
 
     /// The move `way` has led elsewhere time and again: that it was made once no longer counts
     /// (NAV-4.8).
-    pub(crate) fn strays(&mut self, way: MoveId) {
+    pub(crate) fn note_strayed(&mut self, way: MoveId) {
         self.made.remove(&way);
     }
 
@@ -261,7 +261,7 @@ impl Failures {
 
     /// Has the moves that `thing` stopped before `opened`, and that are not given up, in routes
     /// again.
-    pub(crate) fn lets_by(&mut self, thing: EdictNumber, opened: f64) {
+    pub(crate) fn note_set_off(&mut self, thing: EdictNumber, opened: f64) {
         self.let_in(
             |failed| !failed.is_given_up() && failed.last < opened && failed.is_by(thing),
             opened,
@@ -271,7 +271,7 @@ impl Failures {
     /// Has the moves that `thing` stopped in routes again, those given up too, as the player itself
     /// has set it off at `opened`. One that goes to and fro by itself would have them back for
     /// ever.
-    pub(crate) fn moved_by_use(&mut self, thing: EdictNumber, opened: f64) {
+    pub(crate) fn note_moved_by_use(&mut self, thing: EdictNumber, opened: f64) {
         self.let_in(|failed| failed.last < opened && failed.is_by(thing), opened);
     }
 
@@ -286,7 +286,7 @@ impl Failures {
     }
 
     /// Has all the moves that `thing` stopped in routes again.
-    pub(crate) fn may_pass(&mut self, thing: EdictNumber) {
+    pub(crate) fn note_movable(&mut self, thing: EdictNumber) {
         for (_, failed) in self.moves.extract_if(.., |_, failed| failed.is_by(thing)) {
             self.to.remove(&failed.to);
         }
@@ -318,7 +318,7 @@ impl Failures {
 
     /// What the failed moves to `place` add to the cost of the move `way` there (NAV-4.9), and more
     /// when it was itself given up before (NAV-4.3), in milliseconds.
-    pub(crate) fn puts_off(&self, way: MoveId, place: PlaceId) -> u32 {
+    pub(crate) fn cost_of_failures(&self, way: MoveId, place: PlaceId) -> u32 {
         let failed = self.to.get(&place).copied().unwrap_or(0);
         let given_up = match self.moves.get(&way) {
             Some(failed) if failed.given_up > 0 => GIVEN_UP_COST,
@@ -328,7 +328,7 @@ impl Failures {
     }
 
     /// Whether the move `way` is kept out of routes at `now`.
-    pub(crate) fn keep_out(&self, way: MoveId, now: f64) -> bool {
+    pub(crate) fn is_kept_out(&self, way: MoveId, now: f64) -> bool {
         self.moves
             .get(&way)
             .is_some_and(|failed| failed.until > now)
@@ -351,12 +351,15 @@ mod tests {
         let [there, other] = [1, 2].map(|n| PlaceId::numbered(n).unwrap());
         let mut failures = Failures::default();
         for (way, cost) in [(3, 3000), (4, 6000), (4, 9000)] {
-            failures.add((MoveId::numbered(way), there), 1.0, Stopped::default());
-            assert_eq!(failures.puts_off(MoveId::numbered(way), there), cost);
+            failures.note_failed((MoveId::numbered(way), there), 1.0, Stopped::default());
+            assert_eq!(
+                failures.cost_of_failures(MoveId::numbered(way), there),
+                cost
+            );
         }
-        assert_eq!(failures.puts_off(MoveId::numbered(5), other), 0);
+        assert_eq!(failures.cost_of_failures(MoveId::numbered(5), other), 0);
         failures.take_up();
-        assert_eq!(failures.puts_off(MoveId::numbered(3), there), 9000);
+        assert_eq!(failures.cost_of_failures(MoveId::numbered(3), there), 9000);
     }
 
     // spec NAV-4.14: a move that the player has made is kept out for 6 seconds, then 12, 24 and 48,
@@ -366,17 +369,17 @@ mod tests {
         let there = PlaceId::numbered(1).unwrap();
         let way = MoveId::numbered(3);
         let mut failures = Failures::default();
-        failures.makes(way, 0.0);
+        failures.note_made(way, 0.0);
         for out in [6.0, 12.0, 24.0, 48.0] {
-            failures.add((way, there), 1.0, Stopped::default());
-            assert!(failures.keep_out(way, out) && !failures.keep_out(way, 1.0 + out));
+            failures.note_failed((way, there), 1.0, Stopped::default());
+            assert!(failures.is_kept_out(way, out) && !failures.is_kept_out(way, 1.0 + out));
         }
-        assert_eq!(failures.puts_off(way, there), 0);
+        assert_eq!(failures.cost_of_failures(way, there), 0);
         for _ in 0..TRIES {
-            assert!(!failures.keep_out(way, 100.0));
-            failures.add((way, there), 1.0, Stopped::default());
+            assert!(!failures.is_kept_out(way, 100.0));
+            failures.note_failed((way, there), 1.0, Stopped::default());
         }
-        assert!(failures.keep_out(way, 1000.0));
+        assert!(failures.is_kept_out(way, 1000.0));
     }
 
     // spec NAV-4.3: a move that the player had given up costs a minute more than another to the
@@ -387,10 +390,11 @@ mod tests {
         let [given_up, other] = [3, 4].map(MoveId::numbered);
         let mut failures = Failures::default();
         for _ in 0..TRIES {
-            failures.add((given_up, there), 1.0, Stopped::default());
+            failures.note_failed((given_up, there), 1.0, Stopped::default());
         }
-        assert!(failures.take_up() && !failures.keep_out(given_up, 2.0));
-        let more = failures.puts_off(given_up, there) - failures.puts_off(other, there);
+        assert!(failures.take_up() && !failures.is_kept_out(given_up, 2.0));
+        let more =
+            failures.cost_of_failures(given_up, there) - failures.cost_of_failures(other, there);
         assert_eq!(more, 60_000);
     }
 
@@ -401,7 +405,7 @@ mod tests {
         let [first, second] = [3, 4].map(MoveId::numbered);
         let [there, other] = [1, 2].map(|n| PlaceId::numbered(n).unwrap());
         let fail = |failures: &mut Failures, way, to| {
-            failures.add((way, to), 1.0, Stopped::default());
+            failures.note_failed((way, to), 1.0, Stopped::default());
         };
         let mut failures = Failures::default();
         assert!(!failures.take_up());
@@ -412,13 +416,13 @@ mod tests {
             fail(&mut failures, second, other);
         }
         assert!(failures.take_up());
-        assert!(failures.keep_out(first, 2.0) && !failures.keep_out(second, 2.0));
+        assert!(failures.is_kept_out(first, 2.0) && !failures.is_kept_out(second, 2.0));
         assert!(failures.take_up());
-        assert!(!failures.keep_out(first, 2.0));
+        assert!(!failures.is_kept_out(first, 2.0));
         fail(&mut failures, first, there);
-        assert!(failures.keep_out(first, 1000.0));
+        assert!(failures.is_kept_out(first, 1000.0));
         assert!(failures.take_up());
-        assert!(!failures.keep_out(first, 2.0));
+        assert!(!failures.is_kept_out(first, 2.0));
     }
 
     // spec NAV-4.3: once three moves to a place have failed, another there is given up as it fails
@@ -428,10 +432,10 @@ mod tests {
         let there = PlaceId::numbered(1).unwrap();
         let mut failures = Failures::default();
         for way in [3, 4, 5, 6] {
-            failures.add((MoveId::numbered(way), there), 1.0, Stopped::default());
+            failures.note_failed((MoveId::numbered(way), there), 1.0, Stopped::default());
         }
-        assert!(!failures.keep_out(MoveId::numbered(5), 1.0 + KEPT_OUT));
-        assert!(failures.keep_out(MoveId::numbered(6), 1000.0));
+        assert!(!failures.is_kept_out(MoveId::numbered(5), 1.0 + KEPT_OUT));
+        assert!(failures.is_kept_out(MoveId::numbered(6), 1000.0));
     }
 
     // spec NAV-6.7: a player with nothing else to do makes a move again 6 seconds after that
@@ -441,13 +445,13 @@ mod tests {
         let there = PlaceId::numbered(1).unwrap();
         let way = MoveId::numbered(3);
         let mut failures = Failures::default();
-        failures.makes(way, 0.0);
+        failures.note_made(way, 0.0);
         for _ in 0..4 {
-            failures.add((way, there), 1.0, Stopped::default());
+            failures.note_failed((way, there), 1.0, Stopped::default());
         }
-        assert!(failures.keep_out(way, 40.0));
+        assert!(failures.is_kept_out(way, 40.0));
         assert!(failures.waits_for_one(2.0));
-        assert!(failures.keep_out(way, 6.5) && !failures.keep_out(way, 7.0));
+        assert!(failures.is_kept_out(way, 6.5) && !failures.is_kept_out(way, 7.0));
     }
 
     // spec NAV-6.7: a move is waited for while it is kept out for a time, and no more once it is
@@ -456,19 +460,19 @@ mod tests {
     fn a_move_kept_out_for_a_time_waits_for_one() {
         let mut failures = Failures::default();
         assert!(!failures.waits_for_one(1.0));
-        failures.add(
+        failures.note_failed(
             (MoveId::numbered(3), PlaceId::numbered(1).unwrap()),
             1.0,
             Stopped::default(),
         );
         assert!(failures.waits_for_one(1.0 + KEPT_OUT / 2.0));
         assert!(!failures.waits_for_one(1.0 + KEPT_OUT));
-        failures.add(
+        failures.note_failed(
             (MoveId::numbered(3), PlaceId::numbered(1).unwrap()),
             20.0,
             Stopped::default(),
         );
-        failures.add(
+        failures.note_failed(
             (MoveId::numbered(3), PlaceId::numbered(1).unwrap()),
             40.0,
             Stopped::default(),
@@ -487,8 +491,8 @@ mod tests {
             by: vec![(EdictNumber::new(5), Hindrance::InTheWay)],
             ..Stopped::default()
         };
-        failures.add((stopped, there), 1.0, by_a_thing);
-        failures.add((fell, there), 1.0, Stopped::default());
+        failures.note_failed((stopped, there), 1.0, by_a_thing);
+        failures.note_failed((fell, there), 1.0, Stopped::default());
         assert!(failures.is_by_a_thing(stopped) && !failures.is_by_a_thing(fell));
     }
 
@@ -499,7 +503,7 @@ mod tests {
     fn a_move_is_taken_up_when_what_stopped_it_moves() {
         let mut failures = Failures::default();
         let fail = |failures: &mut Failures, now| {
-            failures.add(
+            failures.note_failed(
                 (MoveId::numbered(3), PlaceId::numbered(1).unwrap()),
                 now,
                 Stopped {
@@ -511,17 +515,17 @@ mod tests {
         for now in [1.0, 20.0, 40.0] {
             fail(&mut failures, now);
         }
-        failures.moved_by_use(EdictNumber::new(5), 30.0);
-        failures.moved_by_use(EdictNumber::new(6), 50.0);
+        failures.note_moved_by_use(EdictNumber::new(5), 30.0);
+        failures.note_moved_by_use(EdictNumber::new(6), 50.0);
         // It set off by itself, as a platform that goes to and fro.
-        failures.lets_by(EdictNumber::new(5), 50.0);
-        failures.may_pass(EdictNumber::new(6));
-        assert!(failures.keep_out(MoveId::numbered(3), 1000.0));
-        failures.moved_by_use(EdictNumber::new(5), 50.0);
-        assert!(!failures.keep_out(MoveId::numbered(3), 50.0));
+        failures.note_set_off(EdictNumber::new(5), 50.0);
+        failures.note_movable(EdictNumber::new(6));
+        assert!(failures.is_kept_out(MoveId::numbered(3), 1000.0));
+        failures.note_moved_by_use(EdictNumber::new(5), 50.0);
+        assert!(!failures.is_kept_out(MoveId::numbered(3), 50.0));
         fail(&mut failures, 51.0);
-        assert!(failures.keep_out(MoveId::numbered(3), 1000.0));
-        failures.may_pass(EdictNumber::new(5));
-        assert!(!failures.keep_out(MoveId::numbered(3), 51.0));
+        assert!(failures.is_kept_out(MoveId::numbered(3), 1000.0));
+        failures.note_movable(EdictNumber::new(5));
+        assert!(!failures.is_kept_out(MoveId::numbered(3), 51.0));
     }
 }

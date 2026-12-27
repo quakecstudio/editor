@@ -31,7 +31,7 @@ const MOST_RESTS: usize = 8;
 
 /// A thing that moves, at one of the places where it was seen at rest (NAV-5.2).
 #[derive(Clone, Debug)]
-pub(crate) struct Stop {
+pub(crate) struct Rest {
     /// The edict of the thing.
     pub(crate) edict: EdictNumber,
     pub(crate) model: usize,
@@ -52,7 +52,7 @@ pub(crate) struct Stop {
     was_there: bool,
 }
 
-impl Stop {
+impl Rest {
     /// Takes in that the thing is at `origin` now, and says whether that is this rest.
     fn sees_at(&mut self, origin: Vec3) -> bool {
         let is_there = (self.origin - origin).length() < AT_REST;
@@ -117,12 +117,12 @@ pub(crate) enum Comes {
 }
 
 /// What a look has shown for the first time, each rest by its position in
-/// [`MovingThings::stops`] (NAV-5.4). A rest with no floors has the same first place as the next, so
+/// [`MovingThings::rests`] (NAV-5.4). A rest with no floors has the same first place as the next, so
 /// that does not name it.
 #[derive(Clone, Debug)]
 pub(crate) struct News {
     /// A rest of a thing.
-    pub(crate) stop: Option<usize>,
+    pub(crate) rest: Option<usize>,
     /// Rests of two things, seen at them together.
     pub(crate) met: Vec<[usize; 2]>,
 }
@@ -130,7 +130,7 @@ pub(crate) struct News {
 /// The things of a level that move, as a player has seen them at rest (NAV-5.2).
 #[derive(Clone, Debug, Default)]
 pub struct MovingThings {
-    pub(crate) stops: Vec<Stop>,
+    pub(crate) rests: Vec<Rest>,
     /// The edicts of the level's brush models that stop a player.
     pub(crate) edicts: Vec<EdictNumber>,
     /// The rests, by their first places, that two things were seen at together, the lower first
@@ -140,39 +140,39 @@ pub struct MovingThings {
 
 impl MovingThings {
     /// The rest that has `place`, `None` for a place of the world.
-    pub(crate) fn of(&self, place: PlaceId) -> Option<&Stop> {
+    pub(crate) fn of(&self, place: PlaceId) -> Option<&Rest> {
         // Most places are the world's, and they are numbered before any of these.
-        if self.stops.first()?.first > place.index() {
+        if self.rests.first()?.first > place.index() {
             return None;
         }
-        self.stops.iter().find(|stop| {
+        self.rests.iter().find(|rest| {
             place
                 .index()
-                .checked_sub(stop.first)
-                .is_some_and(|n| n < stop.floors.len())
+                .checked_sub(rest.first)
+                .is_some_and(|n| n < rest.floors.len())
         })
     }
 
     /// Whether two places are on one thing at one of its rests.
     pub(crate) fn are_on_one(&self, place: PlaceId, other: PlaceId) -> bool {
-        let first = |place| self.of(place).map(|stop| stop.first);
+        let first = |place| self.of(place).map(|rest| rest.first);
         first(place).is_some_and(|there| Some(there) == first(other))
     }
 
     /// Where the thing `edict` was at rest first, before anything moved it, as far as is known.
     pub(crate) fn starts_at(&self, edict: EdictNumber) -> Option<Vec3> {
-        let first = self.stops.iter().find(|stop| stop.edict == edict)?;
+        let first = self.rests.iter().find(|rest| rest.edict == edict)?;
         Some(first.origin)
     }
 
     /// How many rests of the thing `edict` are known.
     fn known(&self, edict: EdictNumber) -> usize {
-        self.stops.iter().filter(|stop| stop.edict == edict).count()
+        self.rests.iter().filter(|rest| rest.edict == edict).count()
     }
 
     /// The thing that `place` is on, by its edict; `None` for a place of the world.
     pub(crate) fn thing(&self, place: PlaceId) -> Option<EdictNumber> {
-        self.of(place).map(|stop| stop.edict)
+        self.of(place).map(|rest| rest.edict)
     }
 
     /// The level with each of the rests in it alone, `None` for those of `edict` itself and those
@@ -183,29 +183,29 @@ impl MovingThings {
         edict: EdictNumber,
         bounds: Bounds,
     ) -> impl Iterator<Item = Option<Ground<'a>>> {
-        self.stops.iter().map(move |stop| {
-            let is_other = stop.edict != edict && stop.is_beside(bounds);
-            is_other.then(|| Ground::new(areas, vec![stop]))
+        self.rests.iter().map(move |rest| {
+            let is_other = rest.edict != edict && rest.is_beside(bounds);
+            is_other.then(|| Ground::new(areas, vec![rest]))
         })
     }
 
     /// The places on things, each with its floor.
     pub(crate) fn places(&self) -> impl Iterator<Item = (PlaceId, &Floor)> {
-        self.stops.iter().flat_map(Stop::places)
+        self.rests.iter().flat_map(Rest::places)
     }
 
     /// The places of the water over things, each with the thing's edict and where a player is on it
     /// (NAV-6.3).
     pub(crate) fn wet(&self) -> impl Iterator<Item = (EdictNumber, PlaceId, Vec3)> {
-        self.stops.iter().flat_map(|stop| {
-            let wet = stop.wet.iter();
-            wet.map(|&(place, at)| (stop.edict, place, at))
+        self.rests.iter().flat_map(|rest| {
+            let wet = rest.wet.iter();
+            wet.map(|&(place, at)| (rest.edict, place, at))
         })
     }
 
     /// The number after the last place's.
     pub(crate) fn end(&self, areas: &Areas) -> usize {
-        self.stops.last().map_or_else(
+        self.rests.last().map_or_else(
             || areas.floors().len().saturating_add(areas.waters().len()),
             |last| last.first.saturating_add(last.floors.len()),
         )
@@ -237,25 +237,25 @@ impl MovingThings {
             };
             let moves = edicts.is_moving(edict);
             let mut is_known = false;
-            for stop in self.stops.iter_mut().filter(|stop| stop.edict == edict) {
-                let is_there = stop.sees_at(entity.origin);
+            for rest in self.rests.iter_mut().filter(|rest| rest.edict == edict) {
+                let is_there = rest.sees_at(entity.origin);
                 is_known |= is_there;
                 let is_at_rest = is_there && !moves;
-                if is_at_rest && !stop.was_there {
-                    come.push(stop.first);
+                if is_at_rest && !rest.was_there {
+                    come.push(rest.first);
                 }
-                stop.was_there = is_at_rest;
+                rest.was_there = is_at_rest;
             }
             if new.is_some() || is_known || self.known(edict) >= MOST_RESTS || moves {
                 continue;
             }
-            let stop = self.seen(areas, shape, edict, model, entity.origin);
-            new = Some(self.stops.len());
-            come.push(stop.first);
-            self.stops.push(stop);
+            let rest = self.seen(areas, shape, edict, model, entity.origin);
+            new = Some(self.rests.len());
+            come.push(rest.first);
+            self.rests.push(rest);
         }
         let met = self.meet(&come);
-        (new.is_some() || !met.is_empty()).then_some(News { stop: new, met })
+        (new.is_some() || !met.is_empty()).then_some(News { rest: new, met })
     }
 
     /// Each of the rests `come`, by their first places, which a thing has just come to, with each of
@@ -263,14 +263,14 @@ impl MovingThings {
     fn meet(&mut self, come: &[usize]) -> Vec<[usize; 2]> {
         let mut met = Vec::new();
         // One thing may lead to another, as the parts of a stair that rises do.
-        let has_come = |stop: &Stop| !stop.floors.is_empty() && come.contains(&stop.first);
-        let stops = || self.stops.iter().enumerate();
-        for (n, stop) in stops().filter(|(_, stop)| has_come(stop)) {
-            for (m, other) in stops().filter(|(_, other)| other.was_there) {
+        let has_come = |rest: &Rest| !rest.floors.is_empty() && come.contains(&rest.first);
+        let rests = || self.rests.iter().enumerate();
+        for (n, rest) in rests().filter(|(_, rest)| has_come(rest)) {
+            for (m, other) in rests().filter(|(_, other)| other.was_there) {
                 let mut near = other.floors.iter().flat_map(|floor| &floor.corners);
-                let two = (stop.first.min(other.first), stop.first.max(other.first));
-                if other.edict != stop.edict
-                    && near.any(|&corner| stop.is_by(corner, NEAR))
+                let two = (rest.first.min(other.first), rest.first.max(other.first));
+                if other.edict != rest.edict
+                    && near.any(|&corner| rest.is_by(corner, NEAR))
                     && self.met.insert(two)
                 {
                     met.push([n, m]);
@@ -288,7 +288,7 @@ impl MovingThings {
         edict: EdictNumber,
         model: usize,
         origin: Vec3,
-    ) -> Stop {
+    ) -> Rest {
         let tops = shape.floors.iter().map(|floor| Floor {
             area: floor.area,
             corners: floor
@@ -317,7 +317,7 @@ impl MovingThings {
             .iter()
             .flat_map(|floor| floor.corners.iter().copied())
             .collect();
-        Stop {
+        Rest {
             edict,
             model,
             origin,
@@ -348,8 +348,8 @@ mod tests {
     use crate::areas::tests::{areas, slab};
 
     /// A thing at a rest, whose floors are the places from `first` on.
-    fn at_rest(first: usize, floors: Vec<Floor>) -> Stop {
-        Stop {
+    fn at_rest(first: usize, floors: Vec<Floor>) -> Rest {
+        Rest {
             edict: EdictNumber::new(8),
             model: 1,
             origin: Vec3::ZERO,
@@ -371,9 +371,9 @@ mod tests {
         let level = areas(vec![slab(-256.0, 0.0, 0.0), slab(0.0, 256.0, 16.0)]);
         let floors: Vec<Floor> = level.floors().iter().take(2).cloned().collect();
         let world = level.floors().len();
-        let stop = |first| at_rest(first, floors.clone());
+        let rest = |first| at_rest(first, floors.clone());
         let things = MovingThings {
-            stops: vec![stop(world), stop(world + 2)],
+            rests: vec![rest(world), rest(world + 2)],
             ..MovingThings::default()
         };
         let place = |n| PlaceId::numbered(n).unwrap();

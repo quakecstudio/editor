@@ -137,15 +137,15 @@ impl Memory {
     /// come to but not where they were first, and not where it has stood already (NAV-6.14).
     fn tops_raised(&self, scene: &Scene<'_>) -> BTreeSet<PlaceId> {
         let now = scene.world.time();
-        let stops = scene.things.stops.iter();
-        stops
-            .filter(|stop| {
-                let is_first_rest = scene.things.starts_at(stop.edict) == Some(stop.origin);
-                stop.comes == Comes::Back
+        let rests = scene.things.rests.iter();
+        rests
+            .filter(|rest| {
+                let is_first_rest = scene.things.starts_at(rest.edict) == Some(rest.origin);
+                rest.comes == Comes::Back
                     && !is_first_rest
-                    && self.causes.is_moved_by_use(stop.edict, now)
+                    && self.causes.is_moved_by_use(rest.edict, now)
             })
-            .flat_map(|stop| stop.places().map(|(place, _)| place))
+            .flat_map(|rest| rest.places().map(|(place, _)| place))
             .filter(|&place| !self.seen.has_entered(place))
             .collect()
     }

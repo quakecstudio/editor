@@ -51,7 +51,7 @@ impl Made {
             return;
         };
         if planner.moves.get(way).map(|mv| mv.to) == place {
-            planner.failed.makes(way, now);
+            planner.failed.note_made(way, now);
             self.strayed.remove(&way);
             return;
         }
@@ -60,8 +60,8 @@ impl Made {
         if *times >= TRIES
             && let Some(mv) = planner.moves.get(way)
         {
-            planner.failed.strays(way);
-            planner.failed.add(
+            planner.failed.note_strayed(way);
+            planner.failed.note_failed(
                 (way, mv.to),
                 now,
                 Stopped {
@@ -85,7 +85,7 @@ impl Made {
         if mv.times > IN_A_ROW {
             self.lately.remove(&way);
             if let Some(mv) = planner.moves.get(way) {
-                planner.failed.add(
+                planner.failed.note_failed(
                     (way, mv.to),
                     now,
                     Stopped {
@@ -138,7 +138,7 @@ mod tests {
                 made.last = Some(MoveId::numbered(0));
                 made.note_arrival(&mut planner, Some(walk().to), Vec3::ZERO, now + 0.5);
                 assert_eq!(
-                    planner.failed.keep_out(MoveId::numbered(0), now),
+                    planner.failed.is_kept_out(MoveId::numbered(0), now),
                     is_out && times == 5
                 );
             }
@@ -166,7 +166,7 @@ mod tests {
             made.last = Some(MoveId::numbered(0));
             made.note_arrival(&mut planner, PlaceId::numbered(comes_to), Vec3::ZERO, now);
             assert_eq!(
-                planner.failed.keep_out(MoveId::numbered(0), now),
+                planner.failed.is_kept_out(MoveId::numbered(0), now),
                 is_out,
                 "{now}"
             );

@@ -160,7 +160,7 @@ impl FloorRun {
         let scene = level.scene(things);
         planner
             .failed
-            .stop(&planner.moves, &scene, (way, run.stopped), now);
+            .note_stopped(&planner.moves, &scene, (way, run.stopped), now);
         true
     }
 }

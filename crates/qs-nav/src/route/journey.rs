@@ -108,8 +108,8 @@ impl Journey {
     }
 
     /// The player has died, and is about to be somewhere else: it leaves off what it was doing.
-    pub(crate) fn dies(&mut self) {
-        self.planner.goals.forgets();
+    pub(crate) fn note_death(&mut self) {
+        self.planner.goals.note_death();
         self.current = None;
         self.made.last = None;
         self.trial = None;
@@ -120,7 +120,7 @@ impl Journey {
     }
 
     /// Has the moves that it gave up in its routes again (NAV-4.3); false when it gave none up.
-    pub(crate) fn takes_up(&mut self) -> bool {
+    pub(crate) fn take_up_failed(&mut self) -> bool {
         self.planner.failed.take_up()
     }
 
@@ -138,25 +138,25 @@ impl Journey {
 
     /// Has the moves that `thing` stopped, and that are not given up, in its routes again, as that
     /// set off at `opened`.
-    pub(crate) fn lets_by(&mut self, thing: EdictNumber, opened: f64) {
-        self.planner.failed.lets_by(thing, opened);
+    pub(crate) fn note_set_off(&mut self, thing: EdictNumber, opened: f64) {
+        self.planner.failed.note_set_off(thing, opened);
     }
 
     /// Has the moves that `thing` stopped in its routes again, given up or not, as the player has
     /// set it off at `opened` by what it used.
-    pub(crate) fn moved_by_use(&mut self, thing: EdictNumber, opened: f64) {
-        self.planner.failed.moved_by_use(thing, opened);
+    pub(crate) fn note_moved_by_use(&mut self, thing: EdictNumber, opened: f64) {
+        self.planner.failed.note_moved_by_use(thing, opened);
     }
 
     /// Has all the moves that `thing` stopped in its routes again, given up or not, as the player
     /// has found out that it moves.
-    pub(crate) fn may_pass(&mut self, thing: EdictNumber) {
-        self.planner.failed.may_pass(thing);
+    pub(crate) fn note_movable(&mut self, thing: EdictNumber) {
+        self.planner.failed.note_movable(thing);
     }
 
     /// Looks where the things of `level` are, and adds the moves that come of what is new to those it
     /// goes by; false when nothing is new (NAV-5.2, NAV-5.4).
-    fn sees_news(&mut self, level: &Level<'_>, motion: &Motion) -> bool {
+    fn note_news_of_things(&mut self, level: &Level<'_>, motion: &Motion) -> bool {
         let areas = &level.map.areas;
         let Some(news) = self.things.look(areas, level.world, level.progs) else {
             return false;
@@ -201,25 +201,25 @@ impl Journey {
         self.left = FRAMES_TRIED;
         if level.world.time() >= self.looks {
             // It looks again in the next frame while it finds something.
-            if !self.sees_news(level, &me.motion) {
+            if !self.note_news_of_things(level, &me.motion) {
                 self.looks = level.world.time() + LOOKS;
             }
         }
     }
 
     /// Has the player make a move that ends the level from now on, or keep out of it.
-    pub(crate) const fn on_level_end(&mut self, level_end: LevelEnd) {
+    pub(crate) const fn set_level_end(&mut self, level_end: LevelEnd) {
         self.level_end = level_end;
     }
 
     /// Has the player go to `stands`, a point and the place of that, from now on.
-    pub(crate) const fn goes_to(&mut self, stands: Option<(PlaceId, Vec3)>) {
+    pub(crate) const fn set_stand(&mut self, stands: Option<(PlaceId, Vec3)>) {
         self.planner.stands = stands;
     }
 
     /// Has the player look where the things that move are at its next step, and not when it is time
     /// to.
-    pub(crate) const fn looks_now(&mut self) {
+    pub(crate) const fn look_now(&mut self) {
         self.looks = 0.0;
     }
 
@@ -237,7 +237,7 @@ impl Journey {
         me: &Player,
         choose: Choose<'_>,
     ) -> Option<UserCmd> {
-        if let Some(command) = self.makes_on(level, me) {
+        if let Some(command) = self.go_on_moving(level, me) {
             self.carrier.note_move();
             self.air = AirSteering::NEW;
             let ahead = self
@@ -249,7 +249,7 @@ impl Journey {
                     world: &ahead,
                     ..*level
                 };
-                self.tries(&from, choose);
+                self.try_moves(&from, choose);
                 if let Some(current) = &mut self.current {
                     current.ahead = Some(ahead);
                 }
@@ -267,20 +267,20 @@ impl Journey {
         };
         if me.carried_by.is_some()
             && self.trial.as_ref().is_some_and(goes_on)
-            && let Some(command) = self.sets_out(level, me)
+            && let Some(command) = self.set_out(level, me)
         {
             return Some(command);
         }
         if let Some(edict) = me.carried_by.filter(|_| ride == Ride::GetsOff) {
-            return Some(self.gets_off(level, me, edict, choose));
+            return Some(self.get_off(level, me, edict, choose));
         }
         // It plans from where it lands, or where it is taken. What it was trying in water goes on:
         // by a wall the game throws it up there and it falls back, again and again.
         if me.carried_by.is_some() || me.is_in_the_air() {
             self.trial.take_if(|(_, trial)| !trial.began_in_water());
-            self.goes_on_trying(level);
-            self.notes_failure(level);
-            return Some(self.comes_down(level, me));
+            self.go_on_trying(level);
+            self.note_failure(level);
+            return Some(self.come_down(level, me));
         }
         // At the top of its way up it hardly moves, and is in the air still.
         if me.on_ground || me.swims {
@@ -292,11 +292,11 @@ impl Journey {
             self.made
                 .note_arrival(&mut self.planner, place, me.at, level.world.time());
         }
-        if !self.tries(level, choose) {
+        if !self.try_moves(level, choose) {
             return None;
         }
         Some(
-            self.sets_out(level, me)
+            self.set_out(level, me)
                 .unwrap_or_else(|| me.stops(&level.map.areas)),
         )
     }
@@ -304,7 +304,7 @@ impl Journey {
     /// The command of a player in the air, or on a thing that moves. One that has been in the air
     /// for longer than a fall takes is held up there, as by a wind: it steers one way after another
     /// (NAV-4.11).
-    fn comes_down(&mut self, level: &Level<'_>, me: &Player) -> UserCmd {
+    fn come_down(&mut self, level: &Level<'_>, me: &Player) -> UserCmd {
         if me.carried_by.is_some() {
             self.air = AirSteering::NEW;
             return me.holds_on();
@@ -316,7 +316,7 @@ impl Journey {
     /// The command of a player that the thing `edict` carries, and has set off with again before
     /// the player could leave it: it tries the moves off the thing from where that is now, and
     /// makes the first that can be made and has a way on (NAV-5.8).
-    fn gets_off(
+    fn get_off(
         &mut self,
         level: &Level<'_>,
         me: &Player,
@@ -348,14 +348,14 @@ impl Journey {
                 })
                 .map(|trial| (None, Box::new(trial)));
         }
-        self.goes_on_trying(level);
-        self.notes_failure(level);
-        self.sets_out(level, me).unwrap_or_else(|| me.holds_on())
+        self.go_on_trying(level);
+        self.note_failure(level);
+        self.set_out(level, me).unwrap_or_else(|| me.holds_on())
     }
 
     /// The command of a player that no route leads on for from where it is but through lava: it
     /// goes that way (NAV-4.7). `None` when another does, or none does.
-    pub(crate) fn breaks_out(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
+    pub(crate) fn go_through_lava(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
         self.advance(level, me, &Planner::way_through_lava)
     }
 
@@ -367,7 +367,7 @@ impl Journey {
 
     /// The command that goes on with the move being made, `None` when there is none, or it is made
     /// or has failed.
-    fn makes_on(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
+    fn go_on_moving(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
         let now = level.world.time();
         let current = self.current.as_mut()?;
         let scene = level.scene(&self.things);
@@ -379,7 +379,7 @@ impl Journey {
                 Some(way) => {
                     self.planner
                         .failed
-                        .stop(&self.planner.moves, &scene, (way, me.at), now)
+                        .note_stopped(&self.planner.moves, &scene, (way, me.at), now)
                 }
                 None => self.lost = self.lost.saturating_add(1),
             }
@@ -392,7 +392,7 @@ impl Journey {
 
     /// Tries the moves that `choose` gives from the player's place in `level` until one can be made
     /// or this frame's share is used up; false when `choose` gives none.
-    fn tries(&mut self, level: &Level<'_>, choose: Choose<'_>) -> bool {
+    fn try_moves(&mut self, level: &Level<'_>, choose: Choose<'_>) -> bool {
         loop {
             if self.trial.is_none() {
                 let scene = level.scene(&self.things);
@@ -415,7 +415,7 @@ impl Journey {
                         self.lost = 0;
                         // It chooses again, with that left alone.
                         let now = level.world.time();
-                        if self.planner.goals.goes_for(sets_out_for, now) == Pursuit::LeftOff {
+                        if self.planner.goals.set_out_for(sets_out_for, now) == Pursuit::LeftOff {
                             continue;
                         }
                         let mv = self.planner.moves.get(way).copied();
@@ -449,8 +449,8 @@ impl Journey {
                 self.lost = 0;
                 return false;
             }
-            self.goes_on_trying(level);
-            let failed = self.notes_failure(level);
+            self.go_on_trying(level);
+            let failed = self.note_failure(level);
             // What it is to do about a thing in its way it knows only in the next frame.
             let is_stopped = failed.is_some_and(|way| self.planner.failed.is_by_a_thing(way));
             if is_stopped || self.trial.is_some() {
@@ -461,7 +461,7 @@ impl Journey {
 
     /// Notes that the trial under way has failed, when it has, and what it found (NAV-4.3,
     /// NAV-4.5). Gives the move that failed.
-    fn notes_failure(&mut self, level: &Level<'_>) -> Option<MoveId> {
+    fn note_failure(&mut self, level: &Level<'_>) -> Option<MoveId> {
         let level_end = self.level_end;
         let failed = self.trial.take_if(|(_, trial)| match trial.outcome {
             Some(Outcome::LevelEnd) => level_end == LevelEnd::KeptOut,
@@ -479,27 +479,30 @@ impl Journey {
         };
         let at = trial.at();
         let scene = after.scene(&self.things);
-        self.planner
-            .failed
-            .stop(&self.planner.moves, &scene, (way, at), level.world.time());
-        self.finds(level, way, &trial, |_| false);
+        self.planner.failed.note_stopped(
+            &self.planner.moves,
+            &scene,
+            (way, at),
+            level.world.time(),
+        );
+        self.note_where_it_led(level, way, &trial, |_| false);
         Some(way)
     }
 
     /// Goes on with the trial under way until it is over or this frame's share is used up.
-    fn goes_on_trying(&mut self, level: &Level<'_>) {
+    fn go_on_trying(&mut self, level: &Level<'_>) {
         let scene = level.scene(&self.things);
         let Some((_, trial)) = &mut self.trial else {
             return;
         };
         while trial.outcome.is_none() && self.left > 0 {
             self.left = self.left.saturating_sub(1);
-            trial.goes_on(&scene);
+            trial.go_on(&scene);
         }
     }
 
     /// Begins to make the move whose trial said that it can be made; `None` while that is not over.
-    fn sets_out(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
+    fn set_out(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
         self.trial.as_ref()?.1.outcome?;
         let (way, trial) = self.trial.take()?;
         // One that is no move of the level's was tried from where the player was.

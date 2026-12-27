@@ -142,7 +142,7 @@ impl Trial {
     /// The whole trial.
     pub(crate) fn whole(mut self, scene: &Scene<'_>) -> Outcome {
         loop {
-            self.goes_on(scene);
+            self.go_on(scene);
             if let Some(outcome) = self.outcome {
                 return outcome;
             }
@@ -150,7 +150,7 @@ impl Trial {
     }
 
     /// Makes one frame more. `scene` is the player's own game, for what it knows.
-    pub(crate) fn goes_on(&mut self, scene: &Scene<'_>) {
+    pub(crate) fn go_on(&mut self, scene: &Scene<'_>) {
         self.outcome = self.frame(scene);
     }
 

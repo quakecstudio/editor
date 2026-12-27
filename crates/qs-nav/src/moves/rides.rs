@@ -12,7 +12,7 @@ use crate::areas::{Areas, PlaceId};
 use crate::moves::proposed::Proposed;
 use crate::moves::{Lands, Move, Travel};
 use crate::moving::ground::Ground;
-use crate::moving::rests::{MovingThings, NEAR, News, Stop};
+use crate::moving::rests::{MovingThings, NEAR, News, Rest};
 use crate::moving::scene::{ON_WAY, Scene};
 
 /// How far across from a thing a floor has a corner that may have an edge as near as that.
@@ -25,11 +25,11 @@ impl MovingThings {
     /// The moves that come of what the player has just `seen` (NAV-5.4).
     pub(crate) fn moves_of(&self, areas: &Areas, motion: &Motion, seen: &News) -> Vec<Move> {
         let mut found = Proposed::default();
-        if let Some((before, [stop, ..])) = seen.stop.and_then(|n| self.stops.split_at_checked(n)) {
-            propose(areas, motion, stop, before, &mut found);
+        if let Some((before, [rest, ..])) = seen.rest.and_then(|n| self.rests.split_at_checked(n)) {
+            propose(areas, motion, rest, before, &mut found);
         }
         for &[one, two] in &seen.met {
-            if let Some((one, two)) = self.stops.get(one).zip(self.stops.get(two)) {
+            if let Some((one, two)) = self.rests.get(one).zip(self.rests.get(two)) {
                 Ground::new(areas, vec![one, two]).moves_between(one, two, motion, &mut found);
             }
         }
@@ -39,16 +39,16 @@ impl MovingThings {
 
 /// Proposes the moves on to `rest` and off it, as the world's are proposed, and the rides from
 /// it and to it, to and from the rests of the same thing that the player saw `before`.
-fn propose(areas: &Areas, motion: &Motion, stop: &Stop, before: &[Stop], found: &mut Proposed) {
-    let alone = Ground::new(areas, vec![stop]);
+fn propose(areas: &Areas, motion: &Motion, rest: &Rest, before: &[Rest], found: &mut Proposed) {
+    let alone = Ground::new(areas, vec![rest]);
     let mut by = Proposed::default();
-    alone.moves_by(stop, motion, &mut by);
+    alone.moves_by(rest, motion, &mut by);
     let by = by.into_moves();
-    alone.jumps_off(stop, &by, found);
+    alone.jumps_off(rest, &by, found);
     for mv in by {
         found.add(mv);
     }
-    for other in before.iter().filter(|other| other.edict == stop.edict) {
+    for other in before.iter().filter(|other| other.edict == rest.edict) {
         let mut rides = |(from, start), (to, end)| {
             found.add(Move {
                 from,
@@ -60,14 +60,14 @@ fn propose(areas: &Areas, motion: &Motion, stop: &Stop, before: &[Stop], found: 
                 lands: Lands::AtEnd,
             });
         };
-        for (here, n) in stop.stands().zip(&stop.numbers) {
+        for (here, n) in rest.stands().zip(&rest.numbers) {
             let at = other.numbers.iter().position(|number| number == n);
             if let Some(there) = at.and_then(|at| other.stands().nth(at)) {
                 rides(here, there);
                 rides(there, here);
             }
         }
-        for (from, to) in [(stop, other), (other, stop)] {
+        for (from, to) in [(rest, other), (other, rest)] {
             for (on_way, there) in from.boards_on_way(areas, to) {
                 rides(on_way, there);
             }
@@ -75,7 +75,7 @@ fn propose(areas: &Areas, motion: &Motion, stop: &Stop, before: &[Stop], found: 
     }
 }
 
-impl Stop {
+impl Rest {
     /// Where a player gets on it as it goes from this rest, at which no player stands on it, to
     /// `to`: the first point of the way of each floor where one is at a place, each with where it
     /// gets off (NAV-5.10).
@@ -103,8 +103,8 @@ impl Stop {
 
 impl Ground<'_> {
     /// Proposes the moves from `rest` to the world, out over the edges of its floors.
-    pub(crate) fn leaves(&self, stop: &Stop, motion: &Motion, found: &mut Proposed) {
-        for (id, floor) in stop.places() {
+    pub(crate) fn leaves(&self, rest: &Rest, motion: &Motion, found: &mut Proposed) {
+        for (id, floor) in rest.places() {
             for edge in self.areas.edges_of(floor) {
                 self.step_out(id, &edge, found);
                 self.leaps(self.areas.landings(), id, &edge, motion, found);
@@ -114,22 +114,22 @@ impl Ground<'_> {
 
     /// Proposes the moves between the world and `rest`, out over the edges of its floors and of the
     /// world's floors near it.
-    pub(crate) fn moves_by(&self, stop: &Stop, motion: &Motion, found: &mut Proposed) {
-        self.leaves(stop, motion, found);
-        let tops = Landings::of(self.areas, stop.places());
+    pub(crate) fn moves_by(&self, rest: &Rest, motion: &Motion, found: &mut Proposed) {
+        self.leaves(rest, motion, found);
+        let tops = Landings::of(self.areas, rest.places());
         let mut near = Proposed::default();
         for (id, floor) in self.areas.named_floors() {
-            if !floor.corners.iter().any(|&corner| stop.is_by(corner, FAR)) {
+            if !floor.corners.iter().any(|&corner| rest.is_by(corner, FAR)) {
                 continue;
             }
             for edge in floor.edges() {
-                if stop.is_by(edge.at, NEAR) {
+                if rest.is_by(edge.at, NEAR) {
                     self.step_out(id, &edge, &mut near);
                     self.leaps(&tops, id, &edge, motion, &mut near);
                 }
             }
         }
-        let is_onto = |mv: &Move| stop.places().any(|(id, _)| id == mv.to || id == mv.from);
+        let is_onto = |mv: &Move| rest.places().any(|(id, _)| id == mv.to || id == mv.from);
         for mv in near.into_moves().into_iter().filter(is_onto) {
             found.add(mv);
         }
@@ -138,11 +138,11 @@ impl Ground<'_> {
     /// Proposes, for each walk off `rest` straight on to another floor, a jump that begins well
     /// before the edge, as the thing may be on its way out from under the player by then
     /// (NAV-5.11).
-    pub(crate) fn jumps_off(&self, stop: &Stop, walks: &[Move], found: &mut Proposed) {
+    pub(crate) fn jumps_off(&self, rest: &Rest, walks: &[Move], found: &mut Proposed) {
         for walk in walks.iter().filter(|mv| mv.travel == Travel::Walk) {
             let (way, _) = (walk.end - walk.start).with_z(0.0).normalize();
             let start = walk.start - way * EARLY;
-            let is_on = |at: PlaceId| stop.places().any(|(place, _)| place == at);
+            let is_on = |at: PlaceId| rest.places().any(|(place, _)| place == at);
             if is_on(walk.from) && !is_on(walk.to) && self.place_at(start) == Some(walk.from) {
                 found.add(Move {
                     travel: Travel::Leap,
@@ -156,8 +156,8 @@ impl Ground<'_> {
     /// Proposes the moves from each of `one` and `two` to the other.
     pub(crate) fn moves_between(
         &self,
-        one: &Stop,
-        two: &Stop,
+        one: &Rest,
+        two: &Rest,
         motion: &Motion,
         found: &mut Proposed,
     ) {

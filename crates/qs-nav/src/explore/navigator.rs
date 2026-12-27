@@ -89,7 +89,7 @@ impl Navigator {
     /// The player has died, and with it what it was doing and the items that it had: it goes for
     /// them again where they still are, and knows the level as before (NAV-6.12).
     pub fn dies(&mut self) {
-        self.journey.dies();
+        self.journey.note_death();
         self.using = None;
         self.memory.note_death();
     }
@@ -107,7 +107,7 @@ impl Navigator {
     pub const fn tries_again(&mut self) {
         self.memory.retries.note_news();
         self.memory.look_now();
-        self.journey.looks_now();
+        self.journey.look_now();
     }
 
     /// The places that a player touches what is in `bounds` from, with a point in each, on the
@@ -230,7 +230,7 @@ impl Navigator {
             level, me, goal, ..
         }: &Frame<'_>,
     ) {
-        self.journey.on_level_end(match goal {
+        self.journey.set_level_end(match goal {
             Goal::Exit => LevelEnd::Taken,
             Goal::Place(_) | Goal::Anywhere | Goal::Everywhere => LevelEnd::KeptOut,
         });
@@ -242,7 +242,7 @@ impl Navigator {
             }
             Goal::Exit | Goal::Anywhere | Goal::Everywhere => None,
         };
-        self.journey.goes_to(stands);
+        self.journey.set_stand(stands);
     }
 
     /// The command that takes the player on to what it chooses to go to, `None` when it is there or
@@ -316,7 +316,7 @@ impl Navigator {
         let points = level.scene(self.journey.things()).points_over(here.place);
         let now = level.world.time();
         let is_hemmed_in = !me.swims && self.memory.retries.is_hemmed_in(&points, now);
-        if let Some(command) = self.journey.breaks_out(level, me) {
+        if let Some(command) = self.journey.go_through_lava(level, me) {
             return Some(Step::Go(command));
         }
         let any = !is_hemmed_in && self.memory.take_up_all(level, &mut self.journey);
@@ -375,6 +375,6 @@ impl Navigator {
     fn look_about(&mut self, level: &Level<'_>, me: &Player) {
         self.journey.look(level, me);
         let new = self.memory.look(level, self.journey.things(), me);
-        self.journey.planner.goals.has_more_at(&new);
+        self.journey.planner.goals.note_new_at(&new);
     }
 }

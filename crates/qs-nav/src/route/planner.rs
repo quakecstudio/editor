@@ -229,7 +229,7 @@ impl Planner {
                 let Some(mv) = self.moves.get(way) else {
                     continue;
                 };
-                if done.contains(&mv.to) || self.failed.keep_out(way, now) {
+                if done.contains(&mv.to) || self.failed.is_kept_out(way, now) {
                     continue;
                 }
                 let is_there = mv.travel == Travel::Ride
@@ -268,7 +268,7 @@ impl Planner {
                     .saturating_add(mv.cost())
                     .saturating_add(waits)
                     .saturating_add(goes_round)
-                    .saturating_add(self.failed.puts_off(way, mv.to))
+                    .saturating_add(self.failed.cost_of_failures(way, mv.to))
                     .saturating_add(hurts)
                     .saturating_add(traps);
                 left.push((Reverse(cost), mv.to, Some(way), first.or(Some(way))));
