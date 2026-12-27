@@ -13,10 +13,12 @@
 //!
 //! It goes through 3 to 7 without what it has set out for lately, and then with that (NAV-6.22).
 //! Before 6 it takes up what did nothing when it tried it, which needs no way anywhere (NAV-6.5).
+//! When all that leads nowhere, a player that looks for the way out goes through the list once more
+//! with the places that trapped it before (NAV-6.23).
 //!
 //! A new kind of thing to go for is a method of [`Search`], at its place in this list.
 //!
-//! Implements NAV-6.2, NAV-6.14, NAV-6.15 and NAV-6.22.
+//! Implements NAV-6.2, NAV-6.14, NAV-6.15, NAV-6.22 and NAV-6.23.
 
 use std::collections::BTreeSet;
 

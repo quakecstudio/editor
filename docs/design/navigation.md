@@ -123,6 +123,7 @@ Find the first of these that fits:
 | what a player does once it is at a thing | `explore/navigator/using.rs` |
 | what set off what | `explore/causes.rs` |
 | which of two things the player goes to first | `explore/choose.rs`, at its place in the list |
+| a kind of place that the player goes into only when it must | `Risk` in `route/planner.rs` |
 | when a player tries again, or gives up | `explore/retries.rs` |
 
 A rule is first a statement in the spec, with what in which level showed the need for it, and then a
