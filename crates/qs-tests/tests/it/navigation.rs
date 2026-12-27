@@ -3923,6 +3923,32 @@ fn a_dead_end_goes_on_past_a_trap() {
     }
 }
 
+// spec NAV-6.23: a player that has only a trap left tries all again for two minutes, before it says that
+// it has no way and so goes back to the foes that it left
+#[test]
+fn a_player_tries_all_again_before_it_goes_into_a_trap() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], -200.0)], None);
+    let [min, max] = [[-60.0, 100.0, 0.0], [-30.0, 127.0, 60.0]];
+    put(&mut map, b"func_dull", min, max);
+    let (world, nav, _) = played(&progs, &compiled(&map));
+    let mut player = Wanderer::new(world, &nav, &progs);
+    player.put(Vec3::new(300.0, 0.0, -176.0));
+    player.is_killed(SHORE);
+    let began = player.world.time();
+    while player.world.time() - began < 300.0 {
+        let (navigator, level) = player.parts();
+        let Step::Move(command) = navigator.step(level, Goal::Exit) else {
+            break;
+        };
+        player.world.set_command(ClientId::FIRST, command);
+        player.frame();
+    }
+    let took = player.world.time() - began;
+    assert!((120.0..200.0).contains(&took), "{took}");
+}
+
 // spec NAV-6.23: a pit that a player has no way out of is a trap once it begins again, unless it had come
 // to another place first
 #[test]

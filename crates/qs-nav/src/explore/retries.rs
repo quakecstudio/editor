@@ -74,8 +74,9 @@ impl Retries {
     /// The player goes into what trapped it before from now on, as it goes to `goal`. One whose
     /// search does so goes through it to a foe too.
     pub(crate) const fn note_enters_traps(&mut self, goal: Goal) {
-        // It has what lies there to try now.
+        // It has what lies there to try now, though it has stood still for long to fight a foe.
         self.stuck_since = None;
+        self.stationary_since = None;
         self.place_trap_policy = TrapPolicy::Enter;
         match goal {
             Goal::Exit | Goal::ExploreEverything => self.search_trap_policy = TrapPolicy::Enter,
@@ -284,6 +285,10 @@ mod tests {
         assert!(!retries.is_confined(&[pocket[0], Vec3::new(100.0, 0.0, 0.0)], 40.5));
         retries.stationary_since = Some((Vec3::ZERO, 20.0));
         assert!(!retries.is_confined(&pocket, 40.5), "it has moved since");
+        retries.stationary_since = Some((Vec3::ZERO, 10.0));
+        // spec NAV-6.23: it may have stood there to fight a foe
+        retries.note_enters_traps(Goal::Exit);
+        assert!(!retries.is_confined(&pocket, 40.5), "it has traps to try");
     }
 
     // spec NAV-6.7: a player goes once into a teleporter that it knows to lead somewhere, and only

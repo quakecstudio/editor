@@ -321,7 +321,7 @@ impl Navigator {
             // It may itself hold up the lift that it is to go by.
             .or_else(|| self.move_out_of_the_way(&frame).map(Step::Move))
             .or_else(|| self.wait_for_route(&frame, here))
-            .or_else(|| self.wait_before_traps(&frame))
+            .or_else(|| self.hurry_into_traps(&frame))
             .or_else(|| self.retry_everything(&frame, here))
             .unwrap_or_else(|| self.give_up(&frame, here))
     }
@@ -459,21 +459,13 @@ impl Navigator {
         matches!(choice, Choice::Follow(_))
     }
 
-    /// A player that has only the places left that trapped it before says that it has no way,
-    /// before it tries all once more: a foe that it left may open one (NAV-6.23, BOT-4.30). It
-    /// waits for a move first that comes back by itself (NAV-6.7).
-    fn wait_before_traps(&mut self, &Frame { level, me, .. }: &Frame<'_>) -> Option<Step> {
-        let only_traps =
-            self.trap_policy(Goal::Exit) == TrapPolicy::Avoid && self.journey.planner.has_traps();
-        only_traps.then(|| {
-            // In lava or slime it does not wait.
-            let is_safe = level.map.areas.harm_at(me.position) == Harm::None;
-            if is_safe && self.journey.has_temporarily_avoided(level.world.time()) {
-                Step::Move(me.brake_command(&level.map.areas))
-            } else {
-                Step::NoRoute
-            }
-        })
+    /// A player in lava or slime that has only the places left that trapped it before says that it
+    /// has no way, to go into them at once: it does not try all once more there first (NAV-6.23).
+    fn hurry_into_traps(&self, &Frame { level, me, .. }: &Frame<'_>) -> Option<Step> {
+        let hurries = level.map.areas.harm_at(me.position) != Harm::None
+            && self.trap_policy(Goal::Exit) == TrapPolicy::Avoid
+            && self.journey.planner.has_traps();
+        hurries.then_some(Step::NoRoute)
     }
 
     /// The player goes through lava when nothing else leads on, or tries all once more (NAV-4.7,
