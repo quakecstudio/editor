@@ -159,6 +159,17 @@ mod tests {
         assert_eq!(main(&root, &Args { check: true }), Ok(false));
     }
 
+    // The descriptions are read in the app, where the sections of our spec mean nothing.
+    #[test]
+    fn no_description_cites_our_spec() {
+        let reference = reference().unwrap();
+        for ours in [
+            "(AGPLAY-", "(BOT-", "(EDICT-", "(L-", "(MAP-", "(P7-", "(PRJ-", "::",
+        ] {
+            assert!(!reference.contains(ours), "{ours}");
+        }
+    }
+
     #[test]
     fn other_arguments_are_a_usage_error() {
         for bad in [&["--write"][..], &["--check", "--check"]] {

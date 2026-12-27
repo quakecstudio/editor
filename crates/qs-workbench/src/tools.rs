@@ -46,10 +46,10 @@ pub struct ProjectSearchParams {
     /// Whether case matters; it does not by default.
     #[serde(default)]
     pub case_sensitive: bool,
-    /// Whether only whole words are found (P4-33).
+    /// Whether to find whole words only.
     #[serde(default)]
     pub whole_word: bool,
-    /// Whether the text is a regular expression (P4-33).
+    /// Whether the text is a regular expression.
     #[serde(default)]
     pub regex: bool,
 }
@@ -363,7 +363,7 @@ impl Compiled {
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CompileParams {
-    /// The module to compile alone (L-152); every module when absent.
+    /// Compile only this module. Every module is compiled when not given.
     #[serde(default)]
     pub module: Option<String>,
 }
@@ -506,7 +506,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectSymbols {
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EngineBuiltinsParams {
-    /// The engine's id, such as `ironwail` (ENGT-3.13); the open project's when absent.
+    /// The engine's id, such as `ironwail`. The open project's engine is used when not given.
     #[serde(default)]
     pub engine: Option<String>,
     /// The module kind: `ssqc`, `csqc` or `menuqc`; `ssqc` when absent.

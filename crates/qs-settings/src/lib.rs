@@ -202,7 +202,7 @@ impl Setting {
         match self {
             Self::Theme => "The colour theme: `dark` or `light`.",
             Self::KeyMode => {
-                "How the code editor reads keys (P4-37): `standard`, or `vim` for Vim's normal, \
+                "How the code editor reads keys: `standard`, or `vim` for Vim's normal, \
                  insert and visual modes, motions, operators, counts, registers and `.`."
             }
             Self::LogFilter => {
@@ -212,29 +212,29 @@ impl Setting {
             Self::GameFolder => {
                 "The folder Play reads Quake from, the original, the rerelease and QuakeWorld, \
                  in place, as the Quake files guide chose it; the first Quake install found when \
-                 unset. A folder that no longer holds the game is not used (P3-44, PRJ-3.14)."
+                 unset. A folder that no longer holds the game is not used."
             }
             Self::Hexen2Folder => {
                 "The folder Play reads Hexen II from, in place, as choosing a Hexen II install \
-                 set it; the first Hexen II install found when unset (PRJ-3.14)."
+                 set it; the first Hexen II install found when unset."
             }
             Self::GameModule => {
-                "The module Play builds and runs, by its name, in a project of several (L-152): \
+                "The module Play builds and runs, by its name, in a project of several: \
                  the toolbar's module choice keeps it in the project's settings. The first \
                  module that builds when unset, or when no module has the name."
             }
             Self::AgentProfile => {
-                "The tools the agent is offered (P4-30): `ask` (reading only), `write` (reads and \
+                "The tools the agent is offered: `ask` (reading only), `write` (reads and \
                  edits run, anything else asks first) or `full` (every tool, unasked)."
             }
             Self::ToolPermissions => {
-                "Rules for the agent's tool calls over the profile's (P4-30): a `default` of \
+                "Rules for the agent's tool calls over the profile's: a `default` of \
                  `allow`, `ask` or `deny`, and `tools.<command id>` with its own `default` and \
                  `allow`, `ask` and `deny` patterns (`*` and `?`, matched against the call's \
                  paths in the project). A `deny` pattern wins, then `ask`, then `allow`."
             }
             Self::UpdateCheck => {
-                "Whether the app looks for a later release by itself (P4-19): `off`, when only \
+                "Whether the app looks for a later release by itself: `off`, when only \
                  Help, Check for Updates looks, or `daily`, when it also looks as it starts, at \
                  most once a day. Either way it only says how to update; it installs nothing. Only \
                  the user's settings are read for it: a project's cannot turn it on."
@@ -245,8 +245,8 @@ impl Setting {
                  user's settings are read for it."
             }
             Self::AgentExternal => {
-                "The external agents the agent panel can run over the Agent Client Protocol \
-                 (P4-14): each a `name`, the `command` that starts it, its `args` and `env`. \
+                "The external agents the agent panel can run over the Agent Client Protocol: \
+                 each a `name`, the `command` that starts it, its `args` and `env`. \
                  The panel's Use Claude Code adds Claude Code's."
             }
         }

@@ -113,9 +113,9 @@ pub enum Game {
     /// id's Quake, `WinQuake/`.
     #[default]
     Quake,
-    /// id's QuakeWorld, `QW/` (QW-1).
+    /// id's QuakeWorld.
     QuakeWorld,
-    /// Raven's Hexen II, as uHexen2's `engine/hexen2/` builds it (H2-1).
+    /// Raven's Hexen II.
     Hexen2,
 }
 

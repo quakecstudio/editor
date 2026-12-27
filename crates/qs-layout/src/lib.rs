@@ -71,7 +71,7 @@ pub fn layout_path(data_dir: &Path) -> PathBuf {
     data_dir.join(LAYOUT_FILE)
 }
 
-/// One of the panels around the centre (UI-2).
+/// One of the panels around the editor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Panel {
@@ -150,7 +150,7 @@ pub struct Layout {
     pub game_screen: GameScreen,
     /// How the map view is split into panes (P6-09).
     pub map_panes: MapPanes,
-    /// How the map view's 3D pane draws the map (P7-13).
+    /// How the map view's 3D pane draws the map.
     pub map_shading: MapShading,
     /// The map editor's grid (P7-08).
     pub map_grid: MapGrid,

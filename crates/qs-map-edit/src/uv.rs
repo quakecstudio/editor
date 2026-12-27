@@ -61,23 +61,23 @@ pub struct FaceRef {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum UvChoice {
-    /// Stretch or shrink the texture so one copy spans the face (MAP-13.2).
+    /// Stretch or shrink the texture so that one copy covers the face.
     Fit,
-    /// Shift it to an edge or the centre of the face (MAP-13.3).
+    /// Shift it to an edge or to the centre of the face.
     Justify {
         /// Where.
         to: Justify,
     },
-    /// Mirror it along an axis about the face's centre (MAP-13.4).
+    /// Mirror it along an axis, about the centre of the face.
     Flip {
         /// The axis.
         axis: TexAxis,
     },
-    /// No shift, rotation or scaling (MAP-13.5).
+    /// No shift, rotation or scaling.
     Reset,
-    /// Shift it so its nearest edge lands on the nearest corner (MAP-13.6).
+    /// Shift it so that its nearest edge meets the nearest corner of the face.
     Snap,
-    /// Add to the shift and rotation and multiply the scale (MAP-13.11).
+    /// Add to the shift and rotation and multiply the scale.
     Adjust {
         /// Added to the s and t shift; 0 when not given.
         #[serde(default)]
@@ -217,8 +217,9 @@ pub(crate) struct FaceUv;
 
 impl<C: HasMap + 'static> Command<C> for FaceUv {
     const ID: &'static str = MAP_FACE_UV;
-    const SUMMARY: &'static str = "Fits, justifies, flips, resets, snaps or adjusts the texture of faces \
-        of the open map, at the size its WAD gives it (MAP-13).";
+    const SUMMARY: &'static str = "Fits, justifies, flips, resets, snaps or adjusts the \
+        texture of faces of the open map. The texture's size is \
+        read from its WAD.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = FaceUvParams;
     type Output = MapEdited;
@@ -278,8 +279,9 @@ pub(crate) struct FaceAlign;
 
 impl<C: HasMap + 'static> Command<C> for FaceAlign {
     const ID: &'static str = MAP_FACE_ALIGN;
-    const SUMMARY: &'static str = "Carries one face's texture alignment onto other faces of the \
-        open map, so the texture continues across the line their planes share (MAP-13.8).";
+    const SUMMARY: &'static str = "Copies one face's texture alignment to other faces of the \
+        open map. The texture then runs on without a seam across \
+        the line where the faces meet.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = FaceAlignParams;
     type Output = MapEdited;

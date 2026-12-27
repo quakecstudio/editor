@@ -67,10 +67,9 @@ pub struct ExportParams {
     /// Where to write the zip; `build/<mod>.zip` in the project when absent.
     #[serde(default)]
     pub out: Option<PathBuf>,
-    /// The game folder whose base folders (`id1`, `rerelease/id1`, `data1`) the export is
-    /// checked against, so that nothing of id's or Raven's is shipped. When absent, the folder
-    /// Play uses for the exported modules' game (PRJ-3.14), else the first install of it found
-    /// (FS-6).
+    /// The game folder that the export is checked against, so that none of the game's own files are
+    /// shipped. When not given, the folder Play uses for this game is taken, or else the first
+    /// install found.
     #[serde(default)]
     pub game: Option<PathBuf>,
     /// The module whose program goes in where several modules build a file of the same name,

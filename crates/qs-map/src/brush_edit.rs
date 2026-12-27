@@ -65,7 +65,7 @@ impl Surface {
     }
 }
 
-/// Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).
+/// Whether a brush's textures stay where they are in the world when the brush moves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TextureLock {

@@ -131,11 +131,11 @@ pub enum Template {
     Mg3,
     /// The rerelease's QuakeC of Capture the Flag, a mod built on `ctf`.
     Ctf,
-    /// An empty QuakeWorld project: `quakec.toml` naming the game and a `progs.src` that
-    /// writes `qwprogs.dat`, with no code of anyone's (PRJ-2.24).
+    /// An empty QuakeWorld project: a `quakec.toml` that names the game and a `progs.src` that
+    /// writes `qwprogs.dat`. It has no QuakeC code yet.
     QuakeWorld,
-    /// An empty Hexen II project: `quakec.toml` naming the game and a `progs.src` that writes
-    /// `progs.dat`, with no code of anyone's (PRJ-2.24).
+    /// An empty Hexen II project: a `quakec.toml` that names the game and a `progs.src` that writes
+    /// `progs.dat`. It has no QuakeC code yet.
     Hexen2,
 }
 

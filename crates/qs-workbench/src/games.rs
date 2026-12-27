@@ -130,7 +130,7 @@ impl MapGame for GameName {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModuleGameChoice {
-    /// The module, by name (PRJ-2.4).
+    /// The name of the module.
     pub module: String,
     /// Its game.
     pub game: Game,
@@ -142,8 +142,8 @@ pub struct ModuleGameChoice {
 pub struct StateGamesParams {
     /// The modules whose games to write.
     pub games: Vec<ModuleGameChoice>,
-    /// The project's dialect to write with them (PRJ-2.25); the file keeps its own when not
-    /// given.
+    /// The QuakeC dialect to set for the project at the same time. The project keeps its own when
+    /// not given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dialect: Option<Dialect>,
 }

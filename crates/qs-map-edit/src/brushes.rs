@@ -241,8 +241,8 @@ pub struct BrushClipParams {
     pub entity: EntityIndex,
     /// The brush.
     pub brush: BrushIndex,
-    /// Three points on the clipping plane; its normal is `(p0 - p1) x (p2 - p1)`, as a
-    /// face's (MAP-3.4).
+    /// Three points on the plane that cuts the brush, `p0`, `p1` and `p2`. The plane faces along
+    /// `(p0 - p1) x (p2 - p1)`.
     pub points: [DVec3; 3],
     /// Which parts stay.
     #[serde(default)]
@@ -478,7 +478,7 @@ impl<C: HasMap + 'static> Command<C> for BrushTexture {
         ("texture", ValueSource::Textures),
     ];
     const SUMMARY: &'static str = "Sets the texture, shift, rotation or scale of every face of \
-        brushes of an entity, keeping what is not given (MAP-12).";
+        brushes of an entity. What you leave out stays as it is.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushTextureParams;
     type Output = BrushesEdited;

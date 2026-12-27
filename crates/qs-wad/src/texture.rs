@@ -572,7 +572,8 @@ pub enum Glow {
     Fullbright,
 }
 
-/// Whether to spread each pixel's error to its neighbours (WAD-7.6).
+/// Whether to smooth colours by spreading each pixel's colour error to the pixels beside it
+/// (dithering).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Dither {

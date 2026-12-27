@@ -179,7 +179,8 @@ pub struct GitBranchParams {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GitLogParams {
-    /// The file; the whole project's history without it, or with an empty path (L-177).
+    /// The file to show the history of. The whole project's history is shown when not
+    /// given, or when it is empty.
     #[serde(default)]
     pub path: Option<PathBuf>,
     /// The most commits to list; 100 without it.

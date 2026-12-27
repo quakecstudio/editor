@@ -51,7 +51,7 @@ const PARM2: u16 = 2;
 /// The frame in which a client that connects in frame 1 enters the game (DIFF-16.1).
 const ENTERED: usize = 4;
 
-/// Which of an entity's functions fires it (FIRE-1.2).
+/// Which of the entity's functions to run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FireBy {

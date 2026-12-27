@@ -54,7 +54,7 @@ pub(crate) const PRJ_MENUQC_OUTPUT: &str = "menu.dat";
 /// The directory, in the project, that build output goes in (PRJ-3.7, ADR-0008).
 pub(crate) const PRJ_BUILD_DIR: &str = "build";
 
-/// The QuakeC dialect a module is written in (PRJ-2.17).
+/// The QuakeC dialect a module is written in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Dialect {
@@ -64,8 +64,8 @@ pub enum Dialect {
     Fteqcc,
     /// GMQCC's QuakeC.
     Gmqcc,
-    /// PreQCC, which Team Fortress 2.5 and 2.82 are built with: FTEQCC's QuakeC as `-std=preqcc`
-    /// reads it, from a `PREPROGS.SRC` (PRJ-2.17).
+    /// PreQCC's QuakeC, which Team Fortress 2.5 and 2.82 are written in. It is compiled from a
+    /// `PREPROGS.SRC`.
     Preqcc,
 }
 

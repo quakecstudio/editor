@@ -115,7 +115,7 @@ const NINETY_SIX_SIDES: u32 = 96;
 /// How far a spandrel's corner may be below the box's top and still be on it.
 const ON_TOP: f64 = 1e-6;
 
-/// Where a round shape's corners lie (MAP-10.2).
+/// Where the corners of a round shape lie.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CircleMode {
@@ -138,7 +138,7 @@ pub enum Wall {
     },
 }
 
-/// Whether an arch fills the space between its curve and the box's top (MAP-10.6).
+/// Whether an arch fills the space between its curve and the box's top.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Spandrels {
@@ -175,7 +175,7 @@ impl CurveSides {
     }
 }
 
-/// The way stairs climb (MAP-10.10).
+/// The direction in which stairs climb.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Facing {

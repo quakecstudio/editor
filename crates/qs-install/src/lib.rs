@@ -72,7 +72,7 @@ pub enum Title {
     /// id's Quake, its mission packs and the 2021 rerelease.
     #[default]
     Quake,
-    /// Raven's Hexen II and its mission pack (H2-9).
+    /// Hexen II and its mission pack.
     Hexen2,
 }
 

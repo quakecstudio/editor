@@ -28,7 +28,7 @@ impl TexAxis {
     }
 }
 
-/// Where a justified texture meets the face (MAP-13.3).
+/// Which part of the face the texture is lined up with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Justify {
@@ -47,13 +47,13 @@ pub enum Justify {
 /// An edit of a face's texture alignment (MAP-13).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UvEdit {
-    /// Stretch or shrink the texture so one copy spans the face (MAP-13.2).
+    /// Stretch or shrink the texture so that one copy covers the face.
     Fit,
     /// Shift the texture to an edge or the centre of the face (MAP-13.3).
     Justify(Justify),
     /// Mirror the texture along an axis about the face's centre (MAP-13.4).
     Flip(TexAxis),
-    /// No shift, rotation or scaling (MAP-13.5).
+    /// No shift, rotation or scaling.
     Reset,
     /// Shift the texture so its nearest edge lands on the nearest corner (MAP-13.6).
     Snap,

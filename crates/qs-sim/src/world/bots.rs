@@ -65,8 +65,8 @@ const ROUND_HALF: f32 = 0.5;
 /// The highest skill's number.
 const NIGHTMARE_LEVEL: u8 = 3;
 
-/// A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps
-/// (EDICT-8.4) and how well a bot plays (BOT-1.4).
+/// A skill, from 0 (easy) to 3 (nightmare). It decides which entities a map keeps and how well a
+/// bot plays.
 #[derive(
     Clone,
     Copy,

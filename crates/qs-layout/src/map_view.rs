@@ -22,9 +22,9 @@ pub enum MapPanes {
     Single,
     /// The 3D view with a top view in its lower right corner.
     Inset,
-    /// The 3D view beside a top view, TrenchBroom's two panes (P7-08).
+    /// The 3D view, with a top view beside it.
     Double,
-    /// The 3D view beside a top view over a front view, TrenchBroom's three panes (P7-08).
+    /// The 3D view, with a top view and a front view beside it.
     Triple,
     /// The 3D view and the top, front and side views, two by two.
     Quad,
@@ -70,7 +70,7 @@ impl<C: HasLayout + 'static> Command<C> for SetMapPanes {
 /// The id of the command that sets how the map view's 3D pane draws the map (P7-13).
 pub const MAP_SHADING: &str = "view.map_shading";
 
-/// How the map view's 3D pane draws the map (P7-13).
+/// How the map view's 3D pane draws the map.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MapShading {

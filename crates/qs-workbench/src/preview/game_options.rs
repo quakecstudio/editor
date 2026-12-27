@@ -64,16 +64,15 @@ pub struct GameOptions {
     /// One when absent.
     #[serde(default = "one_player")]
     pub players: u8,
-    /// The bots brought in as the game starts, which play any mod through its own QuakeC
-    /// (ADR-0031); none when absent. Players and bots are 16 at most.
+    /// The bots that join as the game starts. They work with any mod. No bots join when not given.
+    /// A game has room for 16 players and bots.
     #[serde(default)]
     pub bots: u8,
     /// How well the bots play; the game's `skill` setting when absent.
     #[serde(default)]
     pub bot_skill: Option<Skill>,
-    /// The skill the game starts at, set as the `skill` setting before the map spawns, so it
-    /// decides the entities the map keeps (EDICT-8.4); the game's own `skill` setting when
-    /// absent.
+    /// The skill the game starts at. It decides which entities the map keeps. The game's own
+    /// `skill` setting is used when not given.
     #[serde(default)]
     pub skill: Option<Skill>,
 }

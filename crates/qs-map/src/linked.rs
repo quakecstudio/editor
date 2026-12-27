@@ -310,7 +310,7 @@ pub struct LayerSettings {
     pub omit_from_export: bool,
 }
 
-/// A layer setting (MAP-9.9).
+/// A setting of a layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LayerSetting {

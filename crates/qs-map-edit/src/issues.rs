@@ -70,23 +70,22 @@ pub enum QuickFix {
         /// Where.
         origin: DVec3,
     },
-    /// Place an `info_player_coop`, facing as `angle` says, where a coop player has room
-    /// (L-88).
+    /// Place an `info_player_coop` where a coop player has room, facing the way `angle` says.
     AddCoopStart {
         /// Where.
         origin: DVec3,
         /// Its `angle`, the way it faces, in degrees.
         angle: f64,
     },
-    /// Move an entity to `origin`, such as a player start out of a wall (L-88).
+    /// Move an entity to `origin`, such as a player start that is inside a wall.
     MoveTo {
         /// The entity.
         entity: EntityIndex,
         /// Its new origin.
         origin: DVec3,
     },
-    /// Set a key of an entity to a value, such as the world's `message`, the level's title
-    /// (L-99).
+    /// Set a key of an entity to a value, such as the world's `message`, which is the level's
+    /// title.
     SetKey {
         /// The entity.
         entity: EntityIndex,
@@ -454,10 +453,10 @@ const NO_VOLUME: &str = "a brush with no volume, which both compilers drop";
 const COORD_REACH: f64 = 4096.0;
 
 /// The message of a map with an entity whose origin 16 bits do not hold.
-const PAST_REACH: &str = "an entity is 4096 units or more from the map's middle: the game's \
-    own protocol and FitzQuake's send a position in 16 bits (NET-1.1), so what is there, and a \
-    player or a monster that goes there, is drawn somewhere else; it plays only in an engine \
-    whose protocol sends wider coordinates (NET-6.2)";
+const PAST_REACH: &str = "an entity is 4096 units or more from the map's middle. Quake's own \
+    network protocol and FitzQuake's cannot send a position that far out, so what is there, and a \
+    player or a monster that goes there, is drawn somewhere else. The map plays only in an engine \
+    whose protocol can";
 
 /// The first point entity of `file` whose origin a 16-bit coordinate does not hold, by its
 /// place and its line. An origin is what the game sends; the world's brushes are not sent,
