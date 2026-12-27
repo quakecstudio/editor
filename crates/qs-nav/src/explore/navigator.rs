@@ -417,11 +417,15 @@ impl Navigator {
     /// (NAV-6.23).
     fn wait_for_route(&mut self, frame: &Frame<'_>, here: Location) -> Option<Step> {
         let harm = frame.level.map.areas.harm_at(frame.me.position);
-        if matches!(frame.goal, Goal::Place(_))
-            && harm != Harm::None
-            && let Some(command) = self.go_through_a_trap(frame, here)
-        {
-            return Some(Step::Move(command));
+        if matches!(frame.goal, Goal::Place(_)) && harm != Harm::None {
+            if let Some(command) = self.go_through_a_trap(frame, here) {
+                return Some(Step::Move(command));
+            }
+            // It says so, to be asked whether it goes into traps.
+            if self.trap_policy(frame.goal) == TrapPolicy::Avoid && self.journey.planner.has_traps()
+            {
+                return Some(Step::NoRoute);
+            }
         }
         match frame.goal {
             Goal::Exit | Goal::ExploreEverything => None,
@@ -489,13 +493,14 @@ impl Navigator {
     }
 
     /// The player has no way on, and knows where that was (NAV-6.12).
-    fn give_up(&mut self, &Frame { level, .. }: &Frame<'_>, here: Location) -> Step {
+    fn give_up(&mut self, &Frame { level, goal, .. }: &Frame<'_>, here: Location) -> Step {
+        let risk = match self.route_trap_policy(goal) {
+            TrapPolicy::Avoid => Risk::NoReturn,
+            TrapPolicy::Enter => Risk::Trap,
+        };
         let scene = level.scene(self.journey.entities());
         let seen = |place| self.memory.seen.has_seen(place);
-        let left = self
-            .journey
-            .planner
-            .lengths(&scene, here, Risk::NoReturn, seen);
+        let left = self.journey.planner.lengths(&scene, here, risk, seen);
         self.journey.planner.note_dead_end(left.into_keys());
         Step::NoRoute
     }

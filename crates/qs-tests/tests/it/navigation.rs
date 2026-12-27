@@ -3872,9 +3872,43 @@ fn a_player_does_not_wait_in_slime() {
     player.put(ledge);
     player.is_killed(slime);
     assert!(!player.has_way(ledge, TrapPolicy::Avoid));
-    let goal = Goal::Place(ledge);
-    assert!(player.navigator.begin_entering_traps(goal));
-    assert_eq!(player.goes(goal, 720), Some(Step::Arrived));
+    assert_eq!(player.goes(Goal::Place(ledge), 720), Some(Step::Arrived));
+}
+
+// spec NAV-6.23: a player that has no way on though it goes into traps is trapped in all the places that
+// it could go to, those past another trap too
+#[test]
+fn a_dead_end_goes_on_past_a_trap() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    // A ledge over each of two rooms, with a hall between them.
+    let floors = [
+        ([0.0, 100.0], 100.0),
+        ([100.0, 200.0], 0.0),
+        ([200.0, 300.0], -16.0),
+        ([300.0, 400.0], 0.0),
+        ([400.0, 512.0], 100.0),
+    ];
+    let (world, nav, _) = played(&progs, &room(&floors));
+    let mut player = Wanderer::new(world, &nav, &progs);
+    let at = |x, z| Vec3::new(x, 0.0, z);
+    let sides = [
+        (at(50.0, 124.0), at(150.0, 24.0)),
+        (at(450.0, 124.0), at(350.0, 24.0)),
+    ];
+    for (ledge, room) in sides {
+        player.put(ledge);
+        player.put(room);
+    }
+    player.put(at(250.0, 8.0));
+    player.is_killed(sides[1].1);
+    assert_eq!(player.goes(Goal::Exit, 14_400), Some(Step::NoRoute));
+    player.navigator.note_death();
+    for (ledge, room) in sides {
+        player.put(ledge);
+        assert!(player.has_way(room, TrapPolicy::Enter));
+        assert!(!player.has_way(room, TrapPolicy::Avoid), "{room:?}");
+    }
 }
 
 // spec NAV-6.23: a pit that a player has no way out of is a trap once it begins again, unless it had come
