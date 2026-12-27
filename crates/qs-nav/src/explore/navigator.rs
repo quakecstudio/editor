@@ -117,10 +117,13 @@ impl Navigator {
 
     /// Nothing is left to do for `goal` but what lies in places that trapped the player before. It
     /// goes into them from now on, until it begins again, and as it searches until it learns
-    /// something. False when it does so already or there is none (NAV-6.23).
-    pub fn begin_entering_traps(&mut self, goal: Goal) -> bool {
+    /// something. False when it does so already, or there is none but the one that the player of
+    /// `level` is in (NAV-6.23).
+    pub fn begin_entering_traps(&mut self, level: Level<'_>, goal: Goal) -> bool {
+        let scene = level.scene(self.journey.entities());
+        let here = level.player().and_then(|me| scene.place_at(me.position));
         let goes = self.memory.retries.trap_policy(goal) == TrapPolicy::Avoid
-            && self.journey.planner.has_traps();
+            && self.journey.planner.has_traps_to_enter(here);
         if goes {
             self.memory.retries.note_enters_traps(goal);
         }
@@ -323,7 +326,7 @@ impl Navigator {
             // It may itself hold up the lift that it is to go by.
             .or_else(|| self.move_out_of_the_way(&frame).map(Step::Move))
             .or_else(|| self.wait_for_route(&frame, here))
-            .or_else(|| self.hurry_into_traps(&frame))
+            .or_else(|| self.hurry_into_traps(&frame, here))
             .or_else(|| self.retry_everything(&frame, here))
             .unwrap_or_else(|| self.give_up(&frame, here))
     }
@@ -463,10 +466,14 @@ impl Navigator {
 
     /// A player in lava or slime that has only the places left that trapped it before says that it
     /// has no way, to go into them at once: it does not try all once more there first (NAV-6.23).
-    fn hurry_into_traps(&self, &Frame { level, me, .. }: &Frame<'_>) -> Option<Step> {
+    fn hurry_into_traps(
+        &self,
+        &Frame { level, me, .. }: &Frame<'_>,
+        here: Location,
+    ) -> Option<Step> {
         let hurries = level.map.areas.harm_at(me.position) != Harm::None
             && self.trap_policy(Goal::Exit) == TrapPolicy::Avoid
-            && self.journey.planner.has_traps();
+            && self.journey.planner.has_traps_to_enter(Some(here.place));
         hurries.then_some(Step::NoRoute)
     }
 
@@ -488,10 +495,12 @@ impl Navigator {
     }
 
     /// The player has no way on, and knows where that was (NAV-6.12). It is not trapped yet while
-    /// it has the places left that trapped it before (NAV-6.23).
+    /// it has other places left that trapped it before (NAV-6.23).
     fn give_up(&mut self, &Frame { level, goal, .. }: &Frame<'_>, here: Location) -> Step {
         let risk = match self.route_trap_policy(goal) {
-            TrapPolicy::Avoid if self.journey.planner.has_traps() => return Step::NoRoute,
+            TrapPolicy::Avoid if self.journey.planner.has_traps_to_enter(Some(here.place)) => {
+                return Step::NoRoute;
+            }
             TrapPolicy::Avoid => Risk::NoReturn,
             TrapPolicy::Enter => Risk::Trap,
         };

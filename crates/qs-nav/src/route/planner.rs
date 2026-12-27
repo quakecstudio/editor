@@ -221,9 +221,11 @@ impl Planner {
         Traps::join(&mut self.traps.deadly, places, trap);
     }
 
-    /// Whether any place has trapped the player.
-    pub(crate) fn has_traps(&self) -> bool {
-        !self.traps.dead_ends.is_empty() || !self.traps.deadly.is_empty()
+    /// Whether there is a trap that a player at `from` is not in, or any at all when it is at no
+    /// place, as in the air (NAV-6.23).
+    pub(crate) fn has_traps_to_enter(&self, from: Option<PlaceId>) -> bool {
+        let mut places = self.traps.dead_ends.keys().chain(self.traps.deadly.keys());
+        places.any(|&to| from.is_none_or(|from| self.traps.is_entered(from, to)))
     }
 
     /// Whether `reach` takes the player into a trap that it is not in where that starts (NAV-6.23).
@@ -504,8 +506,14 @@ mod tests {
     fn a_player_in_one_trap_leaves_another_alone() {
         let [hall, room, island, pit] = [0, 1, 2, 3].map(|n| PlaceId::numbered(n).unwrap());
         let mut planner = Planner::new(Arc::from([]));
+        assert!(!planner.has_traps_to_enter(None));
         planner.note_dead_end([pit]);
         planner.note_death();
+        let enters_any = |from| planner.has_traps_to_enter(from);
+        assert_eq!(
+            [Some(pit), Some(hall), None].map(enters_any),
+            [false, true, true]
+        );
         planner.note_dead_end([hall, room, island]);
         planner.note_death();
         planner.note_deadly_place(island);

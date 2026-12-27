@@ -638,9 +638,9 @@ What each statement is about:
   A liquid counts where the player itself is, as a floor may be only partly in it. When the level
   killed the player as it ran over a floor, the point or the thing that it ran to comes after all that
   is new. A game that is played does not say what killed the player. So there the level did when the
-  player lies dead in lava or slime, or was in it as a `kill` had it begin again (BOT-4.28). A bot that plays against others keeps no trap of that kind. What
-  the player set out for, or ran to, counts only while it still goes there: not when something else has
-  moved it for more than 0.2 seconds.
+  player lies dead in lava or slime, or was in it as a `kill` had it begin again (BOT-4.28). A bot that
+  plays against others keeps no trap of that kind. What the player set out for, or ran to, counts only
+  while it still goes there: not when something else has moved it for more than 0.2 seconds.
 
   No route leads into a trap from outside it, nor does the player go into a teleporter that it knows to
   lead into one (NAV-6.7), while anything else is left to do. A player that is in a trap goes about in
@@ -650,7 +650,7 @@ What each statement is about:
   - It goes back to the foes that it left, by ways that lead into no trap (BOT-4.30), but not from lava
     or slime. When one dies, it begins this list again.
   - It goes through the list of NAV-6.2 once more, with routes into traps, and tries all again
-    (NAV-6.7).
+    (NAV-6.7). It leaves this out when it is in the only trap that there is.
   - It goes back to the foes by any way, and to those again that it had no way to before. For these the
     five minutes of BOT-4.30 begin anew.
 

@@ -2829,7 +2829,7 @@ fn a_bot_on_a_lift_that_is_stuck_between_walls_is_trapped() {
 
 // spec NAV-6.7, BOT-4.28: a bot shut in with a door that never opens tries it again for two minutes
 // and is trapped then; it tries for two minutes more once it has asked for a `kill`, which shows it
-// no death
+// no death, and no longer once it knows that it began again
 #[test]
 fn a_bot_with_no_way_out_is_trapped() {
     let progs_bytes = progs_of(GAME);
@@ -2848,6 +2848,16 @@ fn a_bot_with_no_way_out_is_trapped() {
     assert!((120.0..200.0).contains(&first), "{first}");
     let again = trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, FIVE_MINUTES).unwrap();
     assert!((120.0..200.0).contains(&again), "{again}");
+    // The room is a trap to it once it has begun again there, and the only one.
+    let level = Level {
+        map: &nav,
+        world: &world,
+        progs: &progs,
+        id,
+    };
+    mind.is_killed(level, SHORE);
+    let last = trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, FIVE_MINUTES).unwrap();
+    assert!((120.0..200.0).contains(&last), "{last}");
 }
 
 // spec NAV-6.12, BOT-4.28: a bot goes down a pit to a wall that does nothing, and is trapped there;
@@ -3875,7 +3885,7 @@ impl<'a> Wanderer<'a> {
             let step = navigator.step(level, goal);
             let command = match step {
                 Step::Move(command) => command,
-                Step::NoRoute if navigator.begin_entering_traps(goal) => UserCmd::default(),
+                Step::NoRoute if navigator.begin_entering_traps(level, goal) => UserCmd::default(),
                 Step::Arrived | Step::NoRoute => return Some(step),
             };
             self.world.set_command(ClientId::FIRST, command);
@@ -4051,7 +4061,8 @@ fn a_player_on_its_way_to_a_trap_is_not_trapped() {
         player.world.set_command(ClientId::FIRST, command);
         player.frame();
     }
-    assert!(player.navigator.begin_entering_traps(Goal::Exit));
+    let (navigator, level) = player.parts();
+    assert!(navigator.begin_entering_traps(level, Goal::Exit));
     player.navigator.note_death();
     player.put(ledge);
     assert!(player.has_way(SHORE, TrapPolicy::Avoid));

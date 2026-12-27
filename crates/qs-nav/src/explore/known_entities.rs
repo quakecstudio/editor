@@ -127,7 +127,11 @@ impl KnownEntities {
             .take()
             .and_then(|it| self.by_edict.get_mut(&it))
         {
-            entity.use_state = UseState::Retry;
+            entity.use_state = match entity.use_state {
+                UseState::Untried | UseState::Tried | UseState::Retry => UseState::Retry,
+                // It comes after what is new already, and is gone to though it has moved.
+                UseState::MovedSince => UseState::MovedSince,
+            };
         }
     }
 
@@ -307,6 +311,8 @@ mod tests {
 
     use qs_units::Bounds;
 
+    use crate::explore::navigator::Goal;
+
     use super::*;
 
     // spec NAV-6.12: a player that has died goes for its items again, but not for one where it was
@@ -343,5 +349,19 @@ mod tests {
             known_entities.note_death(&BTreeSet::new());
             assert_eq!(known_entities.by_edict[&edict].use_state, tried);
         }
+    }
+
+    // spec NAV-6.17, NAV-6.23: a player that dies on its way to a door that it had pushed in vain,
+    // and that has opened since, still goes to it
+    #[test]
+    fn a_door_that_a_player_died_for_and_that_has_opened_is_gone_to() {
+        let edict = EdictNumber::new(7);
+        let mut door = KnownEntity::new(Action::Push, Bounds::at(Vec3::ZERO));
+        (door.use_state, door.has_moved) = (UseState::MovedSince, true);
+        let mut known_entities = KnownEntities::seen([(edict, door)]);
+        known_entities.note_killed_by(edict);
+        known_entities.note_death(&BTreeSet::new());
+        let door = &known_entities.by_edict[&edict];
+        assert!(door.is_wanted(Goal::Exit) && !door.is_new());
     }
 }

@@ -513,7 +513,7 @@ impl Mind {
         };
         let step = view.steps(weapons, &mut navigator, to, level);
         // There is no foe to go back to first (NAV-6.23).
-        let step = if step == Step::NoRoute && navigator.begin_entering_traps(to) {
+        let step = if step == Step::NoRoute && navigator.begin_entering_traps(level, to) {
             Step::Move(UserCmd {
                 angles: view.me.v_angle,
                 ..UserCmd::default()
@@ -532,9 +532,10 @@ impl Mind {
     }
 
     /// With nothing else left, it goes into what trapped it before, and so may come to the foes that
-    /// it could not (NAV-6.23, BOT-4.30). False when it does so already or nothing did.
-    fn goes_into_traps(&mut self, navigator: &mut Navigator) -> bool {
-        let goes = navigator.begin_entering_traps(self.purpose.looks_for());
+    /// it could not (NAV-6.23, BOT-4.30). False when it does so already, or nothing did
+    /// but where it is.
+    fn goes_into_traps(&mut self, navigator: &mut Navigator, level: Level<'_>) -> bool {
+        let goes = navigator.begin_entering_traps(level, self.purpose.looks_for());
         if goes {
             self.hunt.takes_up_unreached();
         }
@@ -635,12 +636,14 @@ impl Mind {
             && to == self.purpose.looks_for()
             && step == Step::NoRoute;
         // From lava or slime it goes into a trap at once, and does not stay there to fight.
-        let hurries = is_at_a_loss && level.is_player_in_harm() && self.goes_into_traps(navigator);
+        let hurries =
+            is_at_a_loss && level.is_player_in_harm() && self.goes_into_traps(navigator, level);
         let goes_back = is_at_a_loss && !hurries && self.goes_back(view, weapons, navigator, level);
         if goes_back {
             navigator.clear_dead_end();
         }
-        let goes_on = hurries || goes_back || (is_at_a_loss && self.goes_into_traps(navigator));
+        let goes_on =
+            hurries || goes_back || (is_at_a_loss && self.goes_into_traps(navigator, level));
         self.has_no_way_on = is_at_a_loss && !goes_on;
         let still = UserCmd {
             angles: view.me.v_angle,
