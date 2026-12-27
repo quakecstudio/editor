@@ -3848,6 +3848,35 @@ fn a_pool_that_killed_a_player_is_a_trap_as_a_whole() {
     assert!(player.at().x() > 0.0, "{:?}", player.at());
 }
 
+// spec NAV-6.23: a player that is sent to a point through a trap does not wait in slime for a lift to
+// open another way, but swims on
+#[test]
+fn a_player_does_not_wait_in_slime() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([430.0, 512.0], 0.0)], None);
+    let pool = cuboid([0.0, -128.0, -256.0], [430.0, 128.0, -16.0], "*slime0");
+    map.entities[0].items.push(Item::Brush(pool));
+    let mut lift = Entity::new();
+    lift.set(b"classname", b"func_lift").unwrap();
+    lift.set(b"rises", b"0 0 160").unwrap();
+    let plate = cuboid([-200.0, 40.0, 0.0], [-100.0, 120.0, 16.0], "rock");
+    lift.items.push(Item::Brush(plate));
+    map.push_entity(lift);
+    let (world, nav, _) = played(&progs, &compiled(&map));
+    let mut player = Wanderer::new(world, &nav, &progs);
+    let ledge = Vec3::new(470.0, 0.0, 24.0);
+    let slime = Vec3::new(200.0, 0.0, -60.0);
+    // It has nothing left to find out but on the ledge, where it dies.
+    assert_eq!(player.goes(Goal::Explore, 14_400), Some(Step::NoRoute));
+    player.put(ledge);
+    player.is_killed(slime);
+    assert!(!player.has_way(ledge, TrapPolicy::Avoid));
+    let goal = Goal::Place(ledge);
+    assert!(player.navigator.begin_entering_traps(goal));
+    assert_eq!(player.goes(goal, 720), Some(Step::Arrived));
+}
+
 // spec NAV-6.23: a pit that a player has no way out of is a trap once it begins again, unless it had come
 // to another place first
 #[test]

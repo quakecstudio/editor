@@ -413,8 +413,16 @@ impl Navigator {
 
     /// A player that was sent to a place, or that keeps out of what it cannot come back from, waits
     /// for a way or has none. One that was sent to a place, and need not wait, goes there through
-    /// what trapped it before once it goes into that (NAV-6.23).
+    /// what trapped it before once it goes into that. In lava or slime it does not wait when it can
+    /// (NAV-6.23).
     fn wait_for_route(&mut self, frame: &Frame<'_>, here: Location) -> Option<Step> {
+        let harm = frame.level.map.areas.harm_at(frame.me.position);
+        if matches!(frame.goal, Goal::Place(_))
+            && harm != Harm::None
+            && let Some(command) = self.go_through_a_trap(frame, here)
+        {
+            return Some(Step::Move(command));
+        }
         match frame.goal {
             Goal::Exit | Goal::ExploreEverything => None,
             // It has seen what there is, and may only have to wait for a door or a lift.
