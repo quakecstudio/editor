@@ -8276,3 +8276,64 @@ groups:
     verify:
     - cargo nextest run -p qs-nav -p qs-bots -p qs-tests
     - cargo xtask ci
+  - key: L-271
+    title: Upgrade the workspace to Rust 1.101
+    labels:
+    - repo
+    - area:process
+    - type:chore
+    size: S
+    reqs:
+    - CONV-1
+    - CONV-6
+    - ARCH-3
+    - PRIN-9
+    summary: |
+      Justin, 2026-12-27: upgrade to Rust 1.101.0 and see which of its new features we can use, such as `SyncView`, `trim-paths` and `#[optimize]`. The release is of 2026-12-24: https://blog.rust-lang.org/2026/12/24/Rust-1.101.0/.
+
+      What was checked on `main` at d13bc770c on 2026-12-27, and how:
+
+      **The upgrade.** `cargo +1.101.0 clippy --workspace --all-targets --all-features -- -D warnings` finds two new errors so far:
+
+      - `crates/qs-map-light/src/extended/sidecar.rs:143`, `needless_borrows_for_generic_args`: `&bytes` becomes `bytes`.
+      - `crates/qs-workbench/src/map_balance.rs:448`, `unnecessary_lazy_evaluations`: `then` with a closure becomes `then_some`.
+
+      The second error stopped clippy before the crates that depend on qs-workbench, the desktop app among them. So those are unchecked. The tests were not run on 1.101.0.
+
+      Clippy's changelog says that `large_stack_frames`, which `Cargo.toml` denies, is renamed `large_unopt_stack_frames`. The run printed no warning about the old name.
+
+      **`trim-paths`: adopt.** It replaces the build machine's absolute paths in a binary.
+
+      - `strings` over the installed 2026.11.5 macOS app finds `/Users/runner/.cargo/registry` 959 times in `quakec-studio`, 713 in `quakec-engine`, 289 in `quakec-ide` and 39 in `quakec-lsp`. A release build made on a person's own machine holds that person's home directory instead.
+      - `quakec-lsp` was built on 1.101.0 in the release profile with each setting. With `"none"` it has 54 lines with a `/Users/` path. With `"object"` it has none, and it is 16 bytes larger.
+      - The panic hook in `crates/qs-log/src/panic.rs` writes the panic's location to the crash record. For a panic in a dependency, that location is one of these paths.
+      - The release profile is written in `Cargo.toml` and, exactly, in `docs/conventions.md` (CONV-6). Both change. `[profile.ci]` inherits it.
+
+      **`SyncView`: no use found.** It lets a value that is not `Sync` be shared, but gives access to it only through `&mut`. A search for `Mutex<`, `RwLock<` and `unsafe impl` in crates, apps and xtask finds 22 lines and no `unsafe impl`. The closest are these:
+
+      - `Bridge::outgoing` (`crates/qs-game/src/bridge.rs`) is an `Arc<Mutex<..>>`, so its writer is reached through a shared reference.
+      - `Held` (`apps/desktop/src/update/tests.rs`) receives through `&self`.
+
+      **`#[optimize]`: no use found yet.** The release profile is already `opt-level = 3`, so `optimize(speed)` has little to add. `optimize(size)` on code that seldom runs could make the binaries smaller. That is untested, and no budget asks for it.
+
+      **Smaller additions:**
+
+      - `<[T]>::split_once` fits code that finds a byte with `position` and then cuts there: `read_object` and the tree reader in `crates/qs-checkpoint/src/lib.rs`, the map list in `crates/qs-vfs/src/hexen2.rs`, and `pax_path` in `xtask/src/corpus/archive.rs`.
+      - `Vec::try_remove` fits the length check before `remove` in `crates/qs-map-bsp/src/extended/tjunc.rs`.
+      - `build.profile` has no use now: nothing in the repository needs another default profile.
+      - Cargo's fetches with the git program change nothing: neither lock file has a git dependency.
+    depends: []
+    deliverable:
+    - 'rust-toolchain.toml, the workspace `rust-version`, CLAUDE.md, AGENTS.md and docs/conventions.md on the newest 1.101 release, with every new warning fixed and none allowed'
+    - 'Cargo.toml: `trim-paths = "object"` in `[profile.release]`, with the same line and its reason in docs/conventions.md (CONV-6)'
+    - 'Cargo.toml and docs/conventions.md: `large_stack_frames` under its new name, if clippy 1.101 takes that name'
+    - '`split_once` and `try_remove` at the sites in the summary, where the code becomes shorter and behaves the same'
+    - '`SyncView` and `#[optimize]` left unused, unless a site is found where a measurement or simpler code supports it'
+    acceptance:
+    - 'make ci passes on Rust 1.101 with zero warnings'
+    - '`strings` over each of the four release binaries on macOS finds no path under the home directory of the machine that built them, and the counts before and after are in the PR'
+    - 'No package holds a `.trim-paths.json` file, which Cargo can write beside a binary and which has absolute paths in it'
+    - 'A `cargo xtask bench` run on 1.101 regresses no budget in docs/perf-budgets.md'
+    verify:
+    - make ci
+    - cargo xtask bench
