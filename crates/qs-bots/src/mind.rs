@@ -568,9 +568,8 @@ impl Mind {
         self.fight.forget();
     }
 
-    /// It has died, and begins again elsewhere, and so does what it knows of its level. The host of
-    /// one that a `kill` moved says so, as no frame shows it dead (BOT-4.28).
-    pub fn begins_elsewhere(&mut self) {
+    /// It has died, and begins again elsewhere, and so does what it knows of its level.
+    fn begins_elsewhere(&mut self) {
         self.has_no_way_on = false;
         self.dies();
         if let Some(navigator) = &mut self.navigator {
@@ -578,18 +577,28 @@ impl Mind {
         }
     }
 
+    /// A `kill` had the player that it plays die or begin again elsewhere as it was at `at` in
+    /// `level`, which no frame need show (BOT-4.28): it learns from where it was (NAV-6.23).
+    pub fn is_killed(&mut self, level: Level<'_>, at: Vec3) {
+        // One that plays against others goes for what lies past lava again.
+        if self.purpose != Purpose::Play
+            && let Some(navigator) = &mut self.navigator
+        {
+            navigator.note_dead(level, at);
+        }
+        self.begins_elsewhere();
+    }
+
     /// Whether the player that it plays is alive this frame. The first frame that it lies dead has it
     /// learn from that, where it lies in `level`, and begin again elsewhere (NAV-6.23).
     pub fn note_life(&mut self, life: Life, level: Option<Level<'_>>) {
         match (std::mem::replace(&mut self.life, life), life) {
             (Life::Alive, Life::Dead) => {
-                // One that plays against others goes for what lies past lava again.
-                if self.purpose != Purpose::Play
-                    && let (Some(navigator), Some(level)) = (&mut self.navigator, level)
-                {
-                    navigator.note_dead(level);
+                let lies = level.and_then(|level| Some((level, level.player()?.position)));
+                match lies {
+                    Some((level, at)) => self.is_killed(level, at),
+                    None => self.begins_elsewhere(),
                 }
-                self.begins_elsewhere();
             }
             (Life::Alive | Life::Dead, Life::Alive) | (Life::Dead, Life::Dead) => {}
         }

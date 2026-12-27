@@ -365,7 +365,7 @@ impl SimCall<'_, '_, '_> {
         let function = self.global("ClientKill").as_i32();
         self.run(function)?;
         if self.float(ent, "health") <= 0.0 || self.vector(ent, "origin") != from {
-            self.sim.killed.insert(ent);
+            self.sim.killed.insert(ent, from);
         }
         Ok(())
     }

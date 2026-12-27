@@ -2864,8 +2864,14 @@ fn a_bot_that_was_trapped_does_not_go_back() {
     world.client_command(ClientId::FIRST, "kill");
     // The mind plays one more frame before the server runs that.
     assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, 1).is_none());
-    assert!(world.take_killed(ClientId::FIRST));
-    mind.begins_elsewhere();
+    let at = world.take_killed(ClientId::FIRST).unwrap();
+    let level = Level {
+        map: &nav,
+        world: &world,
+        progs: &progs,
+        id: ClientId::FIRST,
+    };
+    mind.is_killed(level, at);
     let began = world.time();
     assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, FIVE_MINUTES).is_none());
     let bodies = world.bodies(&progs);
@@ -2900,7 +2906,13 @@ fn a_bot_remembers_each_trap() {
         put(&mut world, pit);
         assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, FIVE_MINUTES).is_some());
         let _ = trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, 1);
-        mind.begins_elsewhere();
+        let level = Level {
+            map: &nav,
+            world: &world,
+            progs: &progs,
+            id: ClientId::FIRST,
+        };
+        mind.is_killed(level, pit);
         put(&mut world, SHORE);
         assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, 2).is_none());
         // It knows a way into each, and takes the one that did not trap it if there is one.
@@ -2915,8 +2927,8 @@ fn a_bot_remembers_each_trap() {
     }
 }
 
-// spec NAV-6.23: a bot that looks for the way out and lies dead in slime leaves that pool for last, and
-// one that plays against others does not
+// spec NAV-6.23, BOT-4.28: a bot that looks for the way out and lies dead in slime leaves that pool for
+// last, and so does one that a `kill` moved out of it; one that plays against others does not
 #[test]
 fn a_bot_that_lies_dead_in_slime_leaves_that_pool() {
     let progs_bytes = progs_of(GAME);
@@ -2927,7 +2939,12 @@ fn a_bot_that_lies_dead_in_slime_leaves_that_pool() {
         map.entities[0].items.push(Item::Brush(pool));
     }
     let [near, far] = [48.0, 350.0].map(|x| Vec3::new(x, 0.0, -100.0));
-    for (purpose, nearest) in [(Purpose::Leave, far), (Purpose::Play, near)] {
+    for (purpose, is_moved, nearest) in [
+        (Purpose::Leave, false, far),
+        (Purpose::Leave, true, far),
+        (Purpose::Play, false, near),
+        (Purpose::Play, true, near),
+    ] {
         let (mut world, nav, _) = played(&progs, &compiled(&map));
         let mut mind = Mind::new(ClientId::FIRST, Skill::Hard, 1).with_purpose(purpose);
         let mut put = |world: &mut World, at: Vec3, health| {
@@ -2940,7 +2957,9 @@ fn a_bot_that_lies_dead_in_slime_leaves_that_pool() {
         for at in [far, Vec3::new(144.0, 0.0, 24.0), near, SHORE] {
             put(&mut world, at, 100.0);
         }
-        put(&mut world, near, 0.0);
+        if !is_moved {
+            put(&mut world, near, 0.0);
+        }
         put(&mut world, SHORE, 100.0);
         let level = Level {
             map: &nav,
@@ -2948,8 +2967,11 @@ fn a_bot_that_lies_dead_in_slime_leaves_that_pool() {
             progs: &progs,
             id: ClientId::FIRST,
         };
+        if is_moved {
+            mind.is_killed(level, near);
+        }
         let goes = mind.nearest(level, SHORE, &[near, far]);
-        assert_eq!(goes, Some(nearest), "{purpose:?}");
+        assert_eq!(goes, Some(nearest), "{purpose:?} {is_moved}");
     }
 }
 

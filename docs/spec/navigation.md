@@ -638,7 +638,7 @@ What each statement is about:
   A liquid counts where the player itself is, as a floor may be only partly in it. When the level
   killed the player as it ran over a floor, the point or the thing that it ran to comes after all that
   is new. A game that is played does not say what killed the player. So there the level did when the
-  player lies dead in lava or slime. A bot that plays against others keeps no trap of that kind. What
+  player lies dead in lava or slime, or was in it as a `kill` had it begin again (BOT-4.28). A bot that plays against others keeps no trap of that kind. What
   the player set out for, or ran to, counts only while it still goes there: not when something else has
   moved it for more than 0.2 seconds.
 

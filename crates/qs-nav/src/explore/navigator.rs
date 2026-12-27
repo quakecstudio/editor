@@ -144,12 +144,17 @@ impl Navigator {
     /// The level itself has killed the player, as with lava, and not a foe: it leaves that place
     /// for last (NAV-6.23). It is said before [`Navigator::note_death`].
     pub fn note_killed_by_level(&mut self, level: Level<'_>) {
+        let at = level.player().map(|me| me.position);
+        self.note_killed_at(level, at);
+    }
+
+    fn note_killed_at(&mut self, level: Level<'_>, at: Option<Vec3>) {
         // Something else has moved it since it last went anywhere.
         if level.world.time() - self.last_step_time > STEP_EXPIRY {
             self.activity = None;
             self.journey.forget_destination();
         }
-        self.journey.note_killed_by_level(&level);
+        self.journey.note_killed_by_level(&level, at);
         // It may have died at the end of a floor whose rest is safe.
         match self.activity {
             Some(Activity::ActivateEntity(entity)) => {
@@ -160,15 +165,12 @@ impl Navigator {
         }
     }
 
-    /// The player lies dead. A game that is played does not say what killed it, so the level did
+    /// The player died at `at`. A game that is played does not say what killed it, so the level did
     /// when that is in lava or slime (NAV-6.23). It is said before [`Navigator::note_death`].
-    pub fn note_dead(&mut self, level: Level<'_>) {
-        let harm = level
-            .player()
-            .map_or(Harm::None, |me| level.map.areas.harm_at(me.position));
-        match harm {
+    pub fn note_dead(&mut self, level: Level<'_>, at: Vec3) {
+        match level.map.areas.harm_at(at) {
             Harm::None => {}
-            Harm::Hurts | Harm::Kills => self.note_killed_by_level(level),
+            Harm::Hurts | Harm::Kills => self.note_killed_at(level, Some(at)),
         }
     }
 

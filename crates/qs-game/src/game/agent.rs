@@ -426,12 +426,7 @@ impl Game {
         act: impl FnOnce(&mut Mind, &Weapons, Level<'_>) -> T,
     ) -> Option<T> {
         let map = self.bots.map()?;
-        // No frame shows its mind that a `kill` had the player begin again (BOT-4.28).
-        if self.world.take_killed(ClientId::FIRST)
-            && let Some(mind) = &mut self.agent.mind
-        {
-            mind.begins_elsewhere();
-        }
+        let killed_at = self.world.take_killed(ClientId::FIRST);
         let mind = self.agent.mind.get_or_insert_with(|| {
             let skill = Skill::from_setting(self.world.setting("skill").unwrap_or(0.0));
             Mind::new(ClientId::FIRST, skill, MIND_SEED).with_purpose(Purpose::Leave)
@@ -442,6 +437,10 @@ impl Game {
             progs,
             id: ClientId::FIRST,
         };
+        // No frame shows its mind that a `kill` had the player begin again (BOT-4.28).
+        if let Some(at) = killed_at {
+            mind.is_killed(level, at);
+        }
         let deadflag = self
             .world
             .edict_field(progs, ClientId::FIRST.edict(), "deadflag");

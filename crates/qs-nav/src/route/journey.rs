@@ -124,16 +124,13 @@ impl Journey {
         self.floor_run = FloorRun::default();
     }
 
-    /// The level has killed the player in `level` (NAV-6.23): on a floor by what is there, and in a
+    /// The level has killed the player at `at` in `level` (NAV-6.23): on a floor by what is there, and in a
     /// liquid or in the air on its way to where it last set out for. What it did in lava was to get
     /// out.
-    pub(crate) fn note_killed_by_level(&mut self, level: &Level<'_>) {
+    pub(crate) fn note_killed_by_level(&mut self, level: &Level<'_>, at: Option<Vec3>) {
         let scene = level.scene(&self.entities);
         // A floor may be only partly in a liquid.
-        let stood = level.player().and_then(|me| {
-            let place = scene.place_at(me.position)?;
-            Some((place, scene.areas.harm_at(me.position)))
-        });
+        let stood = at.and_then(|at| Some((scene.place_at(at)?, scene.areas.harm_at(at))));
         match stood {
             Some((place, Harm::None)) => self.planner.note_deadly_place(place),
             Some((place, Harm::Hurts)) => {
