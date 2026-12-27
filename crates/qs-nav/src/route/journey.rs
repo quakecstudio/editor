@@ -88,7 +88,7 @@ pub struct Journey {
 
 impl Journey {
     /// A journey in a level that has `moves`, in the order of the places that they start from, as
-    /// [`Areas::moves`] gives them.
+    /// [`LevelMap::moves_for`](crate::LevelMap::moves_for) gives them.
     #[must_use]
     pub fn new(moves: Arc<[Move]>) -> Self {
         Self {

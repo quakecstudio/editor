@@ -26,7 +26,7 @@ impl MovingThings {
     pub(crate) fn moves_of(&self, areas: &Areas, motion: &Motion, seen: &News) -> Vec<Move> {
         let mut found = Proposed::default();
         if let Some((before, [rest, ..])) = seen.rest.and_then(|n| self.rests.split_at_checked(n)) {
-            propose(areas, motion, rest, before, &mut found);
+            rest.propose(areas, motion, before, &mut found);
         }
         for &[one, two] in &seen.met {
             if let Some((one, two)) = self.rests.get(one).zip(self.rests.get(two)) {
@@ -37,45 +37,45 @@ impl MovingThings {
     }
 }
 
-/// Proposes the moves on to `rest` and off it, as the world's are proposed, and the rides from
-/// it and to it, to and from the rests of the same thing that the player saw `before`.
-fn propose(areas: &Areas, motion: &Motion, rest: &Rest, before: &[Rest], found: &mut Proposed) {
-    let alone = Ground::new(areas, vec![rest]);
-    let mut by = Proposed::default();
-    alone.moves_by(rest, motion, &mut by);
-    let by = by.into_moves();
-    alone.jumps_off(rest, &by, found);
-    for mv in by {
-        found.add(mv);
-    }
-    for other in before.iter().filter(|other| other.edict == rest.edict) {
-        let mut rides = |(from, start), (to, end)| {
-            found.add(Move {
-                from,
-                to,
-                travel: Travel::Ride,
-                start,
-                end,
-                edge: 0.0,
-                lands: Lands::AtEnd,
-            });
-        };
-        for (here, n) in rest.stands().zip(&rest.numbers) {
-            let at = other.numbers.iter().position(|number| number == n);
-            if let Some(there) = at.and_then(|at| other.stands().nth(at)) {
-                rides(here, there);
-                rides(there, here);
-            }
-        }
-        for (from, to) in [(rest, other), (other, rest)] {
-            for (on_way, there) in from.boards_on_way(areas, to) {
-                rides(on_way, there);
-            }
-        }
-    }
-}
-
 impl Rest {
+    /// Proposes the moves on to the thing at this rest and off it, as the world's are proposed, and
+    /// the rides between this rest and those of the same thing that the player saw `before`.
+    fn propose(&self, areas: &Areas, motion: &Motion, before: &[Self], found: &mut Proposed) {
+        let alone = Ground::new(areas, vec![self]);
+        let mut by = Proposed::default();
+        alone.moves_by(self, motion, &mut by);
+        let by = by.into_moves();
+        alone.jumps_off(self, &by, found);
+        for mv in by {
+            found.add(mv);
+        }
+        for other in before.iter().filter(|other| other.edict == self.edict) {
+            let mut rides = |(from, start), (to, end)| {
+                found.add(Move {
+                    from,
+                    to,
+                    travel: Travel::Ride,
+                    start,
+                    end,
+                    edge: 0.0,
+                    lands: Lands::AtEnd,
+                });
+            };
+            for (here, n) in self.stands().zip(&self.numbers) {
+                let at = other.numbers.iter().position(|number| number == n);
+                if let Some(there) = at.and_then(|at| other.stands().nth(at)) {
+                    rides(here, there);
+                    rides(there, here);
+                }
+            }
+            for (from, to) in [(self, other), (other, self)] {
+                for (on_way, there) in from.boards_on_way(areas, to) {
+                    rides(on_way, there);
+                }
+            }
+        }
+    }
+
     /// Where a player gets on it as it goes from this rest, at which no player stands on it, to
     /// `to`: the first point of the way of each floor where one is at a place, each with where it
     /// gets off (NAV-5.10).

@@ -58,6 +58,16 @@ impl Phase {
     }
 }
 
+/// What came of the use of a thing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outcome {
+    /// It moved.
+    Moved,
+    /// It did what the player used it for, and did not move.
+    Done,
+    Nothing,
+}
+
 /// The use of a thing.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ThingUse {
@@ -232,7 +242,14 @@ impl Navigator {
         }
         let is_over = is_done || using.phase.is_over(now);
         if is_over || is_touched || (moves && what != Use::Exit) {
-            self.note_tried(frame, edict, moves, is_done);
+            let outcome = if moves {
+                Outcome::Moved
+            } else if is_done {
+                Outcome::Done
+            } else {
+                Outcome::Nothing
+            };
+            self.note_tried(frame, edict, outcome);
             if is_touched {
                 // What it has now it sees before it chooses what is next.
                 self.memory.look_now();
@@ -245,8 +262,8 @@ impl Navigator {
         command
     }
 
-    /// The player is done with the thing `edict`, which `moves` by it or `is_done`, or neither.
-    fn note_tried(&mut self, frame: &Frame<'_>, edict: EdictNumber, moves: bool, is_done: bool) {
+    /// The player is done with the thing `edict`, and that was the `outcome`.
+    fn note_tried(&mut self, frame: &Frame<'_>, edict: EdictNumber, outcome: Outcome) {
         let &Frame { level, me, .. } = frame;
         let reach = self.memory.usables.reach;
         let Some(thing) = self.memory.usables.by_edict.get_mut(&edict) else {
@@ -255,9 +272,9 @@ impl Navigator {
         thing.tried = Tried::Yes;
         thing.used = level.world.time();
         // A door that opens each time is news once.
-        let works = !thing.has_worked && (moves || is_done);
+        let works = !thing.has_worked && outcome != Outcome::Nothing;
         thing.has_worked |= works;
-        if thing.what == Use::Press && !moves {
+        if thing.what == Use::Press && outcome != Outcome::Moved {
             thing.keys = level.edicts().items(edict);
         }
         if thing.what == Use::Shoot && reach != Reach::Melee && !works {

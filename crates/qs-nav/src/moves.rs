@@ -22,7 +22,7 @@ use qs_units::{Bounds, Vec3};
 
 use crate::areas::PlaceId;
 
-/// How high a ledge a player jumps onto: what [`JUMP_SPEED`] under id's gravity rises, 45.6, less
+/// How high a ledge a player jumps onto: what `JUMP_SPEED` under id's gravity rises, 45.6, less
 /// what the game's frames take off it.
 pub(crate) const JUMP_RISE: f32 = 45.0;
 

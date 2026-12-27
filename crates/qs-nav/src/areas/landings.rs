@@ -2,7 +2,7 @@
 
 //! The points of floors that a running jump may land on, by where they are (NAV-2.4).
 //!
-//! Implements NAV-2.4 with [`crate::moves::leaps`].
+//! Implements NAV-2.4, with the leaps that are proposed to them.
 
 use std::collections::HashMap;
 

@@ -11,6 +11,12 @@ is kept once it was made in a copy of the game.
 - **Used by:** `qs-bots` for the bots and for the player that checks a level, and `qs-game` for an agent's
   `game.goto`.
 
+## Where to begin
+
+[`docs/design/navigation.md`](../../docs/design/navigation.md) explains the crate: its six parts, one
+frame of a player from start to end, the words that the code uses, and where a new rule goes. The parts
+are `areas`, `moving`, `moves`, `motion`, `route` and `explore`, and each uses only those before it.
+
 ## Public shape
 
 - `Areas::of(bsp)`: the areas of a level, cut from the hull its player moves in.
@@ -18,6 +24,8 @@ is kept once it was made in a copy of the game.
 - `Areas::floors()`, `named_floors()` and `floor(id)`: the floors that a player stands on, each with its
   area and its corners. `Areas::place_at(point)`: the one a player at `point` stands on.
 - `Areas::floor_under(point, most)`: the height at which a player falling from `point` stops.
+- `LevelMap::of(bsp)`: the areas of a level with its moves, which are worked out once for all of its
+  players.
 - `Areas::moves(motion)`: the `Move`s that may lead from one floor to another, each by a `Travel`:
   a walk, a jump, a fall, a leap, a swim, a climb out of the water or a ride.
 - `MovingThings`: the things that move, as a player has seen them at rest. `Scene`: the game at one moment with
