@@ -658,7 +658,7 @@ What each statement is about:
   - It goes back to the foes that it left, by ways that lead into no trap (BOT-4.30), but not from lava
     or slime. When one dies, it begins this list again.
   - It goes through the list of NAV-6.2 once more, with routes into traps, and tries all again
-    (NAV-6.7). It leaves this out when it is in the only trap that there is.
+    (NAV-6.7). It leaves this out when it knows no way into a trap that it is not in.
   - It goes back to the foes by any way, and to those again that it had no way to before. For these the
     five minutes of BOT-4.30 begin anew.
 

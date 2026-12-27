@@ -4147,6 +4147,49 @@ fn a_player_on_its_way_to_a_trap_is_not_trapped() {
     assert!(player.has_way(SHORE, TrapPolicy::Avoid));
 }
 
+// spec NAV-6.23: a player with no way on, and none to the one trap that it knows, is trapped where
+// it is, and has nothing to go into
+#[test]
+fn a_player_with_no_way_to_a_trap_is_trapped() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    // The ledge is too high to jump onto.
+    let (world, nav, _) = played(&progs, &room(&[([0.0, 512.0], 140.0)]));
+    let mut player = Wanderer::new(world, &nav, &progs);
+    let ledge = Vec3::new(300.0, 0.0, 164.0);
+    player.put(ledge);
+    player.is_killed(SHORE);
+    assert_eq!(player.goes(Goal::Exit, 14_400), Some(Step::NoRoute));
+    assert_eq!(player.navigator.trap_policy(Goal::Exit), TrapPolicy::Avoid);
+    player.navigator.note_death();
+    player.put(ledge);
+    assert!(!player.has_way(SHORE, TrapPolicy::Avoid));
+}
+
+// spec NAV-6.18, NAV-6.23: a player that is sent to a point through a trap waits two minutes for the
+// lift that comes and goes to open another way, and then sets off
+#[test]
+fn a_player_waits_once_before_it_goes_through_a_trap() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 40.0)], None);
+    let mut lift = Entity::new();
+    lift.set(b"classname", b"func_lift").unwrap();
+    lift.set(b"rises", b"0 0 160").unwrap();
+    let plate = cuboid([-500.0, 40.0, 0.0], [-420.0, 120.0, 16.0], "rock");
+    lift.items.push(Item::Brush(plate));
+    map.push_entity(lift);
+    let (world, nav, _) = played(&progs, &compiled(&map));
+    let mut player = Wanderer::new(world, &nav, &progs);
+    let ledge = Vec3::new(300.0, 0.0, 64.0);
+    player.put(ledge);
+    player.is_killed(SHORE);
+    let began = player.world.time();
+    assert_eq!(player.goes(Goal::Place(ledge), 21_600), Some(Step::Arrived));
+    let took = player.world.time() - began;
+    assert!((120.0..150.0).contains(&took), "{took}");
+}
+
 // spec NAV-6.23: a pit that a player has no way out of is a trap once it begins again, unless it had come
 // to another place first
 #[test]

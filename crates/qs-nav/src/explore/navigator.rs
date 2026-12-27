@@ -117,13 +117,26 @@ impl Navigator {
 
     /// Nothing is left to do for `goal` but what lies in places that trapped the player before. It
     /// goes into them from now on, until it begins again, and as it searches until it learns
-    /// something. False when it does so already, or there is none but the one that the player of
-    /// `level` is in (NAV-6.23).
+    /// something. False when it does so already, or knows no way into one for that (NAV-6.23).
     pub fn begin_entering_traps(&mut self, level: Level<'_>, goal: Goal) -> bool {
-        let scene = level.scene(self.journey.entities());
-        let here = level.player().and_then(|me| scene.place_at(me.position));
         let goes = self.memory.retries.trap_policy(goal) == TrapPolicy::Avoid
-            && self.journey.planner.has_traps_to_enter(here);
+            && level.player().is_some_and(|me| {
+                let frame = Frame {
+                    level: &level,
+                    me: &me,
+                    goal,
+                    elapsed: 0.0,
+                };
+                let scene = level.scene(self.journey.entities());
+                match scene.place_at(me.position) {
+                    Some(place) => {
+                        let point = me.position;
+                        self.has_way_into_a_trap(&frame, Location { place, point })
+                    }
+                    // In the air it finds out once it has come down.
+                    None => self.journey.planner.has_traps(),
+                }
+            });
         if goes {
             self.memory.retries.note_enters_traps(goal);
         }
@@ -422,13 +435,14 @@ impl Navigator {
     }
 
     /// A player that was sent to a place, or that keeps out of what it cannot come back from, waits
-    /// for a way or has none. One that was sent to a place, and need not wait, goes there through
-    /// what trapped it before once it goes into that. In lava or slime it goes there at once
+    /// for a way or has none. One that was sent to a place goes there through what trapped it before
+    /// once it has begun to go into that, and in lava or slime at once: it has waited, or does not
     /// (NAV-6.23).
     fn wait_for_route(&mut self, frame: &Frame<'_>, here: Location) -> Option<Step> {
-        let harm = frame.level.map.areas.harm_at(frame.me.position);
+        let goes_in = self.trap_policy(frame.goal) == TrapPolicy::Enter
+            || frame.level.map.areas.harm_at(frame.me.position) != Harm::None;
         if matches!(frame.goal, Goal::Place(_))
-            && harm != Harm::None
+            && goes_in
             && self.leads_through_a_trap(frame, here)
             && let Some(command) = self.follow_route(frame, TrapPolicy::Enter)
         {
@@ -440,23 +454,21 @@ impl Navigator {
             Goal::Place(_) if self.route_may_open(frame.level.world.time()) => {
                 Some(Step::Move(frame.me.brake_command(&frame.level.map.areas)))
             }
-            Goal::Place(_) => Some(
-                self.go_through_a_trap(frame, here)
-                    .map_or(Step::NoRoute, Step::Move),
-            ),
-            Goal::Explore => Some(Step::NoRoute),
+            Goal::Place(_) | Goal::Explore => Some(Step::NoRoute),
         }
     }
 
-    /// The command of a player that goes to its goal through what trapped it before; `None` when it
-    /// does not go into that, or knows no such way (NAV-6.23).
-    fn go_through_a_trap(&mut self, frame: &Frame<'_>, here: Location) -> Option<UserCmd> {
-        let goes = self.trap_policy(frame.goal) == TrapPolicy::Enter
-            && self.leads_through_a_trap(frame, here);
-        if !goes {
-            return None;
+    /// Whether the player knows a way into what trapped it before that may take it on to its goal.
+    fn has_way_into_a_trap(&self, frame: &Frame<'_>, here: Location) -> bool {
+        match frame.goal {
+            Goal::Exit | Goal::ExploreEverything => {
+                let scene = frame.level.scene(self.journey.entities());
+                let seen = |place| self.memory.seen.has_seen(place);
+                self.journey.planner.has_way_into_a_trap(&scene, here, seen)
+            }
+            Goal::Place(_) => self.leads_through_a_trap(frame, here),
+            Goal::Explore => false,
         }
-        self.follow_route(frame, TrapPolicy::Enter)
     }
 
     /// Whether the player knows a way to its goal that may go through what trapped it before.
@@ -471,14 +483,10 @@ impl Navigator {
 
     /// A player in lava or slime that has only the places left that trapped it before says that it
     /// has no way, to go into them at once: it does not try all once more there first (NAV-6.23).
-    fn hurry_into_traps(
-        &self,
-        &Frame { level, me, .. }: &Frame<'_>,
-        here: Location,
-    ) -> Option<Step> {
-        let hurries = level.map.areas.harm_at(me.position) != Harm::None
+    fn hurry_into_traps(&self, frame: &Frame<'_>, here: Location) -> Option<Step> {
+        let hurries = frame.level.map.areas.harm_at(frame.me.position) != Harm::None
             && self.trap_policy(Goal::Exit) == TrapPolicy::Avoid
-            && self.journey.planner.has_traps_to_enter(Some(here.place));
+            && self.has_way_into_a_trap(frame, here);
         hurries.then_some(Step::NoRoute)
     }
 
@@ -500,12 +508,11 @@ impl Navigator {
     }
 
     /// The player has no way on, and knows where that was (NAV-6.12). It is not trapped yet while
-    /// it has other places left that trapped it before (NAV-6.23).
-    fn give_up(&mut self, &Frame { level, goal, .. }: &Frame<'_>, here: Location) -> Step {
+    /// it has a way into what trapped it before (NAV-6.23).
+    fn give_up(&mut self, frame: &Frame<'_>, here: Location) -> Step {
+        let &Frame { level, goal, .. } = frame;
         let risk = match self.route_trap_policy(goal) {
-            TrapPolicy::Avoid if self.journey.planner.has_traps_to_enter(Some(here.place)) => {
-                return Step::NoRoute;
-            }
+            TrapPolicy::Avoid if self.has_way_into_a_trap(frame, here) => return Step::NoRoute,
             TrapPolicy::Avoid => Risk::NoReturn,
             TrapPolicy::Enter => Risk::Trap,
         };
