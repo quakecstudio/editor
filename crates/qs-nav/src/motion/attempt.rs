@@ -200,8 +200,8 @@ impl Attempt {
         }
         self.runs_to_start(me, || scene.moves_beside(me.at))
             .or_else(|| {
-                let slides_off =
-                    me.carried_by.is_none() && scene.is_over_a_drop(me.slides_to(), SLIDES_OFF);
+                let slides_off = me.carried_by.is_none()
+                    && scene.is_over_a_drop(me.at, me.slides_to(), SLIDES_OFF);
                 let stops = self.slides_aside(me) && !slides_off;
                 stops.then(|| me.stops(scene.areas))
             })
@@ -285,7 +285,7 @@ impl Attempt {
             && me.on_ground
             // What carries it is no floor of the level's.
             && me.carried_by.is_none()
-            && scene.is_over_a_drop(me.at_next_command(), DROP)
+            && scene.is_over_a_drop(me.at, me.at_next_command(), DROP)
         {
             Footing::Edge
         } else {

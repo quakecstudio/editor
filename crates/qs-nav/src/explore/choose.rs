@@ -14,7 +14,8 @@
 //! It goes through 3 to 7 without what it has set out for lately, and then with that (NAV-6.22).
 //! Before 6 it takes up what did nothing when it tried it, which needs no way anywhere (NAV-6.5).
 //! When all that leads nowhere, a player that looks for the way out goes through the list once more
-//! with the places that trapped it before (NAV-6.23).
+//! with the places that trapped it before, and one that was sent to a place goes there through them
+//! (NAV-6.23).
 //!
 //! A new kind of thing to go for is a method of [`Search`], at its place in this list.
 //!
@@ -85,6 +86,10 @@ impl Memory {
             risk: Risk::Trap,
             ..search
         };
+        let into_traps_but_what_it_avoids = Search {
+            leaves: Leaves::WhatItAvoids,
+            ..into_traps
+        };
         search
             .goal_itself()
             .or_else(|| search.what_comes_first())
@@ -94,8 +99,10 @@ impl Memory {
                 Goal::Exit | Goal::Everywhere => into_traps
                     .goal_itself()
                     .or_else(|| into_traps.what_comes_first())
+                    .or_else(|| into_traps_but_what_it_avoids.what_may_show_the_way())
                     .or_else(|| into_traps.what_may_show_the_way()),
-                Goal::Place(_) | Goal::Anywhere => None,
+                Goal::Place(_) => into_traps.goal_itself(),
+                Goal::Anywhere => None,
             })
             .unwrap_or(Choice::Nowhere)
     }

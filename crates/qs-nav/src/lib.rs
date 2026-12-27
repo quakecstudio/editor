@@ -25,7 +25,7 @@ mod route;
 pub use areas::floor::Floor;
 pub use areas::water::Harm;
 pub use areas::{AreaId, Areas, NavError, PlaceId};
-pub use explore::navigator::{Goal, Navigator};
+pub use explore::navigator::{Goal, IntoTraps, Navigator};
 pub use explore::usable::Reach;
 pub use motion::attempt::Attempt;
 pub use motion::level::Level;

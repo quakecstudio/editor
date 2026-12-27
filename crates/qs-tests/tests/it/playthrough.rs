@@ -757,6 +757,29 @@ fn a_player_goes_back_to_a_foe_that_it_left() {
     assert_eq!(found.traps, []);
 }
 
+// spec NAV-6.23, BOT-4.30: the level kills a player on the one floor that a foe can be come to from. With
+// nothing else left where it begins again, the player goes back there for the foe
+#[test]
+fn a_player_goes_back_to_a_foe_through_a_trap() {
+    let mut map = room_map(&[([0.0, 512.0], 8.0)], None);
+    put(
+        &mut map,
+        b"trigger_minute",
+        [20.0, -127.0, 8.0],
+        [500.0, 127.0, 200.0],
+    );
+    begin_at(&mut map, b"-300 0 32");
+    put_at(&mut map, b"monster_shy", b"300 90 32");
+    let game = format!(
+        "{GAME}
+void() stings_a_while = {{ if (time > 60) if (time < 61) stings(); }};
+void() trigger_minute = {{ becomes_trigger(stings_a_while); }};"
+    );
+    let (found, _) = played_in(&game, &map, 100.0, 0);
+    assert_eq!(found.ending, Ending::OutOfTime, "{found:?}");
+    assert_eq!(found.traps.len(), 1, "it has no way on: {found:?}");
+}
+
 // spec BOT-12.6: a game that asks for its level again, as id's does in single player when the player
 // dies, does not end the playthrough: the server's time goes on, and the player leaves by the exit
 // behind the trigger that asks, once that asks no more

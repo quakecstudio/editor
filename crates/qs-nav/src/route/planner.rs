@@ -97,6 +97,24 @@ struct WaysBack {
     from: BTreeSet<PlaceId>,
 }
 
+/// The places that trapped a player (NAV-6.23).
+#[derive(Clone, Debug, Default)]
+struct Traps {
+    /// Those that it could still go to where it had no way on, before it last began again.
+    no_way_on: BTreeSet<PlaceId>,
+    /// Those that it can still go to now, when it has no way on.
+    no_way_on_now: BTreeSet<PlaceId>,
+    /// Those where the level killed it.
+    killed_in: BTreeSet<PlaceId>,
+}
+
+impl Traps {
+    /// Whether the player leaves `place` for last.
+    fn has(&self, place: PlaceId) -> bool {
+        self.no_way_on.contains(&place) || self.killed_in.contains(&place)
+    }
+}
+
 /// What a player plans its routes by: the moves that it knows, those that have failed it, and where
 /// it means to go.
 #[derive(Clone, Debug)]
@@ -107,9 +125,7 @@ pub(crate) struct Planner {
     pub(crate) goals: Goals,
     /// Where it goes to stand, and the place of that.
     pub(crate) stands: Option<(PlaceId, Vec3)>,
-    /// The places that it could still go to where it had no way on, and those where the level
-    /// killed it (NAV-6.23).
-    trapped_in: BTreeSet<PlaceId>,
+    traps: Traps,
     returns: Option<WaysBack>,
 }
 
@@ -121,19 +137,48 @@ impl Planner {
             failed: Failures::default(),
             goals: Goals::default(),
             stands: None,
-            trapped_in: BTreeSet::new(),
+            traps: Traps::default(),
             returns: None,
         }
     }
 
-    /// The player has been trapped in `places`.
-    pub(crate) fn note_trapped_in(&mut self, places: impl IntoIterator<Item = PlaceId>) {
-        self.trapped_in.extend(places);
+    /// The player has no way on, and can still go to `places`. They count as a trap when it begins
+    /// again without another try (NAV-6.23).
+    pub(crate) fn note_no_way_on(&mut self, places: impl IntoIterator<Item = PlaceId>) {
+        self.traps.no_way_on_now = places.into_iter().collect();
     }
 
-    /// The places that have trapped the player (NAV-6.23).
-    pub(crate) const fn trapped_in(&self) -> &BTreeSet<PlaceId> {
-        &self.trapped_in
+    /// The player goes on, and so may have a way after all, as to a foe that it goes back to
+    /// (NAV-6.23).
+    pub(crate) fn note_goes_on(&mut self) {
+        self.traps.no_way_on_now.clear();
+    }
+
+    /// The level killed the player at a place that does no harm of itself, or as it was on its way to
+    /// one (NAV-6.23).
+    pub(crate) fn note_killed_at(&mut self, place: PlaceId) {
+        self.traps.killed_in.insert(place);
+    }
+
+    /// The level killed the player in slime at `place`: the whole of that pool is a trap, and not
+    /// the part of it alone (NAV-6.23).
+    pub(crate) fn note_killed_in_pool(&mut self, scene: &Scene<'_>, place: PlaceId) {
+        let mut left = vec![place];
+        while let Some(part) = left.pop() {
+            if scene.harm(part) != Harm::Hurts || !self.traps.killed_in.insert(part) {
+                continue;
+            }
+            let on = self.moves.from(part).filter_map(|way| self.moves.get(way));
+            left.extend(on.map(|mv| mv.to));
+        }
+    }
+
+    /// The player begins again: gives the places where it has had no way on (NAV-6.12).
+    pub(crate) fn note_death(&mut self) -> &BTreeSet<PlaceId> {
+        let now = std::mem::take(&mut self.traps.no_way_on_now);
+        self.traps.no_way_on.extend(now);
+        self.goals.note_death();
+        &self.traps.no_way_on
     }
 
     /// The quickest route from `here` to a place that `is_goal`, `None` when there is none
@@ -185,27 +230,22 @@ impl Planner {
     }
 
     /// How long the way from `here` to each place that the player `knows` is, in the units that it
-    /// runs in the time, and where it comes to the place (NAV-6.9).
+    /// runs in the time, and where it comes to the place (NAV-6.9). It goes into no more than `risk`.
     pub(crate) fn lengths(
         &self,
         scene: &Scene<'_>,
         here: Position,
+        risk: Risk,
         knows: impl Fn(PlaceId) -> bool,
     ) -> BTreeMap<PlaceId, (f32, Vec3)> {
         let mut lengths = BTreeMap::new();
-        self.search(
-            scene,
-            here,
-            (Risk::NoReturn, None),
-            &knows,
-            |there, cost, _| {
-                if knows(there.place) || there.place == here.place {
-                    let seconds = Duration::from_millis(cost.into()).as_secs_f32();
-                    lengths.insert(there.place, (seconds * RUNS, there.at));
-                }
-                true
-            },
-        );
+        self.search(scene, here, (risk, None), &knows, |there, cost, _| {
+            if knows(there.place) || there.place == here.place {
+                let seconds = Duration::from_millis(cost.into()).as_secs_f32();
+                lengths.insert(there.place, (seconds * RUNS, there.at));
+            }
+            true
+        });
         lengths
     }
 
@@ -255,10 +295,10 @@ impl Planner {
                 if !is_there && !scene.may_come(mv.to) {
                     continue;
                 }
-                let trapped = match self.trapped_in.contains(&mv.to) {
+                let trapped = match self.traps.has(mv.to) {
                     // One that is in a trap goes about in it.
-                    true if risk < Risk::Trap && !self.trapped_in.contains(&place) => continue,
-                    true if risk == Risk::Trap => TRAP_COST,
+                    true if risk < Risk::Trap && !self.traps.has(place) => continue,
+                    true if risk >= Risk::Trap => TRAP_COST,
                     true | false => 0,
                 };
                 let hurts = match (scene.harm(place), scene.harm(mv.to)) {
@@ -373,5 +413,31 @@ impl Planner {
             ..*mv
         };
         failed.until > scene.world.time() && failed.still_stops(&run, scene)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a failed test"
+    )]
+
+    use super::*;
+
+    // spec NAV-6.23: a place without a way on is a trap once the player begins again, unless it went on
+    // before, and one where the level killed it at once; the player leaves the items alone of the first only
+    #[test]
+    fn only_a_place_with_no_way_on_keeps_a_player_from_its_items() {
+        let [pit, killing, hall] = [0, 1, 2].map(|n| PlaceId::numbered(n).unwrap());
+        let mut planner = Planner::new(Arc::from([]));
+        planner.note_no_way_on([hall]);
+        planner.note_goes_on();
+        assert!(planner.note_death().is_empty());
+        planner.note_no_way_on([pit]);
+        planner.note_killed_at(killing);
+        assert!(!planner.traps.has(pit) && planner.traps.has(killing));
+        assert_eq!(*planner.note_death(), BTreeSet::from([pit]));
+        assert!(planner.traps.has(pit) && planner.traps.has(killing));
     }
 }

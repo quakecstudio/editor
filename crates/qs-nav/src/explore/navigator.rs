@@ -60,6 +60,13 @@ pub struct Navigator {
     last: f64,
 }
 
+/// Whether a way may go into the places that trapped the player before (NAV-6.23).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntoTraps {
+    No,
+    Yes,
+}
+
 impl core::fmt::Debug for Navigator {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Navigator")
@@ -91,7 +98,7 @@ impl Navigator {
     pub fn dies(&mut self) {
         self.journey.note_death();
         self.using = None;
-        self.memory.note_death(self.journey.planner.trapped_in());
+        self.memory.note_death(self.journey.planner.note_death());
     }
 
     /// The level itself has killed the player, as with lava, and not a foe: it leaves that place
@@ -163,8 +170,14 @@ impl Navigator {
     }
 
     /// How long the way to each of `points` is that the player of `level` knows, in the units that
-    /// it runs in as long, `None` for one that it knows no way to (NAV-6.9). It looks about first.
-    pub fn ways_to(&mut self, level: Level<'_>, points: &[Vec3]) -> Vec<Option<f32>> {
+    /// it runs in as long, `None` for one that it knows no way to (NAV-6.9). `into` says whether a
+    /// way may go into what trapped it before. It looks about first.
+    pub fn ways_to(
+        &mut self,
+        level: Level<'_>,
+        points: &[Vec3],
+        into: IntoTraps,
+    ) -> Vec<Option<f32>> {
         let Some(me) = level.player() else {
             return vec![None; points.len()];
         };
@@ -174,10 +187,14 @@ impl Navigator {
             return vec![None; points.len()];
         };
         let here = Position { place, at: me.at };
+        let risk = match into {
+            IntoTraps::No => Risk::NoReturn,
+            IntoTraps::Yes => Risk::Trap,
+        };
         let lengths = self
             .journey
             .planner
-            .lengths(&scene, here, |place| self.memory.seen.has(place));
+            .lengths(&scene, here, risk, |place| self.memory.seen.has(place));
         let to = |&point: &Vec3| {
             let &(length, at) = lengths.get(&scene.place_ever_at(point)?)?;
             Some(length + (point - at).with_z(0.0).length())
@@ -201,6 +218,7 @@ impl Navigator {
             goal,
             lasts: level.world.time() - last,
         };
+        self.journey.planner.note_goes_on();
         self.begin(&frame);
         let command = self.go_on_using(&frame);
         // What that set off counts before the player chooses where to go (NAV-6.13).
@@ -333,8 +351,11 @@ impl Navigator {
     fn give_up(&mut self, &Frame { level, .. }: &Frame<'_>, here: Position) -> Step {
         let scene = level.scene(self.journey.things());
         let seen = |place| self.memory.seen.has(place);
-        let left = self.journey.planner.lengths(&scene, here, seen);
-        self.journey.planner.note_trapped_in(left.into_keys());
+        let left = self
+            .journey
+            .planner
+            .lengths(&scene, here, Risk::NoReturn, seen);
+        self.journey.planner.note_no_way_on(left.into_keys());
         Step::NoWay
     }
 

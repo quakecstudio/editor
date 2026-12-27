@@ -105,11 +105,15 @@ impl<'a> Ground<'a> {
         }
     }
 
-    /// Whether a player at `at`, which is in the open, has no floor within `most` under it that it
-    /// could stand on: lava is a drop however shallow it is (NAV-2.7).
-    pub(crate) fn is_over_a_drop(&self, at: Vec3, most: f32) -> bool {
-        let kills = |floor| self.areas.harm_at(at.with_z(floor)) == Harm::Kills;
-        self.areas.at(at).is_some() && self.floor_under(at, most).is_none_or(kills)
+    /// Whether a player that goes from `from` to `at`, which is in the open, has no floor within
+    /// `most` under it there. Lava is a drop however shallow it is, but for one that is in lava
+    /// already (NAV-2.7).
+    pub(crate) fn is_over_a_drop(&self, from: Vec3, at: Vec3, most: f32) -> bool {
+        let kills = |at| self.areas.harm_at(at) == Harm::Kills;
+        self.areas.at(at).is_some()
+            && self
+                .floor_under(at, most)
+                .is_none_or(|floor| kills(at.with_z(floor)) && !kills(from))
     }
 
     /// The place that a player whose origin is at `point` is at, as [`Areas::place_at`] has it for

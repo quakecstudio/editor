@@ -43,7 +43,7 @@ impl Ground<'_> {
     ) {
         let past = (edge.at + edge.out * OUT.last().copied().unwrap_or(0.0)).to_f32();
         let over = past.with_z(past.z() + 1.0);
-        if !self.fits(over) || !self.is_over_a_drop(over, DROP + 1.0) {
+        if !self.fits(over) || !self.is_over_a_drop(edge.at.to_f32(), over, DROP + 1.0) {
             return;
         }
         let room = self.room_over(edge.at, motion);

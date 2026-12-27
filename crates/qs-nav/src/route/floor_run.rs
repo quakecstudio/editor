@@ -85,7 +85,7 @@ impl FloorRun {
         // One that slides the other way, as after a jump, stops first, and so does one that would
         // slide over an edge. One that goes round a thing may go away from its goal for that.
         let scene = level.scene(things);
-        let slides_off = me.on_ground && scene.is_over_a_drop(me.slides_to(), SLIDES_OFF);
+        let slides_off = me.on_ground && scene.is_over_a_drop(me.at, me.slides_to(), SLIDES_OFF);
         let slides_back = me.velocity.dot(way) < 0.0 && !sidestep.is_held_up();
         if (slides_back || slides_off) && !me.is_at_rest() {
             return Step::Go(me.stops(&level.map.areas));

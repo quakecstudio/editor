@@ -92,7 +92,8 @@ first.
   is under the lowest of 20, 40 and 64 units over a player at the surface at which the player fits,
   and no more than 24 under that player. A fall into a liquid ends where the player first swims.
 - **NAV-2.7** Lava past an edge counts as a drop, however shallow it is. So a leap is proposed over it
-  (NAV-2.4), and a player that runs at the edge jumps before it (NAV-3.4). The red armour of id's
+  (NAV-2.4), and a player that runs at the edge jumps before it (NAV-3.4). For a player that stands in
+  lava already it is a floor like any other. The red armour of id's
   `e3m6` lies on an island in lava 16 deep, and leaps are the way off it.
 
 ## NAV-3 Moves made
@@ -627,18 +628,25 @@ What each statement is about:
   `BotChooseLTGItem` (`code/botlib/be_ai_goal.c`).
 - **NAV-6.23** A player that begins again leaves the places that trapped it for last. These are such
   places:
-  - each place that the player could still go to when it had no way on (NAV-6.12);
-  - the place where the level itself killed the player, as a trigger that hurts does (BOT-12.11). When
-    that was in lava or in the air, it is the place that the player was on its way to when it last left
-    a floor.
+  - each place that the player could still go to when it had no way on (NAV-6.12), unless it went on
+    after that, as to a foe (BOT-4.30);
+  - the place where the level itself killed the player, as a trigger that hurts does (BOT-12.11);
+  - the whole of the pool, when that was in slime;
+  - the place that the player had set out for, when it died in a liquid or in the air and had not come
+    to a place that does no harm since.
 
   No route leads into such a place from outside while anything else of NAV-6.2 is left to do. A player
-  that is in one goes about in it as before. When nothing else is left, a player that looks for the way
-  out, or goes everywhere, goes through the list of NAV-6.2 once more with these places in its routes.
-  Each move into one then costs 60 seconds more. A player that was sent to a point, or that only looks
-  about, does not go into one. In id's `end` a shambler on an island in lava opens the gate as it dies.
-  A player that fell short of the island once goes back to where it saw the shambler from (BOT-4.30),
-  and shoots at it from there.
+  that is in one goes about in it as before. When nothing else is left, these players go into them:
+  - One that looks for the way out, or goes everywhere, goes through the list of NAV-6.2 once more,
+    with these places in its routes.
+  - One that was sent to a point goes there.
+  - One that goes back to a foe (BOT-4.30) does so when it comes to none another way.
+
+  Each move into one then costs 60 seconds more. A player that only looks about does not go into one.
+  The items of a place where the level killed the player it goes for again, unlike those of NAV-6.12.
+
+  In id's `end` a shambler on an island in lava opens the gate as it dies. A player that fell short of
+  the island once goes back to where it saw the shambler from, and shoots at it from there.
 
 ## Constants
 

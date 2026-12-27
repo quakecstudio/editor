@@ -17,8 +17,8 @@ use qs_bots::{Mind, Mode, Purpose, View, Weapons};
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_nav::{
-    Areas, Attempt, Goal, Journey, Level, LevelMap, Move, MovingThings, Navigator, Outcome, Player,
-    Scene, Step, Travel,
+    Areas, Attempt, Goal, IntoTraps, Journey, Level, LevelMap, Move, MovingThings, Navigator,
+    Outcome, Player, Scene, Step, Travel,
 };
 use qs_sim::{ClientId, LoadOptions, QcValue, Skill, UserCmd, World};
 use qs_units::{DBounds, DVec3, Vec3};
@@ -3186,6 +3186,7 @@ fn a_player_finds_the_way_to_a_point_it_has_not_seen() {
                 id,
             },
             &[here, to],
+            IntoTraps::No,
         ));
         let Step::Go(command) = step else {
             end = Some(step);
@@ -3592,10 +3593,223 @@ fn a_way_is_as_long_as_the_run_over_its_floors() {
             id,
         },
         &[to],
+        IntoTraps::No,
     )[0]
     .unwrap();
     // 700 straight on, and a little for the step.
     assert!((695.0..760.0).contains(&way), "{way}");
+}
+
+/// Where the player of a room starts, on its west floor.
+const SHORE: Vec3 = Vec3::new(-300.0, 0.0, 24.0);
+
+/// The player of a room, which a test puts anywhere in it.
+struct Wanderer<'a> {
+    world: World,
+    nav: &'a LevelMap,
+    progs: &'a Progs<'a>,
+    navigator: Navigator,
+}
+
+impl<'a> Wanderer<'a> {
+    fn new(world: World, nav: &'a LevelMap, progs: &'a Progs<'a>) -> Self {
+        let me = Player::of(&world, progs, ClientId::FIRST).unwrap();
+        Self {
+            navigator: Navigator::new(nav, &me),
+            world,
+            nav,
+            progs,
+        }
+    }
+
+    fn at(&self) -> Vec3 {
+        Player::of(&self.world, self.progs, ClientId::FIRST)
+            .unwrap()
+            .at
+    }
+
+    /// Its navigator with the level as it is now.
+    fn parts(&mut self) -> (&mut Navigator, Level<'_>) {
+        let level = Level {
+            map: self.nav,
+            world: &self.world,
+            progs: self.progs,
+            id: ClientId::FIRST,
+        };
+        (&mut self.navigator, level)
+    }
+
+    /// Puts the player at `at`, where it looks about.
+    fn put(&mut self, at: Vec3) {
+        let id = ClientId::FIRST;
+        let at = QcValue::Vector([at.x(), at.y(), at.z()]);
+        self.world
+            .set_field_value(self.progs, id.edict(), "origin", &at)
+            .unwrap();
+        self.world.set_command(id, UserCmd::default());
+        for _ in 0..4 {
+            self.frame();
+            let (navigator, level) = self.parts();
+            navigator.look(level);
+        }
+    }
+
+    fn frame(&mut self) {
+        self.world.frame(self.progs, FRAME).unwrap();
+        drop(self.world.take_messages(ClientId::FIRST));
+    }
+
+    /// Goes for `goal` until that ends, or for `frames`.
+    fn goes(&mut self, goal: Goal, frames: u16) -> Option<Step> {
+        for _ in 0..frames {
+            let (navigator, level) = self.parts();
+            let step = navigator.step(level, goal);
+            let Step::Go(command) = step else {
+                return Some(step);
+            };
+            self.world.set_command(ClientId::FIRST, command);
+            self.frame();
+        }
+        None
+    }
+
+    /// The level kills the player where it is, and it begins again at `at`.
+    fn is_killed(&mut self, at: Vec3) {
+        let (navigator, level) = self.parts();
+        navigator.note_killed_by_level(level);
+        navigator.dies();
+        self.put(at);
+    }
+
+    /// Whether the player knows a way to `to`.
+    fn has_way(&mut self, to: Vec3, into: IntoTraps) -> bool {
+        let (navigator, level) = self.parts();
+        navigator.ways_to(level, &[to], into)[0].is_some()
+    }
+}
+
+// spec NAV-6.23: a player that slime killed leaves the whole pool alone, but swims it to a point that
+// it is sent to when there is no other way
+#[test]
+fn a_pool_that_killed_a_player_is_a_trap_as_a_whole() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[], None);
+    let pool = cuboid([0.0, -128.0, -256.0], [512.0, 128.0, -16.0], "*slime0");
+    map.entities[0].items.push(Item::Brush(pool));
+    let (world, nav, _) = played(&progs, &compiled(&map));
+    let mut player = Wanderer::new(world, &nav, &progs);
+    let [near, far] = [100.0, 400.0].map(|x| Vec3::new(x, 0.0, -100.0));
+    player.put(far);
+    player.put(near);
+    player.put(SHORE);
+    assert!(player.has_way(far, IntoTraps::No));
+    player.put(near);
+    player.is_killed(SHORE);
+    assert!(!player.has_way(far, IntoTraps::No));
+    assert!(player.has_way(far, IntoTraps::Yes));
+    assert_ne!(player.goes(Goal::Place(far), 720), Some(Step::NoWay));
+    assert!(player.at().x() > 0.0, "{:?}", player.at());
+}
+
+// spec NAV-6.23: a pit that a player has no way out of is a trap once it begins again, and not before
+#[test]
+fn a_place_is_a_trap_once_the_player_begins_again() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let (world, nav, _) = played(&progs, &room(&[([0.0, 512.0], -200.0)]));
+    let mut player = Wanderer::new(world, &nav, &progs);
+    let pit = Vec3::new(300.0, 0.0, -176.0);
+    player.put(pit);
+    assert_eq!(player.goes(Goal::Exit, 4320), Some(Step::NoWay));
+    player.put(SHORE);
+    assert!(player.has_way(pit, IntoTraps::No));
+    player.navigator.dies();
+    player.put(SHORE);
+    assert!(!player.has_way(pit, IntoTraps::No));
+    assert!(player.has_way(pit, IntoTraps::Yes));
+}
+
+// spec NAV-6.23: a player that lava killed leaves the floor that it had set out for alone, unless it had
+// come to one since
+#[test]
+fn a_floor_that_a_player_came_to_is_no_trap() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 256.0], 40.0)], None);
+    let pool = cuboid([256.0, -128.0, -256.0], [512.0, 128.0, -16.0], "*lava1");
+    map.entities[0].items.push(Item::Brush(pool));
+    let ledge = Vec3::new(128.0, 0.0, 64.0);
+    let lava = Vec3::new(400.0, 0.0, -100.0);
+    for came in [true, false] {
+        let (world, nav, _) = played(&progs, &compiled(&map));
+        let mut player = Wanderer::new(world, &nav, &progs);
+        player.put(ledge);
+        player.put(Vec3::new(-60.0, 0.0, 24.0));
+        let frames = if came { 720 } else { 2 };
+        let end = player.goes(Goal::Place(ledge), frames);
+        assert_eq!(end, came.then_some(Step::Arrived));
+        player.put(lava);
+        player.is_killed(SHORE);
+        assert_eq!(player.has_way(ledge, IntoTraps::No), came);
+    }
+}
+
+// spec NAV-6.23: a player on an island in lava goes through that to the farther shore, as the nearer
+// one is a trap
+#[test]
+fn a_player_in_lava_goes_to_a_trap_last() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([160.0, 240.0], 0.0), ([430.0, 512.0], 0.0)], None);
+    for [from, to] in [[0.0, 160.0], [240.0, 430.0]] {
+        let pool = cuboid([from, -128.0, -256.0], [to, 128.0, -16.0], "*lava1");
+        // The player leaps over neither, but swims under what parts it.
+        let wall = cuboid(
+            [from + 64.0, -128.0, -120.0],
+            [to - 64.0, 128.0, 256.0],
+            "rock",
+        );
+        map.entities[0].items.extend([pool, wall].map(Item::Brush));
+    }
+    let island = Vec3::new(200.0, 0.0, 24.0);
+    for is_trap in [false, true] {
+        let (world, nav, _) = played(&progs, &compiled(&map));
+        let mut player = Wanderer::new(world, &nav, &progs);
+        player.put(Vec3::new(470.0, 0.0, 24.0));
+        player.put(SHORE);
+        if is_trap {
+            player.is_killed(island);
+        } else {
+            player.put(island);
+        }
+        let _ = player.goes(Goal::Exit, 2880);
+        let at = player.at();
+        assert_eq!(at.x() > island.x(), is_trap, "{at:?}");
+    }
+}
+
+// spec NAV-2.7: a player that stands in shallow lava runs on through it as over any floor
+#[test]
+fn a_player_in_shallow_lava_does_not_brake() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut took = Vec::new();
+    for liquid in [None, Some("*lava1")] {
+        let mut map = room_map(&[([0.0, 400.0], -16.0), ([400.0, 512.0], 0.0)], None);
+        if let Some(liquid) = liquid {
+            let pool = cuboid([0.0, -128.0, -16.0], [400.0, 128.0, -2.0], liquid);
+            map.entities[0].items.push(Item::Brush(pool));
+        }
+        let (world, nav, _) = played(&progs, &compiled(&map));
+        let mut player = Wanderer::new(world, &nav, &progs);
+        player.put(Vec3::new(40.0, 0.0, 8.0));
+        let began = player.world.time();
+        let end = player.goes(Goal::Place(Vec3::new(370.0, 0.0, 8.0)), 1440);
+        assert_eq!(end, Some(Step::Arrived), "{liquid:?} {:?}", player.at());
+        took.push(player.world.time() - began);
+    }
+    assert!(took[1] < took[0] * 1.2, "{took:?}");
 }
 
 // spec NAV-6.8, NAV-6.11: a player that only looks about soon has seen a room and has no way on,

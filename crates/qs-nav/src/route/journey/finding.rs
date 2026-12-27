@@ -13,7 +13,7 @@ use crate::motion::trial::{Outcome, Trial};
 use crate::moves::{Lands, Move};
 use crate::route::journey::{Journey, LevelEnd};
 use crate::route::known_moves::MoveId;
-use crate::route::planner::Position;
+use crate::route::planner::{Position, Risk};
 
 /// A move that a trial has found to lead to another place than it was to.
 #[derive(Clone, Copy, Debug)]
@@ -173,7 +173,7 @@ impl Journey {
         let kills = scene.harm(to) == Harm::Kills;
         let has_way = || {
             self.planner
-                .lengths(&scene, here, |_| true)
+                .lengths(&scene, here, Risk::Trap, |_| true)
                 .contains_key(&to)
         };
         let finding = if is_wanted(to) && !kills && !has_way() {

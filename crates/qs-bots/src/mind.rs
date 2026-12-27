@@ -6,7 +6,7 @@
 
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
-use qs_nav::{Goal as To, Level, Navigator, Reach, Step};
+use qs_nav::{Goal as To, IntoTraps, Level, Navigator, Reach, Step};
 use qs_sim::collision::Collision;
 use qs_sim::{
     Body, ClientId, EdictNumber, GameBody, PLAYER_FEET, STEP_HEIGHT, Skill, UserCmd, World,
@@ -499,7 +499,7 @@ impl Mind {
     /// knows, or the nearest to `me` when it knows a way to none; `None` of no points.
     pub fn nearest(&mut self, level: Level<'_>, me: Vec3, points: &[Vec3]) -> Option<Vec3> {
         let mut navigator = self.takes_navigator(level)?;
-        let ways = navigator.ways_to(level, points);
+        let ways = navigator.ways_to(level, points, IntoTraps::No);
         self.navigator = Some(navigator);
         let ways = points.iter().zip(ways);
         let soonest = ways
@@ -636,8 +636,6 @@ impl Mind {
         // A foe that it saw only from the air has the one way.
         let in_sight = quarries.iter().map(|foe| foe.seen_from.unwrap_or(foe.at));
         let in_sight: Vec<Vec3> = in_sight.collect();
-        let ways = navigator.ways_to(level, &there).into_iter();
-        let ways = ways.zip(navigator.ways_to(level, &in_sight));
         // From where it saw the foe it can only shoot at it.
         let weapon = weapons.against_foes(view.me, self.purpose.keeps());
         let shoots = weapon.map_or_else(
@@ -645,10 +643,17 @@ impl Mind {
             || float_to_int(view.me.weapon) != 0 && weapons.in_hand(view.me).is_none(),
             |weapon| weapon.reach == Reach::Ranged,
         );
-        let quarries = quarries.into_iter().zip(ways);
-        let quarries =
-            quarries.map(|(foe, (there, in_sight))| (foe, there, in_sight.filter(|_| shoots)));
-        let soonest = self.hunt.goes_back(quarries);
+        // Into what trapped it before only when it comes to none another way (NAV-6.23).
+        let soonest = [IntoTraps::No, IntoTraps::Yes]
+            .into_iter()
+            .find_map(|into| {
+                let ways = navigator.ways_to(level, &there, into).into_iter();
+                let ways = ways.zip(navigator.ways_to(level, &in_sight, into));
+                let quarries = quarries.iter().copied().zip(ways);
+                let quarries = quarries
+                    .map(|(foe, (there, in_sight))| (foe, there, in_sight.filter(|_| shoots)));
+                self.hunt.goes_back(quarries)
+            });
         self.is_done = false;
         if let Some((foe, length)) = soonest {
             let foe = foe.index();
@@ -889,7 +894,7 @@ impl Ways<'_> {
     /// How long the bot's way to each of `points` is, `None` for one it knows no way to.
     fn to(&mut self, points: &[Vec3]) -> Vec<Option<f32>> {
         match self {
-            Self::Known(level, navigator) => navigator.ways_to(*level, points),
+            Self::Known(level, navigator) => navigator.ways_to(*level, points, IntoTraps::No),
             #[cfg(test)]
             Self::Long(long) => points.iter().map(|&point| long(point)).collect(),
         }

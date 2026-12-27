@@ -70,7 +70,8 @@ pub struct Journey {
     pub(crate) planner: Planner,
     made: Made,
     current: Option<Current>,
-    /// Where it last set out for from a place that does not kill.
+    /// Where it set out for from the last place that does it no harm, until it is at such a place
+    /// again.
     set_out_for: Option<PlaceId>,
     /// The trial of the move that it makes next, by that move's place in `moves` as [`Current`] has
     /// it.
@@ -113,7 +114,6 @@ impl Journey {
 
     /// The player has died, and is about to be somewhere else: it leaves off what it was doing.
     pub(crate) fn note_death(&mut self) {
-        self.planner.goals.note_death();
         self.current = None;
         self.set_out_for = None;
         self.made.last = None;
@@ -124,14 +124,27 @@ impl Journey {
         self.floor_run = FloorRun::default();
     }
 
-    /// The level has killed the player in `level` (NAV-6.23): on a floor by what is there, and in
-    /// lava or in the air on its way to where it last set out for. What it did in lava was to get
+    /// The level has killed the player in `level` (NAV-6.23): on a floor by what is there, and in a
+    /// liquid or in the air on its way to where it last set out for. What it did in lava was to get
     /// out.
     pub(crate) fn note_killed_by_level(&mut self, level: &Level<'_>) {
         let scene = level.scene(&self.things);
         let stood = level.player().and_then(|me| scene.place_at(me.at));
-        let stood = stood.filter(|&place| scene.harm(place) != Harm::Kills);
-        self.planner.note_trapped_in(stood.or(self.set_out_for));
+        match stood.map(|place| (place, scene.harm(place))) {
+            Some((place, Harm::None)) => self.planner.note_killed_at(place),
+            Some((place, Harm::Hurts)) => {
+                self.planner.note_killed_in_pool(&scene, place);
+                self.note_did_not_come_there();
+            }
+            Some((_, Harm::Kills)) | None => self.note_did_not_come_there(),
+        }
+    }
+
+    /// The level killed the player before it came to where it had set out for.
+    fn note_did_not_come_there(&mut self) {
+        if let Some(place) = self.set_out_for {
+            self.planner.note_killed_at(place);
+        }
     }
 
     /// Has the moves that it gave up in its routes again (NAV-4.3); false when it gave none up.
@@ -300,6 +313,10 @@ impl Journey {
         // At the top of its way up it hardly moves, and is in the air still.
         if me.on_ground || me.swims {
             self.air = AirSteering::NEW;
+            let scene = level.scene(&self.things);
+            let is_safe = |place| scene.harm(place) == Harm::None;
+            self.set_out_for
+                .take_if(|_| scene.place_at(me.at).is_some_and(is_safe));
         }
         self.trial.take_if(|(_, trial)| !trial.holds_for(me));
         if me.has_stopped() {
@@ -529,7 +546,7 @@ impl Journey {
         };
         let scene = level.scene(&self.things);
         let command = attempt.command(&scene, me);
-        if scene.harm(mv.from) != Harm::Kills {
+        if scene.harm(mv.from) == Harm::None {
             self.set_out_for = Some(mv.to);
         }
         if let Some(way) = way {
