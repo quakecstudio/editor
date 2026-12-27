@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The places that a player has seen and been to, and the parts of the floors where it has not been
+//! (NAV-6.1, NAV-6.6).
+//!
+//! Implements NAV-6.1 and NAV-6.6.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use qc_progs::Progs;
+use qs_sim::{EdictNumber, Motion, World};
+use qs_units::Vec3;
+
+use crate::areas::PlaceId;
+use crate::explore::known_entities::KnownEntities;
+use crate::explore::known_entity::Action;
+use crate::motion::level::Level;
+use crate::motion::travel::RUN_COMMAND_SPEED;
+use crate::moving::ground::TOUCH_MARGIN;
+use crate::moving::rests::MovingEntities;
+use crate::moving::scene::{EXPLORE_CELL_SIZE, Scene};
+
+/// The most places a look is cast at.
+const MAX_SIGHT_LINES: usize = 256;
+/// How far a player sees a place, in units.
+const SIGHT_DISTANCE: f32 = 2048.0;
+
+/// A cube of the level, [`EXPLORE_CELL_SIZE`] on a side. A player that has been in one has explored
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ExploredCell([i32; 3]);
+
+impl ExploredCell {
+    /// The one that `point` is in.
+    fn at(point: Vec3) -> Self {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a map's coordinates are far inside i32's range"
+        )]
+        let cell = |part: f32| (part / EXPLORE_CELL_SIZE).floor() as i32;
+        Self(point.get().map(cell))
+    }
+}
+
+/// The places of a level as a player knows them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ExploredPlaces {
+    seen: BTreeSet<PlaceId>,
+    /// Those of them that it has stood or swum at.
+    visited: BTreeSet<PlaceId>,
+    /// The cells of the level that it has been in.
+    visited_cells: BTreeSet<ExploredCell>,
+    /// The points to go to on each place that it has seen to have been all over it, those left.
+    unexplored_points: BTreeMap<PlaceId, Vec<Vec3>>,
+    /// Those of the water that it has only swum by (NAV-6.6).
+    unexplored_water: BTreeMap<PlaceId, Vec<Vec3>>,
+    /// The places of the water that it goes over after all, or has.
+    explored_water: BTreeSet<PlaceId>,
+    /// Where among the level's places the next look begins.
+    next_place: usize,
+}
+
+impl ExploredPlaces {
+    /// The places that the player has seen.
+    pub(crate) const fn places(&self) -> &BTreeSet<PlaceId> {
+        &self.seen
+    }
+
+    /// Whether the player has seen `place`.
+    pub(crate) fn has_seen(&self, place: PlaceId) -> bool {
+        self.seen.contains(&place)
+    }
+
+    /// Whether the player has stood or swum at `place`.
+    pub(crate) fn has_visited(&self, place: PlaceId) -> bool {
+        self.visited.contains(&place)
+    }
+
+    /// Whether part of `place` is left where the player has not been.
+    pub(crate) fn has_unexplored_points(&self, place: PlaceId) -> bool {
+        self.unexplored_points.contains_key(&place)
+    }
+
+    /// How many squares of the level the player has been in.
+    pub(crate) fn visited_cell_count(&self) -> usize {
+        self.visited_cells.len()
+    }
+
+    /// The player stands or swims at `place`.
+    pub(crate) fn note_visited_place(&mut self, place: PlaceId) {
+        self.visited.insert(place);
+    }
+
+    /// The player swims by the places `round` it: it has been there, and goes over all of each only
+    /// when nothing else is left (NAV-6.6).
+    pub(crate) fn note_water_passed(&mut self, round: impl IntoIterator<Item = PlaceId>) {
+        for place in round {
+            if self.seen.contains(&place) && !self.explored_water.contains(&place) {
+                self.visited.insert(place);
+                self.unexplored_water
+                    .extend(self.unexplored_points.remove_entry(&place));
+            }
+        }
+    }
+
+    /// The player has seen `place`; false when it had before.
+    pub(crate) fn note_seen(&mut self, scene: &Scene<'_>, place: PlaceId) -> bool {
+        let is_new = self.seen.insert(place);
+        if is_new {
+            let mut points = scene.points_over(place);
+            points.retain(|&point| !self.visited_cells.contains(&ExploredCell::at(point)));
+            if !points.is_empty() {
+                self.unexplored_points.insert(place, points);
+            }
+        }
+        is_new
+    }
+
+    /// Looks at the next of the places that the player has not seen; false when it sees none of
+    /// them.
+    pub(crate) fn look_at_places(
+        &mut self,
+        level: &Level<'_>,
+        entities: &MovingEntities,
+        looking: &mut SightLine<'_>,
+    ) -> bool {
+        let scene = level.scene(entities);
+        let count = entities.place_count(&level.map.areas);
+        let mut casts = 0..MAX_SIGHT_LINES;
+        let mut any = false;
+        for _ in 0..count {
+            let n = self.next_place;
+            self.next_place = n.saturating_add(1);
+            if self.next_place >= count {
+                self.next_place = 0;
+            }
+            let Some(place) = PlaceId::numbered(n).filter(|place| !self.seen.contains(place))
+            else {
+                continue;
+            };
+            let Some(at) = scene
+                .middle_of(place)
+                .filter(|&at| (at - looking.origin).length() < SIGHT_DISTANCE)
+            else {
+                continue;
+            };
+            if looking.sees(at, None) {
+                any |= self.note_seen(&scene, place);
+            }
+            if casts.next().is_none() {
+                break;
+            }
+        }
+        any
+    }
+
+    /// Leaves out the points where the player would touch an exit that it knows, or slide on into
+    /// one, as it goes there only to leave (NAV-6.6).
+    pub(crate) fn exclude_exit_points(&mut self, known_entities: &KnownEntities, motion: &Motion) {
+        let across = TOUCH_MARGIN + motion.slide(motion.run_speed(RUN_COMMAND_SPEED));
+        let entities = known_entities.by_edict.values();
+        for exit in entities.filter(|entity| entity.action == Action::Exit) {
+            self.unexplored_points.retain(|_, points| {
+                points.retain(|&point| !exit.is_within_reach(point, across));
+                !points.is_empty()
+            });
+        }
+    }
+
+    /// The player has been at `at`, or has tried to come there.
+    pub(crate) fn note_visited(&mut self, at: Vec3) {
+        let here = ExploredCell::at(at);
+        if self.visited_cells.insert(here) {
+            self.unexplored_points.retain(|_, points| {
+                points.retain(|&point| ExploredCell::at(point) != here);
+                !points.is_empty()
+            });
+        }
+    }
+
+    /// The point of `here` nearest to `at` in a square where the player has not been.
+    pub(crate) fn nearest_unexplored_point(&self, here: PlaceId, at: Vec3) -> Option<Vec3> {
+        let far = |point: &Vec3| (*point - at).length();
+        let points = self.unexplored_points.get(&here)?.iter().copied();
+        points.min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
+    /// Has the player go over the water that it has only swum by; false when it has none left.
+    pub(crate) fn explore_water(&mut self) -> bool {
+        self.unexplored_water.retain(|_, points| {
+            points.retain(|&point| !self.visited_cells.contains(&ExploredCell::at(point)));
+            !points.is_empty()
+        });
+        if self.unexplored_water.is_empty() {
+            return false;
+        }
+        self.explored_water.extend(self.unexplored_water.keys());
+        self.unexplored_points.append(&mut self.unexplored_water);
+        true
+    }
+}
+
+/// A look about from a player's eye.
+pub(crate) struct SightLine<'a> {
+    pub(crate) world: World,
+    pub(crate) progs: &'a Progs<'a>,
+    pub(crate) origin: Vec3,
+}
+
+impl SightLine<'_> {
+    /// Whether nothing but `edict` is between the eye and `at`.
+    pub(crate) fn sees(&mut self, at: Vec3, edict: Option<EdictNumber>) -> bool {
+        self.world
+            .sight_line(self.progs, self.origin, at)
+            .is_ok_and(|hit| hit.point.is_none() || (edict.is_some() && hit.edict == edict))
+    }
+}

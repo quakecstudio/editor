@@ -59,7 +59,7 @@ impl<'a> Edicts<'a> {
     }
 
     /// Whether `edict` is moving now, or the game is to have it think.
-    pub(crate) fn goes_on(self, edict: EdictNumber) -> bool {
+    pub(crate) fn is_active(self, edict: EdictNumber) -> bool {
         let thinks = self.float(edict, "nextthink");
         self.is_moving(edict) || thinks.is_some_and(|due| due > 0.0)
     }

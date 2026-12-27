@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The game at one moment with what a player knows of the things that move in it (NAV-5.3).
+//! The game at one moment with what a player knows of the entities that move in it (NAV-5.3).
 //!
 //! Implements NAV-5.3 to NAV-5.8.
 
@@ -9,31 +9,31 @@ use qs_sim::{Body, EdictNumber, STEP_HEIGHT, World};
 use qs_units::{Bounds, DVec3, Vec3};
 
 use crate::areas::water::Harm;
-use crate::areas::{Areas, EDGE, PlaceId};
+use crate::areas::{Areas, EDGE_TOLERANCE, PlaceId};
 use crate::moving::edicts::Edicts;
-use crate::moving::ground::{Ground, OVER_BOX};
-use crate::moving::rests::{Comes, MovingThings, Rest};
+use crate::moving::ground::{Ground, TOUCH_ABOVE};
+use crate::moving::rests::{MovingEntities, Rest, RestHistory};
 
 /// The side of the squares that a player goes over a level by.
-pub(crate) const SQUARE: f32 = 64.0;
+pub(crate) const EXPLORE_CELL_SIZE: f32 = 64.0;
 /// How far across from a player's origin what its box is against is, and a little more, and how far
 /// that box goes under its origin, with a step that stops no one, and over it.
-const AGAINST: f32 = 18.0;
-const FEET: f32 = 6.0;
-const HEAD: f32 = 32.0;
-/// How far apart, in units, the points of a thing's way are where a player may get on it.
-pub(crate) const ON_WAY: f32 = 16.0;
+const CONTACT_DISTANCE: f32 = 18.0;
+const CONTACT_BELOW: f32 = 6.0;
+const CONTACT_ABOVE: f32 = 32.0;
+/// How far apart, in units, the points of an entity's way are where a player may get on it.
+pub(crate) const PATH_POINT_SPACING: f32 = 16.0;
 /// The most points of one way that are looked at.
-const MOST_ON_WAY: usize = 256;
-/// How near a player, in units, a thing that moves may be about to let it by.
-const BESIDE: f32 = 64.0;
+const MAX_PATH_POINTS: usize = 256;
+/// How near a player, in units, an entity that moves may be about to let it by.
+const NEARBY_DISTANCE: f32 = 64.0;
 /// How far off, across, someone may be that has stopped a player: it goes a little to the side and
 /// back.
-const OFF_SOMEONE: f32 = 32.0;
+const ACTOR_DISTANCE: f32 = 32.0;
 
-/// How a thing kept a player from making a move (NAV-6.13).
+/// How an entity kept a player from making a move (NAV-6.13).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Hindrance {
+pub(crate) enum Obstruction {
     /// It was in the way.
     InTheWay,
     /// It was not there to go on to, at the place on it that the move goes to.
@@ -45,8 +45,8 @@ pub(crate) enum Hindrance {
 pub struct Scene<'a> {
     /// The level's areas.
     pub areas: &'a Areas,
-    /// The things in it that move.
-    pub things: &'a MovingThings,
+    /// The entities in it that move.
+    pub entities: &'a MovingEntities,
     /// The game.
     pub world: &'a World,
     /// Its progs.
@@ -59,29 +59,33 @@ impl<'a> Scene<'a> {
         Edicts::of(self.world, self.progs)
     }
 
-    /// The place that a player whose origin is at `point` is at now: on the top of a thing at one
+    /// The place that a player whose origin is at `point` is at now: on the top of an entity at one
     /// of its rests, or of the world (NAV-5.3).
     #[must_use]
     pub fn place_at(&self, point: Vec3) -> Option<PlaceId> {
         let at = DVec3::from(point);
         let near = self
-            .things
+            .entities
             .rests
             .iter()
-            .filter(|rest| rest.is_by(at, EDGE) && rest.is_there(self.edicts()))
+            .filter(|rest| rest.is_near(at, EDGE_TOLERANCE) && rest.is_occupied(self.edicts()))
             .collect();
         let place = Ground::new(self.areas, near).place_at(point);
-        place.or_else(|| self.place_just_left(point))
+        place.or_else(|| self.departing_place_at(point))
     }
 
-    /// The place that a player at `point` is at on a thing that has only just set off from there,
+    /// The place that a player at `point` is at on an entity that has only just set off from there,
     /// as a button does that sinks when it is stood on (NAV-5.14).
-    fn place_just_left(&self, point: Vec3) -> Option<PlaceId> {
+    fn departing_place_at(&self, point: Vec3) -> Option<PlaceId> {
         let at = DVec3::from(point);
-        let near = self.things.rests.iter().filter(|rest| rest.is_by(at, EDGE));
+        let near = self
+            .entities
+            .rests
+            .iter()
+            .filter(|rest| rest.is_near(at, EDGE_TOLERANCE));
         near.filter_map(|rest| {
-            let gone = self.edicts().vector(rest.edict, "origin")? - rest.origin;
-            let velocity = self.edicts().vector(rest.edict, "velocity")?;
+            let gone = self.edicts().vector(rest.entity, "origin")? - rest.origin;
+            let velocity = self.edicts().vector(rest.entity, "velocity")?;
             let has_just_left = gone.length() <= STEP_HEIGHT && velocity.dot(gone) > 0.0;
             let ground = Ground::new(self.areas, vec![rest]);
             let place = ground.place_at(point - gone).filter(|_| has_just_left)?;
@@ -91,47 +95,53 @@ impl<'a> Scene<'a> {
     }
 
     /// The place that a player whose origin is at `point` is at now, or would be at with one of the
-    /// things at another of its rests, as over a lift that is away (NAV-6.19).
-    pub(crate) fn place_ever_at(&self, point: Vec3) -> Option<PlaceId> {
+    /// entities at another of its rests, as over a lift that is away (NAV-6.19).
+    pub(crate) fn place_at_any_rest(&self, point: Vec3) -> Option<PlaceId> {
         let at = DVec3::from(point);
         self.place_at(point).or_else(|| {
-            let near = self.things.rests.iter().filter(|rest| rest.is_by(at, EDGE));
+            let near = self
+                .entities
+                .rests
+                .iter()
+                .filter(|rest| rest.is_near(at, EDGE_TOLERANCE));
             near.map(|rest| Ground::new(self.areas, vec![rest]))
                 .find_map(|ground| ground.place_at(point))
         })
     }
 
-    /// Whether a thing goes through where a player at `at` stands, on its way from one of its rests
-    /// to another; the thing that the player stands on does not (NAV-6.18).
-    pub(crate) fn is_in_the_way_of_a_thing(&self, at: Vec3) -> bool {
-        let under = self.place_at(at).and_then(|place| self.things.thing(place));
-        let rests = self.things.rests.iter();
+    /// Whether an entity goes through where a player at `at` stands, on its way from one of its
+    /// rests to another; the entity that the player stands on does not (NAV-6.18).
+    pub(crate) fn is_in_entity_path(&self, at: Vec3) -> bool {
+        let under = self
+            .place_at(at)
+            .and_then(|place| self.entities.entity_of(place));
+        let rests = self.entities.rests.iter();
         let shaped = rests
-            .filter(|rest| Some(rest.edict) != under)
+            .filter(|rest| Some(rest.entity) != under)
             .filter_map(|rest| Some((rest, self.areas.model(rest.model)?)));
         shaped.into_iter().any(|(rest, shape)| {
-            let others = self.things.rests.iter();
+            let others = self.entities.rests.iter();
             let mut ways = others
-                .filter(|other| other.edict == rest.edict)
+                .filter(|other| other.entity == rest.entity)
                 .map(|other| other.origin - rest.origin);
             ways.any(|way| {
-                let step = way * (ON_WAY / way.length().max(ON_WAY));
+                let step = way * (PATH_POINT_SPACING / way.length().max(PATH_POINT_SPACING));
                 std::iter::successors(Some(Vec3::ZERO), |&gone| Some(gone + step))
                     .take_while(|gone| gone.length() <= way.length())
-                    .take(MOST_ON_WAY)
+                    .take(MAX_PATH_POINTS)
                     .any(|gone| self.areas.is_in(shape, rest.origin + gone, at))
             })
         })
     }
 
-    /// The level with the things in it that are at one of their rests now.
+    /// The level with the entities in it that are at one of their rests now.
     pub(crate) fn ground(&self) -> Ground<'_> {
-        let rests = self.things.rests.iter();
-        let there = rests.filter(|rest| rest.is_there(self.edicts()));
+        let rests = self.entities.rests.iter();
+        let there = rests.filter(|rest| rest.is_occupied(self.edicts()));
         Ground::new(self.areas, there.collect())
     }
 
-    /// The middle of `place`, `None` when its thing is not there.
+    /// The middle of `place`, `None` when its entity is not there.
     pub(crate) fn middle_of(&self, place: PlaceId) -> Option<Vec3> {
         if let Some(floor) = self.areas.floor(place) {
             return Some(floor.middle().to_f32());
@@ -140,87 +150,91 @@ impl<'a> Scene<'a> {
         if let Some(&point) = self.areas.waters().get(water) {
             return Some(point);
         }
-        let rest = self.things.of(place)?;
-        let (_, at) = rest.stands().find(|(id, _)| *id == place)?;
-        rest.is_there(self.edicts()).then_some(at)
+        let rest = self.entities.of(place)?;
+        let (_, at) = rest.stand_points().find(|(id, _)| *id == place)?;
+        rest.is_occupied(self.edicts()).then_some(at)
     }
 
-    /// What a player that stands at the middle of `place` stands in, on a thing or on the world
+    /// What a player that stands at the middle of `place` stands in, on an entity or on the world
     /// (NAV-4.7).
     pub(crate) fn harm(&self, place: PlaceId) -> Harm {
-        let Some(rest) = self.things.of(place) else {
+        let Some(rest) = self.entities.of(place) else {
             return self.areas.harm(place);
         };
-        let stand = rest.stands().find(|(id, _)| *id == place);
+        let stand = rest.stand_points().find(|(id, _)| *id == place);
         stand.map_or(Harm::None, |(_, at)| self.areas.harm_at(at))
     }
 
-    /// Whether `place` can be stood on now: it is the world's, or its thing is there.
+    /// Whether `place` can be stood on now: it is the world's, or its entity is there.
     #[must_use]
     pub fn is_there(&self, place: PlaceId) -> bool {
-        self.things
+        self.entities
             .of(place)
-            .is_none_or(|rest| rest.is_there(self.edicts()))
+            .is_none_or(|rest| rest.is_occupied(self.edicts()))
     }
 
-    /// Whether `place` can be stood on, or its thing is no more than `most` from where that is.
+    /// Whether `place` can be stood on, or its entity is no more than `most` from where that is.
     pub(crate) fn is_near(&self, place: PlaceId, most: f32) -> bool {
-        self.things.of(place).is_none_or(|rest| {
+        self.entities.of(place).is_none_or(|rest| {
             self.edicts()
-                .vector(rest.edict, "origin")
+                .vector(rest.entity, "origin")
                 .is_some_and(|origin| (origin - rest.origin).length() <= most)
         })
     }
 
-    /// Whether the thing of `place` moves now, or the game is to have it think, as a door that is
+    /// Whether the entity of `place` moves now, or the game is to have it think, as a door that is
     /// to shut.
-    pub(crate) fn sets_off_by_itself(&self, place: PlaceId) -> bool {
-        self.things
-            .thing(place)
-            .is_some_and(|thing| self.edicts().goes_on(thing))
+    pub(crate) fn starts_by_itself(&self, place: PlaceId) -> bool {
+        self.entities
+            .entity_of(place)
+            .is_some_and(|entity| self.edicts().is_active(entity))
     }
 
-    /// Whether the thing of `place` is on its way down to it now (NAV-5.13).
-    pub(crate) fn goes_down_to(&self, place: PlaceId) -> bool {
-        let vector = |rest: &Rest, name| self.edicts().vector(rest.edict, name);
-        self.things.of(place).is_some_and(|rest| {
+    /// Whether the entity of `place` is on its way down to it now (NAV-5.13).
+    pub(crate) fn is_descending_to(&self, place: PlaceId) -> bool {
+        let vector = |rest: &Rest, name| self.edicts().vector(rest.entity, name);
+        self.entities.of(place).is_some_and(|rest| {
             vector(rest, "velocity").is_some_and(|velocity| velocity.z() < 0.0)
                 && vector(rest, "origin").is_some_and(|origin| origin.z() > rest.origin.z())
         })
     }
 
-    /// Whether `place` may be there again: its thing was seen to come to it (NAV-5.5).
-    pub(crate) fn may_come(&self, place: PlaceId) -> bool {
-        self.things
+    /// Whether `place` may be there again: its entity was seen to come to it (NAV-5.5).
+    pub(crate) fn may_return(&self, place: PlaceId) -> bool {
+        self.entities
             .of(place)
-            .is_none_or(|rest| rest.comes == Comes::Back)
+            .is_none_or(|rest| rest.history == RestHistory::Returned)
     }
 
-    /// The things that stop a player at `at`: those that its box is against, by their edicts
+    /// The entities that stop a player at `at`: those that its box is against, by their edicts
     /// (NAV-6.13).
-    pub(crate) fn against(&self, at: Vec3) -> Vec<EdictNumber> {
+    pub(crate) fn entities_touching(&self, at: Vec3) -> Vec<EdictNumber> {
         // What one stands on stops no one, but one that swims goes down too.
-        let under = if self.areas.swims(at) { OVER_BOX } else { FEET };
+        let under = if self.areas.swims(at) {
+            TOUCH_ABOVE
+        } else {
+            CONTACT_BELOW
+        };
         let is_against = |n| {
             let bounds = self.edicts().bounds(n)?;
             let (low, high) = (bounds.mins(), bounds.maxs());
             let [x, y, _] = (at.max(low).min(high) - at).get().map(f32::abs);
-            let is_level = low.z() < at.z() + HEAD && high.z() > at.z() - under;
-            Some(x < AGAINST && y < AGAINST && is_level)
+            let is_level = low.z() < at.z() + CONTACT_ABOVE && high.z() > at.z() - under;
+            Some(x < CONTACT_DISTANCE && y < CONTACT_DISTANCE && is_level)
         };
-        let things = self.things.edicts.iter().copied();
-        things.filter(|&n| is_against(n) == Some(true)).collect()
+        let entities = self.entities.edicts.iter().copied();
+        entities.filter(|&n| is_against(n) == Some(true)).collect()
     }
 
-    /// The box of the thing `edict` where it stands, `None` while it moves.
+    /// The box of the entity `edict` where it stands, `None` while it moves.
     pub(crate) fn bounds_at_rest(&self, edict: EdictNumber) -> Option<Bounds> {
         (!self.edicts().is_moving(edict))
             .then(|| self.bounds_of(edict))
             .flatten()
     }
 
-    /// The box of the thing `edict` where it is now: that of its model, as Hexen II's
-    /// `SV_LinkEdict` makes `absmin` and `absmax` a cube round a thing that has an angle.
+    /// The box of the entity `edict` where it is now: that of its model, as Hexen II's
+    /// `SV_LinkEdict` makes `absmin` and `absmax` a cube round an entity that has an angle.
     pub(crate) fn bounds_of(&self, edict: EdictNumber) -> Option<Bounds> {
         let vector = |name| self.edicts().vector(edict, name);
         let origin = vector("origin")?;
@@ -230,68 +244,71 @@ impl<'a> Scene<'a> {
         ))
     }
 
-    /// The boxes of the things that stand elsewhere than they did first, as stairs that have risen
-    /// (NAV-4.2).
-    pub(crate) fn moved_away(&self) -> Vec<Bounds> {
-        let rests = self.things.rests.iter();
+    /// The boxes of the entities that stand elsewhere than they did first, as stairs that have
+    /// risen (NAV-4.2).
+    pub(crate) fn displaced_bounds(&self) -> Vec<Bounds> {
+        let rests = self.entities.rests.iter();
         rests
             .filter(|rest| {
-                let is_first_rest = self.things.starts_at(rest.edict) == Some(rest.origin);
-                !is_first_rest && rest.is_there(self.edicts())
+                let is_first_rest = self.entities.initial_origin(rest.entity) == Some(rest.origin);
+                !is_first_rest && rest.is_occupied(self.edicts())
             })
-            .filter_map(|rest| self.bounds_of(rest.edict))
+            .filter_map(|rest| self.bounds_of(rest.entity))
             .collect()
     }
 
-    /// The things of the level that move now, by their edicts.
-    pub(crate) fn moving(&self) -> impl Iterator<Item = EdictNumber> {
-        let things = self.things.edicts.iter().copied();
-        things.filter(|&n| self.edicts().is_moving(n))
+    /// The entities of the level that move now, by their edicts.
+    pub(crate) fn moving_entities(&self) -> impl Iterator<Item = EdictNumber> {
+        let entities = self.entities.edicts.iter().copied();
+        entities.filter(|&n| self.edicts().is_moving(n))
     }
 
-    /// Whether what stops a player at `at` goes away by itself: a thing moves there, or someone
+    /// Whether what stops a player at `at` goes away by itself: an entity moves there, or someone
     /// else that is alive is by it (NAV-4.14).
-    pub(crate) fn passes_by(&self, at: Vec3) -> bool {
+    pub(crate) fn is_temporary_obstruction(&self, at: Vec3) -> bool {
         let is_someone = |body: &Body| {
             let nearest = at.max(body.abs.mins()).min(body.abs.maxs());
             let away = nearest - at;
             let [x, y, _] = away.get().map(f32::abs);
             body.is_alive_in_the_way()
                 && body.origin != at
-                && x < OFF_SOMEONE
-                && y < OFF_SOMEONE
-                && away.length() < BESIDE
+                && x < ACTOR_DISTANCE
+                && y < ACTOR_DISTANCE
+                && away.length() < NEARBY_DISTANCE
         };
-        self.moves_beside(at) || self.world.bodies(self.progs).iter().any(is_someone)
+        self.has_motion_near(at) || self.world.bodies(self.progs).iter().any(is_someone)
     }
 
-    /// Whether a thing moves so near `at` that it may be about to let a player by (NAV-5.6).
-    pub(crate) fn moves_beside(&self, at: Vec3) -> bool {
+    /// Whether an entity moves so near `at` that it may be about to let a player by (NAV-5.6).
+    pub(crate) fn has_motion_near(&self, at: Vec3) -> bool {
         let is_beside = |n| {
             let bounds = self.edicts().bounds(n)?;
             let (low, high) = (bounds.mins(), bounds.maxs());
             let nearest = at.max(low).min(high);
-            Some((nearest - at).length() < BESIDE)
+            Some((nearest - at).length() < NEARBY_DISTANCE)
         };
-        self.things
+        self.entities
             .edicts
             .iter()
             .any(|&n| self.edicts().is_moving(n) && is_beside(n) == Some(true))
     }
 
-    /// Whether a player that goes from `from` to `at` comes over a drop of more than `most`, or over
-    /// lava (NAV-2.7).
+    /// Whether a player that goes from `from` to `at` comes over a drop of more than `most`, or
+    /// over lava (NAV-2.7).
     pub(crate) fn is_over_a_drop(&self, from: Vec3, at: Vec3, most: f32) -> bool {
         self.ground().is_over_a_drop(from, at, most)
     }
 
     /// What keeps a player at `at` from a move to `to`, by their edicts (NAV-6.13).
-    pub(crate) fn hindrances(&self, at: Vec3, to: PlaceId) -> Vec<(EdictNumber, Hindrance)> {
-        let away = self.things.thing(to).filter(|_| !self.is_there(to));
-        let rests = self.against(at).into_iter().filter(|&n| Some(n) != away);
+    pub(crate) fn obstructions(&self, at: Vec3, to: PlaceId) -> Vec<(EdictNumber, Obstruction)> {
+        let away = self.entities.entity_of(to).filter(|_| !self.is_there(to));
+        let rests = self
+            .entities_touching(at)
+            .into_iter()
+            .filter(|&n| Some(n) != away);
         rests
-            .map(|n| (n, Hindrance::InTheWay))
-            .chain(away.map(|n| (n, Hindrance::Away(to))))
+            .map(|n| (n, Obstruction::InTheWay))
+            .chain(away.map(|n| (n, Obstruction::Away(to))))
             .collect()
     }
 
@@ -299,7 +316,7 @@ impl<'a> Scene<'a> {
     pub(crate) fn points_over(&self, place: PlaceId) -> Vec<Vec3> {
         let middle = self.middle_of(place).into_iter();
         middle
-            .chain(self.areas.points_over(place, SQUARE))
+            .chain(self.areas.points_over(place, EXPLORE_CELL_SIZE))
             .collect()
     }
 }

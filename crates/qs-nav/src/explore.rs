@@ -5,11 +5,11 @@
 //!
 //! Implements NAV-6.
 
-pub(crate) mod causes;
+pub(crate) mod activations;
 pub(crate) mod choose;
+pub(crate) mod explored;
+pub(crate) mod known_entities;
+pub(crate) mod known_entity;
 pub(crate) mod memory;
 pub(crate) mod navigator;
 pub(crate) mod retries;
-pub(crate) mod seen;
-pub(crate) mod usable;
-pub(crate) mod usables;

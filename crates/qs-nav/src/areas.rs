@@ -26,26 +26,26 @@ const PLAYER_HULL: usize = 1;
 pub(crate) const CONTENTS_SOLID: i32 = -2;
 /// A floor's normal points up by more than this for a player to stand on it (`SV_FlyMove`,
 /// PHYS-7.2).
-const STEEPEST: f64 = 0.7;
+const MIN_FLOOR_NORMAL: f64 = 0.7;
 /// How far from the origin a plane's winding reaches before it is cut: past any map's edge.
-const FAR: f64 = 65_536.0;
+const WORLD_EXTENT: f64 = 65_536.0;
 /// How near a plane a corner is taken to be on it, in units.
-pub(crate) const ON_PLANE: f64 = 0.02;
+pub(crate) const PLANE_TOLERANCE: f64 = 0.02;
 /// The corners of the least winding that has an area.
-const CORNERS: usize = 3;
+const MIN_CORNERS: usize = 3;
 /// How far down a player that stands on a floor may be above it, as on a step's edge.
-pub(crate) const STANDS_OVER: f32 = 20.0;
+pub(crate) const FLOOR_DEPTH: f32 = 20.0;
 /// How far outside a floor's edge a point is still taken to be over it, in units.
-pub(crate) const EDGE: f64 = 1.0;
+pub(crate) const EDGE_TOLERANCE: f64 = 1.0;
 /// How far over a floor a point is, to be in the area over it.
-pub(crate) const OVER: f32 = 0.05;
-/// How far to the side of a thing's box a player's origin is once the player has run into the thing
-/// by a unit or two: half its own box, less those.
-const INTO: f32 = 14.0;
+pub(crate) const ABOVE_FLOOR: f32 = 0.05;
+/// How far to the side of an entity's box a player's origin is once the player has run into the
+/// entity by a unit or two: half its own box, less those.
+const CONTACT_INSET: f32 = 14.0;
 /// The most squares along a floor.
-const MOST_SQUARES: u16 = 128;
+const MAX_FLOOR_SQUARES: u16 = 128;
 /// The most pieces the floors are cut into before the map is refused.
-const MOST_PIECES: usize = 4_000_000;
+const MAX_PIECES: usize = 4_000_000;
 
 /// An area of a level: a leaf of the player's hull that is not solid (NAV-1.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -80,9 +80,9 @@ impl PlaceId {
 
 /// A brush model of the level besides the world, where the map has it (NAV-5.1).
 #[derive(Clone, Debug)]
-pub(crate) struct Shape {
+pub(crate) struct BrushModel {
     /// The root of its player's hull.
-    head: i32,
+    root: i32,
     /// Its floors.
     pub(crate) floors: Vec<Floor>,
 }
@@ -181,7 +181,7 @@ pub struct Areas {
     areas: Leaves,
     floors: Vec<Floor>,
     /// The brush models that may move, the world's own left out, by their numbers less 1.
-    models: Vec<Shape>,
+    models: Vec<BrushModel>,
     /// The floors of each area, by its number.
     floors_of: Vec<Vec<PlaceId>>,
     landings: Landings,
@@ -225,7 +225,7 @@ impl Areas {
         for model in bsp.models.iter().skip(1) {
             let head = *model.headnode.get(PLAYER_HULL).ok_or(NavError::NoHull)?;
             let floors = areas.cut(head)?;
-            areas.models.push(Shape { head, floors });
+            areas.models.push(BrushModel { root: head, floors });
         }
         areas.flood(bsp)?;
         let floors = areas.floors.iter().map(|floor| floor.middle().to_f32());
@@ -282,7 +282,7 @@ impl Areas {
             return Vec::new();
         };
         let along = |low: f32, high: f32| {
-            (0..=MOST_SQUARES)
+            (0..=MAX_FLOOR_SQUARES)
                 .map(move |n| ((low / side).floor() + f32::from(n)) * side + side / 2.0)
                 .skip_while(move |&at| at < low)
                 .take_while(move |&at| at < high)
@@ -317,19 +317,19 @@ impl Areas {
                 return Some(water);
             }
         }
-        let height = self.floor_under(point, STANDS_OVER)?;
+        let height = self.floor_under(point, FLOOR_DEPTH)?;
         // Just over the floor, as a sloped one may have another area over it than `point`'s.
         let near = [
             point,
             point.with_z(height + 1.0),
-            point.with_z(height + OVER),
+            point.with_z(height + ABOVE_FLOOR),
         ];
         let at = DVec3::from(point.with_z(height));
         near.into_iter()
             .filter_map(|over| self.floors_of.get(self.at(over)?.index()))
             .flatten()
             .filter_map(|&id| Some((self.floor(id)?.off(at), id)))
-            .filter(|&(off, _)| off <= EDGE)
+            .filter(|&(off, _)| off <= EDGE_TOLERANCE)
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
             .map(|(_, id)| id)
     }
@@ -340,38 +340,39 @@ impl Areas {
         self.leaf_at(self.head, point)
     }
 
-    /// Whether a player that runs from `at` straight at a thing in `bounds` is stopped by the thing:
-    /// the world would let it run on into that. Beside a thing that is flush with a wall it is the
-    /// wall that stops the player, and the game never tells the thing. A step is no wall (NAV-6.4).
+    /// Whether a player that runs from `at` straight at an entity in `bounds` is stopped by the
+    /// entity: the world would let it run on into that. Beside an entity that is flush with a wall
+    /// it is the wall that stops the player, and the game never tells the entity. A step is no wall
+    /// (NAV-6.4).
     pub(crate) fn is_open_into(&self, bounds: Bounds, at: Vec3) -> bool {
-        let around = Vec3::new(INTO, INTO, 0.0);
+        let around = Vec3::new(CONTACT_INSET, CONTACT_INSET, 0.0);
         let into = at.max(bounds.mins() - around).min(bounds.maxs() + around);
-        let over = [OVER, STEP_HEIGHT + OVER];
+        let over = [ABOVE_FLOOR, STEP_HEIGHT + ABOVE_FLOOR];
         let mut points = over.map(|up| into.with_z(at.z() + up)).into_iter();
         points.any(|point| self.at(point).is_some())
     }
 
     /// The brush model `*model` of the level, `None` for the world and for one it does not have.
-    pub(crate) fn model(&self, model: usize) -> Option<&Shape> {
+    pub(crate) fn model(&self, model: usize) -> Option<&BrushModel> {
         self.models.get(model.checked_sub(1)?)
     }
 
     /// Whether a player whose origin is at `point` is in the solid of `shape`, which has its own
     /// origin at `origin` (NAV-5.1).
-    pub(crate) fn is_in(&self, shape: &Shape, origin: Vec3, point: Vec3) -> bool {
-        self.leaf_at(shape.head, point - origin).is_none()
+    pub(crate) fn is_in(&self, shape: &BrushModel, origin: Vec3, point: Vec3) -> bool {
+        self.leaf_at(shape.root, point - origin).is_none()
     }
 
     /// The height at which a player falling from `point` stops on `shape`, as
     /// [`Areas::floor_under`] has it for the world.
     pub(crate) fn top_under(
         &self,
-        shape: &Shape,
+        shape: &BrushModel,
         origin: Vec3,
         point: Vec3,
         most: f32,
     ) -> Option<f32> {
-        self.first_under(shape.head, point - origin, most)
+        self.first_under(shape.root, point - origin, most)
             .map(|height| height + origin.z())
     }
 
@@ -478,7 +479,7 @@ impl Areas {
             }
             let (clip, plane) = self.node(node)?;
             let cut = Cut::of(&plane);
-            if cut.normal.z().abs() > STEEPEST {
+            if cut.normal.z().abs() > MIN_FLOOR_NORMAL {
                 floors.push((node, over.clone()));
             }
             let [front, back] = clip.children;
@@ -544,7 +545,7 @@ impl Areas {
         let mut left = vec![(num, Some((node, side)), face)];
         while let Some((num, leaf, face)) = left.pop() {
             *pieces = pieces.saturating_add(1);
-            if *pieces > MOST_PIECES {
+            if *pieces > MAX_PIECES {
                 return Err(NavError::TooLarge);
             }
             let Ok(node) = usize::try_from(num) else {
@@ -594,9 +595,9 @@ impl Cut {
         self.normal.dot(point) - self.distance
     }
 
-    /// A square of the plane that reaches [`FAR`] each way.
+    /// A square of the plane that reaches [`WORLD_EXTENT`] each way.
     fn winding(&self) -> Vec<DVec3> {
-        let up = if self.normal.z().abs() < STEEPEST {
+        let up = if self.normal.z().abs() < MIN_FLOOR_NORMAL {
             DVec3::new(0.0, 0.0, 1.0)
         } else {
             DVec3::new(1.0, 0.0, 0.0)
@@ -604,34 +605,39 @@ impl Cut {
         let (across, _) = self.normal.cross(up).normalize();
         let along = self.normal.cross(across);
         let middle = DVec3::splat(0.0).scaled_add(self.distance, self.normal);
-        [(-FAR, -FAR), (FAR, -FAR), (FAR, FAR), (-FAR, FAR)]
-            .map(|(a, b)| middle.scaled_add(a, across).scaled_add(b, along))
-            .to_vec()
+        [
+            (-WORLD_EXTENT, -WORLD_EXTENT),
+            (WORLD_EXTENT, -WORLD_EXTENT),
+            (WORLD_EXTENT, WORLD_EXTENT),
+            (-WORLD_EXTENT, WORLD_EXTENT),
+        ]
+        .map(|(a, b)| middle.scaled_add(a, across).scaled_add(b, along))
+        .to_vec()
     }
 
     /// The part of `face` on the side the plane bounds, `None` when it has no area there. A face on
     /// the plane itself is on the side it bounds.
     fn keeps(&self, face: &[DVec3]) -> Option<Vec<DVec3>> {
         let offs: Vec<f64> = face.iter().map(|&corner| self.off(corner)).collect();
-        if offs.iter().all(|off| off.abs() <= ON_PLANE) {
+        if offs.iter().all(|off| off.abs() <= PLANE_TOLERANCE) {
             return Some(face.to_vec());
         }
-        if offs.iter().all(|&off| off <= ON_PLANE) {
+        if offs.iter().all(|&off| off <= PLANE_TOLERANCE) {
             return None;
         }
         let mut kept = Vec::new();
         let next = face.iter().zip(&offs).cycle().skip(1);
         for ((&corner, &off), (&after, &off_after)) in face.iter().zip(&offs).zip(next) {
-            if off >= -ON_PLANE {
+            if off >= -PLANE_TOLERANCE {
                 kept.push(corner);
             }
-            let crosses = (off > ON_PLANE && off_after < -ON_PLANE)
-                || (off < -ON_PLANE && off_after > ON_PLANE);
+            let crosses = (off > PLANE_TOLERANCE && off_after < -PLANE_TOLERANCE)
+                || (off < -PLANE_TOLERANCE && off_after > PLANE_TOLERANCE);
             if crosses {
                 let way = after.scaled_add(-1.0, corner);
                 kept.push(corner.scaled_add(off / (off - off_after), way));
             }
         }
-        (kept.len() >= CORNERS).then_some(kept)
+        (kept.len() >= MIN_CORNERS).then_some(kept)
     }
 }

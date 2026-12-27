@@ -10,24 +10,24 @@ use qs_sim::{JUMP_SPEED, Motion, STEP_HEIGHT};
 use qs_units::{Axis, DVec3};
 
 use crate::areas::floor::Edge;
-use crate::areas::landings::Landings;
-use crate::areas::{OVER, PlaceId};
-use crate::moves::proposed::Proposed;
-use crate::moves::steps::OUT;
-use crate::moves::{Lands, Move, Travel};
+use crate::areas::landings::{LandingPoint, Landings};
+use crate::areas::{ABOVE_FLOOR, PlaceId};
 use crate::moving::ground::Ground;
+use crate::reachability::proposed::Proposed;
+use crate::reachability::steps::EDGE_OFFSETS;
+use crate::reachability::{Landing, Reachability, TravelType};
 
 /// How deep the floor drops at an edge that a player leaps from, unless there is lava past it: more
 /// than a step, and what a player stands off its floor.
-pub(crate) const DROP: f32 = STEP_HEIGHT + 1.0;
+pub(crate) const MIN_LEAP_DROP: f32 = STEP_HEIGHT + 1.0;
 /// How far back from an edge a leap starts, to jump at the edge at a run.
-const RUN: [f64; 4] = [40.0, 24.0, 10.0, 3.0];
+const RUN_UPS: [f64; 4] = [40.0, 24.0, 10.0, 3.0];
 /// The shortest leap: a shorter one is a step or a fall.
-const LEAP_LEAST: f64 = 24.0;
+const MIN_LEAP: f64 = 24.0;
 /// The most leaps proposed from one point of an edge, the shortest first.
-const LEAPS: usize = 14;
+const MAX_LEAPS: usize = 14;
 /// How far to a side of straight out from an edge a leap may go: half its length.
-const LEAP_ASIDE: f64 = 0.5;
+const MAX_LEAP_SLOPE: f64 = 0.5;
 /// The points of a leap's flight at which it is looked whether the player fits there.
 const FLIGHT_POINTS: u16 = 10;
 
@@ -41,43 +41,48 @@ impl Ground<'_> {
         motion: &Motion,
         found: &mut Proposed,
     ) {
-        let past = (edge.at + edge.out * OUT.last().copied().unwrap_or(0.0)).to_f32();
+        let past =
+            (edge.point + edge.outward * EDGE_OFFSETS.last().copied().unwrap_or(0.0)).to_f32();
         let over = past.with_z(past.z() + 1.0);
-        if !self.fits(over) || !self.is_over_a_drop(edge.at.to_f32(), over, DROP + 1.0) {
+        if !self.fits(over) || !self.is_over_a_drop(edge.point.to_f32(), over, MIN_LEAP_DROP + 1.0)
+        {
             return;
         }
-        let room = self.room_over(edge.at, motion);
+        let room = self.headroom(edge.point, motion);
         let mut leaps: Vec<(f64, PlaceId, Flight)> = Vec::new();
-        for (landing, point) in landings.near(edge.at) {
-            let way = (point - edge.at).with(Axis::Z, 0.0);
+        for LandingPoint { place, position } in landings.near(edge.point) {
+            let way = (position - edge.point).with(Axis::Z, 0.0);
             let length = way.length();
-            if landing == floor || length < LEAP_LEAST || way.dot(edge.out) < length * LEAP_ASIDE {
+            if place == floor
+                || length < MIN_LEAP
+                || way.dot(edge.outward) < length * MAX_LEAP_SLOPE
+            {
                 continue;
             }
-            if let Some(flight) = Flight::of(edge.at, point, room, motion) {
-                leaps.push((length, landing, flight));
+            if let Some(flight) = Flight::of(edge.point, position, room, motion) {
+                leaps.push((length, place, flight));
             }
         }
         leaps.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let mut reached = BTreeSet::new();
-        leaps.retain(|&(_, landing, _)| reached.insert(landing));
-        for (length, to, flight) in leaps.into_iter().take(LEAPS) {
+        leaps.retain(|&(_, place, _)| reached.insert(place));
+        for (length, to, flight) in leaps.into_iter().take(MAX_LEAPS) {
             if !flight.is_clear(self) {
                 continue;
             }
-            let way = (flight.to - edge.at).with(Axis::Z, 0.0) * (1.0 / length);
-            let run = RUN
+            let way = (flight.to - edge.point).with(Axis::Z, 0.0) * (1.0 / length);
+            let run = RUN_UPS
                 .iter()
-                .find_map(|&run| Some((run, self.stands_by(floor, edge, run, way)?)));
+                .find_map(|&run| Some((run, self.stand_point_near_edge(floor, edge, run, way)?)));
             let Some((run, start)) = run else { continue };
-            found.add(Move {
+            found.add(Reachability {
                 from: floor,
                 to,
-                travel: Travel::Leap,
+                travel_type: TravelType::Leap,
                 start,
                 end: flight.to.to_f32(),
-                edge: DVec3::splat(run).to_f32().x(),
-                lands: Lands::AtEnd,
+                takeoff: DVec3::splat(run).to_f32().x(),
+                landing: Landing::Destination,
             });
         }
     }
@@ -88,11 +93,11 @@ struct Flight {
     from: DVec3,
     to: DVec3,
     /// How long it is in the air, in seconds.
-    time: f64,
+    duration: f64,
     gravity: f64,
     /// How high over the start it goes, and when it is there.
-    highest: f64,
-    turns: f64,
+    max_height: f64,
+    max_height_time: f64,
 }
 
 impl Flight {
@@ -116,20 +121,20 @@ impl Flight {
         (across <= f64::from(motion.max_speed) * time).then_some(Self {
             from,
             to,
-            time,
+            duration: time,
             gravity,
-            highest,
-            turns,
+            max_height: highest,
+            max_height_time: turns,
         })
     }
 
     /// How high it is over the start after `time`.
     fn height(&self, time: f64) -> f64 {
-        if time < self.turns {
+        if time < self.max_height_time {
             f64::from(JUMP_SPEED) * time - self.gravity * time * time / 2.0
         } else {
-            let falls = time - self.turns;
-            self.highest - self.gravity * falls * falls / 2.0
+            let falls = time - self.max_height_time;
+            self.max_height - self.gravity * falls * falls / 2.0
         }
     }
 
@@ -137,9 +142,9 @@ impl Flight {
     fn is_clear(&self, ground: &Ground<'_>) -> bool {
         (1..FLIGHT_POINTS).all(|n| {
             let share = f64::from(n) / f64::from(FLIGHT_POINTS);
-            let up = self.height(self.time * share);
+            let up = self.height(self.duration * share);
             let along = self.from + (self.to - self.from) * share;
-            let at = along.with(Axis::Z, self.from.z() + up + f64::from(OVER));
+            let at = along.with(Axis::Z, self.from.z() + up + f64::from(ABOVE_FLOOR));
             ground.fits(at.to_f32())
         })
     }

@@ -26,70 +26,72 @@ use crate::areas::PlaceId;
 /// what the game's frames take off it.
 pub(crate) const JUMP_RISE: f32 = 45.0;
 
-/// How a player makes a move (NAV-2.1).
+/// How a player makes a move (NAV-2.1). These are Quake III's `TRAVEL_*` types (`aasfile.h`) by the
+/// same names, but for `Leap`, which is its `TRAVEL_JUMP`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Travel {
+pub enum TravelType {
     /// It runs there, up or down a step at most.
     Walk,
     /// It jumps onto a ledge.
-    Jump,
+    BarrierJump,
     /// It runs off an edge.
-    Fall,
+    WalkOffLedge,
     /// It jumps across a gap at a run.
     Leap,
     /// It swims.
     Swim,
     /// It climbs out of a liquid over a rim.
-    ClimbOut,
-    /// It stands on a thing that takes it there.
-    Ride,
+    WaterJump,
+    /// It stands on an entity that takes it there.
+    Elevator,
 }
 
-impl Travel {
+impl TravelType {
     /// How a player gets over an edge to a floor that is up by `rise`, `None` past a jump's reach
     /// (NAV-2.1).
     pub(crate) fn over_edge(rise: f32) -> Option<Self> {
         if rise > JUMP_RISE {
             None
         } else if rise > STEP_HEIGHT {
-            Some(Self::Jump)
+            Some(Self::BarrierJump)
         } else if rise < -STEP_HEIGHT {
-            Some(Self::Fall)
+            Some(Self::WalkOffLedge)
         } else {
             Some(Self::Walk)
         }
     }
 }
 
-/// Where a player that makes a move comes to rest (NAV-4.5).
+/// Where a player comes to rest at the end of a move (NAV-4.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lands {
+pub enum Landing {
     /// At the move's end.
-    AtEnd,
+    Destination,
     /// Where something took it that it met on the way, a lift or a teleporter.
     Elsewhere,
 }
 
-/// A move from one floor to another.
+/// A move that may lead from one floor to another. It is Quake III's `aas_reachability_t`
+/// (`aasfile.h`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Move {
+pub struct Reachability {
     /// The floor it starts on.
     pub from: PlaceId,
     /// The floor it goes to.
     pub to: PlaceId,
     /// How it is made.
-    pub travel: Travel,
+    pub travel_type: TravelType,
     /// Where the player's origin is as it starts.
     pub start: Vec3,
     /// Where it is once the move is made.
     pub end: Vec3,
     /// How far along the way from the start a leap leaves the ground.
-    pub edge: f32,
+    pub takeoff: f32,
     /// Where the player comes to rest.
-    pub lands: Lands,
+    pub landing: Landing,
 }
 
-impl Move {
+impl Reachability {
     /// How far it goes across.
     #[must_use]
     pub fn across(&self) -> f32 {
@@ -99,8 +101,8 @@ impl Move {
     /// Whether the player's middle goes through `bounds` on the way, when it walks or swims
     /// straight to the end (NAV-4.10). Its box may touch them at a place from which it goes away
     /// from them.
-    pub(crate) fn is_through(&self, bounds: Bounds) -> bool {
-        if !matches!(self.travel, Travel::Walk | Travel::Swim) {
+    pub(crate) fn passes_through(&self, bounds: Bounds) -> bool {
+        if !matches!(self.travel_type, TravelType::Walk | TravelType::Swim) {
             return false;
         }
         let low = (bounds.mins() - self.start).get();

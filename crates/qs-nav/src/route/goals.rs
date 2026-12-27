@@ -12,78 +12,82 @@ use crate::areas::PlaceId;
 
 /// How long a player goes for a place before it leaves that alone, in seconds, doubled each time it
 /// has set out for it. Quake III's bots choose anew after 20, in levels of its deathmatch.
-const GOES_FOR: f64 = 60.0;
+const GOAL_TIMEOUT: f64 = 60.0;
 /// How long a player leaves a place alone that it has set out for, in seconds, doubled each time.
 /// Quake III's `AVOID_DEFAULT_TIME`.
-const LEFT_ALONE: f64 = 30.0;
+const AVOID_GOAL_TIME: f64 = 30.0;
 
-/// A place that the player goes for, since when.
+/// The place that the player goes for, and since when.
 #[derive(Clone, Copy, Debug)]
-struct SetOut {
+struct CurrentGoal {
     place: PlaceId,
-    since: f64,
+    start_time: f64,
 }
 
-/// How often a player has set out for a place, and until when it leaves it alone.
+/// How often the player has set out for a place, and until when it leaves it alone. Quake III has
+/// `avoidgoals` and `avoidgoaltimes` for this in its `bot_goalstate_t` (`be_ai_goal.c`).
 #[derive(Clone, Copy, Debug, Default)]
-struct Avoided {
-    times: u32,
-    until: f64,
+struct AvoidedGoal {
+    tries: u32,
+    avoid_until: f64,
 }
 
 /// Whether a player still goes for a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pursuit {
-    GoesOn,
+    Continue,
     /// It has gone for it for too long, and leaves it alone.
-    LeftOff,
+    GiveUp,
 }
 
 /// The places that a player has set out for.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Goals {
-    now: Option<SetOut>,
-    avoided: BTreeMap<PlaceId, Avoided>,
+pub(crate) struct GoalHistory {
+    current: Option<CurrentGoal>,
+    avoided: BTreeMap<PlaceId, AvoidedGoal>,
 }
 
-impl Goals {
+impl GoalHistory {
     /// The place that the player has set out for.
     pub(crate) fn place(&self) -> Option<PlaceId> {
-        self.now.map(|set_out| set_out.place)
+        self.current.map(|set_out| set_out.place)
     }
 
     /// The player goes for `place` at `now`. It leaves alone what it went for before. `None` is
     /// what comes before all that it sets out for: it still goes for the same afterwards.
-    pub(crate) fn set_out_for(&mut self, place: Option<PlaceId>, now: f64) -> Pursuit {
+    pub(crate) fn pursue(&mut self, place: Option<PlaceId>, now: f64) -> Pursuit {
         let Some(place) = place else {
-            return Pursuit::GoesOn;
+            return Pursuit::Continue;
         };
-        match self.now {
+        match self.current {
             Some(set_out) if set_out.place == place => {
-                let times = self.avoided.get(&place).map_or(0, |avoided| avoided.times);
-                if now - set_out.since <= GOES_FOR * f64::from(times).exp2() {
-                    return Pursuit::GoesOn;
+                let times = self.avoided.get(&place).map_or(0, |avoided| avoided.tries);
+                if now - set_out.start_time <= GOAL_TIMEOUT * f64::from(times).exp2() {
+                    return Pursuit::Continue;
                 }
-                self.leave(now);
-                Pursuit::LeftOff
+                self.avoid_current(now);
+                Pursuit::GiveUp
             }
             Some(_) | None => {
-                self.leave(now);
-                self.now = Some(SetOut { place, since: now });
-                Pursuit::GoesOn
+                self.avoid_current(now);
+                self.current = Some(CurrentGoal {
+                    place,
+                    start_time: now,
+                });
+                Pursuit::Continue
             }
         }
     }
 
     /// The player goes no more for the place that it had set out for, and leaves it alone from
     /// `now`.
-    fn leave(&mut self, now: f64) {
-        let Some(set_out) = self.now.take() else {
+    fn avoid_current(&mut self, now: f64) {
+        let Some(set_out) = self.current.take() else {
             return;
         };
         let avoided = self.avoided.entry(set_out.place).or_default();
-        avoided.until = now + LEFT_ALONE * f64::from(avoided.times).exp2();
-        avoided.times = avoided.times.saturating_add(1);
+        avoided.avoid_until = now + AVOID_GOAL_TIME * f64::from(avoided.tries).exp2();
+        avoided.tries = avoided.tries.saturating_add(1);
     }
 
     /// The player has seen something new to go to `places` for.
@@ -93,13 +97,13 @@ impl Goals {
 
     /// The player has died, and has set out for nothing.
     pub(crate) const fn note_death(&mut self) {
-        self.now = None;
+        self.current = None;
     }
 
     /// Whether the player leaves `place` alone at `now`.
     pub(crate) fn avoids(&self, place: PlaceId, now: f64) -> bool {
         let avoided = self.avoided.get(&place);
-        avoided.is_some_and(|avoided| avoided.until > now)
+        avoided.is_some_and(|avoided| avoided.avoid_until > now)
     }
 }
 
@@ -117,15 +121,15 @@ mod tests {
     #[test]
     fn a_place_set_out_for_is_left_alone_for_longer_each_time() {
         let [here, there] = [1, 2].map(|n| PlaceId::numbered(n).unwrap());
-        let mut goals = Goals::default();
-        assert_eq!(goals.set_out_for(Some(there), 1.0), Pursuit::GoesOn);
+        let mut goals = GoalHistory::default();
+        assert_eq!(goals.pursue(Some(there), 1.0), Pursuit::Continue);
         assert!(!goals.avoids(there, 1.0));
-        goals.set_out_for(Some(here), 10.0);
+        goals.pursue(Some(here), 10.0);
         assert_eq!(goals.place(), Some(here));
         assert!(goals.avoids(there, 39.0) && !goals.avoids(there, 40.0));
         assert!(!goals.avoids(here, 10.0));
-        goals.set_out_for(Some(there), 50.0);
-        goals.set_out_for(Some(here), 60.0);
+        goals.pursue(Some(there), 50.0);
+        goals.pursue(Some(here), 60.0);
         assert!(goals.avoids(there, 119.0) && !goals.avoids(there, 120.0));
         goals.note_new_at(&[there]);
         assert!(!goals.avoids(there, 61.0), "something new is there");
@@ -136,9 +140,9 @@ mod tests {
     #[test]
     fn what_comes_first_does_not_put_off_a_goal() {
         let there = PlaceId::numbered(2).unwrap();
-        let mut goals = Goals::default();
-        goals.set_out_for(Some(there), 1.0);
-        assert_eq!(goals.set_out_for(None, 5.0), Pursuit::GoesOn);
+        let mut goals = GoalHistory::default();
+        goals.pursue(Some(there), 1.0);
+        assert_eq!(goals.pursue(None, 5.0), Pursuit::Continue);
         assert_eq!(goals.place(), Some(there));
         assert!(!goals.avoids(there, 6.0));
     }
@@ -147,15 +151,15 @@ mod tests {
     #[test]
     fn a_player_leaves_off_what_it_does_not_reach() {
         let there = PlaceId::numbered(2).unwrap();
-        let mut goals = Goals::default();
-        goals.set_out_for(Some(there), 1.0);
-        assert_eq!(goals.set_out_for(Some(there), 61.0), Pursuit::GoesOn);
-        assert_eq!(goals.set_out_for(Some(there), 61.5), Pursuit::LeftOff);
+        let mut goals = GoalHistory::default();
+        goals.pursue(Some(there), 1.0);
+        assert_eq!(goals.pursue(Some(there), 61.0), Pursuit::Continue);
+        assert_eq!(goals.pursue(Some(there), 61.5), Pursuit::GiveUp);
         assert!(goals.place().is_none() && goals.avoids(there, 62.0));
-        goals.set_out_for(Some(there), 100.0);
-        assert_eq!(goals.set_out_for(Some(there), 220.0), Pursuit::GoesOn);
-        assert_eq!(goals.set_out_for(Some(there), 220.5), Pursuit::LeftOff);
-        goals.set_out_for(Some(there), 300.0);
+        goals.pursue(Some(there), 100.0);
+        assert_eq!(goals.pursue(Some(there), 220.0), Pursuit::Continue);
+        assert_eq!(goals.pursue(Some(there), 220.5), Pursuit::GiveUp);
+        goals.pursue(Some(there), 300.0);
         goals.note_death();
         assert!(goals.place().is_none());
     }

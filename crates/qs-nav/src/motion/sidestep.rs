@@ -9,19 +9,19 @@
 use qs_sim::UserCmd;
 use qs_units::Vec3;
 
-use crate::motion::attempt::RUN;
 use crate::motion::player::Player;
+use crate::motion::travel::RUN_COMMAND_SPEED;
 
 /// Under this speed along its way a player is held up.
-const HELD_UP: f32 = 40.0;
+const BLOCKED_SPEED: f32 = 40.0;
 /// How much faster than in the last frame it is when it gains speed.
-const GAINS: f32 = 1.0;
+const SPEED_GAIN: f32 = 1.0;
 /// How many frames in a row it is held up for before it goes to the side.
-const BLOCKED: u8 = 8;
+const BLOCKED_FRAMES: u8 = 8;
 /// How many frames it then goes to the side for: about 90 units at Quake's 320 a second.
-const ASIDE: u8 = 20;
+const SIDESTEP_FRAMES: u8 = 20;
 
-/// The side that a player goes round a thing on.
+/// The side that a player goes round an entity on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
     Right,
@@ -50,58 +50,58 @@ impl Side {
 pub(crate) struct Sidestep {
     side: Side,
     /// How many frames in a row it has been held up.
-    blocked: u8,
+    blocked_frames: u8,
     /// How fast it went along its way the last frame.
     speed: f32,
     /// How many frames it still goes to the side.
-    aside: u8,
+    sidestep_frames: u8,
 }
 
 impl Sidestep {
     /// Held up by nothing yet.
     pub(crate) const NEW: Self = Self {
         side: Side::Right,
-        blocked: 0,
+        blocked_frames: 0,
         speed: 0.0,
-        aside: 0,
+        sidestep_frames: 0,
     };
 
     /// Whether the player goes to the side of something that holds it up.
     pub(crate) const fn is_held_up(self) -> bool {
-        self.aside > 0
+        self.sidestep_frames > 0
     }
 
-    /// The command of a player that runs along `way`. What `is_let_by` says is waited for: a thing
-    /// beside it that moves, as a door that opens.
+    /// The command of a player that runs along `way`. What `is_let_by` says is waited for: an
+    /// entity beside it that moves, as a door that opens.
     pub(crate) fn command(
         &mut self,
         me: &Player,
         way: Vec3,
         is_let_by: impl FnOnce() -> bool,
     ) -> UserCmd {
-        let is_aside = self.aside > 0;
+        let is_aside = self.sidestep_frames > 0;
         let runs = if is_aside { self.side.of(way) } else { way };
         let (ahead, _) = runs.with_z(0.0).normalize();
         let speed = me.velocity.dot(ahead);
         // One that turns round is slow for as long, but gains speed.
-        let gains = speed > self.speed + GAINS;
+        let gains = speed > self.speed + SPEED_GAIN;
         self.speed = speed;
-        if me.is_in_the_air() || speed >= HELD_UP || gains || is_let_by() {
-            self.blocked = 0;
+        if me.is_in_the_air() || speed >= BLOCKED_SPEED || gains || is_let_by() {
+            self.blocked_frames = 0;
         } else {
-            self.blocked = self.blocked.saturating_add(1);
+            self.blocked_frames = self.blocked_frames.saturating_add(1);
         }
-        self.aside = self.aside.saturating_sub(1);
-        if self.blocked > BLOCKED {
+        self.sidestep_frames = self.sidestep_frames.saturating_sub(1);
+        if self.blocked_frames > BLOCKED_FRAMES {
             if is_aside {
                 self.side = self.side.other();
             }
-            self.blocked = 0;
-            self.aside = ASIDE;
+            self.blocked_frames = 0;
+            self.sidestep_frames = SIDESTEP_FRAMES;
         }
         UserCmd {
             angles: [0.0, runs.y().atan2(runs.x()).to_degrees(), 0.0],
-            forward: RUN,
+            forward: RUN_COMMAND_SPEED,
             ..UserCmd::default()
         }
     }
@@ -119,12 +119,12 @@ mod tests {
     fn turned(speeds: impl IntoIterator<Item = f32>) -> Vec<f32> {
         let mut round = Sidestep::NEW;
         let of = |speed| Player {
-            at: Vec3::ZERO,
+            position: Vec3::ZERO,
             velocity: Vec3::new(speed, 0.0, 0.0),
             on_ground: true,
-            carried_by: None,
-            carried_at: None,
-            swims: false,
+            platform: None,
+            platform_position: None,
+            is_swimming: false,
             motion: Motion::DECLARED,
             command: EACH_FRAME,
         };

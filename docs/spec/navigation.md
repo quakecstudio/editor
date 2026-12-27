@@ -679,169 +679,169 @@ of these:
 | --- | --- | --- | --- |
 | `areas::PLAYER_HULL` | `1` | the game: `SV_HullForEntity`, WORLD-1.4 | The hull a player moves in (`SV_HullForEntity`, WORLD-1.4) |
 | `areas::CONTENTS_SOLID` | `-2` | the game: `bspfile.h` | `CONTENTS_SOLID` |
-| `areas::STEEPEST` | `0.7` | the game: `SV_FlyMove`, PHYS-7.2 | A floor's normal points up by more than this for a player to stand on it (`SV_FlyMove`, PHYS-7.2) |
-| `areas::FAR` | `65536.0` | chosen | How far from the origin a plane's winding reaches before it is cut: past any map's edge |
-| `areas::ON_PLANE` | `0.02` | chosen | How near a plane a corner is taken to be on it, in units |
-| `areas::CORNERS` | `3` | worked out from: a triangle | The corners of the least piece of a plane that has an area |
-| `areas::STANDS_OVER` | `20.0` | worked out from: a step, 18, and a little | How far down a player that stands on a floor may be above it, as on a step's edge |
-| `areas::EDGE` | `1.0` | chosen | How far outside a floor's edge a point is still taken to be over it, in units |
-| `areas::INTO` | `14.0` | worked out from: half a player's box, 16, less 2 | How far to the side of a thing's box a player's origin is once the player has run into the thing by a unit or two (NAV-6.4) |
-| `areas::MOST_SQUARES` | `128` | chosen | The most squares along a floor |
-| `areas::MOST_PIECES` | `4000000` | chosen | The most pieces the floors are cut into before the map is refused |
-| `moves::JUMP_RISE` | `45.0` | worked out from: 270 a second under id's gravity, 800 | How high a ledge a player jumps onto: what `JUMP_SPEED` under id's gravity rises, 45.6, less what the game's frames take off it |
-| `steps::ROOM_STEP` | `8.0` | chosen | How far apart the heights are that the room over a jump is looked for at |
-| `floor::EDGE_STEP` | `48.0` | chosen | How far apart the points of an edge that a move is proposed from are |
-| `floor::EDGE_POINTS` | `8` | chosen | The most points of one edge |
-| `floor::PART` | `4.0` | chosen | The length of the parts of an edge of a thing that are looked at for whether a player fits there, and the most of them |
-| `floor::MOST_PARTS` | `256` | chosen | as the one above |
-| `floor::BACK` | `[12.0, 4.0, 1.0]` | chosen | How far back from an edge a move starts, the farthest first that is over the same floor |
-| `steps::OUT` | `[2.0, 8.0, 16.0, 24.0]` | chosen | How far out over an edge a move goes, in the order tried |
-| `steps::FURTHER` | `8.0` | chosen | How much further in a jump ends when the floor goes on there |
-| `leaps::DROP` | `19.0` | worked out from: a step, 18, and what a player stands off its floor, 1/32, rounded up | How deep the floor drops at an edge that a player leaps from (NAV-2.4, NAV-3.4) |
-| `leaps::RUN` | `[40.0, 24.0, 10.0, 3.0]` | chosen | How far back from an edge a leap starts, to jump at the edge at a run |
-| `steps::BY_EDGE` | `60.0` | chosen | How far below the height it was sought at a floor is taken for the one by an edge |
-| `steps::FALL` | `8192.0` | chosen | How far down a player may fall: the height of a map |
-| `steps::OUT_OF_WATER` | `64.0` | worked out from: `water::RIM_RISES` | How far over a player that swims beside a thing it may still climb out on to that |
-| `areas::OVER` | `0.05` | chosen | How far over a floor a point is, to be in the area over it |
-| `floor::SHORTEST` | `1.0` | chosen | The shortest edge that a move is proposed over |
-| `proposed::WAYS` | `3` | chosen | The most moves of one kind between two floors |
-| `proposed::APART` | `16.0` | chosen | How far apart, at least, the starts of two of them are |
-| `landings::SQUARE` | `128.0` | chosen | How wide a square of the index of the places a leap may land on is |
-| `landings::SQUARES` | `3` | chosen | How many squares off a leap may land |
-| `leaps::LEAP_LEAST` | `24.0` | chosen | The shortest leap: a shorter one is a step or a fall |
-| `leaps::LEAPS` | `14` | chosen | The most leaps proposed from one point of an edge, the shortest first |
-| `leaps::LEAP_ASIDE` | `0.5` | chosen | How far to a side of straight out from an edge a leap may go: half its length |
+| `areas::MIN_FLOOR_NORMAL` | `0.7` | the game: `SV_FlyMove`, PHYS-7.2 | A floor's normal points up by more than this for a player to stand on it (`SV_FlyMove`, PHYS-7.2) |
+| `areas::WORLD_EXTENT` | `65536.0` | chosen | How far from the origin a plane's winding reaches before it is cut: past any map's edge |
+| `areas::PLANE_TOLERANCE` | `0.02` | chosen | How near a plane a corner is taken to be on it, in units |
+| `areas::MIN_CORNERS` | `3` | worked out from: a triangle | The corners of the least piece of a plane that has an area |
+| `areas::FLOOR_DEPTH` | `20.0` | worked out from: a step, 18, and a little | How far down a player that stands on a floor may be above it, as on a step's edge |
+| `areas::EDGE_TOLERANCE` | `1.0` | chosen | How far outside a floor's edge a point is still taken to be over it, in units |
+| `areas::CONTACT_INSET` | `14.0` | worked out from: half a player's box, 16, less 2 | How far to the side of a thing's box a player's origin is once the player has run into the thing by a unit or two (NAV-6.4) |
+| `areas::MAX_FLOOR_SQUARES` | `128` | chosen | The most squares along a floor |
+| `areas::MAX_PIECES` | `4000000` | chosen | The most pieces the floors are cut into before the map is refused |
+| `reachability::JUMP_RISE` | `45.0` | worked out from: 270 a second under id's gravity, 800 | How high a ledge a player jumps onto: what `JUMP_SPEED` under id's gravity rises, 45.6, less what the game's frames take off it |
+| `steps::HEADROOM_STEP` | `8.0` | chosen | How far apart the heights are that the room over a jump is looked for at |
+| `floor::EDGE_POINT_SPACING` | `48.0` | chosen | How far apart the points of an edge that a move is proposed from are |
+| `floor::MAX_EDGE_POINTS` | `8` | chosen | The most points of one edge |
+| `floor::EDGE_PART_LENGTH` | `4.0` | chosen | The length of the parts of an edge of a thing that are looked at for whether a player fits there, and the most of them |
+| `floor::MAX_EDGE_PARTS` | `256` | chosen | as the one above |
+| `floor::EDGE_SETBACKS` | `[12.0, 4.0, 1.0]` | chosen | How far back from an edge a move starts, the farthest first that is over the same floor |
+| `steps::EDGE_OFFSETS` | `[2.0, 8.0, 16.0, 24.0]` | chosen | How far out over an edge a move goes, in the order tried |
+| `steps::LANDING_MARGIN` | `8.0` | chosen | How much further in a jump ends when the floor goes on there |
+| `leaps::MIN_LEAP_DROP` | `19.0` | worked out from: a step, 18, and what a player stands off its floor, 1/32, rounded up | How deep the floor drops at an edge that a player leaps from (NAV-2.4, NAV-3.4) |
+| `leaps::RUN_UPS` | `[40.0, 24.0, 10.0, 3.0]` | chosen | How far back from an edge a leap starts, to jump at the edge at a run |
+| `steps::FLOOR_SEARCH_DEPTH` | `60.0` | chosen | How far below the height it was sought at a floor is taken for the one by an edge |
+| `steps::MAX_FALL` | `8192.0` | chosen | How far down a player may fall: the height of a map |
+| `steps::MAX_CLIMB_OUT` | `64.0` | worked out from: `water::RIM_RISES` | How far over a player that swims beside a thing it may still climb out on to that |
+| `areas::ABOVE_FLOOR` | `0.05` | chosen | How far over a floor a point is, to be in the area over it |
+| `floor::MIN_EDGE` | `1.0` | chosen | The shortest edge that a move is proposed over |
+| `proposed::MAX_PER_HEADING` | `3` | chosen | The most moves of one kind between two floors |
+| `proposed::START_SPACING` | `16.0` | chosen | How far apart, at least, the starts of two of them are |
+| `landings::CELL_SIZE` | `128.0` | chosen | How wide a square of the index of the places a leap may land on is |
+| `landings::CELL_RADIUS` | `3` | chosen | How many squares off a leap may land |
+| `leaps::MIN_LEAP` | `24.0` | chosen | The shortest leap: a shorter one is a step or a fall |
+| `leaps::MAX_LEAPS` | `14` | chosen | The most leaps proposed from one point of an edge, the shortest first |
+| `leaps::MAX_LEAP_SLOPE` | `0.5` | chosen | How far to a side of straight out from an edge a leap may go: half its length |
 | `leaps::FLIGHT_POINTS` | `10` | chosen | The points of a leap's flight at which it is looked whether the player fits there |
-| `floor::DRAWN_IN` | `0.3` | chosen | How far a corner of a floor is drawn in toward its middle, for a leap to land beside the corner |
-| `floor::LANDS_IN` | `16.0` | worked out from: half a player's width, 16 | How far in from an edge of a floor, toward its middle, a leap over that edge lands |
+| `floor::CORNER_INSET` | `0.3` | chosen | How far a corner of a floor is drawn in toward its middle, for a leap to land beside the corner |
+| `floor::LANDING_INSET` | `16.0` | worked out from: half a player's width, 16 | How far in from an edge of a floor, toward its middle, a leap over that edge lands |
 | `water::LIQUIDS` | `CONTENTS_LAVA..=-3` | the game: `bspfile.h` | `CONTENTS_LAVA`, `CONTENTS_SLIME` and `CONTENTS_WATER` |
 | `water::CONTENTS_LAVA` | `-5` | the game: `bspfile.h` | as the one above |
 | `water::CONTENTS_SLIME` | `-4` | the game: `bspfile.h` | as the one above |
-| `water::CUBE` | `48.0` | chosen | The side of the cubes that a liquid has a place in each of |
-| `water::OFFSETS` | `[0.0, -16.0, 16.0]` | chosen | The points of a cube tried for its place, by how far from its middle along each axis |
-| `water::HEIGHTS` | `[0.0, -8.0, 8.0, -16.0, 16.0, -23.0, 23.0]` | chosen | The same along the height, closer together, as in a shallow pool a player swims in a thin layer |
+| `water::WATER_CUBE_SIZE` | `48.0` | chosen | The side of the cubes that a liquid has a place in each of |
+| `water::POINT_OFFSETS` | `[0.0, -16.0, 16.0]` | chosen | The points of a cube tried for its place, by how far from its middle along each axis |
+| `water::POINT_HEIGHTS` | `[0.0, -8.0, 8.0, -16.0, 16.0, -23.0, 23.0]` | chosen | The same along the height, closer together, as in a shallow pool a player swims in a thin layer |
 | `water::FEET` | `-23.0` | the game: PHYS-8.4 | Where a player's feet and its middle are, from its origin: with a liquid 1 over the one and at the other, it swims (PHYS-8.4) |
 | `water::MIDDLE` | `4.0` | the game: PHYS-8.4 | as the one above |
-| `water::LOOK` | `4.0` | chosen | How far apart the points of a way through a liquid are that are looked at |
-| `swims::TO_SURFACE` | `64.0` | chosen | How far a player swims up to the surface from a place that it climbs out from |
-| `swims::RIMS` | `[24.0, 40.0, 56.0, 72.0]` | chosen | How far across a rim that a player climbs out over is from the place |
-| `swims::WAYS` | `16` | chosen | The directions in which a rim is sought |
-| `swims::RIM_RISES` | `[20.0, 40.0, 64.0]` | worked out from: a jump out of water and a step | How far over a player at the surface a rim is looked for from, the lowest at which the player fits: more than a jump out of the water rises, 31, and a step |
-| `swims::RIM_DROP` | `24.0` | chosen | How far under a player at the surface the floor past a rim is at most |
-| `water::MOST_WATERS` | `200000` | chosen | The most places of a level's liquids before the map is refused |
+| `water::LIQUID_SAMPLE_STEP` | `4.0` | chosen | How far apart the points of a way through a liquid are that are looked at |
+| `swims::SURFACE_DISTANCE` | `64.0` | chosen | How far a player swims up to the surface from a place that it climbs out from |
+| `swims::RIM_DISTANCES` | `[24.0, 40.0, 56.0, 72.0]` | chosen | How far across a rim that a player climbs out over is from the place |
+| `swims::RIM_DIRECTIONS` | `16` | chosen | The directions in which a rim is sought |
+| `swims::RIM_HEIGHTS` | `[20.0, 40.0, 64.0]` | worked out from: a jump out of water and a step | How far over a player at the surface a rim is looked for from, the lowest at which the player fits: more than a jump out of the water rises, 31, and a step |
+| `swims::MAX_RIM_DROP` | `24.0` | chosen | How far under a player at the surface the floor past a rim is at most |
+| `water::MAX_WATER_PLACES` | `200000` | chosen | The most places of a level's liquids before the map is refused |
 | `player::FL_ONGROUND` | `512.0` | the game: `server.h` | `FL_ONGROUND` |
 | `player::WAIST_DEEP` | `2.0` | the game: PHYS-8.4 | The `waterlevel` from which a player swims (PHYS-8.4) |
-| `attempt::RUN` | `400.0` | worked out from: above `sv_maxspeed`, 320 | The speed a player asks for, more than any game lets it run at |
-| `attempt::JUMP` | `2` | the game: `button2`, the bit 2 of a move | The button a jump holds |
+| `travel::RUN_COMMAND_SPEED` | `400.0` | worked out from: above `sv_maxspeed`, 320 | The speed a player asks for, more than any game lets it run at |
+| `travel::JUMP_BUTTON` | `2` | the game: `button2`, the bit 2 of a move | The button a jump holds |
 | `player::FRAMES_A_SECOND` | `72.0` | the game: `Host_FilterTime`, `host.c` | The frames of a second of a trial |
-| `trial::FRAMES` | `160` | chosen | The most frames of a trial besides those of a run to its end: over two seconds |
-| `trial::FIRST_FRAME` | `1.5` | chosen | Under this many frames a trial has run one |
-| `trial::STILL_FRAMES` | `40` | chosen | How many frames in a row a player may stand still before the trial has failed |
-| `trial::SAME_PLACE` | `24.0` | chosen | How near where a trial began, and how near its speed, a player is for the trial to hold for it |
+| `prediction::MAX_FRAMES` | `160` | chosen | The most frames of a trial besides those of a run to its end: over two seconds |
+| `prediction::FIRST_FRAME_LIMIT` | `1.5` | chosen | Under this many frames a trial has run one |
+| `prediction::MAX_STILL_FRAMES` | `40` | chosen | How many frames in a row a player may stand still before the trial has failed |
+| `prediction::START_TOLERANCE` | `24.0` | chosen | How near where a trial began, and how near its speed, a player is for the trial to hold for it |
 | `player::SAME_SPEED` | `60.0` | chosen | as the one above |
-| `trial::WAITS` | `1440.0` | chosen | The most frames of a trial that the player waits in, for a thing to come, to take it along or to let it by: twenty seconds |
-| `trial::FLIGHT` | `72.0` | chosen | The frames of one flight that are taken off the trial's: a second, longer than a jump (NAV-3.6) |
-| `trial::ALOFT` | `1440.0` | chosen | The most frames in the air besides those: twenty seconds (NAV-3.6) |
-| `trial::WAITS_IN_VAIN` | `72.0` | chosen | The frames of a trial that the player waits in for a thing that nothing is about to move: a second (NAV-5.6) |
-| `trial::STILL` | `0.2` | chosen | How far a player moves in a frame, at least, not to be still |
-| `trial::SENT` | `60.0` | chosen | How far a player goes in a frame at most, unless something sends it |
-| `attempt::AT_START` | `8.0` | chosen | How near a move's start across a player is at it |
-| `attempt::NOT_FAR` | `56.0` | the game: a player's height | How far a thing has gone at most for a player to run off it all the same |
-| `attempt::STANDS_BACK` | `32.0` | worked out from: a player's width, 32 | How far back from a move's start a player waits for what it goes on to |
-| `attempt::AT_END` | `6.0` | chosen | How near its end across a player on the ground stops |
+| `prediction::MAX_WAIT_FRAMES` | `1440.0` | chosen | The most frames of a trial that the player waits in, for a thing to come, to take it along or to let it by: twenty seconds |
+| `prediction::FREE_FLIGHT_FRAMES` | `72.0` | chosen | The frames of one flight that are taken off the trial's: a second, longer than a jump (NAV-3.6) |
+| `prediction::MAX_EXTRA_FLIGHT_FRAMES` | `1440.0` | chosen | The most frames in the air besides those: twenty seconds (NAV-3.6) |
+| `prediction::IDLE_WAIT_FRAMES` | `72.0` | chosen | The frames of a trial that the player waits in for a thing that nothing is about to move: a second (NAV-5.6) |
+| `prediction::STILL_DISTANCE` | `0.2` | chosen | How far a player moves in a frame, at least, not to be still |
+| `prediction::TELEPORT_DISTANCE` | `60.0` | chosen | How far a player goes in a frame at most, unless something sends it |
+| `travel::START_TOLERANCE` | `8.0` | chosen | How near a move's start across a player is at it |
+| `travel::MAX_PLATFORM_TRAVEL` | `56.0` | the game: a player's height | How far a thing has gone at most for a player to run off it all the same |
+| `travel::STAND_BACK_DISTANCE` | `32.0` | worked out from: a player's width, 32 | How far back from a move's start a player waits for what it goes on to |
+| `travel::END_TOLERANCE` | `6.0` | chosen | How near its end across a player on the ground stops |
 | `player::STILL_SPEED` | `1.0` | chosen | Under this speed a player that is not on the ground stands on something all the same |
-| `attempt::NEAR_MIDDLE` | `24.0` | chosen | How near the middle of what carries it a player stands |
-| `player::SLOWEST` | `100.0` | chosen | The slowest a player is taken to run, to time a move by |
-| `attempt::LEVEL` | `2.0` | chosen | How near its end's height a swimmer is at it |
-| `attempt::HOVERS` | `1.0` | the game: `SV_WaterMove`, `sv_user.c` | The speed up that a player asks for to stay at its height in water: id's `SV_WaterMove` (`WinQuake/sv_user.c`) has one that asks for no speed at all sink ("`wishvel[2] -= 60;`") |
-| `player::LONGEST_FALL` | `3.0` | worked out from: under id's gravity, 800, a fall comes to the game's highest speed, 2000, in 2.5 seconds | How long a player is in the air before something holds it up there, and how long it then steers one way, in seconds (NAV-4.11) |
-| `player::STEERS` | `4.0` | chosen | as the one above |
-| `player::TURNS` | `135.0` | chosen | How far round the next way is, in degrees: the eight of the compass in turn, each far from the last |
-| `attempt::RUNS_UP` | `24.0` | chosen | How far a player at rest runs until it is about as fast as it goes, under id's `sv_accelerate` of 10 (NAV-3.7) |
-| `attempt::SLIDES_OFF` | `36.0` | chosen | How deep the floor drops at an edge that a player does not slide over: two steps (NAV-3.7) |
-| `attempt::BY_START` | `32.0` | worked out from: a player's width, 32 | How near the start of its move a player makes the move from where it is, when something keeps it from the start: a player's width |
-| `player::AHEAD` | `9.0` | the game: `CheckWaterJump`, `client.qc` | How far ahead of its middle a player's box is clear when no wall is within the 24 units that the game looks for one to throw it up at: its half width less, and a little |
-| `player::FACES` | `[0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]` | chosen | Where a player in water may face, in degrees |
-| `sidestep::HELD_UP` | `40.0` | chosen | Under this speed along its way a player is held up |
-| `sidestep::GAINS` | `1.0` | chosen | How much faster than in the last frame it is when it gains speed |
-| `sidestep::BLOCKED` | `8` | chosen | How many frames in a row it is held up for before it goes to the side |
-| `sidestep::ASIDE` | `20` | chosen | How many frames it then goes to the side for: about 90 units at Quake's 320 a second |
+| `travel::MIDDLE_TOLERANCE` | `24.0` | chosen | How near the middle of what carries it a player stands |
+| `player::MIN_RUN_SPEED` | `100.0` | chosen | The slowest a player is taken to run, to time a move by |
+| `travel::HEIGHT_TOLERANCE` | `2.0` | chosen | How near its end's height a swimmer is at it |
+| `travel::HOVER_SPEED` | `1.0` | the game: `SV_WaterMove`, `sv_user.c` | The speed up that a player asks for to stay at its height in water: id's `SV_WaterMove` (`WinQuake/sv_user.c`) has one that asks for no speed at all sink ("`wishvel[2] -= 60;`") |
+| `player::MAX_FALL_TIME` | `3.0` | worked out from: under id's gravity, 800, a fall comes to the game's highest speed, 2000, in 2.5 seconds | How long a player is in the air before something holds it up there, and how long it then steers one way, in seconds (NAV-4.11) |
+| `player::AIR_STEER_TIME` | `4.0` | chosen | as the one above |
+| `player::AIR_STEER_TURN` | `135.0` | chosen | How far round the next way is, in degrees: the eight of the compass in turn, each far from the last |
+| `travel::RUN_UP_DISTANCE` | `24.0` | chosen | How far a player at rest runs until it is about as fast as it goes, under id's `sv_accelerate` of 10 (NAV-3.7) |
+| `travel::DEEP_EDGE` | `36.0` | chosen | How deep the floor drops at an edge that a player does not slide over: two steps (NAV-3.7) |
+| `travel::START_AREA` | `32.0` | worked out from: a player's width, 32 | How near the start of its move a player makes the move from where it is, when something keeps it from the start: a player's width |
+| `player::CLEAR_AHEAD` | `9.0` | the game: `CheckWaterJump`, `client.qc` | How far ahead of its middle a player's box is clear when no wall is within the 24 units that the game looks for one to throw it up at: its half width less, and a little |
+| `player::SWIM_YAWS` | `[0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]` | chosen | Where a player in water may face, in degrees |
+| `sidestep::BLOCKED_SPEED` | `40.0` | chosen | Under this speed along its way a player is held up |
+| `sidestep::SPEED_GAIN` | `1.0` | chosen | How much faster than in the last frame it is when it gains speed |
+| `sidestep::BLOCKED_FRAMES` | `8` | chosen | How many frames in a row it is held up for before it goes to the side |
+| `sidestep::SIDESTEP_FRAMES` | `20` | chosen | How many frames it then goes to the side for: about 90 units at Quake's 320 a second |
 | `rests::SOLID_BSP` | `4.0` | the game: `server.h` | `SOLID_BSP` |
-| `rests::AT_REST` | `1.0` | chosen | How near a rest a thing's origin is for it to be there, in units |
-| `rests::MOST_RESTS` | `8` | chosen | The most rests of one thing that are kept |
-| `rests::NEAR` | `300.0` | worked out from: a running jump under id's gravity | How far across from a thing the floors lie that moves lead on to it from: a running jump's length |
-| `rides::FAR` | `1500.0` | chosen | How far across from a thing a floor has a corner that may have an edge as near as that |
-| `scene::AGAINST` | `18.0` | worked out from: half a player's width, 16 | How far across from a player's origin what its box is against is, and a little more, and how far that box goes under its origin, with a step that stops no one, and over it |
-| `scene::FEET` | `6.0` | worked out from: the bottom of a player's box and a step, 24 and 18 | as the one above |
-| `scene::HEAD` | `32.0` | worked out from: the top of a player's box | as the one above |
-| `rides::EARLY` | `224.0` | worked out from: a running jump under id's gravity | How far before its edge, in units, a player jumps off a thing that may be on its way out from under it: as far as a running jump goes with a player's box still on the edge at each end |
-| `scene::ON_WAY` | `16.0` | chosen | How far apart, in units, the points of a thing's way are where a player may get on it |
-| `scene::MOST_ON_WAY` | `256` | chosen | The most points of one way that are looked at |
-| `scene::OFF_SOMEONE` | `32.0` | worked out from: a player's width, 32 | How far off, across, someone may be that has stopped a player (NAV-4.14) |
-| `scene::BESIDE` | `64.0` | chosen | How near a player, in units, a thing that moves may be about to let it by |
-| `failures::KEPT_OUT` | `6.0` | Quake III: `AVOIDREACH_TIME`, `be_ai_move.c` | How long, in seconds, a move that failed is kept out of a route, doubled each time it fails again (NAV-4.3) |
-| `causes::STOOD` | `0.5` | chosen | How long, in seconds, a thing has to have stood to set off anew (NAV-6.13) |
-| `goals::GOES_FOR` | `60.0` | chosen | How long, in seconds, a player goes for a place before it leaves that alone, doubled each time it has set out for it (NAV-6.22) |
-| `goals::LEFT_ALONE` | `30.0` | Quake III: `AVOID_DEFAULT_TIME`, `be_ai_goal.c` | How long, in seconds, a player leaves a place alone that it has set out for, doubled each time (NAV-6.22) |
-| `failures::TRIES` | `3` | chosen | How many times a move fails before it is given up |
-| `made::IN_A_ROW` | `4` | Quake III: `AVOIDREACH_TRIES`, `be_ai_move.c` | How many times in a row, each within `KEPT_OUT` of the last, a player makes a move before that counts as a failure: it goes to and fro |
-| `journey::FRAMES_TRIED` | `24` | chosen | The most frames of trials in a frame of the player's: past them it stands, and goes on with the trial in its next (NAV-4.4) |
-| `journey::LONGER` | `1.0` | chosen | How much longer than its trial a move may take before it has failed |
-| `floor_run::HELD_OFF` | `2.0` | chosen | How long a player runs over a floor and comes no nearer before the run has failed, in seconds (NAV-4.13) |
-| `floor_run::LEFT_OFF` | `0.2` | chosen | How long after a player left a run off it begins anew, in seconds |
-| `floor_run::NEARER` | `8.0` | chosen | How much nearer counts, in units |
-| `failures::AROUND` | `Vec3::splat(32.0)` | worked out from: a player's width, 32 | How far round the point where a run was stopped by nothing known it is stopped again |
-| `floor_run::THERE` | `24.0` | chosen | How near the place it goes to a player is there, across |
-| `ways_back::BACK` | `256.0` | chosen | How far a player at no place looks for one, and the most points that it tries in turn |
-| `ways_back::WAYS_BACK` | `64` | chosen | as the one above |
-| `cost::RUNS` | `320.0` | worked out from: `sv_maxspeed` | The speed a move's length is turned into a time by |
+| `rests::REST_TOLERANCE` | `1.0` | chosen | How near a rest a thing's origin is for it to be there, in units |
+| `rests::MAX_RESTS` | `8` | chosen | The most rests of one thing that are kept |
+| `rests::LANDING_DISTANCE` | `300.0` | worked out from: a running jump under id's gravity | How far across from a thing the floors lie that moves lead on to it from: a running jump's length |
+| `rides::MAX_EDGE_DISTANCE` | `1500.0` | chosen | How far across from a thing a floor has a corner that may have an edge as near as that |
+| `scene::CONTACT_DISTANCE` | `18.0` | worked out from: half a player's width, 16 | How far across from a player's origin what its box is against is, and a little more, and how far that box goes under its origin, with a step that stops no one, and over it |
+| `scene::CONTACT_BELOW` | `6.0` | worked out from: the bottom of a player's box and a step, 24 and 18 | as the one above |
+| `scene::CONTACT_ABOVE` | `32.0` | worked out from: the top of a player's box | as the one above |
+| `rides::JUMP_OFF_DISTANCE` | `224.0` | worked out from: a running jump under id's gravity | How far before its edge, in units, a player jumps off a thing that may be on its way out from under it: as far as a running jump goes with a player's box still on the edge at each end |
+| `scene::PATH_POINT_SPACING` | `16.0` | chosen | How far apart, in units, the points of a thing's way are where a player may get on it |
+| `scene::MAX_PATH_POINTS` | `256` | chosen | The most points of one way that are looked at |
+| `scene::ACTOR_DISTANCE` | `32.0` | worked out from: a player's width, 32 | How far off, across, someone may be that has stopped a player (NAV-4.14) |
+| `scene::NEARBY_DISTANCE` | `64.0` | chosen | How near a player, in units, a thing that moves may be about to let it by |
+| `avoided::AVOID_TIME` | `6.0` | Quake III: `AVOIDREACH_TIME`, `be_ai_move.c` | How long, in seconds, a move that failed is kept out of a route, doubled each time it fails again (NAV-4.3) |
+| `activations::MIN_REST_TIME` | `0.5` | chosen | How long, in seconds, a thing has to have stood to set off anew (NAV-6.13) |
+| `goals::GOAL_TIMEOUT` | `60.0` | chosen | How long, in seconds, a player goes for a place before it leaves that alone, doubled each time it has set out for it (NAV-6.22) |
+| `goals::AVOID_GOAL_TIME` | `30.0` | Quake III: `AVOID_DEFAULT_TIME`, `be_ai_goal.c` | How long, in seconds, a player leaves a place alone that it has set out for, doubled each time (NAV-6.22) |
+| `avoided::MAX_TRIES` | `3` | chosen | How many times a move fails before it is given up |
+| `recent::MAX_REPEATS` | `4` | Quake III: `AVOIDREACH_TRIES`, `be_ai_move.c` | How many times in a row, each within `KEPT_OUT` of the last, a player makes a move before that counts as a failure: it goes to and fro |
+| `journey::PREDICTION_FRAMES` | `24` | chosen | The most frames of trials in a frame of the player's: past them it stands, and goes on with the trial in its next (NAV-4.4) |
+| `journey::TRAVEL_TIME_MARGIN` | `1.0` | chosen | How much longer than its trial a move may take before it has failed |
+| `floor_run::PROGRESS_TIMEOUT` | `2.0` | chosen | How long a player runs over a floor and comes no nearer before the run has failed, in seconds (NAV-4.13) |
+| `floor_run::RUN_EXPIRY` | `0.2` | chosen | How long after a player left a run off it begins anew, in seconds |
+| `floor_run::PROGRESS_DISTANCE` | `8.0` | chosen | How much nearer counts, in units |
+| `avoided::BLOCKED_AREA` | `Vec3::splat(32.0)` | worked out from: a player's width, 32 | How far round the point where a run was stopped by nothing known it is stopped again |
+| `floor_run::ARRIVAL_DISTANCE` | `24.0` | chosen | How near the place it goes to a player is there, across |
+| `ways_back::RECOVERY_DISTANCE` | `256.0` | chosen | How far a player at no place looks for one, and the most points that it tries in turn |
+| `ways_back::MAX_RECOVERY_POINTS` | `64` | chosen | as the one above |
+| `cost::RUN_SPEED` | `320.0` | worked out from: `sv_maxspeed` | The speed a move's length is turned into a time by |
 | `cost::STEP_COST` | `20` | chosen | What a move is taken to cost, in milliseconds besides its length, by how likely it is to fail |
 | `cost::JUMP_COST` | `300` | chosen | as the one above |
 | `cost::LEAP_COST` | `900` | chosen | as the one above |
 | `cost::RIDE_COST` | `3000` | chosen | The same for a ride, and for a thing that is to come first |
-| `failures::FAILED_COST` | `3000` | chosen | The same for each move to a place that has failed since the player was there |
-| `failures::GIVEN_UP_COST` | `60000` | chosen | The same for a move that was given up before (NAV-4.3) |
+| `avoided::FAILURE_COST` | `3000` | chosen | The same for each move to a place that has failed since the player was there |
+| `avoided::GIVEN_UP_COST` | `60000` | chosen | The same for a move that was given up before (NAV-4.3) |
 | `planner::SLIME_COST` | `60000` | chosen | The same for going into slime, so much that a player does it when it has nowhere else to go |
-| `planner::ROUND_COST` | `3000` | chosen | The same for a run that something which has moved there stands across: the way round it, or a try in vain (NAV-4.2) |
+| `planner::DETOUR_COST` | `3000` | chosen | The same for a run that something which has moved there stands across: the way round it, or a try in vain (NAV-4.2) |
 | `planner::TRAP_COST` | `60000` | chosen | The same for going where the player knows no way back from (NAV-4.12), and into a place that trapped it before (NAV-6.23) |
-| `carrier::GETS_OFF_STUCK` | `2.0` | chosen | How long the thing that carries a player is stuck before the player gets off it, and before that has no way on from there, in seconds (NAV-5.9) |
-| `carrier::GIVES_UP_STUCK` | `20.0` | chosen | as the one above |
-| `journey::LOOKS` | `0.1` | chosen | How often, in seconds, a player looks about, and where the things that move are |
-| `seen::CASTS` | `256` | chosen | The most places a look is cast at |
-| `navigator::STILL_GOING` | `0.2` | worked out from: two of the game's longest frames, 0.1 | How long after it was asked last what to do a player still goes there, in seconds (NAV-6.23) |
-| `seen::SIGHT` | `2048.0` | chosen | How far a player sees a place, in units |
-| `usable::SOLID_TRIGGER` | `1.0` | the game: `server.h` | `SOLID_TRIGGER` |
-| `usable::EXIT` | `b"trigger_changelevel"` | the game: the games' QuakeC | The class of what ends a level, in each of the games |
-| `usable::SENDS` | `[b"trigger_teleport", b"trigger_push"]` | the game: the games' QuakeC | The classes of what sends a player elsewhere, in each of the games |
-| `usable::JUMPS` | `40.0` | worked out from: a jump under id's gravity, 800 | How much higher than it stands a player's box is at the top of a jump, and a little less |
-| `ground::TOUCHES` | `20.0` | worked out from: half a player's width, 16 | How far to the side of a thing's box a player's origin is as it touches it, and a little more |
-| `usables::TOUCHED` | `15.0` | worked out from: half a player's width, 16 | How far to the side of it a player's origin is with its box in it |
-| `ground::UNDER` | `32.0` | worked out from: the top of a player's box | How far under and over a thing's box a player's origin is as it touches it |
-| `ground::OVER_BOX` | `24.0` | worked out from: the bottom of a player's box | as the one above |
-| `usables::STRIKES` | `60.0` | worked out from: `W_FireAxe`, `weapons.qc` | How far under a thing's box a player's origin is as it strikes it from beside it: the 64 units that `W_FireAxe` reaches, less what the thing is off to the side, from 16 over the origin |
-| `ground::APART` | `12.0` | chosen | How far apart the points round a thing that a player may touch it from are |
-| `ground::APART_CLOSE` | `4.0` | worked out from: a button 36 wide less a player's width, 32 | How far apart they are for a thing that is pressed (NAV-6.4) |
-| `ground::POINTS` | `24` | chosen | The most of those points along one side |
-| `ground::POINTS_CLOSE` | `72` | worked out from: as far along as `POINTS`, 24 * 12 / 4 | The most of the close ones along one side |
-| `scene::SQUARE` | `64.0` | chosen | The side of the squares that a player goes over a level by |
-| `usable::PRESSES` | `1.5` | chosen | How long, in seconds, a player runs at a thing to touch it, and stands on one to be taken along |
-| `usable::STANDS` | `3.0` | chosen | as the one above |
-| `usable::WATCHES` | `30.0` | chosen | How long, in seconds, a player tries again and again where a teleporter leads that leads elsewhere each time |
-| `causes::SETS_OFF` | `3.5` | chosen | How long, in seconds, after a player has used a thing another that sets off is moved by it: a button does what it does once it is in, and what it fires may have a `delay`, in id's levels mostly of 1 to 3 |
-| `causes::IN_VAIN` | `2` | chosen | How often in a row a player uses a thing to no end before it is not what moves another: a button may still be in the first time |
-| `usable::SHOOTS` | `6.0` | chosen | How long, in seconds, it shoots at a thing |
-| `usable::FL_CLIENT` | `8.0` | the game: `server.h` | `FL_CLIENT` and `FL_MONSTER` |
-| `usable::FL_MONSTER` | `32.0` | the game: `server.h` | as the one above |
-| `retries::HEMMED_IN` | `30.0` | chosen | How long it does so on a floor that is no more than the spot where it stays, in seconds |
-| `retries::STAYS` | `32.0` | worked out from: a player's width, 32 | How far a player goes from a spot, in units, before it stays there no more (NAV-6.7) |
-| `retries::AT_A_LOSS` | `120.0` | chosen | How long a player goes on trying what it has tried when it learns nothing by that, in seconds |
-| `causes::REDONE` | `3` | worked out from: the three hits that id's `e1m7` asks for | How often a player uses a thing again because another has undone what it did (NAV-6.13) |
-| `causes::COMES_BACK` | `10.0` | chosen | How long after a thing set off a player waits for it to open a way, in seconds (NAV-6.18) |
-| `causes::FURTHER_IN` | `32.0` | worked out from: a player's width, 32 | How much further on than where a player was as a thing set off it goes to set that off again (NAV-6.13) |
-| `causes::AWAY` | `16.0` | chosen | How far a thing is from where it was at rest first when it sets off for there: more than it goes in a frame (NAV-6.13) |
-| `usables::MOVED` | `1.0` | chosen | How far a thing is from where it was seen first when it has moved from there |
-| `using::COMES_TO_REST` | `1.0` | chosen | How long, in seconds, a player brakes at most by a thing before it finds out where that leads (NAV-6.16) |
-| `using::GOES_IN` | `1.0` | chosen | How long, in seconds, a player waits at most for a thing that it has set going to come to rest (NAV-6.4) |
-| `using::LONGEST_FRAME` | `0.1` | `Host_FilterTime` in id's `host.c` | The longest frame that the game runs, in seconds. The player did something else in what is longer (NAV-6.16) |
-| `causes::GOES_BACK` | `30.0` | chosen | How long, in seconds, a thing stays at most where another has moved it before it goes back by itself (NAV-6.13) |
-| `using::ASIDE` | `16.0` | worked out from: a player's width, 32 | How far to the side of the point that it touches a thing from a player runs straight at the thing |
+| `platform::GET_OFF_TIMEOUT` | `2.0` | chosen | How long the thing that carries a player is stuck before the player gets off it, and before that has no way on from there, in seconds (NAV-5.9) |
+| `platform::GIVE_UP_TIMEOUT` | `20.0` | chosen | as the one above |
+| `journey::LOOK_INTERVAL` | `0.1` | chosen | How often, in seconds, a player looks about, and where the things that move are |
+| `explored::MAX_SIGHT_LINES` | `256` | chosen | The most places a look is cast at |
+| `navigator::STEP_EXPIRY` | `0.2` | worked out from: two of the game's longest frames, 0.1 | How long after it was asked last what to do a player still goes there, in seconds (NAV-6.23) |
+| `explored::SIGHT_DISTANCE` | `2048.0` | chosen | How far a player sees a place, in units |
+| `known_entity::SOLID_TRIGGER` | `1.0` | the game: `server.h` | `SOLID_TRIGGER` |
+| `known_entity::EXIT_CLASS` | `b"trigger_changelevel"` | the game: the games' QuakeC | The class of what ends a level, in each of the games |
+| `known_entity::TELEPORTER_CLASSES` | `[b"trigger_teleport", b"trigger_push"]` | the game: the games' QuakeC | The classes of what sends a player elsewhere, in each of the games |
+| `known_entity::JUMP_REACH` | `40.0` | worked out from: a jump under id's gravity, 800 | How much higher than it stands a player's box is at the top of a jump, and a little less |
+| `ground::TOUCH_MARGIN` | `20.0` | worked out from: half a player's width, 16 | How far to the side of a thing's box a player's origin is as it touches it, and a little more |
+| `known_entities::TOUCH_DISTANCE` | `15.0` | worked out from: half a player's width, 16 | How far to the side of it a player's origin is with its box in it |
+| `ground::TOUCH_BELOW` | `32.0` | worked out from: the top of a player's box | How far under and over a thing's box a player's origin is as it touches it |
+| `ground::TOUCH_ABOVE` | `24.0` | worked out from: the bottom of a player's box | as the one above |
+| `known_entities::MELEE_DEPTH` | `60.0` | worked out from: `W_FireAxe`, `weapons.qc` | How far under a thing's box a player's origin is as it strikes it from beside it: the 64 units that `W_FireAxe` reaches, less what the thing is off to the side, from 16 over the origin |
+| `ground::POINT_SPACING` | `12.0` | chosen | How far apart the points round a thing that a player may touch it from are |
+| `ground::CLOSE_POINT_SPACING` | `4.0` | worked out from: a button 36 wide less a player's width, 32 | How far apart they are for a thing that is pressed (NAV-6.4) |
+| `ground::MAX_POINTS` | `24` | chosen | The most of those points along one side |
+| `ground::MAX_CLOSE_POINTS` | `72` | worked out from: as far along as `POINTS`, 24 * 12 / 4 | The most of the close ones along one side |
+| `scene::EXPLORE_CELL_SIZE` | `64.0` | chosen | The side of the squares that a player goes over a level by |
+| `known_entity::PUSH_TIME` | `1.5` | chosen | How long, in seconds, a player runs at a thing to touch it, and stands on one to be taken along |
+| `known_entity::STAND_TIME` | `3.0` | chosen | as the one above |
+| `known_entity::TELEPORTER_WATCH_TIME` | `30.0` | chosen | How long, in seconds, a player tries again and again where a teleporter leads that leads elsewhere each time |
+| `activations::ACTIVATION_DELAY` | `3.5` | chosen | How long, in seconds, after a player has used a thing another that sets off is moved by it: a button does what it does once it is in, and what it fires may have a `delay`, in id's levels mostly of 1 to 3 |
+| `activations::MAX_FAILED_USES` | `2` | chosen | How often in a row a player uses a thing to no end before it is not what moves another: a button may still be in the first time |
+| `known_entity::SHOOT_TIME` | `6.0` | chosen | How long, in seconds, it shoots at a thing |
+| `known_entity::FL_CLIENT` | `8.0` | the game: `server.h` | `FL_CLIENT` and `FL_MONSTER` |
+| `known_entity::FL_MONSTER` | `32.0` | the game: `server.h` | as the one above |
+| `retries::CONFINED_TIMEOUT` | `30.0` | chosen | How long it does so on a floor that is no more than the spot where it stays, in seconds |
+| `retries::STATIONARY_DISTANCE` | `32.0` | worked out from: a player's width, 32 | How far a player goes from a spot, in units, before it stays there no more (NAV-6.7) |
+| `retries::STUCK_TIMEOUT` | `120.0` | chosen | How long a player goes on trying what it has tried when it learns nothing by that, in seconds |
+| `activations::MAX_TIMES_UNDONE` | `3` | worked out from: the three hits that id's `e1m7` asks for | How often a player uses a thing again because another has undone what it did (NAV-6.13) |
+| `activations::OPENING_WAIT` | `10.0` | chosen | How long after a thing set off a player waits for it to open a way, in seconds (NAV-6.18) |
+| `activations::TRIGGER_DEPTH` | `32.0` | worked out from: a player's width, 32 | How much further on than where a player was as a thing set off it goes to set that off again (NAV-6.13) |
+| `activations::RETURN_DISTANCE` | `16.0` | chosen | How far a thing is from where it was at rest first when it sets off for there: more than it goes in a frame (NAV-6.13) |
+| `known_entities::MOVED_DISTANCE` | `1.0` | chosen | How far a thing is from where it was seen first when it has moved from there |
+| `activity::BRAKE_TIMEOUT` | `1.0` | chosen | How long, in seconds, a player brakes at most by a thing before it finds out where that leads (NAV-6.16) |
+| `activity::SETTLE_TIMEOUT` | `1.0` | chosen | How long, in seconds, a player waits at most for a thing that it has set going to come to rest (NAV-6.4) |
+| `activity::LONGEST_FRAME` | `0.1` | `Host_FilterTime` in id's `host.c` | The longest frame that the game runs, in seconds. The player did something else in what is longer (NAV-6.16) |
+| `activations::MAX_OPEN_DURATION` | `30.0` | chosen | How long, in seconds, a thing stays at most where another has moved it before it goes back by itself (NAV-6.13) |
+| `activity::STRAIGHT_RUN_OFFSET` | `16.0` | worked out from: a player's width, 32 | How far to the side of the point that it touches a thing from a player runs straight at the thing |

@@ -629,7 +629,7 @@ impl Run {
         let body = bodies.iter().find(|body| body.number == edict.index());
         let places = body
             .zip(self.mind.navigator())
-            .map(|(body, navigator)| navigator.touches(level, body.abs));
+            .map(|(body, navigator)| navigator.touch_points(level, body.abs));
         places
             .into_iter()
             .flatten()

@@ -14,16 +14,16 @@ use qs_units::Vec3;
 
 use crate::areas::PlaceId;
 use crate::areas::water::Harm;
-use crate::moves::cost::{RIDE_COST, RUNS, running};
-use crate::moves::{Lands, Move, Travel};
 use crate::moving::scene::Scene;
-use crate::route::failures::Failures;
-use crate::route::goals::Goals;
-use crate::route::known_moves::{KnownMoves, MoveId};
+use crate::reachability::cost::{RIDE_COST, RUN_SPEED, running};
+use crate::reachability::{Landing, Reachability, TravelType};
+use crate::route::avoided::AvoidedReachabilities;
+use crate::route::goals::GoalHistory;
+use crate::route::known_reachabilities::{KnownReachabilities, ReachabilityId};
 
 /// What a run that something which has moved there stands across adds to the cost of a way, in
 /// milliseconds: the way round it, or a try in vain.
-const ROUND_COST: u32 = 3000;
+const DETOUR_COST: u32 = 3000;
 /// The same for going into slime, so much that a player does it when it has nowhere else to go.
 const SLIME_COST: u32 = 60_000;
 /// The same for going where the player knows no way back from, as down into a pit (NAV-4.12), and
@@ -35,16 +35,16 @@ const TRAP_COST: u32 = 60_000;
 /// it goes to what comes before all that it sets out for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Route {
-    pub(crate) first: MoveId,
-    pub(crate) sets_out_for: Option<PlaceId>,
+    pub(crate) first: ReachabilityId,
+    pub(crate) goal_place: Option<PlaceId>,
 }
 
 impl Route {
     /// The same way, to what comes before all that the player sets out for: it goes there first,
     /// and then on to what it had set out for (NAV-6.22).
-    pub(crate) const fn to_first(self) -> Self {
+    pub(crate) const fn without_goal_place(self) -> Self {
         Self {
-            sets_out_for: None,
+            goal_place: None,
             ..self
         }
     }
@@ -54,25 +54,25 @@ impl Route {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Choice {
     /// Along a route.
-    Go(Route),
+    Follow(Route),
     /// It is where it wants to be.
-    Here,
+    Arrived,
     /// It has no way on.
-    Nowhere,
+    NoRoute,
 }
 
 impl Choice {
     /// Along `route`, when there is one.
     pub(crate) fn of(route: Option<Route>) -> Self {
-        route.map_or(Self::Nowhere, Self::Go)
+        route.map_or(Self::NoRoute, Self::Follow)
     }
 }
 
 /// Where a player is that a route is planned for.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Position {
+pub(crate) struct Location {
     pub(crate) place: PlaceId,
-    pub(crate) at: Vec3,
+    pub(crate) point: Vec3,
 }
 
 /// What a player goes into on its way (NAV-4.7, NAV-4.12, NAV-6.23), each with all before it.
@@ -90,22 +90,23 @@ pub(crate) enum Risk {
 
 /// The places that a player can come back to one from, by the moves that it knew then (NAV-4.12).
 #[derive(Clone, Debug)]
-struct WaysBack {
+struct ReturnPlaces {
     to: PlaceId,
     /// How many moves it knew.
-    moves: usize,
-    from: BTreeSet<PlaceId>,
+    reachability_count: usize,
+    places: BTreeSet<PlaceId>,
 }
 
-/// The places that trapped a player (NAV-6.23), each with the number of the trap that it is part of.
+/// The places that trapped a player (NAV-6.23), each with the number of the trap that it is part
+/// of.
 #[derive(Clone, Debug, Default)]
 struct Traps {
     /// Those that it could still go to where it had no way on, before it last began again.
-    no_way_on: BTreeMap<PlaceId, u32>,
+    dead_ends: BTreeMap<PlaceId, u32>,
     /// Those that it can still go to since then, as it has no way on.
-    no_way_on_now: BTreeSet<PlaceId>,
+    current_dead_end: BTreeSet<PlaceId>,
     /// Those where the level killed it.
-    killed_in: BTreeMap<PlaceId, u32>,
+    deadly: BTreeMap<PlaceId, u32>,
     /// How many traps there are.
     count: u32,
 }
@@ -113,12 +114,12 @@ struct Traps {
 impl Traps {
     /// Whether the player leaves `place` for last.
     fn has(&self, place: PlaceId) -> bool {
-        self.no_way_on.contains_key(&place) || self.killed_in.contains_key(&place)
+        self.dead_ends.contains_key(&place) || self.deadly.contains_key(&place)
     }
 
     /// Whether a player that goes from `place` to `to` comes into a trap that it is not in yet.
     fn is_entered(&self, place: PlaceId, to: PlaceId) -> bool {
-        [&self.no_way_on, &self.killed_in]
+        [&self.dead_ends, &self.deadly]
             .into_iter()
             .any(|traps| traps.contains_key(&to) && traps.get(&place) != traps.get(&to))
     }
@@ -129,8 +130,8 @@ impl Traps {
         self.count
     }
 
-    /// Makes `places` one trap of `traps`, numbered `trap`, with those there that share a place with
-    /// it: the player goes about in all of them.
+    /// Makes `places` one trap of `traps`, numbered `trap`, with those there that share a place
+    /// with it: the player goes about in all of them.
     fn join(traps: &mut BTreeMap<PlaceId, u32>, places: BTreeSet<PlaceId>, trap: u32) {
         let shared: BTreeSet<u32> = places
             .iter()
@@ -147,63 +148,67 @@ impl Traps {
 /// it means to go.
 #[derive(Clone, Debug)]
 pub(crate) struct Planner {
-    pub(crate) moves: KnownMoves,
-    pub(crate) failed: Failures,
+    pub(crate) reachabilities: KnownReachabilities,
+    pub(crate) avoided: AvoidedReachabilities,
     /// Where it has set out for (NAV-6.21, NAV-6.22).
-    pub(crate) goals: Goals,
+    pub(crate) goals: GoalHistory,
     /// Where it goes to stand, and the place of that.
-    pub(crate) stands: Option<(PlaceId, Vec3)>,
+    pub(crate) target: Option<(PlaceId, Vec3)>,
     traps: Traps,
-    returns: Option<WaysBack>,
+    return_places: Option<ReturnPlaces>,
 }
 
 impl Planner {
     /// That of a player that has just come into a level with `moves`.
-    pub(crate) fn new(moves: Arc<[Move]>) -> Self {
+    pub(crate) fn new(reachabilities: Arc<[Reachability]>) -> Self {
         Self {
-            moves: KnownMoves::of(moves),
-            failed: Failures::default(),
-            goals: Goals::default(),
-            stands: None,
+            reachabilities: KnownReachabilities::of(reachabilities),
+            avoided: AvoidedReachabilities::default(),
+            goals: GoalHistory::default(),
+            target: None,
             traps: Traps::default(),
-            returns: None,
+            return_places: None,
         }
     }
 
     /// The player has no way on, and can still go to `places`. They count as a trap when it begins
     /// again before it has gone on (NAV-6.23).
-    pub(crate) fn note_no_way_on(&mut self, places: impl IntoIterator<Item = PlaceId>) {
-        self.traps.no_way_on_now = places.into_iter().collect();
+    pub(crate) fn note_dead_end(&mut self, places: impl IntoIterator<Item = PlaceId>) {
+        self.traps.current_dead_end = places.into_iter().collect();
     }
 
     /// The player is at `place`. At one that it had no way to it has found a way after all, or was
     /// taken there (NAV-6.23).
-    pub(crate) fn note_at(&mut self, place: PlaceId) {
-        if !self.traps.no_way_on_now.contains(&place) {
-            self.note_goes_on();
+    pub(crate) fn note_position(&mut self, place: PlaceId) {
+        if !self.traps.current_dead_end.contains(&place) {
+            self.clear_dead_end();
         }
     }
 
     /// The player goes on after all, as to a foe that it goes back to (NAV-6.23).
-    pub(crate) fn note_goes_on(&mut self) {
-        self.traps.no_way_on_now.clear();
+    pub(crate) fn clear_dead_end(&mut self) {
+        self.traps.current_dead_end.clear();
     }
 
-    /// The level killed the player at a place that does no harm of itself, or as it was on its way to
-    /// one (NAV-6.23).
-    pub(crate) fn note_killed_at(&mut self, place: PlaceId) {
+    /// The level killed the player at a place that does no harm of itself, or as it was on its way
+    /// to one (NAV-6.23).
+    pub(crate) fn note_deadly_place(&mut self, place: PlaceId) {
         self.note_killed_in(BTreeSet::from([place]));
     }
 
     /// The level killed the player in slime at `place`: the whole of that pool is a trap, and not
     /// the part of it alone (NAV-6.23). A floor that is only partly in the slime is no part of it.
-    pub(crate) fn note_killed_in_pool(&mut self, scene: &Scene<'_>, place: PlaceId) {
+    pub(crate) fn note_deadly_pool(&mut self, scene: &Scene<'_>, place: PlaceId) {
         let mut pool = BTreeSet::from([place]);
         let mut left = vec![place];
         while let Some(part) = left.pop() {
-            for mv in self.moves.from(part).filter_map(|way| self.moves.get(way)) {
-                if scene.harm(mv.to) == Harm::Hurts && pool.insert(mv.to) {
-                    left.push(mv.to);
+            for reach in self
+                .reachabilities
+                .from(part)
+                .filter_map(|way| self.reachabilities.get(way))
+            {
+                if scene.harm(reach.to) == Harm::Hurts && pool.insert(reach.to) {
+                    left.push(reach.to);
                 }
             }
         }
@@ -213,17 +218,17 @@ impl Planner {
 
     fn note_killed_in(&mut self, places: BTreeSet<PlaceId>) {
         let trap = self.traps.next();
-        Traps::join(&mut self.traps.killed_in, places, trap);
+        Traps::join(&mut self.traps.deadly, places, trap);
     }
 
     /// Whether any place has trapped the player.
     pub(crate) fn has_traps(&self) -> bool {
-        !self.traps.no_way_on.is_empty() || !self.traps.killed_in.is_empty()
+        !self.traps.dead_ends.is_empty() || !self.traps.deadly.is_empty()
     }
 
-    /// Whether `mv` takes the player into a trap that it is not in where that starts (NAV-6.23).
-    pub(crate) fn enters_trap(&self, mv: &Move) -> bool {
-        self.traps.is_entered(mv.from, mv.to)
+    /// Whether `reach` takes the player into a trap that it is not in where that starts (NAV-6.23).
+    pub(crate) fn enters_trap(&self, reach: &Reachability) -> bool {
+        self.traps.is_entered(reach.from, reach.to)
     }
 
     /// Whether `place` has trapped the player.
@@ -233,11 +238,11 @@ impl Planner {
 
     /// The player begins again: gives the places where it has had no way on (NAV-6.12).
     pub(crate) fn note_death(&mut self) -> BTreeSet<PlaceId> {
-        let now = std::mem::take(&mut self.traps.no_way_on_now);
+        let now = std::mem::take(&mut self.traps.current_dead_end);
         let trap = self.traps.next();
-        Traps::join(&mut self.traps.no_way_on, now, trap);
+        Traps::join(&mut self.traps.dead_ends, now, trap);
         self.goals.note_death();
-        self.traps.no_way_on.keys().copied().collect()
+        self.traps.dead_ends.keys().copied().collect()
     }
 
     /// The quickest route from `here` to a place that `is_goal`, `None` when there is none
@@ -247,17 +252,17 @@ impl Planner {
     pub(crate) fn route(
         &self,
         scene: &Scene<'_>,
-        here: Position,
+        here: Location,
         risk: Risk,
-        is_goal: impl Fn(Position) -> bool,
+        is_goal: impl Fn(Location) -> bool,
         knows: impl Fn(PlaceId) -> bool,
     ) -> Option<Route> {
-        let quickest = |from, is_end: &dyn Fn(Position) -> bool| {
+        let quickest = |from, is_end: &dyn Fn(Location) -> bool| {
             let mut found = None;
             self.search(
                 scene,
                 from,
-                (risk, self.stands),
+                (risk, self.target),
                 &knows,
                 |there, cost, first| {
                     found = first
@@ -271,7 +276,7 @@ impl Planner {
         let (first, end, _) = quickest(here, &is_goal)?;
         let nearest = Route {
             first,
-            sets_out_for: Some(end.place),
+            goal_place: Some(end.place),
         };
         let Some(kept) = self.goals.place().filter(|&kept| kept != end.place) else {
             return Some(nearest);
@@ -284,16 +289,17 @@ impl Planner {
         let is_on_the_way = on_from_there.is_some_and(|(_, _, cost)| cost <= left);
         Some(Route {
             first: if is_on_the_way { nearest.first } else { first },
-            sets_out_for: Some(kept),
+            goal_place: Some(kept),
         })
     }
 
     /// How long the way from `here` to each place that the player `knows` is, in the units that it
-    /// runs in the time, and where it comes to the place (NAV-6.9). It goes into no more than `risk`.
+    /// runs in the time, and where it comes to the place (NAV-6.9). It goes into no more than
+    /// `risk`.
     pub(crate) fn lengths(
         &self,
         scene: &Scene<'_>,
-        here: Position,
+        here: Location,
         risk: Risk,
         knows: impl Fn(PlaceId) -> bool,
     ) -> BTreeMap<PlaceId, (f32, Vec3)> {
@@ -301,7 +307,7 @@ impl Planner {
         self.search(scene, here, (risk, None), &knows, |there, cost, _| {
             if knows(there.place) || there.place == here.place {
                 let seconds = Duration::from_millis(cost.into()).as_secs_f32();
-                lengths.insert(there.place, (seconds * RUNS, there.at));
+                lengths.insert(there.place, (seconds * RUN_SPEED, there.point));
             }
             true
         });
@@ -316,92 +322,93 @@ impl Planner {
     fn search(
         &self,
         scene: &Scene<'_>,
-        here: Position,
+        here: Location,
         (risk, stands): (Risk, Option<(PlaceId, Vec3)>),
         knows: impl Fn(PlaceId) -> bool,
-        mut goes_on: impl FnMut(Position, u32, Option<MoveId>) -> bool,
+        mut goes_on: impl FnMut(Location, u32, Option<ReachabilityId>) -> bool,
     ) {
         let now = scene.world.time();
-        let moved_away = scene.moved_away();
+        let moved_away = scene.displaced_bounds();
         let mut done = BTreeSet::new();
         // Each place still to go on from, with the last move of the way there and the first.
-        let mut left = BinaryHeap::from([(Reverse(0_u32), here.place, None::<MoveId>, None)]);
+        let mut left =
+            BinaryHeap::from([(Reverse(0_u32), here.place, None::<ReachabilityId>, None)]);
         while let Some((Reverse(cost), place, last, first)) = left.pop() {
             if !done.insert(place) {
                 continue;
             }
-            let last = last.and_then(|way| self.moves.get(way));
-            let at = last.map_or(here.at, |mv| match mv.lands {
-                Lands::AtEnd => mv.end,
-                Lands::Elsewhere => scene.middle_of(place).unwrap_or(mv.end),
+            let last = last.and_then(|way| self.reachabilities.get(way));
+            let at = last.map_or(here.point, |reach| match reach.landing {
+                Landing::Destination => reach.end,
+                Landing::Elsewhere => scene.middle_of(place).unwrap_or(reach.end),
             });
-            if !goes_on(Position { place, at }, cost, first) {
+            if !goes_on(Location { place, point: at }, cost, first) {
                 return;
             }
             if !knows(place) && place != here.place {
                 continue;
             }
-            for way in self.moves.from(place) {
-                let Some(mv) = self.moves.get(way) else {
+            for way in self.reachabilities.from(place) {
+                let Some(reach) = self.reachabilities.get(way) else {
                     continue;
                 };
-                if done.contains(&mv.to) || self.failed.is_kept_out(way, now) {
+                if done.contains(&reach.to) || self.avoided.is_avoided(way, now) {
                     continue;
                 }
-                let is_there = mv.travel == Travel::Ride
-                    || mv.lands == Lands::Elsewhere
-                    || scene.is_there(mv.to);
-                if !is_there && !scene.may_come(mv.to) {
+                let is_there = reach.travel_type == TravelType::Elevator
+                    || reach.landing == Landing::Elsewhere
+                    || scene.is_there(reach.to);
+                if !is_there && !scene.may_return(reach.to) {
                     continue;
                 }
                 // One that is in a trap goes about in it.
-                let trapped = match self.traps.is_entered(place, mv.to) {
+                let trapped = match self.traps.is_entered(place, reach.to) {
                     true if risk < Risk::Trap => continue,
                     true => TRAP_COST,
                     false => 0,
                 };
-                let hurts = match (scene.harm(place), scene.harm(mv.to)) {
+                let hurts = match (scene.harm(place), scene.harm(reach.to)) {
                     (Harm::None | Harm::Hurts, Harm::Kills) if risk < Risk::Lava => continue,
                     (Harm::None, Harm::Hurts) => SLIME_COST,
                     _ => 0,
                 };
                 let waits = if is_there { 0 } else { RIDE_COST };
-                let traps = match self.is_one_way(place, mv.to) {
+                let traps = match self.is_one_way(place, reach.to) {
                     true if risk == Risk::Return => continue,
                     true => TRAP_COST,
                     false => 0,
                 };
-                let run = Move {
+                let run = Reachability {
                     start: at,
-                    end: mv.start,
-                    travel: Travel::Walk,
-                    ..*mv
+                    end: reach.start,
+                    travel_type: TravelType::Walk,
+                    ..*reach
                 };
                 let is_blocked = moved_away
                     .iter()
-                    .any(|&bounds| run.is_through(bounds) || mv.is_through(bounds));
-                let goes_round = if is_blocked { ROUND_COST } else { 0 };
+                    .any(|&bounds| run.passes_through(bounds) || reach.passes_through(bounds));
+                let goes_round = if is_blocked { DETOUR_COST } else { 0 };
                 let runs_on = stands
-                    .filter(|&(place, _)| place == mv.to)
-                    .map_or(0, |(_, to)| running((to - mv.end).with_z(0.0).length()));
+                    .filter(|&(place, _)| place == reach.to)
+                    .map_or(0, |(_, to)| running((to - reach.end).with_z(0.0).length()));
                 let cost = cost
                     .saturating_add(runs_on)
-                    .saturating_add(running((mv.start - at).with_z(0.0).length()))
-                    .saturating_add(mv.cost())
+                    .saturating_add(running((reach.start - at).with_z(0.0).length()))
+                    .saturating_add(reach.travel_cost())
                     .saturating_add(waits)
                     .saturating_add(goes_round)
-                    .saturating_add(self.failed.cost_of_failures(way, mv.to))
+                    .saturating_add(self.avoided.failure_cost(way, reach.to))
                     .saturating_add(hurts)
                     .saturating_add(traps)
                     .saturating_add(trapped);
-                left.push((Reverse(cost), mv.to, Some(way), first.or(Some(way))));
+                left.push((Reverse(cost), reach.to, Some(way), first.or(Some(way))));
             }
         }
     }
 
     /// The way of a player that no route leads on for from `here` but through lava (NAV-4.7):
-    /// [`Choice::Here`] when another does, or none does.
-    pub(crate) fn way_through_lava(&self, scene: &Scene<'_>, here: Position) -> Choice {
+    /// [`Choice::Arrived`] when another does, or none does.
+    pub(crate) fn route_through_lava(&self, scene: &Scene<'_>, here: Location) -> Choice {
         let to_dry = |place| place != here.place && scene.harm(place) != Harm::Kills;
         let to_any = |place| place != here.place;
         let route = |risk, is_goal: &dyn Fn(PlaceId) -> bool| {
@@ -414,7 +421,7 @@ impl Planner {
                 |there, _, first| {
                     found = first.filter(|_| is_goal(there.place)).map(|first| Route {
                         first,
-                        sets_out_for: None,
+                        goal_place: None,
                     });
                     found.is_none()
                 },
@@ -423,55 +430,61 @@ impl Planner {
         };
         // It has tried the ways back to a place already.
         if route(Risk::Trap, &to_any).is_some() {
-            return Choice::Here;
+            return Choice::Arrived;
         }
         let route = route(Risk::Lava, &to_dry).or_else(|| route(Risk::Lava, &to_any));
-        route.map_or(Choice::Here, Choice::Go)
+        route.map_or(Choice::Arrived, Choice::Follow)
     }
 
     /// Finds the places that `here` can be come back to from, unless it knows them (NAV-4.12).
-    pub(crate) fn note_ways_back(&mut self, here: PlaceId) {
-        let known = self.returns.as_ref();
-        if known.is_some_and(|known| known.to == here && known.moves == self.moves.len()) {
+    pub(crate) fn note_return_places(&mut self, here: PlaceId) {
+        let known = self.return_places.as_ref();
+        if known.is_some_and(|known| {
+            known.to == here && known.reachability_count == self.reachabilities.len()
+        }) {
             return;
         }
-        self.returns = Some(WaysBack {
+        self.return_places = Some(ReturnPlaces {
             to: here,
-            moves: self.moves.len(),
-            from: self.moves.leading_to(here),
+            reachability_count: self.reachabilities.len(),
+            places: self.reachabilities.sources_of(here),
         });
     }
 
     /// Whether a player that goes from `place` to `to` knows no way back.
     pub(crate) fn is_one_way(&self, place: PlaceId, to: PlaceId) -> bool {
-        self.returns
+        self.return_places
             .as_ref()
-            .is_some_and(|returns| returns.from.contains(&place) && !returns.from.contains(&to))
+            .is_some_and(|returns| returns.places.contains(&place) && !returns.places.contains(&to))
     }
 
     /// The run over the floor `place` to `to` that has failed the player, by its number among the
     /// moves.
-    pub(crate) fn run_over(&self, place: PlaceId, to: Vec3) -> Option<MoveId> {
-        self.moves.from(place).find(|&way| {
-            let mv = self.moves.get(way);
-            mv.is_some_and(|mv| mv.to == place && mv.end == to)
+    pub(crate) fn failed_floor_run(&self, place: PlaceId, to: Vec3) -> Option<ReachabilityId> {
+        self.reachabilities.from(place).find(|&way| {
+            let reach = self.reachabilities.get(way);
+            reach.is_some_and(|reach| reach.to == place && reach.end == to)
         })
     }
 
     /// Whether the run to `to` over the floor that a player at `here` is on has failed it and is
     /// kept out of its way now, as what stopped it then is between them (NAV-4.13).
-    pub(crate) fn is_kept_from(&self, scene: &Scene<'_>, here: Position, to: Vec3) -> bool {
-        let Some(way) = self.run_over(here.place, to) else {
+    pub(crate) fn is_run_avoided(&self, scene: &Scene<'_>, here: Location, to: Vec3) -> bool {
+        let Some(way) = self.failed_floor_run(here.place, to) else {
             return false;
         };
-        let Some((mv, failed)) = self.moves.get(way).zip(self.failed.moves.get(&way)) else {
+        let Some((reach, failed)) = self
+            .reachabilities
+            .get(way)
+            .zip(self.avoided.avoided.get(&way))
+        else {
             return false;
         };
-        let run = Move {
-            start: here.at,
-            ..*mv
+        let run = Reachability {
+            start: here.point,
+            ..*reach
         };
-        failed.until > scene.world.time() && failed.still_stops(&run, scene)
+        failed.avoid_until > scene.world.time() && failed.still_blocks(&run, scene)
     }
 }
 
@@ -484,40 +497,42 @@ mod tests {
 
     use super::*;
 
-    // spec NAV-6.23: a player goes about in the trap that it is in, and into no other from there: not
-    // into another where it had no way on, nor into a part of the same where the level killed it
+    // spec NAV-6.23: a player goes about in the trap that it is in, and into no other from there:
+    // not into another where it had no way on, nor into a part of the same where the level killed
+    // it
     #[test]
     fn a_player_in_one_trap_leaves_another_alone() {
         let [hall, room, island, pit] = [0, 1, 2, 3].map(|n| PlaceId::numbered(n).unwrap());
         let mut planner = Planner::new(Arc::from([]));
-        planner.note_no_way_on([pit]);
+        planner.note_dead_end([pit]);
         planner.note_death();
-        planner.note_no_way_on([hall, room, island]);
+        planner.note_dead_end([hall, room, island]);
         planner.note_death();
-        planner.note_killed_at(island);
+        planner.note_deadly_place(island);
         let enters = |to| planner.traps.is_entered(hall, to);
         assert!(!enters(room));
         assert!(enters(island));
         assert!(enters(pit));
         assert!(!planner.traps.is_entered(island, hall));
         // A trap that shares the hall with the first is one with it.
-        planner.note_no_way_on([hall, pit]);
+        planner.note_dead_end([hall, pit]);
         planner.note_death();
         assert!(!planner.traps.is_entered(room, pit));
     }
 
-    // spec NAV-6.23: a place without a way on is a trap once the player begins again, unless it went on
-    // before, and one where the level killed it at once; the player leaves the items alone of the first only
+    // spec NAV-6.23: a place without a way on is a trap once the player begins again, unless it
+    // went on before, and one where the level killed it at once; the player leaves the items alone
+    // of the first only
     #[test]
     fn only_a_place_with_no_way_on_keeps_a_player_from_its_items() {
         let [pit, killing, hall] = [0, 1, 2].map(|n| PlaceId::numbered(n).unwrap());
         let mut planner = Planner::new(Arc::from([]));
-        planner.note_no_way_on([hall]);
-        planner.note_at(pit);
+        planner.note_dead_end([hall]);
+        planner.note_position(pit);
         assert!(planner.note_death().is_empty());
-        planner.note_no_way_on([pit]);
-        planner.note_at(pit);
-        planner.note_killed_at(killing);
+        planner.note_dead_end([pit]);
+        planner.note_position(pit);
+        planner.note_deadly_place(killing);
         assert!(!planner.traps.has(pit) && planner.traps.has(killing));
         assert_eq!(planner.note_death(), BTreeSet::from([pit]));
         assert!(planner.traps.has(pit) && planner.traps.has(killing));

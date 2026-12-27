@@ -15,7 +15,7 @@ is kept once it was made in a copy of the game.
 
 [`docs/design/navigation.md`](../../docs/design/navigation.md) explains the crate: its six parts, one
 frame of a player from start to end, the words that the code uses, and where a new rule goes. The parts
-are `areas`, `moving`, `moves`, `motion`, `route` and `explore`, and each uses only those before it.
+are `areas`, `moving`, `reachability`, `motion`, `route` and `explore`, and each uses only those before it.
 
 ## Public shape
 
@@ -26,14 +26,15 @@ are `areas`, `moving`, `moves`, `motion`, `route` and `explore`, and each uses o
 - `Areas::floor_under(point, most)`: the height at which a player falling from `point` stops.
 - `LevelMap::of(bsp)`: the areas of a level with its moves, which are worked out once for all of its
   players.
-- `Areas::moves(motion)`: the `Move`s that may lead from one floor to another, each by a `Travel`:
+- `Areas::reachabilities(motion)`: the moves that may lead from one floor to another, each a `Reachability` with
+  its `TravelType`:
   a walk, a jump, a fall, a leap, a swim, a climb out of the water or a ride.
-- `MovingThings`: the things that move, as a player has seen them at rest. `Scene`: the game at one moment with
+- `MovingEntities`: the entities that move, as a player has seen them at rest. `Scene`: the game at one moment with
   what the player knows of it. `Scene::place_at(point)` is the place that a player is at then.
-- `Move::tried(scene, id)`: the `Outcome` of a move from its start, made in a copy of the
-  game. `Attempt::tried` tries one from where the player is.
-- `Attempt`: a move being made. `Attempt::command` is the player's command for the next frame, from how
-  it moves now (`Player`), the same for a trial as for a bot.
+- `Reachability::predict(scene, id)`: the `PredictionResult` of a move from its start, made in a copy of the
+  game. `TravelState::predict` tries one from where the player is.
+- `TravelState`: a move being made. `TravelState::command` is the player's command for the next frame, from how
+  it moves now (`Player`), the same for a prediction as for a bot.
 - `Journey`: a player's way from one floor to another. `Journey::step` is what it does this frame: a
   command, that it has arrived, or that it has no way. It tries each move just before it makes it.
 - `Navigator`: a player that finds its way through a level that it has not seen. `Navigator::step(level,
