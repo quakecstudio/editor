@@ -224,6 +224,18 @@ impl Hunt {
         }
     }
 
+    /// The bot has more ways than it had: it goes back again to the foes that it could only go to
+    /// where it saw them from.
+    pub(crate) fn takes_up_unreached(&mut self) {
+        for foe in self.foes.values_mut() {
+            match (foe.state, foe.approach) {
+                (State::Lost | State::InVain, Approach::InSight) => foe.state = State::Alive,
+                (State::Lost | State::InVain, Approach::There)
+                | (State::Alive | State::Dead, Approach::There | Approach::InSight) => {}
+            }
+        }
+    }
+
     /// The game has begun the level again, and put each foe back where it was.
     pub(crate) fn level_begins_again(&mut self) {
         self.in_vain = 0.0;

@@ -36,6 +36,9 @@ pub(crate) struct Retries {
     stays: Option<(Vec3, f64)>,
     /// The things that it tries again so, by their edicts.
     again: BTreeSet<EdictNumber>,
+    /// Whether it goes into what trapped it before, as nothing else is left. Whatever it learns may
+    /// leave it something else (NAV-6.23).
+    pub(crate) into: IntoTraps,
 }
 
 impl Retries {
@@ -48,18 +51,20 @@ impl Retries {
     /// The player has found out that something works, or has something that it had not.
     pub(crate) const fn note_news(&mut self) {
         self.has_changed = true;
-        self.at_a_loss_since = None;
+        self.note_new_place();
     }
 
     /// The player has seen a place that it had not.
     pub(crate) const fn note_new_place(&mut self) {
         self.at_a_loss_since = None;
+        self.into = IntoTraps::No;
     }
 
     /// The player has died: it is somewhere else, and does not go back to what it tried again where
     /// it was trapped, as it would be trapped once more.
     pub(crate) fn note_death(&mut self, usables: &mut Usables) {
         self.at_a_loss_since = None;
+        self.into = IntoTraps::No;
         self.stays = None;
         for edict in std::mem::take(&mut self.again) {
             if let Some(thing) = usables.by_edict.get_mut(&edict) {

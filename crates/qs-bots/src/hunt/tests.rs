@@ -89,6 +89,21 @@ fn a_foe_given_up_is_left_alone() {
     assert_eq!(quarries(&hunt), [3]);
 }
 
+// spec NAV-6.23, BOT-4.30: a bot that goes into traps now goes back again to a foe that it had no way
+// to, and not to one that it came to in vain
+#[test]
+fn a_foe_behind_a_trap_is_gone_back_to_again() {
+    let mut hunt = Hunt::default();
+    let _ = looks(&mut hunt, 100.0, &[3]);
+    for (there, again) in [(None, vec![3]), (Some(200.0), vec![])] {
+        let found = hunt.quarries().into_iter();
+        let _ = hunt.goes_back(found.map(|quarry| (quarry, there, Some(8.0))));
+        hunt.loses(EdictNumber::new(3));
+        hunt.takes_up_unreached();
+        assert_eq!(quarries(&hunt), again);
+    }
+}
+
 // spec BOT-4.30: after five minutes with none killed the bot goes back to no foe, and a kill begins them
 // anew
 #[test]

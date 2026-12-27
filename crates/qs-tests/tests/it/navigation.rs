@@ -3726,23 +3726,28 @@ fn a_pool_that_killed_a_player_is_a_trap_as_a_whole() {
     assert!(player.at().x() > 0.0, "{:?}", player.at());
 }
 
-// spec NAV-6.23: a pit that a player has no way out of is a trap once it begins again, and not before
+// spec NAV-6.23: a pit that a player has no way out of is a trap once it begins again, unless it had come
+// to another place first
 #[test]
 fn a_place_is_a_trap_once_the_player_begins_again() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
-    let (world, nav, _) = played(&progs, &room(&[([0.0, 512.0], -200.0)]));
-    let mut player = Wanderer::new(world, &nav, &progs);
     let pit = Vec3::new(300.0, 0.0, -176.0);
-    player.put(pit);
-    assert_eq!(player.goes(Goal::Exit, 4320), Some(Step::NoWay));
-    player.navigator.leaves_off();
-    player.put(SHORE);
-    assert!(player.has_way(pit, IntoTraps::No), "it has not died");
-    player.navigator.dies();
-    player.put(SHORE);
-    assert!(!player.has_way(pit, IntoTraps::No));
-    assert!(player.has_way(pit, IntoTraps::Yes));
+    for came_out in [true, false] {
+        let (world, nav, _) = played(&progs, &room(&[([0.0, 512.0], -200.0)]));
+        let mut player = Wanderer::new(world, &nav, &progs);
+        player.put(pit);
+        assert_eq!(player.goes(Goal::Exit, 4320), Some(Step::NoWay));
+        player.navigator.leaves_off();
+        if came_out {
+            player.put(SHORE);
+            assert!(player.has_way(pit, IntoTraps::No), "it has not died");
+        }
+        player.navigator.dies();
+        player.put(SHORE);
+        assert_eq!(player.has_way(pit, IntoTraps::No), came_out);
+        assert!(player.has_way(pit, IntoTraps::Yes));
+    }
 }
 
 // spec NAV-6.23: a player that lava killed leaves the floor that it had set out for alone, unless it had

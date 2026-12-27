@@ -29,9 +29,6 @@ const SLIME_COST: u32 = 60_000;
 /// The same for going where the player knows no way back from, as down into a pit (NAV-4.12), and
 /// into a place that trapped it before (NAV-6.23).
 const TRAP_COST: u32 = 60_000;
-/// How far a player goes from where it had no way on when it has found one after all, as far as it
-/// must have come for NAV-6.7.
-const GOES_ON: f32 = 32.0;
 
 /// A route: the first of its moves, by its place among those the player goes by, and where the
 /// player has set out for, to which it goes on when it goes elsewhere first (NAV-6.21). `None` when
@@ -105,8 +102,8 @@ struct WaysBack {
 struct Traps {
     /// Those that it could still go to where it had no way on, before it last began again.
     no_way_on: BTreeMap<PlaceId, u32>,
-    /// Where it had no way on since then, and those that it could still go to from there.
-    no_way_on_now: Option<(Vec3, BTreeSet<PlaceId>)>,
+    /// Those that it can still go to since then, as it has no way on.
+    no_way_on_now: BTreeSet<PlaceId>,
     /// Those where the level killed it.
     killed_in: BTreeMap<PlaceId, u32>,
     /// How many traps there are.
@@ -173,18 +170,23 @@ impl Planner {
         }
     }
 
-    /// The player at `at` has no way on, and can still go to `places`. They count as a trap when it
-    /// begins again before it has gone on (NAV-6.23).
-    pub(crate) fn note_no_way_on(&mut self, at: Vec3, places: impl IntoIterator<Item = PlaceId>) {
-        self.traps.no_way_on_now = Some((at, places.into_iter().collect()));
+    /// The player has no way on, and can still go to `places`. They count as a trap when it begins
+    /// again before it has gone on (NAV-6.23).
+    pub(crate) fn note_no_way_on(&mut self, places: impl IntoIterator<Item = PlaceId>) {
+        self.traps.no_way_on_now = places.into_iter().collect();
     }
 
-    /// The player is at `at`. Once it has gone away from where it had no way on it has found one, as
-    /// to a foe that it goes back to (NAV-6.23).
-    pub(crate) fn note_at(&mut self, at: Vec3) {
-        self.traps
-            .no_way_on_now
-            .take_if(|(gave_up, _)| (at - *gave_up).length() > GOES_ON);
+    /// The player is at `place`. At one that it had no way to it has found a way after all, or was
+    /// taken there (NAV-6.23).
+    pub(crate) fn note_at(&mut self, place: PlaceId) {
+        if !self.traps.no_way_on_now.contains(&place) {
+            self.note_goes_on();
+        }
+    }
+
+    /// The player goes on after all, as to a foe that it goes back to (NAV-6.23).
+    pub(crate) fn note_goes_on(&mut self) {
+        self.traps.no_way_on_now.clear();
     }
 
     /// The level killed the player at a place that does no harm of itself, or as it was on its way to
@@ -226,10 +228,9 @@ impl Planner {
 
     /// The player begins again: gives the places where it has had no way on (NAV-6.12).
     pub(crate) fn note_death(&mut self) -> BTreeSet<PlaceId> {
-        if let Some((_, now)) = self.traps.no_way_on_now.take() {
-            let trap = self.traps.next();
-            Traps::join(&mut self.traps.no_way_on, now, trap);
-        }
+        let now = std::mem::take(&mut self.traps.no_way_on_now);
+        let trap = self.traps.next();
+        Traps::join(&mut self.traps.no_way_on, now, trap);
         self.goals.note_death();
         self.traps.no_way_on.keys().copied().collect()
     }
@@ -484,9 +485,9 @@ mod tests {
     fn a_player_in_one_trap_leaves_another_alone() {
         let [hall, room, island, pit] = [0, 1, 2, 3].map(|n| PlaceId::numbered(n).unwrap());
         let mut planner = Planner::new(Arc::from([]));
-        planner.note_no_way_on(Vec3::ZERO, [pit]);
+        planner.note_no_way_on([pit]);
         planner.note_death();
-        planner.note_no_way_on(Vec3::ZERO, [hall, room, island]);
+        planner.note_no_way_on([hall, room, island]);
         planner.note_death();
         planner.note_killed_at(island);
         let enters = |to| planner.traps.is_entered(hall, to);
@@ -495,7 +496,7 @@ mod tests {
         assert!(enters(pit));
         assert!(!planner.traps.is_entered(island, hall));
         // A trap that shares the hall with the first is one with it.
-        planner.note_no_way_on(Vec3::ZERO, [hall, pit]);
+        planner.note_no_way_on([hall, pit]);
         planner.note_death();
         assert!(!planner.traps.is_entered(room, pit));
     }
@@ -506,12 +507,11 @@ mod tests {
     fn only_a_place_with_no_way_on_keeps_a_player_from_its_items() {
         let [pit, killing, hall] = [0, 1, 2].map(|n| PlaceId::numbered(n).unwrap());
         let mut planner = Planner::new(Arc::from([]));
-        planner.note_no_way_on(Vec3::ZERO, [hall]);
-        planner.note_at(Vec3::new(GOES_ON + 1.0, 0.0, 0.0));
+        planner.note_no_way_on([hall]);
+        planner.note_at(pit);
         assert!(planner.note_death().is_empty());
-        planner.note_no_way_on(Vec3::ZERO, [pit]);
-        // A `kill` is run a frame after it is typed.
-        planner.note_at(Vec3::new(1.0, 0.0, 0.0));
+        planner.note_no_way_on([pit]);
+        planner.note_at(pit);
         planner.note_killed_at(killing);
         assert!(!planner.traps.has(pit) && planner.traps.has(killing));
         assert_eq!(planner.note_death(), BTreeSet::from([pit]));

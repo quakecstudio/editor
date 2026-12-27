@@ -504,6 +504,24 @@ impl Mind {
         }
     }
 
+    /// It begins to look for the way out: it goes back to the foes that it left before it goes into
+    /// what trapped it (NAV-6.23).
+    pub fn begins_search(&mut self) {
+        if let Some(navigator) = &mut self.navigator {
+            navigator.keeps_out_of_traps();
+        }
+    }
+
+    /// With nothing else left, it goes into what trapped it before, and so may come to the foes that
+    /// it could not (NAV-6.23, BOT-4.30). False when it does so already or nothing did.
+    fn goes_into_traps(&mut self, navigator: &mut Navigator) -> bool {
+        let goes = navigator.goes_into_traps();
+        if goes {
+            self.hunt.takes_up_unreached();
+        }
+        goes
+    }
+
     /// Which of `points` the player that it plays comes to soonest in `level` by the ways that it
     /// knows, or the nearest to `me` when it knows a way to none; `None` of no points.
     pub fn nearest(&mut self, level: Level<'_>, me: Vec3, points: &[Vec3]) -> Option<Vec3> {
@@ -571,7 +589,10 @@ impl Mind {
         let is_at_a_loss =
             self.purpose != Purpose::Play && to == self.purpose.looks_for() && step == Step::NoWay;
         let goes_on = is_at_a_loss
-            && (self.goes_back(view, weapons, navigator, level) || navigator.goes_into_traps());
+            && (self.goes_back(view, weapons, navigator, level) || self.goes_into_traps(navigator));
+        if goes_on {
+            navigator.goes_on();
+        }
         self.has_no_way_on = is_at_a_loss && !goes_on;
         let still = UserCmd {
             angles: view.me.v_angle,

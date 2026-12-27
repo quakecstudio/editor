@@ -56,15 +56,14 @@ pub struct Navigator {
     journey: Journey,
     memory: Memory,
     using: Option<Using>,
-    /// Whether it goes into what trapped it before, as nothing else is left (NAV-6.23).
-    into: IntoTraps,
     /// When it was asked last what to do.
     last: f64,
 }
 
 /// Whether a way may go into the places that trapped the player before (NAV-6.23).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IntoTraps {
+    #[default]
     No,
     Yes,
 }
@@ -86,7 +85,6 @@ impl Navigator {
             journey: Journey::new(map.moves_for(&me.motion)),
             memory: Memory::default(),
             using: None,
-            into: IntoTraps::No,
             last: 0.0,
         }
     }
@@ -101,7 +99,6 @@ impl Navigator {
     pub fn dies(&mut self) {
         self.journey.note_death();
         self.using = None;
-        self.into = IntoTraps::No;
         self.memory.note_death(&self.journey.planner.note_death());
     }
 
@@ -110,7 +107,6 @@ impl Navigator {
     pub fn leaves_off(&mut self) {
         self.journey.note_death();
         self.using = None;
-        self.into = IntoTraps::No;
         self.memory.leave_off();
     }
 
@@ -118,17 +114,28 @@ impl Navigator {
     /// them from now on, until it begins again or something works. False when it does so already or
     /// there is none (NAV-6.23).
     pub fn goes_into_traps(&mut self) -> bool {
-        let goes = self.into == IntoTraps::No && self.journey.planner.has_traps();
+        let goes = self.memory.retries.into == IntoTraps::No && self.journey.planner.has_traps();
         if goes {
-            self.into = IntoTraps::Yes;
+            self.memory.retries.into = IntoTraps::Yes;
         }
         goes
+    }
+
+    /// The player keeps out of what trapped it before until nothing else is left, as it looks for
+    /// something else now (NAV-6.23).
+    pub const fn keeps_out_of_traps(&mut self) {
+        self.memory.retries.into = IntoTraps::No;
+    }
+
+    /// The player goes on after all from where it had no way on, as to a foe that it left (NAV-6.23).
+    pub fn goes_on(&mut self) {
+        self.journey.planner.note_goes_on();
     }
 
     /// Whether the player goes into the places that trapped it before.
     #[must_use]
     pub const fn enters_traps(&self) -> IntoTraps {
-        self.into
+        self.memory.retries.into
     }
 
     /// The level itself has killed the player, as with lava, and not a foe: it leaves that place
@@ -148,7 +155,6 @@ impl Navigator {
     /// The player goes back, before it gives up, to what did nothing when it tried it, as it does
     /// when it has found out that something works (NAV-6.5).
     pub const fn tries_again(&mut self) {
-        self.into = IntoTraps::No;
         self.memory.retries.note_news();
         self.memory.look_now();
         self.journey.look_now();
@@ -249,12 +255,16 @@ impl Navigator {
             goal,
             lasts: level.world.time() - last,
         };
-        self.journey.planner.note_at(me.at);
         self.begin(&frame);
+        let into = match goal {
+            // One that was sent to a place may have to wait for a way instead (NAV-6.18).
+            Goal::Place(_) | Goal::Anywhere => IntoTraps::No,
+            Goal::Exit | Goal::Everywhere => self.memory.retries.into,
+        };
         let command = self.go_on_using(&frame);
         // What that set off counts before the player chooses where to go (NAV-6.13).
         self.memory.note_causes(&level, &mut self.journey, &me);
-        if let Some(command) = command.or_else(|| self.go_on_way(&frame, self.into)) {
+        if let Some(command) = command.or_else(|| self.go_on_way(&frame, into)) {
             return Step::Go(command);
         }
         // Where it is may be where it wants to be.
@@ -349,7 +359,7 @@ impl Navigator {
     fn take_up_some(&mut self, frame: &Frame<'_>) -> Option<Step> {
         let any = self
             .memory
-            .take_up_some(&mut self.journey, (frame.goal, self.into));
+            .take_up_some(&mut self.journey, (frame.goal, self.memory.retries.into));
         any.then(|| Step::Go(UserCmd::default()))
     }
 
@@ -377,7 +387,7 @@ impl Navigator {
         let planner = &self.journey.planner;
         let scene = frame.level.scene(self.journey.things());
         let going = (frame.goal, IntoTraps::Yes);
-        let is_known = self.into == IntoTraps::Yes
+        let is_known = self.memory.retries.into == IntoTraps::Yes
             && matches!(
                 self.memory.choose(planner, &scene, here, going),
                 Choice::Go(_)
@@ -392,7 +402,8 @@ impl Navigator {
     /// it tries all once more: a foe that it left may open one (NAV-6.23, BOT-4.30).
     /// It waits for a move first that comes back by itself (NAV-6.7).
     fn leaves_traps(&mut self, now: f64) -> Option<Step> {
-        let only_traps = self.into == IntoTraps::No && self.journey.planner.has_traps();
+        let only_traps =
+            self.memory.retries.into == IntoTraps::No && self.journey.planner.has_traps();
         (only_traps && !self.journey.waits_for_a_way(now)).then_some(Step::NoWay)
     }
 
@@ -421,9 +432,7 @@ impl Navigator {
             .journey
             .planner
             .lengths(&scene, here, Risk::NoReturn, seen);
-        self.journey
-            .planner
-            .note_no_way_on(here.at, left.into_keys());
+        self.journey.planner.note_no_way_on(left.into_keys());
         Step::NoWay
     }
 
@@ -477,6 +486,10 @@ impl Navigator {
     /// The player looks about, when it is time to (NAV-5.2, NAV-6.1).
     fn look_about(&mut self, level: &Level<'_>, me: &Player) {
         self.journey.look(level, me);
+        let place = level.scene(self.journey.things()).place_at(me.at);
+        if let Some(place) = place {
+            self.journey.planner.note_at(place);
+        }
         let new = self.memory.look(level, self.journey.things(), me);
         self.journey.planner.goals.note_new_at(&new);
     }
