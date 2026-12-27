@@ -2897,6 +2897,44 @@ fn a_bot_remembers_each_trap() {
     }
 }
 
+// spec NAV-6.23: a bot that looks for the way out and lies dead in slime leaves that pool for last, and
+// one that plays against others does not
+#[test]
+fn a_bot_that_lies_dead_in_slime_leaves_that_pool() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([96.0, 192.0], 0.0)], None);
+    for [from, to] in [[0.0, 96.0], [192.0, 512.0]] {
+        let pool = cuboid([from, -128.0, -256.0], [to, 128.0, -16.0], "*slime0");
+        map.entities[0].items.push(Item::Brush(pool));
+    }
+    let [near, far] = [48.0, 350.0].map(|x| Vec3::new(x, 0.0, -100.0));
+    for (purpose, nearest) in [(Purpose::Leave, far), (Purpose::Play, near)] {
+        let (mut world, nav, _) = played(&progs, &compiled(&map));
+        let mut mind = Mind::new(ClientId::FIRST, Skill::Hard, 1).with_purpose(purpose);
+        let mut put = |world: &mut World, at: Vec3, health| {
+            let at = QcValue::Vector([at.x(), at.y(), at.z()]);
+            let edict = ClientId::FIRST.edict();
+            world.set_field_value(&progs, edict, "origin", &at).unwrap();
+            let frames = if health > 0.0 { 8 } else { 1 };
+            let _ = trapped_at(world, &nav, &progs, &mut mind, health, frames);
+        };
+        for at in [far, Vec3::new(144.0, 0.0, 24.0), near, SHORE] {
+            put(&mut world, at, 100.0);
+        }
+        put(&mut world, near, 0.0);
+        put(&mut world, SHORE, 100.0);
+        let level = Level {
+            map: &nav,
+            world: &world,
+            progs: &progs,
+            id: ClientId::FIRST,
+        };
+        let goes = mind.nearest(level, SHORE, &[near, far]);
+        assert_eq!(goes, Some(nearest), "{purpose:?}");
+    }
+}
+
 // spec NAV-6.3: a player finds where to touch a thing under a low ceiling, which only one of the
 // heights between the floor and the ceiling is free at
 #[test]

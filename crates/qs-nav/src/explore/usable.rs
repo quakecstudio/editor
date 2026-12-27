@@ -343,7 +343,9 @@ impl Usable {
         let mut sent = planner.moves.found().iter();
         self.what == Use::Enter
             && sent.any(|mv| {
+                // One that it tried in vain ends where it began (NAV-6.10).
                 mv.lands == Lands::Elsewhere
+                    && mv.to != mv.from
                     && self.is_at(mv.end, TOUCHED)
                     && planner.is_trap(mv.to)
             })

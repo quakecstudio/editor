@@ -635,7 +635,10 @@ What each statement is about:
   - the place that the player had set out for, when it died in a liquid or in the air and had not come
     to a place that does no harm since.
 
-  A liquid counts where the player itself is, as a floor may be only partly in it.
+  A liquid counts where the player itself is, as a floor may be only partly in it. When the level
+  killed the player as it ran over a floor, the point or the thing that it ran to comes after all that
+  is new. A game that is played does not say what killed the player. So there the level did when the
+  player lies dead in lava or slime. A bot that plays against others keeps no trap of that kind.
 
   No route leads into a trap from outside it, nor does the player go into a teleporter that it knows to
   lead into one (NAV-6.7), while anything else is left to do. A player that is in a trap goes about in

@@ -84,6 +84,12 @@ pub(super) struct ThingUse {
     set_off: Option<f64>,
 }
 
+impl ThingUse {
+    pub(super) const fn edict(&self) -> EdictNumber {
+        self.edict
+    }
+}
+
 impl Navigator {
     /// The edict of what the player shoots at now, if anything (NAV-6.4).
     #[must_use]

@@ -37,6 +37,9 @@ pub(crate) struct Usables {
     ridden: BTreeSet<EdictNumber>,
     /// What it had when it last looked, the bits of `items`: `None` until it looks in this life.
     items: Option<u32>,
+    /// What the player was on its way to over a floor when the level killed it, until it begins
+    /// again.
+    killed_by: Option<EdictNumber>,
 }
 
 #[cfg(test)]
@@ -110,6 +113,19 @@ impl Usables {
                 item.tried = Tried::No;
             }
         }
+        if let Some(thing) = self
+            .killed_by
+            .take()
+            .and_then(|it| self.by_edict.get_mut(&it))
+        {
+            thing.tried = Tried::Again;
+        }
+    }
+
+    /// The level killed the player on its way to `edict` over the floor that it was on: it goes for
+    /// that again, but after all that is new (NAV-6.23).
+    pub(crate) const fn note_killed_by(&mut self, edict: EdictNumber) {
+        self.killed_by = Some(edict);
     }
 
     /// The player at `at` has `items` now (NAV-6.5, NAV-6.14); false when none of them is new.
@@ -296,5 +312,20 @@ mod tests {
         assert!(is_wanted_again(&[pit, hall], 0));
         assert!(!is_wanted_again(&[pit], 0));
         assert!(is_wanted_again(&[pit], 1));
+    }
+
+    // spec NAV-6.23: the item that a player was on its way to when the level killed it comes after what
+    // is new, until it has died of something else
+    #[test]
+    fn an_item_that_a_player_died_for_is_not_new() {
+        let edict = EdictNumber::new(7);
+        let mut item = Usable::new(Use::Take, Bounds::at(Vec3::ZERO));
+        item.from = BTreeMap::from([(PlaceId::numbered(0).unwrap(), Vec3::ZERO)]);
+        let mut usables = Usables::seen([(edict, item)]);
+        usables.note_killed_by(edict);
+        for tried in [Tried::Again, Tried::No] {
+            usables.note_death(&BTreeSet::new());
+            assert_eq!(usables.by_edict[&edict].tried, tried);
+        }
     }
 }

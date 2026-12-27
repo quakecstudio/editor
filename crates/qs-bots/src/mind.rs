@@ -411,6 +411,12 @@ impl Mind {
     ) -> UserCmd {
         let me = view.me;
         if me.deadflag != 0.0 {
+            // One that plays against others goes for what lies past lava again.
+            if self.purpose != Purpose::Play
+                && let (Some(navigator), Some(level)) = (&mut self.navigator, level)
+            {
+                navigator.note_dead(level);
+            }
             return self.respawn(me);
         }
         let still = UserCmd {

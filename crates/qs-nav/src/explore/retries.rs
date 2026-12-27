@@ -301,19 +301,24 @@ mod tests {
     fn a_player_leaves_a_teleporter_into_a_trap_for_last() {
         let [hall, pit] = [0, 1].map(|n| PlaceId::numbered(n).unwrap());
         let mut planner = Planner::new([].into());
-        planner.moves.add(Move {
+        let sent = |to| Move {
             from: hall,
-            to: pit,
+            to,
             start: Vec3::ZERO,
             end: Vec3::ZERO,
             travel: Travel::Walk,
             edge: 0.0,
             lands: Lands::Elsewhere,
-        });
+        };
+        // It has tried it once in vain, and then come to the pit.
+        planner.moves.add(sent(hall));
+        planner.moves.add(sent(pit));
         let (retries, usables) = teleporter(true);
         let has_any =
             |into, planner: &Planner| retries.has_any(&usables, (Goal::Exit, into), planner);
         assert!(has_any(IntoTraps::No, &planner));
+        planner.note_killed_at(hall);
+        assert!(has_any(IntoTraps::No, &planner), "it only stands in a trap");
         planner.note_killed_at(pit);
         assert!(!has_any(IntoTraps::No, &planner));
         assert!(has_any(IntoTraps::Yes, &planner));

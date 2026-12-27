@@ -12,6 +12,7 @@ use qs_sim::UserCmd;
 use qs_units::{Bounds, Vec3};
 
 use crate::areas::PlaceId;
+use crate::areas::water::Harm;
 use crate::explore::causes::COMES_BACK;
 use crate::explore::memory::Memory;
 use crate::explore::navigator::using::Using;
@@ -143,6 +144,24 @@ impl Navigator {
     /// for last (NAV-6.23). It is said before [`Navigator::dies`].
     pub fn note_killed_by_level(&mut self, level: Level<'_>) {
         self.journey.note_killed_by_level(&level);
+        // It may have died at the end of a floor whose rest is safe.
+        match self.using {
+            Some(Using::Thing(thing)) => self.memory.usables.note_killed_by(thing.edict()),
+            Some(Using::Floor { to, .. }) => self.memory.note_been(to),
+            None => {}
+        }
+    }
+
+    /// The player lies dead. A game that is played does not say what killed it, so the level did
+    /// when that is in lava or slime (NAV-6.23). It is said before [`Navigator::dies`].
+    pub fn note_dead(&mut self, level: Level<'_>) {
+        let harm = level
+            .player()
+            .map_or(Harm::None, |me| level.map.areas.harm_at(me.at));
+        match harm {
+            Harm::None => {}
+            Harm::Hurts | Harm::Kills => self.note_killed_by_level(level),
+        }
     }
 
     /// The player looks about without going anywhere, as it does at each [`Navigator::step`]
