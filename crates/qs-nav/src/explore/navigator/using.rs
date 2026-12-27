@@ -113,7 +113,7 @@ impl Navigator {
             &self.journey.planner,
             here.place,
             me.at,
-            (frame.goal, self.memory.retries.enters_traps(frame.goal)),
+            (frame.goal, self.uses_traps(frame.goal)),
         )?;
         let now = level.world.time();
         let from = thing.from(self.memory.usables.reach);

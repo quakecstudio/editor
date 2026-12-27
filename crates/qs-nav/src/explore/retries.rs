@@ -74,6 +74,8 @@ impl Retries {
     /// The player goes into what trapped it before from now on, as it goes to `goal`. One whose
     /// search does so goes through it to a foe too.
     pub(crate) const fn note_into_traps(&mut self, goal: Goal) {
+        // It has what lies there to try now.
+        self.at_a_loss_since = None;
         self.to_place = IntoTraps::Yes;
         match goal {
             Goal::Exit | Goal::Everywhere => self.in_search = IntoTraps::Yes,
@@ -243,7 +245,9 @@ mod tests {
         };
         retries.note_into_traps(Goal::Place(Vec3::ZERO));
         assert_eq!(into(&retries), [IntoTraps::No, IntoTraps::Yes]);
+        assert!(!retries.gives_up(0.0) && retries.gives_up(AT_A_LOSS + 1.0));
         retries.note_into_traps(Goal::Exit);
+        assert!(!retries.gives_up(AT_A_LOSS + 1.0), "it has that to try now");
         assert_eq!(into(&retries), [IntoTraps::Yes; 2]);
         for learns in [Retries::note_news, Retries::note_new_place] {
             retries.note_into_traps(Goal::Exit);

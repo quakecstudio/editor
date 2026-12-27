@@ -11,12 +11,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_progs::{Game as GameKind, Progs};
-use qs_bots::{Mind, Purpose, Weapons};
+use qs_bots::{Life, Mind, Purpose, Weapons};
 use qs_bridge::{
     ErrorCode, Id, Look, MOST_ADVANCE_FRAMES, PlayerButton, PlayerInput, RpcError, Until, ViewTurn,
 };
 use qs_nav::Level;
-use qs_sim::{ClientId, Skill, UserCmd};
+use qs_sim::{ClientId, QcValue, Skill, UserCmd};
 use serde_json::{Value, json};
 
 use super::{Game, Reason, Server, State};
@@ -442,6 +442,12 @@ impl Game {
             progs,
             id: ClientId::FIRST,
         };
+        let deadflag = self
+            .world
+            .edict_field(progs, ClientId::FIRST.edict(), "deadflag");
+        if let Some(QcValue::Float(deadflag)) = deadflag {
+            mind.note_life(Life::of(deadflag), Some(level));
+        }
         Some(act(mind, self.bots.weapons(), level))
     }
 

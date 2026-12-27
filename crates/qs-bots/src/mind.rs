@@ -238,6 +238,25 @@ struct Sought {
     times: u8,
 }
 
+/// Whether a player is alive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Life {
+    Alive,
+    Dead,
+}
+
+impl Life {
+    /// As a player's `deadflag` says.
+    #[must_use]
+    pub const fn of(deadflag: f32) -> Self {
+        if deadflag == 0.0 {
+            Self::Alive
+        } else {
+            Self::Dead
+        }
+    }
+}
+
 /// A bot's mind (BOT-3 to BOT-8).
 #[derive(Clone, Debug)]
 pub struct Mind {
@@ -253,6 +272,8 @@ pub struct Mind {
     chosen_at: f64,
     /// Whether it pressed fire last frame while dead (BOT-3.3).
     pressed: bool,
+    /// Whether it was alive when it last looked.
+    life: Life,
     /// The items and the foes that it has gone for (BOT-4.26).
     sought: Vec<Sought>,
     /// Whether it has come to its goal, or found no way there.
@@ -310,6 +331,7 @@ impl Mind {
             goal: Goal::LookAbout,
             chosen_at: f64::NEG_INFINITY,
             pressed: false,
+            life: Life::Alive,
             sought: Vec::new(),
             is_done: false,
             has_no_way_on: false,
@@ -410,13 +432,8 @@ impl Mind {
         level: Option<Level<'_>>,
     ) -> UserCmd {
         let me = view.me;
+        self.note_life(Life::of(me.deadflag), level);
         if me.deadflag != 0.0 {
-            // One that plays against others goes for what lies past lava again.
-            if self.purpose != Purpose::Play
-                && let (Some(navigator), Some(level)) = (&mut self.navigator, level)
-            {
-                navigator.note_dead(level);
-            }
             return self.respawn(me);
         }
         let still = UserCmd {
@@ -557,10 +574,26 @@ impl Mind {
         }
     }
 
+    /// Whether the player that it plays is alive this frame. The first frame that it lies dead has it
+    /// learn from that, where it lies in `level`, and begin again elsewhere (NAV-6.23).
+    pub fn note_life(&mut self, life: Life, level: Option<Level<'_>>) {
+        match (std::mem::replace(&mut self.life, life), life) {
+            (Life::Alive, Life::Dead) => {
+                // One that plays against others goes for what lies past lava again.
+                if self.purpose != Purpose::Play
+                    && let (Some(navigator), Some(level)) = (&mut self.navigator, level)
+                {
+                    navigator.note_dead(level);
+                }
+                self.begins_elsewhere();
+            }
+            (Life::Alive | Life::Dead, Life::Alive) | (Life::Dead, Life::Dead) => {}
+        }
+    }
+
     /// A dead bot's move (BOT-3.3): fire released, then pressed, in turn.
     fn respawn(&mut self, me: &Body) -> UserCmd {
         self.pressed = !self.pressed;
-        self.begins_elsewhere();
         UserCmd {
             angles: me.v_angle,
             buttons: if self.pressed { ATTACK } else { 0 },
@@ -580,6 +613,7 @@ impl Mind {
     ) -> UserCmd {
         if view.me.deadflag != 0.0 {
             navigator.dies();
+            self.dies();
             return self.respawn(view.me);
         }
         self.pressed = false;
@@ -925,7 +959,7 @@ impl Ways<'_> {
     fn to(&mut self, points: &[Vec3]) -> Vec<Option<f32>> {
         match self {
             Self::Known(level, navigator) => {
-                navigator.ways_to(*level, points, navigator.crosses_traps())
+                navigator.ways_to(*level, points, navigator.searches_traps())
             }
             #[cfg(test)]
             Self::Long(long) => points.iter().map(|&point| long(point)).collect(),

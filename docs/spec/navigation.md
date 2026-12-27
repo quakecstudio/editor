@@ -644,6 +644,7 @@ What each statement is about:
   lead into one (NAV-6.7), while anything else is left to do. A player that is in a trap goes about in
   it as before. A player that looks for the way out, or goes everywhere, does these in order:
   - It goes through the list of NAV-6.2 with no route into a trap.
+  - It waits for a move that is out of its routes for a time only (NAV-4.3).
   - It goes back to the foes that it left, by ways that lead into no trap (BOT-4.30). When one dies, it
     begins this list again.
   - It goes through the list of NAV-6.2 once more, with routes into traps, and tries all again
