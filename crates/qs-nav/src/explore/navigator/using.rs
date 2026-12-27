@@ -25,7 +25,8 @@ const ASIDE: f32 = 16.0;
 /// How long a player brakes at most by a thing before it finds out where that leads, in seconds, as
 /// a wind may hold it against a wall for good (NAV-6.16).
 const COMES_TO_REST: f64 = 1.0;
-/// The longest frame that the game runs, in seconds. The player did something else in what is longer.
+/// The longest frame that the game runs, in seconds. The player did something else in what is
+/// longer.
 const LONGEST_FRAME: f64 = 0.1;
 
 /// What a player does where it is.
@@ -98,8 +99,8 @@ impl Navigator {
         }
     }
 
-    /// Begins to use what the player wants most of what it can use from `here`, `None` when there is
-    /// nothing. One that sends it elsewhere it comes to rest by first (NAV-6.16).
+    /// Begins to use what the player wants most of what it can use from `here`, `None` when there
+    /// is nothing. One that sends it elsewhere it comes to rest by first (NAV-6.16).
     pub(super) fn begin_to_use(&mut self, frame: &Frame<'_>, here: Position) -> Option<Step> {
         let &Frame { level, me, .. } = frame;
         let (edict, thing) = self.memory.wanted_at(here.place, me.at, frame.goal)?;

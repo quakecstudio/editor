@@ -168,8 +168,8 @@ impl Journey {
         self.planner.failed.note_movable(thing);
     }
 
-    /// Looks where the things of `level` are, and adds the moves that come of what is new to those it
-    /// goes by; false when nothing is new (NAV-5.2, NAV-5.4).
+    /// Looks where the things of `level` are, and adds the moves that come of what is new to those
+    /// it goes by; false when nothing is new (NAV-5.2, NAV-5.4).
     fn note_news_of_things(&mut self, level: &Level<'_>, motion: &Motion) -> bool {
         let areas = &level.map.areas;
         let Some(news) = self.things.look(areas, level.world, level.progs) else {

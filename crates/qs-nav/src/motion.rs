@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! How a player makes one move, and whether it can (NAV-3): what it presses each frame, and the trial
-//! of a move in a copy of the game.
+//! How a player makes one move, and whether it can (NAV-3): what it presses each frame, and the
+//! trial of a move in a copy of the game.
 //!
 //! Implements NAV-3.
 
