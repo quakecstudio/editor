@@ -208,6 +208,7 @@ impl World {
         call.set_time(call.clock());
         let value = call.value_of(ent);
         call.set_global("self", Slot::from_i32(value));
+        call.sim.killed.insert(ent);
         let function = call.global("ClientKill").as_i32();
         call.run(function).map_err(WorldError::Frame)
     }

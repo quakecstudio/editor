@@ -299,6 +299,8 @@ fn kill_runs_client_kill() {
     run.world.client_command(crate::ClientId::FIRST, "kill");
     run.frames(1, FRAME).unwrap();
     assert_eq!(run.world.float(P, "frags"), 1.0);
+    assert!(run.world.take_killed(crate::ClientId::FIRST));
+    assert!(!run.world.take_killed(crate::ClientId::FIRST), "once");
     let mut dead = player(
         &ledge(),
         "setorigin(self, '0 0 200'); self.health = 0;",
@@ -307,6 +309,7 @@ fn kill_runs_client_kill() {
     );
     dead.world.client_command(crate::ClientId::FIRST, "kill");
     dead.frames(1, FRAME).unwrap();
+    assert!(!dead.world.take_killed(crate::ClientId::FIRST));
     assert_eq!(dead.world.float(P, "frags"), 0.0);
     assert!(printed(&mut dead, b"Can't suicide -- allready dead!\n"));
 }

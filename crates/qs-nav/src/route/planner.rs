@@ -173,7 +173,8 @@ impl Planner {
     /// one (NAV-6.23).
     pub(crate) fn note_killed_at(&mut self, place: PlaceId) {
         let trap = self.traps.next();
-        self.traps.killed_in.insert(place, trap);
+        // A part of a pool that is one already stays part of it.
+        self.traps.killed_in.entry(place).or_insert(trap);
     }
 
     /// The level killed the player in slime at `place`: the whole of that pool is a trap, and not
@@ -209,6 +210,16 @@ impl Planner {
     pub(crate) fn note_death(&mut self) -> BTreeSet<PlaceId> {
         let now = std::mem::take(&mut self.traps.no_way_on_now);
         let trap = self.traps.next();
+        // Traps that share a place are one, as the player goes about in both.
+        let shared: BTreeSet<u32> = now
+            .iter()
+            .filter_map(|place| self.traps.no_way_on.get(place).copied())
+            .collect();
+        for was in self.traps.no_way_on.values_mut() {
+            if shared.contains(was) {
+                *was = trap;
+            }
+        }
         self.traps
             .no_way_on
             .extend(now.into_iter().map(|place| (place, trap)));
@@ -419,7 +430,7 @@ impl Planner {
     }
 
     /// Whether a player that goes from `place` to `to` knows no way back.
-    fn is_one_way(&self, place: PlaceId, to: PlaceId) -> bool {
+    pub(crate) fn is_one_way(&self, place: PlaceId, to: PlaceId) -> bool {
         self.returns
             .as_ref()
             .is_some_and(|returns| returns.from.contains(&place) && !returns.from.contains(&to))
@@ -476,6 +487,10 @@ mod tests {
         assert!(enters(island));
         assert!(enters(pit));
         assert!(!planner.traps.is_entered(island, hall));
+        // A trap that shares the hall with the first is one with it.
+        planner.note_no_way_on([hall, pit]);
+        planner.note_death();
+        assert!(!planner.traps.is_entered(room, pit));
     }
 
     // spec NAV-6.23: a place without a way on is a trap once the player begins again, unless it went on

@@ -254,7 +254,7 @@ impl Navigator {
         let command = self.go_on_using(&frame);
         // What that set off counts before the player chooses where to go (NAV-6.13).
         self.memory.note_causes(&level, &mut self.journey, &me);
-        if let Some(command) = command.or_else(|| self.go_on_way(&frame)) {
+        if let Some(command) = command.or_else(|| self.go_on_way(&frame, self.into)) {
             return Step::Go(command);
         }
         // Where it is may be where it wants to be.
@@ -273,7 +273,7 @@ impl Navigator {
             .or_else(|| self.begin_to_cover(&frame, here))
             // It may itself hold up the lift that it is to go by.
             .or_else(|| self.stand_clear(&frame).map(Step::Go))
-            .or_else(|| self.wait_or_give_up(&frame))
+            .or_else(|| self.wait_or_give_up(&frame, here))
             .or_else(|| self.leaves_traps())
             .or_else(|| self.take_up_all(&frame, here))
             .unwrap_or_else(|| self.give_up(&frame, here))
@@ -308,8 +308,8 @@ impl Navigator {
         &Frame {
             level, me, goal, ..
         }: &Frame<'_>,
+        into: IntoTraps,
     ) -> Option<UserCmd> {
-        let into = self.goes_into(goal, level.world.time());
         let memory = &self.memory;
         let choose = |planner: &Planner, scene: &Scene<'_>, here| {
             memory.choose(planner, scene, here, (goal, into))
@@ -319,18 +319,6 @@ impl Navigator {
             self.memory.usables.note_entered(mv);
         }
         Some(command)
-    }
-
-    /// Whether a player on its way to `goal` goes into what trapped it before. One that was sent to a
-    /// place does when it need not wait for another way (NAV-6.18, NAV-6.23).
-    fn goes_into(&mut self, goal: Goal, now: f64) -> IntoTraps {
-        match goal {
-            Goal::Exit | Goal::Everywhere => self.into,
-            Goal::Place(_) if self.journey.planner.has_traps() && !self.waits(now) => {
-                IntoTraps::Yes
-            }
-            Goal::Place(_) | Goal::Anywhere => IntoTraps::No,
-        }
     }
 
     /// At the place that it was sent to it runs to the point there.
@@ -366,16 +354,38 @@ impl Navigator {
     }
 
     /// A player that was sent to a place, or that keeps out of what it cannot come back from, waits
-    /// for a way or has none.
-    fn wait_or_give_up(&mut self, frame: &Frame<'_>) -> Option<Step> {
+    /// for a way or has none. One that was sent to a place and need not wait goes there through what
+    /// trapped it before (NAV-6.23).
+    fn wait_or_give_up(&mut self, frame: &Frame<'_>, here: Position) -> Option<Step> {
         match frame.goal {
             Goal::Exit | Goal::Everywhere => None,
             // It has seen what there is, and may only have to wait for a door or a lift.
             Goal::Place(_) if self.waits(frame.level.world.time()) => {
                 Some(Step::Go(frame.me.stops(&frame.level.map.areas)))
             }
-            Goal::Place(_) | Goal::Anywhere => Some(Step::NoWay),
+            Goal::Place(_) => Some(
+                self.go_through_a_trap(frame, here)
+                    .map_or(Step::NoWay, Step::Go),
+            ),
+            Goal::Anywhere => Some(Step::NoWay),
         }
+    }
+
+    /// The command of a player that goes to its goal through what trapped it before; `None` when it
+    /// knows no such way (NAV-6.23).
+    fn go_through_a_trap(&mut self, frame: &Frame<'_>, here: Position) -> Option<UserCmd> {
+        let planner = &self.journey.planner;
+        let scene = frame.level.scene(self.journey.things());
+        let going = (frame.goal, IntoTraps::Yes);
+        let is_known = planner.has_traps()
+            && matches!(
+                self.memory.choose(planner, &scene, here, going),
+                Choice::Go(_)
+            );
+        if !is_known {
+            return None;
+        }
+        self.go_on_way(frame, IntoTraps::Yes)
     }
 
     /// A player that has only the places left that trapped it before says that it has no way, before
@@ -439,9 +449,15 @@ impl Navigator {
                 there.place != here.place
                     && middle.is_some_and(|at| !scene.is_in_the_way_of_a_thing(at))
             };
-            let route = |risk| planner.route(scene, here, risk, is_clear, |_| true);
-            let into_a_trap = || route(Risk::Trap).filter(|_| planner.has_traps());
-            Choice::of(route(Risk::Return).or_else(into_a_trap))
+            // Into a trap when there is nowhere else, but not where it knows no way back from.
+            let is_clear_trap = |there: Position| {
+                is_clear(there)
+                    && planner.is_trap(there.place)
+                    && !planner.is_one_way(here.place, there.place)
+            };
+            let to_trap = || planner.route(scene, here, Risk::Trap, is_clear_trap, |_| true);
+            let clear = planner.route(scene, here, Risk::Return, is_clear, |_| true);
+            Choice::of(clear.or_else(to_trap))
         };
         self.journey.advance(level, me, &choose)
     }

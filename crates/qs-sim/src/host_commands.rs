@@ -355,6 +355,7 @@ impl SimCall<'_, '_, '_> {
         self.set_time(self.clock());
         let value = self.value_of(ent);
         self.set_global("self", Slot::from_i32(value));
+        self.sim.killed.insert(ent);
         let function = self.global("ClientKill").as_i32();
         self.run(function)
     }

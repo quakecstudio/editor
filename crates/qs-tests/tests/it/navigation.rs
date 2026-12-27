@@ -3707,9 +3707,14 @@ fn a_pool_that_killed_a_player_is_a_trap_as_a_whole() {
     player.put(near);
     player.put(SHORE);
     assert!(player.has_way(far, IntoTraps::No));
-    player.put(near);
+    // It swims in from the shore, and dies on.
+    player.put(Vec3::new(-40.0, 0.0, 24.0));
+    assert_eq!(player.goes(Goal::Place(far), 60), None);
     player.is_killed(SHORE);
     assert!(!player.has_way(far, IntoTraps::No));
+    player.put(near);
+    assert!(player.has_way(far, IntoTraps::No), "it goes about in it");
+    player.put(SHORE);
     assert!(player.has_way(far, IntoTraps::Yes));
     assert_ne!(player.goes(Goal::Place(far), 720), Some(Step::NoWay));
     assert!(player.at().x() > 0.0, "{:?}", player.at());

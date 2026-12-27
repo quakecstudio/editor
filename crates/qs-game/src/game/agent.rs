@@ -418,15 +418,6 @@ impl Game {
             .map_err(|error| RpcError::new(ErrorCode::InternalError, error.to_string()))
     }
 
-    /// `text` ran on the console: a `kill` in it had the player begin again, which its mind sees no
-    /// frame of (BOT-4.28).
-    pub(super) fn note_kill(&mut self, text: &str) {
-        let kills = text.split(['\n', ';']).any(|line| line.trim() == "kill");
-        if let Some(mind) = self.agent.mind.as_mut().filter(|_| kills) {
-            mind.begins_elsewhere();
-        }
-    }
-
     /// What `act` does with the mind that plays the player and the level that it is in; `None` when the
     /// level has no areas.
     fn with_mind<T>(
@@ -435,6 +426,12 @@ impl Game {
         act: impl FnOnce(&mut Mind, &Weapons, Level<'_>) -> T,
     ) -> Option<T> {
         let map = self.bots.map()?;
+        // No frame shows its mind that a `kill` had the player begin again (BOT-4.28).
+        if self.world.take_killed(ClientId::FIRST)
+            && let Some(mind) = &mut self.agent.mind
+        {
+            mind.begins_elsewhere();
+        }
         let mind = self.agent.mind.get_or_insert_with(|| {
             let skill = Skill::from_setting(self.world.setting("skill").unwrap_or(0.0));
             Mind::new(ClientId::FIRST, skill, MIND_SEED).with_purpose(Purpose::Leave)
