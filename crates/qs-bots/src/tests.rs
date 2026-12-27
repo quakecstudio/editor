@@ -16,7 +16,7 @@ use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_nav::Goal;
 use qs_sim::collision::Collision;
 use qs_sim::protocol::Protocol;
-use qs_sim::{Body, BotSkill, ClientId, GameBody, Motion, Team, UserCmd};
+use qs_sim::{Body, ClientId, GameBody, Motion, Skill, Team, UserCmd};
 use qs_units::{Bounds, DBounds, DVec3, Vec3};
 
 use crate::aim::{FIRE_CONE, angle_between};
@@ -250,9 +250,9 @@ fn a_bot_follows_a_far_friend() {
 // and its errors spread across the bound
 #[test]
 fn the_aim_error_at_each_skill() {
-    let bounds: Vec<f32> = BotSkill::ALL.iter().map(|&s| Aim::of(s).error).collect();
+    let bounds: Vec<f32> = Skill::ALL.iter().map(|&s| Aim::of(s).error).collect();
     assert_eq!(bounds, [12.0, 7.0, 4.0, 2.0]);
-    for skill in BotSkill::ALL {
+    for skill in Skill::ALL {
         let aim = Aim::of(skill);
         let mut rng = BotRng::new(7, bot());
         let mut widest = 0.0_f32;
@@ -270,15 +270,15 @@ fn the_aim_error_at_each_skill() {
 // only once it has seen its foe for its reaction time and looks within 15 degrees of its aim
 #[test]
 fn a_bot_fires_after_its_reaction_time_when_on_target() {
-    let turns: Vec<f32> = BotSkill::ALL.iter().map(|&s| Aim::of(s).turn).collect();
+    let turns: Vec<f32> = Skill::ALL.iter().map(|&s| Aim::of(s).turn).collect();
     assert_eq!(turns, [180.0, 360.0, 540.0, 900.0]);
-    let reactions: Vec<f32> = BotSkill::ALL.iter().map(|&s| Aim::of(s).reaction).collect();
+    let reactions: Vec<f32> = Skill::ALL.iter().map(|&s| Aim::of(s).reaction).collect();
     assert_eq!(reactions, [0.6, 0.4, 0.25, 0.15]);
     assert_eq!(FIRE_CONE, 15.0);
     let me = body(2, Vec3::new(0.0, 0.0, 24.0));
     let foe = body(3, Vec3::new(512.0, 0.0, 24.0));
     let bodies = [me.clone(), foe];
-    let mut mind = Mind::new(bot(), BotSkill::Nightmare, 1);
+    let mut mind = Mind::new(bot(), Skill::Nightmare, 1);
     let fires = |mind: &mut Mind, time: f64| {
         mind.decide(&view(&bodies[0], &bodies, &[3], time), &Weapons::id(), None)
             .buttons
@@ -292,7 +292,7 @@ fn a_bot_fires_after_its_reaction_time_when_on_target() {
         ..me
     };
     let bodies = [behind, bodies[1].clone()];
-    let mut turning = Mind::new(bot(), BotSkill::Nightmare, 1);
+    let mut turning = Mind::new(bot(), Skill::Nightmare, 1);
     let cmd = turning.decide(&view(&bodies[0], &bodies, &[3], 20.0), &Weapons::id(), None);
     let turned = angle_between(180.0, cmd.angles[1]).abs();
     assert!((turned - 900.0 * (1.0 / 72.0)).abs() < 0.01, "{turned}");
@@ -310,7 +310,7 @@ fn a_dead_bot_presses_fire_in_turn_to_respawn() {
         ..body(2, Vec3::ZERO)
     };
     let bodies = [dead];
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+    let mut mind = Mind::new(bot(), Skill::Normal, 1);
     let mut presses = Vec::new();
     for frame in 0..4_u8 {
         let cmd = mind.decide(
@@ -389,7 +389,7 @@ fn a_bot_sees_ahead_and_fights_the_nearest() {
     let near = body(3, Vec3::new(300.0, 0.0, 24.0));
     let far = body(4, Vec3::new(600.0, 0.0, 24.0));
     let bodies = [me, near, far];
-    let mut mind = Mind::new(bot(), BotSkill::Nightmare, 1);
+    let mut mind = Mind::new(bot(), Skill::Nightmare, 1);
     let aim_at = |mind: &mut Mind, seen: &[usize], time: f64| {
         mind.decide(&view(&bodies[0], &bodies, seen, time), &Weapons::id(), None)
     };
@@ -419,7 +419,7 @@ fn a_bot_takes_a_menus_choice() {
         ammo: [10.0, 0.0, 0.0, 0.0],
         ..body(2, Vec3::ZERO)
     }];
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+    let mut mind = Mind::new(bot(), Skill::Normal, 1);
     let impulse = |mind: &mut Mind, time: f64| {
         mind.decide(&view(&bodies[0], &bodies, &[], time), &weapons, None)
             .impulse
@@ -467,7 +467,7 @@ fn a_bot_holds_its_best_weapon() {
         "the axe needs nothing"
     );
     let bodies = [armed];
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+    let mut mind = Mind::new(bot(), Skill::Normal, 1);
     let impulse = |mind: &mut Mind, time: f64| {
         mind.decide(&view(&bodies[0], &bodies, &[], time), &weapons, None)
             .impulse
@@ -481,7 +481,7 @@ fn a_bot_holds_its_best_weapon() {
     };
     let bodies = [held];
     assert_eq!(
-        Mind::new(bot(), BotSkill::Normal, 1)
+        Mind::new(bot(), Skill::Normal, 1)
             .decide(&view(&bodies[0], &bodies, &[], 1.0), &weapons, None)
             .impulse,
         0
@@ -536,7 +536,7 @@ fn a_bot_with_a_blade_chases_its_foe() {
         };
         let foe = body(3, Vec3::new(foe_at, 0.0, 24.0));
         let bodies = [me, foe, item(9, "weapon_rocketlauncher")];
-        let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+        let mut mind = Mind::new(bot(), Skill::Normal, 1);
         let long = |at: Vec3| {
             if (at.x() - foe_at).abs() < 1.0 {
                 way
@@ -586,7 +586,7 @@ fn the_source_is_splitmix64() {
 // spec BOT-5.1: each of the error's two parts spreads across its bound
 #[test]
 fn both_parts_of_the_error_spread() {
-    let aim = Aim::of(BotSkill::Nightmare);
+    let aim = Aim::of(Skill::Nightmare);
     let mut rng = BotRng::new(3, bot());
     let mut widest = [0.0_f32; 2];
     for _ in 0..2000 {
@@ -643,7 +643,7 @@ fn a_bot_aims_at_its_foes_middle() {
         (5.0, -2.0)
     );
     let bodies = [me, foe];
-    let mut mind = Mind::new(bot(), BotSkill::Easy, 1);
+    let mut mind = Mind::new(bot(), Skill::Easy, 1);
     let mut aims = Vec::new();
     for time in [0.0, 0.2, 0.4, 0.6] {
         mind.decide(&view(&bodies[0], &bodies, &[3], time), &Weapons::id(), None);
@@ -659,7 +659,7 @@ fn a_bot_aims_at_its_foes_middle() {
     assert_eq!(aims[0], aims[1], "within half a second");
     assert_eq!(aims[0], aims[2], "0.4 s on");
     assert_ne!(aims[0], aims[3], "past half a second");
-    let [ep, ey] = Aim::of(BotSkill::Easy).draw_error(&mut BotRng::new(1, bot()));
+    let [ep, ey] = Aim::of(Skill::Easy).draw_error(&mut BotRng::new(1, bot()));
     assert_eq!(
         aims[0],
         [ep, true_yaw + ey],
@@ -672,7 +672,7 @@ fn a_bot_aims_at_its_foes_middle() {
 #[test]
 fn a_bot_runs_on_as_it_looks_at_its_foe() {
     let bodies = [body(2, Vec3::ZERO), body(3, Vec3::new(0.0, 300.0, 0.0))];
-    let mut fight = Fight::new(BotSkill::Nightmare);
+    let mut fight = Fight::new(Skill::Nightmare);
     let going = UserCmd {
         forward: 400.0,
         ..UserCmd::default()
@@ -701,7 +701,7 @@ fn a_bot_runs_on_as_it_looks_at_its_foe() {
 // however slowly it turns
 #[test]
 fn a_bot_looks_round_by_steps_that_the_game_keeps() {
-    let fight = Fight::new(BotSkill::Easy);
+    let fight = Fight::new(Skill::Easy);
     let mut view_yaw = 0.0;
     for frame in 0..200 {
         let me = Body {
@@ -740,7 +740,7 @@ fn a_bot_shoots_at_a_thing_before_its_foes() {
             ..body(2, Vec3::ZERO)
         };
         let bodies = [me, body(3, Vec3::new(0.0, 300.0, 0.0)), panel.clone()];
-        let cmd = Fight::new(BotSkill::Nightmare).on_the_way(
+        let cmd = Fight::new(Skill::Nightmare).on_the_way(
             &view(&bodies[0], &bodies, &[3], 0.0),
             &Weapons::id(),
             &mut BotRng::new(1, bot()),
@@ -773,7 +773,7 @@ fn a_bot_that_leaves_keeps_its_last_shots() {
             ..body(2, Vec3::ZERO)
         };
         let bodies = [me, body(3, Vec3::new(200.0, 0.0, 0.0)), panel.clone()];
-        let mut fight = Fight::new(BotSkill::Nightmare);
+        let mut fight = Fight::new(Skill::Nightmare);
         fight.keeps = keeps;
         let mut rng = BotRng::new(1, bot());
         let mut at = |time| {
@@ -801,7 +801,7 @@ fn a_bot_does_not_blow_itself_off_a_ledge() {
             ..body(2, Vec3::ZERO)
         };
         let bodies = [me, body(4, Vec3::new(far, 0.0, 0.0))];
-        let mut fight = Fight::new(BotSkill::Nightmare);
+        let mut fight = Fight::new(Skill::Nightmare);
         let mut rng = BotRng::new(1, bot());
         let mut at = |time| {
             let view = view(&bodies[0], &bodies, &[], time);
@@ -825,7 +825,7 @@ fn a_bot_with_no_level_stands_and_fights() {
         body(3, Vec3::new(300.0, 0.0, 0.0)),
         item(9, "weapon_rocketlauncher"),
     ];
-    let mut mind = Mind::new(bot(), BotSkill::Nightmare, 1);
+    let mut mind = Mind::new(bot(), Skill::Nightmare, 1);
     let mut fires = false;
     for time in [0.0, 0.5, 1.0] {
         let seen = view(&bodies[0], &bodies, &[3], time);
@@ -845,7 +845,7 @@ fn goes_for_all_along(
     way: f32,
     goal: impl Fn(&Mind) -> Option<usize>,
 ) {
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+    let mut mind = Mind::new(bot(), Skill::Normal, 1);
     let mut was = Vec::new();
     for tenth in 0..spans
         .last()
@@ -902,7 +902,7 @@ fn a_bot_that_leaves_takes_only_what_it_is_short_of() {
             ..body(2, Vec3::ZERO)
         };
         let bodies = [me, item(9, classname)];
-        let mut mind = Mind::new(bot(), BotSkill::Normal, 1).with_purpose(purpose);
+        let mut mind = Mind::new(bot(), Skill::Normal, 1).with_purpose(purpose);
         mind.picks(&view(&bodies[0], &bodies, &[], 0.0), &Weapons::id(), &ALONG)
     };
     let at_item = Goal::Place(Vec3::new(0.0, 0.0, 24.0));
@@ -927,7 +927,7 @@ fn a_bot_that_leaves_chases_no_foe() {
             ..body(2, Vec3::ZERO)
         };
         let bodies = [me, body(3, Vec3::new(100.0, 0.0, 0.0))];
-        let mut mind = Mind::new(bot(), BotSkill::Normal, 1).with_purpose(purpose);
+        let mut mind = Mind::new(bot(), Skill::Normal, 1).with_purpose(purpose);
         mind.picks(
             &view(&bodies[0], &bodies, &[3], 0.0),
             &Weapons::id(),
@@ -948,7 +948,7 @@ fn a_dead_bot_keeps_its_view() {
         ..body(2, Vec3::ZERO)
     };
     let bodies = [dead];
-    let cmd = Mind::new(bot(), BotSkill::Normal, 1).decide(
+    let cmd = Mind::new(bot(), Skill::Normal, 1).decide(
         &view(&bodies[0], &bodies, &[], 0.0),
         &Weapons::id(),
         None,
@@ -993,7 +993,7 @@ fn the_need_bounds_are_exact() {
 fn a_bot_in_coop_goes_to_its_friend() {
     let goal = |friend: Body| {
         let bodies = [body(2, Vec3::new(-400.0, 0.0, 24.0)), friend];
-        let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+        let mut mind = Mind::new(bot(), Skill::Normal, 1);
         let coop = View {
             mode: Mode::Coop,
             ..view(&bodies[0], &bodies, &[], 0.0)
@@ -1030,7 +1030,7 @@ fn a_bot_chooses_again_every_four_seconds() {
         origin: Vec3::new(-300.0, 0.0, 0.0),
         ..item(10, "weapon_rocketlauncher")
     };
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+    let mut mind = Mind::new(bot(), Skill::Normal, 1);
     let goal = |mind: &mut Mind, items: &[Body], time: f64, x: f32| {
         let mut bodies = vec![body(2, Vec3::new(x, 0.0, 24.0))];
         bodies.extend_from_slice(items);
@@ -1105,7 +1105,7 @@ fn a_bot_with_nowhere_to_go_chooses_twice_a_second() {
         origin: Vec3::new(-100.0, 0.0, 0.0),
         ..item(9, "weapon_rocketlauncher")
     };
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+    let mut mind = Mind::new(bot(), Skill::Normal, 1);
     let goal = |mind: &mut Mind, bodies: &[Body], time: f64| {
         mind.picks(&view(&bodies[0], bodies, &[], time), &Weapons::id(), &ALONG);
         mind.item_goal()

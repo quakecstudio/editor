@@ -13,6 +13,8 @@
 use crate::layout::{Doorway, LevelForm, Plan, RoomId};
 use crate::rng::Rng;
 use crate::{Classes, RoomShape, Size};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 /// The classnames of the locks and of what opens them (`qcc/v101qc`).
 pub(crate) const GOLD_KEY: &str = "item_key2";
@@ -88,7 +90,10 @@ pub(crate) enum Role {
 }
 
 /// A kind of lock, as a level's report gives it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum LockKind {
     /// A door the silver key opens.
     SilverKey,

@@ -62,19 +62,6 @@ impl Dict {
         }
     }
 
-    /// `EntData_Write` of one entity: `{`, each pair quoted on a line of its own, `}`.
-    pub(crate) fn write_plain(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(b"{\n");
-        for (key, value) in &self.pairs {
-            out.push(b'"');
-            out.extend_from_slice(key);
-            out.extend_from_slice(b"\" \"");
-            out.extend_from_slice(value);
-            out.extend_from_slice(b"\"\n");
-        }
-        out.extend_from_slice(b"}\n");
-    }
-
     /// `entdict_t::remove`.
     pub(crate) fn remove(&mut self, key: &[u8]) {
         self.pairs.retain(|(k, _)| k != key);
@@ -137,7 +124,8 @@ impl Dict {
         Vec3::from(out)
     }
 
-    /// `EntData_Write`: the entity's lines between braces, its pairs in order (LIGHT-8.6).
+    /// `EntData_Write` of one entity: `{`, each pair quoted on a line of its own in order, `}`
+    /// (LIGHT-8.6).
     pub(crate) fn write(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(b"{\n");
         for (key, value) in &self.pairs {

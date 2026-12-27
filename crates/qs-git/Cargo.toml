@@ -9,11 +9,12 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-# A hunk's and a conflict's index are commands' parameters in JSON.
+# The commands read and write its types in JSON.
 schemars = { workspace = true, features = ["derive", "std"] }
 serde = { workspace = true, features = ["derive", "std"] }
 
 [dev-dependencies]
+serde_json = { workspace = true, features = ["std"] }
 proptest = { workspace = true, features = ["std"] }
 
 [lints]

@@ -45,7 +45,8 @@ Written from the spec, not ported. Output paths follow
 project.
 
 - **Layer:** L2 syntax. It depends on `qc-lexer` (diagnostic codes) and `qc-preproc` (the
-  file loader and the FTEQCC directive reader).
+  file loader and the FTEQCC directive reader). `serde` and `schemars` give the dialect and the module
+  kind their JSON, which `project.info` answers.
 - **Spec sections:** PRJ-1 to PRJ-7 in [`project-file.md`](../../docs/spec/project-file.md);
   the directive codes QCD-8 of
   [`language-diagnostics.md`](../../docs/spec/language-diagnostics.md). A readiness run

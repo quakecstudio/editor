@@ -11,11 +11,11 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::{self, RichText, Ui};
+use qs_map::RoomKind;
 use qs_map_edit::{EntityIndex, MapFound, MapRevision};
-use qs_workbench::map_balance::{
-    AmountLine, BalanceSheet, Entry, MapBalance, RoomKindName, RoomTally, SKILLS, Tally,
-};
-use qs_workbench::map_filter::{GameMode, Skill};
+use qs_sim::Skill;
+use qs_workbench::GameMode;
+use qs_workbench::map_balance::{AmountLine, BalanceSheet, Entry, MapBalance, RoomTally, Tally};
 
 use crate::map_editor::{MapAction, ShowFilter};
 use crate::strings::{Text, balance_unentered};
@@ -338,10 +338,10 @@ impl BalancePane {
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::Grid::new("map-balance")
                 .striped(true)
-                .num_columns(SKILLS.len().saturating_add(1))
+                .num_columns(Skill::ALL.len().saturating_add(1))
                 .show(ui, |ui| {
                     ui.label("");
-                    for skill in SKILLS {
+                    for skill in Skill::ALL {
                         let name = skill_text(skill).get();
                         match filter_of(skill, self.mode) {
                             Some(filter) => {
@@ -388,8 +388,8 @@ impl BalancePane {
 fn room_name(room: &RoomTally) -> String {
     if room.name.is_empty() {
         let kind = match room.kind {
-            RoomKindName::Layer => Text::MapBalanceLayer,
-            RoomKindName::Group => Text::MapGroup,
+            RoomKind::Layer => Text::MapBalanceLayer,
+            RoomKind::Group => Text::MapGroup,
         };
         format!("{} {}", kind.get(), room.entity.get())
     } else {

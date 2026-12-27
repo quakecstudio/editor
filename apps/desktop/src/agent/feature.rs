@@ -11,7 +11,7 @@ use qs_agent::history;
 use qs_commands::Session;
 use qs_settings::{Scope as SettingsScope, Setting, SettingsStore};
 use qs_workbench::checkpoints::{
-    CREATE_CHECKPOINT, CheckpointMade, CreateCheckpointParams, RESTORE_CHECKPOINT,
+    CREATE_CHECKPOINT, Checkpoint, CreateCheckpointParams, RESTORE_CHECKPOINT,
     RestoreCheckpointParams,
 };
 use qs_workbench::engine::{ENGINE_SCREENSHOT, EngineScreenshotParams, Screenshot};
@@ -156,7 +156,7 @@ impl AgentFeature {
                         .map_err(|error| tracing::warn!(%error, "no checkpoint before the agent"))
                         .ok()
                 })
-                .and_then(|made| serde_json::from_value::<CheckpointMade>(made).ok())
+                .and_then(|made| serde_json::from_value::<Checkpoint>(made).ok())
                 .map(|made| made.number);
             return self
                 .panel

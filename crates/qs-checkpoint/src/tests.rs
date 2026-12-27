@@ -252,3 +252,20 @@ proptest! {
         fs::remove_dir_all(&root).unwrap();
     }
 }
+
+// No spec statement: L-269, the fields the commands read and write a checkpoint as
+#[test]
+fn checkpoint_fields() {
+    use super::Checkpoint;
+    use serde_json::json;
+
+    let fields = json!({ "number": 1, "commit": "a1", "label": "before", "files": 2 });
+    let value = Checkpoint {
+        number: CheckpointNumber::FIRST,
+        commit: "a1".to_owned(),
+        label: "before".to_owned(),
+        files: 2,
+    };
+    assert_eq!(serde_json::to_value(&value).unwrap(), fields);
+    assert_eq!(serde_json::from_value::<Checkpoint>(fields).unwrap(), value);
+}

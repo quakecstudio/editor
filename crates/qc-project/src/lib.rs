@@ -30,6 +30,8 @@ use options::{CompilerOptions, OptionError};
 pub use qc_lexer::Code;
 use qc_preproc::GmqccConfig;
 pub use qc_preproc::{FileRules, FsLoader, Loader, MemoryLoader, normalize};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 pub use stating::StatingError;
 
 use std::collections::VecDeque;
@@ -38,7 +40,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use qc_progs::Game;
-use serde::Deserialize;
 
 /// The project file's name (PRJ-1.1).
 pub const PRJ_MANIFEST: &str = "quakec.toml";
@@ -54,7 +55,7 @@ pub(crate) const PRJ_MENUQC_OUTPUT: &str = "menu.dat";
 pub(crate) const PRJ_BUILD_DIR: &str = "build";
 
 /// The QuakeC dialect a module is written in (PRJ-2.17).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Dialect {
     /// id's QuakeC, as id's `qcc` accepts it.
@@ -69,6 +70,20 @@ pub enum Dialect {
 }
 
 impl Dialect {
+    /// Every dialect, in the order the editor offers them.
+    pub const ALL: [Self; 4] = [Self::Vanilla, Self::Fteqcc, Self::Gmqcc, Self::Preqcc];
+
+    /// What the editor calls it.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Vanilla => "id's QuakeC",
+            Self::Fteqcc => "FTEQCC",
+            Self::Gmqcc => "GMQCC",
+            Self::Preqcc => "PreQCC",
+        }
+    }
+
     /// The dialect as `quakec.toml` writes it (PRJ-2.17).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -87,6 +102,18 @@ impl Dialect {
         match self {
             Self::Preqcc => FileRules::Dos,
             Self::Vanilla | Self::Fteqcc | Self::Gmqcc => FileRules::Host,
+        }
+    }
+}
+
+impl From<qc_lexer::Dialect> for Dialect {
+    /// The project dialect that is read in this lexer dialect: PreQCC, which is read as
+    /// FTEQCC's, is never one.
+    fn from(dialect: qc_lexer::Dialect) -> Self {
+        match dialect {
+            qc_lexer::Dialect::Vanilla => Self::Vanilla,
+            qc_lexer::Dialect::Fteqcc => Self::Fteqcc,
+            qc_lexer::Dialect::Gmqcc => Self::Gmqcc,
         }
     }
 }
@@ -138,7 +165,7 @@ impl Target {
 }
 
 /// What a module is (PRJ-3.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ModuleKind {
     /// Server QuakeC.

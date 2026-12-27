@@ -714,3 +714,30 @@ fn rotations_snap_within_a_millionth() {
     assert_eq!(tidied(-WHOLE_DEGREES, WHOLE_DEGREES), -WHOLE_DEGREES);
     assert_eq!(tidied(30.5, WHOLE_DEGREES), 30.5);
 }
+
+// No spec statement: L-269, the words the commands read and write an edge and a texture axis as
+#[test]
+fn justify_and_axis_words() {
+    use serde_json::json;
+
+    let words = json!(["left", "right", "top", "bottom", "centre"]);
+    let values = [
+        Justify::Left,
+        Justify::Right,
+        Justify::Top,
+        Justify::Bottom,
+        Justify::Centre,
+    ];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[Justify; 5]>(words).unwrap(),
+        values
+    );
+    let words = json!(["s", "t"]);
+    let values = [TexAxis::S, TexAxis::T];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[TexAxis; 2]>(words).unwrap(),
+        values
+    );
+}

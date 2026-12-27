@@ -6,9 +6,12 @@
 use crate::geometry::{MIN_CORNERS, Plane, Turn, paraxial_axes, polygons_on, texvecs};
 use crate::{Alignment, Brush, Face, TexDef};
 use qs_units::DVec3;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 /// A texture axis.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum TexAxis {
     /// The s axis, across the texture.
     S,
@@ -26,15 +29,16 @@ impl TexAxis {
 }
 
 /// Where a justified texture meets the face (MAP-13.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Justify {
-    /// The texture's left edge on the face's least s.
+    /// The texture's left edge on the face's, its least s.
     Left,
-    /// The texture's right edge on the face's greatest s.
+    /// The texture's right edge on the face's, its greatest s.
     Right,
-    /// The texture's top edge on the face's least t.
+    /// The texture's top edge on the face's, its least t.
     Top,
-    /// The texture's bottom edge on the face's greatest t.
+    /// The texture's bottom edge on the face's, its greatest t.
     Bottom,
     /// The texture's centre on the centre of the face's extent.
     Centre,

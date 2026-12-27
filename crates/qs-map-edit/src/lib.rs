@@ -36,12 +36,12 @@ pub use brush_tools::{
 pub use brushes::{
     BrushClipParams, BrushCreateParams, BrushHullParams, BrushIndex, BrushMergeParams,
     BrushMoveParams, BrushParams, BrushTextureParams, BrushVertexParams, BrushesEdited,
-    Keep as KeepPart, Lock, MAP_BRUSH_CLIP, MAP_BRUSH_CREATE, MAP_BRUSH_DELETE, MAP_BRUSH_HULL,
+    Keep as KeepPart, MAP_BRUSH_CLIP, MAP_BRUSH_CREATE, MAP_BRUSH_DELETE, MAP_BRUSH_HULL,
     MAP_BRUSH_MERGE, MAP_BRUSH_MOVE, MAP_BRUSH_SUBTRACT, MAP_BRUSH_TEXTURE, MAP_BRUSH_VERTEX,
 };
 pub use build::{
     BuildPassageParams, BuildRoomParams, BuildTextures, DoorwayBuilt, Lighting, PassageBuilt,
-    PassageDoor, RoomBuilt, RoomKind, RoomSide, TopShape,
+    RoomBuilt,
 };
 pub use classes::{ClassInfo, FlagInfo, KeyChoice, KeyInfo, Placement};
 pub use containers::{
@@ -57,17 +57,14 @@ use edits::{MapStep, edit_map, edit_map_from};
 pub use error::{MapEditError, Needed};
 pub use flags::{FlagChange, MAP_SET_FLAG, SetFlagParams};
 pub use game_files::{FileOrigin, GameFile, GameFileKind, GameFilesParams, MAP_GAME_FILES};
-pub use generate::{
-    FormMade, GenerateParams, LevelSize, LockMade, MAP_GENERATE, MapGenerated, RoomMade,
-};
+pub use generate::{GenerateParams, MAP_GENERATE, MapGenerated, RoomMade};
 #[cfg(test)]
 pub(crate) use groups::MAP_EXPORT;
 pub use groups::{
-    EntityListParams, ExportParams, LAYER_KEY, LayerId, LayerInfo, LayerOption, MAP_HIDE,
-    MAP_ISOLATE, MAP_LAYERS, MAP_LOCK, MAP_SET_LAYER, MAP_SHOW_ALL, MAP_UNLOCK_ALL, SetLayerParams,
-    Switch,
+    EntityListParams, ExportParams, LAYER_KEY, LayerId, LayerInfo, MAP_HIDE, MAP_ISOLATE,
+    MAP_LAYERS, MAP_LOCK, MAP_SET_LAYER, MAP_SHOW_ALL, MAP_UNLOCK_ALL, SetLayerParams,
 };
-pub use inspect::{EntityInfo, InspectParams, MapInspected, RoomInfo, RoomShape};
+pub use inspect::{EntityInfo, InspectParams, MapInspected, RoomInfo};
 pub use issues::{
     ADD_A_WAD, MAP_FIX, MAP_ISSUES, MAP_SEARCH, MapFixParams, MapFound, MapIssue, MapIssues,
     MapSearchParams, NO_WORLD_BRUSHES, QuickFix,
@@ -79,12 +76,12 @@ pub use prefabs::{
     Copied, CopyParams, MAP_COPY, MAP_PASTE, MAP_PLACE_PREFAB, MAP_PREFABS, MAP_SAVE_PREFAB,
     PasteParams, PlacePrefabParams, Prefab, PrefabSaved, Prefabs, SavePrefabParams,
 };
-pub use report::{BspLump, LumpCounts, MapReport, Seal, Written};
+pub use report::{MapReport, Seal, Written};
 pub use review::{
     HunkEntity, HunkSide, MAP_ACCEPT, MAP_REJECT, MAP_STAGE, MAP_STAGED, MAP_UNSTAGE, MapHunk,
     MapHunkNumber, MapHunksParams,
 };
-pub use shapes::{ArchWall, BrushShapeParams, Circle, Climb, MAP_BRUSH_SHAPE, ShapeSpec};
+pub use shapes::{BrushShapeParams, MAP_BRUSH_SHAPE, ShapeSpec};
 pub use store::{
     EntityCheck, EntityProblem, GameFolders, HasMap, LiveMap, MapGame, MapProject, MapStore,
 };

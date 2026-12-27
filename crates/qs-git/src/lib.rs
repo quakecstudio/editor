@@ -21,6 +21,8 @@ mod diff;
 #[cfg(test)]
 mod tests;
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::fmt;
 use std::io::{self, Write};
@@ -90,7 +92,8 @@ impl fmt::Display for GitError {
 impl std::error::Error for GitError {}
 
 /// How a file differs, in the index or the working tree, as `git status --porcelain` says it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Change {
     /// Unchanged.
     None,
@@ -187,7 +190,7 @@ pub struct Status {
 }
 
 /// A branch.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Branch {
     /// Its name.
     pub name: String,
@@ -196,7 +199,7 @@ pub struct Branch {
 }
 
 /// A commit in a file's history.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Commit {
     /// Its full id.
     pub id: String,
@@ -209,7 +212,7 @@ pub struct Commit {
 }
 
 /// Who last changed one line, as `git blame` says.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BlameLine {
     /// The line, from 1.
     pub line: usize,
@@ -222,9 +225,11 @@ pub struct BlameLine {
 }
 
 /// Which side of the index a diff is on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum DiffOf {
     /// The working tree against the index: what is not staged.
+    #[default]
     Unstaged,
     /// The index against `HEAD`: what is staged.
     Staged,

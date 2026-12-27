@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use qc_engines::Engine;
 pub use qc_ide::GameSource;
 use qc_progs::Game;
+use qc_project::Dialect;
 use qs_bsp::BspFormat;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::Flavour;
@@ -18,7 +19,6 @@ use qs_vfs::{GameEdition, Hexen2Edition, MissionPack};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::tools::DialectName;
 use crate::{HasWorkbench, WorkbenchError};
 
 /// The id of the command that writes modules' games into `quakec.toml`.
@@ -87,6 +87,17 @@ impl GameName {
         }
     }
 
+    /// The game its programs run in, which `quakec.toml` states (PRJ-2.21): the rerelease is
+    /// Quake's.
+    #[must_use]
+    pub const fn game(self) -> Game {
+        match self {
+            Self::Quake | Self::QuakeRerelease => Game::Quake,
+            Self::QuakeWorld => Game::QuakeWorld,
+            Self::Hexen2 => Game::Hexen2,
+        }
+    }
+
     /// What the editor calls it.
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -115,55 +126,6 @@ impl MapGame for GameName {
     }
 }
 
-/// A game `quakec.toml` can state (PRJ-2.21): its `game` key's values.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub enum StatedGame {
-    /// `quake`.
-    #[serde(rename = "quake")]
-    Quake,
-    /// `quakeworld`.
-    #[serde(rename = "quakeworld")]
-    QuakeWorld,
-    /// `hexen2`.
-    #[serde(rename = "hexen2")]
-    Hexen2,
-}
-
-impl StatedGame {
-    /// Every game, in the order the editor offers them.
-    pub const ALL: [Self; 3] = [Self::Quake, Self::QuakeWorld, Self::Hexen2];
-
-    /// The game a module guessed to play `name` is stated as: the rerelease is Quake's.
-    #[must_use]
-    pub const fn of(name: GameName) -> Self {
-        match name {
-            GameName::Quake | GameName::QuakeRerelease => Self::Quake,
-            GameName::QuakeWorld => Self::QuakeWorld,
-            GameName::Hexen2 => Self::Hexen2,
-        }
-    }
-
-    /// The game the programs run in.
-    #[must_use]
-    pub const fn game(self) -> Game {
-        match self {
-            Self::Quake => Game::Quake,
-            Self::QuakeWorld => Game::QuakeWorld,
-            Self::Hexen2 => Game::Hexen2,
-        }
-    }
-
-    /// What the editor calls it.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Quake => GameName::Quake.label(),
-            Self::QuakeWorld => GameName::QuakeWorld.label(),
-            Self::Hexen2 => GameName::Hexen2.label(),
-        }
-    }
-}
-
 /// One module's game to write.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -171,7 +133,7 @@ pub struct ModuleGameChoice {
     /// The module, by name (PRJ-2.4).
     pub module: String,
     /// Its game.
-    pub game: StatedGame,
+    pub game: Game,
 }
 
 /// The parameters of `project.state_games`.
@@ -183,7 +145,7 @@ pub struct StateGamesParams {
     /// The project's dialect to write with them (PRJ-2.25); the file keeps its own when not
     /// given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dialect: Option<DialectName>,
+    pub dialect: Option<Dialect>,
 }
 
 /// One module of the open project and the game it plays, as the toolbar's picker shows it.
@@ -239,24 +201,24 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
     pub fn state_games(
         &mut self,
         games: &[ModuleGameChoice],
-        dialect: Option<DialectName>,
+        dialect: Option<Dialect>,
     ) -> Result<PathBuf, WorkbenchError> {
         let games: Vec<(String, Game)> = games
             .iter()
-            .map(|choice| (choice.module.clone(), choice.game.game()))
+            .map(|choice| (choice.module.clone(), choice.game))
             .collect();
-        let (path, text) = self
-            .host
-            .stating_games(&games, dialect.map(DialectName::dialect))
-            .map_err(|error| match error {
-                qc_ide::StateGamesError::NoProject => WorkbenchError::NoProject,
-                qc_ide::StateGamesError::Project(error) => WorkbenchError::Project(error),
-                qc_ide::StateGamesError::Games(qc_project::StatingError::UnknownModule {
-                    name,
-                    modules,
-                }) => WorkbenchError::UnknownModule { name, modules },
-                qc_ide::StateGamesError::Games(error) => WorkbenchError::Stating(error),
-            })?;
+        let (path, text) =
+            self.host
+                .stating_games(&games, dialect)
+                .map_err(|error| match error {
+                    qc_ide::StateGamesError::NoProject => WorkbenchError::NoProject,
+                    qc_ide::StateGamesError::Project(error) => WorkbenchError::Project(error),
+                    qc_ide::StateGamesError::Games(qc_project::StatingError::UnknownModule {
+                        name,
+                        modules,
+                    }) => WorkbenchError::UnknownModule { name, modules },
+                    qc_ide::StateGamesError::Games(error) => WorkbenchError::Stating(error),
+                })?;
         if self.unsaved.contains(&path) {
             return Err(WorkbenchError::UnsavedChanges { paths: vec![path] });
         }
@@ -316,11 +278,12 @@ mod tests {
 
     use std::path::{Path, PathBuf};
 
+    use qc_progs::Game;
     use qc_project::FsLoader;
     use qs_commands::{Registry, Session};
     use serde_json::{Value, json};
 
-    use super::{GameName, GameSource, STATE_GAMES, StatedGame};
+    use super::{GameName, GameSource, STATE_GAMES};
     use crate::tools::{CHOOSE_MODULE, PROJECT_INFO};
     use crate::{Config, OPEN_PROJECT, Workbench, WorkbenchError, register};
 
@@ -473,7 +436,7 @@ mod tests {
         workbench.open_project(&root).unwrap();
         let quake = |module: &str| super::ModuleGameChoice {
             module: module.to_owned(),
-            game: StatedGame::Quake,
+            game: Game::Quake,
         };
         let error = workbench.state_games(&[quake("lan")], None).unwrap_err();
         assert!(
@@ -522,8 +485,7 @@ mod tests {
             GameName::QuakeWorld,
             GameName::Hexen2,
         ]
-        .map(StatedGame::of)
-        .map(|game| (game.game().name(), game.label()))
+        .map(|name| (name.game().name(), name.game().title()))
         .to_vec();
         assert_eq!(
             stated,
@@ -535,7 +497,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            StatedGame::ALL.map(StatedGame::label),
+            Game::ALL.map(Game::title),
             ["Quake", "QuakeWorld", "Hexen II"]
         );
         let guesses: Vec<_> = [

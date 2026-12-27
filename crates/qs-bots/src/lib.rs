@@ -29,7 +29,7 @@ use qc_progs::Progs;
 use qs_bsp::Bsp;
 use qs_nav::{Areas, Level, NavError};
 use qs_sim::scenario::Driver;
-use qs_sim::{Body, BotChange, BotSkill, ClientId, SlotKind, UserCmd, World, WorldError};
+use qs_sim::{Body, BotChange, ClientId, Skill, SlotKind, UserCmd, World, WorldError};
 
 pub use aim::Aim;
 #[cfg(test)]
@@ -140,7 +140,7 @@ impl Bots {
 
     /// The skill of the bot in slot `id`, `None` for a slot with no mind.
     #[must_use]
-    pub fn skill(&self, id: ClientId) -> Option<BotSkill> {
+    pub fn skill(&self, id: ClientId) -> Option<Skill> {
         self.minds.get(&id).map(Mind::skill)
     }
 

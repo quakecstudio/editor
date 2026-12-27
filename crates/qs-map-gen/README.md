@@ -83,7 +83,8 @@ proves it is a bot that plays the level: `map.playability`, and generated levels
   walked in `crates/qs-tests/tests/it/room_kit.rs`.
 
 - **Layer:** L4 bridges, on `qs-map`, `qs-sim` (how a player moves) and `qs-units` (the `DVec3` and
-  `DBounds` of the brushes it writes).
+  `DBounds` of the brushes it writes). `serde` and `schemars` give a room's and a level's
+  choices their JSON, which the `map.*` commands read and write.
 - **Spec sections:** none: the generator is a design of this project.
 
 Nothing is ported; the entity rules followed are quoted in

@@ -15,7 +15,7 @@ use super::super::tests::{
 use crate::World;
 use crate::clients::ClientId;
 use crate::protocol::quakeworld::SVC_SERVERINFO;
-use crate::world::{BotSkill, LoadOptions, Team};
+use crate::world::{LoadOptions, Skill, Team};
 use std::rc::Rc;
 
 /// The lines `text` prints run on the host's console, each without its line feed.
@@ -434,7 +434,7 @@ fn a_bot_runs_what_it_is_stuffed() {
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = settled(&progs, 2);
     let bot = world
-        .add_bot(&progs, BotSkill::from_setting(1.0), None)
+        .add_bot(&progs, Skill::from_setting(1.0), None)
         .unwrap()
         .unwrap();
     assert_eq!(bot, first());
@@ -479,7 +479,7 @@ fn a_bots_centre_print_is_kept_for_its_mind() {
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = settled(&progs, 2);
     let bot = world
-        .add_bot(&progs, BotSkill::from_setting(1.0), None)
+        .add_bot(&progs, Skill::from_setting(1.0), None)
         .unwrap()
         .unwrap();
     frames(&mut world, &progs, REPLY_FRAMES);

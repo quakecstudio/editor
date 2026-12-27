@@ -12,11 +12,11 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText, Ui};
 use qs_workbench::git::{
-    ConflictIndex, ConflictSide, GIT_BLAME, GIT_BRANCHES, GIT_COMMIT, GIT_CONFLICTS,
-    GIT_CREATE_BRANCH, GIT_DIFF, GIT_LOG, GIT_RESOLVE, GIT_STAGE, GIT_STATUS, GIT_SWITCH,
-    GIT_UNSTAGE, GitBlameLine, GitBranch, GitBranchParams, GitChange, GitCommit, GitCommitParams,
-    GitConflict, GitDiffParams, GitFile, GitHunk, GitLogParams, GitPathParams, GitResolveParams,
-    GitSide, GitStageParams, GitStatus, HunkIndex,
+    BlameLine, Branch, Change, Commit, ConflictIndex, DiffOf, GIT_BLAME, GIT_BRANCHES, GIT_COMMIT,
+    GIT_CONFLICTS, GIT_CREATE_BRANCH, GIT_DIFF, GIT_LOG, GIT_RESOLVE, GIT_STAGE, GIT_STATUS,
+    GIT_SWITCH, GIT_UNSTAGE, GitBranchParams, GitCommitParams, GitConflict, GitDiffParams, GitFile,
+    GitHunk, GitLogParams, GitPathParams, GitResolveParams, GitStageParams, GitStatus, HunkIndex,
+    Side,
 };
 
 use crate::features::{Commands, ShellRequest};
@@ -41,11 +41,11 @@ pub(crate) struct GitData {
     /// Each conflicted file's conflicts.
     pub(crate) conflicts: Vec<(PathBuf, Vec<GitConflict>)>,
     /// The local branches.
-    pub(crate) branches: Vec<GitBranch>,
+    pub(crate) branches: Vec<Branch>,
     /// The open file's commits, the newest first.
-    pub(crate) history: Vec<GitCommit>,
+    pub(crate) history: Vec<Commit>,
     /// The open file's blame, when it is shown.
-    pub(crate) blame: Vec<GitBlameLine>,
+    pub(crate) blame: Vec<BlameLine>,
     /// Why the last git command failed, if it did.
     pub(crate) error: Option<String>,
 }
@@ -90,7 +90,7 @@ pub(crate) enum GitAction {
     /// Create this branch and check it out.
     CreateBranch(String),
     /// Resolve a file's conflict to a side.
-    Resolve(PathBuf, ConflictIndex, ConflictSide),
+    Resolve(PathBuf, ConflictIndex, Side),
     /// Show or hide the open file's blame.
     ToggleBlame,
     /// Open a file at a line, from 1.
@@ -98,17 +98,17 @@ pub(crate) enum GitAction {
 }
 
 /// The letter `git status` shows for `change`.
-const fn letter(change: GitChange) -> char {
+const fn letter(change: Change) -> char {
     match change {
-        GitChange::None => ' ',
-        GitChange::Modified => 'M',
-        GitChange::Added => 'A',
-        GitChange::Deleted => 'D',
-        GitChange::Renamed => 'R',
-        GitChange::Copied => 'C',
-        GitChange::TypeChanged => 'T',
-        GitChange::Untracked => '?',
-        GitChange::Unmerged => 'U',
+        Change::None => ' ',
+        Change::Modified => 'M',
+        Change::Added => 'A',
+        Change::Deleted => 'D',
+        Change::Renamed => 'R',
+        Change::Copied => 'C',
+        Change::TypeChanged => 'T',
+        Change::Untracked => '?',
+        Change::Unmerged => 'U',
     }
 }
 
@@ -144,10 +144,10 @@ impl Theme {
             if ui.link(&file.path).clicked() {
                 action = Some(GitAction::Open(path.clone(), 1));
             }
-            if file.unstaged != GitChange::None && ui.button(Text::Stage.get()).clicked() {
+            if file.unstaged != Change::None && ui.button(Text::Stage.get()).clicked() {
                 action = Some(GitAction::Stage(path.clone(), None));
             }
-            if !matches!(file.staged, GitChange::None | GitChange::Untracked)
+            if !matches!(file.staged, Change::None | Change::Untracked)
                 && ui.button(Text::Unstage.get()).clicked()
             {
                 action = Some(GitAction::Unstage(path.clone(), None));
@@ -181,9 +181,9 @@ impl Theme {
                     action = Some(GitAction::Open(path.clone(), conflict.start));
                 }
                 for (side, text) in [
-                    (ConflictSide::Ours, Text::KeepOurs),
-                    (ConflictSide::Theirs, Text::KeepTheirs),
-                    (ConflictSide::Both, Text::KeepBoth),
+                    (Side::Ours, Text::KeepOurs),
+                    (Side::Theirs, Text::KeepTheirs),
+                    (Side::Both, Text::KeepBoth),
                 ] {
                     if ui.button(text.get()).clicked() {
                         action = Some(GitAction::Resolve(
@@ -515,8 +515,7 @@ impl GitData {
         let to = |params: Result<serde_json::Value, serde_json::Error>| params.unwrap_or_default();
         for file in &status.files {
             let path = &file.full_path;
-            let conflicted =
-                file.staged == GitChange::Unmerged || file.unstaged == GitChange::Unmerged;
+            let conflicted = file.staged == Change::Unmerged || file.unstaged == Change::Unmerged;
             if conflicted {
                 let found = read(GIT_CONFLICTS, to(serde_json::to_value(path_params(path))))
                     .ok()
@@ -525,7 +524,7 @@ impl GitData {
                 data.conflicts.push((path.clone(), found));
                 continue;
             }
-            let mut hunks = |side: GitSide| {
+            let mut hunks = |side: DiffOf| {
                 let params = GitDiffParams {
                     path: path.clone(),
                     side,
@@ -535,8 +534,8 @@ impl GitData {
                     .and_then(|v| serde_json::from_value::<Vec<GitHunk>>(v).ok())
                     .unwrap_or_default()
             };
-            let unstaged = hunks(GitSide::Unstaged);
-            let staged = hunks(GitSide::Staged);
+            let unstaged = hunks(DiffOf::Unstaged);
+            let staged = hunks(DiffOf::Staged);
             data.hunks.push((path.clone(), unstaged, staged));
         }
         data.status = Some(status);

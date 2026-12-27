@@ -9,8 +9,10 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use qs_workbench::games::{ModuleGameChoice, StateGamesParams, StatedGame};
-use qs_workbench::tools::{DialectName, ProjectInfo};
+use qc_progs::Game;
+use qc_project::Dialect;
+use qs_workbench::games::{ModuleGameChoice, StateGamesParams};
+use qs_workbench::tools::ProjectInfo;
 
 use crate::strings::Text;
 use crate::theme::Theme;
@@ -28,7 +30,7 @@ pub(crate) enum GameQuestion {
         /// Each module whose game is guessed, by name, with the game chosen for it.
         modules: Vec<ModuleGameChoice>,
         /// The dialect chosen, when the project's is guessed (PRJ-1.8).
-        dialect: Option<DialectName>,
+        dialect: Option<Dialect>,
     },
 }
 
@@ -43,7 +45,7 @@ impl GameQuestion {
             .filter(|module| module.game_from.is_guess())
             .map(|module| ModuleGameChoice {
                 module: module.name.clone(),
-                game: StatedGame::of(module.game),
+                game: module.game.game(),
             })
             .collect();
         *self = if modules.is_empty() {
@@ -85,8 +87,8 @@ impl GameQuestion {
             for module in modules.iter_mut() {
                 ui.strong(module.module.as_str());
                 ui.horizontal(|ui| {
-                    for game in StatedGame::ALL {
-                        ui.radio_value(&mut module.game, game, game.label());
+                    for game in Game::ALL {
+                        ui.radio_value(&mut module.game, game, game.title());
                     }
                 });
             }
@@ -94,7 +96,7 @@ impl GameQuestion {
                 ui.add_space(theme.space(1));
                 ui.strong(Text::DialectQuestion.get());
                 ui.horizontal(|ui| {
-                    for choice in DialectName::ALL {
+                    for choice in Dialect::ALL {
                         ui.radio_value(dialect, choice, choice.label());
                     }
                 });

@@ -3577,6 +3577,7 @@ dependencies = [
  "qc-syntax",
  "schemars",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3617,6 +3618,9 @@ dependencies = [
  "proptest",
  "qc-types",
  "qs-bytes",
+ "schemars",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3627,7 +3631,9 @@ dependencies = [
  "qc-lexer",
  "qc-preproc",
  "qc-progs",
+ "schemars",
  "serde",
+ "serde_json",
  "toml",
  "toml_edit",
 ]
@@ -3779,6 +3785,9 @@ dependencies = [
  "qc-progs",
  "qs-bytes",
  "qs-wad",
+ "schemars",
+ "serde",
+ "serde_json",
  "tracing",
 ]
 
@@ -3797,6 +3806,7 @@ dependencies = [
  "proptest",
  "schemars",
  "serde",
+ "serde_json",
  "sha1_smol",
 ]
 
@@ -3929,6 +3939,7 @@ dependencies = [
  "proptest",
  "schemars",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3975,6 +3986,9 @@ dependencies = [
  "proptest",
  "qs-bytes",
  "qs-units",
+ "schemars",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4018,6 +4032,9 @@ dependencies = [
  "qs-map",
  "qs-sim",
  "qs-units",
+ "schemars",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4072,6 +4089,9 @@ dependencies = [
  "qc-progs",
  "qs-bytes",
  "qs-units",
+ "schemars",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4166,7 +4186,9 @@ dependencies = [
  "qs-mdl",
  "qs-units",
  "qs-vfs",
+ "schemars",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4277,6 +4299,9 @@ version = "2026.12.1"
 dependencies = [
  "proptest",
  "qs-bytes",
+ "schemars",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -439,7 +439,7 @@ impl Key {
         for code in &bodies {
             for (at, statement) in code.iter().enumerate() {
                 let (global, made) = match (statement.b, statement.c) {
-                    (Some(Name::Def(global, 0)), _) if is_store(statement.op) => {
+                    (Some(Name::Def(global, 0)), _) if statement.op.is_vanilla_store() => {
                         (global, statement.a)
                     }
                     (_, Some(Name::Def(global, 0))) => {
@@ -527,7 +527,7 @@ impl Call {
                     arguments: std::mem::take(&mut slots),
                 });
             } else if let Some(Name::Parameter(slot)) = statement.b
-                && is_store(statement.op)
+                && statement.op.is_vanilla_store()
             {
                 put(&mut slots, usize::from(slot), statement.a);
             } else if let Some(Name::Parameter(slot)) = statement.c {
@@ -1102,14 +1102,6 @@ const fn is_store_pointer(op: Op) -> bool {
     matches!(
         op,
         Op::StorepF | Op::StorepV | Op::StorepS | Op::StorepEnt | Op::StorepFld | Op::StorepFnc
-    )
-}
-
-/// Whether `op` stores into a global or a parameter.
-const fn is_store(op: Op) -> bool {
-    matches!(
-        op,
-        Op::StoreF | Op::StoreV | Op::StoreS | Op::StoreEnt | Op::StoreFld | Op::StoreFnc
     )
 }
 

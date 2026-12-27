@@ -22,72 +22,6 @@ use crate::{HasMap, MapEditError};
 /// The id of `map.brush_shape`.
 pub const MAP_BRUSH_SHAPE: &str = "map.brush_shape";
 
-/// Where a round shape's corners lie (MAP-10.2).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Circle {
-    /// On the box's ellipse.
-    #[default]
-    Vertices,
-    /// Outside it, each edge touching it.
-    Edges,
-}
-
-impl From<Circle> for CircleMode {
-    fn from(circle: Circle) -> Self {
-        match circle {
-            Circle::Vertices => Self::Vertices,
-            Circle::Edges => Self::Edges,
-        }
-    }
-}
-
-/// The way stairs climb (MAP-10.10).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Climb {
-    /// Toward +x.
-    #[default]
-    East,
-    /// Toward -x.
-    West,
-    /// Toward +y.
-    North,
-    /// Toward -y.
-    South,
-}
-
-impl From<Climb> for Facing {
-    fn from(climb: Climb) -> Self {
-        match climb {
-            Climb::East => Self::East,
-            Climb::West => Self::West,
-            Climb::North => Self::North,
-            Climb::South => Self::South,
-        }
-    }
-}
-
-/// Whether an arch fills its wall up to the box's top (MAP-10.6).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ArchWall {
-    /// The arch alone.
-    #[default]
-    Open,
-    /// The arch in a wall up to the box's top.
-    Filled,
-}
-
-impl From<ArchWall> for Spandrels {
-    fn from(wall: ArchWall) -> Self {
-        match wall {
-            ArchWall::Open => Self::Open,
-            ArchWall::Filled => Self::Filled,
-        }
-    }
-}
-
 /// The sides a round shape has when none are given.
 const DEFAULT_SIDES: u32 = 16;
 
@@ -157,7 +91,7 @@ pub enum ShapeSpec {
         sides: u32,
         /// Where the corners lie.
         #[serde(default)]
-        circle: Circle,
+        circle: CircleMode,
         /// The wall's thickness, for a hollow cylinder.
         #[serde(default)]
         hollow: Option<f64>,
@@ -169,7 +103,7 @@ pub enum ShapeSpec {
         sides: u32,
         /// Where the corners lie.
         #[serde(default)]
-        circle: Circle,
+        circle: CircleMode,
     },
     /// An arch in the box's x-z face, within half a turn.
     Arch {
@@ -187,7 +121,7 @@ pub enum ShapeSpec {
         thickness: f64,
         /// Whether its wall is filled to the box's top.
         #[serde(default)]
-        wall: ArchWall,
+        wall: Spandrels,
     },
     /// A spheroid of bands and slices.
     UvSpheroid {
@@ -232,7 +166,7 @@ pub enum ShapeSpec {
         depth: f64,
         /// The way they climb.
         #[serde(default)]
-        climb: Climb,
+        climb: Facing,
     },
     /// Spiral stairs.
     SpiralStairs {
@@ -258,12 +192,12 @@ impl ShapeSpec {
                 hollow,
             } => Shape::Cylinder {
                 sides,
-                mode: circle.into(),
+                mode: circle,
                 wall: hollow.map_or(Wall::Solid, |thickness| Wall::Hollow { thickness }),
             },
             Self::Cone { sides, circle } => Shape::Cone {
                 sides,
-                mode: circle.into(),
+                mode: circle,
             },
             Self::Arch {
                 sides,
@@ -276,7 +210,7 @@ impl ShapeSpec {
                 arc,
                 start,
                 thickness,
-                spandrels: wall.into(),
+                spandrels: wall,
             },
             Self::UvSpheroid { sides, rings } => Shape::UvSpheroid { sides, rings },
             Self::Icospheroid { subdivisions } => Shape::Icospheroid { subdivisions },
@@ -303,7 +237,7 @@ impl ShapeSpec {
             } => Shape::Stairs {
                 height,
                 depth,
-                facing: climb.into(),
+                facing: climb,
             },
             Self::SpiralStairs {
                 sides,

@@ -512,3 +512,75 @@ fn a_merge_that_keeps_our_side_commits() {
         "1"
     );
 }
+
+// No spec statement: L-269, the words the commands read and write a change, a conflict's side, a
+// commit, a blamed line and a branch as
+#[test]
+fn git_words() {
+    use crate::{BlameLine, Branch, Commit};
+    use serde_json::json;
+
+    let words = json!([
+        "none",
+        "modified",
+        "added",
+        "deleted",
+        "renamed",
+        "copied",
+        "type_changed",
+        "untracked",
+        "unmerged"
+    ]);
+    let values = [
+        Change::None,
+        Change::Modified,
+        Change::Added,
+        Change::Deleted,
+        Change::Renamed,
+        Change::Copied,
+        Change::TypeChanged,
+        Change::Untracked,
+        Change::Unmerged,
+    ];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[Change; 9]>(words).unwrap(),
+        values
+    );
+    let words = json!(["ours", "theirs", "both"]);
+    let values = [Side::Ours, Side::Theirs, Side::Both];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(serde_json::from_value::<[Side; 3]>(words).unwrap(), values);
+    let words = json!(["unstaged", "staged"]);
+    let values = [DiffOf::Unstaged, DiffOf::Staged];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[DiffOf; 2]>(words).unwrap(),
+        values
+    );
+    let commit = json!({ "id": "a1", "author": "Ann", "date": "2026-12-26", "summary": "One" });
+    let value = Commit {
+        id: "a1".to_owned(),
+        author: "Ann".to_owned(),
+        date: "2026-12-26".to_owned(),
+        summary: "One".to_owned(),
+    };
+    assert_eq!(serde_json::to_value(&value).unwrap(), commit);
+    assert_eq!(serde_json::from_value::<Commit>(commit).unwrap(), value);
+    let line = json!({ "line": 3, "commit": "a1", "author": "Ann", "summary": "One" });
+    let value = BlameLine {
+        line: 3,
+        commit: "a1".to_owned(),
+        author: "Ann".to_owned(),
+        summary: "One".to_owned(),
+    };
+    assert_eq!(serde_json::to_value(&value).unwrap(), line);
+    assert_eq!(serde_json::from_value::<BlameLine>(line).unwrap(), value);
+    let branch = json!({ "name": "main", "current": true });
+    let value = Branch {
+        name: "main".to_owned(),
+        current: true,
+    };
+    assert_eq!(serde_json::to_value(&value).unwrap(), branch);
+    assert_eq!(serde_json::from_value::<Branch>(branch).unwrap(), value);
+}

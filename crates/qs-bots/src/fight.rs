@@ -4,7 +4,7 @@
 //! weapon it holds. It fights as it goes, whichever way that is.
 
 use qs_nav::Reach;
-use qs_sim::{Body, BotSkill, UserCmd, angle_vectors};
+use qs_sim::{Body, Skill, UserCmd, angle_vectors};
 use qs_units::Vec3;
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
@@ -52,7 +52,7 @@ pub(crate) struct Fight {
 
 impl Fight {
     /// The fighting of a bot of `skill` that has seen no foe yet.
-    pub(crate) const fn new(skill: BotSkill) -> Self {
+    pub(crate) const fn new(skill: Skill) -> Self {
         Self {
             aim: Aim::of(skill),
             keeps: Keeps::Nothing,

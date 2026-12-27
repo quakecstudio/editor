@@ -8,7 +8,8 @@
 //! [`BrushAction`] the shell runs as one `map.face_uv` or `map.face_align` step.
 
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, Sense, Stroke, Ui, Vec2};
-use qs_map_edit::uv::{Axis, FaceRef, JustifyTo, UvChoice};
+use qs_map::{Justify, TexAxis};
+use qs_map_edit::uv::{FaceRef, UvChoice};
 use qs_units::Vec3;
 
 use crate::icons::Icon;
@@ -166,28 +167,20 @@ impl UvEditor {
         }
         let buttons = [
             (Icon::Fit, Text::MapUvFit, UvChoice::Fit),
-            (Icon::ToLeft, Text::MapUvLeft, justify(JustifyTo::Left)),
-            (Icon::ToRight, Text::MapUvRight, justify(JustifyTo::Right)),
-            (Icon::ToTop, Text::MapUvTop, justify(JustifyTo::Top)),
-            (
-                Icon::ToBottom,
-                Text::MapUvBottom,
-                justify(JustifyTo::Bottom),
-            ),
-            (
-                Icon::ToCentre,
-                Text::MapUvCentre,
-                justify(JustifyTo::Centre),
-            ),
+            (Icon::ToLeft, Text::MapUvLeft, justify(Justify::Left)),
+            (Icon::ToRight, Text::MapUvRight, justify(Justify::Right)),
+            (Icon::ToTop, Text::MapUvTop, justify(Justify::Top)),
+            (Icon::ToBottom, Text::MapUvBottom, justify(Justify::Bottom)),
+            (Icon::ToCentre, Text::MapUvCentre, justify(Justify::Centre)),
             (
                 Icon::FlipS,
                 Text::MapUvFlipS,
-                UvChoice::Flip { axis: Axis::S },
+                UvChoice::Flip { axis: TexAxis::S },
             ),
             (
                 Icon::FlipT,
                 Text::MapUvFlipT,
-                UvChoice::Flip { axis: Axis::T },
+                UvChoice::Flip { axis: TexAxis::T },
             ),
             (Icon::Reset, Text::MapUvReset, UvChoice::Reset),
             (Icon::Snap, Text::MapUvSnap, UvChoice::Snap),
@@ -306,7 +299,7 @@ impl UvEditor {
 }
 
 /// `UvChoice::Justify` to `to`.
-const fn justify(to: JustifyTo) -> UvChoice {
+const fn justify(to: Justify) -> UvChoice {
     UvChoice::Justify { to }
 }
 

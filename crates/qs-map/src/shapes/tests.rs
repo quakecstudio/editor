@@ -1122,3 +1122,31 @@ fn a_low_box_limits_the_steps() {
     });
     assert_eq!(steps.len(), 3);
 }
+
+// No spec statement: L-269, the words the commands read and write a shape's choices as
+#[test]
+fn shape_words() {
+    use serde_json::json;
+
+    let words = json!(["east", "west", "north", "south"]);
+    let values = [Facing::East, Facing::West, Facing::North, Facing::South];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[Facing; 4]>(words).unwrap(),
+        values
+    );
+    let words = json!(["vertices", "edges"]);
+    let values = [CircleMode::Vertices, CircleMode::Edges];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[CircleMode; 2]>(words).unwrap(),
+        values
+    );
+    let words = json!(["open", "filled"]);
+    let values = [Spandrels::Open, Spandrels::Filled];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[Spandrels; 2]>(words).unwrap(),
+        values
+    );
+}

@@ -30,9 +30,9 @@ use qs_layout::{
 };
 use qs_map_edit::EntityIndex;
 use qs_map_edit::texture_import::project_wad;
+use qs_sim::Skill;
 use qs_wad::write::WadBuilder;
 use qs_workbench::debug::Location;
-use qs_workbench::engine::BotSkillParam;
 use qs_workbench::game_files::{GameFiles, GameState};
 use qs_workbench::map_budget::{Engine, MapLimit, Used};
 use qs_workbench::terminal::RunTaskParams;
@@ -3241,7 +3241,8 @@ fn entities_are_placed_and_linked_without_typing() {
 fn the_map_filter_is_found_again_after_an_edit() {
     use crate::map_editor::{MapEditor, ShowFilter};
     use qs_map_edit::MapRevision;
-    use qs_workbench::map_filter::{GameMode, Skill};
+    use qs_sim::Skill;
+    use qs_workbench::GameMode;
 
     let mut editor = MapEditor::default();
     let read = MapRevision::default();
@@ -3277,7 +3278,7 @@ fn the_map_filter_is_found_again_after_an_edit() {
 fn play_starts_at_the_skill_the_map_filter_shows() {
     use crate::map_editor::{MapEditor, ShowFilter};
     use qs_map_edit::MapRevision;
-    use qs_workbench::map_filter::Skill;
+    use qs_sim::Skill;
     use qs_workbench::{GameMode, GameOptions};
 
     let chosen = GameOptions {
@@ -7683,7 +7684,7 @@ fn each_play_option_is_picked_from_its_list() {
     assert_eq!(game.mode, GameMode::Coop);
     assert_eq!(game.players, 3);
     assert_eq!(game.bots, 2);
-    assert_eq!(game.bot_skill, Some(BotSkillParam::Hard));
+    assert_eq!(game.bot_skill, Some(Skill::Hard));
     let note = Text::LocalPlayersNote.get();
     let list_open = |harness: &Harness<'static, Option<App>>| {
         harness

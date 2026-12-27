@@ -380,3 +380,55 @@ fn hexen2_models_have_eight_head_nodes() {
         assert_eq!(model.visleafs, 1);
     }
 }
+
+// No spec statement: L-269, the fields the commands read and write a BSP's counts as
+#[test]
+fn count_fields() {
+    use super::BspCounts;
+    use serde_json::json;
+
+    let fields = json!({
+        "models": 1,
+        "entities": 2,
+        "entity_text": 3,
+        "planes": 4,
+        "nodes": 5,
+        "clipnodes": 6,
+        "leafs": 7,
+        "visleafs": 8,
+        "vertexes": 9,
+        "faces": 10,
+        "marksurfaces": 11,
+        "texinfo": 12,
+        "edges": 13,
+        "surfedges": 14,
+        "textures": 15,
+        "lighting": 16,
+        "visibility": 17,
+        "face_extent": 18,
+        "fitz_face_extent": 19,
+    });
+    let value = BspCounts {
+        models: 1,
+        entities: 2,
+        entity_text: 3,
+        planes: 4,
+        nodes: 5,
+        clipnodes: 6,
+        leafs: 7,
+        visleafs: 8,
+        vertexes: 9,
+        faces: 10,
+        marksurfaces: 11,
+        texinfo: 12,
+        edges: 13,
+        surfedges: 14,
+        textures: 15,
+        lighting: 16,
+        visibility: 17,
+        face_extent: 18,
+        fitz_face_extent: 19,
+    };
+    assert_eq!(serde_json::to_value(value).unwrap(), fields);
+    assert_eq!(serde_json::from_value::<BspCounts>(fields).unwrap(), value);
+}

@@ -13,7 +13,7 @@ use qs_wad::Wad;
 use qs_wad::texture::Palette;
 use serde_json::json;
 
-use super::{DitherChoice, MAP_ADD_WAD, TEXTURE_IMPORT, TextureImported, project_wad, quantized};
+use super::{Dither, MAP_ADD_WAD, TEXTURE_IMPORT, TextureImported, project_wad, quantized};
 use crate::MAP_OPEN;
 use crate::testing::MapContext;
 
@@ -105,7 +105,7 @@ fn a_png_is_imported_into_the_project_s_wad() {
         &std::fs::read(&image).unwrap(),
         "brick16",
         &palette,
-        DitherChoice::None,
+        Dither::None,
     )
     .unwrap();
     assert_eq!(palette.decode_miptex(&written[0].1).unwrap(), shown);

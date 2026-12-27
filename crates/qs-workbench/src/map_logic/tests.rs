@@ -11,11 +11,10 @@ use std::path::PathBuf;
 
 use qc_project::FsLoader;
 use qs_commands::{Registry, Session};
+use qs_sim::Callback;
 use serde_json::{Value, json};
 
-use super::{
-    CallbackKind, FireEnd, FiredEvent, LogicIssues, LogicKind, MAP_FIRE, MAP_LOGIC_ISSUES, MapFired,
-};
+use super::{FireEnd, FiredEvent, LogicIssues, LogicKind, MAP_FIRE, MAP_LOGIC_ISSUES, MapFired};
 use crate::files_changed::FILES_CHANGED;
 use crate::vm_run::tests::system_defs;
 use crate::{Config, OPEN_PROJECT, Workbench, register};
@@ -214,7 +213,7 @@ fn button_and_door() -> Vec<String> {
 fn a_button_fired_answers_the_doors_use_and_its_move() {
     let (mut session, _) = session("door", &button_and_door());
     let fired = fire(&mut session, json!({ "entity": 1 }));
-    assert_eq!(fired.fired_by, CallbackKind::Use);
+    assert_eq!(fired.fired_by, Callback::Use);
     let ran: Vec<_> = fired
         .events
         .iter()
@@ -237,9 +236,9 @@ fn a_button_fired_answers_the_doors_use_and_its_move() {
     assert_eq!(
         ran,
         [
-            (CallbackKind::Use, Some(1), "func_button", "fire_targets"),
-            (CallbackKind::Use, Some(2), "func_door", "door_use"),
-            (CallbackKind::Think, Some(2), "func_door", "door_done"),
+            (Callback::Use, Some(1), "func_button", "fire_targets"),
+            (Callback::Use, Some(2), "func_door", "door_use"),
+            (Callback::Think, Some(2), "func_door", "door_done"),
         ]
     );
     assert_eq!(fired.end, FireEnd::Quiet);

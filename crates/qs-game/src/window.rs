@@ -483,7 +483,7 @@ impl Viewer {
         // the game's keys type in it, as `Key_Event` sends a console key with
         // "`key_dest == key_game && (!con_forcedup || !consolekeys[key])`"; not under an
         // intermission that hides it.
-        if self.connection() == Connection::Disconnected
+        if self.game.server().connection() == Connection::Disconnected
             && self.dest == KeyDest::Game
             && !self.client.menus_hidden()
         {
@@ -538,7 +538,7 @@ impl Viewer {
         } else {
             f64::from(seconds)
         };
-        let read = if self.connection() == Connection::Disconnected {
+        let read = if self.game.server().connection() == Connection::Disconnected {
             // H2-27.15: with no server the client reads nothing.
             Ok(Vec::new())
         } else if match self.client.game_state() {
@@ -1179,7 +1179,11 @@ impl Viewer {
                     key: egui::Key::Backtick,
                     pressed: true,
                     ..
-                } => self.dest = self.console.backquote(self.dest, self.connection()),
+                } => {
+                    self.dest = self
+                        .console
+                        .backquote(self.dest, self.game.server().connection())
+                }
                 egui::Event::Key {
                     key: egui::Key::Escape,
                     pressed: true,
@@ -1189,7 +1193,9 @@ impl Viewer {
                     // `M_ToggleMenu_f`, which from the console toggles the console (MENU-1.1).
                     match self.dest {
                         KeyDest::Console => {
-                            self.dest = self.console.toggle(self.dest, self.connection());
+                            self.dest = self
+                                .console
+                                .toggle(self.dest, self.game.server().connection());
                         }
                         KeyDest::Menu => self.menu_key(MenuKey::Escape),
                         KeyDest::Game => self.dest = self.menu.toggle(self.dest),
@@ -1305,18 +1311,10 @@ impl Viewer {
         settings
     }
 
-    /// `cls.state`'s connection: none while the host runs no server (PHYS-13.14, H2-27.15).
-    fn connection(&self) -> Connection {
-        match self.game.server() {
-            Server::Active => Connection::Connected,
-            Server::Inactive => Connection::Disconnected,
-        }
-    }
-
     /// `con_forcedup`: the console forced up over the whole screen while the host runs no
     /// server, "`!cl.worldmodel || cls.signon != SIGNONS`" (CON-3.1, H2-27.15).
     fn console_hold(&self) -> ConsoleHold {
-        match self.connection() {
+        match self.game.server().connection() {
             Connection::Connected => ConsoleHold::Sliding,
             Connection::Disconnected => ConsoleHold::Forced,
         }
@@ -1494,15 +1492,17 @@ impl Viewer {
     fn client_commands(&mut self) {
         for command in self.game.world_mut().take_client_commands() {
             self.dest = match command {
-                ClientCommand::ToggleConsole => self.console.toggle(self.dest, self.connection()),
+                ClientCommand::ToggleConsole => self
+                    .console
+                    .toggle(self.dest, self.game.server().connection()),
                 ClientCommand::Clear => {
                     self.console.clear();
                     self.dest
                 }
                 // `M_ToggleMenu_f`: from the console, the console's toggle (MENU-1.1).
-                ClientCommand::ToggleMenu if self.dest == KeyDest::Console => {
-                    self.console.toggle(self.dest, self.connection())
-                }
+                ClientCommand::ToggleMenu if self.dest == KeyDest::Console => self
+                    .console
+                    .toggle(self.dest, self.game.server().connection()),
                 ClientCommand::ToggleMenu => self.menu.toggle(self.dest),
                 ClientCommand::MenuMain => self.menu.main(),
                 ClientCommand::MenuSinglePlayer => {

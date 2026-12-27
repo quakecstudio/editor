@@ -16,7 +16,8 @@ The model is Cursor's and Zed's agent checkpoints, kept the way `git stash` keep
 as ordinary git objects on a ref outside the branches.
 
 - **Layer:** L0, beside the other file formats: git's object format, over `sha1_smol` and
-  `miniz_oxide`. The commands are `qs-workbench`'s `checkpoint.*`.
+  `miniz_oxide`. It depends on `serde` and `schemars` for the checkpoint the commands write as
+  JSON. The commands are `qs-workbench`'s `checkpoint.*`.
 - **Spec sections:** none; git's object format is git's, not the engine's.
 - **Shipped:** yes.
 

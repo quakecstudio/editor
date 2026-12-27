@@ -106,3 +106,12 @@ fn what_is_no_mesh_is_refused_with_its_line() {
     // A file with nothing in it is a mesh with no triangle.
     assert!(read("", Up::Z).unwrap().triangles.is_empty());
 }
+
+// No spec statement: L-269, the words the commands read and write an up axis as
+#[test]
+fn up_words() {
+    let words = serde_json::json!(["y", "z"]);
+    let values = [Up::Y, Up::Z];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(serde_json::from_value::<[Up; 2]>(words).unwrap(), values);
+}

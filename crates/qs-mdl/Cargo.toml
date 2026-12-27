@@ -18,9 +18,13 @@ qs-units = { workspace = true }
 
 # Inflates the arrays of a binary fbx (MDL-11.3); already linked for PAK and git objects.
 miniz_oxide = { workspace = true, features = ["with-alloc"] }
+# Which axis is up, which `model.import` takes as JSON.
+schemars = { workspace = true, features = ["derive", "std"] }
+serde = { workspace = true, features = ["derive", "std"] }
 
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }
+serde_json = { workspace = true, features = ["std"] }
 
 [lints]
 workspace = true

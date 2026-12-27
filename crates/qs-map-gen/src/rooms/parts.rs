@@ -10,6 +10,8 @@
 
 use qs_map::BrushError;
 use qs_units::{DBounds, DVec3};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 use qs_map::shapes::CurveSides;
 
@@ -61,27 +63,30 @@ const COLUMN_GRID: f64 = 1.0;
 const ARCH_IN: f64 = 32.0;
 
 /// A part a room is dressed with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum RoomPart {
-    /// Grow: a bay out of each of up to two walls with no doorway.
+    /// A bay 80 deep out of each of up to two walls with no doorway; needs a wall of at least
+    /// 112. A hall, pit, court, vault, atrium or gallery.
     Bays,
-    /// Sprout: a brazier in each bay, its flame lit.
+    /// A brazier with its flame in each bay. Where bays are.
     Braziers,
-    /// Decorate: a cornice under the ceiling along every wall.
+    /// A cornice under the ceiling along every wall. A hall, pit, split or atrium.
     Cornice,
-    /// Decorate: a skirting along the floor of every wall with no doorway.
+    /// A skirting along the floor of every wall with no doorway. A hall, pit, split, court,
+    /// vault, atrium or lake.
     Skirting,
-    /// Decorate: a round column out from each corner.
+    /// A round column out from each corner. A court, vault, split or gallery.
     Columns,
-    /// Decorate: two round arches across the room, toward each end of the side it is turned
-    /// to.
+    /// Two round arches across the room, toward each end of the side it is turned to. A hall
+    /// or gallery.
     Arches,
-    /// Decorate: lamps, a panel of the theme's light texture on the ceiling over each main
-    /// light, and on each pilaster where its light is, as id's bases mount their lights.
+    /// Lamps: a panel of the light texture, the trim when not given, on the ceiling over each
+    /// main light and on each pilaster where its light is. Any shape.
     Fixtures,
-    /// Decorate: beams across the ceiling, or across the sky of a courtyard.
+    /// Beams across the ceiling, or across a court's sky. A hall, court or atrium.
     Beams,
-    /// Decorate: a frame of trim around each doorway, its jambs and its lintel.
+    /// A frame of trim around each doorway. Any shape.
     Frames,
 }
 

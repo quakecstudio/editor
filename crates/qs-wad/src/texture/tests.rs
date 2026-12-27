@@ -647,3 +647,17 @@ fn a_wad3_palette_is_its_counted_triples() {
     assert_eq!(palette.colour(PaletteIndex(2)), [0, 0, 0]);
     assert_eq!(Palette::from_wad3(&[]).colour(PaletteIndex(0)), [0, 0, 0]);
 }
+
+// No spec statement: L-269, the words the commands read and write how an image is dithered as
+#[test]
+fn dither_words() {
+    use serde_json::json;
+
+    let words = json!(["none", "floyd_steinberg"]);
+    let values = [Dither::None, Dither::FloydSteinberg];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[Dither; 2]>(words).unwrap(),
+        values
+    );
+}

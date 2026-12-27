@@ -10,9 +10,10 @@ use qs_map_edit::textures::{WadFound, WadState};
 use qs_map_edit::uv::FaceRef;
 use qs_map_edit::{BrushIndex, EntityIndex, QuickFix};
 use qs_map_edit::{HunkSide, MapHunk};
+use qs_sim::Callback;
 use qs_templates::Template;
 use qs_units::{DVec3, Vec3};
-use qs_workbench::map_logic::{CallbackKind, FireEnd, Fired, FiredEvent, MapFired};
+use qs_workbench::map_logic::{FireEnd, Fired, FiredEvent, MapFired};
 use qs_workbench::{GameMode, GameOptions, Severity};
 
 /// One string the app shows.
@@ -3482,10 +3483,10 @@ pub fn fired_line(event: &FiredEvent) -> (String, Option<EntityIndex>) {
             function,
         } => {
             let callback = match callback {
-                CallbackKind::Use => "use",
-                CallbackKind::Touch => "touch",
-                CallbackKind::Think => "think",
-                CallbackKind::Blocked => "blocked",
+                Callback::Use => "use",
+                Callback::Touch => "touch",
+                Callback::Think => "think",
+                Callback::Blocked => "blocked",
             };
             (
                 format!(
@@ -3585,10 +3586,10 @@ pub fn fired_line(event: &FiredEvent) -> (String, Option<EntityIndex>) {
 #[must_use]
 pub fn fire_summary(entity: EntityIndex, trace: &MapFired) -> String {
     let by = match trace.fired_by {
-        CallbackKind::Use => "use",
-        CallbackKind::Touch => "touch",
-        CallbackKind::Think => "think",
-        CallbackKind::Blocked => "blocked",
+        Callback::Use => "use",
+        Callback::Touch => "touch",
+        Callback::Think => "think",
+        Callback::Blocked => "blocked",
     };
     let end = match &trace.end {
         FireEnd::Quiet => format!("settled after {:.1} s", trace.seconds.get()),

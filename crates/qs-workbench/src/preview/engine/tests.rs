@@ -18,13 +18,14 @@ use qs_bridge::{
 };
 use qs_commands::{Registry, Session as Commands};
 use qs_engine::Client;
+use qs_sim::Skill;
 use serde_json::{Value, json};
 
 use super::{
-    BotSkillParam, ENGINE_CONSOLE, ENGINE_INSPECT, ENGINE_SCREENSHOT, EngineInspectParams,
-    GAME_ACT, GAME_ADD_BOT, GAME_CHECKPOINT, GAME_FIND_EXIT, GAME_GOTO, GAME_REMOVE_BOT,
-    GAME_RESTORE, GAME_STATE, GameAddBotParams, GameRemoveBotParams, Inspected, NO_ROOM_REMEDY,
-    ShotSize, console_output, next_screenshot_path, register_engine, screenshot_to,
+    ENGINE_CONSOLE, ENGINE_INSPECT, ENGINE_SCREENSHOT, EngineInspectParams, GAME_ACT, GAME_ADD_BOT,
+    GAME_CHECKPOINT, GAME_FIND_EXIT, GAME_GOTO, GAME_REMOVE_BOT, GAME_RESTORE, GAME_STATE,
+    GameAddBotParams, GameRemoveBotParams, Inspected, NO_ROOM_REMEDY, ShotSize, console_output,
+    next_screenshot_path, register_engine, screenshot_to,
 };
 use crate::ids::Edict;
 use crate::preview::{HasPreview, Preview, PreviewConfig, PreviewError, register_preview};
@@ -374,12 +375,12 @@ fn the_bot_commands_type_addbot_and_removebot() {
         "addbot"
     );
     let named = GameAddBotParams {
-        skill: Some(BotSkillParam::Nightmare),
+        skill: Some(Skill::Nightmare),
         name: Some("Mo\"ss".to_owned()),
     };
     assert_eq!(named.console_line().unwrap(), "addbot 3 \"Moss\"");
     let easy = GameAddBotParams {
-        skill: Some(BotSkillParam::Easy),
+        skill: Some(Skill::Easy),
         name: None,
     };
     assert_eq!(easy.console_line().unwrap(), "addbot 0");

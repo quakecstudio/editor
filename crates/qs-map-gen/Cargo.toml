@@ -9,11 +9,17 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The choices `map.build_room`, `map.build_passage` and `map.generate` take or answer, as JSON.
+schemars = { workspace = true, features = ["derive", "std"] }
+serde = { workspace = true, features = ["derive", "std"] }
 # The map document and its brush operations.
 qs-map = { workspace = true }
 # The size of a player's box, which a room and a pad leave clear.
 qs-sim = { workspace = true }
 qs-units = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true, features = ["std"] }
 
 [lints]
 workspace = true

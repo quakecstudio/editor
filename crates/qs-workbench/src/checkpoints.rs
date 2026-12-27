@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use qc_project::{Loader, normalize};
-use qs_checkpoint::{Checkpoint, Restored, Store};
+pub use qs_checkpoint::Checkpoint;
+use qs_checkpoint::{Restored, Store};
 use qs_commands::{Command, NoParams, Outcome, Precondition, RegisterError, Registry};
 use qs_map_edit::map_put_back;
 use schemars::JsonSchema;
@@ -28,30 +29,6 @@ pub(crate) const LIST_CHECKPOINTS: &str = "checkpoint.list";
 
 /// The id of the command that puts the open project back as a checkpoint holds it.
 pub const RESTORE_CHECKPOINT: &str = "checkpoint.restore";
-
-/// A checkpoint, as the commands answer it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct CheckpointMade {
-    /// Its number, which `checkpoint.restore` takes.
-    pub number: CheckpointNumber,
-    /// Its git commit's id, in the store.
-    pub commit: String,
-    /// What it was made for.
-    pub label: String,
-    /// How many files it holds.
-    pub files: usize,
-}
-
-impl From<Checkpoint> for CheckpointMade {
-    fn from(checkpoint: Checkpoint) -> Self {
-        Self {
-            number: checkpoint.number,
-            commit: checkpoint.commit,
-            label: checkpoint.label,
-            files: checkpoint.files,
-        }
-    }
-}
 
 /// What `checkpoint.restore` changed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -99,12 +76,11 @@ impl<L: Loader> Workbench<L> {
         &mut self,
         label: &str,
         time: i64,
-    ) -> Result<CheckpointMade, WorkbenchError> {
+    ) -> Result<Checkpoint, WorkbenchError> {
         let store = self.store()?;
-        let made = store
+        store
             .create(label, time)
-            .map_err(WorkbenchError::Checkpoint)?;
-        Ok(made.into())
+            .map_err(WorkbenchError::Checkpoint)
     }
 
     /// The open project's checkpoints, oldest first.
@@ -113,9 +89,8 @@ impl<L: Loader> Workbench<L> {
     ///
     /// [`WorkbenchError::NoProject`], or [`WorkbenchError::Checkpoint`] when the store cannot
     /// be read.
-    pub fn checkpoints(&mut self) -> Result<Vec<CheckpointMade>, WorkbenchError> {
-        let list = self.store()?.list().map_err(WorkbenchError::Checkpoint)?;
-        Ok(list.into_iter().map(Into::into).collect())
+    pub fn checkpoints(&mut self) -> Result<Vec<Checkpoint>, WorkbenchError> {
+        self.store()?.list().map_err(WorkbenchError::Checkpoint)
     }
 
     /// Puts every file of the open project back as checkpoint `number` holds it, removes the
@@ -193,14 +168,14 @@ impl<C: HasWorkbench + 'static> Command<C> for CreateCheckpoint {
         as a checkpoint to restore, in a git store of its own.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = CreateCheckpointParams;
-    type Output = CheckpointMade;
+    type Output = Checkpoint;
     type Error = WorkbenchError;
 
     fn run(
         &self,
         context: &mut C,
         params: CreateCheckpointParams,
-    ) -> Result<Outcome<CheckpointMade, C>, WorkbenchError> {
+    ) -> Result<Outcome<Checkpoint, C>, WorkbenchError> {
         let label = params.label.unwrap_or_else(|| "checkpoint".to_owned());
         let made = context.workbench().create_checkpoint(&label, now())?;
         Ok(Outcome::outside_history(made))
@@ -216,14 +191,14 @@ impl<C: HasWorkbench + 'static> Command<C> for ListCheckpoints {
     const SUMMARY: &'static str = "Lists the open project's checkpoints, oldest first.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = NoParams;
-    type Output = Vec<CheckpointMade>;
+    type Output = Vec<Checkpoint>;
     type Error = WorkbenchError;
 
     fn run(
         &self,
         context: &mut C,
         _params: NoParams,
-    ) -> Result<Outcome<Vec<CheckpointMade>, C>, WorkbenchError> {
+    ) -> Result<Outcome<Vec<Checkpoint>, C>, WorkbenchError> {
         Ok(Outcome::unchanged(context.workbench().checkpoints()?))
     }
 }

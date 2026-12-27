@@ -17,6 +17,8 @@ use crate::rooms::CHAMBER_CUT;
 use crate::theme::{Hazard, Paints};
 use crate::{GenError, RoomShape, Size};
 use qs_units::DVec3;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 /// The distance between the middles of two rooms side by side.
 pub(crate) const CELL: f64 = 768.0;
@@ -142,15 +144,17 @@ const BLOCK_BOTTOM: f64 = -384.0;
 const BLOCK_TOP: f64 = 704.0;
 
 /// A side of a room, by the way it faces.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Side {
-    /// +x.
+    /// Toward +x.
+    #[default]
     East,
-    /// +y.
+    /// Toward +y.
     North,
-    /// -x.
+    /// Toward -x.
     West,
-    /// -y.
+    /// Toward -y.
     South,
 }
 
@@ -911,7 +915,8 @@ impl Has {
 
 /// The form a level takes besides its hook, as Unexplored's cycle types give its dungeons
 /// theirs (Boris the Brave, "Dungeon Generation in Unexplored", 2021).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum LevelForm {
     /// The hook alone.
     #[default]

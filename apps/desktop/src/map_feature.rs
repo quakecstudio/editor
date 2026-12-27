@@ -4,6 +4,8 @@
 //! map's backups and disk watch, and the Entities outliner and Properties panel, which the
 //! shell used to hold.
 
+use qs_map::TextureLock;
+use qs_sim::FireBy;
 use qs_units::DVec3;
 use std::path::{Path, PathBuf};
 
@@ -49,7 +51,7 @@ use qs_map_edit::{
     MAP_SHOW_ALL, MAP_UNLOCK_ALL, SetLayerParams,
 };
 use qs_map_edit::{
-    FlipParams, Lock, MAP_FLIP, MAP_REPLACE_TEXTURE, MAP_TURN, ReplaceTextureParams, Selection,
+    FlipParams, MAP_FLIP, MAP_REPLACE_TEXTURE, MAP_TURN, ReplaceTextureParams, Selection,
     TurnParams,
 };
 use qs_map_edit::{GameFile, GameFilesParams, MAP_GAME_FILES};
@@ -69,7 +71,7 @@ use qs_workbench::map_compile::{
 };
 use qs_workbench::map_filter::{FilterParams, MAP_FILTER, MapFiltered};
 use qs_workbench::map_logic::{
-    FireParams, FiredBy, LogicIssues, LogicParams, MAP_FIRE, MAP_LOGIC_ISSUES, MapFired,
+    FireParams, LogicIssues, LogicParams, MAP_FIRE, MAP_LOGIC_ISSUES, MapFired,
 };
 use qs_workbench::map_playable::{
     Answer, MAP_PLAYABILITY, MAP_PLAYABILITY_FOUND, Playability, PlayabilityParams,
@@ -507,7 +509,7 @@ impl MapFeature {
                 entity,
                 skill,
                 mode,
-                by: FiredBy::Either,
+                by: FireBy::Either,
                 seconds: None,
             },
         )?;
@@ -974,7 +976,7 @@ impl MapFeature {
                 &FlipParams {
                     selection: Selection { entities, brushes },
                     axis,
-                    lock: Lock::default(),
+                    lock: TextureLock::default(),
                 },
             ),
             Arrange::Turn(entities, brushes, degrees) => commands.attempt(
@@ -982,7 +984,7 @@ impl MapFeature {
                 &TurnParams {
                     selection: Selection { entities, brushes },
                     degrees,
-                    lock: Lock::default(),
+                    lock: TextureLock::default(),
                 },
             ),
         }

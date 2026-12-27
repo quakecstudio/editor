@@ -336,7 +336,7 @@ impl Loaded {
                         );
                         overlay.frame(
                             screen,
-                            (settings, world.connection()),
+                            (settings, world.game.server().connection()),
                             (world.mesh.look, &world.play.canvases),
                             &mut world.rand,
                         );
@@ -359,9 +359,11 @@ impl Loaded {
                 }
                 Step::Key(key) => world.script_key(*key, &mut overlay, args)?,
                 Step::ToggleConsole => {
-                    overlay.dest = overlay.console.toggle(overlay.dest, world.connection());
+                    overlay.dest = overlay
+                        .console
+                        .toggle(overlay.dest, world.game.server().connection());
                 }
-                Step::ToggleMenu => overlay.toggle_menu(world.connection()),
+                Step::ToggleMenu => overlay.toggle_menu(world.game.server().connection()),
                 Step::Fog(density) => {
                     let now = world.client.time();
                     // A density never prints the usage.
@@ -1051,14 +1053,6 @@ impl Headless {
         self.audio.follow_settings(self.game.world());
     }
 
-    /// `cls.state`'s connection: none while the host runs no server (PHYS-13.14, H2-27.15).
-    fn connection(&self) -> Connection {
-        match self.game.server() {
-            Server::Active => Connection::Connected,
-            Server::Inactive => Connection::Disconnected,
-        }
-    }
-
     /// The settings the view oracle sets for `view`, at a `place` or a `hud` (VIEWDIFF-2.2,
     /// VIEWDIFF-7.2, VIEWDIFF-1.5), set and read into the client's view as `SCR_CalcRefdef`
     /// reads them.
@@ -1089,7 +1083,7 @@ impl Headless {
             if key != MenuKey::Escape {
                 return Err(Error::Script(format!("{key:?} pressed outside the menus")));
             }
-            overlay.toggle_menu(self.connection());
+            overlay.toggle_menu(self.game.server().connection());
             return Ok(());
         }
         let random = self.rand.rand();

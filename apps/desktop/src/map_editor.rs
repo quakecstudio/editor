@@ -21,7 +21,6 @@ use qs_layout::{
     ZOOM_STEP,
 };
 use qs_map_edit::MapReport;
-use qs_map_edit::texture_import::DitherChoice;
 use qs_map_edit::textures::TextureSources;
 use qs_map_edit::uv::FaceRef;
 use qs_map_edit::{BrushIndex, ClassInfo, LayerId, MAP_SAVE, MAP_SELECT};
@@ -31,10 +30,12 @@ use qs_map_edit::{
 };
 use qs_map_edit::{FileOrigin, GameFile, GameFileKind};
 use qs_render::Camera;
+use qs_sim::Skill;
+use qs_wad::texture::Dither;
+use qs_workbench::GameMode;
 use qs_workbench::GameOptions;
 use qs_workbench::map_balance::MapBalance;
 use qs_workbench::map_budget::MapBudget;
-use qs_workbench::map_filter::{GameMode, Skill};
 use qs_workbench::map_logic::{LogicIssues, MapFired};
 use qs_workbench::map_playable::Playability;
 
@@ -168,7 +169,7 @@ pub enum MapAction {
     /// Change how the map view looks: its panes, shading, grid or camera.
     View(ViewSetting),
     /// Import the PNG at the path as a texture of the name (P6-16).
-    ImportTexture(std::path::PathBuf, String, DitherChoice),
+    ImportTexture(std::path::PathBuf, String, Dither),
     /// Compile the map fast and play it with the player at the 3D view's camera (P6-12).
     PlayFromHere,
     /// Check the map for leaks and missing textures (P6-11).

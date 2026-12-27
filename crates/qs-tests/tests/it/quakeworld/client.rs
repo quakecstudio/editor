@@ -329,7 +329,7 @@ fn a_bot_signs_on_as_a_local_client() {
     play(&mut world, 200);
     assert!(world.is_spawned(id));
     let bot = world
-        .add_bot(&progs, qs_sim::BotSkill::from_setting(1.0), None)
+        .add_bot(&progs, qs_sim::Skill::from_setting(1.0), None)
         .unwrap()
         .unwrap();
     assert_eq!(world.host_bots(), [bot]);
@@ -631,7 +631,7 @@ fn a_bot_leaps_over_a_pit() {
     let progs = read(&bytes);
     let mut world = two_players(&progs, &bsp);
     let bot = world
-        .add_bot(&progs, qs_sim::BotSkill::from_setting(1.0), None)
+        .add_bot(&progs, qs_sim::Skill::from_setting(1.0), None)
         .unwrap()
         .unwrap();
     for _ in 0..72 {

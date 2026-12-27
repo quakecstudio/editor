@@ -63,3 +63,18 @@ fn hints_are_left_out_where_they_say_nothing() {
     assert_eq!(all.len(), 1);
     assert!(host.parameter_hints(&path("none.qc"), in_f).is_empty());
 }
+
+// No spec statement: L-269, the fields the commands read and write a parameter hint as
+#[test]
+fn parameter_hint_fields() {
+    let fields = serde_json::json!({ "offset": 7, "name": "attacker" });
+    let value = ParameterHint {
+        offset: 7,
+        name: "attacker".to_owned(),
+    };
+    assert_eq!(serde_json::to_value(&value).unwrap(), fields);
+    assert_eq!(
+        serde_json::from_value::<ParameterHint>(fields).unwrap(),
+        value
+    );
+}

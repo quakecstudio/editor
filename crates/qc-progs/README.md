@@ -12,7 +12,8 @@ of `pr_opcodes[]`) and the opcodes each output target has (`fte_target`: `Target
 
 - **Layer:** L0 formats. It depends on `qc-types` and on `qs-bytes` for
   its fixed-size reads and the CRC (PROGS-4); the VM, the edict store and the compiler
-  build on it.
+  build on it. It depends on `serde` and `schemars` for the game `project.state_games` takes as
+  JSON.
 - **Spec sections:** PROGS-1 to PROGS-15 and PROGS-22 in [`progs.md`](../../docs/spec/progs.md),
   PROGS-19 to PROGS-21 (FTEQCC's version 7), LIMIT-1 in
   [`limits.md`](../../docs/spec/limits.md), and FTEF-23.1 and FTEF-25.1 to FTEF-25.2 (FTEQCC's

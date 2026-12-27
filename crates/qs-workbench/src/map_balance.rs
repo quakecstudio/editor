@@ -20,20 +20,18 @@ use qs_map::{EntityPlace, MapFile, RoomKind};
 use qs_map_edit::EntityIndex;
 use qs_sim::scenario::{SCN_FRAMETIME, Seconds};
 use qs_sim::spawn::SpawnCounts;
-use qs_sim::{CLIENT_EDICT, FireBy, FireOptions, FireTrace, MapPlace, QcValue, TraceEnd, World};
+use qs_sim::{
+    CLIENT_EDICT, FireBy, FireOptions, FireTrace, MapPlace, QcValue, Skill, TraceEnd, World,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::map_filter::{GameMode, MapSpawn, Skill};
+use crate::GameMode;
+use crate::map_filter::MapSpawn;
 use crate::{HasWorkbench, Workbench, WorkbenchError};
 
 /// The id of `map.balance`.
 pub const MAP_BALANCE: &str = "map.balance";
-
-/// The skills a sheet is made for, 0 to 3 (EDICT-8.4).
-pub const SKILLS: [Skill; 4] = [Skill::Easy, Skill::Normal, Skill::Hard, Skill::Nightmare];
-/// The kinds of game a sheet is made for.
-pub const MODES: [GameMode; 3] = [GameMode::Single, GameMode::Coop, GameMode::Deathmatch];
 
 /// The player's health while a pickup is touched (BALANCE-3.2): above 0, so the player is alive,
 /// and below any `max_health`, so a health pickup gives all it gives.
@@ -450,32 +448,13 @@ fn ratio(damage: f32, health: f32) -> Option<f32> {
     (health > 0.0).then(|| damage / health)
 }
 
-/// The kind of a room of the map.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum RoomKindName {
-    /// A layer.
-    Layer,
-    /// A group.
-    Group,
-}
-
-impl From<RoomKind> for RoomKindName {
-    fn from(kind: RoomKind) -> Self {
-        match kind {
-            RoomKind::Layer => Self::Layer,
-            RoomKind::Group => Self::Group,
-        }
-    }
-}
-
 /// The tally of one layer or group: the entities in it, however deep (BALANCE-2.4).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RoomTally {
     /// The layer's or group's own entity.
     pub entity: EntityIndex,
     /// Layer or group.
-    pub kind: RoomKindName,
+    pub kind: RoomKind,
     /// Its `_tb_name`, empty for none.
     pub name: String,
     /// What it holds.
@@ -730,9 +709,9 @@ impl<L: crate::Loader> Workbench<L> {
                 })
             })
             .collect();
-        let mut sheets = Vec::with_capacity(SKILLS.len().saturating_mul(MODES.len()));
-        for skill in SKILLS {
-            for mode in MODES {
+        let mut sheets = Vec::with_capacity(Skill::ALL.len().saturating_mul(GameMode::ALL.len()));
+        for skill in Skill::ALL {
+            for mode in GameMode::ALL {
                 let Touched {
                     spawned,
                     entry,
@@ -750,7 +729,7 @@ impl<L: crate::Loader> Workbench<L> {
                     .iter()
                     .map(|(room, kind, name)| RoomTally {
                         entity: EntityIndex::new(*room),
-                        kind: (*kind).into(),
+                        kind: (*kind),
                         name: name.clone(),
                         tally: Tally::of(spawned.iter().filter(|e| in_room(*room, e))),
                     })

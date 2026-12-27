@@ -286,26 +286,6 @@ pub struct BrushMergeParams {
     pub brushes: Vec<BrushIndex>,
 }
 
-/// Whether a moved brush's textures stay fixed in the world (P6-09, MAP-11.2).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Lock {
-    /// Texture lock on: the textures stay where they are in the world.
-    #[default]
-    Locked,
-    /// Texture lock off: the textures move with the brush.
-    Free,
-}
-
-impl From<Lock> for TextureLock {
-    fn from(lock: Lock) -> Self {
-        match lock {
-            Lock::Locked => Self::Locked,
-            Lock::Free => Self::Free,
-        }
-    }
-}
-
 /// The parameters of `map.brush_move`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -318,7 +298,7 @@ pub struct BrushMoveParams {
     pub by: DVec3,
     /// Whether their textures stay fixed in the world; locked when not given.
     #[serde(default)]
-    pub lock: Lock,
+    pub lock: TextureLock,
     /// The grid the move snaps to, in map units; 16 when not given, 0 for none.
     #[serde(default)]
     pub grid: Option<f64>,
@@ -480,7 +460,7 @@ impl<C: HasMap + 'static> Command<C> for BrushMove {
             for &brush in &params.brushes {
                 let moved = document
                     .brush(params.entity, brush)?
-                    .translated(by, params.lock.into())?;
+                    .translated(by, params.lock)?;
                 document.replace_brush(params.entity, brush, vec![moved])?;
             }
             Ok(())

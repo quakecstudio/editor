@@ -8,12 +8,11 @@
 use std::path::{Path, PathBuf};
 
 use qc_project::FsLoader;
+use qs_checkpoint::Checkpoint;
 use qs_commands::{Registry, Session};
 use serde_json::json;
 
-use super::{
-    CREATE_CHECKPOINT, CheckpointMade, CheckpointRestored, LIST_CHECKPOINTS, RESTORE_CHECKPOINT,
-};
+use super::{CREATE_CHECKPOINT, CheckpointRestored, LIST_CHECKPOINTS, RESTORE_CHECKPOINT};
 use crate::ids::CheckpointNumber;
 use crate::{Config, Workbench, WorkbenchError, register};
 
@@ -110,20 +109,20 @@ fn the_checkpoint_commands() {
     session
         .execute("project.open", json!({ "path": root }))
         .unwrap();
-    let made: CheckpointMade = serde_json::from_value(
+    let made: Checkpoint = serde_json::from_value(
         session
             .execute(CREATE_CHECKPOINT, json!({ "label": "agent run 1" }))
             .unwrap(),
     )
     .unwrap();
     assert_eq!((made.number.get(), made.label.as_str()), (1, "agent run 1"));
-    let plain: CheckpointMade =
+    let plain: Checkpoint =
         serde_json::from_value(session.execute(CREATE_CHECKPOINT, json!({})).unwrap()).unwrap();
     assert_eq!(
         (plain.number.get(), plain.label.as_str()),
         (2, "checkpoint")
     );
-    let listed: Vec<CheckpointMade> =
+    let listed: Vec<Checkpoint> =
         serde_json::from_value(session.execute(LIST_CHECKPOINTS, json!({})).unwrap()).unwrap();
     assert_eq!(listed, [made, plain]);
     std::fs::remove_file(root.join("extra.qc")).unwrap();

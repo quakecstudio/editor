@@ -699,7 +699,7 @@ impl Lights {
                             let mut keys = dict.cloned().unwrap_or_default();
                             keys.remove(b"_surface");
                             keys.set(b"origin", Shortest::vector(origin).into_bytes());
-                            keys.write_plain(dump);
+                            keys.write(dump);
                         }
                         if dict.is_some_and(|dict| dict.int(b"_surface_spotlight") != 0) {
                             copy.spot = Some(Spot {

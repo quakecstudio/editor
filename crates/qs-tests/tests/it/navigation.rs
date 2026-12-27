@@ -20,7 +20,7 @@ use qs_nav::{
     Areas, Attempt, Goal, Journey, Level, Move, MovingThings, Navigator, Outcome, Player, Scene,
     Step, Travel,
 };
-use qs_sim::{BotSkill, ClientId, LoadOptions, QcValue, UserCmd, World};
+use qs_sim::{ClientId, LoadOptions, QcValue, Skill, UserCmd, World};
 use qs_units::{DBounds, DVec3, Vec3};
 
 use crate::shape_stairs::{FRAME, progs_of};
@@ -1509,7 +1509,7 @@ fn explored(progs: &Progs<'_>, map: &MapFile, frames: u32, goal: Goal) -> Explor
     let id = ClientId::FIRST;
     let (mut world, areas, _) = played(progs, &compiled(map));
     let mut navigator = Navigator::new(&areas, &Player::of(&world, progs, id).unwrap());
-    let mut bot = Mind::new(id, BotSkill::Hard, 1);
+    let mut bot = Mind::new(id, Skill::Hard, 1);
     let float = |world: &World, name| match world.edict_field(progs, id.edict(), name) {
         Some(QcValue::Float(value)) => value,
         other => panic!("{name}: {other:?}"),
@@ -2415,7 +2415,7 @@ fn a_bot_that_is_knocked_goes_on_trying() {
         [-383.0, 17.0, 120.0],
     );
     let (mut world, areas, _) = played(&progs, &compiled(&map));
-    let mut mind = Mind::new(ClientId::FIRST, BotSkill::Hard, 1).with_purpose(Purpose::Leave);
+    let mut mind = Mind::new(ClientId::FIRST, Skill::Hard, 1).with_purpose(Purpose::Leave);
     assert!(trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).is_some());
 }
 
@@ -2757,7 +2757,7 @@ fn a_bot_on_a_lift_that_is_stuck_between_walls_is_trapped() {
         [[-440.0, 40.0, 0.0], [-360.0, 56.0, 200.0]],
     ];
     let (mut world, areas, _) = played(&progs, &compiled(&jammed_lift(&walls)));
-    let mut mind = Mind::new(ClientId::FIRST, BotSkill::Hard, 1).with_purpose(Purpose::Leave);
+    let mut mind = Mind::new(ClientId::FIRST, Skill::Hard, 1).with_purpose(Purpose::Leave);
     let at = trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).unwrap();
     assert!((120.0..200.0).contains(&at), "{at}");
 }
@@ -2778,7 +2778,7 @@ fn a_bot_with_no_way_out_is_trapped() {
         [-30.0, 127.0, 60.0],
     );
     let (mut world, areas, _) = played(&progs, &compiled(&map));
-    let mut mind = Mind::new(id, BotSkill::Hard, 1).with_purpose(Purpose::Leave);
+    let mut mind = Mind::new(id, Skill::Hard, 1).with_purpose(Purpose::Leave);
     let first = trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).unwrap();
     assert!((120.0..200.0).contains(&first), "{first}");
     let again = trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).unwrap();
@@ -2812,7 +2812,7 @@ fn a_bot_that_was_trapped_does_not_go_back() {
         put(&mut map, class, min, max);
     }
     let (mut world, areas, _) = played(&progs, &compiled(&map));
-    let mut mind = Mind::new(ClientId::FIRST, BotSkill::Hard, 1).with_purpose(Purpose::Leave);
+    let mut mind = Mind::new(ClientId::FIRST, Skill::Hard, 1).with_purpose(Purpose::Leave);
     assert!(trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).is_some());
     world.client_command(ClientId::FIRST, "kill");
     world.frame(&progs, FRAME).unwrap();

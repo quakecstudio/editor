@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use qc_project::normalize;
 use qs_commands::params::ValueSource;
 use qs_commands::{Access, Command, NoParams, Outcome, Precondition, RegisterError, Registry};
-use qs_git::{Change, DiffOf, GitError, Repo, Side};
-pub use qs_git::{ConflictIndex, HunkIndex};
+pub use qs_git::{BlameLine, Branch, Change, Commit, ConflictIndex, DiffOf, HunkIndex, Side};
+use qs_git::{GitError, Repo};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -93,46 +93,6 @@ impl From<GitError> for GitCommandError {
     }
 }
 
-/// How a file differs, as `git status` writes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum GitChange {
-    /// Unchanged.
-    None,
-    /// Modified.
-    Modified,
-    /// Added.
-    Added,
-    /// Deleted.
-    Deleted,
-    /// Renamed.
-    Renamed,
-    /// Copied.
-    Copied,
-    /// Its type changed.
-    TypeChanged,
-    /// Not tracked.
-    Untracked,
-    /// In a merge conflict.
-    Unmerged,
-}
-
-impl From<Change> for GitChange {
-    fn from(change: Change) -> Self {
-        match change {
-            Change::None => Self::None,
-            Change::Modified => Self::Modified,
-            Change::Added => Self::Added,
-            Change::Deleted => Self::Deleted,
-            Change::Renamed => Self::Renamed,
-            Change::Copied => Self::Copied,
-            Change::TypeChanged => Self::TypeChanged,
-            Change::Untracked => Self::Untracked,
-            Change::Unmerged => Self::Unmerged,
-        }
-    }
-}
-
 /// One changed file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct GitFile {
@@ -141,9 +101,9 @@ pub struct GitFile {
     /// Its full path.
     pub full_path: PathBuf,
     /// How the index differs from `HEAD`: what is staged.
-    pub staged: GitChange,
+    pub staged: Change,
     /// How the working tree differs from the index: what is not.
-    pub unstaged: GitChange,
+    pub unstaged: Change,
     /// The line `git status --porcelain` writes for it.
     pub porcelain: String,
 }
@@ -168,17 +128,6 @@ pub struct GitHunk {
     pub text: String,
 }
 
-/// Which changes of a file.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum GitSide {
-    /// The working tree's changes, not staged.
-    #[default]
-    Unstaged,
-    /// The index's changes, staged.
-    Staged,
-}
-
 /// A file of the project.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -195,7 +144,7 @@ pub struct GitDiffParams {
     pub path: PathBuf,
     /// Its unstaged changes, or its staged ones.
     #[serde(default)]
-    pub side: GitSide,
+    pub side: DiffOf,
 }
 
 /// The parameters of `git.stage` and `git.unstage`.
@@ -238,18 +187,6 @@ pub struct GitLogParams {
     pub limit: Option<usize>,
 }
 
-/// Which side of a conflict to keep.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ConflictSide {
-    /// Ours: the checked-out branch's lines.
-    Ours,
-    /// Theirs: the merged branch's lines.
-    Theirs,
-    /// Ours, then theirs.
-    Both,
-}
-
 /// The parameters of `git.resolve`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -259,42 +196,7 @@ pub struct GitResolveParams {
     /// The conflict, by its index in `git.conflicts`' list.
     pub conflict: ConflictIndex,
     /// The side to keep.
-    pub side: ConflictSide,
-}
-
-/// A branch, as `git.branches` lists it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct GitBranch {
-    /// Its name.
-    pub name: String,
-    /// Whether it is checked out.
-    pub current: bool,
-}
-
-/// A commit, as `git.log` lists it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct GitCommit {
-    /// Its full id.
-    pub id: String,
-    /// Its author.
-    pub author: String,
-    /// Its author date, `YYYY-MM-DD`.
-    pub date: String,
-    /// The first line of its message.
-    pub summary: String,
-}
-
-/// One line's blame.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct GitBlameLine {
-    /// The line, from 1.
-    pub line: usize,
-    /// The commit's full id, all zeros for a line not committed.
-    pub commit: String,
-    /// Its author.
-    pub author: String,
-    /// The first line of its message.
-    pub summary: String,
+    pub side: Side,
 }
 
 /// A conflict, as `git.conflicts` lists it: its marker lines, from 1.
@@ -408,8 +310,8 @@ git_command!(
                     porcelain: file.porcelain(),
                     full_path: normalize(&repo.root().join(&file.path)),
                     path: file.path.clone(),
-                    staged: file.index.into(),
-                    unstaged: file.worktree.into(),
+                    staged: file.index,
+                    unstaged: file.worktree,
                 })
                 .collect(),
         })
@@ -425,12 +327,8 @@ git_command!(
     GitDiffParams,
     Vec<GitHunk>,
     |context, params| {
-        let of = match params.side {
-            GitSide::Unstaged => DiffOf::Unstaged,
-            GitSide::Staged => DiffOf::Staged,
-        };
         repo(context)?
-            .diff(&params.path, of)?
+            .diff(&params.path, params.side)?
             .hunks
             .into_iter()
             .map(|hunk| GitHunk {
@@ -492,17 +390,8 @@ git_command!(
     Access::Read,
     "Lists the repository's local branches, the checked-out one marked.",
     NoParams,
-    Vec<GitBranch>,
-    |context, _params| {
-        repo(context)?
-            .branches()?
-            .into_iter()
-            .map(|branch| GitBranch {
-                name: branch.name,
-                current: branch.current,
-            })
-            .collect()
-    }
+    Vec<Branch>,
+    |context, _params| { repo(context)?.branches()? }
 );
 
 /// Refuses a switch while files have unsaved edits, which git cannot see.
@@ -553,19 +442,11 @@ git_command!(
     "Lists the commits that changed a file, the newest first, following renames; with no \
      file, the project's whole history.",
     GitLogParams,
-    Vec<GitCommit>,
+    Vec<Commit>,
     |context, params| {
         let path = params.path.filter(|path| !path.as_os_str().is_empty());
         repo(context)?
             .log(path.as_deref(), params.limit.unwrap_or(LOG_LIMIT))?
-            .into_iter()
-            .map(|commit| GitCommit {
-                id: commit.id,
-                author: commit.author,
-                date: commit.date,
-                summary: commit.summary,
-            })
-            .collect()
     }
 );
 
@@ -576,18 +457,9 @@ git_command!(
     Access::Read,
     "Says who last changed each line of a file, and in which commit.",
     GitPathParams,
-    Vec<GitBlameLine>,
+    Vec<BlameLine>,
     |context, params| {
-        repo(context)?
-            .blame(&params.path)?
-            .into_iter()
-            .map(|line| GitBlameLine {
-                line: line.line,
-                commit: line.commit,
-                author: line.author,
-                summary: line.summary,
-            })
-            .collect()
+        repo(context)?.blame(&params.path)?
     }
 );
 
@@ -641,12 +513,7 @@ git_command!(
     (),
     |context, params| {
         let text = current_text(context, &params.path)?;
-        let side = match params.side {
-            ConflictSide::Ours => Side::Ours,
-            ConflictSide::Theirs => Side::Theirs,
-            ConflictSide::Both => Side::Both,
-        };
-        let resolved = qs_git::resolve(&text, params.conflict, side)
+        let resolved = qs_git::resolve(&text, params.conflict, params.side)
             .ok_or(GitCommandError::NoConflict(params.conflict))?;
         let workbench = context.workbench();
         workbench

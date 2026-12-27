@@ -19,7 +19,7 @@ use crate::clients::{ClientSlot, Phase};
 use crate::fixtures::{MapSpec, bsp};
 use crate::protocol::quakeworld::SVC_STUFFTEXT;
 use crate::world::KeptLevel;
-use crate::world::{BotChange, BotSkill, HostCommand, LoadOptions, World};
+use crate::world::{BotChange, HostCommand, LoadOptions, Skill, World};
 
 /// The progs' `SetNewParms` and `SetChangeParms`, which tell the two apart by `parm1`, and a
 /// `ClientConnect` that shows the parms the player came in with as its frags.
@@ -253,22 +253,19 @@ fn a_kept_bot_signs_on_again_at_once() {
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = played(&progs, 2);
     let id = world
-        .add_bot(&progs, BotSkill::Normal, Some(b"bot"))
+        .add_bot(&progs, Skill::Normal, Some(b"bot"))
         .unwrap()
         .unwrap();
     frames(&mut world, &progs, REPLY_FRAMES);
     assert!(slot(&world, id).is_spawned());
     let mut next = next_level(&mut world, &progs);
-    assert!(
-        next.rejoin_bot(&progs, id, BotSkill::Normal, b"bot")
-            .unwrap()
-    );
+    assert!(next.rejoin_bot(&progs, id, Skill::Normal, b"bot").unwrap());
     let commands = &slot(&next, id).commands;
     assert_eq!(commands.first().map(Vec::as_slice), Some(&b"new"[..]));
     assert_eq!(commands.len(), 6, "{commands:?}");
     assert!(next.take_bot_changes().contains(&BotChange::Joined {
         id,
-        skill: BotSkill::Normal
+        skill: Skill::Normal
     }));
     frames(&mut next, &progs, REPLY_FRAMES);
     assert!(slot(&next, id).is_spawned());

@@ -14,7 +14,7 @@ use qc_progs::Progs;
 use qs_bsp::Bsp;
 use qs_nav::{Level, PlaceId, has_left_level};
 use qs_sim::{
-    Body, BotSkill, ClientId, EdictNumber, EditError, HostCommand, QcValue, World, WorldError,
+    Body, ClientId, EdictNumber, EditError, HostCommand, QcValue, Skill, World, WorldError,
     collision::Solid,
 };
 use qs_units::Vec3;
@@ -310,7 +310,7 @@ struct Run {
 impl Run {
     /// A player that knows nothing of the level, in the game `world`.
     fn from(play: &Play<'_>, world: World) -> Self {
-        let mind = Mind::new(play.id, BotSkill::Hard, crate::DEFAULT_SEED);
+        let mind = Mind::new(play.id, Skill::Hard, crate::DEFAULT_SEED);
         let mind = mind.with_purpose(Purpose::Leave);
         let kept = Kept {
             world: world.clone(),

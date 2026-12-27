@@ -57,32 +57,6 @@ pub struct FaceRef {
     pub face: FaceIndex,
 }
 
-/// Where `justify` puts the texture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum JustifyTo {
-    /// Its left edge on the face's.
-    Left,
-    /// Its right edge on the face's.
-    Right,
-    /// Its top edge on the face's.
-    Top,
-    /// Its bottom edge on the face's.
-    Bottom,
-    /// Its centre on the face's.
-    Centre,
-}
-
-/// A texture axis.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Axis {
-    /// Across the texture.
-    S,
-    /// Down the texture.
-    T,
-}
-
 /// What `map.face_uv` does to each face.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -92,12 +66,12 @@ pub enum UvChoice {
     /// Shift it to an edge or the centre of the face (MAP-13.3).
     Justify {
         /// Where.
-        to: JustifyTo,
+        to: Justify,
     },
     /// Mirror it along an axis about the face's centre (MAP-13.4).
     Flip {
         /// The axis.
-        axis: Axis,
+        axis: TexAxis,
     },
     /// No shift, rotation or scaling (MAP-13.5).
     Reset,
@@ -127,17 +101,8 @@ impl UvChoice {
     const fn edit(self) -> UvEdit {
         match self {
             Self::Fit => UvEdit::Fit,
-            Self::Justify { to } => UvEdit::Justify(match to {
-                JustifyTo::Left => Justify::Left,
-                JustifyTo::Right => Justify::Right,
-                JustifyTo::Top => Justify::Top,
-                JustifyTo::Bottom => Justify::Bottom,
-                JustifyTo::Centre => Justify::Centre,
-            }),
-            Self::Flip { axis } => UvEdit::Flip(match axis {
-                Axis::S => TexAxis::S,
-                Axis::T => TexAxis::T,
-            }),
+            Self::Justify { to } => UvEdit::Justify(to),
+            Self::Flip { axis } => UvEdit::Flip(axis),
             Self::Reset => UvEdit::Reset,
             Self::Snap => UvEdit::Snap,
             Self::Adjust {

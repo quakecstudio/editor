@@ -583,3 +583,29 @@ fn the_player_is_never_reached() {
         _ => true,
     }));
 }
+
+// No spec statement: L-269, the words the commands read and write a firing's functions as
+#[test]
+fn fire_words() {
+    use serde_json::json;
+
+    let words = json!(["either", "use", "touch"]);
+    let values = [FireBy::Either, FireBy::Use, FireBy::Touch];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[FireBy; 3]>(words).unwrap(),
+        values
+    );
+    let words = json!(["use", "touch", "think", "blocked"]);
+    let values = [
+        Callback::Use,
+        Callback::Touch,
+        Callback::Think,
+        Callback::Blocked,
+    ];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[Callback; 4]>(words).unwrap(),
+        values
+    );
+}

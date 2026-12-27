@@ -4,6 +4,8 @@
 //! `WriteBSPFile` writes them, each padded to four bytes, from records laid out as BSP-1 to
 //! BSP-15 read them, or BSP-17's for `BSP2`.
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use crate::{
@@ -217,7 +219,7 @@ pub struct BspFile {
 
 /// What a BSP file holds, counted (ENGT-5.4): each lump's records, or bytes for the lumps of
 /// bytes, the world's `visleafs`, and the largest extent of a face that is not `TEX_SPECIAL`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BspCounts {
     /// Models, the world's first.
     pub models: usize,

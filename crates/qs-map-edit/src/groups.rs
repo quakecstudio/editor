@@ -88,49 +88,6 @@ impl ViewState {
     }
 }
 
-/// Which layer setting `map.set_layer` changes (MAP-9.9).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum LayerOption {
-    /// Hidden in the editor.
-    Hidden,
-    /// Locked against edits.
-    Locked,
-    /// Left out of an exported map.
-    OmitFromExport,
-}
-
-impl LayerOption {
-    /// The setting it names.
-    const fn setting(self) -> LayerSetting {
-        match self {
-            Self::Hidden => LayerSetting::Hidden,
-            Self::Locked => LayerSetting::Locked,
-            Self::OmitFromExport => LayerSetting::OmitFromExport,
-        }
-    }
-}
-
-/// Whether `map.set_layer` turns a setting on or off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Switch {
-    /// On.
-    On,
-    /// Off.
-    Off,
-}
-
-impl Switch {
-    /// The map's switch for it.
-    const fn map(self) -> LayerSwitch {
-        match self {
-            Self::On => LayerSwitch::On,
-            Self::Off => LayerSwitch::Off,
-        }
-    }
-}
-
 /// The parameters of `map.hide`, `map.isolate` and `map.lock`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -146,9 +103,9 @@ pub struct SetLayerParams {
     /// The layer's own entity.
     pub layer: EntityIndex,
     /// The setting.
-    pub setting: LayerOption,
+    pub setting: LayerSetting,
     /// On or off.
-    pub switch: Switch,
+    pub switch: LayerSwitch,
 }
 
 /// The parameters of `map.export`.
@@ -194,7 +151,7 @@ pub struct LayerInfo {
 impl MapDocument {
     /// The entities of `file` in a layer with `setting` set (MAP-9.9), the layer's own entity
     /// with them.
-    fn in_layers(file: &MapFile, setting: LayerOption) -> BTreeSet<EntityIndex> {
+    fn in_layers(file: &MapFile, setting: LayerSetting) -> BTreeSet<EntityIndex> {
         let set: BTreeSet<ContainerId> = file
             .entities
             .iter()
@@ -202,9 +159,9 @@ impl MapDocument {
                 Some((RoomKind::Layer, id)) => {
                     let settings = entity.layer_settings();
                     let on = match setting {
-                        LayerOption::Hidden => settings.hidden,
-                        LayerOption::Locked => settings.locked,
-                        LayerOption::OmitFromExport => settings.omit_from_export,
+                        LayerSetting::Hidden => settings.hidden,
+                        LayerSetting::Locked => settings.locked,
+                        LayerSetting::OmitFromExport => settings.omit_from_export,
                     };
                     on.then_some(id)
                 }
@@ -225,7 +182,7 @@ impl MapDocument {
     /// The entities hidden in the editor: by `map.hide` or `map.isolate`, or in a hidden layer.
     #[must_use]
     pub fn hidden_entities(&self) -> BTreeSet<EntityIndex> {
-        let mut hidden = Self::in_layers(&self.file, LayerOption::Hidden);
+        let mut hidden = Self::in_layers(&self.file, LayerSetting::Hidden);
         hidden.extend(self.view.hidden.iter().copied());
         hidden
     }
@@ -238,7 +195,7 @@ impl MapDocument {
 
     /// The entities of `file` that are locked: by `map.lock`, or in a locked layer.
     pub(super) fn locked_in(&self, file: &MapFile) -> BTreeSet<EntityIndex> {
-        let mut locked = Self::in_layers(file, LayerOption::Locked);
+        let mut locked = Self::in_layers(file, LayerSetting::Locked);
         locked.extend(self.view.locked.iter().copied());
         locked
     }
@@ -575,7 +532,7 @@ impl<C: HasMap + 'static> Command<C> for MapSetLayer {
                     entity: params.layer,
                 });
             }
-            let set = layer.set_layer_setting(params.setting.setting(), params.switch.map());
+            let set = layer.set_layer_setting(params.setting, params.switch);
             set.map_err(|error| document.map_error(error))
         })?;
         Ok(Outcome::undoable(

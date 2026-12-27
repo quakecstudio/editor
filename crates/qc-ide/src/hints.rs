@@ -16,12 +16,14 @@ use qc_project::Loader;
 use qc_sema::{DefId, DefKind, ModuleIndex};
 use qc_syntax::SyntaxKind;
 use qc_syntax::ast::{self, AstNode as _};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 use crate::host::{AnalysisHost, ModuleData, ModuleState};
 use crate::syntax::{declaration_of, name_at, parameter_names, token_at};
 
 /// One parameter name shown before an argument.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ParameterHint {
     /// The byte offset of the argument's first token.
     pub offset: usize,

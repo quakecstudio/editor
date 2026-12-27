@@ -385,9 +385,9 @@ const FOLDED: f32 = 0.0;
 /// The width of the Problems tab's filter field, in points.
 const FILTER_WIDTH: f32 = 220.0;
 
-/// `path` as the Problems tab shows it: under `root` with `/` on every OS, as `progs.src` lists
-/// it, or the whole path when it is not under `root`.
-fn shown_path(path: &Path, root: Option<&Path>) -> String {
+/// `path` as the Problems tab and the multibuffer show it: under `root` with `/` on every OS, as
+/// `progs.src` lists it, or the whole path when it is not under `root`.
+pub(crate) fn shown_path(path: &Path, root: Option<&Path>) -> String {
     root.and_then(|root| path.strip_prefix(root).ok())
         .map_or_else(
             || path.display().to_string(),

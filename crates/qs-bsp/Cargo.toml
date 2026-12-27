@@ -9,6 +9,9 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# A compile's lump and counts, which the map commands answer as JSON.
+schemars = { workspace = true, features = ["derive", "std"] }
+serde = { workspace = true, features = ["derive", "std"] }
 # The game a map is read for (ADR-0033): `From<Game>` for `BspFormat`.
 qc-progs = { workspace = true }
 qs-bytes = { workspace = true }
@@ -17,6 +20,7 @@ qs-wad = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+serde_json = { workspace = true, features = ["std"] }
 proptest = { workspace = true, features = ["std"] }
 
 [lints]

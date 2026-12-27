@@ -13,14 +13,12 @@ use qc_project::FsLoader;
 use qs_commands::{Registry, Session};
 use serde_json::{Value, json};
 
-use super::{
-    AmmoLine, BalanceSheet, ID_WEAPONS, MAP_BALANCE, MODES, MapBalance, SKILLS, Weapon,
-    damage_per_unit,
-};
-use crate::map_filter::{GameMode, Skill};
+use super::{AmmoLine, BalanceSheet, ID_WEAPONS, MAP_BALANCE, MapBalance, Weapon, damage_per_unit};
+use crate::GameMode;
 use crate::vm_run::tests::system_defs;
 use crate::{Config, OPEN_PROJECT, Workbench, register};
 use qs_map_edit::{EntityIndex, MAP_OPEN};
+use qs_sim::Skill;
 
 /// A program with a monster whose health its spawn function sets from the skill, id's way of
 /// counting monsters and secrets, an item of id's shells, a mod's own ammunition, a health
@@ -139,7 +137,7 @@ fn each_skill_flag_is_counted_where_the_game_keeps_it() {
         ],
     );
     let found = balance(&mut session, json!({}));
-    assert_eq!(found.sheets.len(), SKILLS.len() * MODES.len());
+    assert_eq!(found.sheets.len(), Skill::ALL.len() * GameMode::ALL.len());
     let single = |skill| monsters(sheet(&found, skill, GameMode::Single));
     assert_eq!(single(Skill::Easy), [2, 3, 4]);
     assert_eq!(single(Skill::Normal), [1, 3, 4]);

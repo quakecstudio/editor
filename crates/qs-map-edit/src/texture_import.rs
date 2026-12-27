@@ -35,26 +35,6 @@ const WAD_SEPARATOR: char = ';';
 /// The name the project's WAD is written under while it is written, then renamed from.
 const WRITING: &str = "wad.writing";
 
-/// How an imported image is matched to the palette (WAD-7).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum DitherChoice {
-    /// Each pixel to its nearest colour.
-    #[default]
-    None,
-    /// Floyd and Steinberg's error diffusion.
-    FloydSteinberg,
-}
-
-impl From<DitherChoice> for Dither {
-    fn from(choice: DitherChoice) -> Self {
-        match choice {
-            DitherChoice::None => Self::None,
-            DitherChoice::FloydSteinberg => Self::FloydSteinberg,
-        }
-    }
-}
-
 /// The parameters of `texture.import`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -66,7 +46,7 @@ pub struct TextureImportParams {
     pub name: Option<String>,
     /// How the image is matched to the palette.
     #[serde(default)]
-    pub dither: DitherChoice,
+    pub dither: Dither,
 }
 
 /// What `texture.import` did.
@@ -124,7 +104,7 @@ fn encode(
     path: &Path,
     name: &TextureName,
     palette: &Palette,
-    dither: DitherChoice,
+    dither: Dither,
 ) -> Result<Vec<u8>, MapEditError> {
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .map_err(|error| MapEditError::Image {
@@ -134,8 +114,7 @@ fn encode(
         .to_rgba8();
     let texture = |error| MapEditError::Texture { error };
     let rgba = RgbaImage::new(image.width(), image.height(), image.as_raw()).map_err(texture)?;
-    rgba.encode(name, palette, dither.into(), None)
-        .map_err(texture)
+    rgba.encode(name, palette, dither, None).map_err(texture)
 }
 
 /// The picture `texture.import` would save for the PNG `png` named `name`, in `palette`: the
@@ -149,7 +128,7 @@ pub fn quantized(
     png: &[u8],
     name: &str,
     palette: &Palette,
-    dither: DitherChoice,
+    dither: Dither,
 ) -> Result<DecodedTexture, MapEditError> {
     let name =
         TextureName::parse(name.as_bytes()).map_err(|error| MapEditError::Texture { error })?;

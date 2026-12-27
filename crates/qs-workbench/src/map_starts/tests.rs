@@ -7,6 +7,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
+use qs_sim::Skill;
 use qs_units::{DBounds, DVec3};
 use std::fmt::Write as _;
 
@@ -17,7 +18,6 @@ use serde_json::json;
 
 use super::DEATHMATCH_PLAYERS;
 use crate::map_compile::tests::{Context, open};
-use crate::preview::engine::BotSkillParam;
 use crate::{GameMode, GameOptions, SET_GAME};
 
 /// A room 512 units square: a floor whose top is at z = 0, a pool of water in one corner and a
@@ -548,7 +548,7 @@ fn map_issues_checks_the_starts_for_the_game_chosen_and_fixes_them() {
         "deathmatch",
         &deathmatch_starts(2),
         GameOptions {
-            bot_skill: Some(BotSkillParam::Hard),
+            bot_skill: Some(Skill::Hard),
             ..game(GameMode::Deathmatch, 1, 3)
         },
     );

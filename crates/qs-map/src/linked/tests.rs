@@ -598,3 +598,28 @@ fn an_entity_is_put_in_a_container() {
     assert!(!map.entities[1].is_linked_group());
     assert!(!map.entities[5].is_linked_group(), "a layer");
 }
+
+// No spec statement: L-269, the words the commands read and write a layer's settings as
+#[test]
+fn layer_setting_words() {
+    use serde_json::json;
+
+    let words = json!(["hidden", "locked", "omit_from_export"]);
+    let values = [
+        LayerSetting::Hidden,
+        LayerSetting::Locked,
+        LayerSetting::OmitFromExport,
+    ];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[LayerSetting; 3]>(words).unwrap(),
+        values
+    );
+    let words = json!(["on", "off"]);
+    let values = [LayerSwitch::On, LayerSwitch::Off];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[LayerSwitch; 2]>(words).unwrap(),
+        values
+    );
+}

@@ -2206,3 +2206,49 @@ fn each_game_reads_its_own_bsp_format() {
     );
     assert_eq!(BspFormat::from(qc_progs::Game::Hexen2), BspFormat::Hexen2);
 }
+
+// No spec statement: L-269, the words the commands read and write a lump as
+#[test]
+fn lump_words() {
+    use serde_json::json;
+
+    let words = json!([
+        "entities",
+        "planes",
+        "textures",
+        "vertexes",
+        "visibility",
+        "nodes",
+        "texinfo",
+        "faces",
+        "lighting",
+        "clipnodes",
+        "leafs",
+        "marksurfaces",
+        "edges",
+        "surfedges",
+        "models"
+    ]);
+    let values = [
+        LumpId::Entities,
+        LumpId::Planes,
+        LumpId::Textures,
+        LumpId::Vertexes,
+        LumpId::Visibility,
+        LumpId::Nodes,
+        LumpId::Texinfo,
+        LumpId::Faces,
+        LumpId::Lighting,
+        LumpId::Clipnodes,
+        LumpId::Leafs,
+        LumpId::Marksurfaces,
+        LumpId::Edges,
+        LumpId::Surfedges,
+        LumpId::Models,
+    ];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[LumpId; 15]>(words).unwrap(),
+        values
+    );
+}

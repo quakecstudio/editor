@@ -9,8 +9,7 @@ use super::{GameMode, GameOptions, GameOptionsError, MAX_LOCAL_PLAYERS};
 
 /// Every client slot, players and bots together, as a count of bots.
 const MAX_CLIENTS: u8 = 16;
-use crate::map_filter::Skill;
-use crate::preview::engine::BotSkillParam;
+use qs_sim::Skill;
 
 fn words(options: GameOptions) -> Vec<String> {
     options.host_words().unwrap()
@@ -64,7 +63,7 @@ fn coop_says_so() {
 #[test]
 fn the_bots_skill_goes_with_them() {
     let hard = GameOptions {
-        bot_skill: Some(BotSkillParam::Hard),
+        bot_skill: Some(Skill::Hard),
         ..options(GameMode::Deathmatch, 1, 3)
     };
     assert_eq!(
@@ -72,7 +71,7 @@ fn the_bots_skill_goes_with_them() {
         ["-listen", "8", "--bots", "3", "--bot-skill", "2"]
     );
     let alone = GameOptions {
-        bot_skill: Some(BotSkillParam::Hard),
+        bot_skill: Some(Skill::Hard),
         ..options(GameMode::Deathmatch, 1, 0)
     };
     assert_eq!(words(alone), ["-listen", "8"], "no bots, no skill");
@@ -148,7 +147,21 @@ fn the_options_read_from_json() {
     )
     .unwrap();
     assert_eq!(read.mode, GameMode::Deathmatch);
-    assert_eq!(read.bot_skill, Some(BotSkillParam::Nightmare));
+    assert_eq!(read.bot_skill, Some(Skill::Nightmare));
     assert!(serde_json::from_str::<GameOptions>(r#"{"teams": 2}"#).is_err());
     assert!(GameMode::ALL.iter().filter(|m| m.is_multiplayer()).count() == 2);
+}
+
+// No spec statement: L-269, the words the commands read and write a kind of game as
+#[test]
+fn mode_words() {
+    use serde_json::json;
+
+    let words = json!(["single", "coop", "deathmatch"]);
+    let values = [GameMode::Single, GameMode::Coop, GameMode::Deathmatch];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[GameMode; 3]>(words).unwrap(),
+        values
+    );
 }

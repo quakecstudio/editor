@@ -9,7 +9,7 @@ use qc_vm::convert::{double_to_float, float_to_int};
 use qs_nav::{Goal as To, Level, Navigator, Reach, Step};
 use qs_sim::collision::Collision;
 use qs_sim::{
-    Body, BotSkill, ClientId, EdictNumber, GameBody, PLAYER_FEET, STEP_HEIGHT, UserCmd, World,
+    Body, ClientId, EdictNumber, GameBody, PLAYER_FEET, STEP_HEIGHT, Skill, UserCmd, World,
     WorldError,
 };
 use qs_units::Vec3;
@@ -242,7 +242,7 @@ struct Sought {
 #[derive(Clone, Debug)]
 pub struct Mind {
     id: ClientId,
-    skill: BotSkill,
+    skill: Skill,
     purpose: Purpose,
     fight: Fight,
     rng: BotRng,
@@ -299,7 +299,7 @@ impl Mind {
     /// The mind of the bot in slot `id`, at `skill`, its random numbers from `seed`
     /// (BOT-8.1).
     #[must_use]
-    pub fn new(id: ClientId, skill: BotSkill, seed: u64) -> Self {
+    pub fn new(id: ClientId, skill: Skill, seed: u64) -> Self {
         Self {
             id,
             skill,
@@ -368,7 +368,7 @@ impl Mind {
 
     /// Its skill.
     #[must_use]
-    pub const fn skill(&self) -> BotSkill {
+    pub const fn skill(&self) -> Skill {
         self.skill
     }
 
@@ -971,13 +971,13 @@ pub(crate) fn in_sight(me: &Body, body: &Body) -> Option<(Vec3, Vec3)> {
 mod tests {
     use qs_sim::ClientId;
 
-    use super::{BotSkill, Goal, Mind};
+    use super::{Goal, Mind, Skill};
 
     // spec NAV-6.12, BOT-12.6: a player whose level begins again has left off what it was doing, and is
     // no longer without a way on
     #[test]
     fn a_player_begins_its_level_again_with_nothing_in_hand() {
-        let mut mind = Mind::new(ClientId::FIRST, BotSkill::Normal, 1);
+        let mut mind = Mind::new(ClientId::FIRST, Skill::Normal, 1);
         (mind.has_no_way_on, mind.is_done, mind.chosen_at) = (true, true, 3.0);
         mind.level_begins_again();
         assert!(!mind.has_no_way_on() && !mind.is_done);

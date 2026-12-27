@@ -1341,6 +1341,21 @@ impl Op {
         )
     }
 
+    /// Whether it is one of id's `OP_STORE_*`, which copies a value to a definition of its own
+    /// type; `OP_STOREP_*`, which stores through an address, is not one, nor are FTE's stores.
+    #[must_use]
+    pub const fn is_vanilla_store(self) -> bool {
+        matches!(
+            self,
+            Self::StoreF
+                | Self::StoreV
+                | Self::StoreS
+                | Self::StoreEnt
+                | Self::StoreFld
+                | Self::StoreFnc
+        )
+    }
+
     /// Whether it is internal, from `OP_NUMREALOPS` on: never valid, and no `#pragma opcode`
     /// changes it (FTEF-25.2, FTEF-25.3).
     #[must_use]
@@ -1798,5 +1813,25 @@ mod tests {
         assert_eq!(Op::named("add_f"), None);
         assert!(!Op::ConvFu64.is_internal());
         assert!(Op::Numrealops.is_internal());
+    }
+
+    // No spec statement: L-269, the six stores id's opcodes have, and none of the rest
+    #[test]
+    fn id_has_six_stores() {
+        let stores: Vec<Op> = Op::ALL
+            .into_iter()
+            .filter(|op| op.is_vanilla_store())
+            .collect();
+        assert_eq!(
+            stores,
+            [
+                Op::StoreF,
+                Op::StoreV,
+                Op::StoreS,
+                Op::StoreEnt,
+                Op::StoreFld,
+                Op::StoreFnc
+            ]
+        );
     }
 }

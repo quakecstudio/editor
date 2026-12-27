@@ -10,12 +10,12 @@
 
 use qs_commands::params::ValueSource;
 use qs_commands::{Command, Outcome, Precondition};
-use qs_map::{Affine, Brush, BrushError, BrushFace};
+use qs_map::{Affine, Brush, BrushError, BrushFace, TextureLock};
 use qs_units::{Axis, DBounds, DVec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::brushes::{BrushIndex, BrushesEdited, Lock, edit_brushes, snap};
+use super::brushes::{BrushIndex, BrushesEdited, edit_brushes, snap};
 use super::{EntityIndex, MapDocument, MapEdited, MapStep, edit_map};
 use crate::uv::FaceRef;
 use crate::{HasMap, MapEditError, Needed};
@@ -93,7 +93,7 @@ pub struct FlipParams {
     pub axis: Axis,
     /// Whether their textures stay fixed in the world; locked when not given.
     #[serde(default)]
-    pub lock: Lock,
+    pub lock: TextureLock,
 }
 
 /// The parameters of `map.rotate_objects`.
@@ -108,7 +108,7 @@ pub struct TurnParams {
     pub degrees: f64,
     /// Whether their textures stay fixed in the world; locked when not given.
     #[serde(default)]
-    pub lock: Lock,
+    pub lock: TextureLock,
 }
 
 /// The scale factors that mirror along `axis`.
@@ -135,7 +135,7 @@ pub struct BrushScaleParams {
     pub about: Option<DVec3>,
     /// Whether their textures stay fixed in the world; locked when not given.
     #[serde(default)]
-    pub lock: Lock,
+    pub lock: TextureLock,
 }
 
 /// The parameters of `map.brush_shear`.
@@ -157,7 +157,7 @@ pub struct BrushShearParams {
     pub about: Option<DVec3>,
     /// Whether their textures stay fixed in the world; locked when not given.
     #[serde(default)]
-    pub lock: Lock,
+    pub lock: TextureLock,
 }
 
 /// The parameters of `map.brush_extrude`.
@@ -170,7 +170,7 @@ pub struct BrushExtrudeParams {
     pub by: f64,
     /// Whether its texture stays fixed in the world; locked when not given.
     #[serde(default)]
-    pub lock: Lock,
+    pub lock: TextureLock,
     /// The grid `by` snaps to; 16 when not given, 0 for none.
     #[serde(default)]
     pub grid: Option<f64>,
@@ -207,7 +207,7 @@ pub struct BrushSweepParams {
     pub path: Vec<DVec3>,
     /// Whether the textures stay fixed in the world; locked when not given.
     #[serde(default)]
-    pub lock: Lock,
+    pub lock: TextureLock,
     /// The grid the points snap to; 16 when not given, 0 for none.
     #[serde(default)]
     pub grid: Option<f64>,
@@ -347,13 +347,13 @@ impl MapDocument {
         entity: EntityIndex,
         brushes: &[BrushIndex],
         map: &Affine,
-        lock: Lock,
+        lock: TextureLock,
     ) -> Result<(), MapEditError> {
         let mut brushes = brushes.to_vec();
         brushes.sort();
         brushes.dedup();
         for brush in brushes {
-            let moved = self.brush(entity, brush)?.transformed(map, lock.into())?;
+            let moved = self.brush(entity, brush)?.transformed(map, lock)?;
             self.replace_brush(entity, brush, vec![moved])?;
         }
         Ok(())
@@ -401,7 +401,7 @@ impl MapDocument {
         selection: &Selection,
         map: &Affine,
         facing: Facing,
-        lock: Lock,
+        lock: TextureLock,
     ) -> Result<(), MapEditError> {
         let mut by_entity: std::collections::BTreeMap<EntityIndex, Vec<BrushIndex>> =
             std::collections::BTreeMap::new();
@@ -544,7 +544,7 @@ impl<C: HasMap + 'static> Command<C> for BrushExtrude {
         } = params.face;
         let by = snap(params.by, params.grid);
         let face = BrushFace::new(face.get());
-        let lock = params.lock.into();
+        let lock = params.lock;
         edit_brushes(context, entity, |document| {
             let surface = document.new_surface(None);
             document.rework(entity, brush, |found| match params.mode {
@@ -583,7 +583,7 @@ impl<C: HasMap + 'static> Command<C> for BrushSweep {
             .collect();
         edit_brushes(context, params.entity, |document| {
             document.rework(params.entity, params.brush, |found| {
-                found.swept(&path, params.lock.into())
+                found.swept(&path, params.lock)
             })
         })
     }

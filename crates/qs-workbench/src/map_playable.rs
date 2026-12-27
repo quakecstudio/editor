@@ -15,13 +15,14 @@ use qs_bsp::BspFormat;
 use qs_commands::{Command, NoParams, Outcome, Precondition, RegisterError, Registry};
 use qs_map::{Entity, MapFile};
 use qs_map_edit::{EntityIndex, EntityProblem, MapGame as _, MapSource};
-use qs_sim::{EdictNumber, MapPlace};
+use qs_sim::{EdictNumber, MapPlace, Skill};
 use qs_units::{DVec3, Vec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::GameMode;
 use crate::map_compile::COMPILE_DIALECT;
-use crate::map_filter::{GameMode, MapSpawn, Skill};
+use crate::map_filter::MapSpawn;
 use crate::preview::HasPreview;
 use crate::{Workbench, WorkbenchError};
 

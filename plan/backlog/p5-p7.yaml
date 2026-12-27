@@ -8196,3 +8196,43 @@ groups:
     verify:
     - cargo nextest run -p qs-tests playthrough
     - cargo xtask ci
+  - key: L-269
+    title: Define each type once, not once per layer
+    labels:
+    - L5-commands
+    - area:editor
+    - type:chore
+    size: M
+    reqs:
+    - CONV-17
+    summary: |
+      Justin, 2026-12-26: "I feel like we have many enums tracking the same things." A script compared the variants of the 1,628 enums of `crates` and `apps` outside the tests, the fields of the structs, every one-to-one conversion and every repeated function body over 90 characters. Each close match was then read.
+
+      30 enums of qs-map-edit and qs-workbench repeat a lower crate's enum variant for variant. Each was made because the lower type could not be written as JSON. Justin decided on 2026-12-26 to put the JSON derives on the lower type and delete all 30, with qs-bsp, qs-wad and qc-progs taking serde and schemars for it.
+
+      The copies, each with the type that stays:
+
+      - qs-map: `JustifyTo` (`Justify`), `uv::Axis` (`TexAxis`), `Climb` (`Facing`), `Circle` (`CircleMode`), `ArchWall` (`Spandrels`), `LayerOption` (`LayerSetting`), `Switch` (`LayerSwitch`), `Lock` (`TextureLock`), `inspect::RoomShape` and `RoomKindName` (`RoomKind`).
+      - qs-map-gen: `build::RoomKind` (`RoomShape`), `RoomPartKind` (`RoomPart`), `RoomSide` (`Side`), `TopShape` (`Arch`), `PassageDoor` (`Door`), `LevelSize` (`Size`), `LockMade` (`LockKind`), `FormMade` (`LevelForm`).
+      - qs-sim: `FiredBy` (`FireBy`), `CallbackKind` (`Callback`), `BotSkillParam` and `map_filter::Skill` (`BotSkill`, renamed `Skill`).
+      - qs-git: `GitChange` (`Change`), `ConflictSide` (`Side`), `GitSide` (`DiffOf`).
+      - qc-project: `KindName` (`ModuleKind`), `DialectName` (`Dialect`).
+      - qs-bsp: `BspLump` (`LumpId`). qs-wad: `DitherChoice` (`Dither`). qc-progs: `StatedGame` (`Game`).
+      - Found when the comparison was run again: qs-mdl: `UpAxis` (`Up`), and the struct `InlayHint` (qc-ide's `ParameterHint`).
+
+      Five structs are copied for the same reason: `LumpCounts` (`BspCounts`), `GitCommit`, `GitBlameLine` and `GitBranch` (qs-git's `Commit`, `BlameLine`, `Branch`) and `CheckpointMade` (`Checkpoint`). qs-workbench has two `GameMode` enums, qs-acp two raw enums equal to its public ones, and four function bodies are written twice.
+
+      What stays apart: the per-game enums ADR-0033 chose, the map compilers' types ported from separate programs, and types whose JSON differs in content from the lower type.
+    deliverable:
+    - 'crates/qs-map, qs-map-gen, qs-sim, qs-git, qc-project, qs-bsp, qs-wad, qc-progs, qs-mdl, qc-ide and qs-checkpoint: the types that stay derive `Serialize`, `Deserialize` and `JsonSchema`, written to JSON as their copies were'
+    - 'crates/qs-map-edit, crates/qs-workbench and crates/qs-acp: the copies listed in the summary and their conversions deleted'
+    - 'One `GameMode` in qs-workbench, and each of the four repeated function bodies written once'
+    - 'docs/conventions.md (CONV-17) says that a command uses the lower crate''s type; docs/audits/boundaries-and-conv-17.md F5 says that its `BspLump` and `Skill` exceptions are gone'
+    acceptance:
+    - 'Tests pin each variant of each type that stays to the word its copy was written as'
+    - 'docs/commands.md changes only in type names, descriptions and the order of listed values'
+    - 'One MCP session of `quakec-ide` over the same project answers the same before and after, recorded in the PR'
+    - '`rg` finds none of the deleted names, other than for a kept type of the same name'
+    verify:
+    - cargo xtask commands --check
+    - cargo xtask ci

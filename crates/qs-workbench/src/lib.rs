@@ -65,7 +65,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use qc_ide::AnalysisHost;
-pub use qc_ide::Caution;
+pub use qc_ide::{Caution, ParameterHint};
 pub use qc_ide::{
     Code, Completion, Config, DefKind, Diagnostic, FileEdit, FileRange, Highlight, HighlightKind,
     Hover, Modifier, Modifiers, RenameError, Severity, Span, Symbol, SymbolKind, SyntaxClass,

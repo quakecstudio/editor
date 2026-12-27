@@ -200,3 +200,51 @@ fn an_absolute_word_is_one_file() {
     let graph = fteqcc("t.qc", &files, &["inc"]);
     assert_eq!(diags(&graph), ["E0111 qc/t.qc:1"]);
 }
+
+// No spec statement: L-269, the words the commands read and write a module's kind and dialect as
+#[test]
+fn kind_and_dialect_words() {
+    use crate::{Dialect, ModuleKind};
+    use serde_json::json;
+
+    let words = json!(["ssqc", "csqc", "menuqc"]);
+    let values = [ModuleKind::Ssqc, ModuleKind::Csqc, ModuleKind::Menuqc];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[ModuleKind; 3]>(words).unwrap(),
+        values
+    );
+    let words = json!(["vanilla", "fteqcc", "gmqcc", "preqcc"]);
+    let values = [
+        Dialect::Vanilla,
+        Dialect::Fteqcc,
+        Dialect::Gmqcc,
+        Dialect::Preqcc,
+    ];
+    assert_eq!(serde_json::to_value(values).unwrap(), words);
+    assert_eq!(
+        serde_json::from_value::<[Dialect; 4]>(words).unwrap(),
+        values
+    );
+}
+
+// No spec statement: L-269, what the editor calls each dialect, and the dialect a module read in
+// each of the lexer's is
+#[test]
+fn dialect_labels_and_reading() {
+    use crate::Dialect;
+
+    assert_eq!(
+        Dialect::ALL.map(Dialect::label),
+        ["id's QuakeC", "FTEQCC", "GMQCC", "PreQCC"]
+    );
+    assert_eq!(
+        Dialect::ALL.map(|dialect| Dialect::from(qc_lexer::Dialect::from(dialect))),
+        [
+            Dialect::Vanilla,
+            Dialect::Fteqcc,
+            Dialect::Gmqcc,
+            Dialect::Fteqcc
+        ]
+    );
+}
