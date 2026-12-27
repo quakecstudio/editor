@@ -16,6 +16,7 @@ mod inventory;
 mod map_entities;
 mod map_tools;
 mod navigation;
+mod navigation_parts;
 mod pak_written;
 mod paths;
 mod play_from_here;

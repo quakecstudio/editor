@@ -522,7 +522,8 @@ impl Game {
         let on_things = self.with_mind(progs, |mind, _, level| {
             mind.looks(level);
             let navigator = mind.navigator();
-            navigator.map_or_default(|navigator| navigator.places_on_things(level).collect())
+            navigator
+                .map_or_default(|navigator| navigator.places_on_moving_entities(level).collect())
         });
         let on_things: Vec<Vec3> = on_things.unwrap_or_default();
         self.mark_visited(progs);

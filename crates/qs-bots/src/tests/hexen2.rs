@@ -15,7 +15,7 @@ use qs_sim::{Body, GameBody, Hexen2Body, Skill};
 use qs_units::{Bounds, Vec3};
 
 use super::{bot, item, view};
-use crate::{Mind, Reach, Weapons};
+use crate::{Mind, WeaponRange, Weapons};
 
 /// `IT_WEAPON1` to `IT_WEAPON4` (`constant.hc`).
 const WEAPON1: f32 = 4096.0;
@@ -141,10 +141,10 @@ fn another_classes_weapon_is_not_held() {
 fn a_hexen2_classes_blades_strike_within_reach() {
     let weapons = Weapons::hexen2();
     for (class, second) in [
-        (PlayerClass::PALADIN, Reach::Melee),
-        (PlayerClass::CRUSADER, Reach::Ranged),
-        (PlayerClass::NECROMANCER, Reach::Ranged),
-        (PlayerClass::ASSASSIN, Reach::Ranged),
+        (PlayerClass::PALADIN, WeaponRange::Melee),
+        (PlayerClass::CRUSADER, WeaponRange::Ranged),
+        (PlayerClass::NECROMANCER, WeaponRange::Ranged),
+        (PlayerClass::ASSASSIN, WeaponRange::Ranged),
     ] {
         let reach = |weapon| {
             let body = Body {
@@ -157,10 +157,10 @@ fn a_hexen2_classes_blades_strike_within_reach() {
         assert_eq!(
             [WEAPON1, WEAPON2, WEAPON3, WEAPON4].map(reach),
             [
-                Some(Reach::Melee),
+                Some(WeaponRange::Melee),
                 Some(second),
-                Some(Reach::Ranged),
-                Some(Reach::Ranged)
+                Some(WeaponRange::Ranged),
+                Some(WeaponRange::Ranged)
             ],
             "{class:?}"
         );

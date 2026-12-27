@@ -8187,6 +8187,7 @@ groups:
       macOS (Darwin 27.3), Apple silicon; branch fix/1497-playability-quick, release build; id 1.01 built with our compiler
     depends:
     - L-267
+    - L-270
     deliverable:
     - 'crates/qs-nav/src: a player that has begun a level again leaves a place that it was trapped in for last, after all else that it has not tried'
     - 'docs/spec/navigation.md: the rule, as a statement of NAV-6'
@@ -8235,4 +8236,43 @@ groups:
     - '`rg` finds none of the deleted names, other than for a kept type of the same name'
     verify:
     - cargo xtask commands --check
+    - cargo xtask ci
+  - key: L-270
+    title: Give qs-nav a structure that a newcomer can follow
+    labels:
+    - L4-bridges
+    - area:map
+    - type:chore
+    size: M
+    reqs:
+    - CONV-17
+    - MAP-36
+    summary: |
+      Justin, 2026-12-27: "i'm fearful the new qs-nav crate isn't well designed. it doesn't seem like it has a coherent structure or plan. someone trying to understand how it works will have no idea."
+
+      What was checked on `main` at 84f1e8fe9, and how:
+
+      - The modules have no order. `lib.rs` lists 22 of them flat, and a script over their `use crate::` lines finds 21 in one dependency cycle. Only `edicts` stands alone.
+      - Low-level code reaches up. `rg "use crate::"` shows `moves` taking costs from `journey`, `scene` taking `SQUARE` from `memory` and `Hindrance` from `failures`, and `areas` keeping the level's moves.
+      - Three types do too much. `Memory` has 24 fields and `Journey` 21. `Navigator::step` and `Navigator::uses` are about 135 lines each.
+      - No page explains the crate: `rg -l qs-nav docs` finds the spec, which is a list of rules, and the layer table.
+      - A player with one seed sends the same commands each time. 160 playthroughs of id's 32 levels, five seeds each, were run twice, and every `UserCmd` was the same. So a hash of the commands proves that a change of structure changes no behaviour.
+      - The two hardest cuts were tried first: the moves of a level kept beside its areas and not in them, and a look at the things that move that says what is new and lets a higher part propose the moves. Both work with the commands unchanged.
+
+      The crate stays one crate and no rule changes. Its modules go into six parts, `areas`, `moving`, `moves`, `motion`, `route` and `explore`, each using only those before it.
+
+      Sites outside the crate: qs-bots (`lib.rs`, `mind.rs`, `playthrough.rs`, `playthrough/pits.rs`), qs-game (`game/agent.rs`) and qs-tests (`navigation.rs`).
+    depends:
+    - L-267
+    deliverable:
+    - 'crates/qs-nav/src: the six parts, with `Memory`, `Journey` and `Navigator` split so that each type owns its fields'
+    - 'docs/design/navigation.md: the idea, the parts, one frame from start to end, an example, the words, and where a new rule goes'
+    - 'crates/qs-tests/tests/it/navigation_parts.rs: a test that each part uses only those before it'
+    - 'docs/spec/navigation.md: the statements of NAV-6 grouped by what they are about, and the constants named by their new modules; no statement changed'
+    acceptance:
+    - 'Every command of 160 playthroughs of id''s 32 levels, five seeds each, is the same as before, recorded in the PR'
+    - 'The test of the parts fails when a part uses a higher one'
+    - 'No test''s expectations change'
+    verify:
+    - cargo nextest run -p qs-nav -p qs-bots -p qs-tests
     - cargo xtask ci

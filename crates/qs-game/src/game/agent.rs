@@ -425,13 +425,13 @@ impl Game {
         progs: &Progs<'_>,
         act: impl FnOnce(&mut Mind, &Weapons, Level<'_>) -> T,
     ) -> Option<T> {
-        let areas = self.bots.areas()?;
+        let map = self.bots.map()?;
         let mind = self.agent.mind.get_or_insert_with(|| {
             let skill = Skill::from_setting(self.world.setting("skill").unwrap_or(0.0));
             Mind::new(ClientId::FIRST, skill, MIND_SEED).with_purpose(Purpose::Leave)
         });
         let level = Level {
-            areas,
+            map,
             world: &self.world,
             progs,
             id: ClientId::FIRST,

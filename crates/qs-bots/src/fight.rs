@@ -3,7 +3,7 @@
 //! How a bot fights (BOT-3, BOT-5, BOT-6): the foe it fights, where it aims, when it fires, and the
 //! weapon it holds. It fights as it goes, whichever way that is.
 
-use qs_nav::Reach;
+use qs_nav::WeaponRange;
 use qs_sim::{Body, Skill, UserCmd, angle_vectors};
 use qs_units::Vec3;
 
@@ -125,7 +125,7 @@ impl Fight {
         let (foe, _) = self.foe?;
         weapons
             .in_hand(view.me)
-            .filter(|weapon| weapon.reach == Reach::Melee)?;
+            .filter(|weapon| weapon.reach == WeaponRange::Melee)?;
         view.bodies.iter().find(|body| body.number == foe)
     }
 
@@ -180,7 +180,8 @@ impl Fight {
     ) -> UserCmd {
         // It takes its time over what does not move, and does not miss.
         let gun = view.me.origin + Vec3::new(0.0, 0.0, GUN);
-        let strikes = weapons.in_hand(view.me).map(|weapon| weapon.reach) == Some(Reach::Melee);
+        let strikes =
+            weapons.in_hand(view.me).map(|weapon| weapon.reach) == Some(WeaponRange::Melee);
         let point = if strikes {
             let inside = Vec3::splat(INSIDE);
             gun.max(target.abs.mins() + inside)

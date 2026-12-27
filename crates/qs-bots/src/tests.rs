@@ -23,7 +23,7 @@ use crate::aim::{FIRE_CONE, angle_between};
 use crate::fight::Fight;
 use crate::weapons::Keeps;
 use crate::{
-    Aim, Ammo, BotRng, Bots, Mind, Mode, Purpose, Reach, View, Weapons, choose, follow_need,
+    Aim, Ammo, BotRng, Bots, Mind, Mode, Purpose, View, WeaponRange, Weapons, choose, follow_need,
 };
 
 mod hexen2;
@@ -526,8 +526,8 @@ fn a_bot_with_a_blade_chases_its_foe() {
         };
         weapons.in_hand(&me).map(|held| held.reach)
     };
-    assert_eq!(reach(AXE), Some(Reach::Melee));
-    assert_eq!(reach(SHOTGUN), Some(Reach::Ranged));
+    assert_eq!(reach(AXE), Some(WeaponRange::Melee));
+    assert_eq!(reach(SHOTGUN), Some(WeaponRange::Ranged));
     assert_eq!(reach(0.0), None, "no weapon of the table in hand");
     let goal = |weapon, foe_at: f32, way: Option<f32>| {
         let me = Body {
@@ -914,7 +914,7 @@ fn a_bot_that_leaves_takes_only_what_it_is_short_of() {
         Goal::Exit,
         "nothing to take"
     );
-    assert_eq!(goes_to(Purpose::Play, "item_health", 100.0), Goal::Anywhere);
+    assert_eq!(goes_to(Purpose::Play, "item_health", 100.0), Goal::Explore);
 }
 
 // spec BOT-6.4: a bot with a blade chases a foe when it is there to play, and goes on when it is
@@ -936,7 +936,7 @@ fn a_bot_that_leaves_chases_no_foe() {
     };
     assert!(matches!(goes_to(Purpose::Play), Goal::Place(_)));
     assert_eq!(goes_to(Purpose::Leave), Goal::Exit);
-    assert_eq!(goes_to(Purpose::SeeAll), Goal::Everywhere);
+    assert_eq!(goes_to(Purpose::SeeAll), Goal::ExploreEverything);
 }
 
 // spec BOT-3.3: a dead bot keeps looking where it looked

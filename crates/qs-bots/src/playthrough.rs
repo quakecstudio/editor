@@ -183,8 +183,8 @@ impl Playthrough {
             }
             Ending::Left => {
                 run.goes_back();
-                if let Some(areas) = play.bots.areas() {
-                    let mut pits = Pits::beside(&play, &run, areas);
+                if let Some(map) = play.bots.map() {
+                    let mut pits = Pits::beside(&play, &run, map);
                     missing.retain(|&edict| !run.may_touch(&play, &pits, edict));
                     let seen = pits.find(&play, &run.world, &mut dangers)?;
                     run.has_played(pits.seconds);
@@ -609,9 +609,8 @@ impl Run {
 
     /// Whether a player touches `edict` from a place that moves lead to (BOT-12.9).
     fn may_touch(&self, play: &Play<'_>, pits: &Pits<'_>, edict: EdictNumber) -> bool {
-        let areas = pits.areas;
         let level = Level {
-            areas,
+            map: pits.map,
             world: &self.world,
             progs: play.progs,
             id: play.id,
@@ -620,7 +619,7 @@ impl Run {
         let body = bodies.iter().find(|body| body.number == edict.index());
         let places = body
             .zip(self.mind.navigator())
-            .map(|(body, navigator)| navigator.touches(level, body.abs));
+            .map(|(body, navigator)| navigator.touch_points(level, body.abs));
         places
             .into_iter()
             .flatten()

@@ -1,0 +1,369 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What a player goes to next (NAV-6.2). It is the first of these that the player knows a way to:
+//!
+//! 1. its goal: the exit, or the place that it was sent to;
+//! 2. what comes first: a key that a door wants, a door that it has the key of, and the top of a
+//!    entity that it has raised (NAV-6.14);
+//! 3. what is new: a place that it has not seen, or an entity that it has not tried;
+//! 4. a place that it has seen and not been to;
+//! 5. an entity that it means to try again, those that it has used least first (NAV-6.15);
+//! 6. where it was when something opened that has shut since (NAV-6.13);
+//! 7. a part of a floor where it has not been (NAV-6.6).
+//!
+//! It goes through 3 to 7 without what it has set out for lately, and then with that (NAV-6.22).
+//! Before 6 it takes up what did nothing when it tried it, which needs no way anywhere (NAV-6.5).
+//!
+//! A new kind of entity to go for is a method of [`Search`], at its place in this list.
+//!
+//! Implements NAV-6.2, NAV-6.14, NAV-6.15 and NAV-6.22.
+
+use std::collections::BTreeSet;
+
+use qs_sim::EdictNumber;
+use qs_units::Vec3;
+
+use crate::areas::PlaceId;
+use crate::explore::activations::OPENING_WAIT;
+use crate::explore::known_entity::{Action, KnownEntity, UseState};
+use crate::explore::memory::Memory;
+use crate::explore::navigator::Goal;
+use crate::moving::rests::RestHistory;
+use crate::moving::scene::Scene;
+use crate::route::planner::{Choice, Location, Planner, Risk};
+
+/// What a player that looks for something to do leaves out (NAV-6.22).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Exclude {
+    /// What it has set out for lately.
+    AvoidedGoals,
+    Nothing,
+}
+
+/// A player's search for what to go to next from where it is.
+#[derive(Clone, Copy)]
+struct Search<'a> {
+    memory: &'a Memory,
+    planner: &'a Planner,
+    scene: &'a Scene<'a>,
+    here: Location,
+    goal: Goal,
+    /// What it goes into on the way to what it looks for.
+    risk: Risk,
+    exclude: Exclude,
+}
+
+impl Memory {
+    /// The first move of the way to `goal`, or else to what may show the way there (NAV-6.2).
+    pub(crate) fn choose(
+        &self,
+        planner: &Planner,
+        scene: &Scene<'_>,
+        here: Location,
+        goal: Goal,
+    ) -> Choice {
+        let search = Search {
+            memory: self,
+            planner,
+            scene,
+            here,
+            goal,
+            // It looks for a way to a place only where it can come back from.
+            risk: match goal {
+                Goal::Exit | Goal::ExploreEverything => Risk::NoReturn,
+                Goal::Place(_) | Goal::Explore => Risk::Return,
+            },
+            exclude: Exclude::Nothing,
+        };
+        let but_what_it_avoids = Search {
+            exclude: Exclude::AvoidedGoals,
+            ..search
+        };
+        search
+            .goal_route()
+            .or_else(|| search.priority_entity())
+            .or_else(|| but_what_it_avoids.exploration_choice())
+            .or_else(|| search.exploration_choice())
+            .unwrap_or(Choice::NoRoute)
+    }
+
+    /// What the player at `at` wants on its way to `goal` that it can use from `here`: an exit
+    /// before anything else, then what comes first, then what is new, then what it has used least,
+    /// then the nearest.
+    pub(crate) fn best_entity_at(
+        &self,
+        here: PlaceId,
+        at: Vec3,
+        goal: Goal,
+    ) -> Option<(EdictNumber, &KnownEntity)> {
+        let known_entities = &self.entities;
+        let far = |entity: &KnownEntity| {
+            let from = entity.use_points(known_entities.weapon_range).get(&here);
+            from.map_or(f32::INFINITY, |&from| (from - at).length())
+        };
+        known_entities
+            .by_edict
+            .iter()
+            .filter(|(_, entity)| {
+                entity.is_wanted(goal)
+                    && entity
+                        .use_points(known_entities.weapon_range)
+                        .contains_key(&here)
+            })
+            .min_by(|(_, a), (_, b)| {
+                let rank = |entity: &KnownEntity| {
+                    let turn = if entity.is_new() { 0 } else { entity.use_count };
+                    (
+                        entity.action != Action::Exit,
+                        !known_entities.has_priority(entity),
+                        !entity.is_new(),
+                        turn,
+                    )
+                };
+                rank(a).cmp(&rank(b)).then(far(a).total_cmp(&far(b)))
+            })
+            .map(|(&edict, entity)| (edict, entity))
+    }
+
+    /// Whether a player on its way to `goal` walks over the parts of the floors where it has not
+    /// been, once nothing else is left (NAV-6.6). One that waits for what has set off does not.
+    pub(crate) fn explores_floors(&self, goal: Goal, now: f64) -> bool {
+        match goal {
+            _ if self.activations.return_point().is_some() => true,
+            Goal::Exit | Goal::ExploreEverything => true,
+            Goal::Place(_) => !self.activations.any_started_since(now - OPENING_WAIT),
+            Goal::Explore => false,
+        }
+    }
+
+    /// The tops of the entities that the player has moved by what it used, where they stand now or
+    /// come to but not where they were first, and not where it has stood already (NAV-6.14).
+    fn raised_platforms(&self, scene: &Scene<'_>) -> BTreeSet<PlaceId> {
+        let now = scene.world.time();
+        let rests = scene.entities.rests.iter();
+        rests
+            .filter(|rest| {
+                let is_first_rest = scene.entities.initial_origin(rest.entity) == Some(rest.origin);
+                rest.history == RestHistory::Returned
+                    && !is_first_rest
+                    && self.activations.was_activated_by_player(rest.entity, now)
+            })
+            .flat_map(|rest| rest.places().map(|(place, _)| place))
+            .filter(|&place| !self.seen.has_visited(place))
+            .collect()
+    }
+}
+
+impl Search<'_> {
+    /// 1. The goal itself.
+    fn goal_route(&self) -> Option<Choice> {
+        let ends = match self.goal {
+            Goal::Exit => self.memory.entities.places_to_use(|entity| {
+                entity.action == Action::Exit && entity.use_state != UseState::Tried
+            }),
+            Goal::Place(to) => self.scene.place_at_any_rest(to).into_iter().collect(),
+            Goal::Explore | Goal::ExploreEverything => BTreeSet::new(),
+        };
+        let is_end = |there: Location| {
+            let is_kept_off = match self.goal {
+                Goal::Place(to) => self.planner.is_run_avoided(self.scene, there, to),
+                Goal::Exit | Goal::Explore | Goal::ExploreEverything => false,
+            };
+            ends.contains(&there.place) && !is_kept_off
+        };
+        if is_end(self.here) {
+            return Some(Choice::Arrived);
+        }
+        if ends.is_empty() {
+            return None;
+        }
+        self.priority_route_to(Risk::NoReturn, is_end)
+    }
+
+    /// 2. What comes before all else that it looks for (NAV-6.14).
+    fn priority_entity(&self) -> Option<Choice> {
+        let known_entities = &self.memory.entities;
+        let first = known_entities.places_to_use(|entity| {
+            entity.is_wanted(self.goal) && known_entities.has_priority(entity)
+        });
+        if first.contains(&self.here.place) {
+            return Some(Choice::Arrived);
+        }
+        let raised = self.memory.raised_platforms(self.scene);
+        if first.is_empty() && raised.is_empty() {
+            return None;
+        }
+        self.priority_route_to(self.risk, |there| {
+            first.contains(&there.place) || raised.contains(&there.place)
+        })
+    }
+
+    /// 3 to 7. What may show the way to the goal, but what it leaves out. `None` when it knows
+    /// nothing more of the kind, and [`Choice::NoRoute`] when it is to take up what did nothing.
+    fn exploration_choice(&self) -> Option<Choice> {
+        let choice = self
+            .nearest_unknown()
+            .or_else(|| self.nearest_unvisited())
+            .or_else(|| self.entity_to_retry());
+        if choice.is_some() {
+            return choice;
+        }
+        let memory = self.memory;
+        if memory.retries.has_retry(&memory.entities, self.goal) {
+            return Some(Choice::NoRoute);
+        }
+        if !memory.explores_floors(self.goal, self.now()) {
+            return None;
+        }
+        self.unexplained_start_point()
+            .or_else(|| self.unexplored_floor())
+    }
+
+    /// 3. The nearest of the places that it has not seen and the entities that it has not tried.
+    fn nearest_unknown(&self) -> Option<Choice> {
+        let known_entities = &self.memory.entities;
+        let is_new = |entity: &KnownEntity| entity.is_wanted(self.goal) && entity.is_new();
+        if known_entities
+            .places_to_use(is_new)
+            .contains(&self.here.place)
+        {
+            return Some(Choice::Arrived);
+        }
+        let new =
+            known_entities.places_to_use(|entity| is_new(entity) && !self.is_excluded(entity));
+        self.route_to(|place| !self.memory.seen.has_seen(place) || new.contains(&place))
+    }
+
+    /// 4. A place of the world that it has seen and not been to.
+    fn nearest_unvisited(&self) -> Option<Choice> {
+        if !matches!(self.goal, Goal::Exit | Goal::ExploreEverything) {
+            return None;
+        }
+        let seen = &self.memory.seen;
+        self.route_to(|place| {
+            seen.has_unexplored_points(place)
+                && !seen.has_visited(place)
+                && self.scene.entities.entity_of(place).is_none()
+        })
+    }
+
+    /// 5. An entity that it means to try again. Each has its turn, however near another is
+    ///    (NAV-6.15).
+    fn entity_to_retry(&self) -> Option<Choice> {
+        let known_entities = &self.memory.entities;
+        let is_again =
+            |entity: &KnownEntity| entity.is_wanted(self.goal) && !self.is_excluded(entity);
+        let again = known_entities
+            .by_edict
+            .values()
+            .filter(|entity| is_again(entity));
+        let turns: BTreeSet<u32> = again.map(|entity| entity.use_count).collect();
+        turns.into_iter().find_map(|uses| {
+            let turn =
+                known_entities.places_to_use(|entity| is_again(entity) && entity.use_count == uses);
+            if turn.contains(&self.here.place) {
+                return Some(Choice::Arrived);
+            }
+            self.route_to(|place| turn.contains(&place))
+        })
+    }
+
+    /// 6. Where it was when something opened that has shut in its way since (NAV-6.13).
+    fn unexplained_start_point(&self) -> Option<Choice> {
+        let (back, _) = self.memory.activations.return_point()?;
+        if back == self.here.place {
+            return Some(Choice::Arrived);
+        }
+        self.route_to(|place| place == back)
+    }
+
+    /// 7. A part of a floor where it has not been, of the one that it is on before another's
+    ///    (NAV-6.6).
+    fn unexplored_floor(&self) -> Option<Choice> {
+        let seen = &self.memory.seen;
+        if seen.has_unexplored_points(self.here.place) {
+            return Some(Choice::Arrived);
+        }
+        self.route_to(|place| seen.has_unexplored_points(place))
+    }
+
+    fn now(&self) -> f64 {
+        self.scene.world.time()
+    }
+
+    /// Whether it leaves `entity` alone, as it does with what it has set out for lately.
+    fn is_excluded(&self, entity: &KnownEntity) -> bool {
+        let avoids = |place| self.planner.goals.avoids(place, self.now());
+        self.exclude == Exclude::AvoidedGoals
+            && entity.is_avoided(self.memory.entities.weapon_range, avoids)
+    }
+
+    /// The way to a place that `is_wanted` and that it does not leave out.
+    fn route_to(&self, is_wanted: impl Fn(PlaceId) -> bool) -> Option<Choice> {
+        let is_goal = |there: Location| {
+            is_wanted(there.place)
+                && (self.exclude == Exclude::Nothing
+                    || !self.planner.goals.avoids(there.place, self.now()))
+        };
+        self.planner
+            .route(self.scene, self.here, self.risk, is_goal, |place| {
+                self.memory.seen.has_seen(place)
+            })
+            .map(Choice::Follow)
+    }
+
+    /// The way to a place that `is_wanted` before all that it has set out for.
+    fn priority_route_to(
+        &self,
+        risk: Risk,
+        is_wanted: impl Fn(Location) -> bool,
+    ) -> Option<Choice> {
+        self.planner
+            .route(self.scene, self.here, risk, is_wanted, |place| {
+                self.memory.seen.has_seen(place)
+            })
+            .map(|route| Choice::Follow(route.without_goal_place()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a missing entry is a failed test"
+    )]
+
+    use std::collections::BTreeMap;
+
+    use qs_units::Bounds;
+
+    use super::*;
+    use crate::explore::known_entities::KnownEntities;
+
+    // spec NAV-6.15: of the entities to use from one place the player takes what is new first, then
+    // what it has used least, though what it has used more often is nearer
+    #[test]
+    fn entities_to_use_again_take_turns() {
+        let here = PlaceId::numbered(0).unwrap();
+        let used = |tried, uses, far| {
+            let mut entity = KnownEntity::new(Action::Push, Bounds::at(Vec3::ZERO));
+            (entity.use_state, entity.use_count) = (tried, uses);
+            entity.touch_points = BTreeMap::from([(here, Vec3::new(far, 0.0, 0.0))]);
+            entity
+        };
+        let [near, further, new] = [1, 2, 3].map(EdictNumber::new);
+        let mut memory = Memory::default();
+        memory.entities = KnownEntities::seen([
+            (near, used(UseState::Retry, 2, 10.0)),
+            (further, used(UseState::Retry, 1, 20.0)),
+            (new, used(UseState::Untried, 3, 30.0)),
+        ]);
+        let mut next = || {
+            let (edict, _) = memory.best_entity_at(here, Vec3::ZERO, Goal::Exit).unwrap();
+            memory.entities.note_use_started(edict);
+            memory.entities.by_edict.get_mut(&edict).unwrap().use_state = UseState::Retry;
+            edict
+        };
+        assert_eq!([next(), next(), next()], [new, further, near]);
+    }
+}
