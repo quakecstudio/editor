@@ -711,7 +711,7 @@ impl Mind {
             || float_to_int(view.me.weapon) != 0 && weapons.in_hand(view.me).is_none(),
             |weapon| weapon.reach == Reach::Ranged,
         );
-        let into = navigator.searches_traps();
+        let into = navigator.enters_traps(self.purpose.looks_for());
         let ways = navigator.ways_to(level, &there, into).into_iter();
         let ways = ways.zip(navigator.ways_to(level, &in_sight, into));
         let quarries = quarries.into_iter().zip(ways);
@@ -915,7 +915,13 @@ impl Mind {
             goals.push((Goal::Friend(friend.number), need, standing(friend)));
         }
         let points: Vec<Vec3> = goals.iter().map(|&(_, _, at)| at).collect();
-        let lengths = ways.to(&points);
+        let mut lengths = ways.to(&points, self.purpose.looks_for());
+        // It goes on to a foe through what trapped it, whatever it learns on the way (NAV-6.23).
+        if let (Some(&(Goal::Foe(_), _, at)), Some(length @ None)) =
+            (goals.first(), lengths.first_mut())
+        {
+            *length = ways.to(&[at], To::Place(at)).into_iter().flatten().next();
+        }
         let weighed: Vec<(f32, Option<f32>)> = goals
             .iter()
             .zip(lengths)
@@ -955,11 +961,12 @@ enum Ways<'a> {
 }
 
 impl Ways<'_> {
-    /// How long the bot's way to each of `points` is, `None` for one it knows no way to.
-    fn to(&mut self, points: &[Vec3]) -> Vec<Option<f32>> {
+    /// How long the bot's way to each of `points` is, `None` for one it knows no way to. A way goes
+    /// into what trapped it before as one to `goal` does.
+    fn to(&mut self, points: &[Vec3], goal: To) -> Vec<Option<f32>> {
         match self {
             Self::Known(level, navigator) => {
-                navigator.ways_to(*level, points, navigator.searches_traps())
+                navigator.ways_to(*level, points, navigator.enters_traps(goal))
             }
             #[cfg(test)]
             Self::Long(long) => points.iter().map(|&point| long(point)).collect(),

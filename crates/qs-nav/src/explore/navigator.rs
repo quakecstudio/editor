@@ -128,10 +128,12 @@ impl Navigator {
         self.journey.planner.note_goes_on();
     }
 
-    /// Whether the player goes into the places that trapped it before as it looks for the way out.
+    /// Whether the player goes into the places that trapped it before as it goes to `goal`: once it
+    /// has begun to, until it begins again for a place, and until it learns something for the way
+    /// out (NAV-6.23).
     #[must_use]
-    pub const fn searches_traps(&self) -> IntoTraps {
-        self.memory.retries.enters_traps(Goal::Exit)
+    pub const fn enters_traps(&self, goal: Goal) -> IntoTraps {
+        self.memory.retries.enters_traps(goal)
     }
 
     /// The level itself has killed the player, as with lava, and not a foe: it leaves that place
@@ -303,7 +305,7 @@ impl Navigator {
     /// itself, last (NAV-6.18, NAV-6.23).
     const fn uses_traps(&self, goal: Goal) -> IntoTraps {
         match goal {
-            Goal::Exit | Goal::Everywhere => self.searches_traps(),
+            Goal::Exit | Goal::Everywhere => self.enters_traps(goal),
             Goal::Place(_) | Goal::Anywhere => IntoTraps::No,
         }
     }
@@ -422,9 +424,12 @@ impl Navigator {
     /// it tries all once more: a foe that it left may open one (NAV-6.23, BOT-4.30).
     /// It waits for a move first that comes back by itself (NAV-6.7).
     fn leaves_traps(&mut self, &Frame { level, me, .. }: &Frame<'_>) -> Option<Step> {
-        let only_traps = self.searches_traps() == IntoTraps::No && self.journey.planner.has_traps();
+        let only_traps =
+            self.enters_traps(Goal::Exit) == IntoTraps::No && self.journey.planner.has_traps();
         only_traps.then(|| {
-            if self.journey.waits_for_a_way(level.world.time()) {
+            // In lava or slime it does not wait.
+            let is_safe = level.map.areas.harm_at(me.at) == Harm::None;
+            if is_safe && self.journey.waits_for_a_way(level.world.time()) {
                 Step::Go(me.stops(&level.map.areas))
             } else {
                 Step::NoWay
