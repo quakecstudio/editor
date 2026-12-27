@@ -110,21 +110,16 @@ impl Navigator {
         self.memory.leave_off();
     }
 
-    /// The player has nothing left to do but in the places that trapped it before, and goes into
-    /// them from now on, until it begins again or something works. False when it does so already or
-    /// there is none (NAV-6.23).
-    pub fn goes_into_traps(&mut self) -> bool {
-        let goes = self.memory.retries.into == IntoTraps::No && self.journey.planner.has_traps();
+    /// Nothing is left to do for `goal` but what lies in places that trapped the player before. It
+    /// goes into them from now on, until it begins again, and as it searches until it learns
+    /// something. False when it does so already or there is none (NAV-6.23).
+    pub fn goes_into_traps(&mut self, goal: Goal) -> bool {
+        let goes = self.memory.retries.enters_traps(goal) == IntoTraps::No
+            && self.journey.planner.has_traps();
         if goes {
-            self.memory.retries.into = IntoTraps::Yes;
+            self.memory.retries.note_into_traps(goal);
         }
         goes
-    }
-
-    /// The player keeps out of what trapped it before until nothing else is left, as it looks for
-    /// something else now (NAV-6.23).
-    pub const fn keeps_out_of_traps(&mut self) {
-        self.memory.retries.into = IntoTraps::No;
     }
 
     /// The player goes on after all from where it had no way on, as to a foe that it left (NAV-6.23).
@@ -132,10 +127,16 @@ impl Navigator {
         self.journey.planner.note_goes_on();
     }
 
-    /// Whether the player goes into the places that trapped it before.
+    /// Whether the player goes into the places that trapped it before as it looks for the way out.
     #[must_use]
-    pub const fn enters_traps(&self) -> IntoTraps {
-        self.memory.retries.into
+    pub const fn searches_traps(&self) -> IntoTraps {
+        self.memory.retries.enters_traps(Goal::Exit)
+    }
+
+    /// Whether it goes through them to a place that it is sent to.
+    #[must_use]
+    pub const fn crosses_traps(&self) -> IntoTraps {
+        self.memory.retries.enters_traps(Goal::Anywhere)
     }
 
     /// The level itself has killed the player, as with lava, and not a foe: it leaves that place
@@ -259,7 +260,7 @@ impl Navigator {
         let into = match goal {
             // One that was sent to a place may have to wait for a way instead (NAV-6.18).
             Goal::Place(_) | Goal::Anywhere => IntoTraps::No,
-            Goal::Exit | Goal::Everywhere => self.memory.retries.into,
+            Goal::Exit | Goal::Everywhere => self.memory.retries.enters_traps(goal),
         };
         let command = self.go_on_using(&frame);
         // What that set off counts before the player chooses where to go (NAV-6.13).
@@ -357,9 +358,10 @@ impl Navigator {
 
     /// Something works now that did not, or a teleporter is left to go into (NAV-6.5, NAV-6.7).
     fn take_up_some(&mut self, frame: &Frame<'_>) -> Option<Step> {
-        let any = self
-            .memory
-            .take_up_some(&mut self.journey, (frame.goal, self.memory.retries.into));
+        let any = self.memory.take_up_some(
+            &mut self.journey,
+            (frame.goal, self.memory.retries.enters_traps(frame.goal)),
+        );
         any.then(|| Step::Go(UserCmd::default()))
     }
 
@@ -387,7 +389,7 @@ impl Navigator {
         let planner = &self.journey.planner;
         let scene = frame.level.scene(self.journey.things());
         let going = (frame.goal, IntoTraps::Yes);
-        let is_known = self.memory.retries.into == IntoTraps::Yes
+        let is_known = self.memory.retries.enters_traps(frame.goal) == IntoTraps::Yes
             && matches!(
                 self.memory.choose(planner, &scene, here, going),
                 Choice::Go(_)
@@ -402,8 +404,7 @@ impl Navigator {
     /// it tries all once more: a foe that it left may open one (NAV-6.23, BOT-4.30).
     /// It waits for a move first that comes back by itself (NAV-6.7).
     fn leaves_traps(&mut self, now: f64) -> Option<Step> {
-        let only_traps =
-            self.memory.retries.into == IntoTraps::No && self.journey.planner.has_traps();
+        let only_traps = self.searches_traps() == IntoTraps::No && self.journey.planner.has_traps();
         (only_traps && !self.journey.waits_for_a_way(now)).then_some(Step::NoWay)
     }
 

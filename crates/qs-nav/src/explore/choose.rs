@@ -113,12 +113,13 @@ impl Memory {
 
     /// What the player at `at` wants on its way to `goal` that it can use from `here`: an exit
     /// before anything else, then what comes first, then what is new, then what it has used least,
-    /// then the nearest.
+    /// then the nearest. What leads into a trap it wants after the rest (NAV-6.23).
     pub(crate) fn wanted_at(
         &self,
+        planner: &Planner,
         here: PlaceId,
         at: Vec3,
-        goal: Goal,
+        (goal, into): (Goal, IntoTraps),
     ) -> Option<(EdictNumber, &Usable)> {
         let usables = &self.usables;
         let far = |thing: &Usable| {
@@ -129,13 +130,16 @@ impl Memory {
             .by_edict
             .iter()
             .filter(|(_, thing)| {
-                thing.is_wanted(goal) && thing.from(usables.reach).contains_key(&here)
+                thing.is_wanted(goal)
+                    && thing.from(usables.reach).contains_key(&here)
+                    && (into == IntoTraps::Yes || !thing.leads_into_a_trap(planner))
             })
             .min_by(|(_, a), (_, b)| {
                 let rank = |thing: &Usable| {
                     let turn = if thing.is_new() { 0 } else { thing.uses };
                     (
                         thing.what != Use::Exit,
+                        thing.leads_into_a_trap(planner),
                         !usables.comes_first(thing),
                         !thing.is_new(),
                         turn,
@@ -205,8 +209,7 @@ impl Search<'_> {
     /// 2. What comes before all else that it looks for (NAV-6.14).
     fn what_comes_first(&self) -> Option<Choice> {
         let usables = &self.memory.usables;
-        let first =
-            usables.used_from(|thing| thing.is_wanted(self.goal) && usables.comes_first(thing));
+        let first = usables.used_from(|thing| self.wants(thing) && usables.comes_first(thing));
         if first.contains(&self.here.place) {
             return Some(Choice::Here);
         }
@@ -245,7 +248,7 @@ impl Search<'_> {
     /// 3. The nearest of the places that it has not seen and the things that it has not tried.
     fn what_is_new(&self) -> Option<Choice> {
         let usables = &self.memory.usables;
-        let is_new = |thing: &Usable| thing.is_wanted(self.goal) && thing.is_new();
+        let is_new = |thing: &Usable| self.wants(thing) && thing.is_new();
         if usables.used_from(is_new).contains(&self.here.place) {
             return Some(Choice::Here);
         }
@@ -270,7 +273,7 @@ impl Search<'_> {
     ///    (NAV-6.15).
     fn thing_to_try_again(&self) -> Option<Choice> {
         let usables = &self.memory.usables;
-        let is_again = |thing: &Usable| thing.is_wanted(self.goal) && !self.leaves_out(thing);
+        let is_again = |thing: &Usable| self.wants(thing) && !self.leaves_out(thing);
         let again = usables.by_edict.values().filter(|thing| is_again(thing));
         let turns: BTreeSet<u32> = again.map(|thing| thing.uses).collect();
         turns.into_iter().find_map(|uses| {
@@ -303,6 +306,12 @@ impl Search<'_> {
 
     fn now(&self) -> f64 {
         self.scene.world.time()
+    }
+
+    /// Whether it goes to `thing` on its way to its goal, and not into a trap by it (NAV-6.23).
+    fn wants(&self, thing: &Usable) -> bool {
+        thing.is_wanted(self.goal)
+            && (self.into == IntoTraps::Yes || !thing.leads_into_a_trap(self.planner))
     }
 
     /// Whether it leaves `thing` alone, as it does with what it has set out for lately.
@@ -368,8 +377,10 @@ mod tests {
             (further, used(Tried::Again, 1, 20.0)),
             (new, used(Tried::No, 3, 30.0)),
         ]);
+        let planner = Planner::new(std::sync::Arc::from([]));
         let mut next = || {
-            let (edict, _) = memory.wanted_at(here, Vec3::ZERO, Goal::Exit).unwrap();
+            let going = (Goal::Exit, IntoTraps::No);
+            let (edict, _) = memory.wanted_at(&planner, here, Vec3::ZERO, going).unwrap();
             memory.usables.note_set_out(edict);
             memory.usables.by_edict.get_mut(&edict).unwrap().tried = Tried::Again;
             edict

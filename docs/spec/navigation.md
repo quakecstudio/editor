@@ -647,7 +647,8 @@ What each statement is about:
     (NAV-6.7).
   - It goes back to the foes by any way, and to those again that it had no way to before.
 
-  Whatever it learns on the way, as a new place or that something works, has it begin this list again.
+  Whatever it learns, as a new place or that something works, has it begin this list again once it has
+  come to the foe that it goes back to, or has no way there.
 
   A player that was sent to a point goes there through a trap when it knows no other way and need not
   wait for one (NAV-6.18). A player that only looks about does not go into one. One that stands clear

@@ -2858,6 +2858,45 @@ fn a_bot_that_was_trapped_does_not_go_back() {
     assert!(took < 12.0, "{took}");
 }
 
+// spec NAV-6.23: a bot that is trapped again remembers the second trap too, though it plays one more
+// frame before the `kill` that it asks for
+#[test]
+fn a_bot_remembers_each_trap() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let ridge = ([96.0, 192.0], 0.0);
+    let pits = [([0.0, 96.0], -200.0), ridge, ([192.0, 512.0], -200.0)];
+    let (mut world, nav, _) = played(&progs, &room(&pits));
+    let mut mind = Mind::new(ClientId::FIRST, Skill::Hard, 1).with_purpose(Purpose::Leave);
+    let put = |world: &mut World, at: Vec3| {
+        let at = QcValue::Vector([at.x(), at.y(), at.z()]);
+        let edict = ClientId::FIRST.edict();
+        world.set_field_value(&progs, edict, "origin", &at).unwrap();
+    };
+    let [near, far] = [48.0, 350.0].map(|x| Vec3::new(x, 0.0, -176.0));
+    for at in [far, near, Vec3::new(144.0, 0.0, 24.0), SHORE] {
+        put(&mut world, at);
+        assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, 8).is_none());
+    }
+    for (pit, other) in [(near, far), (far, near)] {
+        put(&mut world, pit);
+        assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, FIVE_MINUTES).is_some());
+        let _ = trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, 1);
+        mind.begins_elsewhere();
+        put(&mut world, SHORE);
+        assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, 2).is_none());
+        // It knows a way into each, and takes the one that did not trap it if there is one.
+        let level = Level {
+            map: &nav,
+            world: &world,
+            progs: &progs,
+            id: ClientId::FIRST,
+        };
+        let nearest = mind.nearest(level, SHORE, &[near, far]);
+        assert_eq!(nearest, Some(other));
+    }
+}
+
 // spec NAV-6.3: a player finds where to touch a thing under a low ceiling, which only one of the
 // heights between the floor and the ceiling is free at
 #[test]
@@ -3673,7 +3712,7 @@ impl<'a> Wanderer<'a> {
             let step = navigator.step(level, goal);
             let command = match step {
                 Step::Go(command) => command,
-                Step::NoWay if navigator.goes_into_traps() => UserCmd::default(),
+                Step::NoWay if navigator.goes_into_traps(goal) => UserCmd::default(),
                 Step::Arrived | Step::NoWay => return Some(step),
             };
             self.world.set_command(ClientId::FIRST, command);

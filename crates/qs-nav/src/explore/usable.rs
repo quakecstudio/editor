@@ -341,9 +341,12 @@ impl Usable {
     /// Whether the player knows that it sends it to a place that trapped it before (NAV-6.23).
     pub(crate) fn leads_into_a_trap(&self, planner: &Planner) -> bool {
         let mut sent = planner.moves.found().iter();
-        sent.any(|mv| {
-            mv.lands == Lands::Elsewhere && self.is_at(mv.end, TOUCHED) && planner.is_trap(mv.to)
-        })
+        self.what == Use::Enter
+            && sent.any(|mv| {
+                mv.lands == Lands::Elsewhere
+                    && self.is_at(mv.end, TOUCHED)
+                    && planner.is_trap(mv.to)
+            })
     }
 
     /// The move into it of a player that goes to `at` on `place` first, which leads where it sends

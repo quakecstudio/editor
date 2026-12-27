@@ -51,9 +51,6 @@ impl Game {
             until: Vec::new(),
             course: Course::FindExit,
         });
-        if let Some(mind) = &mut self.agent.mind {
-            mind.begins_search();
-        }
         self.with_progs(Self::steer_to_exit).map(|_| ())
     }
 

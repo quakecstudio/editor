@@ -36,9 +36,12 @@ pub(crate) struct Retries {
     stays: Option<(Vec3, f64)>,
     /// The things that it tries again so, by their edicts.
     again: BTreeSet<EdictNumber>,
-    /// Whether it goes into what trapped it before, as nothing else is left. Whatever it learns may
-    /// leave it something else (NAV-6.23).
-    pub(crate) into: IntoTraps,
+    /// Whether its search goes into what trapped it before, as nothing else is left. Whatever it
+    /// learns may leave it something else (NAV-6.23).
+    in_search: IntoTraps,
+    /// Whether it goes through that to a place that it is sent to. This holds until it begins again,
+    /// so that what it learns on the way does not end the way.
+    to_place: IntoTraps,
 }
 
 impl Retries {
@@ -57,14 +60,33 @@ impl Retries {
     /// The player has seen a place that it had not.
     pub(crate) const fn note_new_place(&mut self) {
         self.at_a_loss_since = None;
-        self.into = IntoTraps::No;
+        self.in_search = IntoTraps::No;
+    }
+
+    /// Whether the player goes into what trapped it before, as it goes to `goal` (NAV-6.23).
+    pub(crate) const fn enters_traps(&self, goal: Goal) -> IntoTraps {
+        match goal {
+            Goal::Exit | Goal::Everywhere => self.in_search,
+            Goal::Place(_) | Goal::Anywhere => self.to_place,
+        }
+    }
+
+    /// The player goes into what trapped it before from now on, as it goes to `goal`. One whose
+    /// search does so goes through it to a foe too.
+    pub(crate) const fn note_into_traps(&mut self, goal: Goal) {
+        self.to_place = IntoTraps::Yes;
+        match goal {
+            Goal::Exit | Goal::Everywhere => self.in_search = IntoTraps::Yes,
+            Goal::Place(_) | Goal::Anywhere => {}
+        }
     }
 
     /// The player has died: it is somewhere else, and does not go back to what it tried again where
     /// it was trapped, as it would be trapped once more.
     pub(crate) fn note_death(&mut self, usables: &mut Usables) {
         self.at_a_loss_since = None;
-        self.into = IntoTraps::No;
+        self.in_search = IntoTraps::No;
+        self.to_place = IntoTraps::No;
         self.stays = None;
         for edict in std::mem::take(&mut self.again) {
             if let Some(thing) = usables.by_edict.get_mut(&edict) {
@@ -209,6 +231,27 @@ mod tests {
         (thing.tried, thing.has_worked) = (Tried::Yes, has_worked);
         let usables = Usables::seen([(EdictNumber::new(7), thing)]);
         (Retries::default(), usables)
+    }
+
+    // spec NAV-6.23: what a player learns ends its search in traps, and not its way through one to a
+    // place, which only a new beginning does
+    #[test]
+    fn what_is_learnt_ends_only_the_search_in_traps() {
+        let mut retries = Retries::default();
+        let into = |retries: &Retries| {
+            [Goal::Exit, Goal::Place(Vec3::ZERO)].map(|goal| retries.enters_traps(goal))
+        };
+        retries.note_into_traps(Goal::Place(Vec3::ZERO));
+        assert_eq!(into(&retries), [IntoTraps::No, IntoTraps::Yes]);
+        retries.note_into_traps(Goal::Exit);
+        assert_eq!(into(&retries), [IntoTraps::Yes; 2]);
+        for learns in [Retries::note_news, Retries::note_new_place] {
+            retries.note_into_traps(Goal::Exit);
+            learns(&mut retries);
+            assert_eq!(into(&retries), [IntoTraps::No, IntoTraps::Yes]);
+        }
+        retries.note_death(&mut Usables::default());
+        assert_eq!(into(&retries), [IntoTraps::No; 2]);
     }
 
     // spec NAV-6.7: a player that has been in one spot for 30 seconds gives up on a floor that is

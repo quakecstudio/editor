@@ -103,7 +103,12 @@ impl Navigator {
     /// is nothing. One that sends it elsewhere it comes to rest by first (NAV-6.16).
     pub(super) fn begin_to_use(&mut self, frame: &Frame<'_>, here: Position) -> Option<Step> {
         let &Frame { level, me, .. } = frame;
-        let (edict, thing) = self.memory.wanted_at(here.place, me.at, frame.goal)?;
+        let (edict, thing) = self.memory.wanted_at(
+            &self.journey.planner,
+            here.place,
+            me.at,
+            (frame.goal, self.memory.retries.enters_traps(frame.goal)),
+        )?;
         let now = level.world.time();
         let from = thing.from(self.memory.usables.reach);
         let at = from.get(&here.place).copied().unwrap_or(me.at);
