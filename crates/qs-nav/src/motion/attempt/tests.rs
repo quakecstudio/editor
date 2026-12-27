@@ -16,8 +16,8 @@ use qs_units::Vec3;
 
 use super::{Attempt, Footing, JUMP, Player};
 use crate::areas::tests::{areas, cuboid, slab};
+use crate::motion::player::EACH_FRAME;
 use crate::moves::{Move, Travel};
-use crate::player::EACH_FRAME;
 
 /// A move of `travel` east from the start, up by `rise`, in a level that has such floors.
 fn east(travel: Travel, rise: f32) -> Move {

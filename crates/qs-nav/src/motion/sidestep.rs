@@ -9,8 +9,8 @@
 use qs_sim::UserCmd;
 use qs_units::Vec3;
 
-use crate::attempt::RUN;
-use crate::player::Player;
+use crate::motion::attempt::RUN;
+use crate::motion::player::Player;
 
 /// Under this speed along its way a player is held up.
 const HELD_UP: f32 = 40.0;
@@ -112,7 +112,7 @@ mod tests {
     use qs_sim::Motion;
 
     use super::*;
-    use crate::player::EACH_FRAME;
+    use crate::motion::player::EACH_FRAME;
 
     /// The ways that a player on the ground at each of `speeds` along east is turned to, in
     /// degrees.

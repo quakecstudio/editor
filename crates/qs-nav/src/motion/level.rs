@@ -5,17 +5,17 @@
 use qc_progs::Progs;
 use qs_sim::{ClientId, World};
 
-use crate::areas::Areas;
-use crate::edicts::Edicts;
-use crate::player::Player;
-use crate::scene::Scene;
-use crate::stops::MovingThings;
+use crate::motion::player::Player;
+use crate::moves::level_map::LevelMap;
+use crate::moving::edicts::Edicts;
+use crate::moving::rests::MovingThings;
+use crate::moving::scene::Scene;
 
 /// The level that a player is in, as the game has it at one moment.
 #[derive(Clone, Copy)]
 pub struct Level<'a> {
-    /// The areas it is cut into.
-    pub areas: &'a Areas,
+    /// Its areas and the moves between them.
+    pub map: &'a LevelMap,
     /// The game that runs it.
     pub world: &'a World,
     /// The game's progs.
@@ -34,7 +34,7 @@ impl<'a> Level<'a> {
     /// The game with what a player knows of its things.
     pub(crate) fn scene(self, things: &'a MovingThings) -> Scene<'a> {
         Scene {
-            areas: self.areas,
+            areas: &self.map.areas,
             things,
             world: self.world,
             progs: self.progs,

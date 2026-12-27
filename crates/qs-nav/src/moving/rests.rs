@@ -11,16 +11,17 @@
 use std::collections::BTreeSet;
 
 use qc_progs::Progs;
-use qs_sim::{EdictNumber, Motion, QcValue, World};
+use qs_sim::{EdictNumber, QcValue, World};
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
+use crate::areas::floor::Floor;
 use crate::areas::{Areas, PlaceId, Shape};
-use crate::edicts::Edicts;
-use crate::floor::Floor;
-use crate::ground::{Ground, NEAR, TOUCHES};
-use crate::moves::{Lands, Move, Proposed, Travel};
-use crate::scene::ON_WAY;
+use crate::moving::edicts::Edicts;
+use crate::moving::ground::{Ground, TOUCHES};
 
+/// How far across from a thing the floors lie that moves lead on to it from: a running jump's
+/// length.
+pub(crate) const NEAR: f64 = 300.0;
 /// `SOLID_BSP`.
 pub(crate) const SOLID_BSP: f32 = 4.0;
 /// How near a rest a thing's origin is for it to be there, in units.
@@ -42,7 +43,7 @@ pub(crate) struct Stop {
     /// A point of each where a player fits, near its middle.
     stands: Vec<Vec3>,
     /// The number of each among all that its model has.
-    numbers: Vec<usize>,
+    pub(crate) numbers: Vec<usize>,
     /// Where a player gets on those of its floors that it swims over, each with the place there.
     wet: Vec<(PlaceId, Vec3)>,
     bounds: DBounds,
@@ -75,30 +76,6 @@ impl Stop {
         (self.first..)
             .map_while(PlaceId::numbered)
             .zip(self.stands.iter().copied())
-    }
-
-    /// Where a player gets on it as it goes from this rest, at which no player stands on it, to
-    /// `to`: the first point of the way of each floor where one is at a place, each with where it
-    /// gets off (NAV-5.10).
-    fn boards_on_way<'a>(
-        &'a self,
-        areas: &'a Areas,
-        to: &'a Self,
-    ) -> impl Iterator<Item = ((PlaceId, Vec3), (PlaceId, Vec3))> + 'a {
-        let dry = to.numbers.iter().copied().zip(to.stands());
-        dry.filter(|(n, _)| !self.numbers.contains(n))
-            .filter_map(move |(_, (place, end))| {
-                let way = to.origin - self.origin;
-                let step = way * (ON_WAY / way.length());
-                let ways = std::iter::successors(Some(end - way), |&at| Some(at + step));
-                let on_way = ways
-                    .take_while(|&at| (end - at).dot(way) > 0.0)
-                    .find_map(|at| {
-                        areas.at(at)?;
-                        Some((areas.place_at(at)?, at))
-                    });
-                Some((on_way?, (place, end)))
-            })
     }
 
     /// Whether the thing is at this rest now, and does not move.
@@ -137,6 +114,17 @@ pub(crate) enum Comes {
     Left,
     /// It was seen to come there from elsewhere.
     Back,
+}
+
+/// What a look has shown for the first time, each rest by its position in
+/// [`MovingThings::stops`] (NAV-5.4). A rest with no floors has the same first place as the next, so
+/// that does not name it.
+#[derive(Clone, Debug)]
+pub(crate) struct News {
+    /// A rest of a thing.
+    pub(crate) stop: Option<usize>,
+    /// Rests of two things, seen at them together.
+    pub(crate) met: Vec<[usize; 2]>,
 }
 
 /// The things of a level that move, as a player has seen them at rest (NAV-5.2).
@@ -223,20 +211,12 @@ impl MovingThings {
         )
     }
 
-    /// Looks where the things of `world` are, and gives the moves that come of each that is at a
-    /// rest for the first time (NAV-5.2 to NAV-5.4), `None` when there is none.
-    pub(crate) fn look(
-        &mut self,
-        areas: &Areas,
-        world: &World,
-        progs: &Progs<'_>,
-        motion: &Motion,
-    ) -> Option<Vec<Move>> {
-        let mut found = Proposed::default();
+    /// Looks where the things of `world` are (NAV-5.2), `None` when nothing is new.
+    pub(crate) fn look(&mut self, areas: &Areas, world: &World, progs: &Progs<'_>) -> Option<News> {
         let edicts = Edicts::of(world, progs);
         self.edicts.clear();
         // One new rest at a time, as finding the moves of each takes a while.
-        let mut is_new = true;
+        let mut new = None;
         // Those that have come to rest since the last look.
         let mut come = Vec::new();
         for entity in world.entities() {
@@ -266,46 +246,38 @@ impl MovingThings {
                 }
                 stop.was_there = is_at_rest;
             }
-            if !is_new || is_known || self.known(edict) >= MOST_RESTS || moves {
+            if new.is_some() || is_known || self.known(edict) >= MOST_RESTS || moves {
                 continue;
             }
-            is_new = false;
             let stop = self.seen(areas, shape, edict, model, entity.origin);
-            self.propose(areas, motion, &stop, &mut found);
+            new = Some(self.stops.len());
             come.push(stop.first);
             self.stops.push(stop);
         }
-        let has_met = self.meet(areas, motion, &come, &mut found);
-        (!is_new || has_met).then(|| found.into_moves())
+        let met = self.meet(&come);
+        (new.is_some() || !met.is_empty()).then_some(News { stop: new, met })
     }
 
-    /// Proposes the moves between each of the rests `come`, by their first places, which a thing
-    /// has just come to, and those of other things near it that are at rest now, once for each two
-    /// (NAV-5.4). Says whether there were any two.
-    fn meet(
-        &mut self,
-        areas: &Areas,
-        motion: &Motion,
-        come: &[usize],
-        found: &mut Proposed,
-    ) -> bool {
-        let mut has_met = false;
+    /// Each of the rests `come`, by their first places, which a thing has just come to, with each of
+    /// those of other things near it that are at rest now, once for each two (NAV-5.4).
+    fn meet(&mut self, come: &[usize]) -> Vec<[usize; 2]> {
+        let mut met = Vec::new();
         // One thing may lead to another, as the parts of a stair that rises do.
-        let has_come = |stop: &&Stop| !stop.floors.is_empty() && come.contains(&stop.first);
-        for stop in self.stops.iter().filter(has_come) {
-            for other in self.stops.iter().filter(|other| other.was_there) {
+        let has_come = |stop: &Stop| !stop.floors.is_empty() && come.contains(&stop.first);
+        let stops = || self.stops.iter().enumerate();
+        for (n, stop) in stops().filter(|(_, stop)| has_come(stop)) {
+            for (m, other) in stops().filter(|(_, other)| other.was_there) {
                 let mut near = other.floors.iter().flat_map(|floor| &floor.corners);
                 let two = (stop.first.min(other.first), stop.first.max(other.first));
                 if other.edict != stop.edict
                     && near.any(|&corner| stop.is_by(corner, NEAR))
                     && self.met.insert(two)
                 {
-                    has_met = true;
-                    Ground::new(areas, vec![stop, other]).moves_between(stop, other, motion, found);
+                    met.push([n, m]);
                 }
             }
         }
-        has_met
+        met
     }
 
     /// The thing `edict` at a rest of its own, whose floors are the next places.
@@ -361,44 +333,6 @@ impl MovingThings {
             numbers,
             wet,
             was_there: true,
-        }
-    }
-
-    /// Proposes the moves on to `rest` and off it, as the world's are proposed, and the rides from
-    /// it and to it.
-    fn propose(&self, areas: &Areas, motion: &Motion, stop: &Stop, found: &mut Proposed) {
-        let alone = Ground::new(areas, vec![stop]);
-        let mut by = Proposed::default();
-        alone.moves_by(stop, motion, &mut by);
-        let by = by.into_moves();
-        alone.jumps_off(stop, &by, found);
-        for mv in by {
-            found.add(mv);
-        }
-        for other in self.stops.iter().filter(|other| other.edict == stop.edict) {
-            let mut rides = |(from, start), (to, end)| {
-                found.add(Move {
-                    from,
-                    to,
-                    travel: Travel::Ride,
-                    start,
-                    end,
-                    edge: 0.0,
-                    lands: Lands::AtEnd,
-                });
-            };
-            for (here, n) in stop.stands().zip(&stop.numbers) {
-                let at = other.numbers.iter().position(|number| number == n);
-                if let Some(there) = at.and_then(|at| other.stands().nth(at)) {
-                    rides(here, there);
-                    rides(there, here);
-                }
-            }
-            for (from, to) in [(stop, other), (other, stop)] {
-                for (on_way, there) in from.boards_on_way(areas, to) {
-                    rides(on_way, there);
-                }
-            }
         }
     }
 }

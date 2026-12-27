@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::areas::PlaceId;
-use crate::links::Links;
 use crate::moves::Move;
+use crate::moves::links::Links;
 
 /// A move among those that a player goes by, by its number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

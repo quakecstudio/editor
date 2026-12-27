@@ -17,7 +17,7 @@ use qs_sim::collision::HullSet;
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use super::{Areas, CONTENTS_SOLID, Floor, NavError, PlaceId};
-use crate::ground::{Ground, UNDER};
+use crate::moving::ground::{Ground, UNDER};
 
 /// Half a room's length and width, its height, and how thick its walls are.
 const LONG: f64 = 256.0;

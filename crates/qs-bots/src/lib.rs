@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 
 use qc_progs::Progs;
 use qs_bsp::Bsp;
-use qs_nav::{Areas, Level, NavError};
+use qs_nav::{Areas, Level, LevelMap, NavError};
 use qs_sim::scenario::Driver;
 use qs_sim::{Body, BotChange, ClientId, Skill, SlotKind, UserCmd, World, WorldError};
 
@@ -68,7 +68,7 @@ impl core::error::Error for BotError {}
 #[derive(Debug)]
 pub struct Bots {
     minds: BTreeMap<ClientId, Mind>,
-    areas: Option<Areas>,
+    map: Option<LevelMap>,
     weapons: Weapons,
     seed: u64,
 }
@@ -82,7 +82,7 @@ impl Default for Bots {
     fn default() -> Self {
         Self {
             minds: BTreeMap::new(),
-            areas: None,
+            map: None,
             weapons: Weapons::id(),
             seed: DEFAULT_SEED,
         }
@@ -119,7 +119,7 @@ impl Bots {
     /// (BOT-7.2).
     pub fn enter_level(&mut self, bsp: &Bsp<'_>) -> Result<(), BotError> {
         self.leave_level();
-        self.areas = Some(Areas::of(bsp).map_err(BotError::Areas)?);
+        self.map = Some(LevelMap::of(bsp).map_err(BotError::Areas)?);
         Ok(())
     }
 
@@ -129,13 +129,22 @@ impl Bots {
         for mind in self.minds.values_mut() {
             mind.enters_level();
         }
-        self.areas = None;
+        self.map = None;
     }
 
     /// The areas of the level that they are in, `None` in none.
     #[must_use]
     pub const fn areas(&self) -> Option<&Areas> {
-        self.areas.as_ref()
+        match &self.map {
+            Some(map) => Some(&map.areas),
+            None => None,
+        }
+    }
+
+    /// The map of the level that they are in, by which a player finds its way, `None` in none.
+    #[must_use]
+    pub const fn map(&self) -> Option<&LevelMap> {
+        self.map.as_ref()
     }
 
     /// The skill of the bot in slot `id`, `None` for a slot with no mind.
@@ -203,7 +212,7 @@ impl Bots {
             return Ok(());
         }
         let frame = Frame {
-            areas: self.areas.as_ref(),
+            map: self.map.as_ref(),
             weapons: &self.weapons,
             bodies: world.bodies(progs),
             mode: Mode::of(world),
@@ -231,7 +240,7 @@ impl Bots {
         frametime: f64,
     ) -> Result<Option<UserCmd>, WorldError> {
         let frame = Frame {
-            areas: self.areas.as_ref(),
+            map: self.map.as_ref(),
             weapons: &self.weapons,
             bodies: world.bodies(progs),
             mode: Mode::of(world),
@@ -243,7 +252,7 @@ impl Bots {
 
 /// What the minds of a level's players share in a server frame.
 struct Frame<'a> {
-    areas: Option<&'a Areas>,
+    map: Option<&'a LevelMap>,
     weapons: &'a Weapons,
     bodies: Vec<Body>,
     mode: Mode,
@@ -275,8 +284,8 @@ impl Frame<'_> {
             time: world.time(),
             frametime: self.frametime,
         };
-        let level = self.areas.map(|areas| Level {
-            areas,
+        let level = self.map.map(|map| Level {
+            map,
             world,
             progs,
             id,

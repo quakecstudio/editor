@@ -11,15 +11,16 @@ use std::collections::BTreeMap;
 use qs_sim::{EdictNumber, UserCmd};
 use qs_units::{Bounds, Vec3};
 
-use crate::areas::{Areas, PlaceId};
-use crate::attempt::RUN;
-use crate::ground::{TOUCHES, UNDER};
-use crate::journey::{Choice, Journey, LevelEnd, Position, Risk, Step};
-use crate::level::Level;
-use crate::memory::{COMES_BACK, LastUse, Memory};
-use crate::player::Player;
-use crate::scene::Scene;
-use crate::things::{Entry, Reach, Tried, Use};
+use crate::areas::PlaceId;
+use crate::explore::memory::{COMES_BACK, LastUse, Memory};
+use crate::explore::usable::{Entry, Reach, Tried, Use};
+use crate::motion::attempt::RUN;
+use crate::motion::level::Level;
+use crate::motion::player::Player;
+use crate::moves::level_map::LevelMap;
+use crate::moving::ground::{TOUCHES, UNDER};
+use crate::moving::scene::Scene;
+use crate::route::journey::{Choice, Journey, LevelEnd, Position, Risk, Step};
 
 /// How long, in seconds, it waits at most for a thing that it has set going to come to rest.
 const GOES_IN: f64 = 1.0;
@@ -82,11 +83,11 @@ impl core::fmt::Debug for Navigator {
 }
 
 impl Navigator {
-    /// A player that has just come into the level `areas`, in a game that moves it as `me` has it.
+    /// A player that has just come into the level of `map`, in a game that moves it as `me` has it.
     #[must_use]
-    pub fn new(areas: &Areas, me: &Player) -> Self {
+    pub fn new(map: &LevelMap, me: &Player) -> Self {
         Self {
-            journey: Journey::new(areas.moves_for(&me.motion)),
+            journey: Journey::new(map.moves_for(&me.motion)),
             memory: Memory::default(),
             using: None,
             last: 0.0,
@@ -258,7 +259,7 @@ impl Navigator {
         {
             return match self.journey.over_floor(&level, &me, to) {
                 // It looks for what lets it by next.
-                Step::NoWay => Step::Go(me.stops(level.areas)),
+                Step::NoWay => Step::Go(me.stops(&level.map.areas)),
                 step => step,
             };
         }
@@ -274,7 +275,7 @@ impl Navigator {
                     if let Some(thing) = self.memory.things.get_mut(&edict) {
                         thing.braked += (now - last).min(LONGEST_FRAME);
                     }
-                    return Step::Go(me.stops(level.areas));
+                    return Step::Go(me.stops(&level.map.areas));
                 }
                 if !(thing.has_worked && self.journey.enters(&level, &entered)) {
                     self.journey.finds_out(&level, entered);
@@ -318,7 +319,7 @@ impl Navigator {
         match goal {
             Goal::Exit | Goal::Everywhere => {}
             // It has seen what there is, and may only have to wait for a door or a lift.
-            Goal::Place(_) if self.waits(now) => return Step::Go(me.stops(level.areas)),
+            Goal::Place(_) if self.waits(now) => return Step::Go(me.stops(&level.map.areas)),
             Goal::Place(_) | Goal::Anywhere => return Step::NoWay,
         }
         let scene = level.scene(self.journey.things());
@@ -426,7 +427,7 @@ impl Navigator {
             let entered = &self.memory.entered;
             let is_wanted = |to| goes_on && !entered.contains(&to);
             let Some(finding) = self.journey.found_out(level, is_wanted) else {
-                return Some(me.stops(level.areas));
+                return Some(me.stops(&level.map.areas));
             };
             let here = level.scene(self.journey.things()).place_at(me.at);
             let thing = self.memory.things.get_mut(&edict);
@@ -434,7 +435,7 @@ impl Navigator {
                 let entry = thing.entry(finding);
                 if entry == Entry::Waits && !is_over {
                     self.journey.finds_out(level, thing.entered(here, using.at));
-                    return Some(me.stops(level.areas));
+                    return Some(me.stops(&level.map.areas));
                 }
                 if entry != Entry::GoesIn {
                     self.journey.stays();
@@ -453,7 +454,7 @@ impl Navigator {
                     set_off: Some(set_off),
                     ..using
                 });
-                return Some(me.stops(level.areas));
+                return Some(me.stops(&level.map.areas));
             }
         }
         let moves = is_moving || using.set_off.is_some();
@@ -510,7 +511,7 @@ impl Navigator {
         }
         // First to where it is touched from, then straight at it: its middle may be far along it.
         if using.what == Use::Shoot {
-            return Some(me.stops(level.areas));
+            return Some(me.stops(&level.map.areas));
         }
         let middle = thing.bounds.mins().midpoint(thing.bounds.maxs());
         let there = (using.at - me.at).with_z(0.0);
@@ -518,7 +519,7 @@ impl Navigator {
         let (toward, far) = at_it.normalize();
         let aside = (there - toward * there.dot(toward)).length();
         // Against the wall beside a thing that is flush with it, the wall stops the player.
-        let is_before = |at: Vec3| level.areas.is_open_into(thing.bounds, at);
+        let is_before = |at: Vec3| level.map.areas.is_open_into(thing.bounds, at);
         let is_blocked = using.what == Use::Press && !is_before(me.at) && is_before(using.at);
         let way = if !is_beside || aside >= ASIDE || is_blocked {
             there

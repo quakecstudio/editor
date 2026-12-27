@@ -449,7 +449,7 @@ impl Mind {
     /// What it knows of `level`, which is nothing before its first move there; `None` with no
     /// player in its slot. Its caller puts it back.
     fn takes_navigator(&mut self, level: Level<'_>) -> Option<Navigator> {
-        let begins = || Some(Navigator::new(level.areas, &level.player()?));
+        let begins = || Some(Navigator::new(level.map, &level.player()?));
         self.navigator.take().or_else(begins)
     }
 

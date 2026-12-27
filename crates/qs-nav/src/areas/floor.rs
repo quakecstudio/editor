@@ -5,14 +5,23 @@
 //!
 //! Implements NAV-1.3 and NAV-2.2.
 
+#[cfg(test)]
+mod tests;
+
 use qs_units::{Axis, DVec3};
 
-use crate::areas::{AreaId, EDGE, ON_PLANE};
+use crate::areas::{AreaId, Areas, EDGE, ON_PLANE};
 
 /// How far apart the points of an edge that a move is proposed from are.
 const EDGE_STEP: f64 = 48.0;
 /// The most points of one edge.
 const EDGE_POINTS: u32 = 8;
+/// The length of the parts of an edge of a thing that are looked at for whether a player fits
+/// there, and the most of them.
+const PART: f64 = 4.0;
+const MOST_PARTS: u32 = 256;
+/// How far back from an edge a move starts, the farthest first that is over the same floor.
+pub(crate) const BACK: [f64; 3] = [12.0, 4.0, 1.0];
 /// The middle of a part of an edge.
 const HALF: f64 = 0.5;
 /// The shortest edge that a move is proposed over.
@@ -150,4 +159,56 @@ fn points_of(length: f64) -> u32 {
         .rev()
         .find(|&points| f64::from(points) * EDGE_STEP <= length)
         .unwrap_or(1)
+}
+
+/// How many parts no longer than `part` an edge `length` long has, at most [`MOST_PARTS`].
+fn points_every(length: f64, part: f64) -> u32 {
+    (1..MOST_PARTS)
+        .find(|&parts| f64::from(parts) * part >= length)
+        .unwrap_or(MOST_PARTS)
+}
+
+impl Areas {
+    /// The points of the edges of `floor`, the top of a thing, along the parts where a player fits:
+    /// a thing may be in an opening narrower than itself (NAV-5.4).
+    pub(crate) fn edges_of(&self, floor: &Floor) -> Vec<Edge> {
+        let middle = floor.middle();
+        floor.edges_along(|a, b| {
+            let (_, length) = (b - a).normalize();
+            let count = points_every(length, PART);
+            let share = |n: u32| f64::from(n) / f64::from(count);
+            let mut parts: Vec<(f64, f64)> = Vec::new();
+            for n in 0..count {
+                let (from, to) = (share(n), share(n.saturating_add(1)));
+                let edge = a + (b - a) * from.midpoint(to);
+                let (inward, _) = (middle - edge).with(Axis::Z, 0.0).normalize();
+                let over = edge + inward + DVec3::new(0.0, 0.0, 1.0);
+                if self.at(over.to_f32()).is_none() {
+                    continue;
+                }
+                match parts.last_mut() {
+                    Some(last) if last.1 >= from => last.1 = to,
+                    Some(_) | None => parts.push((from, to)),
+                }
+            }
+            parts
+        })
+    }
+
+    /// The point of `floor`, the top of a thing, nearest its middle where a player fits, `None`
+    /// when it fits nowhere on it (NAV-5.2).
+    pub(crate) fn stands_on(&self, floor: &Floor) -> Option<DVec3> {
+        let middle = floor.middle();
+        let edges = self.edges_of(floor).into_iter();
+        let by_edges = edges.flat_map(|edge| BACK.map(|back| edge.at - edge.out * back));
+        floor
+            .insides()
+            .into_iter()
+            .chain(by_edges)
+            .filter(|point| {
+                self.at((*point + DVec3::new(0.0, 0.0, 1.0)).to_f32())
+                    .is_some()
+            })
+            .min_by(|a, b| (*a - middle).length().total_cmp(&(*b - middle).length()))
+    }
 }

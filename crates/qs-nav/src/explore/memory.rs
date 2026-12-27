@@ -11,17 +11,16 @@ use qs_sim::{Body, EdictNumber, Motion, World};
 use qs_units::Vec3;
 
 use crate::areas::PlaceId;
-use crate::attempt::RUN;
-use crate::failures::Hindrance;
-use crate::ground::{Ground, TOUCHES};
-use crate::journey::{Choice, Journey, LOOKS, Position, Risk};
-use crate::level::Level;
+use crate::explore::navigator::Goal;
+use crate::explore::usable::{Reach, Tried, Usable, Use};
+use crate::motion::attempt::RUN;
+use crate::motion::level::Level;
+use crate::motion::player::Player;
 use crate::moves::Move;
-use crate::navigator::Goal;
-use crate::player::Player;
-use crate::scene::Scene;
-use crate::stops::{Comes, MovingThings};
-use crate::things::{Reach, Tried, Usable, Use};
+use crate::moving::ground::{Ground, TOUCHES};
+use crate::moving::rests::{Comes, MovingThings};
+use crate::moving::scene::{Hindrance, SQUARE, Scene};
+use crate::route::journey::{Choice, Journey, LOOKS, Position, Risk};
 
 /// The most places a look is cast at.
 const CASTS: usize = 256;
@@ -32,8 +31,6 @@ const TOUCHED: f32 = 15.0;
 /// How far under a thing's box a player's origin is as it strikes it from beside it: the 64 units
 /// that `W_FireAxe` reaches, less what the thing is off to the side, from 16 over the origin.
 const STRIKES: f32 = 60.0;
-/// The side of the squares that a player goes over a level by.
-pub(crate) const SQUARE: f32 = 64.0;
 /// How long, in seconds, after a player has used a thing another that sets off is moved by it: a
 /// button does what it does once it is in, and what it fires may have a `delay`, in id's levels
 /// mostly of 1 to 3.
@@ -820,7 +817,7 @@ impl Memory {
         }
         self.looks = level.world.time() + LOOKS;
         if me.swims {
-            for place in level.areas.waters_round(me.at) {
+            for place in level.map.areas.waters_round(me.at) {
                 if self.seen.contains(&place) && !self.swum_last.contains(&place) {
                     self.entered.insert(place);
                     self.swum_by.extend(self.left.remove_entry(&place));
@@ -846,7 +843,7 @@ impl Memory {
         self.keeps_off_exits(&me.motion);
         for (&edict, thing) in &mut self.things {
             if matches!(thing.what, Use::Exit | Use::Press | Use::Take | Use::Enter) {
-                thing.touched_on(level.areas, things, edict);
+                thing.touched_on(&level.map.areas, things, edict);
             }
         }
         let dry = things
@@ -912,7 +909,7 @@ impl Memory {
     /// Looks at the next of the places that the player has not seen.
     fn look_at_places(&mut self, level: &Level<'_>, things: &MovingThings, looking: &mut Eye<'_>) {
         let scene = level.scene(things);
-        let count = things.end(level.areas);
+        let count = things.end(&level.map.areas);
         let mut casts = 0..CASTS;
         for _ in 0..count {
             let n = self.next;

@@ -13,12 +13,12 @@ use qs_sim::{ClientId, STEP_HEIGHT, UserCmd};
 use qs_units::Vec3;
 
 use crate::areas::PlaceId;
-use crate::leaps::DROP;
+use crate::motion::player::{AirSteering, Player, SAME_SPEED};
+use crate::motion::sidestep::Sidestep;
+use crate::motion::trial::{Outcome, Trial};
+use crate::moves::leaps::DROP;
 use crate::moves::{Lands, Move, Travel};
-use crate::player::{AirSteering, Player, SAME_SPEED};
-use crate::scene::Scene;
-use crate::sidestep::Sidestep;
-use crate::trial::{Outcome, Trial};
+use crate::moving::scene::Scene;
 
 /// The speed a player asks for, more than any game lets it run at.
 pub(crate) const RUN: f32 = 400.0;

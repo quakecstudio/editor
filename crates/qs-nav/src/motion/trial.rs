@@ -9,11 +9,11 @@ use qc_progs::Progs;
 use qs_sim::{ClientId, EdictNumber, HostCommand, QcValue, World};
 use qs_units::Vec3;
 
-use crate::attempt::{Attempt, RUN};
-use crate::edicts::Edicts;
+use crate::motion::attempt::{Attempt, RUN};
+use crate::motion::player::{FRAMES_A_SECOND, Player, SAME_SPEED};
 use crate::moves::{Lands, Move, Travel};
-use crate::player::{FRAMES_A_SECOND, Player, SAME_SPEED};
-use crate::scene::Scene;
+use crate::moving::edicts::Edicts;
+use crate::moving::scene::Scene;
 
 /// The most frames of a trial besides those of a run to its end: over two seconds.
 const FRAMES: u16 = 160;

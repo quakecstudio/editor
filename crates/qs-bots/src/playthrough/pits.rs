@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use qs_nav::{Areas, Harm, Links, Move, MovingThings, Outcome, PlaceId, Scene};
+use qs_nav::{Areas, Harm, LevelMap, Links, Move, MovingThings, Outcome, PlaceId, Scene};
 use qs_sim::{STEP_HEIGHT, World};
 use qs_units::Vec3;
 
@@ -56,7 +56,7 @@ enum LeadIn {
 
 /// The places that moves lead to from a player's way through a level, with those that lead back.
 pub(super) struct Pits<'a> {
-    pub(super) areas: &'a Areas,
+    pub(super) map: &'a LevelMap,
     moves: Arc<[Move]>,
     on: Links,
     back: Links,
@@ -74,9 +74,10 @@ pub(super) struct Pits<'a> {
 
 impl<'a> Pits<'a> {
     /// Those beside the way of `run`, by the moves that its player makes.
-    pub(super) fn beside(play: &Play<'_>, run: &Run, areas: &'a Areas) -> Self {
+    pub(super) fn beside(play: &Play<'_>, run: &Run, map: &'a LevelMap) -> Self {
         let me = play.player(&run.world);
-        let moves = areas.moves_for(&me.map_or_else(|| run.world.motion(), |me| me.motion));
+        let areas = &map.areas;
+        let moves = map.moves_for(&me.map_or_else(|| run.world.motion(), |me| me.motion));
         let (mut on, mut back, mut pool) = <(Links, Links, Links)>::default();
         for mv in moves.iter() {
             // No move leads on out of lava, as a player dies there.
@@ -93,7 +94,7 @@ impl<'a> Pits<'a> {
             }
         }
         Self {
-            areas,
+            map,
             reached: on.all_along(run.way.clone()),
             safe: back_to(areas, &back, run.way.clone()),
             way: run.way.clone(),
@@ -119,13 +120,13 @@ impl<'a> Pits<'a> {
         world: &World,
         dangers: &mut Dangers,
     ) -> Result<Seen, PlayError> {
-        let middles: BTreeMap<PlaceId, Vec3> = self.areas.middles().collect();
+        let middles: BTreeMap<PlaceId, Vec3> = self.map.areas.middles().collect();
         let is_beside = |place: &PlaceId| !self.safe.contains(place) && !self.way.contains(place);
         let reached = self.reached.iter().copied();
         let mut left: BTreeSet<PlaceId> = reached.filter(is_beside).collect();
         // A player that died in a place on the way has said nothing of the pits beside it.
         let known = dangers.traps.iter();
-        let known = known.filter_map(|&at| self.areas.place_at(at));
+        let known = known.filter_map(|&at| self.map.areas.place_at(at));
         for place in known.filter(is_beside) {
             self.leaves_out(&mut left, &self.pit_of(place));
         }
@@ -160,7 +161,7 @@ impl<'a> Pits<'a> {
             match self.tries(play, world, place, at)? {
                 Tried::GotOut(mut been) => {
                     been.insert(place);
-                    self.safe.extend(back_to(self.areas, &self.back, been));
+                    self.safe.extend(back_to(&self.map.areas, &self.back, been));
                     left.retain(|place| !self.safe.contains(place));
                 }
                 Tried::Trapped => match self.lead_in(play, world, place, &pit) {
@@ -279,7 +280,7 @@ impl<'a> Pits<'a> {
         let me = play.player(world)?;
         // Hexen II has a player's origin at its feet (NAV-3.1).
         let raised = standing(&me).z() - me.origin.z();
-        let others = self.areas.points_over(place, APART);
+        let others = self.map.areas.points_over(place, APART);
         let mut points = core::iter::once(at).chain(others);
         points.find_map(|point| {
             let origin = point.with_z(point.z() - raised);
@@ -300,14 +301,14 @@ impl<'a> Pits<'a> {
         let on = self.on.all_along(BTreeSet::from([place]));
         let things = MovingThings::default();
         let scene = Scene {
-            areas: self.areas,
+            areas: &self.map.areas,
             things: &things,
             world,
             progs: play.progs,
         };
         let is_in = |mv: &&Move| {
             self.is_reached(mv.from)
-                && self.areas.harm(mv.from) != Harm::Kills
+                && self.map.areas.harm(mv.from) != Harm::Kills
                 && !pit.contains(&mv.from)
                 && on.contains(&mv.to)
         };

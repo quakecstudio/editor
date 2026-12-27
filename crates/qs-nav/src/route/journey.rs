@@ -13,22 +13,23 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 use std::time::Duration;
 
-use qs_sim::{EdictNumber, STEP_HEIGHT, UserCmd, World};
+use qs_sim::{EdictNumber, Motion, STEP_HEIGHT, UserCmd, World};
 use qs_units::Vec3;
 
 use crate::areas::PlaceId;
-use crate::attempt::{Attempt, RUN, SLIDES_OFF};
-use crate::failures::{Blocked, Failures, KEPT_OUT, Stopped, TRIES};
-use crate::goals::{Goals, Pursuit};
-use crate::known_moves::{KnownMoves, MoveId};
-use crate::level::Level;
-use crate::moves::{Lands, Move, Travel, running};
-use crate::player::{AirSteering, Player};
-use crate::scene::Scene;
-use crate::sidestep::Sidestep;
-use crate::stops::{AT_REST, MovingThings};
-use crate::trial::{Outcome, Trial};
-use crate::water::Harm;
+use crate::areas::water::Harm;
+use crate::motion::attempt::{Attempt, RUN, SLIDES_OFF};
+use crate::motion::level::Level;
+use crate::motion::player::{AirSteering, Player};
+use crate::motion::sidestep::Sidestep;
+use crate::motion::trial::{Outcome, Trial};
+use crate::moves::cost::{RIDE_COST, RUNS, running};
+use crate::moves::{Lands, Move, Travel};
+use crate::moving::rests::{AT_REST, MovingThings};
+use crate::moving::scene::Scene;
+use crate::route::failures::{Blocked, Failures, KEPT_OUT, Stopped, TRIES};
+use crate::route::goals::{Goals, Pursuit};
+use crate::route::known_moves::{KnownMoves, MoveId};
 
 /// How many times in a row, each within [`KEPT_OUT`] of the last, a player makes a move before that
 /// counts as a failure: it goes to and fro. Quake III's `AVOIDREACH_TRIES`.
@@ -46,10 +47,6 @@ const LEFT_OFF: f64 = 0.2;
 const NEARER: f32 = 8.0;
 /// How near the place it goes to a player is there, across.
 const THERE: f32 = 24.0;
-/// The speed a move's length is turned into a time by.
-pub(crate) const RUNS: f32 = 320.0;
-/// The same for a ride, and for a thing that is to come first.
-pub(crate) const RIDE_COST: u32 = 3000;
 /// The same for a run that something which has moved there stands across: the way round it, or a
 /// try in vain.
 const ROUND_COST: u32 = 3000;
@@ -321,11 +318,17 @@ impl Journey {
         self.failed.may_pass(thing);
     }
 
-    /// Adds `moves` to those it goes by.
-    fn learn(&mut self, moves: Vec<Move>) {
-        for mv in moves {
+    /// Looks where the things of `level` are, and adds the moves that come of what is new to those it
+    /// goes by; false when nothing is new (NAV-5.2, NAV-5.4).
+    fn sees_news(&mut self, level: &Level<'_>, motion: &Motion) -> bool {
+        let areas = &level.map.areas;
+        let Some(news) = self.things.look(areas, level.world, level.progs) else {
+            return false;
+        };
+        for mv in self.things.moves_of(areas, motion, &news) {
             self.moves.add(mv);
         }
+        true
     }
 
     /// What the player of `level` does this frame to come to `to`, a place on one of its floors
@@ -362,12 +365,8 @@ impl Journey {
         self.left = FRAMES_TRIED;
         if level.world.time() >= self.looks {
             // It looks again in the next frame while it finds something.
-            match self
-                .things
-                .look(level.areas, level.world, level.progs, &me.motion)
-            {
-                Some(moves) => self.learn(moves),
-                None => self.looks = level.world.time() + LOOKS,
+            if !self.sees_news(level, &me.motion) {
+                self.looks = level.world.time() + LOOKS;
             }
         }
     }
@@ -460,7 +459,7 @@ impl Journey {
         }
         Some(
             self.sets_out(level, me)
-                .unwrap_or_else(|| me.stops(level.areas)),
+                .unwrap_or_else(|| me.stops(&level.map.areas)),
         )
     }
 
@@ -473,7 +472,7 @@ impl Journey {
             return me.holds_on();
         }
         let steers = self.air.steers(level.world.time());
-        steers.unwrap_or_else(|| me.stops(level.areas))
+        steers.unwrap_or_else(|| me.stops(&level.map.areas))
     }
 
     /// How long the thing that carries the player has not moved by `now`, in seconds, as something
@@ -877,12 +876,7 @@ impl Journey {
             world: trial.world(),
             ..*level
         };
-        while let Some(moves) =
-            self.things
-                .look(after.areas, after.world, after.progs, &ended.motion)
-        {
-            self.learn(moves);
-        }
+        while self.sees_news(&after, &ended.motion) {}
         let to = after.scene(&self.things).place_at(ended.at)?;
         if to == mv.from {
             return None;
@@ -1044,7 +1038,7 @@ impl Journey {
         let slides_off = me.on_ground && scene.is_over_a_drop(me.slides_to(), SLIDES_OFF);
         let slides_back = me.velocity.dot(way) < 0.0 && !sidestep.is_held_up();
         if (slides_back || slides_off) && !me.is_at_rest() {
-            return Step::Go(me.stops(level.areas));
+            return Step::Go(me.stops(&level.map.areas));
         }
         let is_let_by = || scene.moves_beside(me.at);
         let across = if is_over {

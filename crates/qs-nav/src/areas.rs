@@ -6,20 +6,19 @@
 //!
 //! Implements NAV-1.
 
+pub(crate) mod floor;
+pub(crate) mod landings;
 #[cfg(test)]
 pub(crate) mod tests;
-
-use std::sync::{Arc, OnceLock};
+pub(crate) mod water;
 
 use qs_bsp::{Bsp, ClipNode, Plane};
-use qs_sim::{Motion, STEP_HEIGHT};
+use qs_sim::STEP_HEIGHT;
 use qs_units::{Bounds, DVec3, Vec3};
 
-use crate::floor::Floor;
-use crate::ground::OVER;
-use crate::leaps::Landings;
-use crate::moves::Move;
-use crate::water::{Harm, Water};
+use crate::areas::floor::Floor;
+use crate::areas::landings::Landings;
+use crate::areas::water::{Harm, Water};
 
 /// The hull a player moves in (`SV_HullForEntity`, WORLD-1.4).
 const PLAYER_HULL: usize = 1;
@@ -38,6 +37,8 @@ const CORNERS: usize = 3;
 pub(crate) const STANDS_OVER: f32 = 20.0;
 /// How far outside a floor's edge a point is still taken to be over it, in units.
 pub(crate) const EDGE: f64 = 1.0;
+/// How far over a floor a point is, to be in the area over it.
+pub(crate) const OVER: f32 = 0.05;
 /// How far to the side of a thing's box a player's origin is once the player has run into the thing
 /// by a unit or two: half its own box, less those.
 const INTO: f32 = 14.0;
@@ -187,9 +188,6 @@ pub struct Areas {
     water: Water,
     /// What a liquid does to a player at each place.
     harms: Vec<Harm>,
-    /// The moves of the level for a player that first asked, as those of one level mostly move
-    /// alike.
-    moves: OnceLock<(Motion, Arc<[Move]>)>,
 }
 
 impl Areas {
@@ -215,7 +213,6 @@ impl Areas {
             landings: Landings::default(),
             water: Water::none_in(bsp),
             harms: Vec::new(),
-            moves: OnceLock::new(),
         };
         areas.floors = areas.cut(head)?;
         areas.floors_of = vec![Vec::new(); areas.areas.count];
@@ -436,19 +433,6 @@ impl Areas {
             spans.push((first, top, middle));
         }
         None
-    }
-
-    /// The moves of [`Areas::moves`] for a player that the level moves by `motion`, worked out once
-    /// for all that move alike, in the order of the places they start from.
-    #[must_use]
-    pub fn moves_for(&self, motion: &Motion) -> Arc<[Move]> {
-        let of = || Arc::from(self.moves(motion));
-        let (known, moves) = self.moves.get_or_init(|| (*motion, of()));
-        if known == motion {
-            Arc::clone(moves)
-        } else {
-            of()
-        }
     }
 
     /// Where a leap may land on the world's floors.

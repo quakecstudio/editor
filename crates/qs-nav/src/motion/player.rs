@@ -9,8 +9,8 @@ use qs_sim::{ClientId, CommandTimes, EdictNumber, Motion, PLAYER_FEET, QcValue, 
 use qs_units::Vec3;
 
 use crate::areas::Areas;
-use crate::attempt::{AT_START, HOVERS, NEAR_MIDDLE, RUN};
-use crate::edicts::Edicts;
+use crate::motion::attempt::{AT_START, HOVERS, NEAR_MIDDLE, RUN};
+use crate::moving::edicts::Edicts;
 
 /// `FL_ONGROUND`.
 const FL_ONGROUND: f32 = 512.0;

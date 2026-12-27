@@ -10,13 +10,13 @@ use qs_sim::{Body, EdictNumber, QcValue};
 use qs_units::{Bounds, Vec3};
 
 use crate::areas::{Areas, PlaceId};
-use crate::ground::{Ground, OVER_BOX, UNDER};
-use crate::journey::Finding;
-use crate::level::Level;
+use crate::explore::navigator::Goal;
+use crate::motion::level::Level;
 use crate::moves::{Lands, Move, Travel};
-use crate::navigator::Goal;
-use crate::scene::Scene;
-use crate::stops::{MovingThings, SOLID_BSP};
+use crate::moving::ground::{Ground, OVER_BOX, UNDER};
+use crate::moving::rests::{MovingThings, SOLID_BSP};
+use crate::moving::scene::Scene;
+use crate::route::journey::Finding;
 
 /// `SOLID_TRIGGER`.
 const SOLID_TRIGGER: f32 = 1.0;

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The places of a level's liquids (NAV-1.8), and the moves through them (NAV-2.6). The hull a
+//! The places of a level's liquids (NAV-1.8). The hull a
 //! player moves in has no liquid, so the world's drawn hull says where it is, and the player is at
 //! points of it rather than on floors.
 //!
-//! Implements NAV-1.8 and NAV-2.6.
+//! Implements NAV-1.8.
 
 use std::collections::HashMap;
 
@@ -12,8 +12,6 @@ use qs_bsp::{Bsp, Node, Plane};
 use qs_units::Vec3;
 
 use crate::areas::{Areas, CONTENTS_SOLID, NavError, PlaceId};
-use crate::ground::OVER;
-use crate::moves::{Lands, Move, Proposed, Travel};
 
 /// `CONTENTS_LAVA`, `CONTENTS_SLIME` and `CONTENTS_WATER`.
 const LIQUIDS: core::ops::RangeInclusive<i32> = CONTENTS_LAVA..=-3;
@@ -36,18 +34,7 @@ const HEIGHTS: [f32; 7] = [0.0, -8.0, 8.0, -16.0, 16.0, -23.0, 23.0];
 const FEET: f32 = -23.0;
 const MIDDLE: f32 = 4.0;
 /// How far apart the points of a way through a liquid are that are looked at.
-const LOOK: f32 = 4.0;
-/// How far a player swims up to the surface from a place that it climbs out from.
-const TO_SURFACE: f32 = 64.0;
-/// How far across a rim that a player climbs out over is from the place.
-const RIMS: [f32; 4] = [24.0, 40.0, 56.0, 72.0];
-/// The directions in which a rim is sought.
-const WAYS: u16 = 16;
-/// How far over a player at the surface a rim is looked for from, the lowest at which the player
-/// fits: more than a jump out of the water rises, 31, and a step.
-const RIM_RISES: [f32; 3] = [20.0, 40.0, 64.0];
-/// How far under a player at the surface the floor past a rim is at most.
-const RIM_DROP: f32 = 24.0;
+pub(crate) const LOOK: f32 = 4.0;
 /// The most places of a level's liquids before the map is refused.
 const MOST_WATERS: usize = 200_000;
 
@@ -119,7 +106,7 @@ impl Water {
     }
 
     /// The places in the cubes round `point`, by their number.
-    fn near(&self, point: Vec3) -> impl Iterator<Item = (usize, Vec3)> {
+    pub(crate) fn near(&self, point: Vec3) -> impl Iterator<Item = (usize, Vec3)> {
         round(cube(point))
             .filter_map(|cube| self.cubes.get(&cube))
             .flatten()
@@ -204,7 +191,7 @@ impl Areas {
     }
 
     /// The place of the water numbered `water`, after the floors.
-    fn water_id(&self, water: usize) -> Option<PlaceId> {
+    pub(crate) fn water_id(&self, water: usize) -> Option<PlaceId> {
         PlaceId::numbered(self.floors().len().checked_add(water)?)
     }
 
@@ -229,7 +216,7 @@ impl Areas {
     }
 
     /// Whether a player swims straight from one point to the other.
-    fn swims_between(&self, from: Vec3, to: Vec3) -> bool {
+    pub(crate) fn swims_between(&self, from: Vec3, to: Vec3) -> bool {
         let way = to - from;
         let length = way.length();
         let mut along = 0.0;
@@ -328,85 +315,5 @@ impl Areas {
         }
         let found = self.swims_in(cube).next();
         found.map_or(Ok(()), |point| self.water_mut().add(point))
-    }
-
-    /// Proposes the moves from each place of the water: to those round it, and out over a rim
-    /// (NAV-2.6).
-    pub(crate) fn swim_out(&self, found: &mut Proposed) {
-        for (n, &start) in self.waters().iter().enumerate() {
-            let Some(from) = self.water_id(n) else {
-                continue;
-            };
-            for (other, end) in self.water().near(start).filter(|&(other, _)| other != n) {
-                let Some(to) = self.water_id(other) else {
-                    continue;
-                };
-                if self.swims_between(start, end) {
-                    found.add(Move {
-                        from,
-                        to,
-                        travel: Travel::Swim,
-                        start,
-                        end,
-                        edge: 0.0,
-                        lands: Lands::AtEnd,
-                    });
-                }
-            }
-            if let Some(surface) = self.surface_over(start) {
-                self.climb_out(from, start, surface, found);
-            }
-        }
-    }
-
-    /// The highest at which a player that swims straight up from `start` still swims, when the
-    /// surface is near.
-    fn surface_over(&self, start: Vec3) -> Option<f32> {
-        let mut up = 0.0;
-        while up <= TO_SURFACE {
-            let next = start.with_z(start.z() + up + LOOK);
-            if !self.swims(next) {
-                return self.at(next).is_some().then(|| start.z() + up);
-            }
-            up += LOOK;
-        }
-        None
-    }
-
-    /// Proposes the moves out of the water from `start`, over the rims about it.
-    fn climb_out(&self, from: PlaceId, start: Vec3, surface: f32, found: &mut Proposed) {
-        for way in 0..WAYS {
-            let turn = f32::from(way) / f32::from(WAYS) * core::f32::consts::TAU;
-            let toward = Vec3::new(turn.cos(), turn.sin(), 0.0);
-            for across in RIMS {
-                let past = start + toward * across;
-                let over = RIM_RISES
-                    .map(|rise| past.with_z(surface + rise))
-                    .into_iter()
-                    .find(|&over| self.at(over).is_some());
-                let landing = over.and_then(|over| {
-                    let height = self.floor_under(over, over.z() - surface + RIM_DROP)?;
-                    Some((over, height))
-                });
-                let Some((over, height)) = landing else {
-                    continue;
-                };
-                let end = over.with_z(height + OVER);
-                if !self.swims(end)
-                    && let Some(to) = self.place_at(end)
-                {
-                    found.add(Move {
-                        from,
-                        to,
-                        travel: Travel::ClimbOut,
-                        start,
-                        end,
-                        edge: 0.0,
-                        lands: Lands::AtEnd,
-                    });
-                    break;
-                }
-            }
-        }
     }
 }

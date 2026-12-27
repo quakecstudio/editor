@@ -11,9 +11,9 @@ use qs_sim::EdictNumber;
 use qs_units::{Bounds, Vec3};
 
 use crate::areas::PlaceId;
-use crate::known_moves::{KnownMoves, MoveId};
 use crate::moves::Move;
-use crate::scene::Scene;
+use crate::moving::scene::{Hindrance, Scene};
+use crate::route::known_moves::{KnownMoves, MoveId};
 
 /// How long, in seconds, a move that failed is kept out of a route, doubled each time it fails
 /// again (NAV-4.3). Quake III's `AVOIDREACH_TIME` is 6.
@@ -84,15 +84,6 @@ impl Failed {
             bounds.is_some_and(|bounds| run.is_through(bounds))
         })
     }
-}
-
-/// How a thing kept a player from making a move (NAV-6.13).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Hindrance {
-    /// It was in the way.
-    InTheWay,
-    /// It was not there to go on to, at the place on it that the move goes to.
-    Away(PlaceId),
 }
 
 /// Where a thing stopped a player, and when.
