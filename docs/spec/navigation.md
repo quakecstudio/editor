@@ -640,6 +640,9 @@ What each statement is about:
     to a place that does no harm since. A place in lava is none: a player goes there only when nothing
     else is left (NAV-4.7).
 
+  A teleporter or a wind leads the player out of the level or to a place that it does not know yet. The
+  player has then set out for no place.
+
   A liquid counts where the player itself is, as a floor may be only partly in it. When the level
   killed the player as it ran over a floor, the point or the thing that it ran to comes after all that
   is new. A game that is played does not say what killed the player. So there the level did when the

@@ -592,8 +592,10 @@ impl Journey {
         let scene = level.scene(&self.entities);
         let command = attempt.command(&scene, me);
         if scene.areas.harm_at(me.position) == Harm::None {
-            // No route into a trap goes into lava.
-            self.last_destination = Some(reach.to).filter(|&to| scene.harm(to) != Harm::Kills);
+            // No route into a trap goes into lava. A move into a teleporter ends where it starts
+            // while it is not known to lead to another place, as one out of the level never is.
+            let is_known = reach.to != reach.from && scene.harm(reach.to) != Harm::Kills;
+            self.last_destination = is_known.then_some(reach.to);
         }
         if let Some(way) = way {
             let now = level.world.time();

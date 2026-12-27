@@ -168,9 +168,14 @@ impl Navigator {
         }
     }
 
-    /// The player died at `at`. A game that is played does not say what killed it, so the level did
+    /// The player died at `at`, which may be past where it had no way on: it may have come there
+    /// since it last looked. A game that is played does not say what killed it, so the level did
     /// when that is in lava or slime (NAV-6.23). It is said before [`Navigator::note_death`].
     pub fn note_dead(&mut self, level: Level<'_>, at: Vec3) {
+        let place = level.scene(self.journey.entities()).place_at(at);
+        if let Some(place) = place {
+            self.journey.planner.note_position(place);
+        }
         match level.map.areas.harm_at(at) {
             Harm::None => {}
             Harm::Hurts | Harm::Kills => self.note_killed_at(level, Some(at)),

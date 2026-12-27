@@ -2955,6 +2955,42 @@ fn a_bot_remembers_each_trap() {
     }
 }
 
+// spec NAV-6.23: a bot that had no way on, and that someone else moved elsewhere before it died, was
+// not trapped where it had no way on
+#[test]
+fn a_bot_that_was_moved_on_before_it_died_was_not_trapped() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let ridge = ([96.0, 192.0], 0.0);
+    let pits = [([0.0, 96.0], -200.0), ridge, ([192.0, 512.0], -200.0)];
+    let [near, far] = [48.0, 350.0].map(|x| Vec3::new(x, 0.0, -176.0));
+    let ridge = Vec3::new(144.0, 0.0, 24.0);
+    for (died, nearest) in [(near, far), (ridge, near)] {
+        let (mut world, nav, _) = played(&progs, &room(&pits));
+        let mut mind = Mind::new(ClientId::FIRST, Skill::Hard, 1).with_purpose(Purpose::Leave);
+        let put = |world: &mut World, at: Vec3| {
+            let at = QcValue::Vector([at.x(), at.y(), at.z()]);
+            let edict = ClientId::FIRST.edict();
+            world.set_field_value(&progs, edict, "origin", &at).unwrap();
+        };
+        for at in [far, ridge, SHORE, near] {
+            put(&mut world, at);
+            assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, 8).is_none());
+        }
+        assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, FIVE_MINUTES).is_some());
+        put(&mut world, SHORE);
+        let level = Level {
+            map: &nav,
+            world: &world,
+            progs: &progs,
+            id: ClientId::FIRST,
+        };
+        mind.is_killed(level, died);
+        let goes = mind.nearest(level, SHORE, &[near, far]);
+        assert_eq!(goes, Some(nearest), "{died:?}");
+    }
+}
+
 // spec NAV-6.23, BOT-4.28: a bot that looks for the way out and lies dead in slime leaves that pool for
 // last, and so does one that a `kill` moved out of it; one that plays against others does not
 #[test]
@@ -4275,6 +4311,34 @@ fn a_player_that_dies_as_it_crosses_lava_has_found_no_trap() {
     player.is_killed(island);
     let (navigator, level) = player.parts();
     assert!(!navigator.begin_entering_traps(level, Goal::Exit));
+}
+
+// spec NAV-6.23: a player that dies in a wind that takes it out of the level has not found the floor
+// by the wind to be a trap
+#[test]
+fn a_floor_by_a_wind_that_a_player_dies_in_is_no_trap() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], -16.0)], None);
+    for (class, from, to) in [
+        (b"trigger_wind".as_slice(), 0.0, 180.0),
+        (b"trigger_changelevel", 200.0, 240.0),
+    ] {
+        put(&mut map, class, [-130.0, -50.0, from], [-50.0, 50.0, to]);
+    }
+    let (world, nav, _) = played(&progs, &compiled(&map));
+    let mut player = Wanderer::new(world, &nav, &progs);
+    let elsewhere = Vec3::new(300.0, 0.0, 8.0);
+    player.put(elsewhere);
+    player.put(SHORE);
+    let mut frames = 0;
+    while player.at().z() < 100.0 {
+        assert_eq!(player.goes(Goal::Exit, 1), None);
+        frames += 1;
+        assert!(frames < 1440, "it goes into the wind");
+    }
+    player.is_killed(elsewhere);
+    assert!(player.has_way(SHORE, TrapPolicy::Avoid));
 }
 
 // spec NAV-2.7: a player that stands in shallow lava runs on through it as over any floor
