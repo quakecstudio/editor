@@ -105,6 +105,22 @@ fn a_foe_behind_a_trap_is_gone_back_to_again() {
     }
 }
 
+// spec NAV-6.23, BOT-4.30: a bot that has hunted in vain for five minutes goes back again, once it goes into
+// traps, to a foe that it knew no way to at all, and not to one that it had a way to
+#[test]
+fn a_foe_with_no_way_to_it_begins_the_hunt_anew() {
+    for (there, again) in [(None, vec![3]), (Some(200.0), vec![])] {
+        let mut hunt = Hunt::default();
+        let _ = looks(&mut hunt, 100.0, &[3]);
+        let found = hunt.quarries().into_iter();
+        let _ = hunt.goes_back(found.map(|quarry| (quarry, there, None)));
+        hunt.goes_on(301.0);
+        assert_eq!(quarries(&hunt), [0; 0]);
+        hunt.takes_up_unreached();
+        assert_eq!(quarries(&hunt), again);
+    }
+}
+
 // spec BOT-4.30: after five minutes with none killed the bot goes back to no foe, and a kill begins them
 // anew
 #[test]
