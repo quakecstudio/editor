@@ -11,12 +11,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_progs::{Game as GameKind, Progs};
-use qs_bots::{Life, Mind, Purpose, Weapons};
+use qs_bots::{Mind, Purpose, Weapons};
 use qs_bridge::{
     ErrorCode, Id, Look, MOST_ADVANCE_FRAMES, PlayerButton, PlayerInput, RpcError, Until, ViewTurn,
 };
 use qs_nav::Level;
-use qs_sim::{ClientId, QcValue, Skill, UserCmd};
+use qs_sim::{ClientId, Skill, UserCmd};
 use serde_json::{Value, json};
 
 use super::{Game, Reason, Server, State};
@@ -426,7 +426,6 @@ impl Game {
         act: impl FnOnce(&mut Mind, &Weapons, Level<'_>) -> T,
     ) -> Option<T> {
         let map = self.bots.map()?;
-        let killed_at = self.world.take_killed(ClientId::FIRST);
         let mind = self.agent.mind.get_or_insert_with(|| {
             let skill = Skill::from_setting(self.world.setting("skill").unwrap_or(0.0));
             Mind::new(ClientId::FIRST, skill, MIND_SEED).with_purpose(Purpose::Leave)
@@ -437,16 +436,6 @@ impl Game {
             progs,
             id: ClientId::FIRST,
         };
-        // No frame shows its mind that a `kill` had the player begin again (BOT-4.28).
-        if let Some(at) = killed_at {
-            mind.is_killed(level, at);
-        }
-        let deadflag = self
-            .world
-            .edict_field(progs, ClientId::FIRST.edict(), "deadflag");
-        if let Some(QcValue::Float(deadflag)) = deadflag {
-            mind.note_life(Life::of(deadflag), Some(level));
-        }
         Some(act(mind, self.bots.weapons(), level))
     }
 

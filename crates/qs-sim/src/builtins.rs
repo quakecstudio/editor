@@ -12,7 +12,6 @@
 //! on this crate's collision (WORLD-8) and movement (MOVE).
 
 use qc_builtins::mock::EngineProfile;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use qc_builtins::info::InfoTable;
@@ -170,9 +169,6 @@ pub struct SimBuiltins {
     pub(crate) qc_time: std::time::Duration,
     /// Whether the server is paused, `sv.paused` (PHYS-11.8).
     pub(crate) paused: bool,
-    /// The players' edicts that a `kill` had die or begin again since it was last asked of each, and
-    /// where each was then, [`PLAYER_FEET`](crate::PLAYER_FEET) over its feet whatever its game.
-    pub(crate) killed: BTreeMap<usize, Vec3>,
     /// The PVS of the client `checkclient` chose last, id's `checkpvs`.
     checkpvs: Vec<u8>,
     pub(crate) files: ModelFiles,
@@ -210,7 +206,6 @@ impl SimBuiltins {
             profile: Vec::new(),
             qc_time: std::time::Duration::ZERO,
             paused: false,
-            killed: BTreeMap::new(),
             checkpvs: Vec::new(),
             files,
             console_out: Vec::new(),

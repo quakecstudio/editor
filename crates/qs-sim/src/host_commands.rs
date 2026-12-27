@@ -24,7 +24,6 @@ use crate::builtins::SimCall;
 use crate::clients::{ClientId, Lifecycle, SlotKind, UNCONNECTED};
 use crate::console::VERSION;
 use crate::messages::SVC_PRINT;
-use crate::motion::PLAYER_FEET;
 use crate::physics::MoveType;
 use crate::protocol::hexen2::SVC_UPDATECLASS;
 use crate::settings::Setting;
@@ -356,20 +355,8 @@ impl SimCall<'_, '_, '_> {
         self.set_time(self.clock());
         let value = self.value_of(ent);
         self.set_global("self", Slot::from_i32(value));
-        self.client_kill(ent)
-    }
-
-    /// Runs the game's `ClientKill` for `ent`, which is `self`, and notes whether that had it die or
-    /// begin again elsewhere: a mod may do nothing.
-    pub(crate) fn client_kill(&mut self, ent: usize) -> Result<(), RunError> {
-        let from = self.vector(ent, "origin");
-        let raised = self.vector(ent, "mins").z() + PLAYER_FEET;
         let function = self.global("ClientKill").as_i32();
-        self.run(function)?;
-        if self.float(ent, "health") <= 0.0 || self.vector(ent, "origin") != from {
-            self.sim.killed.insert(ent, from.with_z(from.z() + raised));
-        }
-        Ok(())
+        self.run(function)
     }
 
     /// PHYS-11.3, QW-23.4: `Host_God_f` and `Host_Notarget_f`, and QuakeWorld's

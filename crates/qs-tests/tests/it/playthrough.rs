@@ -439,93 +439,6 @@ fn a_pit_with_no_way_out_is_a_trap() {
     );
 }
 
-// spec NAV-6.23: a player sees a key for the door in a pit, and is trapped there. The next time it
-// looks round the rest of the level first, finds another key behind a wall, and leaves by the door
-#[test]
-fn a_player_trapped_in_a_pit_takes_the_longer_way_the_next_time() {
-    let mut map = room_map(&[([0.0, 512.0], -60.0)], None);
-    put(
-        &mut map,
-        b"trigger_changelevel",
-        [-511.0, -120.0, 0.0],
-        [-490.0, 120.0, 100.0],
-    );
-    put(
-        &mut map,
-        b"func_locked",
-        [-450.0, -127.0, 0.0],
-        [-434.0, 127.0, 200.0],
-    );
-    // A closet with a wall inside, behind which its key is not seen from the room.
-    for ([west, south], [east, north]) in [
-        ([-300.0, 20.0], [-290.0, 127.0]),
-        ([-240.0, 20.0], [-170.0, 30.0]),
-        ([-240.0, 30.0], [-230.0, 85.0]),
-        ([-180.0, 30.0], [-170.0, 127.0]),
-    ] {
-        let wall = cuboid([west, south, 0.0], [east, north, 255.0], "rock");
-        put_in_world(&mut map, wall);
-    }
-    begin_at(&mut map, b"-400 -60 32");
-    put_at(&mut map, b"item_shared", b"400 -60 -35");
-    put_at(&mut map, b"item_shared", b"-205 55 25");
-    let (found, _) = played(&map, MOST, 0);
-    assert_eq!(found.ending, Ending::Left, "{found:?}");
-    assert!(found.traps.iter().any(|at| at.z() < 0.0), "{found:?}");
-}
-
-// spec NAV-6.23: a player that the level killed on the nearer of two ledges goes over the other the
-// next time
-#[test]
-fn a_player_killed_on_one_way_takes_the_other_the_next_time() {
-    let mut map = long_room(&[([0.0, 512.0], 0.0)]);
-    for (low, high, top) in [(-128.0, -8.0, 40.0), (8.0, 128.0, 40.0), (-8.0, 8.0, 255.0)] {
-        put_in_world(
-            &mut map,
-            cuboid([-200.0, low, 0.0], [200.0, high, top], "rock"),
-        );
-    }
-    put(
-        &mut map,
-        b"trigger_sting",
-        [0.0, -127.0, 41.0],
-        [20.0, -8.0, 200.0],
-    );
-    begin_at(&mut map, b"-300 -100 32");
-    let (found, _) = played(&map, MOST, 0);
-    assert_eq!(found.ending, Ending::Left, "{found:?}");
-    assert_eq!(found.traps.len(), 1, "{found:?}");
-}
-
-// spec NAV-6.23: slime kills a player in the frame that takes it on to a shore. That shore is no trap: the
-// next time the player goes to it at once, and so finds the way out there
-#[test]
-fn a_shore_that_a_player_dies_on_the_way_to_is_no_trap() {
-    let mut map = room_map(&[([400.0, 512.0], 0.0)], None);
-    let pool = cuboid([0.0, -128.0, -256.0], [400.0, 128.0, -16.0], "*slime0");
-    put_in_world(&mut map, pool);
-    put(
-        &mut map,
-        b"trigger_changelevel",
-        [-511.0, -120.0, 0.0],
-        [-490.0, 120.0, 100.0],
-    );
-    begin_at(&mut map, b"330 0 -60");
-    let moves = "void() PlayerPreThink = {";
-    let kills = format!(
-        "{moves}
-    if (self.waterlevel > 0) if (time > 1.8) if (time < 1.8139) {{
-        if (!(self.flags & 64)) self.health = 0;
-        setorigin(self, '-60 0 25');
-    }}"
-    );
-    let game = GAME.replace(moves, &kills);
-    let (found, _) = played_in(&game, &map, MOST, 0);
-    assert_eq!(found.ending, Ending::Left, "{found:?}");
-    assert_eq!(found.traps.len(), 1, "{found:?}");
-    assert!(found.seconds < 20.0, "{found:?}");
-}
-
 // spec BOT-12.8: no move leads out of a pit but by a lift, which takes a player out: it is no trap
 #[test]
 fn a_pit_with_a_lift_is_no_trap() {
@@ -786,29 +699,6 @@ fn a_player_goes_back_to_a_foe_that_it_left() {
     assert_eq!(found.traps, []);
 }
 
-// spec NAV-6.23, BOT-4.30: the level kills a player on the one floor that a foe can be come to from. With
-// nothing else left where it begins again, the player goes back there for the foe
-#[test]
-fn a_player_goes_back_to_a_foe_through_a_trap() {
-    let mut map = room_map(&[([0.0, 512.0], 8.0)], None);
-    put(
-        &mut map,
-        b"trigger_minute",
-        [20.0, -127.0, 8.0],
-        [500.0, 127.0, 200.0],
-    );
-    begin_at(&mut map, b"-300 0 32");
-    put_at(&mut map, b"monster_shy", b"300 90 32");
-    let game = format!(
-        "{GAME}
-void() stings_a_while = {{ if (time > 60) if (time < 61) stings(); }};
-void() trigger_minute = {{ becomes_trigger(stings_a_while); }};"
-    );
-    let (found, _) = played_in(&game, &map, 100.0, 0);
-    assert_eq!(found.ending, Ending::OutOfTime, "{found:?}");
-    assert_eq!(found.traps.len(), 1, "it has no way on: {found:?}");
-}
-
 // spec BOT-12.6: a game that asks for its level again, as id's does in single player when the player
 // dies, does not end the playthrough: the server's time goes on, and the player leaves by the exit
 // behind the trigger that asks, once that asks no more
@@ -869,4 +759,39 @@ fn a_pool_with_one_low_rim_is_a_trap_at_the_other() {
             assert!(found.traps.iter().all(is_there), "{found:?}");
         }
     }
+}
+
+// spec NAV-6.23: a player sees a key for the door in a pit, and is trapped there. The next time it
+// looks round the rest of the level first, finds another key behind a wall, and leaves by the door
+#[test]
+fn a_player_trapped_in_a_pit_takes_the_longer_way_the_next_time() {
+    let mut map = room_map(&[([0.0, 512.0], -60.0)], None);
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [-511.0, -120.0, 0.0],
+        [-490.0, 120.0, 100.0],
+    );
+    put(
+        &mut map,
+        b"func_locked",
+        [-450.0, -127.0, 0.0],
+        [-434.0, 127.0, 200.0],
+    );
+    // A closet with a wall inside, behind which its key is not seen from the room.
+    for ([west, south], [east, north]) in [
+        ([-300.0, 20.0], [-290.0, 127.0]),
+        ([-240.0, 20.0], [-170.0, 30.0]),
+        ([-240.0, 30.0], [-230.0, 85.0]),
+        ([-180.0, 30.0], [-170.0, 127.0]),
+    ] {
+        let wall = cuboid([west, south, 0.0], [east, north, 255.0], "rock");
+        put_in_world(&mut map, wall);
+    }
+    begin_at(&mut map, b"-400 -60 32");
+    put_at(&mut map, b"item_shared", b"400 -60 -35");
+    put_at(&mut map, b"item_shared", b"-205 55 25");
+    let (found, _) = played(&map, MOST, 0);
+    assert_eq!(found.ending, Ending::Left, "{found:?}");
+    assert!(found.traps.iter().any(|at| at.z() < 0.0), "{found:?}");
 }

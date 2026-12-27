@@ -516,20 +516,7 @@ impl Run {
             return Ok(Frame::Left);
         }
         match alone {
-            Some((before, Fate::Dead)) => {
-                // The frame may have taken it out of the liquid that killed it.
-                let swam = play.player(&before).is_some_and(|me| me.waterlevel > 0.0);
-                let world = if swam { &before } else { &self.world };
-                if let Some(map) = play.bots.map() {
-                    self.mind.note_killed_by_level(Level {
-                        map,
-                        world,
-                        progs,
-                        id,
-                    });
-                }
-                return Ok(Frame::Died);
-            }
+            Some((_, Fate::Dead)) => return Ok(Frame::Died),
             Some((alone, Fate::Alive(health))) => {
                 // What `god` kept from the player is what the level takes. The rest of what happened to
                 // it, as what heals it, holds.

@@ -85,12 +85,6 @@ pub(super) struct ActivateGoal {
     moved_time: Option<f64>,
 }
 
-impl ActivateGoal {
-    pub(super) const fn edict(&self) -> EdictNumber {
-        self.entity
-    }
-}
-
 impl Navigator {
     /// The edict of what the player shoots at now, if anything (NAV-6.4).
     #[must_use]
@@ -110,12 +104,9 @@ impl Navigator {
     /// is nothing. One that sends it elsewhere it comes to rest by first (NAV-6.16).
     pub(super) fn begin_activating(&mut self, frame: &Frame<'_>, here: Location) -> Option<Step> {
         let &Frame { level, me, .. } = frame;
-        let (edict, entity) = self.memory.best_entity_at(
-            &self.journey.planner,
-            here.place,
-            me.position,
-            (frame.goal, self.route_trap_policy(frame.goal)),
-        )?;
+        let (edict, entity) = self
+            .memory
+            .best_entity_at(here.place, me.position, frame.goal)?;
         let now = level.world.time();
         let from = entity.use_points(self.memory.entities.weapon_range);
         let at = from.get(&here.place).copied().unwrap_or(me.position);

@@ -5,7 +5,6 @@
 use qc_progs::Progs;
 use qs_sim::{ClientId, World};
 
-use crate::areas::water::Harm;
 use crate::motion::player::Player;
 use crate::moving::edicts::Edicts;
 use crate::moving::rests::MovingEntities;
@@ -30,13 +29,6 @@ impl<'a> Level<'a> {
     #[must_use]
     pub fn player(&self) -> Option<Player> {
         Player::of(self.world, self.progs, self.id)
-    }
-
-    /// Whether the player is in lava or slime.
-    #[must_use]
-    pub fn is_player_in_harm(&self) -> bool {
-        self.player()
-            .is_some_and(|me| self.map.areas.harm_at(me.position) != Harm::None)
     }
 
     /// The game with what a player knows of its entities.

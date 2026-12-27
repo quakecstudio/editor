@@ -13,9 +13,6 @@
 //!
 //! It goes through 3 to 7 without what it has set out for lately, and then with that (NAV-6.22).
 //! Before 6 it takes up what did nothing when it tried it, which needs no way anywhere (NAV-6.5).
-//! When all that leads nowhere, a player that looks for the way out goes back to the foes that it
-//! left (BOT-4.30), and then through the list once more with the places that trapped it before. One
-//! that was sent to a place goes there through them (NAV-6.23).
 //!
 //! A new kind of entity to go for is a method of [`Search`], at its place in this list.
 //!
@@ -30,7 +27,7 @@ use crate::areas::PlaceId;
 use crate::explore::activations::OPENING_WAIT;
 use crate::explore::known_entity::{Action, KnownEntity, UseState};
 use crate::explore::memory::Memory;
-use crate::explore::navigator::{Goal, TrapPolicy};
+use crate::explore::navigator::Goal;
 use crate::moving::rests::RestHistory;
 use crate::moving::scene::Scene;
 use crate::route::planner::{Choice, Location, Planner, Risk};
@@ -51,7 +48,6 @@ struct Search<'a> {
     scene: &'a Scene<'a>,
     here: Location,
     goal: Goal,
-    into: TrapPolicy,
     /// What it goes into on the way to what it looks for.
     risk: Risk,
     exclude: Exclude,
@@ -64,7 +60,7 @@ impl Memory {
         planner: &Planner,
         scene: &Scene<'_>,
         here: Location,
-        (goal, into): (Goal, TrapPolicy),
+        goal: Goal,
     ) -> Choice {
         let search = Search {
             memory: self,
@@ -72,7 +68,6 @@ impl Memory {
             scene,
             here,
             goal,
-            into: TrapPolicy::Avoid,
             // It looks for a way to a place only where it can come back from.
             risk: match goal {
                 Goal::Exit | Goal::ExploreEverything => Risk::NoReturn,
@@ -84,42 +79,22 @@ impl Memory {
             exclude: Exclude::AvoidedGoals,
             ..search
         };
-        let into_traps = Search {
-            into: TrapPolicy::Enter,
-            risk: Risk::Trap,
-            ..search
-        };
-        let into_traps_but_what_it_avoids = Search {
-            exclude: Exclude::AvoidedGoals,
-            ..into_traps
-        };
         search
             .goal_route()
             .or_else(|| search.priority_entity())
             .or_else(|| but_what_it_avoids.exploration_choice())
             .or_else(|| search.exploration_choice())
-            .or_else(|| match goal {
-                _ if into == TrapPolicy::Avoid => None,
-                Goal::Exit | Goal::ExploreEverything => into_traps
-                    .goal_route()
-                    .or_else(|| into_traps.priority_entity())
-                    .or_else(|| into_traps_but_what_it_avoids.exploration_choice())
-                    .or_else(|| into_traps.exploration_choice()),
-                Goal::Place(_) => into_traps.goal_route(),
-                Goal::Explore => None,
-            })
             .unwrap_or(Choice::NoRoute)
     }
 
     /// What the player at `at` wants on its way to `goal` that it can use from `here`: an exit
     /// before anything else, then what comes first, then what is new, then what it has used least,
-    /// then the nearest. What leads into a trap it wants after the rest (NAV-6.23).
+    /// then the nearest.
     pub(crate) fn best_entity_at(
         &self,
-        planner: &Planner,
         here: PlaceId,
         at: Vec3,
-        (goal, into): (Goal, TrapPolicy),
+        goal: Goal,
     ) -> Option<(EdictNumber, &KnownEntity)> {
         let known_entities = &self.entities;
         let far = |entity: &KnownEntity| {
@@ -134,14 +109,12 @@ impl Memory {
                     && entity
                         .use_points(known_entities.weapon_range)
                         .contains_key(&here)
-                    && (into == TrapPolicy::Enter || !entity.leads_into_a_trap(planner))
             })
             .min_by(|(_, a), (_, b)| {
                 let rank = |entity: &KnownEntity| {
                     let turn = if entity.is_new() { 0 } else { entity.use_count };
                     (
                         entity.action != Action::Exit,
-                        entity.leads_into_a_trap(planner),
                         !known_entities.has_priority(entity),
                         !entity.is_new(),
                         turn,
@@ -204,14 +177,17 @@ impl Search<'_> {
         if ends.is_empty() {
             return None;
         }
-        self.priority_route_to(self.risk.max(Risk::NoReturn), is_end)
+        self.priority_route_to(Risk::NoReturn, is_end)
     }
 
     /// 2. What comes before all else that it looks for (NAV-6.14).
     fn priority_entity(&self) -> Option<Choice> {
         let known_entities = &self.memory.entities;
-        let first = known_entities
-            .places_to_use(|entity| self.wants(entity) && known_entities.has_priority(entity));
+        let mut first = known_entities.places_to_use(|entity| {
+            entity.is_wanted(self.goal) && known_entities.has_priority(entity)
+        });
+        // A key in a pit that it was trapped in waits until the rest is tried (NAV-6.23).
+        first.retain(|&place| !self.planner.leads_into_a_trap(self.here.place, place));
         if first.contains(&self.here.place) {
             return Some(Choice::Arrived);
         }
@@ -235,10 +211,7 @@ impl Search<'_> {
             return choice;
         }
         let memory = self.memory;
-        if memory
-            .retries
-            .has_retry(&memory.entities, (self.goal, self.into), self.planner)
-        {
+        if memory.retries.has_retry(&memory.entities, self.goal) {
             return Some(Choice::NoRoute);
         }
         if !memory.explores_floors(self.goal, self.now()) {
@@ -251,7 +224,7 @@ impl Search<'_> {
     /// 3. The nearest of the places that it has not seen and the entities that it has not tried.
     fn nearest_unknown(&self) -> Option<Choice> {
         let known_entities = &self.memory.entities;
-        let is_new = |entity: &KnownEntity| self.wants(entity) && entity.is_new();
+        let is_new = |entity: &KnownEntity| entity.is_wanted(self.goal) && entity.is_new();
         if known_entities
             .places_to_use(is_new)
             .contains(&self.here.place)
@@ -280,7 +253,8 @@ impl Search<'_> {
     ///    (NAV-6.15).
     fn entity_to_retry(&self) -> Option<Choice> {
         let known_entities = &self.memory.entities;
-        let is_again = |entity: &KnownEntity| self.wants(entity) && !self.is_excluded(entity);
+        let is_again =
+            |entity: &KnownEntity| entity.is_wanted(self.goal) && !self.is_excluded(entity);
         let again = known_entities
             .by_edict
             .values()
@@ -317,12 +291,6 @@ impl Search<'_> {
 
     fn now(&self) -> f64 {
         self.scene.world.time()
-    }
-
-    /// Whether it goes to `entity` on its way to its goal, and not into a trap by it (NAV-6.23).
-    fn wants(&self, entity: &KnownEntity) -> bool {
-        entity.is_wanted(self.goal)
-            && (self.into == TrapPolicy::Enter || !entity.leads_into_a_trap(self.planner))
     }
 
     /// Whether it leaves `entity` alone, as it does with what it has set out for lately.
@@ -392,12 +360,8 @@ mod tests {
             (further, used(UseState::Retry, 1, 20.0)),
             (new, used(UseState::Untried, 3, 30.0)),
         ]);
-        let planner = Planner::new(std::sync::Arc::from([]));
         let mut next = || {
-            let going = (Goal::Exit, TrapPolicy::Avoid);
-            let (edict, _) = memory
-                .best_entity_at(&planner, here, Vec3::ZERO, going)
-                .unwrap();
+            let (edict, _) = memory.best_entity_at(here, Vec3::ZERO, Goal::Exit).unwrap();
             memory.entities.note_use_started(edict);
             memory.entities.by_edict.get_mut(&edict).unwrap().use_state = UseState::Retry;
             edict

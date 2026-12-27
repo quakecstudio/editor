@@ -10,7 +10,6 @@ use qs_sim::{Body, EdictNumber, QcValue};
 use qs_units::{Bounds, Vec3};
 
 use crate::areas::{Areas, PlaceId};
-use crate::explore::known_entities::TOUCH_DISTANCE;
 use crate::explore::navigator::Goal;
 use crate::motion::level::Level;
 use crate::moving::ground::{Ground, TOUCH_ABOVE, TOUCH_BELOW};
@@ -18,7 +17,6 @@ use crate::moving::rests::{MovingEntities, SOLID_BSP};
 use crate::moving::scene::Scene;
 use crate::reachability::{Landing, Reachability, TravelType};
 use crate::route::journey::finding::Destination;
-use crate::route::planner::Planner;
 
 /// `SOLID_TRIGGER`.
 const SOLID_TRIGGER: f32 = 1.0;
@@ -359,26 +357,6 @@ impl KnownEntity {
         }
     }
 
-    /// Whether the player knows that it sends it into a trap from outside that: it does so wherever
-    /// the player has found it to lead, and does not lead out of the level (NAV-6.23).
-    pub(crate) fn leads_into_a_trap(&self, planner: &Planner) -> bool {
-        // One that it tried in vain ends where it began (NAV-6.10).
-        let is_sent = |reach: &&Reachability| {
-            reach.landing == Landing::Elsewhere
-                && reach.to != reach.from
-                && self.is_within_reach(reach.end, TOUCH_DISTANCE)
-        };
-        let found = planner.reachabilities.found().iter();
-        let mut into = found
-            .filter(is_sent)
-            .map(|reach| planner.enters_trap(reach))
-            .peekable();
-        self.action == Action::Enter
-            && !self.leads_to_exit
-            && into.peek().is_some()
-            && into.all(|enters| enters)
-    }
-
     /// The move into it of a player that goes to `at` on `place` first, which leads where it sends
     /// the player (NAV-6.10).
     pub(crate) fn entry_reachability(&self, place: PlaceId, at: Vec3) -> Reachability {
@@ -458,11 +436,8 @@ mod tests {
         reason = "test code: a failed unwrap is a failed test"
     )]
 
-    use std::sync::Arc;
-
     use super::*;
     use crate::areas::tests::{areas, cuboid, slab};
-    use crate::route::known_reachabilities::KnownReachabilities;
 
     // spec NAV-6.4: a panel is pressed from the floor, though the wall stops the player there, only
     // until there is a point where the panel itself stops it, as on a lift that has come up
@@ -633,35 +608,5 @@ mod tests {
                 TeleporterDecision::Wait
             );
         }
-    }
-
-    // spec NAV-6.23: a teleporter leads into a trap when all the places that it was found to lead
-    // to are in one that the player is not in, and never once it has led out of the level
-    #[test]
-    fn a_teleporter_within_a_trap_leads_into_none() {
-        let [hall, room, pit, ledge] = [0, 1, 2, 3].map(|n| PlaceId::numbered(n).unwrap());
-        let mut planner = Planner::new(Arc::from([]));
-        planner.note_dead_end([hall, room]);
-        planner.note_death();
-        planner.note_deadly_place(pit);
-        let mut teleporter = KnownEntity::new(Action::Enter, Bounds::at(Vec3::ZERO));
-        let found = |planner: &mut Planner, to| {
-            let entered = teleporter.entry_reachability(hall, Vec3::ZERO);
-            planner.reachabilities.add(Reachability { to, ..entered });
-            teleporter.leads_into_a_trap(planner)
-        };
-        let mut other = planner.clone();
-        assert!(!found(&mut planner, hall), "tried in vain");
-        assert!(!found(&mut planner, room), "in the trap that it is in");
-        assert!(found(&mut other, pit));
-        assert!(
-            !found(&mut other, ledge),
-            "it reachabilities what it leads to"
-        );
-        let mut out = planner.clone();
-        out.reachabilities = KnownReachabilities::of(Arc::from([]));
-        assert!(found(&mut out, pit));
-        teleporter.note_destination(Destination::Exit);
-        assert!(!teleporter.leads_into_a_trap(&out));
     }
 }

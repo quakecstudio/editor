@@ -52,12 +52,6 @@ impl<'a> Edicts<'a> {
             .map_or(0, |items| float_to_int(items).cast_unsigned())
     }
 
-    /// The bit of the weapon that `edict` has in hand.
-    pub(crate) fn weapon(self, edict: EdictNumber) -> u32 {
-        self.float(edict, "weapon")
-            .map_or(0, |weapon| float_to_int(weapon).cast_unsigned())
-    }
-
     /// Whether `edict` is moving now.
     pub(crate) fn is_moving(self, edict: EdictNumber) -> bool {
         self.vector(edict, "velocity")

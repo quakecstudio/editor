@@ -15,7 +15,6 @@ use qs_sim::{EdictNumber, Motion, UserCmd, World};
 use qs_units::Vec3;
 
 use crate::areas::PlaceId;
-use crate::areas::water::Harm;
 use crate::motion::level::Level;
 use crate::motion::player::{AirSteering, Player};
 use crate::motion::prediction::{MovePrediction, PredictionResult};
@@ -70,9 +69,6 @@ pub struct Journey {
     pub(crate) planner: Planner,
     recent: RecentTravels,
     current: Option<CurrentTravel>,
-    /// Where it set out for from the last place that does it no harm, until it is at such a place
-    /// again.
-    last_destination: Option<PlaceId>,
     /// The prediction of the move that it makes next, by that move's place in `reachabilities` as
     /// [`CurrentTravel`] has it.
     prediction: Option<(Option<ReachabilityId>, Box<MovePrediction>)>,
@@ -99,7 +95,6 @@ impl Journey {
             planner: Planner::new(reachabilities),
             recent: RecentTravels::default(),
             current: None,
-            last_destination: None,
             prediction: None,
             failed_recoveries: 0,
             platform: Platform::default(),
@@ -114,56 +109,14 @@ impl Journey {
 
     /// The player has died, and is about to be somewhere else: it leaves off what it was doing.
     pub(crate) fn note_death(&mut self) {
+        self.planner.goals.note_death();
         self.current = None;
-        self.last_destination = None;
         self.recent.last = None;
         self.prediction = None;
         self.failed_recoveries = 0;
         self.platform.note_left();
         self.air_steering = AirSteering::NEW;
         self.floor_run = FloorRun::default();
-    }
-
-    /// The level has killed the player at `at` in `level` (NAV-6.23): on a floor by what is there, and in a
-    /// liquid or in the air on its way to where it last set out for. What it did in lava was to get
-    /// out.
-    pub(crate) fn note_killed_by_level(&mut self, level: &Level<'_>, at: Option<Vec3>) {
-        let scene = level.scene(&self.entities);
-        // A floor may be only partly in a liquid.
-        let stood = at.and_then(|point| {
-            let place = scene.place_at(point)?;
-            Some((Location { place, point }, scene.areas.harm_at(point)))
-        });
-        match stood {
-            Some((there, Harm::None)) => self.planner.note_deadly_place(there.place),
-            Some((there, Harm::Hurts)) => {
-                self.planner.note_deadly_pool(&scene, there);
-                self.note_deadly_destination();
-            }
-            Some((_, Harm::Kills)) | None => self.note_deadly_destination(),
-        }
-    }
-
-    /// The player has come to where it set out for, or to another place, when it stands or swims
-    /// where nothing harms it, on the world or on an entity that carries it.
-    fn note_safe_arrival(&mut self, level: &Level<'_>, me: &Player) {
-        let scene = level.scene(&self.entities);
-        let is_safe = (me.on_ground || me.is_swimming)
-            && scene.areas.harm_at(me.position) == Harm::None
-            && scene.place_at(me.position).is_some();
-        self.last_destination.take_if(|_| is_safe);
-    }
-
-    /// The player is no more on its way to where it last set out for.
-    pub(crate) const fn forget_destination(&mut self) {
-        self.last_destination = None;
-    }
-
-    /// The level killed the player before it came to where it had set out for.
-    fn note_deadly_destination(&mut self) {
-        if let Some(place) = self.last_destination {
-            self.planner.note_deadly_place(place);
-        }
     }
 
     /// Has the moves that it gave up in its routes again (NAV-4.3); false when it gave none up.
@@ -232,7 +185,7 @@ impl Journey {
                 return Choice::Arrived;
             }
             let is_goal = |there: Location| Some(there.place) == goal;
-            Choice::of(planner.route(scene, here, Risk::Trap, is_goal, |_| true))
+            Choice::of(planner.route(scene, here, Risk::NoReturn, is_goal, |_| true))
         };
         match self.advance(&level, &me, &choose) {
             Some(command) => Step::Move(command),
@@ -303,7 +256,6 @@ impl Journey {
             }
             return Some(command);
         }
-        self.note_safe_arrival(level, me);
         let ride = self.platform.note(me, level.world.time());
         if ride == RideDecision::GiveUp {
             return None;
@@ -589,14 +541,7 @@ impl Journey {
         } else {
             TravelState::new(reach)
         };
-        let scene = level.scene(&self.entities);
-        let command = attempt.command(&scene, me);
-        if scene.areas.harm_at(me.position) == Harm::None {
-            // No route into a trap goes into lava. A move into a teleporter ends where it starts
-            // while it is not known to lead to another place, as one out of the level never is.
-            let is_known = reach.to != reach.from && scene.harm(reach.to) != Harm::Kills;
-            self.last_destination = is_known.then_some(reach.to);
-        }
+        let command = attempt.command(&level.scene(&self.entities), me);
         if let Some(way) = way {
             let now = level.world.time();
             self.recent

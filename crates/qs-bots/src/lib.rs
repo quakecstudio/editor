@@ -35,7 +35,7 @@ pub use aim::Aim;
 #[cfg(test)]
 pub(crate) use goals::follow_need;
 pub use goals::{choose, weigh};
-pub use mind::{Life, Mind, Mode, Purpose, View, standing};
+pub use mind::{Mind, Mode, Purpose, View, standing};
 pub use playthrough::{Ending, GameStop, PlayError, Playthrough, Seen};
 pub use qs_nav::WeaponRange;
 pub use rng::BotRng;

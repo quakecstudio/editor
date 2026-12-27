@@ -6,7 +6,7 @@
 
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
-use qs_nav::{Goal as To, Level, Navigator, Step, TrapPolicy, WeaponRange};
+use qs_nav::{Goal as To, Level, Navigator, Step, WeaponRange};
 use qs_sim::collision::Collision;
 use qs_sim::{
     Body, ClientId, EdictNumber, GameBody, PLAYER_FEET, STEP_HEIGHT, Skill, UserCmd, World,
@@ -238,25 +238,6 @@ struct Sought {
     times: u8,
 }
 
-/// Whether a player is alive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Life {
-    Alive,
-    Dead,
-}
-
-impl Life {
-    /// As a player's `deadflag` says.
-    #[must_use]
-    pub const fn of(deadflag: f32) -> Self {
-        if deadflag == 0.0 {
-            Self::Alive
-        } else {
-            Self::Dead
-        }
-    }
-}
-
 /// A bot's mind (BOT-3 to BOT-8).
 #[derive(Clone, Debug)]
 pub struct Mind {
@@ -272,8 +253,6 @@ pub struct Mind {
     chosen_at: f64,
     /// Whether it pressed fire last frame while dead (BOT-3.3).
     pressed: bool,
-    /// Whether it was alive when it last looked.
-    life: Life,
     /// The items and the foes that it has gone for (BOT-4.26).
     sought: Vec<Sought>,
     /// Whether it has come to its goal, or found no way there.
@@ -331,7 +310,6 @@ impl Mind {
             goal: Goal::LookAbout,
             chosen_at: f64::NEG_INFINITY,
             pressed: false,
-            life: Life::Alive,
             sought: Vec::new(),
             is_done: false,
             has_no_way_on: false,
@@ -372,14 +350,6 @@ impl Mind {
     pub fn level_begins_again(&mut self) {
         self.hunt.level_begins_again();
         self.begins_elsewhere();
-    }
-
-    /// The level itself has killed it, as with lava, and not a foe (BOT-12.11): it leaves that
-    /// place for last (NAV-6.23). It is said before [`Mind::level_begins_again`].
-    pub(crate) fn note_killed_by_level(&mut self, level: Level<'_>) {
-        if let Some(navigator) = &mut self.navigator {
-            navigator.note_killed_by_level(level);
-        }
     }
 
     /// Whether it has found no way on from where it is: no way out of the level that it is to
@@ -432,7 +402,6 @@ impl Mind {
         level: Option<Level<'_>>,
     ) -> UserCmd {
         let me = view.me;
-        self.note_life(Life::of(me.deadflag), level);
         if me.deadflag != 0.0 {
             return self.respawn(me);
         }
@@ -485,11 +454,7 @@ impl Mind {
     }
 
     /// The player that it plays looks about in `level`, as someone else moves it (AGPLAY-4.33).
-    /// One that lies dead does not: what it had is not what it begins again with (NAV-6.12).
     pub fn looks(&mut self, level: Level<'_>) {
-        if self.life == Life::Dead {
-            return;
-        }
         if let Some(mut navigator) = self.takes_navigator(level) {
             navigator.look(level);
             self.navigator = Some(navigator);
@@ -512,15 +477,6 @@ impl Mind {
             return Step::NoRoute;
         };
         let step = view.steps(weapons, &mut navigator, to, level);
-        // There is no foe to go back to first (NAV-6.23).
-        let step = if step == Step::NoRoute && navigator.begin_entering_traps(level, to) {
-            Step::Move(UserCmd {
-                angles: view.me.v_angle,
-                ..UserCmd::default()
-            })
-        } else {
-            step
-        };
         let target = view.target(&navigator);
         self.navigator = Some(navigator);
         match (step, target) {
@@ -531,31 +487,16 @@ impl Mind {
         }
     }
 
-    /// With nothing else left, it goes into what trapped it before, and so may come to the foes that
-    /// it could not (NAV-6.23, BOT-4.30). False when it does so already, or nothing did
-    /// but where it is.
-    fn goes_into_traps(&mut self, navigator: &mut Navigator, level: Level<'_>) -> bool {
-        let goes = navigator.begin_entering_traps(level, self.purpose.looks_for());
-        if goes {
-            self.hunt.takes_up_unreached();
-        }
-        goes
-    }
-
     /// Which of `points` the player that it plays comes to soonest in `level` by the ways that it
     /// knows, or the nearest to `me` when it knows a way to none; `None` of no points.
     pub fn nearest(&mut self, level: Level<'_>, me: Vec3, points: &[Vec3]) -> Option<Vec3> {
         let mut navigator = self.takes_navigator(level)?;
-        // Through what trapped it before only to a point that it comes to no other way (NAV-6.23).
-        let soonest = [TrapPolicy::Avoid, TrapPolicy::Enter]
-            .into_iter()
-            .find_map(|into| {
-                let ways = navigator.route_lengths(level, points, into);
-                let ways = points.iter().zip(ways);
-                ways.filter_map(|(&point, way)| Some((way?, point)))
-                    .min_by(|a, b| a.0.total_cmp(&b.0))
-            });
+        let ways = navigator.route_lengths(level, points);
         self.navigator = Some(navigator);
+        let ways = points.iter().zip(ways);
+        let soonest = ways
+            .filter_map(|(&point, way)| Some((way?, point)))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
         soonest.map(|(_, point)| point).or_else(|| {
             let far = |point: &Vec3| (*point - me).length();
             let points = points.iter().copied();
@@ -569,7 +510,7 @@ impl Mind {
         self.fight.forget();
     }
 
-    /// It has died, and begins again elsewhere, and so does what it knows of its level.
+    /// It dies, and what it knows of its level has it begin again elsewhere too.
     fn begins_elsewhere(&mut self) {
         self.has_no_way_on = false;
         self.dies();
@@ -578,38 +519,10 @@ impl Mind {
         }
     }
 
-    /// A `kill` had the player that it plays die or begin again elsewhere as it was at `at` in
-    /// `level`, which no frame need show (BOT-4.28): it learns from where it was (NAV-6.23).
-    pub fn is_killed(&mut self, level: Level<'_>, at: Vec3) {
-        // One that plays against others goes for what lies past lava again.
-        if self.purpose != Purpose::Play
-            && let Some(navigator) = &mut self.navigator
-        {
-            navigator.note_dead(level, at);
-        }
-        // It may still lie dead, and learns nothing more from that.
-        self.life = Life::Dead;
-        self.begins_elsewhere();
-    }
-
-    /// Whether the player that it plays is alive this frame. The first frame that it lies dead has it
-    /// learn from that, where it lies in `level`, and begin again elsewhere (NAV-6.23).
-    pub fn note_life(&mut self, life: Life, level: Option<Level<'_>>) {
-        match (std::mem::replace(&mut self.life, life), life) {
-            (Life::Alive, Life::Dead) => {
-                let lies = level.and_then(|level| Some((level, level.player()?.position)));
-                match lies {
-                    Some((level, at)) => self.is_killed(level, at),
-                    None => self.begins_elsewhere(),
-                }
-            }
-            (Life::Alive | Life::Dead, Life::Alive) | (Life::Dead, Life::Dead) => {}
-        }
-    }
-
     /// A dead bot's move (BOT-3.3): fire released, then pressed, in turn.
     fn respawn(&mut self, me: &Body) -> UserCmd {
         self.pressed = !self.pressed;
+        self.begins_elsewhere();
         UserCmd {
             angles: me.v_angle,
             buttons: if self.pressed { ATTACK } else { 0 },
@@ -629,7 +542,6 @@ impl Mind {
     ) -> UserCmd {
         if view.me.deadflag != 0.0 {
             navigator.note_death();
-            self.dies();
             return self.respawn(view.me);
         }
         self.pressed = false;
@@ -637,24 +549,16 @@ impl Mind {
         let is_at_a_loss = self.purpose != Purpose::Play
             && to == self.purpose.looks_for()
             && step == Step::NoRoute;
-        // From lava or slime it goes into a trap at once, and does not stay there to fight.
-        let hurries =
-            is_at_a_loss && level.is_player_in_harm() && self.goes_into_traps(navigator, level);
-        let goes_back = is_at_a_loss && !hurries && self.goes_back(view, weapons, navigator, level);
-        if goes_back {
-            navigator.clear_dead_end();
-        }
-        let goes_on =
-            hurries || goes_back || (is_at_a_loss && self.goes_into_traps(navigator, level));
-        self.has_no_way_on = is_at_a_loss && !goes_on;
+        let goes_back = is_at_a_loss && self.goes_back(view, weapons, navigator, level);
+        self.has_no_way_on = is_at_a_loss && !goes_back;
         let still = UserCmd {
             angles: view.me.v_angle,
             ..UserCmd::default()
         };
         if self.has_no_way_on {
-            // The host that sends the `kill` that this asks for says that it begins again.
+            // The `kill` that this asks for has it begin again at once, with no death that it sees.
             self.dies();
-            navigator.leaves_off();
+            navigator.note_death();
             return still;
         }
         let going = match step {
@@ -663,7 +567,7 @@ impl Mind {
                 going
             }
             Step::Arrived | Step::NoRoute => {
-                if goes_on {
+                if goes_back {
                     still
                 } else {
                     let looks = self.goes_no_further(view, &step);
@@ -725,6 +629,8 @@ impl Mind {
         // A foe that it saw only from the air has the one way.
         let in_sight = quarries.iter().map(|foe| foe.seen_from.unwrap_or(foe.at));
         let in_sight: Vec<Vec3> = in_sight.collect();
+        let ways = navigator.route_lengths(level, &there).into_iter();
+        let ways = ways.zip(navigator.route_lengths(level, &in_sight));
         // From where it saw the foe it can only shoot at it.
         let weapon = weapons.against_foes(view.me, self.purpose.keeps());
         let shoots = weapon.map_or_else(
@@ -732,9 +638,6 @@ impl Mind {
             || float_to_int(view.me.weapon) != 0 && weapons.in_hand(view.me).is_none(),
             |weapon| weapon.reach == WeaponRange::Ranged,
         );
-        let into = navigator.trap_policy(self.purpose.looks_for());
-        let ways = navigator.route_lengths(level, &there, into).into_iter();
-        let ways = ways.zip(navigator.route_lengths(level, &in_sight, into));
         let quarries = quarries.into_iter().zip(ways);
         let quarries =
             quarries.map(|(foe, (there, in_sight))| (foe, there, in_sight.filter(|_| shoots)));
@@ -936,13 +839,7 @@ impl Mind {
             goals.push((Goal::Friend(friend.number), need, standing(friend)));
         }
         let points: Vec<Vec3> = goals.iter().map(|&(_, _, at)| at).collect();
-        let mut lengths = ways.to(&points, self.purpose.looks_for());
-        // It goes on to a foe through what trapped it, whatever it learns on the way (NAV-6.23).
-        if let (Some(&(Goal::Foe(_), _, at)), Some(length @ None)) =
-            (goals.first(), lengths.first_mut())
-        {
-            *length = ways.to(&[at], To::Place(at)).into_iter().flatten().next();
-        }
+        let lengths = ways.to(&points);
         let weighed: Vec<(f32, Option<f32>)> = goals
             .iter()
             .zip(lengths)
@@ -982,13 +879,10 @@ enum Ways<'a> {
 }
 
 impl Ways<'_> {
-    /// How long the bot's way to each of `points` is, `None` for one it knows no way to. A way goes
-    /// into what trapped it before as one to `goal` does.
-    fn to(&mut self, points: &[Vec3], goal: To) -> Vec<Option<f32>> {
+    /// How long the bot's way to each of `points` is, `None` for one it knows no way to.
+    fn to(&mut self, points: &[Vec3]) -> Vec<Option<f32>> {
         match self {
-            Self::Known(level, navigator) => {
-                navigator.route_lengths(*level, points, navigator.trap_policy(goal))
-            }
+            Self::Known(level, navigator) => navigator.route_lengths(*level, points),
             #[cfg(test)]
             Self::Long(long) => points.iter().map(|&point| long(point)).collect(),
         }

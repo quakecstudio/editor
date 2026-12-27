@@ -27,7 +27,7 @@ pub use areas::floor::Floor;
 pub use areas::water::Harm;
 pub use areas::{AreaId, Areas, NavError, PlaceId};
 pub use explore::known_entity::WeaponRange;
-pub use explore::navigator::{Goal, Navigator, TrapPolicy};
+pub use explore::navigator::{Goal, Navigator};
 pub use motion::level::Level;
 pub use motion::player::Player;
 pub use motion::prediction::{PredictionResult, has_left_level};

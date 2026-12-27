@@ -21,21 +21,12 @@ use crate::moving::scene::Scene;
 use crate::reachability::Reachability;
 
 /// How far to the side of it a player's origin is with its box in it.
-pub(crate) const TOUCH_DISTANCE: f32 = 15.0;
+const TOUCH_DISTANCE: f32 = 15.0;
 /// How far under an entity's box a player's origin is as it strikes it from beside it: the 64 units
 /// that `W_FireAxe` reaches, less what the entity is off to the side, from 16 over the origin.
 const MELEE_DEPTH: f32 = 60.0;
 /// How far an entity is from where it was seen first when it has moved from there.
 const MOVED_DISTANCE: f32 = 1.0;
-
-/// What a player has.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Held {
-    /// The bits of `items`.
-    pub(crate) items: u32,
-    /// The bit of the weapon in hand.
-    pub(crate) weapon: u32,
-}
 
 /// The entities that a player has seen to use.
 #[derive(Clone, Debug, Default)]
@@ -44,11 +35,8 @@ pub(crate) struct KnownEntities {
     pub(crate) weapon_range: WeaponRange,
     /// The entities that have carried the player.
     ridden: BTreeSet<EdictNumber>,
-    /// What it had when it last looked: `None` until it looks in this life.
-    held: Option<Held>,
-    /// What the player was on its way to over a floor when the level killed it, until it begins
-    /// again.
-    killed_by: Option<EdictNumber>,
+    /// What it had when it last looked, the bits of `items`: `None` until it looks in this life.
+    items: Option<u32>,
 }
 
 #[cfg(test)]
@@ -77,7 +65,7 @@ impl KnownEntities {
     /// Whether `entity` comes before all else that a player looks for: a door that it has the key
     /// of, or the key of a door that is still locked (NAV-6.14).
     pub(crate) fn has_priority(&self, entity: &KnownEntity) -> bool {
-        let items = self.held.unwrap_or_default().items;
+        let items = self.items.unwrap_or(0);
         match entity.action {
             Action::Push => entity.is_locked() && entity.keys & items != 0,
             Action::PickUp => {
@@ -119,7 +107,7 @@ impl KnownEntities {
     /// alone those that it can only take from a place that it was `trapped_in`, but for a key
     /// (NAV-6.12).
     pub(crate) fn note_death(&mut self, trapped_in: &BTreeSet<PlaceId>) {
-        self.held = None;
+        self.items = None;
         for entity in self.by_edict.values_mut() {
             entity.braking_time = 0.0;
         }
@@ -131,46 +119,25 @@ impl KnownEntities {
                 item.use_state = UseState::Untried;
             }
         }
-        if let Some(entity) = self
-            .killed_by
-            .take()
-            .and_then(|it| self.by_edict.get_mut(&it))
-        {
-            entity.use_state = match entity.use_state {
-                UseState::Untried | UseState::Tried | UseState::Retry => UseState::Retry,
-                // It comes after what is new already, and is gone to though it has moved.
-                UseState::MovedSince => UseState::MovedSince,
-            };
-        }
     }
 
-    /// The level killed the player on its way to `edict` over the floor that it was on: it goes for
-    /// that again, but after all that is new (NAV-6.23).
-    pub(crate) const fn note_killed_by(&mut self, edict: EdictNumber) {
-        self.killed_by = Some(edict);
-    }
-
-    /// The player at `at` has what is `held` now (NAV-6.5, NAV-6.14); false when no item is new, or
-    /// is so only by a change of weapon.
-    pub(crate) fn note_items(&mut self, held: Held, at: Vec3) -> bool {
+    /// The player at `at` has `items` now (NAV-6.5, NAV-6.14); false when none of them is new.
+    pub(crate) fn note_items(&mut self, items: u32, at: Vec3) -> bool {
         // A key that others may need too stays where it lay, so only what the player has shows it.
+        let had = self.items.replace(items);
         // What it begins with is nothing that it found.
-        let had = self.held.replace(held).unwrap_or(held);
-        let more = held.items & !had.items;
+        let more = items & !had.unwrap_or(items);
         if more == 0 {
             return false;
         }
-        // id's `W_SetCurrentAmmo` keeps the kind of ammunition of the weapon in hand in `items` too.
-        let mut is_found = held.weapon == had.weapon;
         for entity in self.by_edict.values_mut() {
             if entity.action == Action::PickUp && entity.is_within_reach(at, TOUCH_MARGIN) {
                 entity.keys |= more;
-                is_found = true;
             } else if entity.is_locked() && entity.keys & more != 0 {
                 entity.use_state = UseState::Untried;
             }
         }
-        is_found
+        true
     }
 
     /// The player is carried by `entity`, if by any.
@@ -324,8 +291,6 @@ mod tests {
 
     use qs_units::Bounds;
 
-    use crate::explore::navigator::Goal;
-
     use super::*;
 
     // spec NAV-6.12: a player that has died goes for its items again, but not for one where it was
@@ -347,66 +312,5 @@ mod tests {
         assert!(is_wanted_again(&[pit, hall], 0));
         assert!(!is_wanted_again(&[pit], 0));
         assert!(is_wanted_again(&[pit], 1));
-    }
-
-    // spec NAV-6.5: a player that changes its weapon has no item more, though its `items` have the
-    // bit of other ammunition; it has one when it takes a weapon, or is given something
-    #[test]
-    fn a_change_of_weapon_is_no_new_item() {
-        // `IT_SHELLS`, `IT_NAILS` and `IT_KEY1`.
-        let [shells, nails, key] = [256, 512, 131_072];
-        let shotgun = Held {
-            items: shells,
-            weapon: 1,
-        };
-        let nailgun = Held {
-            items: nails,
-            weapon: 4,
-        };
-        let key = Held {
-            items: shells | key,
-            weapon: 1,
-        };
-        let far = Vec3::new(500.0, 0.0, 0.0);
-        for (now, at, is_new) in [
-            (shotgun, far, false),
-            (nailgun, far, false),
-            (nailgun, Vec3::ZERO, true),
-            (key, far, true),
-        ] {
-            let item = KnownEntity::new(Action::PickUp, Bounds::at(Vec3::ZERO));
-            let mut known_entities = KnownEntities::seen([(EdictNumber::new(7), item)]);
-            assert!(!known_entities.note_items(shotgun, far));
-            assert_eq!(known_entities.note_items(now, at), is_new, "{now:?} {at:?}");
-        }
-    }
-
-    // spec NAV-6.23: the item that a player was on its way to when the level killed it comes after
-    // what is new, until it has died of something else
-    #[test]
-    fn an_item_that_a_player_died_for_is_not_new() {
-        let edict = EdictNumber::new(7);
-        let mut item = KnownEntity::new(Action::PickUp, Bounds::at(Vec3::ZERO));
-        item.touch_points = BTreeMap::from([(PlaceId::numbered(0).unwrap(), Vec3::ZERO)]);
-        let mut known_entities = KnownEntities::seen([(edict, item)]);
-        known_entities.note_killed_by(edict);
-        for tried in [UseState::Retry, UseState::Untried] {
-            known_entities.note_death(&BTreeSet::new());
-            assert_eq!(known_entities.by_edict[&edict].use_state, tried);
-        }
-    }
-
-    // spec NAV-6.17, NAV-6.23: a player that dies on its way to a door that it had pushed in vain,
-    // and that has opened since, still goes to it
-    #[test]
-    fn a_door_that_a_player_died_for_and_that_has_opened_is_gone_to() {
-        let edict = EdictNumber::new(7);
-        let mut door = KnownEntity::new(Action::Push, Bounds::at(Vec3::ZERO));
-        (door.use_state, door.has_moved) = (UseState::MovedSince, true);
-        let mut known_entities = KnownEntities::seen([(edict, door)]);
-        known_entities.note_killed_by(edict);
-        known_entities.note_death(&BTreeSet::new());
-        let door = &known_entities.by_edict[&edict];
-        assert!(door.is_wanted(Goal::Exit) && !door.is_new());
     }
 }

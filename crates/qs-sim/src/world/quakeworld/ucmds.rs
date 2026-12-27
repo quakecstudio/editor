@@ -208,7 +208,8 @@ impl World {
         call.set_time(call.clock());
         let value = call.value_of(ent);
         call.set_global("self", Slot::from_i32(value));
-        call.client_kill(ent).map_err(WorldError::Frame)
+        let function = call.global("ClientKill").as_i32();
+        call.run(function).map_err(WorldError::Frame)
     }
 
     /// `SV_Pause_f` (QW-13.10): with `pausable` 0, `"Pause not allowed.\n"`; for a spectator,

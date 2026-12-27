@@ -13,7 +13,7 @@ use crate::motion::travel::TravelState;
 use crate::reachability::{Landing, Reachability};
 use crate::route::journey::{ExitPolicy, Journey};
 use crate::route::known_reachabilities::ReachabilityId;
-use crate::route::planner::{Location, Risk};
+use crate::route::planner::Location;
 
 /// A move that a prediction has found to lead to another place than it was to.
 #[derive(Clone, Copy, Debug)]
@@ -192,7 +192,7 @@ impl Journey {
         let kills = scene.harm(to) == Harm::Kills;
         let has_way = || {
             self.planner
-                .lengths(&scene, here, Risk::Trap, |_| true)
+                .lengths(&scene, here, |_| true)
                 .contains_key(&to)
         };
         let finding = if is_wanted(to) && !kills && !has_way() {

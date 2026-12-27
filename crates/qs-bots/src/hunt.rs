@@ -58,8 +58,6 @@ struct Foe {
     /// bot was when it first saw it from the ground.
     first: Sighting,
     approach: Approach,
-    /// Whether the bot knew no way to it when it last looked for one, or has not looked yet.
-    is_unreached: bool,
 }
 
 /// A foe to go back to, and the points to go to for it.
@@ -117,7 +115,6 @@ impl Hunt {
                 last: met,
                 first: met,
                 approach: Approach::There,
-                is_unreached: true,
             });
             match foe.state {
                 State::Alive | State::InVain => {}
@@ -126,7 +123,6 @@ impl Hunt {
                 State::Dead => {
                     foe.state = State::Alive;
                     foe.last = met;
-                    foe.is_unreached = true;
                 }
             }
             foe.last.at = at;
@@ -203,11 +199,6 @@ impl Hunt {
         quarries: impl Iterator<Item = (Quarry, Option<f32>, Option<f32>)>,
     ) -> Option<(EdictNumber, f32)> {
         let (edict, approach, length) = quarries
-            .inspect(|(quarry, there, _)| {
-                if let Some(foe) = self.foes.get_mut(&quarry.edict) {
-                    foe.is_unreached = there.is_none();
-                }
-            })
             .filter_map(|(quarry, there, in_sight)| {
                 let there = there.map(|length| (quarry.edict, Approach::There, length));
                 there.or_else(|| Some((quarry.edict, Approach::InSight, in_sight?)))
@@ -230,20 +221,6 @@ impl Hunt {
         let foe = self.foes.get_mut(&edict);
         if let Some(foe) = foe.filter(|foe| foe.state == State::Alive) {
             foe.state = State::InVain;
-        }
-    }
-
-    /// The bot has more ways than it had: it goes back again to the foes that it knew no way to. That
-    /// it hunted in vain before does not count for these.
-    pub(crate) fn takes_up_unreached(&mut self) {
-        for foe in self.foes.values_mut().filter(|foe| foe.is_unreached) {
-            match foe.state {
-                State::Alive | State::Lost | State::InVain => {
-                    foe.state = State::Alive;
-                    self.in_vain = 0.0;
-                }
-                State::Dead => {}
-            }
         }
     }
 

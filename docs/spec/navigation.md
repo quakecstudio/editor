@@ -453,10 +453,6 @@ What each statement is about:
   when it has an item more, as a key that stays where it lies in a game of several players. It does not
   go back so to what is elsewhere than where it saw it first, as a door that a button has opened
   (NAV-6.17).
-
-  A change of weapon gives it no item more. id's `W_SetCurrentAmmo` (`weapons.qc`) keeps the kind of
-  ammunition of the weapon in hand in `items` too. So a bit that is new as the weapon in hand changes
-  counts only when the player is at an item that it may have taken.
 - **NAV-6.6** The parts of a floor are squares of 64 units. A trigger in a large room is crossed by a
   player that goes over all of them. It leaves out those where it would touch an exit that it knows,
   or slide into one. The parts of a liquid are its places. A swimmer has been at each that it knows in
@@ -621,6 +617,9 @@ What each statement is about:
   before. A thing that can be used from several places is left alone while any one of them is. Else the
   player would go for those places in turn and for nothing else. The player goes to such a place all the
   same when nothing else is left to do, or once it has seen something new to use there.
+- **NAV-6.23** A player that begins again leaves the places that it was trapped in for last. These are
+  the places that it could still go to when it had no way on (NAV-6.12). A move into one of them from
+  outside costs 60 seconds more. A key that lies there does not come before all else (NAV-6.14).
 
   None of this holds for the player's goal, nor for what comes first (NAV-6.14). The player goes to
   those and still has the place that it had set out for, to which it goes on. So a player on its way to
@@ -630,48 +629,6 @@ What each statement is about:
   20`, and when there is none to choose they call `trap_BotResetAvoidGoals` (`BotGetItemLongTermGoal`,
   `code/game/ai_dmnet.c`). "Add the chosen goal to the goals to avoid for a while" is a comment of
   `BotChooseLTGItem` (`code/botlib/be_ai_goal.c`).
-- **NAV-6.23** A player that begins again leaves the places that trapped it for last. Each of these is
-  such a trap:
-  - all the places that the player could still go to when it had no way on (NAV-6.12), unless it came
-    to another place after that, or went on to a foe;
-  - the place where the level itself killed the player, as a trigger that hurts does (BOT-12.11);
-  - the whole of the pool, when that was in slime;
-  - the place that the player had set out for, when it died in a liquid or in the air and had not come
-    to a place that does no harm since. A place in lava is none: a player goes there only when nothing
-    else is left (NAV-4.7).
-
-  A teleporter or a wind leads the player out of the level or to a place that it does not know yet. The
-  player has then set out for no place.
-
-  A liquid counts where the player itself is, as a floor may be only partly in it. When the level
-  killed the player as it ran over a floor, the point or the thing that it ran to comes after all that
-  is new. A game that is played does not say what killed the player. So there the level did when the
-  player lies dead in lava or slime, or was in it as a `kill` had it begin again (BOT-4.28). A bot that
-  plays against others keeps no trap of that kind. What the player set out for, or ran to, counts only
-  while it still goes there: not when something else has moved it for more than 0.2 seconds.
-
-  No route leads into a trap from outside it, nor does the player go into a teleporter that it knows to
-  lead into one (NAV-6.7), while anything else is left to do. A player that is in a trap goes about in
-  it as before. A player that looks for the way out, or goes everywhere, does these in order:
-  - It goes through the list of NAV-6.2 with no route into a trap.
-  - It tries all again (NAV-6.7), but not in lava or slime.
-  - It goes back to the foes that it left, by ways that lead into no trap (BOT-4.30), but not from lava
-    or slime. When one dies, it begins this list again.
-  - It goes through the list of NAV-6.2 once more, with routes into traps, and tries all again
-    (NAV-6.7). It leaves this out when it knows no way into a trap that it is not in.
-  - It goes back to the foes by any way, and to those again that it had no way to before. For these the
-    five minutes of BOT-4.30 begin anew.
-
-  Whatever it learns, as a new place or that something works, has it begin this list again once it has
-  come to the foe that it goes back to, or has no way there.
-
-  A player that was sent to a point goes there through a trap when it knows no other way and need not
-  wait for one (NAV-6.18). In lava or slime it does not wait, but goes there at once. A player that
-  only looks about does not go into one. One that stands clear of a thing goes into one when there is
-  nowhere else (NAV-6.18).
-
-  Each move into a trap costs 60 seconds more. The items of a place where the level killed the player it
-  goes for again, unlike those of NAV-6.12.
 
 ## Constants
 
@@ -813,12 +770,11 @@ of these:
 | `avoided::GIVEN_UP_COST` | `60000` | chosen | The same for a move that was given up before (NAV-4.3) |
 | `planner::SLIME_COST` | `60000` | chosen | The same for going into slime, so much that a player does it when it has nowhere else to go |
 | `planner::DETOUR_COST` | `3000` | chosen | The same for a run that something which has moved there stands across: the way round it, or a try in vain (NAV-4.2) |
-| `planner::TRAP_COST` | `60000` | chosen | The same for going where the player knows no way back from (NAV-4.12), and into a place that trapped it before (NAV-6.23) |
+| `planner::TRAP_COST` | `60000` | chosen | The same for going where the player knows no way back from (NAV-4.12), and into a place that it was trapped in before (NAV-6.23) |
 | `platform::GET_OFF_TIMEOUT` | `2.0` | chosen | How long the thing that carries a player is stuck before the player gets off it, and before that has no way on from there, in seconds (NAV-5.9) |
 | `platform::GIVE_UP_TIMEOUT` | `20.0` | chosen | as the one above |
 | `journey::LOOK_INTERVAL` | `0.1` | chosen | How often, in seconds, a player looks about, and where the things that move are |
 | `explored::MAX_SIGHT_LINES` | `256` | chosen | The most places a look is cast at |
-| `navigator::STEP_EXPIRY` | `0.2` | worked out from: two of the game's longest frames, 0.1 | How long after it was asked last what to do a player still goes there, in seconds (NAV-6.23) |
 | `explored::SIGHT_DISTANCE` | `2048.0` | chosen | How far a player sees a place, in units |
 | `known_entity::SOLID_TRIGGER` | `1.0` | the game: `server.h` | `SOLID_TRIGGER` |
 | `known_entity::EXIT_CLASS` | `b"trigger_changelevel"` | the game: the games' QuakeC | The class of what ends a level, in each of the games |

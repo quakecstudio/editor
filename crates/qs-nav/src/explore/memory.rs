@@ -13,13 +13,14 @@ use qs_units::Vec3;
 use crate::areas::PlaceId;
 use crate::explore::activations::Activations;
 use crate::explore::explored::{ExploredPlaces, SightLine};
-use crate::explore::known_entities::{Held, KnownEntities};
-use crate::explore::navigator::{Goal, TrapPolicy};
+use crate::explore::known_entities::KnownEntities;
+use crate::explore::navigator::Goal;
 use crate::explore::retries::Retries;
 use crate::motion::level::Level;
 use crate::motion::player::Player;
 use crate::moving::rests::MovingEntities;
 use crate::route::journey::{Journey, LOOK_INTERVAL};
+use crate::route::planner::Planner;
 
 /// What a player knows of a level.
 #[derive(Clone, Debug, Default)]
@@ -28,21 +29,24 @@ pub(crate) struct Memory {
     pub(crate) entities: KnownEntities,
     pub(crate) activations: Activations,
     pub(crate) retries: Retries,
+    /// The places that it could still go to where it had no way on (NAV-6.12).
+    trapped_in: BTreeSet<PlaceId>,
     /// When it looks about next.
     next_look_time: f64,
 }
 
 impl Memory {
-    /// The player has died: it knows the level as before, and has lost its items (NAV-6.12). It was
-    /// `trapped_in` those places.
-    pub(crate) fn note_death(&mut self, trapped_in: &BTreeSet<PlaceId>) {
-        self.entities.note_death(trapped_in);
+    /// The player has died: it knows the level as before, and has lost its items (NAV-6.12). Its
+    /// `planner` leaves the places that it was trapped in for last (NAV-6.23).
+    pub(crate) fn note_death(&mut self, planner: &mut Planner) {
+        planner.note_trapped_in(&self.trapped_in);
+        self.entities.note_death(&self.trapped_in);
         self.retries.note_death(&mut self.entities);
     }
 
-    /// The player leaves off what it was trying again.
-    pub(crate) fn leave_off(&mut self) {
-        self.retries.note_death(&mut self.entities);
+    /// The player has no way on, and could still go to `places`.
+    pub(crate) fn note_trapped_in(&mut self, places: impl IntoIterator<Item = PlaceId>) {
+        self.trapped_in.extend(places);
     }
 
     /// The player has been at `at`, or has tried to come there.
@@ -69,17 +73,11 @@ impl Memory {
 
     /// Whether the player takes up again what did nothing, or goes into a teleporter that it has
     /// not gone into; false when there is neither (NAV-6.5, NAV-6.7).
-    pub(crate) fn retry_after_news(
-        &mut self,
-        journey: &mut Journey,
-        (goal, into): (Goal, TrapPolicy),
-    ) -> bool {
+    pub(crate) fn retry_after_news(&mut self, journey: &mut Journey, goal: Goal) -> bool {
         self.retries.retry_failed_uses(&mut self.entities, journey)
-            || self.retries.retry_unentered_teleporters(
-                &mut self.entities,
-                (goal, into),
-                &journey.planner,
-            )
+            || self
+                .retries
+                .retry_unentered_teleporters(&mut self.entities, goal)
     }
 
     /// Whether the player tries once more all that it has tried, or goes over the water that it has
@@ -139,12 +137,8 @@ impl Memory {
             self.seen
                 .note_water_passed(level.map.areas.waters_round(me.position));
         }
-        let edict = EdictNumber::new(level.id.edict());
-        let held = Held {
-            items: level.edicts().items(edict),
-            weapon: level.edicts().weapon(edict),
-        };
-        if self.entities.note_items(held, me.position) {
+        let items = level.edicts().items(EdictNumber::new(level.id.edict()));
+        if self.entities.note_items(items, me.position) {
             self.retries.note_news();
         }
         let Some((eye, _)) = level.world.player_view(level.id) else {

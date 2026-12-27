@@ -61,11 +61,6 @@ impl KnownReachabilities {
         }
     }
 
-    /// Those that the player has found.
-    pub(crate) fn found(&self) -> &[Reachability] {
-        &self.found
-    }
-
     /// All of them, each with its number.
     pub(crate) fn numbered(&self) -> impl Iterator<Item = (ReachabilityId, &Reachability)> {
         self.level
