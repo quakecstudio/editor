@@ -789,8 +789,8 @@ fn a_bot_that_leaves_keeps_its_last_shots() {
     assert_eq!(acts(Keeps::Nothing, 1.0, None), (0, 1));
 }
 
-// spec BOT-6.7: a bot waist deep in water does not fire the lightning gun that it has in hand, at a foe
-// or at a thing, while it waits to change it
+// spec BOT-6.7: a bot waist deep in water does not fire the lightning gun that it has in hand, at a
+// foe or at a thing, while it waits to change it
 #[test]
 fn a_bot_in_water_does_not_fire_the_lightning_gun() {
     const LIGHTNING: f32 = 64.0;

@@ -439,8 +439,8 @@ fn a_pit_with_no_way_out_is_a_trap() {
     );
 }
 
-// spec NAV-6.23: a player sees a key for the door in a pit, and is trapped there. The next time it looks
-// round the rest of the level first, finds another key behind a wall, and leaves by the door
+// spec NAV-6.23: a player sees a key for the door in a pit, and is trapped there. The next time it
+// looks round the rest of the level first, finds another key behind a wall, and leaves by the door
 #[test]
 fn a_player_trapped_in_a_pit_takes_the_longer_way_the_next_time() {
     let mut map = room_map(&[([0.0, 512.0], -60.0)], None);
@@ -474,8 +474,8 @@ fn a_player_trapped_in_a_pit_takes_the_longer_way_the_next_time() {
     assert!(found.traps.iter().any(|at| at.z() < 0.0), "{found:?}");
 }
 
-// spec NAV-6.23: a player that the level killed on the nearer of two ledges goes over the other the next
-// time
+// spec NAV-6.23: a player that the level killed on the nearer of two ledges goes over the other the
+// next time
 #[test]
 fn a_player_killed_on_one_way_takes_the_other_the_next_time() {
     let mut map = long_room(&[([0.0, 512.0], 0.0)]);

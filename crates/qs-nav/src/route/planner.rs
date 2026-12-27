@@ -107,8 +107,8 @@ pub(crate) struct Planner {
     pub(crate) goals: Goals,
     /// Where it goes to stand, and the place of that.
     pub(crate) stands: Option<(PlaceId, Vec3)>,
-    /// The places that it could still go to where it had no way on, and those where the level killed
-    /// it (NAV-6.23).
+    /// The places that it could still go to where it had no way on, and those where the level
+    /// killed it (NAV-6.23).
     trapped_in: BTreeSet<PlaceId>,
     returns: Option<WaysBack>,
 }

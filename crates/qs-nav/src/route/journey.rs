@@ -124,8 +124,9 @@ impl Journey {
         self.floor_run = FloorRun::default();
     }
 
-    /// The level has killed the player in `level` (NAV-6.23): on a floor by what is there, and in lava
-    /// or in the air on its way to where it last set out for. What it did in lava was to get out.
+    /// The level has killed the player in `level` (NAV-6.23): on a floor by what is there, and in
+    /// lava or in the air on its way to where it last set out for. What it did in lava was to get
+    /// out.
     pub(crate) fn note_killed_by_level(&mut self, level: &Level<'_>) {
         let scene = level.scene(&self.things);
         let stood = level.player().and_then(|me| scene.place_at(me.at));

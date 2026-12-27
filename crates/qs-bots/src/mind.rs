@@ -352,8 +352,8 @@ impl Mind {
         self.begins_elsewhere();
     }
 
-    /// The level itself has killed it, as with lava, and not a foe (BOT-12.11): it leaves that place
-    /// for last (NAV-6.23). It is said before [`Mind::level_begins_again`].
+    /// The level itself has killed it, as with lava, and not a foe (BOT-12.11): it leaves that
+    /// place for last (NAV-6.23). It is said before [`Mind::level_begins_again`].
     pub(crate) fn note_killed_by_level(&mut self, level: Level<'_>) {
         if let Some(navigator) = &mut self.navigator {
             navigator.note_killed_by_level(level);

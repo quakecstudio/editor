@@ -94,8 +94,8 @@ impl Navigator {
         self.memory.note_death(self.journey.planner.trapped_in());
     }
 
-    /// The level itself has killed the player, as with lava, and not a foe: it leaves that place for
-    /// last (NAV-6.23). It is said before [`Navigator::dies`].
+    /// The level itself has killed the player, as with lava, and not a foe: it leaves that place
+    /// for last (NAV-6.23). It is said before [`Navigator::dies`].
     pub fn note_killed_by_level(&mut self, level: Level<'_>) {
         self.journey.note_killed_by_level(&level);
     }
