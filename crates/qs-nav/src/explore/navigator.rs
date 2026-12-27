@@ -20,7 +20,9 @@ use crate::motion::player::Player;
 use crate::moves::level_map::LevelMap;
 use crate::moving::ground::{TOUCHES, UNDER};
 use crate::moving::scene::Scene;
-use crate::route::journey::{Choice, Journey, LevelEnd, Position, Risk, Step};
+use crate::route::floor_run::Step;
+use crate::route::journey::{Journey, LevelEnd};
+use crate::route::planner::{Choice, Planner, Position, Risk};
 
 /// How long, in seconds, it waits at most for a thing that it has set going to come to rest.
 const GOES_IN: f64 = 1.0;
@@ -194,6 +196,7 @@ impl Navigator {
         let here = Position { place, at: me.at };
         let lengths = self
             .journey
+            .planner
             .lengths(&scene, here, |place| self.memory.seen.contains(&place));
         let to = |&point: &Vec3| {
             let &(length, at) = lengths.get(&scene.place_ever_at(point)?)?;
@@ -230,7 +233,7 @@ impl Navigator {
         }
         let memory = &self.memory;
         let choose =
-            |journey: &Journey, scene: &Scene<'_>, here| memory.choose(journey, scene, here, goal);
+            |planner: &Planner, scene: &Scene<'_>, here| memory.choose(planner, scene, here, goal);
         if let Some(command) = self.journey.advance(&level, &me, &choose) {
             if let Some(mv) = self.journey.is_sent_by() {
                 self.memory.enters(mv);
@@ -248,7 +251,7 @@ impl Navigator {
         };
         if let Goal::Place(to) = goal
             && scene.place_ever_at(to) == Some(here)
-            && !self.journey.is_kept_from(
+            && !self.journey.planner.is_kept_from(
                 &scene,
                 Position {
                     place: here,
@@ -338,7 +341,7 @@ impl Navigator {
             at: me.at,
         };
         let seen = |place| self.memory.seen.contains(&place);
-        let left = self.journey.lengths(&scene, here, seen);
+        let left = self.journey.planner.lengths(&scene, here, seen);
         self.memory.trapped_in.extend(left.into_keys());
         Step::NoWay
     }
@@ -360,7 +363,7 @@ impl Navigator {
         if let Some(Step::Go(command)) = clear.map(|at| self.journey.over_floor(level, me, at)) {
             return Some(command);
         }
-        let choose = |journey: &Journey, scene: &Scene<'_>, here: Position| {
+        let choose = |planner: &Planner, scene: &Scene<'_>, here: Position| {
             if !scene.is_in_the_way_of_a_thing(here.at) {
                 return Choice::Here;
             }
@@ -369,7 +372,7 @@ impl Navigator {
                 there.place != here.place
                     && middle.is_some_and(|at| !scene.is_in_the_way_of_a_thing(at))
             };
-            Choice::of(journey.route(scene, here, Risk::Return, is_clear, |_| true))
+            Choice::of(planner.route(scene, here, Risk::Return, is_clear, |_| true))
         };
         self.journey.advance(level, me, &choose)
     }
@@ -385,7 +388,7 @@ impl Navigator {
     fn looks(&mut self, level: &Level<'_>, me: &Player) {
         self.journey.look(level, me);
         let new = self.memory.look(level, self.journey.things(), me);
-        self.journey.goals.has_more_at(&new);
+        self.journey.planner.goals.has_more_at(&new);
     }
 
     /// The edict of what the player shoots at now, if anything (NAV-6.4).

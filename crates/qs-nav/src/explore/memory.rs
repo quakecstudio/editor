@@ -20,7 +20,8 @@ use crate::moves::Move;
 use crate::moving::ground::{Ground, TOUCHES};
 use crate::moving::rests::{Comes, MovingThings};
 use crate::moving::scene::{Hindrance, SQUARE, Scene};
-use crate::route::journey::{Choice, Journey, LOOKS, Position, Risk};
+use crate::route::journey::{Journey, LOOKS};
+use crate::route::planner::{Choice, Planner, Position, Risk};
 
 /// The most places a look is cast at.
 const CASTS: usize = 256;
@@ -245,7 +246,7 @@ impl Memory {
     /// The first move of the way to `goal`, or else to what may show the way there (NAV-6.2).
     pub(crate) fn choose(
         &self,
-        journey: &Journey,
+        planner: &Planner,
         scene: &Scene<'_>,
         here: Position,
         goal: Goal,
@@ -260,7 +261,7 @@ impl Memory {
         };
         let is_end = |there: Position| {
             let is_kept_off = match goal {
-                Goal::Place(to) => journey.is_kept_from(scene, there, to),
+                Goal::Place(to) => planner.is_kept_from(scene, there, to),
                 Goal::Exit | Goal::Anywhere | Goal::Everywhere => false,
             };
             ends.contains(&there.place) && !is_kept_off
@@ -269,7 +270,7 @@ impl Memory {
             return Choice::Here;
         }
         if !ends.is_empty()
-            && let Some(route) = journey.route(scene, here, Risk::NoReturn, is_end, seen)
+            && let Some(route) = planner.route(scene, here, Risk::NoReturn, is_end, seen)
         {
             return Choice::Go(route.to_first());
         }
@@ -287,12 +288,12 @@ impl Memory {
             && let Some(route) = {
                 let is_first =
                     |there: Position| first.contains(&there.place) || raised.contains(&there.place);
-                journey.route(scene, here, risk, is_first, seen)
+                planner.route(scene, here, risk, is_first, seen)
             }
         {
             return Choice::Go(route.to_first());
         }
-        let anew = |leaves| self.seeks(journey, scene, here, (goal, risk), leaves);
+        let anew = |leaves| self.seeks(planner, scene, here, (goal, risk), leaves);
         anew(Leaves::WhatItAvoids)
             .or_else(|| anew(Leaves::Nothing))
             .unwrap_or(Choice::Nowhere)
@@ -332,7 +333,7 @@ impl Memory {
     /// that (NAV-6.2, NAV-6.22). `None` when it knows nothing more of the kind.
     fn seeks(
         &self,
-        journey: &Journey,
+        planner: &Planner,
         scene: &Scene<'_>,
         here: Position,
         (goal, risk): (Goal, Risk),
@@ -342,16 +343,16 @@ impl Memory {
         let to = |is_goal: &dyn Fn(PlaceId) -> bool| {
             let is_goal = |there: Position| {
                 is_goal(there.place)
-                    && (leaves == Leaves::Nothing || !journey.goals.avoids(there.place, now))
+                    && (leaves == Leaves::Nothing || !planner.goals.avoids(there.place, now))
             };
             let seen = |place| self.seen.contains(&place);
-            journey
+            planner
                 .route(scene, here, risk, is_goal, seen)
                 .map(Choice::Go)
         };
         let is_left_alone = |thing: &Usable| {
             leaves == Leaves::WhatItAvoids
-                && thing.is_left_alone(self.reach, |place| journey.goals.avoids(place, now))
+                && thing.is_left_alone(self.reach, |place| planner.goals.avoids(place, now))
         };
         let is_new = |thing: &Usable| thing.is_wanted(goal) && thing.is_new();
         if self.used_from(is_new).contains(&here.place) {

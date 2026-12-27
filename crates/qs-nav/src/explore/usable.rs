@@ -16,7 +16,7 @@ use crate::moves::{Lands, Move, Travel};
 use crate::moving::ground::{Ground, OVER_BOX, UNDER};
 use crate::moving::rests::{MovingThings, SOLID_BSP};
 use crate::moving::scene::Scene;
-use crate::route::journey::Finding;
+use crate::route::journey::finding::Finding;
 
 /// `SOLID_TRIGGER`.
 const SOLID_TRIGGER: f32 = 1.0;

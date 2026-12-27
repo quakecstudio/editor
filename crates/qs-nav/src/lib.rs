@@ -26,4 +26,5 @@ pub use moves::links::Links;
 pub use moves::{Lands, Move, Travel};
 pub use moving::rests::MovingThings;
 pub use moving::scene::Scene;
-pub use route::journey::{Journey, Step};
+pub use route::floor_run::Step;
+pub use route::journey::Journey;

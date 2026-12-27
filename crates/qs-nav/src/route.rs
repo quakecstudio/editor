@@ -5,7 +5,11 @@
 //!
 //! Implements NAV-4.
 
+pub(crate) mod carrier;
 pub(crate) mod failures;
+pub(crate) mod floor_run;
 pub(crate) mod goals;
 pub(crate) mod journey;
 pub(crate) mod known_moves;
+pub(crate) mod made;
+pub(crate) mod planner;
