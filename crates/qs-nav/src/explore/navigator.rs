@@ -249,7 +249,7 @@ impl Navigator {
             goal,
             lasts: level.world.time() - last,
         };
-        self.journey.planner.note_goes_on();
+        self.journey.planner.note_at(me.at);
         self.begin(&frame);
         let command = self.go_on_using(&frame);
         // What that set off counts before the player chooses where to go (NAV-6.13).
@@ -274,7 +274,7 @@ impl Navigator {
             // It may itself hold up the lift that it is to go by.
             .or_else(|| self.stand_clear(&frame).map(Step::Go))
             .or_else(|| self.wait_or_give_up(&frame, here))
-            .or_else(|| self.leaves_traps())
+            .or_else(|| self.leaves_traps(level.world.time()))
             .or_else(|| self.take_up_all(&frame, here))
             .unwrap_or_else(|| self.give_up(&frame, here))
     }
@@ -354,8 +354,8 @@ impl Navigator {
     }
 
     /// A player that was sent to a place, or that keeps out of what it cannot come back from, waits
-    /// for a way or has none. One that was sent to a place and need not wait goes there through what
-    /// trapped it before (NAV-6.23).
+    /// for a way or has none. One that was sent to a place, and need not wait, goes there through what
+    /// trapped it before once it goes into that (NAV-6.23).
     fn wait_or_give_up(&mut self, frame: &Frame<'_>, here: Position) -> Option<Step> {
         match frame.goal {
             Goal::Exit | Goal::Everywhere => None,
@@ -377,7 +377,7 @@ impl Navigator {
         let planner = &self.journey.planner;
         let scene = frame.level.scene(self.journey.things());
         let going = (frame.goal, IntoTraps::Yes);
-        let is_known = planner.has_traps()
+        let is_known = self.into == IntoTraps::Yes
             && matches!(
                 self.memory.choose(planner, &scene, here, going),
                 Choice::Go(_)
@@ -390,8 +390,10 @@ impl Navigator {
 
     /// A player that has only the places left that trapped it before says that it has no way, before
     /// it tries all once more: a foe that it left may open one (NAV-6.23, BOT-4.30).
-    fn leaves_traps(&self) -> Option<Step> {
-        (self.into == IntoTraps::No && self.journey.planner.has_traps()).then_some(Step::NoWay)
+    /// It waits for a move first that comes back by itself (NAV-6.7).
+    fn leaves_traps(&mut self, now: f64) -> Option<Step> {
+        let only_traps = self.into == IntoTraps::No && self.journey.planner.has_traps();
+        (only_traps && !self.journey.waits_for_a_way(now)).then_some(Step::NoWay)
     }
 
     /// The player goes through lava when nothing else leads on, or tries all once more (NAV-4.7,
@@ -419,7 +421,9 @@ impl Navigator {
             .journey
             .planner
             .lengths(&scene, here, Risk::NoReturn, seen);
-        self.journey.planner.note_no_way_on(left.into_keys());
+        self.journey
+            .planner
+            .note_no_way_on(here.at, left.into_keys());
         Step::NoWay
     }
 

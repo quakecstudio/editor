@@ -2441,7 +2441,7 @@ fn a_bot_that_is_knocked_goes_on_trying() {
     );
     let (mut world, nav, _) = played(&progs, &compiled(&map));
     let mut mind = Mind::new(ClientId::FIRST, Skill::Hard, 1).with_purpose(Purpose::Leave);
-    assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0).is_some());
+    assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, FIVE_MINUTES).is_some());
 }
 
 // spec NAV-6.7: a player goes into a teleporter that leads where it has been once it has nothing
@@ -2721,18 +2721,22 @@ fn a_player_gets_off_a_lift_that_is_stuck() {
     assert!(explored(&progs, &jammed_lift(&[]), 1440, Goal::Exit).left);
 }
 
+/// The frames of five minutes.
+const FIVE_MINUTES: u32 = 21_600;
+
 /// How long bot `mind` with `health` left plays until it is trapped, or for a frame when it is
-/// dead; `None` when it has left, or is not within five minutes.
+/// dead; `None` when it has left, or is not within `frames`.
 fn trapped_at(
     world: &mut World,
     nav: &LevelMap,
     progs: &Progs<'_>,
     mind: &mut Mind,
     health: f32,
+    frames: u32,
 ) -> Option<f64> {
     let id = mind.id();
     let began = world.time();
-    while world.time() - began < 300.0 {
+    for _ in 0..frames {
         let mut bodies = world.bodies(progs);
         for me in bodies.iter_mut().filter(|body| body.number == id.edict()) {
             me.deadflag = if health > 0.0 { 0.0 } else { 2.0 };
@@ -2783,7 +2787,7 @@ fn a_bot_on_a_lift_that_is_stuck_between_walls_is_trapped() {
     ];
     let (mut world, nav, _) = played(&progs, &compiled(&jammed_lift(&walls)));
     let mut mind = Mind::new(ClientId::FIRST, Skill::Hard, 1).with_purpose(Purpose::Leave);
-    let at = trapped_at(&mut world, &nav, &progs, &mut mind, 100.0).unwrap();
+    let at = trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, FIVE_MINUTES).unwrap();
     assert!((120.0..200.0).contains(&at), "{at}");
 }
 
@@ -2804,9 +2808,9 @@ fn a_bot_with_no_way_out_is_trapped() {
     );
     let (mut world, nav, _) = played(&progs, &compiled(&map));
     let mut mind = Mind::new(id, Skill::Hard, 1).with_purpose(Purpose::Leave);
-    let first = trapped_at(&mut world, &nav, &progs, &mut mind, 100.0).unwrap();
+    let first = trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, FIVE_MINUTES).unwrap();
     assert!((120.0..200.0).contains(&first), "{first}");
-    let again = trapped_at(&mut world, &nav, &progs, &mut mind, 100.0).unwrap();
+    let again = trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, FIVE_MINUTES).unwrap();
     assert!((120.0..200.0).contains(&again), "{again}");
 }
 
@@ -2838,12 +2842,14 @@ fn a_bot_that_was_trapped_does_not_go_back() {
     }
     let (mut world, nav, _) = played(&progs, &compiled(&map));
     let mut mind = Mind::new(ClientId::FIRST, Skill::Hard, 1).with_purpose(Purpose::Leave);
-    assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0).is_some());
+    assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, FIVE_MINUTES).is_some());
     world.client_command(ClientId::FIRST, "kill");
+    // The mind plays one more frame before the server runs that.
+    assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, 1).is_none());
+    assert!(world.take_killed(ClientId::FIRST));
     mind.begins_elsewhere();
-    world.frame(&progs, FRAME).unwrap();
     let began = world.time();
-    assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0).is_none());
+    assert!(trapped_at(&mut world, &nav, &progs, &mut mind, 100.0, FIVE_MINUTES).is_none());
     let bodies = world.bodies(&progs);
     let me = bodies.iter().find(|body| body.number == 1).unwrap();
     assert!(me.solid < 1.0, "{:?}", me.origin);

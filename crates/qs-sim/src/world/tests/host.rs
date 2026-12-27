@@ -299,8 +299,16 @@ fn kill_runs_client_kill() {
     run.world.client_command(crate::ClientId::FIRST, "kill");
     run.frames(1, FRAME).unwrap();
     assert_eq!(run.world.float(P, "frags"), 1.0);
-    assert!(run.world.take_killed(crate::ClientId::FIRST));
-    assert!(!run.world.take_killed(crate::ClientId::FIRST), "once");
+    assert!(
+        !run.world.take_killed(crate::ClientId::FIRST),
+        "it is as before"
+    );
+    let moves = "void() ClientKill = { setorigin(self, self.origin + '0 0 40'); };\n";
+    let mut moved = player(&ledge(), "setorigin(self, '0 0 200');", "", moves);
+    moved.world.client_command(crate::ClientId::FIRST, "kill");
+    moved.frames(1, FRAME).unwrap();
+    assert!(moved.world.take_killed(crate::ClientId::FIRST));
+    assert!(!moved.world.take_killed(crate::ClientId::FIRST), "once");
     let mut dead = player(
         &ledge(),
         "setorigin(self, '0 0 200'); self.health = 0;",

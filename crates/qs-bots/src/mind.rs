@@ -485,6 +485,15 @@ impl Mind {
             return Step::NoWay;
         };
         let step = view.steps(weapons, &mut navigator, to, level);
+        // There is no foe to go back to first (NAV-6.23).
+        let step = if step == Step::NoWay && navigator.goes_into_traps() {
+            Step::Go(UserCmd {
+                angles: view.me.v_angle,
+                ..UserCmd::default()
+            })
+        } else {
+            step
+        };
         let target = view.target(&navigator);
         self.navigator = Some(navigator);
         match (step, target) {

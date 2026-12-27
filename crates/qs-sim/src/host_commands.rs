@@ -355,9 +355,19 @@ impl SimCall<'_, '_, '_> {
         self.set_time(self.clock());
         let value = self.value_of(ent);
         self.set_global("self", Slot::from_i32(value));
-        self.sim.killed.insert(ent);
+        self.client_kill(ent)
+    }
+
+    /// Runs the game's `ClientKill` for `ent`, which is `self`, and notes whether that had it die or
+    /// begin again elsewhere: a mod may do nothing.
+    pub(crate) fn client_kill(&mut self, ent: usize) -> Result<(), RunError> {
+        let from = self.vector(ent, "origin");
         let function = self.global("ClientKill").as_i32();
-        self.run(function)
+        self.run(function)?;
+        if self.float(ent, "health") <= 0.0 || self.vector(ent, "origin") != from {
+            self.sim.killed.insert(ent);
+        }
+        Ok(())
     }
 
     /// PHYS-11.3, QW-23.4: `Host_God_f` and `Host_Notarget_f`, and QuakeWorld's

@@ -1781,8 +1781,8 @@ impl World {
         self.pending_host.take()
     }
 
-    /// Whether `kill` had the game's `ClientKill` run for player `id` since this was last asked
-    /// (PHYS-11.4). id's calls `respawn` at once, so no frame need show the player dead.
+    /// Whether a `kill` had player `id` die or begin again elsewhere since this was last asked
+    /// (PHYS-11.4). id's `ClientKill` calls `respawn` at once, so no frame need show the player dead.
     pub fn take_killed(&mut self, id: ClientId) -> bool {
         self.builtins.killed.remove(&id.edict())
     }

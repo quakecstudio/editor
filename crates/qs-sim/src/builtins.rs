@@ -170,7 +170,7 @@ pub struct SimBuiltins {
     pub(crate) qc_time: std::time::Duration,
     /// Whether the server is paused, `sv.paused` (PHYS-11.8).
     pub(crate) paused: bool,
-    /// The players' edicts whose `kill` ran `ClientKill` since it was last asked of each.
+    /// The players' edicts that a `kill` had die or begin again since it was last asked of each.
     pub(crate) killed: BTreeSet<usize>,
     /// The PVS of the client `checkclient` chose last, id's `checkpvs`.
     checkpvs: Vec<u8>,

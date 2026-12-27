@@ -628,8 +628,8 @@ What each statement is about:
   `BotChooseLTGItem` (`code/botlib/be_ai_goal.c`).
 - **NAV-6.23** A player that begins again leaves the places that trapped it for last. Each of these is
   such a trap:
-  - all the places that the player could still go to when it had no way on (NAV-6.12), unless it went on
-    after that;
+  - all the places that the player could still go to when it had no way on (NAV-6.12), unless it went
+    more than 32 units from there after that;
   - the place where the level itself killed the player, as a trigger that hurts does (BOT-12.11);
   - the whole of the pool, when that was in slime;
   - the place that the player had set out for, when it died in a liquid or in the air and had not come
@@ -795,6 +795,7 @@ of these:
 | `planner::SLIME_COST` | `60000` | chosen | The same for going into slime, so much that a player does it when it has nowhere else to go |
 | `planner::ROUND_COST` | `3000` | chosen | The same for a run that something which has moved there stands across: the way round it, or a try in vain (NAV-4.2) |
 | `planner::TRAP_COST` | `60000` | chosen | The same for going where the player knows no way back from (NAV-4.12), and into a place that trapped it before (NAV-6.23) |
+| `planner::GOES_ON` | `32.0` | chosen | How far a player goes from where it had no way on when it has found one after all, as in NAV-6.7 (NAV-6.23) |
 | `carrier::GETS_OFF_STUCK` | `2.0` | chosen | How long the thing that carries a player is stuck before the player gets off it, and before that has no way on from there, in seconds (NAV-5.9) |
 | `carrier::GIVES_UP_STUCK` | `20.0` | chosen | as the one above |
 | `journey::LOOKS` | `0.1` | chosen | How often, in seconds, a player looks about, and where the things that move are |
