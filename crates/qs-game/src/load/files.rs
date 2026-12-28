@@ -345,9 +345,11 @@ impl Args {
         };
         let localization = text.map_or_default(|text| Localization::loc_load_file(&text));
         let missing = localization.missing_keys(progs.strings());
-        let untranslated = missing
-            .first()
-            .map(|first| found.missing_keys_line(missing.len(), &String::from_utf8_lossy(first)));
+        let untranslated = missing.first().map(|first| {
+            let line = found.missing_keys_line(missing.len(), &String::from_utf8_lossy(first));
+            tracing::warn!("{line}");
+            line
+        });
         Ok((localization, untranslated))
     }
 
