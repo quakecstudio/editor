@@ -47,22 +47,23 @@ impl RecentTravels {
         at: Vec3,
         now: f64,
     ) {
-        let Some(way) = self.last.take() else {
+        let Some(id) = self.last.take() else {
             return;
         };
-        if planner.reachabilities.get(way).map(|reach| reach.to) == place {
-            planner.avoided.note_completed(way, now);
-            self.times_strayed.remove(&way);
+        if planner.reachabilities.get(id).map(|reach| reach.to) == place {
+            planner.avoided.note_completed(id, now);
+            self.times_strayed.remove(&id);
             return;
         }
-        let times = self.times_strayed.entry(way).or_insert(0);
+        let times = self.times_strayed.entry(id).or_insert(0);
         *times = times.saturating_add(1);
         if *times >= MAX_TRIES
-            && let Some(reach) = planner.reachabilities.get(way)
+            && let Some(reach) = planner.reachabilities.get(id)
         {
-            planner.avoided.note_strayed(way);
+            planner.avoided.note_strayed(id);
             planner.avoided.note_failed(
-                (way, reach.to),
+                id,
+                reach.to,
                 now,
                 Stopped {
                     position: at,
@@ -72,28 +73,29 @@ impl RecentTravels {
         }
     }
 
-    /// Notes that the player makes the move `way` from `now`, which has failed when the player goes
+    /// Notes that the player makes the move `id` from `now`, which has failed when the player goes
     /// to and fro by it (NAV-4.8).
     pub(crate) fn note_set_out(
         &mut self,
         planner: &mut Planner,
-        way: ReachabilityId,
+        id: ReachabilityId,
         now: f64,
         at: Vec3,
     ) {
         self.repeats
             .retain(|_, reach| now - reach.last_time < AVOID_TIME);
-        let reach = self.repeats.entry(way).or_insert(Repeats {
+        let reach = self.repeats.entry(id).or_insert(Repeats {
             count: 0,
             last_time: now,
         });
         reach.count = reach.count.saturating_add(1);
         reach.last_time = now;
         if reach.count > MAX_REPEATS {
-            self.repeats.remove(&way);
-            if let Some(reach) = planner.reachabilities.get(way) {
+            self.repeats.remove(&id);
+            if let Some(reach) = planner.reachabilities.get(id) {
                 planner.avoided.note_failed(
-                    (way, reach.to),
+                    id,
+                    reach.to,
                     now,
                     Stopped {
                         position: at,

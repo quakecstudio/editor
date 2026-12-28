@@ -116,27 +116,29 @@ pub(crate) struct AvoidedReachabilities {
 }
 
 impl AvoidedReachabilities {
-    /// The move `way` among `moves` has failed at `now`: the player was stopped at `at`, in
+    /// The move `id` among `moves` has failed at `now`: the player was stopped at `at`, in
     /// `scene`. The others through what stands across it have failed with it (NAV-4.10).
     pub(crate) fn note_stopped(
         &mut self,
         reachabilities: &KnownReachabilities,
         scene: &Scene<'_>,
-        (way, at): (ReachabilityId, Vec3),
+        id: ReachabilityId,
+        at: Vec3,
         now: f64,
     ) {
-        let Some(reach) = reachabilities.get(way) else {
+        let Some(reach) = reachabilities.get(id) else {
             return;
         };
         let from = Some(reach.from);
         let by = scene.obstructions(at, reach.to);
         let waited = self
             .avoided
-            .get(&way)
+            .get(&id)
             .map_or(0, |failed| failed.temporary_failures);
         if waited < MAX_TRIES && scene.is_temporary_obstruction(at) {
             self.avoid_temporarily(
-                (way, reach.to),
+                id,
+                reach.to,
                 now,
                 Stopped {
                     from,
@@ -155,10 +157,11 @@ impl AvoidedReachabilities {
                 continue;
             };
             for (other, through) in reachabilities.numbered() {
-                if other != way && through.passes_through(bounds) {
+                if other != id && through.passes_through(bounds) {
                     let by = vec![(entity, how)];
                     self.avoid(
-                        (other, through.to),
+                        other,
+                        through.to,
                         now,
                         Stopped {
                             from,
@@ -170,7 +173,8 @@ impl AvoidedReachabilities {
             }
         }
         self.note_failed(
-            (way, reach.to),
+            id,
+            reach.to,
             now,
             Stopped {
                 from,
@@ -180,69 +184,64 @@ impl AvoidedReachabilities {
         );
     }
 
-    /// Whether something that moves kept the player from making the move `way` the last time.
-    pub(crate) fn was_blocked_by_entity(&self, way: ReachabilityId) -> bool {
-        let failed = self.avoided.get(&way);
+    /// Whether something that moves kept the player from making the move `id` the last time.
+    pub(crate) fn was_blocked_by_entity(&self, id: ReachabilityId) -> bool {
+        let failed = self.avoided.get(&id);
         failed.is_some_and(|failed| !failed.stopped.obstructions.is_empty())
     }
 
-    /// The move `way` to `to` has failed: it is kept out of routes, and the place put off
+    /// The move `id` to `to` has failed: it is kept out of routes, and the place put off
     /// (NAV-4.9).
-    pub(crate) fn note_failed(
-        &mut self,
-        (way, to): (ReachabilityId, PlaceId),
-        now: f64,
-        stop: Stopped,
-    ) {
-        if !self.completed.contains(&way) {
+    pub(crate) fn note_failed(&mut self, id: ReachabilityId, to: PlaceId, now: f64, stop: Stopped) {
+        if !self.completed.contains(&id) {
             let times = self.failures_by_place.entry(to).or_insert(0);
             *times = times.saturating_add(1);
         }
-        self.avoid((way, to), now, stop);
+        self.avoid(id, to, now, stop);
     }
 
-    /// The player has made the move `way` by `now`: it has not failed, and may be made again
+    /// The player has made the move `id` by `now`: it has not failed, and may be made again
     /// (NAV-4.8, NAV-4.14). One that is kept out of routes by then has failed as the player set
     /// out, as it goes to and fro by it.
-    pub(crate) fn note_completed(&mut self, way: ReachabilityId, now: f64) {
-        if self.is_avoided(way, now) {
+    pub(crate) fn note_completed(&mut self, id: ReachabilityId, now: f64) {
+        if self.is_avoided(id, now) {
             return;
         }
-        self.avoided.remove(&way);
-        self.completed.insert(way);
+        self.avoided.remove(&id);
+        self.completed.insert(id);
     }
 
-    /// The move `way` has led elsewhere time and again: that it was made once no longer counts
+    /// The move `id` has led elsewhere time and again: that it was made once no longer counts
     /// (NAV-4.8).
-    pub(crate) fn note_strayed(&mut self, way: ReachabilityId) {
-        self.completed.remove(&way);
+    pub(crate) fn note_strayed(&mut self, id: ReachabilityId) {
+        self.completed.remove(&id);
     }
 
-    /// Keeps the move `way` to `to` out of routes for a while from `now`, longer each time, as what
+    /// Keeps the move `id` to `to` out of routes for a while from `now`, longer each time, as what
     /// stopped the player may go away by itself (NAV-4.14).
-    fn avoid_temporarily(&mut self, (way, to): (ReachabilityId, PlaceId), now: f64, stop: Stopped) {
-        let failed = self.avoided_entry(way, to, now);
+    fn avoid_temporarily(&mut self, id: ReachabilityId, to: PlaceId, now: f64, stop: Stopped) {
+        let failed = self.avoided_entry(id, to, now);
         failed.avoid_until =
             now + AVOID_TIME * f64::from(failed.temporary_failures.min(MAX_TRIES)).exp2();
         failed.temporary_failures = failed.temporary_failures.saturating_add(1);
         (failed.last_failure_time, failed.stopped) = (now, stop);
         if failed.temporary_failures > MAX_TRIES {
-            self.completed.remove(&way);
+            self.completed.remove(&id);
         }
     }
 
-    /// Keeps the move `way`, in which the player was stopped as `stop` says, out of routes for a
+    /// Keeps the move `id`, in which the player was stopped as `stop` says, out of routes for a
     /// while from `now`, or gives it up (NAV-4.3). `to` is where it goes to.
-    fn avoid(&mut self, (way, to): (ReachabilityId, PlaceId), now: f64, stop: Stopped) {
-        if self.completed.contains(&way) {
-            self.avoid_temporarily((way, to), now, stop);
+    fn avoid(&mut self, id: ReachabilityId, to: PlaceId, now: f64, stop: Stopped) {
+        if self.completed.contains(&id) {
+            self.avoid_temporarily(id, to, now, stop);
             return;
         }
         let is_put_off = self
             .failures_by_place
             .get(&to)
             .is_some_and(|&times| times > MAX_TRIES);
-        let failed = self.avoided_entry(way, to, now);
+        let failed = self.avoided_entry(id, to, now);
         (failed.last_failure_time, failed.stopped) = (now, stop);
         failed.avoid_until = if failed.tries.saturating_add(1) < MAX_TRIES && !is_put_off {
             now + AVOID_TIME * f64::from(failed.tries).exp2()
@@ -256,16 +255,16 @@ impl AvoidedReachabilities {
         failed.tries = failed.tries.saturating_add(1);
     }
 
-    /// What is known of how the move `way` to `to` failed, which it does at `now` when that is
+    /// What is known of how the move `id` to `to` failed, which it does at `now` when that is
     /// nothing.
     fn avoided_entry(
         &mut self,
-        way: ReachabilityId,
+        id: ReachabilityId,
         to: PlaceId,
         now: f64,
     ) -> &mut AvoidedReachability {
         self.avoided
-            .entry(way)
+            .entry(id)
             .or_insert_with(|| AvoidedReachability {
                 to,
                 avoid_until: now,
@@ -386,21 +385,21 @@ impl AvoidedReachabilities {
         stops.into_iter().collect()
     }
 
-    /// What the failed moves to `place` add to the cost of the move `way` there (NAV-4.9), and more
+    /// What the failed moves to `place` add to the cost of the move `id` there (NAV-4.9), and more
     /// when it was itself given up before (NAV-4.3), in milliseconds.
-    pub(crate) fn failure_cost(&self, way: ReachabilityId, place: PlaceId) -> u32 {
+    pub(crate) fn failure_cost(&self, id: ReachabilityId, place: PlaceId) -> u32 {
         let failed = self.failures_by_place.get(&place).copied().unwrap_or(0);
-        let given_up = match self.avoided.get(&way) {
+        let given_up = match self.avoided.get(&id) {
             Some(failed) if failed.times_given_up > 0 => GIVEN_UP_COST,
             Some(_) | None => 0,
         };
         failed.saturating_mul(FAILURE_COST).saturating_add(given_up)
     }
 
-    /// Whether the move `way` is kept out of routes at `now`.
-    pub(crate) fn is_avoided(&self, way: ReachabilityId, now: f64) -> bool {
+    /// Whether the move `id` is kept out of routes at `now`.
+    pub(crate) fn is_avoided(&self, id: ReachabilityId, now: f64) -> bool {
         self.avoided
-            .get(&way)
+            .get(&id)
             .is_some_and(|failed| failed.avoid_until > now)
     }
 }
@@ -420,14 +419,10 @@ mod tests {
     fn a_place_that_moves_fail_to_reach_is_put_off() {
         let [there, other] = [1, 2].map(|n| PlaceId::numbered(n).unwrap());
         let mut failures = AvoidedReachabilities::default();
-        for (way, cost) in [(3, 3000), (4, 6000), (4, 9000)] {
-            failures.note_failed(
-                (ReachabilityId::numbered(way), there),
-                1.0,
-                Stopped::default(),
-            );
+        for (id, cost) in [(3, 3000), (4, 6000), (4, 9000)] {
+            failures.note_failed(ReachabilityId::numbered(id), there, 1.0, Stopped::default());
             assert_eq!(
-                failures.failure_cost(ReachabilityId::numbered(way), there),
+                failures.failure_cost(ReachabilityId::numbered(id), there),
                 cost
             );
         }
@@ -444,19 +439,19 @@ mod tests {
     #[test]
     fn a_move_that_was_made_is_given_up_later() {
         let there = PlaceId::numbered(1).unwrap();
-        let way = ReachabilityId::numbered(3);
+        let id = ReachabilityId::numbered(3);
         let mut failures = AvoidedReachabilities::default();
-        failures.note_completed(way, 0.0);
+        failures.note_completed(id, 0.0);
         for out in [6.0, 12.0, 24.0, 48.0] {
-            failures.note_failed((way, there), 1.0, Stopped::default());
-            assert!(failures.is_avoided(way, out) && !failures.is_avoided(way, 1.0 + out));
+            failures.note_failed(id, there, 1.0, Stopped::default());
+            assert!(failures.is_avoided(id, out) && !failures.is_avoided(id, 1.0 + out));
         }
-        assert_eq!(failures.failure_cost(way, there), 0);
+        assert_eq!(failures.failure_cost(id, there), 0);
         for _ in 0..MAX_TRIES {
-            assert!(!failures.is_avoided(way, 100.0));
-            failures.note_failed((way, there), 1.0, Stopped::default());
+            assert!(!failures.is_avoided(id, 100.0));
+            failures.note_failed(id, there, 1.0, Stopped::default());
         }
-        assert!(failures.is_avoided(way, 1000.0));
+        assert!(failures.is_avoided(id, 1000.0));
     }
 
     // spec NAV-4.3: a move that the player had given up costs a minute more than another to the
@@ -467,7 +462,7 @@ mod tests {
         let [given_up, other] = [3, 4].map(ReachabilityId::numbered);
         let mut failures = AvoidedReachabilities::default();
         for _ in 0..MAX_TRIES {
-            failures.note_failed((given_up, there), 1.0, Stopped::default());
+            failures.note_failed(given_up, there, 1.0, Stopped::default());
         }
         assert!(failures.retry_given_up() && !failures.is_avoided(given_up, 2.0));
         let more = failures.failure_cost(given_up, there) - failures.failure_cost(other, there);
@@ -480,8 +475,8 @@ mod tests {
     fn a_move_given_up_again_sits_out_longer_each_time() {
         let [first, second] = [3, 4].map(ReachabilityId::numbered);
         let [there, other] = [1, 2].map(|n| PlaceId::numbered(n).unwrap());
-        let fail = |failures: &mut AvoidedReachabilities, way, to| {
-            failures.note_failed((way, to), 1.0, Stopped::default());
+        let fail = |failures: &mut AvoidedReachabilities, id, to| {
+            failures.note_failed(id, to, 1.0, Stopped::default());
         };
         let mut failures = AvoidedReachabilities::default();
         assert!(!failures.retry_given_up());
@@ -507,12 +502,8 @@ mod tests {
     fn a_move_to_a_place_that_others_failed_to_reach_is_given_up_at_once() {
         let there = PlaceId::numbered(1).unwrap();
         let mut failures = AvoidedReachabilities::default();
-        for way in [3, 4, 5, 6] {
-            failures.note_failed(
-                (ReachabilityId::numbered(way), there),
-                1.0,
-                Stopped::default(),
-            );
+        for id in [3, 4, 5, 6] {
+            failures.note_failed(ReachabilityId::numbered(id), there, 1.0, Stopped::default());
         }
         assert!(!failures.is_avoided(ReachabilityId::numbered(5), 1.0 + AVOID_TIME));
         assert!(failures.is_avoided(ReachabilityId::numbered(6), 1000.0));
@@ -523,15 +514,15 @@ mod tests {
     #[test]
     fn a_player_with_nothing_else_to_do_waits_no_longer_than_six_seconds() {
         let there = PlaceId::numbered(1).unwrap();
-        let way = ReachabilityId::numbered(3);
+        let id = ReachabilityId::numbered(3);
         let mut failures = AvoidedReachabilities::default();
-        failures.note_completed(way, 0.0);
+        failures.note_completed(id, 0.0);
         for _ in 0..4 {
-            failures.note_failed((way, there), 1.0, Stopped::default());
+            failures.note_failed(id, there, 1.0, Stopped::default());
         }
-        assert!(failures.is_avoided(way, 40.0));
+        assert!(failures.is_avoided(id, 40.0));
         assert!(failures.has_temporarily_avoided(2.0));
-        assert!(failures.is_avoided(way, 6.5) && !failures.is_avoided(way, 7.0));
+        assert!(failures.is_avoided(id, 6.5) && !failures.is_avoided(id, 7.0));
     }
 
     // spec NAV-6.7: a move is waited for while it is kept out for a time, and no more once it is
@@ -541,19 +532,22 @@ mod tests {
         let mut failures = AvoidedReachabilities::default();
         assert!(!failures.has_temporarily_avoided(1.0));
         failures.note_failed(
-            (ReachabilityId::numbered(3), PlaceId::numbered(1).unwrap()),
+            ReachabilityId::numbered(3),
+            PlaceId::numbered(1).unwrap(),
             1.0,
             Stopped::default(),
         );
         assert!(failures.has_temporarily_avoided(1.0 + AVOID_TIME / 2.0));
         assert!(!failures.has_temporarily_avoided(1.0 + AVOID_TIME));
         failures.note_failed(
-            (ReachabilityId::numbered(3), PlaceId::numbered(1).unwrap()),
+            ReachabilityId::numbered(3),
+            PlaceId::numbered(1).unwrap(),
             20.0,
             Stopped::default(),
         );
         failures.note_failed(
-            (ReachabilityId::numbered(3), PlaceId::numbered(1).unwrap()),
+            ReachabilityId::numbered(3),
+            PlaceId::numbered(1).unwrap(),
             40.0,
             Stopped::default(),
         );
@@ -571,8 +565,8 @@ mod tests {
             obstructions: vec![(EdictNumber::new(5), Obstruction::InTheWay)],
             ..Stopped::default()
         };
-        failures.note_failed((stopped, there), 1.0, by_an_entity);
-        failures.note_failed((fell, there), 1.0, Stopped::default());
+        failures.note_failed(stopped, there, 1.0, by_an_entity);
+        failures.note_failed(fell, there, 1.0, Stopped::default());
         assert!(failures.was_blocked_by_entity(stopped) && !failures.was_blocked_by_entity(fell));
     }
 
@@ -584,7 +578,8 @@ mod tests {
         let mut failures = AvoidedReachabilities::default();
         let fail = |failures: &mut AvoidedReachabilities, now| {
             failures.note_failed(
-                (ReachabilityId::numbered(3), PlaceId::numbered(1).unwrap()),
+                ReachabilityId::numbered(3),
+                PlaceId::numbered(1).unwrap(),
                 now,
                 Stopped {
                     obstructions: vec![(EdictNumber::new(5), Obstruction::InTheWay)],

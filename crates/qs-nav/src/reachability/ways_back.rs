@@ -7,9 +7,9 @@
 use qs_sim::STEP_HEIGHT;
 use qs_units::Vec3;
 
-use crate::areas::PlaceId;
+use crate::areas::{Location, PlaceId};
 use crate::moving::scene::Scene;
-use crate::reachability::{Landing, Reachability, TravelType};
+use crate::reachability::{Reachability, TravelType};
 
 /// How far a player at no place looks for one, and the most points that it tries in turn.
 const RECOVERY_DISTANCE: f32 = 256.0;
@@ -40,18 +40,20 @@ impl Scene<'_> {
         points.sort_by(|a, b| (a.1 - at).length().total_cmp(&(b.1 - at).length()));
         points.truncate(MAX_RECOVERY_POINTS);
         let (to, end) = *points.get(failed)?;
-        Some(Reachability {
-            from: to,
-            to,
-            travel_type: if end.z() - at.z() > STEP_HEIGHT {
-                TravelType::BarrierJump
-            } else {
-                TravelType::Walk
-            },
-            start: at,
-            end,
-            takeoff: 0.0,
-            landing: Landing::Destination,
-        })
+        let travel_type = if end.z() - at.z() > STEP_HEIGHT {
+            TravelType::BarrierJump
+        } else {
+            TravelType::Walk
+        };
+        // The player is at no place, so the move is said to start at the place that it goes to.
+        let from = Location {
+            place: to,
+            point: at,
+        };
+        let to = Location {
+            place: to,
+            point: end,
+        };
+        Some(Reachability::new(travel_type, from, to))
     }
 }

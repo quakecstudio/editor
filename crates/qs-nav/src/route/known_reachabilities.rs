@@ -53,11 +53,11 @@ impl KnownReachabilities {
         self.level.len().saturating_add(self.found.len())
     }
 
-    /// The move numbered `way`.
-    pub(crate) fn get(&self, way: ReachabilityId) -> Option<&Reachability> {
-        match way.0.checked_sub(self.level.len()) {
-            Some(way) => self.found.get(way),
-            None => self.level.get(way.0),
+    /// The move numbered `id`.
+    pub(crate) fn get(&self, id: ReachabilityId) -> Option<&Reachability> {
+        match id.0.checked_sub(self.level.len()) {
+            Some(id) => self.found.get(id),
+            None => self.level.get(id.0),
         }
     }
 
@@ -72,7 +72,7 @@ impl KnownReachabilities {
 
     /// The places that lead to `to`, by any of the moves.
     pub(crate) fn sources_of(&self, to: PlaceId) -> BTreeSet<PlaceId> {
-        self.sources.all_along(BTreeSet::from([to]))
+        self.sources.reachable_from(BTreeSet::from([to]))
     }
 
     /// The numbers of the moves from `place`.
@@ -85,10 +85,10 @@ impl KnownReachabilities {
 
     /// Adds `reach`, and gives its number.
     pub(crate) fn add(&mut self, reach: Reachability) -> ReachabilityId {
-        let way = ReachabilityId(self.len());
-        self.found_from.entry(reach.from).or_default().push(way);
+        let id = ReachabilityId(self.len());
+        self.found_from.entry(reach.from).or_default().push(id);
         self.sources.add(reach.to, reach.from);
         self.found.push(reach);
-        way
+        id
     }
 }

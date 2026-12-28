@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use qs_sim::{Body, EdictNumber, QcValue};
 use qs_units::{Bounds, Vec3};
 
-use crate::areas::{Areas, PlaceId};
-use crate::explore::navigator::Goal;
+use crate::areas::{Areas, Location, PlaceId};
+use crate::explore::Goal;
 use crate::motion::level::Level;
 use crate::moving::ground::{Ground, TOUCH_ABOVE, TOUCH_BELOW};
 use crate::moving::rests::{MovingEntities, SOLID_BSP};
@@ -362,22 +362,19 @@ impl KnownEntity {
     pub(crate) fn entry_reachability(&self, place: PlaceId, at: Vec3) -> Reachability {
         let middle = self.bounds.mins().midpoint(self.bounds.maxs());
         let jumps = self.bounds.mins().z() > at.z() + TOUCH_BELOW;
+        let (travel_type, height) = if jumps {
+            (TravelType::BarrierJump, self.bounds.maxs().z())
+        } else {
+            (TravelType::Walk, at.z())
+        };
+        let from = Location { place, point: at };
+        let into = Location {
+            place,
+            point: middle.with_z(height),
+        };
         Reachability {
-            from: place,
-            to: place,
-            travel_type: if jumps {
-                TravelType::BarrierJump
-            } else {
-                TravelType::Walk
-            },
-            start: at,
-            end: middle.with_z(if jumps {
-                self.bounds.maxs().z()
-            } else {
-                at.z()
-            }),
-            takeoff: 0.0,
             landing: Landing::Elsewhere,
+            ..Reachability::new(travel_type, from, into)
         }
     }
 

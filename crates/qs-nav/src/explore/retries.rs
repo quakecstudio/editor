@@ -10,9 +10,9 @@ use std::collections::BTreeSet;
 use qs_sim::EdictNumber;
 use qs_units::Vec3;
 
+use crate::explore::Goal;
 use crate::explore::known_entities::KnownEntities;
 use crate::explore::known_entity::{Action, KnownEntity, UseState};
-use crate::explore::navigator::Goal;
 use crate::motion::level::Level;
 use crate::moving::scene::EXPLORE_CELL_SIZE;
 use crate::route::journey::Journey;
@@ -84,7 +84,7 @@ impl Retries {
             return false;
         }
         self.retrying.clear();
-        let mut any = journey.retry_given_up();
+        let mut any = journey.planner.avoided.retry_given_up();
         for entity in known_entities.by_edict.values_mut() {
             let is_vain = entity.use_state == UseState::Tried && !entity.has_worked;
             if is_vain && !entity.has_moved && entity.action != Action::PickUp {
@@ -140,9 +140,9 @@ impl Retries {
         let now = level.world.time();
         if self.is_out_of_time(now) {
             // A move kept out of its routes for a time may yet lead on.
-            return journey.has_temporarily_avoided(now);
+            return journey.planner.avoided.has_temporarily_avoided(now);
         }
-        let mut any = journey.retry_given_up();
+        let mut any = journey.planner.avoided.retry_given_up();
         for (&edict, entity) in &mut known_entities.by_edict {
             let is_worth_it = !matches!(entity.action, Action::PickUp | Action::StandOn)
                 && !entity.touch_points.is_empty();
@@ -158,7 +158,7 @@ impl Retries {
                 self.retrying.insert(edict);
             }
         }
-        any || journey.has_temporarily_avoided(now)
+        any || journey.planner.avoided.has_temporarily_avoided(now)
     }
 
     /// Whether the player has gone on for long with nothing left to do, and learnt nothing.

@@ -15,7 +15,7 @@ use qs_sim::{EdictNumber, QcValue, World};
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use crate::areas::floor::Floor;
-use crate::areas::{Areas, BrushModel, PlaceId};
+use crate::areas::{Areas, BrushModel, Location, PlaceId};
 use crate::moving::edicts::Edicts;
 use crate::moving::ground::{Ground, TOUCH_MARGIN};
 
@@ -72,10 +72,11 @@ impl Rest {
     }
 
     /// The places its floors are, each with the point that a player stands at on it.
-    pub(crate) fn stand_points(&self) -> impl Iterator<Item = (PlaceId, Vec3)> {
+    pub(crate) fn stand_points(&self) -> impl Iterator<Item = Location> {
         (self.first_place..)
             .map_while(PlaceId::numbered)
-            .zip(self.stand_points.iter().copied())
+            .zip(&self.stand_points)
+            .map(|(place, &point)| Location { place, point })
     }
 
     /// Whether the entity is at this rest now, and does not move.
@@ -153,7 +154,7 @@ impl MovingEntities {
     }
 
     /// Whether two places are on one entity at one of its rests.
-    pub(crate) fn are_on_one(&self, place: PlaceId, other: PlaceId) -> bool {
+    pub(crate) fn are_on_same_rest(&self, place: PlaceId, other: PlaceId) -> bool {
         let first = |place| self.of(place).map(|rest| rest.first_place);
         first(place).is_some_and(|there| Some(there) == first(other))
     }
@@ -315,7 +316,7 @@ impl MovingEntities {
         for (number, floor) in tops.enumerate() {
             // The top of a shut door is mostly in the wall over it, and over one in water a player
             // swims.
-            let Some(at) = areas.stands_on(&floor).map(DVec3::to_f32) else {
+            let Some(at) = areas.stand_point_on(&floor).map(DVec3::to_f32) else {
                 continue;
             };
             if !areas.swims(at) {
@@ -392,10 +393,14 @@ mod tests {
         let place = |n| PlaceId::numbered(n).unwrap();
         let foot = [world, world + 1].map(place);
         let top = [world + 2, world + 3].map(place);
-        assert!(entities.are_on_one(foot[0], foot[1]) && entities.are_on_one(top[1], top[0]));
-        assert!(!entities.are_on_one(foot[1], top[0]));
         assert!(
-            !entities.are_on_one(place(0), foot[0]) && !entities.are_on_one(place(0), place(1))
+            entities.are_on_same_rest(foot[0], foot[1])
+                && entities.are_on_same_rest(top[1], top[0])
+        );
+        assert!(!entities.are_on_same_rest(foot[1], top[0]));
+        assert!(
+            !entities.are_on_same_rest(place(0), foot[0])
+                && !entities.are_on_same_rest(place(0), place(1))
         );
     }
 }

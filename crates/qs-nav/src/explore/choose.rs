@@ -23,14 +23,14 @@ use std::collections::BTreeSet;
 use qs_sim::EdictNumber;
 use qs_units::Vec3;
 
-use crate::areas::PlaceId;
+use crate::areas::{Location, PlaceId};
+use crate::explore::Goal;
 use crate::explore::activations::OPENING_WAIT;
 use crate::explore::known_entity::{Action, KnownEntity, UseState};
 use crate::explore::memory::Memory;
-use crate::explore::navigator::Goal;
 use crate::moving::rests::RestHistory;
 use crate::moving::scene::Scene;
-use crate::route::planner::{Choice, Location, Planner, Risk};
+use crate::route::planner::{Choice, Planner, Risk};
 
 /// What a player that looks for something to do leaves out (NAV-6.22).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,14 +75,14 @@ impl Memory {
             },
             exclude: Exclude::Nothing,
         };
-        let but_what_it_avoids = Search {
+        let without_avoided = Search {
             exclude: Exclude::AvoidedGoals,
             ..search
         };
         search
             .goal_route()
             .or_else(|| search.priority_entity())
-            .or_else(|| but_what_it_avoids.exploration_choice())
+            .or_else(|| without_avoided.exploration_choice())
             .or_else(|| search.exploration_choice())
             .unwrap_or(Choice::NoRoute)
     }

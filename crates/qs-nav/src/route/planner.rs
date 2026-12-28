@@ -10,10 +10,10 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 use std::time::Duration;
 
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
-use crate::areas::PlaceId;
 use crate::areas::water::Harm;
+use crate::areas::{Location, PlaceId};
 use crate::moving::scene::Scene;
 use crate::reachability::cost::{RIDE_COST, RUN_SPEED, running};
 use crate::reachability::{Landing, Reachability, TravelType};
@@ -68,13 +68,6 @@ impl Choice {
     }
 }
 
-/// Where a player is that a route is planned for.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Location {
-    pub(crate) place: PlaceId,
-    pub(crate) point: Vec3,
-}
-
 /// What a player goes into on its way (NAV-4.7, NAV-4.12), each with all before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Risk {
@@ -95,6 +88,16 @@ struct ReturnPlaces {
     places: BTreeSet<PlaceId>,
 }
 
+impl Scene<'_> {
+    /// Whether a player that makes `reach` now need not wait for an entity at the end. It never
+    /// waits there for a ride, nor where something sends it.
+    fn is_destination_ready(&self, reach: &Reachability) -> bool {
+        reach.travel_type == TravelType::Elevator
+            || reach.landing == Landing::Elsewhere
+            || self.is_there(reach.to)
+    }
+}
+
 /// What a player plans its routes by: the moves that it knows, those that have failed it, and where
 /// it means to go.
 #[derive(Clone, Debug)]
@@ -104,7 +107,7 @@ pub(crate) struct Planner {
     /// Where it has set out for (NAV-6.21, NAV-6.22).
     pub(crate) goals: GoalHistory,
     /// Where it goes to stand, and the place of that.
-    pub(crate) target: Option<(PlaceId, Vec3)>,
+    pub(crate) target: Option<Location>,
     return_places: Option<ReturnPlaces>,
     /// The places that it was trapped in before it last began again (NAV-6.23).
     trapped_in: BTreeSet<PlaceId>,
@@ -145,7 +148,8 @@ impl Planner {
             self.search(
                 scene,
                 from,
-                (risk, self.target),
+                risk,
+                self.target,
                 &knows,
                 |there, cost, first| {
                     found = first
@@ -188,7 +192,8 @@ impl Planner {
         self.search(
             scene,
             here,
-            (Risk::NoReturn, None),
+            Risk::NoReturn,
+            None,
             &knows,
             |there, cost, _| {
                 if knows(there.place) || there.place == here.place {
@@ -210,12 +215,12 @@ impl Planner {
         &self,
         scene: &Scene<'_>,
         here: Location,
-        (risk, stands): (Risk, Option<(PlaceId, Vec3)>),
+        risk: Risk,
+        target: Option<Location>,
         knows: impl Fn(PlaceId) -> bool,
         mut goes_on: impl FnMut(Location, u32, Option<ReachabilityId>) -> bool,
     ) {
-        let now = scene.world.time();
-        let moved_away = scene.displaced_bounds();
+        let displaced = scene.displaced_bounds();
         let mut done = BTreeSet::new();
         // Each place still to go on from, with the last move of the way there and the first.
         let mut left =
@@ -224,67 +229,99 @@ impl Planner {
             if !done.insert(place) {
                 continue;
             }
-            let last = last.and_then(|way| self.reachabilities.get(way));
+            let last = last.and_then(|id| self.reachabilities.get(id));
             let at = last.map_or(here.point, |reach| match reach.landing {
                 Landing::Destination => reach.end,
                 Landing::Elsewhere => scene.middle_of(place).unwrap_or(reach.end),
             });
-            if !goes_on(Location { place, point: at }, cost, first) {
+            let at = Location { place, point: at };
+            if !goes_on(at, cost, first) {
                 return;
             }
             if !knows(place) && place != here.place {
                 continue;
             }
-            for way in self.reachabilities.from(place) {
-                let Some(reach) = self.reachabilities.get(way) else {
+            for id in self.reachabilities.from(place) {
+                let Some(reach) = self.reachabilities.get(id) else {
                     continue;
                 };
-                if done.contains(&reach.to) || self.avoided.is_avoided(way, now) {
-                    continue;
-                }
-                let is_there = reach.travel_type == TravelType::Elevator
-                    || reach.landing == Landing::Elsewhere
-                    || scene.is_there(reach.to);
-                if !is_there && !scene.may_return(reach.to) {
+                if done.contains(&reach.to) || !self.is_usable(scene, id, reach, risk) {
                     continue;
                 }
-                let hurts = match (scene.harm(place), scene.harm(reach.to)) {
-                    (Harm::None | Harm::Hurts, Harm::Kills) if risk < Risk::Lava => continue,
-                    (Harm::None, Harm::Hurts) => SLIME_COST,
-                    _ => 0,
-                };
-                let waits = if is_there { 0 } else { RIDE_COST };
-                let traps = match self.is_one_way(place, reach.to) {
-                    true if risk == Risk::Return => continue,
-                    true => TRAP_COST,
-                    false if self.leads_into_a_trap(place, reach.to) => TRAP_COST,
-                    false => 0,
-                };
-                let run = Reachability {
-                    start: at,
-                    end: reach.start,
-                    travel_type: TravelType::Walk,
-                    ..*reach
-                };
-                let is_blocked = moved_away
-                    .iter()
-                    .any(|&bounds| run.passes_through(bounds) || reach.passes_through(bounds));
-                let goes_round = if is_blocked { DETOUR_COST } else { 0 };
-                let runs_on = stands
-                    .filter(|&(place, _)| place == reach.to)
-                    .map_or(0, |(_, to)| running((to - reach.end).with_z(0.0).length()));
+                let run_to_target = target
+                    .filter(|target| target.place == reach.to)
+                    .map_or(0, |target| {
+                        running((target.point - reach.end).with_z(0.0).length())
+                    });
                 let cost = cost
-                    .saturating_add(runs_on)
-                    .saturating_add(running((reach.start - at).with_z(0.0).length()))
-                    .saturating_add(reach.travel_cost())
-                    .saturating_add(waits)
-                    .saturating_add(goes_round)
-                    .saturating_add(self.avoided.failure_cost(way, reach.to))
-                    .saturating_add(hurts)
-                    .saturating_add(traps);
-                left.push((Reverse(cost), reach.to, Some(way), first.or(Some(way))));
+                    .saturating_add(self.cost_from(scene, at, id, reach, &displaced))
+                    .saturating_add(run_to_target);
+                left.push((Reverse(cost), reach.to, Some(id), first.or(Some(id))));
             }
         }
+    }
+
+    /// Whether a route may go by the move `id` now, which is `reach`, for a player that takes
+    /// `risk`. These keep a move out:
+    ///
+    /// - it has failed the player lately;
+    /// - it goes on to an entity that is away and was never seen to come back;
+    /// - it goes into lava, or where the player knows no way back from, and `risk` does not go so
+    ///   far.
+    fn is_usable(
+        &self,
+        scene: &Scene<'_>,
+        id: ReachabilityId,
+        reach: &Reachability,
+        risk: Risk,
+    ) -> bool {
+        let into_lava =
+            scene.harm(reach.to) == Harm::Kills && scene.harm(reach.from) != Harm::Kills;
+        !self.avoided.is_avoided(id, scene.world.time())
+            && (scene.is_destination_ready(reach) || scene.may_return(reach.to))
+            && (risk == Risk::Lava || !into_lava)
+            && (risk != Risk::Return || !self.is_one_way(reach.from, reach.to))
+    }
+
+    /// What it costs a player at `at` to run to the start of the move `id`, which is `reach`, and
+    /// to make it (NAV-4.2). `displaced` has the boxes of the entities that have moved into the way.
+    fn cost_from(
+        &self,
+        scene: &Scene<'_>,
+        at: Location,
+        id: ReachabilityId,
+        reach: &Reachability,
+        displaced: &[Bounds],
+    ) -> u32 {
+        let run = Reachability {
+            start: at.point,
+            end: reach.start,
+            travel_type: TravelType::Walk,
+            ..*reach
+        };
+        let wait = if scene.is_destination_ready(reach) {
+            0
+        } else {
+            RIDE_COST
+        };
+        let is_blocked = displaced
+            .iter()
+            .any(|&bounds| run.passes_through(bounds) || reach.passes_through(bounds));
+        let detour = if is_blocked { DETOUR_COST } else { 0 };
+        let slime = match (scene.harm(reach.from), scene.harm(reach.to)) {
+            (Harm::None, Harm::Hurts) => SLIME_COST,
+            _ => 0,
+        };
+        let is_trap =
+            self.is_one_way(reach.from, reach.to) || self.leads_into_a_trap(reach.from, reach.to);
+        let trap = if is_trap { TRAP_COST } else { 0 };
+        running(run.across())
+            .saturating_add(reach.travel_cost())
+            .saturating_add(wait)
+            .saturating_add(detour)
+            .saturating_add(self.avoided.failure_cost(id, reach.to))
+            .saturating_add(slime)
+            .saturating_add(trap)
     }
 
     /// The way of a player that no route leads on for from `here` but through lava (NAV-4.7):
@@ -297,7 +334,8 @@ impl Planner {
             self.search(
                 scene,
                 here,
-                (risk, None),
+                risk,
+                None,
                 |_| true,
                 |there, _, first| {
                     found = first.filter(|_| is_goal(there.place)).map(|first| Route {
@@ -347,8 +385,8 @@ impl Planner {
     /// The run over the floor `place` to `to` that has failed the player, by its number among the
     /// moves.
     pub(crate) fn failed_floor_run(&self, place: PlaceId, to: Vec3) -> Option<ReachabilityId> {
-        self.reachabilities.from(place).find(|&way| {
-            let reach = self.reachabilities.get(way);
+        self.reachabilities.from(place).find(|&id| {
+            let reach = self.reachabilities.get(id);
             reach.is_some_and(|reach| reach.to == place && reach.end == to)
         })
     }
@@ -356,13 +394,13 @@ impl Planner {
     /// Whether the run to `to` over the floor that a player at `here` is on has failed it and is
     /// kept out of its way now, as what stopped it then is between them (NAV-4.13).
     pub(crate) fn is_run_avoided(&self, scene: &Scene<'_>, here: Location, to: Vec3) -> bool {
-        let Some(way) = self.failed_floor_run(here.place, to) else {
+        let Some(id) = self.failed_floor_run(here.place, to) else {
             return false;
         };
         let Some((reach, failed)) = self
             .reachabilities
-            .get(way)
-            .zip(self.avoided.avoided.get(&way))
+            .get(id)
+            .zip(self.avoided.avoided.get(&id))
         else {
             return false;
         };

@@ -27,7 +27,7 @@ impl Links {
 
     /// `places`, with all that the links lead to from them.
     #[must_use]
-    pub fn all_along(&self, places: BTreeSet<PlaceId>) -> BTreeSet<PlaceId> {
+    pub fn reachable_from(&self, places: BTreeSet<PlaceId>) -> BTreeSet<PlaceId> {
         let mut left: Vec<PlaceId> = places.iter().copied().collect();
         let mut found = places;
         while let Some(place) = left.pop() {

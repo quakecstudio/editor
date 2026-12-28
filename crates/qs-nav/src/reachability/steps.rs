@@ -8,10 +8,10 @@ use qs_sim::{JUMP_SPEED, Motion, STEP_HEIGHT};
 use qs_units::{DVec3, Vec3};
 
 use crate::areas::floor::{EDGE_SETBACKS, Edge};
-use crate::areas::{ABOVE_FLOOR, PlaceId};
+use crate::areas::{ABOVE_FLOOR, Location, PlaceId};
 use crate::moving::ground::Ground;
 use crate::reachability::proposed::Proposed;
-use crate::reachability::{JUMP_RISE, Landing, Reachability, TravelType};
+use crate::reachability::{JUMP_RISE, Reachability, TravelType};
 
 /// How far out over an edge a move goes, in the order tried.
 pub(crate) const EDGE_OFFSETS: [f64; 4] = [2.0, 8.0, 16.0, 24.0];
@@ -103,31 +103,27 @@ impl Ground<'_> {
             let jumps = TravelType::over_edge(end.z() - start.z()) == Some(TravelType::BarrierJump);
             let goes_on = wet.is_none() && jumps && self.place_at(further) == Some(to);
             let end = if goes_on { further } else { end };
-            let over = [(floor, to, start, end), (to, floor, end, start)];
-            for (from, to, start, end) in over {
-                if let Some(travel) = TravelType::over_edge(end.z() - start.z()) {
-                    found.add(Reachability {
-                        from,
-                        to,
-                        travel_type: travel,
-                        start,
-                        end,
-                        takeoff: 0.0,
-                        landing: Landing::Destination,
-                    });
+            let near_side = Location {
+                place: floor,
+                point: start,
+            };
+            let far_side = Location {
+                place: to,
+                point: end,
+            };
+            for (from, to) in [(near_side, far_side), (far_side, near_side)] {
+                if let Some(travel_type) = TravelType::over_edge(to.point.z() - from.point.z()) {
+                    found.add(Reachability::new(travel_type, from, to));
                 }
                 // Nobody steps back out of a liquid as onto a floor (NAV-2.6).
-                if self.areas.swims(end) {
-                    if self.areas.floor(floor).is_none() && start.z() - end.z() <= MAX_CLIMB_OUT {
-                        found.add(Reachability {
-                            from: to,
-                            to: floor,
-                            travel_type: TravelType::WaterJump,
-                            start: end,
-                            end: start,
-                            takeoff: 0.0,
-                            landing: Landing::Destination,
-                        });
+                if self.areas.swims(to.point) {
+                    let climb = from.point.z() - to.point.z();
+                    if self.areas.floor(floor).is_none() && climb <= MAX_CLIMB_OUT {
+                        let rim = Location {
+                            place: floor,
+                            ..from
+                        };
+                        found.add(Reachability::new(TravelType::WaterJump, to, rim));
                     }
                     break;
                 }

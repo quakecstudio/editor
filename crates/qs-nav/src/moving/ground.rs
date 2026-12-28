@@ -85,7 +85,9 @@ impl<'a> Ground<'a> {
         self.rests
             .iter()
             .filter_map(|(rest, shape)| {
-                let top = self.areas.top_under(shape, rest.origin, point, most)?;
+                let top = self
+                    .areas
+                    .model_floor_under(shape, rest.origin, point, most)?;
                 Some((top, *rest))
             })
             .max_by(|a, b| a.0.total_cmp(&b.0))
@@ -130,7 +132,7 @@ impl<'a> Ground<'a> {
         }
         let at = DVec3::from(point.with_z(top));
         rest.places()
-            .map(|(id, floor)| (floor.off(at), id))
+            .map(|(id, floor)| (floor.distance_outside(at), id))
             .filter(|&(off, _)| off <= EDGE_TOLERANCE)
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
             .map(|(_, id)| id)

@@ -5,15 +5,14 @@
 //! Implements NAV-5.4, NAV-5.8, NAV-5.10, NAV-5.11 and NAV-5.12.
 
 use qs_sim::{EdictNumber, Motion};
-use qs_units::Vec3;
 
 use crate::areas::landings::Landings;
-use crate::areas::{Areas, PlaceId};
+use crate::areas::{Areas, Location, PlaceId};
 use crate::moving::ground::Ground;
 use crate::moving::rests::{LANDING_DISTANCE, MovingEntities, NewRests, Rest};
 use crate::moving::scene::{PATH_POINT_SPACING, Scene};
 use crate::reachability::proposed::Proposed;
-use crate::reachability::{Landing, Reachability, TravelType};
+use crate::reachability::{Reachability, TravelType};
 
 /// How far across from an entity a floor has a corner that may have an edge as near as that.
 const MAX_EDGE_DISTANCE: f64 = 1500.0;
@@ -23,7 +22,7 @@ const JUMP_OFF_DISTANCE: f32 = 224.0;
 
 impl MovingEntities {
     /// The moves that come of what the player has just `seen` (NAV-5.4).
-    pub(crate) fn reachabilities_of_news(
+    pub(crate) fn new_reachabilities(
         &self,
         areas: &Areas,
         motion: &Motion,
@@ -56,27 +55,19 @@ impl Rest {
             found.add(reach);
         }
         for other in before.iter().filter(|other| other.entity == self.entity) {
-            let mut rides = |(from, start), (to, end)| {
-                found.add(Reachability {
-                    from,
-                    to,
-                    travel_type: TravelType::Elevator,
-                    start,
-                    end,
-                    takeoff: 0.0,
-                    landing: Landing::Destination,
-                });
+            let mut ride = |from, to| {
+                found.add(Reachability::new(TravelType::Elevator, from, to));
             };
             for (here, n) in self.stand_points().zip(&self.floor_numbers) {
                 let at = other.floor_numbers.iter().position(|number| number == n);
                 if let Some(there) = at.and_then(|at| other.stand_points().nth(at)) {
-                    rides(here, there);
-                    rides(there, here);
+                    ride(here, there);
+                    ride(there, here);
                 }
             }
             for (from, to) in [(self, other), (other, self)] {
-                for (on_way, there) in from.boarding_points(areas, to) {
-                    rides(on_way, there);
+                for (boards, gets_off) in from.boarding_points(areas, to) {
+                    ride(boards, gets_off);
                 }
             }
         }
@@ -89,10 +80,11 @@ impl Rest {
         &'a self,
         areas: &'a Areas,
         to: &'a Self,
-    ) -> impl Iterator<Item = ((PlaceId, Vec3), (PlaceId, Vec3))> + 'a {
+    ) -> impl Iterator<Item = (Location, Location)> + 'a {
         let dry = to.floor_numbers.iter().copied().zip(to.stand_points());
         dry.filter(|(n, _)| !self.floor_numbers.contains(n))
-            .filter_map(move |(_, (place, end))| {
+            .filter_map(move |(_, there)| {
+                let end = there.point;
                 let way = to.origin - self.origin;
                 let step = way * (PATH_POINT_SPACING / way.length());
                 let ways = std::iter::successors(Some(end - way), |&at| Some(at + step));
@@ -100,9 +92,10 @@ impl Rest {
                     .take_while(|&at| (end - at).dot(way) > 0.0)
                     .find_map(|at| {
                         areas.at(at)?;
-                        Some((areas.place_at(at)?, at))
+                        let place = areas.place_at(at)?;
+                        Some(Location { place, point: at })
                     });
-                Some((on_way?, (place, end)))
+                Some((on_way?, there))
             })
     }
 }

@@ -8,12 +8,14 @@
 use qs_sim::{STEP_HEIGHT, UserCmd};
 use qs_units::Vec3;
 
+use crate::areas::Location;
 use crate::motion::level::Level;
 use crate::motion::player::Player;
 use crate::motion::sidestep::Sidestep;
 use crate::motion::travel::{DEEP_EDGE, RUN_COMMAND_SPEED};
 use crate::moving::rests::MovingEntities;
-use crate::reachability::{Landing, Reachability, TravelType};
+use crate::reachability::{Reachability, TravelType};
+use crate::route::Step;
 use crate::route::planner::Planner;
 
 /// How long a player runs over a floor and comes no nearer before the run has failed, in seconds,
@@ -27,17 +29,6 @@ const RUN_EXPIRY: f64 = 0.2;
 
 /// How near the place it goes to a player is there, across.
 const ARRIVAL_DISTANCE: f32 = 24.0;
-
-/// What a player does next on its way (NAV-4.1).
-#[derive(Clone, Debug, PartialEq)]
-pub enum Step {
-    /// It sends this command.
-    Move(UserCmd),
-    /// It has come to where it goes.
-    Arrived,
-    /// No route is left that it has not failed on lately.
-    NoRoute,
-}
 
 /// A run over the floor that the player is on.
 #[derive(Clone, Copy, Debug)]
@@ -64,7 +55,8 @@ impl FloorRun {
     /// Runs over the floor that the player and the place are both on.
     pub(crate) fn step(
         &mut self,
-        (planner, entities): (&mut Planner, &MovingEntities),
+        planner: &mut Planner,
+        entities: &MovingEntities,
         level: &Level<'_>,
         me: &Player,
         to: Vec3,
@@ -78,7 +70,7 @@ impl FloorRun {
             self.current = None;
             return Step::Arrived;
         }
-        if self.is_blocked((planner, entities), level, me, to) {
+        if self.is_blocked(planner, entities, level, me, to) {
             return Step::NoRoute;
         }
         let mut sidestep = self.current.map_or(Sidestep::NEW, |run| run.sidestep);
@@ -112,7 +104,8 @@ impl FloorRun {
     /// shut door stands across. The run is then a move that has failed it (NAV-4.13).
     fn is_blocked(
         &mut self,
-        (planner, entities): (&mut Planner, &MovingEntities),
+        planner: &mut Planner,
+        entities: &MovingEntities,
         level: &Level<'_>,
         me: &Player,
         to: Vec3,
@@ -152,21 +145,20 @@ impl FloorRun {
         let Some(place) = place else {
             return true;
         };
-        let way = planner.failed_floor_run(place, to).unwrap_or_else(|| {
-            planner.reachabilities.add(Reachability {
-                from: place,
-                to: place,
-                travel_type: TravelType::Walk,
-                start: me.position,
-                end: to,
-                takeoff: 0.0,
-                landing: Landing::Destination,
-            })
+        let id = planner.failed_floor_run(place, to).unwrap_or_else(|| {
+            let here = Location {
+                place,
+                point: me.position,
+            };
+            let there = Location { place, point: to };
+            planner
+                .reachabilities
+                .add(Reachability::new(TravelType::Walk, here, there))
         });
         let scene = level.scene(entities);
         planner
             .avoided
-            .note_stopped(&planner.reachabilities, &scene, (way, run.stopped_at), now);
+            .note_stopped(&planner.reachabilities, &scene, id, run.stopped_at, now);
         true
     }
 }

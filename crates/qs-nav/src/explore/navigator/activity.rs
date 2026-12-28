@@ -9,13 +9,14 @@
 use qs_sim::{EdictNumber, UserCmd};
 use qs_units::{Bounds, Vec3};
 
+use crate::areas::Location;
+use crate::explore::Goal;
 use crate::explore::activations::EntityUse;
 use crate::explore::known_entity::{Action, TeleporterDecision, UseState, WeaponRange};
-use crate::explore::navigator::{Frame, Goal, Navigator};
+use crate::explore::navigator::{Frame, Navigator};
 use crate::motion::travel::RUN_COMMAND_SPEED;
 use crate::moving::ground::TOUCH_MARGIN;
-use crate::route::floor_run::Step;
-use crate::route::planner::Location;
+use crate::route::Step;
 
 /// How long, in seconds, it waits at most for an entity that it has set going to come to rest.
 const SETTLE_TIMEOUT: f64 = 1.0;

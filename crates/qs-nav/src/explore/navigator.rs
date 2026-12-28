@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 use qs_sim::UserCmd;
 use qs_units::{Bounds, Vec3};
 
-use crate::areas::PlaceId;
+use crate::areas::{Location, PlaceId};
+use crate::explore::Goal;
 use crate::explore::activations::OPENING_WAIT;
 use crate::explore::known_entity::WeaponRange;
 use crate::explore::memory::Memory;
@@ -21,24 +22,11 @@ use crate::motion::player::Player;
 use crate::moving::ground::TOUCH_BELOW;
 use crate::moving::scene::Scene;
 use crate::reachability::level_map::LevelMap;
-use crate::route::floor_run::Step;
+use crate::route::Step;
 use crate::route::journey::{ExitPolicy, Journey};
-use crate::route::planner::{Choice, Location, Planner, Risk};
+use crate::route::planner::{Choice, Planner, Risk};
 
 mod activity;
-
-/// Where a player goes (NAV-6.8). It looks for the way to a goal that it knows no way to.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Goal {
-    /// Out of the level.
-    Exit,
-    /// To this point on a floor.
-    Place(Vec3),
-    /// To what it has not seen or used yet, but not out of the level.
-    Explore,
-    /// As [`Goal::Explore`], and also where the player knows no way back from, as a pit.
-    ExploreEverything,
-}
 
 /// What a player has to go by in one frame.
 struct Frame<'a> {
@@ -247,14 +235,14 @@ impl Navigator {
             Goal::Place(_) | Goal::Explore | Goal::ExploreEverything => ExitPolicy::Forbidden,
         });
         self.look_about(level, me);
-        let stands = match goal {
+        let target = match goal {
             Goal::Place(at) => {
                 let place = level.scene(self.journey.entities()).place_at_any_rest(at);
-                place.map(|place| (place, at))
+                place.map(|place| Location { place, point: at })
             }
             Goal::Exit | Goal::Explore | Goal::ExploreEverything => None,
         };
-        self.journey.set_target(stands);
+        self.journey.set_target(target);
     }
 
     /// The command that takes the player on to what it chooses to go to, `None` when it is there or
@@ -381,7 +369,7 @@ impl Navigator {
     /// Whether a way may open by itself soon: a move is kept out for a time only, or something that
     /// moves set off a short time ago, as a lift that comes back (NAV-6.18).
     fn route_may_open(&mut self, now: f64) -> bool {
-        self.journey.has_temporarily_avoided(now)
+        self.journey.planner.avoided.has_temporarily_avoided(now)
             || (self
                 .memory
                 .activations

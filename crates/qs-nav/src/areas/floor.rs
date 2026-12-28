@@ -43,7 +43,7 @@ pub struct Floor {
 impl Floor {
     /// How far `at` is outside its edges, across, or how far off its plane when that is more; below
     /// 0 inside. A point far under or over it is far off.
-    pub(crate) fn off(&self, at: DVec3) -> f64 {
+    pub(crate) fn distance_outside(&self, at: DVec3) -> f64 {
         let (Some(&a), Some(&b), Some(&c)) = (
             self.corners.first(),
             self.corners.get(1),
@@ -197,7 +197,7 @@ impl Areas {
 
     /// The point of `floor`, the top of an entity, nearest its middle where a player fits, `None`
     /// when it fits nowhere on it (NAV-5.2).
-    pub(crate) fn stands_on(&self, floor: &Floor) -> Option<DVec3> {
+    pub(crate) fn stand_point_on(&self, floor: &Floor) -> Option<DVec3> {
         let middle = floor.middle();
         let edges = self.edges_of(floor).into_iter();
         let by_edges =

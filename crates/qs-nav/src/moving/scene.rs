@@ -151,8 +151,8 @@ impl<'a> Scene<'a> {
             return Some(point);
         }
         let rest = self.entities.of(place)?;
-        let (_, at) = rest.stand_points().find(|(id, _)| *id == place)?;
-        rest.is_occupied(self.edicts()).then_some(at)
+        let stand = rest.stand_points().find(|stand| stand.place == place)?;
+        rest.is_occupied(self.edicts()).then_some(stand.point)
     }
 
     /// What a player that stands at the middle of `place` stands in, on an entity or on the world
@@ -161,8 +161,8 @@ impl<'a> Scene<'a> {
         let Some(rest) = self.entities.of(place) else {
             return self.areas.harm(place);
         };
-        let stand = rest.stand_points().find(|(id, _)| *id == place);
-        stand.map_or(Harm::None, |(_, at)| self.areas.harm_at(at))
+        let stand = rest.stand_points().find(|stand| stand.place == place);
+        stand.map_or(Harm::None, |stand| self.areas.harm_at(stand.point))
     }
 
     /// Whether `place` can be stood on now: it is the world's, or its entity is there.

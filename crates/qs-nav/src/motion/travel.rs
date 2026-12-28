@@ -103,12 +103,12 @@ impl TravelState {
     }
 
     /// Where it is to stand on that entity.
-    pub(crate) const fn stands_at(&self) -> Option<Vec3> {
+    pub(crate) const fn stand_point(&self) -> Option<Vec3> {
         self.stand_point
     }
 
     /// The command of a player that something takes along.
-    fn holds_on(&self, me: &Player) -> UserCmd {
+    fn ride_command(&self, me: &Player) -> UserCmd {
         self.stand_point
             .filter(|_| me.platform.is_some())
             .map_or_else(|| me.wait_command(), |stand| me.stand_at_command(stand))
@@ -122,7 +122,7 @@ impl TravelState {
 
     /// Whether the player stands and waits now (NAV-5.5): for the entity that it goes on to to
     /// come, or for the one it stands on to take it along.
-    pub(crate) fn waits(&self, scene: &Scene<'_>, me: &Player) -> bool {
+    pub(crate) fn is_waiting(&self, scene: &Scene<'_>, me: &Player) -> bool {
         let off = (self.reachability.start - me.position).with_z(0.0).length();
         match (self.stage, self.reachability.travel_type) {
             (_, TravelType::Elevator) => {
@@ -134,7 +134,8 @@ impl TravelState {
                 let goes_on = self.reachability.travel_type == TravelType::Leap
                     || scene.is_near(self.reachability.from, MAX_PLATFORM_TRAVEL);
                 (!goes_on && !scene.is_there(self.reachability.from))
-                    || (off <= STAND_BACK_DISTANCE + START_TOLERANCE && self.is_to_come(scene))
+                    || (off <= STAND_BACK_DISTANCE + START_TOLERANCE
+                        && self.is_destination_away(scene))
             }
             (Stage::Travelling, _) => false,
         }
@@ -142,7 +143,7 @@ impl TravelState {
 
     /// Whether the entity that the move goes on to is yet to come. A player drops after one that
     /// goes down there already (NAV-5.13).
-    fn is_to_come(&self, scene: &Scene<'_>) -> bool {
+    fn is_destination_away(&self, scene: &Scene<'_>) -> bool {
         self.reachability.landing == Landing::Destination
             && !scene.is_there(self.reachability.to)
             && !scene.is_descending_to(self.reachability.to)
@@ -150,15 +151,15 @@ impl TravelState {
 
     /// Whether the entity that the player waits for is at rest elsewhere, and is not about to set
     /// off (NAV-5.6).
-    pub(crate) fn waits_in_vain(&self, scene: &Scene<'_>) -> bool {
+    pub(crate) fn is_waiting_in_vain(&self, scene: &Scene<'_>) -> bool {
         self.stage == Stage::GoingToStart
-            && self.is_to_come(scene)
+            && self.is_destination_away(scene)
             && !scene.starts_by_itself(self.reachability.to)
     }
 
     /// The command of a player that waits for the entity that it goes on to: it stands back from
     /// the start, as from the edge it may touch what sets that off and hold it away (NAV-5.13).
-    fn stands_back(&mut self, scene: &Scene<'_>, me: &Player) -> UserCmd {
+    fn stand_back_command(&mut self, scene: &Scene<'_>, me: &Player) -> UserCmd {
         self.jump_held = false;
         let start = self.reachability.start;
         let (way, _) = (self.reachability.end - start).with_z(0.0).normalize();
@@ -176,19 +177,19 @@ impl TravelState {
     /// NAV-3.4).
     pub fn command(&mut self, scene: &Scene<'_>, me: &Player) -> UserCmd {
         if self.reachability.travel_type == TravelType::Elevator && me.is_swimming {
-            return self.boards(me);
+            return self.board_command(me);
         }
         let is_from_there = me.platform.is_none() && scene.is_there(self.reachability.from);
         if self.stage == Stage::GoingToStart
             && self.reachability.travel_type != TravelType::Elevator
             && is_from_there
-            && self.is_to_come(scene)
+            && self.is_destination_away(scene)
         {
-            return self.stands_back(scene, me);
+            return self.stand_back_command(scene, me);
         }
-        if self.waits(scene, me) {
+        if self.is_waiting(scene, me) {
             self.jump_held = false;
-            return self.holds_on(me);
+            return self.ride_command(me);
         }
         // What moves takes the player aside, so that it passes the start and is never at it
         // (NAV-5.11).
@@ -204,11 +205,11 @@ impl TravelState {
         {
             return command;
         }
-        self.runs_to_start(me, || scene.has_motion_near(me.position))
+        self.run_to_start_command(me, || scene.has_motion_near(me.position))
             .or_else(|| {
                 let slides_off = me.platform.is_none()
                     && scene.is_over_a_drop(me.position, me.stopping_position(), DEEP_EDGE);
-                let stops = self.slides_aside(me) && !slides_off;
+                let stops = self.is_sliding_aside(me) && !slides_off;
                 stops.then(|| me.brake_command(scene.areas))
             })
             .unwrap_or_else(|| {
@@ -219,7 +220,7 @@ impl TravelState {
 
     /// The command of a player that gets on an entity in water: it comes down on to it, and waits
     /// at that height while the entity is away (NAV-5.10).
-    fn boards(&self, me: &Player) -> UserCmd {
+    fn board_command(&self, me: &Player) -> UserCmd {
         let way = self.reachability.start - me.position;
         let up = if way.z() < 0.0 {
             -RUN_COMMAND_SPEED
@@ -236,7 +237,11 @@ impl TravelState {
 
     /// The command of a player that still goes over the floor to the move's start, `None` at it
     /// (NAV-3.7).
-    fn runs_to_start(&mut self, me: &Player, is_let_by: impl FnOnce() -> bool) -> Option<UserCmd> {
+    fn run_to_start_command(
+        &mut self,
+        me: &Player,
+        is_let_by: impl FnOnce() -> bool,
+    ) -> Option<UserCmd> {
         let way = (self.reachability.start - me.position).with_z(0.0);
         if self.stage == Stage::Travelling
             || me.is_swimming
@@ -256,7 +261,7 @@ impl TravelState {
     /// Whether a player at the start of a leap still slides so that it would leave the edge beside
     /// its line, or too slow, and has the run to gain its speed anew once it has stopped: it hardly
     /// gains any in the air (NAV-3.7).
-    fn slides_aside(&self, me: &Player) -> bool {
+    fn is_sliding_aside(&self, me: &Player) -> bool {
         let (way, _) = (self.reachability.end - self.reachability.start)
             .with_z(0.0)
             .normalize();
@@ -310,71 +315,27 @@ impl TravelState {
         self.stage = Stage::Travelling;
         let end = self.reachability.end;
         let way = (end - me.position).with_z(0.0);
-        let far = way.length();
-        let level = (me.position.z() - end.z()).abs() < STEP_HEIGHT;
-        let mut forward = RUN_COMMAND_SPEED;
-        let mut side = 0.0;
         let flies = !me.on_ground && !me.is_swimming;
-        // Over the top of an entity that sends it up, it has been sent, and goes no more to that
-        // entity.
+        // A player over the top of the entity that sends it up is on its way, and goes to that
+        // entity no more.
         self.is_teleported |=
             self.reachability.landing == Landing::Elsewhere && flies && me.position.z() > end.z();
-        if self.is_teleported {
-            forward = 0.0;
-        } else if flies && far > 0.0 {
-            // What its speed lacks of the one that brings it to the end as it comes down.
-            let falls_for = me.fall_time_to(end.z());
-            if falls_for > 0.0 {
-                let lacks = (way * (1.0 / falls_for) - me.velocity).with_z(0.0);
-                let (toward, short) = lacks.normalize();
-                let (ahead, _) = way.normalize();
-                let right = Vec3::new(ahead.y(), -ahead.x(), 0.0);
-                let asked = me.speed_to_gain(short);
-                forward = asked * toward.dot(ahead);
-                side = asked * toward.dot(right);
-            }
-        }
-        // Until it is off the ground the game may not have read the command that jumps.
-        let jumps = me.on_ground
-            && !self.is_teleported
-            && (self.jump_held
-                || match self.reachability.travel_type {
-                    TravelType::Walk
-                    | TravelType::WalkOffLedge
-                    | TravelType::Swim
-                    | TravelType::WaterJump
-                    | TravelType::Elevator => false,
-                    TravelType::BarrierJump => !level,
-                    TravelType::Leap => {
-                        // The next command begins there, over the edge in the air. Beside its line
-                        // the player may come to the edge sooner.
-                        let is_far =
-                            self.along(me.next_command_position()) >= self.reachability.takeoff;
-                        !self.has_left_ground && (is_far || footing == Footing::DepartureEdge)
-                    }
-                });
-        match footing {
-            Footing::Destination if !jumps && far < END_TOLERANCE => forward = 0.0,
-            // It stands in the middle of the entity, to be near each way off.
-            Footing::DescendingPlatform if !jumps => return self.holds_on(me),
-            Footing::Destination
-            | Footing::DescendingPlatform
-            | Footing::DepartureEdge
-            | Footing::Elsewhere => {}
+        let jumps = self.should_jump(me, footing);
+        if footing == Footing::DescendingPlatform && !jumps {
+            // The player stands in the middle of the entity, to be near each way off.
+            return self.ride_command(me);
         }
         self.has_left_ground |= jumps;
         self.jump_held = jumps;
-        // In a liquid it swims up or down to its end's height, and out of it up over the rim.
-        let climbs = self.reachability.travel_type == TravelType::WaterJump;
-        let up = if !me.is_swimming && !climbs {
-            0.0
-        } else if climbs || me.position.z() < end.z() - HEIGHT_TOLERANCE {
-            RUN_COMMAND_SPEED
-        } else if me.position.z() > end.z() + HEIGHT_TOLERANCE {
-            -RUN_COMMAND_SPEED
+        let stops = footing == Footing::Destination && !jumps && way.length() < END_TOLERANCE;
+        let (forward, side) = if self.is_teleported || stops {
+            (0.0, 0.0)
+        } else if flies {
+            self.air_speeds(me)
         } else {
-            0.0
+            (RUN_COMMAND_SPEED, 0.0)
         };
+        let up = self.swim_speed(me);
         UserCmd {
             angles: [0.0, way.y().atan2(way.x()).to_degrees(), 0.0],
             forward,
@@ -382,6 +343,68 @@ impl TravelState {
             up,
             buttons: if jumps || up > 0.0 { JUMP_BUTTON } else { 0 },
             ..UserCmd::default()
+        }
+    }
+
+    /// The speeds, forward and to the right, that a player in the air asks for: what its own speed
+    /// lacks of the one that brings it to the move's end as it comes down.
+    fn air_speeds(&self, me: &Player) -> (f32, f32) {
+        let end = self.reachability.end;
+        let way = (end - me.position).with_z(0.0);
+        let falls_for = me.fall_time_to(end.z());
+        if way.length() <= 0.0 || falls_for <= 0.0 {
+            return (RUN_COMMAND_SPEED, 0.0);
+        }
+        let lacks = (way * (1.0 / falls_for) - me.velocity).with_z(0.0);
+        let (toward, short) = lacks.normalize();
+        let (ahead, _) = way.normalize();
+        let right = Vec3::new(ahead.y(), -ahead.x(), 0.0);
+        let asked = me.speed_to_gain(short);
+        (asked * toward.dot(ahead), asked * toward.dot(right))
+    }
+
+    /// Whether the player holds the jump in this command.
+    fn should_jump(&self, me: &Player, footing: Footing) -> bool {
+        if !me.on_ground || self.is_teleported {
+            return false;
+        }
+        // The game may not have read the command that jumps until the player is off the ground.
+        if self.jump_held {
+            return true;
+        }
+        match self.reachability.travel_type {
+            TravelType::Walk
+            | TravelType::WalkOffLedge
+            | TravelType::Swim
+            | TravelType::WaterJump
+            | TravelType::Elevator => false,
+            TravelType::BarrierJump => {
+                (me.position.z() - self.reachability.end.z()).abs() >= STEP_HEIGHT
+            }
+            TravelType::Leap => {
+                // The next command begins there, over the edge in the air. A player beside the line
+                // of its leap may come to the edge sooner.
+                let is_at_takeoff =
+                    self.along(me.next_command_position()) >= self.reachability.takeoff;
+                !self.has_left_ground && (is_at_takeoff || footing == Footing::DepartureEdge)
+            }
+        }
+    }
+
+    /// The speed up that the player asks for: in a liquid it swims to the height of the move's end,
+    /// and out of a liquid it climbs up over the rim. 0 on land.
+    fn swim_speed(&self, me: &Player) -> f32 {
+        let end = self.reachability.end;
+        if self.reachability.travel_type == TravelType::WaterJump {
+            RUN_COMMAND_SPEED
+        } else if !me.is_swimming {
+            0.0
+        } else if me.position.z() < end.z() - HEIGHT_TOLERANCE {
+            RUN_COMMAND_SPEED
+        } else if me.position.z() > end.z() + HEIGHT_TOLERANCE {
+            -RUN_COMMAND_SPEED
+        } else {
+            0.0
         }
     }
 
@@ -407,7 +430,7 @@ impl TravelState {
     fn reaches(&self, scene: &Scene<'_>, at: Vec3) -> Option<PlaceId> {
         let place = scene.place_at(at)?;
         let rides_there = self.reachability.travel_type == TravelType::Elevator
-            && scene.entities.are_on_one(place, self.reachability.to);
+            && scene.entities.are_on_same_rest(place, self.reachability.to);
         Some(if rides_there {
             self.reachability.to
         } else {
@@ -440,7 +463,7 @@ impl TravelState {
     pub fn predict(self, scene: &Scene<'_>, id: ClientId) -> PredictionResult {
         MovePrediction::new(self, scene, scene.world.copy_to_try(), id)
             .map_or(PredictionResult::NotPlaced, |prediction| {
-                prediction.whole(scene)
+                prediction.run_to_end(scene)
             })
     }
 }

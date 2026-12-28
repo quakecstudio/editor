@@ -78,6 +78,13 @@ impl PlaceId {
     }
 }
 
+/// A point of the level, and the place that it is at.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Location {
+    pub(crate) place: PlaceId,
+    pub(crate) point: Vec3,
+}
+
 /// A brush model of the level besides the world, where the map has it (NAV-5.1).
 #[derive(Clone, Debug)]
 pub(crate) struct BrushModel {
@@ -211,10 +218,10 @@ impl Areas {
             models: Vec::new(),
             floors_of: Vec::new(),
             landings: Landings::default(),
-            water: Water::none_in(bsp),
+            water: Water::without_places(bsp),
             harms: Vec::new(),
         };
-        areas.floors = areas.cut(head)?;
+        areas.floors = areas.cut_hull(head)?;
         areas.floors_of = vec![Vec::new(); areas.areas.count];
         for (id, floor) in (0..).map(PlaceId).zip(&areas.floors) {
             if let Some(floors) = areas.floors_of.get_mut(floor.area.index()) {
@@ -224,7 +231,7 @@ impl Areas {
         areas.landings = Landings::of(&areas, areas.named_floors());
         for model in bsp.models.iter().skip(1) {
             let head = *model.headnode.get(PLAYER_HULL).ok_or(NavError::NoHull)?;
-            let floors = areas.cut(head)?;
+            let floors = areas.cut_hull(head)?;
             areas.models.push(BrushModel { root: head, floors });
         }
         areas.flood(bsp)?;
@@ -328,7 +335,7 @@ impl Areas {
         near.into_iter()
             .filter_map(|over| self.floors_of.get(self.at(over)?.index()))
             .flatten()
-            .filter_map(|&id| Some((self.floor(id)?.off(at), id)))
+            .filter_map(|&id| Some((self.floor(id)?.distance_outside(at), id)))
             .filter(|&(off, _)| off <= EDGE_TOLERANCE)
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
             .map(|(_, id)| id)
@@ -365,14 +372,14 @@ impl Areas {
 
     /// The height at which a player falling from `point` stops on `shape`, as
     /// [`Areas::floor_under`] has it for the world.
-    pub(crate) fn top_under(
+    pub(crate) fn model_floor_under(
         &self,
         shape: &BrushModel,
         origin: Vec3,
         point: Vec3,
         most: f32,
     ) -> Option<f32> {
-        self.first_under(shape.root, point - origin, most)
+        self.first_solid_under(shape.root, point - origin, most)
             .map(|height| height + origin.z())
     }
 
@@ -401,11 +408,11 @@ impl Areas {
     /// `most` below or `point` is in solid (NAV-1.4).
     #[must_use]
     pub fn floor_under(&self, point: Vec3, most: f32) -> Option<f32> {
-        self.first_under(self.head, point, most)
+        self.first_solid_under(self.head, point, most)
     }
 
     /// The height of the first solid under `point` in the tree of `head`.
-    fn first_under(&self, head: i32, point: Vec3, most: f32) -> Option<f32> {
+    fn first_solid_under(&self, head: i32, point: Vec3, most: f32) -> Option<f32> {
         self.leaf_at(head, point)?;
         // The spans of the fall still to look down, the highest last.
         let mut spans = vec![(head, point.z(), point.z() - most)];
@@ -461,7 +468,7 @@ impl Areas {
     }
 
     /// Finds the leaves of the tree of `head` that are not solid, and then its floors.
-    fn cut(&mut self, head: i32) -> Result<Vec<Floor>, NavError> {
+    fn cut_hull(&mut self, head: i32) -> Result<Vec<Floor>, NavError> {
         let mut seen = vec![false; self.nodes.len()];
         let mut floors = Vec::new();
         // Each clipnode still to look at, with its leaf's name and the cuts over it.
@@ -509,7 +516,7 @@ impl Areas {
         let cut = Cut::of(&plane);
         let Some(face) = over
             .iter()
-            .try_fold(cut.winding(), |face, bound| bound.keeps(&face))
+            .try_fold(cut.winding(), |face, bound| bound.clip(&face))
         else {
             return Ok(());
         };
@@ -556,7 +563,7 @@ impl Areas {
             let cut = Cut::of(&plane);
             let [front, back] = clip.children;
             for (child, side) in [(front, Side::Front), (back, Side::Back)] {
-                if let Some(piece) = cut.facing(side).keeps(&face) {
+                if let Some(piece) = cut.facing(side).clip(&face) {
                     left.push((child, Some((node, side)), piece));
                 }
             }
@@ -591,7 +598,7 @@ impl Cut {
         }
     }
 
-    fn off(&self, point: DVec3) -> f64 {
+    fn distance_to(&self, point: DVec3) -> f64 {
         self.normal.dot(point) - self.distance
     }
 
@@ -617,8 +624,11 @@ impl Cut {
 
     /// The part of `face` on the side the plane bounds, `None` when it has no area there. A face on
     /// the plane itself is on the side it bounds.
-    fn keeps(&self, face: &[DVec3]) -> Option<Vec<DVec3>> {
-        let offs: Vec<f64> = face.iter().map(|&corner| self.off(corner)).collect();
+    fn clip(&self, face: &[DVec3]) -> Option<Vec<DVec3>> {
+        let offs: Vec<f64> = face
+            .iter()
+            .map(|&corner| self.distance_to(corner))
+            .collect();
         if offs.iter().all(|off| off.abs() <= PLANE_TOLERANCE) {
             return Some(face.to_vec());
         }

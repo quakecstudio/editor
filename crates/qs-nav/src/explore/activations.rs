@@ -274,7 +274,7 @@ impl Activations {
     ) {
         let now = level.world.time();
         // What it kept the player from may be open for a while now.
-        journey.note_entity_started(entity, now);
+        journey.planner.avoided.note_entity_started(entity, now);
         let before = self
             .motion_times
             .get(&entity)
@@ -335,7 +335,7 @@ impl Activations {
                 continue;
             };
             if !self.activators.contains_key(&entity) {
-                journey.note_movable(entity);
+                journey.planner.avoided.note_movable(entity);
             }
             let undone = self
                 .activators
@@ -348,7 +348,7 @@ impl Activations {
             {
                 other.use_state = UseState::Retry;
             }
-            journey.note_entity_activated(entity, at);
+            journey.planner.avoided.note_entity_activated(entity, at);
         }
     }
 
@@ -362,7 +362,7 @@ impl Activations {
     ) {
         let now = level.world.time();
         let scene = level.scene(journey.entities());
-        for (stopper, stop) in journey.stopped_by(now) {
+        for (stopper, stop) in journey.planner.avoided.stopped_by(now) {
             let still_blocks = match stop.obstruction {
                 Obstruction::InTheWay => scene.entities_touching(stop.position).contains(&stopper),
                 Obstruction::Away(place) => !scene.is_there(place),

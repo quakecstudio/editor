@@ -126,7 +126,7 @@ impl MovePrediction {
     }
 
     /// The prediction is of `reach` from now on, which ends where it did, and so it has made it.
-    pub(crate) fn leads_by(&mut self, reach: Reachability) {
+    pub(crate) fn set_found(&mut self, reach: Reachability) {
         self.travel.reachability = reach;
         self.result = Some(PredictionResult::Reached(self.frames / FRAMES_A_SECOND));
     }
@@ -149,9 +149,9 @@ impl MovePrediction {
     }
 
     /// The whole prediction.
-    pub(crate) fn whole(mut self, scene: &Scene<'_>) -> PredictionResult {
+    pub(crate) fn run_to_end(mut self, scene: &Scene<'_>) -> PredictionResult {
         loop {
-            self.go_on(scene);
+            self.run_frame(scene);
             if let Some(outcome) = self.result {
                 return outcome;
             }
@@ -159,7 +159,7 @@ impl MovePrediction {
     }
 
     /// Makes one frame more. `scene` is the player's own game, for what it knows.
-    pub(crate) fn go_on(&mut self, scene: &Scene<'_>) {
+    pub(crate) fn run_frame(&mut self, scene: &Scene<'_>) {
         self.result = self.frame(scene);
     }
 
@@ -173,7 +173,7 @@ impl MovePrediction {
             world: &self.world_copy,
             ..*scene
         };
-        if self.waited_frames >= IDLE_WAIT_FRAMES && self.travel.waits_in_vain(&now) {
+        if self.waited_frames >= IDLE_WAIT_FRAMES && self.travel.is_waiting_in_vain(&now) {
             return Some(PredictionResult::EndedAt(self.me.position));
         }
         let is_sent_up =
@@ -181,7 +181,7 @@ impl MovePrediction {
         let waits = self.waited_frames < MAX_WAIT_FRAMES
             && (self.me.platform.is_some()
                 || is_sent_up
-                || self.travel.waits(&now, &self.me)
+                || self.travel.is_waiting(&now, &self.me)
                 || (self.still_frames > 0 && now.has_motion_near(self.me.position)));
         let command = self.travel.command(&now, &self.me);
         self.world_copy.set_command(self.id, command);
@@ -295,7 +295,7 @@ impl Reachability {
         }
         MovePrediction::new(TravelState::new(*self), scene, copy, id)
             .map_or(PredictionResult::NotPlaced, |prediction| {
-                prediction.whole(scene)
+                prediction.run_to_end(scene)
             })
     }
 

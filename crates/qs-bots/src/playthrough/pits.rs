@@ -98,7 +98,7 @@ impl<'a> Pits<'a> {
         }
         Self {
             map,
-            reachable: forward.all_along(run.visited.clone()),
+            reachable: forward.reachable_from(run.visited.clone()),
             safe: safe_places(areas, &backward, run.visited.clone()),
             visited: run.visited.clone(),
             moves,
@@ -179,7 +179,7 @@ impl<'a> Pits<'a> {
                 }
             }
             // What came of one part of a deadly pool does not hold for each.
-            let pool = self.pool.all_along(BTreeSet::from([place]));
+            let pool = self.pool.reachable_from(BTreeSet::from([place]));
             if let Some(&other) = pool.intersection(&unchecked).next() {
                 pits.insert((size, other));
             }
@@ -231,19 +231,19 @@ impl<'a> Pits<'a> {
 
     /// The places that moves lead to from `place`, with the whole of each deadly pool among them.
     fn pit_of(&self, place: PlaceId) -> BTreeSet<PlaceId> {
-        let pit = self.forward.all_along(BTreeSet::from([place]));
-        self.pool.all_along(pit)
+        let pit = self.forward.reachable_from(BTreeSet::from([place]));
+        self.pool.reachable_from(pit)
     }
 
     /// The places whose pits `place` is in ([`Self::pit_of`]).
     fn places_into(&self, place: PlaceId) -> BTreeSet<PlaceId> {
         self.backward
-            .all_along(self.pool.all_along(BTreeSet::from([place])))
+            .reachable_from(self.pool.reachable_from(BTreeSet::from([place])))
     }
 
     /// Takes `pit`, a trap, out of `unchecked`, with what leads to it: that is the way into the same trap.
     fn remove_trap(&self, unchecked: &mut BTreeSet<PlaceId>, pit: &BTreeSet<PlaceId>) {
-        let into = self.backward.all_along(pit.clone());
+        let into = self.backward.reachable_from(pit.clone());
         unchecked.retain(|place| !into.contains(place));
     }
 
@@ -322,7 +322,7 @@ impl<'a> Pits<'a> {
         place: PlaceId,
         pit: &BTreeSet<PlaceId>,
     ) -> Entry {
-        let inside = self.forward.all_along(BTreeSet::from([place]));
+        let inside = self.forward.reachable_from(BTreeSet::from([place]));
         let entities = MovingEntities::default();
         let scene = Scene {
             areas: &self.map.areas,
@@ -358,5 +358,5 @@ fn safe_places(
     mut visited: BTreeSet<PlaceId>,
 ) -> BTreeSet<PlaceId> {
     visited.retain(|&place| areas.harm(place) != Harm::Kills);
-    backward.all_along(visited)
+    backward.reachable_from(visited)
 }

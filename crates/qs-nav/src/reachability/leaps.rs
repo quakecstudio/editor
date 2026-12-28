@@ -11,11 +11,11 @@ use qs_units::{Axis, DVec3};
 
 use crate::areas::floor::Edge;
 use crate::areas::landings::{LandingPoint, Landings};
-use crate::areas::{ABOVE_FLOOR, PlaceId};
+use crate::areas::{ABOVE_FLOOR, Location, PlaceId};
 use crate::moving::ground::Ground;
 use crate::reachability::proposed::Proposed;
 use crate::reachability::steps::EDGE_OFFSETS;
-use crate::reachability::{Landing, Reachability, TravelType};
+use crate::reachability::{Reachability, TravelType};
 
 /// How deep the floor drops at an edge that a player leaps from, unless there is lava past it: more
 /// than a step, and what a player stands off its floor.
@@ -75,14 +75,17 @@ impl Ground<'_> {
                 .iter()
                 .find_map(|&run| Some((run, self.stand_point_near_edge(floor, edge, run, way)?)));
             let Some((run, start)) = run else { continue };
+            let from = Location {
+                place: floor,
+                point: start,
+            };
+            let to = Location {
+                place: to,
+                point: flight.to.to_f32(),
+            };
             found.add(Reachability {
-                from: floor,
-                to,
-                travel_type: TravelType::Leap,
-                start,
-                end: flight.to.to_f32(),
                 takeoff: DVec3::splat(run).to_f32().x(),
-                landing: Landing::Destination,
+                ..Reachability::new(TravelType::Leap, from, to)
             });
         }
     }

@@ -13,3 +13,16 @@ pub(crate) mod known_reachabilities;
 pub(crate) mod planner;
 pub(crate) mod platform;
 pub(crate) mod recent;
+
+use qs_sim::UserCmd;
+
+/// What a player does next on its way (NAV-4.1).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// The player sends this command.
+    Move(UserCmd),
+    /// The player is where it was to go.
+    Arrived,
+    /// The player knows no route there, or each one has failed lately.
+    NoRoute,
+}

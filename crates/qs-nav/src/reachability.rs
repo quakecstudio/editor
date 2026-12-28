@@ -20,7 +20,7 @@ mod ways_back;
 use qs_sim::STEP_HEIGHT;
 use qs_units::{Bounds, Vec3};
 
-use crate::areas::PlaceId;
+use crate::areas::{Location, PlaceId};
 
 /// How high a ledge a player jumps onto: what `JUMP_SPEED` under id's gravity rises, 45.6, less
 /// what the game's frames take off it.
@@ -92,6 +92,20 @@ pub struct Reachability {
 }
 
 impl Reachability {
+    /// A move by `travel_type` from one place to another, where the player comes to rest at the
+    /// move's end. A leap needs its `takeoff` besides.
+    pub(crate) const fn new(travel_type: TravelType, from: Location, to: Location) -> Self {
+        Self {
+            from: from.place,
+            to: to.place,
+            travel_type,
+            start: from.point,
+            end: to.point,
+            takeoff: 0.0,
+            landing: Landing::Destination,
+        }
+    }
+
     /// How far it goes across.
     #[must_use]
     pub fn across(&self) -> f32 {

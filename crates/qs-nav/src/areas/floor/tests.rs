@@ -36,11 +36,11 @@ fn an_entity_in_a_doorway_is_used_where_a_player_fits() {
     let across: Vec<DVec3> = level.edges_of(&top).iter().map(|edge| edge.point).collect();
     assert!(!across.is_empty());
     assert!(across.iter().all(|&at| in_doorway(at)), "{across:?}");
-    assert!(in_doorway(level.stands_on(&top).unwrap()));
+    assert!(in_doorway(level.stand_point_on(&top).unwrap()));
     let in_wall = corners.map(|[x, y]| DVec3::new(x.clamp(0.0, 32.0), y.min(20.0), 40.0));
     let walled = Floor {
         corners: in_wall.to_vec(),
         ..top
     };
-    assert_eq!(level.stands_on(&walled), None);
+    assert_eq!(level.stand_point_on(&walled), None);
 }

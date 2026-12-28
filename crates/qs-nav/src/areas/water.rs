@@ -63,7 +63,7 @@ pub(crate) struct Water {
 
 impl Water {
     /// The level's drawn hull, no place of its liquids found yet.
-    pub(crate) fn none_in(bsp: &Bsp<'_>) -> Self {
+    pub(crate) fn without_places(bsp: &Bsp<'_>) -> Self {
         Self {
             planes: bsp.planes.clone(),
             nodes: bsp.nodes.clone(),

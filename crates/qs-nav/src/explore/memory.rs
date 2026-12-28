@@ -11,10 +11,10 @@ use qs_sim::EdictNumber;
 use qs_units::Vec3;
 
 use crate::areas::PlaceId;
+use crate::explore::Goal;
 use crate::explore::activations::Activations;
 use crate::explore::explored::{ExploredPlaces, SightLine};
 use crate::explore::known_entities::KnownEntities;
-use crate::explore::navigator::Goal;
 use crate::explore::retries::Retries;
 use crate::motion::level::Level;
 use crate::motion::player::Player;
