@@ -2219,8 +2219,7 @@ impl EngineState {
         Ok(text)
     }
 
-    /// [`EngineState::joined_string`] as `PF_VarString` makes it for the six builtins that read their
-    /// text
+    /// [`Self::joined_string`] as `PF_VarString` makes it for the six builtins that read their text
     /// with it, `bprint`, `sprint`, `centerprint`, `dprint`, `error` and `objerror`: with a
     /// localization loaded, localized and formatted (RRE-1.9); with none, as it is (RRE-1.6).
     fn var_string(
