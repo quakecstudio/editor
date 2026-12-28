@@ -22,8 +22,8 @@ use qs_vfs::MissionPack;
 
 use crate::clients::{ClientId, Lifecycle, SlotKind, UNCONNECTED};
 use crate::console::VERSION;
-use crate::messages::SVC_PRINT;
 use crate::physics::MoveType;
+use crate::protocol::SVC_PRINT;
 use crate::protocol::hexen2::SVC_UPDATECLASS;
 use crate::server::ServerCall;
 use crate::settings::Setting;

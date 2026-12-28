@@ -18,9 +18,9 @@ use super::userinfo::{MAX_RATE, MIN_RATE};
 use crate::World;
 use crate::clients::connection::Msg;
 use crate::clients::{ClientId, Download, Flood, Lifecycle, QuakeWorldClient, Role, WHENSAID};
-use crate::host_commands::atoi;
 use crate::messages::PRINT_HIGH;
 use crate::protocol::quakeworld::{SVC_DOWNLOAD, SVC_UPDATEPING, SVC_UPDATEPL};
+use crate::user_commands::atoi;
 use crate::world::WorldError;
 
 /// `PRINT_CHAT`, the print level of `say`.

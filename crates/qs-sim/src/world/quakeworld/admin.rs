@@ -17,10 +17,10 @@ use super::{World, WorldError};
 use crate::clients::connection::Shown;
 use crate::clients::connection::{Msg, NetAdr};
 use crate::clients::{ClientId, ClientSlot, Lifecycle, Phase, Role};
-use crate::host_commands::{FL_GODMODE, Words, atoi};
 use crate::messages::PRINT_HIGH;
 use crate::physics::MoveType;
 use crate::protocol::quakeworld::{SVC_DISCONNECT, SVC_PRINT};
+use crate::user_commands::{FL_GODMODE, Words, atoi};
 use crate::world::quakeworld::ucmds::PRINT_CHAT;
 
 /// `SV_Give_f`'s item word, `Cmd_Argv(2)`, after the user id.

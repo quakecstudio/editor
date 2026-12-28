@@ -18,13 +18,12 @@ use qc_vm::convert::double_to_float;
 use qs_units::Vec3;
 
 use super::{World, WorldError};
-use crate::client::CommandTimes;
 use crate::clients::connection::{Msg, NetAdr, Pace, Shown};
 use crate::clients::{
     ClientId, ClientSlot, Driver, Lifecycle, Link, NO_PING, NUM_SPAWN_PARMS, Phase, Role, SlotKind,
 };
-use crate::host_commands::{atoi, tokenize};
 use crate::messages::{PRINT_HIGH, PrecacheList};
+use crate::player::CommandTimes;
 use crate::pmove::MoveCmd;
 use crate::protocol::quakeworld::{
     CLC_DELTA, CLC_MOVE, CLC_NOP, CLC_STRINGCMD, CLC_TMOVE, CLC_UPLOAD,
@@ -32,6 +31,7 @@ use crate::protocol::quakeworld::{
 use crate::server::ServerCall;
 use crate::settings::Setting;
 use crate::spawn::ParseRules;
+use crate::user_commands::{atoi, tokenize};
 
 use self::move_message::{ClientMove, ClientReader, MoveMessage, NO_LOSS};
 use self::ucmds::SayTo;

@@ -6,22 +6,20 @@
 //! Implements `docs/spec/edicts.md` EDICT-4.1, EDICT-8 and EDICT-11.4.
 
 mod builtins;
-mod client;
 mod clients;
 pub mod collision;
 mod console;
 pub mod debug;
 #[cfg(test)]
 mod fixtures;
-mod host_commands;
 pub mod input;
 pub mod keys;
 mod messages;
-mod motion;
-mod movement;
+mod monster_move;
 mod offsets;
 mod physics;
 mod plain;
+mod player;
 mod pmove;
 pub mod protocol;
 pub mod quakeworld_client;
@@ -30,6 +28,7 @@ pub mod scenario;
 mod server;
 mod settings;
 pub mod spawn;
+mod user_commands;
 mod world;
 
 use qs_units::Vec3;
@@ -39,22 +38,23 @@ const POINT: Vec3 = Vec3::ZERO;
 /// Half: an edict's centre is its origin plus half its mins and maxs (BUILTIN-12.3, WORLD-8.8).
 const HALF: f32 = 0.5;
 
-pub use client::{CommandTimes, UserCmd, angle_vectors};
 pub use clients::connection::NetAdr;
 pub use clients::{
     ADDBOT_NO_ROOM, ClientId, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD, MaxPlayers, SlotKind,
 };
 pub use console::{CommandLine, ConsoleName, command_words, next_line};
-pub use host_commands::{Words, atoi, tokenize};
 pub use messages::{
     ClientMessages, DEFAULT_VIEWHEIGHT, GameKind, Message, NET_FAT_PVS_DISTANCE, NET_GAME_COOP,
     NET_GAME_DEATHMATCH, NET_MAX_DATAGRAM, NET_MAX_FORWARD, NET_MAX_MSGLEN, NET_PACKET_SLACK,
     NET_SIGNON_SIZE, NET_VERSION, Overflow, PacketSize, ServerCounts,
 };
-pub use motion::{JUMP_SPEED, Motion, PLAYER_FEET, PLAYER_HALF_WIDTH, PLAYER_HEAD, STEP_HEIGHT};
 pub use offsets::{FieldOffset, GlobalOffset};
 pub use physics::Sound;
 pub use plain::plain_text;
+pub use player::motion::{
+    JUMP_SPEED, Motion, PLAYER_FEET, PLAYER_HALF_WIDTH, PLAYER_HEAD, STEP_HEIGHT,
+};
+pub use player::{CommandTimes, UserCmd, angle_vectors};
 pub use protocol::NET_PROTOCOL_VERSION;
 pub use qc_builtins::hexen2_strings;
 pub use qc_builtins::localization;
@@ -62,6 +62,7 @@ pub use qc_builtins::mock::EngineProfile;
 pub use qc_edict::EdictNumber;
 pub use server::{ModelFiles, Server};
 pub use spawn::ParseRules;
+pub use user_commands::{Words, atoi, tokenize};
 pub use world::{
     Arrival, BOT_NAMES, BarCommand, Body, BotChange, CLIENT_EDICT, Callback, Change, ChangeKind,
     Cheats, ClientCommand, EdictChange, EditError, Entity, EvalError, FIRE_MAX_SECONDS,

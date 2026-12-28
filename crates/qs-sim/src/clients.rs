@@ -23,15 +23,13 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
 pub(crate) use self::connection::{Connection, Driver, Link, NO_PING, Phase};
 use crate::builtins::PARM0;
-use crate::client::UserCmd;
-use crate::host_commands::COLOR_MASK;
 use crate::messages::hexen2::{ClientDatagram, EntityFrames, SentView};
-use crate::messages::{
-    Message, NET_MAX_MSGLEN, Overflow, SVC_DISCONNECT, SVC_UPDATECOLORS, SVC_UPDATEFRAGS,
-    SVC_UPDATENAME,
-};
+use crate::messages::{Message, NET_MAX_MSGLEN, Overflow};
+use crate::player::UserCmd;
 use crate::pmove::MoveCmd;
+use crate::protocol::{SVC_DISCONNECT, SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME};
 use crate::server::ServerCall;
+use crate::user_commands::COLOR_MASK;
 
 /// `MAX_SCOREBOARD` (`WinQuake/quakedef.h`), the most client slots a server has (NET-7.1).
 pub const MAX_SCOREBOARD: usize = 16;

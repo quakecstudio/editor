@@ -22,8 +22,8 @@ use qc_vm::convert::float_to_int;
 
 use super::{World, WorldError};
 use crate::clients::{ClientId, ConnectParms, SlotKind};
-use crate::host_commands::{COLOR_MASK, COLOR_SHIFT, ClientStage};
 use crate::spawn::{PlayerClass, ftoi};
+use crate::user_commands::{COLOR_MASK, COLOR_SHIFT, ClientStage};
 
 /// The stages of a client's entry, `CL_SignonReply`'s answers and the server's commands for
 /// them (PHYS-10.7).

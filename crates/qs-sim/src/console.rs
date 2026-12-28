@@ -30,13 +30,13 @@ use qc_vm::convert::float_to_int;
 use qs_bytes::stdio::format_f;
 
 use crate::clients::{ClientId, SlotKind};
-use crate::host_commands::{COLOR_MASK, COLOR_ROW, ClassRequest, MAX_COLOR, Words, atoi, tokenize};
 use crate::input::Button;
 use crate::offsets::FieldOffset;
 use crate::physics::MoveType;
 use crate::protocol::ProtocolVersion;
 use crate::settings::{MAX_EDICTS, QUAKEWORLD_SERVER_SETTINGS, registered_settings};
 use crate::spawn::{ParseRules, Parser, Token};
+use crate::user_commands::{COLOR_MASK, COLOR_ROW, ClassRequest, MAX_COLOR, Words, atoi, tokenize};
 use crate::world::quakeworld::operator::USERINFO_SETTINGS;
 use crate::world::{ClientCommand, HostCommand, RawState as _, RestartFrom, World, WorldError};
 

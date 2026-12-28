@@ -26,6 +26,12 @@ use crate::world::SOLID_BSP;
 pub(crate) mod hexen2;
 pub(crate) mod quakeworld;
 
+/// What stopped a move, a sum of these: a floor, a wall or a step, and two planes at once, which
+/// leave it nowhere to go (PHYS-7).
+pub(crate) const BLOCKED_FLOOR: i32 = 1;
+pub(crate) const BLOCKED_WALL: i32 = 2;
+/// Id's 7, a move that cannot go on (PHYS-7, PHYS-8.6).
+pub(crate) const BLOCKED_STUCK: i32 = 7;
 /// `STOP_EPSILON` (PHYS-6.2).
 const STOP_EPSILON: f32 = 0.1;
 /// `MAX_CLIP_PLANES` (PHYS-7.3).
@@ -33,7 +39,7 @@ const MAX_CLIP_PLANES: usize = 5;
 /// `numbumps` (PHYS-7.1).
 const BUMPS: usize = 4;
 /// A plane is a floor when its normal's z is above this (PHYS-4.3, PHYS-7.2).
-const FLOOR_NORMAL: f32 = 0.7;
+pub(crate) const FLOOR_NORMAL: f32 = 0.7;
 /// `backoff = 1.5` for `MOVETYPE_BOUNCE` (PHYS-4.3).
 const BOUNCE: f32 = 1.5;
 /// `backoff = 2.0` for Hexen II's `MOVETYPE_BOUNCEMISSILE` (H2-12.7).
@@ -594,7 +600,7 @@ impl ServerCall<'_, '_, '_> {
             self.set_flags(ent, flags);
             self.set_entity(ent, "groundentity", trace.ent.unwrap_or(0));
             self.set_vector(ent, "velocity", Vec3::ZERO);
-            self.set_angles(ent, "avelocity", [0.0; 3]);
+            self.set_angles(ent, "avelocity", Vec3::ZERO.get());
         }
         self.check_water_transition(ent)
     }
@@ -756,7 +762,7 @@ impl ServerCall<'_, '_, '_> {
             if trace.allsolid {
                 // "entity is trapped in another solid"
                 self.set_vector(ent, "velocity", Vec3::ZERO);
-                return Ok(3);
+                return Ok(BLOCKED_FLOOR | BLOCKED_WALL);
             }
             if trace.fraction > 0.0 {
                 self.set_vector(ent, "origin", trace.endpos);
@@ -778,7 +784,7 @@ impl ServerCall<'_, '_, '_> {
             };
             let normal = trace.plane.normal;
             if normal.z() > FLOOR_NORMAL {
-                blocked |= 1;
+                blocked |= BLOCKED_FLOOR;
                 if self.solid(hit) == Solid::Bsp {
                     let flags = self.flags(ent) | FL_ONGROUND;
                     self.set_flags(ent, flags);
@@ -786,7 +792,7 @@ impl ServerCall<'_, '_, '_> {
                 }
             }
             if normal.z() == 0.0 {
-                blocked |= 2;
+                blocked |= BLOCKED_WALL;
                 // "save for player extrafriction"
                 *steptrace = Some(trace);
             }
@@ -798,7 +804,7 @@ impl ServerCall<'_, '_, '_> {
             if planes.len() >= MAX_CLIP_PLANES {
                 // "this shouldn't really happen"
                 self.set_vector(ent, "velocity", Vec3::ZERO);
-                return Ok(3);
+                return Ok(BLOCKED_FLOOR | BLOCKED_WALL);
             }
             planes.push(normal);
             // Parallel to every plane, if one clip is.
@@ -820,7 +826,7 @@ impl ServerCall<'_, '_, '_> {
                 }
                 (None, _) => {
                     self.set_vector(ent, "velocity", Vec3::ZERO);
-                    return Ok(7);
+                    return Ok(BLOCKED_STUCK);
                 }
             };
             self.set_vector(ent, "velocity", velocity);
@@ -838,10 +844,10 @@ impl ServerCall<'_, '_, '_> {
 fn clip_velocity(velocity: Vec3, normal: Vec3, overbounce: f32) -> (Vec3, i32) {
     let mut blocked = 0;
     if normal.z() > 0.0 {
-        blocked |= 1;
+        blocked |= BLOCKED_FLOOR;
     }
     if normal.z() == 0.0 {
-        blocked |= 2;
+        blocked |= BLOCKED_WALL;
     }
     let backoff = velocity.dot(normal) * overbounce;
     let out = (velocity - normal * backoff).map(|value| {

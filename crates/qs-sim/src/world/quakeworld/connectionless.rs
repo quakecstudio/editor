@@ -20,7 +20,6 @@ use super::{World, WorldError};
 use crate::clients::connection::{Datagram, NetAdr};
 use crate::clients::{ClientId, ClientSlot, Lifecycle, Link, NO_PING, Role};
 use crate::console::{ConsoleKind, Flow};
-use crate::host_commands::{Words, atoi, tokenize};
 use crate::messages::{Redirect, RedirectTo};
 use crate::physics::quakeworld::QuakeWorldServer;
 use crate::protocol::quakeworld::{
@@ -28,6 +27,7 @@ use crate::protocol::quakeworld::{
 };
 use crate::settings::QUAKEWORLD_VERSION;
 use crate::spawn::ParseRules;
+use crate::user_commands::{Words, atoi, tokenize};
 
 /// `MAX_CHALLENGES`, "made large to prevent a denial of service attack that could cycle all
 /// of them out before legitimate users connected".

@@ -27,7 +27,7 @@ use super::{LoadOptions, World, WorldError};
 use crate::UserCmd;
 use crate::collision::CONTENTS_WATER;
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec, bsp, node, plane};
-use crate::server::ServerCall;
+use crate::server::{self, ServerCall};
 use qc_edict::system::SystemDefs;
 use qs_vfs::Hexen2Edition;
 
@@ -333,7 +333,7 @@ pub(crate) fn running_from(
 
 /// Quake's slot of system field `name`, where these tests' progs keep it.
 pub(crate) fn field_slot(name: &str) -> usize {
-    crate::server::field_slot(SystemDefs::QUAKE, name).unwrap()
+    server::field_slot(SystemDefs::QUAKE, name).unwrap()
 }
 
 pub(crate) fn world(source: &str, entities: &str) -> World {
@@ -358,7 +358,7 @@ impl World {
 
     /// The slot of system field `name` in this world's progs, Quake's or Hexen II's.
     fn slot(&self, name: &str) -> usize {
-        crate::server::field_slot(self.machine.edicts().layout().system_defs(), name).unwrap()
+        server::field_slot(self.machine.edicts().layout().system_defs(), name).unwrap()
     }
 
     pub(crate) fn set_float_field(&mut self, n: usize, name: &str, value: f32) {
@@ -1887,7 +1887,7 @@ fn the_command_sets_the_view_and_buttons() {
 // in QuakeWorld, read back signed
 #[test]
 fn a_moves_angle_arrives_as_each_game_carries_it() {
-    use crate::client::move_angle;
+    use crate::player::move_angle;
     use qc_progs::Game;
     assert_eq!(move_angle(Game::Quake, -6.6), -5.625);
     assert_eq!(move_angle(Game::Quake, 6.6), 5.625);

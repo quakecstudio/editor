@@ -29,8 +29,8 @@ use crate::clients::connection::{MAX_MSGLEN, Msg, OnOverflow, SizeBuf, SizeError
 use crate::clients::connection::{NetAdr, Shown};
 use crate::clients::{ClientId, ClientSlot, Lifecycle, Link, NO_PING, Role};
 use crate::collision::Solid;
-use crate::motion::PLAYER_FEET;
 use crate::physics::quakeworld::QuakeWorldServer;
+use crate::player::motion::PLAYER_FEET;
 use crate::pmove::MoveCmd;
 use crate::protocol::quakeworld::{
     A2C_PRINT, MAX_CL_STATS, MAX_CLIENTS, MAX_PACKET_ENTITIES, OUT_OF_BAND, PF_COMMAND, PF_DEAD,

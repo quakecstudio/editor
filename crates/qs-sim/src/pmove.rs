@@ -12,13 +12,13 @@
 use qc_vm::convert::double_to_float;
 use qs_units::{Axis, Bounds, Vec3};
 
-use crate::client::angle_vectors;
 use crate::clients::Role;
 use crate::collision::{
     BoxHull, BrushModel, CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision, CollisionError,
     HULL1, Hull, Trace, TracePlane, recursive_hull_check,
 };
-use crate::motion::{JUMP_SPEED, STEP_HEIGHT};
+use crate::player::angle_vectors;
+use crate::player::motion::{JUMP_SPEED, STEP_HEIGHT};
 
 /// `player_mins`, the player's box below its origin (QW-10.1).
 pub const PLAYER_MINS: Vec3 = HULL1.mins();

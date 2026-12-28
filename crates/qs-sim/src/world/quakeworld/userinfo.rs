@@ -22,10 +22,10 @@ use crate::clients::connection::{Msg, NetAdr, Phase};
 use crate::clients::{
     ClientId, ClientSlot, Connection, Lifecycle, NUM_SPAWN_PARMS, QuakeWorldClient, Role, SlotKind,
 };
-use crate::host_commands::atoi;
 use crate::messages::PRINT_HIGH;
 use crate::protocol::quakeworld::{SVC_DISCONNECT, SVC_SETINFO};
 use crate::server::ServerCall;
+use crate::user_commands::atoi;
 use crate::world::WorldError;
 use qs_units::Vec3;
 

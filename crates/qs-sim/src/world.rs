@@ -29,16 +29,19 @@ use qs_bsp::Bsp;
 use self::load::PendingSpawn;
 use self::quakeworld::Reconnect;
 use self::spawner::{SpawnWatch, Spawner};
-use crate::client::{UserCmd, move_angle};
 use crate::clients::{ClientId, Driver, Lifecycle, MaxPlayers, SlotKind};
 use crate::console::{CommandLine, ConsoleKind, LocalConsole};
 use crate::debug::Debugger;
-use crate::host_commands::{ClientStage, KickBy, SignonCommand, Words};
+#[cfg(test)]
+use crate::messages::ServerMessages;
 use crate::messages::{ClientMessages, GameKind, Listeners, ServerCounts};
+use crate::player::{UserCmd, move_angle};
 use crate::protocol::ProtocolVersion;
 use crate::server::{ModelFiles, Server, ServerCall, field_slot};
 use crate::spawn::LoadError;
+use crate::user_commands::{ClientStage, KickBy, SignonCommand, Words};
 
+mod bodies;
 mod bots;
 mod changes;
 mod commands;
@@ -54,6 +57,7 @@ pub(crate) mod quakeworld;
 mod reload;
 mod save;
 mod signon;
+mod skill;
 mod spawner;
 mod state;
 mod swap;
@@ -61,7 +65,8 @@ mod swap;
 pub(crate) mod tests;
 mod view;
 
-pub use bots::{BOT_NAMES, Body, BotChange, GameBody, Hexen2Body, Skill, Team};
+pub use bodies::{Body, GameBody, Hexen2Body, Team};
+pub use bots::{BOT_NAMES, BotChange};
 pub use changes::EdictChange;
 pub use commands::{BarCommand, ClientCommand, HostCommand, RestartFrom};
 pub use edit::{EditError, LineHit};
@@ -85,6 +90,7 @@ pub use quakeworld::{Cheats, FileRefused, Files, MemoryFiles, ServerFiles};
 pub use reload::{Change, ChangeKind, Migration, Reason};
 pub use save::{SAVEGAME_VERSION, SaveError, SaveGame};
 pub use signon::Signon;
+pub use skill::Skill;
 pub use state::{RawState, State, read_state};
 pub use swap::SwapError;
 pub use view::Entity;
@@ -604,7 +610,7 @@ impl World {
     }
 
     #[cfg(test)]
-    pub(crate) fn messages(&self) -> &crate::messages::ServerMessages {
+    pub(crate) const fn messages(&self) -> &ServerMessages {
         &self.server.messages
     }
 

@@ -16,9 +16,9 @@ use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 use qs_units::{Axis, Bounds, Vec3};
 
-use crate::client::UserCmd;
 use crate::clients::{ClientId, Lifecycle, Role};
 use crate::collision::{CollisionError, Host, Solid};
+use crate::player::UserCmd;
 use crate::pmove::{
     Life, MAX_PHYSENTS, MoveCmd, MoveVars, PLAYER_MINS, PhysEnt, PlayerMove, PmoveGlobals, Shape,
 };

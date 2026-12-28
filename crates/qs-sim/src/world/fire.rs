@@ -23,8 +23,8 @@ use qc_vm::Machine;
 use qc_vm::convert::double_to_float;
 
 use super::{CLIENT_EDICT, EdictChange, HostCommand, NamedValue, World, WorldError};
-use crate::client::UserCmd;
 use crate::clients::ClientId;
+use crate::player::UserCmd;
 use crate::scenario::{SCN_FRAMETIME, Seconds};
 use crate::server::field_slot;
 

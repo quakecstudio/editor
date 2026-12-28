@@ -11,13 +11,13 @@ use qc_edict::{Clearings, EdictNumber};
 use qc_vm::RunError;
 use qc_vm::convert::{double_to_int, float_to_int, int_to_float};
 
-use super::{
-    BIT_MASK, BYTE_SHIFT, Baseline, Message, ORIGIN_TOLERANCE, Overflow, SVC_SPAWNBASELINE,
-    U_ANGLE1, U_ANGLE2, U_ANGLE3, U_FRAME, U_LONGENTITY, U_MODEL, U_MOREBITS, U_NOLERP, U_ORIGIN1,
-    U_SIGNAL,
-};
+use super::{BIT_MASK, BYTE_SHIFT, Baseline, Message, ORIGIN_TOLERANCE, Overflow};
 use crate::ClientId;
 use crate::clients::Lifecycle;
+use crate::protocol::{
+    SVC_SPAWNBASELINE, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_FRAME, U_LONGENTITY, U_MODEL, U_MOREBITS,
+    U_NOLERP, U_ORIGIN1, U_SIGNAL,
+};
 use crate::server::ServerCall;
 
 mod builtins;

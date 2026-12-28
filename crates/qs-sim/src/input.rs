@@ -9,7 +9,7 @@
 //! `+` and `-` commands hold and release a button, and each frame the buttons, the mouse and
 //! the settings make the command sent to the server.
 
-use crate::client::{CROUCH_BUTTON, UserCmd};
+use crate::player::{CROUCH_BUTTON, UserCmd};
 
 /// A button the `+` and `-` commands hold (INPUT-2.1), `cl_input.c`'s `kbutton_t`s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

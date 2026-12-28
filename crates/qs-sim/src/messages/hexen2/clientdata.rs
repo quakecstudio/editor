@@ -14,14 +14,15 @@ use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::float_to_int;
 
-use super::super::{
-    Message, SU_ARMOR, SU_IDEALPITCH, SU_ONGROUND, SU_PUNCH1, SU_VELOCITY1, SU_VIEWHEIGHT,
-    SU_WEAPON, SU_WEAPONFRAME, SVC_CLIENTDATA,
-};
+use super::super::Message;
 use crate::ClientId;
 use crate::clients::Lifecycle;
 use crate::protocol::hexen2::{
     InvWire, SC1_FIELDS, SC2_FIELDS, SC2_OBJECTIVES, SU_IDEALROLL, SVC_UPDATE_INV,
+};
+use crate::protocol::{
+    SU_ARMOR, SU_IDEALPITCH, SU_ONGROUND, SU_PUNCH1, SU_VELOCITY1, SU_VIEWHEIGHT, SU_WEAPON,
+    SU_WEAPONFRAME, SVC_CLIENTDATA,
 };
 use crate::server::{FL_ONGROUND, ServerCall, field_slot};
 

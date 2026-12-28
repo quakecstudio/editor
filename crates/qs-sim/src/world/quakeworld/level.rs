@@ -18,7 +18,7 @@ use qc_types::Slot;
 use super::{World, WorldError};
 use crate::clients::{ClientId, ClientSlot, Lifecycle, NUM_SPAWN_PARMS};
 use crate::console::Flow;
-use crate::host_commands::Words;
+use crate::user_commands::Words;
 use crate::world::{HostCommand, KeptLevel, SpawnParms};
 
 /// What a QuakeWorld server keeps over a level change besides the parms (QW-22.4): every

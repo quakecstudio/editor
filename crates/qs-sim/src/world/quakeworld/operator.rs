@@ -19,8 +19,8 @@ use qs_vfs::{QW_GAMENAME, is_single_filename};
 
 use super::{World, WorldError};
 use crate::clients::ClientId;
-use crate::host_commands::{COLOR_MASK, MAX_COLOR, Words, atoi, tokenize};
 use crate::spawn::ParseRules;
+use crate::user_commands::{COLOR_MASK, MAX_COLOR, Words, atoi, tokenize};
 
 /// `Cmd_Argc() == 1`: the command alone.
 const ALONE: usize = 1;

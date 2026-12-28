@@ -10,9 +10,15 @@
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_user.c, SV_ClientThink, SV_NoclipMove, SV_FlightMove, SV_WaterMove, SV_UserFriction, SV_ReadClientMove, SV_ReadClientMessage
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/mathlib.c, AngleVectors, Length
 
-//! The player (`docs/spec/engine/physics.md` PHYS-8 and PHYS-9, Hexen II's H2-17): what the
-//! client asks for each
-//! frame, and how the server moves the player for it.
+//! How the server moves a player (PHYS-8, PHYS-9, and Hexen II's H2-17). Each frame a client sends a
+//! [`UserCmd`]: where the player looks, how it runs and which buttons are down. The server then does
+//! two things with it, in order:
+//!
+//! 1. `client_think` turns the command into a velocity: running, swimming, friction.
+//! 2. `physics_client` moves the player by that velocity, up steps and along walls, between the
+//!    game's `PlayerPreThink` and `PlayerPostThink`.
+//!
+//! QuakeWorld moves its players with [`crate::pmove`] instead.
 
 use qc_progs::{Game, H2_PROGS_V112_CRC};
 use qc_types::Slot;
@@ -20,21 +26,38 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{ErrorKind, RunError};
 use qs_units::{Axis, Vec3};
 
-use crate::POINT;
+use self::motion::STEP_HEIGHT;
 use crate::collision::{CONTENTS_WATER, MoveKind, Solid, Trace, test_entity_position};
-use crate::motion::STEP_HEIGHT;
-use crate::physics::MoveType;
+use crate::physics::{BLOCKED_STUCK, BLOCKED_WALL, FLOOR_NORMAL, MoveType};
 use crate::protocol::Protocol;
 use crate::server::{FL_ONGROUND, ServerCall};
 use crate::settings::Setting;
+use crate::{HALF, POINT};
+
+pub(crate) mod motion;
 
 /// The air speed an airborne player may add toward, `wishspd > 30` (PHYS-9.4).
 const AIR_SPEED: f32 = 30.0;
 /// `FL_WATERJUMP` (PHYS-8.2).
 const FL_WATERJUMP: i32 = 2048;
-/// Hexen II's `MOVETYPE_FLY` and `MOVETYPE_SWIM`, the client movetypes that hover (H2-12.6).
-const H2_MOVETYPE_FLY: i32 = 5;
-const H2_MOVETYPE_SWIM: i32 = 14;
+/// The turn of a circle in degrees, as `AngleVectors` divides by it (PHYS-9.2).
+const TURN: f64 = 360.0;
+/// A leaning player's model leans this much more than its view, `V_CalcRoll (...)*4` (PHYS-9.1).
+const MODEL_ROLL: f32 = 4.0;
+/// A player's model pitches a third as far as its view, `-v_angle[PITCH]/3` (PHYS-9.1).
+const MODEL_PITCH: f32 = 3.0;
+/// `waterlevel`: how deep a player stands in a liquid (PHYS-8.4).
+const WATER_TO_FEET: f32 = 1.0;
+const WATER_TO_WAIST: f32 = 2.0;
+const WATER_TO_EYES: f32 = 3.0;
+/// How many units up `SV_CheckStuck` looks for room, `z<18` (PHYS-8.7).
+const STUCK_SEARCH: u8 = 18;
+/// `SV_WallFriction` slows a player that looks at a wall closer than this, `d += 0.5` (PHYS-8.5).
+const WALL_FACING: f32 = 0.5;
+/// `SV_TryUnstick` tries each push for this many seconds (PHYS-8.6).
+const UNSTICK_TIME: f32 = 0.1;
+/// A push that takes the player farther than this has freed it (PHYS-8.6).
+const UNSTICK_DISTANCE: f32 = 4.0;
 /// How far `SV_UserFriction` looks ahead for an edge (PHYS-9.3).
 const EDGE_AHEAD: f32 = 16.0;
 /// How far below the feet the edge is looked for (PHYS-9.3).
@@ -111,14 +134,6 @@ enum SwimScale {
     Hexen2Class,
 }
 
-/// An angle as `MSG_WriteAngle` sends it and `MSG_ReadAngle` reads it:
-/// `((int)f*256/360) & 255` as a signed byte times `360.0/256` (PHYS-9.6).
-pub(crate) fn wire_angle(f: f32) -> f32 {
-    let step = float_to_int(f).wrapping_mul(256).wrapping_div(360) & 255;
-    let signed = i8::from_le_bytes([u8::try_from(step).unwrap_or(0)]);
-    double_to_float(f64::from(signed) * (360.0 / 256.0))
-}
-
 /// The angle `f` of a move as the server reads it in `game`: Quake's and Hexen II's
 /// `SV_ReadClientMove` (PHYS-9.6, H2-17.9), and QuakeWorld's `MSG_WriteDeltaUsercmd`, whose
 /// `MSG_WriteShort (sb, (int)(f*65536/360) & 65535);` in float `MSG_ReadAngle16` reads back as
@@ -126,7 +141,7 @@ pub(crate) fn wire_angle(f: f32) -> f32 {
 pub(crate) fn move_angle(game: Game, f: f32) -> f32 {
     match game {
         Game::Hexen2 => Protocol::HEXEN2.wire_angle(f),
-        Game::Quake => wire_angle(f),
+        Game::Quake => Protocol::NETQUAKE.wire_angle(f),
         Game::QuakeWorld => {
             let [low, high, ..] =
                 (float_to_int(f * ANGLE16_STEPS / DEGREES) & ANGLE16_MASK).to_le_bytes();
@@ -152,7 +167,7 @@ fn wire_short(f: f32) -> f32 {
 /// float before its double `sin` and `cos` (PHYS-9.2).
 #[must_use]
 pub fn angle_vectors([pitch, yaw, roll]: [f32; 3]) -> (Vec3, Vec3, Vec3) {
-    let radians = |a: f32| double_to_float(f64::from(a) * (core::f64::consts::PI * 2.0 / 360.0));
+    let radians = |a: f32| double_to_float(f64::from(a) * (core::f64::consts::PI * 2.0 / TURN));
     let trig = |a: f32| {
         let a = f64::from(radians(a));
         (double_to_float(a.sin()), double_to_float(a.cos()))
@@ -275,9 +290,9 @@ impl ServerCall<'_, '_, '_> {
             Vec3::from(self.angles(ent, "v_angle")) + Vec3::from(self.angles(ent, "punchangle"));
         let v_angle = v_angle.get();
         let mut angles = self.angles(ent, "angles");
-        angles[2] = self.calc_roll(angles, self.vector(ent, "velocity")) * 4.0;
+        angles[2] = self.calc_roll(angles, self.vector(ent, "velocity")) * MODEL_ROLL;
         if self.float(ent, "fixangle") == 0.0 {
-            angles[0] = -v_angle[0] / 3.0;
+            angles[0] = -v_angle[0] / MODEL_PITCH;
             angles[1] = v_angle[1];
         }
         self.set_angles(ent, "angles", angles);
@@ -298,7 +313,7 @@ impl ServerCall<'_, '_, '_> {
             self.noclip_move(ent, cmd);
             return Ok(());
         }
-        if self.float(ent, "waterlevel") >= 2.0 && movetype != MoveType::Noclip {
+        if self.float(ent, "waterlevel") >= WATER_TO_WAIST && movetype != MoveType::Noclip {
             self.water_move(ent, cmd, frametime);
             return Ok(());
         }
@@ -583,13 +598,13 @@ impl ServerCall<'_, '_, '_> {
         self.check_velocity(ent);
         let movetype = float_to_int(self.float(ent, "movetype"));
         let t = double_to_float(frametime);
-        match movetype {
-            0 => {
+        match MoveType::from_float(int_to_float(movetype)) {
+            MoveType::None => {
                 if !self.run_think(ent, frametime)? {
                     return Ok(());
                 }
             }
-            3 => {
+            MoveType::Walk => {
                 if !self.run_think(ent, frametime)? {
                     return Ok(());
                 }
@@ -599,14 +614,14 @@ impl ServerCall<'_, '_, '_> {
                 self.check_stuck(ent)?;
                 self.walk_move(ent, frametime)?;
             }
-            6 | 10 => self.physics_toss(ent, frametime)?,
-            5 if !hexen2 => {
+            MoveType::Toss | MoveType::Bounce => self.physics_toss(ent, frametime)?,
+            MoveType::Fly if !hexen2 => {
                 if !self.run_think(ent, frametime)? {
                     return Ok(());
                 }
                 self.fly_move(ent, t, &mut None)?;
             }
-            H2_MOVETYPE_FLY | H2_MOVETYPE_SWIM if hexen2 => {
+            MoveType::Fly | MoveType::Swim if hexen2 => {
                 if !self.run_think(ent, frametime)? {
                     return Ok(());
                 }
@@ -614,7 +629,7 @@ impl ServerCall<'_, '_, '_> {
                 self.fly_move(ent, t, &mut None)?;
                 self.fly_extras(ent, sv_player);
             }
-            8 => {
+            MoveType::Noclip => {
                 if !self.run_think(ent, frametime)? {
                     return Ok(());
                 }
@@ -622,7 +637,7 @@ impl ServerCall<'_, '_, '_> {
                 let origin = self.vector(ent, "origin") + velocity * t;
                 self.set_vector(ent, "origin", origin);
             }
-            other => {
+            _ => {
                 // H2-12.6: uHexen2 names the function as it is spelled.
                 let function = if hexen2 {
                     "SV_Physics_Client"
@@ -630,7 +645,7 @@ impl ServerCall<'_, '_, '_> {
                     "SV_Physics_client"
                 };
                 return Err(self.vm.run_error(ErrorKind::Fatal {
-                    message: format!("{function}: bad movetype {other}"),
+                    message: format!("{function}: bad movetype {movetype}"),
                 }));
             }
         }
@@ -656,21 +671,17 @@ impl ServerCall<'_, '_, '_> {
         };
         let feet = contents(self, mins.z() + 1.0)?;
         if feet <= CONTENTS_WATER {
-            self.set_float(
-                ent,
-                "watertype",
-                f32::from(i16::try_from(feet).unwrap_or(-3)),
-            );
-            self.set_float(ent, "waterlevel", 1.0);
-            if contents(self, (mins.z() + maxs.z()) * 0.5)? <= CONTENTS_WATER {
-                self.set_float(ent, "waterlevel", 2.0);
+            self.set_float(ent, "watertype", int_to_float(feet));
+            self.set_float(ent, "waterlevel", WATER_TO_FEET);
+            if contents(self, (mins.z() + maxs.z()) * HALF)? <= CONTENTS_WATER {
+                self.set_float(ent, "waterlevel", WATER_TO_WAIST);
                 let eyes = self.vector(ent, "view_ofs").z();
                 if contents(self, eyes)? <= CONTENTS_WATER {
-                    self.set_float(ent, "waterlevel", 3.0);
+                    self.set_float(ent, "waterlevel", WATER_TO_EYES);
                 }
             }
         }
-        Ok(self.float(ent, "waterlevel") > 1.0)
+        Ok(self.float(ent, "waterlevel") > WATER_TO_FEET)
     }
 
     /// `SV_CheckStuck` (PHYS-8.7).
@@ -688,7 +699,7 @@ impl ServerCall<'_, '_, '_> {
             // "Unstuck."
             return self.link_and_touch(ent);
         }
-        for z in 0..18_u8 {
+        for z in 0..STUCK_SEARCH {
             for i in [-1.0, 0.0, 1.0] {
                 for j in [-1.0, 0.0, 1.0] {
                     self.set_vector(ent, "origin", org + Vec3::new(i, j, f32::from(z)));
@@ -706,7 +717,7 @@ impl ServerCall<'_, '_, '_> {
     /// `SV_WallFriction` (PHYS-8.5).
     fn wall_friction(&mut self, ent: usize, trace: &Trace) {
         let (forward, _, _) = angle_vectors(self.angles(ent, "v_angle"));
-        let d = trace.plane.normal.dot(forward) + 0.5;
+        let d = trace.plane.normal.dot(forward) + WALL_FACING;
         if d >= 0.0 {
             return;
         }
@@ -733,16 +744,18 @@ impl ServerCall<'_, '_, '_> {
             self.push_entity(ent, Vec3::new(x, y, 0.0))?;
             self.set_vector(ent, "velocity", oldvel.with_z(0.0));
             let mut steptrace = None;
-            let clip = self.fly_move(ent, 0.1, &mut steptrace)?;
+            let clip = self.fly_move(ent, UNSTICK_TIME, &mut steptrace)?;
             let origin = self.vector(ent, "origin");
-            if (oldorg.y() - origin.y()).abs() > 4.0 || (oldorg.x() - origin.x()).abs() > 4.0 {
+            if (oldorg.y() - origin.y()).abs() > UNSTICK_DISTANCE
+                || (oldorg.x() - origin.x()).abs() > UNSTICK_DISTANCE
+            {
                 return Ok(clip);
             }
             self.set_vector(ent, "origin", oldorg);
         }
         self.set_vector(ent, "velocity", Vec3::ZERO);
         // "still not moving"
-        Ok(7)
+        Ok(BLOCKED_STUCK)
     }
 
     /// `SV_WalkMove` (PHYS-8.3).
@@ -757,7 +770,7 @@ impl ServerCall<'_, '_, '_> {
         let mut steptrace = None;
         let clip = self.fly_move(ent, frametime, &mut steptrace)?;
         // "move didn't block on a step"
-        if clip & 2 == 0 {
+        if clip & BLOCKED_WALL == 0 {
             return Ok(());
         }
         // "don't stair up while jumping"
@@ -804,13 +817,13 @@ impl ServerCall<'_, '_, '_> {
                 clip = self.try_unstick(ent, oldvel)?;
             }
         }
-        if clip & 2 != 0
+        if clip & BLOCKED_WALL != 0
             && let Some(trace) = steptrace
         {
             self.wall_friction(ent, &trace);
         }
         let downtrace = self.push_entity(ent, downmove)?;
-        if downtrace.plane.normal.z() > 0.7 {
+        if downtrace.plane.normal.z() > FLOOR_NORMAL {
             // id tests the player's own solid here, which is never SOLID_BSP.
             if self.solid(ent) == Solid::Bsp {
                 let flags = self.flags(ent) | FL_ONGROUND;
@@ -828,7 +841,8 @@ impl ServerCall<'_, '_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{angle_vectors, calc_roll, wire_angle, wire_short};
+    use super::{angle_vectors, calc_roll, wire_short};
+    use crate::protocol::Protocol;
     use qs_units::Vec3;
 
     fn near(got: [f32; 3], want: [f32; 3]) -> bool {
@@ -857,11 +871,11 @@ mod tests {
     // int kept to 16 bits
     #[test]
     fn the_wire_quantises_the_command() {
-        assert_eq!(wire_angle(90.0), 90.0);
-        assert_eq!(wire_angle(100.7), 99.843_75);
-        assert_eq!(wire_angle(-10.0), -9.843_75);
-        assert_eq!(wire_angle(180.0), -180.0);
-        assert_eq!(wire_angle(720.0), 0.0);
+        assert_eq!(Protocol::NETQUAKE.wire_angle(90.0), 90.0);
+        assert_eq!(Protocol::NETQUAKE.wire_angle(100.7), 99.843_75);
+        assert_eq!(Protocol::NETQUAKE.wire_angle(-10.0), -9.843_75);
+        assert_eq!(Protocol::NETQUAKE.wire_angle(180.0), -180.0);
+        assert_eq!(Protocol::NETQUAKE.wire_angle(720.0), 0.0);
         assert_eq!(wire_short(200.9), 200.0);
         assert_eq!(wire_short(-200.9), -200.0);
         assert_eq!(wire_short(70_000.0), 4464.0);

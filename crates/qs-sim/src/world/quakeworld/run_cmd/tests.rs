@@ -6,7 +6,7 @@
 )]
 
 use super::MoveCmd;
-use crate::client::UserCmd;
+use crate::player::UserCmd;
 
 /// One frame at 72 a second, as the oracle's client measures it.
 const TIC: f64 = 1.0 / 72.0;

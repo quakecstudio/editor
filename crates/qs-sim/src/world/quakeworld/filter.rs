@@ -10,7 +10,7 @@
 
 use super::World;
 use crate::clients::connection::NetAdr;
-use crate::host_commands::{Words, atoi};
+use crate::user_commands::{Words, atoi};
 use qc_vm::convert::float_to_int;
 
 /// `MAX_IPFILTERS`.

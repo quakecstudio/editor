@@ -16,8 +16,8 @@ use super::{Cheats, FP_MSG_TEXT, StatusRow};
 use crate::World;
 use crate::clients::connection::NetAdr;
 use crate::clients::{ClientId, Phase, Role};
-use crate::host_commands::FL_GODMODE;
 use crate::physics::MoveType;
+use crate::user_commands::FL_GODMODE;
 use crate::world::LoadOptions;
 
 use super::super::tests::{checked_models, settled_with};

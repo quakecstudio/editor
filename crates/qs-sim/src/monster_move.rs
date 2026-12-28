@@ -7,8 +7,14 @@
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_move.c, SV_CheckBottom, set_move_trace, SV_movestep, SV_StepDirection, SV_MoveToGoal
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_cmds.c, PF_walkmove, PF_movestep
 
-//! Monster movement (`docs/spec/engine/move.md`): whether the ground is under a box, one
-//! step, a step in a direction, choosing a new one, and moving toward a goal.
+//! How a monster walks (`docs/spec/engine/move.md`). The game's code calls `movetogoal` or
+//! `walkmove`, and the server takes one step for it. From the largest part to the smallest:
+//!
+//! - `move_to_goal` steps the way the monster already faces, and now and then picks a new way.
+//! - `new_chase_dir` tries the eight ways round the compass until the monster can take one.
+//! - `step_direction` turns the monster toward a way and steps.
+//! - `movestep` takes the step, up or down a stair, and refuses one off a ledge.
+//! - `bottom` tells whether there is ground under every corner of the monster.
 
 use qc_builtins::math::anglemod;
 use qc_progs::Game;
@@ -16,12 +22,29 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins as _, RunError};
 use qs_units::{Axis, Vec3};
 
-use crate::POINT;
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3};
 use crate::collision::{CONTENTS_EMPTY, CONTENTS_SOLID, MoveKind, Trace};
-use crate::motion::STEP_HEIGHT;
+use crate::player::motion::STEP_HEIGHT;
 use crate::server::{FL_ONGROUND, ServerCall, Vm};
+use crate::{HALF, POINT};
 
+/// The eight ways a monster heads, in degrees, 45 apart (MOVE-4).
+const EAST: f32 = 0.0;
+const NORTH_EAST: f32 = 45.0;
+const NORTH: f32 = 90.0;
+const NORTH_WEST: f32 = 135.0;
+const WEST: f32 = 180.0;
+const SOUTH_WEST: f32 = 225.0;
+const SOUTH: f32 = 270.0;
+const SOUTH_EAST: f32 = 315.0;
+/// What id's `SV_NewChaseDir` has for south-west on the direct route, 215 and not 225 (MOVE-4.2).
+const DIRECT_SOUTH_WEST: f32 = 215.0;
+/// The degrees between two headings, `(int)(actor->v.ideal_yaw/45)*45` (MOVE-4).
+const HEADING_STEP: i32 = 45;
+/// Half a circle (MOVE-4).
+const HALF_TURN: f32 = 180.0;
+/// A circle's degrees (MOVE-3.1).
+const FULL_TURN: f64 = 360.0;
 /// How far a flying monster's step bends toward its enemy (MOVE-2.1).
 const FLY_ADJUST: f32 = 8.0;
 /// `dz > 40` lowers a flying monster's step (MOVE-2.1).
@@ -158,7 +181,7 @@ impl ServerCall<'_, '_, '_> {
             return Ok(true);
         }
         // MOVE-1.2
-        let middle = [(mins.x() + maxs.x()) * 0.5, (mins.y() + maxs.y()) * 0.5];
+        let middle = [(mins.x() + maxs.x()) * HALF, (mins.y() + maxs.y()) * HALF];
         let top = mins.z();
         let floor = top - 2.0 * STEP_HEIGHT;
         let [mx, my] = middle;
@@ -369,44 +392,47 @@ impl ServerCall<'_, '_, '_> {
     /// `SV_NewChaseDir` (MOVE-4).
     #[expect(
         clippy::float_cmp,
+        clippy::float_cmp_const,
         reason = "spec MOVE-4.2: id compares the headings as floats"
     )]
     fn new_chase_dir(&mut self, actor: usize, enemy: usize, dist: f32) -> Result<(), RunError> {
         let ideal = self.float(actor, "ideal_yaw");
-        let olddir = anglemod(int_to_float(float_to_int(ideal / 45.0).wrapping_mul(45)));
-        let turnaround = anglemod(olddir - 180.0);
+        let olddir = anglemod(int_to_float(
+            float_to_int(ideal / NORTH_EAST).wrapping_mul(HEADING_STEP),
+        ));
+        let turnaround = anglemod(olddir - HALF_TURN);
         let (enemy_at, actor_at) = (self.vector(enemy, "origin"), self.vector(actor, "origin"));
         let (deltax, deltay) = (enemy_at.x() - actor_at.x(), enemy_at.y() - actor_at.y());
         // MOVE-4.1: `None` is id's DI_NODIR.
         let mut d1 = if deltax > CHASE_SLACK {
-            Some(0.0)
+            Some(EAST)
         } else if deltax < -CHASE_SLACK {
-            Some(180.0)
+            Some(WEST)
         } else {
             None
         };
         let mut d2 = if deltay < -CHASE_SLACK {
-            Some(270.0)
+            Some(SOUTH)
         } else if deltay > CHASE_SLACK {
-            Some(90.0)
+            Some(NORTH)
         } else {
             None
         };
         // MOVE-4.2: the direct route.
         if let (Some(x), Some(y)) = (d1, d2) {
-            let tdir = if x == 0.0 {
-                if y == 90.0 { 45.0 } else { 315.0 }
-            } else if y == 90.0 {
-                135.0
+            let tdir = if x == EAST {
+                if y == NORTH { NORTH_EAST } else { SOUTH_EAST }
+            } else if y == NORTH {
+                NORTH_WEST
             } else {
-                215.0
+                DIRECT_SOUTH_WEST
             };
             if tdir != turnaround && self.step_direction(actor, tdir, dist)? {
                 return Ok(());
             }
         }
         // MOVE-4.3: the other directions, in an order one rand() decides.
-        let swap = (self.rand() & 3) & 1 != 0
+        let swap = (self.rand() & CHASE_DRAW_MASK) & 1 != 0
             || float_to_int(deltay).unsigned_abs() > float_to_int(deltax).unsigned_abs();
         if swap {
             (d1, d2) = (d2, d1);
@@ -421,7 +447,9 @@ impl ServerCall<'_, '_, '_> {
         if self.step_direction(actor, olddir, dist)? {
             return Ok(());
         }
-        let headings: [f32; 8] = [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0];
+        let headings = [
+            EAST, NORTH_EAST, NORTH, NORTH_WEST, WEST, SOUTH_WEST, SOUTH, SOUTH_EAST,
+        ];
         let order: Vec<f32> = if self.rand() & 1 != 0 {
             headings.to_vec()
         } else {
@@ -536,7 +564,7 @@ impl ServerCall<'_, '_, '_> {
 /// (MOVE-3.1).
 fn step(yaw: f32, dist: f32) -> Vec3 {
     let y = f64::from(double_to_float(
-        f64::from(yaw) * core::f64::consts::PI * 2.0 / 360.0,
+        f64::from(yaw) * core::f64::consts::PI * 2.0 / FULL_TURN,
     ));
     let d = f64::from(dist);
     Vec3::new(

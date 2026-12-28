@@ -14,9 +14,9 @@ use qc_progs::Progs;
 use super::{STOPUL_BYTES, World, WorldError};
 use crate::clients::connection::Msg;
 use crate::clients::{ClientId, Lifecycle, Role};
-use crate::host_commands::{Words, atoi};
 use crate::messages::PRINT_HIGH;
 use crate::protocol::quakeworld::SVC_STUFFTEXT;
+use crate::user_commands::{Words, atoi};
 use crate::world::quakeworld::move_message::ClientReader;
 
 /// "`for (i=0 ; i<=99 ; i++)`": the files `snap` tries for one userid.

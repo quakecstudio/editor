@@ -14,8 +14,8 @@ use qc_progs::Progs;
 use super::{World, WorldError};
 use crate::clients::Lifecycle;
 use crate::clients::connection::NetAdr;
-use crate::host_commands::Words;
 use crate::protocol::quakeworld::A2A_PING;
+use crate::user_commands::Words;
 
 /// `MAX_MASTERS`, "max recipients for heartbeat packets".
 const MAX_MASTERS: usize = 8;
