@@ -1,20 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! How a player gets round a level, for bots, agents and the player alike (ADR-0036).
-//! `docs/design/navigation.md` explains how the crate works and is the place to begin;
-//! `docs/spec/navigation.md` has what it does, statement by statement. The design is Quake III's: a
-//! level is cut into areas and their floors ([`Areas`]), and moves lead from one floor to another
-//! ([`Areas::reachabilities`]). A move is kept once it was made in a copy of the game
-//! ([`Reachability::predict`]).
+//! Finding the way round a level, for bots, agents and the player that checks a level (ADR-0036).
+//! The crate's README is the place to begin. It has the idea, one frame from start to end, and where
+//! to add things.
 //!
 //! The crate has six parts. Each uses only those before it:
 //!
 //! 1. `areas`: where a player can be;
-//! 2. `moving`: where the lifts and doors are now;
+//! 2. `moving`: where the lifts and doors are now, and what is in the way;
 //! 3. `reachability`: what might lead from one place to another;
-//! 4. `motion`: how a player makes one move, and whether it can;
+//! 4. `motion`: what a player presses to make one move, and whether the move works;
 //! 5. `route`: which moves lead to a place, and what to do when one fails;
-//! 6. `explore`: where a player goes in a level that it does not know.
+//! 6. `explore`: what a player goes to next in a level that it does not know.
 
 mod areas;
 mod explore;

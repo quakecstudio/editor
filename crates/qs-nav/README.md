@@ -1,42 +1,79 @@
 # qs-nav
 
-How a player gets round a level, for bots, agents and the player alike (ADR-0036). The design is
-Quake III's: a level is cut into areas and their floors, and moves lead from one floor to another. A move
-is kept once it was made in a copy of the game.
+Finding the way round a level. Each frame, a caller says where a player should go: to the exit, to a point,
+or to everything it has not seen. This crate answers with what the player should press. Bots use it, an AI
+agent that plays uses it, and so does the bot that checks whether a level can be finished.
 
-- **Layer:** L4 bridges (`layers.toml`). It depends on `qs-sim` (L4), `qc-progs`, `qs-bsp` and
-  `qs-units` (L0). Its tests compile rooms with `qs-map` and `qs-map-bsp`. The moves made in a game
-  are tested in `qs-tests`, `navigation`.
-- **Spec:** [`docs/spec/navigation.md`](../../docs/spec/navigation.md), NAV-1 to NAV-6.
-- **Used by:** `qs-bots` for the bots and for the player that checks a level, and `qs-game` for an agent's
-  `game.goto`.
+The design is Quake III's. A level is cut into **places**: the floors that a player can stand on, and points
+in the water. **Moves** lead from one place to another: a walk, a jump, a fall, a leap, a swim, a ride on a
+lift. A route is a chain of moves.
 
-## Where to begin
+Two things differ from Quake III:
 
-[`docs/design/navigation.md`](../../docs/design/navigation.md) explains the crate: its six parts, one
-frame of a player from start to end, the words that the code uses, and where a new rule goes. The parts
-are `areas`, `moving`, `reachability`, `motion`, `route` and `explore`, and each uses only those before it.
+- **A move is only a guess**, made from the shape of the level. Just before the player makes a move, this
+  crate tries the move in a copy of the running game. When that fails, the player takes another way.
+- **The player does not know the level.** It knows only what it has seen, so it explores until it sees a way
+  to its goal.
 
-## Public shape
+- **Layer:** L4 bridges.
 
-- `Areas::of(bsp)`: the areas of a level, cut from the hull its player moves in.
-- `Areas::at(point)`: the area that a player whose origin is at `point` is in, `None` in solid.
-- `Areas::floors()`, `named_floors()` and `floor(id)`: the floors that a player stands on, each with its
-  area and its corners. `Areas::place_at(point)`: the one a player at `point` stands on.
-- `Areas::floor_under(point, most)`: the height at which a player falling from `point` stops.
-- `LevelMap::of(bsp)`: the areas of a level with its moves, which are worked out once for all of its
-  players.
-- `Areas::reachabilities(motion)`: the moves that may lead from one floor to another, each a `Reachability` with
-  its `TravelType`:
-  a walk, a jump, a fall, a leap, a swim, a climb out of the water or a ride.
-- `MovingEntities`: the entities that move, as a player has seen them at rest. `Scene`: the game at one moment with
-  what the player knows of it. `Scene::place_at(point)` is the place that a player is at then.
-- `Reachability::predict(scene, id)`: the `PredictionResult` of a move from its start, made in a copy of the
-  game. `TravelState::predict` tries one from where the player is.
-- `TravelState`: a move being made. `TravelState::command` is the player's command for the next frame, from how
-  it moves now (`Player`), the same for a prediction as for a bot.
-- `Journey`: a player's way from one floor to another. `Journey::step` is what it does this frame: a
-  command, that it has arrived, or that it has no way. It tries each move just before it makes it.
-- `Navigator`: a player that finds its way through a level that it has not seen. `Navigator::step(level,
-  goal)` is what it does this frame to come to its `Goal`: the exit, a point, or all that it has not seen.
-  It knows only what it has had in sight.
+## Where things are
+
+The crate has six parts. Each uses only the parts above it in this table, so they can be read in this order.
+
+| Part | The question it answers | Main type |
+| --- | --- | --- |
+| `areas` | Where can a player be? | `Areas`, `PlaceId` |
+| `moving` | Where are the lifts and doors now, and what is in the way? | `Scene`, `MovingEntities` |
+| `reachability` | What might lead from one place to another? | `Reachability`: one move |
+| `motion` | What does a player press to make one move, and does the move work? | `TravelState`, `MovePrediction` |
+| `route` | Which moves lead there, and what if one fails? | `Journey`, `Planner` |
+| `explore` | What does the player go to next? | `Navigator`, `Memory` |
+
+A caller needs only a few of these:
+
+- `LevelMap::of` cuts a level into places and works out its moves, once for all players.
+- `Navigator::step` is one frame of a player that explores. Bots and agents use this.
+- `Journey::step` is one frame of a player that goes to a point, and may use every move of the level. Only tests
+  call it: they check moves and routes without the exploring.
+
+## One frame
+
+A player looks for the exit. It is running to a doorway, and the exit is not in sight yet:
+
+1. The caller calls `Navigator::step` with the game as it is now and `Goal::Exit`.
+2. The player looks round. `Journey::look` finds where the lifts and doors are. `Memory::look` notes the places
+   and the entities that are in sight.
+3. `continue_activity` goes on with an entity that the player is using, such as a button. Here there is none.
+4. `Journey::advance` gives the command that takes the player on to the doorway.
+5. In the same frame it prepares the next move. `Memory::choose` looks for a way to the exit and finds none, so
+   it picks the nearest thing that is new: a room past the doorway.
+6. `MovePrediction` tries the first move toward that room, in a copy of the game. A few frames of the copy run
+   in each frame of the real game. When the player gets to the doorway, the answer is mostly there.
+7. The caller gets `Step::Move` with the command, and gives it to the game.
+
+When no route leads on, `Navigator::step` goes down a list instead: use an entity here, try again what failed
+before, look over the rest of the floor, wait, give up.
+
+## Where to add things
+
+| To change | Go to |
+| --- | --- |
+| A spot where a player can stand or swim, but no route leads to | `areas` |
+| A way between two places that is never tried | `reachability`: `steps`, `leaps`, `swims` or `rides` |
+| A move that a person can make, but the player fails | `motion/travel.rs`, and `motion/player.rs` for running and stopping |
+| A prediction that gives up too soon or too late | `motion/prediction.rs` |
+| A route that is too long, or goes through something bad | `reachability/cost.rs`, and `Planner::cost_from` in `route/planner.rs` |
+| When a move that failed is tried again | `route/avoided.rs` |
+| Which entities the player uses, and how | `Action::of` in `explore/known_entity.rs` |
+| What the player does once it is at an entity | `explore/navigator/activity.rs` |
+| What the player learns about which button opens which door | `explore/activations.rs` |
+| What the player goes to first | The numbered list in `explore/choose.rs` |
+| When the player tries again or gives up | `explore/retries.rs` |
+
+After any change of behaviour, play id's 32 levels with several seeds. A rule that helps in one level often
+loses the way in another.
+
+**More:** [a longer example, and the words the code uses](../../docs/design/navigation.md),
+[the exact rules](../../docs/spec/navigation.md), and
+[why there is one such crate](../../docs/adr/0036-one-navigation-system.md).
