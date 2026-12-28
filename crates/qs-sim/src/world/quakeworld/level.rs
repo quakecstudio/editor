@@ -16,7 +16,6 @@ use qc_progs::Progs;
 use qc_types::Slot;
 
 use super::{World, WorldError};
-use crate::builtins::SimCall;
 use crate::clients::{ClientId, ClientSlot, Lifecycle, NUM_SPAWN_PARMS};
 use crate::console::Flow;
 use crate::host_commands::Words;
@@ -54,11 +53,12 @@ impl World {
         let level = String::from_utf8_lossy(level).into_owned();
         // "check to make sure the level exists"
         let expanded = format!("maps/{level}.bsp");
-        if (self.builtins.files)(&expanded).is_none() {
+        if (self.server.files)(&expanded).is_none() {
             self.print(format!("Can't find {expanded}\n"));
             return Flow::Next;
         }
-        let changing = SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+        let changing = self
+            .call(progs)
             .broadcast_command(b"changing\n")
             .map_err(WorldError::Frame)
             .and_then(|()| self.send_messages_to_all(progs));
@@ -92,14 +92,13 @@ impl World {
         progs: &Progs<'_>,
     ) -> Result<SpawnParms, WorldError> {
         let ids: Vec<ClientId> = self.maxplayers().ids().collect();
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        let mut call = self.call(progs);
         let serverflags = call.global("serverflags");
         let mut clients = Vec::with_capacity(ids.len());
         for id in ids {
             // `if (host_client->state != cs_spawned) continue;`
             let Some(state) = call
-                .sim
-                .messages
+                .server
                 .clients
                 .get_mut(id)
                 .and_then(|slot| match slot.lifecycle_mut() {
@@ -118,13 +117,13 @@ impl World {
             call.run(change).map_err(WorldError::Frame)?;
             let parms: [Slot; NUM_SPAWN_PARMS] =
                 core::array::from_fn(|n| call.global(&format!("parm{}", n.saturating_add(1))));
-            if let Some(slot) = call.sim.messages.clients.get_mut(id) {
+            if let Some(slot) = call.server.clients.get_mut(id) {
                 slot.spawn_parms = parms;
             }
             clients.push(Some(parms));
         }
         let kept = KeptClients {
-            slots: self.builtins.messages.clients.kept(),
+            slots: self.server.clients.kept(),
             local_userinfo: self.local_userinfo.clone(),
         };
         Ok(SpawnParms {
@@ -141,9 +140,9 @@ impl World {
             slots,
             local_userinfo,
         } = kept;
-        self.builtins.messages.clients.keep(slots);
-        let active = self.builtins.messages.clients.active();
-        self.builtins.mock.engine_mut().clients_active = active;
+        self.server.clients.keep(slots);
+        let active = self.server.clients.active();
+        self.server.builtins.engine_mut().clients_active = active;
         self.local_userinfo = local_userinfo;
         self.reconnect = Reconnect::Due;
     }
@@ -152,7 +151,7 @@ impl World {
     /// and not a zombie (QW-22.4).
     #[must_use]
     pub fn is_client_active(&self, id: ClientId) -> bool {
-        self.builtins.messages.clients.is_active(id)
+        self.server.clients.is_active(id)
     }
 }
 

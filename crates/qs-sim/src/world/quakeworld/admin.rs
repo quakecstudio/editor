@@ -14,7 +14,6 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
 use super::stats::STATFRAMES;
 use super::{World, WorldError};
-use crate::builtins::SimCall;
 use crate::clients::connection::Shown;
 use crate::clients::connection::{Msg, NetAdr};
 use crate::clients::{ClientId, ClientSlot, Lifecycle, Phase, Role};
@@ -123,18 +122,14 @@ impl World {
 
     /// The slot in use whose `userid` is `idnum`, as `SV_SetPlayer` and `SV_Kick_f` find it.
     pub(super) fn client_with_userid(&self, idnum: i32) -> Option<ClientId> {
-        self.builtins
-            .messages
-            .clients
-            .iter()
-            .find_map(|(id, slot)| {
-                match slot.lifecycle() {
-                    Lifecycle::QuakeWorld(client) => Some(&**client),
-                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
-                }
-                .filter(|state| state.connection.is_in_use() && state.userid == idnum)
-                .map(|_| id)
-            })
+        self.server.clients.iter().find_map(|(id, slot)| {
+            match slot.lifecycle() {
+                Lifecycle::QuakeWorld(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            }
+            .filter(|state| state.connection.is_in_use() && state.userid == idnum)
+            .map(|_| id)
+        })
     }
 
     /// `SV_SetPlayer` (QW-15.7): the client in use whose `userid` is the first argument's
@@ -158,7 +153,7 @@ impl World {
         };
         let mut text = self.client_name(id).unwrap_or_default();
         text.extend_from_slice(b" was kicked\n");
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        let mut call = self.call(progs);
         call.broadcast_print_quakeworld(PRINT_HIGH, &text)
             .map_err(WorldError::Frame)?;
         // "print directly, because the dropped client won't get the SV_BroadcastPrintf
@@ -172,7 +167,7 @@ impl World {
     /// and the engine strings, then a line for each slot in use, forty columns wide when
     /// redirected to a client or an `rcon`, and a blank line.
     fn status_operator(&mut self, progs: &Progs<'_>) {
-        let stats = &self.builtins.quakeworld.stats;
+        let stats = &self.server.quakeworld.stats;
         let (active, idle) = (
             stats.latched_active.as_secs_f64(),
             stats.latched_idle.as_secs_f64(),
@@ -188,12 +183,12 @@ impl World {
             reason = "spec QW-23.6: (float)svs.stats.latched_packets, an int made a float"
         )]
         let pak = stats.latched_packets as f32 / int_to_float(STATFRAMES);
-        let strings = self.builtins.mock.engine().strings.num_prstr();
+        let strings = self.server.builtins.engine().strings.num_prstr();
         self.print(format!("net address      : {}\n", NetAdr::SERVER));
         self.print(format!("cpu utilization  : {:3}%\n", float_to_int(cpu)));
         self.print(format!("avg response time: {} ms\n", float_to_int(avg)));
         self.print(format!("packets/frame    : {pak:5.2} ({strings})\n"));
-        let redirected = self.builtins.quakeworld.redirect.is_some();
+        let redirected = self.server.quakeworld.redirect.is_some();
         if redirected {
             // "most remote clients are 40 columns"
             self.print("name               userid frags\n");
@@ -215,9 +210,8 @@ impl World {
 
     /// What `status` prints of slot `id`, `None` for a slot free.
     fn status_row(&mut self, progs: &Progs<'_>, id: ClientId) -> Option<StatusRow> {
-        let frags =
-            SimCall::frame(&mut self.machine, progs, &mut self.builtins).float(id.edict(), "frags");
-        let slot = self.builtins.messages.clients.get(id)?;
+        let frags = self.call(progs).float(id.edict(), "frags");
+        let slot = self.server.clients.get(id)?;
         let state = match slot.lifecycle() {
             Lifecycle::QuakeWorld(client) => Some(&**client),
             Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
@@ -255,15 +249,14 @@ impl World {
         text.push(b'\n');
         for id in self.maxplayers().ids() {
             let spawned = self
-                .builtins
-                .messages
+                .server
                 .clients
                 .get(id)
                 .is_some_and(ClientSlot::is_spawned);
             if !spawned {
                 continue;
             }
-            SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+            self.call(progs)
                 .client_print(id, PRINT_CHAT, &text)
                 .map_err(WorldError::Frame)?;
         }
@@ -281,7 +274,7 @@ impl World {
         self.final_message(b"server shutdown\n");
         self.print("Shutting down.\n");
         self.master_shutdown(progs)?;
-        self.builtins.quakeworld.log.close();
+        self.server.quakeworld.log.close();
         Ok(())
     }
 
@@ -292,10 +285,10 @@ impl World {
             .byte(PRINT_HIGH)
             .string(message)
             .byte(i32::from(SVC_DISCONNECT));
-        let realtime = self.builtins.quakeworld.realtime;
-        let shown = Shown::read(&|name| self.builtins.mock.engine().cvars.value(name));
+        let realtime = self.server.quakeworld.realtime;
+        let shown = Shown::read(&|name| self.server.builtins.engine().cvars.value(name));
         for id in self.maxplayers().ids() {
-            let Some(slot) = self.builtins.messages.clients.get_mut(id) else {
+            let Some(slot) = self.server.clients.get_mut(id) else {
                 continue;
             };
             if !slot.is_spawned() {
@@ -316,7 +309,7 @@ impl World {
     /// The cheats' check: `"You must run the server with -cheats to enable this
     /// command.\n"` without `-cheats`; then `SV_SetPlayer`'s client (QW-23.4).
     fn cheat_player(&mut self, words: &Words) -> Option<ClientId> {
-        if self.builtins.quakeworld.cheats == Cheats::Refused {
+        if self.server.quakeworld.cheats == Cheats::Refused {
             self.print("You must run the server with -cheats to enable this command.\n");
             return None;
         }
@@ -329,7 +322,7 @@ impl World {
         let Some(id) = self.cheat_player(words) else {
             return Ok(());
         };
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        let mut call = self.call(progs);
         let state = call.toggle_flag(id.edict(), FL_GODMODE);
         call.client_print(id, PRINT_HIGH, &state.line("godmode"))
             .map_err(WorldError::Frame)
@@ -341,7 +334,7 @@ impl World {
         let Some(id) = self.cheat_player(words) else {
             return Ok(());
         };
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        let mut call = self.call(progs);
         let state = call.toggle_movetype(id.edict(), MoveType::Noclip);
         call.client_print(id, PRINT_HIGH, &state.line("noclip"))
             .map_err(WorldError::Frame)
@@ -353,17 +346,13 @@ impl World {
         let Some(id) = self.cheat_player(words) else {
             return;
         };
-        SimCall::frame(&mut self.machine, progs, &mut self.builtins).give(
-            id.edict(),
-            &words.argv,
-            GIVE_ITEM,
-        );
+        self.call(progs).give(id.edict(), &words.argv, GIVE_ITEM);
     }
 
     /// `SV_Floodprot_f` (QW-23.8): the settings printed, or set from three positive numbers,
     /// the first at most 10.
     fn floodprot_operator(&mut self, words: &Words) {
-        let fp = &self.builtins.quakeworld.floodprot;
+        let fp = &self.server.quakeworld.floodprot;
         if words.argv.len() == 1 {
             if fp.messages != 0 {
                 self.print(format!(
@@ -393,7 +382,7 @@ impl World {
             self.print("Can only track up to 10 messages.\n");
             return;
         }
-        let fp = &mut self.builtins.quakeworld.floodprot;
+        let fp = &mut self.server.quakeworld.floodprot;
         fp.messages = messages;
         fp.per_second = per_second;
         fp.seconds_dead = seconds_dead;
@@ -404,14 +393,14 @@ impl World {
         match words.argv.as_slice() {
             [_] => {
                 let mut line = b"Current msg: ".to_vec();
-                line.extend_from_slice(&self.builtins.quakeworld.floodprot.message);
+                line.extend_from_slice(&self.server.quakeworld.floodprot.message);
                 line.push(b'\n');
                 self.print(line);
             }
             [_, message] if words.argv.len() == FLOODPROTMSG_WORDS => {
                 let mut message = message.clone();
                 message.truncate(FP_MSG_TEXT);
-                self.builtins.quakeworld.floodprot.message = message;
+                self.server.quakeworld.floodprot.message = message;
             }
             _ => self.print("Usage: floodprotmsg \"<message>\"\n"),
         }

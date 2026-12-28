@@ -16,7 +16,6 @@ use qc_vm::convert::{double_to_float, double_to_int};
 
 use super::userinfo::{MAX_RATE, MIN_RATE};
 use crate::World;
-use crate::builtins::SimCall;
 use crate::clients::connection::Msg;
 use crate::clients::{ClientId, Download, Flood, Lifecycle, QuakeWorldClient, Role, WHENSAID};
 use crate::host_commands::atoi;
@@ -65,8 +64,7 @@ fn c_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
 impl World {
     /// Client `id`'s QuakeWorld state.
     fn quake_world_client(&self, id: ClientId) -> Option<&QuakeWorldClient> {
-        self.builtins
-            .messages
+        self.server
             .clients
             .get(id)
             .and_then(|slot| match slot.lifecycle() {
@@ -77,8 +75,7 @@ impl World {
 
     /// Client `id`'s QuakeWorld state, to change.
     pub(super) fn quake_world_client_mut(&mut self, id: ClientId) -> Option<&mut QuakeWorldClient> {
-        self.builtins
-            .messages
+        self.server
             .clients
             .get_mut(id)
             .and_then(|slot| match slot.lifecycle_mut() {
@@ -101,7 +98,7 @@ impl World {
         level: i32,
         text: &[u8],
     ) -> Result<(), WorldError> {
-        SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+        self.call(progs)
             .client_print(id, level, text)
             .map_err(WorldError::Frame)
     }
@@ -115,7 +112,7 @@ impl World {
     ) -> Result<(), WorldError> {
         let spectator = self.is_spectator(id);
         let mut text = self.client_name(id).unwrap_or_default();
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        let mut call = self.call(progs);
         call.end_redirect().map_err(WorldError::Frame)?;
         if !spectator {
             text.extend_from_slice(b" dropped\n");
@@ -132,16 +129,15 @@ impl World {
         id: ClientId,
     ) -> Result<(), WorldError> {
         let mut sends = Vec::new();
-        for other in self.builtins.messages.clients.max().ids() {
-            let Some(state) = self
-                .builtins
-                .messages
-                .clients
-                .get(other)
-                .and_then(|slot| match slot.lifecycle() {
-                    Lifecycle::QuakeWorld(client) => Some(&**client),
-                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
-                })
+        for other in self.server.clients.max().ids() {
+            let Some(state) =
+                self.server
+                    .clients
+                    .get(other)
+                    .and_then(|slot| match slot.lifecycle() {
+                        Lifecycle::QuakeWorld(client) => Some(&**client),
+                        Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                    })
             else {
                 continue;
             };
@@ -156,7 +152,7 @@ impl World {
             sends.push(Msg::of(SVC_UPDATEPING).byte(j).short(link.ping()));
             sends.push(Msg::of(SVC_UPDATEPL).byte(j).byte(i32::from(state.lossage)));
         }
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        let mut call = self.call(progs);
         for msg in sends {
             call.reliable_block(id, UPDATE_PING_BYTES, msg.bytes())
                 .map_err(WorldError::Frame)?;
@@ -199,7 +195,7 @@ impl World {
         id: ClientId,
     ) -> Result<(), WorldError> {
         let ent = id.edict();
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        let mut call = self.call(progs);
         if call.float(ent, "health") <= 0.0 {
             return call
                 .client_print(id, PRINT_HIGH, b"Can't suicide -- allready dead!\n")
@@ -228,12 +224,12 @@ impl World {
             return self.print_to(progs, id, PRINT_HIGH, b"Spectators can not pause.\n");
         }
         let mut text = self.client_name(id).unwrap_or_default();
-        text.extend_from_slice(if self.builtins.paused {
+        text.extend_from_slice(if self.server.paused {
             b" paused the game\n"
         } else {
             b" unpaused the game\n"
         });
-        SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+        self.call(progs)
             .toggle_pause_quakeworld(&text)
             .map_err(WorldError::Frame)
     }
@@ -311,7 +307,7 @@ impl World {
         };
         text.extend_from_slice(said);
         text.push(b'\n');
-        let ids: Vec<ClientId> = self.builtins.messages.clients.max().ids().collect();
+        let ids: Vec<ClientId> = self.server.clients.max().ids().collect();
         for other in ids {
             let Some(state) = self.quake_world_client(other) else {
                 continue;
@@ -346,9 +342,9 @@ impl World {
     /// empty. A paused server checks neither, and with `fp_messages` 0 nothing is checked or
     /// kept.
     fn flood_check(&mut self, id: ClientId) -> Option<Vec<u8>> {
-        let realtime = self.builtins.quakeworld.realtime;
-        let paused = self.builtins.paused;
-        let fp = self.builtins.quakeworld.floodprot.clone();
+        let realtime = self.server.quakeworld.realtime;
+        let paused = self.server.paused;
+        let fp = self.server.quakeworld.floodprot.clone();
         // `if (fp_messages)`: `floodprot` sets only 1 to 10.
         let messages = usize::try_from(fp.messages).ok().filter(|&m| m != 0)?;
         let state = self.quake_world_client_mut(id)?;
@@ -433,7 +429,7 @@ impl World {
         }
         let name = name.to_ascii_lowercase();
         let text = String::from_utf8_lossy(&name).into_owned();
-        let file = (self.builtins.files)(&text);
+        let file = (self.server.files)(&text);
         let packed_map =
             c_prefix_eq(&name, b"maps/", MAP_PREFIX_CHECK) && self.packed_files.contains(&text);
         let Some(file) = file.filter(|_| !packed_map) else {
@@ -448,7 +444,7 @@ impl World {
     /// `SV_BeginDownload_f`'s refusal: `svc_download`, `-1` and 0.
     fn refuse_download(&mut self, progs: &Progs<'_>, id: ClientId) -> Result<(), WorldError> {
         let msg = Msg::of(SVC_DOWNLOAD).short(-1).byte(0);
-        SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+        self.call(progs)
             .reliable_block(id, DOWNLOAD_BYTES, msg.bytes())
             .map_err(WorldError::Frame)
     }
@@ -488,7 +484,7 @@ impl World {
             .short(i32::try_from(r).unwrap_or(0))
             .byte(i32::try_from(percent).unwrap_or(0))
             .raw(&chunk);
-        SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+        self.call(progs)
             .reliable_block(id, DOWNLOAD_ROOM.saturating_add(r), msg.bytes())
             .map_err(WorldError::Frame)
     }
@@ -528,11 +524,7 @@ impl World {
             state.spec_track = tracked;
         }
         let goal = tracked.map_or(0, ClientId::edict);
-        SimCall::frame(&mut self.machine, progs, &mut self.builtins).set_entity(
-            id.edict(),
-            "goalentity",
-            goal,
-        );
+        self.call(progs).set_entity(id.edict(), "goalentity", goal);
         Ok(())
     }
 }

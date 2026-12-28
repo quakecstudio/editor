@@ -11,7 +11,6 @@ use qc_vm::ServerState;
 use qs_units::{Axis, Vec3};
 
 use super::{CLIENT, SpawnWatch, Spawner, World};
-use crate::builtins::SimCall;
 use crate::clients::ClientId;
 use crate::collision::{MoveKind, test_entity_position};
 use crate::spawn::{EdictPlace, SpawnHost, apply_key};
@@ -100,8 +99,8 @@ impl World {
         if n == 0 {
             return Ok(());
         }
-        SimCall::frame(&mut self.machine, progs, &mut self.builtins)
-            .link(n, false)
+        self.call(progs)
+            .link(n)
             .map_err(|e| EditError::Spawn(e.to_string()))
     }
 
@@ -203,7 +202,7 @@ impl World {
         progs: &Progs<'_>,
         pairs: &[(String, String)],
     ) -> Result<usize, EditError> {
-        let engine = self.builtins.mock.engine();
+        let engine = self.server.builtins.engine();
         let lists = (engine.model_precache.len(), engine.sound_precache.len());
         let mut spawner = Spawner {
             world: self,
@@ -215,7 +214,7 @@ impl World {
             .allocate(EdictPlace::Allocated)
             .map_err(|e| EditError::Spawn(e.to_string()))?;
         let spawned = spawner.spawn_pairs(n, pairs);
-        let engine = self.builtins.mock.engine_mut();
+        let engine = self.server.builtins.engine_mut();
         let added = engine
             .model_precache
             .get(lists.0)
@@ -308,12 +307,12 @@ impl World {
         if !self.is_spawned(ClientId::FIRST) || !self.in_use(CLIENT) {
             return Err(EditError::NoSuchEdict(CLIENT));
         }
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        let mut call = self.call(progs);
         call.set_vector(CLIENT, "origin", origin);
         call.set_angles(CLIENT, "angles", angles);
         call.set_vector(CLIENT, "velocity", Vec3::ZERO);
         call.set_float(CLIENT, "fixangle", 1.0);
-        call.link(CLIENT, false)
+        call.link(CLIENT)
             .map_err(|e| EditError::Spawn(e.to_string()))
     }
 
@@ -337,7 +336,7 @@ impl World {
         if !self.is_spawned(ClientId::FIRST) || !self.in_use(CLIENT) {
             return Err(EditError::NoSuchEdict(CLIENT));
         }
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        let mut call = self.call(progs);
         let was = call.vector(CLIENT, "origin");
         let mut found = Ok(None);
         for lift in (0..=ROOM_SEARCH).flat_map(|step| [f32::from(step), -f32::from(step)]) {
@@ -414,7 +413,7 @@ impl World {
         let mut hit = LineHit::default();
         for _ in 0..=SIGHT_THROUGH {
             hit = self.line(progs, (from, end), MoveKind::NoMonsters, pass)?;
-            let call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+            let call = self.call(progs);
             match (hit.edict.map(EdictNumber::index), hit.point) {
                 (Some(n), Some(point)) if !call.has_model(n) => {
                     from = point;
@@ -435,7 +434,7 @@ impl World {
         kind: MoveKind,
         pass: usize,
     ) -> Result<LineHit, super::WorldError> {
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        let mut call = self.call(progs);
         let trace = call
             .hull_cleared(pass, |call| {
                 call.trace((start, POINT, POINT, end), kind, pass)

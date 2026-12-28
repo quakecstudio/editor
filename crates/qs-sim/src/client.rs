@@ -21,11 +21,11 @@ use qc_vm::{ErrorKind, RunError};
 use qs_units::{Axis, Vec3};
 
 use crate::POINT;
-use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::collision::{CONTENTS_WATER, MoveKind, Solid, Trace, test_entity_position};
 use crate::motion::STEP_HEIGHT;
 use crate::physics::MoveType;
 use crate::protocol::Protocol;
+use crate::server::{FL_ONGROUND, ServerCall};
 use crate::settings::Setting;
 
 /// The air speed an airborne player may add toward, `wishspd > 30` (PHYS-9.4).
@@ -199,7 +199,7 @@ enum Ground {
     Off,
 }
 
-impl SimCall<'_, '_, '_> {
+impl ServerCall<'_, '_, '_> {
     /// `V_CalcRoll`, which either game's server runs (PHYS-9.1, QW-11.2), with the settings
     /// `cl_rollangle` and `cl_rollspeed` as they are.
     pub(crate) fn calc_roll(&self, angles: [f32; 3], velocity: Vec3) -> f32 {
@@ -422,7 +422,7 @@ impl SimCall<'_, '_, '_> {
         // 1.12's has it set to 1 first.
         let friction = match self.game() {
             Game::Hexen2 => {
-                if self.sim.messages.crc.header != H2_PROGS_V112_CRC {
+                if self.server.messages.crc.header != H2_PROGS_V112_CRC {
                     self.set_float(ent, "friction", 1.0);
                 }
                 friction * self.float(ent, "friction")
@@ -629,12 +629,12 @@ impl SimCall<'_, '_, '_> {
                 } else {
                     "SV_Physics_client"
                 };
-                return Err(self.context.run_error(ErrorKind::Fatal {
+                return Err(self.vm.run_error(ErrorKind::Fatal {
                     message: format!("{function}: bad movetype {other}"),
                 }));
             }
         }
-        self.link(ent, true)?;
+        self.link_and_touch(ent)?;
         self.set_time(self.clock());
         self.set_global("self", Slot::from_i32(value));
         let post = self.global("PlayerPostThink").as_i32();
@@ -649,7 +649,7 @@ impl SimCall<'_, '_, '_> {
         self.set_float(ent, "waterlevel", 0.0);
         self.set_float(ent, "watertype", -1.0);
         let contents = |call: &Self, h: f32| {
-            call.sim
+            call.server
                 .collision
                 .point_contents(Vec3::new(x, y, z + h))
                 .map_err(|e| call.error(e))
@@ -686,14 +686,14 @@ impl SimCall<'_, '_, '_> {
         self.set_vector(ent, "origin", old);
         if !stuck(self)? {
             // "Unstuck."
-            return self.link(ent, true);
+            return self.link_and_touch(ent);
         }
         for z in 0..18_u8 {
             for i in [-1.0, 0.0, 1.0] {
                 for j in [-1.0, 0.0, 1.0] {
                     self.set_vector(ent, "origin", org + Vec3::new(i, j, f32::from(z)));
                     if !stuck(self)? {
-                        return self.link(ent, true);
+                        return self.link_and_touch(ent);
                     }
                 }
             }

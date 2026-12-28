@@ -17,7 +17,6 @@ use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::Etype;
 use qc_vm::convert::double_to_float;
 
-use crate::builtins::SimCall;
 use crate::clients::Phase;
 use crate::clients::connection::NetAdr;
 use crate::clients::{ClientId, ClientSlot, Lifecycle, Link};
@@ -118,8 +117,7 @@ pub(super) fn connect(world: &mut World, progs: &Progs<'_>, id: ClientId, userin
 /// Whether slot `id` holds a client connected or spawned.
 pub(super) fn connected(world: &World, id: ClientId) -> bool {
     world
-        .builtins
-        .messages
+        .server
         .clients
         .get(id)
         .is_some_and(ClientSlot::is_active)
@@ -144,8 +142,7 @@ pub(super) fn frames(world: &mut World, progs: &Progs<'_>, n: usize) {
 /// Client `id`'s link.
 pub(super) fn link(world: &World, id: ClientId) -> &Link {
     world
-        .builtins
-        .messages
+        .server
         .clients
         .get(id)
         .and_then(ClientSlot::quake_world)
@@ -208,15 +205,15 @@ fn only_the_first_challenge_draws() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = settled(&progs, 2);
-    let mut expected = world.builtins.mock.engine().rng;
+    let mut expected = world.server.builtins.engine().rng;
     let _high = expected.next_rand();
     let _low = expected.next_rand();
     let (a, _) = NetAdr::local_client(0);
     let (b, _) = NetAdr::local_client(1);
     world.svc_get_challenge(a);
-    assert_eq!(world.builtins.mock.engine().rng, expected);
+    assert_eq!(world.server.builtins.engine().rng, expected);
     world.svc_get_challenge(b);
-    assert_eq!(world.builtins.mock.engine().rng, expected);
+    assert_eq!(world.server.builtins.engine().rng, expected);
     // Through a packet: a client's `getchallenge` before it connects, answered with the
     // challenge, which the client keeps.
     let mut world = settled(&progs, 2);
@@ -224,8 +221,7 @@ fn only_the_first_challenge_draws() {
     world.frame(&progs, TIC).unwrap();
     assert!(
         world
-            .builtins
-            .messages
+            .server
             .clients
             .get(first())
             .unwrap()
@@ -252,21 +248,13 @@ fn a_zombie_is_read_and_not_run() {
         },
     );
     frames(&mut world, &progs, 1);
-    let state = world
-        .builtins
-        .messages
-        .clients
-        .get(id)
-        .unwrap()
-        .quake_world()
-        .unwrap();
+    let state = world.server.clients.get(id).unwrap().quake_world().unwrap();
     assert_eq!(state.lastcmd.buttons, 0);
     assert_eq!(state.lastcmd.moves[0], 100);
     world.drop_quakeworld(&progs, id).unwrap();
     let read = link(&world, id).netchan.incoming_sequence;
     if let Some(state) = world
-        .builtins
-        .messages
+        .server
         .clients
         .get_mut(id)
         .and_then(ClientSlot::quake_world_mut)
@@ -275,14 +263,7 @@ fn a_zombie_is_read_and_not_run() {
     }
     frames(&mut world, &progs, 2);
     assert!(link(&world, id).netchan.incoming_sequence > read, "read");
-    let state = world
-        .builtins
-        .messages
-        .clients
-        .get(id)
-        .unwrap()
-        .quake_world()
-        .unwrap();
+    let state = world.server.clients.get(id).unwrap().quake_world().unwrap();
     assert_eq!(state.lastcmd, MoveCmd::default(), "not run");
 }
 
@@ -312,18 +293,21 @@ fn prints_follow_the_level_and_reach_zombies() {
     sign_on(&mut world, &progs, first(), "\\name\\a");
     sign_on(&mut world, &progs, second(), "\\name\\b\\msg\\3");
     let (a, b) = (reliable(&world, first()), reliable(&world, second()));
-    SimCall::frame(&mut world.machine, &progs, &mut world.builtins)
+    world
+        .call(&progs)
         .broadcast_print_quakeworld(PRINT_HIGH, b"hi\n")
         .unwrap();
     assert_eq!(reliable(&world, first()), a + 3 + PRINT_EXTRA);
     assert_eq!(reliable(&world, second()), b, "msg 3 is above the print");
-    SimCall::frame(&mut world.machine, &progs, &mut world.builtins)
+    world
+        .call(&progs)
         .client_print(second(), PRINT_HIGH + 1, b"hi\n")
         .unwrap();
     assert_eq!(reliable(&world, second()), b + 3 + PRINT_EXTRA);
     world.drop_quakeworld(&progs, first()).unwrap();
     let zombie = reliable(&world, first());
-    SimCall::frame(&mut world.machine, &progs, &mut world.builtins)
+    world
+        .call(&progs)
         .broadcast_print_quakeworld(PRINT_HIGH, b"hi\n")
         .unwrap();
     assert_eq!(reliable(&world, first()), zombie + 3 + PRINT_EXTRA);
@@ -344,25 +328,22 @@ fn a_new_client_sends_its_details_without_underscore_keys() {
     }
     world.link_mut(first()).unwrap().sendinfo = true;
     for _ in 0..2 {
-        SimCall::frame(&mut world.machine, &progs, &mut world.builtins)
-            .update_to_reliable()
-            .unwrap();
+        world.call(&progs).update_to_reliable().unwrap();
         for id in [first(), second()] {
             assert_eq!(reliable(&world, id), 24 + b"\\name\\a".len());
         }
     }
     // A connected client's details wait until it spawns.
     world.link_mut(second()).unwrap().sendinfo = true;
-    SimCall::frame(&mut world.machine, &progs, &mut world.builtins)
-        .update_to_reliable()
-        .unwrap();
+    world.call(&progs).update_to_reliable().unwrap();
     assert_eq!(reliable(&world, first()), 24 + b"\\name\\a".len());
 }
 
 /// Client `id`'s next datagram: its unreliable bytes and its reliable message's.
 pub(super) fn datagram(world: &mut World, progs: &Progs<'_>, id: ClientId) -> (usize, usize) {
-    let realtime = world.builtins.quakeworld.realtime;
-    let packet = SimCall::frame(&mut world.machine, progs, &mut world.builtins)
+    let realtime = world.server.quakeworld.realtime;
+    let packet = world
+        .call(progs)
         .send_client_datagram(id, realtime)
         .unwrap()
         .unwrap();
@@ -406,11 +387,7 @@ fn a_changed_stat_is_sent_reliably_once() {
     let id = first();
     sign_on(&mut world, &progs, id, "\\name\\a");
     for (health, sent) in [(100.0, 3), (255.0, 3), (256.0, 6), (-1.0, 6), (-1.0, 0)] {
-        SimCall::frame(&mut world.machine, &progs, &mut world.builtins).set_float(
-            id.edict(),
-            "health",
-            health,
-        );
+        world.call(&progs).set_float(id.edict(), "health", health);
         assert_eq!(datagram(&mut world, &progs, id).1, sent, "{health}");
         // The reliable message goes again until the client acknowledges it.
         frames(&mut world, &progs, REPLY_FRAMES);
@@ -457,18 +434,18 @@ fn the_rate_chokes_a_client_unless_paused() {
     let mut world = settled(&progs, 1);
     let id = first();
     sign_on(&mut world, &progs, id, "\\name\\a");
-    let realtime = world.builtins.quakeworld.realtime;
+    let realtime = world.server.quakeworld.realtime;
     world.link_mut(id).unwrap().netchan.cleartime = realtime + 10.0;
     frames(&mut world, &progs, 1);
     assert_eq!(link(&world, id).chokecount, 1);
-    world.builtins.paused = true;
+    world.server.paused = true;
     frames(&mut world, &progs, 1);
     assert_eq!(
         link(&world, id).chokecount,
         0,
         "sent with the choke in its datagram"
     );
-    let realtime = world.builtins.quakeworld.realtime;
+    let realtime = world.server.quakeworld.realtime;
     assert_eq!(link(&world, id).netchan.cleartime, realtime);
 }
 
@@ -479,7 +456,7 @@ fn the_rate_chokes_a_client_unless_paused() {
 fn prespawn_checks_the_map() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
-    let sums = settled(&progs, 1).builtins.quakeworld.map_checksums;
+    let sums = settled(&progs, 1).server.quakeworld.map_checksums;
     let prespawn = |check: String, mapcheck: f32| {
         let mut world = settled(&progs, 1);
         assert!(world.set_setting(&progs, "sv_mapcheck", mapcheck).unwrap());
@@ -505,10 +482,7 @@ fn prespawn_checks_the_map() {
     );
     // A buffer past the last is buffer 0, which is checked: the fixture map has one.
     let mut world = settled(&progs, 1);
-    assert_eq!(
-        SimCall::frame(&mut world.machine, &progs, &mut world.builtins).signon_buffers(),
-        1
-    );
+    assert_eq!(world.call(&progs).signon_buffers(), 1);
     connect(&mut world, &progs, first(), "\\name\\a");
     frames(&mut world, &progs, REPLY_FRAMES);
     world
@@ -526,7 +500,7 @@ fn a_swapped_build_takes_its_checksums() {
     let mut world = settled(&progs, 1);
     let loaded = bsp(&MapSpec::default());
     assert_eq!(
-        world.builtins.quakeworld.map_checksums,
+        world.server.quakeworld.map_checksums,
         loaded.map_checksums()
     );
     let raw = [7_u8; 8];
@@ -537,9 +511,9 @@ fn a_swapped_build_takes_its_checksums() {
         filelen: 8,
     };
     assert_ne!(rebuilt.map_checksums(), loaded.map_checksums());
-    world.builtins.swap_map("room", &rebuilt, Game::QuakeWorld);
+    world.server.swap_map("room", &rebuilt, Game::QuakeWorld);
     assert_eq!(
-        world.builtins.quakeworld.map_checksums,
+        world.server.quakeworld.map_checksums,
         rebuilt.map_checksums()
     );
 }
@@ -557,7 +531,7 @@ fn an_overflowed_client_is_sent_only_its_disconnect() {
     sending.netchan.message.mark_overflowed();
     sending.send_message = true;
     world.send_client_messages(&progs).unwrap();
-    let realtime = world.builtins.quakeworld.realtime;
+    let realtime = world.server.quakeworld.realtime;
     let netchan = &link(&world, id).netchan;
     // The header, the broadcast `a overflowed\n` it is still spawned to read, and the
     // 1-byte svc_disconnect.
@@ -584,7 +558,7 @@ fn a_players_motion_is_what_the_server_keeps() {
     }
     assert_eq!(world.motion(), before, "until the next level");
     let id = ClientId::FIRST;
-    let slot = world.builtins.messages.clients.get_mut(id).unwrap();
+    let slot = world.server.clients.get_mut(id).unwrap();
     if let Lifecycle::QuakeWorld(client) = slot.lifecycle_mut() {
         client.entgravity = 0.5;
         client.maxspeed = 400.0;
@@ -601,7 +575,7 @@ fn a_serverinfo_setting_is_sent_once_the_level_spawns() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = settled(&progs, 1);
-    let reliable = |world: &World| world.builtins.mock.engine().buffers.reliable;
+    let reliable = |world: &World| world.server.builtins.engine().buffers.reliable;
     let before = reliable(&world);
     assert!(world.set_setting(&progs, "teamplay", 1.0).unwrap());
     // svc_serverinfo, "teamplay" and its NUL, "1.000000" and its NUL.
@@ -612,7 +586,7 @@ fn a_serverinfo_setting_is_sent_once_the_level_spawns() {
     assert!(world.set_setting(&progs, "sv_gravity", 100.0).unwrap());
     assert_eq!(reliable(&world), before + 31, "not a serverinfo setting");
     assert_eq!(
-        world.builtins.messages.quake_world.reliable_datagram.data(),
+        world.server.messages.quake_world.reliable_datagram.data(),
         b"\x34teamplay\x001.000000\x00\x34teamplay\x002\x00"
     );
     let mut map = bsp(&MapSpec::default());
@@ -641,10 +615,10 @@ fn a_released_pause_tells_the_spectators() {
     let mut world = settled(&progs, 1);
     let id = first();
     sign_on(&mut world, &progs, id, "\\name\\s\\spectator\\1");
-    world.builtins.paused = true;
+    world.server.paused = true;
     world.link_mut(id).unwrap().netchan.message.clear();
     world.check_timeouts(&progs).unwrap();
-    assert!(!world.builtins.paused);
+    assert!(!world.server.paused);
     let print = b"Pause released since no players are left.\n".len() + PRINT_EXTRA;
     assert_eq!(reliable(&world, id), print + 2);
     world.check_timeouts(&progs).unwrap();
@@ -675,10 +649,15 @@ fn a_sound_takes_the_multicast_buffer_with_it() {
         world.link_mut(id).unwrap().datagram.clear();
         let target = progs.ed_find_function(name.as_bytes()).unwrap();
         let function = progs.functions().iter().position(|f| f == target).unwrap();
-        SimCall::frame(&mut world.machine, &progs, &mut world.builtins)
+        world
+            .call(&progs)
             .run(i32::try_from(function).unwrap())
             .unwrap();
-        assert_eq!(world.builtins.mock.engine().buffers.multicast, 0, "cleared");
+        assert_eq!(
+            world.server.builtins.engine().buffers.multicast,
+            0,
+            "cleared"
+        );
         link(&world, id).datagram.len()
     };
     let quiet = sent("quiet");
@@ -708,7 +687,7 @@ fn a_print_to_an_unused_client_says_nothing() {
         world.link_mut(id).unwrap().netchan.message.clear();
         let target = progs.ed_find_function(name.as_bytes()).unwrap();
         let function = progs.functions().iter().position(|f| f == target).unwrap();
-        let mut call = SimCall::frame(&mut world.machine, &progs, &mut world.builtins);
+        let mut call = world.call(&progs);
         call.begin_redirect(id);
         call.run(i32::try_from(function).unwrap()).unwrap();
         call.end_redirect().unwrap();
@@ -738,7 +717,7 @@ fn a_failed_checksum_prints_only_for_a_developer() {
     };
     let printed = |world: &mut World| {
         world.link_mut(id).unwrap().netchan.message.clear();
-        let mut call = SimCall::frame(&mut world.machine, &progs, &mut world.builtins);
+        let mut call = world.call(&progs);
         call.begin_redirect(id);
         call.failed_command_checksum(id, 12, read).unwrap();
         call.end_redirect().unwrap();
@@ -767,8 +746,7 @@ fn one_client(progs: &Progs<'_>, spawned: bool) -> World {
 fn is_zombie(world: &World, id: ClientId) -> bool {
     matches!(
         world
-            .builtins
-            .messages
+            .server
             .clients
             .get(id)
             .and_then(ClientSlot::quake_world)
@@ -818,7 +796,7 @@ fn only_one_move_is_read_from_a_packet() {
         .execute_client_message(&progs, first(), &message)
         .unwrap();
     assert_eq!(link(&world, first()).delta_sequence, None, "not read");
-    let state = world.builtins.messages.clients.get(first()).unwrap();
+    let state = world.server.clients.get(first()).unwrap();
     assert_eq!(state.quake_world().unwrap().lossage, 30);
     assert!(!is_zombie(&world, first()));
 }
@@ -859,8 +837,7 @@ fn a_teleport_moves_only_a_spectator() {
         world
             .execute_client_message(&progs, first(), &tmove)
             .unwrap();
-        let origin = SimCall::frame(&mut world.machine, &progs, &mut world.builtins)
-            .vector(first().edict(), "origin");
+        let origin = world.call(&progs).vector(first().edict(), "origin");
         let teleported = origin.get().map(f32::to_bits) == [1.0_f32, 2.0, -1.0].map(f32::to_bits);
         assert_eq!(teleported, moved, "{userinfo}");
     }
@@ -890,7 +867,7 @@ fn lost_packets_run_the_commands_they_carried() {
         (20, 1.0),
         (40, 1.0),
     ] {
-        let mut call = SimCall::frame(&mut world.machine, &progs, &mut world.builtins);
+        let mut call = world.call(&progs);
         let before = call.float(first().edict(), "frags");
         call.client_move(first(), [cmd; 3], net_drop).unwrap();
         let ran = call.float(first().edict(), "frags") - before;
@@ -908,15 +885,13 @@ fn a_clients_details_carry_its_userid() {
     sign_on(&mut world, &progs, first(), "\\name\\a");
     connect(&mut world, &progs, second(), "\\name\\b");
     let userid = |world: &World, id| {
-        let slot = world.builtins.messages.clients.get(id).unwrap();
+        let slot = world.server.clients.get(id).unwrap();
         slot.quake_world().unwrap().userid
     };
     assert_eq!((userid(&world, first()), userid(&world, second())), (1, 2));
     world.link_mut(first()).unwrap().netchan.message.clear();
     world.link_mut(first()).unwrap().sendinfo = true;
-    SimCall::frame(&mut world.machine, &progs, &mut world.builtins)
-        .update_to_reliable()
-        .unwrap();
+    world.call(&progs).update_to_reliable().unwrap();
     let data = link(&world, first()).netchan.message.data().to_vec();
     let ping = link(&world, first()).ping();
     assert_eq!(data[..4], [14, 0, 0, 0], "svc_updatefrags");
@@ -925,15 +900,14 @@ fn a_clients_details_carry_its_userid() {
     assert_eq!(data[8..11], [53, 0, 0], "svc_updatepl");
     assert_eq!(data[11..13], [37, 0]);
     let started = world
-        .builtins
-        .messages
+        .server
         .clients
         .get(first())
         .unwrap()
         .quake_world()
         .unwrap()
         .connection_started;
-    let connected = double_to_float(world.builtins.quakeworld.realtime - started);
+    let connected = double_to_float(world.server.quakeworld.realtime - started);
     assert_eq!(data[13..17], connected.to_le_bytes());
     assert_eq!(
         data[17..23],
@@ -957,12 +931,12 @@ fn writes_go_to_the_buffer_they_name() {
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = one_client(&progs, true);
     world.link_mut(first()).unwrap().netchan.message.clear();
-    let mut call = SimCall::frame(&mut world.machine, &progs, &mut world.builtins);
+    let mut call = world.call(&progs);
     let player = call.value_of(first().edict());
     call.set_global("self", qc_types::Slot::from_i32(player));
     let send = call.function_named(b"send");
     call.run(send).unwrap();
-    let buffers = &world.builtins.messages.quake_world;
+    let buffers = &world.server.messages.quake_world;
     assert_eq!(buffers.datagram.data(), [5]);
     assert_eq!(buffers.reliable_datagram.data(), [1, 2]);
     assert_eq!(buffers.multicast.data(), [9]);
@@ -976,7 +950,7 @@ fn a_baseline_is_written_to_the_signon_buffer() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let world = settled(&progs, 1);
-    let signon = world.builtins.messages.quake_world.signon(0);
+    let signon = world.server.messages.quake_world.signon(0);
     // The world: edict 0, model 1, the rest 0.
     assert_eq!(signon[..7], [22, 0, 0, 1, 0, 0, 0]);
     assert_eq!(signon[7..16], [0; 9]);
@@ -998,7 +972,7 @@ fn a_static_is_written_to_the_signon_buffer() {
     );
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let world = settled(&progs, 1);
-    let signon = world.builtins.messages.quake_world.signon(0);
+    let signon = world.server.messages.quake_world.signon(0);
     // svc_spawnstatic and the player's model, after the map's; then 8, 16 and 24 in eighths,
     // each with its angle's byte.
     assert_eq!(
@@ -1079,8 +1053,7 @@ fn a_silent_client_times_out() {
     assert!(!connected(&world, first()));
     assert!(
         world
-            .builtins
-            .messages
+            .server
             .clients
             .get(first())
             .and_then(ClientSlot::quake_world)

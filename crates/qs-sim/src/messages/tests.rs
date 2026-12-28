@@ -868,7 +868,9 @@ fn the_builtins_bytes_match_the_mocks_counts() {
         assert_eq!(r.angle(), 0.0);
         assert!(r.done());
         assert!(
-            m.clients
+            run.world
+                .server
+                .clients
                 .get(crate::ClientId::FIRST)
                 .unwrap()
                 .message
@@ -896,7 +898,9 @@ fn the_builtins_bytes_match_the_mocks_counts() {
         e.buffers.reliable, 0,
         "the MSG_ALL byte the mock counted went out with the reliable datagram (NET-1.4)"
     );
-    let packets = m
+    let packets = run
+        .world
+        .server
         .clients
         .get(crate::ClientId::FIRST)
         .unwrap()
@@ -951,7 +955,13 @@ fn the_builtins_bytes_match_the_mocks_counts() {
     assert_eq!(r.byte(), 9, "the MSG_ALL write, appended last");
     assert!(r.done());
     assert_eq!(
-        m.clients.get(crate::ClientId::FIRST).unwrap().message.max(),
+        run.world
+            .server
+            .clients
+            .get(crate::ClientId::FIRST)
+            .unwrap()
+            .message
+            .max(),
         NET_MAX_MSGLEN
     );
 }
@@ -1107,8 +1117,7 @@ fn localsound_is_dropped_from_a_full_message() {
         run.packets();
         let message = &mut run
             .world
-            .builtins
-            .messages
+            .server
             .clients
             .get_mut(crate::ClientId::FIRST)
             .unwrap()
@@ -1423,7 +1432,7 @@ fn a_baseline_with_alpha_is_spawnbaseline2() {
     let entities = entity("thing", "8 0 0", "\"alpha\" \"0.5\"\n");
     let signon = |protocol| {
         let run = player_with_entities(THING, &entities, protocol);
-        run.world.builtins.messages.signon.bytes().to_vec()
+        run.world.server.messages.signon.bytes().to_vec()
     };
     let fitz = signon(Protocol::FITZQUAKE);
     let at = fitz.iter().position(|&b| b == 42).unwrap();
@@ -1447,7 +1456,7 @@ fn statics_with_alpha() {
     let signon = |protocol, alpha: &str| {
         let entities = entity("thing", "8 0 0", &format!("\"alpha\" \"{alpha}\"\n"));
         let run = player_with_entities(source, &entities, protocol);
-        run.world.builtins.messages.signon.bytes().to_vec()
+        run.world.server.messages.signon.bytes().to_vec()
     };
     let half = signon(Protocol::FITZQUAKE, "0.5");
     let at = half.iter().position(|&b| b == 43).unwrap();
@@ -1496,7 +1505,7 @@ fn client_data_sends_high_bytes() {
 /// `PlayerPreThink`.
 fn many_sounds(pre: &str, protocol: Protocol) -> Running {
     let mut run = player_with_options(&ledge(), "", pre, "", speaking(protocol));
-    let engine = run.world.builtins.mock.engine_mut();
+    let engine = run.world.server.builtins.engine_mut();
     while engine.sound_precache.len() < 300 {
         let n = engine.sound_precache.len();
         engine.sound_precache.push(format!("s{n}.wav"));
@@ -1527,7 +1536,7 @@ fn a_large_ambient_sound_is_spawnstaticsound2() {
     let signon = |protocol| {
         let mut run = many_sounds(pre, protocol);
         next_datagram(&mut run);
-        run.world.builtins.messages.signon.bytes().to_vec()
+        run.world.server.messages.signon.bytes().to_vec()
     };
     let fitz = signon(Protocol::FITZQUAKE);
     let at = fitz.iter().rposition(|&b| b == 44).unwrap();
@@ -1705,7 +1714,7 @@ fn the_protocol_gives_the_counts() {
         let world = crowded(700, protocol, "").unwrap();
         assert!(world.num_edicts() > 700);
         assert_eq!(
-            world.builtins.mock.engine().precache_room,
+            world.server.builtins.engine().precache_room,
             Some(qc_builtins::PrecacheRoom {
                 models: 4096,
                 sounds: 2048

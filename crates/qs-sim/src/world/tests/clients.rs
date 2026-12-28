@@ -550,8 +550,7 @@ fn global_entity(run: &Running, name: &str) -> usize {
 
 fn slot_kind(run: &Running, id: ClientId) -> Option<SlotKind> {
     run.world
-        .builtins
-        .messages
+        .server
         .clients
         .get(id)
         .filter(|slot| slot.is_active())
@@ -566,7 +565,7 @@ fn a_bot_made_while_settling_writes_no_baselines() {
         let mut run = server(2, "", more, EngineProfile::VkQuake);
         let progs = Progs::read(&run.progs).unwrap();
         run.world.settle(&progs).unwrap();
-        run.world.builtins.messages.signon.bytes().to_vec()
+        run.world.server.messages.signon.bytes().to_vec()
     };
     let with_bot = format!(
         "{BOT_BUILTINS}entity bot;\nvoid() StartFrame = {{ if (!bot) bot = spawnclient(); }};\n"
@@ -640,19 +639,13 @@ fn a_bot_in_a_loaded_game_keeps_the_saved_parms() {
          void() StartFrame = {{ if (!bot) bot = spawnclient(); }};\n"
     );
     let mut run = server(2, "", &more, EngineProfile::VkQuake);
-    run.world.builtins.loaded = true;
+    run.world.server.loaded = true;
     let saved = Slot::from_f32(9.0);
-    run.world
-        .builtins
-        .messages
-        .clients
-        .get_mut(id(1))
-        .unwrap()
-        .spawn_parms[0] = saved;
+    run.world.server.clients.get_mut(id(1)).unwrap().spawn_parms[0] = saved;
     run.frames(1, FRAME).unwrap();
     assert_eq!(global_entity(&run, "bot"), 2);
     assert_eq!(global_float(&run, "fresh"), 0.0);
-    let slot = run.world.builtins.messages.clients.get(id(1)).unwrap();
+    let slot = run.world.server.clients.get(id(1)).unwrap();
     assert_eq!(slot.spawn_parms[0], saved);
 }
 
@@ -669,14 +662,7 @@ fn typed(run: &mut Running, text: &str) -> Vec<String> {
 
 /// Slot `id`'s name.
 fn slot_name(run: &Running, id: ClientId) -> Vec<u8> {
-    run.world
-        .builtins
-        .messages
-        .clients
-        .get(id)
-        .unwrap()
-        .name
-        .clone()
+    run.world.server.clients.get(id).unwrap().name.clone()
 }
 
 // spec BOT-1.2: addbot brings a bot the host drives into the first free slot through the mod's
@@ -723,15 +709,7 @@ fn bots_are_named_from_the_list_and_coloured_by_slot() {
     assert_eq!(slot_name(&run, id(3)), b"averylongbotnam");
     typed(&mut run, "addbot\n");
     assert_eq!(slot_name(&run, id(4)), b"Cedar", "Ash and Birch are taken");
-    let colors = |run: &Running, n| {
-        run.world
-            .builtins
-            .messages
-            .clients
-            .get(id(n))
-            .unwrap()
-            .colors
-    };
+    let colors = |run: &Running, n| run.world.server.clients.get(id(n)).unwrap().colors;
     assert_eq!(colors(&run, 1), 13 * 16 + 13);
     assert_eq!(colors(&run, 2), 12 * 16 + 12);
     assert_eq!(run.world.float(2, "team"), 14.0, "the pants colour + 1");
@@ -1027,35 +1005,17 @@ fn a_local_players_line_forwards_to_its_own_slot() {
     let mut run = players(4, 2, "", "");
     let progs = Progs::read(&run.progs).unwrap();
     run.world.execute_console_as(&progs, id(1), "say hello");
-    let second = run.world.builtins.messages.clients.get(id(1)).unwrap();
+    let second = run.world.server.clients.get(id(1)).unwrap();
     assert_eq!(second.commands, vec![b"say hello".to_vec()]);
-    let first = run
-        .world
-        .builtins
-        .messages
-        .clients
-        .get(ClientId::FIRST)
-        .unwrap();
+    let first = run.world.server.clients.get(ClientId::FIRST).unwrap();
     assert!(first.commands.is_empty(), "the first client sent nothing");
     run.world.console("say again\n");
     run.world.execute_console(&progs);
-    let first = run
-        .world
-        .builtins
-        .messages
-        .clients
-        .get(ClientId::FIRST)
-        .unwrap();
+    let first = run.world.server.clients.get(ClientId::FIRST).unwrap();
     assert_eq!(first.commands, vec![b"say again".to_vec()]);
     run.world
         .execute_console_as(&progs, ClientId::FIRST, "say third");
-    let first = run
-        .world
-        .builtins
-        .messages
-        .clients
-        .get(ClientId::FIRST)
-        .unwrap();
+    let first = run.world.server.clients.get(ClientId::FIRST).unwrap();
     assert_eq!(
         first.commands.len(),
         2,
@@ -1075,7 +1035,7 @@ fn a_local_players_line_needs_its_slot_active() {
         lines.contains(&b"Can't \"say\", not connected".to_vec()),
         "{lines:?}"
     );
-    let slot = run.world.builtins.messages.clients.get(id(2)).unwrap();
+    let slot = run.world.server.clients.get(id(2)).unwrap();
     assert!(slot.commands.is_empty());
 }
 
@@ -1122,8 +1082,8 @@ fn a_local_players_name_is_its_own() {
     let progs = Progs::read(&run.progs).unwrap();
     let name = |run: &Running| {
         run.world
+            .server
             .builtins
-            .mock
             .engine()
             .cvars
             .text("_cl_name")
@@ -1135,7 +1095,7 @@ fn a_local_players_name_is_its_own() {
     run.world.execute_console_as(&progs, id(1), "color 4 5");
     run.world.execute_console_as(&progs, id(1), "name");
     assert_eq!(name(&run), before);
-    let second = run.world.builtins.messages.clients.get(id(1)).unwrap();
+    let second = run.world.server.clients.get(id(1)).unwrap();
     assert_eq!(
         second.commands,
         vec![b"name Bob".to_vec(), b"color 4 5".to_vec()]
@@ -1271,7 +1231,7 @@ fn a_bot_runs_what_it_is_stuffed() {
         .unwrap()
         .unwrap();
     run.frames(10, FRAME).unwrap();
-    let colors = run.world.builtins.messages.clients.get(bot).unwrap().colors;
+    let colors = run.world.server.clients.get(bot).unwrap().colors;
     assert_eq!(colors, 4 * 16 + 9);
     let printed = run.world.take_console_output();
     assert!(

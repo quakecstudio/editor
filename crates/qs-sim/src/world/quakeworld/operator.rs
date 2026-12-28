@@ -18,7 +18,6 @@ use qc_progs::Progs;
 use qs_vfs::{QW_GAMENAME, is_single_filename};
 
 use super::{World, WorldError};
-use crate::builtins::SimCall;
 use crate::clients::ClientId;
 use crate::host_commands::{COLOR_MASK, MAX_COLOR, Words, atoi, tokenize};
 use crate::spawn::ParseRules;
@@ -164,11 +163,11 @@ impl World {
         self.set_info(InfoTable::Server, key, value);
         let name = String::from_utf8_lossy(key).into_owned();
         let text = String::from_utf8_lossy(value).into_owned();
-        let engine = self.builtins.mock.engine_mut();
+        let engine = self.server.builtins.engine_mut();
         // "if this is a cvar, change it too": its string replaced, which `SV_CheckVars` sees.
         let _existed = engine.cvars.set(&name, &text);
         engine.sync_info_buffers();
-        SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+        self.call(progs)
             .send_server_info_change(key, value)
             .map_err(WorldError::Frame)
     }
@@ -188,14 +187,14 @@ impl World {
             return Ok(());
         }
         self.set_info(InfoTable::Local, key, value);
-        self.builtins.mock.engine_mut().sync_info_buffers();
+        self.server.builtins.engine_mut().sync_info_buffers();
         Ok(())
     }
 
     /// `Info_SetValueForKey` of `key` and `value` in `table`, a refusal printed as id's prints
     /// it.
     fn set_info(&mut self, table: InfoTable, key: &[u8], value: &[u8]) {
-        let cvars = &mut self.builtins.mock.engine_mut().cvars;
+        let cvars = &mut self.server.builtins.engine_mut().cvars;
         let high = cvars.high_chars();
         let set = cvars.info_mut().set_value_for_key(table, key, value, high);
         if let Err(refusal) = set {
@@ -220,7 +219,7 @@ impl World {
     /// name and the serverinfo's `*gamedir` set to it.
     fn gamedir_operator(&mut self, words: &Words) {
         if words.argv.len() == ALONE {
-            let path = self.builtins.quakeworld.gamedir.path();
+            let path = self.server.quakeworld.gamedir.path();
             self.print(format!("Current gamedir: {path}\n"));
             return;
         }
@@ -233,7 +232,7 @@ impl World {
             self.print("Gamedir should be a single filename, not a path\n");
             return;
         }
-        self.builtins.quakeworld.gamedir.com_gamedir(&dir);
+        self.server.quakeworld.gamedir.com_gamedir(&dir);
         self.set_star_gamedir(&dir);
     }
 
@@ -242,15 +241,15 @@ impl World {
     fn sv_gamedir_operator(&mut self, words: &Words) {
         if words.argv.len() == ALONE {
             let current = self
+                .server
                 .builtins
-                .mock
                 .engine_mut()
                 .cvars
                 .info_mut()
                 .value_for_key(InfoTable::Server, b"*gamedir")
                 .text()
                 .to_vec();
-            self.builtins.mock.engine_mut().sync_info_buffers();
+            self.server.builtins.engine_mut().sync_info_buffers();
             let mut line = b"Current *gamedir: ".to_vec();
             line.extend_from_slice(&current);
             line.push(b'\n');
@@ -272,7 +271,7 @@ impl World {
     /// `Info_SetValueForStarKey (svs.info, "*gamedir", dir, MAX_SERVERINFO_STRING);`, a refusal
     /// printed.
     fn set_star_gamedir(&mut self, dir: &str) {
-        let cvars = &mut self.builtins.mock.engine_mut().cvars;
+        let cvars = &mut self.server.builtins.engine_mut().cvars;
         let high = cvars.high_chars();
         let set = cvars.info_mut().set_value_for_star_key(
             InfoTable::Server,
@@ -283,7 +282,7 @@ impl World {
         if let Err(refusal) = set {
             self.print(InfoRefusal::message(refusal));
         }
-        self.builtins.mock.engine_mut().sync_info_buffers();
+        self.server.builtins.engine_mut().sync_info_buffers();
     }
 
     /// `CL_Color_f` on local client `id`'s console (QW-15.9): with no argument its userinfo's
@@ -361,10 +360,10 @@ impl World {
             Ok(()) => drop(self.local_userinfo.insert(id, info)),
             Err(refusal) => self.print(refusal.message()),
         }
-        if !self.builtins.messages.clients.is_active(id) {
+        if !self.server.clients.is_active(id) {
             return;
         }
-        let Some(slot) = self.builtins.messages.clients.get_mut(id) else {
+        let Some(slot) = self.server.clients.get_mut(id) else {
             return;
         };
         let mut text = b"setinfo \"".to_vec();

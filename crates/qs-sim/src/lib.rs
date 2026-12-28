@@ -27,6 +27,7 @@ pub mod protocol;
 pub mod quakeworld_client;
 pub mod rerelease;
 pub mod scenario;
+mod server;
 mod settings;
 pub mod spawn;
 mod world;
@@ -38,7 +39,6 @@ const POINT: Vec3 = Vec3::ZERO;
 /// Half: an edict's centre is its origin plus half its mins and maxs (BUILTIN-12.3, WORLD-8.8).
 const HALF: f32 = 0.5;
 
-pub use builtins::{ModelFiles, SimBuiltins};
 pub use client::{CommandTimes, UserCmd, angle_vectors};
 pub use clients::connection::NetAdr;
 pub use clients::{
@@ -60,6 +60,7 @@ pub use qc_builtins::hexen2_strings;
 pub use qc_builtins::localization;
 pub use qc_builtins::mock::EngineProfile;
 pub use qc_edict::EdictNumber;
+pub use server::{ModelFiles, Server};
 pub use spawn::ParseRules;
 pub use world::{
     Arrival, BOT_NAMES, BarCommand, Body, BotChange, CLIENT_EDICT, Callback, Change, ChangeKind,

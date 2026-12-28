@@ -14,7 +14,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{Signon, World, WorldError};
-use crate::builtins::SimCall;
 use crate::clients::{ADDBOT_NO_ROOM, ClientId, SlotKind};
 use crate::collision::{Collision, FL_MONSTER, Solid};
 use crate::host_commands::{ClientStage, Words, atoi};
@@ -402,7 +401,7 @@ impl World {
         skill: Skill,
         name: Option<&[u8]>,
     ) -> Result<Option<ClientId>, WorldError> {
-        let Some(id) = self.builtins.messages.clients.free() else {
+        let Some(id) = self.server.clients.free() else {
             return Ok(None);
         };
         self.bring_in_bot(progs, id, skill, name).map(|()| Some(id))
@@ -423,7 +422,7 @@ impl World {
         skill: Skill,
         name: &[u8],
     ) -> Result<bool, WorldError> {
-        let slot = self.builtins.messages.clients.get(id);
+        let slot = self.server.clients.get(id);
         match self.game() {
             Game::QuakeWorld
                 if slot.is_some_and(|slot| slot.is_active() && slot.kind == SlotKind::HostBot) =>
@@ -475,7 +474,7 @@ impl World {
         }
         sent.push(format!("color {top} {bottom}\n").into_bytes());
         for text in sent {
-            SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+            self.call(progs)
                 .client_command(id.edict(), &text, ClientStage::Connecting)
                 .map_err(WorldError::Frame)?;
         }
@@ -483,8 +482,7 @@ impl World {
             self.signon(progs, id, stage)?;
             // PHYS-10.8: the spawn stage's frame ends with `SV_UpdateToReliableMessages`.
             if stage == Signon::Spawn {
-                SimCall::frame(&mut self.machine, progs, &mut self.builtins)
-                    .update_to_reliable_messages();
+                self.call(progs).update_to_reliable_messages();
             }
         }
         self.bot_changes.push(BotChange::Joined { id, skill });
@@ -504,8 +502,7 @@ impl World {
         name: Option<&[u8]>,
     ) -> Result<Option<ClientId>, WorldError> {
         let found = self
-            .builtins
-            .messages
+            .server
             .clients
             .iter()
             .filter(|(_, slot)| slot.is_active() && slot.kind == SlotKind::HostBot)
@@ -528,8 +525,7 @@ impl World {
     /// Each active slot the host drives, first to last.
     #[must_use]
     pub fn host_bots(&self) -> Vec<ClientId> {
-        self.builtins
-            .messages
+        self.server
             .clients
             .iter()
             .filter(|(_, slot)| slot.is_active() && slot.kind == SlotKind::HostBot)
@@ -540,15 +536,14 @@ impl World {
     /// The text `centerprint` last showed the bot in slot `id`, once: `None` when it has been
     /// shown none since this was last asked (BOT-1.9).
     pub fn take_centre_print(&mut self, id: ClientId) -> Option<Vec<u8>> {
-        let slot = self.builtins.messages.clients.get_mut(id)?;
+        let slot = self.server.clients.get_mut(id)?;
         slot.centre.take()
     }
 
     /// Slot `id`'s name, `None` for a slot not active.
     #[must_use]
     pub fn client_name(&self, id: ClientId) -> Option<Vec<u8>> {
-        self.builtins
-            .messages
+        self.server
             .clients
             .get(id)
             .filter(|slot| slot.is_active())
@@ -558,8 +553,7 @@ impl World {
     /// What joins slot `id`, `None` for a slot not active.
     #[must_use]
     pub fn slot_kind(&self, id: ClientId) -> Option<SlotKind> {
-        self.builtins
-            .messages
+        self.server
             .clients
             .get(id)
             .filter(|slot| slot.is_active())
@@ -569,7 +563,7 @@ impl World {
     /// The shapes of the level's brush models and what is linked in it.
     #[must_use]
     pub const fn collision(&self) -> &Collision {
-        &self.builtins.collision
+        &self.server.collision
     }
 
     /// Every edict in use as a bot's mind reads it, the world first (BOT-1.6).
@@ -663,7 +657,7 @@ impl World {
             }
             named
         };
-        let clients = self.builtins.messages.clients.max().get();
+        let clients = self.server.clients.max().get();
         let level = self.motion();
         let hexen2_body = |n: usize| {
             let slots = hexen2.as_ref().filter(|_| (1..=clients).contains(&n))?;
@@ -694,7 +688,7 @@ impl World {
             })
         };
         let client = |n: usize| {
-            let ids = self.builtins.messages.clients.max().ids();
+            let ids = self.server.clients.max().ids();
             ids.into_iter().find(|id| id.edict() == n)
         };
         let team = |n: usize| match self.game() {
@@ -708,7 +702,7 @@ impl World {
             }
             Game::QuakeWorld => client(n)
                 .map(|id| {
-                    let info = self.builtins.mock.engine().cvars.info();
+                    let info = self.server.builtins.engine().cvars.info();
                     let userinfo = info.table(InfoTable::User(id.info_slot()));
                     userinfo.value_for_key(b"team")
                 })
@@ -771,7 +765,7 @@ impl World {
         if !given.is_empty() {
             return given;
         }
-        let clients = &self.builtins.messages.clients;
+        let clients = &self.server.clients;
         let taken = |name: &str| {
             clients.iter().any(|(_, slot)| {
                 slot.is_active() && slot.name.eq_ignore_ascii_case(name.as_bytes())
@@ -830,6 +824,6 @@ impl World {
 
     /// `Con_Printf` of a line to the host's console.
     fn print_line(&mut self, text: impl AsRef<[u8]>) {
-        self.builtins.console_out.extend_from_slice(text.as_ref());
+        self.server.console_out.extend_from_slice(text.as_ref());
     }
 }

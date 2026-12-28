@@ -14,12 +14,12 @@ use qc_vm::convert::{double_to_float, float_to_int};
 use qc_vm::{ErrorKind, LIMIT_RUNAWAY, RunError};
 use qs_units::{Axis, Vec3};
 
-use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::collision::{
     CONTENTS_EMPTY, CONTENTS_WATER, FL_MONSTER, MoveKind, Solid, Trace, test_entity_position,
 };
 use crate::messages::{LERP_FINISH_STEPS, TENTH_STEPS, ThinkInterval, ThinkMark};
 use crate::protocol::q_rint;
+use crate::server::{FL_ONGROUND, ServerCall};
 use crate::settings::Setting;
 use crate::world::SOLID_BSP;
 
@@ -144,7 +144,7 @@ pub struct Sound {
     pub sample: &'static str,
 }
 
-impl SimCall<'_, '_, '_> {
+impl ServerCall<'_, '_, '_> {
     pub(crate) fn movetype(&self, n: usize) -> MoveType {
         MoveType::from_float(self.float(n, "movetype"))
     }
@@ -154,7 +154,7 @@ impl SimCall<'_, '_, '_> {
     }
 
     pub(crate) fn is_free(&self, n: usize) -> bool {
-        self.context
+        self.vm
             .machine_view()
             .edicts()
             .is_free(EdictNumber::new(n))
@@ -162,7 +162,7 @@ impl SimCall<'_, '_, '_> {
     }
 
     pub(crate) fn run(&mut self, function: i32) -> Result<(), RunError> {
-        self.context.execute_program(self.sim, function)
+        self.vm.execute_program(self.server, function)
     }
 
     pub(crate) fn function(&self, n: usize, name: &str) -> i32 {
@@ -174,7 +174,7 @@ impl SimCall<'_, '_, '_> {
     }
 
     pub(crate) fn clock(&self) -> f64 {
-        self.sim.mock.engine().clock
+        self.server.builtins.engine().clock
     }
 
     /// `SV_Physics` (PHYS-1).
@@ -195,12 +195,12 @@ impl SimCall<'_, '_, '_> {
             .rposition(|&active| active)
             .map_or(0, |c| c.saturating_add(1));
         let mut n = 0;
-        while n < self.context.machine_view().edicts().num_edicts() {
+        while n < self.vm.machine_view().edicts().num_edicts() {
             if !self.is_free(n) {
                 // H2-12.2: the chain is read before the entity moves.
                 let chain = if hexen2 { self.chain_start(n) } else { None };
                 if self.global("force_retouch").as_f32() != 0.0 {
-                    self.link(n, true)?;
+                    self.link_and_touch(n)?;
                 }
                 let client = n.checked_sub(1).filter(|&c| c < clients.len());
                 match (client, self.movetype(n)) {
@@ -235,7 +235,7 @@ impl SimCall<'_, '_, '_> {
                         | MoveType::Other(_)),
                     ) => {
                         let value = float_to_int(other.to_float());
-                        return Err(self.context.run_error(ErrorKind::Fatal {
+                        return Err(self.vm.run_error(ErrorKind::Fatal {
                             message: format!("SV_Physics: bad movetype {value}"),
                         }));
                     }
@@ -252,7 +252,7 @@ impl SimCall<'_, '_, '_> {
             self.set_global("force_retouch", Slot::from_f32(retouch - 1.0));
         }
         let clock = self.clock() + frametime;
-        self.sim.mock.engine_mut().clock = clock;
+        self.server.builtins.engine_mut().clock = clock;
         Ok(())
     }
 
@@ -260,7 +260,7 @@ impl SimCall<'_, '_, '_> {
     /// nextthink here and send it to client for better lerp timing, but only if interval is
     /// not 0.1 (which client assumes)".
     fn mark_send_interval(&mut self, ent: usize) {
-        let mark = self.sim.messages.think(ent);
+        let mark = self.server.messages.think(ent);
         let nextthink = self.float(ent, "nextthink");
         let movetype = self.movetype(ent);
         #[expect(
@@ -280,7 +280,7 @@ impl SimCall<'_, '_, '_> {
         } else {
             ThinkInterval::Assumed
         };
-        self.sim.messages.set_send_interval(ent, interval);
+        self.server.messages.set_send_interval(ent, interval);
     }
 
     /// `SV_RunThink`: whether the entity is still in use (PHYS-2.1), Hexen II's too
@@ -303,7 +303,7 @@ impl SimCall<'_, '_, '_> {
                 Game::QuakeWorld => {}
             }
         }
-        Err(self.context.run_error(ErrorKind::Fatal {
+        Err(self.vm.run_error(ErrorKind::Fatal {
             message: format!("SV_RunThink: more than {LIMIT_RUNAWAY} thinks in one move"),
         }))
     }
@@ -323,7 +323,9 @@ impl SimCall<'_, '_, '_> {
         };
         // NET-6.9: QuakeSpasm keeps the think's time and the frame before it.
         let frame = self.float(ent, "frame");
-        self.sim.messages.set_think(ent, ThinkMark { time, frame });
+        self.server
+            .messages
+            .set_think(ent, ThinkMark { time, frame });
         self.set_float(ent, "nextthink", 0.0);
         self.set_global("time", Slot::from_f32(time));
         let value = self.value_of(ent);
@@ -347,7 +349,7 @@ impl SimCall<'_, '_, '_> {
             .vector(ent, "origin")
             .scaled_add(t, self.vector(ent, "velocity"));
         self.set_vector(ent, "origin", origin);
-        self.link(ent, false)
+        self.link(ent)
     }
 
     /// `SV_Physics_Pusher` (PHYS-3.1).
@@ -389,7 +391,10 @@ impl SimCall<'_, '_, '_> {
     /// The `solid` that `pusher` has once it has pushed something: `SOLID_BSP`, as id sets it, or
     /// what it has now when its model is no brush model (PHYS-3.7).
     fn solid_after_push(&self, pusher: usize) -> f32 {
-        let model = self.sim.collision.model(self.float(pusher, "modelindex"));
+        let model = self
+            .server
+            .collision
+            .model(self.float(pusher, "modelindex"));
         model.map_or_else(|| self.float(pusher, "solid"), |_| SOLID_BSP)
     }
 
@@ -407,10 +412,10 @@ impl SimCall<'_, '_, '_> {
         let pushorig = self.vector(pusher, "origin");
         self.set_vector(pusher, "origin", pushorig + step);
         self.set_float(pusher, "ltime", ltime + movetime);
-        self.link(pusher, false)?;
+        self.link(pusher)?;
         let mut moved: Vec<(usize, Vec3)> = Vec::new();
         let mut check = 1;
-        while check < self.context.machine_view().edicts().num_edicts() {
+        while check < self.vm.machine_view().edicts().num_edicts() {
             let n = check;
             check = check.saturating_add(1);
             if self.is_free(n)
@@ -454,9 +459,9 @@ impl SimCall<'_, '_, '_> {
                     continue;
                 }
                 self.set_vector(n, "origin", entorig);
-                self.link(n, true)?;
+                self.link_and_touch(n)?;
                 self.set_vector(pusher, "origin", pushorig);
-                self.link(pusher, false)?;
+                self.link(pusher)?;
                 let ltime = self.float(pusher, "ltime");
                 self.set_float(pusher, "ltime", ltime - movetime);
                 let blocked = self.function(pusher, "blocked");
@@ -468,7 +473,7 @@ impl SimCall<'_, '_, '_> {
                 }
                 for (m, from) in moved {
                     self.set_vector(m, "origin", from);
-                    self.link(m, false)?;
+                    self.link(m)?;
                 }
                 return Ok(());
             }
@@ -501,7 +506,7 @@ impl SimCall<'_, '_, '_> {
         );
         let trace = self.trace(line, kind, ent)?;
         self.set_vector(ent, "origin", trace.endpos);
-        self.link(ent, true)?;
+        self.link_and_touch(ent)?;
         if let Some(hit) = trace.ent {
             self.impact(ent, hit)?;
         }
@@ -633,7 +638,7 @@ impl SimCall<'_, '_, '_> {
     }
 
     fn sound(&mut self, entity: usize, sample: &'static str) {
-        self.sim.sounds.push(Sound { entity, sample });
+        self.server.sounds.push(Sound { entity, sample });
     }
 
     /// `SV_Physics_Step` (PHYS-5).
@@ -646,7 +651,7 @@ impl SimCall<'_, '_, '_> {
             self.add_gravity(ent, frametime);
             self.check_velocity(ent);
             self.fly_move(ent, double_to_float(frametime), &mut None)?;
-            self.link(ent, true)?;
+            self.link_and_touch(ent)?;
             // H2-12.9: Hexen II's lands with its own sound, and a monster lands silently.
             let landing = match self.game() {
                 Game::Quake | Game::QuakeWorld => Some("demon/dland2.wav"),
@@ -668,7 +673,7 @@ impl SimCall<'_, '_, '_> {
     fn gravity(&self) -> f32 {
         match self.game() {
             Game::Quake | Game::Hexen2 => self.setting(Setting::Gravity),
-            Game::QuakeWorld => self.sim.quakeworld.movevars.gravity,
+            Game::QuakeWorld => self.server.quakeworld.movevars.gravity,
         }
     }
 
@@ -767,7 +772,7 @@ impl SimCall<'_, '_, '_> {
                 break;
             }
             let Some(hit) = trace.ent else {
-                return Err(self.context.run_error(ErrorKind::Fatal {
+                return Err(self.vm.run_error(ErrorKind::Fatal {
                     message: "SV_FlyMove: !trace.ent".to_owned(),
                 }));
             };

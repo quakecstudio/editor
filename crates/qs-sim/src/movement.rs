@@ -17,9 +17,10 @@ use qc_vm::{Builtins as _, RunError};
 use qs_units::{Axis, Vec3};
 
 use crate::POINT;
-use crate::builtins::{FL_ONGROUND, PARM0, PARM1, PARM2, PARM3, SimCall, Vm};
+use crate::builtins::{PARM0, PARM1, PARM2, PARM3};
 use crate::collision::{CONTENTS_EMPTY, CONTENTS_SOLID, MoveKind, Trace};
 use crate::motion::STEP_HEIGHT;
+use crate::server::{FL_ONGROUND, ServerCall, Vm};
 
 /// How far a flying monster's step bends toward its enemy (MOVE-2.1).
 const FLY_ADJUST: f32 = 8.0;
@@ -101,7 +102,7 @@ impl StepCall {
     }
 }
 
-impl SimCall<'_, '_, '_> {
+impl ServerCall<'_, '_, '_> {
     /// A point trace for `SV_CheckBottom`, with Hexen II's `hull` 0 (H2-14.1).
     fn point(&mut self, (from, to): (Vec3, Vec3), ent: usize) -> Result<Trace, RunError> {
         self.hull_cleared(ent, |call| {
@@ -128,7 +129,7 @@ impl SimCall<'_, '_, '_> {
     fn step_to(&mut self, ent: usize, origin: Vec3, relink: Relink) -> Result<(), RunError> {
         self.set_vector(ent, "origin", origin);
         if relink == Relink::Link {
-            self.link(ent, true)?;
+            self.link_and_touch(ent)?;
         }
         Ok(())
     }
@@ -229,7 +230,7 @@ impl SimCall<'_, '_, '_> {
         if !self.bottom(ent)? {
             if flags & FL_PARTIALGROUND != 0 {
                 if call.relink == Relink::Link {
-                    self.link(ent, true)?;
+                    self.link_and_touch(ent)?;
                 }
                 return Ok(true);
             }
@@ -243,7 +244,7 @@ impl SimCall<'_, '_, '_> {
         }
         self.set_entity(ent, "groundentity", trace.ent.unwrap_or(0));
         if call.relink == Relink::Link {
-            self.link(ent, true)?;
+            self.link_and_touch(ent)?;
         }
         Ok(true)
     }
@@ -337,8 +338,8 @@ impl SimCall<'_, '_, '_> {
     /// `SV_StepDirection` (MOVE-3).
     fn step_direction(&mut self, ent: usize, yaw: f32, dist: f32) -> Result<bool, RunError> {
         self.set_float(ent, "ideal_yaw", yaw);
-        match &mut self.context {
-            Vm::Builtin(context) => self.sim.mock.call(CHANGEYAW, context)?,
+        match &mut self.vm {
+            Vm::Builtin(context) => self.server.builtins.call(CHANGEYAW, context)?,
             // No step is taken outside a builtin.
             Vm::Frame { .. } => {}
         }
@@ -358,10 +359,10 @@ impl SimCall<'_, '_, '_> {
                 // "not turned far enough, so don't take the step"
                 self.set_vector(ent, "origin", oldorigin);
             }
-            self.link(ent, true)?;
+            self.link_and_touch(ent)?;
             return Ok(true);
         }
-        self.link(ent, true)?;
+        self.link_and_touch(ent)?;
         Ok(false)
     }
 
@@ -456,7 +457,7 @@ impl SimCall<'_, '_, '_> {
     pub(crate) fn move_to_goal(&mut self) -> Result<(), RunError> {
         let ent = self.self_edict();
         let goal = self.entity(ent, "goalentity");
-        let dist = self.context.parm_float(PARM0);
+        let dist = self.vm.parm_float(PARM0);
         let hexen2 = match self.game() {
             Game::Hexen2 => true,
             Game::Quake | Game::QuakeWorld => false,
@@ -493,13 +494,13 @@ impl SimCall<'_, '_, '_> {
     /// does not bend toward the enemy (H2-14.6).
     pub(crate) fn walkmove(&mut self) -> Result<(), RunError> {
         let ent = self.self_edict();
-        let yaw = self.context.parm_float(PARM0);
-        let dist = self.context.parm_float(PARM1);
+        let yaw = self.vm.parm_float(PARM0);
+        let dist = self.vm.parm_float(PARM1);
         let call = match self.game() {
             Game::Hexen2 => StepCall {
                 relink: Relink::Link,
                 enemy: Enemy::Ignore,
-                trace: TraceGlobals::of(self.context.parm_float(PARM2)),
+                trace: TraceGlobals::of(self.vm.parm_float(PARM2)),
             },
             Game::Quake | Game::QuakeWorld => StepCall::quake(Relink::Link),
         };
@@ -517,11 +518,11 @@ impl SimCall<'_, '_, '_> {
     /// stepped by the vector, not relinked, with no bend toward the enemy; the int 1 or 0.
     pub(crate) fn hexen2_movestep(&mut self) -> Result<(), RunError> {
         let ent = self.self_edict();
-        let step = Vec3::from([PARM0, PARM1, PARM2].map(|parm| self.context.parm_float(parm)));
+        let step = Vec3::from([PARM0, PARM1, PARM2].map(|parm| self.vm.parm_float(parm)));
         let call = StepCall {
             relink: Relink::Hold,
             enemy: Enemy::Ignore,
-            trace: TraceGlobals::of(self.context.parm_float(PARM3)),
+            trace: TraceGlobals::of(self.vm.parm_float(PARM3)),
         };
         let old_self = self.global("self");
         let moved = self.movestep(ent, step, call)?;

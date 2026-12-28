@@ -24,7 +24,7 @@ use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float}
 use qs_units::Vec3;
 
 use super::{BIT_MASK, BYTE_SHIFT, Baseline, MAX_LIGHTSTYLES, ORIGIN_TOLERANCE, Vis};
-use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4, SimCall};
+use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4};
 use crate::clients::connection::{MAX_MSGLEN, Msg, OnOverflow, SizeBuf, SizeError};
 use crate::clients::connection::{NetAdr, Shown};
 use crate::clients::{ClientId, ClientSlot, Lifecycle, Link, NO_PING, Role};
@@ -46,6 +46,7 @@ use crate::protocol::quakeworld::{
     SVC_UPDATESTATLONG, SVC_UPDATEUSERINFO, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_COLORMAP, U_EFFECTS,
     U_FRAME, U_MODEL, U_MOREBITS, U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_REMOVE, U_SKIN, U_SOLID,
 };
+use crate::server::ServerCall;
 
 /// `0.5*(other->v.mins[i] + other->v.maxs[i])`, the middle of a box, in double.
 const CENTRE: f64 = 0.5;
@@ -523,7 +524,7 @@ impl PrecacheList {
     }
 }
 
-impl SimCall<'_, '_, '_> {
+impl ServerCall<'_, '_, '_> {
     /// The run error of `SZ_GetSpace`'s `Sys_Error` for a write of `length` bytes.
     fn size_error(&self, error: SizeError, length: usize) -> RunError {
         self.fatal(&match error {
@@ -533,16 +534,14 @@ impl SimCall<'_, '_, '_> {
     }
 
     fn client_link_mut(&mut self, id: ClientId) -> Option<&mut Link> {
-        self.sim
-            .messages
+        self.server
             .clients
             .get_mut(id)
             .and_then(ClientSlot::link_mut)
     }
 
     fn client_link(&self, id: ClientId) -> Option<&Link> {
-        self.sim
-            .messages
+        self.server
             .clients
             .get(id)
             .and_then(|slot| match slot.lifecycle() {
@@ -572,7 +571,7 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_BeginRedirect (RD_CLIENT)` for client `id`'s user command (QW-13.2).
     pub(crate) fn begin_redirect(&mut self, id: ClientId) {
-        self.sim.quakeworld.redirect = Some(Redirect::begin(RedirectTo::Client(id)));
+        self.server.quakeworld.redirect = Some(Redirect::begin(RedirectTo::Client(id)));
     }
 
     /// `SV_EndRedirect` (QW-13.2): what the command printed sent, an empty print when it
@@ -583,21 +582,21 @@ impl SimCall<'_, '_, '_> {
     /// `SZ_GetSpace`'s fatal error.
     pub(crate) fn end_redirect(&mut self) -> Result<(), RunError> {
         self.flush_redirect()?;
-        self.sim.quakeworld.redirect = None;
+        self.server.quakeworld.redirect = None;
         Ok(())
     }
 
     /// `SV_FlushRedirect` (QW-13.2, QW-21.3): `svc_print`, `PRINT_HIGH` and `outputbuf` to
     /// the client, or the out-of-band print to the address, then `outputbuf` emptied.
     fn flush_redirect(&mut self) -> Result<(), RunError> {
-        let Some(redirect) = &mut self.sim.quakeworld.redirect else {
+        let Some(redirect) = &mut self.server.quakeworld.redirect else {
             return Ok(());
         };
         let client = match redirect.to {
             RedirectTo::Client(client) => client,
             RedirectTo::Packet(to) => {
                 let packet = redirect.packet();
-                self.sim.quakeworld.send_packet(to, packet);
+                self.server.quakeworld.send_packet(to, packet);
                 return Ok(());
             }
         };
@@ -615,17 +614,17 @@ impl SimCall<'_, '_, '_> {
     pub(crate) fn con_printf(&mut self, text: &[u8]) -> Result<(), RunError> {
         let text = text.get(..c_len(text)).unwrap_or_default();
         // `Sys_Printf ("%s", msg); // also echo to debugging console`: the host's console.
-        let Some(redirect) = &self.sim.quakeworld.redirect else {
-            self.sim.console_out.extend_from_slice(text);
+        let Some(redirect) = &self.server.quakeworld.redirect else {
+            self.server.console_out.extend_from_slice(text);
             // QW-20.5: `if (sv_logfile) fprintf (sv_logfile, "%s", msg);`.
-            let qw = &self.sim.quakeworld;
+            let qw = &self.server.quakeworld;
             qw.log.echo(&qw.files, text);
             return Ok(());
         };
         if text.len().saturating_add(redirect.held.len()) > REDIRECT_BUFFER.saturating_sub(1) {
             self.flush_redirect()?;
         }
-        if let Some(redirect) = &mut self.sim.quakeworld.redirect {
+        if let Some(redirect) = &mut self.server.quakeworld.redirect {
             redirect.held.extend_from_slice(text);
         }
         Ok(())
@@ -639,8 +638,8 @@ impl SimCall<'_, '_, '_> {
     /// `SZ_GetSpace`'s fatal error.
     pub(crate) fn con_dprintf(&mut self, text: &[u8]) -> Result<(), RunError> {
         let developer = self
-            .sim
-            .mock
+            .server
+            .builtins
             .engine()
             .cvars
             .value("developer")
@@ -670,8 +669,7 @@ impl SimCall<'_, '_, '_> {
         text: &[u8],
     ) -> Result<(), RunError> {
         let below = self
-            .sim
-            .messages
+            .server
             .clients
             .get(id)
             .and_then(|slot| match slot.lifecycle() {
@@ -699,12 +697,11 @@ impl SimCall<'_, '_, '_> {
         // `Sys_Printf ("%s", string); // print to the console`: the host's console, never a
         // redirect or the log.
         let printed = text.get(..c_len(text)).unwrap_or_default();
-        self.sim.console_out.extend_from_slice(printed);
-        let ids: Vec<ClientId> = self.sim.messages.clients.max().ids().collect();
+        self.server.console_out.extend_from_slice(printed);
+        let ids: Vec<ClientId> = self.server.clients.max().ids().collect();
         for id in ids {
             let send = self
-                .sim
-                .messages
+                .server
                 .clients
                 .get(id)
                 .and_then(|slot| match slot.lifecycle() {
@@ -739,13 +736,13 @@ impl SimCall<'_, '_, '_> {
         use crate::messages::{WRITE_BYTE, WRITE_ENTITY};
         match number {
             BPRINT => {
-                let level = float_to_int(self.context.parm_float(PARM0));
+                let level = float_to_int(self.vm.parm_float(PARM0));
                 let text = self.joined_text(1);
                 self.broadcast_print_quakeworld(level, &text)
             }
             SPRINT => {
-                let n = self.edict_of(self.context.parm_raw(PARM0));
-                let level = float_to_int(self.context.parm_float(PARM1));
+                let n = self.edict_of(self.vm.parm_raw(PARM0));
+                let level = float_to_int(self.vm.parm_float(PARM1));
                 let text = self.joined_text(2);
                 match self.quake_world_client(n) {
                     ClientEdict::Slot(id) => self.client_print(id, level, &text),
@@ -754,11 +751,11 @@ impl SimCall<'_, '_, '_> {
                 }
             }
             CENTERPRINT => {
-                let n = self.edict_of(self.context.parm_raw(PARM0));
+                let n = self.edict_of(self.vm.parm_raw(PARM0));
                 let text = self.joined_text(1);
                 match self.quake_world_client(n) {
                     ClientEdict::Slot(id) => {
-                        if let Some(slot) = self.sim.messages.clients.get_mut(id) {
+                        if let Some(slot) = self.server.clients.get_mut(id) {
                             slot.show_bot(&text);
                         }
                         let msg = Msg::of(SVC_CENTERPRINT).string(&text);
@@ -773,15 +770,15 @@ impl SimCall<'_, '_, '_> {
                 }
             }
             STUFFCMD => {
-                let n = self.edict_of(self.context.parm_raw(PARM0));
-                let text = self.string_text(self.context.parm_raw(PARM1));
+                let n = self.edict_of(self.vm.parm_raw(PARM0));
+                let text = self.string_text(self.vm.parm_raw(PARM1));
                 let Some(id) = self.quake_world_client(n).slot() else {
                     return Ok(());
                 };
                 if text == DISCONNECT {
                     return Ok(());
                 }
-                if let Some(slot) = self.sim.messages.clients.get_mut(id) {
+                if let Some(slot) = self.server.clients.get_mut(id) {
                     slot.stuff_bot(&text);
                 }
                 let msg = Msg::of(SVC_STUFFTEXT).string(&text);
@@ -794,7 +791,7 @@ impl SimCall<'_, '_, '_> {
             }
             SOUND => self.start_sound_quakeworld(),
             // The mock counted it in the signon buffer: the sound was precached.
-            AMBIENTSOUND if self.sim.mock.engine().buffers.signon != signon_before => {
+            AMBIENTSOUND if self.server.builtins.engine().buffers.signon != signon_before => {
                 self.ambientsound_quakeworld();
                 Ok(())
             }
@@ -811,7 +808,7 @@ impl SimCall<'_, '_, '_> {
             return ClientEdict::NotClient;
         }
         ClientId::of_edict(n)
-            .filter(|&id| self.sim.messages.clients.get(id).is_some())
+            .filter(|&id| self.server.clients.get(id).is_some())
             .map_or(ClientEdict::Unused, ClientEdict::Slot)
     }
 
@@ -823,8 +820,8 @@ impl SimCall<'_, '_, '_> {
             WRITE_ANGLE, WRITE_BYTE, WRITE_CHAR, WRITE_COORD, WRITE_ENTITY, WRITE_LONG,
             WRITE_SHORT, WRITE_STRING,
         };
-        let value = self.context.parm_float(PARM1);
-        let raw = self.context.parm_raw(PARM1);
+        let value = self.vm.parm_float(PARM1);
+        let raw = self.vm.parm_raw(PARM1);
         let msg = match number {
             WRITE_BYTE | WRITE_CHAR => Msg::default().byte(float_to_int(value)),
             WRITE_SHORT => Msg::default().short(float_to_int(value)),
@@ -839,7 +836,7 @@ impl SimCall<'_, '_, '_> {
             clippy::float_cmp_const,
             reason = "spec QW-3.10: `G_FLOAT(OFS_PARM0) == MSG_ONE`, exactly 1.0"
         )]
-        let one = self.context.parm_float(PARM0) == MSG_ONE;
+        let one = self.vm.parm_float(PARM0) == MSG_ONE;
         if one {
             let n = self.edict_of(self.global("msg_entity").as_i32());
             let Some(id) = self.quake_world_client(n).slot() else {
@@ -847,7 +844,7 @@ impl SimCall<'_, '_, '_> {
             };
             return self.reliable_block(id, msg.len(), msg.bytes());
         }
-        let dest = match float_to_int(self.context.parm_float(PARM0)) {
+        let dest = match float_to_int(self.vm.parm_float(PARM0)) {
             MSG_BROADCAST => MessageDest::Broadcast,
             MSG_ALL => MessageDest::All,
             MSG_INIT => MessageDest::Init,
@@ -855,7 +852,7 @@ impl SimCall<'_, '_, '_> {
             _ => return Ok(()),
         };
         // The mock checked the write fits: only `sv.datagram` may overflow, and it empties.
-        if let Some(buf) = self.sim.messages.quake_world.of(dest) {
+        if let Some(buf) = self.server.messages.quake_world.of(dest) {
             let _written = buf.write(msg.bytes());
         }
         Ok(())
@@ -864,14 +861,14 @@ impl SimCall<'_, '_, '_> {
     /// `PF_ambientsound` once the mock has counted it (QW-3.10): `svc_spawnstaticsound`, the
     /// position, the sound's entry, the volume and the attenuation in the signon buffer.
     fn ambientsound_quakeworld(&mut self) {
-        let [x, y, z] = self.context.parm_vector(PARM0);
-        let sample = self.string_text(self.context.parm_raw(PARM1));
-        let vol = self.context.parm_float(PARM2);
-        let attenuation = self.context.parm_float(PARM3);
+        let [x, y, z] = self.vm.parm_vector(PARM0);
+        let sample = self.string_text(self.vm.parm_raw(PARM1));
+        let vol = self.vm.parm_float(PARM2);
+        let attenuation = self.vm.parm_float(PARM3);
         let name = String::from_utf8_lossy(&sample).into_owned();
         let soundnum = self
-            .sim
-            .mock
+            .server
+            .builtins
             .engine()
             .precache_index(Precache::Sound, &name)
             .and_then(|i| i32::try_from(i).ok())
@@ -883,7 +880,7 @@ impl SimCall<'_, '_, '_> {
             .byte(soundnum)
             .byte(float_to_int(vol * VOLUME_SCALE))
             .byte(float_to_int(attenuation * ATTENUATION_SCALE));
-        if let Some(signon) = self.sim.messages.quake_world.of(MessageDest::Init) {
+        if let Some(signon) = self.server.messages.quake_world.of(MessageDest::Init) {
             let _written = signon.write(msg.bytes());
         }
     }
@@ -916,7 +913,7 @@ impl SimCall<'_, '_, '_> {
 
     /// `bytes` the mock counted in the signon buffer, there.
     pub(crate) fn signon_write_quakeworld(&mut self, bytes: &[u8]) {
-        if let Some(signon) = self.sim.messages.quake_world.of(MessageDest::Init) {
+        if let Some(signon) = self.server.messages.quake_world.of(MessageDest::Init) {
             let _written = signon.write(bytes);
         }
     }
@@ -933,7 +930,7 @@ impl SimCall<'_, '_, '_> {
         bytes: &[u8],
     ) -> Result<(), RunError> {
         self.append_quake_world(dest, bytes.len())?;
-        if let Some(buf) = self.sim.messages.quake_world.of(dest) {
+        if let Some(buf) = self.server.messages.quake_world.of(dest) {
             // The mock has checked they fit, or emptied the datagram for them.
             let _written = buf.write(bytes);
         }
@@ -957,12 +954,12 @@ impl SimCall<'_, '_, '_> {
     /// counted them, its reliable datagram no longer `before`: `svc_serverinfo`, the key and
     /// the value in `sv.reliable_datagram`.
     pub(crate) fn serverinfo_change_quakeworld(&mut self, key: &[u8], value: &[u8], before: usize) {
-        if self.sim.mock.engine().buffers.reliable == before {
+        if self.server.builtins.engine().buffers.reliable == before {
             return;
         }
         let msg = Msg::of(SVC_SERVERINFO).string(key).string(value);
         let _written = self
-            .sim
+            .server
             .messages
             .quake_world
             .reliable_datagram
@@ -981,7 +978,7 @@ impl SimCall<'_, '_, '_> {
         n: usize,
         baseline: &Baseline,
     ) -> Result<(), RunError> {
-        if self.sim.flush_quake_world_signon().is_err() {
+        if self.server.flush_quake_world_signon().is_err() {
             return Err(self.fatal(&FatalError::QuakeWorldSignonBuffers));
         }
         let mut msg = Msg::of(SVC_SPAWNBASELINE)
@@ -999,18 +996,17 @@ impl SimCall<'_, '_, '_> {
     /// `PF_lightstyle` (QW-13.3): once the server is active, `svc_lightstyle` to every spawned
     /// client.
     fn lightstyle_quakeworld(&mut self) -> Result<(), RunError> {
-        if !self.sim.mock.engine().server_active {
+        if !self.server.builtins.engine().server_active {
             return Ok(());
         }
-        let style = float_to_int(self.context.parm_float(PARM0));
-        let text = self.string_text(self.context.parm_raw(PARM1));
+        let style = float_to_int(self.vm.parm_float(PARM0));
+        let text = self.string_text(self.vm.parm_raw(PARM1));
         let msg = Msg::of(SVC_LIGHTSTYLE).byte(style).string(&text);
         let maxsize = c_len(&text).saturating_add(LIGHTSTYLE_EXTRA);
-        let ids: Vec<ClientId> = self.sim.messages.clients.max().ids().collect();
+        let ids: Vec<ClientId> = self.server.clients.max().ids().collect();
         for id in ids {
             if self
-                .sim
-                .messages
+                .server
                 .clients
                 .get(id)
                 .is_some_and(ClientSlot::is_spawned)
@@ -1027,15 +1023,15 @@ impl SimCall<'_, '_, '_> {
     /// may hear it, or to every client and reliably for a channel with 8 set or with `sv_phs`
     /// 0.
     fn start_sound_quakeworld(&mut self) -> Result<(), RunError> {
-        let ent = self.edict_of(self.context.parm_raw(PARM0));
-        let channel = float_to_int(self.context.parm_float(PARM1));
-        let sample = self.string_text(self.context.parm_raw(PARM2));
-        let volume = float_to_int(self.context.parm_float(PARM3) * VOLUME_SCALE);
-        let attenuation = self.context.parm_float(PARM4);
+        let ent = self.edict_of(self.vm.parm_raw(PARM0));
+        let channel = float_to_int(self.vm.parm_float(PARM1));
+        let sample = self.string_text(self.vm.parm_raw(PARM2));
+        let volume = float_to_int(self.vm.parm_float(PARM3) * VOLUME_SCALE);
+        let attenuation = self.vm.parm_float(PARM4);
         let name = String::from_utf8_lossy(&sample).into_owned();
         let sound_num = self
-            .sim
-            .mock
+            .server
+            .builtins
             .engine()
             .precache_index(Precache::Sound, &name)
             .filter(|&i| i >= 1)
@@ -1046,7 +1042,14 @@ impl SimCall<'_, '_, '_> {
             text.extend_from_slice(b" not precacheed\n");
             return self.con_printf(&text);
         };
-        let phs_on = self.sim.mock.engine().cvars.value("sv_phs").unwrap_or(0.0) != 0.0;
+        let phs_on = self
+            .server
+            .builtins
+            .engine()
+            .cvars
+            .value("sv_phs")
+            .unwrap_or(0.0)
+            != 0.0;
         let reliable = channel & CHANNEL_RELIABLE != 0;
         let (kind, delivery, channel) = if reliable || !phs_on {
             let delivery = if reliable {
@@ -1086,14 +1089,14 @@ impl SimCall<'_, '_, '_> {
         // `MSG_WriteByte (&sv.multicast, svc_sound);` and the rest, after what QuakeC has
         // written there, then `SV_Multicast` sends the whole buffer and clears it.
         self.write_quake_world(MessageDest::Multicast, msg.bytes())?;
-        self.sim.mock.engine_mut().buffers.multicast = 0;
+        self.server.builtins.engine_mut().buffers.multicast = 0;
         self.multicast(origin, kind, delivery)
     }
 
     /// `multicast(org, to)` once the mock has checked `to` and emptied its count (QW-13.4).
     fn multicast_builtin(&mut self) -> Result<(), RunError> {
-        let origin = Vec3::from(self.context.parm_vector(PARM0));
-        let to = float_to_int(self.context.parm_float(PARM1));
+        let origin = Vec3::from(self.vm.parm_vector(PARM0));
+        let to = float_to_int(self.vm.parm_float(PARM1));
         let Some(&(kind, delivery)) = usize::try_from(to)
             .ok()
             .and_then(|to| MULTICAST_KINDS.get(to))
@@ -1112,7 +1115,7 @@ impl SimCall<'_, '_, '_> {
         kind: Multicast,
         delivery: Delivery,
     ) -> Result<(), RunError> {
-        let vis = &self.sim.messages.vis;
+        let vis = &self.server.messages.vis;
         let leaf = vis.point_in_leaf(origin).unwrap_or(0);
         let row_at = |leaf: usize| match kind {
             Multicast::All | Multicast::Pvs => vis.pvs.row(leaf),
@@ -1125,10 +1128,9 @@ impl SimCall<'_, '_, '_> {
         let row = row_at(row_of).unwrap_or_default();
         let before = row_of.checked_sub(1).and_then(row_at);
         let mut targets = Vec::new();
-        for id in self.sim.messages.clients.max().ids() {
+        for id in self.server.clients.max().ids() {
             if !self
-                .sim
-                .messages
+                .server
                 .clients
                 .get(id)
                 .is_some_and(ClientSlot::is_spawned)
@@ -1144,8 +1146,8 @@ impl SimCall<'_, '_, '_> {
                 targets.push(id);
             }
         }
-        let held = self.sim.messages.quake_world.multicast.data().to_vec();
-        self.sim.messages.quake_world.multicast.clear();
+        let held = self.server.messages.quake_world.multicast.data().to_vec();
+        self.server.messages.quake_world.multicast.clear();
         for id in targets {
             match delivery {
                 Delivery::Reliable => self.reliable_block(id, held.len(), &held)?,
@@ -1162,7 +1164,11 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_FindModelNumbers`: the last precache entry of each name.
     fn model_numbers(&self) -> ModelNumbers {
-        let names = self.sim.mock.engine().precache_names(Precache::Model);
+        let names = self
+            .server
+            .builtins
+            .engine()
+            .precache_names(Precache::Model);
         let find = |wanted: &str| {
             names
                 .iter()
@@ -1180,7 +1186,7 @@ impl SimCall<'_, '_, '_> {
     /// Whether edict `n` touches a leaf `pvs` has: `if (pvs[ent->leafnums[i] >> 3] & (1 <<
     /// (ent->leafnums[i]&7) ))`.
     fn touches(&self, n: usize, pvs: &[u8]) -> bool {
-        self.sim.collision.leafs_of(n).iter().any(|&leaf| {
+        self.server.collision.leafs_of(n).iter().any(|&leaf| {
             usize::try_from(leaf).ok().is_some_and(|leaf| {
                 pvs.get(leaf >> BYTE_SHIFT)
                     .is_some_and(|byte| byte & (1 << (leaf & BIT_MASK)) != 0)
@@ -1190,8 +1196,8 @@ impl SimCall<'_, '_, '_> {
 
     /// Slot `slot`'s userinfo, empty for a slot the world does not have.
     fn userinfo(&self, slot: InfoSlot) -> &InfoString {
-        self.sim
-            .mock
+        self.server
+            .builtins
             .engine()
             .cvars
             .info()
@@ -1204,7 +1210,7 @@ impl SimCall<'_, '_, '_> {
     fn full_client_update(&self, slot: InfoSlot) -> Msg {
         let i = i32::try_from(slot.get()).unwrap_or(0);
         let id = ClientId::of_edict(slot.get().saturating_add(1));
-        let client = id.and_then(|id| self.sim.messages.clients.get(id));
+        let client = id.and_then(|id| self.server.clients.get(id));
         let state = client.and_then(|slot| match slot.lifecycle() {
             Lifecycle::QuakeWorld(client) => Some(&**client),
             Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
@@ -1214,7 +1220,7 @@ impl SimCall<'_, '_, '_> {
             .and_then(|state| state.connection.link())
             .map_or(NO_PING, Link::ping);
         let lossage = state.map_or(0, |state| i32::from(state.lossage));
-        let realtime = self.sim.quakeworld.realtime;
+        let realtime = self.server.quakeworld.realtime;
         let connected =
             double_to_float(realtime - state.map_or(0.0, |state| state.connection_started));
         let userid = state.map_or(0, |state| state.userid);
@@ -1259,11 +1265,10 @@ impl SimCall<'_, '_, '_> {
     ///
     /// `SZ_GetSpace`'s fatal error.
     pub(crate) fn update_to_reliable(&mut self) -> Result<(), RunError> {
-        let ids: Vec<ClientId> = self.sim.messages.clients.max().ids().collect();
+        let ids: Vec<ClientId> = self.server.clients.max().ids().collect();
         for &id in &ids {
             if !self
-                .sim
-                .messages
+                .server
                 .clients
                 .get(id)
                 .is_some_and(ClientSlot::is_spawned)
@@ -1277,12 +1282,7 @@ impl SimCall<'_, '_, '_> {
                 self.full_client_update_all(id)?;
             }
             let frags = self.float(id.edict(), "frags");
-            let old = self
-                .sim
-                .messages
-                .clients
-                .get(id)
-                .map_or(0, |slot| slot.old_frags);
+            let old = self.server.clients.get(id).map_or(0, |slot| slot.old_frags);
             // `host_client->old_frags != host_client->edict->v.frags`, the int made a float.
             #[expect(
                 clippy::float_cmp,
@@ -1294,8 +1294,7 @@ impl SimCall<'_, '_, '_> {
                 let msg = Msg::of(SVC_UPDATEFRAGS).byte(i).short(float_to_int(frags));
                 for &other in &ids {
                     if self
-                        .sim
-                        .messages
+                        .server
                         .clients
                         .get(other)
                         .is_some_and(ClientSlot::is_active)
@@ -1303,20 +1302,20 @@ impl SimCall<'_, '_, '_> {
                         self.reliable_block(other, UPDATEFRAGS_BYTES, msg.bytes())?;
                     }
                 }
-                if let Some(slot) = self.sim.messages.clients.get_mut(id) {
+                if let Some(slot) = self.server.clients.get_mut(id) {
                     slot.old_frags = float_to_int(frags);
                 }
             }
             self.update_move_limits(id)?;
         }
-        let buffers = &mut self.sim.messages.quake_world;
+        let buffers = &mut self.server.messages.quake_world;
         if buffers.datagram.overflowed() {
             buffers.datagram.clear();
         }
         let reliable = buffers.reliable_datagram.data().to_vec();
         let datagram = buffers.datagram.data().to_vec();
         for &id in &ids {
-            let Some(slot) = self.sim.messages.clients.get(id) else {
+            let Some(slot) = self.server.clients.get(id) else {
                 continue;
             };
             if !slot.is_active() {
@@ -1331,11 +1330,11 @@ impl SimCall<'_, '_, '_> {
                 written.map_err(|error| self.size_error(error, datagram.len()))?;
             }
         }
-        let engine = &mut self.sim.mock.engine_mut().buffers;
+        let engine = &mut self.server.builtins.engine_mut().buffers;
         engine.unreliable = 0;
         engine.unreliable_overflowed = false;
         engine.reliable = 0;
-        let buffers = &mut self.sim.messages.quake_world;
+        let buffers = &mut self.server.messages.quake_world;
         buffers.reliable_datagram.clear();
         buffers.datagram.clear();
         Ok(())
@@ -1349,8 +1348,7 @@ impl SimCall<'_, '_, '_> {
         let gravity = self.progs_field(player, "gravity").map(Slot::as_f32);
         let maxspeed = self.progs_field(player, "maxspeed").map(Slot::as_f32);
         let Some(state) =
-            self.sim
-                .messages
+            self.server
                 .clients
                 .get_mut(id)
                 .and_then(|slot| match slot.lifecycle_mut() {
@@ -1436,7 +1434,7 @@ impl SimCall<'_, '_, '_> {
 
     /// `showpackets` and `showdrop` as the server reads them (QW-12.9).
     pub(crate) fn shown(&self) -> Shown {
-        Shown::read(&|name| self.sim.mock.engine().cvars.value(name))
+        Shown::read(&|name| self.server.builtins.engine().cvars.value(name))
     }
 
     /// What the server's end of client `id`'s channel printed, `Con_Printf`'s (QW-12.9).
@@ -1511,12 +1509,12 @@ impl SimCall<'_, '_, '_> {
     fn entities_to_client(&mut self, id: ClientId, msg: &mut SizeBuf) -> Result<(), RunError> {
         let clent = id.edict();
         let eye = self.vector(clent, "origin") + self.vector(clent, "view_ofs");
-        let pvs = self.sim.messages.vis.fat_pvs(eye);
+        let pvs = self.server.messages.vis.fat_pvs(eye);
         let numbers = self.model_numbers();
         for part in self.players(id, &pvs, &numbers) {
             self.datagram_write(msg, &part)?;
         }
-        let count = self.context.machine_view().edicts().num_edicts();
+        let count = self.vm.machine_view().edicts().num_edicts();
         let mut pack: Vec<EntityState> = Vec::new();
         let mut nails = Vec::new();
         for e in FIRST_ENTITY..count {
@@ -1602,7 +1600,7 @@ impl SimCall<'_, '_, '_> {
             if let Some(new) = new
                 && new.number >= MAX_DELTA_NUMBER
             {
-                return Err(self.context.run_error(qc_vm::ErrorKind::Fatal {
+                return Err(self.vm.run_error(qc_vm::ErrorKind::Fatal {
                     message: "Entity number >= 512".to_owned(),
                 }));
             }
@@ -1618,7 +1616,7 @@ impl SimCall<'_, '_, '_> {
                 (Some(new), _) if newnum < oldnum => {
                     // "this is a new entity, send it from the baseline"
                     let baseline = self
-                        .sim
+                        .server
                         .messages
                         .baselines
                         .get(newnum)
@@ -1677,8 +1675,7 @@ impl SimCall<'_, '_, '_> {
     fn players(&self, id: ClientId, pvs: &[u8], numbers: &ModelNumbers) -> Vec<Vec<u8>> {
         let clent = id.edict();
         let tracked = self
-            .sim
-            .messages
+            .server
             .clients
             .get(id)
             .and_then(|slot| match slot.lifecycle() {
@@ -1686,10 +1683,10 @@ impl SimCall<'_, '_, '_> {
                 Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
             })
             .and_then(|state| state.spec_track);
-        let sv_time = self.sim.mock.engine().clock;
+        let sv_time = self.server.builtins.engine().clock;
         let mut parts = Vec::new();
-        for j in self.sim.messages.clients.max().ids() {
-            let Some(cl) = self.sim.messages.clients.get(j) else {
+        for j in self.server.clients.max().ids() {
+            let Some(cl) = self.server.clients.get(j) else {
                 continue;
             };
             let Some(state) = (match cl.lifecycle() {
@@ -1815,8 +1812,7 @@ impl SimCall<'_, '_, '_> {
     /// byte for 0 to 255 and a long for any other.
     fn update_client_stats(&mut self, id: ClientId) -> Result<(), RunError> {
         let state = self
-            .sim
-            .messages
+            .server
             .clients
             .get(id)
             .and_then(|slot| match slot.lifecycle() {
@@ -1902,28 +1898,30 @@ impl SimCall<'_, '_, '_> {
     /// `SZ_GetSpace`'s fatal error.
     pub(crate) fn new_reply(&mut self, id: ClientId) -> Result<(), RunError> {
         if self
-            .sim
-            .messages
+            .server
             .clients
             .get(id)
             .is_some_and(ClientSlot::is_spawned)
         {
             return Ok(());
         }
-        let realtime = self.sim.quakeworld.realtime;
-        let spectator = match self.sim.messages.clients.get_mut(id).and_then(|slot| {
-            match slot.lifecycle_mut() {
-                Lifecycle::QuakeWorld(client) => Some(&mut **client),
-                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
-            }
-        }) {
-            Some(state) => {
-                state.connection_started = realtime;
-                state.role == Role::Spectator
-            }
-            None => false,
-        };
-        let engine = self.sim.mock.engine_mut();
+        let realtime = self.server.quakeworld.realtime;
+        let spectator =
+            match self
+                .server
+                .clients
+                .get_mut(id)
+                .and_then(|slot| match slot.lifecycle_mut() {
+                    Lifecycle::QuakeWorld(client) => Some(&mut **client),
+                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                }) {
+                Some(state) => {
+                    state.connection_started = realtime;
+                    state.role == Role::Spectator
+                }
+                None => false,
+            };
+        let engine = self.server.builtins.engine_mut();
         let mut gamedir = engine
             .cvars
             .info_mut()
@@ -1946,10 +1944,10 @@ impl SimCall<'_, '_, '_> {
             playernum |= SPECTATOR_BIT;
         }
         let level = self.string_text(self.entity_raw(0, "message"));
-        let vars = self.sim.quakeworld.movevars;
+        let vars = self.server.quakeworld.movevars;
         let serverdata = Msg::of(SVC_SERVERDATA)
             .long(PROTOCOL_VERSION)
-            .long(self.sim.quakeworld.spawncount)
+            .long(self.server.quakeworld.spawncount)
             .string(&gamedir)
             .byte(playernum)
             .string(&level)
@@ -1987,8 +1985,8 @@ impl SimCall<'_, '_, '_> {
     ) -> Result<(), RunError> {
         self.drop_backbufs_for_reply(id);
         let names: Vec<Vec<u8>> = self
-            .sim
-            .mock
+            .server
+            .builtins
             .engine()
             .precache_names(list.precache())
             .iter()
@@ -2031,7 +2029,7 @@ impl SimCall<'_, '_, '_> {
         spawncount: i32,
     ) -> Result<(), RunError> {
         self.drop_backbufs_for_reply(id);
-        let buffers = &self.sim.messages.quake_world;
+        let buffers = &self.server.messages.quake_world;
         let count = buffers.signon_buffers();
         let signon = Msg::default().raw(buffers.signon(buf));
         self.message_write(id, &signon)?;
@@ -2046,7 +2044,7 @@ impl SimCall<'_, '_, '_> {
 
     /// The number of signon buffers, `sv.num_signon_buffers`.
     pub(crate) fn signon_buffers(&self) -> usize {
-        self.sim.messages.quake_world.signon_buffers()
+        self.server.messages.quake_world.signon_buffers()
     }
 
     /// `SV_Spawn_f`'s reply (QW-13.8): the message emptied, each client's details from slot
@@ -2067,8 +2065,8 @@ impl SimCall<'_, '_, '_> {
             self.reliable_block(id, estimate, msg.bytes())?;
         }
         let styles: Vec<Option<Vec<u8>>> = self
-            .sim
-            .mock
+            .server
+            .builtins
             .engine()
             .lightstyles
             .iter()
@@ -2113,18 +2111,17 @@ impl SimCall<'_, '_, '_> {
     ///
     /// `SZ_GetSpace`'s fatal error.
     pub(crate) fn begin_reply(&mut self, id: ClientId, models: (u32, u32)) -> Result<(), RunError> {
-        let checks = self.sim.quakeworld.model_checks;
+        let checks = self.server.quakeworld.model_checks;
         if models.0 != u32::from(checks.player) || models.1 != u32::from(checks.eyes) {
             let mut text = self
-                .sim
-                .messages
+                .server
                 .clients
                 .get(id)
                 .map_or_default(|slot| slot.name.clone());
             text.extend_from_slice(b" WARNING: non standard player/eyes model detected\n");
             self.broadcast_print_quakeworld(PRINT_HIGH, &text)?;
         }
-        if self.sim.paused {
+        if self.server.paused {
             let msg = Msg::of(SVC_SETPAUSE).byte(1);
             self.reliable_block(id, SETPAUSE_BYTES, msg.bytes())?;
             self.client_print(id, PRINT_HIGH, b"Server is paused.\n")?;
@@ -2140,14 +2137,13 @@ impl SimCall<'_, '_, '_> {
     ///
     /// `SZ_GetSpace`'s fatal error.
     pub(crate) fn toggle_pause_quakeworld(&mut self, msg: &[u8]) -> Result<(), RunError> {
-        self.sim.paused = !self.sim.paused;
+        self.server.paused = !self.server.paused;
         self.broadcast_print_quakeworld(PRINT_HIGH, msg)?;
-        let pause = Msg::of(SVC_SETPAUSE).byte(i32::from(self.sim.paused));
-        let ids: Vec<ClientId> = self.sim.messages.clients.max().ids().collect();
+        let pause = Msg::of(SVC_SETPAUSE).byte(i32::from(self.server.paused));
+        let ids: Vec<ClientId> = self.server.clients.max().ids().collect();
         for id in ids {
             if !self
-                .sim
-                .messages
+                .server
                 .clients
                 .get(id)
                 .and_then(|slot| match slot.lifecycle() {

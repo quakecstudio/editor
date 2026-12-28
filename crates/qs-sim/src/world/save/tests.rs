@@ -253,7 +253,7 @@ fn an_alpha_is_saved_when_the_progs_has_no_field() {
     run.frames(1, 0.1).unwrap();
     let progs = Progs::read(&run.progs).unwrap();
     run.world
-        .builtins
+        .server
         .messages
         .set_alpha(1, EntAlpha::encode(0.5));
     let text = save(&run);
@@ -267,14 +267,14 @@ fn an_alpha_is_saved_when_the_progs_has_no_field() {
         LoadOptions::default(),
     );
     back.world.restore(&progs, &game).unwrap();
-    assert_eq!(back.world.builtins.messages.alpha(1), EntAlpha::encode(0.5));
+    assert_eq!(back.world.server.messages.alpha(1), EntAlpha::encode(0.5));
     assert_eq!(EntAlpha::from_byte(1).to_save(), -1.0);
     assert_eq!(EntAlpha::DEFAULT.to_save(), 0.0);
     let with_field = player_progs("", "", ".float alpha;\n");
     let mut field = player_from(&ledge(), with_field, LoadOptions::default());
     field
         .world
-        .builtins
+        .server
         .messages
         .set_alpha(1, EntAlpha::encode(0.5));
     assert!(!String::from_utf8_lossy(&save(&field)).contains("\"alpha\""));

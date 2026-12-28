@@ -94,7 +94,7 @@ impl World {
                 }
             }
             Game::QuakeWorld => {
-                let vars = self.builtins.quakeworld.movevars;
+                let vars = self.server.quakeworld.movevars;
                 Motion {
                     gravity: vars.gravity,
                     friction: vars.friction,
@@ -121,8 +121,7 @@ impl World {
                 }
             }
             Game::QuakeWorld => self
-                .builtins
-                .messages
+                .server
                 .clients
                 .get(id)
                 .and_then(|client| match client.lifecycle() {

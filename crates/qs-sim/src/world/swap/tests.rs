@@ -116,7 +116,7 @@ fn the_world_collides_and_links_in_the_new_bsp() {
     let below = [100.0, 100.0, -10.0];
     let collision = |world: &World| {
         world
-            .builtins
+            .server
             .collision
             .true_point_contents(Vec3::from(below))
             .ok()
@@ -129,10 +129,10 @@ fn the_world_collides_and_links_in_the_new_bsp() {
         .unwrap();
     assert_eq!(collision(&game.world), Some(CONTENTS_EMPTY));
     assert!(
-        !game.world.builtins.collision.leafs_of(3).is_empty(),
+        !game.world.server.collision.leafs_of(3).is_empty(),
         "door B is linked again"
     );
-    let bounds = &game.world.builtins.mock.engine().model_bounds;
+    let bounds = &game.world.server.builtins.engine().model_bounds;
     let star = |name: &str| bounds.iter().filter(|(key, _)| key == name).count();
     assert_eq!((star("*1"), star("*2")), (1, 0));
     assert_eq!(star("maps/test.bsp"), 1);
@@ -166,7 +166,7 @@ fn a_model_the_swap_cannot_give_is_refused() {
     let below = [100.0, 100.0, -10.0];
     assert_eq!(
         game.world
-            .builtins
+            .server
             .collision
             .true_point_contents(Vec3::from(below))
             .ok(),
@@ -207,7 +207,7 @@ fn a_new_brush_model_takes_no_index_of_another_model() {
         (MapPlace::new(2), Submodel::parse("*2").unwrap()),
     ];
     game.world.swap_bsp(&progs, &three, &doors).unwrap();
-    let collision = &game.world.builtins.collision;
+    let collision = &game.world.server.collision;
     assert!(collision.model(2.0).is_some() && collision.model(3.0).is_some());
     assert!(
         collision.model(4.0).is_none(),
@@ -242,15 +242,15 @@ fn a_precached_item_bsp_keeps_its_model_index() {
     );
     let progs = Progs::read(&game.progs).unwrap();
     let index = game.world.float(2, "modelindex");
-    assert!(game.world.builtins.collision.model(index).is_some());
+    assert!(game.world.server.collision.model(index).is_some());
     game.world
         .swap_bsp(&progs, &after_deleting_door_a(), &[])
         .unwrap();
     assert!(
-        game.world.builtins.collision.model(index).is_some(),
+        game.world.server.collision.model(index).is_some(),
         "{index}"
     );
-    assert!(!game.world.builtins.collision.leafs_of(2).is_empty());
+    assert!(!game.world.server.collision.leafs_of(2).is_empty());
 }
 
 // spec BRIDGE-4.14: a refusal says which model and why, so the editor can show it

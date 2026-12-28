@@ -22,7 +22,7 @@ use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
 pub(crate) use self::connection::{Connection, Driver, Link, NO_PING, Phase};
-use crate::builtins::{PARM0, SimCall};
+use crate::builtins::PARM0;
 use crate::client::UserCmd;
 use crate::host_commands::COLOR_MASK;
 use crate::messages::hexen2::{ClientDatagram, EntityFrames, SentView};
@@ -31,6 +31,7 @@ use crate::messages::{
     SVC_UPDATENAME,
 };
 use crate::pmove::MoveCmd;
+use crate::server::ServerCall;
 
 /// `MAX_SCOREBOARD` (`WinQuake/quakedef.h`), the most client slots a server has (NET-7.1).
 pub const MAX_SCOREBOARD: usize = 16;
@@ -643,7 +644,7 @@ impl Clients {
     }
 }
 
-impl SimCall<'_, '_, '_> {
+impl ServerCall<'_, '_, '_> {
     /// `SV_ConnectClient` (PHYS-10.7, NET-7.4): slot `id` starts over as a client of `kind`,
     /// active and not spawned, the serverinfo written to it, and its spawn parms `carried`
     /// when it brings some from the last level (PHYS-10.4), the saved ones in a loaded game
@@ -654,11 +655,17 @@ impl SimCall<'_, '_, '_> {
         kind: SlotKind,
         parms: ConnectParms,
     ) -> Result<(), RunError> {
-        if let Some(active) = self.sim.mock.engine_mut().clients_active.get_mut(id.slot()) {
+        if let Some(active) = self
+            .server
+            .builtins
+            .engine_mut()
+            .clients_active
+            .get_mut(id.slot())
+        {
             *active = true;
         }
-        let message = self.sim.messages.new_client_message();
-        let Some(slot) = self.sim.messages.clients.get_mut(id) else {
+        let message = self.server.messages.new_client_message();
+        let Some(slot) = self.server.clients.get_mut(id) else {
             return Ok(());
         };
         // `memset (client, 0, sizeof(*client))` and `strcpy (client->name, "unconnected")`:
@@ -700,7 +707,7 @@ impl SimCall<'_, '_, '_> {
                 }
             },
         };
-        if let Some(slot) = self.sim.messages.clients.get_mut(id) {
+        if let Some(slot) = self.server.clients.get_mut(id) {
             slot.spawn_parms = parms;
         }
         Ok(())
@@ -711,24 +718,24 @@ impl SimCall<'_, '_, '_> {
     /// edict cleared as `Host_Spawn_f` clears one, then returned; with every slot active, the
     /// world.
     pub(crate) fn spawn_client(&mut self) -> Result<(), RunError> {
-        let Some(id) = self.sim.messages.clients.free_from_last() else {
+        let Some(id) = self.server.clients.free_from_last() else {
             return self.set_return_entity(0);
         };
         // `SV_ConnectClient`'s `if (sv.loadgame)`.
-        let parms = if self.sim.loaded {
+        let parms = if self.server.loaded {
             ConnectParms::Saved
         } else {
             ConnectParms::New
         };
         self.connect_client(id, SlotKind::Bot, parms)?;
-        let Some(slot) = self.sim.messages.clients.get_mut(id) else {
+        let Some(slot) = self.server.clients.get_mut(id) else {
             return self.set_return_entity(0);
         };
         if let Some(flags) = slot.quake_mut() {
             flags.spawned = true;
         }
         let (name, colors) = (slot.name.clone(), slot.colors);
-        let name = self.sim.mock.engine_mut().strings.make(name);
+        let name = self.server.builtins.engine_mut().strings.make(name);
         self.clear_client_edict(id, name, colors);
         self.set_return_entity(id.edict())
     }
@@ -736,7 +743,7 @@ impl SimCall<'_, '_, '_> {
     /// `dropclient(e)`, vkQuake's `PF_dropclient` (BUILTIN-18.46): an active client slot's
     /// edict dropped as `SV_DropClient (false)` drops it; anything else is passed over.
     pub(crate) fn drop_client_builtin(&mut self) -> Result<(), RunError> {
-        let n = self.edict_of(self.context.parm_raw(PARM0));
+        let n = self.edict_of(self.vm.parm_raw(PARM0));
         match ClientId::of_edict(n) {
             Some(id) => self.drop_client(id),
             None => Ok(()),
@@ -747,9 +754,9 @@ impl SimCall<'_, '_, '_> {
     /// `CLIENTTYPE_BOT`, for an active slot with no connection, a bot `spawnclient` or the host
     /// made (BOT-1.1), where the mock's every client is a real one.
     pub(crate) fn mark_bot_type(&mut self) -> Result<(), RunError> {
-        let n = self.edict_of(self.context.parm_raw(PARM0));
+        let n = self.edict_of(self.vm.parm_raw(PARM0));
         let bot = ClientId::of_edict(n)
-            .and_then(|id| self.sim.messages.clients.get(id))
+            .and_then(|id| self.server.clients.get(id))
             .is_some_and(|slot| slot.is_active() && slot.kind != SlotKind::Local);
         if bot {
             return self.set_return(CLIENTTYPE_BOT);
@@ -760,9 +767,9 @@ impl SimCall<'_, '_, '_> {
     /// `setspawnparms(e)` once the mock has checked `e` is a client slot (BUILTIN-8.7): the
     /// slot's 16 spawn parms copied to `parm1` to `parm16`.
     pub(crate) fn set_spawn_parms(&mut self) {
-        let n = self.edict_of(self.context.parm_raw(PARM0));
+        let n = self.edict_of(self.vm.parm_raw(PARM0));
         let Some(parms) = ClientId::of_edict(n)
-            .and_then(|id| self.sim.messages.clients.get(id))
+            .and_then(|id| self.server.clients.get(id))
             .map(|slot| slot.spawn_parms)
         else {
             return;
@@ -777,7 +784,7 @@ impl SimCall<'_, '_, '_> {
     /// -999999, its edict left in the world; and every active client sent the slot's empty
     /// name, 0 frags and colours 0. A slot not active is left as it is.
     pub(crate) fn drop_client(&mut self, id: ClientId) -> Result<(), RunError> {
-        let Some(slot) = self.sim.messages.clients.get_mut(id) else {
+        let Some(slot) = self.server.clients.get_mut(id) else {
             return Ok(());
         };
         if !slot.is_active() {
@@ -793,7 +800,7 @@ impl SimCall<'_, '_, '_> {
             self.run(disconnect)?;
             self.set_global("self", saved);
         }
-        if let Some(slot) = self.sim.messages.clients.get_mut(id) {
+        if let Some(slot) = self.server.clients.get_mut(id) {
             if let Some(flags) = slot.quake_mut() {
                 flags.active = false;
             }
@@ -805,17 +812,23 @@ impl SimCall<'_, '_, '_> {
         // H2-5.4: Hexen II's `ED_ClearEdict(host_client->edict);`.
         match self.game() {
             Game::Hexen2 => {
-                self.context
+                self.vm
                     .machine()
                     .edicts_mut()
                     .clear_edict(EdictNumber::new(id.edict()));
             }
             Game::Quake | Game::QuakeWorld => {}
         }
-        if let Some(active) = self.sim.mock.engine_mut().clients_active.get_mut(id.slot()) {
+        if let Some(active) = self
+            .server
+            .builtins
+            .engine_mut()
+            .clients_active
+            .get_mut(id.slot())
+        {
             *active = false;
         }
-        for client in self.sim.messages.clients.iter_mut() {
+        for client in self.server.clients.iter_mut() {
             if !client.is_active() {
                 continue;
             }
@@ -837,10 +850,10 @@ impl SimCall<'_, '_, '_> {
     /// `netname` its name, `name` the string value made of it.
     pub(crate) fn clear_client_edict(&mut self, id: ClientId, name: i32, colors: i32) {
         let ent = id.edict();
-        let fields = self.context.machine_view().edicts().layout().entityfields();
+        let fields = self.vm.machine_view().edicts().layout().entityfields();
         for slot in 0..fields {
             // A slot past the edict's fields is not written.
-            let _written = self.context.machine().edicts_mut().set_field(
+            let _written = self.vm.machine().edicts_mut().set_field(
                 EdictNumber::new(ent),
                 slot,
                 Slot::from_i32(0),
@@ -872,8 +885,7 @@ impl SimCall<'_, '_, '_> {
         self.set_entity_raw(ent, "netname", name);
         // H2-13.6: `ent->v.playerclass = host_client->playerclass;`.
         let playerclass = self
-            .sim
-            .messages
+            .server
             .clients
             .get(id)
             .and_then(|slot| match slot.lifecycle() {

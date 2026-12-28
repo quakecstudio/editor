@@ -33,9 +33,8 @@ use qc_vm::{Builtins as _, ErrorKind, RunError};
 use qs_bsp::Bsp;
 use qs_units::Vec3;
 
-use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4};
-use crate::clients::{ClientId, ClientSlot, Clients, Lifecycle, MaxPlayers, SlotKind};
+use crate::clients::{ClientId, ClientSlot, Lifecycle, SlotKind};
 use crate::collision::{CONTENTS_SOLID, MoveKind};
 use crate::physics::MoveType;
 use crate::protocol::hexen2::{SVC_MIDI_NAME, SVC_UPDATECLASS};
@@ -47,6 +46,7 @@ use crate::protocol::{
     THIRD_BYTE, THIRD_SHIFT, U_ALPHA, U_EXTEND1, U_EXTEND2, U_FRAME2, U_LERPFINISH, U_MODEL2,
     U_SCALE, WireAngle, WireCoord, q_rint_f64,
 };
+use crate::server::{FL_ONGROUND, ServerCall};
 use crate::settings::Setting;
 use crate::spawn::c_atof;
 use crate::{HALF, POINT};
@@ -519,7 +519,6 @@ pub(crate) struct ServerMessages {
     pub(crate) signon: Message,
     /// QuakeWorld's own buffers (QW-3.10).
     pub(crate) quake_world: quakeworld::QuakeWorldBuffers,
-    pub(crate) clients: Clients,
     pub(crate) baselines: Vec<Baseline>,
     pub(crate) vis: Vis,
     /// `standard_quake`: not `-rogue` or `-hipnotic` (NET-4.4).
@@ -585,13 +584,12 @@ pub struct PacketSize {
 }
 
 impl ServerMessages {
-    pub(crate) fn new(bsp: &Bsp<'_>, crc: ProgsCrc, max: MaxPlayers, game: qc_progs::Game) -> Self {
+    pub(crate) fn new(bsp: &Bsp<'_>, crc: ProgsCrc, game: qc_progs::Game) -> Self {
         Self {
             datagram: Message::new(NET_MAX_DATAGRAM, Overflow::Fatal),
             reliable_datagram: Message::new(NET_MAX_DATAGRAM, Overflow::Fatal),
             signon: Message::new(NET_SIGNON_SIZE, Overflow::Fatal),
             quake_world: quakeworld::QuakeWorldBuffers::default(),
-            clients: Clients::new(max, game),
             baselines: Vec::new(),
             vis: Vis::new(bsp, game),
             game: GameKind::Standard,
@@ -634,10 +632,6 @@ impl ServerMessages {
         self.datagram = self.message(sizes.datagram, Overflow::Fatal);
         self.reliable_datagram = self.message(sizes.datagram, Overflow::Fatal);
         self.signon = self.message(sizes.signon, Overflow::Fatal);
-        let message = self.message(sizes.msglen, Overflow::Allowed);
-        for slot in self.clients.iter_mut() {
-            slot.message = message.clone();
-        }
     }
 
     /// A client's reliable message at the protocol's size, which may overflow
@@ -667,7 +661,7 @@ impl ServerMessages {
     }
 }
 
-impl SimCall<'_, '_, '_> {
+impl ServerCall<'_, '_, '_> {
     /// Whether edict `e` has a model a client could draw, a `modelindex` and a `model` text:
     /// `SV_WriteEntitiesToClient` sends no other edict but the client's own (NET-3.2).
     pub(crate) fn has_model(&self, e: usize) -> bool {
@@ -678,23 +672,22 @@ impl SimCall<'_, '_, '_> {
     /// The text of a QuakeC string value: a progs string, or an engine string.
     pub(crate) fn string_text(&self, value: i32) -> Vec<u8> {
         if value >= 0 {
-            self.context
-                .progs()
-                .string(value)
-                .map_or_default(<[u8]>::to_vec)
+            self.vm.progs().string(value).map_or_default(<[u8]>::to_vec)
         } else {
-            self.sim.engine_string(value).map_or_default(<[u8]>::to_vec)
+            self.server
+                .engine_string(value)
+                .map_or_default(<[u8]>::to_vec)
         }
     }
 
     /// The joined text of the string parameters from `first` (BUILTIN-7.3); with a
     /// localization loaded, `PF_VarString`'s localized text (RRE-1.9, RRE-1.6).
     fn joined_text(&self, first: u16) -> Vec<u8> {
-        let argc = u16::try_from(self.context.machine_view().argc()).unwrap_or(u16::MAX);
+        let argc = u16::try_from(self.vm.machine_view().argc()).unwrap_or(u16::MAX);
         let parms: Vec<Vec<u8>> = (first..argc)
-            .map(|n| self.string_text(self.context.parm_raw(n)))
+            .map(|n| self.string_text(self.vm.parm_raw(n)))
             .collect();
-        let localization = &self.sim.mock.engine().localization;
+        let localization = &self.server.builtins.engine().localization;
         if localization.is_empty() {
             return parms.concat();
         }
@@ -704,7 +697,7 @@ impl SimCall<'_, '_, '_> {
     /// `WriteString`'s string: localized when a localization is loaded (RRE-1.9, RRE-1.6).
     fn written_text(&self, value: i32) -> Vec<u8> {
         let text = self.string_text(value);
-        let localization = &self.sim.mock.engine().localization;
+        let localization = &self.server.builtins.engine().localization;
         if localization.is_empty() {
             return text;
         }
@@ -719,8 +712,8 @@ impl SimCall<'_, '_, '_> {
         }
         let text = String::from_utf8_lossy(name).into_owned();
         let index = self
-            .sim
-            .mock
+            .server
+            .builtins
             .engine()
             .precache_index(Precache::Model, &text)
             .and_then(|i| i32::try_from(i).ok());
@@ -729,7 +722,7 @@ impl SimCall<'_, '_, '_> {
             None => match self.game() {
                 Game::Hexen2 => Ok(self.hexen2_model_not_precached(name)),
                 Game::Quake | Game::QuakeWorld => {
-                    Err(self.context.run_error(qc_vm::ErrorKind::Builtin {
+                    Err(self.vm.run_error(qc_vm::ErrorKind::Builtin {
                         message: format!("SV_ModelIndex: model {text} not precached"),
                     }))
                 }
@@ -746,7 +739,7 @@ impl SimCall<'_, '_, '_> {
     }
 
     fn maxclients(&self) -> usize {
-        self.sim.messages.clients.max().get()
+        self.server.clients.max().get()
     }
 
     /// Whether edict number `n` is a client slot, 1 to `maxclients`.
@@ -766,7 +759,7 @@ impl SimCall<'_, '_, '_> {
     /// `SV_BroadcastPrintf`: `svc_print` and `text` to every active, spawned client
     /// (BUILTIN-11.1, NET-7.6).
     pub(crate) fn broadcast_print(&mut self, text: &[u8]) {
-        for client in self.sim.messages.clients.iter_mut() {
+        for client in self.server.clients.iter_mut() {
             if client.is_active() && client.is_spawned() {
                 client.message.write_byte(SVC_PRINT);
                 client.message.write_string(text);
@@ -777,13 +770,13 @@ impl SimCall<'_, '_, '_> {
     /// `sprint` and `centerprint`: `svc` and the joined text from PARM1 to the client slot
     /// PARM0 names, when it is one (BUILTIN-11.2).
     pub(crate) fn mirror_client_print(&mut self, svc: i32) {
-        let value = self.context.parm_raw(PARM0);
+        let value = self.vm.parm_raw(PARM0);
         let n = self.edict_of(value);
         if !self.is_client_slot(n) {
             return;
         }
         let text = self.joined_text(1);
-        if let Some(client) = self.sim.messages.clients.of_edict_mut(n) {
+        if let Some(client) = self.server.clients.of_edict_mut(n) {
             client.message.write_byte(svc);
             client.message.write_string(&text);
             if svc == SVC_CENTERPRINT {
@@ -802,16 +795,16 @@ impl SimCall<'_, '_, '_> {
     /// The host error `NUM_FOR_EDICT: bad pointer` for an entity outside the edicts in use
     /// (RRE-2.4).
     pub(crate) fn local_sound(&mut self) -> Result<(), RunError> {
-        let n = self.num_for_edict(self.context.parm_raw(PARM0))?;
-        let sample = self.string_text(self.context.parm_raw(PARM1));
+        let n = self.num_for_edict(self.vm.parm_raw(PARM0))?;
+        let sample = self.string_text(self.vm.parm_raw(PARM1));
         if !self.is_client_slot(n) {
             // "tried to localsound to a non-client"
             return Ok(());
         }
         let name = String::from_utf8_lossy(&sample).into_owned();
         let Some(index) = self
-            .sim
-            .mock
+            .server
+            .builtins
             .engine()
             .precache_index(Precache::Sound, &name)
             .filter(|&i| i >= 1)
@@ -821,11 +814,11 @@ impl SimCall<'_, '_, '_> {
         };
         // PROTOCOL_NETQUAKE has no SND_LARGESOUND (NET-6.7).
         let large = index > usize::from(u8::MAX);
-        if large && self.sim.messages.protocol.is_netquake() {
+        if large && self.server.messages.protocol.is_netquake() {
             return Ok(());
         }
         let index = i32::try_from(index).unwrap_or(0);
-        let Some(client) = self.sim.messages.clients.of_edict_mut(n) else {
+        let Some(client) = self.server.clients.of_edict_mut(n) else {
             return Ok(());
         };
         let message = &mut client.message;
@@ -847,13 +840,13 @@ impl SimCall<'_, '_, '_> {
     /// truncated as C's `/` is, with no check that it falls on an edict; a number below 0 or at
     /// or past `num_edicts` is the host error `NUM_FOR_EDICT: bad pointer`.
     fn num_for_edict(&self, value: i32) -> Result<usize, RunError> {
-        let edicts = self.context.machine_view().edicts();
+        let edicts = self.vm.machine_view().edicts();
         value
             .checked_div(edicts.layout().edict_size())
             .and_then(|n| usize::try_from(n).ok())
             .filter(|&n| n < edicts.num_edicts())
             .ok_or_else(|| {
-                self.context.run_error(qc_vm::ErrorKind::Host {
+                self.vm.run_error(qc_vm::ErrorKind::Host {
                     message: "NUM_FOR_EDICT: bad pointer".to_owned(),
                 })
             })
@@ -861,10 +854,10 @@ impl SimCall<'_, '_, '_> {
 
     /// `stuffcmd`: `svc_stufftext` and PARM1 to the client (BUILTIN-11.4).
     pub(crate) fn mirror_stuffcmd(&mut self) {
-        let value = self.context.parm_raw(PARM0);
+        let value = self.vm.parm_raw(PARM0);
         let n = self.edict_of(value);
-        let text = self.string_text(self.context.parm_raw(PARM1));
-        if let Some(client) = self.sim.messages.clients.of_edict_mut(n) {
+        let text = self.string_text(self.vm.parm_raw(PARM1));
+        if let Some(client) = self.server.clients.of_edict_mut(n) {
             client.message.write_byte(SVC_STUFFTEXT);
             client.message.write_string(&text);
             client.stuff_bot(&text);
@@ -874,15 +867,15 @@ impl SimCall<'_, '_, '_> {
     /// `sound`'s bytes to the unreliable datagram (BUILTIN-12.3), once the mock has
     /// accepted the call.
     pub(crate) fn mirror_sound(&mut self) {
-        let ent = self.edict_of(self.context.parm_raw(PARM0));
-        let channel = float_to_int(self.context.parm_float(PARM1));
-        let sample = self.string_text(self.context.parm_raw(PARM2));
-        let volume = float_to_int(self.context.parm_float(PARM3) * VOLUME_SCALE);
-        let attenuation = self.context.parm_float(PARM4);
+        let ent = self.edict_of(self.vm.parm_raw(PARM0));
+        let channel = float_to_int(self.vm.parm_float(PARM1));
+        let sample = self.string_text(self.vm.parm_raw(PARM2));
+        let volume = float_to_int(self.vm.parm_float(PARM3) * VOLUME_SCALE);
+        let attenuation = self.vm.parm_float(PARM4);
         let name = String::from_utf8_lossy(&sample).into_owned();
         let Some(sound_num) = self
-            .sim
-            .mock
+            .server
+            .builtins
             .engine()
             .precache_index(Precache::Sound, &name)
             .filter(|&i| i >= 1)
@@ -904,7 +897,7 @@ impl SimCall<'_, '_, '_> {
         }
         let number = i32::try_from(ent).unwrap_or(0);
         // NET-6.7: FitzQuake's large entity and sound, which 15 does not send at all.
-        let netquake = self.sim.messages.protocol.is_netquake();
+        let netquake = self.server.messages.protocol.is_netquake();
         if number >= LARGE_SOUND_ENTITY {
             if netquake {
                 return;
@@ -917,7 +910,7 @@ impl SimCall<'_, '_, '_> {
             }
             field_mask |= SND_LARGESOUND;
         }
-        let datagram = &mut self.sim.messages.datagram;
+        let datagram = &mut self.server.messages.datagram;
         datagram.write_byte(SVC_SOUND);
         datagram.write_byte(field_mask);
         if field_mask & SND_VOLUME != 0 {
@@ -944,14 +937,14 @@ impl SimCall<'_, '_, '_> {
 
     /// `ambientsound`'s bytes to the signon buffer (BUILTIN-12.4).
     pub(crate) fn mirror_ambientsound(&mut self) {
-        let pos = self.context.parm_vector(PARM0);
-        let sample = self.string_text(self.context.parm_raw(PARM1));
-        let vol = self.context.parm_float(PARM2);
-        let atten = self.context.parm_float(PARM3);
+        let pos = self.vm.parm_vector(PARM0);
+        let sample = self.string_text(self.vm.parm_raw(PARM1));
+        let vol = self.vm.parm_float(PARM2);
+        let atten = self.vm.parm_float(PARM3);
         let name = String::from_utf8_lossy(&sample).into_owned();
         let Some(sound_num) = self
-            .sim
-            .mock
+            .server
+            .builtins
             .engine()
             .precache_index(Precache::Sound, &name)
             .and_then(|i| i32::try_from(i).ok())
@@ -960,10 +953,10 @@ impl SimCall<'_, '_, '_> {
         };
         // NET-6.5: a sound past 255 is `svc_spawnstaticsound2`'s, which 15 does not send.
         let large = sound_num > i32::from(u8::MAX);
-        if large && self.sim.messages.protocol.is_netquake() {
+        if large && self.server.messages.protocol.is_netquake() {
             return;
         }
-        let signon = &mut self.sim.messages.signon;
+        let signon = &mut self.server.messages.signon;
         signon.write_byte(if large {
             SVC_SPAWNSTATICSOUND2
         } else {
@@ -983,11 +976,11 @@ impl SimCall<'_, '_, '_> {
 
     /// `particle`'s bytes to the unreliable datagram (BUILTIN-12.5).
     pub(crate) fn mirror_particle(&mut self) {
-        let org = self.context.parm_vector(PARM0);
-        let dir = self.context.parm_vector(PARM1);
-        let color = float_to_int(self.context.parm_float(PARM2));
-        let count = float_to_int(self.context.parm_float(PARM3));
-        let datagram = &mut self.sim.messages.datagram;
+        let org = self.vm.parm_vector(PARM0);
+        let dir = self.vm.parm_vector(PARM1);
+        let color = float_to_int(self.vm.parm_float(PARM2));
+        let count = float_to_int(self.vm.parm_float(PARM3));
+        let datagram = &mut self.server.messages.datagram;
         datagram.write_byte(SVC_PARTICLE);
         for c in org {
             datagram.write_coord(c);
@@ -1004,12 +997,12 @@ impl SimCall<'_, '_, '_> {
     /// `lightstyle`'s bytes to every active or spawned client while the server is active
     /// (BUILTIN-12.7).
     pub(crate) fn mirror_lightstyle(&mut self) {
-        if !self.sim.mock.engine().server_active {
+        if !self.server.builtins.engine().server_active {
             return;
         }
-        let style = float_to_int(self.context.parm_float(PARM0));
-        let value = self.string_text(self.context.parm_raw(PARM1));
-        for client in self.sim.messages.clients.iter_mut() {
+        let style = float_to_int(self.vm.parm_float(PARM0));
+        let value = self.string_text(self.vm.parm_raw(PARM1));
+        for client in self.server.clients.iter_mut() {
             if client.is_active() || client.is_spawned() {
                 client.message.write_byte(SVC_LIGHTSTYLE);
                 client.message.write_byte(style);
@@ -1021,11 +1014,11 @@ impl SimCall<'_, '_, '_> {
     /// `makestatic`'s bytes to the signon buffer (BUILTIN-12.8), read from the edict before
     /// the mock frees it; none for a static QuakeSpasm does not send (NET-6.5).
     pub(crate) fn static_bytes(&mut self) -> Result<Vec<u8>, RunError> {
-        let ent = self.edict_of(self.context.parm_raw(PARM0));
+        let ent = self.edict_of(self.vm.parm_raw(PARM0));
         let model = self.string_text(self.entity_raw(ent, "model"));
         let modelindex = self.model_index(&model)?;
         let frame = float_to_int(self.float(ent, "frame"));
-        let messages = &self.sim.messages;
+        let messages = &self.server.messages;
         let protocol = messages.protocol;
         let alpha = messages.alpha(ent);
         let mut bits = 0;
@@ -1098,22 +1091,23 @@ impl SimCall<'_, '_, '_> {
     /// field, `pr_alpha_supported`; else the byte the edict holds (NET-6.8).
     fn alpha_of(&mut self, ent: usize) -> EntAlpha {
         if let Some(value) = self.progs_field(ent, "alpha") {
-            self.sim
+            self.server
                 .messages
                 .set_alpha(ent, EntAlpha::encode(value.as_f32()));
         }
-        self.sim.messages.alpha(ent)
+        self.server.messages.alpha(ent)
     }
 
     /// The buffer a `Write*` builtin's PARM0 names (BUILTIN-13.1), `None` for an edict that is
     /// no client slot.
     fn write_dest(&mut self) -> Option<&mut Message> {
-        let to = float_to_int(self.context.parm_float(PARM0));
+        let to = float_to_int(self.vm.parm_float(PARM0));
         let msg_entity = self.edict_of(self.global("msg_entity").as_i32());
-        let messages = &mut self.sim.messages;
+        let messages = &mut self.server.messages;
         match to {
             0 => Some(&mut messages.datagram),
-            1 => messages
+            1 => self
+                .server
                 .clients
                 .of_edict_mut(msg_entity)
                 .map(|client| &mut client.message),
@@ -1125,8 +1119,8 @@ impl SimCall<'_, '_, '_> {
 
     /// A `Write*` builtin's bytes (BUILTIN-13.2), `number` its builtin number.
     pub(crate) fn mirror_write(&mut self, number: u32) {
-        let value = self.context.parm_float(PARM1);
-        let raw = self.context.parm_raw(PARM1);
+        let value = self.vm.parm_float(PARM1);
+        let raw = self.vm.parm_raw(PARM1);
         let text = (number == WRITE_STRING).then(|| self.written_text(raw));
         let entity =
             (number == WRITE_ENTITY).then(|| i32::try_from(self.edict_of(raw)).unwrap_or(0));
@@ -1150,21 +1144,15 @@ impl SimCall<'_, '_, '_> {
     /// `SV_CreateBaseline` (NET-2.1): every edict in use that is a client slot or has a
     /// model, into the signon buffer.
     pub(crate) fn create_baselines(&mut self) -> Result<(), RunError> {
-        let count = self.context.machine_view().edicts().num_edicts();
+        let count = self.vm.machine_view().edicts().num_edicts();
         let mut baselines = vec![Baseline::default(); count];
         for n in 0..count {
-            if self
-                .context
-                .machine_view()
-                .edicts()
-                .is_free(EdictNumber::new(n))
-                != Some(false)
-            {
+            if self.vm.machine_view().edicts().is_free(EdictNumber::new(n)) != Some(false) {
                 continue;
             }
             // NET-2.1, QW-7.3: the slots kept for clients, `svs.maxclients` or `MAX_CLIENTS`.
             let client = self
-                .context
+                .vm
                 .machine_view()
                 .edicts()
                 .is_client(EdictNumber::new(n));
@@ -1190,7 +1178,7 @@ impl SimCall<'_, '_, '_> {
                 let model = self.string_text(self.entity_raw(n, "model"));
                 (0, self.model_index(&model)?)
             };
-            let protocol = self.sim.messages.protocol;
+            let protocol = self.server.messages.protocol;
             // NET-6.4: a client's alpha and scale are the defaults, another's its own.
             let (alpha, scale) = if client {
                 (EntAlpha::DEFAULT, EntScale::DEFAULT)
@@ -1201,7 +1189,7 @@ impl SimCall<'_, '_, '_> {
                     | ProtocolVersion::FitzQuake
                     | ProtocolVersion::Hexen2 => EntScale::DEFAULT,
                 };
-                (self.sim.messages.alpha(n), scale)
+                (self.server.messages.alpha(n), scale)
             };
             let mut baseline = Baseline {
                 origin: self.vector(n, "origin").get(),
@@ -1254,7 +1242,7 @@ impl SimCall<'_, '_, '_> {
             if let Some(slot) = baselines.get_mut(n) {
                 *slot = baseline;
             }
-            let signon = &mut self.sim.messages.signon;
+            let signon = &mut self.server.messages.signon;
             if bits == 0 {
                 signon.write_byte(SVC_SPAWNBASELINE);
                 signon.write_short(i32::try_from(n).unwrap_or(0));
@@ -1278,7 +1266,7 @@ impl SimCall<'_, '_, '_> {
                 signon.write_byte(i32::from(baseline.scale.byte()));
             }
         }
-        self.sim.messages.baselines = baselines;
+        self.server.messages.baselines = baselines;
         Ok(())
     }
 
@@ -1290,8 +1278,8 @@ impl SimCall<'_, '_, '_> {
         len: usize,
     ) -> Result<(), RunError> {
         let appended = self
-            .sim
-            .mock
+            .server
+            .builtins
             .engine_mut()
             .append_quake_world_message(dest, len);
         appended.map_err(|overflow| self.fatal(&overflow.fatal(len)))
@@ -1302,8 +1290,8 @@ impl SimCall<'_, '_, '_> {
     ///
     /// [`MockEngine::cvar_set`]: qc_builtins::mock::MockEngine::cvar_set
     pub(crate) fn cvar_set(&mut self, name: &str, value: &str) -> Result<bool, RunError> {
-        let before = self.sim.mock.engine().buffers.reliable;
-        let set = self.sim.mock.engine_mut().cvar_set(name, value);
+        let before = self.server.builtins.engine().buffers.reliable;
+        let set = self.server.builtins.engine_mut().cvar_set(name, value);
         let existed = set.map_err(|fatal| self.fatal(&fatal))?;
         self.serverinfo_change_quakeworld(name.as_bytes(), value.as_bytes(), before);
         Ok(existed)
@@ -1320,10 +1308,10 @@ impl SimCall<'_, '_, '_> {
         key: &[u8],
         value: &[u8],
     ) -> Result<(), RunError> {
-        let before = self.sim.mock.engine().buffers.reliable;
+        let before = self.server.builtins.engine().buffers.reliable;
         let sent = self
-            .sim
-            .mock
+            .server
+            .builtins
             .engine_mut()
             .send_server_info_change(key, value);
         sent.map_err(|fatal| self.fatal(&fatal))?;
@@ -1333,14 +1321,14 @@ impl SimCall<'_, '_, '_> {
 
     /// The run error of the engine's fatal error `fatal`.
     fn fatal(&self, fatal: &FatalError) -> RunError {
-        self.context.run_error(ErrorKind::Fatal {
+        self.vm.run_error(ErrorKind::Fatal {
             message: fatal.to_string(),
         })
     }
 
     /// `SV_SendServerinfo` (NET-2.2), to client `client`.
     pub(crate) fn send_serverinfo(&mut self, client: ClientId) {
-        let engine = self.sim.mock.engine();
+        let engine = self.server.builtins.engine();
         let cvar = |name: &str| {
             engine
                 .cvars
@@ -1363,7 +1351,7 @@ impl SimCall<'_, '_, '_> {
             NET_GAME_COOP
         };
         let maxclients = i32::try_from(self.maxclients()).unwrap_or(0);
-        let protocol = self.sim.messages.protocol;
+        let protocol = self.server.messages.protocol;
         // NET-6.1: "only send the first 256 model and sound precaches if protocol is 15".
         let sent = if protocol.is_netquake() {
             usize::from(u8::MAX)
@@ -1386,10 +1374,10 @@ impl SimCall<'_, '_, '_> {
             .take(sent)
             .map(|s| s.as_bytes().to_vec())
             .collect();
-        let crc = self.sim.messages.crc.file;
+        let crc = self.server.messages.crc.file;
         // H2-13.5: Hexen II's level name, CD track and MIDI name.
         let (version, message_text, track, midi) = if hexen2 {
-            let music = &self.sim.messages.hexen2.music;
+            let music = &self.server.messages.hexen2.music;
             (
                 hexen2::H2_ENGINE_VERSION,
                 self.hexen2_level_name(),
@@ -1404,7 +1392,7 @@ impl SimCall<'_, '_, '_> {
                 None,
             )
         };
-        let Some(slot) = self.sim.messages.clients.get_mut(client) else {
+        let Some(slot) = self.server.clients.get_mut(client) else {
             return;
         };
         let message = &mut slot.message;
@@ -1452,8 +1440,8 @@ impl SimCall<'_, '_, '_> {
 
     /// `Host_PreSpawn_f` (NET-2.3).
     pub(crate) fn prespawn(&mut self, client: ClientId) {
-        let signon = self.sim.messages.signon.bytes().to_vec();
-        let Some(slot) = self.sim.messages.clients.get_mut(client) else {
+        let signon = self.server.messages.signon.bytes().to_vec();
+        let Some(slot) = self.server.clients.get_mut(client) else {
             return;
         };
         slot.message.write_bytes(&signon);
@@ -1465,7 +1453,7 @@ impl SimCall<'_, '_, '_> {
     /// A signon stage's message sent, as `SV_SendClientMessages` sends it at the end of the
     /// stage's frame when `sendsignon` is set (NET-1.6).
     pub(crate) fn flush_signon(&mut self, client: ClientId) {
-        let Some(slot) = self.sim.messages.clients.get_mut(client) else {
+        let Some(slot) = self.server.clients.get_mut(client) else {
             return;
         };
         if slot.sendsignon && !slot.message.is_empty() {
@@ -1477,7 +1465,7 @@ impl SimCall<'_, '_, '_> {
     /// `SZ_Clear (&host_client->message)`, where Hexen II's `Host_Spawn_f` makes it, before the
     /// entrance script (H2-29.4).
     pub(crate) fn clear_client_message(&mut self, client: ClientId) {
-        if let Some(slot) = self.sim.messages.clients.get_mut(client) {
+        if let Some(slot) = self.server.clients.get_mut(client) {
             slot.message.clear();
         }
     }
@@ -1487,8 +1475,8 @@ impl SimCall<'_, '_, '_> {
         let time = double_to_float(self.clock());
         let styles: Vec<Vec<u8>> = (0..MAX_LIGHTSTYLES)
             .map(|i| {
-                self.sim
-                    .mock
+                self.server
+                    .builtins
                     .engine()
                     .lightstyles
                     .get(i)
@@ -1517,8 +1505,7 @@ impl SimCall<'_, '_, '_> {
         // NET-7.5: every slot's name, frags and colours, the slot's own among them.
         // H2-13.6: and Hexen II's class, after the name.
         let scores: Vec<(Vec<u8>, Option<f32>, i32, i32)> = self
-            .sim
-            .messages
+            .server
             .clients
             .iter()
             .map(|(_, slot)| {
@@ -1531,7 +1518,7 @@ impl SimCall<'_, '_, '_> {
             })
             .collect();
         {
-            let Some(slot) = self.sim.messages.clients.get_mut(client) else {
+            let Some(slot) = self.server.clients.get_mut(client) else {
                 return Ok(());
             };
             let message = &mut slot.message;
@@ -1576,10 +1563,10 @@ impl SimCall<'_, '_, '_> {
             message.write_angle(angles[1]);
             message.write_angle(0.0);
         }
-        let msglen = self.sim.messages.sizes().msglen;
-        let mut data = self.sim.messages.message(msglen, Overflow::Allowed);
+        let msglen = self.server.messages.sizes().msglen;
+        let mut data = self.server.messages.message(msglen, Overflow::Allowed);
         self.write_clientdata(client.edict(), &mut data, Inventory::InMessage)?;
-        let Some(slot) = self.sim.messages.clients.get_mut(client) else {
+        let Some(slot) = self.server.clients.get_mut(client) else {
             return Ok(());
         };
         slot.message.write_bytes(data.bytes());
@@ -1593,7 +1580,7 @@ impl SimCall<'_, '_, '_> {
     /// local client answered each stage at once, so the datagrams start with the next
     /// frame.
     pub(crate) fn begin(&mut self, client: ClientId) {
-        let Some(slot) = self.sim.messages.clients.get_mut(client) else {
+        let Some(slot) = self.server.clients.get_mut(client) else {
             return;
         };
         if let Some(flags) = slot.quake_mut() {
@@ -1612,14 +1599,14 @@ impl SimCall<'_, '_, '_> {
     /// muzzle flashes cleared.
     pub(crate) fn send_client_messages(&mut self) -> Result<(), RunError> {
         self.update_to_reliable_messages();
-        for id in self.sim.messages.clients.max().ids() {
-            let Some(slot) = self.sim.messages.clients.get(id) else {
+        for id in self.server.clients.max().ids() {
+            let Some(slot) = self.server.clients.get(id) else {
                 continue;
             };
             if !slot.is_active() {
                 continue;
             }
-            let is_listening = self.sim.messages.listeners == Listeners::Here;
+            let is_listening = self.server.messages.listeners == Listeners::Here;
             let is_sent = slot.kind == SlotKind::Local && is_listening;
             let is_driven = slot.is_spawned()
                 && match slot.kind {
@@ -1632,7 +1619,7 @@ impl SimCall<'_, '_, '_> {
             if slot.is_spawned() && is_sent {
                 let datagram = self.client_datagram(id)?;
                 let time = double_to_float(self.clock());
-                if let Some(slot) = self.sim.messages.clients.get_mut(id) {
+                if let Some(slot) = self.server.clients.get_mut(id) {
                     slot.send_packet(datagram);
                     slot.last_time = time;
                 }
@@ -1643,7 +1630,7 @@ impl SimCall<'_, '_, '_> {
                 self.set_angles(id.edict(), "v_angle", angles);
                 self.set_float(id.edict(), "fixangle", 0.0);
             }
-            let Some(slot) = self.sim.messages.clients.get_mut(id) else {
+            let Some(slot) = self.server.clients.get_mut(id) else {
                 continue;
             };
             if slot.is_spawned() || slot.sendsignon {
@@ -1659,7 +1646,7 @@ impl SimCall<'_, '_, '_> {
             }
         }
         // SV_CleanupEnts.
-        let count = self.context.machine_view().edicts().num_edicts();
+        let count = self.vm.machine_view().edicts().num_edicts();
         // `ent->v.effects = (int)ent->v.effects & ~EF_MUZZLEFLASH` for every edict: a
         // fractional `effects` is truncated whether or not the flash is set.
         for n in 1..count {
@@ -1676,10 +1663,10 @@ impl SimCall<'_, '_, '_> {
     /// `svc_updatefrags` to every active client, then the reliable datagram goes to every
     /// active client and is cleared.
     pub(crate) fn update_to_reliable_messages(&mut self) {
-        for id in self.sim.messages.clients.max().ids() {
+        for id in self.server.clients.max().ids() {
             let value = self.float(id.edict(), "frags");
             let frags = float_to_int(value);
-            let clients = &mut self.sim.messages.clients;
+            let clients = &mut self.server.clients;
             // `host_client->old_frags != host_client->edict->v.frags`: the int compared as a
             // float, so a fractional count is sent again each frame.
             #[expect(
@@ -1701,8 +1688,8 @@ impl SimCall<'_, '_, '_> {
                 slot.old_frags = frags;
             }
         }
-        let reliable = self.sim.messages.reliable_datagram.take();
-        for client in self.sim.messages.clients.iter_mut() {
+        let reliable = self.server.messages.reliable_datagram.take();
+        for client in self.server.clients.iter_mut() {
             if client.is_active() {
                 client.message.write_bytes(&reliable);
             }
@@ -1713,8 +1700,8 @@ impl SimCall<'_, '_, '_> {
     /// Hexen II's server prepares as its own (H2-13.10).
     fn client_datagram(&mut self, id: ClientId) -> Result<Vec<u8>, RunError> {
         let client = id.edict();
-        let datagram = self.sim.messages.sizes().datagram;
-        let mut msg = self.sim.messages.message(datagram, Overflow::Fatal);
+        let datagram = self.server.messages.sizes().datagram;
+        let mut msg = self.server.messages.message(datagram, Overflow::Fatal);
         msg.write_byte(SVC_TIME);
         msg.write_float(double_to_float(self.clock()));
         self.write_clientdata(client, &mut msg, Inventory::ClientMessage)?;
@@ -1731,15 +1718,14 @@ impl SimCall<'_, '_, '_> {
             size: i32::try_from(msg.len()).unwrap_or(i32::MAX),
             max: i32::try_from(msg.max()).unwrap_or(i32::MAX),
         };
-        self.sim.messages.counts.packets.push(size);
-        let datagram = &self.sim.messages.datagram;
+        self.server.messages.counts.packets.push(size);
+        let datagram = &self.server.messages.datagram;
         if msg.len().saturating_add(datagram.len()) < msg.max() {
             msg.write_bytes(datagram.bytes());
         }
         // H2-13.17: then Hexen II's own datagram, if there is room, which is emptied.
         if let Some(hexen2) =
-            self.sim
-                .messages
+            self.server
                 .clients
                 .get_mut(id)
                 .and_then(|slot| match slot.lifecycle_mut() {
@@ -1764,8 +1750,8 @@ impl SimCall<'_, '_, '_> {
     )]
     fn write_entities(&mut self, client: usize, msg: &mut Message) {
         let eye = self.vector(client, "origin") + self.vector(client, "view_ofs");
-        let pvs = self.sim.messages.vis.fat_pvs(eye);
-        let count = self.context.machine_view().edicts().num_edicts();
+        let pvs = self.server.messages.vis.fat_pvs(eye);
+        let count = self.vm.machine_view().edicts().num_edicts();
         let protocol = msg.protocol();
         let slack = if protocol.is_netquake() {
             NET_PACKET_SLACK
@@ -1783,7 +1769,7 @@ impl SimCall<'_, '_, '_> {
                 {
                     continue;
                 }
-                let visible = self.sim.collision.leafs_of(e).iter().any(|&leaf| {
+                let visible = self.server.collision.leafs_of(e).iter().any(|&leaf| {
                     usize::try_from(leaf).ok().is_some_and(|leaf| {
                         pvs.get(leaf >> BYTE_SHIFT)
                             .is_some_and(|byte| byte & (1 << (leaf & BIT_MASK)) != 0)
@@ -1797,7 +1783,7 @@ impl SimCall<'_, '_, '_> {
                 return;
             }
             let baseline = self
-                .sim
+                .server
                 .messages
                 .baselines
                 .get(e)
@@ -1868,7 +1854,7 @@ impl SimCall<'_, '_, '_> {
                 if bits & U_MODEL != 0 && modelindex & HIGH_BYTE != 0 {
                     bits |= U_MODEL2;
                 }
-                if self.sim.messages.send_interval(e) == ThinkInterval::Sent {
+                if self.server.messages.send_interval(e) == ThinkInterval::Sent {
                     bits |= U_LERPFINISH;
                 }
                 if bits >= THIRD_BYTE {
@@ -1981,7 +1967,7 @@ impl SimCall<'_, '_, '_> {
                 msg.write_angle(angle);
             }
             let protocol = msg.protocol();
-            if let Some(client) = self.sim.messages.clients.of_edict_mut(ent) {
+            if let Some(client) = self.server.clients.of_edict_mut(ent) {
                 client.set_angle = Some(angles.map(|a| protocol.wire_angle(a)));
             }
             self.set_float(ent, "fixangle", 0.0);
@@ -2056,7 +2042,7 @@ impl SimCall<'_, '_, '_> {
             (SU_CELLS2, "ammo_cells"),
         ]
         .map(|(bit, field)| (bit, float_to_int(self.float(ent, field))));
-        let alpha = self.sim.messages.alpha(ent);
+        let alpha = self.server.messages.alpha(ent);
         // NET-6.6: FitzQuake's high bytes and the weapon's alpha.
         if !msg.protocol().is_netquake() {
             if bits & SU_WEAPON != 0 && weaponmodel & HIGH_BYTE != 0 {
@@ -2123,7 +2109,7 @@ impl SimCall<'_, '_, '_> {
             msg.write_byte(float_to_int(self.float(ent, field)));
         }
         let weapon = float_to_int(self.float(ent, "weapon"));
-        if self.sim.messages.game == GameKind::Standard {
+        if self.server.messages.game == GameKind::Standard {
             msg.write_byte(weapon);
         } else if let Some(bit) = (0..ITEM_BITS).find(|&i| weapon & (1 << i) != 0) {
             msg.write_byte(bit);

@@ -113,7 +113,7 @@ fn a_bad_addip_leaves_a_free_entry() {
         console_lines(&mut world, &progs, "listip"),
         ["Filter list:", "  1.  2.  3.  4"]
     );
-    world.builtins.quakeworld.filters = IpFilters(vec![
+    world.server.quakeworld.filters = IpFilters(vec![
         IpFilter {
             mask: [255; 4],
             compare: [1; 4]
@@ -124,9 +124,9 @@ fn a_bad_addip_leaves_a_free_entry() {
         console_lines(&mut world, &progs, "addip 5.6.7.8"),
         ["IP filter list is full"]
     );
-    world.builtins.quakeworld.filters.0[3].compare = FREE;
+    world.server.quakeworld.filters.0[3].compare = FREE;
     assert!(console_lines(&mut world, &progs, "addip 5.6.7.8").is_empty());
-    assert_eq!(world.builtins.quakeworld.filters.0[3].compare, [5, 6, 7, 8]);
+    assert_eq!(world.server.quakeworld.filters.0[3].compare, [5, 6, 7, 8]);
 }
 
 // spec QW-23.3: with `filterban` 1 a packet from an address listed is answered

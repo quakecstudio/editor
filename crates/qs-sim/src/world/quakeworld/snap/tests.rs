@@ -60,8 +60,7 @@ fn printed(world: &mut World) -> Vec<String> {
 
 fn state(world: &World, id: ClientId) -> &QuakeWorldClient {
     world
-        .builtins
-        .messages
+        .server
         .clients
         .get(id)
         .and_then(ClientSlot::quake_world)
@@ -217,7 +216,12 @@ fn an_upload_is_written_to_the_file_snap_named() {
     );
 
     // spec QW-18.3: `Con_DPrintf ("UPLOAD: %d received\n", size)` with `developer` set
-    world.builtins.mock.engine_mut().cvars.set("developer", "1");
+    world
+        .server
+        .builtins
+        .engine_mut()
+        .cvars
+        .set("developer", "1");
     drop(printed(&mut world));
     world
         .execute_client_message(&progs, first(), &upload(&[7, 7], 100))
@@ -313,7 +317,7 @@ fn a_client_may_refuse_a_snap() {
 
 /// What the first client's console forwarded to the server since the last call.
 fn forwarded(world: &mut World) -> Vec<Vec<u8>> {
-    let slot = world.builtins.messages.clients.get_mut(first()).unwrap();
+    let slot = world.server.clients.get_mut(first()).unwrap();
     core::mem::take(&mut slot.commands)
 }
 

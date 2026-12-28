@@ -16,15 +16,15 @@ use qc_vm::{ErrorKind, RunError};
 use qs_units::{Axis, Vec3};
 
 use super::{MoveType, test_entity_position};
-use crate::builtins::{FL_ONGROUND, SimCall};
+use crate::server::{FL_ONGROUND, ServerCall};
 use qs_bytes::crc::crc_block;
 
 use qs_bsp::MapChecksums;
 
-use crate::builtins::ModelFiles;
 use crate::clients::connection::{Datagram, NetAdr};
 use crate::messages::Redirect;
 use crate::pmove::{MoveVars, PmoveGlobals};
+use crate::server::ModelFiles;
 use crate::settings::Setting;
 use crate::world::WorldError;
 use crate::world::quakeworld::operator::GameDir;
@@ -139,11 +139,11 @@ impl QuakeWorldServer {
     }
 }
 
-impl SimCall<'_, '_, '_> {
+impl ServerCall<'_, '_, '_> {
     /// `SV_SetMoveVars` (QW-7.3): the movement settings, read once when the level spawns,
     /// `entgravity` 1.
     pub(crate) fn set_move_vars(&mut self) {
-        self.sim.quakeworld.movevars = MoveVars {
+        self.server.quakeworld.movevars = MoveVars {
             gravity: self.setting(Setting::Gravity),
             stopspeed: self.setting(Setting::StopSpeed),
             maxspeed: self.setting(Setting::MaxSpeed),
@@ -160,8 +160,8 @@ impl SimCall<'_, '_, '_> {
     /// QuakeWorld's `SV_Physics` (QW-5.2, QW-5.3): nothing until `sv_mintic` has passed since
     /// the last run, then `StartFrame` and every edict but the clients', in order.
     pub(crate) fn physics_quakeworld(&mut self) -> Result<(), RunError> {
-        let realtime = self.sim.quakeworld.realtime;
-        let mut frametime = realtime - self.sim.quakeworld.old_time;
+        let realtime = self.server.quakeworld.realtime;
+        let mut frametime = realtime - self.server.quakeworld.old_time;
         if frametime < f64::from(self.setting(Setting::MinTic)) {
             return Ok(());
         }
@@ -169,14 +169,14 @@ impl SimCall<'_, '_, '_> {
         if frametime > maxtic {
             frametime = maxtic;
         }
-        self.sim.quakeworld.old_time = realtime;
+        self.server.quakeworld.old_time = realtime;
         self.set_global("frametime", Slot::from_f32(double_to_float(frametime)));
         self.prog_start_frame()?;
         let mut n = 0;
-        while n < self.context.machine_view().edicts().num_edicts() {
+        while n < self.vm.machine_view().edicts().num_edicts() {
             if !self.is_free(n) {
                 if self.global("force_retouch").as_f32() != 0.0 {
-                    self.link(n, true)?;
+                    self.link_and_touch(n)?;
                 }
                 // "clients are run directly from packets"
                 if n == 0 || n > QW_LIMIT_MAX_CLIENTS {
@@ -205,7 +205,7 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_RunEntity` (QW-5.4): an entity runs once for each `realtime`.
     fn run_entity(&mut self, ent: usize, frametime: f64) -> Result<(), RunError> {
-        let now = double_to_float(self.sim.quakeworld.realtime);
+        let now = double_to_float(self.server.quakeworld.realtime);
         #[expect(
             clippy::float_cmp,
             reason = "spec QW-5.4: id compares lastruntime == (float)realtime"
@@ -230,7 +230,7 @@ impl SimCall<'_, '_, '_> {
             | MoveType::Swim
             | MoveType::Other(_)) => {
                 let value = float_to_int(other.to_float());
-                Err(self.context.run_error(ErrorKind::Fatal {
+                Err(self.vm.run_error(ErrorKind::Fatal {
                     message: format!("SV_Physics: bad movetype {value}"),
                 }))
             }
@@ -313,10 +313,10 @@ impl SimCall<'_, '_, '_> {
         let maxs = self.vector(pusher, "absmax") + step;
         let pushorig = self.vector(pusher, "origin");
         self.set_vector(pusher, "origin", pushorig + step);
-        self.link(pusher, false)?;
+        self.link(pusher)?;
         let mut moved: Vec<(usize, Vec3)> = Vec::new();
         let mut check = 1;
-        while check < self.context.machine_view().edicts().num_edicts() {
+        while check < self.vm.machine_view().edicts().num_edicts() {
             let n = check;
             check = check.saturating_add(1);
             if self.is_free(n)
@@ -350,7 +350,7 @@ impl SimCall<'_, '_, '_> {
             self.set_vector(n, "origin", from + step);
             if !self.stuck(n)? {
                 // "pushed ok"
-                self.link(n, false)?;
+                self.link(n)?;
                 continue;
             }
             // "if it is ok to leave in the old position, do it"
@@ -364,7 +364,7 @@ impl SimCall<'_, '_, '_> {
             #[expect(clippy::float_cmp, reason = "spec QW-6.4: id tests mins[0] == maxs[0]")]
             let flat = mins_n.x() == maxs_n.x();
             if flat {
-                self.link(n, false)?;
+                self.link(n)?;
                 continue;
             }
             if !self.solid(n).clips() {
@@ -372,11 +372,11 @@ impl SimCall<'_, '_, '_> {
                 let corpse = Vec3::new(0.0, 0.0, mins_n.z());
                 self.set_vector(n, "mins", corpse);
                 self.set_vector(n, "maxs", corpse);
-                self.link(n, false)?;
+                self.link(n)?;
                 continue;
             }
             self.set_vector(pusher, "origin", pushorig);
-            self.link(pusher, false)?;
+            self.link(pusher)?;
             let blocked = self.function(pusher, "blocked");
             if blocked != 0 {
                 let (p, o) = (self.value_of(pusher), self.value_of(n));
@@ -386,7 +386,7 @@ impl SimCall<'_, '_, '_> {
             }
             for (m, from) in moved {
                 self.set_vector(m, "origin", from);
-                self.link(m, false)?;
+                self.link(m)?;
             }
             return Ok(false);
         }

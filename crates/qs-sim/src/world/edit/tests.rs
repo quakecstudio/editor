@@ -279,7 +279,7 @@ fn a_spawn_in_play_precaches_as_the_map_did() {
     let mut run = precaching();
     let progs_bytes = run.progs.clone();
     let progs = Progs::read(&progs_bytes).unwrap();
-    let engine = run.world.builtins.mock.engine();
+    let engine = run.world.server.builtins.engine();
     assert!(
         engine
             .model_precache
@@ -302,7 +302,7 @@ fn a_spawn_in_play_precaches_as_the_map_did() {
             run.world.spawn_entity(&progs, &pairs),
             Err(EditError::NotPrecached(name.to_owned()))
         );
-        let engine = run.world.builtins.mock.engine();
+        let engine = run.world.server.builtins.engine();
         assert_eq!(engine.model_precache, lists.0);
         assert_eq!(engine.sound_precache, lists.1);
         let freed = usize::try_from(edicts).unwrap();

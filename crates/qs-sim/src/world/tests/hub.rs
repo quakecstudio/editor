@@ -228,7 +228,7 @@ fn hexen2_level_state_restores_a_level() {
         .unwrap();
     assert_eq!(next.world.float(FIRST, "health"), health);
     assert_eq!(next.world.time(), f64::from(state.time));
-    assert!(next.world.builtins.paused);
+    assert!(next.world.server.paused);
     assert_eq!(float_global(&next, "serverflags"), 4.0);
     assert_eq!(string_global(&next, "startspot"), b"spot");
     assert_eq!(next.world.float(FIRST, "stats_restored"), 0.0);
@@ -250,7 +250,7 @@ fn hexen2_level_state_restores_edicts() {
         .restore_level(&progs(&bytes), &state, RestoreMode::Loadgame)
         .unwrap();
     assert_eq!(next.world.time(), f64::from(state.time));
-    assert!(!next.world.builtins.paused);
+    assert!(!next.world.server.paused);
     assert_eq!(next.world.float(MARKS, "stats_restored"), 1.0);
     assert_eq!(next.world.float(MARKS, "modelindex"), 1.0);
     // The ghost was not saved: the next level's first thing stays.
@@ -278,14 +278,14 @@ fn hexen2_level_state_restores_edicts() {
         .restore_level(&progs(&bytes), &state, RestoreMode::Restart)
         .unwrap();
     assert_eq!(float_global(&restart, "serverflags"), 4.0);
-    assert!(!restart.world.builtins.paused);
+    assert!(!restart.world.server.paused);
 }
 
 /// `first` left for another level of its unit with `changelevel2`, as the progs ask: the
 /// level and its clients kept in the hub.
 fn leave_unit(first: &mut Running) {
     let bytes = first.progs.clone();
-    first.world.builtins.mock.engine_mut().changelevel_issued = true;
+    first.world.server.builtins.engine_mut().changelevel_issued = true;
     first
         .world
         .save_unit_level(&progs(&bytes), &stamp())
@@ -364,7 +364,7 @@ fn hexen2_arrive_at_a_kept_level() {
             .arrive(&progs(&bytes), Some(&state), arrival)
             .unwrap();
         assert_eq!(next.world.float(FIRST, "health"), health);
-        assert_eq!(next.world.builtins.paused, arrival == Arrival::Unit);
+        assert_eq!(next.world.server.paused, arrival == Arrival::Unit);
         next.connect();
         assert_eq!(next.world.float(P, "health"), 40.0);
         assert_eq!(parm0(&next), double_to_float(time_diff));
@@ -396,7 +396,7 @@ fn hexen2_arrive_at_a_kept_level() {
 fn the_hub_is_hexen2s_and_clears() {
     let mut quake = player(&ledge(), "", "", "");
     let bytes = quake.progs.clone();
-    quake.world.builtins.mock.engine_mut().changelevel_issued = true;
+    quake.world.server.builtins.engine_mut().changelevel_issued = true;
     quake.world.save_leaving_clients(&progs(&bytes)).unwrap();
     assert_eq!(quake.world.host_state().hub, Hub::default());
     let mut first = level();
@@ -570,8 +570,8 @@ fn hexen2_save_game() {
     run.frames(3, 0.1).unwrap();
     leave_unit(&mut run);
     run.world
+        .server
         .builtins
-        .mock
         .engine_mut()
         .objectives
         .set_masks([5, 7]);
@@ -631,8 +631,8 @@ fn hexen2_load_game() {
     run.world.set_float_field(P, "health", 44.0);
     run.world.set_float_field(P, "playerclass", 3.0);
     run.world
+        .server
         .builtins
-        .mock
         .engine_mut()
         .objectives
         .set_masks([5, 7]);
@@ -659,10 +659,13 @@ fn hexen2_load_game() {
     next.world
         .arrive(&progs(&bytes), Some(&state), Arrival::Load)
         .unwrap();
-    assert!(next.world.builtins.paused);
+    assert!(next.world.server.paused);
     assert_eq!(next.world.setting_text("_cl_playerclass"), Some("3.000000"));
     assert_eq!(float_global(&next, "cl_playerclass"), 3.0);
-    assert_eq!(next.world.builtins.mock.engine().objectives.masks(), [5, 7]);
+    assert_eq!(
+        next.world.server.builtins.engine().objectives.masks(),
+        [5, 7]
+    );
     next.connect();
     assert_eq!(next.world.float(P, "health"), 44.0, "no PutClientInServer");
     assert_eq!(
@@ -742,13 +745,16 @@ fn hexen2_objectives_carry_over_a_level_change() {
     let mut first = level();
     first
         .world
+        .server
         .builtins
-        .mock
         .engine_mut()
         .objectives
         .set_masks([3, 4]);
     let next = next_level(SOURCE, "", &mut first);
-    assert_eq!(next.world.builtins.mock.engine().objectives.masks(), [3, 4]);
+    assert_eq!(
+        next.world.server.builtins.engine().objectives.masks(),
+        [3, 4]
+    );
     let mut host = first.world.host_state();
     host.new_game();
     let options = LoadOptions {
@@ -757,7 +763,7 @@ fn hexen2_objectives_carry_over_a_level_change() {
     };
     let fresh = hexen2_with(&hexen2_ledge(), SOURCE, "", Vec::new(), options);
     assert_eq!(
-        fresh.world.builtins.mock.engine().objectives.masks(),
+        fresh.world.server.builtins.engine().objectives.masks(),
         [0, 0]
     );
 }

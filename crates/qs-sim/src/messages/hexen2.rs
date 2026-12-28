@@ -17,8 +17,8 @@ use super::{
     U_SIGNAL,
 };
 use crate::ClientId;
-use crate::builtins::SimCall;
 use crate::clients::Lifecycle;
+use crate::server::ServerCall;
 
 mod builtins;
 mod clientdata;
@@ -268,14 +268,14 @@ impl EntityFrames {
     }
 }
 
-impl SimCall<'_, '_, '_> {
+impl ServerCall<'_, '_, '_> {
     /// Hexen II's `SV_ModelIndex` of `name` not precached (H2-13.9): it prints
     /// `SV_ModelIndex: model %s not precached` and is 0.
     pub(super) fn hexen2_model_not_precached(&mut self, name: &[u8]) -> i32 {
         let mut line = b"SV_ModelIndex: model ".to_vec();
         line.extend_from_slice(name);
         line.extend_from_slice(b" not precached\n");
-        self.sim.console_out.extend_from_slice(&line);
+        self.server.console_out.extend_from_slice(&line);
         0
     }
 
@@ -284,7 +284,7 @@ impl SimCall<'_, '_, '_> {
     /// the world's `netname`.
     pub(crate) fn hexen2_level_name(&self) -> Vec<u8> {
         let index = float_to_int(self.float(0, "message"));
-        let strings = &self.sim.mock.engine().host_strings;
+        let strings = &self.server.builtins.engine().host_strings;
         let line = usize::try_from(index)
             .ok()
             .and_then(|n| n.checked_sub(1))
@@ -301,7 +301,7 @@ impl SimCall<'_, '_, '_> {
     pub(super) fn hexen2_baseline(&mut self, n: usize) -> Result<Baseline, RunError> {
         // `entnum > 0 && entnum <= svs.maxclients`
         let client = self
-            .context
+            .vm
             .machine_view()
             .edicts()
             .is_client(EdictNumber::new(n));
@@ -331,14 +331,14 @@ impl SimCall<'_, '_, '_> {
         };
         // H2-13.11: `memset (svent->baseline.ClearCount, 99, ...)`.
         let clearings = self.clearings(n);
-        if let Some(kept) = self.sim.messages.hexen2.baseline(n, clearings) {
+        if let Some(kept) = self.server.messages.hexen2.baseline(n, clearings) {
             *kept = Hexen2Baseline {
                 clearings,
                 state: baseline,
                 clear_counts: [BASELINE_CLEAR_COUNT; CLEAR_SLOTS],
             };
         }
-        let signon = &mut self.sim.messages.signon;
+        let signon = &mut self.server.messages.signon;
         signon.write_byte(SVC_SPAWNBASELINE);
         signon.write_short(i32::try_from(n).unwrap_or(0));
         signon.write_short(baseline.modelindex);
@@ -361,7 +361,7 @@ impl SimCall<'_, '_, '_> {
 
     /// How many times edict `n` has been cleared (H2-5.4).
     fn clearings(&self, n: usize) -> Clearings {
-        self.context
+        self.vm
             .machine_view()
             .edicts()
             .clearings(EdictNumber::new(n))
@@ -388,8 +388,7 @@ impl SimCall<'_, '_, '_> {
         let client = id.edict();
         let slot = id.slot();
         let Some(hexen2) =
-            self.sim
-                .messages
+            self.server
                 .clients
                 .get_mut(id)
                 .and_then(|slot| match slot.lifecycle_mut() {
@@ -404,7 +403,14 @@ impl SimCall<'_, '_, '_> {
         self.advance_frames(&mut frames, slot);
         let sequence = i32::from(frames.current_sequence);
         let every = |name: &str| {
-            let n = float_to_int(self.sim.mock.engine().cvars.value(name).unwrap_or(0.0));
+            let n = float_to_int(
+                self.server
+                    .builtins
+                    .engine()
+                    .cvars
+                    .value(name)
+                    .unwrap_or(0.0),
+            );
             sequence.checked_rem(n) == Some(0)
         };
         let do_player = every("sv_update_player");
@@ -423,8 +429,8 @@ impl SimCall<'_, '_, '_> {
         } else {
             self.vector(self.entity(client, "cameramode"), "origin")
         };
-        let pvs = self.sim.messages.vis.fat_pvs(eye);
-        let count = self.context.machine_view().edicts().num_edicts();
+        let pvs = self.server.messages.vis.fat_pvs(eye);
+        let count = self.vm.machine_view().edicts().num_edicts();
         let [reference, ..] = &mut frames.frames;
         let mut position = 0;
         let mut removed = Vec::new();
@@ -437,7 +443,7 @@ impl SimCall<'_, '_, '_> {
             if !remove && e != client {
                 remove = self.float(e, "modelindex") == 0.0
                     || self.string_text(self.entity_raw(e, "model")).is_empty()
-                    || !self.sim.collision.leafs_of(e).iter().any(|&leaf| {
+                    || !self.server.collision.leafs_of(e).iter().any(|&leaf| {
                         usize::try_from(leaf).ok().is_some_and(|leaf| {
                             pvs.get(leaf >> BYTE_SHIFT)
                                 .is_some_and(|byte| byte & (1 << (leaf & BIT_MASK)) != 0)
@@ -470,15 +476,20 @@ impl SimCall<'_, '_, '_> {
                 continue;
             }
             let clearings = self.clearings(e);
-            let (base, clear_count) = self.sim.messages.hexen2.baseline(e, clearings).map_or_else(
-                || (Baseline::default(), 0),
-                |kept| {
-                    (
-                        kept.state,
-                        kept.clear_counts.get(slot).copied().unwrap_or(0),
-                    )
-                },
-            );
+            let (base, clear_count) = self
+                .server
+                .messages
+                .hexen2
+                .baseline(e, clearings)
+                .map_or_else(
+                    || (Baseline::default(), 0),
+                    |kept| {
+                        (
+                            kept.state,
+                            kept.clear_counts.get(slot).copied().unwrap_or(0),
+                        )
+                    },
+                );
             let found_in_list = found.is_some();
             let mut reference_entry = found.as_deref().copied().unwrap_or(EntityState2 {
                 index: e,
@@ -569,9 +580,7 @@ impl SimCall<'_, '_, '_> {
                     "Invalid flags setting for class {}",
                     String::from_utf8_lossy(&class)
                 );
-                return Err(self
-                    .context
-                    .run_error(qc_vm::ErrorKind::Builtin { message }));
+                return Err(self.vm.run_error(qc_vm::ErrorKind::Builtin { message }));
             }
             let mut model = float_to_int(self.float(e, "modelindex"));
             let model_string = self.entity_raw(e, "model");
@@ -678,8 +687,7 @@ impl SimCall<'_, '_, '_> {
             *kept = build;
         }
         if let Some(hexen2) =
-            self.sim
-                .messages
+            self.server
                 .clients
                 .get_mut(id)
                 .and_then(|slot| match slot.lifecycle_mut() {
@@ -713,7 +721,7 @@ impl SimCall<'_, '_, '_> {
             for entry in reference.iter_mut().filter(|entry| entry.cleared) {
                 let clearings = self.clearings(entry.index);
                 let Some(count) = self
-                    .sim
+                    .server
                     .messages
                     .hexen2
                     .baseline(entry.index, clearings)

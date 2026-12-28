@@ -19,7 +19,6 @@ use qc_vm::ServerState;
 use qs_bytes::stdio::format_f;
 
 use super::{SpawnWatch, Spawner, World};
-use crate::builtins::SimCall;
 use crate::clients::{ClientId, NUM_SPAWN_PARMS};
 use crate::protocol::EntAlpha;
 use crate::spawn::{FieldDef, ParseRules, Parser, SpawnError, Token, c_atof, parse_value};
@@ -189,8 +188,7 @@ impl World {
         line(&mut bytes, SAVEGAME_VERSION.to_string().as_bytes());
         line(&mut bytes, &self.savegame_comment(progs));
         let parms = self
-            .builtins
-            .messages
+            .server
             .clients
             .get(ClientId::FIRST)
             .map_or([Slot::ZERO; NUM_SPAWN_PARMS], |slot| slot.spawn_parms);
@@ -225,7 +223,7 @@ impl World {
     pub fn restore(&mut self, progs: &Progs<'_>, save: &SaveGame) -> Result<(), SaveError> {
         // A saved game's edicts are not the map's: no map entity is in the game.
         self.map_entities = super::map_entities::MapEntities::default();
-        let engine = self.builtins.mock.engine_mut();
+        let engine = self.server.builtins.engine_mut();
         for (slot, style) in engine.lightstyles.iter_mut().zip(&save.lightstyles) {
             *slot = Some(String::from_utf8_lossy(style).into_owned());
         }
@@ -271,16 +269,15 @@ impl World {
         self.machine
             .edicts_mut()
             .set_num_edicts(entnum.unwrap_or(0));
-        self.builtins.mock.engine_mut().clock = f64::from(save.time);
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        self.server.builtins.engine_mut().clock = f64::from(save.time);
+        let mut call = self.call(progs);
         for n in linked {
-            call.link(n, false)
-                .map_err(|e| SaveError::Link(e.to_string()))?;
+            call.link(n).map_err(|e| SaveError::Link(e.to_string()))?;
         }
-        if let Some(slot) = self.builtins.messages.clients.get_mut(ClientId::FIRST) {
+        if let Some(slot) = self.server.clients.get_mut(ClientId::FIRST) {
             slot.spawn_parms = save.parms.map(Slot::from_f32);
         }
-        self.builtins.loaded = true;
+        self.server.loaded = true;
         Ok(())
     }
 
@@ -293,7 +290,7 @@ impl World {
         if self.maxplayers().is_multiplayer() {
             return Err(SaveError::Multiplayer);
         }
-        let clients = &self.builtins.messages.clients;
+        let clients = &self.server.clients;
         for (id, slot) in clients.iter() {
             if slot.is_active() && self.field(id.edict(), "health").as_f32() <= 0.0 {
                 return Err(SaveError::DeadPlayer);
@@ -444,7 +441,7 @@ impl World {
                 write_pair(out, name, &text);
             }
             // NET-6.8: "save entity alpha manually when progs.dat doesn't know about alpha".
-            let alpha = self.builtins.messages.alpha(n);
+            let alpha = self.server.messages.alpha(n);
             if !hexen2 && progs.ed_find_field(b"alpha").is_none() && alpha != EntAlpha::DEFAULT {
                 write_pair(out, b"alpha", format!("{:.6}", alpha.to_save()).as_bytes());
             }
@@ -482,8 +479,8 @@ impl World {
         if value >= 0 {
             return progs.string(value).map(<[u8]>::to_vec);
         }
-        self.builtins
-            .mock
+        self.server
+            .builtins
             .engine()
             .strings
             .text(value)

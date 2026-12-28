@@ -11,7 +11,6 @@ use qc_vm::RunError;
 use qs_bsp::{Bsp, Submodel};
 
 use super::World;
-use crate::builtins::SimCall;
 use crate::world::MapPlace;
 
 /// Why a swap was refused; nothing changed (BRIDGE-4.14).
@@ -71,7 +70,7 @@ impl World {
     /// `Mod_LoadBrushModel`.
     pub fn use_map_bsp(&mut self, bsp: &Bsp<'_>) {
         let game = self.game();
-        self.builtins.swap_map(&self.map, bsp, game);
+        self.server.swap_map(&self.map, bsp, game);
     }
 
     /// Puts `bsp`, a new build of the running map, in place of the old (BRIDGE-4.15), each
@@ -91,15 +90,15 @@ impl World {
     ) -> Result<usize, SwapError> {
         let Placed { given, in_use } = self.placed(bsp, models)?;
         let game = self.game();
-        self.builtins.swap_map(&self.map, bsp, game);
+        self.server.swap_map(&self.map, bsp, game);
         for &(edict, model, index) in &given {
             self.give_model(progs, (edict, model, index), bsp);
         }
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        let mut call = self.call(progs);
         // Linking without touching runs no QuakeC (WORLD-6), so it does not fail part-way.
         in_use
             .into_iter()
-            .try_for_each(|n| call.link(n, false))
+            .try_for_each(|n| call.link(n))
             .map_err(SwapError::Link)?;
         Ok(given.len())
     }
@@ -128,8 +127,8 @@ impl World {
                 return Err(SwapError::NoSuchModel(model));
             }
             let index = self
+                .server
                 .builtins
-                .mock
                 .engine()
                 .precache_index(Precache::Model, &model.name())
                 .ok_or(SwapError::NotPrecached(model))?;
@@ -153,7 +152,7 @@ impl World {
     /// `*n` there.
     fn brush_model_of(&self, edict: usize) -> Option<Submodel> {
         let index = super::whole(self.field(edict, "modelindex").as_f32())?;
-        let engine = self.builtins.mock.engine();
+        let engine = self.server.builtins.engine();
         Submodel::parse(engine.model_precache.get(index)?)
     }
 

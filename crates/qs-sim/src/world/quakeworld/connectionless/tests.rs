@@ -133,7 +133,7 @@ fn getchallenge_answers_one_challenge_per_ip() {
     let (bytes, players) = world(2);
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = settled(&progs, players);
-    let mut rng = world.builtins.mock.engine().rng;
+    let mut rng = world.server.builtins.engine().rng;
     // Each frame draws one first, "keep the random time dependent" (QW-5.1).
     let _frame = rng.next_rand();
     let high = rng.next_rand();
@@ -236,15 +236,7 @@ fn connect_checks_the_version_and_the_challenge() {
         ),
         [oob("n\nBad challenge.\n")]
     );
-    assert!(
-        !world
-            .builtins
-            .messages
-            .clients
-            .get(first())
-            .unwrap()
-            .is_in_use()
-    );
+    assert!(!world.server.clients.get(first()).unwrap().is_in_use());
 }
 
 // spec QW-21.6: a client let in is told `S2C_CONNECTION` and takes the first free slot, linked
@@ -260,11 +252,16 @@ fn connect_takes_the_first_free_slot() {
         connect_packet(&mut world, &progs, (OUTSIDE, 77), "\\name\\x"),
         [oob("j")]
     );
-    let slot = world.builtins.messages.clients.get(first()).unwrap();
+    let slot = world.server.clients.get(first()).unwrap();
     let link = slot.quake_world().unwrap().connection.link().unwrap();
     assert_eq!((link.netchan.remote_address, link.qport), (OUTSIDE, 77));
     assert!(printed(&mut world).is_empty());
-    let _ = world.builtins.mock.engine_mut().cvars.set("developer", "1");
+    let _ = world
+        .server
+        .builtins
+        .engine_mut()
+        .cvars
+        .set("developer", "1");
     let other = NetAdr::new([10, 0, 0, 9], 1);
     assert_eq!(
         connect_packet(&mut world, &progs, (other, 1), "\\name\\y"),
@@ -283,7 +280,7 @@ fn connect_refusals_are_printed_and_sent_back() {
     let (bytes, players) = world(2);
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = settled(&progs, players);
-    let cvars = &mut world.builtins.mock.engine_mut().cvars;
+    let cvars = &mut world.server.builtins.engine_mut().cvars;
     let _ = cvars.set("password", "pw");
     let _ = cvars.set("spectator_password", "sp");
     drop(printed(&mut world));
@@ -301,8 +298,8 @@ fn connect_refusals_are_printed_and_sent_back() {
         ["10.0.0.7:27001:spectator password failed"]
     );
     let _ = world
+        .server
         .builtins
-        .mock
         .engine_mut()
         .cvars
         .set("maxclients", "1");
@@ -324,14 +321,13 @@ fn a_second_connect_is_a_dup_or_a_reconnect() {
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = settled(&progs, players);
     connect_packet(&mut world, &progs, (OUTSIDE, 5), "\\name\\x");
-    let userid = world.builtins.quakeworld.userid;
+    let userid = world.server.quakeworld.userid;
     drop(printed(&mut world));
     assert!(connect_packet(&mut world, &progs, (OUTSIDE.with_port(1), 5), "\\name\\x").is_empty());
     assert_eq!(printed(&mut world), ["10.0.0.7:1:dup connect"]);
-    assert_eq!(world.builtins.quakeworld.userid, userid);
+    assert_eq!(world.server.quakeworld.userid, userid);
     world
-        .builtins
-        .messages
+        .server
         .clients
         .get_mut(first())
         .and_then(ClientSlot::quake_world_mut)
@@ -345,8 +341,7 @@ fn a_second_connect_is_a_dup_or_a_reconnect() {
     assert!(printed(&mut world).contains(&"10.0.0.7:27001:reconnect".to_owned()));
     let phase = |world: &World, id| {
         world
-            .builtins
-            .messages
+            .server
             .clients
             .get(id)
             .and_then(ClientSlot::quake_world)
@@ -375,8 +370,8 @@ fn status_lists_the_players() {
     let reply = &replies[0];
     let text = String::from_utf8_lossy(reply.strip_prefix(&oob("n")[..]).unwrap()).into_owned();
     let info = world
+        .server
         .builtins
-        .mock
         .engine()
         .cvars
         .info()
@@ -386,16 +381,14 @@ fn status_lists_the_players() {
     let lines: Vec<&str> = text.trim_end_matches('\0').lines().collect();
     assert_eq!(lines[0].as_bytes(), info);
     let userid = world
-        .builtins
-        .messages
+        .server
         .clients
         .get(first())
         .and_then(ClientSlot::quake_world)
         .unwrap()
         .userid;
     let ping = world
-        .builtins
-        .messages
+        .server
         .clients
         .get(first())
         .and_then(ClientSlot::quake_world)
@@ -425,7 +418,12 @@ fn log_sends_the_last_full_buffer() {
         [b"stdlog 0\n\0".to_vec()]
     );
     assert!(printed(&mut world).is_empty());
-    let _ = world.builtins.mock.engine_mut().cvars.set("developer", "1");
+    let _ = world
+        .server
+        .builtins
+        .engine_mut()
+        .cvars
+        .set("developer", "1");
     assert_eq!(ask(&mut world, &progs, OUTSIDE, "log 7").len(), 1);
     assert_eq!(printed(&mut world), ["sending log 0 to 10.0.0.7:27001"]);
 }
@@ -448,8 +446,8 @@ fn rcon_runs_a_command_with_the_password() {
         ["Bad rcon from 10.0.0.7:27001:", "rcon x localinfo", ""]
     );
     let _ = world
+        .server
         .builtins
-        .mock
         .engine_mut()
         .cvars
         .set("rcon_password", "pw");
@@ -512,10 +510,10 @@ fn the_worlds_own_client_connects_through_the_handshake() {
     let mut world = settled(&progs, players);
     world.client_command(second(), "connect \"\\name\\x\"");
     world.frame(&progs, TIC).unwrap();
-    let asked = world.builtins.messages.clients.get(second()).unwrap();
+    let asked = world.server.clients.get(second()).unwrap();
     assert!(asked.challenge.is_some());
     assert!(!asked.is_in_use());
-    let slot = world.builtins.messages.clients.get(first()).unwrap();
+    let slot = world.server.clients.get(first()).unwrap();
     let link = slot.quake_world().unwrap().connection.link().unwrap();
     assert_eq!(
         (link.netchan.remote_address, link.qport),
@@ -529,7 +527,7 @@ fn the_worlds_own_client_connects_through_the_handshake() {
     );
     let mut world = settled(&progs, players);
     let id = world.connect(&progs).unwrap().unwrap();
-    let slot = world.builtins.messages.clients.get(id).unwrap();
+    let slot = world.server.clients.get(id).unwrap();
     assert_eq!(
         slot.commands,
         [b"new".to_vec()],
@@ -539,7 +537,7 @@ fn the_worlds_own_client_connects_through_the_handshake() {
 
 /// Sets the server's or the clients' setting `name` to `value`.
 fn set(world: &mut World, name: &str, value: &str) {
-    let _ = world.builtins.mock.engine_mut().cvars.set(name, value);
+    let _ = world.server.builtins.engine_mut().cvars.set(name, value);
 }
 
 /// The packets sent to local client `n`'s address since the last call, with their senders.
@@ -670,7 +668,7 @@ fn datagrams_reach_the_server_and_local_clients_only() {
     world.send_datagram(from, OUTSIDE, oob("n"));
     world.send_datagram(from, NetAdr::local_client(2).0, oob("n"));
     assert_eq!(to_local(&mut world, 1), [(from, oob("n"))]);
-    assert!(world.builtins.quakeworld.out_of_band.is_empty());
+    assert!(world.server.quakeworld.out_of_band.is_empty());
     world.send_datagram(from, NetAdr::SERVER, oob("ping"));
     world.read_out_of_band(&progs).unwrap();
     assert_eq!(to_local(&mut world, 0), [(NetAdr::SERVER, vec![b'l'])]);
@@ -692,8 +690,7 @@ fn a_packet_connect_drives_its_own_link() {
         "S2C_CONNECTION"
     );
     let link = world
-        .builtins
-        .messages
+        .server
         .clients
         .get(first())
         .unwrap()
