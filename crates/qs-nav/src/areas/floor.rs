@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The floors that a player stands on (NAV-1.3), and the points of their edges that moves lead out
-//! over (NAV-2.2).
+//! The floors that a player stands on (NAV-1.3), and the points along their edges where moves begin
+//! (NAV-2.2).
 //!
 //! Implements NAV-1.3 and NAV-2.2.
 
@@ -12,38 +12,39 @@ use qs_units::{Axis, DVec3};
 
 use crate::areas::{AreaId, Areas, EDGE_TOLERANCE, PLANE_TOLERANCE};
 
-/// How far apart the points of an edge that a move is proposed from are.
+/// How far apart the points of an edge are.
 const EDGE_POINT_SPACING: f64 = 48.0;
-/// The most points of one edge.
+/// The most points along one edge.
 const MAX_EDGE_POINTS: u32 = 8;
-/// The length of the parts of an edge of an entity that are looked at for whether a player fits
-/// there, and the most of them.
+/// An edge of an entity's top is looked at in parts, to find where a player fits beside it. This is
+/// the length of a part, and then the most parts of one edge.
 const EDGE_PART_LENGTH: f64 = 4.0;
 const MAX_EDGE_PARTS: u32 = 256;
-/// How far back from an edge a move starts, the farthest first that is over the same floor.
+/// How far back from an edge a move may start. The first that is over the same floor is used.
 pub(crate) const EDGE_SETBACKS: [f64; 3] = [12.0, 4.0, 1.0];
 /// The middle of a part of an edge.
 const HALF: f64 = 0.5;
-/// The shortest edge that a move is proposed over.
+/// No move is proposed over an edge shorter than this.
 const MIN_EDGE: f64 = 1.0;
-/// How far a corner of a floor is drawn in toward its middle, for a leap to land beside the corner.
+/// A leap to a corner of a floor lands this share of the way from the corner to the middle.
 const CORNER_INSET: f64 = 0.3;
-/// How far in from an edge of a floor, toward its middle, a leap over that edge lands.
+/// How far in from an edge a leap over that edge lands, toward the middle of the floor.
 const LANDING_INSET: f64 = 16.0;
 
-/// A floor of an area, where a player's origin is as it stands on it (NAV-1.3).
+/// A floor of an area. It lies where the origin of a player that stands on it is, not where the
+/// feet are (NAV-1.3).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Floor {
-    /// The area over it.
+    /// The area over the floor.
     pub area: AreaId,
-    /// Its corners, in order round it.
+    /// The corners, in order round the floor.
     pub corners: Vec<DVec3>,
 }
 
 impl Floor {
-    /// How far `at` is outside its edges, across, or how far off its plane when that is more; below
-    /// 0 inside. A point far under or over it is far off.
-    pub(crate) fn off(&self, at: DVec3) -> f64 {
+    /// How far `at` is from the floor: 0 or less inside its edges. A point further than
+    /// [`EDGE_TOLERANCE`] from the floor's plane is at least that far off.
+    pub(crate) fn distance_outside(&self, at: DVec3) -> f64 {
         let (Some(&a), Some(&b), Some(&c)) = (
             self.corners.first(),
             self.corners.get(1),
@@ -74,13 +75,14 @@ impl Floor {
         }
     }
 
-    /// The points of its edges.
+    /// The points along the edges of the floor.
     pub(crate) fn edges(&self) -> Vec<Edge> {
         self.edges_along(|_, _| vec![(0.0, 1.0)])
     }
 
-    /// The points of its edges, spread along the parts of each that `parts` gives for the edge from
-    /// one corner to another, as shares of its length.
+    /// The points along the edges of the floor, only on the parts of each edge that `parts` gives.
+    /// `parts` takes the two corners of an edge, and each part it gives is a start and an end from
+    /// 0 to 1.
     pub(crate) fn edges_along(&self, parts: impl Fn(DVec3, DVec3) -> Vec<(f64, f64)>) -> Vec<Edge> {
         let middle = self.middle();
         let mut edges = Vec::new();
@@ -110,8 +112,9 @@ impl Floor {
         edges
     }
 
-    /// The points of it that a leap may land on: those by its edges, for the nearest edge of a long
-    /// floor may be in reach where its middle and its corners are not, and its [`Floor::insides`].
+    /// The points of the floor that a leap may land on: one in from each point of its edges, and
+    /// its [`Floor::insides`]. On a long floor the nearest edge may be in reach when the middle and
+    /// the corners are not.
     pub(crate) fn landings(&self) -> Vec<DVec3> {
         let middle = self.middle();
         let by_edges = self.edges().into_iter().map(|edge| {
@@ -121,7 +124,7 @@ impl Floor {
         by_edges.chain(self.insides()).collect()
     }
 
-    /// Points well inside it: one beside each corner and the middle.
+    /// Points well inside the floor: one beside each corner, and the middle.
     pub(crate) fn insides(&self) -> Vec<DVec3> {
         let middle = self.middle();
         let corners = self.corners.iter();
@@ -131,7 +134,7 @@ impl Floor {
             .collect()
     }
 
-    /// The mean of its corners.
+    /// The mean of the corners.
     pub(crate) fn middle(&self) -> DVec3 {
         let mut sum = DVec3::splat(0.0);
         let mut count = 0.0;
@@ -147,13 +150,13 @@ impl Floor {
     }
 }
 
-/// A point of a floor's edge, and the way straight out over it.
+/// A point on a floor's edge, and the direction straight out over the edge.
 pub(crate) struct Edge {
     pub(crate) point: DVec3,
     pub(crate) outward: DVec3,
 }
 
-/// How many points of an edge `length` long moves are proposed from.
+/// How many points an edge of `length` has.
 fn point_count(length: f64) -> u32 {
     (1..=MAX_EDGE_POINTS)
         .rev()
@@ -161,7 +164,7 @@ fn point_count(length: f64) -> u32 {
         .unwrap_or(1)
 }
 
-/// How many parts no longer than `part` an edge `length` long has, at most [`MAX_EDGE_PARTS`].
+/// How many parts no longer than `part` an edge of `length` has, at most [`MAX_EDGE_PARTS`].
 fn part_count(length: f64, part: f64) -> u32 {
     (1..MAX_EDGE_PARTS)
         .find(|&parts| f64::from(parts) * part >= length)
@@ -169,8 +172,8 @@ fn part_count(length: f64, part: f64) -> u32 {
 }
 
 impl Areas {
-    /// The points of the edges of `floor`, the top of an entity, along the parts where a player
-    /// fits: an entity may be in an opening narrower than itself (NAV-5.4).
+    /// The points along the edges of `floor`, the top of an entity, where a player fits. An entity
+    /// may be in an opening narrower than itself (NAV-5.4).
     pub(crate) fn edges_of(&self, floor: &Floor) -> Vec<Edge> {
         let middle = floor.middle();
         floor.edges_along(|a, b| {
@@ -195,9 +198,9 @@ impl Areas {
         })
     }
 
-    /// The point of `floor`, the top of an entity, nearest its middle where a player fits, `None`
-    /// when it fits nowhere on it (NAV-5.2).
-    pub(crate) fn stands_on(&self, floor: &Floor) -> Option<DVec3> {
+    /// The point of `floor`, the top of an entity, that is nearest to its middle and where a player
+    /// fits. `None` when a player fits nowhere on the floor (NAV-5.2).
+    pub(crate) fn stand_point_on(&self, floor: &Floor) -> Option<DVec3> {
         let middle = floor.middle();
         let edges = self.edges_of(floor).into_iter();
         let by_edges =

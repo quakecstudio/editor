@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The places of a level's liquids (NAV-1.8). The hull a
-//! player moves in has no liquid, so the world's drawn hull says where it is, and the player is at
-//! points of it rather than on floors.
+//! The places in a level's liquids (NAV-1.8). The hull a player moves in does not say where the
+//! liquids are, so the world's drawn hull is used for that. In a liquid a player is at a point, not
+//! on a floor.
 //!
 //! Implements NAV-1.8.
 
@@ -13,44 +13,46 @@ use qs_units::Vec3;
 
 use crate::areas::{Areas, CONTENTS_SOLID, NavError, PlaceId};
 
-/// `CONTENTS_LAVA`, `CONTENTS_SLIME` and `CONTENTS_WATER`.
+/// The contents of a liquid leaf: `CONTENTS_LAVA`, `CONTENTS_SLIME` and `CONTENTS_WATER`.
 const LIQUIDS: core::ops::RangeInclusive<i32> = CONTENTS_LAVA..=-3;
 const CONTENTS_LAVA: i32 = -5;
 const CONTENTS_SLIME: i32 = -4;
-/// The side of the cubes that a liquid has a place in each of.
+/// A liquid is cut into cubes with sides of this many units. Each cube has a place.
 const WATER_CUBE_SIZE: f32 = 48.0;
-/// The way from a cube to the next along each axis.
+/// From a cube to the next along each axis.
 const AXIS_STEPS: [Vec3; 3] = [
     Vec3::new(WATER_CUBE_SIZE, 0.0, 0.0),
     Vec3::new(0.0, WATER_CUBE_SIZE, 0.0),
     Vec3::new(0.0, 0.0, WATER_CUBE_SIZE),
 ];
-/// The points of a cube tried for its place, by how far from its middle along each axis.
+/// A cube's place is one of a few points round its middle. These are how far they are from the
+/// middle along x and y.
 const POINT_OFFSETS: [f32; 3] = [0.0, -16.0, 16.0];
-/// The same along the height, closer together, as in a shallow pool a player swims in a thin layer.
+/// How far they are along z. These are closer together, because in a shallow pool a player swims
+/// only in a thin layer.
 const POINT_HEIGHTS: [f32; 7] = [0.0, -8.0, 8.0, -16.0, 16.0, -23.0, 23.0];
-/// Where a player's feet and its middle are, from its origin: with a liquid 1 over the one and at
-/// the other, it swims (PHYS-8.4).
+/// Where a player's feet and middle are, from the origin. The player swims when a liquid is 1 over
+/// the feet and at the middle (PHYS-8.4).
 const FEET: f32 = -23.0;
 const MIDDLE: f32 = 4.0;
-/// How far apart the points of a way through a liquid are that are looked at.
+/// How far apart the points are that are looked at along a swim.
 pub(crate) const LIQUID_SAMPLE_STEP: f32 = 4.0;
-/// The most places of a level's liquids before the map is refused.
+/// A map with more places in its liquids than this is refused.
 const MAX_WATER_PLACES: usize = 200_000;
 
 /// What a liquid does to a player that stands or swims in it (NAV-4.7).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Harm {
-    /// It is water, or there is none.
+    /// The player is in water or in no liquid.
     #[default]
     None,
-    /// Slime hurts it.
+    /// The player is in slime, which hurts.
     Hurts,
-    /// Lava soon kills it.
+    /// The player is in lava, which soon kills.
     Kills,
 }
 
-/// The liquids of a level: the drawn hull that says where they are, and their places.
+/// The liquids of a level: the drawn hull that says where they are, and the places in them.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Water {
     planes: Vec<Plane>,
@@ -62,8 +64,8 @@ pub(crate) struct Water {
 }
 
 impl Water {
-    /// The level's drawn hull, no place of its liquids found yet.
-    pub(crate) fn none_in(bsp: &Bsp<'_>) -> Self {
+    /// The drawn hull of `bsp`, with no places found yet.
+    pub(crate) fn without_places(bsp: &Bsp<'_>) -> Self {
         Self {
             planes: bsp.planes.clone(),
             nodes: bsp.nodes.clone(),
@@ -74,7 +76,7 @@ impl Water {
         }
     }
 
-    /// What is at `point`, solid where the hull is no tree.
+    /// The contents of the drawn hull at `point`. Solid when the hull is damaged.
     fn contents_at(&self, point: Vec3) -> i32 {
         let mut num = self.head;
         for _ in 0..=self.nodes.len() {
@@ -105,7 +107,8 @@ impl Water {
         LIQUIDS.contains(&self.contents_at(point))
     }
 
-    /// The places in the cubes round `point`, by their number.
+    /// The places in the cube of `point` and the cubes round it, each with its index among the
+    /// points of water.
     pub(crate) fn near(&self, point: Vec3) -> impl Iterator<Item = (usize, Vec3)> {
         round(cube(point))
             .filter_map(|cube| self.points_by_cube.get(&cube))
@@ -146,7 +149,7 @@ fn middle_of(cube: [i32; 3]) -> Vec3 {
     Vec3::from_array(middle)
 }
 
-/// The cubes round `cube`, itself among them.
+/// The cube itself and the 26 cubes round it.
 fn round(cube: [i32; 3]) -> impl Iterator<Item = [i32; 3]> {
     let [x, y, z] = cube;
     (-1..=1).flat_map(move |east| {
@@ -180,44 +183,45 @@ impl Areas {
         }
     }
 
-    /// The points of the level's liquids that are its places (NAV-1.8).
+    /// The points of the level's liquids that are places (NAV-1.8).
     #[must_use]
     pub fn waters(&self) -> &[Vec3] {
         &self.water().points
     }
 
-    /// The same with the name of each.
+    /// Those points, each with its place.
     pub(crate) fn named_waters(&self) -> impl Iterator<Item = (PlaceId, Vec3)> {
         let names = (self.floors().len()..).map_while(PlaceId::numbered);
         names.zip(self.waters().iter().copied())
     }
 
-    /// The place of the water numbered `water`, after the floors.
+    /// The place of the point of water with the index `water`.
     pub(crate) fn water_id(&self, water: usize) -> Option<PlaceId> {
         PlaceId::numbered(self.floors().len().checked_add(water)?)
     }
 
-    /// The place of the water nearest `point` that a player swims straight to.
+    /// The nearest point of water that a player at `point` swims straight to.
     pub(crate) fn water_at(&self, point: Vec3) -> Option<PlaceId> {
         let near = self.water().near(point);
         let mut near: Vec<(f32, usize, Vec3)> = near
             .map(|(n, place)| ((place - point).length(), n, place))
             .collect();
-        // The nearest is mostly the one, and a swim takes long to look along.
+        // The nearest point is mostly the answer, and looking along a swim is slow, so the nearest
+        // is tried first.
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         near.into_iter()
             .find(|&(_, _, place)| self.swims_between(point, place))
             .and_then(|(_, n, _)| self.water_id(n))
     }
 
-    /// The places of the water round `point` that a player swims straight to.
+    /// The points of water near `point` that a player swims straight to.
     pub(crate) fn waters_round(&self, point: Vec3) -> impl Iterator<Item = PlaceId> {
         let near = self.water().near(point);
         near.filter(move |&(_, place)| self.swims_between(point, place))
             .filter_map(|(n, _)| self.water_id(n))
     }
 
-    /// Whether a player swims straight from one point to the other.
+    /// Whether a player swims straight from `from` to `to`.
     pub(crate) fn swims_between(&self, from: Vec3, to: Vec3) -> bool {
         let way = to - from;
         let length = way.length();
@@ -232,8 +236,8 @@ impl Areas {
         self.swims(to)
     }
 
-    /// Finds the places of the liquids of `bsp`: one in each cube where a player swims, and those
-    /// that join two cubes (NAV-1.8).
+    /// Finds the places in the liquids of `bsp`: one in each cube where a player swims, and the
+    /// points that join two cubes (NAV-1.8).
     pub(crate) fn flood(&mut self, bsp: &Bsp<'_>) -> Result<(), NavError> {
         for leaf in bsp
             .leafs
@@ -253,7 +257,7 @@ impl Areas {
         self.join_cubes()
     }
 
-    /// The points of `cube` at which a player swims, of those tried.
+    /// The points of `cube`, of the few that are tried, where a player swims.
     fn swims_in(&self, cube: [i32; 3]) -> impl Iterator<Item = Vec3> {
         let middle = middle_of(cube);
         POINT_OFFSETS
@@ -264,8 +268,8 @@ impl Areas {
             .filter(|&point| self.swims(point))
     }
 
-    /// Gives each two cubes side by side whose places a player does not swim straight between the
-    /// places by which it gets from the one to the other, as through a low passage.
+    /// A player may not be able to swim straight between the places of two cubes side by side, as
+    /// through a low passage. This adds the points by which the player gets from one to the other.
     fn join_cubes(&mut self) -> Result<(), NavError> {
         let water = self.water();
         let mut joins = Vec::new();
@@ -288,8 +292,9 @@ impl Areas {
             .try_for_each(|point| self.water_mut().add(point))
     }
 
-    /// The points by which a player swims from `start` to `end`, the place of the cube that lies
-    /// `across`: one of either cube, or else one of each straight across from the other.
+    /// The points by which a player swims from `start` to `end`, the place of the next cube in the
+    /// direction `across`. This is one point in either cube, or a point in each that is straight
+    /// `across` from the other.
     fn joins(&self, start: Vec3, end: Vec3, across: Vec3) -> Vec<Vec3> {
         let from_start: Vec<Vec3> = self
             .swims_in(cube(start))
@@ -310,7 +315,7 @@ impl Areas {
             .map_or_else(Vec::new, Vec::from)
     }
 
-    /// Gives `cube` its place, the first of its points at which a player swims.
+    /// Gives `cube` its place, the first point tried where a player swims.
     fn flood_cube(&mut self, cube: [i32; 3]) -> Result<(), NavError> {
         if self.water().points_by_cube.contains_key(&cube) {
             return Ok(());

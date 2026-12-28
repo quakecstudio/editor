@@ -153,7 +153,7 @@ fn a_jump_is_held_until_the_player_is_off_the_ground() {
 fn a_leap_begins_with_no_slide_aside() {
     let slides = |travel, velocity| {
         let attempt = TravelState::from_floor(east(travel, 0.0));
-        attempt.slides_aside(&mover([0.0; 3], velocity, true))
+        attempt.is_sliding_aside(&mover([0.0; 3], velocity, true))
     };
     assert!(slides(TravelType::Leap, [100.0, 61.0, 0.0]));
     assert!(slides(TravelType::Leap, [-61.0, 0.0, 0.0]));
@@ -163,12 +163,12 @@ fn a_leap_begins_with_no_slide_aside() {
     short.takeoff = 23.0;
     let me = mover([0.0; 3], [0.0, 320.0, 0.0], true);
     assert!(
-        !TravelState::from_floor(short).slides_aside(&me),
+        !TravelState::from_floor(short).is_sliding_aside(&me),
         "no run-up"
     );
     let mut begun = TravelState::from_floor(east(TravelType::Leap, 0.0));
     begun.stage = super::Stage::Travelling;
-    assert!(!begun.slides_aside(&mover([0.0; 3], [0.0, 320.0, 0.0], true)));
+    assert!(!begun.is_sliding_aside(&mover([0.0; 3], [0.0, 320.0, 0.0], true)));
 }
 
 // spec NAV-3.2, NAV-3.5, NAV-3.7: a player goes to the start of a move over the floor it is on,
@@ -187,10 +187,10 @@ fn a_move_is_made_on_the_floor_it_goes_to() {
     let mut attempt = TravelState::from_floor(step);
     let [x, y, z] = step.start.get();
     let short = mover([x, y - 50.0, z], [0.0; 3], true);
-    let command = attempt.runs_to_start(&short, || false).unwrap();
+    let command = attempt.run_to_start_command(&short, || false).unwrap();
     assert!((command.angles[1] - 90.0).abs() < 0.01, "to the start");
     let there = mover([x, y, z], [0.0; 3], true);
-    assert_eq!(attempt.runs_to_start(&there, || false), None);
+    assert_eq!(attempt.run_to_start_command(&there, || false), None);
     let command = attempt.steer(&there, Footing::Elsewhere);
     assert!(command.angles[1].abs() < 0.01 && command.forward > 0.0);
     let end = step.end;
@@ -273,7 +273,7 @@ fn a_player_does_not_turn_back_for_a_start_that_it_has_passed() {
     let goes_there = |travel, at: [f32; 3]| {
         let mut attempt = TravelState::from_floor(east(travel, 0.0));
         let me = mover(at, [0.0; 3], true);
-        attempt.runs_to_start(&me, || false).is_some()
+        attempt.run_to_start_command(&me, || false).is_some()
     };
     assert!(!goes_there(TravelType::Walk, [20.0, 10.0, 0.0]));
     assert!(!goes_there(TravelType::WalkOffLedge, [20.0, 10.0, 0.0]));

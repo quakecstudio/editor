@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The places that a player has seen and been to, and the parts of the floors where it has not been
+//! The places that a player has seen and been to, and the parts of floors where it has not been
 //! (NAV-6.1, NAV-6.6).
 //!
 //! Implements NAV-6.1 and NAV-6.6.
@@ -20,18 +20,18 @@ use crate::moving::ground::TOUCH_MARGIN;
 use crate::moving::rests::MovingEntities;
 use crate::moving::scene::{EXPLORE_CELL_SIZE, Scene};
 
-/// The most places a look is cast at.
+/// The most sight lines of one look.
 const MAX_SIGHT_LINES: usize = 256;
-/// How far a player sees a place, in units.
+/// How far away a player sees a place, in units.
 const SIGHT_DISTANCE: f32 = 2048.0;
 
-/// A cube of the level, [`EXPLORE_CELL_SIZE`] on a side. A player that has been in one has explored
-/// it.
+/// A cube of the level with sides of [`EXPLORE_CELL_SIZE`]. A player that has been in a cube has
+/// explored it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct ExploredCell([i32; 3]);
 
 impl ExploredCell {
-    /// The one that `point` is in.
+    /// The cube that `point` is in.
     fn at(point: Vec3) -> Self {
         #[expect(
             clippy::cast_possible_truncation,
@@ -42,21 +42,21 @@ impl ExploredCell {
     }
 }
 
-/// The places of a level as a player knows them.
+/// Which places of a level a player has seen and been to.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ExploredPlaces {
     seen: BTreeSet<PlaceId>,
-    /// Those of them that it has stood or swum at.
+    /// The places that the player has stood or swum at.
     visited: BTreeSet<PlaceId>,
-    /// The cells of the level that it has been in.
+    /// The cubes that the player has been in.
     visited_cells: BTreeSet<ExploredCell>,
-    /// The points to go to on each place that it has seen to have been all over it, those left.
+    /// For each place that the player has seen, one point in each part where it has not been.
     unexplored_points: BTreeMap<PlaceId, Vec<Vec3>>,
-    /// Those of the water that it has only swum by (NAV-6.6).
+    /// The same for places in the water that the player has only swum past (NAV-6.6).
     unexplored_water: BTreeMap<PlaceId, Vec<Vec3>>,
-    /// The places of the water that it goes over after all, or has.
+    /// The places in the water that the player goes all over after all.
     explored_water: BTreeSet<PlaceId>,
-    /// Where among the level's places the next look begins.
+    /// The number of the place at which the next look begins.
     next_place: usize,
 }
 
@@ -81,18 +81,18 @@ impl ExploredPlaces {
         self.unexplored_points.contains_key(&place)
     }
 
-    /// How many squares of the level the player has been in.
+    /// How many cubes of the level the player has been in.
     pub(crate) fn visited_cell_count(&self) -> usize {
         self.visited_cells.len()
     }
 
-    /// The player stands or swims at `place`.
+    /// Notes that the player stands or swims at `place`.
     pub(crate) fn note_visited_place(&mut self, place: PlaceId) {
         self.visited.insert(place);
     }
 
-    /// The player swims by the places `round` it: it has been there, and goes over all of each only
-    /// when nothing else is left (NAV-6.6).
+    /// Notes that the player swims past the places `round` it. They count as visited. The player
+    /// goes all over them only when nothing else is left (NAV-6.6).
     pub(crate) fn note_water_passed(&mut self, round: impl IntoIterator<Item = PlaceId>) {
         for place in round {
             if self.seen.contains(&place) && !self.explored_water.contains(&place) {
@@ -103,7 +103,7 @@ impl ExploredPlaces {
         }
     }
 
-    /// The player has seen `place`; false when it had before.
+    /// Notes that the player has seen `place`. False when it had seen the place before.
     pub(crate) fn note_seen(&mut self, scene: &Scene<'_>, place: PlaceId) -> bool {
         let is_new = self.seen.insert(place);
         if is_new {
@@ -116,8 +116,8 @@ impl ExploredPlaces {
         is_new
     }
 
-    /// Looks at the next of the places that the player has not seen; false when it sees none of
-    /// them.
+    /// Looks at the places that the player has not seen yet, some in each call. True when it sees
+    /// one.
     pub(crate) fn look_at_places(
         &mut self,
         level: &Level<'_>,
@@ -154,8 +154,8 @@ impl ExploredPlaces {
         any
     }
 
-    /// Leaves out the points where the player would touch an exit that it knows, or slide on into
-    /// one, as it goes there only to leave (NAV-6.6).
+    /// Forgets the points where the player would touch an exit that it knows, or slide into one. It
+    /// goes to an exit only to leave (NAV-6.6).
     pub(crate) fn exclude_exit_points(&mut self, known_entities: &KnownEntities, motion: &Motion) {
         let across = TOUCH_MARGIN + motion.slide(motion.run_speed(RUN_COMMAND_SPEED));
         let entities = known_entities.by_edict.values();
@@ -167,7 +167,7 @@ impl ExploredPlaces {
         }
     }
 
-    /// The player has been at `at`, or has tried to come there.
+    /// Notes that the player has been at `at`, or could not get there.
     pub(crate) fn note_visited(&mut self, at: Vec3) {
         let here = ExploredCell::at(at);
         if self.visited_cells.insert(here) {
@@ -178,14 +178,14 @@ impl ExploredPlaces {
         }
     }
 
-    /// The point of `here` nearest to `at` in a square where the player has not been.
+    /// The nearest point to `at` on the place `here`, in a part where the player has not been.
     pub(crate) fn nearest_unexplored_point(&self, here: PlaceId, at: Vec3) -> Option<Vec3> {
         let far = |point: &Vec3| (*point - at).length();
         let points = self.unexplored_points.get(&here)?.iter().copied();
         points.min_by(|a, b| far(a).total_cmp(&far(b)))
     }
 
-    /// Has the player go over the water that it has only swum by; false when it has none left.
+    /// Has the player go all over the water that it has only swum past. False when there is none.
     pub(crate) fn explore_water(&mut self) -> bool {
         self.unexplored_water.retain(|_, points| {
             points.retain(|&point| !self.visited_cells.contains(&ExploredCell::at(point)));
@@ -200,7 +200,7 @@ impl ExploredPlaces {
     }
 }
 
-/// A look about from a player's eye.
+/// What a player sees from its eye at `origin`.
 pub(crate) struct SightLine<'a> {
     pub(crate) world: World,
     pub(crate) progs: &'a Progs<'a>,
@@ -208,7 +208,7 @@ pub(crate) struct SightLine<'a> {
 }
 
 impl SightLine<'_> {
-    /// Whether nothing but `edict` is between the eye and `at`.
+    /// Whether nothing is between the eye and `at`. The entity `edict` itself does not count.
     pub(crate) fn sees(&mut self, at: Vec3, edict: Option<EdictNumber>) -> bool {
         self.world
             .sight_line(self.progs, self.origin, at)

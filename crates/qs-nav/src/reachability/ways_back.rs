@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The way back to a place for a player that is at none (NAV-4.6).
+//! How a player that is at no place gets back to one (NAV-4.6).
 //!
 //! Implements NAV-4.6.
 
 use qs_sim::STEP_HEIGHT;
 use qs_units::Vec3;
 
-use crate::areas::PlaceId;
+use crate::areas::{Location, PlaceId};
 use crate::moving::scene::Scene;
-use crate::reachability::{Landing, Reachability, TravelType};
+use crate::reachability::{Reachability, TravelType};
 
-/// How far a player at no place looks for one, and the most points that it tries in turn.
+/// How far away a place is looked for, and then the most points that are tried in turn.
 const RECOVERY_DISTANCE: f32 = 256.0;
 const MAX_RECOVERY_POINTS: usize = 64;
 
 impl Scene<'_> {
-    /// The move from `at`, which is at no place or at `here` that no move leads from, to the
-    /// nearest point of another that a player may land on, leaving out the first `failed` of those
-    /// and beginning again after the last (NAV-4.6).
+    /// A move from `at` to the nearest point of a place that a player may land on (NAV-4.6). It
+    /// serves a player that is at no place, or at a place `here` that no move leads from. The
+    /// nearest `failed` points are passed over, as the player has tried those.
     pub(crate) fn recovery_reachability(
         &self,
         at: Vec3,
@@ -40,18 +40,21 @@ impl Scene<'_> {
         points.sort_by(|a, b| (a.1 - at).length().total_cmp(&(b.1 - at).length()));
         points.truncate(MAX_RECOVERY_POINTS);
         let (to, end) = *points.get(failed)?;
-        Some(Reachability {
-            from: to,
-            to,
-            travel_type: if end.z() - at.z() > STEP_HEIGHT {
-                TravelType::BarrierJump
-            } else {
-                TravelType::Walk
-            },
-            start: at,
-            end,
-            takeoff: 0.0,
-            landing: Landing::Destination,
-        })
+        let travel_type = if end.z() - at.z() > STEP_HEIGHT {
+            TravelType::BarrierJump
+        } else {
+            TravelType::Walk
+        };
+        // A move needs a place to start from, and the player is at none. So the place it goes to is
+        // given for both.
+        let from = Location {
+            place: to,
+            point: at,
+        };
+        let to = Location {
+            place: to,
+            point: end,
+        };
+        Some(Reachability::new(travel_type, from, to))
     }
 }

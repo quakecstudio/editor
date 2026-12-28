@@ -125,7 +125,8 @@ jobs:
           # Every executable inside is signed with the hardened runtime, not only the app.
           for name in quakec-studio quakec-engine quakec-ide quakec-lsp; do
             codesign --verify --strict --verbose=2 "$app/Contents/MacOS/$name"
-            codesign --display --verbose=2 "$app/Contents/MacOS/$name" 2>&1 | grep -q "flags=.*runtime"
+            signature=$(codesign --display --verbose=2 "$app/Contents/MacOS/$name" 2>&1)
+            grep -q "flags=.*runtime" <<< "$signature"
           done
       # quakec-ide runs from the PATH, through the package's link in /usr/local/bin.
       - name: Check the install
@@ -518,7 +519,8 @@ jobs:
             "$files/quakec-studio-$VERSION-windows-arm64.msi" \
             --release-notes-url "https://github.com/$REPO/releases/tag/$TAG" \
             --output winget-manifests --exit --skip-pr-check
-          find winget-manifests -name '*.yaml' | grep -q .
+          manifests=$(find winget-manifests -name '*.yaml')
+          test -n "$manifests"
       # winget compares a submission with the manifest it last merged, so a field published
       # once is expected in every version after, and komac fills ReleaseNotes from the
       # GitHub release only when it can read it. ReleaseNotesUrl alone is published.

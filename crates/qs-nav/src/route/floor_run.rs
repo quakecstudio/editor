@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A run over the floor that a player is on already, to a point on it, which needs no route
+//! A run over the floor that the player is on, to a point of that floor. Such a run needs no route
 //! (NAV-3.10, NAV-4.13).
 //!
 //! Implements NAV-4.13.
@@ -8,69 +8,61 @@
 use qs_sim::{STEP_HEIGHT, UserCmd};
 use qs_units::Vec3;
 
+use crate::areas::Location;
 use crate::motion::level::Level;
 use crate::motion::player::Player;
 use crate::motion::sidestep::Sidestep;
 use crate::motion::travel::{DEEP_EDGE, RUN_COMMAND_SPEED};
 use crate::moving::rests::MovingEntities;
-use crate::reachability::{Landing, Reachability, TravelType};
+use crate::reachability::{Reachability, TravelType};
+use crate::route::Step;
 use crate::route::planner::Planner;
 
-/// How long a player runs over a floor and comes no nearer before the run has failed, in seconds,
-/// and how much nearer counts. One that it has not gone on with for `LEFT_OFF` seconds it has left
-/// off.
+/// A run fails when the player comes no nearer for `PROGRESS_TIMEOUT` seconds. Nearer means by
+/// `PROGRESS_DISTANCE` at least. A run that the player has not gone on with for `RUN_EXPIRY`
+/// seconds is forgotten.
 const PROGRESS_TIMEOUT: f64 = 2.0;
 
 const PROGRESS_DISTANCE: f32 = 8.0;
 
 const RUN_EXPIRY: f64 = 0.2;
 
-/// How near the place it goes to a player is there, across.
+/// A player this near to its goal, across, has arrived.
 const ARRIVAL_DISTANCE: f32 = 24.0;
-
-/// What a player does next on its way (NAV-4.1).
-#[derive(Clone, Debug, PartialEq)]
-pub enum Step {
-    /// It sends this command.
-    Move(UserCmd),
-    /// It has come to where it goes.
-    Arrived,
-    /// No route is left that it has not failed on lately.
-    NoRoute,
-}
 
 /// A run over the floor that the player is on.
 #[derive(Clone, Copy, Debug)]
 struct Run {
     target: Vec3,
-    /// How near to there it has come, and since when it has come no nearer.
+    /// The nearest to the target that the player has come, and when it last came nearer.
     nearest_distance: f32,
     progress_time: f64,
-    /// When it went on with it last.
+    /// When the player last went on with the run.
     last_time: f64,
-    /// Where an entity stopped it last.
+    /// Where an entity last touched the player.
     stopped_at: Vec3,
-    /// How it goes round what holds it up (NAV-3.10).
+    /// How the player goes round what blocks it (NAV-3.10).
     sidestep: Sidestep,
 }
 
-/// A player's run over a floor, while it makes one.
+/// The run that a player makes over a floor, if it makes one.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FloorRun {
     current: Option<Run>,
 }
 
 impl FloorRun {
-    /// Runs over the floor that the player and the place are both on.
+    /// What the player does this frame to run to `to`, a point of the floor that it is on.
     pub(crate) fn step(
         &mut self,
-        (planner, entities): (&mut Planner, &MovingEntities),
+        planner: &mut Planner,
+        entities: &MovingEntities,
         level: &Level<'_>,
         me: &Player,
         to: Vec3,
     ) -> Step {
         let way = (to - me.position).with_z(0.0);
-        // One that swims comes to its height too.
+        // A swimmer must come to the height of its goal too.
         let up = to.z() - me.position.z();
         let is_level = !me.is_swimming || up.abs() <= STEP_HEIGHT;
         let is_over = way.length() < ARRIVAL_DISTANCE;
@@ -78,12 +70,12 @@ impl FloorRun {
             self.current = None;
             return Step::Arrived;
         }
-        if self.is_blocked((planner, entities), level, me, to) {
+        if self.is_blocked(planner, entities, level, me, to) {
             return Step::NoRoute;
         }
         let mut sidestep = self.current.map_or(Sidestep::NEW, |run| run.sidestep);
-        // One that slides the other way, as after a jump, stops first, and so does one that would
-        // slide over an edge. One that goes round an entity may go away from its goal for that.
+        // The player stops first when it slides away from its goal, as after a jump, or would slide
+        // over an edge. A player that goes round something may move away from its goal for that.
         let scene = level.scene(entities);
         let slides_off =
             me.on_ground && scene.is_over_a_drop(me.position, me.stopping_position(), DEEP_EDGE);
@@ -108,11 +100,12 @@ impl FloorRun {
         Step::Move(UserCmd { up, ..across })
     }
 
-    /// Whether the player, on its way over the floor to `to`, has come no nearer for long, as a
-    /// shut door stands across. The run is then a move that has failed it (NAV-4.13).
+    /// Whether the player has come no nearer to `to` for a while, as when a shut door is in the
+    /// way. The run is then noted as a move that failed (NAV-4.13).
     fn is_blocked(
         &mut self,
-        (planner, entities): (&mut Planner, &MovingEntities),
+        planner: &mut Planner,
+        entities: &MovingEntities,
         level: &Level<'_>,
         me: &Player,
         to: Vec3,
@@ -120,9 +113,10 @@ impl FloorRun {
         let now = level.world.time();
         let away = (to - me.position).length();
         let scene = level.scene(entities);
-        // One that it left off to do something else begins anew.
+        // A run that the player left for something else begins anew.
         let going_on = self.current.filter(|run| now - run.last_time < RUN_EXPIRY);
-        // What it goes round is still in its way to somewhere else ahead, as to one that walks on.
+        // When the target moves, as one that walks on, what the player goes round is still in its
+        // way.
         let is_ahead =
             |run: &Run| (run.target - me.position).with_z(0.0).dot(to - me.position) > 0.0;
         let ahead = going_on.filter(is_ahead);
@@ -152,21 +146,20 @@ impl FloorRun {
         let Some(place) = place else {
             return true;
         };
-        let way = planner.failed_floor_run(place, to).unwrap_or_else(|| {
-            planner.reachabilities.add(Reachability {
-                from: place,
-                to: place,
-                travel_type: TravelType::Walk,
-                start: me.position,
-                end: to,
-                takeoff: 0.0,
-                landing: Landing::Destination,
-            })
+        let id = planner.failed_floor_run(place, to).unwrap_or_else(|| {
+            let here = Location {
+                place,
+                point: me.position,
+            };
+            let there = Location { place, point: to };
+            planner
+                .reachabilities
+                .add(Reachability::new(TravelType::Walk, here, there))
         });
         let scene = level.scene(entities);
         planner
             .avoided
-            .note_stopped(&planner.reachabilities, &scene, (way, run.stopped_at), now);
+            .note_stopped(&planner.reachabilities, &scene, id, run.stopped_at, now);
         true
     }
 }

@@ -1,55 +1,57 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! How a player uses an entity that it has come to, from when it sets out for it over the floor
-//! until it has found out what came of it (NAV-6.4, NAV-6.10, NAV-6.16). It covers a part of a
-//! floor the same way (NAV-6.6).
+//! How a player uses an entity that it can get to on its own floor, from setting out until it knows
+//! what came of it (NAV-6.4, NAV-6.10, NAV-6.16). It runs over the unexplored parts of a floor in
+//! the same way (NAV-6.6).
 //!
 //! Implements NAV-6.4, NAV-6.10 and NAV-6.16.
 
 use qs_sim::{EdictNumber, UserCmd};
 use qs_units::{Bounds, Vec3};
 
+use crate::areas::Location;
+use crate::explore::Goal;
 use crate::explore::activations::EntityUse;
 use crate::explore::known_entity::{Action, TeleporterDecision, UseState, WeaponRange};
-use crate::explore::navigator::{Frame, Goal, Navigator};
+use crate::explore::navigator::{Frame, Navigator};
 use crate::motion::travel::RUN_COMMAND_SPEED;
 use crate::moving::ground::TOUCH_MARGIN;
-use crate::route::floor_run::Step;
-use crate::route::planner::Location;
+use crate::route::Step;
 
-/// How long, in seconds, it waits at most for an entity that it has set going to come to rest.
+/// How long the player waits for an entity that it has set in motion to stop, in seconds.
 const SETTLE_TIMEOUT: f64 = 1.0;
-/// How far to the side of the point that it touches an entity from a player runs straight at the
-/// entity: half its width.
+/// The player runs straight at the entity once it is no further than this to the side of its touch
+/// point: half a player's width.
 const STRAIGHT_RUN_OFFSET: f32 = 16.0;
-/// How long a player brakes at most by an entity before it finds out where that leads, in seconds,
-/// as a wind may hold it against a wall for good (NAV-6.16).
+/// How long the player brakes beside an entity before it finds out where that leads, in seconds. A
+/// wind may hold the player against a wall for good (NAV-6.16).
 const BRAKE_TIMEOUT: f64 = 1.0;
-/// The longest frame that the game runs, in seconds. The player did something else in what is
-/// longer.
+/// The longest frame that the game runs, in seconds. When more time has passed, the player was
+/// doing something else.
 const LONGEST_FRAME: f64 = 0.1;
 
-/// What a player does at the place where it is, between two routes. Quake III has a state of its
-/// bot for each such thing, as `AINode_Seek_ActivateEntity` (`ai_dmnet.c`).
+/// What a player does where it is, between two routes. Quake III's bot has a state for each such
+/// thing, as `AINode_Seek_ActivateEntity` (`ai_dmnet.c`).
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Activity {
-    /// It uses an entity.
+    /// The player uses an entity.
     ActivateEntity(ActivateGoal),
-    /// It runs to `target`, a point of the floor where it has not been, until `deadline` at most.
+    /// The player runs to `target`, in a part of the floor where it has not been. It stops at
+    /// `deadline`.
     ExploreFloor { target: Vec3, deadline: f64 },
 }
 
-/// How far a player has come with an [`ActivateGoal`].
+/// How far a player has got with an [`ActivateGoal`].
 #[derive(Clone, Copy, Debug)]
 enum ActivatePhase {
-    /// It runs over the floor to where it uses the entity from.
+    /// The player runs over the floor to where it uses the entity from.
     Approaching,
-    /// It is there, and uses it until `deadline` at most.
+    /// The player uses the entity, and stops at `deadline`.
     Activating { deadline: f64 },
 }
 
 impl ActivatePhase {
-    /// Whether it has used the entity for as long as it does by `now`.
+    /// Whether the time to use the entity is over.
     fn is_over(self, now: f64) -> bool {
         match self {
             Self::Approaching => false,
@@ -61,32 +63,32 @@ impl ActivatePhase {
 /// What came of using an entity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ActivateResult {
-    /// It moved.
+    /// The entity moved.
     Moved,
-    /// It did what the player used it for, and did not move.
+    /// The entity did what it was used for, but did not move.
     Done,
     Nothing,
 }
 
-/// An entity to use, and from where. It is Quake III's `bot_activategoal_t` (`ai_main.h`), which
-/// has a bot shoot or push a button that opens its way.
+/// An entity that the player uses, and how. This is Quake III's `bot_activategoal_t` (`ai_main.h`),
+/// by which a bot shoots or pushes a button that opens its way.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ActivateGoal {
     entity: EdictNumber,
-    /// The entity's box as the player set out for it.
+    /// The entity's box when the player set out.
     entity_bounds: Bounds,
     action: Action,
-    /// Where the player uses it from.
+    /// The point that the player uses the entity from.
     origin: Vec3,
-    /// When the player set out for it.
+    /// When the player set out.
     start_time: f64,
     phase: ActivatePhase,
-    /// When the entity began to move, once it has.
+    /// When the entity began to move, `None` before that.
     moved_time: Option<f64>,
 }
 
 impl Navigator {
-    /// The edict of what the player shoots at now, if anything (NAV-6.4).
+    /// The entity that the player shoots at now, if any (NAV-6.4).
     #[must_use]
     pub fn target(&self) -> Option<EdictNumber> {
         match self.activity? {
@@ -100,8 +102,9 @@ impl Navigator {
         }
     }
 
-    /// Begins to use what the player wants most of what it can use from `here`, `None` when there
-    /// is nothing. One that sends it elsewhere it comes to rest by first (NAV-6.16).
+    /// Begins to use the entity that the player wants most, of those that it can use from `here`.
+    /// `None` when there is none. Beside an entity that sends it elsewhere, the player comes to
+    /// rest first (NAV-6.16).
     pub(super) fn begin_activating(&mut self, frame: &Frame<'_>, here: Location) -> Option<Step> {
         let &Frame { level, me, .. } = frame;
         let (edict, entity) = self
@@ -140,8 +143,8 @@ impl Navigator {
         Some(Step::Move(UserCmd::default()))
     }
 
-    /// Begins to run to a part of the floor where the player has not been, `None` when it does not
-    /// or none is left (NAV-6.6).
+    /// Begins to run to a part of the floor where the player has not been. `None` when there is
+    /// none, or when the player does not explore floors now (NAV-6.6).
     pub(super) fn begin_exploring_floor(
         &mut self,
         frame: &Frame<'_>,
@@ -159,10 +162,10 @@ impl Navigator {
         Some(Step::Move(UserCmd::default()))
     }
 
-    /// The command that goes on with what the player uses, `None` when that is nothing or is over
-    /// (NAV-6.4).
+    /// The command that goes on with what the player is doing. `None` when that is nothing, or is
+    /// over (NAV-6.4).
     pub(super) fn continue_activity(&mut self, frame: &Frame<'_>) -> Option<UserCmd> {
-        // What goes on puts itself back.
+        // The activity is taken out here. A function that goes on with it puts it back.
         match self.activity.take()? {
             Activity::ExploreFloor { target, deadline } => {
                 self.continue_exploring_floor(frame, target, deadline)
@@ -185,7 +188,8 @@ impl Navigator {
         }
     }
 
-    /// Runs on to `target`. The player has been there once it is, or cannot come there.
+    /// Goes on running to `target`. The point counts as visited when the player is there, and also
+    /// when it cannot get there.
     fn continue_exploring_floor(
         &mut self,
         frame: &Frame<'_>,
@@ -207,10 +211,10 @@ impl Navigator {
         }
     }
 
-    /// Goes on finding out where an entity leads, and goes in or not (NAV-6.10, NAV-6.16).
+    /// Goes on finding out where an entity leads, and then goes in or not (NAV-6.10, NAV-6.16).
     fn continue_entering(&mut self, frame: &Frame<'_>, activity: ActivateGoal) -> Option<UserCmd> {
         let &Frame { level, me, .. } = frame;
-        // It goes in at once where it has not been yet.
+        // The player goes in at once when the entity leads to a place where it has not been.
         let goes_on = matches!(frame.goal, Goal::Exit | Goal::ExploreEverything);
         let seen = &self.memory.seen;
         let is_wanted = |to| goes_on && !seen.has_visited(to);
@@ -234,7 +238,8 @@ impl Navigator {
         None
     }
 
-    /// Goes on with an entity that the player runs at, over or on to, or shoots at (NAV-6.4).
+    /// Goes on using an entity that the player runs against, runs over, stands on or shoots at
+    /// (NAV-6.4).
     fn continue_activating(
         &mut self,
         frame: &Frame<'_>,
@@ -249,7 +254,7 @@ impl Navigator {
         let now = level.world.time();
         let is_moving = level.edicts().is_moving(edict);
         if is_moving && matches!(action, Action::Push | Action::Shoot) {
-            // A button sets off what it opens only once it is all the way in (NAV-6.4).
+            // A button acts only once it is all the way in (NAV-6.4).
             let moved_time = *activity.moved_time.get_or_insert(now);
             if now - moved_time < SETTLE_TIMEOUT {
                 self.activity = Some(Activity::ActivateEntity(activity));
@@ -278,7 +283,7 @@ impl Navigator {
             };
             self.note_tried(frame, edict, outcome);
             if is_touched {
-                // What it has now it sees before it chooses what is next.
+                // The player sees what it carries now before it chooses what is next.
                 self.memory.look_now();
                 return Some(UserCmd::default());
             }
@@ -289,7 +294,7 @@ impl Navigator {
         command
     }
 
-    /// The player is done with the entity `edict`, and that was the `outcome`.
+    /// Notes that the player has used the entity `edict`, and what came of it.
     fn note_tried(&mut self, frame: &Frame<'_>, edict: EdictNumber, outcome: ActivateResult) {
         let &Frame { level, me, .. } = frame;
         let range = self.memory.entities.weapon_range;
@@ -298,7 +303,7 @@ impl Navigator {
         };
         entity.use_state = UseState::Tried;
         entity.last_used_time = level.world.time();
-        // A door that opens each time is news once.
+        // A door that opens every time is news only the first time.
         let works = !entity.has_worked && outcome != ActivateResult::Nothing;
         entity.has_worked |= works;
         if entity.action == Action::Push && outcome != ActivateResult::Moved {
@@ -312,8 +317,8 @@ impl Navigator {
         }
     }
 
-    /// The command that takes the player over the floor to where it uses the entity, and then
-    /// straight at it.
+    /// The command that takes the player over the floor to its touch point, and then straight at
+    /// the entity.
     fn approach_entity(
         &mut self,
         frame: &Frame<'_>,
@@ -321,7 +326,7 @@ impl Navigator {
     ) -> Option<UserCmd> {
         let &Frame { level, me, .. } = frame;
         let entity = self.memory.entities.by_edict.get(&activity.entity)?;
-        // One that it runs against or over it may come to before it is where it meant to touch it.
+        // The player may touch the entity before it is at the touch point.
         let nearest = me
             .position
             .max(entity.bounds.mins())
@@ -344,7 +349,7 @@ impl Navigator {
         if activity.action == Action::StandOn {
             return Some(me.stand_at_command(activity.origin));
         }
-        // First to where it is touched from, then straight at it: its middle may be far along it.
+        // A player that shoots stands still.
         if activity.action == Action::Shoot {
             return Some(me.brake_command(&level.map.areas));
         }
@@ -353,7 +358,7 @@ impl Navigator {
         let at_it = (nearest - me.position).with_z(0.0);
         let (toward, far) = at_it.normalize();
         let aside = (there - toward * there.dot(toward)).length();
-        // Against the wall beside an entity that is flush with it, the wall stops the player.
+        // Beside an entity that is flush with a wall, the wall stops the player and not the entity.
         let is_before = |at: Vec3| level.map.areas.is_open_into(entity.bounds, at);
         let is_blocked = activity.action == Action::Push
             && !is_before(me.position)

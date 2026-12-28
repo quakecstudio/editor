@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The game at one moment with what a player knows of the entities that move in it (NAV-5.3).
+//! The game at one moment, with what a player knows of the moving entities in it (NAV-5.3).
 //!
 //! Implements NAV-5.3 to NAV-5.8.
 
@@ -14,42 +14,43 @@ use crate::moving::edicts::Edicts;
 use crate::moving::ground::{Ground, TOUCH_ABOVE};
 use crate::moving::rests::{MovingEntities, Rest, RestHistory};
 
-/// The side of the squares that a player goes over a level by.
+/// A player explores a level in squares with sides of this many units.
 pub(crate) const EXPLORE_CELL_SIZE: f32 = 64.0;
-/// How far across from a player's origin what its box is against is, and a little more, and how far
-/// that box goes under its origin, with a step that stops no one, and over it.
+/// An entity touches a player when it is within this distance of the player's origin across, below
+/// and above. Across, this is half the player's box and a little more. Below, it leaves out a step,
+/// which stops no one.
 const CONTACT_DISTANCE: f32 = 18.0;
 const CONTACT_BELOW: f32 = 6.0;
 const CONTACT_ABOVE: f32 = 32.0;
-/// How far apart, in units, the points of an entity's way are where a player may get on it.
+/// The path of a moving entity is looked at in points this far apart, in units.
 pub(crate) const PATH_POINT_SPACING: f32 = 16.0;
-/// The most points of one way that are looked at.
+/// The most points of one path that are looked at.
 const MAX_PATH_POINTS: usize = 256;
-/// How near a player, in units, an entity that moves may be about to let it by.
+/// A moving entity nearer than this to a player may be about to let the player by, in units.
 const NEARBY_DISTANCE: f32 = 64.0;
-/// How far off, across, someone may be that has stopped a player: it goes a little to the side and
-/// back.
+/// Someone within this distance across may be what has stopped a player. The player goes a little
+/// to the side and back, so the distance is more than their two boxes.
 const ACTOR_DISTANCE: f32 = 32.0;
 
-/// How an entity kept a player from making a move (NAV-6.13).
+/// How an entity stopped a player's move (NAV-6.13).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Obstruction {
-    /// It was in the way.
+    /// The entity was in the way.
     InTheWay,
-    /// It was not there to go on to, at the place on it that the move goes to.
+    /// The move leads on to the entity, at this place, and the entity was not there.
     Away(PlaceId),
 }
 
 /// The game as it is at one moment, with what a player knows of the level (NAV-5.3).
 #[derive(Clone, Copy)]
 pub struct Scene<'a> {
-    /// The level's areas.
+    /// The areas of the level.
     pub areas: &'a Areas,
-    /// The entities in it that move.
+    /// The moving entities that the player knows of.
     pub entities: &'a MovingEntities,
     /// The game.
     pub world: &'a World,
-    /// Its progs.
+    /// The game's progs.
     pub progs: &'a Progs<'a>,
 }
 
@@ -59,8 +60,8 @@ impl<'a> Scene<'a> {
         Edicts::of(self.world, self.progs)
     }
 
-    /// The place that a player whose origin is at `point` is at now: on the top of an entity at one
-    /// of its rests, or of the world (NAV-5.3).
+    /// The place of a player whose origin is at `point` now: on an entity that is at one of its
+    /// rests, or on the world (NAV-5.3).
     #[must_use]
     pub fn place_at(&self, point: Vec3) -> Option<PlaceId> {
         let at = DVec3::from(point);
@@ -74,8 +75,8 @@ impl<'a> Scene<'a> {
         place.or_else(|| self.departing_place_at(point))
     }
 
-    /// The place that a player at `point` is at on an entity that has only just set off from there,
-    /// as a button does that sinks when it is stood on (NAV-5.14).
+    /// The place of a player on an entity that has only just left its rest, as a button does that
+    /// sinks when a player stands on it (NAV-5.14).
     fn departing_place_at(&self, point: Vec3) -> Option<PlaceId> {
         let at = DVec3::from(point);
         let near = self
@@ -94,8 +95,9 @@ impl<'a> Scene<'a> {
         .next()
     }
 
-    /// The place that a player whose origin is at `point` is at now, or would be at with one of the
-    /// entities at another of its rests, as over a lift that is away (NAV-6.19).
+    /// The place of a player whose origin is at `point`. When there is none, the place the player
+    /// would be at if one of the entities were at one of its rests, as over a lift that is away
+    /// (NAV-6.19).
     pub(crate) fn place_at_any_rest(&self, point: Vec3) -> Option<PlaceId> {
         let at = DVec3::from(point);
         self.place_at(point).or_else(|| {
@@ -109,8 +111,8 @@ impl<'a> Scene<'a> {
         })
     }
 
-    /// Whether an entity goes through where a player at `at` stands, on its way from one of its
-    /// rests to another; the entity that the player stands on does not (NAV-6.18).
+    /// Whether a moving entity passes through a player at `at` on its way from one rest to another
+    /// (NAV-6.18). The entity that the player stands on does not count.
     pub(crate) fn is_in_entity_path(&self, at: Vec3) -> bool {
         let under = self
             .place_at(at)
@@ -134,14 +136,14 @@ impl<'a> Scene<'a> {
         })
     }
 
-    /// The level with the entities in it that are at one of their rests now.
+    /// The world with the entities added that are at one of their rests now.
     pub(crate) fn ground(&self) -> Ground<'_> {
         let rests = self.entities.rests.iter();
         let there = rests.filter(|rest| rest.is_occupied(self.edicts()));
         Ground::new(self.areas, there.collect())
     }
 
-    /// The middle of `place`, `None` when its entity is not there.
+    /// The point in the middle of `place`. `None` for a place on an entity that is not there now.
     pub(crate) fn middle_of(&self, place: PlaceId) -> Option<Vec3> {
         if let Some(floor) = self.areas.floor(place) {
             return Some(floor.middle().to_f32());
@@ -151,21 +153,21 @@ impl<'a> Scene<'a> {
             return Some(point);
         }
         let rest = self.entities.of(place)?;
-        let (_, at) = rest.stand_points().find(|(id, _)| *id == place)?;
-        rest.is_occupied(self.edicts()).then_some(at)
+        let stand = rest.stand_points().find(|stand| stand.place == place)?;
+        rest.is_occupied(self.edicts()).then_some(stand.point)
     }
 
-    /// What a player that stands at the middle of `place` stands in, on an entity or on the world
-    /// (NAV-4.7).
+    /// What a liquid does to a player in the middle of `place` (NAV-4.7).
     pub(crate) fn harm(&self, place: PlaceId) -> Harm {
         let Some(rest) = self.entities.of(place) else {
             return self.areas.harm(place);
         };
-        let stand = rest.stand_points().find(|(id, _)| *id == place);
-        stand.map_or(Harm::None, |(_, at)| self.areas.harm_at(at))
+        let stand = rest.stand_points().find(|stand| stand.place == place);
+        stand.map_or(Harm::None, |stand| self.areas.harm_at(stand.point))
     }
 
-    /// Whether `place` can be stood on now: it is the world's, or its entity is there.
+    /// Whether `place` is there now. A place of the world always is. A place on an entity is there
+    /// while the entity is at that rest.
     #[must_use]
     pub fn is_there(&self, place: PlaceId) -> bool {
         self.entities
@@ -173,7 +175,7 @@ impl<'a> Scene<'a> {
             .is_none_or(|rest| rest.is_occupied(self.edicts()))
     }
 
-    /// Whether `place` can be stood on, or its entity is no more than `most` from where that is.
+    /// Whether `place` is the world's, or its entity is at most `most` from that rest.
     pub(crate) fn is_near(&self, place: PlaceId, most: f32) -> bool {
         self.entities.of(place).is_none_or(|rest| {
             self.edicts()
@@ -182,15 +184,15 @@ impl<'a> Scene<'a> {
         })
     }
 
-    /// Whether the entity of `place` moves now, or the game is to have it think, as a door that is
-    /// to shut.
+    /// Whether the entity of `place` moves now or will without help, as a door that is about to
+    /// shut.
     pub(crate) fn starts_by_itself(&self, place: PlaceId) -> bool {
         self.entities
             .entity_of(place)
             .is_some_and(|entity| self.edicts().is_active(entity))
     }
 
-    /// Whether the entity of `place` is on its way down to it now (NAV-5.13).
+    /// Whether the entity of `place` is above that rest and on its way down (NAV-5.13).
     pub(crate) fn is_descending_to(&self, place: PlaceId) -> bool {
         let vector = |rest: &Rest, name| self.edicts().vector(rest.entity, name);
         self.entities.of(place).is_some_and(|rest| {
@@ -199,17 +201,18 @@ impl<'a> Scene<'a> {
         })
     }
 
-    /// Whether `place` may be there again: its entity was seen to come to it (NAV-5.5).
+    /// Whether `place` may be there again, because its entity was seen to come back to it
+    /// (NAV-5.5). A place of the world always may.
     pub(crate) fn may_return(&self, place: PlaceId) -> bool {
         self.entities
             .of(place)
             .is_none_or(|rest| rest.history == RestHistory::Returned)
     }
 
-    /// The entities that stop a player at `at`: those that its box is against, by their edicts
-    /// (NAV-6.13).
+    /// The entities that touch the box of a player at `at` (NAV-6.13).
     pub(crate) fn entities_touching(&self, at: Vec3) -> Vec<EdictNumber> {
-        // What one stands on stops no one, but one that swims goes down too.
+        // The entity under a player that stands does not stop the player. A player that swims may
+        // be stopped by an entity below too.
         let under = if self.areas.swims(at) {
             TOUCH_ABOVE
         } else {
@@ -226,15 +229,15 @@ impl<'a> Scene<'a> {
         entities.filter(|&n| is_against(n) == Some(true)).collect()
     }
 
-    /// The box of the entity `edict` where it stands, `None` while it moves.
+    /// The box of the entity `edict`, `None` while the entity moves.
     pub(crate) fn bounds_at_rest(&self, edict: EdictNumber) -> Option<Bounds> {
         (!self.edicts().is_moving(edict))
             .then(|| self.bounds_of(edict))
             .flatten()
     }
 
-    /// The box of the entity `edict` where it is now: that of its model, as Hexen II's
-    /// `SV_LinkEdict` makes `absmin` and `absmax` a cube round an entity that has an angle.
+    /// The box of the entity `edict` now, from its `mins` and `maxs`. `absmin` and `absmax` would
+    /// not do: Hexen II's `SV_LinkEdict` makes those a cube round an entity that has an angle.
     pub(crate) fn bounds_of(&self, edict: EdictNumber) -> Option<Bounds> {
         let vector = |name| self.edicts().vector(edict, name);
         let origin = vector("origin")?;
@@ -244,7 +247,7 @@ impl<'a> Scene<'a> {
         ))
     }
 
-    /// The boxes of the entities that stand elsewhere than they did first, as stairs that have
+    /// The boxes of the entities that are at rest somewhere else than at first, as stairs that have
     /// risen (NAV-4.2).
     pub(crate) fn displaced_bounds(&self) -> Vec<Bounds> {
         let rests = self.entities.rests.iter();
@@ -257,14 +260,14 @@ impl<'a> Scene<'a> {
             .collect()
     }
 
-    /// The entities of the level that move now, by their edicts.
+    /// The entities that move now.
     pub(crate) fn moving_entities(&self) -> impl Iterator<Item = EdictNumber> {
         let entities = self.entities.edicts.iter().copied();
         entities.filter(|&n| self.edicts().is_moving(n))
     }
 
-    /// Whether what stops a player at `at` goes away by itself: an entity moves there, or someone
-    /// else that is alive is by it (NAV-4.14).
+    /// Whether what stops a player at `at` will go away without help (NAV-4.14). It will when an
+    /// entity moves near there, or when someone else who is alive is close by.
     pub(crate) fn is_temporary_obstruction(&self, at: Vec3) -> bool {
         let is_someone = |body: &Body| {
             let nearest = at.max(body.abs.mins()).min(body.abs.maxs());
@@ -279,7 +282,7 @@ impl<'a> Scene<'a> {
         self.has_motion_near(at) || self.world.bodies(self.progs).iter().any(is_someone)
     }
 
-    /// Whether an entity moves so near `at` that it may be about to let a player by (NAV-5.6).
+    /// Whether an entity moves so near to `at` that it may be about to let a player by (NAV-5.6).
     pub(crate) fn has_motion_near(&self, at: Vec3) -> bool {
         let is_beside = |n| {
             let bounds = self.edicts().bounds(n)?;
@@ -293,13 +296,14 @@ impl<'a> Scene<'a> {
             .any(|&n| self.edicts().is_moving(n) && is_beside(n) == Some(true))
     }
 
-    /// Whether a player that goes from `from` to `at` comes over a drop of more than `most`, or
-    /// over lava (NAV-2.7).
+    /// Whether a player that goes from `from` to `at` comes over lava, or over a drop of more than
+    /// `most` (NAV-2.7).
     pub(crate) fn is_over_a_drop(&self, from: Vec3, at: Vec3, most: f32) -> bool {
         self.ground().is_over_a_drop(from, at, most)
     }
 
-    /// What keeps a player at `at` from a move to `to`, by their edicts (NAV-6.13).
+    /// The entities that keep a player at `at` from a move to `to`, each with how it does so
+    /// (NAV-6.13).
     pub(crate) fn obstructions(&self, at: Vec3, to: PlaceId) -> Vec<(EdictNumber, Obstruction)> {
         let away = self.entities.entity_of(to).filter(|_| !self.is_there(to));
         let rests = self
@@ -312,7 +316,7 @@ impl<'a> Scene<'a> {
             .collect()
     }
 
-    /// Points of `place` in each of the squares that it lies in, its middle among them.
+    /// A point of `place` in each square that the place lies in, and its middle.
     pub(crate) fn points_over(&self, place: PlaceId) -> Vec<Vec3> {
         let middle = self.middle_of(place).into_iter();
         middle

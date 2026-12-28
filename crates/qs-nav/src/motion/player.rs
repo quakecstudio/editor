@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! How a player moves now (NAV-3.1), and the commands that hold it where it is.
+//! How a player moves now (NAV-3.1), and the commands of a player that waits, stops or falls.
 //!
 //! Implements NAV-3.1, NAV-3.9 and NAV-4.11.
 
@@ -12,58 +12,61 @@ use crate::areas::Areas;
 use crate::motion::travel::{HOVER_SPEED, MIDDLE_TOLERANCE, RUN_COMMAND_SPEED, START_TOLERANCE};
 use crate::moving::edicts::Edicts;
 
-/// `FL_ONGROUND`.
+/// The bit of `flags` for a player on the ground.
 const FL_ONGROUND: f32 = 512.0;
 /// The `waterlevel` from which a player swims (PHYS-8.4).
 const WAIST_DEEP: f32 = 2.0;
-/// The frames of a second of a prediction.
+/// How many frames of a prediction there are to a second.
 pub(crate) const FRAMES_A_SECOND: f32 = 72.0;
-/// The times of a command that the frame runs which it is made in.
+/// The times of a command that runs in the frame that it is given in.
 pub(crate) const EACH_FRAME: CommandTimes = CommandTimes {
     begins: 0.0,
     lasts: 1.0 / FRAMES_A_SECOND,
 };
 pub(crate) const SAME_SPEED: f32 = 60.0;
-/// Under this speed a player that is not on the ground stands on something all the same.
+/// A player slower than this stands on something, even when the game does not say that it is on the
+/// ground.
 const STILL_SPEED: f32 = 1.0;
-/// The slowest a player is taken to run, to time a move by.
+/// No player is taken to run slower than this, when a move is timed.
 const MIN_RUN_SPEED: f32 = 100.0;
-/// How long a player is in the air before something holds it up there, and how long it then steers
-/// one way, in seconds (NAV-4.11).
+/// A player that falls for longer than this is held up in the air by something (NAV-4.11). It then
+/// steers one way for the second of these times, and after that another way. Both are in seconds.
 const MAX_FALL_TIME: f64 = 3.0;
 const AIR_STEER_TIME: f64 = 4.0;
-/// How far round the next way is, in degrees: the eight of the compass in turn, each far from the
-/// last.
+/// How far the player turns for the next way to steer, in degrees. It goes through all eight points
+/// of the compass, and each is far from the last.
 const AIR_STEER_TURN: f32 = 135.0;
-/// How far ahead of its middle a player's box is clear when no wall is within the 24 units that the
-/// game looks for one to throw it up at: its half width less, and a little.
+/// The game throws a player in water up when a wall is within 24 units in front of it. No wall is,
+/// when the player's origin fits this far ahead: 24 units less half the player's width, and a
+/// little more.
 const CLEAR_AHEAD: f32 = 9.0;
-/// Where a player in water may face, in degrees.
+/// The directions that a player in water may face, in degrees.
 const SWIM_YAWS: [f32; 8] = [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0];
 
-/// What a move is made from: how the player is moving now.
+/// How a player moves now, which its next command depends on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Player {
-    /// Where it is, [`PLAYER_FEET`] over its feet whatever its game (NAV-3.1).
+    /// Where the player is. This is [`PLAYER_FEET`] over its feet in every game, which is not where
+    /// every game has the origin (NAV-3.1).
     pub position: Vec3,
-    /// How fast it moves.
+    /// How fast the player moves, in units a second.
     pub velocity: Vec3,
-    /// Whether it stands on something.
+    /// Whether the player stands on something.
     pub on_ground: bool,
-    /// The entity that it stands on and that moves, by its edict.
+    /// The moving entity that the player stands on.
     pub platform: Option<EdictNumber>,
     /// The middle of that entity.
     pub platform_position: Option<Vec3>,
-    /// Whether it swims: waist deep in a liquid or deeper.
+    /// Whether the player swims, which it does when a liquid is waist deep or deeper.
     pub is_swimming: bool,
-    /// The numbers the level moves it by.
+    /// The speeds and the gravity that the game moves the player by.
     pub motion: Motion,
-    /// When the command that it makes now is run (NAV-3.4).
+    /// When the game runs the command that the player gives now (NAV-3.4).
     pub command: CommandTimes,
 }
 
 impl Player {
-    /// Client `id` of `world`, `None` when it has no player.
+    /// The player of client `id`, `None` when there is none.
     #[must_use]
     pub fn of(world: &World, progs: &Progs<'_>, id: ClientId) -> Option<Self> {
         let edicts = Edicts::of(world, progs);
@@ -92,20 +95,21 @@ impl Player {
         })
     }
 
-    /// Whether it flies or falls. One that stands on what is no brush model, as a crate or a
-    /// monster, is not on the ground for the game, but does not move either.
+    /// Whether the player flies or falls. The game says that a player on a crate or a monster is
+    /// not on the ground, but such a player does not move either.
     pub(crate) fn is_in_the_air(&self) -> bool {
         !self.on_ground && !self.is_swimming && self.velocity.length() >= STILL_SPEED
     }
 
-    /// The command of a player that waits. One that is carried goes to the middle of what carries
-    /// it, as over its edge it may catch on what the entity goes by, and turn it back (NAV-5.7).
+    /// The command of a player that waits. A player on a moving entity goes to its middle. At its
+    /// edge the player may catch on something that the entity passes, and turn the entity back
+    /// (NAV-5.7).
     pub(crate) fn wait_command(&self) -> UserCmd {
         self.platform_position
             .map_or_else(UserCmd::default, |middle| self.stand_at_command(middle))
     }
 
-    /// The command of a player that stands at `middle`, and runs there when it is not.
+    /// The command of a player that stands at `middle`, or runs there first.
     pub(crate) fn stand_at_command(&self, middle: Vec3) -> UserCmd {
         let way = (middle - self.position).with_z(0.0);
         if way.length() <= MIDDLE_TOLERANCE {
@@ -118,21 +122,22 @@ impl Player {
         }
     }
 
-    /// Whether it stands or swims about where it is, and does not slide slowly down a slope
-    /// (NAV-4.8).
+    /// Whether the player stands still or swims in place. A player that slides slowly down a slope
+    /// does not (NAV-4.8).
     pub(crate) fn has_stopped(&self) -> bool {
         self.is_at_rest() && (self.is_swimming || self.velocity.z().abs() < STILL_SPEED)
     }
 
-    /// Whether it hardly moves.
+    /// Whether the player hardly moves.
     pub(crate) fn is_at_rest(&self) -> bool {
         self.velocity.length() < SAME_SPEED
     }
 
-    /// The command of a player that stands while it thinks: it runs against the way that it still
-    /// slides or flies, so as not to go over a ledge, and asks for no more than stops it. In water
-    /// it faces away from the walls of the level, as the game throws up one that faces a wall there
-    /// (NAV-4.4).
+    /// The command that stops a player while it has no move to make (NAV-4.4).
+    ///
+    /// On land the player runs against its own speed, so as not to slide over an edge, and no
+    /// faster than stops it. In water it faces away from the walls, because the game throws up a
+    /// player that faces one.
     pub(crate) fn brake_command(&self, areas: &Areas) -> UserCmd {
         if self.is_swimming {
             let is_open = |&yaw: &f32| {
@@ -158,12 +163,12 @@ impl Player {
         }
     }
 
-    /// Where a player that runs on as it does begins its next command.
+    /// Where the player will be when its next command begins, at its speed now.
     pub(crate) fn next_command_position(&self) -> Vec3 {
         self.position + self.velocity.with_z(0.0) * (self.command.begins + self.command.lasts)
     }
 
-    /// Where it comes to rest when it runs against its speed from its next command on.
+    /// Where the player will come to rest, when it runs against its speed from its next command on.
     pub(crate) fn stopping_position(&self) -> Vec3 {
         let (way, speed) = self.velocity.with_z(0.0).normalize();
         self.next_command_position()
@@ -172,8 +177,8 @@ impl Player {
                     / (2.0 * self.motion.braking(RUN_COMMAND_SPEED).max(MIN_RUN_SPEED)))
     }
 
-    /// Whether a player on the ground is past `start` by its next command, and goes by near it now:
-    /// one whose commands last long is never seen at it (NAV-3.7).
+    /// Whether a player on the ground passes near `start` before its next command. A player whose
+    /// commands last long may never be seen at the start itself (NAV-3.7).
     pub(crate) fn passes_start(&self, start: Vec3) -> bool {
         let to = (start - self.position).with_z(0.0);
         let run = (self.next_command_position() - self.position).with_z(0.0);
@@ -184,8 +189,9 @@ impl Player {
             && (to - way * along).length() <= START_TOLERANCE
     }
 
-    /// The speed asked for that a player gains `more` by in a command (PHYS-9.7): one that asks for
-    /// all it can gains so much that it lands past where it is to, or runs back when it is to stop.
+    /// The speed to ask for in a command so that the player gains `more` (PHYS-9.7). A player that
+    /// asks for full speed may gain too much. It then lands past its goal, or runs back when it
+    /// should stop.
     pub(crate) fn speed_to_gain(&self, more: f32) -> f32 {
         if self.motion.accelerate > 0.0 && self.command.lasts > 0.0 {
             (more / (self.command.lasts * self.motion.accelerate)).min(RUN_COMMAND_SPEED)
@@ -194,18 +200,18 @@ impl Player {
         }
     }
 
-    /// How long it takes to run `length` units, in seconds.
+    /// How long the player takes to run `length` units, in seconds.
     pub(crate) fn run_time(&self, length: f32) -> f32 {
         length / self.motion.run_speed(RUN_COMMAND_SPEED).max(MIN_RUN_SPEED)
     }
 
-    /// How long it takes to run over the floor to `at`, in seconds.
+    /// How long the player takes to run over the floor to `at`, in seconds.
     pub(crate) fn run_time_to(&self, at: Vec3) -> f64 {
         f64::from(self.run_time((at - self.position).with_z(0.0).length()))
     }
 
-    /// How long it takes to fall from here to `height`, 0 when it is never there. The game takes
-    /// the whole of what a command falls faster by off before it moves the player.
+    /// How long the player takes to fall to `height`, in seconds. 0 when it never gets there. The
+    /// game adds a command's whole gain in falling speed before it moves the player.
     pub(crate) fn fall_time_to(&self, height: f32) -> f32 {
         let gravity = self.motion.gravity;
         let up = self.velocity.z() - gravity * self.command.lasts / 2.0;
@@ -218,10 +224,11 @@ impl Player {
     }
 }
 
-/// What a player does in the air when it steers to nowhere (NAV-4.11).
+/// What a player does that something holds up in the air (NAV-4.11).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct AirSteering {
-    /// The way that it steers, none while it may still fall, and until when.
+    /// The direction that the player steers in, `None` while it may still be falling. Then the time
+    /// at which it turns to the next.
     yaw: Option<f32>,
     deadline: Option<f64>,
 }
@@ -232,7 +239,7 @@ impl AirSteering {
         deadline: None,
     };
 
-    /// The command of a player that is still in the air at `now`: `None` while it may still fall.
+    /// The command of a player in the air at `now`, `None` while the player may still be falling.
     pub(crate) fn steer_command(&mut self, now: f64) -> Option<UserCmd> {
         if now >= *self.deadline.get_or_insert(now + MAX_FALL_TIME) {
             self.yaw = Some(self.yaw.map_or(0.0, |yaw| yaw + AIR_STEER_TURN));

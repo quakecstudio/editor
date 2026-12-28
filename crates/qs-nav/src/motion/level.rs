@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The level that a player is in, as the game has it at one moment.
+//! The game that a player is in, at one moment.
 
 use qc_progs::Progs;
 use qs_sim::{ClientId, World};
@@ -11,27 +11,27 @@ use crate::moving::rests::MovingEntities;
 use crate::moving::scene::Scene;
 use crate::reachability::level_map::LevelMap;
 
-/// The level that a player is in, as the game has it at one moment.
+/// The game that a player is in, at one moment.
 #[derive(Clone, Copy)]
 pub struct Level<'a> {
-    /// Its areas and the moves between them.
+    /// The level's areas, and the moves between them.
     pub map: &'a LevelMap,
-    /// The game that runs it.
+    /// The server's world.
     pub world: &'a World,
     /// The game's progs.
     pub progs: &'a Progs<'a>,
-    /// The player's slot.
+    /// The slot of the player.
     pub id: ClientId,
 }
 
 impl<'a> Level<'a> {
-    /// The player, `None` when its slot has none.
+    /// How the player moves now, `None` when nobody is in the slot.
     #[must_use]
     pub fn player(&self) -> Option<Player> {
         Player::of(self.world, self.progs, self.id)
     }
 
-    /// The game with what a player knows of its entities.
+    /// The game with `entities`, what the player knows of the moving entities.
     pub(crate) fn scene(self, entities: &'a MovingEntities) -> Scene<'a> {
         Scene {
             areas: &self.map.areas,

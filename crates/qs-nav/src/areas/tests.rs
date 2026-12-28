@@ -81,7 +81,7 @@ pub(crate) fn slab(west: f64, east: f64, top: f64) -> Brush {
 }
 
 /// The height of the floor under `point`, if one of `floors` is there.
-fn stands_at(floors: &[Floor], point: [f64; 2]) -> Vec<f64> {
+fn stand_point(floors: &[Floor], point: [f64; 2]) -> Vec<f64> {
     let [x, y] = point;
     let mut heights: Vec<f64> = floors
         .iter()
@@ -159,9 +159,13 @@ fn an_area_is_convex_and_solid_is_the_hulls() {
 fn a_floor_is_where_the_player_stands() {
     let areas = areas(vec![slab(-LONG, 0.0, 0.0), slab(100.0, LONG, 16.0)]);
     let floors = areas.floors();
-    assert_eq!(stands_at(floors, [-100.0, 0.0]), [24.0]);
-    assert_eq!(stands_at(floors, [200.0, 0.0]), [40.0], "on the step");
-    assert_eq!(stands_at(floors, [50.0, 0.0]), [24.0 - HIGH], "in the pit");
+    assert_eq!(stand_point(floors, [-100.0, 0.0]), [24.0]);
+    assert_eq!(stand_point(floors, [200.0, 0.0]), [40.0], "on the step");
+    assert_eq!(
+        stand_point(floors, [50.0, 0.0]),
+        [24.0 - HIGH],
+        "in the pit"
+    );
     for floor in floors {
         assert!(floor.area.index() < areas.len());
         assert!(floor.corners.len() >= 3);

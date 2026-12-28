@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The way from one floor to another (NAV-4). A route is planned over moves that no one has tried,
-//! and each is tried from where the player is, in a copy of the game as it is then, just before it
-//! is made. So what a door or a lift does at that moment is in the prediction, and nothing is tried
-//! that no one goes to make. Quake III keeps a player off a move that failed it for a while
-//! (`BotAddToAvoidReach`).
+//! A player on its way from one place to another (NAV-4).
+//!
+//! The planner finds a route from guesses that nobody has tried. The player tries each move in a
+//! copy of the game just before it makes the move, from where it is then. So the prediction has
+//! what a door or a lift does at that moment, and no move is tried that the player does not come
+//! to.
 //!
 //! Implements NAV-4.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use qs_sim::{EdictNumber, Motion, UserCmd, World};
 use qs_units::Vec3;
 
-use crate::areas::PlaceId;
+use crate::areas::{Location, PlaceId};
 use crate::motion::level::Level;
 use crate::motion::player::{AirSteering, Player};
 use crate::motion::prediction::{MovePrediction, PredictionResult};
@@ -22,72 +22,80 @@ use crate::motion::travel::TravelState;
 use crate::moving::rests::MovingEntities;
 use crate::moving::scene::Scene;
 use crate::reachability::Reachability;
-use crate::route::avoided::Blockage;
-use crate::route::floor_run::{FloorRun, Step};
+use crate::route::Step;
+use crate::route::floor_run::FloorRun;
 use crate::route::goals::Pursuit;
 use crate::route::known_reachabilities::ReachabilityId;
-use crate::route::planner::{Choice, Location, Planner, Risk, Route};
+use crate::route::planner::{Choice, Planner, Risk};
 use crate::route::platform::{Platform, RideDecision};
 use crate::route::recent::RecentTravels;
 
 pub(crate) mod finding;
 
-/// The most frames of predictions in a frame of the player's: past them it stands, and goes on with
-/// the prediction in its next (NAV-4.4).
+/// The most frames of predictions in one frame of the game (NAV-4.4). When they are used up, the
+/// player stands and the prediction goes on in the next frame.
 const PREDICTION_FRAMES: u8 = 24;
-/// How much longer than its prediction a move may take before it has failed.
+/// A move has failed when it takes this much longer than its prediction, in seconds.
 const TRAVEL_TIME_MARGIN: f64 = 1.0;
-/// How often, in seconds, a player looks about, and where the entities that move are.
+/// How often a player looks round, in seconds.
 pub(crate) const LOOK_INTERVAL: f64 = 0.1;
 
-/// A move being made, and when it has taken too long.
+/// The move that the player is making.
 #[derive(Clone)]
 struct CurrentTravel {
-    /// The move's place among those the player goes by, `None` for one back to a place (NAV-4.6).
-    reachability: Option<ReachabilityId>,
+    /// The number of the move. `None` for a move that is not among those the player knows: one back
+    /// to a place (NAV-4.6), or one off an entity that is on its way.
+    id: Option<ReachabilityId>,
     travel: TravelState,
     deadline: f64,
-    /// The game as the prediction of the move left it, from which the next is planned, but while
-    /// that is being done.
+    /// The game at the end of the move's prediction. The next move is tried from there. `None`
+    /// while that is being done.
     predicted_world: Option<Box<World>>,
 }
 
-/// What gives the way on from a place that a player comes to.
+/// The move that the player will make next, while it is tried in a copy of the game.
+#[derive(Clone)]
+struct NextTravel {
+    /// The number of the move, `None` as in [`CurrentTravel::id`].
+    id: Option<ReachabilityId>,
+    prediction: Box<MovePrediction>,
+}
+
+/// Gives what a player does next from the place it is at.
 pub(crate) type Choose<'a> = &'a dyn Fn(&Planner, &Scene<'_>, Location) -> Choice;
 
-/// Whether a player makes a move that ends the level (NAV-6.8).
+/// Whether a player may make a move that ends the level (NAV-6.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExitPolicy {
     Allowed,
     Forbidden,
 }
 
-/// One player's way round a level (NAV-4): the moves of the level, those that have failed the
-/// player lately, and the one it is making.
+/// A player on its way round a level (NAV-4): the moves that it knows, those that failed it lately,
+/// and the one that it is making.
 #[derive(Clone)]
 pub struct Journey {
     pub(crate) planner: Planner,
     recent: RecentTravels,
     current: Option<CurrentTravel>,
-    /// The prediction of the move that it makes next, by that move's place in `reachabilities` as
-    /// [`CurrentTravel`] has it.
-    prediction: Option<(Option<ReachabilityId>, Box<MovePrediction>)>,
-    /// How many ways back to a place have failed since the player was last at one.
+    next: Option<NextTravel>,
+    /// How many moves back to a place have failed since the player was last at a place.
     failed_recoveries: usize,
     platform: Platform,
-    /// What it does in the air with no move under way.
+    /// What the player does in the air when it makes no move.
     air_steering: AirSteering,
     exit_policy: ExitPolicy,
     floor_run: FloorRun,
-    /// How many frames of predictions it has left this frame.
+    /// How many more frames of predictions may run in this frame of the game.
     prediction_frames_left: u8,
-    /// The entities that move, as the player has seen them, and when it looks again.
+    /// The moving entities that the player knows of, and when it looks for them again.
     entities: MovingEntities,
     next_look_time: f64,
 }
 
 impl Journey {
-    /// A journey in a level that has `moves`, in the order of the places that they start from, as
+    /// A player that has just come into a level. `reachabilities` are the level's moves in the
+    /// order of the places they start from, as
     /// [`LevelMap::reachabilities_for`](crate::LevelMap::reachabilities_for) gives them.
     #[must_use]
     pub fn new(reachabilities: Arc<[Reachability]>) -> Self {
@@ -95,7 +103,7 @@ impl Journey {
             planner: Planner::new(reachabilities),
             recent: RecentTravels::default(),
             current: None,
-            prediction: None,
+            next: None,
             failed_recoveries: 0,
             platform: Platform::default(),
             air_steering: AirSteering::NEW,
@@ -107,68 +115,32 @@ impl Journey {
         }
     }
 
-    /// The player has died, and is about to be somewhere else: it leaves off what it was doing.
+    /// Notes that the player has died and will be somewhere else. It forgets what it was doing.
     pub(crate) fn note_death(&mut self) {
         self.planner.goals.note_death();
         self.current = None;
         self.recent.last = None;
-        self.prediction = None;
+        self.next = None;
         self.failed_recoveries = 0;
         self.platform.note_left();
         self.air_steering = AirSteering::NEW;
         self.floor_run = FloorRun::default();
     }
 
-    /// Has the moves that it gave up in its routes again (NAV-4.3); false when it gave none up.
-    pub(crate) fn retry_given_up(&mut self) -> bool {
-        self.planner.avoided.retry_given_up()
-    }
-
-    /// Whether a move that is kept out of its routes at `now` comes back into them by itself
-    /// (NAV-4.3).
-    pub(crate) fn has_temporarily_avoided(&mut self, now: f64) -> bool {
-        self.planner.avoided.has_temporarily_avoided(now)
-    }
-
-    /// The entities that stopped the player in the moves that it means to make again, by their
-    /// edicts, with the last time that each did (NAV-6.13).
-    pub(crate) fn stopped_by(&self, now: f64) -> BTreeMap<EdictNumber, Blockage> {
-        self.planner.avoided.stopped_by(now)
-    }
-
-    /// Has the moves that `entity` stopped, and that are not given up, in its routes again, as that
-    /// set off at `opened`.
-    pub(crate) fn note_entity_started(&mut self, entity: EdictNumber, opened: f64) {
-        self.planner.avoided.note_entity_started(entity, opened);
-    }
-
-    /// Has the moves that `entity` stopped in its routes again, given up or not, as the player has
-    /// set it off at `opened` by what it used.
-    pub(crate) fn note_entity_activated(&mut self, entity: EdictNumber, opened: f64) {
-        self.planner.avoided.note_entity_activated(entity, opened);
-    }
-
-    /// Has all the moves that `entity` stopped in its routes again, given up or not, as the player
-    /// has found out that it moves.
-    pub(crate) fn note_movable(&mut self, entity: EdictNumber) {
-        self.planner.avoided.note_movable(entity);
-    }
-
-    /// Looks where the entities of `level` are, and adds the moves that come of what is new to
-    /// those it goes by; false when nothing is new (NAV-5.2, NAV-5.4).
+    /// Looks where the entities of `level` are. When one is at a rest that is new to the player,
+    /// this adds the moves to and from that rest. False when nothing is new (NAV-5.2, NAV-5.4).
     fn note_new_rests(&mut self, level: &Level<'_>, motion: &Motion) -> bool {
         let areas = &level.map.areas;
         let Some(news) = self.entities.look(areas, level.world, level.progs) else {
             return false;
         };
-        for reach in self.entities.reachabilities_of_news(areas, motion, &news) {
+        for reach in self.entities.new_reachabilities(areas, motion, &news) {
             self.planner.reachabilities.add(reach);
         }
         true
     }
 
-    /// What the player of `level` does this frame to come to `to`, a place on one of its floors
-    /// (NAV-4.1).
+    /// What the player of `level` does this frame to get to the point `to` (NAV-4.1).
     pub fn step(&mut self, level: Level<'_>, to: Vec3) -> Step {
         let Some(me) = level.player() else {
             return Step::NoRoute;
@@ -189,48 +161,50 @@ impl Journey {
         };
         match self.advance(&level, &me, &choose) {
             Some(command) => Step::Move(command),
-            // The move that it was making has just brought it there.
+            // The move that the player was making has just ended there.
             None if is_there => self.run_over_floor(&level, &me, to),
             None => Step::NoRoute,
         }
     }
 
-    /// Looks where the entities of the level are, a few times a second (NAV-5.2), and has its
-    /// frame's share of predictions again.
+    /// Begins a frame: lets predictions run again, and looks where the entities are when it is time
+    /// to (NAV-5.2).
     pub(crate) fn look(&mut self, level: &Level<'_>, me: &Player) {
         self.prediction_frames_left = PREDICTION_FRAMES;
         if level.world.time() >= self.next_look_time {
-            // It looks again in the next frame while it finds something.
+            // While there is something new, the player looks again in the next frame.
             if !self.note_new_rests(level, &me.motion) {
                 self.next_look_time = level.world.time() + LOOK_INTERVAL;
             }
         }
     }
 
-    /// Has the player make a move that ends the level from now on, or keep out of it.
+    /// Sets whether the player may make a move that ends the level, from now on.
     pub(crate) const fn set_exit_policy(&mut self, level_end: ExitPolicy) {
         self.exit_policy = level_end;
     }
 
-    /// Has the player go to `stands`, a point and the place of that, from now on.
-    pub(crate) const fn set_target(&mut self, stands: Option<(PlaceId, Vec3)>) {
-        self.planner.target = stands;
+    /// Sets the point that the player is to stand at in the end, and the place of that point.
+    pub(crate) const fn set_target(&mut self, target: Option<Location>) {
+        self.planner.target = target;
     }
 
-    /// Has the player look where the entities that move are at its next step, and not when it is
+    /// Has the player look where the moving entities are in its next frame, without waiting for the
     /// time to.
     pub(crate) const fn look_now(&mut self) {
         self.next_look_time = 0.0;
     }
 
-    /// The entities that move, as the player has seen them.
+    /// The moving entities that the player knows of.
     pub(crate) const fn entities(&self) -> &MovingEntities {
         &self.entities
     }
 
-    /// The command of a player that makes the moves that `choose` gives from each place it comes
-    /// to, `None` when that gives it none from where it is (NAV-4.1). While it makes one it tries
-    /// the next, from the game as the prediction of the one left it (NAV-4.4).
+    /// The command for this frame, of a player that asks `choose` for its next move at each place
+    /// it comes to. `None` when `choose` gives none here (NAV-4.1).
+    ///
+    /// While the player makes one move, the next is tried from where the prediction of this one
+    /// ended (NAV-4.4).
     pub(crate) fn advance(
         &mut self,
         level: &Level<'_>,
@@ -260,14 +234,14 @@ impl Journey {
         if ride == RideDecision::GiveUp {
             return None;
         }
-        // What it tried while it made the last move it makes at once, though what it is on sets
-        // off.
-        let goes_on = |(_, prediction): &(Option<ReachabilityId>, Box<MovePrediction>)| {
-            matches!(prediction.result, Some(PredictionResult::Reached(_)))
-                && prediction.holds_for(me)
+        // The next move was tried while the player made the last one. When that worked, the player
+        // makes it at once, even when the entity under it sets off.
+        let can_be_made = |next: &NextTravel| {
+            matches!(next.prediction.result, Some(PredictionResult::Reached(_)))
+                && next.prediction.holds_for(me)
         };
         if me.platform.is_some()
-            && self.prediction.as_ref().is_some_and(goes_on)
+            && self.next.as_ref().is_some_and(can_be_made)
             && let Some(command) = self.start_travel(level, me)
         {
             return Some(command);
@@ -275,21 +249,20 @@ impl Journey {
         if let Some(edict) = me.platform.filter(|_| ride == RideDecision::GetOff) {
             return Some(self.leave_platform(level, me, edict, choose));
         }
-        // It plans from where it lands, or where it is taken. What it was trying in water goes on:
-        // by a wall the game throws it up there and it falls back, again and again.
+        // A player in the air plans again when it lands, and a player on an entity when it is
+        // carried there. A move that was tried in the water goes on. At a wall in water the game
+        // throws the player up and it falls back, again and again.
         if me.platform.is_some() || me.is_in_the_air() {
-            self.prediction
-                .take_if(|(_, prediction)| !prediction.began_in_water());
+            self.next.take_if(|next| !next.prediction.began_in_water());
             self.continue_prediction(level);
             self.note_failed_prediction(level);
             return Some(self.brake_or_ride(level, me));
         }
-        // At the top of its way up it hardly moves, and is in the air still.
+        // A player that is at the top of a jump hardly moves either, but is still in the air.
         if me.on_ground || me.is_swimming {
             self.air_steering = AirSteering::NEW;
         }
-        self.prediction
-            .take_if(|(_, prediction)| !prediction.holds_for(me));
+        self.next.take_if(|next| !next.prediction.holds_for(me));
         if me.has_stopped() {
             let place = level.scene(&self.entities).place_at(me.position);
             self.recent
@@ -304,8 +277,8 @@ impl Journey {
         )
     }
 
-    /// The command of a player in the air, or on an entity that moves. One that has been in the air
-    /// for longer than a fall takes is held up there, as by a wind: it steers one way after another
+    /// The command of a player in the air or on a moving entity. A player that has been in the air
+    /// for longer than a fall takes is held up, as by a wind. It then steers one way after another
     /// (NAV-4.11).
     fn brake_or_ride(&mut self, level: &Level<'_>, me: &Player) -> UserCmd {
         if me.platform.is_some() {
@@ -316,9 +289,9 @@ impl Journey {
         steers.unwrap_or_else(|| me.brake_command(&level.map.areas))
     }
 
-    /// The command of a player that the entity `edict` carries, and has set off with again before
-    /// the player could leave it: it tries the moves off the entity from where that is now, and
-    /// makes the first that can be made and has a way on (NAV-5.8).
+    /// The command of a player that the entity `edict` has carried off again before the player
+    /// could get off (NAV-5.8). The player tries the moves off the entity from where it is now, and
+    /// makes the first that works and leads on.
     fn leave_platform(
         &mut self,
         level: &Level<'_>,
@@ -326,9 +299,9 @@ impl Journey {
         edict: EdictNumber,
         choose: Choose<'_>,
     ) -> UserCmd {
-        self.prediction
-            .take_if(|(way, prediction)| way.is_some() || !prediction.holds_for(me));
-        if self.prediction.is_none() {
+        self.next
+            .take_if(|next| next.id.is_some() || !next.prediction.holds_for(me));
+        if self.next.is_none() {
             let scene = level.scene(&self.entities);
             let mut ways = scene.departures_now(edict, &me.motion);
             ways.retain(|reach| {
@@ -339,17 +312,9 @@ impl Journey {
                 choose(&self.planner, &scene, there) != Choice::NoRoute
             });
             let way = self.failed_recoveries.checked_rem(ways.len());
-            self.prediction = way
-                .and_then(|way| ways.get(way).copied())
-                .and_then(|reach| {
-                    MovePrediction::new(
-                        TravelState::new(reach),
-                        &scene,
-                        level.world.copy_to_try(),
-                        level.id,
-                    )
-                })
-                .map(|prediction| (None, Box::new(prediction)));
+            if let Some(&reach) = way.and_then(|way| ways.get(way)) {
+                self.begin_prediction(level, None, TravelState::new(reach));
+            }
         }
         self.continue_prediction(level);
         self.note_failed_prediction(level);
@@ -357,36 +322,37 @@ impl Journey {
             .unwrap_or_else(|| me.wait_command())
     }
 
-    /// The command of a player that no route leads on for from where it is but through lava: it
-    /// goes that way (NAV-4.7). `None` when another does, or none does.
+    /// The command of a player that can go on only through lava: it goes that way (NAV-4.7). `None`
+    /// when there is another way, or none at all.
     pub(crate) fn cross_lava(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
         self.advance(level, me, &Planner::route_through_lava)
     }
 
-    /// Runs over the floor that the player and `to` are both on.
+    /// What the player does this frame to run to `to`, a point of the floor that it is on.
     pub(crate) fn run_over_floor(&mut self, level: &Level<'_>, me: &Player, to: Vec3) -> Step {
         self.floor_run
-            .step((&mut self.planner, &self.entities), level, me, to)
+            .step(&mut self.planner, &self.entities, level, me, to)
     }
 
-    /// The command that goes on with the move being made, `None` when there is none, or it is made
-    /// or has failed.
+    /// The command that goes on with the move that the player is making. `None` when there is none,
+    /// or when it has just been made or has failed.
     fn continue_travel(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
         let now = level.world.time();
         let current = self.current.as_mut()?;
         let scene = level.scene(&self.entities);
         if current.travel.is_made(&scene, me) {
-            self.recent.last = current.reachability;
+            self.recent.last = current.id;
             self.planner
                 .avoided
                 .failures_by_place
                 .remove(&current.travel.planned().to);
         } else if now > current.deadline {
-            match current.reachability {
-                Some(way) => self.planner.avoided.note_stopped(
+            match current.id {
+                Some(id) => self.planner.avoided.note_stopped(
                     &self.planner.reachabilities,
                     &scene,
-                    (way, me.position),
+                    id,
+                    me.position,
                     now,
                 ),
                 None => self.failed_recoveries = self.failed_recoveries.saturating_add(1),
@@ -398,106 +364,117 @@ impl Journey {
         None
     }
 
-    /// Tries the moves that `choose` gives from the player's place in `level` until one can be made
-    /// or this frame's share is used up; false when `choose` gives none.
+    /// Tries the moves that `choose` gives from where the player is in `level`, one after another.
+    /// It stops when one works, or when no more frames of predictions may run. False when `choose`
+    /// gives no move.
     fn predict_next(&mut self, level: &Level<'_>, choose: Choose<'_>) -> bool {
         loop {
-            if self.prediction.is_none() {
-                let scene = level.scene(&self.entities);
-                let Some(me) = Player::of(level.world, level.progs, level.id) else {
-                    return false;
-                };
-                let place = scene.place_at(me.position);
-                if let Some(here) = place {
-                    self.planner.note_return_places(here);
-                }
-                let choice = place.map(|place| {
-                    choose(
-                        &self.planner,
-                        &scene,
-                        Location {
-                            place,
-                            point: me.position,
-                        },
-                    )
-                });
-                let is_cut_off = || {
-                    place
-                        .is_some_and(|here| self.planner.reachabilities.from(here).next().is_none())
-                };
-                let (way, attempt) = match choice {
-                    Some(Choice::Follow(Route {
-                        first: way,
-                        goal_place: sets_out_for,
-                    })) => {
-                        self.failed_recoveries = 0;
-                        // It chooses again, with that left alone.
-                        let now = level.world.time();
-                        if self.planner.goals.pursue(sets_out_for, now) == Pursuit::GiveUp {
-                            continue;
-                        }
-                        let reach = self.planner.reachabilities.get(way).copied();
-                        let stand = |reach: &Reachability| {
-                            let goal = self.planner.target.filter(|(place, _)| *place == reach.to);
-                            goal.map(|(_, at)| at)
-                        };
-                        let attempt = reach
-                            .map(|reach| TravelState::from_floor(reach).to_stand_at(stand(&reach)));
-                        (Some(way), attempt)
-                    }
-                    Some(Choice::NoRoute) if is_cut_off() => {
-                        let back =
-                            scene.recovery_reachability(me.position, place, self.failed_recoveries);
-                        (None, back.map(TravelState::new))
-                    }
-                    Some(Choice::Arrived | Choice::NoRoute) => {
-                        self.failed_recoveries = 0;
-                        return false;
-                    }
-                    None => {
-                        let back =
-                            scene.recovery_reachability(me.position, None, self.failed_recoveries);
-                        (None, back.map(TravelState::new))
-                    }
-                };
-                self.prediction = attempt
-                    .and_then(|attempt| {
-                        MovePrediction::new(attempt, &scene, level.world.copy_to_try(), level.id)
-                    })
-                    .map(|prediction| (way, Box::new(prediction)));
-            }
-            if self.prediction.is_none() {
-                self.failed_recoveries = 0;
+            if self.next.is_none() && !self.begin_next(level, choose) {
                 return false;
             }
             self.continue_prediction(level);
             let failed = self.note_failed_prediction(level);
-            // What it is to do about an entity in its way it knows only in the next frame.
+            // Only in the next frame does the player know what to do about the entity in its way.
             let is_stopped =
-                failed.is_some_and(|way| self.planner.avoided.was_blocked_by_entity(way));
-            if is_stopped || self.prediction.is_some() {
+                failed.is_some_and(|id| self.planner.avoided.was_blocked_by_entity(id));
+            if is_stopped || self.next.is_some() {
                 return true;
             }
         }
     }
 
-    /// Notes that the prediction under way has failed, when it has, and what it found (NAV-4.3,
-    /// NAV-4.5). Gives the move that failed.
+    /// Begins to try the first move of the route that `choose` gives from where the player is in
+    /// `level`. A player that is at no place, or at a place that no move leads from, tries a move
+    /// back to a place (NAV-4.6). False when there is no move to try.
+    fn begin_next(&mut self, level: &Level<'_>, choose: Choose<'_>) -> bool {
+        let Some(me) = level.player() else {
+            return false;
+        };
+        let Some(place) = level.scene(&self.entities).place_at(me.position) else {
+            return self.begin_recovery(level, &me, None);
+        };
+        let here = Location {
+            place,
+            point: me.position,
+        };
+        self.planner.note_return_places(place);
+        let route = loop {
+            match choose(&self.planner, &level.scene(&self.entities), here) {
+                Choice::Follow(route) => {
+                    self.failed_recoveries = 0;
+                    let now = level.world.time();
+                    if self.planner.goals.pursue(route.goal_place, now) == Pursuit::Continue {
+                        break route;
+                    }
+                    // The player has gone for that goal for too long. It leaves the goal alone now,
+                    // and chooses again.
+                }
+                Choice::NoRoute if self.planner.reachabilities.from(place).next().is_none() => {
+                    return self.begin_recovery(level, &me, Some(place));
+                }
+                Choice::Arrived | Choice::NoRoute => {
+                    self.failed_recoveries = 0;
+                    return false;
+                }
+            }
+        };
+        let Some(&reach) = self.planner.reachabilities.get(route.first) else {
+            return false;
+        };
+        let target = self
+            .planner
+            .target
+            .filter(|target| target.place == reach.to);
+        let travel = TravelState::from_floor(reach).to_stand_at(target.map(|target| target.point));
+        self.begin_prediction(level, Some(route.first), travel);
+        self.next.is_some()
+    }
+
+    /// Begins to try a move back to a place. `here` is where the player is, when no move leads from
+    /// there. False when none is left to try. The next call begins with the nearest again.
+    fn begin_recovery(&mut self, level: &Level<'_>, me: &Player, here: Option<PlaceId>) -> bool {
+        let scene = level.scene(&self.entities);
+        let back = scene.recovery_reachability(me.position, here, self.failed_recoveries);
+        if let Some(reach) = back {
+            self.begin_prediction(level, None, TravelState::new(reach));
+        }
+        if self.next.is_none() {
+            self.failed_recoveries = 0;
+        }
+        self.next.is_some()
+    }
+
+    /// Begins to try `travel` in a copy of the game of `level`. `id` is the number of its move.
+    fn begin_prediction(
+        &mut self,
+        level: &Level<'_>,
+        id: Option<ReachabilityId>,
+        travel: TravelState,
+    ) {
+        let scene = level.scene(&self.entities);
+        self.next = MovePrediction::new(travel, &scene, level.world.copy_to_try(), level.id).map(
+            |prediction| NextTravel {
+                id,
+                prediction: Box::new(prediction),
+            },
+        );
+    }
+
+    /// When the prediction has failed, notes that and what it found out (NAV-4.3, NAV-4.5), and
+    /// drops it. Gives the number of the move that failed.
     fn note_failed_prediction(&mut self, level: &Level<'_>) -> Option<ReachabilityId> {
         let level_end = self.exit_policy;
-        let failed = self
-            .prediction
-            .take_if(|(_, prediction)| match prediction.result {
-                Some(PredictionResult::LevelEnd) => level_end == ExitPolicy::Forbidden,
-                Some(
-                    PredictionResult::EndedAt(_)
-                    | PredictionResult::GameError
-                    | PredictionResult::NotPlaced,
-                ) => true,
-                Some(PredictionResult::Reached(_)) | None => false,
-            });
-        let (way, prediction) = failed?;
-        let Some(way) = way else {
+        let failed = self.next.take_if(|next| match next.prediction.result {
+            Some(PredictionResult::LevelEnd) => level_end == ExitPolicy::Forbidden,
+            Some(
+                PredictionResult::EndedAt(_)
+                | PredictionResult::GameError
+                | PredictionResult::NotPlaced,
+            ) => true,
+            Some(PredictionResult::Reached(_)) | None => false,
+        });
+        let NextTravel { id, prediction } = failed?;
+        let Some(id) = id else {
             self.failed_recoveries = self.failed_recoveries.saturating_add(1);
             return None;
         };
@@ -510,47 +487,48 @@ impl Journey {
         self.planner.avoided.note_stopped(
             &self.planner.reachabilities,
             &scene,
-            (way, at),
+            id,
+            at,
             level.world.time(),
         );
-        self.note_destination(level, way, &prediction, |_| false);
-        Some(way)
+        self.note_destination(level, id, &prediction, |_| false);
+        Some(id)
     }
 
-    /// Goes on with the prediction under way until it is over or this frame's share is used up.
+    /// Runs the prediction until it ends, or until no more frames may run in this frame of the
+    /// game.
     fn continue_prediction(&mut self, level: &Level<'_>) {
         let scene = level.scene(&self.entities);
-        let Some((_, prediction)) = &mut self.prediction else {
+        let Some(NextTravel { prediction, .. }) = &mut self.next else {
             return;
         };
         while prediction.result.is_none() && self.prediction_frames_left > 0 {
             self.prediction_frames_left = self.prediction_frames_left.saturating_sub(1);
-            prediction.go_on(&scene);
+            prediction.run_frame(&scene);
         }
     }
 
-    /// Begins to make the move whose prediction said that it can be made; `None` while that is not
-    /// over.
+    /// Begins to make the move whose prediction worked. `None` while the prediction still runs.
     fn start_travel(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
-        self.prediction.as_ref()?.1.result?;
-        let (way, prediction) = self.prediction.take()?;
-        // One that is no move of the level's was tried from where the player was.
+        self.next.as_ref()?.prediction.result?;
+        let NextTravel { id, prediction } = self.next.take()?;
+        // A move that is not among those the player knows was tried from where the player was.
         let reach = *prediction.travel.planned();
-        let mut attempt = if way.is_some() {
-            TravelState::from_floor(reach).to_stand_at(prediction.travel.stands_at())
+        let mut attempt = if id.is_some() {
+            TravelState::from_floor(reach).to_stand_at(prediction.travel.stand_point())
         } else {
             TravelState::new(reach)
         };
         let command = attempt.command(&level.scene(&self.entities), me);
-        if let Some(way) = way {
+        if let Some(id) = id {
             let now = level.world.time();
             self.recent
                 .note_arrival(&mut self.planner, Some(reach.from), me.position, now);
             self.recent
-                .note_set_out(&mut self.planner, way, now, me.position);
+                .note_set_out(&mut self.planner, id, now, me.position);
         }
         self.current = Some(CurrentTravel {
-            reachability: way,
+            id,
             travel: attempt,
             deadline: level.world.time() + prediction.time() + TRAVEL_TIME_MARGIN,
             predicted_world: Some(Box::new(prediction.into_world())),

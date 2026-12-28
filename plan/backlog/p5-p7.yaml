@@ -8449,3 +8449,41 @@ groups:
     verify:
     - cargo nextest run -p qs-sim -p qs-bots -p qs-game -p qs-tests
     - cargo xtask ci
+  - key: L-275
+    title: Make qs-nav readable to a newcomer
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:chore
+    size: M
+    reqs:
+    - CONV-17
+    - MAP-36
+    summary: |
+      Justin, 2026-12-28: "do qs-nav and include fixes for the dependencies (update to the latest non-pulled versions everywhere), fix actionlint". It is the last of the four crates that Justin wants "to actually make sense to someone trying to understand the code", after qs-game (L-272), qs-bots (L-273) and qs-sim (L-274).
+
+      What was checked on `main` at 3044bcec2, and how:
+
+      - The crate's files were read whole. Its six parts and their order are sound (L-270), and no file but `areas.rs` has more than 620 lines (`wc -l`). So the parts stay.
+      - Most comments have an "it" or a "one" whose meaning the reader has to work out, as in "One that it left off to do something else begins anew".
+      - `way` is the number of a move, a direction and a route, in turn. A move's seven fields are written out at nine places. `Journey` has six methods that only call the same method of a field.
+      - The README lists the public names and never says how the crate works.
+      - `serde`, `serde_core`, `serde_derive` 1.0.229 and `pin-project-lite` 0.2.18 are yanked. `spikes/Cargo.lock` has `async-executor` 1.14.0 and `clipboard-win` 5.4.1 besides (each locked version was looked up in the crates.io index).
+      - `actionlint` gives SC2337 at three steps of the release workflows: a `grep -q` at the end of a pipe.
+
+      Where a player goes, and how, does not change. The spec codes in the comments stay.
+    depends:
+    - L-274
+    deliverable:
+    - 'crates/qs-nav/src/: comments that say who does what, one name for one idea, and long functions in named steps'
+    - 'crates/qs-nav/README.md: what the crate is, its parts, one frame from start to end, and where to add things'
+    - 'docs/design/navigation.md: the longer guide, with nothing that the README says already'
+    - 'Cargo.toml, Cargo.lock, fuzz/Cargo.lock and spikes/Cargo.lock: no yanked version'
+    - '.github/workflows/release.yml and reusable-build.yml: no actionlint warning'
+    acceptance:
+    - 'Bots, agents and the player that checks a level do the same as before on id''s 32 levels and on Hexen II levels, recorded in the PR'
+    - 'No test''s expectations change'
+    - 'actionlint reports nothing, and no locked version is yanked'
+    verify:
+    - cargo nextest run -p qs-nav -p qs-bots -p qs-game -p qs-tests
+    - cargo xtask ci

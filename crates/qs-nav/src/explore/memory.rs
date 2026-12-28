@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! All that a player knows of a level (NAV-6.1). Each part of it has a module of its own; this one
-//! has what changes several of them at once.
+//! All that a player knows of a level (NAV-6.1). Each part of that has its own module. This module
+//! has what changes several parts at once.
 //!
 //! Implements NAV-6.1.
 
@@ -11,10 +11,10 @@ use qs_sim::EdictNumber;
 use qs_units::Vec3;
 
 use crate::areas::PlaceId;
+use crate::explore::Goal;
 use crate::explore::activations::Activations;
 use crate::explore::explored::{ExploredPlaces, SightLine};
 use crate::explore::known_entities::KnownEntities;
-use crate::explore::navigator::Goal;
 use crate::explore::retries::Retries;
 use crate::motion::level::Level;
 use crate::motion::player::Player;
@@ -29,33 +29,33 @@ pub(crate) struct Memory {
     pub(crate) entities: KnownEntities,
     pub(crate) activations: Activations,
     pub(crate) retries: Retries,
-    /// The places that it could still go to where it had no way on (NAV-6.12).
+    /// The places that the player could still get to when it gave up (NAV-6.12).
     trapped_in: BTreeSet<PlaceId>,
-    /// When it looks about next.
+    /// When the player next looks round.
     next_look_time: f64,
 }
 
 impl Memory {
-    /// The player has died: it knows the level as before, and has lost its items (NAV-6.12). Its
-    /// `planner` leaves the places that it was trapped in for last (NAV-6.23).
+    /// Notes that the player has died (NAV-6.12). It still knows the level, but has lost its items.
+    /// It goes last to the places that it was trapped in (NAV-6.23).
     pub(crate) fn note_death(&mut self, planner: &mut Planner) {
         planner.note_trapped_in(&self.trapped_in);
         self.entities.note_death(&self.trapped_in);
         self.retries.note_death(&mut self.entities);
     }
 
-    /// The player has no way on, and could still go to `places`.
+    /// Notes that the player has given up, and could still get to `places`.
     pub(crate) fn note_trapped_in(&mut self, places: impl IntoIterator<Item = PlaceId>) {
         self.trapped_in.extend(places);
     }
 
-    /// The player has been at `at`, or has tried to come there.
+    /// Notes that the player has been at `at`, or could not get there.
     pub(crate) fn note_visited(&mut self, at: Vec3) {
         self.activations.note_visited(at);
         self.seen.note_visited(at);
     }
 
-    /// Notes what moves by what the player did (NAV-6.13).
+    /// Notes which entities set off by what the player did (NAV-6.13).
     pub(crate) fn note_activations(
         &mut self,
         level: &Level<'_>,
@@ -66,13 +66,13 @@ impl Memory {
             .note(level, journey, me, &mut self.entities);
     }
 
-    /// Has the player look about at its next step, and not when it is time to.
+    /// Has the player look round in its next frame, without waiting for the time to.
     pub(crate) const fn look_now(&mut self) {
         self.next_look_time = 0.0;
     }
 
-    /// Whether the player takes up again what did nothing, or goes into a teleporter that it has
-    /// not gone into; false when there is neither (NAV-6.5, NAV-6.7).
+    /// Has the player try again what did nothing before, or go into a teleporter that it has not
+    /// gone into. False when there is neither (NAV-6.5, NAV-6.7).
     pub(crate) fn retry_after_news(&mut self, journey: &mut Journey, goal: Goal) -> bool {
         self.retries.retry_failed_uses(&mut self.entities, journey)
             || self
@@ -80,8 +80,8 @@ impl Memory {
                 .retry_unentered_teleporters(&mut self.entities, goal)
     }
 
-    /// Whether the player tries once more all that it has tried, or goes over the water that it has
-    /// only swum by; false when nothing of either is left (NAV-6.6, NAV-6.7).
+    /// Has the player try everything once more, or go all over the water that it has only swum
+    /// past. False when there is neither (NAV-6.6, NAV-6.7).
     pub(crate) fn retry_everything(&mut self, level: &Level<'_>, journey: &mut Journey) -> bool {
         if self
             .retries
@@ -96,8 +96,8 @@ impl Memory {
         has_water
     }
 
-    /// The point of `here` that the player at `at` goes back to, or the nearest where it has not
-    /// been.
+    /// The point of `here` that the player goes to next: where it goes back to set something off,
+    /// or else the nearest part where it has not been.
     pub(crate) fn unexplored_point_on(&self, here: PlaceId, at: Vec3) -> Option<Vec3> {
         let back = self
             .activations
@@ -107,8 +107,8 @@ impl Memory {
             .or_else(|| self.seen.nearest_unexplored_point(here, at))
     }
 
-    /// Looks about from where the player is (NAV-6.1). It has the places that it may use what it
-    /// sees for the first time from.
+    /// Looks round from where the player is (NAV-6.1). Gives the places from which it may use the
+    /// entities that it sees for the first time.
     pub(crate) fn look(
         &mut self,
         level: &Level<'_>,
@@ -146,7 +146,7 @@ impl Memory {
         };
         let known: BTreeSet<EdictNumber> = self.entities.by_edict.keys().copied().collect();
         let mut looking = SightLine {
-            // A line is cast through a game that may change, though this does not.
+            // A sight line needs a game that it may change, so it gets a copy.
             world: level.world.copy_to_try(),
             progs: level.progs,
             origin: eye,

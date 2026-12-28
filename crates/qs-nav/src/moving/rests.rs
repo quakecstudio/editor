@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The tops of entities that move (NAV-5): lifts, trains, bridges and floors that a trigger raises.
-//! Each is a brush model that the game moves about. Where one was seen at rest its floors are
-//! places, as the world's are, and moves lead on to them, off them and, by riding, from one of its
-//! rests to another. What sets it moving is the game's own business: a player finds out by standing
-//! on it.
+//! The entities that move, at the rests where a player has seen them (NAV-5): lifts, trains,
+//! bridges and floors that a trigger raises.
+//!
+//! Each is a brush model that the game moves about. The floors of an entity at a rest are places,
+//! as the world's floors are. Moves lead on to them, off them and, by riding, from one rest to
+//! another. What sets an entity moving is not known here: a player finds that out by standing on
+//! the entity.
 //!
 //! Implements NAV-5.
 
@@ -15,36 +17,36 @@ use qs_sim::{EdictNumber, QcValue, World};
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use crate::areas::floor::Floor;
-use crate::areas::{Areas, BrushModel, PlaceId};
+use crate::areas::{Areas, BrushModel, Location, PlaceId};
 use crate::moving::edicts::Edicts;
 use crate::moving::ground::{Ground, TOUCH_MARGIN};
 
-/// How far across from an entity the floors lie that moves lead on to it from: a running jump's
-/// length.
+/// Moves on to an entity start at most this far from it, across: the length of a running jump.
 pub(crate) const LANDING_DISTANCE: f64 = 300.0;
-/// `SOLID_BSP`.
+/// The value of an edict's `solid` that makes it a brush model.
 pub(crate) const SOLID_BSP: f32 = 4.0;
-/// How near a rest an entity's origin is for it to be there, in units.
+/// An entity is at a rest when its origin is nearer than this to the rest, in units.
 pub(crate) const REST_TOLERANCE: f32 = 1.0;
 /// The most rests of one entity that are kept.
 const MAX_RESTS: usize = 8;
 
-/// An entity that moves, at one of the places where it was seen at rest (NAV-5.2).
+/// A moving entity at one of the positions where it was seen at rest (NAV-5.2).
 #[derive(Clone, Debug)]
 pub(crate) struct Rest {
     /// The edict of the entity.
     pub(crate) entity: EdictNumber,
     pub(crate) model: usize,
     pub(crate) origin: Vec3,
-    /// The number of the place that its first floor is.
+    /// The number of the place that the first of `floors` is. The others follow in order.
     first_place: usize,
-    /// Its floors that a player fits on at this rest, where they are in the level.
+    /// The floors on the entity at this rest, where a player fits, in the level's coordinates.
     floors: Vec<Floor>,
-    /// A point of each where a player fits, near its middle.
+    /// A point of each of `floors` where a player fits, near the middle.
     stand_points: Vec<Vec3>,
-    /// The number of each among all that its model has.
+    /// For each of `floors`, its index among all the floors of the brush model.
     pub(crate) floor_numbers: Vec<usize>,
-    /// Where a player gets on those of its floors that it swims over, each with the place there.
+    /// The floors that are under water at this rest. Each has the place of the water and the point
+    /// over the floor.
     water_points: Vec<(PlaceId, Vec3)>,
     bounds: DBounds,
     pub(crate) history: RestHistory,
@@ -53,7 +55,7 @@ pub(crate) struct Rest {
 }
 
 impl Rest {
-    /// Takes in that the entity is at `origin` now, and says whether that is this rest.
+    /// Notes that the entity is at `origin` now, and says whether that is this rest.
     fn note_origin(&mut self, origin: Vec3) -> bool {
         let is_there = (self.origin - origin).length() < REST_TOLERANCE;
         self.history = match (self.history, is_there) {
@@ -64,18 +66,19 @@ impl Rest {
         is_there
     }
 
-    /// The places its floors are.
+    /// The floors of the entity at this rest, each with its place.
     pub(crate) fn places(&self) -> impl Iterator<Item = (PlaceId, &Floor)> {
         (self.first_place..)
             .map_while(PlaceId::numbered)
             .zip(&self.floors)
     }
 
-    /// The places its floors are, each with the point that a player stands at on it.
-    pub(crate) fn stand_points(&self) -> impl Iterator<Item = (PlaceId, Vec3)> {
+    /// The points that a player stands at, one on each floor, with their places.
+    pub(crate) fn stand_points(&self) -> impl Iterator<Item = Location> {
         (self.first_place..)
             .map_while(PlaceId::numbered)
-            .zip(self.stand_points.iter().copied())
+            .zip(&self.stand_points)
+            .map(|(place, &point)| Location { place, point })
     }
 
     /// Whether the entity is at this rest now, and does not move.
@@ -86,7 +89,7 @@ impl Rest {
             && !edicts.is_moving(self.entity)
     }
 
-    /// Whether a player on one of its floors may touch `bounds`, as far as those are apart across.
+    /// Whether a player on this entity may touch `bounds`. Only the distance across counts.
     fn is_beside(&self, bounds: Bounds) -> bool {
         let (low, high) = (self.bounds.mins().to_f32(), self.bounds.maxs().to_f32());
         let near = bounds.grown(Vec3::splat(TOUCH_MARGIN + REST_TOLERANCE));
@@ -95,7 +98,7 @@ impl Rest {
             .all(|axis| near.mins()[axis] <= high[axis] && low[axis] <= near.maxs()[axis])
     }
 
-    /// Whether `at` is no more than `near` across from its floors.
+    /// Whether `at` is at most `near` from the entity's floors, across.
     pub(crate) fn is_near(&self, at: DVec3, near: f64) -> bool {
         let (low, high) = (self.bounds.mins(), self.bounds.maxs());
         at.x() > low.x() - near
@@ -105,24 +108,25 @@ impl Rest {
     }
 }
 
-/// Whether an entity comes to one of its rests, as far as the player has seen (NAV-5.5).
+/// Whether an entity comes back to one of its rests, as far as the player has seen (NAV-5.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RestHistory {
-    /// It has been there since the player first saw it.
+    /// The entity was at this rest when the player first saw it, and has not left.
     Initial,
-    /// It has left, and not come back.
+    /// The entity has left, and has not come back.
     Departed,
-    /// It was seen to come there from elsewhere.
+    /// The player saw the entity come here from elsewhere.
     Returned,
 }
 
-/// What a look has shown for the first time, each rest by its position in [`MovingEntities::rests`]
-/// (NAV-5.4). A rest with no floors has the same first place as the next, so that does not name it.
+/// What a look has shown for the first time (NAV-5.4). Each rest is named by its index in
+/// [`MovingEntities::rests`]. Its first place would not do, because a rest with no floors has the
+/// same first place as the next rest.
 #[derive(Clone, Debug)]
 pub(crate) struct NewRests {
-    /// A rest of an entity.
+    /// A new rest of an entity.
     pub(crate) rest: Option<usize>,
-    /// Rests of two entities, seen at them together.
+    /// Pairs of rests of two entities that were seen at those rests at the same time.
     pub(crate) together: Vec<[usize; 2]>,
 }
 
@@ -132,15 +136,15 @@ pub struct MovingEntities {
     pub(crate) rests: Vec<Rest>,
     /// The edicts of the level's brush models that stop a player.
     pub(crate) edicts: Vec<EdictNumber>,
-    /// The rests, by their first places, that two entities were seen at together, the lower first
-    /// (NAV-5.4).
+    /// The pairs of rests that two entities were seen at together (NAV-5.4). Each rest is named by
+    /// its first place, the lower one first.
     seen_together: BTreeSet<(usize, usize)>,
 }
 
 impl MovingEntities {
     /// The rest that has `place`, `None` for a place of the world.
     pub(crate) fn of(&self, place: PlaceId) -> Option<&Rest> {
-        // Most places are the world's, and they are numbered before any of these.
+        // Most places are the world's. They are numbered before all places on entities.
         if self.rests.first()?.first_place > place.index() {
             return None;
         }
@@ -152,13 +156,14 @@ impl MovingEntities {
         })
     }
 
-    /// Whether two places are on one entity at one of its rests.
-    pub(crate) fn are_on_one(&self, place: PlaceId, other: PlaceId) -> bool {
+    /// Whether two places are on the same entity at the same rest.
+    pub(crate) fn are_on_same_rest(&self, place: PlaceId, other: PlaceId) -> bool {
         let first = |place| self.of(place).map(|rest| rest.first_place);
         first(place).is_some_and(|there| Some(there) == first(other))
     }
 
-    /// Where the entity `edict` was at rest first, before anything moved it, as far as is known.
+    /// Where the entity `edict` was first seen at rest, before anything moved it as far as is
+    /// known.
     pub(crate) fn initial_origin(&self, edict: EdictNumber) -> Option<Vec3> {
         let first = self.rests.iter().find(|rest| rest.entity == edict)?;
         Some(first.origin)
@@ -172,13 +177,13 @@ impl MovingEntities {
             .count()
     }
 
-    /// The entity that `place` is on, by its edict; `None` for a place of the world.
+    /// The entity that `place` is on, `None` for a place of the world.
     pub(crate) fn entity_of(&self, place: PlaceId) -> Option<EdictNumber> {
         self.of(place).map(|rest| rest.entity)
     }
 
-    /// The level with each of the rests in it alone, `None` for those of `edict` itself and those
-    /// that no player stands at while it touches `bounds`.
+    /// For each rest, the world with only that rest added. `None` for a rest of `edict` itself, and
+    /// for a rest where no player on the entity touches `bounds`.
     pub(crate) fn grounds_with_rests<'a>(
         &'a self,
         areas: &'a Areas,
@@ -196,8 +201,8 @@ impl MovingEntities {
         self.rests.iter().flat_map(Rest::places)
     }
 
-    /// The places of the water over entities, each with the entity's edict and where a player is on
-    /// it (NAV-6.3).
+    /// The places in the water over entities. Each has the entity, and the point over the entity's
+    /// top (NAV-6.3).
     pub(crate) fn water_places(&self) -> impl Iterator<Item = (EdictNumber, PlaceId, Vec3)> {
         self.rests.iter().flat_map(|rest| {
             let wet = rest.water_points.iter();
@@ -205,7 +210,7 @@ impl MovingEntities {
         })
     }
 
-    /// The number after the last place's.
+    /// The number of places there are now, the world's among them.
     pub(crate) fn place_count(&self, areas: &Areas) -> usize {
         self.rests.last().map_or_else(
             || areas.floors().len().saturating_add(areas.waters().len()),
@@ -213,7 +218,8 @@ impl MovingEntities {
         )
     }
 
-    /// Looks where the entities of `world` are (NAV-5.2), `None` when nothing is new.
+    /// Notes where the entities of `world` are, and gives what is new. `None` when nothing is
+    /// (NAV-5.2).
     pub(crate) fn look(
         &mut self,
         areas: &Areas,
@@ -222,9 +228,9 @@ impl MovingEntities {
     ) -> Option<NewRests> {
         let edicts = Edicts::of(world, progs);
         self.edicts.clear();
-        // One new rest at a time, as finding the moves of each takes a while.
+        // Finding the moves of a rest takes a while, so each look adds at most one new rest.
         let mut new = None;
-        // Those that have come to rest since the last look.
+        // The rests that an entity has come to since the last look.
         let mut come = Vec::new();
         for entity in world.entities() {
             let edict = entity.number;
@@ -268,11 +274,12 @@ impl MovingEntities {
         })
     }
 
-    /// Each of the rests `come`, by their first places, which an entity has just come to, with each
-    /// of those of other entities near it that are at rest now, once for each two (NAV-5.4).
+    /// Pairs each of the rests `come`, which an entity has just come to, with the rests near it
+    /// where other entities are now. Gives each pair only the first time (NAV-5.4). `come` holds
+    /// first places.
     fn note_together(&mut self, come: &[usize]) -> Vec<[usize; 2]> {
         let mut met = Vec::new();
-        // One entity may lead to another, as the parts of a stair that rises do.
+        // One entity may lead to another, as the parts of a rising stair do.
         let has_come = |rest: &Rest| !rest.floors.is_empty() && come.contains(&rest.first_place);
         let rests = || self.rests.iter().enumerate();
         for (n, rest) in rests().filter(|(_, rest)| has_come(rest)) {
@@ -293,7 +300,7 @@ impl MovingEntities {
         met
     }
 
-    /// The entity `edict` at a rest of its own, whose floors are the next places.
+    /// The entity `edict` at `origin`, as a new rest. Its floors get the next free places.
     pub(crate) fn new_rest(
         &self,
         areas: &Areas,
@@ -313,9 +320,9 @@ impl MovingEntities {
         let (mut numbers, mut floors, mut stands) = (Vec::new(), Vec::new(), Vec::new());
         let mut wet = Vec::new();
         for (number, floor) in tops.enumerate() {
-            // The top of a shut door is mostly in the wall over it, and over one in water a player
-            // swims.
-            let Some(at) = areas.stands_on(&floor).map(DVec3::to_f32) else {
+            // A floor is left out when a player fits nowhere on it, as the top of a shut door in a
+            // wall. A floor under water is kept apart, because a player swims over it.
+            let Some(at) = areas.stand_point_on(&floor).map(DVec3::to_f32) else {
                 continue;
             };
             if !areas.swims(at) {
@@ -392,10 +399,14 @@ mod tests {
         let place = |n| PlaceId::numbered(n).unwrap();
         let foot = [world, world + 1].map(place);
         let top = [world + 2, world + 3].map(place);
-        assert!(entities.are_on_one(foot[0], foot[1]) && entities.are_on_one(top[1], top[0]));
-        assert!(!entities.are_on_one(foot[1], top[0]));
         assert!(
-            !entities.are_on_one(place(0), foot[0]) && !entities.are_on_one(place(0), place(1))
+            entities.are_on_same_rest(foot[0], foot[1])
+                && entities.are_on_same_rest(top[1], top[0])
+        );
+        assert!(!entities.are_on_same_rest(foot[1], top[0]));
+        assert!(
+            !entities.are_on_same_rest(place(0), foot[0])
+                && !entities.are_on_same_rest(place(0), place(1))
         );
     }
 }

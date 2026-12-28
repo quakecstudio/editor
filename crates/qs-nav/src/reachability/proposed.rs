@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The moves proposed so far, the few best of each kind (NAV-2.5).
+//! The moves proposed so far, only the best few of each kind (NAV-2.5).
 //!
 //! Implements NAV-2.5.
 
@@ -9,12 +9,12 @@ use std::collections::BTreeMap;
 use crate::areas::PlaceId;
 use crate::reachability::{Reachability, TravelType};
 
-/// The most moves of one kind one way between two floors.
+/// The most moves kept for one [`TravelType`] and one [`Heading`] between the same two places.
 const MAX_PER_HEADING: usize = 3;
-/// How far apart, at least, the starts of two of them are.
+/// The starts of two such moves are at least this far apart.
 const START_SPACING: f32 = 16.0;
 
-/// The way of the compass that a move leads, the nearest of four.
+/// The direction of a move, as the nearest of the four points of the compass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Heading {
     East,
@@ -39,9 +39,11 @@ impl Reachability {
     }
 }
 
-/// The moves proposed so far: of each kind between two floors the shortest few each way, apart from
-/// one another, as one may fail where another does not, and as one floor may lie on both sides of
-/// another (NAV-2.5).
+/// The moves proposed so far. For each travel type and heading between two places, the shortest few
+/// are kept that start apart from one another (NAV-2.5).
+///
+/// More than one is kept because one may fail where another does not. The heading counts because
+/// one floor may lie on both sides of another.
 #[derive(Default)]
 pub(crate) struct Proposed(BTreeMap<(PlaceId, PlaceId, TravelType, Heading), Vec<Reachability>>);
 
