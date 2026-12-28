@@ -2,7 +2,7 @@
 
 # Commands
 
-Every command in QuakeC Studio's command registry (PRIN-3): the one list behind the menus, keystrokes, command palette, CLI, agent tools and MCP tools. The app runs every one; `quakec-ide run` and `quakec-ide mcp` run every one but the window's own, the settings' and the layout's, which run in the app or over `quakec-ide mcp --connect`. Each command has a stable id and takes one JSON object as its parameters, described by the JSON Schema (2020-12) below. Commands that change state can be undone with `edit.undo`.
+Every command of QuakeC Studio. The menus, keystrokes, command palette, command line, agent tools and MCP tools all run these. The app runs every one. `quakec-ide run` and `quakec-ide mcp` run all but those of the window, the settings and the layout, which need the app or `quakec-ide mcp --connect`. Each command has a stable id and takes one JSON object as its parameters, described by the JSON Schema (2020-12) below. Commands that change state can be undone with `edit.undo`.
 
 | Command | Summary |
 | --- | --- |
@@ -78,26 +78,26 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`map.backup`](#mapbackup) | Writes the open map, as it is in the editor, saved or not, as its next backup in the autosave folder beside it, keeping the last 20. With when unsaved, it writes one only when the map has edits not yet saved, and answers null otherwise. |
 | [`map.backups`](#mapbackups) | Lists the open map's backups in the autosave folder beside it, the newest first. |
 | [`map.balance`](#mapbalance) | A balance sheet of the open map for each skill, 0 to 3, in single player, coop and deathmatch. It is read by spawning the map with the project's program. The monsters are counted by class, as the program counts total_monsters, with the health their spawn functions give them. The ammunition is counted by kind with the damage id's weapons do with it (none for a mod's own). The health and armour given are each what touching the pickup gives a player. It also lists the pickups that give weapons, the secrets, and the damage over the monsters' health. Each for the whole map, each layer and group, and the entities in selection when given, each line with its entities. |
-| [`map.brush_chamfer`](#mapbrush_chamfer) | Chamfers an edge of a brush into one or more bevel faces, from a distance along each of its two faces (MAP-15.9). |
+| [`map.brush_chamfer`](#mapbrush_chamfer) | Cuts an edge off a brush, leaving one or more sloped faces. You give how far the cut goes along each of the edge's two faces. |
 | [`map.brush_clip`](#mapbrush_clip) | Clips a brush of the open map by the plane through three points, keeping the part behind it, in front of it, or both as two brushes. |
 | [`map.brush_create`](#mapbrush_create) | Adds a box brush from two corners, snapped to the grid (16 units unless given), to the world or an entity of the open map, with a texture. |
 | [`map.brush_delete`](#mapbrush_delete) | Deletes a brush of an entity of the open map. |
-| [`map.brush_extrude`](#mapbrush_extrude) | Moves a face of a brush along its normal by a distance snapped to the grid, out or in, its texture fixed in the world unless lock is free (MAP-15.3). |
-| [`map.brush_hollow`](#mapbrush_hollow) | Hollows a brush into walls of a thickness: the brush becomes itself with the brush its walls enclose taken out (MAP-15.5). |
+| [`map.brush_extrude`](#mapbrush_extrude) | Moves a face of a brush in or out by a distance, snapped to the grid. The texture stays where it is in the world unless lock is free. |
+| [`map.brush_hollow`](#mapbrush_hollow) | Hollows a brush out into walls of the given thickness. |
 | [`map.brush_hull`](#mapbrush_hull) | Adds to the world, or the entity given, the convex brush around points snapped to the grid, with a texture, as TrenchBroom's complex shape tool makes one. |
-| [`map.brush_intersect`](#mapbrush_intersect) | Replaces two or more brushes of an entity with the solid all of them hold, which takes the first's place (MAP-15.6). |
+| [`map.brush_intersect`](#mapbrush_intersect) | Replaces two or more brushes of an entity with the part that they all share. |
 | [`map.brush_merge`](#mapbrush_merge) | Merges two or more brushes of an entity of the open map into their convex hull, which takes the first's place. |
 | [`map.brush_move`](#mapbrush_move) | Moves brushes of an entity by an offset snapped to the grid (16 units unless given), their textures fixed in the world unless lock is free. |
-| [`map.brush_scale`](#mapbrush_scale) | Scales brushes of an entity by factors along x, y and z about a point, the middle of their bounds unless given, their textures fixed in the world unless lock is free (MAP-15.2). |
+| [`map.brush_scale`](#mapbrush_scale) | Scales brushes of an entity along x, y and z, about a point or else the middle of the brushes. The textures stay where they are in the world unless lock is free. |
 | [`map.brush_shape`](#mapbrush_shape) | Adds a shape of brushes filling a box, its corners snapped to the grid, to the world or an entity of the open map, with a texture. The shape is a cylinder (solid or hollow), cone, arch, UV or icosahedron spheroid, rock, scalable curve of 12, 24, 48 or 96 sides, or straight or spiral stairs. The stairs' default step is one a player climbs. |
-| [`map.brush_shear`](#mapbrush_shear) | Shears brushes of an entity: each point moves along one axis by a factor times its distance from a point along another, their textures fixed in the world unless lock is free (MAP-15.2). |
-| [`map.brush_split_edge`](#mapbrush_split_edge) | Splits an edge of a brush by a new vertex at a point snapped to the grid, or a distance out from the edge's middle (MAP-15.8). |
-| [`map.brush_split_face`](#mapbrush_split_face) | Splits a face of a brush by a new vertex in front of it, at a point snapped to the grid, or a distance out from the face's middle (MAP-15.8). |
+| [`map.brush_shear`](#mapbrush_shear) | Slants brushes of an entity: each point moves along one axis, further the further it is from a point along another axis. The textures stay where they are in the world unless lock is free. |
+| [`map.brush_split_edge`](#mapbrush_split_edge) | Adds a vertex to an edge of a brush, which splits the edge. You give a point, snapped to the grid, or a distance out from the middle of the edge. |
+| [`map.brush_split_face`](#mapbrush_split_face) | Adds a vertex in front of a face of a brush, which splits the face. You give a point, snapped to the grid, or a distance out from the middle of the face. |
 | [`map.brush_subtract`](#mapbrush_subtract) | Subtracts a brush of the open map from every other brush of its entity, then deletes it: the brushes it overlapped become the parts outside it. |
-| [`map.brush_sweep`](#mapbrush_sweep) | Sweeps a brush along a path of points snapped to the grid: the brush becomes one brush for each step, the hull of it at the step's two ends (MAP-15.4). |
-| [`map.brush_texture`](#mapbrush_texture) | Sets the texture, shift, rotation or scale of every face of brushes of an entity, keeping what is not given (MAP-12). |
+| [`map.brush_sweep`](#mapbrush_sweep) | Sweeps a brush along a path of points, snapped to the grid. Each step of the path becomes one brush. |
+| [`map.brush_texture`](#mapbrush_texture) | Sets the texture, shift, rotation or scale of every face of brushes of an entity. What you leave out stays as it is. |
 | [`map.brush_vertex`](#mapbrush_vertex) | Moves a vertex of a brush of the open map to a point snapped to the grid; the brush becomes the convex hull of its vertices so moved. |
-| [`map.brush_vertices`](#mapbrush_vertices) | Moves several vertices of a brush at once, each to a point snapped to the grid; the brush becomes the hull of its vertices so moved (MAP-15.7). |
+| [`map.brush_vertices`](#mapbrush_vertices) | Moves several vertices of a brush at once, each to a point snapped to the grid. The brush becomes the smallest convex shape that holds all its vertices. |
 | [`map.brushes`](#mapbrushes) | Lists the brushes of an entity of the open map, the world's when none is named: each brush's place, which the map.brush_* tools take, the box around it and its textures; all of them, or those touching a box. The brush tools answer the places of the brushes they make, so this is for brushes whose places are not known: a map someone else built, or after a tool that changed how many brushes the entity has. |
 | [`map.budget`](#mapbudget) | How much of the target engine's limits the open map uses, and of id's. It covers each BSP lump, the face extent, edicts, precached models and sounds and light styles. Each has what the map uses, the engine's limit with what the engine does past it, the share, and whether it is past, near or within. The worst come first. The lumps come from the last compile while the map is unchanged; the edicts, precaches and light styles from the map spawned by the project's program on each skill. Limits past and near the target's join map.issues while the map, the target and the sources are the same. With answer "later" it answers null at once and spawns on its own thread; map.budget_found gives the answer. |
 | [`map.budget_found`](#mapbudget_found) | Answers what map.budget found of the open map as it is now. That is the answer of a budget started with answer "later" once it is made, or the last answer while the map, the target and the sources have not changed since. It is null while one is being made, and when there is none. |
@@ -113,8 +113,8 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`map.entities_removed_by_skill`](#mapentities_removed_by_skill) | The entities of the open map the game removes at a skill and in a kind of game (single, coop or deathmatch). They are found by spawning the map with the project's program. They are those the spawnflags rule out and those the QuakeC removes. |
 | [`map.export`](#mapexport) | Writes the open map to another .map without the layers marked to be left out of exports and the entities in them (TrenchBroom's Export). |
 | [`map.extract_linked`](#mapextract_linked) | Moves entities of a linked group, and the same entities of every group linked to it, into new groups linked to each other (TrenchBroom's Extract Linked Groups). |
-| [`map.face_align`](#mapface_align) | Carries one face's texture alignment onto other faces of the open map, so the texture continues across the line their planes share (MAP-13.8). |
-| [`map.face_uv`](#mapface_uv) | Fits, justifies, flips, resets, snaps or adjusts the texture of faces of the open map, at the size its WAD gives it (MAP-13). |
+| [`map.face_align`](#mapface_align) | Copies one face's texture alignment to other faces of the open map. The texture then runs on without a seam across the line where the faces meet. |
+| [`map.face_uv`](#mapface_uv) | Fits, justifies, flips, resets, snaps or adjusts the texture of faces of the open map. The texture's size is read from its WAD. |
 | [`map.find_leaks`](#mapfind_leaks) | Compiles the open map in memory and reports whether it leaks, with the trail from the entity the outside reaches out to the void, and the textures its WADs lack. |
 | [`map.fire`](#mapfire) | Fires an entity of the open map as the game would, its use or its touch run in the simulation with the project's program. It answers what the QuakeC did about it in order. That is each use, touch and think the firing reached, each entity looked up by its targetname, removed or spawned, each centerprint and sound, and the fields written. Changes nothing: not the map, not a game that is playing it. |
 | [`map.flip`](#mapflip) | Mirrors entities and brushes along an axis through the middle of their box: brushes and point entities' origins, and their facing, as TrenchBroom's Flip. |
@@ -141,7 +141,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`map.paste`](#mappaste) | Adds a .map's text to the open map, its world's brushes to the world and its other entities after the map's: where the text has them, or with the middle of their floor at a point on the grid. |
 | [`map.place_entity`](#mapplace_entity) | Places a point entity of a classname at an origin in the open map, with the keys given, and selects it; it says when the class's box is in a solid brush there, with the nearest place out of it, and when the class is a brush class, which needs brushes (map.make_brush_entity). |
 | [`map.place_prefab`](#mapplace_prefab) | Copies a prefab into the open map with its origin at a point on the grid: its world's brushes into the world, its other entities after the map's. |
-| [`map.play_from_here`](#mapplay_from_here) | Compiles the open map fast, with no vis and fast light, into the project's build, and starts the game on it. It puts the player's eye at a point, facing a way, as the map view's camera does (MAP-13). With no eye given the player starts at the map's own player start. It answers where the player was put, the light there and the entities that stand in the dark. With start paused the game waits there with its monsters not yet awake, for a screenshot of the map as it was built. |
+| [`map.play_from_here`](#mapplay_from_here) | Compiles the open map quickly, with no vis and fast light, and starts the game on it. The player starts at the point and angle given, such as the map view's camera, or at the map's own player start. The answer says where the player was put, how light it is there and which entities stand in the dark. With start paused, the game waits before its monsters wake, so a screenshot shows the map as it was built. |
 | [`map.playability`](#mapplayability) | Checks quickly that the open map can be finished: a player plays it from the player start to its exit, with the project's own QuakeC compiled in memory, so it needs the keys, buttons and triggers that your code asks for. Lava, slime and other harm in the level can kill the player, and monsters cannot. Answers whether it reached an exit, or was still looking after 30 minutes of the game. It also answers each trap, a place that a player gets into and dies in or does not get out of, and each key, weapon, item and secret that a player cannot come to, and names a place where the game stops with an error when it comes upon one. Its findings join map.issues until the map changes. With answer "later" it answers null at once and plays on its own thread; map.playability_found gives the answer. |
 | [`map.playability_found`](#mapplayability_found) | Answers what map.playability found of the open map as it is now. That is the answer of a check started with answer "later" once it is done, or the last answer while the map has not changed since. It is null while the map is played, and when there is none. |
 | [`map.portals`](#mapportals) | Reads the portal file the open map's last compile wrote beside it, each portal's points, to show where the map's leaves meet. |
@@ -209,7 +209,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`preview.watch_names`](#previewwatch_names) | Lists what a watch may read where the game stopped: the locals, parameters and globals visible on that line, and the fields of self, each with its type. |
 | [`project.build`](#projectbuild) | Compiles each module of the open project, with the editor's text of each open file, and writes its progs.dat and .lno. |
 | [`project.check`](#projectcheck) | Lists every error and warning in the open project, as the Problems panel does. |
-| [`project.check_files`](#projectcheck_files) | Looks up each model and sound the open project precaches in the project and on the game's search path, and lists those in neither, which the Problems panel then shows at their precache calls (QCD-7.124). |
+| [`project.check_files`](#projectcheck_files) | Checks that each model and sound the open project precaches exists, in the project or in the game's files. The Problems panel shows the missing ones where they are precached. |
 | [`project.choose_module`](#projectchoose_module) | Chooses the module of the open project that Play builds and runs, or the first that builds when none is named. |
 | [`project.compile`](#projectcompile) | Compiles the open project, or the module named, and says whether it is clean, with its error counts. |
 | [`project.entities`](#projectentities) | Lists the entity classes the open project's server QuakeC defines, read from its spawn functions: each class's keys, defaults, spawnflags, comment, model and size; with fgd, also writes them as an FGD file for other map editors. |
@@ -919,7 +919,7 @@ Parameters:
   "properties": {
     "engine": {
       "default": null,
-      "description": "The engine's id, such as `ironwail` (ENGT-3.13); the open project's when absent.",
+      "description": "The engine's id, such as `ironwail`. The open project's engine is used when not given.",
       "type": [
         "string",
         "null"
@@ -978,13 +978,13 @@ Parameters:
 {
   "$defs": {
     "Edict": {
-      "description": "An edict of the game the preview host runs, by its number (EDICT-1.4).",
+      "description": "An entity of the running game, by its edict number.",
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
     },
     "Inspected": {
-      "description": "What `engine.inspect` reads (BRIDGE-4.9).",
+      "description": "What `engine.inspect` reads.",
       "oneOf": [
         {
           "const": "entities",
@@ -1505,10 +1505,10 @@ Parameters:
           "type": "string"
         }
       ],
-      "description": "The value `field` waits for a field to hold (AGPLAY-3.4)."
+      "description": "The value that `field` waits for."
     },
     "InventoryKey": {
-      "description": "Hexen II's inventory keys (AGPLAY-1.4, H2-23.8).",
+      "description": "The keys of Hexen II's inventory.",
       "oneOf": [
         {
           "const": "left",
@@ -1528,7 +1528,7 @@ Parameters:
       ]
     },
     "PlayerButton": {
-      "description": "A button the player holds (AGPLAY-1.2), named as its `+` and `-` commands name it.",
+      "description": "A button the player holds, by the name of its `+` and `-` console commands.",
       "oneOf": [
         {
           "const": "forward",
@@ -1582,13 +1582,13 @@ Parameters:
         },
         {
           "const": "crouch",
-          "description": "Hexen II's `+crouch` (H2-17.7).",
+          "description": "Crouch, in Hexen II: its `+crouch` command.",
           "type": "string"
         }
       ]
     },
     "Until": {
-      "description": "A condition that ends an `advance` on the frame it first holds (AGPLAY-3.1 to AGPLAY-3.4),\nnamed by its `on`.",
+      "description": "A condition that ends an `advance`, on the first frame that it holds. `on` names it.",
       "oneOf": [
         {
           "description": "The player is dead: the digest's `dead`.",
@@ -1617,7 +1617,7 @@ Parameters:
           "type": "object"
         },
         {
-          "description": "The player heard a sound start from a foe (AGPLAY-3.11).",
+          "description": "The player heard a monster or other foe start a sound.",
           "properties": {
             "on": {
               "const": "sound",
@@ -1677,7 +1677,7 @@ Parameters:
               "type": "object"
             },
             {
-              "description": "An edict: its box, `absmin` to `absmax`, for `near`; where a player stands on it for\n`goto` (AGPLAY-4.34).",
+              "description": "An entity, by its edict number. `near` measures to its box, and `goto` goes to where a\nplayer can stand on it.",
               "properties": {
                 "edict": {
                   "description": "Its number.",
@@ -1763,7 +1763,7 @@ Parameters:
       ]
     },
     "ViewTurn": {
-      "description": "How the player's view turns before the next move (AGPLAY-1.3), pitch then yaw in degrees.",
+      "description": "How far the player's view turns before the next move: pitch, then yaw, in degrees.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -1808,7 +1808,7 @@ Parameters:
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "The parameters of `game.act` (AGPLAY-1.9).",
+  "description": "The parameters of `game.act`.",
   "properties": {
     "buttons": {
       "default": null,
@@ -1898,7 +1898,7 @@ Parameters:
 {
   "$defs": {
     "Skill": {
-      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
+      "description": "A skill, from 0 (easy) to 3 (nightmare). It decides which entities a map keeps and how well a\nbot plays.",
       "oneOf": [
         {
           "const": "easy",
@@ -1965,7 +1965,7 @@ Parameters:
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "The parameters of `game.checkpoint` and `game.restore` (AGPLAY-3.9).",
+  "description": "The parameters of `game.checkpoint` and `game.restore`.",
   "properties": {
     "name": {
       "description": "The copy's name, from 1 to 64 bytes; a copy kept under it before is replaced.",
@@ -1992,7 +1992,7 @@ Parameters:
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "The parameters of `game.find_exit` (AGPLAY-6.1).",
+  "description": "The parameters of `game.find_exit`.",
   "properties": {
     "frames": {
       "default": null,
@@ -2023,13 +2023,13 @@ Parameters:
 {
   "$defs": {
     "Edict": {
-      "description": "An edict of the game the preview host runs, by its number (EDICT-1.4).",
+      "description": "An entity of the running game, by its edict number.",
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
     },
     "Foes": {
-      "description": "What a walk does about the foes it meets (AGPLAY-4.24): `goto`'s `foes`.",
+      "description": "What the player does about the foes that it meets on its way, for `goto`.",
       "oneOf": [
         {
           "const": "stop",
@@ -2046,7 +2046,7 @@ Parameters:
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "The parameters of `game.goto` (AGPLAY-4.19).",
+  "description": "The parameters of `game.goto`.",
   "properties": {
     "edict": {
       "anyOf": [
@@ -2159,7 +2159,7 @@ Parameters:
         },
         "bots": {
           "default": 0,
-          "description": "The bots brought in as the game starts, which play any mod through its own QuakeC\n(ADR-0031); none when absent. Players and bots are 16 at most.",
+          "description": "The bots that join as the game starts. They work with any mod. No bots join when not given.\nA game has room for 16 players and bots.",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
@@ -2188,13 +2188,13 @@ Parameters:
             }
           ],
           "default": null,
-          "description": "The skill the game starts at, set as the `skill` setting before the map spawns, so it\ndecides the entities the map keeps (EDICT-8.4); the game's own `skill` setting when\nabsent."
+          "description": "The skill the game starts at. It decides which entities the map keeps. The game's own\n`skill` setting is used when not given."
         }
       },
       "type": "object"
     },
     "Release": {
-      "description": "Which release of the game a file belongs to, and which of an install's games is played\n([`crate::Install::base`]).",
+      "description": "Which release of the game a file belongs to, and which of an install's games is played.",
       "oneOf": [
         {
           "const": "original",
@@ -2203,18 +2203,18 @@ Parameters:
         },
         {
           "const": "rerelease",
-          "description": "The 2021 rerelease (FS-5).",
+          "description": "The 2021 rerelease of Quake.",
           "type": "string"
         },
         {
           "const": "hexen2",
-          "description": "Raven's Hexen II, its mission pack and HexenWorld (H2-9.3).",
+          "description": "Hexen II, its mission pack and HexenWorld.",
           "type": "string"
         }
       ]
     },
     "Skill": {
-      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
+      "description": "A skill, from 0 (easy) to 3 (nightmare). It decides which entities a map keeps and how well a\nbot plays.",
       "oneOf": [
         {
           "const": "easy",
@@ -2329,7 +2329,7 @@ Parameters:
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "The parameters of `game.checkpoint` and `game.restore` (AGPLAY-3.9).",
+  "description": "The parameters of `game.checkpoint` and `game.restore`.",
   "properties": {
     "name": {
       "description": "The copy's name, from 1 to 64 bytes; a copy kept under it before is replaced.",
@@ -2356,7 +2356,7 @@ Parameters:
 {
   "$defs": {
     "Look": {
-      "description": "How closely the digest's view lists the places in sight (AGPLAY-5.9): `state`'s `look`.",
+      "description": "How much detail `state` gives about the places in sight.",
       "oneOf": [
         {
           "const": "wide",
@@ -2373,7 +2373,7 @@ Parameters:
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "The parameters of `game.state` (AGPLAY-2.7).",
+  "description": "The parameters of `game.state`.",
   "properties": {
     "look": {
       "$ref": "#/$defs/Look",
@@ -2627,7 +2627,7 @@ Parameters:
     },
     "path": {
       "default": null,
-      "description": "The file; the whole project's history without it, or with an empty path (L-177).",
+      "description": "The file to show the history of. The whole project's history is shown when not\ngiven, or when it is empty.",
       "type": [
         "string",
         "null"
@@ -3132,7 +3132,7 @@ Parameters:
         },
         {
           "additionalProperties": false,
-          "description": "Place an `info_player_coop`, facing as `angle` says, where a coop player has room\n(L-88).",
+          "description": "Place an `info_player_coop` where a coop player has room, facing the way `angle` says.",
           "properties": {
             "angle": {
               "description": "Its `angle`, the way it faces, in degrees.",
@@ -3163,7 +3163,7 @@ Parameters:
         },
         {
           "additionalProperties": false,
-          "description": "Move an entity to `origin`, such as a player start out of a wall (L-88).",
+          "description": "Move an entity to `origin`, such as a player start that is inside a wall.",
           "properties": {
             "entity": {
               "$ref": "#/$defs/EntityIndex",
@@ -3193,7 +3193,7 @@ Parameters:
         },
         {
           "additionalProperties": false,
-          "description": "Set a key of an entity to a value, such as the world's `message`, the level's title\n(L-99).",
+          "description": "Set a key of an entity to a value, such as the world's `message`, which is the level's\ntitle.",
           "properties": {
             "entity": {
               "$ref": "#/$defs/EntityIndex",
@@ -3261,7 +3261,7 @@ Parameters:
         },
         {
           "const": "unsaved",
-          "description": "Only when the map has edits not yet saved, as a server that stops keeps them (L-238).",
+          "description": "Save only when the map has unsaved edits, as a server does when it stops.",
           "type": "string"
         }
       ]
@@ -3340,7 +3340,7 @@ Parameters:
 
 ## `map.brush_chamfer`
 
-Chamfers an edge of a brush into one or more bevel faces, from a distance along each of its two faces (MAP-15.9).
+Cuts an edge off a brush, leaving one or more sloped faces. You give how far the cut goes along each of the edge's two faces.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -3477,7 +3477,7 @@ Parameters:
       "description": "Which parts stay."
     },
     "points": {
-      "description": "Three points on the clipping plane; its normal is `(p0 - p1) x (p2 - p1)`, as a\nface's (MAP-3.4).",
+      "description": "Three points on the plane that cuts the brush, `p0`, `p1` and `p2`. The plane faces along\n`(p0 - p1) x (p2 - p1)`.",
       "items": {
         "items": {
           "format": "double",
@@ -3634,7 +3634,7 @@ Parameters:
 
 ## `map.brush_extrude`
 
-Moves a face of a brush along its normal by a distance snapped to the grid, out or in, its texture fixed in the world unless lock is free (MAP-15.3).
+Moves a face of a brush in or out by a distance, snapped to the grid. The texture stays where it is in the world unless lock is free.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -3656,7 +3656,7 @@ Parameters:
       "type": "integer"
     },
     "ExtrudeMode": {
-      "description": "What `map.brush_extrude` does with the face, as TrenchBroom's extrude tool's keys choose\n(P7-08).",
+      "description": "What `map.brush_extrude` does with the face.",
       "oneOf": [
         {
           "const": "extrude",
@@ -3711,7 +3711,7 @@ Parameters:
       "type": "object"
     },
     "TextureLock": {
-      "description": "Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).",
+      "description": "Whether a brush's textures stay where they are in the world when the brush moves.",
       "oneOf": [
         {
           "const": "locked",
@@ -3756,7 +3756,7 @@ Parameters:
     "mode": {
       "$ref": "#/$defs/ExtrudeMode",
       "default": "extrude",
-      "description": "What the move does; an extrusion when not given (P7-08)."
+      "description": "What to do with the face. It is extruded when not given."
     }
   },
   "required": [
@@ -3770,7 +3770,7 @@ Parameters:
 
 ## `map.brush_hollow`
 
-Hollows a brush into walls of a thickness: the brush becomes itself with the brush its walls enclose taken out (MAP-15.5).
+Hollows a brush out into walls of the given thickness.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -3898,7 +3898,7 @@ Parameters:
 
 ## `map.brush_intersect`
 
-Replaces two or more brushes of an entity with the solid all of them hold, which takes the first's place (MAP-15.6).
+Replaces two or more brushes of an entity with the part that they all share.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -4020,7 +4020,7 @@ Parameters:
       "type": "integer"
     },
     "TextureLock": {
-      "description": "Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).",
+      "description": "Whether a brush's textures stay where they are in the world when the brush moves.",
       "oneOf": [
         {
           "const": "locked",
@@ -4088,7 +4088,7 @@ Parameters:
 
 ## `map.brush_scale`
 
-Scales brushes of an entity by factors along x, y and z about a point, the middle of their bounds unless given, their textures fixed in the world unless lock is free (MAP-15.2).
+Scales brushes of an entity along x, y and z, about a point or else the middle of the brushes. The textures stay where they are in the world unless lock is free.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -4110,7 +4110,7 @@ Parameters:
       "type": "integer"
     },
     "TextureLock": {
-      "description": "Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).",
+      "description": "Whether a brush's textures stay where they are in the world when the brush moves.",
       "oneOf": [
         {
           "const": "locked",
@@ -4193,7 +4193,7 @@ Parameters:
 {
   "$defs": {
     "CircleMode": {
-      "description": "Where a round shape's corners lie (MAP-10.2).",
+      "description": "Where the corners of a round shape lie.",
       "oneOf": [
         {
           "const": "vertices",
@@ -4214,7 +4214,7 @@ Parameters:
       "type": "integer"
     },
     "Facing": {
-      "description": "The way stairs climb (MAP-10.10).",
+      "description": "The direction in which stairs climb.",
       "oneOf": [
         {
           "const": "east",
@@ -4239,7 +4239,7 @@ Parameters:
       ]
     },
     "ShapeSpec": {
-      "description": "A shape and its settings, as `map.brush_shape` takes them (MAP-10).",
+      "description": "A shape and its settings, as `map.brush_shape` takes them.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -4520,7 +4520,7 @@ Parameters:
       ]
     },
     "Spandrels": {
-      "description": "Whether an arch fills the space between its curve and the box's top (MAP-10.6).",
+      "description": "Whether an arch fills the space between its curve and the box's top.",
       "oneOf": [
         {
           "const": "open",
@@ -4607,7 +4607,7 @@ Parameters:
 
 ## `map.brush_shear`
 
-Shears brushes of an entity: each point moves along one axis by a factor times its distance from a point along another, their textures fixed in the world unless lock is free (MAP-15.2).
+Slants brushes of an entity: each point moves along one axis, further the further it is from a point along another axis. The textures stay where they are in the world unless lock is free.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -4649,7 +4649,7 @@ Parameters:
       "type": "integer"
     },
     "TextureLock": {
-      "description": "Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).",
+      "description": "Whether a brush's textures stay where they are in the world when the brush moves.",
       "oneOf": [
         {
           "const": "locked",
@@ -4727,7 +4727,7 @@ Parameters:
 
 ## `map.brush_split_edge`
 
-Splits an edge of a brush by a new vertex at a point snapped to the grid, or a distance out from the edge's middle (MAP-15.8).
+Adds a vertex to an edge of a brush, which splits the edge. You give a point, snapped to the grid, or a distance out from the middle of the edge.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -4791,7 +4791,7 @@ Parameters:
         },
         {
           "additionalProperties": false,
-          "description": "A distance out from the middle of the edge or face, along its normal (MAP-15.8).",
+          "description": "How far out from the middle of the edge or face, along its normal.",
           "properties": {
             "out": {
               "additionalProperties": false,
@@ -4862,7 +4862,7 @@ Parameters:
 
 ## `map.brush_split_face`
 
-Splits a face of a brush by a new vertex in front of it, at a point snapped to the grid, or a distance out from the face's middle (MAP-15.8).
+Adds a vertex in front of a face of a brush, which splits the face. You give a point, snapped to the grid, or a distance out from the middle of the face.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -4956,7 +4956,7 @@ Parameters:
         },
         {
           "additionalProperties": false,
-          "description": "A distance out from the middle of the edge or face, along its normal (MAP-15.8).",
+          "description": "How far out from the middle of the edge or face, along its normal.",
           "properties": {
             "out": {
               "additionalProperties": false,
@@ -5052,7 +5052,7 @@ Parameters:
 
 ## `map.brush_sweep`
 
-Sweeps a brush along a path of points snapped to the grid: the brush becomes one brush for each step, the hull of it at the step's two ends (MAP-15.4).
+Sweeps a brush along a path of points, snapped to the grid. Each step of the path becomes one brush.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -5074,7 +5074,7 @@ Parameters:
       "type": "integer"
     },
     "TextureLock": {
-      "description": "Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).",
+      "description": "Whether a brush's textures stay where they are in the world when the brush moves.",
       "oneOf": [
         {
           "const": "locked",
@@ -5142,7 +5142,7 @@ Parameters:
 
 ## `map.brush_texture`
 
-Sets the texture, shift, rotation or scale of every face of brushes of an entity, keeping what is not given (MAP-12).
+Sets the texture, shift, rotation or scale of every face of brushes of an entity. What you leave out stays as it is.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -5316,7 +5316,7 @@ Parameters:
 
 ## `map.brush_vertices`
 
-Moves several vertices of a brush at once, each to a point snapped to the grid; the brush becomes the hull of its vertices so moved (MAP-15.7).
+Moves several vertices of a brush at once, each to a point snapped to the grid. The brush becomes the smallest convex shape that holds all its vertices.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -6175,11 +6175,11 @@ Parameters:
 {
   "$defs": {
     "CompileRegion": {
-      "description": "The part of the open map a compile takes (MAP-16), when it is not the whole map.",
+      "description": "The part of the open map to compile, instead of the whole map.",
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The rooms these entities are, or are in, innermost: a layer's or group's own entity is\nthat room, any other entity the room around it (MAP-9.4). The region is the box around\ntheir bounds (MAP-16.1).",
+          "description": "Compile the innermost rooms that these entities are in. A layer or group counts as a room.\nThe part compiled is the box around those rooms.",
           "properties": {
             "rooms": {
               "items": {
@@ -6254,7 +6254,7 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "Only this part of the map, sealed (MAP-16); the whole map when not given."
+      "description": "Compile only this part of the map, closed off with walls. The whole map is compiled when not\ngiven."
     }
   },
   "title": "MapCompileParams",
@@ -6428,7 +6428,7 @@ Parameters:
       ]
     },
     "Skill": {
-      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
+      "description": "A skill, from 0 (easy) to 3 (nightmare). It decides which entities a map keeps and how well a\nbot plays.",
       "oneOf": [
         {
           "const": "easy",
@@ -6545,7 +6545,7 @@ Parameters:
 
 ## `map.face_align`
 
-Carries one face's texture alignment onto other faces of the open map, so the texture continues across the line their planes share (MAP-13.8).
+Copies one face's texture alignment to other faces of the open map. The texture then runs on without a seam across the line where the faces meet.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -6624,7 +6624,7 @@ Parameters:
 
 ## `map.face_uv`
 
-Fits, justifies, flips, resets, snaps or adjusts the texture of faces of the open map, at the size its WAD gives it (MAP-13).
+Fits, justifies, flips, resets, snaps or adjusts the texture of faces of the open map. The texture's size is read from its WAD.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -6676,7 +6676,7 @@ Parameters:
       "type": "object"
     },
     "Justify": {
-      "description": "Where a justified texture meets the face (MAP-13.3).",
+      "description": "Which part of the face the texture is lined up with.",
       "oneOf": [
         {
           "const": "left",
@@ -6725,7 +6725,7 @@ Parameters:
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "Stretch or shrink the texture so one copy spans the face (MAP-13.2).",
+          "description": "Stretch or shrink the texture so that one copy covers the face.",
           "properties": {
             "kind": {
               "const": "fit",
@@ -6739,7 +6739,7 @@ Parameters:
         },
         {
           "additionalProperties": false,
-          "description": "Shift it to an edge or the centre of the face (MAP-13.3).",
+          "description": "Shift it to an edge or to the centre of the face.",
           "properties": {
             "kind": {
               "const": "justify",
@@ -6758,7 +6758,7 @@ Parameters:
         },
         {
           "additionalProperties": false,
-          "description": "Mirror it along an axis about the face's centre (MAP-13.4).",
+          "description": "Mirror it along an axis, about the centre of the face.",
           "properties": {
             "axis": {
               "$ref": "#/$defs/TexAxis",
@@ -6777,7 +6777,7 @@ Parameters:
         },
         {
           "additionalProperties": false,
-          "description": "No shift, rotation or scaling (MAP-13.5).",
+          "description": "No shift, rotation or scaling.",
           "properties": {
             "kind": {
               "const": "reset",
@@ -6791,7 +6791,7 @@ Parameters:
         },
         {
           "additionalProperties": false,
-          "description": "Shift it so its nearest edge lands on the nearest corner (MAP-13.6).",
+          "description": "Shift it so that its nearest edge meets the nearest corner of the face.",
           "properties": {
             "kind": {
               "const": "snap",
@@ -6805,7 +6805,7 @@ Parameters:
         },
         {
           "additionalProperties": false,
-          "description": "Add to the shift and rotation and multiply the scale (MAP-13.11).",
+          "description": "Add to the shift and rotation and multiply the scale.",
           "properties": {
             "kind": {
               "const": "adjust",
@@ -6915,7 +6915,7 @@ Parameters:
       "type": "integer"
     },
     "FireBy": {
-      "description": "Which of an entity's functions fires it (FIRE-1.2).",
+      "description": "Which of the entity's functions to run.",
       "oneOf": [
         {
           "const": "either",
@@ -6955,7 +6955,7 @@ Parameters:
       ]
     },
     "Skill": {
-      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
+      "description": "A skill, from 0 (easy) to 3 (nightmare). It decides which entities a map keeps and how well a\nbot plays.",
       "oneOf": [
         {
           "const": "easy",
@@ -7066,7 +7066,7 @@ Parameters:
       "type": "integer"
     },
     "TextureLock": {
-      "description": "Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).",
+      "description": "Whether a brush's textures stay where they are in the world when the brush moves.",
       "oneOf": [
         {
           "const": "locked",
@@ -7621,7 +7621,7 @@ Parameters:
       ]
     },
     "Skill": {
-      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
+      "description": "A skill, from 0 (easy) to 3 (nightmare). It decides which entities a map keeps and how well a\nbot plays.",
       "oneOf": [
         {
           "const": "easy",
@@ -8086,7 +8086,7 @@ Parameters:
 
 ## `map.play_from_here`
 
-Compiles the open map fast, with no vis and fast light, into the project's build, and starts the game on it. It puts the player's eye at a point, facing a way, as the map view's camera does (MAP-13). With no eye given the player starts at the map's own player start. It answers where the player was put, the light there and the entities that stand in the dark. With start paused the game waits there with its monsters not yet awake, for a screenshot of the map as it was built.
+Compiles the open map quickly, with no vis and fast light, and starts the game on it. The player starts at the point and angle given, such as the map view's camera, or at the map's own player start. The answer says where the player was put, how light it is there and which entities stand in the dark. With start paused, the game waits before its monsters wake, so a screenshot shows the map as it was built.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -8096,11 +8096,11 @@ Parameters:
 {
   "$defs": {
     "CompileRegion": {
-      "description": "The part of the open map a compile takes (MAP-16), when it is not the whole map.",
+      "description": "The part of the open map to compile, instead of the whole map.",
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The rooms these entities are, or are in, innermost: a layer's or group's own entity is\nthat room, any other entity the room around it (MAP-9.4). The region is the box around\ntheir bounds (MAP-16.1).",
+          "description": "Compile the innermost rooms that these entities are in. A layer or group counts as a room.\nThe part compiled is the box around those rooms.",
           "properties": {
             "rooms": {
               "items": {
@@ -8199,7 +8199,7 @@ Parameters:
         },
         "bots": {
           "default": 0,
-          "description": "The bots brought in as the game starts, which play any mod through its own QuakeC\n(ADR-0031); none when absent. Players and bots are 16 at most.",
+          "description": "The bots that join as the game starts. They work with any mod. No bots join when not given.\nA game has room for 16 players and bots.",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
@@ -8228,7 +8228,7 @@ Parameters:
             }
           ],
           "default": null,
-          "description": "The skill the game starts at, set as the `skill` setting before the map spawns, so it\ndecides the entities the map keeps (EDICT-8.4); the game's own `skill` setting when\nabsent."
+          "description": "The skill the game starts at. It decides which entities the map keeps. The game's own\n`skill` setting is used when not given."
         }
       },
       "type": "object"
@@ -8243,13 +8243,13 @@ Parameters:
         },
         {
           "const": "paused",
-          "description": "The game is paused before a frame runs (BRIDGE-3.6): every entity is where the map\nput it, the monsters not yet awake, until it is resumed or stepped.",
+          "description": "Start the game paused, with every entity where the map put it and no monster awake, until\nyou resume or step it.",
           "type": "string"
         }
       ]
     },
     "Skill": {
-      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
+      "description": "A skill, from 0 (easy) to 3 (nightmare). It decides which entities a map keeps and how well a\nbot plays.",
       "oneOf": [
         {
           "const": "easy",
@@ -8328,7 +8328,7 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "Only this part of the map, sealed, so the room being worked on compiles at once\n(MAP-16); the whole map when not given."
+      "description": "Compile only this part of the map, closed off with walls, so that the room you work on\ncompiles at once. The whole map is compiled when not given."
     },
     "start": {
       "$ref": "#/$defs/GameStart",
@@ -8370,7 +8370,7 @@ Parameters:
       ]
     },
     "Skill": {
-      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
+      "description": "A skill, from 0 (easy) to 3 (nightmare). It decides which entities a map keeps and how well a\nbot plays.",
       "oneOf": [
         {
           "const": "easy",
@@ -8407,7 +8407,7 @@ Parameters:
     "skill": {
       "$ref": "#/$defs/Skill",
       "default": "normal",
-      "description": "The skill the map is played at, which decides the entities the game keeps (EDICT-8.4)."
+      "description": "The skill the map is played at. It decides which entities the map keeps."
     }
   },
   "title": "PlayabilityParams",
@@ -8826,7 +8826,7 @@ Parameters:
       "type": "integer"
     },
     "TextureLock": {
-      "description": "Whether a brush's textures stay where they are in the world when it moves (MAP-11.2).",
+      "description": "Whether a brush's textures stay where they are in the world when the brush moves.",
       "oneOf": [
         {
           "const": "locked",
@@ -8930,7 +8930,7 @@ Parameters:
 {
   "$defs": {
     "BspSave": {
-      "description": "How `map.save` writes a map read from a BSP (MAP-22).",
+      "description": "How `map.save` writes a map that was opened from a compiled `.bsp`.",
       "oneOf": [
         {
           "const": "ent",
@@ -9248,7 +9248,7 @@ Parameters:
       "type": "integer"
     },
     "LayerSetting": {
-      "description": "A layer setting (MAP-9.9).",
+      "description": "A setting of a layer.",
       "oneOf": [
         {
           "const": "hidden",
@@ -9715,7 +9715,7 @@ Parameters:
     },
     "skin_size": {
       "default": null,
-      "description": "The skin's width and height for a mesh with texture coordinates and no PNG; 128 by\n128 when not given. The width is a multiple of 4 from 4 to 1024 and the height from 1\nto 480 (MDL-9.3). A mesh without texture coordinates has a skin of the size its layout\nneeds.",
+      "description": "The width and height of the skin, for a mesh that has texture coordinates and no PNG: 128 by\n128 when not given. The width is a multiple of 4, from 4 to 1024. The height is from 1 to\n480. A mesh with no texture coordinates gets a skin of the size it needs.",
       "items": {
         "format": "int32",
         "type": "integer"
@@ -10104,7 +10104,7 @@ Parameters:
         },
         {
           "const": "hexen2",
-          "description": "Raven's Hexen II and its mission pack (H2-9).",
+          "description": "Hexen II and its mission pack.",
           "type": "string"
         }
       ]
@@ -10115,7 +10115,7 @@ Parameters:
   "description": "The parameters of `preview.choose_game`.",
   "properties": {
     "path": {
-      "description": "The folder: a store's install, a steamcmd download, an innoextract output, one\nholding `id1`, or a game directory of one of those, `id1` itself for one (FS-6.7).",
+      "description": "The folder to read the game from: one that a store installed, one that steamcmd or\ninnoextract wrote, one that holds `id1`, or a game folder such as `id1` itself.",
       "type": "string",
       "x-path-use": "read"
     },
@@ -10129,7 +10129,7 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "The game it is the install of; the one it holds when not given, Hexen II's when it\nholds both (PRJ-3.14)."
+      "description": "Which game the folder is an install of. When not given, it is the game found there, or Hexen\nII when both are."
     }
   },
   "required": [
@@ -10342,7 +10342,7 @@ Parameters:
         },
         "bots": {
           "default": 0,
-          "description": "The bots brought in as the game starts, which play any mod through its own QuakeC\n(ADR-0031); none when absent. Players and bots are 16 at most.",
+          "description": "The bots that join as the game starts. They work with any mod. No bots join when not given.\nA game has room for 16 players and bots.",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
@@ -10371,13 +10371,13 @@ Parameters:
             }
           ],
           "default": null,
-          "description": "The skill the game starts at, set as the `skill` setting before the map spawns, so it\ndecides the entities the map keeps (EDICT-8.4); the game's own `skill` setting when\nabsent."
+          "description": "The skill the game starts at. It decides which entities the map keeps. The game's own\n`skill` setting is used when not given."
         }
       },
       "type": "object"
     },
     "Skill": {
-      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
+      "description": "A skill, from 0 (easy) to 3 (nightmare). It decides which entities a map keeps and how well a\nbot plays.",
       "oneOf": [
         {
           "const": "easy",
@@ -10428,7 +10428,7 @@ Parameters:
     },
     "module": {
       "default": null,
-      "description": "The module to build and run, chosen for the next Plays too (L-152); the one\n`project.choose_module` chose when absent, else the first that builds.",
+      "description": "The module to build and run, now and the next times you press Play. When not given,\n`project.choose_module`'s choice is used, or else the first module that builds.",
       "type": [
         "string",
         "null"
@@ -10468,7 +10468,7 @@ Parameters:
 {
   "$defs": {
     "OnLoss": {
-      "description": "What `preview.reload` does when the reload would lose a value (P3-10, BRIDGE-4.11).",
+      "description": "What `preview.reload` does when the running game would lose a value by it.",
       "oneOf": [
         {
           "const": "reload",
@@ -10546,7 +10546,7 @@ Parameters:
 {
   "$defs": {
     "Edict": {
-      "description": "An edict of the game the preview host runs, by its number (EDICT-1.4).",
+      "description": "An entity of the running game, by its edict number.",
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
@@ -10648,7 +10648,7 @@ Parameters:
         },
         "bots": {
           "default": 0,
-          "description": "The bots brought in as the game starts, which play any mod through its own QuakeC\n(ADR-0031); none when absent. Players and bots are 16 at most.",
+          "description": "The bots that join as the game starts. They work with any mod. No bots join when not given.\nA game has room for 16 players and bots.",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
@@ -10677,13 +10677,13 @@ Parameters:
             }
           ],
           "default": null,
-          "description": "The skill the game starts at, set as the `skill` setting before the map spawns, so it\ndecides the entities the map keeps (EDICT-8.4); the game's own `skill` setting when\nabsent."
+          "description": "The skill the game starts at. It decides which entities the map keeps. The game's own\n`skill` setting is used when not given."
         }
       },
       "type": "object"
     },
     "Skill": {
-      "description": "A skill, 0 to 3 as the `skill` setting goes (DIFF-3.2): which entities a map keeps\n(EDICT-8.4) and how well a bot plays (BOT-1.4).",
+      "description": "A skill, from 0 (easy) to 3 (nightmare). It decides which entities a map keeps and how well a\nbot plays.",
       "oneOf": [
         {
           "const": "easy",
@@ -10927,7 +10927,7 @@ Parameters:
 
 ## `project.check_files`
 
-Looks up each model and sound the open project precaches in the project and on the game's search path, and lists those in neither, which the Problems panel then shows at their precache calls (QCD-7.124).
+Checks that each model and sound the open project precaches exists, in the project or in the game's files. The Problems panel shows the missing ones where they are precached.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -10987,7 +10987,7 @@ Parameters:
   "properties": {
     "module": {
       "default": null,
-      "description": "The module to compile alone (L-152); every module when absent.",
+      "description": "Compile only this module. Every module is compiled when not given.",
       "type": [
         "string",
         "null"
@@ -11043,7 +11043,7 @@ Parameters:
   "properties": {
     "game": {
       "default": null,
-      "description": "The game folder whose base folders (`id1`, `rerelease/id1`, `data1`) the export is\nchecked against, so that nothing of id's or Raven's is shipped. When absent, the folder\nPlay uses for the exported modules' game (PRJ-3.14), else the first install of it found\n(FS-6).",
+      "description": "The game folder that the export is checked against, so that none of the game's own files are\nshipped. When not given, the folder Play uses for this game is taken, or else the first\ninstall found.",
       "type": [
         "string",
         "null"
@@ -11177,12 +11177,12 @@ Parameters:
         },
         {
           "const": "quakeworld",
-          "description": "An empty QuakeWorld project: `quakec.toml` naming the game and a `progs.src` that\nwrites `qwprogs.dat`, with no code of anyone's (PRJ-2.24).",
+          "description": "An empty QuakeWorld project: a `quakec.toml` that names the game and a `progs.src` that\nwrites `qwprogs.dat`. It has no QuakeC code yet.",
           "type": "string"
         },
         {
           "const": "hexen2",
-          "description": "An empty Hexen II project: `quakec.toml` naming the game and a `progs.src` that writes\n`progs.dat`, with no code of anyone's (PRJ-2.24).",
+          "description": "An empty Hexen II project: a `quakec.toml` that names the game and a `progs.src` that writes\n`progs.dat`. It has no QuakeC code yet.",
           "type": "string"
         }
       ]
@@ -11348,7 +11348,7 @@ Parameters:
     },
     "regex": {
       "default": false,
-      "description": "Whether the text is a regular expression (P4-33).",
+      "description": "Whether the text is a regular expression.",
       "type": "boolean"
     },
     "text": {
@@ -11357,7 +11357,7 @@ Parameters:
     },
     "whole_word": {
       "default": false,
-      "description": "Whether only whole words are found (P4-33).",
+      "description": "Whether to find whole words only.",
       "type": "boolean"
     }
   },
@@ -11381,7 +11381,7 @@ Parameters:
 {
   "$defs": {
     "Dialect": {
-      "description": "The QuakeC dialect a module is written in (PRJ-2.17).",
+      "description": "The QuakeC dialect a module is written in.",
       "oneOf": [
         {
           "const": "vanilla",
@@ -11400,7 +11400,7 @@ Parameters:
         },
         {
           "const": "preqcc",
-          "description": "PreQCC, which Team Fortress 2.5 and 2.82 are built with: FTEQCC's QuakeC as `-std=preqcc`\nreads it, from a `PREPROGS.SRC` (PRJ-2.17).",
+          "description": "PreQCC's QuakeC, which Team Fortress 2.5 and 2.82 are written in. It is compiled from a\n`PREPROGS.SRC`.",
           "type": "string"
         }
       ]
@@ -11415,12 +11415,12 @@ Parameters:
         },
         {
           "const": "quakeworld",
-          "description": "id's QuakeWorld, `QW/` (QW-1).",
+          "description": "id's QuakeWorld.",
           "type": "string"
         },
         {
           "const": "hexen2",
-          "description": "Raven's Hexen II, as uHexen2's `engine/hexen2/` builds it (H2-1).",
+          "description": "Raven's Hexen II.",
           "type": "string"
         }
       ]
@@ -11434,7 +11434,7 @@ Parameters:
           "description": "Its game."
         },
         "module": {
-          "description": "The module, by name (PRJ-2.4).",
+          "description": "The name of the module.",
           "type": "string"
         }
       },
@@ -11458,7 +11458,7 @@ Parameters:
           "type": "null"
         }
       ],
-      "description": "The project's dialect to write with them (PRJ-2.25); the file keeps its own when not\ngiven."
+      "description": "The QuakeC dialect to set for the project at the same time. The project keeps its own when\nnot given."
     },
     "games": {
       "description": "The modules whose games to write.",
@@ -11537,7 +11537,7 @@ Parameters:
   "properties": {
     "filter": {
       "default": null,
-      "description": "Only the tests whose name contains this (QCT-1.3); every test when absent.",
+      "description": "Run only the tests whose name contains this. All tests run when not given.",
       "type": [
         "string",
         "null"
@@ -11545,7 +11545,7 @@ Parameters:
     },
     "game": {
       "default": null,
-      "description": "The game folder scenario tests play over (QCT-3.1); when absent, the one Play reads\nfrom (`preview.choose_game`, the settings' `game.folder`), else the first install found.",
+      "description": "The game folder that scenario tests play in. When not given, the tests use the folder\nPlay reads from (`preview.choose_game`, or the setting `game.folder`), or else the first\ninstall found.",
       "type": [
         "string",
         "null"
@@ -11553,7 +11553,7 @@ Parameters:
     },
     "module": {
       "default": null,
-      "description": "The module whose program is tested (PRJ-3.13); when absent, the one Play plays.",
+      "description": "The module to test. The one that Play runs is tested when not given.",
       "type": [
         "string",
         "null"
@@ -12023,7 +12023,7 @@ Parameters:
       "type": "object"
     },
     "SpriteOrientation": {
-      "description": "How a sprite faces the eye: id's sprite types (SPR-1.5).",
+      "description": "How a sprite turns to face the player.",
       "oneOf": [
         {
           "const": "parallel_upright",
@@ -12608,7 +12608,7 @@ Parameters:
 {
   "$defs": {
     "Dither": {
-      "description": "Whether to spread each pixel's error to its neighbours (WAD-7.6).",
+      "description": "Whether to smooth colours by spreading each pixel's colour error to the pixels beside it\n(dithering).",
       "oneOf": [
         {
           "const": "none",
@@ -13248,12 +13248,12 @@ Parameters:
         },
         {
           "const": "double",
-          "description": "The 3D view beside a top view, TrenchBroom's two panes (P7-08).",
+          "description": "The 3D view, with a top view beside it.",
           "type": "string"
         },
         {
           "const": "triple",
-          "description": "The 3D view beside a top view over a front view, TrenchBroom's three panes (P7-08).",
+          "description": "The 3D view, with a top view and a front view beside it.",
           "type": "string"
         },
         {
@@ -13371,7 +13371,7 @@ Parameters:
 {
   "$defs": {
     "MapShading": {
-      "description": "How the map view's 3D pane draws the map (P7-13).",
+      "description": "How the map view's 3D pane draws the map.",
       "oneOf": [
         {
           "const": "lines",
@@ -13590,7 +13590,7 @@ Parameters:
       ]
     },
     "Panel": {
-      "description": "One of the panels around the centre (UI-2).",
+      "description": "One of the panels around the editor.",
       "oneOf": [
         {
           "const": "left",
@@ -13692,7 +13692,7 @@ Parameters:
 {
   "$defs": {
     "Panel": {
-      "description": "One of the panels around the centre (UI-2).",
+      "description": "One of the panels around the editor.",
       "oneOf": [
         {
           "const": "left",
@@ -13948,7 +13948,7 @@ Parameters:
 {
   "$defs": {
     "Panel": {
-      "description": "One of the panels around the centre (UI-2).",
+      "description": "One of the panels around the editor.",
       "oneOf": [
         {
           "const": "left",

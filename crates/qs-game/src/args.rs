@@ -37,144 +37,120 @@ const ENGINE_OPTIONS: [&str; 9] = [
     about = "The QuakeC Studio engine: the game the IDE previews in"
 )]
 pub struct Args {
-    /// The game root holding `id1`.
+    /// The folder the game is installed in: the one that holds `id1`, or `data1` for Hexen II.
     #[arg(long)]
     pub basedir: Option<PathBuf>,
-    /// A mod: a single directory name under the game root. Given more than once, each is
-    /// added in turn and searched before the ones before it, as Ironwail reads `-game`
-    /// (FS-1.11): `-game mg3 -game mymod` plays `mymod` over `mg3`.
+    /// A mod to play: the name of its folder inside the game's folder. Give it again to add
+    /// another mod on top: `-game mg3 -game mymod` plays `mymod` over `mg3`.
     #[arg(long, value_parser = single_name)]
     pub game: Vec<String>,
-    /// The rerelease's `QuakeEX.kpf`, read from this path instead of the game root.
+    /// The rerelease's `QuakeEX.kpf`, when it is not in the game's folder.
     #[arg(long)]
     pub kpf: Option<PathBuf>,
-    /// The bridge's socket, where the IDE connects (BRIDGE-1.1).
+    /// The socket that the IDE connects to the game on.
     #[arg(long)]
     pub bridge: Option<PathBuf>,
-    /// The mission pack `rogue`, the engine's `-rogue`.
+    /// Play the mission pack Dissolution of Eternity (`rogue`).
     #[arg(long)]
     pub rogue: bool,
-    /// QuakeWorld's server's `-cheats`: the console's `god`, `give` and `noclip` allowed and
-    /// the serverinfo's `*cheats` `ON` (QW-23.4).
+    /// Allow the cheats `god`, `give` and `noclip` in QuakeWorld.
     #[arg(long)]
     pub cheats: bool,
-    /// The mission pack `hipnotic`, the engine's `-hipnotic`.
+    /// Play the mission pack Scourge of Armagon (`hipnotic`).
     #[arg(long)]
     pub hipnotic: bool,
-    /// Hexen II's mission pack, Portal of Praevus, uHexen2's `-portals` (H2-8.8), which the IDE
-    /// gives for a project built on it.
+    /// Play Hexen II's mission pack, Portal of Praevus.
     #[arg(long)]
     pub portals: bool,
-    /// How frames look: QuakeSpasm's (gamma 1, trilinear filtering, glowing fullbrights,
-    /// overbright light, the view widened to the window's shape), GLQuake's (REND-13) or
-    /// uHexen2's GL build's (H2-28); without it, the game's own (`Args::drawn_look`).
+    /// How the game looks. Without it, Quake and QuakeWorld look as in QuakeSpasm, and Hexen II as
+    /// in uHexen2.
     #[arg(long = "look", value_enum)]
     pub look: Option<LookArg>,
-    /// GLQuake's `-gamma` (REND-3.1); without it, the look's (REND-13.2).
+    /// The brightness of the picture, as GLQuake's `-gamma` sets it. Below 1 is brighter.
     #[arg(long)]
     pub gamma: Option<f32>,
-    /// The protocol the server writes its messages in, QuakeSpasm's `-protocol`, which sets
-    /// `sv_protocol` when the host starts: FitzQuake's 666 (the default), id's 15 or RMQ's 999
-    /// (NET-6.11).
+    /// The version of the network protocol that the server uses.
     #[arg(long, value_enum, default_value_t = ProtocolArg::FitzQuake)]
     pub protocol: ProtocolArg,
-    /// The engine's `-listen [n]`: a server of `n` client slots, 8 with no number or one below
-    /// 1, at most 16, and `deathmatch` 1 (NET-7.1), with room for bots (`addbot`, BOT-1.2).
+    /// Start a game for several players, with this many places: 8 when you give no number, 16 at
+    /// most. It is a deathmatch unless `--rules` says otherwise. Bots can join it.
     #[arg(long, num_args = 0..=1, default_missing_value = "8", allow_negative_numbers = true)]
     pub listen: Option<i32>,
-    /// The rules of a new game: coop sets `coop` 1 and `deathmatch` 0, as the console's
-    /// `coop 1` before a `map` does, in place of `-listen`'s `deathmatch` 1; deathmatch sets
-    /// `deathmatch` 1.
+    /// The rules of a new game.
     #[arg(long, value_enum)]
     pub rules: Option<Rules>,
-    /// The game definition the host plays (QW-1.2): Quake's; QuakeWorld's, whose server
-    /// loads its game as QW-1.1 says, `qwprogs.dat` read before `progs.dat`, the game the
-    /// progs' CRC names, and each local player a QuakeWorld client that signs on over the
-    /// frames; or Hexen II's, from `data1` and the mission pack (H2-8), its progs the one
-    /// `maplist.txt` names for the map (H2-2.4).
+    /// Which game to play.
     #[arg(long, value_parser = DefinitionParser, default_value = "quake")]
     pub definition: Game,
-    /// The local players, 1 to 4 (L-86): the first in the window or the Game tab, each other
-    /// one in a window of its own, joined after the first; it needs as many slots
-    /// (`-listen`).
+    /// How many people play on this computer, 1 to 4. Each gets a window of their own. The game
+    /// needs a place for each (`-listen`).
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=i64::from(MAX_LOCAL_PLAYERS)))]
     pub players: u8,
-    /// Bots brought in as the first map starts, `addbot` typed once for each (BOT-1.2); they
-    /// take the slots after the local players.
+    /// How many bots join as the first map starts.
     #[arg(long, default_value_t = 0)]
     pub bots: u8,
-    /// How well those bots play, 0 to 3 (BOT-1.4); the game's `skill` setting without it.
+    /// How well those bots play. Without it, they play at the game's skill.
     #[arg(long, value_enum)]
     pub bot_skill: Option<SkillArg>,
-    /// The skill a new game starts at, 0 to 3, the `skill` setting set before the first map
-    /// spawns (DIFF-3.2), as the console's `skill 2` before a `map` sets it; the game's own
-    /// `skill` setting without it.
+    /// The skill a new game starts at. Without it, the game's own `skill` setting is used.
     #[arg(long, value_enum)]
     pub skill: Option<SkillArg>,
-    /// Where a free camera starts: x, y, z and yaw.
+    /// Start with a free camera at this place, facing this way.
     #[arg(long, num_args = 4, value_names = ["x", "y", "z", "yaw"], allow_negative_numbers = true)]
     pub at: Option<Vec<f32>>,
-    /// Start a free camera at the map's first water or sky.
+    /// Start with a free camera at the map's first water or sky.
     #[arg(long, value_enum)]
     pub show: Option<Show>,
-    /// No sound device, the engine's `-nosound`.
+    /// Play no sound.
     #[arg(long)]
     pub nosound: bool,
-    /// A CD image's cue sheet whose audio tracks are the music (SND-6.4); without it,
-    /// `game.cue` in the game root when there is one, as GOG's release keeps its CD, or a
-    /// mission pack's `gamea.cue` or `gamed.cue` (SND-6.5).
+    /// The `.cue` file of a CD image to play the music from. Without it, the game uses the CD
+    /// image in the game's folder, such as GOG's `game.cue`, when there is one.
     #[arg(long)]
     pub cd_image: Option<PathBuf>,
-    /// No CD music, QuakeSpasm's `-nocdaudio`.
+    /// Play no CD music.
     #[arg(long)]
     pub nocdaudio: bool,
-    /// No window and no sound: frames of 1/72 of a second, the bridge served between them,
-    /// and `screenshot` drawn offscreen; for scenario runs, CI and a client's tests; needs
-    /// `-bridge`.
+    /// Run with no window and no sound, for tests and scripts. Needs `-bridge`.
     #[arg(long, requires = "bridge")]
     pub headless: bool,
-    /// The game starts paused once the map has loaded, before a frame runs: every entity is
-    /// where the map put it until the IDE resumes or steps the game, so a look at the map
-    /// shows it before a monster has seen the player. It is the bridge's client that goes
-    /// on, over a socket or the pipes of a game embedded in the app: with no bridge the word
-    /// does nothing, since nothing could resume the game.
+    /// Start the game paused, with every entity where the map put it and no monster awake. Only
+    /// the IDE can resume it, so without `-bridge` this does nothing.
     #[arg(long)]
     pub paused: bool,
-    /// A free camera instead of the player.
+    /// Fly through the map with a free camera instead of playing.
     #[arg(long)]
     pub fly: bool,
-    /// Where the frame's statistics go: nowhere, or the window's title after the map's name,
-    /// with the triangles, entities, eye and frame rate (L-145).
+    /// Where to show the number of triangles and entities drawn, the camera's place and the frame
+    /// rate.
     #[arg(long, value_enum, default_value = "hidden")]
     pub stats: Stats,
-    /// No vsync, a free camera turning slowly, and after this many seconds the frame rate on
-    /// stdout and exit (P2-152).
+    /// Turn a free camera slowly for this many seconds with no limit on the frame rate, print the
+    /// frame rate, and exit.
     #[arg(long, value_name = "seconds")]
     pub benchmark: Option<f32>,
-    /// id's `timerefresh` (`R_TimeRefresh_f`) with no window, for `cargo xtask bench`: the
-    /// map loaded and a second of server frames timed, then 128 frames drawn offscreen from this
-    /// eye, the yaw at i/128 of a turn, pitch 0, with no server frame between them, 16 times;
-    /// then id's line and a JSON line of the times on stdout (P3-29, ENG-17).
+    /// Time how fast the map draws from this place with no window, as Quake's `timerefresh`
+    /// command does. Prints the times and exits.
     #[arg(long, num_args = 3, value_names = ["x", "y", "z"], allow_negative_numbers = true)]
     pub timerefresh: Option<Vec<f32>>,
-    /// Plays a view script with no window (P3-28): its map, frames, places and shots at 320 by
-    /// 240 with no status bar or weapon, and the sound mixed meanwhile written to the second
-    /// file, as the view oracle plays the same script in id's engine (VIEWDIFF-1).
+    /// Play a view script with no window: save the pictures it asks for, and write the sound to
+    /// the second file.
     #[arg(long, num_args = 2, value_names = ["script", "audio"])]
     pub view_script: Option<Vec<std::path::PathBuf>>,
-    /// The size `--view-script` draws its shots at, 320 by 240 without it (VIEWDIFF-2.1).
+    /// The size of the pictures of `--view-script`: 320 by 240 without it.
     #[arg(long, num_args = 2, value_names = ["width", "height"])]
     pub view_size: Option<Vec<u32>>,
-    /// Where the window opens, to put it on a chosen display.
+    /// Where on the screen the window opens.
     #[arg(long, num_args = 2, value_names = ["x", "y"], allow_negative_numbers = true)]
     pub position: Option<Vec<f32>>,
-    /// The window's size when it opens, in points; 1280 by 800 without it.
+    /// The size of the window, in points: 1280 by 800 without it.
     #[arg(long, num_args = 2, value_names = ["width", "height"])]
     pub size: Option<Vec<f32>>,
-    /// The map to start on: without one, Quake's `start`, and Hexen II's menu (H2-27.15).
+    /// The map to start on, such as `e1m1`. Without it, Quake starts on `start`, and Hexen II
+    /// shows its menu.
     pub map: Option<String>,
-    /// Any other engine options for the game filesystem, after `--`: `-path`, `-proghack`
-    /// and the like, as the engine reads them.
+    /// Other options of Quake's engine that say where it finds its files, after `--`: `-path`,
+    /// `-proghack`.
     #[arg(last = true)]
     pub engine: Vec<String>,
 }
@@ -182,11 +158,11 @@ pub struct Args {
 /// What `--look` names (REND-13, H2-28.1).
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LookArg {
-    /// QuakeSpasm's look.
+    /// As QuakeSpasm: smooth textures, glowing lights and a view as wide as the window.
     Quakespasm,
-    /// GLQuake's look.
+    /// As GLQuake.
     Glquake,
-    /// uHexen2's GL build's look.
+    /// As uHexen2.
     Uhexen2,
 }
 
@@ -204,14 +180,14 @@ impl LookArg {
 /// What `--protocol` takes (NET-6.1).
 #[derive(clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProtocolArg {
-    /// `PROTOCOL_NETQUAKE`, id's.
+    /// Quake's own, from 1996.
     #[value(name = "15")]
     NetQuake,
-    /// `PROTOCOL_FITZQUAKE`.
+    /// FitzQuake's, with room for bigger maps.
     #[default]
     #[value(name = "666")]
     FitzQuake,
-    /// `PROTOCOL_RMQ`.
+    /// RMQ's, with room for the biggest maps.
     #[value(name = "999")]
     Rmq,
 }
@@ -230,7 +206,7 @@ impl ProtocolArg {
 /// What `--stats` names: where the frame's statistics are shown (L-145).
 #[derive(clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Stats {
-    /// Nowhere: the title names the map alone.
+    /// Nowhere.
     #[default]
     Hidden,
     /// In the window's title.
@@ -270,9 +246,9 @@ impl Stats {
 /// What `--rules` names.
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rules {
-    /// Coop: `coop` 1, `deathmatch` 0.
+    /// The players play the levels together.
     Coop,
-    /// Deathmatch: `deathmatch` 1.
+    /// The players fight each other.
     Deathmatch,
 }
 
@@ -308,11 +284,9 @@ impl HostGame for Game {
 
     fn value_help(self) -> &'static str {
         match self {
-            Self::Quake => "id's Quake, protocol 15: WinQuake's server and client",
-            Self::QuakeWorld => "id's QuakeWorld, protocol 28: its server, `qwsv`, and its client",
-            Self::Hexen2 => {
-                "Raven's Hexen II, protocol 19: uHexen2's `hexen2` server and client (H2-8, H2-13)"
-            }
+            Self::Quake => "Quake",
+            Self::QuakeWorld => "QuakeWorld, Quake's version for playing over the internet",
+            Self::Hexen2 => "Hexen II",
         }
     }
 
@@ -378,16 +352,16 @@ impl clap::builder::TypedValueParser for DefinitionParser {
 /// What `--bot-skill` (BOT-1.4) and `--skill` take.
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkillArg {
-    /// Skill 0.
+    /// Easy.
     #[value(name = "0")]
     Easy,
-    /// Skill 1.
+    /// Normal.
     #[value(name = "1")]
     Normal,
-    /// Skill 2.
+    /// Hard.
     #[value(name = "2")]
     Hard,
-    /// Skill 3.
+    /// Nightmare.
     #[value(name = "3")]
     Nightmare,
 }

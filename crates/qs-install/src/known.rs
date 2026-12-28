@@ -17,8 +17,7 @@ use crate::hexen2::{
 };
 use crate::md5::{Md5, hex};
 
-/// Which release of the game a file belongs to, and which of an install's games is played
-/// ([`crate::Install::base`]).
+/// Which release of the game a file belongs to, and which of an install's games is played.
 #[derive(
     Clone,
     Copy,
@@ -34,9 +33,9 @@ use crate::md5::{Md5, hex};
 pub enum Release {
     /// The 1996 game, its 1997 mission packs, and the 2016 `dopa` episode.
     Original,
-    /// The 2021 rerelease (FS-5).
+    /// The 2021 rerelease of Quake.
     Rerelease,
-    /// Raven's Hexen II, its mission pack and HexenWorld (H2-9.3).
+    /// Hexen II, its mission pack and HexenWorld.
     Hexen2,
 }
 

@@ -166,7 +166,8 @@ pub(crate) const fn runs_binding(key: u8, dest: KeyDest) -> bool {
 
 /// The host's own `default.cfg` in QuakeSpasm's look, as QuakeSpasm's `quakespasm.pak` covers
 /// id1's (INPUT-3.5): the movement on W, A, S and D and the mouse looking.
-pub(crate) const DEFAULT_CFG: &[u8] = br#"// QuakeC Studio's default bindings in QuakeSpasm's look (INPUT-3.5). Like QuakeSpasm's own,
+pub(crate) const DEFAULT_CFG: &[u8] =
+    br#"// QuakeC Studio's default bindings in QuakeSpasm's look. Like QuakeSpasm's own,
 // they put the movement on W, A, S and D, the mouse on attack and the wheel on the weapons;
 // the host's own config.cfg (INPUT-4.5) and the game's autoexec.cfg run after them.
 unbindall

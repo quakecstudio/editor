@@ -278,7 +278,11 @@ fn definition_takes_each_games_name() {
     let help = <super::Args as clap::CommandFactory>::command()
         .render_long_help()
         .to_string();
-    assert!(help.contains("Raven's Hexen II, protocol 19"), "{help}");
+    assert!(help.contains("hexen2:     Hexen II"), "{help}");
+    // Players read it, and the sections of our spec mean nothing to them.
+    for ours in ["BOT-", "H2-", "NET-", "QW-", "REND-", "(L-", "::"] {
+        assert!(!help.contains(ours), "{ours}: {help}");
+    }
 }
 
 // No spec statement: L-145: the window's title names the map alone, and the frame's figures

@@ -36,14 +36,15 @@ pub(crate) const SCENARIO_DIR: &str = "tests";
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RunTestsParams {
-    /// Only the tests whose name contains this (QCT-1.3); every test when absent.
+    /// Run only the tests whose name contains this. All tests run when not given.
     #[serde(default)]
     pub filter: Option<String>,
-    /// The game folder scenario tests play over (QCT-3.1); when absent, the one Play reads
-    /// from (`preview.choose_game`, the settings' `game.folder`), else the first install found.
+    /// The game folder that scenario tests play in. When not given, the tests use the folder
+    /// Play reads from (`preview.choose_game`, or the setting `game.folder`), or else the first
+    /// install found.
     #[serde(default)]
     pub game: Option<PathBuf>,
-    /// The module whose program is tested (PRJ-3.13); when absent, the one Play plays.
+    /// The module to test. The one that Play runs is tested when not given.
     #[serde(default)]
     pub module: Option<String>,
 }

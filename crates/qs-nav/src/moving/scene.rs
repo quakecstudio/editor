@@ -293,9 +293,10 @@ impl<'a> Scene<'a> {
             .any(|&n| self.edicts().is_moving(n) && is_beside(n) == Some(true))
     }
 
-    /// Whether a player at `at`, which is in the open, has no floor within `most` under it.
-    pub(crate) fn is_over_a_drop(&self, at: Vec3, most: f32) -> bool {
-        self.areas.at(at).is_some() && self.ground().floor_under(at, most).is_none()
+    /// Whether a player that goes from `from` to `at` comes over a drop of more than `most`, or
+    /// over lava (NAV-2.7).
+    pub(crate) fn is_over_a_drop(&self, from: Vec3, at: Vec3, most: f32) -> bool {
+        self.ground().is_over_a_drop(from, at, most)
     }
 
     /// What keeps a player at `at` from a move to `to`, by their edicts (NAV-6.13).

@@ -267,8 +267,8 @@ impl fmt::Display for ErrorKind {
 /// A runtime error where id's C is undefined and this spec fixes one (VM-19.7), one variant
 /// per statement that fixes it.
 ///
-/// Its `Display` is the VM's own message followed by the statement in parentheses, the text
-/// that reaches a trace's error record (TRACE-4.8).
+/// Its `Display` is the VM's own message, the text that reaches a trace's error record
+/// (TRACE-4.8) and the modder's console.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Divergence {
     /// VM-1.4: an operand names a global slot outside the globals.
@@ -327,7 +327,8 @@ pub enum Divergence {
 impl Divergence {
     /// The spec statement that fixes this error.
     #[must_use]
-    pub const fn statement(self) -> &'static str {
+    #[cfg(test)]
+    pub(crate) const fn statement(self) -> &'static str {
         match self {
             Self::GlobalOutOfRange { .. } | Self::GlobalOffsetOutOfRange { .. } => "VM-1.4",
             Self::RunBuiltin => "VM-2.4",
@@ -368,8 +369,7 @@ impl fmt::Display for Divergence {
             Self::StateSelf | Self::CycleSelf => f.write_str("self does not name an edict"),
             Self::ThinktimeEntity => f.write_str("entity value does not name an edict"),
             Self::NoRand => f.write_str("the host has no rand()"),
-        }?;
-        write!(f, " ({})", self.statement())
+        }
     }
 }
 

@@ -63,7 +63,7 @@ pub(crate) const CONSOLE_WAIT: Duration = Duration::from_secs(2);
 /// How long the console stays quiet before `engine.console` takes a command's output as ended.
 pub const CONSOLE_QUIET: Duration = Duration::from_millis(250);
 
-/// What `engine.inspect` reads (BRIDGE-4.9).
+/// What `engine.inspect` reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Inspected {
@@ -108,7 +108,7 @@ pub(crate) struct GameAddBotParams {
     pub name: Option<String>,
 }
 
-/// The parameters of `game.act` (AGPLAY-1.9).
+/// The parameters of `game.act`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GameActParams {
@@ -144,7 +144,7 @@ pub(crate) struct GameActParams {
     pub until: Option<Vec<Until>>,
 }
 
-/// The parameters of `game.checkpoint` and `game.restore` (AGPLAY-3.9).
+/// The parameters of `game.checkpoint` and `game.restore`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GameCheckpointParams {
@@ -152,7 +152,7 @@ pub(crate) struct GameCheckpointParams {
     pub name: String,
 }
 
-/// The parameters of `game.goto` (AGPLAY-4.19).
+/// The parameters of `game.goto`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GameGotoParams {
@@ -216,7 +216,7 @@ fn most_frames(frames: Option<u32>) -> Result<Option<u32>, PreviewError> {
     }
 }
 
-/// The parameters of `game.find_exit` (AGPLAY-6.1).
+/// The parameters of `game.find_exit`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GameFindExitParams {
@@ -226,7 +226,7 @@ pub(crate) struct GameFindExitParams {
     pub frames: Option<u32>,
 }
 
-/// The parameters of `game.state` (AGPLAY-2.7).
+/// The parameters of `game.state`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GameStateParams {

@@ -3,7 +3,7 @@
 //! What a player plans a route by, and the quickest route to a place (NAV-4.2). The route is the
 //! first of its moves: the player plans again from where that takes it.
 //!
-//! Implements NAV-4.2, NAV-4.7, NAV-4.12, NAV-6.9 and NAV-6.21.
+//! Implements NAV-4.2, NAV-4.7, NAV-4.12, NAV-6.9, NAV-6.21 and NAV-6.23.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -26,7 +26,8 @@ use crate::route::known_reachabilities::{KnownReachabilities, ReachabilityId};
 const DETOUR_COST: u32 = 3000;
 /// The same for going into slime, so much that a player does it when it has nowhere else to go.
 const SLIME_COST: u32 = 60_000;
-/// The same for going where the player knows no way back from, as down into a pit (NAV-4.12).
+/// The same for going where the player knows no way back from, as down into a pit (NAV-4.12), and
+/// into a place that it was trapped in before (NAV-6.23).
 const TRAP_COST: u32 = 60_000;
 
 /// A route: the first of its moves, by its place among those the player goes by, and where the
@@ -105,6 +106,8 @@ pub(crate) struct Planner {
     /// Where it goes to stand, and the place of that.
     pub(crate) target: Option<(PlaceId, Vec3)>,
     return_places: Option<ReturnPlaces>,
+    /// The places that it was trapped in before it last began again (NAV-6.23).
+    trapped_in: BTreeSet<PlaceId>,
 }
 
 impl Planner {
@@ -116,7 +119,13 @@ impl Planner {
             goals: GoalHistory::default(),
             target: None,
             return_places: None,
+            trapped_in: BTreeSet::new(),
         }
+    }
+
+    /// The player begins again, and leaves the places that it was `trapped_in` for last (NAV-6.23).
+    pub(crate) fn note_trapped_in(&mut self, trapped_in: &BTreeSet<PlaceId>) {
+        self.trapped_in.clone_from(trapped_in);
     }
 
     /// The quickest route from `here` to a place that `is_goal`, `None` when there is none
@@ -248,6 +257,7 @@ impl Planner {
                 let traps = match self.is_one_way(place, reach.to) {
                     true if risk == Risk::Return => continue,
                     true => TRAP_COST,
+                    false if self.leads_into_a_trap(place, reach.to) => TRAP_COST,
                     false => 0,
                 };
                 let run = Reachability {
@@ -327,6 +337,11 @@ impl Planner {
         self.return_places
             .as_ref()
             .is_some_and(|returns| returns.places.contains(&place) && !returns.places.contains(&to))
+    }
+
+    /// Whether a player that goes from `place` to `to` comes to where it was trapped before.
+    pub(crate) fn leads_into_a_trap(&self, place: PlaceId, to: PlaceId) -> bool {
+        self.trapped_in.contains(&to) && !self.trapped_in.contains(&place)
     }
 
     /// The run over the floor `place` to `to` that has failed the player, by its number among the

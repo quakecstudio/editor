@@ -128,7 +128,7 @@ pub enum BackupWhen {
     /// Whatever the map's state.
     #[default]
     Always,
-    /// Only when the map has edits not yet saved, as a server that stops keeps them (L-238).
+    /// Save only when the map has unsaved edits, as a server does when it stops.
     Unsaved,
 }
 

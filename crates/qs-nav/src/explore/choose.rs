@@ -16,7 +16,7 @@
 //!
 //! A new kind of entity to go for is a method of [`Search`], at its place in this list.
 //!
-//! Implements NAV-6.2, NAV-6.14, NAV-6.15 and NAV-6.22.
+//! Implements NAV-6.2, NAV-6.14, NAV-6.15, NAV-6.22 and NAV-6.23.
 
 use std::collections::BTreeSet;
 
@@ -183,9 +183,11 @@ impl Search<'_> {
     /// 2. What comes before all else that it looks for (NAV-6.14).
     fn priority_entity(&self) -> Option<Choice> {
         let known_entities = &self.memory.entities;
-        let first = known_entities.places_to_use(|entity| {
+        let mut first = known_entities.places_to_use(|entity| {
             entity.is_wanted(self.goal) && known_entities.has_priority(entity)
         });
+        // A key in a pit that it was trapped in waits until the rest is tried (NAV-6.23).
+        first.retain(|&place| !self.planner.leads_into_a_trap(self.here.place, place));
         if first.contains(&self.here.place) {
             return Some(Choice::Arrived);
         }

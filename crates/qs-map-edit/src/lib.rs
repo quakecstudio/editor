@@ -533,7 +533,7 @@ impl MapDocument {
     }
 }
 
-/// How `map.save` writes a map read from a BSP (MAP-22).
+/// How `map.save` writes a map that was opened from a compiled `.bsp`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BspSave {

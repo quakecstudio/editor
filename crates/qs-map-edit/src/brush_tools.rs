@@ -174,13 +174,12 @@ pub struct BrushExtrudeParams {
     /// The grid `by` snaps to; 16 when not given, 0 for none.
     #[serde(default)]
     pub grid: Option<f64>,
-    /// What the move does; an extrusion when not given (P7-08).
+    /// What to do with the face. It is extruded when not given.
     #[serde(default)]
     pub mode: ExtrudeMode,
 }
 
-/// What `map.brush_extrude` does with the face, as TrenchBroom's extrude tool's keys choose
-/// (P7-08).
+/// What `map.brush_extrude` does with the face.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ExtrudeMode {
@@ -272,7 +271,7 @@ pub enum NewVertex {
         #[serde(default)]
         grid: Option<f64>,
     },
-    /// A distance out from the middle of the edge or face, along its normal (MAP-15.8).
+    /// How far out from the middle of the edge or face, along its normal.
     Out {
         /// The distance, in map units.
         by: f64,
@@ -464,9 +463,9 @@ pub(super) struct BrushScale;
 impl<C: HasMap + 'static> Command<C> for BrushScale {
     const ID: &'static str = MAP_BRUSH_SCALE;
     const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
-    const SUMMARY: &'static str = "Scales brushes of an entity by factors along x, y and z about \
-        a point, the middle of their bounds unless given, their textures fixed in the world \
-        unless lock is free (MAP-15.2).";
+    const SUMMARY: &'static str = "Scales brushes of an entity along x, y and z, about a point \
+        or else the middle of the brushes. The textures stay where \
+        they are in the world unless lock is free.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushScaleParams;
     type Output = BrushesEdited;
@@ -494,9 +493,10 @@ pub(super) struct BrushShear;
 impl<C: HasMap + 'static> Command<C> for BrushShear {
     const ID: &'static str = MAP_BRUSH_SHEAR;
     const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
-    const SUMMARY: &'static str = "Shears brushes of an entity: each point moves along one axis \
-        by a factor times its distance from a point along another, their textures fixed in the \
-        world unless lock is free (MAP-15.2).";
+    const SUMMARY: &'static str = "Slants brushes of an entity: each point moves along one \
+        axis, further the further it is from a point along another \
+        axis. The textures stay where they are in the world unless \
+        lock is free.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushShearParams;
     type Output = BrushesEdited;
@@ -524,9 +524,9 @@ pub(super) struct BrushExtrude;
 
 impl<C: HasMap + 'static> Command<C> for BrushExtrude {
     const ID: &'static str = MAP_BRUSH_EXTRUDE;
-    const SUMMARY: &'static str = "Moves a face of a brush along its normal by a distance \
-        snapped to the grid, out or in, its texture fixed in the world unless lock is free \
-        (MAP-15.3).";
+    const SUMMARY: &'static str = "Moves a face of a brush in or out by a distance, snapped to \
+        the grid. The texture stays where it is in the world unless \
+        lock is free.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushExtrudeParams;
     type Output = BrushesEdited;
@@ -563,9 +563,8 @@ pub(super) struct BrushSweep;
 impl<C: HasMap + 'static> Command<C> for BrushSweep {
     const ID: &'static str = MAP_BRUSH_SWEEP;
     const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
-    const SUMMARY: &'static str = "Sweeps a brush along a path of points snapped to the grid: \
-        the brush becomes one brush for each step, the hull of it at the step's two ends \
-        (MAP-15.4).";
+    const SUMMARY: &'static str = "Sweeps a brush along a path of points, snapped to the grid. \
+        Each step of the path becomes one brush.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushSweepParams;
     type Output = BrushesEdited;
@@ -595,8 +594,7 @@ pub(super) struct BrushHollow;
 impl<C: HasMap + 'static> Command<C> for BrushHollow {
     const ID: &'static str = MAP_BRUSH_HOLLOW;
     const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
-    const SUMMARY: &'static str = "Hollows a brush into walls of a thickness: the brush becomes \
-        itself with the brush its walls enclose taken out (MAP-15.5).";
+    const SUMMARY: &'static str = "Hollows a brush out into walls of the given thickness.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushHollowParams;
     type Output = BrushesEdited;
@@ -621,8 +619,8 @@ pub(super) struct BrushIntersect;
 impl<C: HasMap + 'static> Command<C> for BrushIntersect {
     const ID: &'static str = MAP_BRUSH_INTERSECT;
     const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
-    const SUMMARY: &'static str = "Replaces two or more brushes of an entity with the solid all \
-        of them hold, which takes the first's place (MAP-15.6).";
+    const SUMMARY: &'static str = "Replaces two or more brushes of an entity with the part \
+        that they all share.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushIntersectParams;
     type Output = BrushesEdited;
@@ -662,7 +660,8 @@ impl<C: HasMap + 'static> Command<C> for BrushVertices {
     const ID: &'static str = MAP_BRUSH_VERTICES;
     const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Moves several vertices of a brush at once, each to a point \
-        snapped to the grid; the brush becomes the hull of its vertices so moved (MAP-15.7).";
+        snapped to the grid. The brush becomes the smallest convex \
+        shape that holds all its vertices.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushVerticesParams;
     type Output = BrushesEdited;
@@ -692,8 +691,9 @@ pub(super) struct BrushSplitEdge;
 impl<C: HasMap + 'static> Command<C> for BrushSplitEdge {
     const ID: &'static str = MAP_BRUSH_SPLIT_EDGE;
     const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
-    const SUMMARY: &'static str = "Splits an edge of a brush by a new vertex at a point snapped \
-        to the grid, or a distance out from the edge's middle (MAP-15.8).";
+    const SUMMARY: &'static str = "Adds a vertex to an edge of a brush, which splits the edge. \
+        You give a point, snapped to the grid, or a distance out \
+        from the middle of the edge.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushSplitEdgeParams;
     type Output = BrushesEdited;
@@ -724,8 +724,9 @@ pub(super) struct BrushSplitFace;
 
 impl<C: HasMap + 'static> Command<C> for BrushSplitFace {
     const ID: &'static str = MAP_BRUSH_SPLIT_FACE;
-    const SUMMARY: &'static str = "Splits a face of a brush by a new vertex in front of it, at a \
-        point snapped to the grid, or a distance out from the face's middle (MAP-15.8).";
+    const SUMMARY: &'static str = "Adds a vertex in front of a face of a brush, which splits \
+        the face. You give a point, snapped to the grid, or a \
+        distance out from the middle of the face.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushSplitFaceParams;
     type Output = BrushesEdited;
@@ -762,8 +763,9 @@ pub(super) struct BrushChamfer;
 impl<C: HasMap + 'static> Command<C> for BrushChamfer {
     const ID: &'static str = MAP_BRUSH_CHAMFER;
     const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
-    const SUMMARY: &'static str = "Chamfers an edge of a brush into one or more bevel faces, from \
-        a distance along each of its two faces (MAP-15.9).";
+    const SUMMARY: &'static str = "Cuts an edge off a brush, leaving one or more sloped faces. \
+        You give how far the cut goes along each of the edge's two \
+        faces.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushChamferParams;
     type Output = BrushesEdited;

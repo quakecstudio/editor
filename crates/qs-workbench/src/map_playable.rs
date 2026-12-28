@@ -222,7 +222,7 @@ impl PlayFound {
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlayabilityParams {
-    /// The skill the map is played at, which decides the entities the game keeps (EDICT-8.4).
+    /// The skill the map is played at. It decides which entities the map keeps.
     #[serde(default)]
     pub skill: Skill,
     /// When the answer is given: at once, the default, or later, the map played on its own

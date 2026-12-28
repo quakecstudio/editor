@@ -207,7 +207,7 @@ impl TravelState {
         self.runs_to_start(me, || scene.has_motion_near(me.position))
             .or_else(|| {
                 let slides_off = me.platform.is_none()
-                    && scene.is_over_a_drop(me.stopping_position(), DEEP_EDGE);
+                    && scene.is_over_a_drop(me.position, me.stopping_position(), DEEP_EDGE);
                 let stops = self.slides_aside(me) && !slides_off;
                 stops.then(|| me.brake_command(scene.areas))
             })
@@ -297,7 +297,7 @@ impl TravelState {
             && me.on_ground
             // What carries it is no floor of the level's.
             && me.platform.is_none()
-            && scene.is_over_a_drop(me.next_command_position(), MIN_LEAP_DROP)
+            && scene.is_over_a_drop(me.position, me.next_command_position(), MIN_LEAP_DROP)
         {
             Footing::DepartureEdge
         } else {

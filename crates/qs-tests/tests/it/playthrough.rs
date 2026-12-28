@@ -760,3 +760,38 @@ fn a_pool_with_one_low_rim_is_a_trap_at_the_other() {
         }
     }
 }
+
+// spec NAV-6.23: a player sees a key for the door in a pit, and is trapped there. The next time it
+// looks round the rest of the level first, finds another key behind a wall, and leaves by the door
+#[test]
+fn a_player_trapped_in_a_pit_takes_the_longer_way_the_next_time() {
+    let mut map = room_map(&[([0.0, 512.0], -60.0)], None);
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [-511.0, -120.0, 0.0],
+        [-490.0, 120.0, 100.0],
+    );
+    put(
+        &mut map,
+        b"func_locked",
+        [-450.0, -127.0, 0.0],
+        [-434.0, 127.0, 200.0],
+    );
+    // A closet with a wall inside, behind which its key is not seen from the room.
+    for ([west, south], [east, north]) in [
+        ([-300.0, 20.0], [-290.0, 127.0]),
+        ([-240.0, 20.0], [-170.0, 30.0]),
+        ([-240.0, 30.0], [-230.0, 85.0]),
+        ([-180.0, 30.0], [-170.0, 127.0]),
+    ] {
+        let wall = cuboid([west, south, 0.0], [east, north, 255.0], "rock");
+        put_in_world(&mut map, wall);
+    }
+    begin_at(&mut map, b"-400 -60 32");
+    put_at(&mut map, b"item_shared", b"400 -60 -35");
+    put_at(&mut map, b"item_shared", b"-205 55 25");
+    let (found, _) = played(&map, MOST, 0);
+    assert_eq!(found.ending, Ending::Left, "{found:?}");
+    assert!(found.traps.iter().any(|at| at.z() < 0.0), "{found:?}");
+}

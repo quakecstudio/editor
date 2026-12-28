@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 /// 1/72.
 pub const MOST_ADVANCE_FRAMES: u32 = 720;
 
-/// A button the player holds (AGPLAY-1.2), named as its `+` and `-` commands name it.
+/// A button the player holds, by the name of its `+` and `-` console commands.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -36,7 +36,7 @@ pub enum PlayerButton {
     Use,
     /// `+speed`, running.
     Speed,
-    /// Hexen II's `+crouch` (H2-17.7).
+    /// Crouch, in Hexen II: its `+crouch` command.
     Crouch,
 }
 
@@ -60,7 +60,7 @@ impl PlayerButton {
     }
 }
 
-/// How the player's view turns before the next move (AGPLAY-1.3), pitch then yaw in degrees.
+/// How far the player's view turns before the next move: pitch, then yaw, in degrees.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ViewTurn {
@@ -81,7 +81,7 @@ impl ViewTurn {
     }
 }
 
-/// Hexen II's inventory keys (AGPLAY-1.4, H2-23.8).
+/// The keys of Hexen II's inventory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum InventoryKey {
@@ -136,15 +136,15 @@ pub enum Place {
         /// Its place.
         point: [f32; 3],
     },
-    /// An edict: its box, `absmin` to `absmax`, for `near`; where a player stands on it for
-    /// `goto` (AGPLAY-4.34).
+    /// An entity, by its edict number. `near` measures to its box, and `goto` goes to where a
+    /// player can stand on it.
     Edict {
         /// Its number.
         edict: usize,
     },
 }
 
-/// How closely the digest's view lists the places in sight (AGPLAY-5.9): `state`'s `look`.
+/// How much detail `state` gives about the places in sight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Look {
@@ -155,7 +155,7 @@ pub enum Look {
     Close,
 }
 
-/// What a walk does about the foes it meets (AGPLAY-4.24): `goto`'s `foes`.
+/// What the player does about the foes that it meets on its way, for `goto`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Foes {
@@ -166,7 +166,7 @@ pub enum Foes {
     Pass,
 }
 
-/// The value `field` waits for a field to hold (AGPLAY-3.4).
+/// The value that `field` waits for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum FieldValue {
@@ -178,8 +178,7 @@ pub enum FieldValue {
     Text(String),
 }
 
-/// A condition that ends an `advance` on the frame it first holds (AGPLAY-3.1 to AGPLAY-3.4),
-/// named by its `on`.
+/// A condition that ends an `advance`, on the first frame that it holds. `on` names it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "on", rename_all = "snake_case")]
 pub enum Until {
@@ -187,7 +186,7 @@ pub enum Until {
     Death,
     /// The player's client read a `svc_damage`.
     Damage,
-    /// The player heard a sound start from a foe (AGPLAY-3.11).
+    /// The player heard a monster or other foe start a sound.
     Sound,
     /// A level was loaded.
     LevelChange,

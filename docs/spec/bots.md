@@ -412,6 +412,9 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
   that it stands on, as before the shutters of id's `e4m2`. Quake III's bots do not fire such a weapon
   either at what is so near and is no player: "`if (trace.fraction * 1000 < wi.proj.radius)`"
   (`BotCheckAttack`, `code/game/ai_dmq3.c`).
+- **BOT-6.7** A bot does not fire a weapon where it would discharge (BOT-6.3), at a foe or at a thing.
+  It may still have such a weapon in hand there for a while. It changes weapons no more than twice a
+  second (BOT-6.2), and it may have no other.
 
 ## BOT-7 How a bot moves
 

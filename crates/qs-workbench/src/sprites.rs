@@ -125,7 +125,7 @@ impl std::error::Error for SpriteError {
     }
 }
 
-/// How a sprite faces the eye: id's sprite types (SPR-1.5).
+/// How a sprite turns to face the player.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SpriteOrientation {

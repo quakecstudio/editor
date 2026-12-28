@@ -20,6 +20,7 @@ use crate::motion::level::Level;
 use crate::motion::player::Player;
 use crate::moving::rests::MovingEntities;
 use crate::route::journey::{Journey, LOOK_INTERVAL};
+use crate::route::planner::Planner;
 
 /// What a player knows of a level.
 #[derive(Clone, Debug, Default)]
@@ -35,8 +36,10 @@ pub(crate) struct Memory {
 }
 
 impl Memory {
-    /// The player has died: it knows the level as before, and has lost its items (NAV-6.12).
-    pub(crate) fn note_death(&mut self) {
+    /// The player has died: it knows the level as before, and has lost its items (NAV-6.12). Its
+    /// `planner` leaves the places that it was trapped in for last (NAV-6.23).
+    pub(crate) fn note_death(&mut self, planner: &mut Planner) {
+        planner.note_trapped_in(&self.trapped_in);
         self.entities.note_death(&self.trapped_in);
         self.retries.note_death(&mut self.entities);
     }

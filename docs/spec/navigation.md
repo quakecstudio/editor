@@ -91,6 +91,10 @@ first.
   proposed in each of 16 directions. It goes to the nearest floor 24, 40, 56 or 72 units across, that
   is under the lowest of 20, 40 and 64 units over a player at the surface at which the player fits,
   and no more than 24 under that player. A fall into a liquid ends where the player first swims.
+- **NAV-2.7** Lava past an edge counts as a drop, however shallow it is. So a leap is proposed over it
+  (NAV-2.4), and a player that runs at the edge jumps before it (NAV-3.4). For a player that stands in
+  lava already it is a floor like any other. The red armour of id's
+  `e3m6` lies on an island in lava 16 deep, and leaps are the way off it.
 
 ## NAV-3 Moves made
 
@@ -376,7 +380,7 @@ What each statement is about:
 | --- | --- |
 | What a player knows | NAV-6.1, NAV-6.12 |
 | What it is sent to | NAV-6.8, NAV-6.9, NAV-6.11, NAV-6.19 |
-| What it goes to next, and in which order | NAV-6.2, NAV-6.6, NAV-6.14, NAV-6.15, NAV-6.21, NAV-6.22 |
+| What it goes to next, and in which order | NAV-6.2, NAV-6.6, NAV-6.14, NAV-6.15, NAV-6.21, NAV-6.22, NAV-6.23 |
 | The things that it uses, and how | NAV-6.3, NAV-6.4, NAV-6.20 |
 | What sends it elsewhere | NAV-6.10, NAV-6.16 |
 | What moved what | NAV-6.13, NAV-6.17 |
@@ -613,6 +617,9 @@ What each statement is about:
   before. A thing that can be used from several places is left alone while any one of them is. Else the
   player would go for those places in turn and for nothing else. The player goes to such a place all the
   same when nothing else is left to do, or once it has seen something new to use there.
+- **NAV-6.23** A player that begins again leaves the places that it was trapped in for last. These are
+  the places that it could still go to when it had no way on (NAV-6.12). A move into one of them from
+  outside costs 60 seconds more. A key that lies there does not come before all else (NAV-6.14).
 
   None of this holds for the player's goal, nor for what comes first (NAV-6.14). The player goes to
   those and still has the place that it had set out for, to which it goes on. So a player on its way to
@@ -763,7 +770,7 @@ of these:
 | `avoided::GIVEN_UP_COST` | `60000` | chosen | The same for a move that was given up before (NAV-4.3) |
 | `planner::SLIME_COST` | `60000` | chosen | The same for going into slime, so much that a player does it when it has nowhere else to go |
 | `planner::DETOUR_COST` | `3000` | chosen | The same for a run that something which has moved there stands across: the way round it, or a try in vain (NAV-4.2) |
-| `planner::TRAP_COST` | `60000` | chosen | The same for going where the player knows no way back from (NAV-4.12) |
+| `planner::TRAP_COST` | `60000` | chosen | The same for going where the player knows no way back from (NAV-4.12), and into a place that it was trapped in before (NAV-6.23) |
 | `platform::GET_OFF_TIMEOUT` | `2.0` | chosen | How long the thing that carries a player is stuck before the player gets off it, and before that has no way on from there, in seconds (NAV-5.9) |
 | `platform::GIVE_UP_TIMEOUT` | `20.0` | chosen | as the one above |
 | `journey::LOOK_INTERVAL` | `0.1` | chosen | How often, in seconds, a player looks about, and where the things that move are |

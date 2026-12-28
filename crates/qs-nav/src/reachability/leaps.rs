@@ -17,8 +17,8 @@ use crate::reachability::proposed::Proposed;
 use crate::reachability::steps::EDGE_OFFSETS;
 use crate::reachability::{Landing, Reachability, TravelType};
 
-/// How deep the floor drops at an edge that a player leaps from: more than a step, and what a
-/// player stands off its floor.
+/// How deep the floor drops at an edge that a player leaps from, unless there is lava past it: more
+/// than a step, and what a player stands off its floor.
 pub(crate) const MIN_LEAP_DROP: f32 = STEP_HEIGHT + 1.0;
 /// How far back from an edge a leap starts, to jump at the edge at a run.
 const RUN_UPS: [f64; 4] = [40.0, 24.0, 10.0, 3.0];
@@ -44,8 +44,8 @@ impl Ground<'_> {
         let past =
             (edge.point + edge.outward * EDGE_OFFSETS.last().copied().unwrap_or(0.0)).to_f32();
         let over = past.with_z(past.z() + 1.0);
-        let drops = self.fits(over) && self.floor_under(over, MIN_LEAP_DROP + 1.0).is_none();
-        if !drops {
+        if !self.fits(over) || !self.is_over_a_drop(edge.point.to_f32(), over, MIN_LEAP_DROP + 1.0)
+        {
             return;
         }
         let room = self.headroom(edge.point, motion);

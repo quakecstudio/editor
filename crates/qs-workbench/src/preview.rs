@@ -94,8 +94,8 @@ pub enum GameStart {
     /// The game runs.
     #[default]
     Running,
-    /// The game is paused before a frame runs (BRIDGE-3.6): every entity is where the map
-    /// put it, the monsters not yet awake, until it is resumed or stepped.
+    /// Start the game paused, with every entity where the map put it and no monster awake, until
+    /// you resume or step it.
     Paused,
 }
 
@@ -2535,7 +2535,7 @@ pub(crate) const SCENARIO_RUN: &str = "scenario.run";
 /// The id of the command that steps the stopped game by a statement, into, over or out.
 pub const STEP_BY: &str = "preview.step_by";
 
-/// What `preview.reload` does when the reload would lose a value (P3-10, BRIDGE-4.11).
+/// What `preview.reload` does when the running game would lose a value by it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OnLoss {
@@ -2677,8 +2677,8 @@ pub struct PlayParams {
     /// the one `preview.set_game` chose when absent, single player with no bots until then.
     #[serde(default)]
     pub game: Option<GameOptions>,
-    /// The module to build and run, chosen for the next Plays too (L-152); the one
-    /// `project.choose_module` chose when absent, else the first that builds.
+    /// The module to build and run, now and the next times you press Play. When not given,
+    /// `project.choose_module`'s choice is used, or else the first module that builds.
     #[serde(default)]
     pub module: Option<String>,
 }
@@ -3322,11 +3322,11 @@ impl<C: HasPreview + 'static> Command<C> for GameCommand {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChooseGameParams {
-    /// The folder: a store's install, a steamcmd download, an innoextract output, one
-    /// holding `id1`, or a game directory of one of those, `id1` itself for one (FS-6.7).
+    /// The folder to read the game from: one that a store installed, one that steamcmd or
+    /// innoextract wrote, one that holds `id1`, or a game folder such as `id1` itself.
     pub path: PathBuf,
-    /// The game it is the install of; the one it holds when not given, Hexen II's when it
-    /// holds both (PRJ-3.14).
+    /// Which game the folder is an install of. When not given, it is the game found there, or Hexen
+    /// II when both are.
     #[serde(default)]
     pub title: Option<Title>,
 }
@@ -3397,9 +3397,9 @@ struct CheckFilesCommand;
 
 impl<C: HasPreview + 'static> Command<C> for CheckFilesCommand {
     const ID: &'static str = CHECK_FILES;
-    const SUMMARY: &'static str = "Looks up each model and sound the open project precaches \
-        in the project and on the game's search path, and lists those in neither, which the \
-        Problems panel then shows at their precache calls (QCD-7.124).";
+    const SUMMARY: &'static str = "Checks that each model and sound the open project precaches \
+        exists, in the project or in the game's files. The Problems \
+        panel shows the missing ones where they are precached.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = qs_commands::NoParams;
     type Output = Vec<MissingFileFound>;

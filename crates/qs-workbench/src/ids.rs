@@ -43,7 +43,7 @@ macro_rules! id_newtype {
 }
 
 id_newtype!(
-    /// An edict of the game the preview host runs, by its number (EDICT-1.4).
+    /// An entity of the running game, by its edict number.
     Edict(u32)
 );
 

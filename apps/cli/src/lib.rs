@@ -195,7 +195,7 @@ struct ProjectArgs {
     #[arg(long, value_enum)]
     dialect: Option<DialectArg>,
     /// The compiler's options after `--`, as id's qcc or FTEQCC take them, added to the
-    /// project file's (PRJ-2.18).
+    /// project file's.
     #[arg(last = true, value_name = "OPTIONS")]
     options: Vec<String>,
 }

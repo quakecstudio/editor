@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use qs_units::{Bounds, DVec3, Vec3};
 
+use crate::areas::water::Harm;
 use crate::areas::{ABOVE_FLOOR, Areas, BrushModel, EDGE_TOLERANCE, FLOOR_DEPTH, PlaceId};
 use crate::moving::rests::Rest;
 
@@ -102,6 +103,17 @@ impl<'a> Ground<'a> {
             (Some(world), Some(entity)) => Some(world.max(entity)),
             (world, entity) => world.or(entity),
         }
+    }
+
+    /// Whether a player that goes from `from` to `at`, which is in the open, has no floor within
+    /// `most` under it there. Lava is a drop however shallow it is, but for one that is in lava
+    /// already (NAV-2.7).
+    pub(crate) fn is_over_a_drop(&self, from: Vec3, at: Vec3, most: f32) -> bool {
+        let kills = |at| self.areas.harm_at(at) == Harm::Kills;
+        self.areas.at(at).is_some()
+            && self
+                .floor_under(at, most)
+                .is_none_or(|floor| kills(at.with_z(floor)) && !kills(from))
     }
 
     /// The place that a player whose origin is at `point` is at, as [`Areas::place_at`] has it for

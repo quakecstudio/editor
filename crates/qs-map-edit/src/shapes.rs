@@ -80,7 +80,7 @@ const fn default_step_depth() -> f64 {
     SHAPE_STEP_DEPTH
 }
 
-/// A shape and its settings, as `map.brush_shape` takes them (MAP-10).
+/// A shape and its settings, as `map.brush_shape` takes them.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ShapeSpec {

@@ -138,13 +138,12 @@ impl<L: crate::Loader> Workbench<L> {
     }
 }
 
-/// The part of the open map a compile takes (MAP-16), when it is not the whole map.
+/// The part of the open map to compile, instead of the whole map.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CompileRegion {
-    /// The rooms these entities are, or are in, innermost: a layer's or group's own entity is
-    /// that room, any other entity the room around it (MAP-9.4). The region is the box around
-    /// their bounds (MAP-16.1).
+    /// Compile the innermost rooms that these entities are in. A layer or group counts as a room.
+    /// The part compiled is the box around those rooms.
     Rooms(Vec<EntityIndex>),
     /// The box from `min` to `max`.
     Box {
@@ -303,7 +302,8 @@ impl<C: HasPreview + 'static> Command<C> for MapLeaks {
 /// The parameters of `map.compile`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct MapCompileParams {
-    /// Only this part of the map, sealed (MAP-16); the whole map when not given.
+    /// Compile only this part of the map, closed off with walls. The whole map is compiled when not
+    /// given.
     #[serde(default)]
     pub region: Option<CompileRegion>,
 }
@@ -416,8 +416,8 @@ pub struct PlayFromHereParams {
     /// the player start faces with no eye, and ahead along x with one.
     #[serde(default)]
     pub angles: Option<[f64; 3]>,
-    /// Only this part of the map, sealed, so the room being worked on compiles at once
-    /// (MAP-16); the whole map when not given.
+    /// Compile only this part of the map, closed off with walls, so that the room you work on
+    /// compiles at once. The whole map is compiled when not given.
     #[serde(default)]
     pub region: Option<CompileRegion>,
     /// Whether the game runs or is left paused where the player was put. Paused, the game
@@ -687,12 +687,14 @@ pub(crate) struct MapPlayFromHere;
 
 impl<C: HasPreview + 'static> Command<C> for MapPlayFromHere {
     const ID: &'static str = MAP_PLAY_FROM_HERE;
-    const SUMMARY: &'static str = "Compiles the open map fast, with no vis and fast light, into \
-        the project's build, and starts the game on it. It puts the player's eye at a point, \
-        facing a way, as the map view's camera does (MAP-13). With no eye given the player starts \
-        at the map's own player start. It answers where the player was put, the light there and \
-        the entities that stand in the dark. With start paused the game waits there with its \
-        monsters not yet awake, for a screenshot of the map as it was built.";
+    const SUMMARY: &'static str = "Compiles the open map quickly, with no vis and fast light, \
+        and starts the game on it. The player starts at the point \
+        and angle given, such as the map view's camera, or at the \
+        map's own player start. The answer says where the player \
+        was put, how light it is there and which entities stand in \
+        the dark. With start paused, the game waits before its \
+        monsters wake, so a screenshot shows the map as it was \
+        built.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = PlayFromHereParams;
     type Output = PlayedHere;

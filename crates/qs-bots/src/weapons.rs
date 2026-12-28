@@ -363,8 +363,12 @@ impl Weapon {
     /// discharge (BOT-6.2, BOT-6.3).
     #[must_use]
     pub fn ready(&self, body: &Body) -> bool {
-        let drowned = self.water == Water::Discharges && body.waterlevel > WAIST_DEEP;
-        self.held(body) && self.ammo.of(body) >= self.least && !drowned
+        self.held(body) && self.ammo.of(body) >= self.least && !self.discharges(body)
+    }
+
+    /// Whether it would discharge if `body` fired it where that is (BOT-6.3).
+    pub(crate) fn discharges(&self, body: &Body) -> bool {
+        self.water == Water::Discharges && body.waterlevel > WAIST_DEEP
     }
 
     /// Whether `body` may fire it at a foe and still has what it `keeps` (BOT-6.5).

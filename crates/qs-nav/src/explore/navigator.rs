@@ -91,7 +91,7 @@ impl Navigator {
     pub fn note_death(&mut self) {
         self.journey.note_death();
         self.activity = None;
-        self.memory.note_death();
+        self.memory.note_death(&mut self.journey.planner);
     }
 
     /// The player looks about without going anywhere, as it does at each [`Navigator::step`]
