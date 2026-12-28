@@ -339,7 +339,7 @@ impl World {
             // moves, then the physics, then the messages.
             call.set_global("frametime", Slot::from_f32(double_to_float(frametime)));
             call.server.messages.datagram.clear();
-            // The mock engine counts the datagram's bytes beside the sim's (NET-5.1): it
+            // `qc-builtins` counts the datagram's bytes beside the sim's (NET-5.1): it
             // empties with it.
             call.server.builtins.engine_mut().buffers.unreliable = 0;
         }
@@ -615,7 +615,7 @@ impl World {
     }
 
     #[cfg(test)]
-    pub(crate) fn engine(&self) -> &qc_builtins::MockEngine {
+    pub(crate) fn engine(&self) -> &qc_builtins::EngineState {
         self.server.builtins.engine()
     }
 

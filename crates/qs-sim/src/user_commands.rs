@@ -13,7 +13,7 @@
 //! `color`, `pause`, `say`, `say_team`, `tell`, `status`, `ping` and `kick`, and the signon's
 //! `prespawn`, `spawn` and `begin`, which the world runs.
 
-use qc_builtins::mock::BUILTIN_FL_NOTARGET;
+use qc_builtins::engine_state::BUILTIN_FL_NOTARGET;
 use qc_progs::H2_PROGS_V112_CRC;
 use qc_types::Slot;
 use qc_vm::RunError;

@@ -14,8 +14,8 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use qc_builtins::engine_state::Rng;
 use qc_builtins::hexen2_strings::HostStrings;
-use qc_builtins::mock::Rng;
 use qc_codegen::compile_module;
 use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS};
 use qc_progs::Progs;
@@ -732,7 +732,7 @@ fn sprite_file(width: i32, height: i32) -> Vec<u8> {
 }
 
 // spec WORLD-8.2: setmodel takes a precached BSP's bounds and makes it a brush model the world
-// clips against; a sprite's bounds are its own; an alias model's are the mock's 16
+// clips against; a sprite's bounds are its own; an alias model's are the 16 `qc-builtins` gives
 #[test]
 fn precached_models_bring_their_bounds_and_hulls() {
     let crate_box = MapSpec {

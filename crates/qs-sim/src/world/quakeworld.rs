@@ -9,8 +9,8 @@
 //! QW-8): the server runs its physics on its own clock, then reads each client's packet, its
 //! string commands first.
 
+use qc_builtins::engine_state::{SetString, StaticBuffer};
 use qc_builtins::info::{InfoString, MAX_INFO_STRING};
-use qc_builtins::mock::{SetString, StaticBuffer};
 use qc_progs::{Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::Slot;
 use qc_vm::RunError;

@@ -15,8 +15,8 @@
 //! and in each client's.
 
 use qc_builtins::FatalError;
+use qc_builtins::engine_state::{MessageDest, Precache};
 use qc_builtins::info::{InfoString, InfoTable};
-use qc_builtins::mock::{MessageDest, Precache};
 use qc_builtins::userinfo::ClientSlot as InfoSlot;
 use qc_types::Slot;
 use qc_vm::RunError;
@@ -300,7 +300,7 @@ impl QuakeWorldBuffers {
         }
     }
 
-    /// `SV_FlushSignon`'s new signon buffer, once the mock has moved to it (QW-3.10).
+    /// `SV_FlushSignon`'s new signon buffer, once `qc-builtins` has moved to it (QW-3.10).
     pub(crate) fn next_signon(&mut self) {
         self.signon.push(SizeBuf::new(MAX_MSGLEN, OnOverflow::Fail));
     }
@@ -718,7 +718,7 @@ impl ServerCall<'_, '_, '_> {
         Ok(())
     }
 
-    /// QuakeWorld's message builtins once the mock has checked and counted them (QW-13.3,
+    /// QuakeWorld's message builtins once `qc-builtins` has checked and counted them (QW-13.3,
     /// QW-13.4): what each writes to the server's buffers or sends to a client.
     ///
     /// # Errors
@@ -790,7 +790,7 @@ impl ServerCall<'_, '_, '_> {
                 self.con_printf(&text)
             }
             SOUND => self.start_sound_quakeworld(),
-            // The mock counted it in the signon buffer: the sound was precached.
+            // `qc-builtins` counted it in the signon buffer: the sound was precached.
             AMBIENTSOUND if self.server.builtins.engine().buffers.signon != signon_before => {
                 self.ambientsound_quakeworld();
                 Ok(())
@@ -813,7 +813,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// A `PF_Write*` (QW-3.10): to `MSG_ONE`, `ClientReliableCheckBlock(cl, len)` and the write
-    /// to `msg_entity`'s client; to any other destination, the bytes the mock counted, in the
+    /// to `msg_entity`'s client; to any other destination, the bytes `qc-builtins` counted, in the
     /// server's buffer.
     fn write_quakeworld(&mut self, number: u32) -> Result<(), RunError> {
         use crate::messages::{
@@ -851,14 +851,14 @@ impl ServerCall<'_, '_, '_> {
             MSG_MULTICAST => MessageDest::Multicast,
             _ => return Ok(()),
         };
-        // The mock checked the write fits: only `sv.datagram` may overflow, and it empties.
+        // `qc-builtins` checked the write fits: only `sv.datagram` may overflow, and it empties.
         if let Some(buf) = self.server.messages.quake_world.of(dest) {
             let _written = buf.write(msg.bytes());
         }
         Ok(())
     }
 
-    /// `PF_ambientsound` once the mock has counted it (QW-3.10): `svc_spawnstaticsound`, the
+    /// `PF_ambientsound` once `qc-builtins` has counted it (QW-3.10): `svc_spawnstaticsound`, the
     /// position, the sound's entry, the volume and the attenuation in the signon buffer.
     fn ambientsound_quakeworld(&mut self) {
         let [x, y, z] = self.vm.parm_vector(PARM0);
@@ -885,7 +885,7 @@ impl ServerCall<'_, '_, '_> {
         }
     }
 
-    /// `PF_makestatic`'s bytes for edict `n` (QW-3.10), read before the mock frees it:
+    /// `PF_makestatic`'s bytes for edict `n` (QW-3.10), read before `qc-builtins` frees it:
     /// `svc_spawnstatic`, the model's entry, the frame, colormap and skin, then each axis's
     /// coordinate and angle.
     ///
@@ -911,14 +911,14 @@ impl ServerCall<'_, '_, '_> {
         Ok(msg.into_bytes())
     }
 
-    /// `bytes` the mock counted in the signon buffer, there.
+    /// `bytes` `qc-builtins` counted in the signon buffer, there.
     pub(crate) fn signon_write_quakeworld(&mut self, bytes: &[u8]) {
         if let Some(signon) = self.server.messages.quake_world.of(MessageDest::Init) {
             let _written = signon.write(bytes);
         }
     }
 
-    /// `bytes` the server writes to its buffer `dest` (QW-3.10): counted by the mock, failing
+    /// `bytes` the server writes to its buffer `dest` (QW-3.10): counted by `qc-builtins`, failing
     /// as `SZ_GetSpace` does when they do not fit, then written.
     ///
     /// # Errors
@@ -931,7 +931,7 @@ impl ServerCall<'_, '_, '_> {
     ) -> Result<(), RunError> {
         self.append_quake_world(dest, bytes.len())?;
         if let Some(buf) = self.server.messages.quake_world.of(dest) {
-            // The mock has checked they fit, or emptied the datagram for them.
+            // `qc-builtins` has checked they fit, or emptied the datagram for them.
             let _written = buf.write(bytes);
         }
         Ok(())
@@ -950,7 +950,7 @@ impl ServerCall<'_, '_, '_> {
         )
     }
 
-    /// `SV_SendServerInfoChange (key, value)`'s bytes (QW-9.9) when the mock's `Cvar_Set`
+    /// `SV_SendServerInfoChange (key, value)`'s bytes (QW-9.9) when the `Cvar_Set` of `qc-builtins`
     /// counted them, its reliable datagram no longer `before`: `svc_serverinfo`, the key and
     /// the value in `sv.reliable_datagram`.
     pub(crate) fn serverinfo_change_quakeworld(&mut self, key: &[u8], value: &[u8], before: usize) {
@@ -1017,7 +1017,7 @@ impl ServerCall<'_, '_, '_> {
         Ok(())
     }
 
-    /// `SV_StartSound` (QW-13.4) once the mock has checked the call: a precached sound's
+    /// `SV_StartSound` (QW-13.4) once `qc-builtins` has checked the call: a precached sound's
     /// `svc_sound` written to the multicast buffer, after what QuakeC wrote there, and the
     /// buffer multicast from the entity's origin, a brush entity's centre, to the clients that
     /// may hear it, or to every client and reliably for a channel with 8 set or with `sv_phs`
@@ -1093,7 +1093,7 @@ impl ServerCall<'_, '_, '_> {
         self.multicast(origin, kind, delivery)
     }
 
-    /// `multicast(org, to)` once the mock has checked `to` and emptied its count (QW-13.4).
+    /// `multicast(org, to)` once `qc-builtins` has checked `to` and emptied its count (QW-13.4).
     fn multicast_builtin(&mut self) -> Result<(), RunError> {
         let origin = Vec3::from(self.vm.parm_vector(PARM0));
         let to = float_to_int(self.vm.parm_float(PARM1));

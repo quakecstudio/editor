@@ -411,7 +411,7 @@ pub enum EffectSend {
         /// The message's bytes.
         bytes: usize,
     },
-    /// To each client near enough, on its own datagram, which the mock does not keep.
+    /// To each client near enough, on its own datagram, which `EngineState` does not keep.
     Clients,
 }
 

@@ -5,9 +5,9 @@
 //
 // Ported from Novum/vkQuake@27789d7333a46674474d871137bb71e056719628: Quake/pr_ext.c, QC_FixFileName, PF_fopen, PF_fgets, PF_fputs, PF_fclose, PF_whichpack
 
-//! vkQuake's file builtins over the mock's game directory (BUILTIN-18.36 to BUILTIN-18.38): the
-//! directory starts empty, and a file QuakeC writes is kept in memory, under `data/`, for the
-//! rest of the run, so a later read finds it as vkQuake's would.
+//! vkQuake's file builtins over a game directory kept in memory (BUILTIN-18.36 to
+//! BUILTIN-18.38): the directory starts empty, and a file QuakeC writes is kept in memory, under
+//! `data/`, for the rest of the run, so a later read finds it as vkQuake's would.
 
 use crate::STRINGTEMP_TEXT;
 

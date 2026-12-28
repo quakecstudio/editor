@@ -7,8 +7,8 @@
 
 //! Hexen II's `strings.txt` (H2-6): the lines `GetString` and `plaque_draw` index.
 
+use crate::engine_state::EngineStrings;
 use crate::error::RuntimeError;
-use crate::mock::EngineStrings;
 
 /// The lines of a loaded `strings.txt`, `host_strings` cut at `host_string_index`, with the
 /// engine string each was last given (H2-6).

@@ -65,7 +65,7 @@ fn precache_variants_share_a_c_function() {
     );
 }
 
-// spec BUILTIN-4.4: the class world builtins are the ones a mock cannot reproduce.
+// spec BUILTIN-4.4: the class world builtins are the ones that need the map.
 #[test]
 fn world_builtins_have_the_world_class() {
     for number in [16u32, 17, 32, 34, 40, 41, 44, 67] {
@@ -613,10 +613,10 @@ fn fabs_of_negative() {
     assert_eq!(math::fabs(3.5), 3.5);
 }
 
-// ===== the mock engine fixture (DIFF-6, EDICT-13) =====
+// ===== the engine state (DIFF-6, EDICT-13) =====
 
-mod mock_engine {
-    //! Unit tests of the deterministic mock engine's public methods (DIFF-6, DIFF-7),
+mod engine_state {
+    //! Unit tests of the engine state's public methods (DIFF-6, DIFF-7),
     //! exercised directly rather than through a builtin so each rule is pinned on its own.
 
     #![expect(
@@ -625,9 +625,9 @@ mod mock_engine {
         reason = "test code: a failed unwrap or index is a failed test"
     )]
 
-    use crate::mock::{
-        BUILTIN_SIGNON_SIZE, Buffers, Cvars, EngineStrings, LIMIT_MAX_DATAGRAM, MessageDest,
-        MockEngine, ModelBounds, Overflow, Precache, Rng,
+    use crate::engine_state::{
+        BUILTIN_SIGNON_SIZE, Buffers, Cvars, EngineState, EngineStrings, LIMIT_MAX_DATAGRAM,
+        MessageDest, ModelBounds, Overflow, Precache, Rng,
     };
     use crate::{BuiltinError, Class, FatalError, RuntimeError, table};
     use qc_edict::system::{SysField, SysGlobal};
@@ -661,7 +661,7 @@ mod mock_engine {
     // `oem` and the effect settings, 0; its table has 114 builtins under either profile
     #[test]
     fn hexen2_settings_and_builtin_table() {
-        use crate::mock::EngineProfile;
+        use crate::engine_state::EngineProfile;
         let game = qc_progs::Game::Hexen2;
         let cvars = Cvars::of(game);
         for (name, text) in [
@@ -717,8 +717,8 @@ mod mock_engine {
     // longer than the whole buffer; the other buffers fail when full
     #[test]
     fn quake_worlds_datagram_empties_when_full() {
-        use crate::mock::{QW_MAX_MSGLEN, QuakeWorldOverflow};
-        let mut engine = MockEngine::new("test", 0, 1);
+        use crate::engine_state::{QW_MAX_MSGLEN, QuakeWorldOverflow};
+        let mut engine = EngineState::new("test", 0, 1);
         engine.buffers.unreliable = 10;
         assert_eq!(
             engine.append_quake_world_message(MessageDest::Broadcast, 10),
@@ -751,9 +751,9 @@ mod mock_engine {
     // another setting, an unknown one, or a set before the level sends nothing
     #[test]
     fn a_serverinfo_setting_tells_the_clients() {
+        use crate::engine_state::{Cvars, LevelState, QW_MAX_MSGLEN};
         use crate::error::FatalError;
-        use crate::mock::{Cvars, LevelState, QW_MAX_MSGLEN};
-        let mut engine = MockEngine::new("test", 0, 1);
+        let mut engine = EngineState::new("test", 0, 1);
         engine.cvars = Cvars::of(qc_progs::Game::QuakeWorld);
         engine.cvars.create_server_info("teamplay", "0");
         engine.cvars.create("password", "");
@@ -780,8 +780,8 @@ mod mock_engine {
     // kept, and the eighth is an error
     #[test]
     fn quake_worlds_signon_moves_on_near_full() {
-        use crate::mock::{QW_MAX_SIGNON_BUFFERS, QW_SIGNON_FLUSH};
-        let mut engine = MockEngine::new("test", 0, 1);
+        use crate::engine_state::{QW_MAX_SIGNON_BUFFERS, QW_SIGNON_FLUSH};
+        let mut engine = EngineState::new("test", 0, 1);
         engine.buffers.signon = QW_SIGNON_FLUSH - 1;
         assert_eq!(engine.flush_quake_world_signon(), Ok(()));
         assert_eq!(
@@ -808,8 +808,8 @@ mod mock_engine {
     // spec QW-13.6: the precache lists' names, entry 0 empty, as SV_FindModelNumbers reads them
     #[test]
     fn precache_names_list_each_kind() {
-        use crate::mock::Precache;
-        let mut engine = MockEngine::new("test", 0, 1);
+        use crate::engine_state::Precache;
+        let mut engine = EngineState::new("test", 0, 1);
         engine
             .precache(Precache::Model, "progs/player.mdl")
             .unwrap();
@@ -885,7 +885,7 @@ mod mock_engine {
     // spec QW-4.3: `num_prstr` counts the entries given
     #[test]
     fn pr_set_string_misses_the_newest_entry() {
-        use crate::mock::{SetString, StaticBuffer};
+        use crate::engine_state::{SetString, StaticBuffer};
         let mut strings = EngineStrings::default();
         assert_eq!(strings.num_prstr(), 0);
         strings.pr_set_string(SetString::MapName);
@@ -950,7 +950,7 @@ mod mock_engine {
     // slot past the end are never active.
     #[test]
     fn client_active_bounds() {
-        let mut engine = MockEngine::new("start", 0, 1);
+        let mut engine = EngineState::new("start", 0, 1);
         engine.clients_active = vec![true, false];
         assert!(!engine.client_active(0));
         assert!(engine.client_active(1));
@@ -962,7 +962,7 @@ mod mock_engine {
     // find it from entry 0; a missing name is None.
     #[test]
     fn precache_and_index() {
-        let mut engine = MockEngine::new("start", 0, 1);
+        let mut engine = EngineState::new("start", 0, 1);
         assert_eq!(engine.precache_index(Precache::Sound, "x.wav"), None);
         assert_eq!(engine.precache(Precache::Sound, "x.wav"), Ok(()));
         assert_eq!(engine.precache_index(Precache::Sound, "x.wav"), Some(1));
@@ -986,8 +986,8 @@ mod mock_engine {
     // overflows at the room's; without room it overflows at id's
     #[test]
     fn precache_room() {
-        let mut engine = MockEngine::new("start", 0, 1);
-        let fill = |engine: &mut MockEngine, kind, count: usize| {
+        let mut engine = EngineState::new("start", 0, 1);
+        let fill = |engine: &mut EngineState, kind, count: usize| {
             (0..count)
                 .map(|n| engine.precache(kind, &format!("x{n}")))
                 .filter(Result::is_err)
@@ -996,7 +996,7 @@ mod mock_engine {
         // Entry 0 is empty: 255 more sounds fit id's list.
         assert_eq!(fill(&mut engine, Precache::Sound, 255), 0);
         assert_eq!(engine.precache(Precache::Sound, "one more"), Err(Overflow));
-        let mut roomy = MockEngine::new("start", 0, 1);
+        let mut roomy = EngineState::new("start", 0, 1);
         roomy.precache_room = Some(crate::PrecacheRoom {
             models: 300,
             sounds: 400,
@@ -1014,7 +1014,7 @@ mod mock_engine {
     // than id's keeps id's 64
     #[test]
     fn lightstyle_room() {
-        let mut engine = MockEngine::new("start", 0, 1);
+        let mut engine = EngineState::new("start", 0, 1);
         assert_eq!(engine.lightstyles.len(), 64);
         engine.set_lightstyle_room(10);
         assert_eq!(engine.lightstyles.len(), 64);
@@ -1029,7 +1029,7 @@ mod mock_engine {
     // kept and never overflows.
     #[test]
     fn append_message_limit() {
-        let mut engine = MockEngine::new("start", 0, 1);
+        let mut engine = EngineState::new("start", 0, 1);
         assert_eq!(engine.append_message(MessageDest::Broadcast, 10), Ok(()));
         assert_eq!(engine.buffers.unreliable, 10);
         // Exactly at the limit fits.
@@ -1058,7 +1058,7 @@ mod mock_engine {
     // a fill that would reach it drops the text and reports overflow.
     #[test]
     fn append_command_limit() {
-        let mut engine = MockEngine::new("start", 0, 1);
+        let mut engine = EngineState::new("start", 0, 1);
         assert_eq!(engine.append_command(b"quit\n"), Ok(()));
         assert_eq!(engine.command_buffer, b"quit\n");
         // A text that would reach BUILTIN_CMD_TEXT_SIZE overflows and changes nothing.
@@ -1067,12 +1067,12 @@ mod mock_engine {
         assert_eq!(engine.command_buffer, b"quit\n");
         // Exactly BUILTIN_CMD_TEXT_SIZE bytes into a fresh buffer reaches the size, so it is
         // dropped (the bound is strictly less-than); pins the `< BUILTIN_CMD_TEXT_SIZE` test.
-        let mut fresh = MockEngine::new("start", 0, 1);
+        let mut fresh = EngineState::new("start", 0, 1);
         let exact = vec![b'y'; 8192];
         assert_eq!(fresh.append_command(&exact), Err(Overflow));
         assert!(fresh.command_buffer.is_empty());
         // One byte under the size fits.
-        let mut fresh2 = MockEngine::new("start", 0, 1);
+        let mut fresh2 = EngineState::new("start", 0, 1);
         let under = vec![b'z'; 8191];
         assert_eq!(fresh2.append_command(&under), Ok(()));
         assert_eq!(fresh2.command_buffer.len(), 8191);
@@ -1083,7 +1083,7 @@ mod mock_engine {
     // for anything else.
     #[test]
     fn model_bounds_rule() {
-        let mut engine = MockEngine::new("start", 0, 1);
+        let mut engine = EngineState::new("start", 0, 1);
         let zero = ModelBounds {
             mins: [0.0; 3],
             maxs: [0.0; 3],
@@ -1111,17 +1111,17 @@ mod mock_engine {
     // spec BUILTIN-12.6: set_lightstyle stores the value at its index.
     #[test]
     fn set_lightstyle_stores() {
-        let mut engine = MockEngine::new("start", 0, 1);
+        let mut engine = EngineState::new("start", 0, 1);
         engine.set_lightstyle(5, b"abc");
         assert_eq!(engine.lightstyles[5].as_deref(), Some("abc"));
         // An index past the array does nothing (no panic).
         engine.set_lightstyle(1000, b"z");
     }
 
-    // spec DIFF-6.1: the mock engine's random source is the DIFF-6.2 one, seeded as given
+    // spec DIFF-6.1: the random source is the DIFF-6.2 one, seeded as given
     #[test]
-    fn mock_engine_draws_from_its_seeded_source() {
-        let mut engine = MockEngine::new("start", 0, 7);
+    fn draws_come_from_the_seeded_source() {
+        let mut engine = EngineState::new("start", 0, 7);
         let first = engine.rng.next_rand();
         // Same as a fresh Rng seeded with 7.
         let mut rng = Rng::new(7);
@@ -1265,10 +1265,10 @@ mod mock_engine {
 // ===== the state, output and world builtin bodies (BUILTIN-8 to BUILTIN-16, DIFF-7) =====
 
 mod bodies {
-    //! Tests of the class state, output and world builtin bodies against the mock fixture.
+    //! Tests of the class state, output and world builtins, the last with no map.
     //!
     //! Each builds a progs whose entry function calls one builtin, runs it through a
-    //! [`qc_vm::Machine`] with [`MockBuiltins`] over a [`MockEngine`], and checks the result,
+    //! [`qc_vm::Machine`] with [`MockBuiltins`] over a [`EngineState`], and checks the result,
     //! the edicts and the engine fixture. Each test cites the `builtins.md` or `differential.md`
     //! statement it pins.
 
@@ -1281,10 +1281,10 @@ mod bodies {
         reason = "test code: a failed unwrap, index, expect or overflow is a failed test"
     )]
 
-    use crate::mock::{EngineProfile, MessageDest, MockEngine, Precache, Unimplemented};
+    use crate::engine_state::{EngineProfile, EngineState, MessageDest, Precache, Unimplemented};
     use crate::tokenize::TokenIndex;
     use crate::userinfo::ClientSlot;
-    use crate::{MockBuiltins, math};
+    use crate::{BaseBuiltins, MockBuiltins, math};
     use qc_edict::system::{SYSTEM_GLOBALS, SystemDefs};
     use qc_edict::{EDICT_SYS_GLOBALS_END, EdictNumber};
     use qc_progs::opcode::Opcode;
@@ -1296,7 +1296,7 @@ mod bodies {
     /// the system globals (EDICT-2.1), so no builtin that writes one, such as `makevectors`
     /// writing `v_forward` (slots 59 to 61), overwrites it.
     const CALL_TARGET_SLOT: i32 = 92;
-    /// The entity field slots the progs has (EDICT-3.3 minimum); the mock adds none.
+    /// The entity field slots the progs has (EDICT-3.3 minimum).
     const ENTITY_FIELDS: i32 = 105;
 
     /// A fixture that runs one builtin and gives access to the machine and engine after.
@@ -1391,7 +1391,7 @@ mod bodies {
             let progs_bytes = build_progs(number, argc, strings);
             let progs = Progs::read(&progs_bytes).unwrap();
             let machine = Machine::new(&progs, maxclients).unwrap();
-            let mut engine = MockEngine::new("test", 0, 1);
+            let mut engine = EngineState::new("test", 0, 1);
             engine.clients_active = vec![true; maxclients];
             Self {
                 machine,
@@ -1529,8 +1529,8 @@ mod bodies {
             assert_eq!(error.message(), message);
         }
 
-        /// The mock engine after the run.
-        fn engine(&self) -> &MockEngine {
+        /// The engine state after the run.
+        fn engine(&self) -> &EngineState {
             self.builtins.engine()
         }
 
@@ -2319,7 +2319,7 @@ mod bodies {
     #[test]
     fn message_dest_variants() {
         let sizes = |dest: MessageDest| {
-            let mut engine = MockEngine::new("start", 0, 1);
+            let mut engine = EngineState::new("start", 0, 1);
             assert_eq!(engine.append_message(dest, 3), Ok(()));
             let b = &engine.buffers;
             (b.unreliable, b.reliable, b.signon)
@@ -2344,7 +2344,7 @@ mod bodies {
         assert_eq!(f.sysglobal_v("v_up"), [0.0, 0.0, 1.0]);
     }
 
-    // spec BUILTIN-6.6: random draws from the mock source and returns (r & 0x7fff)/0x7fff; the
+    // spec BUILTIN-6.6: random draws from the random source and returns (r & 0x7fff)/0x7fff; the
     // returned value is the first draw of the seeded source, in 0..=1.
     #[test]
     fn random_returns_a_draw() {
@@ -2519,14 +2519,14 @@ mod bodies {
         past.run_err(ServerState::Active, "NUM_FOR_EDICT: bad pointer");
     }
 
-    /// A run of builtin `number`, called through a function named `name`, in a mock engine under
+    /// A run of builtin `number`, called through a function named `name`, under
     /// `profile`.
     fn run_profiled(number: u32, name: &str, profile: EngineProfile) -> Result<(), RunError> {
         let (strings, offsets) = string_table(&[name]);
         let bytes = build_named_progs(number, 0, strings, offsets[0]);
         let progs = Progs::read(&bytes).unwrap();
         let mut machine = Machine::new(&progs, 0).unwrap();
-        let mut engine = MockEngine::new("test", 0, 1);
+        let mut engine = EngineState::new("test", 0, 1);
         engine.profile = profile;
         let mut builtins = MockBuiltins::with_engine(engine);
         machine.execute_program(
@@ -2536,6 +2536,36 @@ mod bodies {
             &mut NoObserver,
             1,
         )
+    }
+
+    // spec BUILTIN-4.4: a builtin that needs the map is unimplemented in `BaseBuiltins`, so a
+    // server that forgets one fails instead of answering for an empty map
+    #[test]
+    fn the_mocked_builtins_are_not_in_the_base() {
+        let quake = [16, 17, 32, 34, 40, 41, 44, 67].map(|n| (n, EngineProfile::Id));
+        let vkquake = [90, 478].map(|n| (n, EngineProfile::VkQuake));
+        for (number, profile) in quake.into_iter().chain(vkquake) {
+            let (strings, offsets) = string_table(&["mocked"]);
+            let bytes = build_named_progs(number, 0, strings, offsets[0]);
+            let progs = Progs::read(&bytes).unwrap();
+            let mut engine = EngineState::new("test", 0, 1);
+            engine.profile = profile;
+            let error = Machine::new(&progs, 0)
+                .unwrap()
+                .execute_program(
+                    &progs,
+                    ServerState::Active,
+                    &mut BaseBuiltins::with_engine(engine),
+                    &mut NoObserver,
+                    1,
+                )
+                .unwrap_err();
+            let message = match profile {
+                EngineProfile::Id => "unimplemented bulitin".to_owned(),
+                EngineProfile::VkQuake => format!("unimplemented builtin #{number} - mocked"),
+            };
+            assert_eq!(error.message(), message, "{number}");
+        }
     }
 
     // spec BUILTIN-18.1: under vkQuake's profile every number of a Quake progs reaches the
@@ -2578,7 +2608,7 @@ mod bodies {
             let bytes = build_named_progs(500, 0, strings, offsets[0]);
             let progs = Progs::read(&bytes).unwrap();
             let mut machine = Machine::new(&progs, 0).unwrap();
-            let mut engine = MockEngine::new("test", 0, 1);
+            let mut engine = EngineState::new("test", 0, 1);
             engine.profile = profile;
             engine.unimplemented = Unimplemented::ReturnsZero;
             let mut builtins = MockBuiltins::with_engine(engine);
@@ -2605,7 +2635,7 @@ mod bodies {
             let bytes = build_named_progs(5, 0, strings, offsets[0]);
             let progs = Progs::read(&bytes).unwrap();
             let mut machine = Machine::new(&progs, 0).unwrap();
-            let mut engine = MockEngine::new("test", 0, 1);
+            let mut engine = EngineState::new("test", 0, 1);
             engine.profile = profile;
             engine.unimplemented = Unimplemented::ReturnsZero;
             let mut builtins = MockBuiltins::with_engine(engine);
@@ -2676,10 +2706,10 @@ mod bodies {
             "team",
             "name",
         ]);
-        let mut engine = MockEngine::new("test", 0, 1);
+        let mut engine = EngineState::new("test", 0, 1);
         engine.profile = EngineProfile::VkQuake;
         engine.clients_active = vec![true, false];
-        let run = |engine: &mut MockEngine, number: u32, parms: &[i32], edict: usize| {
+        let run = |engine: &mut EngineState, number: u32, parms: &[i32], edict: usize| {
             let mut f = Fixture::new(number, 2, strings.clone(), 2);
             *f.builtins.engine_mut() = engine.clone();
             let size = f.machine.edicts().layout().edict_size();
@@ -2692,7 +2722,7 @@ mod bodies {
             *engine = f.builtins.engine().clone();
             (result, f)
         };
-        let infokey = |engine: &mut MockEngine, key: i32| {
+        let infokey = |engine: &mut EngineState, key: i32| {
             let (result, f) = run(engine, 80, &[key], 1);
             result.unwrap();
             f.engine().strings.text(f.return_i()).map(<[u8]>::to_vec)
@@ -2768,9 +2798,9 @@ mod bodies {
     #[test]
     fn string_buffers_dispatch() {
         let (strings, offsets) = string_table(&["string", "hello"]);
-        let mut engine = MockEngine::new("test", 0, 1);
+        let mut engine = EngineState::new("test", 0, 1);
         engine.profile = EngineProfile::VkQuake;
-        let call = |engine: &mut MockEngine, number: u32, parms: &[Result<i32, f32>]| {
+        let call = |engine: &mut EngineState, number: u32, parms: &[Result<i32, f32>]| {
             let argc = u16::try_from(parms.len()).unwrap();
             let mut f = Fixture::new(number, argc, strings.clone(), 0);
             *f.builtins.engine_mut() = engine.clone();
@@ -2817,7 +2847,7 @@ mod bodies {
     // MSG_ENTITY write the multicast buffer
     #[test]
     fn vkquake_message_sizes() {
-        use crate::mock::Overflow;
+        use crate::engine_state::Overflow;
         let write = |number: u32, dest: f32, profile: EngineProfile| {
             let mut f = Fixture::new(number, 2, vec![0], 0);
             f.builtins.engine_mut().profile = profile;
@@ -2836,7 +2866,7 @@ mod bodies {
         assert_eq!(result.unwrap_err().message(), "WriteDest: bad destination");
         let (result, _) = write(52, 6.0, EngineProfile::VkQuake);
         assert_eq!(result.unwrap_err().message(), "WriteDest: bad destination");
-        let mut engine = MockEngine::new("test", 0, 1);
+        let mut engine = EngineState::new("test", 0, 1);
         engine.profile = EngineProfile::VkQuake;
         assert_eq!(
             engine.append_message(MessageDest::Broadcast, 64_000),
@@ -2863,7 +2893,7 @@ mod bodies {
     // 256; every kind empties the multicast buffer
     #[test]
     fn multicast_flushes_the_buffer() {
-        let run = |engine: &mut MockEngine, to: f32| {
+        let run = |engine: &mut EngineState, to: f32| {
             let mut f = Fixture::new(82, 2, vec![0], 0);
             *f.builtins.engine_mut() = engine.clone();
             f.set_parm_f(1, to);
@@ -2871,7 +2901,7 @@ mod bodies {
             *engine = f.builtins.engine().clone();
             result
         };
-        let mut engine = MockEngine::new("test", 0, 1);
+        let mut engine = EngineState::new("test", 0, 1);
         engine.profile = EngineProfile::VkQuake;
         engine.buffers.multicast = 100;
         run(&mut engine, 0.0).unwrap();
@@ -3100,7 +3130,7 @@ mod bodies {
     fn tokenize_and_argv_through_the_dispatch() {
         let (strings, offsets) = string_table(&["vote map \"e1m1\""]);
         // Each call runs in a fixture of its own number, on the engine the last one left.
-        let call = |engine: &mut MockEngine, number: u32, parm: Result<i32, f32>| {
+        let call = |engine: &mut EngineState, number: u32, parm: Result<i32, f32>| {
             let mut f = Fixture::new(number, 1, strings.clone(), 0);
             *f.builtins.engine_mut() = engine.clone();
             match parm {
@@ -3111,7 +3141,7 @@ mod bodies {
             *engine = f.builtins.engine().clone();
             (f.return_f(), f.return_i())
         };
-        let mut engine = MockEngine::new("test", 0, 1);
+        let mut engine = EngineState::new("test", 0, 1);
         engine.profile = EngineProfile::VkQuake;
         assert_eq!(call(&mut engine, 441, Ok(offsets[0])).0, 3.0);
         let value = call(&mut engine, 442, Err(2.0)).1;
@@ -3172,7 +3202,7 @@ mod bodies {
     #[test]
     fn reviewer_argv_truncates_its_float_index() {
         let (strings, offsets) = string_table(&["one two three"]);
-        let call = |engine: &mut MockEngine, number: u32, parm: Result<i32, f32>| {
+        let call = |engine: &mut EngineState, number: u32, parm: Result<i32, f32>| {
             let mut f = Fixture::new(number, 1, strings.clone(), 0);
             *f.builtins.engine_mut() = engine.clone();
             match parm {
@@ -3183,7 +3213,7 @@ mod bodies {
             *engine = f.builtins.engine().clone();
             (f.return_f(), f.return_i())
         };
-        let mut engine = MockEngine::new("test", 0, 1);
+        let mut engine = EngineState::new("test", 0, 1);
         engine.profile = EngineProfile::VkQuake;
         assert_eq!(call(&mut engine, 441, Ok(offsets[0])).0, 3.0);
         let value = call(&mut engine, 442, Err(-0.5)).1;
@@ -3318,7 +3348,7 @@ mod bodies {
             (0, true, 3.0),
             (1, true, 1.0),
             (1, false, 0.0),
-            // The second client edict exists, but the mock has one client slot.
+            // The second client edict exists, but there is one client slot.
             (2, true, 3.0),
         ] {
             let mut f = Fixture::new(455, 1, vec![0], 2);
@@ -3669,9 +3699,9 @@ mod bodies {
     fn files_write_and_read_back() {
         let (strings, offsets) =
             string_table(&["configs/levels.cfg", "a", "b", "data/configs/levels.cfg"]);
-        let mut engine = MockEngine::new("test", 0, 1);
+        let mut engine = EngineState::new("test", 0, 1);
         engine.profile = EngineProfile::VkQuake;
-        let call = |engine: &mut MockEngine, number: u32, parms: &[Result<i32, f32>]| {
+        let call = |engine: &mut EngineState, number: u32, parms: &[Result<i32, f32>]| {
             let argc = u16::try_from(parms.len()).unwrap();
             let mut f = Fixture::new(number, argc, strings.clone(), 0);
             *f.builtins.engine_mut() = engine.clone();
@@ -3751,7 +3781,7 @@ mod bodies {
         }
     }
 
-    // spec BUILTIN-18.7: strftime writes the mock's fixed instant, keeps an unknown conversion,
+    // spec BUILTIN-18.7: strftime writes the mocked instant, keeps an unknown conversion,
     // and gives an empty string for a text past STRINGTEMP_LENGTH
     #[test]
     fn strftime_writes_the_fixed_instant() {
@@ -3828,7 +3858,7 @@ mod bodies {
         assert_eq!(EngineProfile::Id.precache_limit(Precache::Sound), 256);
         assert_eq!(EngineProfile::Id.precache_limit(Precache::Model), 256);
         for (profile, limit) in [(EngineProfile::Id, 256), (EngineProfile::VkQuake, 2048)] {
-            let mut engine = MockEngine::new("test", 0, 1);
+            let mut engine = EngineState::new("test", 0, 1);
             engine.profile = profile;
             for n in 1..limit {
                 engine
@@ -4763,7 +4793,7 @@ mod bodies {
     }
 
     // spec VM-7.3, EDICT-13.1: engine_string resolves an engine-allocated string value the
-    // mock holds, so a setmodel of a model named by an engine string (e.g. the world's model)
+    // state holds, so a setmodel of a model named by an engine string (e.g. the world's model)
     // resolves and finds the precached entry; pins MockBuiltins::engine_string.
     #[test]
     fn engine_string_resolves_in_setmodel() {
@@ -4789,7 +4819,7 @@ mod bodies {
     }
 
     // spec VM-7.3, EDICT-13.1, EDICT-13.3: the engine_string trait method returns the text of
-    // an engine-allocated string the mock holds and None for a value it does not, so the VM's
+    // an engine-allocated string the state holds and None for a value it does not, so the VM's
     // string opcodes can resolve one. Pins MockBuiltins::engine_string's bytes.
     #[test]
     fn engine_string_returns_the_held_text() {
@@ -4868,7 +4898,7 @@ mod bodies {
     // MAX_DATAGRAM - 16 (1008); at exactly 1008 it still appends. Pins the `> 1008` boundary.
     #[test]
     fn sound_datagram_boundary() {
-        use crate::mock::MessageDest;
+        use crate::engine_state::MessageDest;
         let (strings, offsets) = string_table(&["misc/x.wav"]);
         // Exactly 1008 bytes used: a sound still appends (1008 > 1008 is false).
         let mut at = Fixture::new(8, 5, strings.clone(), 0);
@@ -4913,7 +4943,7 @@ mod bodies {
     // exactly 1008 it still appends. Pins b_particle's `> 1008` boundary.
     #[test]
     fn particle_datagram_boundary() {
-        use crate::mock::MessageDest;
+        use crate::engine_state::MessageDest;
         let mut at = Fixture::new(48, 4, vec![0], 0);
         at.builtins
             .engine_mut()

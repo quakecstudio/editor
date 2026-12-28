@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use qc_builtins::{MockBuiltins, MockEngine};
+use qc_builtins::{EngineState, MockBuiltins};
 use qc_progs::{Game, Progs, ReadOptions};
 use qc_types::{DefType, EntityRef, Etype, Slot};
 use qc_vm::{Machine, NoObserver, ServerState};
@@ -125,7 +125,7 @@ impl VmRunParams {
             .ok_or_else(|| VmRunError::NoFunction(self.function.clone()))?;
         let mut machine =
             Machine::new(&program, 1).map_err(|e| VmRunError::Machine(e.to_string()))?;
-        let mut builtins = MockBuiltins::with_engine(MockEngine::new("vm_run", 0, SEED));
+        let mut builtins = MockBuiltins::with_engine(EngineState::new("vm_run", 0, SEED));
         for (name, value) in &self.globals {
             let (slot, etype) = named_def(&program, program.global_defs().iter(), name)
                 .ok_or_else(|| VmRunError::Bad(format!("no global is named {name}")))?;

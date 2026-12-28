@@ -3,12 +3,12 @@
 // Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_cmds.c, pr_builtin, PF_setmodel, PF_sound, PF_Remove, PF_findradius, PF_ftos, PF_vtos, PF_SpawnTemp, PF_GetTempString, PF_lightstyle, PF_lightstylestatic, PF_lightstylevalue, PF_dprintf, PF_dprintv, PF_setclass, PF_plaque_draw, PF_GetString, PF_AdvanceFrame, PF_RewindFrame, PF_advanceweaponframe, PF_makevectors, PF_particle2, PF_particle3, PF_particle4, PF_rain_go, PF_particleexplosion, PF_doWhiteFlash, PF_UpdateSoundPos, PF_StopSound, PF_updateInfoPlaque, PF_setpuzzlemodel, PF_precache_puzzle_model, PF_matchAngleToSlope, PF_tracearea, PF_movestep, PF_starteffect, PF_endeffect, PF_changeyaw, PF_makestatic, PF_changelevel, PF_ambientsound, PF_precache_sound, PF_precache_sound2, PF_precache_sound3, PF_precache_sound4, PF_precache_model, PF_precache_model2, PF_precache_model3, PF_precache_model4
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_cmds.c, pr_builtin, PF_setmodel, PF_sound, PF_Remove, PF_findradius, PF_ftos, PF_vtos, PF_SpawnTemp, PF_GetTempString, PF_lightstyle, PF_lightstylestatic, PF_lightstylevalue, PF_dprintf, PF_dprintv, PF_setclass, PF_plaque_draw, PF_GetString, PF_AdvanceFrame, PF_RewindFrame, PF_advanceweaponframe, PF_makevectors, PF_particle2, PF_particle3, PF_particle4, PF_rain_go, PF_particleexplosion, PF_doWhiteFlash, PF_UpdateSoundPos, PF_StopSound, PF_updateInfoPlaque, PF_setpuzzlemodel, PF_precache_puzzle_model, PF_matchAngleToSlope, PF_starteffect, PF_endeffect, PF_changeyaw, PF_makestatic, PF_changelevel, PF_ambientsound, PF_precache_sound, PF_precache_sound2, PF_precache_sound3, PF_precache_sound4, PF_precache_model, PF_precache_model2, PF_precache_model3, PF_precache_model4
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_main.c, SV_StartSound, SV_StopSound, SV_ModelIndex, SV_StartParticle2, SV_StartParticle3, SV_StartParticle4, SV_UpdateSoundPos
 
 //! Hexen II's builtin table (H2-4): the numbers whose builtin is Hexen II's own, and those
 //! whose builtin shares id's name but not its body, each read as uHexen2's `PF_` function
-//! reads its arguments and writing what it writes to the [`MockEngine`] fixture.
+//! reads its arguments and writing what it writes to the [`EngineState`](crate::EngineState).
 
 use qc_edict::EdictNumber;
 use qc_edict::system::{H2SysField, SysField, SysGlobal};
@@ -17,22 +17,22 @@ use qc_vm::Context;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_units::{Bounds, Vec3};
 
-use super::MockBuiltins;
+use super::BaseBuiltins;
 use super::{
-    BUILTIN_DATAGRAM_SLACK, MAX_ATTENUATION, PARM0, PARM1, PARM2, PARM3, PARM4, PARM5,
-    SOUND_MAX_VOLUME, VOLUME_SCALE, checked_self, read_field, read_field_float, read_field_vector,
-    read_parm_edict, read_parm_edictnum, read_parm_float, read_parm_int, read_parm_raw,
-    read_parm_vector, read_system_global, read_system_vector, sound_flag_savings,
-    write_field_float, write_field_int, write_field_vector, write_return_float,
-    write_return_string, write_return_vector, write_system_vector,
+    BUILTIN_DATAGRAM_SLACK, MAX_ATTENUATION, PARM0, PARM1, PARM2, PARM3, PARM4, SOUND_MAX_VOLUME,
+    VOLUME_SCALE, checked_self, read_field, read_field_float, read_field_vector, read_parm_edict,
+    read_parm_edictnum, read_parm_float, read_parm_int, read_parm_raw, read_parm_vector,
+    read_system_global, read_system_vector, sound_flag_savings, write_field_float, write_field_int,
+    write_field_vector, write_return_float, write_return_string, write_return_vector,
+    write_system_vector,
 };
+use crate::engine_state::{LIMIT_MAX_DATAGRAM, MessageDest, Overflow, Precache};
 use crate::error::{BuiltinError, FatalError, Puzzle, RuntimeError};
 use crate::hexen2_effects::{EffectArguments, EffectSend, H2_END_EFFECT_BYTES};
 use crate::hexen2_frames::{FrameCycle, WeaponCycle};
 use crate::hexen2_math;
 use crate::hexen2_strings::StringsUser;
 use crate::math;
-use crate::mock::{LIMIT_MAX_DATAGRAM, MessageDest, Overflow, Precache};
 use crate::vkstrings;
 
 /// Bytes `SV_StopSound` writes, `svc_stopsound` and the channel short (H2-4.12).
@@ -96,7 +96,7 @@ enum Edition {
     RegisteredOrOem,
 }
 
-impl MockBuiltins {
+impl BaseBuiltins {
     /// The builtin `number` of Hexen II's table where it is not id's (H2-4.1), or `None` where
     /// it is.
     pub(super) fn hexen2_builtin(
@@ -163,7 +163,6 @@ impl MockBuiltins {
             87 => self.h2_setpuzzlemodel(context),
             90 => self.h2_precache_puzzle_model(context),
             99 => self.h2_match_angle_to_slope(context),
-            33 => h2_tracearea(context),
             88 => self.h2_starteffect(context),
             89 => read_parm_float(context, PARM0).and_then(|_| {
                 let slot = read_parm_int(context, PARM1)?;
@@ -172,7 +171,6 @@ impl MockBuiltins {
                 }
                 self.write_bytes(context, MessageDest::All, H2_END_EFFECT_BYTES)
             }),
-            82 => h2_movestep(context),
             5 => self.h2_lightstylestatic(context),
             60 => read_parm_float(context, PARM1)
                 .and_then(|_| self.engine.read_parm_string(context, PARM0))
@@ -679,38 +677,6 @@ impl MockBuiltins {
         }
         self.write_bytes(context, MessageDest::Init, H2_AMBIENTSOUND_BYTES)
     }
-}
-
-/// `tracearea(v1, v2, mins, maxs, nomonsters, forent)`, `PF_tracearea` (H2-4.28): the mock's
-/// empty-world trace (DIFF-7.1) after every argument is read, `forent` by `G_EDICT`.
-fn h2_tracearea(context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-    let _v1 = read_parm_vector(context, PARM0)?;
-    let v2 = read_parm_vector(context, PARM1)?;
-    let _mins = read_parm_vector(context, PARM2)?;
-    let _maxs = read_parm_vector(context, PARM3)?;
-    let _nomonsters = read_parm_float(context, PARM4)?;
-    let _forent = read_parm_edict(context, PARM5)?;
-    super::write_empty_trace(context, v2)
-}
-
-/// `movestep(x, y, z, set_trace)`, `PF_movestep` (H2-4.29): as the mock's `walkmove` judges
-/// (DIFF-7.7), `self` moved by the whole vector and not linked; the int 1 or 0.
-fn h2_movestep(context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-    let self_num = checked_self(context)?;
-    let step = [PARM0, PARM1, PARM2].map(|n| read_parm_float(context, n));
-    let [x, y, z] = step;
-    let step = [x?, y?, z?];
-    let _set_trace = read_parm_float(context, PARM3)?;
-    if !super::can_move(context, self_num)? {
-        return super::write_return_int(context, 0);
-    }
-    let origin = read_field_vector(context, self_num, SysField::Origin)?;
-    let moved = [0, 1, 2].map(|i| {
-        let pick = |v: [f32; 3]| v.get(i).copied().unwrap_or(0.0);
-        pick(origin) + pick(step)
-    });
-    write_field_vector(context, self_num, SysField::Origin, moved)?;
-    super::write_return_int(context, 1)
 }
 
 /// `models/puzzle/<name>.mdl`, the path a puzzle piece's name stands for (H2-4.27).

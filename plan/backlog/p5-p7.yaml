@@ -8487,3 +8487,40 @@ groups:
     verify:
     - cargo nextest run -p qs-nav -p qs-bots -p qs-game -p qs-tests
     - cargo xtask ci
+  - key: L-276
+    title: Keep the mocked map builtins out of the game
+    labels:
+    - L1-vm
+    - area:vm
+    - type:chore
+    size: S
+    reqs:
+    - FND-5
+    - CONV-17
+    summary: |
+      Justin, 2026-12-28, on the names `MockEngine` and `MockBuiltins`: "are you 100% sure they aren't mocks?" and "is qc-builtins the right place for these?". They are part real and part mock, and the crate is the right place. One type holds both parts, so the game carries the mocked answers too.
+
+      What was checked on `main` at 1e2a7c9eb, and how:
+
+      - `MockEngine` holds the state that the builtins read and write. The running game keeps its clock, settings, precache lists, strings and random numbers there and nowhere else (`rg` over `crates/qs-sim/src`). It stays in `qc-builtins`, because the builtins need it and L1 may not depend on `qs-sim` (L4).
+      - Ten builtins in `MockBuiltins` answer as if the map were empty (DIFF-7): `traceline`, `checkclient`, `walkmove`, `droptofloor`, `checkbottom`, `pointcontents`, `aim`, `movetogoal`, and Hexen II's `tracearea` and `movestep`. `qs-sim` answers all ten itself.
+      - vkQuake's `tracebox` hits nothing and its `strftime` always gives 1970. `qs-sim` answers neither. Only its tests run a world under vkQuake's profile: `qs-game` always asks for id's.
+      - No real builtin calls a mocked one (`rg` for each function's name).
+      - The mocked answers have a shipped user: `vm.run`, in `qs-workbench` (L5), calls a function with no map. So they cannot move to a test crate.
+      - The split was tried in a throwaway copy: the 2,122 tests of qc-builtins, qs-sim, qs-differential, qs-workbench, qs-tests and qs-bots passed with none edited, and `cargo xtask differential --fast` found no difference. The move of `strftime` and the rename of `MockEngine` were not tried.
+    depends:
+    - L-275
+    deliverable:
+    - 'crates/qc-builtins/src/engine_state.rs: `EngineState`, which was `MockEngine`: the state the builtins read and write'
+    - 'crates/qc-builtins/src/dispatch.rs: `BaseBuiltins`, the real builtins only; a builtin that needs a map is unimplemented there'
+    - 'crates/qc-builtins/src/dispatch/mock.rs: `MockBuiltins`, `BaseBuiltins` with the answers of an empty map and a clock that stands still, for the tests, the fuzz target and `vm.run`'
+    - 'crates/qs-sim: the server holds `BaseBuiltins`, and its comments no longer call the game''s own state a mock'
+    - 'crates/qc-builtins/README.md: the three types and who uses each'
+    acceptance:
+    - 'A call of each mocked builtin on `BaseBuiltins` is the unimplemented builtin error, held by a test'
+    - 'No existing test''s expectations change'
+    - 'The VM differential finds no difference'
+    verify:
+    - cargo nextest run -p qc-builtins -p qs-sim -p qs-differential -p qs-workbench -p qs-tests
+    - cargo xtask differential --fast
+    - cargo xtask ci

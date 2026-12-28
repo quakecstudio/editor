@@ -18,8 +18,8 @@ use qc_vm::H2_RAND_MAX;
 use qc_vm::convert::{double_to_float, double_to_int, int_to_float};
 use qs_units::{Bounds, Vec3};
 
+use crate::engine_state::LIMIT_MAX_LIGHTSTYLES;
 use crate::math::{AngleTrig, DEGREES_PER_TURN, vectoangles};
-use crate::mock::LIMIT_MAX_LIGHTSTYLES;
 
 /// What `PF_rint` adds before truncating, the double `0.1` (H2-4.2).
 ///

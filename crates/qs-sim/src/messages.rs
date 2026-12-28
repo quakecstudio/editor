@@ -15,7 +15,7 @@
 //! games send differently.
 
 use qc_builtins::FatalError;
-use qc_builtins::mock::{MessageDest, Precache};
+use qc_builtins::engine_state::{MessageDest, Precache};
 use qc_progs::Game;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins as _, ErrorKind, RunError};
@@ -353,10 +353,10 @@ impl ServerCall<'_, '_, '_> {
         appended.map_err(|overflow| self.fatal(&overflow.fatal(len)))
     }
 
-    /// `Cvar_Set (name, value)` through [`MockEngine::cvar_set`] (QW-9.4): whether the setting
+    /// `Cvar_Set (name, value)` through [`EngineState::cvar_set`] (QW-9.4): whether the setting
     /// existed, failing as `SZ_GetSpace` does when a serverinfo change does not fit.
     ///
-    /// [`MockEngine::cvar_set`]: qc_builtins::mock::MockEngine::cvar_set
+    /// [`EngineState::cvar_set`]: qc_builtins::engine_state::EngineState::cvar_set
     pub(crate) fn cvar_set(&mut self, name: &str, value: &str) -> Result<bool, RunError> {
         let before = self.server.builtins.engine().buffers.reliable;
         let set = self.server.builtins.engine_mut().cvar_set(name, value);
@@ -366,11 +366,11 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `SV_SendServerInfoChange (key, value)` through
-    /// [`MockEngine::send_server_info_change`] (QW-15.5), failing as `SZ_GetSpace` does when the
+    /// [`EngineState::send_server_info_change`] (QW-15.5), failing as `SZ_GetSpace` does when the
     /// change does not fit.
     ///
-    /// [`MockEngine::send_server_info_change`]:
-    /// qc_builtins::mock::MockEngine::send_server_info_change
+    /// [`EngineState::send_server_info_change`]:
+    /// qc_builtins::engine_state::EngineState::send_server_info_change
     pub(crate) fn send_server_info_change(
         &mut self,
         key: &[u8],

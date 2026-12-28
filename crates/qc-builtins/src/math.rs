@@ -164,7 +164,7 @@ pub fn vectoangles(v: [f32; 3]) -> [f32; 3] {
 
 /// `random()` from a 15-bit source value (BUILTIN-6.6): `(r & 0x7fff) / (f32)0x7fff`.
 ///
-/// The mock supplies the `rand()` value; `r & 0x7fff` keeps the low 15 bits as id does.
+/// The caller supplies the `rand()` value; `r & 0x7fff` keeps the low 15 bits as id does.
 #[must_use]
 pub fn random(rand_value: u32) -> f32 {
     let masked = rand_value & BUILTIN_RANDOM_MASK;

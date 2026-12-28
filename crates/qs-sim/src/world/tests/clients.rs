@@ -3,7 +3,7 @@
 //! Several client slots: connecting, the messages each client is sent, the commands that
 //! reach other clients, a level change, dropping and the bot builtins (NET-7).
 
-use qc_builtins::mock::EngineProfile;
+use qc_builtins::engine_state::EngineProfile;
 use qc_progs::Progs;
 use qc_types::Slot;
 use qc_vm::convert::float_to_int;

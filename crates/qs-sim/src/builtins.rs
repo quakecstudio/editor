@@ -13,10 +13,10 @@
 //! client are answered here, and the ones that send a message have its bytes written.
 
 use qc_builtins::INLINE_MODEL_PREFIX;
-use qc_builtins::info::InfoTable;
-use qc_builtins::mock::{
+use qc_builtins::engine_state::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, EngineProfile, ModelBounds, Precache,
 };
+use qc_builtins::info::InfoTable;
 use qc_builtins::userinfo::ClientSlot;
 use qc_edict::EdictNumber;
 use qc_progs::{Game, QW_LIMIT_MAX_CLIENTS};
@@ -149,7 +149,7 @@ impl Server {
 
     /// Hexen II's builtins that load a model (H2-10.5), `None` for the others: every one that
     /// precaches, and `setpuzzlemodel`, whose model's bounds are read before it sizes the
-    /// entity. A name the call cannot read is left to the mock to refuse.
+    /// entity. A name the call cannot read is left to `qc-builtins` to refuse.
     fn hexen2_model(
         &mut self,
         number: u32,
@@ -179,7 +179,7 @@ impl Server {
 
     /// The model just precached as model index `index`, `name`: a BSP is loaded for its hulls
     /// and bounds, a sprite for its bounds, and under Hexen II an alias model for its bounds
-    /// (H2-10.5); under the others an alias model has the mock's (WORLD-8.2).
+    /// (H2-10.5); under the others an alias model has the bounds `qc-builtins` gives (WORLD-8.2).
     fn loaded(&mut self, index: usize, name: &str, game: Game) {
         if name.ends_with(".bsp") {
             let Some(bytes) = (self.files)(name) else {
@@ -207,7 +207,7 @@ impl Server {
 
     /// The bounds of the model `name` that is not a BSP: a sprite's (WORLD-8.2), and under
     /// Hexen II an alias model's (H2-10.5); a model whose file is missing or unreadable keeps
-    /// the mock's.
+    /// the bounds `qc-builtins` gives.
     fn load_bounds(&mut self, name: &str, game: Game) {
         let bounds = if name.ends_with(".spr") {
             (self.files)(name)
@@ -239,8 +239,8 @@ impl Server {
     }
 
     /// Hexen II's builtins whose bytes are not Quake's (H2-13.16, H2-13.17), `None` for the
-    /// others: the mock runs each, and its bytes follow when the mock's buffer grew, as
-    /// Quake's do (NET-5.1).
+    /// others: `qc-builtins` runs each and counts its bytes. When the count grew, the bytes are
+    /// written, as Quake's are (NET-5.1).
     fn hexen2_message(
         &mut self,
         number: u32,
@@ -281,14 +281,14 @@ impl Server {
             H2_PARTICLE2 if unreliable => call.hexen2_particles(Particles::Box),
             H2_PARTICLE3 if unreliable => call.hexen2_particles(Particles::Cube),
             H2_PARTICLE4 if unreliable => call.hexen2_particles(Particles::Ball),
-            // These are always written: a full buffer is the mock's error.
+            // These are always written: `qc-builtins` fails when the buffer is full.
             H2_RAIN_GO => call.hexen2_rain(),
             H2_PARTICLEEXPLOSION => call.hexen2_particle_explosion(),
             H2_WHITE_FLASH => call.hexen2_white_flash(),
             H2_ENDEFFECT if after.reliable > before.reliable => call.hexen2_end_effect(),
             AMBIENTSOUND if after.signon > before.signon => call.hexen2_ambientsound(),
             H2_LIGHTSTYLESTATIC => call.hexen2_lightstyle_static(),
-            // A MSG_ONE write is not counted by the mock: mirror it on success.
+            // A MSG_ONE write is not counted by `qc-builtins`: mirror it on success.
             H2_PLAQUE_DRAW => call.hexen2_plaque(),
             H2_STARTEFFECT => return Some(call.hexen2_start_effect()),
             _ => {}
@@ -376,14 +376,14 @@ impl Builtins for Server {
             return self.rerelease_call(number, context);
         }
         // QW-3.9: QuakeWorld's message builtins write to its own buffers and clients, which
-        // Quake's message mirrors do not model: the mock checks and counts them, and what they
+        // Quake's message mirrors do not model: `qc-builtins` checks and counts them, and what they
         // send each client is sized after (QW-13.3, QW-13.4).
         let game = Vm::Builtin(context).machine_view().edicts().layout().game();
         let quake_world = match game {
             Game::QuakeWorld => true,
             Game::Quake | Game::Hexen2 => false,
         };
-        // QW-9.9: a serverinfo setting's change, which the mock counts, is written.
+        // QW-9.9: a serverinfo setting's change, which `qc-builtins` counts, is written.
         if quake_world && number == CVAR_SET {
             let before = self.builtins.engine().buffers.reliable;
             self.builtins.call(number, context)?;
@@ -393,7 +393,7 @@ impl Builtins for Server {
             call.serverinfo_change_quakeworld(&key, &value, before);
             return Ok(());
         }
-        // QW-20.1: the mock reads the parameters; the server keeps the frag.
+        // QW-20.1: `qc-builtins` reads the parameters; the server keeps the frag.
         if quake_world && number == LOGFRAG {
             self.builtins.call(number, context)?;
             return ServerCall::in_builtin(context, self).logfrag();
@@ -428,14 +428,14 @@ impl Builtins for Server {
         if hexen2 && let Some(result) = self.hexen2_model(number, context) {
             return result;
         }
-        // H2-29.3: the mock sets the edict's class; the server's slot takes it and is told.
+        // H2-29.3: `qc-builtins` sets the edict's class; the server's slot takes it and is told.
         if hexen2 && number == H2_SETCLASS {
             self.builtins.call(number, context)?;
             ServerCall::in_builtin(context, self).hexen2_setclass();
             return Ok(());
         }
         match number {
-            // WORLD-8.1: the mock sets the fields; the world links.
+            // WORLD-8.1: `qc-builtins` sets the fields; the world links.
             SETORIGIN | SETSIZE => {
                 self.builtins.call(number, context)?;
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
@@ -483,7 +483,7 @@ impl Builtins for Server {
                 Ok(())
             }
             MAKESTATIC => {
-                // NET-5.1: the static's bytes are read before the mock frees the edict.
+                // NET-5.1: the static's bytes are read before `qc-builtins` frees the edict.
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
                 let mut call = ServerCall::in_builtin(context, self);
                 let bytes = match call.game() {
@@ -507,7 +507,7 @@ impl Builtins for Server {
             }
             PRECACHE_MODEL | PRECACHE_MODEL2 => self.precache_model(number, context),
             // NET-5.1: the bytes of the builtins that write to the client, beside the
-            // mock's counts; a buffer that did not grow had the write dropped or refused.
+            // counts `qc-builtins` keeps; a count that did not grow had the write dropped or refused.
             SOUND => {
                 let before = self.builtins.engine().buffers.unreliable;
                 self.builtins.call(number, context)?;
@@ -560,7 +560,7 @@ impl Builtins for Server {
             WRITE_BYTE..=WRITE_ENTITY => {
                 let before = self.builtins.engine().buffers;
                 self.builtins.call(number, context)?;
-                // A MSG_ONE write is not counted by the mock: mirror it on success.
+                // A MSG_ONE write is not counted by `qc-builtins`: mirror it on success.
                 let to = float_to_int(Vm::Builtin(context).parm_float(PARM0));
                 if to == 1 || self.builtins.engine().buffers != before {
                     ServerCall::in_builtin(context, self).mirror_write(number);

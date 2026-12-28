@@ -13,7 +13,7 @@
 //! The bytes of the builtins that send something, such as `sound` and `WriteByte` (NET-5).
 //! `qc-builtins` checks the call and counts its bytes; a `mirror_` function here then writes them.
 
-use qc_builtins::mock::Precache;
+use qc_builtins::engine_state::Precache;
 use qc_vm::RunError;
 use qc_vm::convert::float_to_int;
 
@@ -179,7 +179,7 @@ impl ServerCall<'_, '_, '_> {
         }
     }
 
-    /// `sound`'s bytes to the unreliable datagram (BUILTIN-12.3), once the mock has
+    /// `sound`'s bytes to the unreliable datagram (BUILTIN-12.3), once `qc-builtins` has
     /// accepted the call.
     pub(crate) fn mirror_sound(&mut self) {
         let ent = self.edict_of(self.vm.parm_raw(PARM0));
@@ -327,7 +327,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `makestatic`'s bytes to the signon buffer (BUILTIN-12.8), read from the edict before
-    /// the mock frees it; none for a static QuakeSpasm does not send (NET-6.5).
+    /// `qc-builtins` frees it; none for a static QuakeSpasm does not send (NET-6.5).
     pub(crate) fn static_bytes(&mut self) -> Result<Vec<u8>, RunError> {
         let ent = self.edict_of(self.vm.parm_raw(PARM0));
         let model = self.string_text(self.entity_raw(ent, "model"));
