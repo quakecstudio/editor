@@ -11,20 +11,20 @@ use crate::areas::{ABOVE_FLOOR, Areas, Location};
 use crate::reachability::proposed::Proposed;
 use crate::reachability::{Reachability, TravelType};
 
-/// How far a player swims up to the surface from a place that it climbs out from.
+/// A player climbs out of the water only from a place at most this far under the surface.
 const SURFACE_DISTANCE: f32 = 64.0;
-/// How far across a rim that a player climbs out over is from the place.
+/// How far the floor past a rim may be from the place that the player climbs out from, across.
 const RIM_DISTANCES: [f32; 4] = [24.0, 40.0, 56.0, 72.0];
-/// The directions in which a rim is sought.
+/// How many directions a rim is looked for in.
 const RIM_DIRECTIONS: u16 = 16;
-/// How far over a player at the surface a rim is looked for from, the lowest at which the player
-/// fits: more than a jump out of the water rises, 31, and a step.
+/// How far over a player at the surface the look for a rim starts. The lowest at which the player
+/// fits is taken. The most is more than a jump out of the water, which rises 31, and a step.
 const RIM_HEIGHTS: [f32; 3] = [20.0, 40.0, 64.0];
-/// How far under a player at the surface the floor past a rim is at most.
+/// How far under a player at the surface the floor past a rim may be.
 const MAX_RIM_DROP: f32 = 24.0;
 
 impl Areas {
-    /// Proposes the moves from each place of the water: to those round it, and out over a rim
+    /// Proposes the moves from each place in the water: to the places round it, and out over a rim
     /// (NAV-2.6).
     pub(crate) fn propose_swims(&self, found: &mut Proposed) {
         for (n, &start) in self.waters().iter().enumerate() {
@@ -50,8 +50,8 @@ impl Areas {
         }
     }
 
-    /// The highest at which a player that swims straight up from `start` still swims, when the
-    /// surface is near.
+    /// The height at which a player that swims straight up from `start` is at the surface. `None`
+    /// when the surface is too far up, or a ceiling comes first.
     fn surface_over(&self, start: Vec3) -> Option<f32> {
         let mut up = 0.0;
         while up <= SURFACE_DISTANCE {
@@ -64,7 +64,7 @@ impl Areas {
         None
     }
 
-    /// Proposes the moves out of the water from `from`, over the rims about it.
+    /// Proposes the climbs out of the water from `from`, over the rims round it.
     fn propose_water_jumps(&self, from: Location, surface: f32, found: &mut Proposed) {
         for way in 0..RIM_DIRECTIONS {
             let turn = f32::from(way) / f32::from(RIM_DIRECTIONS) * core::f32::consts::TAU;

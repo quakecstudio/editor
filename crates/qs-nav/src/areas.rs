@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The areas of a level (NAV-1). Quake III's `bspc` expands each brush by the player's box, builds
-//! a tree of what is left and takes its leaves for areas (`AAS_ExpandMapBrush`, `AAS_CreateAreas`).
-//! A Quake map holds that tree already: the hull its player moves in.
+//! Where a player can be: the level cut into areas, and the floors and points of water in them
+//! (NAV-1).
+//!
+//! Quake III's `bspc` expands each brush by the player's box, builds a tree of what is left and
+//! takes the leaves of that tree for areas (`AAS_ExpandMapBrush`, `AAS_CreateAreas`). A Quake map
+//! holds such a tree already: the hull its player moves in.
 //!
 //! Implements NAV-1.
 
@@ -24,27 +27,26 @@ use crate::areas::water::{Harm, Water};
 const PLAYER_HULL: usize = 1;
 /// `CONTENTS_SOLID`.
 pub(crate) const CONTENTS_SOLID: i32 = -2;
-/// A floor's normal points up by more than this for a player to stand on it (`SV_FlyMove`,
-/// PHYS-7.2).
+/// A player stands on a floor whose normal points up by more than this (`SV_FlyMove`, PHYS-7.2).
 const MIN_FLOOR_NORMAL: f64 = 0.7;
-/// How far from the origin a plane's winding reaches before it is cut: past any map's edge.
+/// How far a plane's winding reaches from the origin before it is cut: past any map's edge.
 const WORLD_EXTENT: f64 = 65_536.0;
-/// How near a plane a corner is taken to be on it, in units.
+/// A corner nearer to a plane than this is taken to be on the plane, in units.
 pub(crate) const PLANE_TOLERANCE: f64 = 0.02;
-/// The corners of the least winding that has an area.
+/// A winding with fewer corners has no area.
 const MIN_CORNERS: usize = 3;
-/// How far down a player that stands on a floor may be above it, as on a step's edge.
+/// How far over a floor a player may be and still stand on it, as at the edge of a step.
 pub(crate) const FLOOR_DEPTH: f32 = 20.0;
-/// How far outside a floor's edge a point is still taken to be over it, in units.
+/// A point no further outside a floor's edge than this is still over the floor, in units.
 pub(crate) const EDGE_TOLERANCE: f64 = 1.0;
-/// How far over a floor a point is, to be in the area over it.
+/// How far over a floor a point is taken, so that the point is in the area over the floor.
 pub(crate) const ABOVE_FLOOR: f32 = 0.05;
-/// How far to the side of an entity's box a player's origin is once the player has run into the
-/// entity by a unit or two: half its own box, less those.
+/// How far to the side of an entity's box the player's origin is once the player has run into the
+/// entity. This is half the player's box, less a unit or two.
 const CONTACT_INSET: f32 = 14.0;
-/// The most squares along a floor.
+/// The most squares along one side of a floor.
 const MAX_FLOOR_SQUARES: u16 = 128;
-/// The most pieces the floors are cut into before the map is refused.
+/// A map whose floors are cut into more pieces than this is refused.
 const MAX_PIECES: usize = 4_000_000;
 
 /// An area of a level: a leaf of the player's hull that is not solid (NAV-1.1).
@@ -52,16 +54,18 @@ const MAX_PIECES: usize = 4_000_000;
 pub struct AreaId(u32);
 
 impl AreaId {
-    /// Its place among the level's areas, from 0.
+    /// The number of the area, from 0.
     #[must_use]
     pub fn index(self) -> usize {
         usize::try_from(self.0).unwrap_or(usize::MAX)
     }
 }
 
-/// A place a player goes between (NAV-1.6): a floor, by its place among [`Areas::floors`], as it
-/// walks straight from any point of one to any other; or, numbered after the floors, a point of the
-/// water ([`Areas::waters`], NAV-1.8).
+/// A place that a player goes between (NAV-1.6). There are two kinds:
+///
+/// - A floor. A player walks straight from any point of a floor to any other. Its number is its
+///   index in [`Areas::floors`].
+/// - A point of the water ([`Areas::waters`], NAV-1.8). These are numbered after the floors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PlaceId(u32);
 
@@ -71,26 +75,26 @@ impl PlaceId {
         u32::try_from(number).ok().map(Self)
     }
 
-    /// Its number, from 0.
+    /// The number of the place, from 0.
     #[must_use]
     pub fn index(self) -> usize {
         usize::try_from(self.0).unwrap_or(usize::MAX)
     }
 }
 
-/// A point of the level, and the place that it is at.
+/// A point of the level, and the place at that point.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Location {
     pub(crate) place: PlaceId,
     pub(crate) point: Vec3,
 }
 
-/// A brush model of the level besides the world, where the map has it (NAV-5.1).
+/// A brush model of the level other than the world, at the position the map gives it (NAV-5.1).
 #[derive(Clone, Debug)]
 pub(crate) struct BrushModel {
-    /// The root of its player's hull.
+    /// The root of the hull that a player moves in.
     root: i32,
-    /// Its floors.
+    /// The floors of the model.
     pub(crate) floors: Vec<Floor>,
 }
 
@@ -99,10 +103,12 @@ pub(crate) struct BrushModel {
 pub enum NavError {
     /// The map has no model or no player's hull.
     NoHull,
-    /// A clipnode names a clipnode or a plane that the map does not have, or one that another
-    /// names.
+    /// One of these is wrong with a clipnode:
+    ///
+    /// - It names a clipnode or a plane that the map does not have.
+    /// - It names a clipnode that another one names too.
     BadNode,
-    /// The floors come to more pieces than a map's do.
+    /// The floors are cut into too many pieces to be a map.
     TooLarge,
 }
 
@@ -125,23 +131,23 @@ enum Side {
     Back,
 }
 
-/// A leaf by the clipnode over it and the side of that it is on; the whole hull is one leaf when it
-/// has no clipnode.
+/// A leaf, named by the clipnode over it and the side of that clipnode it is on. `None` is a hull
+/// with no clipnode, which is one leaf.
 type Leaf = Option<(usize, Side)>;
 
-/// The area that each leaf is, `None` for one that is solid.
+/// Which area each leaf is: `None` for a solid leaf.
 #[derive(Clone, Debug, Default)]
 struct Leaves {
-    /// The leaves under each clipnode, the front one first.
+    /// The two leaves under each clipnode, the front one first.
     under: Vec<[Option<AreaId>; 2]>,
-    /// The leaf that is a whole hull.
+    /// The leaf of a hull with no clipnode.
     whole: Option<AreaId>,
-    /// How many of them are areas.
+    /// How many leaves are areas.
     count: usize,
 }
 
 impl Leaves {
-    /// The leaves of `nodes` clipnodes, none of them an area yet.
+    /// Room for the leaves of `nodes` clipnodes, none of which is an area yet.
     fn of(nodes: usize) -> Self {
         Self {
             under: vec![[None; 2]; nodes],
@@ -179,7 +185,7 @@ impl Leaves {
     }
 }
 
-/// The areas of a level, and the tree that says which one a point is in (NAV-1).
+/// The areas of a level, and the tree that says which area a point is in (NAV-1).
 #[derive(Clone, Debug)]
 pub struct Areas {
     planes: Vec<Plane>,
@@ -187,22 +193,22 @@ pub struct Areas {
     head: i32,
     areas: Leaves,
     floors: Vec<Floor>,
-    /// The brush models that may move, the world's own left out, by their numbers less 1.
+    /// The brush models of the level other than the world. Model `*n` is at index `n - 1`.
     models: Vec<BrushModel>,
-    /// The floors of each area, by its number.
+    /// The floors of each area, by the area's number.
     floors_of: Vec<Vec<PlaceId>>,
     landings: Landings,
     water: Water,
-    /// What a liquid does to a player at each place.
+    /// What a liquid does to a player at each place, by the place's number.
     harms: Vec<Harm>,
 }
 
 impl Areas {
-    /// The areas of the level `bsp` (NAV-1.1).
+    /// Cuts the level `bsp` into areas (NAV-1.1).
     ///
     /// # Errors
     ///
-    /// The [`NavError`] that stopped it.
+    /// The [`NavError`] that says why the level has no areas.
     pub fn of(bsp: &Bsp<'_>) -> Result<Self, NavError> {
         let head = bsp
             .models
@@ -247,7 +253,7 @@ impl Areas {
         self.areas.count
     }
 
-    /// Whether the level has no area: every point is solid.
+    /// Whether the level has no area, because every point is solid.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.areas.count == 0
@@ -259,26 +265,26 @@ impl Areas {
         &self.floors
     }
 
-    /// The floors with the name of each.
+    /// The floors, each with its place.
     pub fn named_floors(&self) -> impl Iterator<Item = (PlaceId, &Floor)> {
         (0..).map(PlaceId).zip(&self.floors)
     }
 
-    /// The floor `id`.
+    /// The floor that is the place `id`, `None` for a place in the water.
     #[must_use]
     pub fn floor(&self, id: PlaceId) -> Option<&Floor> {
         self.floors.get(id.index())
     }
 
-    /// The level's floors and points of water, each with a point that a player is at there.
+    /// Every floor and every point of water, each with one point where a player is at that place.
     pub fn middles(&self) -> impl Iterator<Item = (PlaceId, Vec3)> {
         let floors = self.named_floors();
         let floors = floors.map(|(place, floor)| (place, floor.middle().to_f32()));
         floors.chain(self.named_waters())
     }
 
-    /// The points of a grid of squares with sides of `side` that are on the floor `place`; none for
-    /// one of the water.
+    /// One point on the floor `place` for each square of a grid whose squares have sides of `side`.
+    /// A place in the water has none.
     #[must_use]
     pub fn points_over(&self, place: PlaceId, side: f32) -> Vec<Vec3> {
         let Some(floor) = self.floor(place) else {
@@ -313,19 +319,23 @@ impl Areas {
         self.harms.get(place.index()).copied().unwrap_or_default()
     }
 
-    /// The floor that a player whose origin is at `point` stands on, or is at most a step over;
-    /// `None` in the air and in solid (NAV-1.7). One that swims is at the point of the water
-    /// nearest it (NAV-1.8).
+    /// The place of a player whose origin is at `point`:
+    ///
+    /// - the nearest point of water, when the player swims (NAV-1.8);
+    /// - the floor that the player stands on or is at most a step over (NAV-1.7);
+    /// - `None` in the air and in solid.
     #[must_use]
     pub fn place_at(&self, point: Vec3) -> Option<PlaceId> {
         if self.swims(point) {
-            // In a corner of the water with no point near, it may stand on the bottom.
+            // In a corner of the water no place may be near, but the player may stand on the
+            // bottom.
             if let Some(water) = self.water_at(point) {
                 return Some(water);
             }
         }
         let height = self.floor_under(point, FLOOR_DEPTH)?;
-        // Just over the floor, as a sloped one may have another area over it than `point`'s.
+        // A sloped floor may have another area over it than the one `point` is in, so points just
+        // over the floor are looked up too.
         let near = [
             point,
             point.with_z(height + 1.0),
@@ -341,16 +351,17 @@ impl Areas {
             .map(|(_, id)| id)
     }
 
-    /// The area that a player whose origin is at `point` is in, `None` in solid (NAV-1.2).
+    /// The area of a player whose origin is at `point`, `None` in solid (NAV-1.2).
     #[must_use]
     pub fn at(&self, point: Vec3) -> Option<AreaId> {
         self.leaf_at(self.head, point)
     }
 
-    /// Whether a player that runs from `at` straight at an entity in `bounds` is stopped by the
-    /// entity: the world would let it run on into that. Beside an entity that is flush with a wall
-    /// it is the wall that stops the player, and the game never tells the entity. A step is no wall
-    /// (NAV-6.4).
+    /// Whether the entity in `bounds`, and not the world, stops a player that runs from `at`
+    /// straight at the entity (NAV-6.4).
+    ///
+    /// Beside an entity that is flush with a wall, the wall stops the player and the game never
+    /// tells the entity. A step does not count as a wall.
     pub(crate) fn is_open_into(&self, bounds: Bounds, at: Vec3) -> bool {
         let around = Vec3::new(CONTACT_INSET, CONTACT_INSET, 0.0);
         let into = at.max(bounds.mins() - around).min(bounds.maxs() + around);
@@ -359,19 +370,19 @@ impl Areas {
         points.any(|point| self.at(point).is_some())
     }
 
-    /// The brush model `*model` of the level, `None` for the world and for one it does not have.
+    /// The brush model `*model`, `None` for the world and for a model that the level does not have.
     pub(crate) fn model(&self, model: usize) -> Option<&BrushModel> {
         self.models.get(model.checked_sub(1)?)
     }
 
-    /// Whether a player whose origin is at `point` is in the solid of `shape`, which has its own
-    /// origin at `origin` (NAV-5.1).
+    /// Whether a player whose origin is at `point` is inside `shape`, when the model's origin is at
+    /// `origin` (NAV-5.1).
     pub(crate) fn is_in(&self, shape: &BrushModel, origin: Vec3, point: Vec3) -> bool {
         self.leaf_at(shape.root, point - origin).is_none()
     }
 
-    /// The height at which a player falling from `point` stops on `shape`, as
-    /// [`Areas::floor_under`] has it for the world.
+    /// The height at which a player that falls from `point` stops on `shape`. This is
+    /// [`Areas::floor_under`] for one model instead of the world.
     pub(crate) fn model_floor_under(
         &self,
         shape: &BrushModel,
@@ -383,10 +394,10 @@ impl Areas {
             .map(|height| height + origin.z())
     }
 
-    /// The area under the clipnode `head` that `point` is in, `None` in solid.
+    /// The area that `point` is in, in the tree under the clipnode `head`. `None` in solid.
     fn leaf_at(&self, head: i32, point: Vec3) -> Option<AreaId> {
         let (mut num, mut leaf) = (head, None);
-        // The tree was walked whole when it was cut, so no walk down it comes round again.
+        // `cut_hull` refused a tree that names a clipnode twice, so this walk down ends.
         while let Ok(node) = usize::try_from(num) {
             let (clip, plane) = self.node(node).ok()?;
             let [front, back] = clip.children;
@@ -404,17 +415,17 @@ impl Areas {
         self.areas.get(leaf)
     }
 
-    /// The height at which a player falling from `point` stops, `None` when that is more than
-    /// `most` below or `point` is in solid (NAV-1.4).
+    /// The height at which a player that falls from `point` stops (NAV-1.4). `None` when `point` is
+    /// in solid, or when the player falls more than `most`.
     #[must_use]
     pub fn floor_under(&self, point: Vec3, most: f32) -> Option<f32> {
         self.first_solid_under(self.head, point, most)
     }
 
-    /// The height of the first solid under `point` in the tree of `head`.
+    /// The height of the first solid under `point`, in the tree under the clipnode `head`.
     fn first_solid_under(&self, head: i32, point: Vec3, most: f32) -> Option<f32> {
         self.leaf_at(head, point)?;
-        // The spans of the fall still to look down, the highest last.
+        // The parts of the fall still to look at, the highest last.
         let mut spans = vec![(head, point.z(), point.z() - most)];
         while let Some((num, top, bottom)) = spans.pop() {
             let Ok(node) = usize::try_from(num) else {
@@ -443,7 +454,7 @@ impl Areas {
         None
     }
 
-    /// Where a leap may land on the world's floors.
+    /// The points of the world's floors that a leap may land on.
     pub(crate) const fn landings(&self) -> &Landings {
         &self.landings
     }
@@ -453,7 +464,7 @@ impl Areas {
         &self.water
     }
 
-    /// The same, to fill.
+    /// The water of the level, to fill.
     pub(crate) const fn water_mut(&mut self) -> &mut Water {
         &mut self.water
     }
@@ -467,11 +478,13 @@ impl Areas {
         Ok((clip, *plane))
     }
 
-    /// Finds the leaves of the tree of `head` that are not solid, and then its floors.
+    /// Makes an area of each leaf under the clipnode `head` that is not solid, and gives the floors
+    /// of those areas.
     fn cut_hull(&mut self, head: i32) -> Result<Vec<Floor>, NavError> {
         let mut seen = vec![false; self.nodes.len()];
         let mut floors = Vec::new();
-        // Each clipnode still to look at, with its leaf's name and the cuts over it.
+        // The clipnodes still to look at. Each has its name as a leaf, and the planes that bound
+        // its part of the hull.
         let mut left: Vec<(i32, Leaf, Vec<Cut>)> = vec![(head, None, Vec::new())];
         while let Some((num, leaf, over)) = left.pop() {
             let Ok(node) = usize::try_from(num) else {
@@ -503,8 +516,9 @@ impl Areas {
         Ok(found)
     }
 
-    /// The floors on the plane of `node`, whose part of the hull `over` bounds: where an area is
-    /// over the plane and solid is under it.
+    /// Adds the floors that lie on the plane of `node` to `found`. A floor is where an area is over
+    /// the plane and solid is under the plane. `over` bounds the part of the hull that `node`
+    /// divides.
     fn floors_on(
         &self,
         node: usize,
@@ -539,8 +553,8 @@ impl Areas {
         Ok(())
     }
 
-    /// The leaves under the child `(num, side)` of `node` that `face` lies in, each with its
-    /// contents and its piece of the face.
+    /// Cuts `face` by the tree under one child of `node`. Each piece comes with the leaf that it
+    /// lies in and the contents of that leaf.
     fn leaves_on(
         &self,
         (num, side): (i32, Side),
@@ -572,7 +586,7 @@ impl Areas {
     }
 }
 
-/// A plane that bounds a part of the hull, which is on the side its normal points to.
+/// A plane that bounds a part of the hull. The part is on the side that the normal points to.
 #[derive(Clone, Copy, Debug)]
 struct Cut {
     normal: DVec3,
@@ -587,7 +601,7 @@ impl Cut {
         }
     }
 
-    /// The plane with the part it bounds on `side` of it.
+    /// The same plane, turned so that the part it bounds is on `side`.
     fn facing(self, side: Side) -> Self {
         match side {
             Side::Front => self,
@@ -622,8 +636,8 @@ impl Cut {
         .to_vec()
     }
 
-    /// The part of `face` on the side the plane bounds, `None` when it has no area there. A face on
-    /// the plane itself is on the side it bounds.
+    /// The part of `face` on the side that the plane bounds, `None` when nothing is left. A face
+    /// that lies on the plane is kept whole.
     fn clip(&self, face: &[DVec3]) -> Option<Vec<DVec3>> {
         let offs: Vec<f64> = face
             .iter()

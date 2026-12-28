@@ -14,28 +14,29 @@ use crate::moving::ground::Ground;
 use crate::reachability::Reachability;
 use crate::reachability::proposed::Proposed;
 
-/// What a level is to one that finds its way there: its areas, and the moves that may lead from one
+/// A level as every player in it shares it: its areas, and the moves that may lead from one place
 /// to another.
 #[derive(Clone, Debug)]
 pub struct LevelMap {
-    /// The areas it is cut into.
+    /// The areas of the level.
     pub areas: Areas,
-    /// The moves for a player that first asked, as those of one level mostly move alike.
+    /// The moves for the first player that asked. The players of one level mostly move alike.
     reachabilities: OnceLock<(Motion, Arc<[Reachability]>)>,
 }
 
 impl LevelMap {
-    /// The map of the level `bsp`.
+    /// Works out the map of the level `bsp`.
     ///
     /// # Errors
     ///
-    /// The [`NavError`] that stopped it.
+    /// The [`NavError`] that says why the level has no areas.
     pub fn of(bsp: &Bsp<'_>) -> Result<Self, NavError> {
         Areas::of(bsp).map(Self::from)
     }
 
-    /// The moves of [`Areas::reachabilities`] for a player that the level moves by `motion`, worked
-    /// out once for all that move alike, in the order of the places they start from.
+    /// The moves of [`Areas::reachabilities`] for a player that moves by `motion`. They are worked
+    /// out once for all players that move alike, and are in the order of the places they start
+    /// from.
     #[must_use]
     pub fn reachabilities_for(&self, motion: &Motion) -> Arc<[Reachability]> {
         let of = || Arc::from(self.areas.reachabilities(motion));
@@ -58,8 +59,8 @@ impl From<Areas> for LevelMap {
 }
 
 impl Areas {
-    /// The moves that may lead from each floor to another, for a player that the level moves by
-    /// `motion` (NAV-2), in the order of the places they start from.
+    /// The moves that may lead from one place to another, for a player that moves by `motion`
+    /// (NAV-2). They are in the order of the places they start from.
     #[must_use]
     pub fn reachabilities(&self, motion: &Motion) -> Vec<Reachability> {
         let mut found = Proposed::default();

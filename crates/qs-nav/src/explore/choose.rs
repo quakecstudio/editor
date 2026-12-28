@@ -3,18 +3,19 @@
 //! What a player goes to next (NAV-6.2). It is the first of these that the player knows a way to:
 //!
 //! 1. its goal: the exit, or the place that it was sent to;
-//! 2. what comes first: a key that a door wants, a door that it has the key of, and the top of a
-//!    entity that it has raised (NAV-6.14);
-//! 3. what is new: a place that it has not seen, or an entity that it has not tried;
-//! 4. a place that it has seen and not been to;
-//! 5. an entity that it means to try again, those that it has used least first (NAV-6.15);
-//! 6. where it was when something opened that has shut since (NAV-6.13);
-//! 7. a part of a floor where it has not been (NAV-6.6).
+//! 2. what has priority: a key that a door needs, a door that the player has the key of, and the
+//!    top of an entity that the player has raised (NAV-6.14);
+//! 3. what is new: a place that the player has not seen, or an entity that it has not tried;
+//! 4. a place that the player has seen and not been to;
+//! 5. an entity to try again, those used least first (NAV-6.15);
+//! 6. where the player was when something opened that has shut since (NAV-6.13);
+//! 7. a part of a floor where the player has not been (NAV-6.6).
 //!
-//! It goes through 3 to 7 without what it has set out for lately, and then with that (NAV-6.22).
-//! Before 6 it takes up what did nothing when it tried it, which needs no way anywhere (NAV-6.5).
+//! The player goes through 3 to 7 twice: first without what it has set out for lately, and then
+//! with that (NAV-6.22). Before 6 it tries again what did nothing the first time, which needs no
+//! route (NAV-6.5).
 //!
-//! A new kind of entity to go for is a method of [`Search`], at its place in this list.
+//! A new kind of thing to go to is a new method of [`Search`], at its place in this list.
 //!
 //! Implements NAV-6.2, NAV-6.14, NAV-6.15, NAV-6.22 and NAV-6.23.
 
@@ -32,15 +33,15 @@ use crate::moving::rests::RestHistory;
 use crate::moving::scene::Scene;
 use crate::route::planner::{Choice, Planner, Risk};
 
-/// What a player that looks for something to do leaves out (NAV-6.22).
+/// What a search leaves out (NAV-6.22).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Exclude {
-    /// What it has set out for lately.
+    /// What the player has set out for lately.
     AvoidedGoals,
     Nothing,
 }
 
-/// A player's search for what to go to next from where it is.
+/// A search for what a player goes to next, from where it is.
 #[derive(Clone, Copy)]
 struct Search<'a> {
     memory: &'a Memory,
@@ -48,13 +49,14 @@ struct Search<'a> {
     scene: &'a Scene<'a>,
     here: Location,
     goal: Goal,
-    /// What it goes into on the way to what it looks for.
+    /// What the player is ready to go into on the way.
     risk: Risk,
     exclude: Exclude,
 }
 
 impl Memory {
-    /// The first move of the way to `goal`, or else to what may show the way there (NAV-6.2).
+    /// The first move of the way to `goal`. When the player knows no way there, the first move of
+    /// the way to what may show one (NAV-6.2).
     pub(crate) fn choose(
         &self,
         planner: &Planner,
@@ -68,7 +70,8 @@ impl Memory {
             scene,
             here,
             goal,
-            // It looks for a way to a place only where it can come back from.
+            // A player that was sent to a place, or that only explores, stays where it can come
+            // back from.
             risk: match goal {
                 Goal::Exit | Goal::ExploreEverything => Risk::NoReturn,
                 Goal::Place(_) | Goal::Explore => Risk::Return,
@@ -87,9 +90,14 @@ impl Memory {
             .unwrap_or(Choice::NoRoute)
     }
 
-    /// What the player at `at` wants on its way to `goal` that it can use from `here`: an exit
-    /// before anything else, then what comes first, then what is new, then what it has used least,
-    /// then the nearest.
+    /// The entity that the player at `at` uses next, of those that it can use from the place
+    /// `here`. These come first, in order:
+    ///
+    /// 1. an exit;
+    /// 2. an entity with priority;
+    /// 3. a new one;
+    /// 4. the one used least;
+    /// 5. the nearest.
     pub(crate) fn best_entity_at(
         &self,
         here: PlaceId,
@@ -125,8 +133,9 @@ impl Memory {
             .map(|(&edict, entity)| (edict, entity))
     }
 
-    /// Whether a player on its way to `goal` walks over the parts of the floors where it has not
-    /// been, once nothing else is left (NAV-6.6). One that waits for what has set off does not.
+    /// Whether a player with the goal `goal` runs over the parts of floors where it has not been,
+    /// once nothing else is left (NAV-6.6). A player that was sent to a place does not while
+    /// something that has set off may open a way.
     pub(crate) fn explores_floors(&self, goal: Goal, now: f64) -> bool {
         match goal {
             _ if self.activations.return_point().is_some() => true,
@@ -136,8 +145,8 @@ impl Memory {
         }
     }
 
-    /// The tops of the entities that the player has moved by what it used, where they stand now or
-    /// come to but not where they were first, and not where it has stood already (NAV-6.14).
+    /// The places on top of entities that the player has raised by what it used (NAV-6.14). Left
+    /// out are an entity's first rest, and places where the player has stood already.
     fn raised_platforms(&self, scene: &Scene<'_>) -> BTreeSet<PlaceId> {
         let now = scene.world.time();
         let rests = scene.entities.rests.iter();
@@ -180,13 +189,13 @@ impl Search<'_> {
         self.priority_route_to(Risk::NoReturn, is_end)
     }
 
-    /// 2. What comes before all else that it looks for (NAV-6.14).
+    /// 2. What has priority over all else that the player looks for (NAV-6.14).
     fn priority_entity(&self) -> Option<Choice> {
         let known_entities = &self.memory.entities;
         let mut first = known_entities.places_to_use(|entity| {
             entity.is_wanted(self.goal) && known_entities.has_priority(entity)
         });
-        // A key in a pit that it was trapped in waits until the rest is tried (NAV-6.23).
+        // A key in a pit that the player was trapped in waits until the rest is tried (NAV-6.23).
         first.retain(|&place| !self.planner.leads_into_a_trap(self.here.place, place));
         if first.contains(&self.here.place) {
             return Some(Choice::Arrived);
@@ -200,8 +209,8 @@ impl Search<'_> {
         })
     }
 
-    /// 3 to 7. What may show the way to the goal, but what it leaves out. `None` when it knows
-    /// nothing more of the kind, and [`Choice::NoRoute`] when it is to take up what did nothing.
+    /// 3 to 7. What may show the way to the goal. [`Choice::NoRoute`] when the player has something
+    /// to try again that needs no route. `None` when nothing is left.
     fn exploration_choice(&self) -> Option<Choice> {
         let choice = self
             .nearest_unknown()
@@ -221,7 +230,7 @@ impl Search<'_> {
             .or_else(|| self.unexplored_floor())
     }
 
-    /// 3. The nearest of the places that it has not seen and the entities that it has not tried.
+    /// 3. The nearest place that the player has not seen, or entity that it has not tried.
     fn nearest_unknown(&self) -> Option<Choice> {
         let known_entities = &self.memory.entities;
         let is_new = |entity: &KnownEntity| entity.is_wanted(self.goal) && entity.is_new();
@@ -236,7 +245,7 @@ impl Search<'_> {
         self.route_to(|place| !self.memory.seen.has_seen(place) || new.contains(&place))
     }
 
-    /// 4. A place of the world that it has seen and not been to.
+    /// 4. A place of the world that the player has seen and not been to.
     fn nearest_unvisited(&self) -> Option<Choice> {
         if !matches!(self.goal, Goal::Exit | Goal::ExploreEverything) {
             return None;
@@ -249,7 +258,7 @@ impl Search<'_> {
         })
     }
 
-    /// 5. An entity that it means to try again. Each has its turn, however near another is
+    /// 5. An entity to try again. The one used least comes first, however near another is
     ///    (NAV-6.15).
     fn entity_to_retry(&self) -> Option<Choice> {
         let known_entities = &self.memory.entities;
@@ -270,7 +279,8 @@ impl Search<'_> {
         })
     }
 
-    /// 6. Where it was when something opened that has shut in its way since (NAV-6.13).
+    /// 6. Where the player was when something opened that has shut since and is in its way
+    ///    (NAV-6.13).
     fn unexplained_start_point(&self) -> Option<Choice> {
         let (back, _) = self.memory.activations.return_point()?;
         if back == self.here.place {
@@ -279,8 +289,7 @@ impl Search<'_> {
         self.route_to(|place| place == back)
     }
 
-    /// 7. A part of a floor where it has not been, of the one that it is on before another's
-    ///    (NAV-6.6).
+    /// 7. A part of a floor where the player has not been, on its own floor first (NAV-6.6).
     fn unexplored_floor(&self) -> Option<Choice> {
         let seen = &self.memory.seen;
         if seen.has_unexplored_points(self.here.place) {
@@ -293,14 +302,14 @@ impl Search<'_> {
         self.scene.world.time()
     }
 
-    /// Whether it leaves `entity` alone, as it does with what it has set out for lately.
+    /// Whether this search leaves `entity` out, because the player has set out for it lately.
     fn is_excluded(&self, entity: &KnownEntity) -> bool {
         let avoids = |place| self.planner.goals.avoids(place, self.now());
         self.exclude == Exclude::AvoidedGoals
             && entity.is_avoided(self.memory.entities.weapon_range, avoids)
     }
 
-    /// The way to a place that `is_wanted` and that it does not leave out.
+    /// The route to a place for which `is_wanted` is true, and that this search does not leave out.
     fn route_to(&self, is_wanted: impl Fn(PlaceId) -> bool) -> Option<Choice> {
         let is_goal = |there: Location| {
             is_wanted(there.place)
@@ -314,7 +323,8 @@ impl Search<'_> {
             .map(Choice::Follow)
     }
 
-    /// The way to a place that `is_wanted` before all that it has set out for.
+    /// The route to a place for which `is_wanted` is true. It has priority, so the player keeps the
+    /// goal that it had set out for.
     fn priority_route_to(
         &self,
         risk: Risk,

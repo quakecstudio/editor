@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The moves on to an entity that moves, off it and by riding on it (NAV-5.4, NAV-5.8 to NAV-5.12).
+//! The moves on to a moving entity, off it, and by riding on it (NAV-5.4, NAV-5.8 to NAV-5.12).
 //!
 //! Implements NAV-5.4, NAV-5.8, NAV-5.10, NAV-5.11 and NAV-5.12.
 
@@ -14,14 +14,16 @@ use crate::moving::scene::{PATH_POINT_SPACING, Scene};
 use crate::reachability::proposed::Proposed;
 use crate::reachability::{Reachability, TravelType};
 
-/// How far across from an entity a floor has a corner that may have an edge as near as that.
+/// A floor with no corner this near to an entity, across, is taken to have no edge near the entity
+/// either.
 const MAX_EDGE_DISTANCE: f64 = 1500.0;
-/// How far before its edge, in units, a player jumps off an entity that may be on its way out from
-/// under it: as far as a running jump goes with a player's box still on the edge at each end.
+/// How far before the edge of an entity a player may jump off, in units. The entity may be on its
+/// way out from under the player. A running jump goes this far with the player's box on the edge at
+/// each end.
 const JUMP_OFF_DISTANCE: f32 = 224.0;
 
 impl MovingEntities {
-    /// The moves that come of what the player has just `seen` (NAV-5.4).
+    /// The moves that follow from what the player has just `seen` (NAV-5.4).
     pub(crate) fn new_reachabilities(
         &self,
         areas: &Areas,
@@ -43,8 +45,8 @@ impl MovingEntities {
 }
 
 impl Rest {
-    /// Proposes the moves on to the entity at this rest and off it, as the world's are proposed,
-    /// and the rides between this rest and those of the same entity that the player saw `before`.
+    /// Proposes the moves on to the entity at this rest and off it, and the rides between this rest
+    /// and those of the same entity among `before`, the rests that the player saw earlier.
     fn propose(&self, areas: &Areas, motion: &Motion, before: &[Self], found: &mut Proposed) {
         let alone = Ground::new(areas, vec![self]);
         let mut by = Proposed::default();
@@ -73,9 +75,11 @@ impl Rest {
         }
     }
 
-    /// Where a player gets on it as it goes from this rest, at which no player stands on it, to
-    /// `to`: the first point of the way of each floor where one is at a place, each with where it
-    /// gets off (NAV-5.10).
+    /// How a player gets on an entity that goes from this rest to `to`, where no player can stand
+    /// on it at this rest (NAV-5.10).
+    ///
+    /// For each floor of the entity, the first point is taken along its path where a player on the
+    /// floor is at a place. Each is given with the point where the player gets off.
     fn boarding_points<'a>(
         &'a self,
         areas: &'a Areas,
@@ -101,7 +105,7 @@ impl Rest {
 }
 
 impl Ground<'_> {
-    /// Proposes the moves from `rest` to the world, out over the edges of its floors.
+    /// Proposes the moves off `rest`, out over the edges of its floors, to the world.
     pub(crate) fn propose_departures(&self, rest: &Rest, motion: &Motion, found: &mut Proposed) {
         for (id, floor) in rest.places() {
             for edge in self.areas.edges_of(floor) {
@@ -111,8 +115,8 @@ impl Ground<'_> {
         }
     }
 
-    /// Proposes the moves between the world and `rest`, out over the edges of its floors and of the
-    /// world's floors near it.
+    /// Proposes the moves between the world and `rest`. They go out over the edges of the floors of
+    /// `rest`, and of the world's floors near it.
     pub(crate) fn propose_world_connections(
         &self,
         rest: &Rest,
@@ -146,9 +150,8 @@ impl Ground<'_> {
         }
     }
 
-    /// Proposes, for each walk off `rest` straight on to another floor, a jump that begins well
-    /// before the edge, as the entity may be on its way out from under the player by then
-    /// (NAV-5.11).
+    /// For each of `walks` that leads off `rest` to another floor, proposes a jump that begins well
+    /// before the edge. By then the entity may be on its way out from under the player (NAV-5.11).
     pub(crate) fn propose_jumps_off(
         &self,
         rest: &Rest,
@@ -172,7 +175,7 @@ impl Ground<'_> {
         }
     }
 
-    /// Proposes the moves from each of `one` and `two` to the other.
+    /// Proposes the moves between the rests of two entities, both ways.
     pub(crate) fn propose_between_rests(
         &self,
         one: &Rest,
@@ -208,8 +211,8 @@ impl Ground<'_> {
 }
 
 impl Scene<'_> {
-    /// The moves off the entity `edict` from where it is now, though it moves, to the world, the
-    /// shortest first (NAV-5.8). They start from a place that is no other's.
+    /// The moves off the entity `edict` to the world, from where the entity is now even if it moves
+    /// (NAV-5.8). The shortest come first. They start from a place that nothing else uses.
     pub(crate) fn departures_now(&self, edict: EdictNumber, motion: &Motion) -> Vec<Reachability> {
         let entities = self.world.entities();
         let entity = entities.iter().find(|entity| entity.number == edict);

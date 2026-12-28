@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Finding out where a move leads that sends the player elsewhere, as a teleporter does: a
-//! prediction of it ends in the place (NAV-4.5, NAV-6.7, NAV-6.10).
+//! Finding out where a move leads that sends the player elsewhere, as a teleporter does. A
+//! prediction shows it (NAV-4.5, NAV-6.7, NAV-6.10).
 //!
 //! Implements NAV-4.5.
 
@@ -14,7 +14,7 @@ use crate::reachability::{Landing, Reachability};
 use crate::route::journey::{ExitPolicy, Journey, NextTravel};
 use crate::route::known_reachabilities::ReachabilityId;
 
-/// A move that a prediction has found to lead to another place than it was to.
+/// A move that a prediction has shown to lead somewhere else than was thought.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct FoundReachability {
     id: ReachabilityId,
@@ -22,35 +22,36 @@ pub(super) struct FoundReachability {
     destination: Destination,
 }
 
-/// What a player found out of where a move leads.
+/// What a player has found out about where a move leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Destination {
-    /// To another place, or to none that it knows, as in the midst of a pool.
+    /// The move leads to another place. `Nowhere` is no place that the player knows, as in the
+    /// middle of a pool.
     OtherPlace,
     Nowhere,
-    /// To where the player knew it to lead.
+    /// The move leads where the player thought.
     KnownPlace,
-    /// To a place that it wants to go to, and knew no way to.
+    /// The move leads to a place that the player wants to go to and knew no way to.
     WantedPlace,
-    /// Out of the level, and the player means to leave it.
+    /// The move ends the level, and the player may leave the level.
     Exit,
 }
 
 impl Journey {
-    /// Begins to try `made`, a move from the player's place that leads no one knows where, to find
-    /// out (NAV-4.5).
+    /// Begins to try `reach`, a move from where the player is that leads nobody knows where, to
+    /// find out where (NAV-4.5).
     pub(crate) fn begin_probe(&mut self, level: &Level<'_>, reach: Reachability) {
         let id = self.planner.reachabilities.add(reach);
         let attempt = TravelState::from_floor(reach);
         self.begin_prediction(level, Some(id), attempt);
     }
 
-    /// Does not make the move that it has tried last.
+    /// Forgets the move that the player has just tried, so that the player does not make it.
     pub(crate) fn drop_prediction(&mut self) {
         self.next = None;
     }
 
-    /// The move under way, when it leads where something sends the player.
+    /// The move that the player is making, when that is one that sends the player elsewhere.
     pub(crate) fn teleporting_reachability(&self) -> Option<&Reachability> {
         let reach = self
             .planner
@@ -59,8 +60,8 @@ impl Journey {
         (reach.landing == Landing::Elsewhere).then_some(reach)
     }
 
-    /// Goes where `entered` was found to lead, by the move that the player learnt then (NAV-6.7);
-    /// false when it has not found that out from there.
+    /// Begins the move that the player learnt when it found out where `entered` leads (NAV-6.7).
+    /// False when it has not found that out from here.
     pub(crate) fn use_known_destination(
         &mut self,
         level: &Level<'_>,
@@ -82,8 +83,9 @@ impl Journey {
         self.next.is_some()
     }
 
-    /// Goes on finding out where that move leads: `None` until it is over, and then whether it
-    /// leads to another place. The player goes in at once where it leads to one that `is_wanted`.
+    /// Goes on with the prediction that [`Journey::begin_probe`] began. `None` while it runs, and
+    /// then where the move leads. When it leads to a place for which `is_wanted` is true, the
+    /// player makes the move at once.
     pub(crate) fn continue_probe(
         &mut self,
         level: &Level<'_>,
@@ -115,11 +117,11 @@ impl Journey {
                 | PredictionResult::NotPlaced => None,
             }
         });
-        // The prediction stays, for the player to set out by.
+        // The prediction is kept, because the player sets out by it.
         if found.is_some() {
             return found;
         }
-        // What it has seen on the way is no way that this leads.
+        // The player did not get to where the move was thought to lead.
         let Some(NextTravel {
             id: Some(id),
             mut prediction,
@@ -144,8 +146,8 @@ impl Journey {
         Some(found.destination)
     }
 
-    /// Learns where the move `id` leads when its prediction ended in another place than it was to:
-    /// up on a lift that the player did not know, or past a teleporter (NAV-4.5). Gives the move
+    /// Notes where the move `id` leads, when its prediction ended somewhere else than was thought:
+    /// up a lift that the player did not know, or past a teleporter (NAV-4.5). Gives the move to
     /// there.
     pub(super) fn note_destination(
         &mut self,

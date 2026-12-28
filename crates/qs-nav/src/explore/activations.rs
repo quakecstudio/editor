@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What sets each entity that moves off, as far as a player has found out (NAV-6.13): it used
-//! something, and then a door opened. So when a door that has shut again stops it, it knows what to
-//! use again.
+//! Which entity sets which other in motion, as far as a player has found out (NAV-6.13). The player
+//! learns it when it uses something and then a door opens. When that door has shut again and stops
+//! the player, the player knows what to use.
 //!
 //! Implements NAV-6.13 and NAV-6.17.
 
@@ -19,32 +19,33 @@ use crate::motion::player::Player;
 use crate::moving::scene::Obstruction;
 use crate::route::journey::Journey;
 
-/// How long, in seconds, after a player has used an entity another that sets off is moved by it: a
-/// button does what it does once it is in, and what it fires may have a `delay`, in id's levels
-/// mostly of 1 to 3.
+/// An entity that sets off within this many seconds after the player has used another is taken to
+/// be moved by that one. A button acts only once it is all the way in, and what it fires may have a
+/// `delay`. In id's levels that is mostly 1 to 3.
 const ACTIVATION_DELAY: f64 = 3.5;
-/// How long an entity has to have stood to set off anew, in seconds: one that something in its way
-/// turns back again and again goes on moving.
+/// An entity that stood still for less than this goes on with the same motion, in seconds.
+/// Something in the way may turn a door back again and again.
 const MIN_REST_TIME: f64 = 0.5;
-/// How often in a row a player uses an entity to no end before it is not what moves another: a
-/// button may still be in the first time.
+/// An entity that the player has used this many times in a row, and that moved nothing, is no
+/// longer an activator. After the first time a button may still have been in.
 const MAX_FAILED_USES: u8 = 2;
-/// How often a player uses an entity again because another has undone what it did: id's `e1m7` asks
-/// for its buttons three times.
+/// The player uses an entity again at most this often because another has undone what it did. id's
+/// `e1m7` needs its buttons three times.
 const MAX_TIMES_UNDONE: u8 = 3;
-/// How long after an entity set off a player waits for it to open a way, in seconds.
+/// How long a player waits for an entity that has set off to open a way, in seconds.
 pub(crate) const OPENING_WAIT: f64 = 10.0;
-/// How much further on than where a player was as an entity set off it goes to set that off again:
-/// its width, as it had only come to the edge of what it touched.
+/// The player may have run over a trigger when an entity set off. To touch the trigger again it
+/// goes this much further than where it was: its own width, as it had only come to the trigger's
+/// edge.
 const TRIGGER_DEPTH: f32 = 32.0;
-/// How long, in seconds, an entity stays at most where another has moved it before it goes back by
-/// itself.
+/// An entity that another has moved stays there for at most this long before it goes back by
+/// itself, in seconds.
 const MAX_OPEN_DURATION: f64 = 30.0;
-/// How far an entity is from where it was at rest first when it sets off for there: more than it
-/// goes in a frame.
+/// An entity that sets off from further than this from its first rest is on its way back there.
+/// This is more than an entity moves in a frame.
 const RETURN_DISTANCE: f32 = 16.0;
 
-/// One use of an entity by the player, from when until when.
+/// One use of an entity by the player, with when it began and ended.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EntityUse {
     pub(crate) entity: EdictNumber,
@@ -53,26 +54,27 @@ pub(crate) struct EntityUse {
     pub(crate) end_time: f64,
 }
 
-/// When an entity that moves last did so.
+/// The latest times at which an entity moved.
 #[derive(Clone, Copy, Debug)]
 struct MotionTimes {
-    /// When it set off last, and the time before.
+    /// When the entity last set off, and the time before that.
     last_start: f64,
     previous_start: Option<f64>,
-    /// When it last began to move, though it had hardly stopped.
+    /// When the entity last began to move, even if it had hardly stopped before.
     last_motion: f64,
-    /// When it last went back by itself to where it was first.
+    /// When the entity last set off for its first rest by itself.
     last_return: Option<f64>,
 }
 
 impl MotionTimes {
-    /// Whether the entity, which begins to move at `now`, had hardly stopped and so has not set off
-    /// again.
+    /// Notes that the entity begins to move at `now`. True when it had hardly stopped, so it has
+    /// not set off anew.
     fn continues_motion(&mut self, now: f64) -> bool {
         now - std::mem::replace(&mut self.last_motion, now) < MIN_REST_TIME
     }
 
-    /// The first of them that is not before `began` and that something else may have set off.
+    /// The first of the two starts that is not before `began`, and that is no return to the first
+    /// rest.
     fn first_start_since(self, began: f64) -> Option<f64> {
         self.previous_start
             .into_iter()
@@ -81,22 +83,21 @@ impl MotionTimes {
     }
 }
 
-/// An entity that is taken to move another when the player uses it (NAV-6.13), as a button that
-/// opens a door.
+/// An entity that moves another when the player uses it (NAV-6.13), as a button that opens a door.
 #[derive(Clone, Copy, Debug)]
 struct Activator {
     last_use: EntityUse,
     /// When it last moved the other.
     activated_time: f64,
-    /// How often in a row the player has used it since and the other has not moved.
+    /// How often in a row the player has used it since then without moving the other.
     failed_uses: u8,
-    /// How often a third has undone what it did.
+    /// How often a third entity has undone what this one did.
     times_undone: u8,
 }
 
 impl Activator {
-    /// Whether it is still taken to move the entity that set off last at `set_off`, now that the
-    /// player has used `over`.
+    /// Whether this is still taken to move the other entity, now that the player has used `over`.
+    /// The other last set off at `set_off`.
     fn still_activates(&mut self, over: &EntityUse, set_off: Option<f64>) -> bool {
         if self.last_use.entity == over.entity {
             let has_moved_it = set_off.is_some_and(|at| at >= over.start_time);
@@ -109,22 +110,27 @@ impl Activator {
         self.failed_uses < MAX_FAILED_USES
     }
 
-    /// Whether the entity that set off last at `set_off` stands where this has moved it, and may go
-    /// back from there by itself.
+    /// Whether the other entity still stands where this one moved it, and may go back by itself
+    /// soon. The other last set off at `set_off`.
     fn holds_in_place(&self, set_off: Option<f64>, now: f64) -> bool {
         now - self.activated_time < MAX_OPEN_DURATION
             && set_off.is_some_and(|at| at <= self.activated_time)
     }
 }
 
-/// The [`Activator`]s of one entity, by their edicts (NAV-6.13).
+/// Everything that moves one entity (NAV-6.13).
 #[derive(Clone, Debug, Default)]
 struct Activators(BTreeMap<EdictNumber, Activator>);
 
 impl Activators {
-    /// Notes that `used` has moved the entity, which set off at `at`. Gives the one that had moved
-    /// it last when that is another, as `used` has undone what that did, and has not done so too
-    /// often. What is neither pressed nor shot moves the entity only when nothing else is known to.
+    /// Notes that `used` has moved the entity, which set off at `at`.
+    ///
+    /// Gives the activator that moved the entity the time before, when that is another. `used` has
+    /// undone what that one did, so the player may have to use it again. `None` when this has
+    /// happened too often.
+    ///
+    /// A player may be on a lift or in a teleporter by chance when something moves. So only what
+    /// the player pushes or shoots counts, unless nothing else is known to move the entity.
     fn note_activated(&mut self, used: EntityUse, at: f64) -> Option<EdictNumber> {
         let is_by_chance = !matches!(used.action, Action::Push | Action::Shoot);
         if is_by_chance && self.0.keys().any(|&known| known != used.entity) {
@@ -157,60 +163,60 @@ impl Activators {
         by.is_some_and(|by| by.activated_time >= used.start_time)
     }
 
-    /// Whether any is still taken to move the entity that set off last at `set_off`, now that the
-    /// player has used `over`. Those that are not are left out.
+    /// Forgets the activators that no longer move the entity, now that the player has used `over`.
+    /// False when none is left. The entity last set off at `set_off`.
     fn any_still_activates(&mut self, over: &EntityUse, set_off: Option<f64>) -> bool {
         self.0.retain(|_, by| by.still_activates(over, set_off));
         !self.0.is_empty()
     }
 }
 
-/// An entity set off though the player had used nothing, as when it ran over a trigger that no one
-/// sees: where it was then, and when it last meant to go back there.
+/// Where the player was when an entity set off although the player had used nothing. The player may
+/// have run over a trigger that nobody sees. `retry_time` is when the player last meant to go back
+/// there.
 #[derive(Clone, Copy, Debug)]
 struct UnexplainedStart {
     player_position: Vec3,
     retry_time: f64,
 }
 
-/// What a player has found out about which entity moves which, by their edicts.
+/// What a player has found out about which entity moves which.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Activations {
-    /// The player's last use of an entity.
+    /// The last entity that the player used.
     last_use: Option<EntityUse>,
     /// What moves each entity.
     activators: BTreeMap<EdictNumber, Activators>,
     /// The entities that moved when the player last looked.
     moving: BTreeSet<EdictNumber>,
-    /// When each entity that has moved did so.
+    /// When each entity last moved.
     motion_times: BTreeMap<EdictNumber, MotionTimes>,
-    /// How long, in seconds, each entity is away that goes back by itself to where it was first,
-    /// as a door does that shuts after a while.
+    /// How long each entity stays away from its first rest before it goes back by itself, in
+    /// seconds. A door that shuts after a while does this.
     open_durations: BTreeMap<EdictNumber, f64>,
-    /// The entities that set off though the player had used nothing.
+    /// The entities that set off although the player had used nothing.
     unexplained: BTreeMap<EdictNumber, UnexplainedStart>,
-    /// Where the player goes back to now, to set off again what has come back into its way.
+    /// Where the player goes to set off again something that is back in its way.
     return_to: Option<(PlaceId, Vec3)>,
 }
 
 impl Activations {
-    /// Where the player goes back to, to set off again what has come back into its way.
+    /// Where the player goes to set off again something that is back in its way.
     pub(crate) const fn return_point(&self) -> Option<(PlaceId, Vec3)> {
         self.return_to
     }
 
-    /// The player has been at `at`, or has tried to come there.
+    /// Notes that the player has been at `at`, or could not get there.
     pub(crate) fn note_visited(&mut self, at: Vec3) {
         self.return_to.take_if(|&mut (_, back)| back == at);
     }
 
-    /// The player uses an entity, or has.
+    /// Notes the use of an entity, while it goes on or when it is over.
     pub(crate) const fn note_use(&mut self, used: EntityUse) {
         self.last_use = Some(used);
     }
 
-    /// Whether `entity` stands where something that the player used has moved it, other than itself
-    /// (NAV-6.14).
+    /// Whether `entity` stands where another entity that the player used has moved it (NAV-6.14).
     pub(crate) fn was_activated_by_player(&self, entity: EdictNumber, now: f64) -> bool {
         let set_off = self
             .motion_times
@@ -222,13 +228,14 @@ impl Activations {
         })
     }
 
-    /// Whether one of the entities that move has set off since `when`.
+    /// Whether any entity has set off since `when`.
     pub(crate) fn any_started_since(&self, when: f64) -> bool {
         self.motion_times.values().any(|at| at.last_start >= when)
     }
 
-    /// Notes what the entity that the player used last sets off, and has it use an entity again
-    /// when what that moves has stopped it since, as a door that has shut again (NAV-6.13).
+    /// Looks which entities have set off, and notes what moved them. When an entity has come back
+    /// into the player's way, as a door that has shut again, this has the player use its activator
+    /// again (NAV-6.13).
     pub(crate) fn note(
         &mut self,
         level: &Level<'_>,
@@ -251,7 +258,7 @@ impl Activations {
             .last_use
             .take_if(|used| now - used.end_time > ACTIVATION_DELAY)
         {
-            // What it did not set off this time was set off by something else before.
+            // An entity that did not set off this time was moved by something else the time before.
             let set_off = &self.motion_times;
             self.activators.retain(|entity, by| {
                 by.any_still_activates(&over, set_off.get(entity).map(|at| at.last_start))
@@ -263,7 +270,7 @@ impl Activations {
         self.reopen_blocking(level, journey, known_entities);
     }
 
-    /// The entity `entity` sets off now.
+    /// Notes that `entity` sets off now.
     fn note_started(
         &mut self,
         entity: EdictNumber,
@@ -273,7 +280,7 @@ impl Activations {
         known_entities: &mut KnownEntities,
     ) {
         let now = level.world.time();
-        // What it kept the player from may be open for a while now.
+        // What the entity kept the player from may be open for a while now.
         journey.planner.avoided.note_entity_started(entity, now);
         let before = self
             .motion_times
@@ -287,7 +294,7 @@ impl Activations {
             last_return: went_home.or_else(|| self.motion_times.get(&entity)?.last_return),
         };
         self.motion_times.insert(entity, set_off);
-        // One that goes back by itself says nothing of what set it off.
+        // An entity that goes back by itself says nothing about what set it off.
         let goes_back = before.is_some_and(|before| now - before < OPENING_WAIT);
         if self.last_use.is_none() && !goes_back {
             let (way, _) = me.velocity.with_z(0.0).normalize();
@@ -310,19 +317,19 @@ impl Activations {
         {
             let is_first = before.is_none() && !pressed.has_worked;
             match pressed.use_state {
-                // What the player tried in vain has opened for the first time: it goes to see
-                // (NAV-6.17).
+                // The player tried this in vain, and now it moves for the first time. The player
+                // goes to see (NAV-6.17).
                 UseState::Tried | UseState::Retry if is_first => {
                     pressed.use_state = UseState::MovedSince
                 }
-                // It opens without being pressed (NAV-6.3).
+                // It opens without being pressed, so the player need not press it (NAV-6.3).
                 UseState::Untried | UseState::Retry => pressed.use_state = UseState::Tried,
                 UseState::Tried | UseState::MovedSince => {}
             }
         }
     }
 
-    /// What has set off since the player began to use what it has `used` last was moved by that.
+    /// Notes that the entities that set off since the player began to use `used` were moved by it.
     fn note_activator(
         &mut self,
         used: EntityUse,
@@ -352,8 +359,9 @@ impl Activations {
         }
     }
 
-    /// Has the player use again what moves each entity that stopped it since: for one that it moved
-    /// itself the entity that it used then, and for another the place where it was then.
+    /// For each entity that stopped the player and is still in the way, has the player do again
+    /// what moved it. That is to use its activator, or to go back to where the player was when the
+    /// entity set off by an unseen trigger.
     fn reopen_blocking(
         &mut self,
         level: &Level<'_>,
@@ -371,7 +379,8 @@ impl Activations {
                 continue;
             }
             let Some(moves_it) = self.activators.get(&stopper) else {
-                // It goes back to where it was when that opened.
+                // Nothing that the player used is known to move it, so the player goes back to
+                // where it was.
                 if let Some(from) = self.unexplained.get_mut(&stopper)
                     && from.retry_time < stop.time
                     && let Some(place) = scene.place_at(from.player_position)
@@ -382,7 +391,8 @@ impl Activations {
                 continue;
             };
             let set_off = self.motion_times.get(&stopper).map(|at| at.last_start);
-            // To use that again would only have it stand in the way again.
+            // An activator that holds the entity in the way is left alone: to use it again changes
+            // nothing.
             let others = moves_it.0.values();
             for by in others.filter(|by| !by.holds_in_place(set_off, now)) {
                 let opener = by.last_use;
@@ -392,7 +402,7 @@ impl Activations {
                 if entity.last_used_time > stop.time {
                     continue;
                 }
-                // The game makes one door of those that touch (`LinkDoors`, `doors.qc`).
+                // The game makes one door of doors that touch (`LinkDoors`, `doors.qc`).
                 let bounds = scene.bounds_of(stopper);
                 let is_the_same = opener.entity == stopper
                     || bounds.is_some_and(|bounds| bounds.touches(entity.bounds));
@@ -412,9 +422,9 @@ impl Activations {
         }
     }
 
-    /// Whether `entity`, which sets off now, goes back by itself to where it was at rest first:
-    /// nothing else has moved it, or it has stood as long as it did when nothing else had
-    /// (NAV-6.13).
+    /// Whether `entity`, which sets off now, goes back to its first rest by itself (NAV-6.13). It
+    /// does when nothing that the player used has moved it, or when it has stood for as long as it
+    /// did an earlier time.
     fn is_returning(&mut self, level: &Level<'_>, journey: &Journey, entity: EdictNumber) -> bool {
         let at = level.edicts().vector(entity, "origin");
         let home = journey.entities().initial_origin(entity);

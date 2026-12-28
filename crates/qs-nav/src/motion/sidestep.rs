@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Going round what stands in the way on a floor (NAV-3.10): a crate, a monster, another player.
-//! Quake III's bot goes sideward when it is blocked, and the other way when it cannot
+//! Going round something that is in the way on a floor (NAV-3.10): a crate, a monster, another
+//! player. Quake III's bot goes sideward when it is blocked, and then the other way
 //! (`BotAIBlocked`).
 //!
 //! Implements NAV-3.
@@ -12,16 +12,16 @@ use qs_units::Vec3;
 use crate::motion::player::Player;
 use crate::motion::travel::RUN_COMMAND_SPEED;
 
-/// Under this speed along its way a player is held up.
+/// A player slower than this in the direction it runs is blocked.
 const BLOCKED_SPEED: f32 = 40.0;
-/// How much faster than in the last frame it is when it gains speed.
+/// A player gains speed when it is faster than in the last frame by more than this.
 const SPEED_GAIN: f32 = 1.0;
-/// How many frames in a row it is held up for before it goes to the side.
+/// A player goes to the side once it is blocked for more frames in a row than this.
 const BLOCKED_FRAMES: u8 = 8;
-/// How many frames it then goes to the side for: about 90 units at Quake's 320 a second.
+/// How many frames the player goes to the side for: about 90 units at Quake's 320 a second.
 const SIDESTEP_FRAMES: u8 = 20;
 
-/// The side that a player goes round an entity on.
+/// The side that a player goes round something on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
     Right,
@@ -36,7 +36,7 @@ impl Side {
         }
     }
 
-    /// The way to this side of a player that goes along `way`.
+    /// The direction to this side, for a player that runs along `way`.
     fn of(self, way: Vec3) -> Vec3 {
         match self {
             Self::Right => Vec3::new(way.y(), -way.x(), 0.0),
@@ -45,20 +45,20 @@ impl Side {
     }
 }
 
-/// A player's running over a floor, round what holds it up.
+/// How a player that runs over a floor goes round what blocks it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Sidestep {
     side: Side,
-    /// How many frames in a row it has been held up.
+    /// How many frames in a row the player has been blocked.
     blocked_frames: u8,
-    /// How fast it went along its way the last frame.
+    /// How fast the player was in the direction it ran, in the last frame.
     speed: f32,
-    /// How many frames it still goes to the side.
+    /// How many more frames the player goes to the side for.
     sidestep_frames: u8,
 }
 
 impl Sidestep {
-    /// Held up by nothing yet.
+    /// Of a player that nothing has blocked yet.
     pub(crate) const NEW: Self = Self {
         side: Side::Right,
         blocked_frames: 0,
@@ -66,13 +66,13 @@ impl Sidestep {
         sidestep_frames: 0,
     };
 
-    /// Whether the player goes to the side of something that holds it up.
+    /// Whether the player is going to the side now.
     pub(crate) const fn is_held_up(self) -> bool {
         self.sidestep_frames > 0
     }
 
-    /// The command of a player that runs along `way`. What `is_let_by` says is waited for: an
-    /// entity beside it that moves, as a door that opens.
+    /// The command of a player that runs along `way`. While `is_let_by` is true the player does not
+    /// go to the side but waits, as for a door that opens.
     pub(crate) fn command(
         &mut self,
         me: &Player,
@@ -83,7 +83,7 @@ impl Sidestep {
         let runs = if is_aside { self.side.of(way) } else { way };
         let (ahead, _) = runs.with_z(0.0).normalize();
         let speed = me.velocity.dot(ahead);
-        // One that turns round is slow for as long, but gains speed.
+        // A player that turns round is slow for a while too, but it gains speed.
         let gains = speed > self.speed + SPEED_GAIN;
         self.speed = speed;
         if me.is_in_the_air() || speed >= BLOCKED_SPEED || gains || is_let_by() {

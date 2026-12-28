@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The moves that a player goes by (NAV-4.1): the level's, and those that it has found.
+//! The moves that a player knows (NAV-4.1): those of the level, and those that it has found out.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use crate::areas::PlaceId;
 use crate::reachability::Reachability;
 use crate::reachability::links::Links;
 
-/// The number of a move among those that a player goes by.
+/// The number of a move among those that a player knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ReachabilityId(usize);
 
@@ -21,21 +21,21 @@ impl ReachabilityId {
     }
 }
 
-/// The moves that a player goes by: those of the level, which all its players have, and then those
-/// that this one has found.
+/// The moves that a player knows. The level's moves come first and are shared by all players. The
+/// moves that this player has found out follow.
 #[derive(Clone, Debug)]
 pub(crate) struct KnownReachabilities {
-    /// In the order of the places that they start from.
+    /// Sorted by the place that each starts from.
     level: Arc<[Reachability]>,
     found: Vec<Reachability>,
-    /// The found ones from each place, by their numbers among all.
+    /// The numbers of the found moves, by the place that each starts from.
     found_from: BTreeMap<PlaceId, Vec<ReachabilityId>>,
-    /// Each place to those that a move leads from to it.
+    /// For each place, the places that a move leads from to it.
     sources: Links,
 }
 
 impl KnownReachabilities {
-    /// Those of a level, in the order of the places that they start from.
+    /// The moves of a level, sorted by the place that each starts from.
     pub(crate) fn of(level: Arc<[Reachability]>) -> Self {
         let mut sources = Links::default();
         for reach in level.iter() {
@@ -53,7 +53,7 @@ impl KnownReachabilities {
         self.level.len().saturating_add(self.found.len())
     }
 
-    /// The move numbered `id`.
+    /// The move with the number `id`.
     pub(crate) fn get(&self, id: ReachabilityId) -> Option<&Reachability> {
         match id.0.checked_sub(self.level.len()) {
             Some(id) => self.found.get(id),
@@ -61,7 +61,7 @@ impl KnownReachabilities {
         }
     }
 
-    /// All of them, each with its number.
+    /// All the moves, each with its number.
     pub(crate) fn numbered(&self) -> impl Iterator<Item = (ReachabilityId, &Reachability)> {
         self.level
             .iter()
@@ -70,12 +70,12 @@ impl KnownReachabilities {
             .map(|(n, reach)| (ReachabilityId(n), reach))
     }
 
-    /// The places that lead to `to`, by any of the moves.
+    /// The places from which `to` can be reached by one move after another, `to` itself too.
     pub(crate) fn sources_of(&self, to: PlaceId) -> BTreeSet<PlaceId> {
         self.sources.reachable_from(BTreeSet::from([to]))
     }
 
-    /// The numbers of the moves from `place`.
+    /// The numbers of the moves that start from `place`.
     pub(crate) fn from(&self, place: PlaceId) -> impl Iterator<Item = ReachabilityId> {
         let first = self.level.partition_point(|reach| reach.from < place);
         let end = self.level.partition_point(|reach| reach.from <= place);
@@ -83,7 +83,7 @@ impl KnownReachabilities {
         (first..end).map(ReachabilityId).chain(found)
     }
 
-    /// Adds `reach`, and gives its number.
+    /// Adds the move `reach`, and gives its number.
     pub(crate) fn add(&mut self, reach: Reachability) -> ReachabilityId {
         let id = ReachabilityId(self.len());
         self.found_from.entry(reach.from).or_default().push(id);

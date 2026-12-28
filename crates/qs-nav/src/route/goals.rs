@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The places that a player has set out for lately, and which of them it leaves alone for now
+//! The places that a player has set out for lately, and those that it leaves alone for now
 //! (NAV-6.22). Quake III's bots avoid a goal for a while once they have chosen it
 //! (`BotAddToAvoidGoals`).
 //!
@@ -10,33 +10,34 @@ use std::collections::BTreeMap;
 
 use crate::areas::PlaceId;
 
-/// How long a player goes for a place before it leaves that alone, in seconds, doubled each time it
-/// has set out for it. Quake III's bots choose anew after 20, in levels of its deathmatch.
+/// How long a player tries to get to a place before it gives up for now, in seconds. The time
+/// doubles each time the player sets out for the place again. Quake III's bots choose anew after
+/// 20, in levels of its deathmatch.
 const GOAL_TIMEOUT: f64 = 60.0;
-/// How long a player leaves a place alone that it has set out for, in seconds, doubled each time.
+/// How long a player then leaves the place alone, in seconds. This doubles each time too. It is
 /// Quake III's `AVOID_DEFAULT_TIME`.
 const AVOID_GOAL_TIME: f64 = 30.0;
 
-/// The place that the player goes for, and since when.
+/// The place that the player is on its way to, and since when.
 #[derive(Clone, Copy, Debug)]
 struct CurrentGoal {
     place: PlaceId,
     start_time: f64,
 }
 
-/// How often the player has set out for a place, and until when it leaves it alone. Quake III has
-/// `avoidgoals` and `avoidgoaltimes` for this in its `bot_goalstate_t` (`be_ai_goal.c`).
+/// How often the player has set out for a place, and until when it leaves the place alone. Quake
+/// III has `avoidgoals` and `avoidgoaltimes` for this in its `bot_goalstate_t` (`be_ai_goal.c`).
 #[derive(Clone, Copy, Debug, Default)]
 struct AvoidedGoal {
     tries: u32,
     avoid_until: f64,
 }
 
-/// Whether a player still goes for a place.
+/// Whether a player goes on trying to get to a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pursuit {
     Continue,
-    /// It has gone for it for too long, and leaves it alone.
+    /// The player has tried for too long, and leaves the place alone for now.
     GiveUp,
 }
 
@@ -48,13 +49,16 @@ pub(crate) struct GoalHistory {
 }
 
 impl GoalHistory {
-    /// The place that the player has set out for.
+    /// The place that the player is on its way to.
     pub(crate) fn place(&self) -> Option<PlaceId> {
         self.current.map(|set_out| set_out.place)
     }
 
-    /// The player goes for `place` at `now`. It leaves alone what it went for before. `None` is
-    /// what comes before all that it sets out for: it still goes for the same afterwards.
+    /// Notes that the player goes for `place` at `now`, and says whether it should. The place that
+    /// it went for before is left alone from now on.
+    ///
+    /// `None` is something that comes before every goal, such as a key. The player goes for the
+    /// same place as before afterwards.
     pub(crate) fn pursue(&mut self, place: Option<PlaceId>, now: f64) -> Pursuit {
         let Some(place) = place else {
             return Pursuit::Continue;
@@ -79,8 +83,7 @@ impl GoalHistory {
         }
     }
 
-    /// The player goes no more for the place that it had set out for, and leaves it alone from
-    /// `now`.
+    /// Leaves the place that the player is on its way to alone from `now` on.
     fn avoid_current(&mut self, now: f64) {
         let Some(set_out) = self.current.take() else {
             return;
@@ -90,12 +93,12 @@ impl GoalHistory {
         avoided.tries = avoided.tries.saturating_add(1);
     }
 
-    /// The player has seen something new to go to `places` for.
+    /// Forgets that the player left `places` alone, because there is something new at them.
     pub(crate) fn note_new_at(&mut self, places: &[PlaceId]) {
         self.avoided.retain(|place, _| !places.contains(place));
     }
 
-    /// The player has died, and has set out for nothing.
+    /// Notes that the player has died, so it is not on its way to anything.
     pub(crate) const fn note_death(&mut self) {
         self.current = None;
     }

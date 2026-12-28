@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The points of floors that a running jump may land on, by where they are (NAV-2.4).
+//! The points of floors that a leap may land on, found by where they are (NAV-2.4).
 //!
-//! Implements NAV-2.4, with the leaps that are proposed to them.
+//! Implements NAV-2.4, with `reachability::leaps`.
 
 use std::collections::HashMap;
 
@@ -13,10 +13,10 @@ use crate::areas::{Areas, PlaceId};
 
 /// The side of a [`GridCell`], in units.
 const CELL_SIZE: f64 = 128.0;
-/// How many cells off a leap may land.
+/// How many cells away a leap may land.
 const CELL_RADIUS: i32 = 3;
 
-/// A square of the level seen from above.
+/// A square of the level, seen from above.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct GridCell {
     x: i32,
@@ -24,7 +24,7 @@ struct GridCell {
 }
 
 impl GridCell {
-    /// The one that `point` is in.
+    /// The cell that `point` is in.
     fn at(point: DVec3) -> Self {
         #[expect(
             clippy::cast_possible_truncation,
@@ -37,7 +37,7 @@ impl GridCell {
         }
     }
 
-    /// Those that a leap from this one may land in, this one too.
+    /// The cells that a leap from this cell may land in, this cell too.
     fn around(self) -> impl Iterator<Item = Self> {
         let offsets = -CELL_RADIUS..=CELL_RADIUS;
         offsets.flat_map(move |x| {
@@ -56,16 +56,15 @@ pub(crate) struct LandingPoint {
     pub(crate) position: DVec3,
 }
 
-/// The points that a leap may land on, by the cell of the level that each is in, so that a leap
-/// looks only at those near it.
+/// The points that a leap may land on, by their cell, so that a leap looks only at those near it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Landings {
     cells: HashMap<GridCell, Vec<LandingPoint>>,
 }
 
 impl Landings {
-    /// The points of each floor that a leap may land on, but those under water, where a
-    /// player swims and does not land.
+    /// The points of `floors` that a leap may land on. Points under water are left out, because a
+    /// player swims there and does not land.
     pub(crate) fn of<'f>(
         areas: &Areas,
         floors: impl Iterator<Item = (PlaceId, &'f Floor)>,
@@ -83,7 +82,7 @@ impl Landings {
         Self { cells }
     }
 
-    /// The points that a leap from `start` may land on, those of the cells around it.
+    /// The points that a leap from `start` may land on.
     pub(crate) fn near(&self, start: DVec3) -> impl Iterator<Item = LandingPoint> {
         GridCell::at(start)
             .around()

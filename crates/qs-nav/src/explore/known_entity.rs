@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The entities of a level that a player goes to for what they do (NAV-6.3).
+//! An entity of the level that a player may use, and what came of using it (NAV-6.3).
 //!
 //! Implements NAV-6.3.
 
@@ -18,63 +18,62 @@ use crate::moving::scene::Scene;
 use crate::reachability::{Landing, Reachability, TravelType};
 use crate::route::journey::finding::Destination;
 
-/// `SOLID_TRIGGER`.
+/// The value of `solid` for a trigger.
 const SOLID_TRIGGER: f32 = 1.0;
-/// The class of what ends a level, in each of the games.
+/// The class of the entity that ends a level, in every game.
 const EXIT_CLASS: &[u8] = b"trigger_changelevel";
-/// The classes of what sends a player elsewhere, in each of the games.
+/// The classes of the entities that send a player elsewhere, in every game.
 const TELEPORTER_CLASSES: [&[u8]; 2] = [b"trigger_teleport", b"trigger_push"];
-/// How much higher than it stands a player's box is at the top of a jump, and a little less.
+/// How much higher a player reaches at the top of a jump, less a little.
 const JUMP_REACH: f32 = 40.0;
-/// `FL_CLIENT` and `FL_MONSTER`.
+/// The bits of `flags` for a player and for a monster.
 const FL_CLIENT: f32 = 8.0;
 const FL_MONSTER: f32 = 32.0;
 
-/// How long, in seconds, a player runs at an entity to touch it, and stands on one to be taken
-/// along.
+/// How long a player runs against an entity, and then how long it stands on one, in seconds.
 const PUSH_TIME: f64 = 1.5;
 const STAND_TIME: f64 = 3.0;
-/// How long, in seconds, a player tries again and again where a teleporter leads that leads
-/// elsewhere each time.
+/// How long a player watches a teleporter that leads somewhere else each time, in seconds.
 const TELEPORTER_WATCH_TIME: f64 = 30.0;
-/// How long, in seconds, it shoots at an entity.
+/// How long a player shoots at an entity, in seconds.
 const SHOOT_TIME: f64 = 6.0;
 
-/// How far a player's weapon strikes, and so where it goes to hit an entity (NAV-6.4, BOT-6.4).
+/// How far a player's weapon reaches. This decides where the player goes to hit an entity (NAV-6.4,
+/// BOT-6.4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WeaponRange {
-    /// From afar: a shot, a missile or a beam.
+    /// Far: a shot, a missile or a beam.
     #[default]
     Ranged,
-    /// Only what is just in front of its holder: id's `W_FireAxe` traces
-    /// "`source + v_forward*64`", as Hexen II's gauntlets, warhammer, sickle, punch dagger and
-    /// vorpal sword do (`gauntlet_fire`, `warhammer_fire`, `sickle_fire`, `fire_punchdagger`,
-    /// `vorpal_melee`).
+    /// Only just in front of the player. id's `W_FireAxe` traces "`source + v_forward*64`". Hexen
+    /// II's gauntlets, warhammer, sickle, punch dagger and vorpal sword do the same
+    /// (`gauntlet_fire`, `warhammer_fire`, `sickle_fire`, `fire_punchdagger`, `vorpal_melee`).
     Melee,
 }
 
 /// How a player uses an entity (NAV-6.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
-    /// It leaves the level by it.
+    /// To leave the level by it.
     Exit,
-    /// It runs against it, as a button or a door.
+    /// To run against it, as a button or a door.
     Push,
-    /// It stands on it, as a lift.
+    /// To stand on it, as a lift.
     StandOn,
-    /// It runs over it to have it, as a key.
+    /// To run over it and take it, as a key.
     PickUp,
-    /// It goes or jumps into it to be sent elsewhere, as a teleporter or a wind that blows it up a
+    /// To go or jump into it and be sent elsewhere, as a teleporter or a wind that blows up a
     /// shaft.
     Enter,
-    /// It shoots at it, as a button that no one reaches.
+    /// To shoot at it, as a button that is out of reach.
     Shoot,
-    /// It walks over a part of a floor where it has not been.
+    /// To run over a part of a floor where the player has not been. This is the only one without an
+    /// entity.
     ExploreFloor,
 }
 
 impl Action {
-    /// What a player uses `body` by, `None` when it is nothing to use (NAV-6.3).
+    /// How a player uses `body`, `None` when `body` is nothing to use (NAV-6.3).
     pub(crate) fn of(body: &Body, scene: &Scene<'_>) -> Option<Self> {
         let has = |flag: f32| (body.flags / flag).rem_euclid(2.0) >= 1.0;
         if has(FL_CLIENT) || has(FL_MONSTER) {
@@ -88,12 +87,13 @@ impl Action {
             } else if TELEPORTER_CLASSES.contains(&body.classname.as_slice()) {
                 Some(Self::Enter)
             } else {
-                // One that flies, as a ball of lava does, is there to be kept out of the way of.
+                // A trigger with a model that flies is something to keep away from, as a ball of
+                // lava.
                 let is_still = !scene.edicts().is_moving(EdictNumber::new(body.number));
                 (is_model && is_still).then_some(Self::PickUp)
             };
         }
-        // A box that bursts is shot by no one who only looks for a way.
+        // A player that looks for a way does not shoot at a box that explodes.
         if body.takedamage > 0.0 && (is_brush || !is_model) {
             return Some(Self::Shoot);
         }
@@ -104,7 +104,7 @@ impl Action {
         (is_brush && is_touched).then_some(Self::Push)
     }
 
-    /// How long, in seconds, a player goes on with it once it is there (NAV-6.4).
+    /// How long the player goes on with this once it is at the entity, in seconds (NAV-6.4).
     pub(crate) const fn duration(self) -> f64 {
         match self {
             Self::Exit | Self::Push => PUSH_TIME,
@@ -124,67 +124,68 @@ impl Action {
     }
 }
 
-/// Whether a player has used an entity that it has seen.
+/// Whether a player has used an entity that it knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UseState {
-    /// Not yet, or not as the entity is now.
+    /// The player has not used it, or not since it changed.
     Untried,
-    /// It has.
+    /// The player has used it.
     Tried,
-    /// It has, and means to once more when there is nothing new (NAV-6.2).
+    /// The player has used it, and will try again when there is nothing new (NAV-6.2).
     Retry,
-    /// It has, in vain, and since then the entity has moved for the first time (NAV-6.17).
+    /// The player has used it in vain, and since then it has moved for the first time (NAV-6.17).
     MovedSince,
 }
 
-/// Whether a player goes into an entity that sends it to a place.
+/// Whether a player goes into an entity that would send it elsewhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TeleporterDecision {
-    /// It goes in.
+    /// The player goes in.
     Enter,
-    /// It stands by, as the entity may lead elsewhere soon.
+    /// The player stands beside it, because it may lead elsewhere soon.
     Wait,
-    /// It leaves it alone.
+    /// The player leaves it alone.
     StayOut,
 }
 
-/// An entity that a player has seen and may use, and what came of that.
+/// An entity that a player has seen and may use, and what came of using it.
 #[derive(Clone, Debug)]
 pub(crate) struct KnownEntity {
     pub(crate) action: Action,
     pub(crate) bounds: Bounds,
-    /// Where the player goes to touch it, one point in each place that it is touched from.
+    /// Where the player uses the entity from, one point in each place. For an entity to shoot at,
+    /// this is where the player has seen it from.
     pub(crate) touch_points: BTreeMap<PlaceId, Vec3>,
-    /// Where it goes to strike it, when it is shot at.
+    /// Where the player strikes the entity from with a weapon that reaches only just in front, one
+    /// point in each place.
     pub(crate) strike_points: BTreeMap<PlaceId, Vec3>,
-    /// How many of the rests of entities that move have been looked at for such a point.
+    /// How many rests of moving entities have been searched for touch points.
     pub(crate) rests_checked: usize,
     pub(crate) use_state: UseState,
-    /// Whether it did something when it was tried.
+    /// Whether using the entity has done something.
     pub(crate) has_worked: bool,
-    /// The bits of `items` that a door said it wants when the player ran at it, or that the player
-    /// had from an item (NAV-6.14).
+    /// For a door, the bits of `items` that the door said it wants when the player ran against it.
+    /// For an item, the bits that the player got from it (NAV-6.14).
     pub(crate) keys: u32,
-    /// How often the player has set out to use it.
+    /// How often the player has set out to use the entity.
     pub(crate) use_count: u32,
-    /// When the player used it last.
+    /// When the player last used the entity.
     pub(crate) last_used_time: f64,
-    /// Whether it is elsewhere than where it was at rest first, as a door that stands open.
+    /// Whether the entity is away from its first rest, as a door that stands open.
     pub(crate) has_moved: bool,
-    /// Whether the player has gone into it.
+    /// Whether the player has gone into the entity.
     pub(crate) is_entered: bool,
-    /// How long the player has braked by it, in seconds, since it last found out where it leads
-    /// (NAV-6.16).
+    /// How long the player has braked beside the entity since it last found out where the entity
+    /// leads, in seconds (NAV-6.16).
     pub(crate) braking_time: f64,
-    /// Whether the player has found that it leads out of the level, though it may lead elsewhere
-    /// now.
+    /// Whether the entity has led out of the level at some time. It may lead elsewhere now.
     pub(crate) leads_to_exit: bool,
-    /// From how far the player shot at it last and nothing came of it.
+    /// How far away the player was when it last shot at the entity in vain.
     pub(crate) miss_distance: Option<f32>,
 }
 
 impl KnownEntity {
-    /// One in `bounds` that no player has tried, touched from nowhere yet.
+    /// An entity in `bounds` that the player has not used, with no point yet to use it from.
     pub(crate) const fn new(action: Action, bounds: Bounds) -> Self {
         Self {
             action,
@@ -205,7 +206,7 @@ impl KnownEntity {
         }
     }
 
-    /// Where a player whose weapon has `reach` goes to use it.
+    /// Where a player whose weapon has the range `range` uses the entity from.
     pub(crate) const fn use_points(&self, range: WeaponRange) -> &BTreeMap<PlaceId, Vec3> {
         match (self.action, range) {
             (Action::Shoot, WeaponRange::Melee) => &self.strike_points,
@@ -213,21 +214,21 @@ impl KnownEntity {
         }
     }
 
-    /// How far its middle is from `at`.
+    /// How far the middle of the entity is from `at`.
     fn distance(&self, at: Vec3) -> f32 {
         (at - self.bounds.mins().midpoint(self.bounds.maxs())).length()
     }
 
-    /// Whether `at` is no more than half as far from it as where the player shot at it in vain
-    /// (NAV-6.20).
+    /// Whether `at` is at most half as far from the entity as where the player last shot at it in
+    /// vain (NAV-6.20).
     fn is_much_nearer(&self, at: Vec3) -> bool {
         self.miss_distance
             .is_some_and(|missed| self.distance(at) <= missed / 2.0)
     }
 
-    /// The player sees it from `at` on `place`: that is where it shoots at it from there, when it
-    /// is the nearest such point. A player that shot at it in vain does so again from much nearer
-    /// (NAV-6.20).
+    /// Notes that the player sees the entity from `at` on `place`, and so may shoot at it from
+    /// there. Each place keeps the point nearest to the entity. When the player has shot at the
+    /// entity in vain and is much nearer now, it tries again (NAV-6.20).
     pub(crate) fn add_strike_point(&mut self, place: PlaceId, at: Vec3) {
         if self.use_state == UseState::Tried && !self.has_worked && self.is_much_nearer(at) {
             self.touch_points.clear();
@@ -239,8 +240,8 @@ impl KnownEntity {
         }
     }
 
-    /// The player has shot at it from `at` in vain. It does so again at once from where it has seen
-    /// it from much nearer (NAV-6.20).
+    /// Notes that the player has shot at the entity from `at` in vain. It tries again at once from
+    /// points that are much nearer, when it knows any (NAV-6.20).
     pub(crate) fn note_missed(&mut self, at: Vec3) {
         self.miss_distance = Some(self.distance(at));
         if self
@@ -255,10 +256,13 @@ impl KnownEntity {
         }
     }
 
-    /// The player means to shoot it open again: from the place `start` of the move that it stopped,
-    /// when the player has seen it from there, so that it makes the move at once, else from where
-    /// it `stopped` the player. Shot from afar it may be shut again before the player is there
-    /// (NAV-6.13). False when that is nowhere.
+    /// Has the player shoot the entity open again (NAV-6.13). False when there is nowhere to do it
+    /// from.
+    ///
+    /// The entity stopped a move that starts at the place `start`. The player shoots from there
+    /// when it has seen the entity from there, and so can make the move at once. Otherwise it
+    /// shoots from where the entity `stopped` it. If it shot from further away, the entity could be
+    /// shut again before the player is there.
     pub(crate) fn aim_from_reachability(
         &mut self,
         start: Option<PlaceId>,
@@ -274,20 +278,21 @@ impl KnownEntity {
         true
     }
 
-    /// Whether a player that has a weapon of `reach` leaves it alone, as it does while it `avoids`
-    /// any of the places that it would use it from (NAV-6.22).
+    /// Whether the player leaves the entity alone, because `avoids` is true for a place that it
+    /// would use the entity from (NAV-6.22).
     pub(crate) fn is_avoided(&self, range: WeaponRange, avoids: impl Fn(PlaceId) -> bool) -> bool {
         self.use_points(range).keys().any(|&place| avoids(place))
     }
 
-    /// Whether a player at `at` touches it, or is less than `across` from it to the side.
+    /// Whether a player at `at` touches the entity, or is less than `across` from it to the side.
     pub(crate) fn is_within_reach(&self, at: Vec3, across: f32) -> bool {
         let nearest = at.max(self.bounds.mins()).min(self.bounds.maxs());
         let [x, y, z] = (nearest - at).get();
         x.abs() < across && y.abs() < across && (-TOUCH_ABOVE..=TOUCH_BELOW).contains(&z)
     }
 
-    /// Whether a player on its way to `goal` tries it: an exit only to leave by it.
+    /// Whether a player with the goal `goal` wants to use the entity now. It wants an exit only to
+    /// leave.
     pub(crate) fn is_wanted(&self, goal: Goal) -> bool {
         let is_set_off = matches!(self.action, Action::Push | Action::Shoot) && self.has_moved;
         let is_due = match self.use_state {
@@ -298,18 +303,19 @@ impl KnownEntity {
         is_due && (self.action != Action::Exit || goal == Goal::Exit)
     }
 
-    /// Whether what it does would be news to the player, and so comes before what it uses again
+    /// Whether the player has not used the entity yet. Then it comes before those to use again
     /// (NAV-6.2).
     pub(crate) const fn is_new(&self) -> bool {
         matches!(self.use_state, UseState::Untried)
     }
 
-    /// Whether it is a door that has not opened to the player yet, and wants a key.
+    /// Whether the entity is a door that has not opened to the player yet and wants a key.
     pub(crate) fn is_locked(&self) -> bool {
         self.action == Action::Push && !self.has_worked && self.keys != 0
     }
 
-    /// How far under its box a player's origin may be as it touches it, or as it jumps up into it.
+    /// How far under the entity's box a player's origin may be to touch it. A player jumps up into
+    /// an entity that sends it elsewhere, so there it may be lower.
     pub(crate) const fn touch_depth(&self) -> f32 {
         match self.action {
             Action::Enter => TOUCH_BELOW + JUMP_REACH,
@@ -322,7 +328,8 @@ impl KnownEntity {
         }
     }
 
-    /// What the player does by it now that it leads where `finding` says (NAV-6.7, NAV-6.16).
+    /// What the player does at the entity, now that the entity leads where `finding` says (NAV-6.7,
+    /// NAV-6.16).
     pub(crate) const fn teleporter_decision(&self, finding: Destination) -> TeleporterDecision {
         match finding {
             Destination::Exit => TeleporterDecision::Enter,
@@ -340,8 +347,8 @@ impl KnownEntity {
         }
     }
 
-    /// The player has found out where it leads. One that leads out it leaves by, or tries at once
-    /// again (NAV-6.16).
+    /// Notes where the entity leads. When that is out of the level, the player uses the entity
+    /// again at once (NAV-6.16).
     pub(crate) const fn note_destination(&mut self, finding: Destination) {
         self.use_state = UseState::Tried;
         self.braking_time = 0.0;
@@ -357,8 +364,8 @@ impl KnownEntity {
         }
     }
 
-    /// The move into it of a player that goes to `at` on `place` first, which leads where it sends
-    /// the player (NAV-6.10).
+    /// The move into the entity from `at` on `place` (NAV-6.10). It leads wherever the entity sends
+    /// the player.
     pub(crate) fn entry_reachability(&self, place: PlaceId, at: Vec3) -> Reachability {
         let middle = self.bounds.mins().midpoint(self.bounds.maxs());
         let jumps = self.bounds.mins().z() > at.z() + TOUCH_BELOW;
@@ -378,9 +385,8 @@ impl KnownEntity {
         }
     }
 
-    /// Adds where a player uses it from on `ground`, by touching it. One that is pressed is not
-    /// used from where the world stops the player, once there is a point where it does not
-    /// (NAV-6.4).
+    /// Adds the points on `ground` from which the player uses the entity. For an entity to push,
+    /// points where the world stops the player count only while there is no better one (NAV-6.4).
     fn add_use_points(&mut self, ground: &Ground<'_>) {
         let under = self.touch_depth();
         let points = match self.action {
@@ -401,13 +407,13 @@ impl KnownEntity {
         }
     }
 
-    /// Finds where it is touched from on the floors of the world.
+    /// Finds the points on the world's floors from which the player uses the entity.
     pub(crate) fn find_world_touch_points(&mut self, areas: &Areas) {
         self.add_use_points(&Ground::new(areas, Vec::new()));
     }
 
-    /// Finds where it is touched from on the tops of the entities that move, those of `rests` not
-    /// looked at yet; `edict` is its own.
+    /// Finds the points on moving entities from which the player uses this entity, on the rests
+    /// that were not searched yet. `edict` is this entity.
     pub(crate) fn find_rest_touch_points(
         &mut self,
         areas: &Areas,

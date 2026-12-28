@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What a player with nothing new to do tries again, and when it has tried for long enough
+//! What a player tries again when there is nothing new, and when it has tried for long enough
 //! (NAV-6.5, NAV-6.7).
 //!
 //! Implements NAV-6.5 and NAV-6.7.
@@ -17,46 +17,46 @@ use crate::motion::level::Level;
 use crate::moving::scene::EXPLORE_CELL_SIZE;
 use crate::route::journey::Journey;
 
-/// How long a player goes on trying what it has tried when it learns nothing by that, in seconds.
+/// A player that tries everything again and learns nothing stops after this long, in seconds.
 const STUCK_TIMEOUT: f64 = 120.0;
-/// How long it does so on a floor that is no more than the spot where it stays, in seconds.
+/// A player whose whole floor is one spot stops after this long, in seconds.
 const CONFINED_TIMEOUT: f64 = 30.0;
-/// How far a player goes from a spot, in units, before it stays there no more: its width.
+/// A player that is further than this from a spot has left it, in units. This is a player's width.
 const STATIONARY_DISTANCE: f32 = 32.0;
 
-/// What a player that has found nothing new for a while tries again.
+/// What a player tries again when it has found nothing new for a while.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Retries {
-    /// Whether something has worked since the player last went back to what did not.
+    /// Whether something has worked since the player last tried again what had not.
     has_news: bool,
-    /// Since when the player tries again what it has tried, having learnt nothing since (NAV-6.7).
+    /// Since when the player has learnt nothing new (NAV-6.7).
     stuck_since: Option<f64>,
-    /// Where it has been since when, no further than its width from there.
+    /// The spot that the player has not left, and since when.
     stationary_since: Option<(Vec3, f64)>,
-    /// The entities that it tries again so, by their edicts.
+    /// The entities that the player uses again for this reason.
     retrying: BTreeSet<EdictNumber>,
 }
 
 impl Retries {
-    /// The player is at `at` at `now`.
+    /// Notes that the player is at `at` at `now`.
     pub(crate) fn note_position(&mut self, at: Vec3, now: f64) {
         let is_there = |(was, _): &(Vec3, f64)| (at - *was).length() < STATIONARY_DISTANCE;
         self.stationary_since = self.stationary_since.filter(is_there).or(Some((at, now)));
     }
 
-    /// The player has found out that something works, or has something that it had not.
+    /// Notes that something has worked, or that the player has something new.
     pub(crate) const fn note_news(&mut self) {
         self.has_news = true;
         self.stuck_since = None;
     }
 
-    /// The player has seen a place that it had not.
+    /// Notes that the player has seen a new place.
     pub(crate) const fn note_new_place(&mut self) {
         self.stuck_since = None;
     }
 
-    /// The player has died: it is somewhere else, and does not go back to what it tried again where
-    /// it was trapped, as it would be trapped once more.
+    /// Notes that the player has died and will be somewhere else. It does not go back to what it
+    /// was trying again, because it would be trapped there once more.
     pub(crate) fn note_death(&mut self, known_entities: &mut KnownEntities) {
         self.stuck_since = None;
         self.stationary_since = None;
@@ -67,14 +67,14 @@ impl Retries {
         }
     }
 
-    /// Whether the player has something to try again that needs no route: what did nothing, now
-    /// that something else has worked, or a teleporter that it has not gone into.
+    /// Whether the player has something to try again that needs no route: what did nothing before
+    /// something else worked, or a teleporter that it has not gone into.
     pub(crate) fn has_retry(&self, known_entities: &KnownEntities, goal: Goal) -> bool {
         self.has_news || self.unentered_teleporter(known_entities, goal).is_some()
     }
 
-    /// Has the player go back to what did nothing when it tried it, once something else has worked
-    /// since: a door may need the key that it has now (NAV-6.5). False when there is nothing.
+    /// Has the player try again what did nothing, once something else has worked (NAV-6.5). A door
+    /// may want the key that it has now. False when there is nothing to try.
     pub(crate) fn retry_failed_uses(
         &mut self,
         known_entities: &mut KnownEntities,
@@ -95,7 +95,7 @@ impl Retries {
         any
     }
 
-    /// Has the player go into each such entity; false when there is none.
+    /// Has the player go into each teleporter that it has not gone into. False when there is none.
     pub(crate) fn retry_unentered_teleporters(
         &mut self,
         known_entities: &mut KnownEntities,
@@ -112,8 +112,8 @@ impl Retries {
         any
     }
 
-    /// An entity that a player on its way to `goal` knows to send it to a place, and that it has
-    /// not gone into yet (NAV-6.7).
+    /// A teleporter whose destination the player knows, and that it has not gone into yet
+    /// (NAV-6.7). Only a player that may go where it cannot come back from goes in.
     fn unentered_teleporter(
         &self,
         known_entities: &KnownEntities,
@@ -129,8 +129,8 @@ impl Retries {
         entities.find(is_left).map(|(&edict, _)| edict)
     }
 
-    /// Has the player try once more what it has tried and can use now; false when there is nothing,
-    /// or when it has done so for long and learnt nothing.
+    /// Has the player use everything once more that it has used and can still use. False when there
+    /// is nothing, or when it has done this for too long and learnt nothing.
     pub(crate) fn retry_everything(
         &mut self,
         known_entities: &mut KnownEntities,
@@ -139,7 +139,7 @@ impl Retries {
     ) -> bool {
         let now = level.world.time();
         if self.is_out_of_time(now) {
-            // A move kept out of its routes for a time may yet lead on.
+            // A move that is out of routes only for a while may still lead on.
             return journey.planner.avoided.has_temporarily_avoided(now);
         }
         let mut any = journey.planner.avoided.retry_given_up();
@@ -150,7 +150,7 @@ impl Retries {
                 continue;
             }
             if entity.action.is_done(level, edict) {
-                // A secret door that stands open cannot be shot until it has shut.
+                // A secret door that stands open cannot be shot at until it has shut.
                 any |= level.edicts().is_active(edict);
             } else {
                 any = true;
@@ -161,13 +161,14 @@ impl Retries {
         any || journey.planner.avoided.has_temporarily_avoided(now)
     }
 
-    /// Whether the player has gone on for long with nothing left to do, and learnt nothing.
+    /// Whether the player has learnt nothing new for too long. The time starts at the first call
+    /// after something new.
     pub(crate) fn is_out_of_time(&mut self, now: f64) -> bool {
         now - *self.stuck_since.get_or_insert(now) > STUCK_TIMEOUT
     }
 
-    /// Whether the player has been in one spot for long, on a floor with these `points` that is no
-    /// more than that spot: all that it can try is there (NAV-6.7).
+    /// Whether the player has been in one spot for long, and the floor that has these `points` is
+    /// no larger than that spot. Then it can try nothing that is elsewhere (NAV-6.7).
     pub(crate) fn is_confined(&self, points: &[Vec3], now: f64) -> bool {
         self.stationary_since.is_some_and(|(at, since)| {
             let is_by = |&point: &Vec3| (point - at).length() < EXPLORE_CELL_SIZE;

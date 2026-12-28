@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 
 use crate::areas::PlaceId;
 
-/// Links from places to others.
+/// Which places lead to which.
 #[derive(Clone, Debug, Default)]
 pub struct Links {
-    /// Where each place leads, by its number.
+    /// The places that each place leads to, by its number.
     from: Vec<Vec<PlaceId>>,
 }
 
@@ -25,7 +25,7 @@ impl Links {
         }
     }
 
-    /// `places`, with all that the links lead to from them.
+    /// `places`, and every place that the links lead to from them.
     #[must_use]
     pub fn reachable_from(&self, places: BTreeSet<PlaceId>) -> BTreeSet<PlaceId> {
         let mut left: Vec<PlaceId> = places.iter().copied().collect();

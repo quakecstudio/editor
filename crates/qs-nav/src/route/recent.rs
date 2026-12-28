@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The moves that a player has made lately, and those that it goes to and fro by or that leave it
-//! elsewhere than they go, which count as failures though each was made (NAV-4.8).
+//! The moves that a player has made lately (NAV-4.8). Two kinds count as failures although the
+//! player made the move: one that it goes to and fro by, and one that leaves it elsewhere than the
+//! move leads.
 //!
 //! Implements NAV-4.8.
 
@@ -14,32 +15,33 @@ use crate::route::avoided::{AVOID_TIME, MAX_TRIES, Stopped};
 use crate::route::known_reachabilities::ReachabilityId;
 use crate::route::planner::Planner;
 
-/// How many times in a row, each within [`AVOID_TIME`] of the last, a player makes a move before
-/// that counts as a failure: it goes to and fro. Quake III's `AVOIDREACH_TRIES`.
+/// A player that makes a move more often than this goes to and fro, when each time is within
+/// [`AVOID_TIME`] of the last. The move then counts as failed. This is Quake III's
+/// `AVOIDREACH_TRIES`.
 const MAX_REPEATS: u32 = 4;
 
-/// How often in a row a move was made, and when last.
+/// How often in a row a move was made, and when it was made last.
 #[derive(Clone, Copy, Debug)]
 struct Repeats {
     count: u32,
     last_time: f64,
 }
 
-/// The moves that a player has made.
+/// The moves that a player has made lately.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RecentTravels {
-    /// Those that it has made lately.
+    /// How often the player made each move, for those that it made in the last [`AVOID_TIME`].
     repeats: BTreeMap<ReachabilityId, Repeats>,
-    /// How often each move that it made has left it elsewhere than the move goes to, since it last
-    /// came there by that move.
+    /// How often each move left the player elsewhere, since it last led where it should.
     times_strayed: BTreeMap<ReachabilityId, u32>,
-    /// The one that it made last, until it plans the next.
+    /// The move that the player made last, until it plans the next.
     pub(crate) last: Option<ReachabilityId>,
 }
 
 impl RecentTravels {
-    /// The player is at rest at `place` after a move, or goes on from there: the move has not
-    /// failed it when that is where it goes to, and the player has not slid on (NAV-4.8).
+    /// Notes that the player is at `place` after the last move, at rest or about to go on. The move
+    /// counts as made when it leads to `place`. When the player is elsewhere it has slid on, and
+    /// after a few times that is a failure (NAV-4.8).
     pub(crate) fn note_arrival(
         &mut self,
         planner: &mut Planner,
@@ -73,8 +75,8 @@ impl RecentTravels {
         }
     }
 
-    /// Notes that the player makes the move `id` from `now`, which has failed when the player goes
-    /// to and fro by it (NAV-4.8).
+    /// Notes that the player begins the move `id` at `now`. The move has failed when the player
+    /// goes to and fro by it (NAV-4.8).
     pub(crate) fn note_set_out(
         &mut self,
         planner: &mut Planner,
