@@ -16,7 +16,7 @@ use super::{Click, Pointer, Shell, layer_size, pixel_size};
 use crate::contents::contents_at;
 use crate::game::Game;
 use crate::keys::{keynum, modifier_keys, mouse_key, runs_binding, wheel_key};
-use crate::load::Describer;
+use crate::load::GameFiles;
 use crate::map_bsp::MapBsp;
 use crate::rsshot::RemoteShot;
 use crate::screenshot::Drawer;
@@ -47,7 +47,7 @@ pub(super) struct Shared<'a> {
     /// Draws a `snap`'s frame offscreen on the window's device (QW-18.4).
     pub(super) drawer: Option<&'a mut Drawer>,
     /// The search path, which `skins` reads (QW-25.4).
-    pub(super) describer: &'a mut Describer,
+    pub(super) files: &'a mut GameFiles,
 }
 
 /// A local player after the first, and its window.
@@ -291,14 +291,11 @@ impl SeatView {
             ClientCommand::StopUpload => self.seat.client_mut().stop_upload(),
             // QW-24.5, QW-25.4: the client's `skins`, `allskins` and `download`, this player's.
             ClientCommand::Skins => {
-                let events = self.seat.client_mut().skins_command(shared.describer);
+                let events = self.seat.client_mut().skins_command(shared.files);
                 self.print(&events, realtime);
             }
             ClientCommand::AllSkins(words) => {
-                let events = self
-                    .seat
-                    .client_mut()
-                    .allskins_command(words, shared.describer);
+                let events = self.seat.client_mut().allskins_command(words, shared.files);
                 self.print(&events, realtime);
             }
             ClientCommand::Download(words) => {

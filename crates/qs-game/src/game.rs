@@ -962,7 +962,10 @@ impl Game {
     }
 
     /// Runs `f` with the progs read from its bytes; the error says why they did not read.
-    fn with_progs<T>(&mut self, f: impl FnOnce(&mut Self, &Progs<'_>) -> T) -> Result<T, RpcError> {
+    pub(crate) fn with_progs<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self, &Progs<'_>) -> T,
+    ) -> Result<T, RpcError> {
         let bytes = core::mem::take(&mut self.progs);
         let outcome = match Progs::read_with(&bytes, self.read_options()) {
             Ok(progs) => Ok(f(self, &progs)),

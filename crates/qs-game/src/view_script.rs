@@ -19,7 +19,7 @@ use crate::contents::contents_at;
 use crate::game::Server;
 use crate::headless::{DEPTH, Headless};
 use crate::keys::focus;
-use crate::load::Acted;
+use crate::load::Outcome;
 use crate::played_level::PlayedLevel;
 use crate::screenshot::{Drawer, Frame};
 use crate::settings::{DrawingSettings, HostSettings};
@@ -192,7 +192,7 @@ impl PlayedLevel {
             aspect,
         );
         let mut overlay = Overlay {
-            menu: world.level.describer.menu(&world.level.client),
+            menu: world.level.files.menu(&world.level.client),
             ..Overlay::default()
         };
         let mut view = ScriptView::Alone;
@@ -215,7 +215,7 @@ impl PlayedLevel {
                             }
                             let demos = (&mut world.level.demos, &mut world.level.client);
                             match args.act(&mut world.level.game, action, demos) {
-                                Acted::Load(loaded) => {
+                                Outcome::Load(loaded) => {
                                     sound.extend(world.level.audio.take_captured());
                                     let next = Headless::new(*loaded, Some(&drawer));
                                     let old = core::mem::replace(&mut world, next);
@@ -223,10 +223,10 @@ impl PlayedLevel {
                                     world.set_script_view(view);
                                     continue;
                                 }
-                                Acted::Quit => {
+                                Outcome::Quit => {
                                     return Err(Error::Script("the map quit".to_owned()));
                                 }
-                                Acted::Stay => {}
+                                Outcome::Stay => {}
                             }
                         }
                         // No demo is played here, so the clock a `timedemo` reads stands.

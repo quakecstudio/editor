@@ -12,7 +12,7 @@
 
 use crate::args::{Args, engine_style};
 use crate::demos::{Connection, Demos};
-use crate::load::{Acted, load_failure};
+use crate::load::{Outcome, load_failure};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -33,7 +33,7 @@ use qs_units::Vec3;
 use serde_json::{Value, json};
 
 use super::{Eye, Game, HeldSpawn, HostAction, NextLevel, Placement, Reporting, Screen, Server};
-use crate::load::Rand;
+use crate::rand::Rand;
 use crate::screenshot::Frame;
 use crate::seats::{Loopback, Seat};
 use qs_sim::ClientCommand;
@@ -1962,23 +1962,23 @@ fn a_breakpoint_outside_the_spawn_functions_loads_the_level_at_once() {
 // spec H2-26.1: a new windowed Hexen II host runs exec hexen.rc
 #[test]
 fn only_a_new_windowed_host_runs_its_startup_script() {
-    use crate::load::{Start, Startup};
+    use crate::load::{LevelHost, Startup};
     let (game, _) = game();
     let host = game.world().host_state();
     assert_eq!(
-        Start::New(Startup::Script).host_and_startup(qc_progs::Game::Quake),
+        LevelHost::New(Startup::Script).host_and_startup(qc_progs::Game::Quake),
         (None, b"exec quake.rc".to_vec())
     );
     assert_eq!(
-        Start::New(Startup::Script).host_and_startup(qc_progs::Game::Hexen2),
+        LevelHost::New(Startup::Script).host_and_startup(qc_progs::Game::Hexen2),
         (None, b"exec hexen.rc".to_vec())
     );
     assert_eq!(
-        Start::New(Startup::Bare).host_and_startup(qc_progs::Game::Quake),
+        LevelHost::New(Startup::Bare).host_and_startup(qc_progs::Game::Quake),
         (None, Vec::new())
     );
     assert_eq!(
-        Start::Kept(Box::new(host.clone())).host_and_startup(qc_progs::Game::Quake),
+        LevelHost::Kept(Box::new(host.clone())).host_and_startup(qc_progs::Game::Quake),
         (Some(host), Vec::new())
     );
 }
@@ -2425,14 +2425,14 @@ fn holds(bytes: &[u8], text: &[u8]) -> bool {
 #[test]
 fn two_local_players_each_read_their_own_messages() {
     let mut game = game_with_room_for_bots();
-    let mut describer = AnyModel;
+    let mut files = AnyModel;
     let mut rand = Rand::new();
     let mut first = qs_client::Client::new(qs_client::MissionPacks::Standard);
     printed_to(
         &mut game,
         Loopback::FIRST,
         &mut first,
-        (&mut describer, &mut rand),
+        (&mut files, &mut rand),
     );
     let player = game.join_local_player(2).unwrap().expect("a free slot");
     assert_eq!(player.number, 2);
@@ -2442,7 +2442,7 @@ fn two_local_players_each_read_their_own_messages() {
         player,
         &qs_client::Client::new(qs_client::MissionPacks::Standard),
     );
-    seat.read(game.world_mut(), (0.0, 0.0), (&mut describer, &mut rand))
+    seat.read(game.world_mut(), (0.0, 0.0), (&mut files, &mut rand))
         .unwrap();
     assert_eq!(first.viewentity(), 1);
     assert_eq!(seat.client().viewentity(), 2, "its own slot's edict");
@@ -2451,9 +2451,9 @@ fn two_local_players_each_read_their_own_messages() {
         &mut game,
         Loopback::FIRST,
         &mut first,
-        (&mut describer, &mut rand),
+        (&mut files, &mut rand),
     );
-    seat.read(game.world_mut(), (0.0, 0.0), (&mut describer, &mut rand))
+    seat.read(game.world_mut(), (0.0, 0.0), (&mut files, &mut rand))
         .unwrap();
     assert_eq!(
         game.world().client_name(player.loopback.id()),
@@ -2466,7 +2466,7 @@ fn two_local_players_each_read_their_own_messages() {
         &mut game,
         Loopback::FIRST,
         &mut first,
-        (&mut describer, &mut rand),
+        (&mut files, &mut rand),
     );
     // `Host_Tell_f`'s text is `Cmd_Args`, the name too (NET-7.6).
     assert!(holds(&to_first, b"player2: player psst"), "{to_first:?}");
@@ -2697,13 +2697,13 @@ fn a_level_that_does_not_load_says_so_and_stays() {
     };
     let mut demos = Demos::new();
     let mut client = qs_client::Client::new(qs_client::MissionPacks::Standard);
-    let acted = args.act(
+    let outcome = args.act(
         &mut game,
         HostAction::Level(level),
         (&mut demos, &mut client),
     );
     let _gone = std::fs::remove_dir_all(&root);
-    assert!(matches!(acted, Acted::Stay));
+    assert!(matches!(outcome, Outcome::Stay));
     let lines: Vec<String> = game
         .take_events()
         .into_iter()

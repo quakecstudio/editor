@@ -13,8 +13,9 @@ use crate::args::Args;
 use crate::audio::Audio;
 use crate::demos::{DemoHost, Demos, Started};
 use crate::game::{Game, PendingSwap};
-use crate::load::{ClientLink, Describer, Rand, WorldMesh};
+use crate::load::{ClientLink, GameFiles, WorldMesh};
 use crate::map_bsp::MapBsp;
+use crate::rand::Rand;
 use crate::rsshot::RemoteShot;
 use crate::seats::Loopback;
 use crate::settings::HostSettings;
@@ -35,7 +36,7 @@ pub(crate) struct PlayedLevel {
     /// Where the player starts.
     pub(crate) camera: Camera,
     pub(crate) audio: Audio,
-    pub(crate) describer: Describer,
+    pub(crate) files: GameFiles,
     pub(crate) rand: Rand,
     /// What the map's first client frame printed for the console: the server's version line,
     /// the divider and the level's name (CLIENT-1.7).
@@ -107,12 +108,12 @@ impl PlayedLevel {
 
     /// Runs a demo command the console met (CLIENT-10).
     pub(crate) fn demo_command(&mut self, args: &Args, command: &ClientCommand) -> Started {
-        let describer = &self.describer;
+        let files = &self.files;
         let mut host = DemoHost {
             args,
             game: &mut self.game,
             client: &mut self.client,
-            read: &|name| describer.read(name),
+            read: &|name| files.read(name),
         };
         self.demos.command(command, &mut host)
     }
@@ -174,9 +175,9 @@ impl PlayedLevel {
             ClientCommand::NextUpload => return self.client.next_upload(),
             ClientCommand::StopUpload => self.client.stop_upload(),
             // QW-24.5, QW-25.4: the client's `skins`, `allskins` and `download`.
-            ClientCommand::Skins => return self.client.skins_command(&mut self.describer),
+            ClientCommand::Skins => return self.client.skins_command(&mut self.files),
             ClientCommand::AllSkins(words) => {
-                return self.client.allskins_command(&words, &mut self.describer);
+                return self.client.allskins_command(&words, &mut self.files);
             }
             ClientCommand::Download(words) => return self.client.download_file(&words),
             // What a button pressed prints is for the console on the screen.
@@ -244,7 +245,7 @@ impl PlayedLevel {
     /// taken, and the map needs a new renderer.
     pub(crate) fn swap_map(&mut self, swap: PendingSwap) -> bool {
         let palette = self.play.palette().clone();
-        let mesh = self.describer.map_mesh(
+        let mesh = self.files.map_mesh(
             (&self.map, swap.bsp().bytes()),
             self.game.world(),
             (&palette, self.mesh.look),
@@ -278,9 +279,9 @@ impl PlayedLevel {
     /// arrives over the signon's frames (QW-14.2). The models read before one that does not are
     /// drawn, and it is warned of. The map needs a new renderer after it.
     pub(crate) fn load_models(&mut self) {
-        if let Err(error) =
-            self.describer
-                .load_models(&mut self.play, &mut self.client, self.bsp.bsp())
+        if let Err(error) = self
+            .files
+            .load_models(&mut self.play, &mut self.client, self.bsp.bsp())
         {
             tracing::warn!(%error, "models");
         }
@@ -303,7 +304,7 @@ impl PlayedLevel {
                 .frame_quakeworld(
                     &mut self.client,
                     (client_seconds, realtime),
-                    (&mut self.describer, &mut self.rand),
+                    (&mut self.files, &mut self.rand),
                     &mut self.game,
                 )
                 .map_err(DemoFrameError::Parse),
@@ -314,7 +315,7 @@ impl PlayedLevel {
                 self.demos.frame(
                     &mut self.client,
                     (frametime_f32(frametime), realtime, &packets),
-                    (&mut self.describer, &mut self.rand),
+                    (&mut self.files, &mut self.rand),
                     &mut self.game,
                 )
             }

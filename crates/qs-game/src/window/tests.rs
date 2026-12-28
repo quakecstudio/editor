@@ -10,7 +10,7 @@ use qs_sim::input::Input;
 
 use super::{ActionFrom, Loading, SeatView, Side};
 use crate::game::{HostAction, PlayerCopy, PlayerSide};
-use crate::load::Rand;
+use crate::rand::Rand;
 use crate::seats::{LocalPlayer, Loopback, Seat};
 
 /// A plaque drawn for `action`.

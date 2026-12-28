@@ -18,9 +18,12 @@ use qs_bsp::{BSP_LIT_MAGIC, BSP_LIT_VERSION, ConsolePrint, LitChoice, PathId, en
 
 use qs_mdl::mdl::MdlRules;
 
-use super::{Describer, EntSearch, GameMusic, LocFile, is_external_brush_model};
+use super::files::{EntSearch, GameFiles, LocFile};
+use super::mesh::is_external_brush_model;
+use super::sound::{GameMusic, cd_sheet};
 use crate::args::{Args, engine_style};
 use crate::audio::{MusicFiles, MusicPlace, RootMusic};
+use crate::rand::Rand;
 
 /// A game root removed when the test ends.
 struct Root(PathBuf);
@@ -190,9 +193,10 @@ fn boxes_and_barrels_are_external_brush_models() {
 // the 31 bits below the top one of each step
 #[test]
 fn rand_steps_as_cs_does() {
-    let mut rand = super::Rand(1);
+    use qs_client::Random as _;
+    let mut rand = Rand::new();
     assert_eq!(
-        [rand.next(), rand.next(), rand.next()],
+        [rand.rand(), rand.rand(), rand.rand()],
         [551_763_795, 1_262_442_611, 331_412_042]
     );
 }
@@ -270,7 +274,7 @@ fn a_mission_pack_directory_chooses_the_game() {
 #[test]
 fn each_mission_pack_plays_its_own_cd() {
     let root = registered("cd-sheet");
-    let sheet = |words: &[&str]| super::cd_sheet(&game_names(&root, words));
+    let sheet = |words: &[&str]| cd_sheet(&game_names(&root, words));
     assert_eq!(sheet(&["--hipnotic"]), "gamea.cue");
     assert_eq!(sheet(&["-game", "hipnotic"]), "gamea.cue");
     assert_eq!(sheet(&["--rogue"]), "gamed.cue");
@@ -292,9 +296,9 @@ fn each_mission_pack_plays_its_own_cd() {
 // window's and a later level's go on with the server stopped
 #[test]
 fn only_a_bare_host_ends_on_a_stopped_spawn() {
-    use super::{Start, Startup};
-    assert!(Start::New(Startup::Bare).ends_on_stop());
-    assert!(!Start::New(Startup::Script).ends_on_stop());
+    use super::{LevelHost, Startup};
+    assert!(LevelHost::New(Startup::Bare).ends_on_stop());
+    assert!(!LevelHost::New(Startup::Script).ends_on_stop());
 }
 
 // spec H2-27.7: Hexen II's saves are in data1 with no game directory given
@@ -423,17 +427,17 @@ fn a_startup_gamedir_reads_the_first_level_again() {
 
 /// A search path of two game directories, the mod's (element 0) over `id1`'s (element 1), with
 /// `files` each a name, its bytes and the element it is found in.
-fn two_directories(files: Vec<(String, Vec<u8>, usize)>) -> Describer {
+fn two_directories(files: Vec<(String, Vec<u8>, usize)>) -> GameFiles {
     let files = Rc::new(files);
     let found = Rc::clone(&files);
-    Describer {
+    GameFiles {
         read: Rc::new(move |name: &str| {
             files
                 .iter()
                 .find(|(n, _, _)| n == name)
                 .map(|(_, bytes, _)| bytes.clone())
         }),
-        rank: Box::new(move |name: &str| {
+        rank: Rc::new(move |name: &str| {
             found
                 .iter()
                 .find(|(n, _, _)| n == name)
@@ -732,7 +736,7 @@ fn music_the_search_path_does_not_read_plays_from_the_install_root() {
     root.write("music/Track02.ogg", b"root");
     let music = GameMusic {
         read: Rc::new(|_: &str| None),
-        rank: Box::new(|name: &str| (name == "music/track02.ogg").then_some(0)),
+        rank: Rc::new(|name: &str| (name == "music/track02.ogg").then_some(0)),
         path_ids: vec![PathId::FIRST],
         root: RootMusic::open(qc_progs::Game::Hexen2, &root.0),
     };
@@ -779,13 +783,10 @@ fn each_game_searches_for_its_own_ent_file() {
 /// Loads `map` from the command line `words`, answering why it did not.
 fn load_error(words: &[&str], map: &str) -> String {
     let args = args(words);
-    match args.load_map(
+    match args.load_map(super::LevelRequest::new(
         map,
-        None,
-        super::Start::New(super::Startup::Bare),
-        (None, None, super::Entry::default()),
-        None,
-    ) {
+        super::LevelHost::New(super::Startup::Bare),
+    )) {
         Ok(_) => String::from("loaded"),
         Err(error) => error.to_string(),
     }

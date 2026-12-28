@@ -19,6 +19,7 @@ mod keys;
 mod load;
 mod map_bsp;
 mod played_level;
+mod rand;
 mod rsshot;
 mod screenshot;
 mod seats;
@@ -27,7 +28,7 @@ mod values;
 mod view_script;
 mod window;
 
-use load::{Start, Startup};
+use load::{LevelHost, LevelRequest, Startup};
 use qs_units::Vec3;
 
 pub use args::{Args, LookArg, Rules, Show, SkillArg, Stats};
@@ -57,13 +58,10 @@ impl args::Args {
                 ..args.clone()
             };
             let start = std::time::Instant::now();
-            let loaded = args.load_map(
+            let loaded = args.load_map(LevelRequest::new(
                 args.first_level().0,
-                None,
-                Start::New(Startup::Bare),
-                (None, None, load::Entry::default()),
-                None,
-            )?;
+                LevelHost::New(Startup::Bare),
+            ))?;
             let line = loaded.timerefresh(start.elapsed(), Vec3::from(eye))?;
             let mut out = std::io::stdout().lock();
             std::io::Write::write_all(&mut out, format!("{line}\n").as_bytes())
@@ -80,13 +78,10 @@ impl args::Args {
                 .map_err(Error::Load)?;
             let script = view_script::ViewScript::parse(&text)?;
             // `load` keeps the sound for a view script (VIEWDIFF-1.3).
-            let mut loaded = args.load_map(
+            let mut loaded = args.load_map(LevelRequest::new(
                 &script.map,
-                None,
-                Start::New(Startup::Bare),
-                (None, None, load::Entry::default()),
-                None,
-            )?;
+                LevelHost::New(Startup::Bare),
+            ))?;
             // BOT-9.3: the bots the command line asks for, as the first map brings them in.
             for line in args.bot_lines() {
                 loaded.game.world_mut().console(&line);

@@ -15,7 +15,7 @@ use qs_units::Vec3;
 use qs_vfs::MissionPack;
 
 use super::{FRAME, Overlay, Step, ViewScript};
-use crate::load::Rand;
+use crate::rand::Rand;
 
 // spec VIEWDIFF-1.1: the first line names the map; blank lines and comments are skipped
 // spec VIEWDIFF-1.4: frames, place, fog and shot, in order

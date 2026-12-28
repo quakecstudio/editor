@@ -39,8 +39,9 @@ use crate::keys::{
     MouseLook, configuration, focus, keynum, modifier_keys, mouse_key, mouse_motion, runs_binding,
     wheel_key,
 };
-use crate::load::{Acted, ClientLink, Rand, Startup};
+use crate::load::{ClientLink, Outcome, Startup};
 use crate::played_level::PlayedLevel;
+use crate::rand::Rand;
 use crate::screenshot::{Drawer, Frame};
 use crate::seats::Seat;
 
@@ -254,7 +255,7 @@ impl Viewer {
         )));
         let config_file = args.definition.config_path();
         // H2-27: Hexen II's menu, with its big font, for a Hexen II client.
-        let menu = level.describer.menu(&level.client);
+        let menu = level.files.menu(&level.client);
         let mut viewer = Self {
             state: state.clone(),
             shell,
@@ -535,7 +536,7 @@ impl Viewer {
                     action,
                     (&mut self.level.demos, &mut self.level.client),
                 ) {
-                    Acted::Load(loaded) => {
+                    Outcome::Load(loaded) => {
                         self.change_level(*loaded);
                         // AGPLAY-3.3: the frame that loaded a level is checked as it ends.
                         self.answer_play();
@@ -547,8 +548,8 @@ impl Viewer {
                         self.show_seats(ui.ctx(), seconds);
                         return true;
                     }
-                    Acted::Quit => self.closed = true,
-                    Acted::Stay => self.loading.stayed(from),
+                    Outcome::Quit => self.closed = true,
+                    Outcome::Stay => self.loading.stayed(from),
                 }
             }
         }
@@ -595,7 +596,7 @@ impl Viewer {
             view.read(
                 &mut self.level.game,
                 (frametime_f32(frametime), client_seconds),
-                (&mut self.level.describer, &mut self.level.rand),
+                (&mut self.level.files, &mut self.level.rand),
                 realtime,
             );
         }
@@ -1518,7 +1519,7 @@ impl Viewer {
             bindings: &self.bindings,
             shell: self.shell,
             drawer: self.drawer.as_mut(),
-            describer: &mut self.level.describer,
+            files: &mut self.level.files,
         };
         let mut left = Vec::new();
         self.seats.retain_mut(

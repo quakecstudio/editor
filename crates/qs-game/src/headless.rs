@@ -25,8 +25,9 @@ use crate::bridge::Bridge;
 use crate::contents::contents_at;
 use crate::demos::Demos;
 use crate::game::{AdvanceEnd, Eye, PlayerCopy, PlayerSide, Screen};
-use crate::load::{Acted, ClientLink, Rand};
+use crate::load::{ClientLink, Outcome};
 use crate::played_level::PlayedLevel;
+use crate::rand::Rand;
 use crate::screenshot::{Drawer, Frame};
 use crate::seats::Seat;
 use crate::window::{FRAME, frametime_f32};
@@ -113,7 +114,7 @@ impl Args {
         if let Some(action) = world.level.game.host_action() {
             let demos = (&mut world.level.demos, &mut world.level.client);
             match self.act(&mut world.level.game, action, demos) {
-                Acted::Load(loaded) => {
+                Outcome::Load(loaded) => {
                     let link = loaded.client_link;
                     let next = Headless::new(*loaded, offscreen.as_ref());
                     let old = core::mem::replace(world, next);
@@ -127,8 +128,8 @@ impl Args {
                     world.answer_play();
                     return Pass::Ran;
                 }
-                Acted::Quit => return Pass::Quit,
-                Acted::Stay => {}
+                Outcome::Quit => return Pass::Quit,
+                Outcome::Stay => {}
             }
         }
         // The client's clock stands while the server's does, as the window's.
@@ -503,7 +504,7 @@ impl Headless {
             if let Err(error) = seat.read(
                 self.level.game.world_mut(),
                 (seconds, frametime),
-                (&mut self.level.describer, &mut self.level.rand),
+                (&mut self.level.files, &mut self.level.rand),
             ) {
                 tracing::warn!(%error, player = seat.player().number, "client");
             }
