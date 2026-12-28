@@ -1,33 +1,39 @@
 # qc-builtins
 
-The vanilla QuakeC builtins and a deterministic mock engine for them. id's engine exposes 78
-builtins to QuakeC, numbers 1 to 78, dispatched by number from `pr_builtins`; this crate holds
-their table, the pure math and string builtins that need no engine, a deterministic mock
-engine implementing the fixture of `docs/spec/differential.md`, which the unit and differential
-tests and `qs-sim` run on.
+The builtins are the engine's functions that a QuakeC program calls, such as `spawn` and
+`traceline`. A program calls one by its number. This crate has the builtins of Quake, QuakeWorld and
+Hexen II, and vkQuake's extensions.
 
-- `table`: the number, name, prototype and mock class of builtins 1 to 78, with the `PF_Fixme`
-  gaps (5, 33, 39, 42, 50, 60 to 66, 71) absent (BUILTIN-1, BUILTIN-4, BUILTIN-5).
-- `math`: the pure math and string builtins, exact without an engine: `makevectors`,
-  `normalize`, `vlen`, `vectoyaw`, `vectoangles`, `random`, `rint`, `floor`, `ceil`, `fabs`,
-  `ftos`, `vtos`, and `anglemod`, with id's float-to-int rule from `qc_vm::convert`
-  (BUILTIN-2.1, BUILTIN-2.2, BUILTIN-6, BUILTIN-7, BUILTIN-15.5).
-- `mock`: the deterministic mock engine fixture (the precache lists and model bounds, the
-  lightstyles, the cvars, the `changelevel` flag, the command buffer, the message buffer sizes
-  and the DIFF-6.2 random source) that two independent runners share (DIFF-6, DIFF-7).
-- `MockBuiltins`: implements `qc_vm::Builtins` over the mock engine, so a
-  `qc_vm::Machine` can run a progs that calls builtins; it reads each builtin's arguments from
-  the parameter slots and writes its result to `OFS_RETURN`, the system globals or the edicts
-  (BUILTIN-1.3, BUILTIN-1.4, PROGS-18). A number with no builtin fails with id's
-  `unimplemented bulitin` (BUILTIN-1.2). Every vanilla builtin has a body: the pure math and
-  strings (BUILTIN-6, BUILTIN-7), the entity, placing, precaching, printing, command, setting,
-  sound, particle, lightstyle, static-entity, network-message and error builtins against the
-  mock fixture (BUILTIN-8 to BUILTIN-13, BUILTIN-16), the class world builtins by DIFF-7
-  (BUILTIN-14, BUILTIN-15), and the argument checks of BUILTIN-2 with the runtime errors of
-  DIFF-6.6 (`invalid entity`, `invalid string`, `invalid field`, `invalid lightstyle`).
-- `BuiltinError`, `RuntimeError` and `FatalError`: the typed errors a builtin raises
-  (BUILTIN-3), one variant per message, each displayed with id's bytes (DIFF-8.2). The class
-  world builtins (BUILTIN-4.4) are marked in `table` and answered by DIFF-7 over the mock.
+## The three types
+
+| Type | What it is | Who uses it |
+| --- | --- | --- |
+| `EngineState` | What the engine keeps that a builtin reads or writes: the settings, the clock, the precache lists, the random source | The two types below |
+| `BaseBuiltins` | Every builtin that needs no map, over an `EngineState` | The game's server, `Server` in `qs-sim` |
+| `MockBuiltins` | `BaseBuiltins`, and mocks of the builtins that need a map | Tests, the comparison with id's VM, the fuzz target, and the IDE's `vm.run` |
+
+Some builtins need the map, such as `traceline` and `walkmove` (BUILTIN-4.4). They are answered in one
+of two places:
+
+- **In the game**, `Server` answers them from the real map.
+- **With no map**, `MockBuiltins` answers as if the map were empty space with a floor under each
+  entity (DIFF-7). A trace hits nothing and a step always succeeds. vkQuake's `strftime` is mocked
+  too: it is always 1970 (BUILTIN-18.7).
+
+`BaseBuiltins` has none of them. A call fails as an unimplemented builtin, so the game never gets a
+mocked answer. vkQuake's `tracebox` and `strftime` have only a mock so far. A server under vkQuake's
+rules refuses them, and the game does not use those rules.
+
+`EngineState` counts the bytes of each message buffer, because a full buffer is an error that the
+program sees. The bytes themselves are in `qs-sim`.
+
+## The rest of the crate
+
+- `table`: the number, name, prototype and class of builtins 1 to 78 (BUILTIN-1, BUILTIN-4,
+  BUILTIN-5). The numbers with no builtin (5, 33, 39, 42, 50, 60 to 66, 71) are absent.
+- `math`: the builtins that only compute, such as `normalize` and `ftos` (BUILTIN-6, BUILTIN-7).
+- `BuiltinError`, `RuntimeError` and `FatalError`: the errors a builtin raises, one variant to a
+  message, each shown with id's bytes (BUILTIN-3, DIFF-8.2).
 - `localization`: the rerelease's keyed strings of `localization/loc_english.txt`, looked up
   by the text the print builtins and `WriteString` send (RRE-1).
 - vkQuake's extension builtins (BUILTIN-18): `tokenize`, the token list `tokenize`,
@@ -35,7 +41,7 @@ tests and `qs-sim` run on.
   directive reader and the C conversions it hands each directive to; `atof`, C's `strtod` of the
   longest numeric prefix; `strconv`, a string's case and Quake's coloured-character offsets;
   `cstring`, the C string comparisons the string builtins call; and `strftime`, C's `strftime`
-  of the mock's one instant.
+  of the mocked instant.
 
 ## Layer
 
@@ -56,9 +62,6 @@ signatures keep `[f32; 3]`, the VM's vector slots.
   coverage baseline.
 - **Not this crate's:** RRE-1.10, the localization file's lookup on the search path, which
   `qs-vfs` implements and cites.
-
-The table, the mock classes, the pure math and string builtins and the class state, output and
-world builtin bodies against the mock fixture are complete.
 
 ## Properties
 

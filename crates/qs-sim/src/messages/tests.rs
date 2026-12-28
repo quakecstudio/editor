@@ -821,7 +821,7 @@ fn the_ideal_pitch_follows_the_floor() {
     assert_eq!(w.float(1, "idealpitch"), 5.0, "not on the ground");
 }
 
-// spec NET-5.1: the bytes the builtins write beside the mock's counts: sound, particle and
+// spec NET-5.1: the bytes the builtins write beside the counts of `qc-builtins`: sound, particle and
 // a broadcast write to the datagram; ambientsound, makestatic and an init write to the
 // signon; lightstyle, bprint, sprint, centerprint, stuffcmd and MSG_ONE writes to the
 // client's message; an MSG_ALL write to the reliable datagram
@@ -830,7 +830,7 @@ fn the_ideal_pitch_follows_the_floor() {
 // spec BUILTIN-12.8: svc_spawnstatic's model index, frame, colormap, skin, origin and angles
 // spec BUILTIN-13.2: each Write builtin's encoding
 #[test]
-fn the_builtins_bytes_match_the_mocks_counts() {
+fn the_builtins_bytes_match_their_counts() {
     let more = format!(
         "void() worldspawn = {{ precache_model(\"progs/t.mdl\"); precache_sound(\"a.wav\"); \
          precache_sound(\"b.wav\"); ambientsound('1 2 3', \"b.wav\", 0.5, 2); \
@@ -846,7 +846,7 @@ fn the_builtins_bytes_match_the_mocks_counts() {
          WriteChar(1, -1); WriteShort(1, 300); WriteLong(1, 70000); WriteCoord(1, 1.5); \
          WriteAngle(1, -90); WriteString(1, \"hi\"); WriteEntity(1, self); {PLAYER_SIZE} }};\n"
     );
-    // Id's 15, whose sizes the mock counts against.
+    // Id's 15, whose sizes `qc-builtins` counts against.
     let statue = entity("statue", "4 8 12", "");
     let mut run = running_with(&ledge(), &more, &statue, Vec::new(), netquake());
     {
@@ -883,7 +883,7 @@ fn the_builtins_bytes_match_the_mocks_counts() {
     run.frames(1, 0.1).unwrap();
     let m = run.world.messages();
     let e = run.world.engine();
-    // The signon holds the baselines too (NET-2.1), 16 bytes each, which the mock has no
+    // The signon holds the baselines too (NET-2.1), 16 bytes each, which `qc-builtins` has no
     // count for.
     let baselines = m
         .signon
@@ -896,7 +896,7 @@ fn the_builtins_bytes_match_the_mocks_counts() {
     assert_eq!(m.datagram.len(), e.buffers.unreliable);
     assert_eq!(
         e.buffers.reliable, 0,
-        "the MSG_ALL byte the mock counted went out with the reliable datagram (NET-1.4)"
+        "the MSG_ALL byte `qc-builtins` counted went out with the reliable datagram (NET-1.4)"
     );
     let packets = run
         .world
@@ -966,11 +966,11 @@ fn the_builtins_bytes_match_the_mocks_counts() {
     );
 }
 
-// spec NET-5.1: the mock's byte counts empty with the sim's buffers each frame, so a sound
-// is written on every frame of a long game, not only while the mock's count is under its
+// spec NET-5.1: the byte counts of `qc-builtins` empty with the sim's buffers each frame, so a sound
+// is written on every frame of a long game, not only while the count is under its
 // limit
 #[test]
-fn the_mocks_counts_follow_the_buffers_every_frame() {
+fn the_counts_follow_the_buffers_every_frame() {
     let more = "void() worldspawn = { precache_sound(\"a.wav\"); };\n";
     let mut run = player(&ledge(), "", "sound(self, 3, \"a.wav\", 1, 1);", more);
     run.packets();

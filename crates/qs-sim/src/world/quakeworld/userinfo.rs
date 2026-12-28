@@ -9,10 +9,10 @@
 //! from a connecting client's userinfo, `SV_ExtractFromUserinfo`, `setinfo`, `SV_DropClient`,
 //! and the frame's `SV_CheckTimeouts` and `SV_CheckVars`.
 
+use qc_builtins::engine_state::{MessageDest, StaticBuffer};
 use qc_builtins::info::{
     HighChars, InfoString, InfoTable, InfoValue, MAX_INFO_STRING, QuakeWorldInfo,
 };
-use qc_builtins::mock::{MessageDest, StaticBuffer};
 use qc_progs::{Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};

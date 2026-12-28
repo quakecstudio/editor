@@ -1,6 +1,6 @@
 [package]
 name = "qc-builtins"
-description = "The vanilla QuakeC builtins and a deterministic mock engine for them, over qc-vm's Builtins trait"
+description = "The builtins a QuakeC program calls, and mocks of the ones that need a map"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

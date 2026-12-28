@@ -50,7 +50,7 @@ pub struct ClientInfo {
 }
 
 impl Default for ClientInfo {
-    /// The mock's client as it enters: named `player` with colours 0 (DIFF-4.1), its userinfo
+    /// A client as it enters: named `player` with colours 0 (DIFF-4.1), its userinfo
     /// the three keys a client sends.
     fn default() -> Self {
         Self {

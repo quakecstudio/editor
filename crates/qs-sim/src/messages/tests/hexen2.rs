@@ -10,8 +10,8 @@
 use qs_units::Vec3;
 use std::fmt::Write as _;
 
+use qc_builtins::engine_state::{H2_NET_MAXMESSAGE, LIMIT_MAX_DATAGRAM};
 use qc_builtins::hexen2_strings::HostStrings;
-use qc_builtins::mock::{H2_NET_MAXMESSAGE, LIMIT_MAX_DATAGRAM};
 use qs_vfs::{GameEdition, Hexen2Edition, MissionPack};
 
 use qc_progs::{Progs, ReadOptions};

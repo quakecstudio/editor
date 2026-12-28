@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 QuakeC Studio contributors
 
-//! C's `strftime` of the mock's one instant, 1970-01-01 00:00:00 UTC, a Thursday, for vkQuake's
-//! `strftime` builtin (BUILTIN-18.7).
+//! C's `strftime` of one instant, the mocked time of day: 1970-01-01 00:00:00 UTC, a
+//! Thursday. It is for vkQuake's `strftime` builtin (BUILTIN-18.7).
 
 use crate::STRINGTEMP_LENGTH;
 
-/// The text each conversion gives at the mock's instant, as C's `strftime` writes it.
+/// The text each conversion gives at that instant, as C's `strftime` writes it.
 const CONVERSIONS: [(u8, &str); 39] = [
     (b'a', "Thu"),
     (b'A', "Thursday"),
@@ -49,7 +49,7 @@ const CONVERSIONS: [(u8, &str); 39] = [
     (b'Z', "GMT"),
 ];
 
-/// `format` written as C's `strftime` writes it at the mock's instant (BUILTIN-18.7): each
+/// `format` written as C's `strftime` writes it at that instant (BUILTIN-18.7): each
 /// conversion its text, `%%` a `%`, any other `%` sequence as written; empty when the text does
 /// not fit `STRINGTEMP_LENGTH` with its terminator, as `strftime` then returns 0.
 pub(crate) fn strftime(format: &[u8]) -> Vec<u8> {

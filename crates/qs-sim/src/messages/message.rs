@@ -14,7 +14,7 @@ use crate::protocol::{Protocol, WireAngle, WireCoord};
 pub enum Overflow {
     /// The buffer is emptied and marked overflowed.
     Allowed,
-    /// The write is dropped, the fatal error the mock engine reports first.
+    /// The write is dropped, the fatal error `qc-builtins` reports first.
     #[default]
     Fatal,
 }
@@ -32,8 +32,8 @@ pub struct Message {
 
 impl Message {
     /// An empty buffer of `max` bytes; one that may overflow is emptied and marked when a
-    /// write does not fit (BUILTIN-13.4), one that may not drops the write, which the mock
-    /// engine reports as the fatal error first (BUILTIN-13.3).
+    /// write does not fit (BUILTIN-13.4), one that may not drops the write, which `qc-builtins`
+    /// reports as the fatal error first (BUILTIN-13.3).
     #[must_use]
     pub const fn new(max: usize, overflow: Overflow) -> Self {
         Self {

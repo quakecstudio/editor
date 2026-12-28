@@ -41,7 +41,7 @@ pub(super) const H2_KING_OF_HILL: i32 = 0;
 
 /// `NET_MAXMESSAGE`, the size of `sv.datagram`, `sv.reliable_datagram`, `sv.signon` and each
 /// client's datagram (H2-13.15).
-pub(super) use qc_builtins::mock::H2_NET_MAXMESSAGE;
+pub(super) use qc_builtins::engine_state::H2_NET_MAXMESSAGE;
 /// `MAX_MSGLEN`, "for mission pack tibet2": a client's reliable message (H2-13.15).
 pub(super) const H2_MAX_MSGLEN: usize = 20000;
 

@@ -81,7 +81,7 @@ README says more.
 | L0 | `qs-vfs` | The game filesystem: id's search path of game directories and PAK archives, and file lookup on it |
 | L0 | `qs-wad` | WAD2 reader and writer: id's W_LoadWadFile and W_GetLumpinfo with bounds checks, the lump layouts, and textures quantized to the palette |
 | L0 | `qs-wav` | WAV reader: id's GetWavinfo and the sounds S_LoadSound plays, loop points included, with bounds checks |
-| L1 | `qc-builtins` | The vanilla QuakeC builtins and a deterministic mock engine for them, over qc-vm's Builtins trait |
+| L1 | `qc-builtins` | The builtins a QuakeC program calls, and mocks of the ones that need a map |
 | L1 | `qc-edict` | The server's edict store: entity memory, field access, spawn and remove, and the system globals and fields |
 | L1 | `qc-trace` | The shared per-statement VM trace format, with its binary and JSON encoders and decoders |
 | L1 | `qc-vm` | The QuakeC virtual machine: id's PR_ExecuteProgram as a no-panic interpreter over a loaded progs.dat |

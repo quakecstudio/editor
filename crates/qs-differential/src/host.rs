@@ -23,8 +23,8 @@
 //! `differential.md`, and writes the trace of `docs/spec/trace.md` (TRACE-1 to TRACE-4) around
 //! the VM's own records.
 
-use qc_builtins::mock::ModelBounds as MockModelBounds;
-use qc_builtins::{MockBuiltins, MockEngine};
+use qc_builtins::engine_state::ModelBounds as MockModelBounds;
+use qc_builtins::{EngineState, MockBuiltins};
 use qc_edict::EdictNumber;
 use qc_edict::system::{SysField, SysGlobal, SystemDefs};
 use qc_progs::Progs;
@@ -168,7 +168,7 @@ impl<'s> Host<'s> {
             .map_err(|e| RunRefused::Trace(e.to_string()))?;
 
         let submodels = usize::try_from(scenario.submodels).unwrap_or(0);
-        let mut engine = MockEngine::new(&scenario.map, submodels, scenario.seed);
+        let mut engine = EngineState::new(&scenario.map, submodels, scenario.seed);
         for model in &scenario.models {
             if let Ok(name) = core::str::from_utf8(&model.name) {
                 engine.model_bounds.push((

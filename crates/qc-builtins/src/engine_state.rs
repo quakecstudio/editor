@@ -6,16 +6,18 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/cvar.c, Cvar_Set
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_ccmds.c, SV_SendServerInfoChange
 
-//! The deterministic mock engine of `differential.md` (DIFF-6, DIFF-7).
+//! [`EngineState`]: what the engine keeps that a builtin reads or writes (BUILTIN-4.2).
 //!
-//! Most of this is a design of this project, not a port: the fixture and the world builtins'
-//! answers are decisions made so two independent runners produce the same trace (DIFF-6
-//! Source). Where the mock does what id's server does, the method cites the function.
+//! It is the precache lists and model bounds, the lightstyles, the settings, the clock, the
+//! command buffer, the engine's own strings and the random source. A running game keeps them
+//! here, and so does a program run on its own for a test or for the comparison with id's VM.
 //!
-//! The fixture holds the engine state a class `state` builtin reads or writes as plain data
-//! (BUILTIN-4.2): the precache lists and model bounds, the lightstyles, the cvars, the
-//! `changelevel` flag, the command buffer and the sizes of the three message buffers
-//! (DIFF-6.5), and the DIFF-6.2 random source.
+//! It counts the bytes of the message buffers and does not keep the bytes (DIFF-6.5). The game's
+//! server writes them, in `qs-sim`.
+//!
+//! Where a method does what a function of id's does, it cites the function. Some choices are
+//! this project's own, such as the random source (DIFF-6.2), so that two runs give the same
+//! result.
 
 use std::collections::BTreeSet;
 
@@ -33,7 +35,7 @@ use crate::strbuf::StringBuffers;
 use crate::tokenize::Tokens;
 use crate::userinfo::{ClientSlot, Clients};
 
-/// The settings the mock keeps, with the texts of DIFF-2.4.
+/// The settings, id's cvars, starting with the texts of DIFF-2.4.
 ///
 /// `skill`, `deathmatch`, `coop` and `teamplay` start at `1`, `0`, `0`, `0`; a scenario's
 /// `cvar` line replaces a text. Any other name reads as 0 and `cvar_set` of it changes nothing
@@ -215,7 +217,7 @@ pub struct ModelBounds {
 /// The deterministic random source of DIFF-6.2: a 32-bit linear congruential state.
 ///
 /// `state = state * 1103515245 + 12345` modulo 2^32; each draw returns `(state >> 16) & 0x7fff`.
-/// `random` (BUILTIN-6.6) is the only mock builtin that draws from it.
+/// `random` (BUILTIN-6.6) is the only one of Quake's builtins that draws from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rng {
     state: u32,
@@ -243,9 +245,9 @@ impl Rng {
     }
 }
 
-/// The three output buffers whose sizes the mock keeps (DIFF-6.5).
+/// How full each output buffer is (DIFF-6.5).
 ///
-/// The mock keeps only the byte count of each: the unreliable datagram and the reliable
+/// Only the byte count of each is kept: the unreliable datagram and the reliable
 /// datagram (`LIMIT_MAX_DATAGRAM`, 1024) and the signon buffer (`BUILTIN_SIGNON_SIZE`, 8192).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Buffers {
@@ -316,7 +318,7 @@ pub enum Unimplemented {
     ReturnsZero,
 }
 
-/// Whose rules the mock follows where engines differ (BUILTIN-18).
+/// Whose rules the builtins follow where engines differ (BUILTIN-18).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EngineProfile {
     /// id's engine: its builtin table and its limits.
@@ -372,7 +374,7 @@ impl EngineProfile {
     }
 
     /// The size of message buffer `dest`, and `None` for a client's reliable message, which
-    /// the mock does not keep (BUILTIN-13.3, BUILTIN-18.40).
+    /// [`EngineState`] does not keep (BUILTIN-13.3, BUILTIN-18.40).
     #[must_use]
     pub const fn message_limit(self, dest: MessageDest) -> Option<usize> {
         match (self, dest) {
@@ -491,7 +493,7 @@ impl QuakeWorldOverflow {
 
 /// A network message destination id's `WriteDest` resolves `to` to (BUILTIN-13.1).
 ///
-/// A client slot's reliable message ([`MessageDest::One`]) is not kept by the mock and never
+/// A client slot's reliable message ([`MessageDest::One`]) is not counted and never
 /// overflows (DIFF-6.5); the other three are counted in [`Buffers`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessageDest {
@@ -508,10 +510,9 @@ pub enum MessageDest {
     Multicast,
 }
 
-/// The mock engine fixture (DIFF-6). It answers the class `world` builtins by the
-/// deterministic rules of DIFF-7.
+/// What the engine keeps that a builtin reads or writes (BUILTIN-4.2, DIFF-6).
 #[derive(Clone, Debug, PartialEq)]
-pub struct MockEngine {
+pub struct EngineState {
     /// The sound precache list, entry 0 the empty string (DIFF-3.3, BUILTIN-10.3).
     pub sound_precache: Vec<String>,
     /// The model precache list: entry 0 empty, 1 the world, 2.. the submodels (DIFF-3.3).
@@ -549,7 +550,7 @@ pub struct MockEngine {
     pub server_active: bool,
     /// QuakeWorld's `sv.state` as a serverinfo setting's change reads it (QW-9.4).
     pub level: LevelState,
-    /// Whose rules the mock follows (BUILTIN-18); id's unless the caller chooses another.
+    /// Whose rules the builtins follow (BUILTIN-18); id's unless the caller chooses another.
     pub profile: EngineProfile,
     /// Precache lists of more entries than the profile's, for counting a map's precaches
     /// past them (LIMIT-6.3); `None`, the profile's.
@@ -589,12 +590,12 @@ pub const LIMIT_MAX_LIGHTSTYLES: usize = 64;
 
 /// A client slot's reliable message is `LIMIT_MAX_MSGLEN` bytes, id's `MAX_MSGLEN` (BUILTIN-13.4).
 ///
-/// The mock does not keep it (DIFF-6.5), so this names the size for documentation only.
+/// [`EngineState`] does not keep it (DIFF-6.5), so this names the size for documentation only.
 pub const LIMIT_MAX_MSGLEN: usize = 8000;
 
-/// The engine-made strings the mock keeps, by their value (EDICT-13.1, EDICT-13.3).
+/// The strings the engine made, by their value (EDICT-13.1, EDICT-13.3).
 ///
-/// An engine-made string is a value that cannot be a string-table offset; the mock uses the
+/// An engine-made string is a value that cannot be a string-table offset; this uses the
 /// negative values -1, -2, ... in the order the strings are made, and the differential
 /// comparison compares their text, not their numbers (EDICT-13.3, DIFF-9.4). `ftos` and `vtos`
 /// share one buffer value, so each call overwrites the previous text (BUILTIN-7.4).
@@ -850,7 +851,7 @@ pub const BUILTIN_FL_FLY: i32 = 1;
 /// `FL_SWIM`, one of the flags `walkmove` and `movetogoal` need (DIFF-7.7).
 pub const BUILTIN_FL_SWIM: i32 = 2;
 
-impl MockEngine {
+impl EngineState {
     /// Each string QuakeC holds from one of `Info_ValueForKey`'s buffers given the buffer's
     /// text now, as it points into the buffer, which every lookup writes (QW-9.2, QW-9.6).
     pub fn sync_info_buffers(&mut self) {
@@ -901,7 +902,7 @@ impl MockEngine {
             .map_err(|overflow| overflow.fatal(len))
     }
 
-    /// A fresh fixture for a map, before any spawn function runs (DIFF-3.2, DIFF-3.3).
+    /// The state for a map, before any spawn function runs (DIFF-3.2, DIFF-3.3).
     ///
     /// The sound list holds entry 0; the model list holds entry 0, `maps/<map>.bsp` and the
     /// `submodels` names `*1`..`*n`. The lightstyles are empty, the buffers empty, the

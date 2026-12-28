@@ -3,8 +3,8 @@
 //! The host's part of a frame: the random source, the frame time's double arithmetic and the
 //! client's string commands.
 
+use qc_builtins::engine_state::Rng;
 use qc_builtins::math::random;
-use qc_builtins::mock::Rng;
 use qc_vm::convert::float_to_int;
 
 use super::{P, Running, entity, ledge, player, run_on};

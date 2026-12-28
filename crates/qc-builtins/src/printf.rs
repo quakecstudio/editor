@@ -47,7 +47,7 @@ pub(crate) trait Args {
     ///
     /// # Errors
     ///
-    /// The mock's error for a value that is no string (BUILTIN-2.8).
+    /// The error for a value that is no string (BUILTIN-2.8).
     fn string(&mut self, arg: usize) -> Result<Vec<u8>, BuiltinError>;
 }
 
@@ -909,7 +909,7 @@ mod tests {
         assert!(print(&format!("{full}%%"), &[]).ends_with('x'));
     }
 
-    // spec BUILTIN-18.8: a string argument that is no string is the mock's string error
+    // spec BUILTIN-18.8: a string argument that is no string is the string error
     #[test]
     fn a_bad_string_is_an_error() {
         let error = sprintf(b"%s", 1, &mut Fixed(vec![Arg::Bad])).unwrap_err();

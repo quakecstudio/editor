@@ -8,7 +8,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/pr_cmds.c, pr_builtin, PF_logfrag, PF_stof, PF_setmodel, PF_setsize, PF_sound
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_send.c, SV_StartSound
 
-//! [`MockBuiltins`]: the builtin dispatch that runs a progs over a [`qc_vm::Machine`].
+//! [`BaseBuiltins`]: the builtins a QuakeC program calls, all but the ones that need a map.
 //!
 //! Implements the dispatch of BUILTIN-1: the VM has checked the number is at least 1 and below
 //! [`qc_vm::Builtins::limit`] when there is one (VM-14.7, QW-3.1) and set the argument count
@@ -16,10 +16,10 @@
 //! result to `OFS_RETURN` or the system globals (BUILTIN-1.3, BUILTIN-1.4, PROGS-18). A number
 //! with no builtin fails with the `PF_Fixme` error (BUILTIN-1.2).
 //!
-//! The class pure builtins (BUILTIN-4.1) need no engine; the class state, output and world
-//! builtins (BUILTIN-4.2 to BUILTIN-4.4) read and write the [`MockEngine`] fixture by the
-//! deterministic rules of `differential.md` (DIFF-6, DIFF-7). Hexen II's table is in
-//! [`hexen2`].
+//! The class pure builtins (BUILTIN-4.1) need no engine. The class state and output builtins
+//! (BUILTIN-4.2, BUILTIN-4.3) read and write the [`EngineState`]. The class world builtins
+//! (BUILTIN-4.4) need the map, so they are not here: the game's server answers them, and
+//! [`MockBuiltins`] does for a program run with no map. Hexen II's table is in [`hexen2`].
 
 use qc_edict::EdictNumber;
 use qc_edict::system::{SysField, SysGlobal};
@@ -30,14 +30,14 @@ use qc_vm::{Builtins, Context, ErrorKind, RunError};
 use qs_bytes::atof::atof;
 use qs_units::{Bounds, Vec3};
 
+use crate::engine_state::{
+    BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_FLY, BUILTIN_FL_NOTARGET, BUILTIN_FL_ONGROUND,
+    BUILTIN_FL_SWIM, EngineProfile, EngineState, LIMIT_MAX_DATAGRAM, MessageDest, Overflow,
+    Precache, SetString, StaticBuffer, Unimplemented, VKQUAKE_MAX_DATAGRAM,
+};
 use crate::error::{BuiltinError, FatalError, RuntimeError};
 use crate::info::{InfoTable, InfoValue};
 use crate::math;
-use crate::mock::{
-    BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_FLY, BUILTIN_FL_NOTARGET, BUILTIN_FL_ONGROUND,
-    BUILTIN_FL_SWIM, EngineProfile, LIMIT_MAX_DATAGRAM, MessageDest, MockEngine, Overflow,
-    Precache, SetString, StaticBuffer, Unimplemented, VKQUAKE_MAX_DATAGRAM,
-};
 use crate::strbuf::{BufferSlot, Placement, StringIndex};
 use crate::tokenize::MAX_SEPARATORS;
 use crate::tokenize::TokenIndex;
@@ -47,37 +47,39 @@ use crate::{STRINGTEMP_LENGTH, STRINGTEMP_TEXT};
 use crate::{cstring, printf, strconv, strftime, vkstrings};
 
 mod hexen2;
+mod mock;
+pub use mock::MockBuiltins;
 
-/// The builtin dispatch over a mock engine (DIFF-6, DIFF-7).
+/// The builtins that need no map, and the engine state they read and write.
 ///
-/// Holds the mock engine fixture the class state, output and world builtins read and write
-/// (DIFF-6, DIFF-7).
+/// The game's server holds one and answers the builtins that need the map itself. Here a call of
+/// one of those fails as an unimplemented builtin (BUILTIN-1.2).
 #[derive(Clone, Debug)]
-pub struct MockBuiltins {
-    engine: MockEngine,
+pub struct BaseBuiltins {
+    engine: EngineState,
 }
 
-impl Default for MockBuiltins {
+impl Default for BaseBuiltins {
     fn default() -> Self {
         Self {
-            engine: MockEngine::new("test", 0, 1),
+            engine: EngineState::new("test", 0, 1),
         }
     }
 }
 
-impl MockBuiltins {
-    /// A dispatch over the given engine fixture.
-    pub const fn with_engine(engine: MockEngine) -> Self {
+impl BaseBuiltins {
+    /// The builtins over the engine state `engine`.
+    pub const fn with_engine(engine: EngineState) -> Self {
         Self { engine }
     }
 
-    /// The engine fixture, for reading what a builtin wrote.
-    pub const fn engine(&self) -> &MockEngine {
+    /// The engine state the builtins read and write.
+    pub const fn engine(&self) -> &EngineState {
         &self.engine
     }
 
-    /// The engine fixture, for a test to set up state.
-    pub const fn engine_mut(&mut self) -> &mut MockEngine {
+    /// The engine state, to change.
+    pub const fn engine_mut(&mut self) -> &mut EngineState {
         &mut self.engine
     }
 
@@ -169,15 +171,6 @@ impl MockBuiltins {
             55 => self.b_write(context, LONG_BYTES),
             58 => self.b_write_string(context),
             59 => self.b_write_entity(context),
-            // --- class world: answered by DIFF-7 ---
-            16 => self.b_traceline(context),
-            17 => self.b_checkclient(context),
-            41 => self.b_pointcontents(context),
-            40 => self.b_checkbottom(context),
-            44 => self.b_aim(context),
-            34 => self.b_droptofloor(context),
-            32 => self.b_walkmove(context),
-            67 => self.b_movetogoal(context),
             // --- class pure: errors and debugging (BUILTIN-16) ---
             6 => Err(BuiltinError::from(FatalError::BreakStatement)),
             10 => self.b_error(context),
@@ -399,15 +392,14 @@ impl MockBuiltins {
     }
 
     /// `setspawnparms(e)` (BUILTIN-8.7): copies the client slot's 16 saved spawn parms to the
-    /// globals `parm1` to `parm16`. In the mock the slots hold no saved parms, so it copies the
-    /// globals to themselves: the check is what QuakeC observes, and that is the client-slot
-    /// range error.
+    /// globals `parm1` to `parm16`. This only checks that `e` is a client slot. The
+    /// server keeps the saved parms, so it copies them.
     fn b_setspawnparms(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let number = read_parm_edictnum(context, PARM0)?;
         if !context.machine().edicts().is_client(number) {
             return Err(BuiltinError::from(RuntimeError::EntityNotClient));
         }
-        // The mock keeps no per-slot spawn parms, so parm1..parm16 are left unchanged
+        // `EngineState` keeps no spawn parms, so parm1..parm16 are left unchanged
         // (EDICT-11.9): nothing QuakeC can observe differs from id with empty slots.
         Ok(())
     }
@@ -509,8 +501,8 @@ impl MockBuiltins {
     }
 
     /// `precache_sound(s)` and `precache_model(s)` (BUILTIN-10.1 to BUILTIN-10.4):
-    /// loading-only, returns `s`, adds it to the list; the mock never fails to load a model
-    /// (DIFF-6.3).
+    /// loading-only, returns `s`, adds it to the list. No model is
+    /// loaded here, so none fails to load (DIFF-6.3).
     fn b_precache(
         &mut self,
         context: &mut Context<'_, '_>,
@@ -542,7 +534,7 @@ impl MockBuiltins {
     }
 
     /// `bprint(s)` (BUILTIN-11.1): `svc_print` and the joined text with its NUL to every active
-    /// spawned client's reliable message, which the mock does not keep (DIFF-6.5).
+    /// spawned client's reliable message, which `EngineState` does not keep (DIFF-6.5).
     fn b_bprint(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         // The joined text is read (and checked) even though the reliable message is not kept.
         let _text = self.engine.var_string(context, 0)?;
@@ -572,8 +564,8 @@ impl MockBuiltins {
         Ok(())
     }
 
-    /// `dprint(s)` (BUILTIN-11.3): console only when `developer` is set; the mock has no
-    /// `developer` setting, so it only reads and checks the text.
+    /// `dprint(s)` (BUILTIN-11.3): console only when `developer` is set; there is no
+    /// console here, so it only reads and checks the text.
     fn b_dprint(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let _text = self.engine.var_string(context, 0)?;
         Ok(())
@@ -782,7 +774,7 @@ impl MockBuiltins {
     /// (QW-3.8): the sample read, then the volume, attenuation and channel, up to 15, checked in
     /// that order; a sample
     /// not precached does nothing; then `e` through `NUM_FOR_EDICT`. The message goes to the
-    /// multicast buffer, which the mock does not keep.
+    /// multicast buffer, which `EngineState` does not keep.
     fn b_qw_sound(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let chan = read_parm_int(context, PARM1)?;
         let samp = self.engine.read_parm_string(context, PARM2)?;
@@ -908,15 +900,15 @@ impl MockBuiltins {
     }
 
     /// `logfrag(killer, killed)`, QuakeWorld's `PF_logfrag` (QW-3.3): both edicts through
-    /// `NUM_FOR_EDICT`, then, for two clients, a line in the frag log, which the mock does not
-    /// keep.
+    /// `NUM_FOR_EDICT`, then, for two clients, a line in the frag log, which `EngineState`
+    /// does not keep.
     fn b_logfrag(context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         read_parm_edictnum(context, PARM0)?;
         read_parm_edictnum(context, PARM1)?;
         Ok(())
     }
 
-    /// The extension builtin `number` under vkQuake's profile, when the mock ports it
+    /// The extension builtin `number` under vkQuake's profile, when it is ported
     /// (BUILTIN-18.1); `None` sends the number on to id's table. `clientstat` (232) and
     /// `globalstat` (233) only choose what a client's stats send, so they read their last
     /// parameter, `globalstat`'s a string, and keep nothing (BUILTIN-18.5). `print` (339) only
@@ -933,7 +925,6 @@ impl MockBuiltins {
             69 => Some(self.b_vk_makestatic(context)),
             74 => Some(self.b_vk_ambientsound(context)),
             82 => Some(self.b_multicast(context)),
-            90 => Some(self.b_tracebox(context)),
             80 => Some(self.b_infokey(context)),
             81 => Some(self.b_stof(context)),
             93 => Some(self.b_registercvar(context)),
@@ -978,7 +969,6 @@ impl MockBuiltins {
             462 => Some(self.b_buf_getsize(context)),
             466 => Some(self.b_bufstr_get(context)),
             468 => Some(self.b_bufstr_add(context)),
-            478 => Some(self.b_strftime(context)),
             480 => Some(self.b_strcase(context, Case::Lower)),
             481 => Some(self.b_strcase(context, Case::Upper)),
             512 => Some(Self::b_num_for_edict(context)),
@@ -1010,14 +1000,6 @@ impl MockBuiltins {
             &String::from_utf8_lossy(&value),
         );
         Ok(())
-    }
-
-    /// `strftime(uselocaltime, format, ...)`, vkQuake's `PF_strftime` at the mock's instant
-    /// (BUILTIN-18.7): a new engine string holding `format` written out.
-    fn b_strftime(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let format = self.engine.read_parm_string(context, PARM1)?;
-        let value = self.engine.strings.make(strftime::strftime(&format));
-        write_return_string(context, value)
     }
 
     /// `sprintf(format, ...)`, vkQuake's `PF_sprintf` (BUILTIN-18.8): a new engine string
@@ -1156,7 +1138,7 @@ impl MockBuiltins {
     }
 
     /// `clienttype(e)`, vkQuake's `PF_clienttype` (BUILTIN-18.20): 3 for no client slot, 1 for
-    /// an active client, every one of the mock's being a real one, 0 for an empty slot.
+    /// an active client, taken as a real one, 0 for an empty slot.
     fn b_clienttype(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let number = read_parm_edictnum(context, PARM0)?.index();
         let value = match number.checked_sub(1) {
@@ -1627,8 +1609,8 @@ impl MockBuiltins {
     /// (BUILTIN-18.41): `e` through `G_EDICT` and the sample read first; an empty sample does
     /// nothing; a volume below 0, an attenuation outside 0 to 4 or a channel outside 0 to 255
     /// is the host error; a sample not precached does nothing, then `e` through
-    /// `NUM_FOR_EDICT`. The message goes to each client's datagram, which the mock does not
-    /// keep.
+    /// `NUM_FOR_EDICT`. The message goes to each client's datagram, which
+    /// `EngineState` does not keep.
     fn b_vk_sound(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let entity = read_parm_edict(context, PARM0)?;
         let channel = read_parm_int(context, PARM1)?;
@@ -1717,41 +1699,6 @@ impl MockBuiltins {
         }
         self.engine.buffers.multicast = 0;
         Ok(())
-    }
-
-    /// `tracebox(v1, mins, maxs, v2, nomonsters, ent)`, vkQuake's `PF_tracebox`
-    /// (BUILTIN-18.42): a start or end holding a NaN is set to 0 0 0 in its parameter, then the
-    /// mock's trace, which hits nothing (DIFF-7.1).
-    fn b_tracebox(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let mut ends = [
-            read_parm_vector(context, PARM0)?,
-            read_parm_vector(context, PARM3)?,
-        ];
-        let _mins = read_parm_vector(context, PARM1)?;
-        let _maxs = read_parm_vector(context, PARM2)?;
-        let _nomonsters = read_parm_float(context, PARM4)?;
-        let _ent = read_parm_edict(context, PARM5)?;
-        for (end, parm) in ends.iter_mut().zip([PARM0, PARM3]) {
-            if end.iter().any(|c| c.is_nan()) {
-                *end = [0.0; qc_types::PROGS_VECTOR_SLOTS];
-                write_parm_vector(context, parm, *end)?;
-            }
-        }
-        let [_v1, v2] = ends;
-        write_system_global_float(context, SysGlobal::TraceAllsolid, 0.0)?;
-        write_system_global_float(context, SysGlobal::TraceStartsolid, 0.0)?;
-        write_system_global_float(context, SysGlobal::TraceFraction, 1.0)?;
-        write_system_global_float(context, SysGlobal::TraceInwater, 0.0)?;
-        write_system_global_float(context, SysGlobal::TraceInopen, 1.0)?;
-        write_system_vector(context, SysGlobal::TraceEndpos, v2)?;
-        write_system_vector(context, SysGlobal::TracePlaneNormal, [0.0, 0.0, 0.0])?;
-        write_system_global_float(context, SysGlobal::TracePlaneDist, 0.0)?;
-        let world = context
-            .machine()
-            .edicts()
-            .edict_num(0)
-            .map_err(|_| invalid_entity())?;
-        write_system_global(context, SysGlobal::TraceEnt, Slot::from(world))
     }
 
     /// `dropclient(e)`, vkQuake's `PF_dropclient` and `SV_DropClient (false)` (BUILTIN-18.43):
@@ -1908,7 +1855,7 @@ impl MockBuiltins {
     }
 
     /// `lightstyle(style, value)` (BUILTIN-12.6, BUILTIN-12.7): store the style; a number
-    /// outside 0 to 63, or outside the room the mock was given (LIMIT-6.4), is `invalid
+    /// outside 0 to 63, or outside the room given for styles (LIMIT-6.4), is `invalid
     /// lightstyle`.
     fn b_lightstyle(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let style = read_parm_int(context, PARM0)?;
@@ -2019,166 +1966,11 @@ impl MockBuiltins {
         self.write_bytes(context, dest, 2)
     }
 
-    /// `traceline(v1, v2, nomonsters, forent)` (DIFF-7.1): hits nothing; writes the nine trace
-    /// globals with `trace_endpos` a copy of PARM1.
-    fn b_traceline(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let _v1 = read_parm_vector(context, PARM0)?;
-        let v2 = read_parm_vector(context, PARM1)?;
-        let _nomonsters = read_parm_float(context, PARM2)?;
-        // forent is read with the G_EDICT check (BUILTIN-2.9), though the mock ignores it.
-        let _forent = read_parm_edict(context, PARM3)?;
-        write_empty_trace(context, v2)
-    }
-
-    /// `pointcontents(v)` (DIFF-7.2): returns -1 (`CONTENTS_EMPTY`).
-    fn b_pointcontents(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let _v = read_parm_vector(context, PARM0)?;
-        write_return_float(context, -1.0)
-    }
-
-    /// `checkbottom(e)` (DIFF-7.4): returns 1.
-    fn b_checkbottom(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let _e = read_parm_edictnum(context, PARM0)?;
-        write_return_float(context, 1.0)
-    }
-
-    /// `aim(e, speed)` (DIFF-7.4): returns a copy of `v_forward`.
-    fn b_aim(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let _e = read_parm_edictnum(context, PARM0)?;
-        let _speed = read_parm_float(context, PARM1)?;
-        let v_forward = read_system_vector(context, SysGlobal::VForward)?;
-        write_return_vector(context, v_forward)
-    }
-
-    /// `checkclient()` (DIFF-7.3): chooses the next qualifying client, with no PVS; does not
-    /// read `self`.
-    fn b_checkclient(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let maxclients = context.machine().edicts().maxclients();
-        let clock = self.engine.clock;
-        // DIFF-7.3: reconsider when at least 0.1 seconds have passed since the last choice.
-        if clock - self.engine.checkclient.last_check_time >= BUILTIN_CHECKCLIENT_INTERVAL {
-            let chosen = self.pick_client(context, maxclients)?;
-            self.engine.checkclient.last_check = chosen;
-            self.engine.checkclient.last_check_time = clock;
-        }
-        let chosen = self.engine.checkclient.last_check;
-        // DIFF-7.3: the world when the chosen edict is free or its health is 0 or less.
-        let chosen_number = EdictNumber::from_i32(chosen).unwrap_or(EdictNumber::WORLD);
-        let free = context
-            .machine()
-            .edicts()
-            .is_free(chosen_number)
-            .unwrap_or(true);
-        let health = read_field_float(context, chosen_number, SysField::Health).unwrap_or(0.0);
-        if free || health <= 0.0 {
-            return write_return_edict(context, 0);
-        }
-        write_return_edict(context, chosen)
-    }
-
-    /// DIFF-7.3's choice: from `check + 1` (clamped), wrapping, the first client that is not
-    /// free, has health above 0 and no `FL_NOTARGET`; `check` when none qualifies.
-    fn pick_client(
-        &self,
-        context: &mut Context<'_, '_>,
-        maxclients: usize,
-    ) -> Result<i32, BuiltinError> {
-        if maxclients == 0 {
-            return Ok(0);
-        }
-        let max_i32 = i32::try_from(maxclients).unwrap_or(1);
-        // check: the last choice clamped to 1 to maxclients.
-        let check = self.engine.checkclient.last_check.clamp(1, max_i32);
-        let mut n = check;
-        for _ in 0..maxclients {
-            n = if n == max_i32 { 1 } else { n.saturating_add(1) };
-            let number = EdictNumber::from_i32(n).unwrap_or(EdictNumber::WORLD);
-            let free = context.machine().edicts().is_free(number).unwrap_or(true);
-            if free {
-                continue;
-            }
-            let health = read_field_float(context, number, SysField::Health).unwrap_or(0.0);
-            let flags =
-                float_to_int(read_field_float(context, number, SysField::Flags).unwrap_or(0.0));
-            if health > 0.0 && flags & BUILTIN_FL_NOTARGET == 0 {
-                return Ok(n);
-            }
-        }
-        Ok(check)
-    }
-
-    /// `droptofloor()` (DIFF-7.5): leaves origin, links `self`, sets `FL_ONGROUND`, sets
-    /// `groundentity` to the world, returns 1.
-    fn b_droptofloor(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let self_num = checked_self(context)?;
-        self.link_edict(context, self_num)?;
-        let flags = float_to_int(read_field_float(context, self_num, SysField::Flags)?);
-        let new_flags = int_to_float(flags | BUILTIN_FL_ONGROUND);
-        write_field_float(context, self_num, SysField::Flags, new_flags)?;
-        write_field_int(context, self_num, SysField::Groundentity, 0)?;
-        write_return_float(context, 1.0)
-    }
-
-    /// `walkmove(yaw, dist)` (DIFF-7.6, DIFF-7.7).
-    fn b_walkmove(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let yaw = read_parm_float(context, PARM0)?;
-        let dist = read_parm_float(context, PARM1)?;
-        let self_num = checked_self(context)?;
-        if !can_move(context, self_num)? {
-            return write_return_float(context, 0.0);
-        }
-        self.step_self(context, self_num, yaw, dist)?;
-        self.link_edict(context, self_num)?;
-        write_return_float(context, 1.0)
-    }
-
     /// `ChangeYaw()` (BUILTIN-15.4): turns `self`'s yaw toward `ideal_yaw` by at most
     /// `yaw_speed`.
     fn b_changeyaw(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let self_num = checked_self(context)?;
         self.change_yaw(context, self_num).map(|_| ())
-    }
-
-    /// `movetogoal(step)` (DIFF-7.8): turns `self` as `ChangeYaw`, steps when within 45 degrees
-    /// of `ideal_yaw`, links; writes 0 to RETURN only when `self` cannot move.
-    fn b_movetogoal(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let step = read_parm_float(context, PARM0)?;
-        let self_num = checked_self(context)?;
-        if !can_move(context, self_num)? {
-            return write_return_float(context, 0.0);
-        }
-        self.change_yaw(context, self_num)?;
-        let yaw = read_field_float(context, self_num, SysField::IdealYaw)?;
-        let angles_y = read_field_vector(context, self_num, SysField::Angles)?[1];
-        // DIFF-7.8: step only when angles_y - ideal_yaw is not strictly between 45 and 315.
-        let delta = angles_y - yaw;
-        if !(delta > 45.0 && delta < 315.0) {
-            self.step_self(context, self_num, yaw, step)?;
-        }
-        self.link_edict(context, self_num)
-        // DIFF-7.8: writes nothing to RETURN.
-    }
-
-    /// The step of DIFF-7.6 along yaw `a` by distance `d`, writing `origin_x` and `origin_y`.
-    ///
-    /// id's `PF_walkmove`/`movetogoal` keeps the yaw in a `float` (`yaw = yaw*M_PI*2 / 360`),
-    /// so the double product is rounded to f32 before `cos`/`sin` (DIFF-7.6). `double_to_float`
-    /// does that `(f32)(...)` round; the promotion back to double for the library call is exact.
-    fn step_self(
-        &mut self,
-        context: &mut Context<'_, '_>,
-        number: EdictNumber,
-        a: f32,
-        d: f32,
-    ) -> Result<(), BuiltinError> {
-        let y = f64::from(double_to_float(
-            f64::from(a) * core::f64::consts::PI * 2.0 / 360.0,
-        ));
-        let move_x = double_to_float(y.cos() * f64::from(d));
-        let move_y = double_to_float(y.sin() * f64::from(d));
-        let origin = read_field_vector(context, number, SysField::Origin)?;
-        let new = [origin[0] + move_x, origin[1] + move_y, origin[2]];
-        write_field_vector(context, number, SysField::Origin, new)
     }
 
     /// The `ChangeYaw` turn of BUILTIN-15.4 on edict `number`, returning the turn wanted
@@ -2245,7 +2037,7 @@ impl MockBuiltins {
     }
 }
 
-impl Builtins for MockBuiltins {
+impl Builtins for BaseBuiltins {
     fn call(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
         match self.dispatch(number, context) {
             Ok(()) => Ok(()),
@@ -2258,15 +2050,15 @@ impl Builtins for MockBuiltins {
         self.engine.profile.builtin_limit(game)
     }
 
-    /// The text of the engine-allocated string `value` the mock holds, or `None` (EDICT-13.1,
-    /// EDICT-13.3). The mock keeps engine strings by their negative value (`mapname`,
+    /// The text of the engine-allocated string `value`, or `None` (EDICT-13.1,
+    /// EDICT-13.3). `EngineState` keeps engine strings by their negative value (`mapname`,
     /// `netname`, the world's `model`, the `ftos`/`vtos` buffer); the VM's string opcodes
     /// resolve a value outside the string table through this (VM-7.3, PROGS-11.6).
     fn engine_string(&self, value: i32) -> Option<&[u8]> {
         self.engine.strings.text(value)
     }
 
-    /// The mock's `rand()`, the draw `random` takes (DIFF-6.2), for Hexen II's `RAND` opcodes
+    /// The engine's `rand()`, the draw `random` takes (DIFF-6.2), for Hexen II's `RAND` opcodes
     /// (H2-3.7).
     fn rand(&mut self) -> Option<u32> {
         Some(self.engine.rng.next_rand())
@@ -2374,7 +2166,7 @@ fn read_parm_edictnum(context: &mut Context<'_, '_>, n: u16) -> Result<EdictNumb
     entity_num_for(context, value)
 }
 
-impl MockEngine {
+impl EngineState {
     /// Resolves a string value to its text bytes, with the string check (BUILTIN-2.5, BUILTIN-2.8).
     ///
     /// Valid when it is 0 to `numstrings - 1` (a string-table offset, PROGS-11.3) or exactly an
@@ -2392,7 +2184,7 @@ impl MockEngine {
                 .map(<[u8]>::to_vec)
                 .ok_or_else(invalid_string);
         }
-        // A negative value is an engine-made string in the mock (EDICT-13.3).
+        // A negative value is an engine-made string (EDICT-13.3).
         self.strings
             .text(value)
             .map(<[u8]>::to_vec)
@@ -2427,7 +2219,8 @@ impl MockEngine {
         Ok(text)
     }
 
-    /// [`joined_string`] as `PF_VarString` makes it for the six builtins that read their text
+    /// [`EngineState::joined_string`] as `PF_VarString` makes it for the six builtins that read their
+    /// text
     /// with it, `bprint`, `sprint`, `centerprint`, `dprint`, `error` and `objerror`: with a
     /// localization loaded, localized and formatted (RRE-1.9); with none, as it is (RRE-1.6).
     fn var_string(
@@ -2822,7 +2615,7 @@ enum Extreme {
 /// A call's parameters as `sprintf` reads them (BUILTIN-18.8).
 struct ParmArgs<'c, 'm, 'p, 'e> {
     context: &'c mut Context<'m, 'p>,
-    engine: &'e MockEngine,
+    engine: &'e EngineState,
 }
 
 impl printf::Args for ParmArgs<'_, '_, '_, '_> {
@@ -3024,34 +2817,6 @@ fn set_size(
     write_field_vector(context, number, SysField::Mins, bounds.mins().get())?;
     write_field_vector(context, number, SysField::Maxs, bounds.maxs().get())?;
     write_field_vector(context, number, SysField::Size, bounds.size().get())
-}
-
-/// Whether edict `number` is on the ground, flying or swimming, the monsters that may move
-/// (DIFF-7.6, DIFF-7.8).
-fn can_move(context: &mut Context<'_, '_>, number: EdictNumber) -> Result<bool, BuiltinError> {
-    let flags = float_to_int(read_field_float(context, number, SysField::Flags)?);
-    Ok([BUILTIN_FL_ONGROUND, BUILTIN_FL_FLY, BUILTIN_FL_SWIM]
-        .iter()
-        .any(|flag| flags & flag != 0))
-}
-
-/// The trace globals of a trace through the mock's empty world to `end` (DIFF-7.1): nothing
-/// hit, the whole way, in the open.
-fn write_empty_trace(context: &mut Context<'_, '_>, end: [f32; 3]) -> Result<(), BuiltinError> {
-    write_system_global_float(context, SysGlobal::TraceAllsolid, 0.0)?;
-    write_system_global_float(context, SysGlobal::TraceStartsolid, 0.0)?;
-    write_system_global_float(context, SysGlobal::TraceFraction, 1.0)?;
-    write_system_vector(context, SysGlobal::TraceEndpos, end)?;
-    write_system_vector(context, SysGlobal::TracePlaneNormal, [0.0, 0.0, 0.0])?;
-    write_system_global_float(context, SysGlobal::TracePlaneDist, 0.0)?;
-    let world = context
-        .machine()
-        .edicts()
-        .edict_num(0)
-        .map_err(|_| invalid_entity())?;
-    write_system_global(context, SysGlobal::TraceEnt, Slot::from(world))?;
-    write_system_global_float(context, SysGlobal::TraceInopen, 1.0)?;
-    write_system_global_float(context, SysGlobal::TraceInwater, 0.0)
 }
 
 /// Reads the global `self` with the `G_EDICT` check (BUILTIN-2.9): a `self` that names no edict

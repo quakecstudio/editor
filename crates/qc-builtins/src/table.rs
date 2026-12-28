@@ -13,14 +13,14 @@
 
 /// How faithfully a builtin can be reproduced without id's engine (BUILTIN-4).
 ///
-/// The class decides what the mock engine of `differential.md` (DIFF-6) can do: `Pure`,
-/// `State` and `Output` builtins are exact against a fixture; `World` builtins need the server
-/// simulation and are answered by the deterministic rules of DIFF-7.
+/// [`BaseBuiltins`](crate::BaseBuiltins) has the `Pure`, `State` and `Output` builtins. A `World`
+/// builtin needs the game's server; with none, [`MockBuiltins`](crate::MockBuiltins) gives it a
+/// fixed answer (DIFF-7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Class {
     /// Reads and writes only VM state and, for `random`, a random source (BUILTIN-4.1).
     Pure,
-    /// Also reads or writes engine state a fixture can hold as plain data (BUILTIN-4.2).
+    /// Also reads or writes engine state that is plain data (BUILTIN-4.2).
     State,
     /// Its effect outside the VM is output only: message bytes, console text, command text
     /// (BUILTIN-4.3).
@@ -68,7 +68,7 @@ pub struct Builtin {
     pub prototype: &'static str,
     /// The `pr_builtin` C function, as a plain name for documentation (BUILTIN-5.1).
     pub c_function: &'static str,
-    /// The mock class (BUILTIN-4).
+    /// Its class (BUILTIN-4).
     pub class: Class,
 }
 

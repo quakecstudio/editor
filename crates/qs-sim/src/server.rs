@@ -6,8 +6,8 @@
 
 use std::rc::Rc;
 
-use qc_builtins::mock::{ModelBounds, Overflow, Precache};
-use qc_builtins::{MockBuiltins, MockEngine};
+use qc_builtins::engine_state::{ModelBounds, Overflow, Precache};
+use qc_builtins::{BaseBuiltins, EngineState};
 use qc_progs::Game;
 use qs_bsp::{Bsp, Submodel};
 
@@ -34,9 +34,9 @@ pub type ModelFiles = Rc<dyn Fn(&str) -> Option<Vec<u8>>>;
 #[derive(Clone)]
 pub struct Server {
     /// The builtins that need no map, and the engine state they keep: the clock, the settings,
-    /// the precache lists, the random source. The type is called a mock because `qc-builtins`
-    /// also tests with it, but this is the state the game runs on.
-    pub(crate) builtins: MockBuiltins,
+    /// the precache lists, the random source. [`Server`] itself answers the
+    /// builtins that need the map.
+    pub(crate) builtins: BaseBuiltins,
     /// The client slots, id's `svs.clients` (NET-7.1).
     pub(crate) clients: Clients,
     /// The world's collision.
@@ -76,7 +76,7 @@ impl Server {
     /// The server of the map `map`, named `name`, with its brush models' bounds for
     /// `setmodel` (WORLD-8.2), reading other models with `files`.
     pub(crate) fn new(
-        engine: MockEngine,
+        engine: EngineState,
         name: &str,
         map: &Bsp<'_>,
         files: ModelFiles,
@@ -84,7 +84,7 @@ impl Server {
         clients: Clients,
         messages: ServerMessages,
     ) -> Self {
-        let mut builtins = MockBuiltins::with_engine(engine);
+        let mut builtins = BaseBuiltins::with_engine(engine);
         builtins
             .engine_mut()
             .model_bounds
@@ -118,12 +118,12 @@ impl Server {
         }
     }
 
-    /// QuakeWorld's `SV_FlushSignon` (QW-3.10): the mock's, and the bytes' new signon buffer
-    /// when it moved to one.
+    /// QuakeWorld's `SV_FlushSignon` (QW-3.10): `qc-builtins` counts, and when it moves to a
+    /// new signon buffer the bytes do too.
     ///
     /// # Errors
     ///
-    /// The mock's, when the eighth buffer would be needed.
+    /// When a buffer past the eighth would be needed.
     pub(crate) fn flush_quake_world_signon(&mut self) -> Result<(), Overflow> {
         let before = self.builtins.engine().buffers.extra_signon_buffers;
         self.builtins.engine_mut().flush_quake_world_signon()?;

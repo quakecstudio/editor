@@ -4,7 +4,7 @@
 //! the world's collision, PVS and brush model bounds made again from it, every edict, field and
 //! global kept, and each of the map's brush entities given its model in the new build.
 
-use qc_builtins::mock::Precache;
+use qc_builtins::engine_state::Precache;
 use qc_progs::Progs;
 use qc_types::Slot;
 use qc_vm::RunError;

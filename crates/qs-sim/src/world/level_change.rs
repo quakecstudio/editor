@@ -13,8 +13,8 @@
 
 use std::collections::BTreeMap;
 
+use qc_builtins::engine_state::{Cvars, Rng};
 use qc_builtins::info::InfoTable;
-use qc_builtins::mock::{Cvars, Rng};
 use qc_progs::{Game, Progs};
 use qc_types::Slot;
 

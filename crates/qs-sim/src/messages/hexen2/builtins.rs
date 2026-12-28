@@ -8,7 +8,7 @@
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_cmds.c, PF_rain_go, PF_particleexplosion, PF_doWhiteFlash, PF_endeffect, PF_makestatic, PF_ambientsound, PF_plaque_draw, PF_lightstylestatic, PF_setclass
 
 //! The bytes of Hexen II's message builtins where they are not Quake's (H2-13.16), written
-//! once the mock has accepted the call, as Quake's are (NET-5.1).
+//! once `qc-builtins` has accepted the call, as Quake's are (NET-5.1).
 
 use qc_builtins::hexen2_effects::{Effect, EffectParams, EffectSlot};
 use qc_vm::convert::{double_to_int, float_to_int, int_to_float};
@@ -258,7 +258,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `lightstylestatic(style, value)`'s bytes, `PF_lightstylestatic` (H2-13.16): the style
-    /// the mock set, to each client once the server is active.
+    /// `qc-builtins` set, to each client once the server is active.
     pub(crate) fn hexen2_lightstyle_static(&mut self) {
         let engine = self.server.builtins.engine();
         if !engine.server_active {
@@ -306,7 +306,7 @@ impl ServerCall<'_, '_, '_> {
         signon.write_byte(float_to_int(atten * ATTENUATION_SCALE));
     }
 
-    /// `makestatic(e)`'s bytes, `PF_makestatic` (H2-13.16), read before the mock frees the
+    /// `makestatic(e)`'s bytes, `PF_makestatic` (H2-13.16), read before `qc-builtins` frees the
     /// edict: the model's entry a short, the frame, colormap and skin, then the scale,
     /// drawflags and abslight bytes, then each axis's coordinate and angle.
     ///
@@ -349,7 +349,7 @@ impl ServerCall<'_, '_, '_> {
         Ok(msg.take())
     }
 
-    /// `starteffect`'s message once the mock has taken the slot its return names
+    /// `starteffect`'s message once `qc-builtins` has taken the slot its return names
     /// (H2-13.17).
     ///
     /// # Errors
@@ -372,7 +372,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `endeffect(e, slot)`'s bytes, `PF_endeffect` (H2-13.17): `svc_end_effect` and the
-    /// slot to the reliable datagram, once the mock has freed a taken slot.
+    /// slot to the reliable datagram, once `qc-builtins` has freed a taken slot.
     pub(crate) fn hexen2_end_effect(&mut self) {
         let slot = float_to_int(self.vm.parm_float(PARM1));
         let reliable = &mut self.server.messages.reliable_datagram;

@@ -614,7 +614,7 @@ impl Clients {
         self.get(id).is_some_and(ClientSlot::is_active)
     }
 
-    /// Each slot's `active`, as the mock engine keeps them (`clients_active`).
+    /// Each slot's `active`, as `qc-builtins` keeps them (`clients_active`).
     pub(crate) fn active(&self) -> Vec<bool> {
         self.slots.iter().map(ClientSlot::is_active).collect()
     }
@@ -748,9 +748,9 @@ impl ServerCall<'_, '_, '_> {
         }
     }
 
-    /// `clienttype(e)`'s answer for a bot, once the mock has answered (BUILTIN-18.20): 2,
+    /// `clienttype(e)`'s answer for a bot, once `qc-builtins` has answered (BUILTIN-18.20): 2,
     /// `CLIENTTYPE_BOT`, for an active slot with no connection, a bot `spawnclient` or the host
-    /// made (BOT-1.1), where the mock's every client is a real one.
+    /// made (BOT-1.1), where `qc-builtins` takes every client for a real one.
     pub(crate) fn mark_bot_type(&mut self) -> Result<(), RunError> {
         let n = self.edict_of(self.vm.parm_raw(PARM0));
         let bot = ClientId::of_edict(n)
@@ -762,7 +762,7 @@ impl ServerCall<'_, '_, '_> {
         Ok(())
     }
 
-    /// `setspawnparms(e)` once the mock has checked `e` is a client slot (BUILTIN-8.7): the
+    /// `setspawnparms(e)` once `qc-builtins` has checked `e` is a client slot (BUILTIN-8.7): the
     /// slot's 16 spawn parms copied to `parm1` to `parm16`.
     pub(crate) fn set_spawn_parms(&mut self) {
         let n = self.edict_of(self.vm.parm_raw(PARM0));

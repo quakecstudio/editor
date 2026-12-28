@@ -18,11 +18,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use qc_builtins::MockEngine;
+use qc_builtins::EngineState;
+use qc_builtins::engine_state::{EngineProfile, LevelState, SetString};
 use qc_builtins::hexen2_strings::HostStrings;
 use qc_builtins::info::InfoTable;
 use qc_builtins::localization::Localization;
-use qc_builtins::mock::{EngineProfile, LevelState, SetString};
 use qc_progs::{Game, Progs};
 use qc_types::Slot;
 use qc_vm::{Machine, ServerState};
@@ -244,7 +244,7 @@ impl World {
     ) -> Self {
         let game = machine.edicts().layout().game();
         let submodels = bsp.models.len().saturating_sub(1);
-        let mut engine = MockEngine::new(map, submodels, 0);
+        let mut engine = EngineState::new(map, submodels, 0);
         // MOVE-6.3, PHYS-12.3: the last level's random state and settings go on.
         engine.rng = host.rng;
         engine.cvars = host.cvars;

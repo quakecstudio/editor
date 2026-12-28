@@ -7,8 +7,8 @@ use core::fmt;
 
 use qc_edict::system::{SysField, SysGlobal};
 
+use crate::engine_state::{Precache, QW_MAX_MSGLEN};
 use crate::hexen2_strings::StringsUser;
-use crate::mock::{Precache, QW_MAX_MSGLEN};
 use crate::table::BUILTIN_FIXME_MESSAGE;
 
 /// How a builtin fails, before it is turned into a VM [`RunError`](qc_vm::RunError).

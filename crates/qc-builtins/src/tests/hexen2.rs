@@ -22,6 +22,10 @@ use qs_units::{Bounds, Vec3};
 use qc_edict::EdictNumber;
 use qc_progs::{Game, ReadOptions};
 
+use crate::engine_state::{
+    Cvars, EngineState, EngineStrings, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_NET_MAXMESSAGE,
+    MessageDest, Precache, StaticBuffer,
+};
 use crate::hexen2_effects::{
     EFFECT_ARGUMENTS, Effect, EffectArguments, EffectParams, EffectSend, Effects, H2_MAX_EFFECTS,
 };
@@ -29,11 +33,7 @@ use crate::hexen2_frames::{FrameCycle, WeaponCycle};
 use crate::hexen2_math::{self, Axes};
 use crate::hexen2_objectives::Objectives;
 use crate::hexen2_strings::{HostStrings, StringsError};
-use crate::mock::{
-    Cvars, EngineStrings, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_NET_MAXMESSAGE, MessageDest, MockEngine,
-    Precache, StaticBuffer,
-};
-use crate::{FatalError, MockBuiltins, math};
+use crate::{BaseBuiltins, FatalError, MockBuiltins, math};
 
 /// The global holding the called function: past Hexen II 1.11's system globals.
 const TARGET: i32 = 120;
@@ -121,7 +121,7 @@ impl Call {
                 self.parms[1],
             );
         }
-        let mut builtins = MockBuiltins::with_engine(MockEngine::new("test", 0, self.seed));
+        let mut builtins = MockBuiltins::with_engine(EngineState::new("test", 0, self.seed));
         machine
             .execute_program(
                 &progs,
@@ -394,7 +394,7 @@ impl Fixture {
         .unwrap();
         let progs = Progs::read_with(&bytes, ReadOptions::of(Game::Hexen2)).unwrap();
         let machine = Machine::new(&progs, maxclients).unwrap();
-        let mut engine = MockEngine::new("test", 0, 1);
+        let mut engine = EngineState::new("test", 0, 1);
         engine.cvars = Cvars::of(Game::Hexen2);
         Self {
             machine,
@@ -490,7 +490,7 @@ impl Fixture {
     }
 
     /// The engine.
-    fn engine(&mut self) -> &mut MockEngine {
+    fn engine(&mut self) -> &mut EngineState {
         self.builtins.engine_mut()
     }
 }
@@ -727,7 +727,7 @@ fn hexen2_precache_sets() {
         assert_eq!(f.ret().as_i32(), f.strings[0]);
     }
 
-    let mut engine = MockEngine::new("test", 0, 1);
+    let mut engine = EngineState::new("test", 0, 1);
     for n in engine.precache_names(Precache::Model).len()..H2_MAX_MODELS {
         engine
             .precache_hexen2(Precache::Model, &format!("m{n}"))
@@ -865,7 +865,7 @@ fn hexen2_sound() {
         "SZ_GetSpace: overflow without allowoverflow set"
     );
 
-    let mut engine = MockEngine::new("test", 0, 1);
+    let mut engine = EngineState::new("test", 0, 1);
     assert!(
         engine
             .append_hexen2_message(MessageDest::Init, H2_NET_MAXMESSAGE)
@@ -1474,8 +1474,29 @@ fn hexen2_puzzle_models() {
     assert_eq!(g.error(ServerState::Active), "PF_setpuzzlemodel: overflow");
 }
 
+// spec BUILTIN-4.4: Hexen II's builtins that need the map, tracearea and movestep, are
+// unimplemented in `BaseBuiltins`
+#[test]
+fn hexen2_mocked_builtins_are_not_in_the_base() {
+    for number in [33, 82] {
+        let bytes = program(number, H2_PROGS_V111_CRC);
+        let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+        let error = Machine::new(&progs, 1)
+            .unwrap()
+            .execute_program(
+                &progs,
+                ServerState::Active,
+                &mut BaseBuiltins::default(),
+                &mut NoObserver,
+                1,
+            )
+            .unwrap_err();
+        assert_eq!(error.message(), "unimplemented bulitin", "{number}");
+    }
+}
+
 // spec H2-4.28: tracearea reads its six arguments, forent by G_EDICT, and sets the nine trace
-// globals as the mock's traceline does
+// globals as the mocked traceline does
 #[test]
 fn hexen2_tracearea() {
     let mut f = Fixture::new(33, 6, &[], 0);
