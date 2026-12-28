@@ -1,49 +1,71 @@
 # qs-game
 
-The preview host's game as a library (ADR-0004, ADR-0028): the game loop over `qs-sim`,
-`qs-client`, `qs-render` and `qs-sound`, the loading of a map from an install, the window, the
-headless runs and the bridge server. The `quakec-engine` binary (`apps/quakec-engine`) runs it
-in a process of its own; the IDE runs the same game in its own window for the embedded game
-view.
+The game that runs when you press Play. It loads a level from a Quake or Hexen II install, runs its
+server, reads the keys, draws the picture and plays the sound. The `quakec-engine` program runs it in a
+window of its own. The IDE runs the same code in its Game tab.
 
-- **Layer:** L7 UI. It draws with `qs-render` and `eframe` (L7) over `qs-sim`, `qs-client`,
-  `qs-sound` and `qs-bridge` (L4), `qc-vm`, `qc-edict` and `qc-builtins` (L1) and the formats
-  and `qs-units` (L0).
-- **Spec sections:** the host's side of BRIDGE-1 to BRIDGE-7 of
-  [`bridge-protocol.md`](../../docs/spec/bridge-protocol.md); WORLD-9 and WORLD-10's debugger
-  and reload as the host drives them; AGPLAY-1 and AGPLAY-2 of
-  [`agent-play.md`](../../docs/spec/agent-play.md), the `input` and `advance` commands an agent
-  plays the game with, frame by frame on a stopped clock, and the state digest `state` and
-  `advance` answer with; AGPLAY-3's conditions an `advance` waits on, checked once the client
-  has read each frame, and `checkpoint` and `restore`, a named copy of the world, the bots'
-  minds and the host's client kept and put back; AGPLAY-4's `goto`, the player walked along
-  the bots' route holding its own buttons, the graph made on demand beside the game;
-  AGPLAY-5's view in the digest, the places of the graph and the turbulent surfaces the player
-  can see, and the cubes it has visited, so an agent plays by discovery; INPUT-4's host files; VIEWDIFF-1 and VIEWDIFF-2's view
-  scripts; the console's demo commands of CLIENT-10 (`record`, `stop`, `playdemo`,
-  `timedemo`, `startdemos`, `demos`, `stopdemo`), ported from QuakeSpasm's `cl_demo.c` and
-  `host_cmd.c`; and CLIENT-3.4, the game its server and clients play, chosen from the game
-  directories its filesystem adds (FS-1.13); H2-26, Hexen II's startup script, configuration
-  file, bindings and music, and H2-27.11, the host running with no level after `disconnect`
-or a failed spawn, in [`hexen2.md`](../../docs/spec/hexen2.md). Its tests cite the
-  statements they pin.
-- **Local players (L-86, ADR-0031):** `seats.rs` joins each local player after the first to its
-  own server slot through a loopback connection (NET-7.3) and gives it a client of its own;
-  `window/seat.rs` draws each in a window of its own, its keys run as its console lines
-  (NET-7.12).
-- **Entry points:** `Args`, the host's command line, whose `run` does what it says (the
-  window, `--headless`, `--timerefresh` or a view script); `GameView`, the same game drawn in a
-  panel of another app's window, which the app draws each frame and lets answer its bridge
-  between frames; `Error`, why a stage failed.
+This crate puts the parts together. The parts are other crates: `qs-sim` is the server, which runs the
+QuakeC and moves things. `qs-client` is the player's side, which reads what the server sends. `qs-render`
+draws, `qs-sound` mixes the sound, and `qs-bots` plays the bots.
 
-**The embedded view against the docked window (ENG-10, #1001).** On an Apple M-series Mac,
-2026-11-16, LibreQuake's `lq_e0m1`: the IDE's whole window with the game in its Game tab, each
-frame drawn on the device and read back, took 3.68 ms a frame on average and 8.02 ms at the
-longest over 300 frames (`cargo run --release -p quakec-studio --example embedded_game`); the
-docked window's own work was 0.02 ms a frame on average and 1.27 ms at the longest
-(`quakec-engine --benchmark 5`, which does not count the GPU). Both run the same frame code
-(`Viewer::frame`), which draws the server frame it just ran, and both are well inside one
-72 Hz frame of 13.9 ms, so the embedded view is never a frame behind the docked window.
+- **Layer:** L7 UI.
 
-What the host does, its options and the bridge's commands are described in
-[`apps/quakec-engine/README.md`](../../apps/quakec-engine/README.md).
+## Where things are
+
+The code follows what happens when the game runs:
+
+| Step | Place | What is there |
+| --- | --- | --- |
+| Start | `lib.rs`, `args.rs` | The command line, and which kind of run it asks for |
+| Load a level | `load.rs`, `load/` | A file for each step: `files`, `server`, `client`, `sound`, `pictures`, `mesh`. Saved games are in `saves` |
+| Play a frame | `played_level.rs` | The level being played, and what every kind of run does with it |
+| Show it | `window.rs`, `headless.rs`, `view_script.rs` | What each kind of run does in its own way |
+
+There are three kinds of run:
+
+- **In a window**, for a person. The Game tab is this one too, drawn in a panel.
+- **With no window** (`--headless`), for tests and for agents that play over the bridge.
+- **A view script** (`--view-script`), which plays a list of steps and saves pictures and sound, to compare
+  with id's engine.
+
+`game.rs` holds the server of the level with its bots, and whether it is paused. The files in `game/`
+answer the IDE: `commands` for most of what it asks, `debug` for breakpoints, `reload` for a new
+`progs.dat`, `swap` for a changed map, and `agent` for an agent that plays.
+
+## One frame, from a key to the picture
+
+`Viewer::frame` in `window.rs` is the whole frame, one call to a line. A player who holds W goes through it
+like this:
+
+1. `read_keys` sees the key. W is bound to `+forward`, which goes to the console as if it were typed.
+2. `serve_bridge` answers what the IDE asked since the last frame.
+3. `client_commands` runs the commands that are the player's own. `+forward` holds the forward button.
+4. `move_player` turns the held buttons and the mouse into a move, and sends it to the server.
+5. `run_server` runs the server for one frame. The QuakeC runs here, and the player moves.
+6. `act_on_host` does what the frame asked of the program: change level, save, load or quit. After a new
+   level is loaded, the frame ends here.
+7. `read_server` reads what the server sent: where things are now, sounds to start, text to print.
+8. `draw` hands the scene to the renderer, with the status bar, the console or the menu over it.
+
+A run with no window does the same in `Args::host_frame` in `headless.rs`, and draws only when it is asked
+for a picture.
+
+## Where to add things
+
+| To add | Go to |
+| --- | --- |
+| A command line option | `args.rs` |
+| A file that a level needs | The step in `load/` that uses it |
+| Something every kind of run does in a frame | `played_level.rs`, called from `window.rs` and `headless.rs` |
+| Something only the window does | A step of `Viewer::frame` in `window.rs` |
+| A command that the IDE sends | `game/commands.rs`, after it is written in the bridge's specification |
+| A setting of the player | `settings.rs` |
+
+`seats.rs` and `window/seat.rs` are the other players on the same computer, each in a window of their own.
+`demos.rs` records and plays demos.
+
+What the program's options do is in [`apps/quakec-engine/README.md`](../../apps/quakec-engine/README.md).
+
+**Spec:** [the bridge](../../docs/spec/bridge-protocol.md), [agents that play](../../docs/spec/agent-play.md),
+[the client](../../docs/spec/engine/client.md), [input](../../docs/spec/engine/input.md),
+[QuakeWorld](../../docs/spec/quakeworld.md) and [Hexen II](../../docs/spec/hexen2.md).

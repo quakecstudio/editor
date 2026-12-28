@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The game as the bridge drives it (BRIDGE-3, BRIDGE-4): the server's world and its progs,
-//! paused or running, the edits held while paused, and the events each command and frame
-//! raises.
+//! The server of the level being played, with its bots: running or paused, the edits the IDE made
+//! while it was paused, and what each frame tells the IDE (BRIDGE-3, BRIDGE-4). The files beside
+//! this one answer what the IDE asks.
 
 use qc_progs::{Game as GameKind, Progs, ReadOptions};
 use qc_vm::StackEntry;
