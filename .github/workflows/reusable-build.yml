@@ -482,8 +482,9 @@ jobs:
           cp target/release/quakec-studio target/release/quakec-engine dist/bin/
           for name in quakec-ide quakec-lsp; do
             cp "target/$ARCH-unknown-linux-musl/release/$name" dist/bin/
-            file "dist/bin/$name"
-            file "dist/bin/$name" | grep -q "static"
+            kind=$(file "dist/bin/$name")
+            echo "$kind"
+            grep -q "static" <<< "$kind"
           done
       - name: Validate the desktop entry and the rpm's spec
         run: |
