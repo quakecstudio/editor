@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The preview host's server simulation (P3-24): a map's entities spawned through the progs
-//! (`spawn`, id's `ED_LoadFromFile`, EDICT-8), and the world they live in.
-//!
-//! Implements `docs/spec/edicts.md` EDICT-4.1, EDICT-8 and EDICT-11.4.
+//! The game's server: it loads a map, creates the map's entities, and runs the game frame by frame
+//! as id's server does, for Quake, QuakeWorld and Hexen II. [`World`] is one level being played and
+//! [`World::frame`] is one frame of it. `README.md` says where everything is and follows a frame
+//! from start to end.
 
 mod builtins;
 mod clients;

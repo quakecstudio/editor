@@ -4,8 +4,9 @@
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_phys.c, SV_Physics, SV_RunThink, SV_Physics_None, SV_Physics_Noclip, SV_Physics_Pusher, SV_PushMove, SV_PushEntity, SV_Physics_Toss, SV_CheckWaterTransition, SV_Physics_Step, SV_Impact, ClipVelocity, SV_CheckVelocity, SV_AddGravity, SV_FlyMove, SV_Physics_Client
 
-//! The server frame (`docs/spec/engine/physics.md`): thinking, and how each kind of entity
-//! moves.
+//! How everything but a player's own move is moved (`docs/spec/engine/physics.md`).
+//! [`ServerCall::physics`] goes through the entities in order. Each one thinks when its time has
+//! come, and moves by its `movetype`: a door pushes, a grenade bounces, an item falls.
 
 use qc_edict::EdictNumber;
 use qc_progs::Game;
