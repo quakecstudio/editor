@@ -151,7 +151,7 @@ impl World {
     /// The brush model edict `edict` shows by its `modelindex`, when the precache list names a
     /// `*n` there.
     fn brush_model_of(&self, edict: usize) -> Option<Submodel> {
-        let index = super::whole(self.field(edict, "modelindex").as_f32())?;
+        let index = super::view::whole(self.field(edict, "modelindex").as_f32())?;
         let engine = self.server.builtins.engine();
         Submodel::parse(engine.model_precache.get(index)?)
     }
@@ -167,7 +167,8 @@ impl World {
         // An entity its spawn left showing no model, as id's `InitTrigger` leaves a trigger
         // (`setmodel`, then `modelindex` 0 and `model` ""), keeps showing none: it takes only
         // the bounds, where it now touches.
-        let shows = super::whole(self.field(edict, "modelindex").as_f32()).is_some_and(|n| n != 0);
+        let shows =
+            super::view::whole(self.field(edict, "modelindex").as_f32()).is_some_and(|n| n != 0);
         // One hidden for now, its `modelindex` 0 but its `model` still a `*n`, as a door that
         // shows itself again with `setmodel (self, self.model)`, takes the new name, so it shows
         // the brush it is now.

@@ -22,6 +22,8 @@
 //! or the progs' `localcmd`, with one table of commands: `cmd.c`'s, the settings, the commands
 //! a client's console forwards to the server, the host's, and the debug prints.
 
+use std::collections::BTreeMap;
+
 use qc_progs::{Game, Progs};
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::float_to_int;
@@ -34,8 +36,7 @@ use crate::offsets::FieldOffset;
 use crate::physics::MoveType;
 use crate::protocol::ProtocolVersion;
 use crate::settings::{MAX_EDICTS, QUAKEWORLD_SERVER_SETTINGS, registered_settings};
-use crate::spawn::ParseRules;
-use crate::world::LocalConsole;
+use crate::spawn::{ParseRules, Parser, Token};
 use crate::world::quakeworld::operator::USERINFO_SETTINGS;
 use crate::world::{ClientCommand, HostCommand, RawState as _, RestartFrom, World, WorldError};
 
@@ -53,6 +54,21 @@ pub(crate) enum ConsoleKind {
     /// A bot's, which has no screen: what it prints goes nowhere (BOT-1.8).
     Bot,
 }
+
+/// Another local player's console (NET-7.12), as each local client of id's engine is a host
+/// with its own `Cbuf`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct LocalConsole {
+    /// The text waiting to run, `Cbuf`'s.
+    pub(crate) buffer: Vec<u8>,
+    /// The client's commands its lines met, oldest first.
+    pub(crate) commands: Vec<ClientCommand>,
+    /// The settings its lines set, by name, over the host's.
+    pub(crate) settings: BTreeMap<String, String>,
+    /// The aliases its lines made, newest first, over the host's.
+    pub(crate) aliases: Vec<(String, String)>,
+}
+
 /// `SCR_SizeUp_f`'s and `SCR_SizeDown_f`'s step of `viewsize` (VIEW-6.5).
 const VIEWSIZE_STEP: f32 = 10.0;
 /// What `Max_Edicts_f` prints while a map runs (NET-6.12).
@@ -1471,6 +1487,46 @@ impl World {
             self.print(line);
         }
     }
+}
+
+/// `Cbuf_Execute`'s commands in `text`: split at a line end, or at a `;` outside quotes
+/// ("don't break if inside a quoted string") (PHYS-10.4).
+fn commands(text: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut line = Vec::new();
+    let mut quoted = false;
+    for &c in text {
+        if c == b'"' {
+            quoted = !quoted;
+        }
+        if c == b'\n' || (c == b';' && !quoted) {
+            out.push(core::mem::take(&mut line));
+            quoted = false;
+        } else {
+            line.push(c);
+        }
+    }
+    out.push(line);
+    out
+}
+
+/// The commands of console text with their words: `Cbuf_Execute`'s commands, each split
+/// as `Cmd_TokenizeString` splits it with `COM_Parse`; a command with no words, which
+/// `Cmd_ExecuteString` skips, is left out.
+#[must_use]
+pub fn command_words(text: &[u8]) -> Vec<Vec<Vec<u8>>> {
+    commands(text)
+        .into_iter()
+        .map(|command| {
+            let mut parser = Parser::new(&command, ParseRules::Quake);
+            let mut words = Vec::new();
+            while let Token::Word(word) = parser.next_token() {
+                words.push(word);
+            }
+            words
+        })
+        .filter(|words| !words.is_empty())
+        .collect()
 }
 
 #[cfg(test)]
