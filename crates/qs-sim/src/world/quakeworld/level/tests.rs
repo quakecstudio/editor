@@ -14,7 +14,6 @@ use super::super::tests::{
     REPLY_FRAMES, connect, first, frames, link, quake_world_progs_with, second, settled_with,
     sign_on,
 };
-use crate::builtins::SimCall;
 use crate::clients::{ClientSlot, Phase};
 use crate::fixtures::{MapSpec, bsp};
 use crate::protocol::quakeworld::SVC_STUFFTEXT;
@@ -93,12 +92,12 @@ fn next_level(world: &mut World, progs: &Progs<'_>) -> World {
 
 /// The first player's frags.
 fn frags(world: &mut World, progs: &Progs<'_>) -> f32 {
-    SimCall::frame(&mut world.machine, progs, &mut world.builtins).float(first().edict(), "frags")
+    world.call(progs).float(first().edict(), "frags")
 }
 
 /// Slot `id` of `world`.
 fn slot(world: &World, id: crate::ClientId) -> &ClientSlot {
-    world.builtins.messages.clients.get(id).unwrap()
+    world.server.clients.get(id).unwrap()
 }
 
 // spec QW-22.1: `map` takes exactly one word, and a level not on the search path is not found;
@@ -179,13 +178,7 @@ fn the_next_level_keeps_the_clients() {
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = played(&progs, 2);
     sign_on(&mut world, &progs, first(), "\\name\\one");
-    world
-        .builtins
-        .messages
-        .clients
-        .get_mut(first())
-        .unwrap()
-        .old_frags = 5;
+    world.server.clients.get_mut(first()).unwrap().old_frags = 5;
     let before = link(&world, first()).clone();
     let userid = slot(&world, first()).quake_world().unwrap().userid;
     let userinfo = world.local_userinfo.get(&first()).cloned();
@@ -203,13 +196,13 @@ fn the_next_level_keeps_the_clients() {
     assert!(next.is_client_active(first()));
     assert!(!next.is_client_active(second()));
     assert_eq!(
-        next.builtins.mock.engine().clients_active,
+        next.server.builtins.engine().clients_active,
         [true, false],
         "the builtins see the kept client"
     );
     assert_eq!(
-        next.builtins.quakeworld.spawncount,
-        world.builtins.quakeworld.spawncount + 1
+        next.server.quakeworld.spawncount,
+        world.server.quakeworld.spawncount + 1
     );
     frames(&mut next, &progs, 1);
     assert!(stuffed(&sent(&mut next, first()), "reconnect\n"));

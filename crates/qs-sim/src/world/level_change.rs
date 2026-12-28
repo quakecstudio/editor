@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1997-1998 Raven Software Corp.
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_main.c, SV_SaveSpawnparms
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_main.c, SV_SaveSpawnparms
+
+//! What goes from one level to the next. The players' [`SpawnParms`] are what the QuakeC program
+//! keeps of each player, such as its weapons. The [`HostState`] is what the engine keeps whatever
+//! the level, such as the settings. The host takes both from the old world and gives them to the
+//! new one in its [`LoadOptions`].
+
+use std::collections::BTreeMap;
+
+use qc_builtins::info::InfoTable;
+use qc_builtins::mock::{Cvars, Rng};
+use qc_progs::{Game, Progs};
+use qc_types::Slot;
+
+use super::hub::Hub;
+use super::quakeworld::{Cheats, KeptClients};
+use super::{LoadOptions, World, WorldError};
+use crate::clients::{ClientId, NUM_SPAWN_PARMS};
+use crate::console::LocalConsole;
+use crate::physics::quakeworld::QuakeWorldServer;
+use crate::protocol::ProtocolVersion;
+use crate::settings::{
+    QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION, registered_settings, server_settings,
+};
+
+/// The random source's first state (MOVE-6.1).
+const RANDOM_SEED: u32 = 1;
+
+/// What lives in id's engine for the whole process, not one level: the C library's random
+/// state and the settings (MOVE-6.3, PHYS-12.3). [`World::host_state`] takes it from one level
+/// for the next.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HostState {
+    /// The random source, `rand()`'s state.
+    pub(super) rng: Rng,
+    /// The settings.
+    pub(super) cvars: Cvars,
+    /// The console's text not yet run and its aliases (PHYS-13.6).
+    pub(super) buffer: Vec<u8>,
+    pub(super) aliases: Vec<(String, String)>,
+    /// The other local players' consoles (NET-7.12).
+    pub(super) local_consoles: BTreeMap<ClientId, LocalConsole>,
+    /// `sv_protocol` (NET-6.11).
+    pub(super) protocol: ProtocolVersion,
+    /// QuakeWorld's server clocks and `svs.spawncount` (QW-7.1).
+    pub(super) quakeworld: QuakeWorldServer,
+    /// Hexen II's levels and clients kept between the levels of a unit (H2-16.7).
+    pub(super) hub: Hub,
+    /// Hexen II's `info_mask` and `info_mask2`, host globals a level change keeps; `None`
+    /// for a new game, whose `Host_Map_f` sets them (H2-13.14, H2-16.8).
+    pub(super) objectives: Option<[u32; 2]>,
+}
+
+impl HostState {
+    /// The host as it starts, for a new game: every setting at its default, and the random
+    /// source at its first state, or at a scenario's seed (MOVE-6.1, SCN-1.3).
+    pub(super) fn at_start(game: Game, options: &LoadOptions) -> Self {
+        // PHYS-12.1: the server's and the host's settings, with id's defaults; QW-7.6:
+        // QuakeWorld's server's instead of Quake's.
+        let mut cvars = Cvars::of(game);
+        match game {
+            Game::QuakeWorld => {
+                register_serverinfo(&mut cvars, server_settings(game));
+                // QW-23.4: `Info_SetValueForStarKey (svs.info, "*cheats", "ON",
+                // MAX_SERVERINFO_STRING);`.
+                if options.cheats == Cheats::Allowed {
+                    let high = cvars.high_chars();
+                    let _refused = cvars.info_mut().set_value_for_star_key(
+                        InfoTable::Server,
+                        b"*cheats",
+                        b"ON",
+                        high,
+                    );
+                }
+            }
+            Game::Quake | Game::Hexen2 => {}
+        }
+        for (name, value) in registered_settings(game) {
+            cvars.create(name, value);
+        }
+        Self {
+            rng: Rng::new(options.seed.unwrap_or(RANDOM_SEED)),
+            cvars,
+            buffer: Vec::new(),
+            aliases: Vec::new(),
+            local_consoles: BTreeMap::new(),
+            // NET-6.11: `-protocol` when the host starts; a later level keeps the console's.
+            protocol: options.protocol,
+            // QW-23.4: `if (COM_CheckParm ("-cheats")) sv_allow_cheats = true;`.
+            quakeworld: QuakeWorldServer {
+                cheats: options.cheats,
+                ..QuakeWorldServer::default()
+            },
+            hub: Hub::default(),
+            objectives: None,
+        }
+    }
+
+    /// The game directory QuakeWorld's `gamedir` last added, which the next level's search path
+    /// has after `id1` and `qw`; `None` for QuakeWorld's own (QW-15.2).
+    #[must_use]
+    pub fn quake_world_gamedir(&self) -> Option<&str> {
+        self.quakeworld.gamedir.added()
+    }
+}
+
+/// What `SV_SaveSpawnparms` keeps across a level change: `serverflags`, "for cross level
+/// information (sigils)", and each active client's `parm1` to `parm16` after
+/// `SetChangeParms` (PHYS-10.4, NET-7.8).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpawnParms {
+    pub(super) serverflags: Slot,
+    /// Each slot's parms, `None` for a slot that was not active.
+    pub(super) clients: Vec<Option<[Slot; NUM_SPAWN_PARMS]>>,
+    /// What the game's server keeps beside the parms (QW-22.4).
+    pub(super) kept: KeptLevel,
+}
+
+/// What a server keeps over a level change besides the parms, by its game.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum KeptLevel {
+    /// Quake's keeps nothing more (PHYS-10.4).
+    Quake,
+    /// QuakeWorld's keeps its clients (QW-22.4), until the next level takes them.
+    QuakeWorld(Option<Box<KeptClients>>),
+    /// Hexen II's keeps its levels apart from the parms (H2-16.7).
+    Hexen2,
+}
+
+impl KeptLevel {
+    /// QuakeWorld's kept clients, taken for the next level; nothing for another game's.
+    pub(crate) fn take_quake_world(&mut self) -> Option<Box<KeptClients>> {
+        match self {
+            Self::QuakeWorld(kept) => kept.take(),
+            Self::Quake | Self::Hexen2 => None,
+        }
+    }
+}
+
+impl From<Game> for KeptLevel {
+    /// The game's kept state, before any level has kept clients.
+    fn from(game: Game) -> Self {
+        match game {
+            Game::Quake => Self::Quake,
+            Game::QuakeWorld => Self::QuakeWorld(None),
+            Game::Hexen2 => Self::Hexen2,
+        }
+    }
+}
+
+impl SpawnParms {
+    /// The first client's `parm1` to `parm16` as floats, as the progs reads them; zeros when
+    /// it was not active.
+    #[must_use]
+    pub fn parms(&self) -> [f32; NUM_SPAWN_PARMS] {
+        self.client_parms(ClientId::FIRST)
+            .unwrap_or([0.0; NUM_SPAWN_PARMS])
+    }
+
+    /// Client `id`'s `parm1` to `parm16` as floats, `None` when it was not active.
+    #[must_use]
+    pub fn client_parms(&self, id: ClientId) -> Option<[f32; NUM_SPAWN_PARMS]> {
+        self.slots(id).map(|parms| parms.map(Slot::as_f32))
+    }
+
+    /// Client `id`'s parms as the progs keeps them.
+    pub(super) fn slots(&self, id: ClientId) -> Option<[Slot; NUM_SPAWN_PARMS]> {
+        self.clients.get(id.slot()).copied().flatten()
+    }
+
+    /// `serverflags` as a float.
+    #[must_use]
+    pub fn serverflags(&self) -> f32 {
+        self.serverflags.as_f32()
+    }
+}
+
+/// QW-9.4: the serverinfo settings of `server`, QuakeWorld's, created first, in
+/// `SV_InitLocal`'s order, each into `svs.info`; then the version, `*version`.
+fn register_serverinfo(cvars: &mut Cvars, server: &[(&str, &str)]) {
+    for name in QUAKEWORLD_SERVERINFO {
+        let value = server
+            .iter()
+            .find(|(setting, _)| *setting == name)
+            .map_or("", |&(_, value)| value);
+        cvars.create_server_info(name, value);
+    }
+    let high = cvars.high_chars();
+    let _refused = cvars.info_mut().set_value_for_star_key(
+        InfoTable::Server,
+        b"*version",
+        QUAKEWORLD_VERSION.as_bytes(),
+        high,
+    );
+}
+
+impl World {
+    /// The random state and the settings, for the next level's [`LoadOptions::host`]
+    /// (MOVE-6.3, PHYS-12.3).
+    #[must_use]
+    pub fn host_state(&self) -> HostState {
+        let engine = self.server.builtins.engine();
+        HostState {
+            rng: engine.rng,
+            cvars: engine.cvars.clone(),
+            buffer: engine.command_buffer.clone(),
+            aliases: self.aliases.clone(),
+            local_consoles: self.local_consoles.clone(),
+            protocol: self.protocol,
+            quakeworld: self.server.quakeworld.clone(),
+            hub: self.hub.clone(),
+            objectives: Some(engine.objectives.masks()),
+        }
+    }
+
+    /// The parms the clients entered this level with, `None` in a new game, which `restart`
+    /// keeps (PHYS-10.6).
+    #[must_use]
+    pub fn carried(&self) -> Option<SpawnParms> {
+        self.carried.clone()
+    }
+
+    /// `SV_SaveSpawnparms`: `serverflags`, then for each active client, with `self` its edict,
+    /// `SetChangeParms` and its `parm1` to `parm16`, for the next level's
+    /// [`LoadOptions::carried`]; a slot not active carries nothing (PHYS-10.4, NET-7.8).
+    /// QuakeWorld's takes each spawned client's and keeps every slot (QW-22.3, QW-22.4).
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::Frame`] when `SetChangeParms` fails.
+    pub fn save_spawn_parms(&mut self, progs: &Progs<'_>) -> Result<SpawnParms, WorldError> {
+        match self.game() {
+            Game::QuakeWorld => {
+                return self.save_spawn_parms_quake_world(progs);
+            }
+            Game::Quake | Game::Hexen2 => {}
+        }
+        let active = self.server.clients.active();
+        let mut call = self.call(progs);
+        let serverflags = call.global("serverflags");
+        let mut clients = Vec::with_capacity(active.len());
+        for (id, active) in call.server.clients.max().ids().zip(active) {
+            // `if (!host_client->active) continue;`
+            if !active {
+                clients.push(None);
+                continue;
+            }
+            // H2-13.3: Hexen II's runs no `SetChangeParms`, so each client keeps its parms.
+            let parms: [Slot; NUM_SPAWN_PARMS] = match call.game() {
+                Game::Hexen2 => call
+                    .server
+                    .clients
+                    .get(id)
+                    .map_or([Slot::from_i32(0); NUM_SPAWN_PARMS], |slot| {
+                        slot.spawn_parms
+                    }),
+                Game::Quake | Game::QuakeWorld => {
+                    let value = call.value_of(id.edict());
+                    call.set_global("self", Slot::from_i32(value));
+                    let change = call.global("SetChangeParms").as_i32();
+                    call.run(change).map_err(WorldError::Frame)?;
+                    core::array::from_fn(|n| call.global(&format!("parm{}", n.saturating_add(1))))
+                }
+            };
+            if let Some(slot) = call.server.clients.get_mut(id) {
+                slot.spawn_parms = parms;
+            }
+            clients.push(Some(parms));
+        }
+        Ok(SpawnParms {
+            serverflags,
+            clients,
+            kept: KeptLevel::from(self.game()),
+        })
+    }
+}

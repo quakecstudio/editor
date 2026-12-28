@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The settings id's server and host register (PHYS-12): created with id's defaults when a
-//! world loads, so the progs read and set them with `cvar` and `cvar_set` as they do in the
-//! engine, and read by the physics where id's code reads `<setting>.value`.
+//! The settings id's server and host register (PHYS-12), such as `sv_gravity`. They are made with
+//! id's defaults when a game starts. The program reads and sets them with `cvar` and `cvar_set`,
+//! the engine's own code reads them by [`Setting`], and a host by [`World::setting`].
 
-use qc_progs::Game;
+use qc_builtins::math::q_atof;
+use qc_progs::{Game, Progs};
+
+use crate::clients::ClientId;
+use crate::world::{World, WorldError};
 
 /// QuakeSpasm's setting for the edicts the next map has room for (NET-6.12).
 pub(crate) const MAX_EDICTS: &str = "max_edicts";
@@ -571,6 +575,116 @@ pub(crate) fn registered_settings(
         .chain(server_settings(game))
         .chain(&CLIENT_SETTINGS)
         .chain(client)
+}
+
+impl World {
+    /// A setting's value, `Cvar_VariableValue`: `None` for a name no one registered.
+    #[must_use]
+    pub fn setting(&self, name: &str) -> Option<f32> {
+        self.server.builtins.engine().cvars.value(name)
+    }
+
+    /// A setting's text, `Cvar_VariableString`: `None` for a name no one registered.
+    #[must_use]
+    pub fn setting_text(&self, name: &str) -> Option<&str> {
+        self.server.builtins.engine().cvars.text(name)
+    }
+
+    /// A setting's value as local client `id` has it: what its own console set, else the
+    /// host's (NET-7.12).
+    #[must_use]
+    pub fn setting_of(&self, id: ClientId, name: &str) -> Option<f32> {
+        self.own_setting(id, name)
+            .map_or_else(|| self.setting(name), |text| Some(q_atof(text)))
+    }
+
+    /// A setting's text as local client `id` has it: what its own console set, else the host's
+    /// (NET-7.12).
+    #[must_use]
+    pub fn setting_text_of(&self, id: ClientId, name: &str) -> Option<&str> {
+        self.own_setting(id, name)
+            .or_else(|| self.setting_text(name))
+    }
+
+    /// The text local client `id`'s own console set a setting to, `None` where it set none.
+    fn own_setting(&self, id: ClientId, name: &str) -> Option<&str> {
+        let console = self.local_consoles.get(&id)?;
+        console.settings.get(name).map(String::as_str)
+    }
+
+    /// `Cvar_SetValue` as local client `id`'s own view of a setting writes it back: to its own
+    /// where its console set one, else to the host's (NET-7.12).
+    ///
+    /// # Errors
+    ///
+    /// As [`World::set_setting`].
+    pub fn set_setting_of(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        name: &str,
+        value: f32,
+    ) -> Result<bool, WorldError> {
+        let own = self
+            .local_consoles
+            .get_mut(&id)
+            .and_then(|console| console.settings.get_mut(name));
+        if let Some(own) = own {
+            *own = format!("{value:.6}");
+            return Ok(true);
+        }
+        self.set_setting(progs, name, value)
+    }
+
+    /// `Cvar_WriteVariables` (INPUT-4.1): each archived setting as "`<name> "<value>"`" and a
+    /// line feed.
+    #[must_use]
+    pub fn archived_settings(&self) -> String {
+        let cvars = &self.server.builtins.engine().cvars;
+        let own: &[&str] = match self.game() {
+            Game::Quake => &[],
+            Game::Hexen2 => &HEXEN2_ARCHIVED,
+            Game::QuakeWorld => &QUAKEWORLD_ARCHIVED,
+        };
+        ARCHIVED
+            .iter()
+            .chain(own)
+            .filter_map(|name| cvars.text(name).map(|text| format!("{name} \"{text}\"\n")))
+            .collect()
+    }
+
+    /// `Cvar_SetValue`: the setting `name` to `value`, written as C's `%f` writes it, through
+    /// `Cvar_Set` (QW-9.4); false for a name no one registered.
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::Frame`] when a QuakeWorld serverinfo change does not fit the reliable
+    /// datagram.
+    pub fn set_setting(
+        &mut self,
+        progs: &Progs<'_>,
+        name: &str,
+        value: f32,
+    ) -> Result<bool, WorldError> {
+        self.cvar_set(progs, name, &format!("{value:.6}"))
+    }
+
+    /// `Cvar_Set`: the setting `name` to `value` (QW-9.4); false for a name no one registered.
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::Frame`] when a QuakeWorld serverinfo change does not fit the reliable
+    /// datagram.
+    pub fn cvar_set(
+        &mut self,
+        progs: &Progs<'_>,
+        name: &str,
+        value: &str,
+    ) -> Result<bool, WorldError> {
+        self.call(progs)
+            .cvar_set(name, value)
+            .map_err(WorldError::Frame)
+    }
 }
 
 #[cfg(test)]

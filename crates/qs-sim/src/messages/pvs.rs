@@ -2,13 +2,124 @@
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/model.c, Mod_LeafPVS, Mod_DecompressVis
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/model.c, Mod_LeafPVS, Mod_DecompressVis, Mod_PointInLeaf
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_main.c, SV_FatPVS, SV_AddToFatPVS
 
-//! Each leaf's PVS row, packed as the map has it and unpacked when it is read, as id's server
+//! What can be seen from where (NET-3.1). A map lists, for each of its leaves, the leaves that can
+//! be seen from it: the leaf's row of the PVS. A client is sent only the entities in a leaf that it
+//! might see.
+//!
+//! The rows stay packed as the map has them, and each is unpacked when it is read, as id's server
 //! does. All of the rows of a large map unpacked are over a gigabyte: the rerelease's mg1 hub has
 //! 65,000 leaves of 16 KB each.
 
 use qs_bsp::Bsp;
+use qs_units::Vec3;
+
+use super::{BYTE_SHIFT, NET_FAT_PVS_DISTANCE};
+use crate::collision::CONTENTS_SOLID;
+
+/// A PVS row's bytes: `(numleafs + 31) >> 3`, a leaf a bit (NET-3.1).
+const ROW_ROUND_UP: usize = 31;
+
+/// What the world keeps of its BSP for the fat PVS (NET-3.1): the nodes, their planes, each
+/// leaf's contents and each leaf's PVS.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Vis {
+    /// Each node's plane and children: a node when 0 or more, else leaf `-1 - c`.
+    pub(super) nodes: Vec<(usize, [i32; 2])>,
+    pub(super) planes: Vec<(Vec3, f32)>,
+    /// Each leaf's contents.
+    pub(super) leafs: Vec<i32>,
+    /// Each leaf's PVS row.
+    pub(super) pvs: Pvs,
+    /// Each leaf's PHS row, QuakeWorld's alone (`SV_CalcPHS`, QW-13.4).
+    pub(super) phs: Vec<Vec<u8>>,
+    pub(super) row: usize,
+}
+
+impl Vis {
+    /// The map's nodes, leafs and PVS, and for QuakeWorld's server its PHS (QW-13.4).
+    pub(crate) fn new(bsp: &Bsp<'_>, game: qc_progs::Game) -> Self {
+        // `fatbytes = (numleafs + 31) >> 3`; a map without visibility sees everything.
+        let row = bsp.leafs.len().saturating_add(ROW_ROUND_UP) >> BYTE_SHIFT;
+        let mut vis = Self {
+            nodes: bsp.nodes.iter().map(|n| (n.planenum, n.children)).collect(),
+            planes: bsp
+                .planes
+                .iter()
+                .map(|p| (Vec3::from(p.normal), p.dist))
+                .collect(),
+            leafs: bsp.leafs.iter().map(|l| l.contents).collect(),
+            pvs: Pvs::new(bsp, row),
+            phs: Vec::new(),
+            row,
+        };
+        match game {
+            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => {}
+            qc_progs::Game::QuakeWorld => vis.calc_phs(),
+        }
+        vis
+    }
+
+    /// `Mod_PointInLeaf (p, sv.worldmodel)`: the leaf `p` is in, walking to a node's front
+    /// child when `p` is strictly in front of its plane (BSP-21.1); `None` with no nodes.
+    pub(crate) fn point_in_leaf(&self, p: Vec3) -> Option<usize> {
+        let mut child = 0_i32;
+        for _ in 0..=self.nodes.len() {
+            let Ok(node) = usize::try_from(child) else {
+                return usize::try_from((-1_i32).wrapping_sub(child)).ok();
+            };
+            let &(planenum, children) = self.nodes.get(node)?;
+            let (normal, dist) = self.planes.get(planenum).copied()?;
+            let d = p.dot(normal) - dist;
+            child = if d > 0.0 { children[0] } else { children[1] };
+        }
+        None
+    }
+
+    /// Leaf `leaf`'s PVS row, `Mod_LeafPVS` (BSP-6.2): every leaf's for leaf 0.
+    pub(crate) fn leaf_row(&self, leaf: usize) -> Option<Vec<u8>> {
+        self.pvs.row(leaf)
+    }
+
+    /// `SV_FatPVS (org)`: the PVS of every non-solid leaf within 8 units of `org` (NET-3.1).
+    pub(crate) fn fat_pvs(&self, org: Vec3) -> Vec<u8> {
+        let mut fat = vec![0; self.row];
+        if self.nodes.is_empty() {
+            return fat;
+        }
+        let mut stack = vec![0_i32];
+        while let Some(child) = stack.pop() {
+            let Ok(node) = usize::try_from(child) else {
+                // A leaf: `-1 - c`.
+                let leaf = usize::try_from((-1_i32).wrapping_sub(child)).unwrap_or(usize::MAX);
+                if self.leafs.get(leaf).copied() != Some(CONTENTS_SOLID)
+                    && let Some(row) = self.pvs.row(leaf)
+                {
+                    for (byte, bit) in fat.iter_mut().zip(&row) {
+                        *byte |= bit;
+                    }
+                }
+                continue;
+            };
+            let Some(&(planenum, children)) = self.nodes.get(node) else {
+                continue;
+            };
+            let (normal, dist) = self.planes.get(planenum).copied().unwrap_or_default();
+            let d = org.dot(normal) - dist;
+            if d > NET_FAT_PVS_DISTANCE {
+                stack.push(children[0]);
+            } else if d < -NET_FAT_PVS_DISTANCE {
+                stack.push(children[1]);
+            } else {
+                stack.push(children[1]);
+                stack.push(children[0]);
+            }
+        }
+        fat
+    }
+}
 
 /// The PVS rows of a map's leaves (BSP-6).
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -66,12 +66,12 @@ fn a_paused_server_without_players_unpauses() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = settled(&progs, 1);
-    world.builtins.paused = true;
+    world.server.paused = true;
     frames(&mut world, &progs, 1);
-    assert!(!world.builtins.paused);
+    assert!(!world.server.paused);
     let id = ClientId::new(0).unwrap();
     sign_on(&mut world, &progs, id, "\\name\\a");
-    world.builtins.paused = true;
+    world.server.paused = true;
     frames(&mut world, &progs, 1);
-    assert!(world.builtins.paused);
+    assert!(world.server.paused);
 }

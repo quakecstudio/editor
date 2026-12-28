@@ -8,45 +8,36 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_edict.c, ED_Free
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/pr_cmds.c, PF_finalefinished, PF_CheckPlayerEXFlags, PF_walkpathtogoal, PF_Fixme
 
-//! The server's builtins: `qc-builtins`' for the engine state it keeps, and the world builtins
-//! on this crate's collision (WORLD-8) and movement (MOVE).
+//! What happens when the QuakeC program calls a builtin. `qc-builtins` answers the ones that need
+//! no map. The ones that need the world's collision (WORLD-8), a monster's movement (MOVE) or a
+//! client are answered here, and the ones that send a message have its bytes written.
 
-use qc_builtins::mock::EngineProfile;
-use std::rc::Rc;
-
+use qc_builtins::INLINE_MODEL_PREFIX;
 use qc_builtins::info::InfoTable;
 use qc_builtins::mock::{
-    BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, ModelBounds, Overflow, Precache,
+    BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, EngineProfile, ModelBounds, Precache,
 };
 use qc_builtins::userinfo::ClientSlot;
-use qc_builtins::{INLINE_MODEL_PREFIX, MockBuiltins, MockEngine};
 use qc_edict::EdictNumber;
-use qc_edict::system::SystemDefs;
-use qc_progs::{Game, Progs, QW_LIMIT_MAX_CLIENTS};
-use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
-use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
-use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError, ServerState};
-use qs_bsp::{Bsp, BspLoader, Submodel};
+use qc_progs::{Game, QW_LIMIT_MAX_CLIENTS};
+use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot};
+use qc_vm::convert::{double_to_float, float_to_int};
+use qc_vm::{Builtins, Context, ErrorKind, RunError};
+use qs_bsp::{Bsp, BspLoader};
 use qs_mdl::mdl::{IdLimits, MdlRules};
 use qs_mdl::{Mdl, Sprite};
+use qs_units::{Axis, Vec3};
 
-use crate::collision::{
-    Body, Collision, CollisionError, Host, MoveKind, Outline, Solid, Trace, link_edict, sv_move,
-};
-use crate::debug::{Debugger, Watch};
-use crate::host_commands::atoi;
+use crate::collision::MoveKind;
 use crate::messages::hexen2::{ChannelSound, Particles};
-use crate::messages::{BIT_MASK, BYTE_SHIFT};
-use crate::messages::{SVC_CENTERPRINT, SVC_PRINT, ServerMessages, Vis, WRITE_BYTE, WRITE_ENTITY};
-use crate::physics::MoveType;
-use crate::physics::Sound;
-use crate::physics::quakeworld::QuakeWorldServer;
+use crate::messages::{BIT_MASK, BYTE_SHIFT, WRITE_BYTE, WRITE_ENTITY};
 use crate::protocol::EntAlpha;
+use crate::protocol::{SVC_CENTERPRINT, SVC_PRINT};
 use crate::rerelease::{BuiltinTable, RRE_NUM_BUILTINS};
+use crate::server::{FL_ONGROUND, Server, ServerCall, Vm};
 use crate::settings::Setting;
-use crate::world::Tracer;
+use crate::user_commands::atoi;
 use crate::{HALF, POINT};
-use qs_units::{Axis, Bounds, Vec3};
 
 /// `setorigin`.
 const SETORIGIN: u32 = 2;
@@ -137,125 +128,8 @@ const H2_SPAWN_TEMP: u32 = 93;
 const H2_SETCLASS: u32 = 66;
 /// `end[2] -= 256` in `PF_droptofloor` (WORLD-8.5).
 const DROP_DEPTH: f32 = 256.0;
-/// `FL_ONGROUND`.
-pub(crate) const FL_ONGROUND: i32 = 512;
 
-/// Reads a model file the progs precaches, such as `maps/b_bh25.bsp`.
-pub type ModelFiles = Rc<dyn Fn(&str) -> Option<Vec<u8>>>;
-
-/// The builtins a world runs its progs with.
-#[derive(Clone)]
-pub struct SimBuiltins {
-    /// The engine state builtins read and write, and every builtin but the world's.
-    pub(crate) mock: MockBuiltins,
-    /// The world's collision.
-    pub(crate) collision: Collision,
-    /// The sounds the server started, oldest first (PHYS-4.4, PHYS-5.1).
-    pub(crate) sounds: Vec<Sound>,
-    /// The messages to the client (NET-1 to NET-5).
-    pub(crate) messages: ServerMessages,
-    /// id's table, or the rerelease's with its builtins 79 to 92 (RRE-4.2).
-    pub(crate) table: BuiltinTable,
-    /// The debugger, the frames' runs' observer when a host debugs (WORLD-9).
-    pub(crate) debugger: Option<Debugger>,
-    /// The recorder of a firing, lent to the frames' runs' observer as the debugger is
-    /// (FIRE-2).
-    pub(crate) tracer: Option<Tracer>,
-    /// The statements each function has run since `profile` last printed, id's
-    /// `dfunction_t.profile` (PHYS-13.7).
-    pub(crate) profile: Vec<u64>,
-    /// The wall time the frames' runs of QuakeC have taken, for the QuakeC time benchmark
-    /// (P3-29, ENG-17): measured, never read by the simulation.
-    pub(crate) qc_time: std::time::Duration,
-    /// Whether the server is paused, `sv.paused` (PHYS-11.8).
-    pub(crate) paused: bool,
-    /// The PVS of the client `checkclient` chose last, id's `checkpvs`.
-    checkpvs: Vec<u8>,
-    pub(crate) files: ModelFiles,
-    /// What the host's console printed since it was taken, `Con_Printf` (PHYS-13).
-    pub(crate) console_out: Vec<u8>,
-    /// Whether a saved game was read into the world, `sv.loadgame` (PHYS-10.5).
-    pub(crate) loaded: bool,
-    /// QuakeWorld's server clocks and movement settings (QW-5, QW-6), unread under Quake's.
-    pub(crate) quakeworld: QuakeWorldServer,
-}
-
-impl SimBuiltins {
-    /// The builtins of the map `map`, named `name`, with its brush models' bounds for
-    /// `setmodel` (WORLD-8.2), reading other models with `files`, and the server's `messages`.
-    pub(crate) fn new(
-        engine: MockEngine,
-        name: &str,
-        map: &Bsp<'_>,
-        files: ModelFiles,
-        table: BuiltinTable,
-        messages: ServerMessages,
-    ) -> Self {
-        let mut mock = MockBuiltins::with_engine(engine);
-        mock.engine_mut()
-            .model_bounds
-            .extend(brush_model_bounds(name, map));
-        Self {
-            mock,
-            collision: Collision::new(map),
-            sounds: Vec::new(),
-            messages,
-            table,
-            debugger: None,
-            tracer: None,
-            profile: Vec::new(),
-            qc_time: std::time::Duration::ZERO,
-            paused: false,
-            checkpvs: Vec::new(),
-            files,
-            console_out: Vec::new(),
-            loaded: false,
-            quakeworld: QuakeWorldServer::default(),
-        }
-    }
-
-    /// QuakeWorld's `SV_FlushSignon` (QW-3.10): the mock's, and the bytes' new signon buffer
-    /// when it moved to one.
-    ///
-    /// # Errors
-    ///
-    /// The mock's, when the eighth buffer would be needed.
-    pub(crate) fn flush_quake_world_signon(&mut self) -> Result<(), Overflow> {
-        let before = self.mock.engine().buffers.extra_signon_buffers;
-        self.mock.engine_mut().flush_quake_world_signon()?;
-        if self.mock.engine().buffers.extra_signon_buffers != before {
-            self.messages.quake_world.next_signon();
-        }
-        Ok(())
-    }
-
-    /// The map `name`'s collision, PVS and brush model bounds made again from `bsp`, a new
-    /// build of it (BRIDGE-4.15): the world model index 1 and each `*n` at its place in the
-    /// model precache list, each other BSP of the list at its own index again; no edict is
-    /// linked.
-    pub(crate) fn swap_map(&mut self, name: &str, bsp: &Bsp<'_>, game: Game) {
-        let engine = self.mock.engine();
-        // The other BSPs are not the map's: their hulls are kept, not read again.
-        self.collision = Collision::rebuilt(
-            bsp,
-            |submodel| engine.precache_index(Precache::Model, &submodel.name()),
-            &self.collision,
-        );
-        let world = format!("maps/{name}.bsp");
-        self.messages.vis = Vis::new(bsp, game);
-        // QW-7.5: the new build's checksums are the ones `prespawn` checks.
-        match game {
-            Game::QuakeWorld => {
-                self.quakeworld.map_checksums = bsp.map_checksums();
-            }
-            Game::Quake | Game::Hexen2 => {}
-        }
-        self.checkpvs.clear();
-        let bounds = &mut self.mock.engine_mut().model_bounds;
-        bounds.retain(|(key, _)| *key != world && Submodel::parse(key).is_none());
-        bounds.extend(brush_model_bounds(name, bsp));
-    }
-
+impl Server {
     /// A builtin that may add a model to the precache list, then the model it added loaded
     /// (WORLD-8.2, H2-10.5).
     fn precache_model(
@@ -264,10 +138,10 @@ impl SimBuiltins {
         context: &mut Context<'_, '_>,
     ) -> Result<(), RunError> {
         let game = Vm::Builtin(context).machine_view().edicts().layout().game();
-        let before = self.mock.engine().model_precache.len();
-        self.mock.call(number, context)?;
+        let before = self.builtins.engine().model_precache.len();
+        self.builtins.call(number, context)?;
         // A name not precached before is the new last entry.
-        if let Some(name) = self.mock.engine().model_precache.get(before).cloned() {
+        if let Some(name) = self.builtins.engine().model_precache.get(before).cloned() {
             self.loaded(before, &name, game);
         }
         Ok(())
@@ -288,16 +162,16 @@ impl SimBuiltins {
             | H2_PRECACHE_MODEL4
             | H2_PRECACHE_PUZZLE_MODEL => Some(self.precache_model(number, context)),
             H2_SETPUZZLEMODEL => {
-                if let Ok(name) = self.mock.hexen2_puzzle_model(context)
+                if let Ok(name) = self.builtins.hexen2_puzzle_model(context)
                     && self
-                        .mock
+                        .builtins
                         .engine()
                         .precache_index(Precache::Model, &name)
                         .is_none()
                 {
                     self.load_bounds(&name, Game::Hexen2);
                 }
-                Some(self.mock.call(number, context))
+                Some(self.builtins.call(number, context))
             }
             _ => None,
         }
@@ -358,7 +232,7 @@ impl SimBuiltins {
 
     /// Keeps `mins` and `maxs` as the bounds `setmodel` gives the model `name`.
     fn push_bounds(&mut self, name: &str, bounds: ModelBounds) {
-        self.mock
+        self.builtins
             .engine_mut()
             .model_bounds
             .push((name.to_owned(), bounds));
@@ -391,12 +265,12 @@ impl SimBuiltins {
         ) {
             return None;
         }
-        let before = self.mock.engine().buffers;
-        if let Err(error) = self.mock.call(number, context) {
+        let before = self.builtins.engine().buffers;
+        if let Err(error) = self.builtins.call(number, context) {
             return Some(Err(error));
         }
-        let after = self.mock.engine().buffers;
-        let mut call = SimCall::new(context, self);
+        let after = self.builtins.engine().buffers;
+        let mut call = ServerCall::in_builtin(context, self);
         let unreliable = after.unreliable > before.unreliable;
         match number {
             SOUND if unreliable => call.hexen2_sound(),
@@ -430,36 +304,15 @@ impl SimBuiltins {
         number: u32,
         context: &mut Context<'_, '_>,
     ) -> Result<(), RunError> {
-        let mut call = SimCall::new(context, self);
+        let mut call = ServerCall::in_builtin(context, self);
         match number {
             FINALE_FINISHED | CHECK_PLAYER_EX_FLAGS | WALK_PATH_TO_GOAL => call.set_return(0.0),
             LOCALSOUND => call.local_sound(),
-            _ => Err(call.context.run_error(ErrorKind::Builtin {
+            _ => Err(call.vm.run_error(ErrorKind::Builtin {
                 message: "unimplemented builtin".to_owned(),
             })),
         }
     }
-}
-
-/// The bounds `setmodel` reads for the map `name`'s models in `bsp` (WORLD-8.2): the world as
-/// `maps/<name>.bsp`, then each brush model as `*n`.
-fn brush_model_bounds(name: &str, bsp: &Bsp<'_>) -> Vec<(String, ModelBounds)> {
-    bsp.models
-        .iter()
-        .enumerate()
-        .map(|(n, model)| {
-            let key = if n == 0 {
-                format!("maps/{name}.bsp")
-            } else {
-                format!("*{n}")
-            };
-            let bounds = ModelBounds {
-                mins: model.mins,
-                maxs: model.maxs,
-            };
-            (key, bounds)
-        })
-        .collect()
 }
 
 /// An `i32` bound as the float the model stores.
@@ -501,17 +354,17 @@ const CHECK_PLAYER_EX_FLAGS: u32 = 90;
 /// `walkpathtogoal` (RRE-4.2).
 const WALK_PATH_TO_GOAL: u32 = 91;
 
-impl Builtins for SimBuiltins {
+impl Builtins for Server {
     fn limit(&self, game: qc_progs::Game) -> Option<u32> {
         match self.table {
-            BuiltinTable::Id => self.mock.limit(game),
+            BuiltinTable::Id => self.builtins.limit(game),
             BuiltinTable::Rerelease => Some(RRE_NUM_BUILTINS),
         }
     }
 
     /// The engine's `rand()`, which `random` draws from too (H2-3.7).
     fn rand(&mut self) -> Option<u32> {
-        self.mock.rand()
+        self.builtins.rand()
     }
 
     #[expect(
@@ -532,18 +385,18 @@ impl Builtins for SimBuiltins {
         };
         // QW-9.9: a serverinfo setting's change, which the mock counts, is written.
         if quake_world && number == CVAR_SET {
-            let before = self.mock.engine().buffers.reliable;
-            self.mock.call(number, context)?;
-            let mut call = SimCall::new(context, self);
-            let key = call.string_text(call.context.parm_raw(PARM0));
-            let value = call.string_text(call.context.parm_raw(PARM1));
+            let before = self.builtins.engine().buffers.reliable;
+            self.builtins.call(number, context)?;
+            let mut call = ServerCall::in_builtin(context, self);
+            let key = call.string_text(call.vm.parm_raw(PARM0));
+            let value = call.string_text(call.vm.parm_raw(PARM1));
             call.serverinfo_change_quakeworld(&key, &value, before);
             return Ok(());
         }
         // QW-20.1: the mock reads the parameters; the server keeps the frag.
         if quake_world && number == LOGFRAG {
-            self.mock.call(number, context)?;
-            return SimCall::new(context, self).logfrag();
+            self.builtins.call(number, context)?;
+            return ServerCall::in_builtin(context, self).logfrag();
         }
         if quake_world
             && matches!(
@@ -561,9 +414,9 @@ impl Builtins for SimBuiltins {
                     | WRITE_BYTE..=WRITE_ENTITY
             )
         {
-            let signon = self.mock.engine().buffers.signon;
-            self.mock.call(number, context)?;
-            return SimCall::new(context, self).quake_world_message(number, signon);
+            let signon = self.builtins.engine().buffers.signon;
+            self.builtins.call(number, context)?;
+            return ServerCall::in_builtin(context, self).quake_world_message(number, signon);
         }
         let hexen2 = match game {
             Game::Hexen2 => true,
@@ -577,27 +430,27 @@ impl Builtins for SimBuiltins {
         }
         // H2-29.3: the mock sets the edict's class; the server's slot takes it and is told.
         if hexen2 && number == H2_SETCLASS {
-            self.mock.call(number, context)?;
-            SimCall::new(context, self).hexen2_setclass();
+            self.builtins.call(number, context)?;
+            ServerCall::in_builtin(context, self).hexen2_setclass();
             return Ok(());
         }
         match number {
             // WORLD-8.1: the mock sets the fields; the world links.
             SETORIGIN | SETSIZE => {
-                self.mock.call(number, context)?;
+                self.builtins.call(number, context)?;
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                SimCall::new(context, self).link(ent, false)
+                ServerCall::in_builtin(context, self).link(ent)
             }
             SETMODEL => {
-                self.mock.call(number, context)?;
+                self.builtins.call(number, context)?;
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                SimCall::new(context, self).link_set_model(ent)
+                ServerCall::in_builtin(context, self).link_set_model(ent)
             }
             // QW-2.2: ED_Alloc unlinks an edict it steps on; any other edict it takes is free,
             // which ED_Free left unlinked, so unlinking the edict spawn returns is always right.
             // H2-5.2: ED_Alloc_Temp frees the temporary edict it takes over, which unlinks it.
             SPAWN | H2_SPAWN_TEMP if number == SPAWN || hexen2 => {
-                self.mock.call(number, context)?;
+                self.builtins.call(number, context)?;
                 let view = Vm::Builtin(context);
                 let value = view
                     .machine_view()
@@ -615,7 +468,7 @@ impl Builtins for SimBuiltins {
             // WORLD-8.3: ED_Free unlinks; H2-4.3: Hexen II's remove refuses the world and the
             // clients, which ED_Free never sees and stay linked.
             REMOVE => {
-                self.mock.call(number, context)?;
+                self.builtins.call(number, context)?;
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
                 let freed = Vm::Builtin(context)
                     .machine_view()
@@ -632,17 +485,17 @@ impl Builtins for SimBuiltins {
             MAKESTATIC => {
                 // NET-5.1: the static's bytes are read before the mock frees the edict.
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                let mut call = SimCall::new(context, self);
+                let mut call = ServerCall::in_builtin(context, self);
                 let bytes = match call.game() {
                     Game::QuakeWorld => call.static_bytes_quakeworld(ent)?,
                     Game::Hexen2 => call.hexen2_static_bytes()?,
                     Game::Quake => call.static_bytes()?,
                 };
-                let before = self.mock.engine().buffers.signon;
-                self.mock.call(number, context)?;
-                if self.mock.engine().buffers.signon != before {
+                let before = self.builtins.engine().buffers.signon;
+                self.builtins.call(number, context)?;
+                if self.builtins.engine().buffers.signon != before {
                     if quake_world {
-                        SimCall::new(context, self).signon_write_quakeworld(&bytes);
+                        ServerCall::in_builtin(context, self).signon_write_quakeworld(&bytes);
                     } else {
                         self.messages.signon.write_bytes(&bytes);
                     }
@@ -656,330 +509,112 @@ impl Builtins for SimBuiltins {
             // NET-5.1: the bytes of the builtins that write to the client, beside the
             // mock's counts; a buffer that did not grow had the write dropped or refused.
             SOUND => {
-                let before = self.mock.engine().buffers.unreliable;
-                self.mock.call(number, context)?;
-                if self.mock.engine().buffers.unreliable > before {
-                    SimCall::new(context, self).mirror_sound();
+                let before = self.builtins.engine().buffers.unreliable;
+                self.builtins.call(number, context)?;
+                if self.builtins.engine().buffers.unreliable > before {
+                    ServerCall::in_builtin(context, self).mirror_sound();
                 }
                 Ok(())
             }
             AMBIENTSOUND => {
-                let before = self.mock.engine().buffers.signon;
-                self.mock.call(number, context)?;
-                if self.mock.engine().buffers.signon > before {
-                    SimCall::new(context, self).mirror_ambientsound();
+                let before = self.builtins.engine().buffers.signon;
+                self.builtins.call(number, context)?;
+                if self.builtins.engine().buffers.signon > before {
+                    ServerCall::in_builtin(context, self).mirror_ambientsound();
                 }
                 Ok(())
             }
             PARTICLE => {
-                let before = self.mock.engine().buffers.unreliable;
-                self.mock.call(number, context)?;
-                if self.mock.engine().buffers.unreliable > before {
-                    SimCall::new(context, self).mirror_particle();
+                let before = self.builtins.engine().buffers.unreliable;
+                self.builtins.call(number, context)?;
+                if self.builtins.engine().buffers.unreliable > before {
+                    ServerCall::in_builtin(context, self).mirror_particle();
                 }
                 Ok(())
             }
             LIGHTSTYLE => {
-                self.mock.call(number, context)?;
-                SimCall::new(context, self).mirror_lightstyle();
+                self.builtins.call(number, context)?;
+                ServerCall::in_builtin(context, self).mirror_lightstyle();
                 Ok(())
             }
             BPRINT => {
-                self.mock.call(number, context)?;
-                SimCall::new(context, self).mirror_bprint();
+                self.builtins.call(number, context)?;
+                ServerCall::in_builtin(context, self).mirror_bprint();
                 Ok(())
             }
             SPRINT => {
-                self.mock.call(number, context)?;
-                SimCall::new(context, self).mirror_client_print(SVC_PRINT);
+                self.builtins.call(number, context)?;
+                ServerCall::in_builtin(context, self).mirror_client_print(SVC_PRINT);
                 Ok(())
             }
             CENTERPRINT => {
-                self.mock.call(number, context)?;
-                SimCall::new(context, self).mirror_client_print(SVC_CENTERPRINT);
+                self.builtins.call(number, context)?;
+                ServerCall::in_builtin(context, self).mirror_client_print(SVC_CENTERPRINT);
                 Ok(())
             }
             STUFFCMD => {
-                self.mock.call(number, context)?;
-                SimCall::new(context, self).mirror_stuffcmd();
+                self.builtins.call(number, context)?;
+                ServerCall::in_builtin(context, self).mirror_stuffcmd();
                 Ok(())
             }
             WRITE_BYTE..=WRITE_ENTITY => {
-                let before = self.mock.engine().buffers;
-                self.mock.call(number, context)?;
+                let before = self.builtins.engine().buffers;
+                self.builtins.call(number, context)?;
                 // A MSG_ONE write is not counted by the mock: mirror it on success.
                 let to = float_to_int(Vm::Builtin(context).parm_float(PARM0));
-                if to == 1 || self.mock.engine().buffers != before {
-                    SimCall::new(context, self).mirror_write(number);
+                if to == 1 || self.builtins.engine().buffers != before {
+                    ServerCall::in_builtin(context, self).mirror_write(number);
                 }
                 Ok(())
             }
             SETSPAWNPARMS => {
-                self.mock.call(number, context)?;
-                SimCall::new(context, self).set_spawn_parms();
+                self.builtins.call(number, context)?;
+                ServerCall::in_builtin(context, self).set_spawn_parms();
                 Ok(())
             }
             // BUILTIN-18.45, BUILTIN-18.46: the bot builtins act on the world's slots, under
             // vkQuake's profile, whose table reaches them.
-            SPAWNCLIENT if self.mock.engine().profile == EngineProfile::VkQuake => {
-                SimCall::new(context, self).spawn_client()
+            SPAWNCLIENT if self.builtins.engine().profile == EngineProfile::VkQuake => {
+                ServerCall::in_builtin(context, self).spawn_client()
             }
-            DROPCLIENT if self.mock.engine().profile == EngineProfile::VkQuake => {
-                SimCall::new(context, self).drop_client_builtin()
+            DROPCLIENT if self.builtins.engine().profile == EngineProfile::VkQuake => {
+                ServerCall::in_builtin(context, self).drop_client_builtin()
             }
             CLIENTTYPE => {
-                self.mock.call(number, context)?;
-                SimCall::new(context, self).mark_bot_type()
+                self.builtins.call(number, context)?;
+                ServerCall::in_builtin(context, self).mark_bot_type()
             }
-            TRACELINE => SimCall::new(context, self).traceline(),
-            H2_TRACEAREA if hexen2 => SimCall::new(context, self).hexen2_tracearea(),
-            H2_MOVESTEP if hexen2 => SimCall::new(context, self).hexen2_movestep(),
-            CHECKCLIENT => SimCall::new(context, self).checkclient(),
-            AIM => SimCall::new(context, self).aim(),
-            DROPTOFLOOR => SimCall::new(context, self).droptofloor(),
-            WALKMOVE => SimCall::new(context, self).walkmove(),
-            MOVETOGOAL => SimCall::new(context, self).move_to_goal(),
+            TRACELINE => ServerCall::in_builtin(context, self).traceline(),
+            H2_TRACEAREA if hexen2 => ServerCall::in_builtin(context, self).hexen2_tracearea(),
+            H2_MOVESTEP if hexen2 => ServerCall::in_builtin(context, self).hexen2_movestep(),
+            CHECKCLIENT => ServerCall::in_builtin(context, self).checkclient(),
+            AIM => ServerCall::in_builtin(context, self).aim(),
+            DROPTOFLOOR => ServerCall::in_builtin(context, self).droptofloor(),
+            WALKMOVE => ServerCall::in_builtin(context, self).walkmove(),
+            MOVETOGOAL => ServerCall::in_builtin(context, self).move_to_goal(),
             CHECKBOTTOM => {
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                let mut call = SimCall::new(context, self);
+                let mut call = ServerCall::in_builtin(context, self);
                 let bottom = call.bottom(ent)?;
                 call.set_return(if bottom { 1.0 } else { 0.0 })
             }
             POINTCONTENTS => {
                 let p = Vm::Builtin(context).parm_vector(PARM0);
-                let mut call = SimCall::new(context, self);
+                let mut call = ServerCall::in_builtin(context, self);
                 let contents = call.point_contents(Vec3::from(p))?;
                 call.set_return(f32::from(i16::try_from(contents).unwrap_or(i16::MIN)))
             }
-            _ => self.mock.call(number, context),
+            _ => self.builtins.call(number, context),
         }
     }
 
     fn engine_string(&self, value: i32) -> Option<&[u8]> {
-        self.mock.engine_string(value)
+        self.builtins.engine_string(value)
     }
 }
 
-/// The VM a call runs on: a builtin's context, whose runs nest in the caller's, or the
-/// machine itself, at the top of a server frame.
-pub(crate) enum Vm<'c, 'a, 'p> {
-    /// Inside a builtin.
-    Builtin(&'c mut Context<'a, 'p>),
-    /// In the server frame, between runs.
-    Frame {
-        machine: &'c mut Machine,
-        progs: &'c Progs<'p>,
-    },
-}
-
-impl Vm<'_, '_, '_> {
-    pub(crate) fn machine_view(&self) -> &Machine {
-        match self {
-            Self::Builtin(context) => context.machine_view(),
-            Self::Frame { machine, .. } => machine,
-        }
-    }
-
-    pub(crate) fn machine(&mut self) -> &mut Machine {
-        match self {
-            Self::Builtin(context) => context.machine(),
-            Self::Frame { machine, .. } => machine,
-        }
-    }
-
-    pub(crate) fn progs(&self) -> &Progs<'_> {
-        match self {
-            Self::Builtin(context) => context.progs(),
-            Self::Frame { progs, .. } => progs,
-        }
-    }
-
-    /// `PR_ExecuteProgram (function)`: nested in a builtin, or a run of its own in the frame.
-    pub(crate) fn execute_program(
-        &mut self,
-        sim: &mut SimBuiltins,
-        function: i32,
-    ) -> Result<(), RunError> {
-        match self {
-            Self::Builtin(context) => context.execute_program(sim, function),
-            Self::Frame { machine, progs } => {
-                // WORLD-9.6, PHYS-13.7: the debugger, when there is one, and the profile counts
-                // watch the run; they are lent so the builtins and they are not borrowed twice.
-                let mut debugger = sim.debugger.take();
-                let mut profile = core::mem::take(&mut sim.profile);
-                // FIRE-2.2: the recorder of a firing, when there is one, is lent with them.
-                let mut tracer = sim.tracer.take();
-                if let Some(tracer) = &mut tracer {
-                    tracer.begin_run(machine);
-                }
-                let mut watch = Watch {
-                    debugger: debugger.as_mut(),
-                    profile: &mut profile,
-                    tracer: tracer.as_mut(),
-                    progs,
-                };
-                let start = std::time::Instant::now();
-                let outcome =
-                    machine.execute_program(progs, ServerState::Active, sim, &mut watch, function);
-                sim.qc_time = sim.qc_time.saturating_add(start.elapsed());
-                if let Some(tracer) = &mut tracer {
-                    tracer.end_run(machine);
-                }
-                sim.tracer = tracer;
-                sim.debugger = debugger;
-                sim.profile = profile;
-                outcome
-            }
-        }
-    }
-
-    /// An error the engine raises, with the current stack inside a builtin.
-    pub(crate) fn run_error(&self, kind: ErrorKind) -> RunError {
-        match self {
-            Self::Builtin(context) => context.run_error(kind),
-            Self::Frame { .. } => RunError {
-                kind,
-                function: 0,
-                statement: -1,
-                trace: Vec::new(),
-            },
-        }
-    }
-
-    /// Parameter `n`, `G_INT (OFS_PARMn)`'s slot.
-    fn parm(&self, n: u16) -> Slot {
-        ofs_parm(n)
-            .and_then(|slot| self.machine_view().global(i32::from(slot)).ok())
-            .unwrap_or(Slot::from_i32(0))
-    }
-
-    /// Parameter `n`'s raw bits.
-    pub(crate) fn parm_raw(&self, n: u16) -> i32 {
-        self.parm(n).as_i32()
-    }
-
-    /// Parameter `n` as a float, `G_FLOAT`.
-    pub(crate) fn parm_float(&self, n: u16) -> f32 {
-        self.parm(n).as_f32()
-    }
-
-    /// Parameter `n` as a vector, `G_VECTOR`.
-    pub(crate) fn parm_vector(&self, n: u16) -> [f32; 3] {
-        let first = ofs_parm(n).map_or(0, i32::from);
-        [0, 1, 2].map(|i| {
-            self.machine_view()
-                .global(first.saturating_add(i))
-                .map_or(0.0, Slot::as_f32)
-        })
-    }
-
-    /// Parameter `n` as an edict, `G_EDICT`: an error for a value that is not one.
-    pub(crate) fn parm_edict(&self, n: u16) -> Result<usize, RunError> {
-        let value = self.parm(n).as_i32();
-        self.machine_view()
-            .edicts()
-            .edict_number(EntityRef::from_bits(value))
-            .map(EdictNumber::index)
-            .ok_or_else(|| {
-                self.run_error(ErrorKind::Builtin {
-                    message: "invalid entity".to_owned(),
-                })
-            })
-    }
-}
-
-/// One call into the server: the VM and the server's builtins, which together answer the
-/// world's queries (`Host`).
-pub(crate) struct SimCall<'c, 'a, 'p> {
-    pub(crate) context: Vm<'c, 'a, 'p>,
-    pub(crate) sim: &'c mut SimBuiltins,
-}
-
-impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
-    pub(crate) fn new(context: &'c mut Context<'a, 'p>, sim: &'c mut SimBuiltins) -> Self {
-        Self {
-            context: Vm::Builtin(context),
-            sim,
-        }
-    }
-
-    /// A call at the top of a server frame.
-    pub(crate) fn frame(
-        machine: &'c mut Machine,
-        progs: &'c Progs<'p>,
-        sim: &'c mut SimBuiltins,
-    ) -> Self {
-        Self {
-            context: Vm::Frame { machine, progs },
-            sim,
-        }
-    }
-
-    /// A world error as the run's error: id's `Sys_Error`, or the error a touch raised.
-    pub(crate) fn error(&self, error: CollisionError) -> RunError {
-        match error {
-            CollisionError::Touch(run) => *run,
-            other => self.context.run_error(ErrorKind::Fatal {
-                message: other.to_string(),
-            }),
-        }
-    }
-
-    /// `SV_LinkEdict (ent, touch)`.
-    pub(crate) fn link(&mut self, ent: usize, touch: bool) -> Result<(), RunError> {
-        link_edict(self, ent, touch).map_err(|e| self.error(e))
-    }
-
-    /// `SV_Move`, ignoring `pass`.
-    pub(crate) fn trace(
-        &self,
-        line: (Vec3, Vec3, Vec3, Vec3),
-        kind: MoveKind,
-        pass: usize,
-    ) -> Result<Trace, RunError> {
-        sv_move(self, line, kind, Some(pass)).map_err(|e| self.error(e))
-    }
-
-    // ---- fields and globals ----
-
-    pub(crate) fn float(&self, n: usize, name: &str) -> f32 {
-        field(&self.context, n, name).map_or(0.0, Slot::as_f32)
-    }
-
-    /// A vector field: a position, a velocity, a direction or a size.
-    pub(crate) fn vector(&self, n: usize, name: &str) -> Vec3 {
-        Vec3::from(self.field_triple(n, name))
-    }
-
-    /// An angles field, pitch, yaw and roll: `angles`, `avelocity`, `punchangle` or `v_angle`.
-    pub(crate) fn angles(&self, n: usize, name: &str) -> [f32; 3] {
-        self.field_triple(n, name)
-    }
-
-    /// The three floats of a vector field, 0 for a field the progs does not have.
-    fn field_triple(&self, n: usize, name: &str) -> [f32; 3] {
-        let Some(first) = field_slot(self.defs(), name) else {
-            return Vec3::ZERO.get();
-        };
-        let edicts = self.context.machine_view().edicts();
-        [0, 1, 2].map(|i| {
-            edicts
-                .field(EdictNumber::new(n), first.saturating_add(i))
-                .map_or(0.0, Slot::as_f32)
-        })
-    }
-
-    /// The system definitions of the progs' game, where its system globals and fields are
-    /// (QW-1.5).
-    pub(crate) fn defs(&self) -> SystemDefs {
-        self.context.machine_view().edicts().layout().system_defs()
-    }
-
-    /// The game whose progs runs (QW-1).
-    pub(crate) fn game(&self) -> Game {
-        self.context.machine_view().edicts().layout().game()
-    }
-
+/// The world's builtins (WORLD-8).
+impl ServerCall<'_, '_, '_> {
     /// `setmodel`'s link (WORLD-8.1): Quake's links the edict, QuakeWorld's only when the model
     /// is inline, `*n` (QW-3.6).
     fn link_set_model(&mut self, ent: usize) -> Result<(), RunError> {
@@ -987,191 +622,17 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
             self.string_text(self.entity_raw(ent, "model")).first() == Some(&INLINE_MODEL_PREFIX);
         match self.game() {
             Game::QuakeWorld if !inline => Ok(()),
-            Game::Quake | Game::QuakeWorld | Game::Hexen2 => self.link(ent, false),
+            Game::Quake | Game::QuakeWorld | Game::Hexen2 => self.link(ent),
         }
     }
-
-    /// `SV_PointContents`: the contents of `p` in the world's hull 0, a current read as water
-    /// in Quake's (WORLD-2.2) and as itself in QuakeWorld's (QW-6.7).
-    pub(crate) fn point_contents(&self, p: Vec3) -> Result<i32, RunError> {
-        let contents = match self.game() {
-            Game::Quake | Game::Hexen2 => self.sim.collision.point_contents(p),
-            Game::QuakeWorld => self.sim.collision.true_point_contents(p),
-        };
-        contents.map_err(|e| self.error(e))
-    }
-
-    /// A field's value as an int: a function, a string or an entity value.
-    pub(crate) fn entity_raw(&self, n: usize, name: &str) -> i32 {
-        field(&self.context, n, name).map_or(0, Slot::as_i32)
-    }
-
-    /// Field `name` of the progs, not of the system set, when the progs has one:
-    /// `GetEdictFieldValue` (PHYS-6.4).
-    pub(crate) fn progs_field(&self, n: usize, name: &str) -> Option<Slot> {
-        let def = self.context.progs().ed_find_field(name.as_bytes())?;
-        let slot = usize::try_from(def.ofs).ok()?;
-        self.context
-            .machine_view()
-            .edicts()
-            .field(EdictNumber::new(n), slot)
-    }
-
-    /// The edict an entity field names, id's `PROG_TO_EDICT`; the world for any value that
-    /// is not an edict.
-    pub(crate) fn entity(&self, n: usize, name: &str) -> usize {
-        let value = field(&self.context, n, name).map_or(0, Slot::as_i32);
-        self.edict_of(value)
-    }
-
-    pub(crate) fn edict_of(&self, value: i32) -> usize {
-        self.context
-            .machine_view()
-            .edicts()
-            .edict_number(EntityRef::from_bits(value))
-            .map_or(0, EdictNumber::index)
-    }
-
-    pub(crate) fn value_of(&self, n: usize) -> i32 {
-        let size = self.context.machine_view().edicts().layout().edict_size();
-        i32::try_from(n)
-            .ok()
-            .and_then(|n| n.checked_mul(size))
-            .unwrap_or(0)
-    }
-
-    pub(crate) fn set_float(&mut self, n: usize, name: &str, value: f32) {
-        let Some(slot) = field_slot(self.defs(), name) else {
-            return;
-        };
-        // A slot past the edict's fields is not written.
-        let _written = self.context.machine().edicts_mut().set_field(
-            EdictNumber::new(n),
-            slot,
-            Slot::from_f32(value),
-        );
-    }
-
-    /// Sets a vector field: a position, a velocity, a direction or a size.
-    pub(crate) fn set_vector(&mut self, n: usize, name: &str, value: Vec3) {
-        self.set_field_triple(n, name, value.get());
-    }
-
-    /// Sets an angles field, pitch, yaw and roll.
-    pub(crate) fn set_angles(&mut self, n: usize, name: &str, value: [f32; 3]) {
-        self.set_field_triple(n, name, value);
-    }
-
-    fn set_field_triple(&mut self, n: usize, name: &str, value: [f32; 3]) {
-        let Some(first) = field_slot(self.defs(), name) else {
-            return;
-        };
-        let edicts = self.context.machine().edicts_mut();
-        for (i, v) in value.into_iter().enumerate() {
-            // A slot past the edict's fields is not written.
-            let _written = edicts.set_field(
-                EdictNumber::new(n),
-                first.saturating_add(i),
-                Slot::from_f32(v),
-            );
-        }
-    }
-
-    /// Sets a field to a raw value: a string, function or entity value.
-    pub(crate) fn set_entity_raw(&mut self, n: usize, name: &str, value: i32) {
-        let Some(slot) = field_slot(self.defs(), name) else {
-            return;
-        };
-        // A slot past the edict's fields is not written.
-        let _written = self.context.machine().edicts_mut().set_field(
-            EdictNumber::new(n),
-            slot,
-            Slot::from_i32(value),
-        );
-    }
-
-    pub(crate) fn set_entity(&mut self, n: usize, name: &str, ent: usize) {
-        let value = self.value_of(ent);
-        let Some(slot) = field_slot(self.defs(), name) else {
-            return;
-        };
-        // A slot past the edict's fields is not written.
-        let _written = self.context.machine().edicts_mut().set_field(
-            EdictNumber::new(n),
-            slot,
-            Slot::from_i32(value),
-        );
-    }
-
-    /// `(int)flags`.
-    pub(crate) fn flags(&self, n: usize) -> i32 {
-        float_to_int(self.float(n, "flags"))
-    }
-
-    pub(crate) fn set_flags(&mut self, n: usize, flags: i32) {
-        self.set_float(n, "flags", int_to_float(flags));
-    }
-
-    pub(crate) fn global(&self, name: &str) -> Slot {
-        self.defs()
-            .global_by_name(name)
-            .and_then(|v| i32::try_from(v.slot).ok())
-            .and_then(|slot| self.context.machine_view().global(slot).ok())
-            .unwrap_or(Slot::from_i32(0))
-    }
-
-    pub(crate) fn set_global(&mut self, name: &str, value: Slot) {
-        if let Some(slot) = self
-            .defs()
-            .global_by_name(name)
-            .and_then(|v| i32::try_from(v.slot).ok())
-            && self.context.machine().set_global(slot, value).is_err()
-        {
-            // A system global of a progs that loaded is always in range.
-        }
-    }
-
-    /// The value of the server setting `setting` (PHYS-12.2).
-    pub(crate) fn setting(&self, setting: Setting) -> f32 {
-        self.sim
-            .mock
-            .engine()
-            .cvars
-            .value(setting.name())
-            .unwrap_or(0.0)
-    }
-
-    /// The edict `self` names.
-    pub(crate) fn self_edict(&self) -> usize {
-        self.edict_of(self.global("self").as_i32())
-    }
-
-    pub(crate) fn set_return(&mut self, value: f32) -> Result<(), RunError> {
-        if self
-            .context
-            .machine()
-            .set_global(i32::from(PROGS_OFS_RETURN), Slot::from_f32(value))
-            .is_err()
-        {
-            // OFS_RETURN is always a global.
-        }
-        Ok(())
-    }
-
-    /// One draw of the engine's random source, id's `rand()`.
-    pub(crate) fn rand(&mut self) -> u32 {
-        self.sim.mock.engine_mut().rng.next_rand()
-    }
-
-    // ---- the world builtins (WORLD-8) ----
 
     /// `PF_traceline` (WORLD-8.4, BUILTIN-14.1, BUILTIN-14.2), with Hexen II's `hull` 0
     /// (H2-14.1).
     fn traceline(&mut self) -> Result<(), RunError> {
-        let v1 = Vec3::from(self.context.parm_vector(PARM0));
-        let v2 = Vec3::from(self.context.parm_vector(PARM1));
-        let kind = MoveKind::from_int(float_to_int(self.context.parm_float(PARM2)), self.game());
-        let pass = self.context.parm_edict(PARM3)?;
+        let v1 = Vec3::from(self.vm.parm_vector(PARM0));
+        let v2 = Vec3::from(self.vm.parm_vector(PARM1));
+        let kind = MoveKind::from_int(float_to_int(self.vm.parm_float(PARM2)), self.game());
+        let pass = self.vm.parm_edict(PARM3)?;
         let trace =
             self.hull_cleared(pass, |call| call.trace((v1, POINT, POINT, v2), kind, pass))?;
         self.set_trace_globals(&trace);
@@ -1182,74 +643,26 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     /// traced with `forent`'s `hull` 0 (H2-14.1), into the trace globals.
     fn hexen2_tracearea(&mut self) -> Result<(), RunError> {
         let [v1, v2, mins, maxs] =
-            [PARM0, PARM1, PARM2, PARM3].map(|parm| Vec3::from(self.context.parm_vector(parm)));
-        let kind = MoveKind::from_int(float_to_int(self.context.parm_float(PARM4)), Game::Hexen2);
-        let ent = self.context.parm_edict(PARM5)?;
+            [PARM0, PARM1, PARM2, PARM3].map(|parm| Vec3::from(self.vm.parm_vector(parm)));
+        let kind = MoveKind::from_int(float_to_int(self.vm.parm_float(PARM4)), Game::Hexen2);
+        let ent = self.vm.parm_edict(PARM5)?;
         let trace = self.hull_cleared(ent, |call| call.trace((v1, mins, maxs, v2), kind, ent))?;
         self.set_trace_globals(&trace);
-        Ok(())
-    }
-
-    /// Runs `f` with edict `ent`'s `hull` 0, put back after, in Hexen II, so its traces clip
-    /// the world with the hull their box picks (H2-14.1, H2-13.14); elsewhere `f` alone.
-    pub(crate) fn hull_cleared<T>(
-        &mut self,
-        ent: usize,
-        f: impl FnOnce(&mut Self) -> Result<T, RunError>,
-    ) -> Result<T, RunError> {
-        match self.game() {
-            Game::Quake | Game::QuakeWorld => {
-                return f(self);
-            }
-            Game::Hexen2 => {}
-        }
-        let hull = self.float(ent, "hull");
-        self.set_float(ent, "hull", 0.0);
-        let result = f(self);
-        self.set_float(ent, "hull", hull);
-        result
-    }
-
-    /// `trace` into the trace globals, `PF_traceline`'s tail (WORLD-8.4), Hexen II's
-    /// `PR_SetTrace` and `set_move_trace` (H2-14.3).
-    pub(crate) fn set_trace_globals(&mut self, trace: &Trace) {
-        let truth = |b: bool| Slot::from_f32(if b { 1.0 } else { 0.0 });
-        self.set_global("trace_allsolid", truth(trace.allsolid));
-        self.set_global("trace_startsolid", truth(trace.startsolid));
-        self.set_global("trace_fraction", Slot::from_f32(trace.fraction));
-        self.set_global("trace_inwater", truth(trace.inwater));
-        self.set_global("trace_inopen", truth(trace.inopen));
-        self.set_global_vector("trace_endpos", trace.endpos);
-        self.set_global_vector("trace_plane_normal", trace.plane.normal);
-        self.set_global("trace_plane_dist", Slot::from_f32(trace.plane.dist));
-        let ent = self.value_of(trace.ent.unwrap_or(0));
-        self.set_global("trace_ent", Slot::from_i32(ent));
-    }
-
-    /// Returns the int `value`, as `G_INT(OFS_RETURN)` does.
-    pub(crate) fn set_return_int(&mut self, value: i32) -> Result<(), RunError> {
-        if self
-            .context
-            .machine()
-            .set_global(i32::from(PROGS_OFS_RETURN), Slot::from_i32(value))
-            .is_err()
-        {
-            // OFS_RETURN is always a global.
-        }
         Ok(())
     }
 
     /// `PF_checkclient` (WORLD-8.7, BUILTIN-14.3): the client `self` might see, or the world.
     fn checkclient(&mut self) -> Result<(), RunError> {
         let clock = self.clock();
-        let state = self.sim.mock.engine().checkclient;
+        let state = self.server.builtins.engine().checkclient;
         if clock - state.last_check_time >= BUILTIN_CHECKCLIENT_INTERVAL {
             let chosen = self.new_check_client(state.last_check);
-            let check = &mut self.sim.mock.engine_mut().checkclient;
+            let check = &mut self.server.builtins.engine_mut().checkclient;
             check.last_check = chosen;
             check.last_check_time = clock;
         }
-        let chosen = usize::try_from(self.sim.mock.engine().checkclient.last_check).unwrap_or(0);
+        let chosen =
+            usize::try_from(self.server.builtins.engine().checkclient.last_check).unwrap_or(0);
         if self.is_free(chosen) || self.float(chosen, "health") <= 0.0 {
             return self.set_return_entity(0);
         }
@@ -1258,13 +671,13 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         let me = self.self_edict();
         let view = self.eye(me);
         let visible = self
-            .sim
+            .server
             .messages
             .vis
             .point_in_leaf(view)
             .and_then(|leaf| leaf.checked_sub(1))
             .is_some_and(|l| {
-                self.sim
+                self.server
                     .checkpvs
                     .get(l >> BYTE_SHIFT)
                     .is_some_and(|byte| byte & (1 << (l & BIT_MASK)) != 0)
@@ -1280,14 +693,14 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         reason = "spec WORLD-8.8: id compares takedamage and team exactly as floats"
     )]
     fn aim(&mut self) -> Result<(), RunError> {
-        let ent = self.context.parm_edict(PARM0)?;
+        let ent = self.vm.parm_edict(PARM0)?;
         let hexen2 = match self.game() {
             Game::Hexen2 => true,
             Game::Quake | Game::QuakeWorld => false,
         };
         // H2-14.8: Hexen II shoots from its second argument.
         let shot = if hexen2 {
-            Vec3::from(self.context.parm_vector(PARM1))
+            Vec3::from(self.vm.parm_vector(PARM1))
         } else {
             self.vector(ent, "origin")
         };
@@ -1301,7 +714,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
             Game::Quake | Game::Hexen2 => false,
         } && let Some(slot) = ent.checked_sub(1)
         {
-            let engine = self.sim.mock.engine_mut();
+            let engine = self.server.builtins.engine_mut();
             let noaim = engine
                 .cvars
                 .info_mut()
@@ -1331,7 +744,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         // "try all possible entities"
         let mut bestdist = self.setting(Setting::Aim);
         let mut bestent = None;
-        let edicts = self.context.machine_view().edicts().num_edicts();
+        let edicts = self.vm.machine_view().edicts().num_edicts();
         for check in 1..edicts {
             if self.float(check, "takedamage") != aimed || check == ent {
                 continue;
@@ -1382,49 +795,12 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         self.set_return_vector(end)
     }
 
-    /// The system global vector `name`.
-    fn global_vector(&self, name: &str) -> Vec3 {
-        let Some(first) = self
-            .defs()
-            .global_by_name(name)
-            .and_then(|v| i32::try_from(v.slot).ok())
-        else {
-            return Vec3::ZERO;
-        };
-        Vec3::from(core::array::from_fn(|i| {
-            let slot = first.saturating_add(i32::try_from(i).unwrap_or(0));
-            self.context
-                .machine_view()
-                .global(slot)
-                .map_or(0.0, Slot::as_f32)
-        }))
-    }
-
-    /// Returns the vector `value`.
-    fn set_return_vector(&mut self, value: Vec3) -> Result<(), RunError> {
-        for (i, v) in (0..).zip(value.get()) {
-            if self
-                .context
-                .machine()
-                .set_global(
-                    i32::from(PROGS_OFS_RETURN).saturating_add(i),
-                    Slot::from_f32(v),
-                )
-                .is_err()
-            {
-                // OFS_RETURN's three slots are always globals.
-            }
-        }
-        Ok(())
-    }
-
     /// `PF_newcheckclient` (WORLD-8.7): from after `check`, the next client edict that is not
     /// free, has health above 0 and no `FL_NOTARGET`, or `check` itself when none other does;
     /// its PVS is stored.
     fn new_check_client(&mut self, check: i32) -> i32 {
         // QW-3.9: QuakeWorld's cycle is over all of its client slots, `MAX_CLIENTS`.
-        let maxclients =
-            i32::try_from(self.context.machine_view().edicts().client_slots()).unwrap_or(1);
+        let maxclients = i32::try_from(self.vm.machine_view().edicts().client_slots()).unwrap_or(1);
         let check = check.max(1).min(maxclients);
         let mut i = if check == maxclients {
             1
@@ -1451,50 +827,12 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         let org = self.eye(n);
         // A point in no leaf, where id stops the engine, or a PVS that does not read, sees
         // nothing.
-        let vis = &self.sim.messages.vis;
-        self.sim.checkpvs = vis
+        let vis = &self.server.messages.vis;
+        self.server.checkpvs = vis
             .point_in_leaf(org)
             .and_then(|leaf| vis.leaf_row(leaf))
             .unwrap_or_default();
         i
-    }
-
-    /// Edict `n`'s `origin + view_ofs`.
-    fn eye(&self, n: usize) -> Vec3 {
-        self.vector(n, "origin") + self.vector(n, "view_ofs")
-    }
-
-    /// Returns the entity value of edict `n`.
-    pub(crate) fn set_return_entity(&mut self, n: usize) -> Result<(), RunError> {
-        let value = self.value_of(n);
-        if self
-            .context
-            .machine()
-            .set_global(i32::from(PROGS_OFS_RETURN), Slot::from_i32(value))
-            .is_err()
-        {
-            // OFS_RETURN is always a global.
-        }
-        Ok(())
-    }
-
-    pub(crate) fn set_global_vector(&mut self, name: &str, value: Vec3) {
-        if let Some(first) = self
-            .defs()
-            .global_by_name(name)
-            .and_then(|v| i32::try_from(v.slot).ok())
-        {
-            for (i, v) in (0..).zip(value.get()) {
-                if self
-                    .context
-                    .machine()
-                    .set_global(first.saturating_add(i), Slot::from_f32(v))
-                    .is_err()
-                {
-                    // A system global of a progs that loaded is always in range.
-                }
-            }
-        }
     }
 
     /// `PF_droptofloor` (WORLD-8.5, BUILTIN-15.3).
@@ -1518,90 +856,10 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
             return self.set_return(0.0);
         }
         self.set_vector(ent, "origin", trace.endpos);
-        self.link(ent, false)?;
+        self.link(ent)?;
         let flags = self.flags(ent) | FL_ONGROUND;
         self.set_flags(ent, flags);
         self.set_entity(ent, "groundentity", trace.ent.unwrap_or(0));
         self.set_return(1.0)
     }
-}
-
-impl Host for SimCall<'_, '_, '_> {
-    fn collision(&self) -> &Collision {
-        &self.sim.collision
-    }
-
-    fn collision_mut(&mut self) -> &mut Collision {
-        &mut self.sim.collision
-    }
-
-    fn body(&self, n: usize) -> Option<Body> {
-        let edicts = self.context.machine_view().edicts();
-        let free = edicts.is_free(EdictNumber::new(n))?;
-        // WORLD-1.4: id tests `movetype == MOVETYPE_PUSH`.
-        let pusher = self.movetype(n) == MoveType::Push;
-        Some(Body {
-            free,
-            solid: Solid::from_float(self.float(n, "solid")),
-            pusher,
-            modelindex: self.float(n, "modelindex"),
-            origin: self.vector(n, "origin"),
-            bounds: Bounds::new(self.vector(n, "mins"), self.vector(n, "maxs")),
-            abs: Bounds::new(self.vector(n, "absmin"), self.vector(n, "absmax")),
-            size: self.vector(n, "size"),
-            flags: self.flags(n),
-            owner: Some(self.entity(n, "owner")),
-            touch: field(&self.context, n, "touch").map_or(0, Slot::as_i32),
-            angles: self.angles(n, "angles"),
-            hull: self.float(n, "hull"),
-            spawnflags: self.float(n, "spawnflags"),
-        })
-    }
-
-    fn outline(&self, n: usize) -> Option<Outline> {
-        let edicts = self.context.machine_view().edicts();
-        edicts.is_free(EdictNumber::new(n))?;
-        Some(Outline {
-            solid: Solid::from_float(self.float(n, "solid")),
-            abs: Bounds::new(self.vector(n, "absmin"), self.vector(n, "absmax")),
-        })
-    }
-
-    fn classname(&self, n: usize) -> String {
-        let value = field(&self.context, n, "classname").map_or(0, Slot::as_i32);
-        String::from_utf8_lossy(&self.string_text(value)).into_owned()
-    }
-
-    fn set_abs(&mut self, n: usize, abs: Bounds) {
-        self.set_vector(n, "absmin", abs.mins());
-        self.set_vector(n, "absmax", abs.maxs());
-    }
-
-    fn touch(&mut self, trigger: usize, other: usize) -> Result<(), CollisionError> {
-        let function = field(&self.context, trigger, "touch").map_or(0, Slot::as_i32);
-        let old_self = self.global("self");
-        let old_other = self.global("other");
-        let trigger_value = self.value_of(trigger);
-        let other_value = self.value_of(other);
-        self.set_global("self", Slot::from_i32(trigger_value));
-        self.set_global("other", Slot::from_i32(other_value));
-        let time = double_to_float(self.sim.mock.engine().clock);
-        self.set_global("time", Slot::from_f32(time));
-        let result = self.context.execute_program(self.sim, function);
-        self.set_global("self", old_self);
-        self.set_global("other", old_other);
-        result.map_err(|e| CollisionError::Touch(Box::new(e)))
-    }
-}
-
-/// The slot of the system field `name` in `defs` (EDICT-3.1), `None` when the game has no such
-/// field, as QuakeWorld has no `punchangle` (QW-1.5).
-pub(crate) fn field_slot(defs: SystemDefs, name: &str) -> Option<usize> {
-    defs.field_by_name(name).map(|var| var.slot)
-}
-
-fn field(vm: &Vm<'_, '_, '_>, n: usize, name: &str) -> Option<Slot> {
-    let edicts = vm.machine_view().edicts();
-    let slot = field_slot(edicts.layout().system_defs(), name)?;
-    edicts.field(EdictNumber::new(n), slot)
 }

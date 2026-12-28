@@ -16,7 +16,7 @@ const MASTER_B: NetAdr = NetAdr::new([10, 0, 0, 10], 28000);
 
 /// The packets the server sent outside its links since the last call, as sent.
 fn sent(world: &mut World) -> Vec<Datagram> {
-    core::mem::take(&mut world.builtins.quakeworld.out_of_band)
+    core::mem::take(&mut world.server.quakeworld.out_of_band)
 }
 
 fn datagram(to: NetAdr, data: &[u8]) -> Datagram {
@@ -104,19 +104,14 @@ fn none_stops_setmaster() {
         ]
     );
     assert_eq!(
-        world
-            .builtins
-            .quakeworld
-            .masters
-            .named()
-            .collect::<Vec<_>>(),
+        world.server.quakeworld.masters.named().collect::<Vec<_>>(),
         [MASTER_A]
     );
     assert_eq!(
         console_lines(&mut world, &progs, "setmaster quake.example"),
         ["Setting nomaster mode."]
     );
-    assert_eq!(world.builtins.quakeworld.masters.named().count(), 0);
+    assert_eq!(world.server.quakeworld.masters.named().count(), 0);
 }
 
 // spec QW-23.2: a heartbeat is due five minutes after the last, the first five minutes after
@@ -128,20 +123,20 @@ fn a_heartbeat_waits_five_minutes() {
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = settled(&progs, 2);
     drop(console_lines(&mut world, &progs, "setmaster 10.0.0.9"));
-    world.builtins.quakeworld.masters.last_heartbeat = 0.0;
+    world.server.quakeworld.masters.last_heartbeat = 0.0;
     drop(sent(&mut world));
-    world.builtins.quakeworld.realtime = 299.9;
+    world.server.quakeworld.realtime = 299.9;
     world.master_heartbeat(&progs).unwrap();
     assert!(sent(&mut world).is_empty());
-    world.builtins.quakeworld.realtime = 300.0;
+    world.server.quakeworld.realtime = 300.0;
     world.master_heartbeat(&progs).unwrap();
     assert_eq!(sent(&mut world), [datagram(MASTER_A, b"a\n1\n0\n")]);
-    assert_eq!(world.builtins.quakeworld.masters.last_heartbeat, 300.0);
+    assert_eq!(world.server.quakeworld.masters.last_heartbeat, 300.0);
     drop(console_lines(&mut world, &progs, "setmaster none"));
-    world.builtins.quakeworld.realtime = 600.0;
+    world.server.quakeworld.realtime = 600.0;
     world.master_heartbeat(&progs).unwrap();
     assert!(sent(&mut world).is_empty());
-    assert_eq!(world.builtins.quakeworld.masters.heartbeat_sequence, 2);
+    assert_eq!(world.server.quakeworld.masters.heartbeat_sequence, 2);
 }
 
 // spec QW-23.2: `Master_Shutdown` sends each master `C` and a new line, printed as a heartbeat

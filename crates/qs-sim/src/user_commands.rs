@@ -20,12 +20,12 @@ use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_vfs::MissionPack;
 
-use crate::builtins::SimCall;
 use crate::clients::{ClientId, Lifecycle, SlotKind, UNCONNECTED};
 use crate::console::VERSION;
-use crate::messages::SVC_PRINT;
 use crate::physics::MoveType;
+use crate::protocol::SVC_PRINT;
 use crate::protocol::hexen2::SVC_UPDATECLASS;
+use crate::server::ServerCall;
 use crate::settings::Setting;
 use crate::spawn::{ParseRules, Parser, Token, c_atof, ftoi};
 
@@ -273,7 +273,7 @@ pub(crate) enum ClientStage {
     Spawned,
 }
 
-impl SimCall<'_, '_, '_> {
+impl ServerCall<'_, '_, '_> {
     /// A string command client edict `ent` sent, as `SV_ReadClientMessage` filters it and
     /// `Cmd_ExecuteString` runs it (PHYS-11); a signon stage is left for the world to run.
     pub(crate) fn client_command(
@@ -426,7 +426,7 @@ impl SimCall<'_, '_, '_> {
         let Some(id) = ClientId::of_edict(ent) else {
             return;
         };
-        let Some(slot) = self.sim.messages.clients.get_mut(id) else {
+        let Some(slot) = self.server.clients.get_mut(id) else {
             return;
         };
         let old = core::mem::replace(&mut slot.name, name.clone());
@@ -435,11 +435,11 @@ impl SimCall<'_, '_, '_> {
             line.extend_from_slice(b" renamed to ");
             line.extend_from_slice(&name);
             line.push(b'\n');
-            self.sim.console_out.extend_from_slice(&line);
+            self.server.console_out.extend_from_slice(&line);
         }
-        let value = self.sim.mock.engine_mut().strings.make(name.clone());
+        let value = self.server.builtins.engine_mut().strings.make(name.clone());
         self.set_entity_raw(ent, "netname", value);
-        let message = &mut self.sim.messages.reliable_datagram;
+        let message = &mut self.server.messages.reliable_datagram;
         message.write_byte(SVC_UPDATENAME);
         message.write_byte(id.byte());
         message.write_string(&name);
@@ -466,11 +466,11 @@ impl SimCall<'_, '_, '_> {
         let Some(id) = ClientId::of_edict(ent) else {
             return;
         };
-        if let Some(slot) = self.sim.messages.clients.get_mut(id) {
+        if let Some(slot) = self.server.clients.get_mut(id) {
             slot.colors = colors;
         }
         self.set_float(ent, "team", int_to_float(bottom.wrapping_add(1)));
-        let message = &mut self.sim.messages.reliable_datagram;
+        let message = &mut self.server.messages.reliable_datagram;
         message.write_byte(SVC_UPDATECOLORS);
         message.write_byte(id.byte());
         message.write_byte(colors);
@@ -484,21 +484,21 @@ impl SimCall<'_, '_, '_> {
     /// `svc_updateclass` goes to every client.
     fn player_class(&mut self, ent: usize, words: &Words) -> Result<(), RunError> {
         let active_crc = self
-            .sim
-            .mock
+            .server
+            .builtins
             .engine()
             .server_active
-            .then_some(self.sim.messages.crc.header);
+            .then_some(self.server.messages.crc.header);
         let mut class =
-            match ClassRequest::read(words, self.sim.messages.hexen2.mission_pack, active_crc) {
+            match ClassRequest::read(words, self.server.messages.hexen2.mission_pack, active_crc) {
                 ClassRequest::Show => {
-                    let current = self.sim.mock.engine().cvars.value("_cl_playerclass");
+                    let current = self.server.builtins.engine().cvars.value("_cl_playerclass");
                     let line = ClassRequest::shown(current.unwrap_or(0.0));
-                    self.sim.console_out.extend_from_slice(line.as_bytes());
+                    self.server.console_out.extend_from_slice(line.as_bytes());
                     return Ok(());
                 }
                 ClassRequest::Refused(line) => {
-                    self.sim.console_out.extend_from_slice(line);
+                    self.server.console_out.extend_from_slice(line);
                     return Ok(());
                 }
                 ClassRequest::Class(class) => class,
@@ -507,8 +507,7 @@ impl SimCall<'_, '_, '_> {
             return Ok(());
         };
         let held = self
-            .sim
-            .messages
+            .server
             .clients
             .get(id)
             .and_then(|slot| match slot.lifecycle() {
@@ -516,7 +515,7 @@ impl SimCall<'_, '_, '_> {
                 Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
             })
             .map_or(0.0, |client| client.playerclass);
-        if self.sim.loaded || held != 0.0 {
+        if self.server.loaded || held != 0.0 {
             let own = self.float(ent, "playerclass");
             if own != 0.0 {
                 class = own;
@@ -525,8 +524,7 @@ impl SimCall<'_, '_, '_> {
             }
         }
         if let Some(client) =
-            self.sim
-                .messages
+            self.server
                 .clients
                 .get_mut(id)
                 .and_then(|slot| match slot.lifecycle_mut() {
@@ -541,7 +539,7 @@ impl SimCall<'_, '_, '_> {
         self.set_global("self", Slot::from_i32(value));
         let function = self.global("ClassChangeWeapon").as_i32();
         self.run(function)?;
-        let reliable = &mut self.sim.messages.reliable_datagram;
+        let reliable = &mut self.server.messages.reliable_datagram;
         reliable.write_byte(SVC_UPDATECLASS);
         reliable.write_byte(id.byte());
         reliable.write_byte(float_to_int(class));
@@ -555,9 +553,9 @@ impl SimCall<'_, '_, '_> {
             self.client_printf(ent, b"Pause not allowed.\n");
             return;
         }
-        self.sim.paused = !self.sim.paused;
+        self.server.paused = !self.server.paused;
         let netname = self.string_text(self.entity_raw(ent, "netname"));
-        let how = if self.sim.paused {
+        let how = if self.server.paused {
             "paused"
         } else {
             "unpaused"
@@ -565,8 +563,8 @@ impl SimCall<'_, '_, '_> {
         let mut said = netname;
         said.extend_from_slice(format!(" {how} the game\n").as_bytes());
         self.broadcast_print(&said);
-        let paused = i32::from(self.sim.paused);
-        let reliable = &mut self.sim.messages.reliable_datagram;
+        let paused = i32::from(self.server.paused);
+        let reliable = &mut self.server.messages.reliable_datagram;
         reliable.write_byte(SVC_SETPAUSE);
         reliable.write_byte(paused);
     }
@@ -583,8 +581,7 @@ impl SimCall<'_, '_, '_> {
             return;
         };
         let name = self
-            .sim
-            .messages
+            .server
             .clients
             .get(id)
             .map_or_default(|slot| slot.name.clone());
@@ -595,8 +592,7 @@ impl SimCall<'_, '_, '_> {
         let team_only = to == SayTo::Team && self.setting(Setting::Teamplay) != 0.0;
         let team = self.float(ent, "team");
         let heard: Vec<ClientId> = self
-            .sim
-            .messages
+            .server
             .clients
             .iter()
             .filter(|(_, slot)| slot.is_active() && slot.is_spawned())
@@ -625,7 +621,7 @@ impl SimCall<'_, '_, '_> {
         let Some(id) = ClientId::of_edict(ent) else {
             return;
         };
-        let clients = &self.sim.messages.clients;
+        let clients = &self.server.clients;
         let mut text = clients.get(id).map_or_default(|slot| slot.name.clone());
         text.extend_from_slice(b": ");
         append_said(&mut text, &words.args);
@@ -655,15 +651,15 @@ impl SimCall<'_, '_, '_> {
     /// the preview host keeps no wall clock (NET-7.6).
     pub(crate) fn status_lines(&self) -> Vec<Vec<u8>> {
         let hostname = self
-            .sim
-            .mock
+            .server
+            .builtins
             .engine()
             .cvars
             .text("hostname")
             .unwrap_or_default()
             .to_owned();
         let map = self.string_text(self.global("mapname").as_i32());
-        let clients = &self.sim.messages.clients;
+        let clients = &self.server.clients;
         let mut lines = vec![
             format!("host:    {hostname}\n").into_bytes(),
             format!("version: {VERSION}\n").into_bytes(),
@@ -707,8 +703,7 @@ impl SimCall<'_, '_, '_> {
     fn ping(&mut self, ent: usize) {
         self.client_printf(ent, b"Client ping times:\n");
         let lines: Vec<Vec<u8>> = self
-            .sim
-            .messages
+            .server
             .clients
             .iter()
             .filter(|(_, slot)| slot.is_active())
@@ -734,7 +729,7 @@ impl SimCall<'_, '_, '_> {
         if matches!(by, KickBy::Client(_)) && self.global("deathmatch").as_f32() != 0.0 {
             return Ok(());
         }
-        let clients = &self.sim.messages.clients;
+        let clients = &self.server.clients;
         let named = if words.argv.len() > 2 && words.argv.get(1).is_some_and(|w| w == b"#") {
             KickNamed::ByNumber
         } else {
@@ -761,8 +756,8 @@ impl SimCall<'_, '_, '_> {
             KickBy::Client(sender) if sender == target => return Ok(()),
             KickBy::Client(sender) => clients.get(sender).map_or_default(|slot| slot.name.clone()),
             KickBy::Console => self
-                .sim
-                .mock
+                .server
+                .builtins
                 .engine()
                 .cvars
                 .text("_cl_name")
@@ -783,7 +778,7 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_ClientPrintf`: `svc_print` and the text to client edict `ent`.
     pub(crate) fn client_printf(&mut self, ent: usize, text: &[u8]) {
-        if let Some(slot) = self.sim.messages.clients.of_edict_mut(ent) {
+        if let Some(slot) = self.server.clients.of_edict_mut(ent) {
             slot.message.write_byte(SVC_PRINT);
             slot.message.write_string(text);
         }

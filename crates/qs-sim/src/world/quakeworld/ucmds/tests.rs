@@ -18,7 +18,6 @@ use super::super::tests::{
     PRINT_EXTRA, REPLY_FRAMES, checked_models, datagram, first, frames, link,
     quake_world_progs_with, second, settled, settled_with, sign_on,
 };
-use crate::builtins::SimCall;
 use crate::clients::{ClientId, ClientSlot, Download, Phase, Role};
 use crate::world::{LoadOptions, World};
 
@@ -53,8 +52,7 @@ fn heard(
     ids.iter()
         .map(|&other| {
             world
-                .builtins
-                .messages
+                .server
                 .clients
                 .get(other)
                 .and_then(ClientSlot::quake_world)
@@ -85,8 +83,7 @@ fn signed_on(progs: &Progs<'_>, userinfo: &[&str]) -> World {
 
 fn role(world: &World, id: ClientId) -> Role {
     world
-        .builtins
-        .messages
+        .server
         .clients
         .get(id)
         .and_then(ClientSlot::quake_world)
@@ -108,8 +105,7 @@ fn drop_tells_everyone_and_drops_the_client() {
         [REDIRECT + dropped + 1, dropped]
     );
     let phase = world
-        .builtins
-        .messages
+        .server
         .clients
         .get(first())
         .and_then(ClientSlot::quake_world)
@@ -186,15 +182,9 @@ fn kill_runs_client_kill_unless_dead() {
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = signed_on(&progs, &["\\name\\a"]);
     let id = first();
-    let killed = |world: &mut World| {
-        SimCall::frame(&mut world.machine, &progs, &mut world.builtins).float(id.edict(), "frags")
-    };
+    let killed = |world: &mut World| world.call(&progs).float(id.edict(), "frags");
     let set_health = |world: &mut World, health: f32| {
-        SimCall::frame(&mut world.machine, &progs, &mut world.builtins).set_float(
-            id.edict(),
-            "health",
-            health,
-        );
+        world.call(&progs).set_float(id.edict(), "health", health);
     };
     set_health(&mut world, 0.0);
     assert_eq!(
@@ -221,13 +211,13 @@ fn pause_toggles_with_ids_message() {
         heard(&mut world, &progs, a, "pause", &[a, s]),
         [REDIRECT + unpaused, unpaused]
     );
-    assert!(world.builtins.paused);
+    assert!(world.server.paused);
     let paused = print("a paused the game\n") + setpause;
     assert_eq!(
         heard(&mut world, &progs, a, "pause", &[a, s]),
         [REDIRECT + paused, paused]
     );
-    assert!(!world.builtins.paused);
+    assert!(!world.server.paused);
     assert_eq!(
         heard(&mut world, &progs, s, "pause", &[a, s]),
         [0, print("Spectators can not pause.\n") + REDIRECT]
@@ -237,7 +227,7 @@ fn pause_toggles_with_ids_message() {
         heard(&mut world, &progs, a, "pause", &[a, s]),
         [print("Pause not allowed.\n") + REDIRECT, 0]
     );
-    assert!(!world.builtins.paused);
+    assert!(!world.server.paused);
 }
 
 // spec QW-13.10: `msg` alone prints the print level; with a level sets it and says so at
@@ -258,8 +248,7 @@ fn msg_prints_and_sets_the_print_level() {
     );
     assert_eq!(heard(&mut world, &progs, id, "msg 3", &[id]), [REDIRECT]);
     let level = world
-        .builtins
-        .messages
+        .server
         .clients
         .get(id)
         .and_then(ClientSlot::quake_world)
@@ -277,8 +266,8 @@ fn serverinfo_prints_the_serverinfo() {
     let mut world = signed_on(&progs, &["\\name\\a"]);
     let id = first();
     let info = world
+        .server
         .builtins
-        .mock
         .engine()
         .cvars
         .info()
@@ -363,12 +352,12 @@ fn say_floods_lock_the_speaker_out() {
         heard(&mut world, &progs, first(), "say x", &ids),
         [print("You can't talk for 10 more seconds\n") + REDIRECT, 0]
     );
-    world.builtins.paused = true;
+    world.server.paused = true;
     assert_eq!(
         heard(&mut world, &progs, first(), "say x", &ids),
         [said + REDIRECT, said]
     );
-    world.builtins.paused = false;
+    world.server.paused = false;
     // Four seconds on, the lock still has six to run.
     frames(&mut world, &progs, 4 * 72 + 1);
     assert_eq!(
@@ -408,7 +397,7 @@ fn say_floods_follow_floodprot() {
         heard(&mut world, &progs, first(), "say x", &ids),
         [print("You can't talk for 3 more seconds\n") + REDIRECT, 0]
     );
-    world.builtins.quakeworld.floodprot.messages = 0;
+    world.server.quakeworld.floodprot.messages = 0;
     for _ in 0..12 {
         assert_eq!(
             heard(&mut world, &progs, first(), "say x", &ids),
@@ -479,8 +468,7 @@ fn download_world(progs: &Progs<'_>) -> World {
 
 fn download_of(world: &World) -> Option<Download> {
     world
-        .builtins
-        .messages
+        .server
         .clients
         .get(first())
         .and_then(ClientSlot::quake_world)
@@ -592,14 +580,13 @@ fn download_refuses_what_its_checks_refuse() {
 
 /// The entity value of `world`'s field `name` of edict `ent`, and of edict `of`.
 fn goal(world: &mut World, progs: &Progs<'_>, ent: usize, of: usize) -> (i32, i32) {
-    let call = SimCall::frame(&mut world.machine, progs, &mut world.builtins);
+    let call = world.call(progs);
     (call.entity_raw(ent, "goalentity"), call.value_of(of))
 }
 
 fn spec_track(world: &World, id: ClientId) -> Option<ClientId> {
     world
-        .builtins
-        .messages
+        .server
         .clients
         .get(id)
         .and_then(ClientSlot::quake_world)
@@ -653,11 +640,7 @@ fn a_tracking_spectator_sees_the_players_stats_and_weapon_frame() {
     let mut world = signed_on(&progs, &["\\name\\s\\spectator\\1", "\\name\\a"]);
     let (s, a) = (first(), second());
     let set = |world: &mut World, field: &str, value: f32| {
-        SimCall::frame(&mut world.machine, &progs, &mut world.builtins).set_float(
-            a.edict(),
-            field,
-            value,
-        );
+        world.call(&progs).set_float(a.edict(), field, value);
     };
     set(&mut world, "health", 300.0);
     frames(&mut world, &progs, REPLY_FRAMES);

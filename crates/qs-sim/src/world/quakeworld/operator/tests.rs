@@ -75,16 +75,16 @@ fn gamedir_sets_the_directory_and_star_gamedir() {
             "{path}"
         );
     }
-    assert_eq!(world.builtins.quakeworld.gamedir.added(), None);
+    assert_eq!(world.server.quakeworld.gamedir.added(), None);
     assert!(run(&mut world, &progs, "gamedir fortress").is_empty());
     assert_eq!(info(&mut world, InfoTable::Server, b"*gamedir"), "fortress");
-    assert_eq!(world.builtins.quakeworld.gamedir.added(), Some("fortress"));
+    assert_eq!(world.server.quakeworld.gamedir.added(), Some("fortress"));
     assert_eq!(
         run(&mut world, &progs, "gamedir"),
         ["Current gamedir: /q/fortress"]
     );
     assert!(run(&mut world, &progs, "gamedir qw").is_empty());
-    assert_eq!(world.builtins.quakeworld.gamedir.added(), None);
+    assert_eq!(world.server.quakeworld.gamedir.added(), None);
     assert_eq!(info(&mut world, InfoTable::Server, b"*gamedir"), "qw");
     assert_eq!(
         run(&mut world, &progs, "gamedir"),
@@ -92,9 +92,9 @@ fn gamedir_sets_the_directory_and_star_gamedir() {
     );
     // `qw` is the name in use: `id1` is not, and resets nothing more.
     assert!(run(&mut world, &progs, "gamedir id1").is_empty());
-    assert_eq!(world.builtins.quakeworld.gamedir.added(), None);
+    assert_eq!(world.server.quakeworld.gamedir.added(), None);
     assert!(run(&mut world, &progs, "gamedir fortress").is_empty());
-    assert_eq!(world.builtins.quakeworld.gamedir.added(), Some("fortress"));
+    assert_eq!(world.server.quakeworld.gamedir.added(), Some("fortress"));
 }
 
 // spec QW-15.4: `sv_gamedir` prints `*gamedir`, refuses a path and more than one argument, and
@@ -122,7 +122,7 @@ fn sv_gamedir_sets_only_star_gamedir() {
         run(&mut world, &progs, "sv_gamedir"),
         ["Current *gamedir: fortress"]
     );
-    assert_eq!(world.builtins.quakeworld.gamedir.added(), None);
+    assert_eq!(world.server.quakeworld.gamedir.added(), None);
     assert_eq!(
         run(&mut world, &progs, "gamedir"),
         ["Current gamedir: /q/qw"]
@@ -153,23 +153,18 @@ fn serverinfo_sets_a_key_and_its_setting() {
         run(&mut world, &progs, "serverinfo *gamedir x"),
         ["Star variables cannot be changed."]
     );
-    world
-        .builtins
-        .messages
-        .quake_world
-        .reliable_datagram
-        .clear();
+    world.server.messages.quake_world.reliable_datagram.clear();
     assert!(run(&mut world, &progs, "serverinfo timelimit 20").is_empty());
     assert_eq!(info(&mut world, InfoTable::Server, b"timelimit"), "20");
     assert_eq!(
-        world.builtins.mock.engine().cvars.value("timelimit"),
+        world.server.builtins.engine().cvars.value("timelimit"),
         Some(20.0)
     );
     let mut sent = vec![SVC_SERVERINFO];
     sent.extend_from_slice(b"timelimit\0");
     sent.extend_from_slice(b"20\0");
     assert_eq!(
-        world.builtins.messages.quake_world.reliable_datagram.data(),
+        world.server.messages.quake_world.reliable_datagram.data(),
         sent
     );
     assert!(run(&mut world, &progs, "serverinfo team1 red").is_empty());
@@ -194,17 +189,12 @@ fn localinfo_sets_a_key() {
         run(&mut world, &progs, "localinfo *a b"),
         ["Star variables cannot be changed."]
     );
-    world
-        .builtins
-        .messages
-        .quake_world
-        .reliable_datagram
-        .clear();
+    world.server.messages.quake_world.reliable_datagram.clear();
     assert!(run(&mut world, &progs, "localinfo e1m1 start").is_empty());
     assert_eq!(info(&mut world, InfoTable::Local, b"e1m1"), "start");
     assert!(
         world
-            .builtins
+            .server
             .messages
             .quake_world
             .reliable_datagram
@@ -226,8 +216,7 @@ fn user_prints_a_clients_userinfo() {
     let mut world = settled(&progs, 2);
     sign_on(&mut world, &progs, first(), "\\name\\alice");
     let userid = world
-        .builtins
-        .messages
+        .server
         .clients
         .get(first())
         .and_then(|slot| slot.quake_world())
@@ -259,8 +248,7 @@ fn the_console_sets_the_clients_userinfo() {
     assert!(run(&mut world, &progs, "skin tf_sold").is_empty());
     assert!(
         world
-            .builtins
-            .messages
+            .server
             .clients
             .get(first())
             .unwrap()
@@ -317,7 +305,7 @@ fn the_hosts_password_is_the_servers() {
     assert!(run(&mut world, &progs, "password secret").is_empty());
     assert!(run(&mut world, &progs, "spectator 1").is_empty());
     assert_eq!(
-        world.builtins.mock.engine().cvars.text("password"),
+        world.server.builtins.engine().cvars.text("password"),
         Some("secret")
     );
     assert_eq!(
@@ -327,7 +315,7 @@ fn the_hosts_password_is_the_servers() {
     world.stuff_text(first(), b"password guess\n");
     frames(&mut world, &progs, REPLY_FRAMES);
     assert_eq!(
-        world.builtins.mock.engine().cvars.text("password"),
+        world.server.builtins.engine().cvars.text("password"),
         Some("secret")
     );
 }

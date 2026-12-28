@@ -17,11 +17,9 @@ use qc_progs::Progs;
 use qc_vm::convert::double_to_int;
 
 use super::{World, WorldError};
-use crate::builtins::SimCall;
 use crate::clients::connection::{Datagram, NetAdr};
 use crate::clients::{ClientId, ClientSlot, Lifecycle, Link, NO_PING, Role};
 use crate::console::{ConsoleKind, Flow};
-use crate::host_commands::{Words, atoi, tokenize};
 use crate::messages::{Redirect, RedirectTo};
 use crate::physics::quakeworld::QuakeWorldServer;
 use crate::protocol::quakeworld::{
@@ -29,6 +27,7 @@ use crate::protocol::quakeworld::{
 };
 use crate::settings::QUAKEWORLD_VERSION;
 use crate::spawn::ParseRules;
+use crate::user_commands::{Words, atoi, tokenize};
 
 /// `MAX_CHALLENGES`, "made large to prevent a denial of service attack that could cycle all
 /// of them out before legitimate users connected".
@@ -175,7 +174,7 @@ impl World {
     /// A packet sent to the server from `from` outside any link: the next frame reads it
     /// (QW-21.2).
     pub fn send_connectionless(&mut self, from: NetAdr, packet: Vec<u8>) {
-        self.builtins.quakeworld.connectionless.push((from, packet));
+        self.server.quakeworld.connectionless.push((from, packet));
     }
 
     /// `NET_SendPacket` of `data` from `from` to `to` over the loopback (QW-21.14): to the
@@ -189,7 +188,7 @@ impl World {
             .ids()
             .any(|id| self.local_address(id).0 == to)
         {
-            self.builtins
+            self.server
                 .quakeworld
                 .out_of_band
                 .push(Datagram { from, to, data });
@@ -226,8 +225,7 @@ impl World {
         // `NET_SendPacket (strlen(message)+1, ...)`.
         message.push(0);
         let connected = self
-            .builtins
-            .messages
+            .server
             .clients
             .get(id)
             .is_some_and(ClientSlot::is_in_use);
@@ -279,10 +277,10 @@ impl World {
     /// the address it came from: the server's, or another of the world's own clients'
     /// (QW-21.2, QW-21.14).
     pub fn take_connectionless(&mut self, to: NetAdr) -> Vec<(NetAdr, Vec<u8>)> {
-        let sent = core::mem::take(&mut self.builtins.quakeworld.out_of_band);
+        let sent = core::mem::take(&mut self.server.quakeworld.out_of_band);
         let (taken, kept): (Vec<Datagram>, Vec<Datagram>) =
             sent.into_iter().partition(|datagram| datagram.to == to);
-        self.builtins.quakeworld.out_of_band = kept;
+        self.server.quakeworld.out_of_band = kept;
         taken
             .into_iter()
             .map(|datagram| (datagram.from, datagram.data))
@@ -293,7 +291,7 @@ impl World {
     /// order sent; a packet that is not out of band is from no client the server knows, and
     /// is passed over.
     pub(super) fn read_connectionless(&mut self, progs: &Progs<'_>) -> Result<(), WorldError> {
-        let packets = core::mem::take(&mut self.builtins.quakeworld.connectionless);
+        let packets = core::mem::take(&mut self.server.quakeworld.connectionless);
         for (from, packet) in packets {
             // QW-23.3: `if (SV_FilterPacket ()) { SV_SendBan (); continue; }`.
             if self.filtered(from) {
@@ -319,7 +317,7 @@ impl World {
         let c = words.argv.first().map_or(&b""[..], Vec::as_slice);
         if c == b"ping" || is_message(c, A2A_PING) {
             // `SVC_Ping`: `A2A_ACK` alone, with no header.
-            self.builtins.quakeworld.send_packet(from, vec![A2A_ACK]);
+            self.server.quakeworld.send_packet(from, vec![A2A_ACK]);
             return Ok(());
         }
         if is_message(c, A2A_ACK) {
@@ -333,11 +331,11 @@ impl World {
                     [_, seq] => atoi(seq),
                     _ => -1,
                 };
-                let (data, sent) = self.builtins.quakeworld.log.svc_log(seq);
+                let (data, sent) = self.server.quakeworld.log.svc_log(seq);
                 if let Some(sent) = sent {
                     self.con_dprintf(progs, format!("sending log {sent} to {from}\n").as_bytes())?;
                 }
-                self.builtins.quakeworld.send_packet(from, data);
+                self.server.quakeworld.send_packet(from, data);
                 Ok(())
             }
             b"connect" => {
@@ -363,14 +361,12 @@ impl World {
 
     /// `Con_Printf (text)` from the server.
     pub(super) fn con_printf(&mut self, progs: &Progs<'_>, text: &[u8]) -> Result<(), WorldError> {
-        SimCall::frame(&mut self.machine, progs, &mut self.builtins)
-            .con_printf(text)
-            .map_err(WorldError::Frame)
+        self.call(progs).con_printf(text).map_err(WorldError::Frame)
     }
 
     /// `Con_DPrintf (text)` from the server.
     pub(super) fn con_dprintf(&mut self, progs: &Progs<'_>, text: &[u8]) -> Result<(), WorldError> {
-        SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+        self.call(progs)
             .con_dprintf(text)
             .map_err(WorldError::Frame)
     }
@@ -378,25 +374,25 @@ impl World {
     /// `SVC_GetChallenge` (QW-21.5): `from`'s challenge, made the first time, `(rand() << 16)
     /// ^ rand()`, sent back as `S2C_CHALLENGE` and its number, `"%c%i"`.
     pub(super) fn svc_get_challenge(&mut self, from: NetAdr) {
-        let realtime = self.builtins.quakeworld.realtime;
-        let rng = &mut self.builtins.mock.engine_mut().rng;
-        let challenge = self.builtins.quakeworld.challenges.get(from, realtime, || {
+        let realtime = self.server.quakeworld.realtime;
+        let rng = &mut self.server.builtins.engine_mut().rng;
+        let challenge = self.server.quakeworld.challenges.get(from, realtime, || {
             let high = rng.next_rand();
             let low = rng.next_rand();
             i32::try_from(high.wrapping_shl(CHALLENGE_SHIFT) ^ low).unwrap_or(0)
         });
         let mut reply = vec![S2C_CHALLENGE];
         reply.extend_from_slice(challenge.to_string().as_bytes());
-        self.builtins.quakeworld.out_of_band(from, &reply);
+        self.server.quakeworld.out_of_band(from, &reply);
     }
 
     /// `SVC_Status` (QW-21.4): the serverinfo, then a line for each player connected or
     /// spawned, printed back to `from` as `A2C_PRINT`.
     fn svc_status(&mut self, progs: &Progs<'_>, from: NetAdr) -> Result<(), WorldError> {
-        self.builtins.quakeworld.redirect = Some(Redirect::begin(RedirectTo::Packet(from)));
+        self.server.quakeworld.redirect = Some(Redirect::begin(RedirectTo::Packet(from)));
         let mut info = self
+            .server
             .builtins
-            .mock
             .engine()
             .cvars
             .info()
@@ -405,7 +401,7 @@ impl World {
             .to_vec();
         info.push(b'\n');
         self.con_printf(progs, &info)?;
-        let realtime = self.builtins.quakeworld.realtime;
+        let realtime = self.server.quakeworld.realtime;
         let lines: Vec<Vec<u8>> = self
             .maxplayers()
             .ids()
@@ -414,7 +410,7 @@ impl World {
         for line in lines {
             self.con_printf(progs, &line)?;
         }
-        self.builtins.quakeworld.end_packet_redirect();
+        self.server.quakeworld.end_packet_redirect();
         Ok(())
     }
 
@@ -422,7 +418,7 @@ impl World {
     /// frags, minutes connected, ping, name, skin and colours held to 0 to 13; `None` for a
     /// slot free or a zombie, or a spectator.
     fn status_line(&mut self, id: ClientId, realtime: f64) -> Option<Vec<u8>> {
-        let slot = self.builtins.messages.clients.get(id)?;
+        let slot = self.server.clients.get(id)?;
         let state = match slot.lifecycle() {
             Lifecycle::QuakeWorld(client) => Some(&**client),
             Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
@@ -470,7 +466,7 @@ impl World {
         text.extend_from_slice(after_header(packet));
         text.push(b'\n');
         self.con_printf(progs, &text)?;
-        self.builtins.quakeworld.redirect = Some(Redirect::begin(RedirectTo::Packet(from)));
+        self.server.quakeworld.redirect = Some(Redirect::begin(RedirectTo::Packet(from)));
         if valid {
             let mut remaining = Vec::new();
             for word in words.argv.iter().skip(RCON_COMMAND) {
@@ -488,7 +484,7 @@ impl World {
         } else {
             self.con_printf(progs, b"Bad rcon_password.\n")?;
         }
-        self.builtins.quakeworld.end_packet_redirect();
+        self.server.quakeworld.end_packet_redirect();
         Ok(())
     }
 
@@ -514,21 +510,19 @@ impl World {
         // with the short its packets carry.
         let qport = u16::try_from(atoi(arg(CONNECT_QPORT)) & i32::from(u16::MAX)).unwrap_or(0);
         let challenge = atoi(arg(CONNECT_CHALLENGE));
-        if let Err(refusal) = self.builtins.quakeworld.challenges.check(from, challenge) {
+        if let Err(refusal) = self.server.quakeworld.challenges.check(from, challenge) {
             self.print_back(from, refusal.text());
             return Ok(None);
         }
         let connected = self.connect_quakeworld(progs, (from, qport), arg(CONNECT_USERINFO_ARG))?;
         if let Some(id) = connected {
             let name = self
-                .builtins
-                .messages
+                .server
                 .clients
                 .get(id)
                 .map_or_default(|slot| slot.name.clone());
             let spectator = self
-                .builtins
-                .messages
+                .server
                 .clients
                 .get(id)
                 .and_then(|slot| match slot.lifecycle() {
@@ -557,13 +551,13 @@ impl World {
     pub(super) fn print_back(&mut self, to: NetAdr, text: &[u8]) {
         let mut data = vec![A2C_PRINT];
         data.extend_from_slice(text);
-        self.builtins.quakeworld.out_of_band(to, &data);
+        self.server.quakeworld.out_of_band(to, &data);
     }
 
     /// `Netchan_OutOfBandPrint (adr, "%c", S2C_CONNECTION)`: the client at `to` told it is
     /// connected.
     pub(super) fn accept(&mut self, to: NetAdr) {
-        self.builtins.quakeworld.out_of_band(to, &[S2C_CONNECTION]);
+        self.server.quakeworld.out_of_band(to, &[S2C_CONNECTION]);
     }
 
     /// The world's own client at `from` sends `getchallenge`, then reads what the server sent
@@ -592,14 +586,7 @@ impl World {
         at: ClientId,
         userinfo: &[u8],
     ) -> Result<Option<ClientId>, WorldError> {
-        let challenge = |world: &Self| {
-            world
-                .builtins
-                .messages
-                .clients
-                .get(at)
-                .and_then(|slot| slot.challenge)
-        };
+        let challenge = |world: &Self| world.server.clients.get(at).and_then(|slot| slot.challenge);
         if challenge(self).is_none() {
             self.modelled_get_challenge(progs, from, at)?;
         }
@@ -625,7 +612,7 @@ impl World {
                 continue;
             };
             if let Some((&S2C_CHALLENGE, number)) = rest.split_first()
-                && let Some(slot) = self.builtins.messages.clients.get_mut(at)
+                && let Some(slot) = self.server.clients.get_mut(at)
             {
                 slot.challenge = Some(atoi(number));
             }

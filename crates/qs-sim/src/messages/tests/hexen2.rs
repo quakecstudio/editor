@@ -19,11 +19,11 @@ use qc_progs::{Progs, ReadOptions};
 use super::Reader;
 use crate::ClientId;
 use crate::LoadOptions;
-use crate::builtins::SimCall;
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID};
 use crate::messages::hexen2::EntityFrames;
 use crate::messages::{Inventory, NET_MAX_DATAGRAM, Overflow};
 use crate::messages::{Pvs, Vis};
+use crate::server::ServerCall;
 use crate::world::tests::hexen2::{FIRST, hexen2_ledge, hexen2_with};
 use crate::world::tests::{Running, entity, ledge, running_with};
 
@@ -244,7 +244,7 @@ fn hexen2_demoness_needs_progs_112() {
     };
     let mut run = connected(source, "", options);
     sent(&mut run);
-    run.world.builtins.messages.crc.header = H2_PROGS_V112_CRC;
+    run.world.server.messages.crc.header = H2_PROGS_V112_CRC;
     run.world.client_command(ClientId::FIRST, "playerclass 5");
     run.frames(1, 0.1).unwrap();
     assert!(updates_class(&sent(&mut run), 5));
@@ -362,7 +362,7 @@ fn scene(settings: &[(&str, &str)], more: &str) -> Running {
 }
 
 /// Runs `body` on a call into `run`'s world.
-fn with_call<T>(run: &mut Running, body: impl FnOnce(&mut SimCall<'_, '_, '_>) -> T) -> T {
+fn with_call<T>(run: &mut Running, body: impl FnOnce(&mut ServerCall<'_, '_, '_>) -> T) -> T {
     let progs = Progs::read_with(&run.progs, ReadOptions::UNCHECKED).unwrap();
     run.world.with_call(&progs, body)
 }
@@ -371,7 +371,7 @@ fn with_call<T>(run: &mut Running, body: impl FnOnce(&mut SimCall<'_, '_, '_>) -
 fn prepare(run: &mut Running) -> Prepared {
     let mut msg = run
         .world
-        .builtins
+        .server
         .messages
         .message(NET_MAX_DATAGRAM, Overflow::Fatal);
     with_call(run, |call| call.hexen2_entities(ClientId::FIRST, &mut msg)).unwrap();
@@ -382,8 +382,7 @@ fn prepare(run: &mut Running) -> Prepared {
 fn frames(run: &mut Running) -> &mut EntityFrames {
     &mut run
         .world
-        .builtins
-        .messages
+        .server
         .clients
         .get_mut(ClientId::FIRST)
         .and_then(|slot| slot.hexen2_mut())
@@ -540,7 +539,7 @@ fn hexen2_entities_send_skin_scale_and_origin() {
 #[test]
 fn hexen2_entities_send_what_the_eye_sees() {
     let mut run = scene(&[], "");
-    let leafs = run.world.builtins.collision.leafs_of(THING).to_vec();
+    let leafs = run.world.server.collision.leafs_of(THING).to_vec();
     assert!(!leafs.is_empty());
     let row = 64;
     let mut seen = vec![0_u8; row];
@@ -551,7 +550,7 @@ fn hexen2_entities_send_what_the_eye_sees() {
     let unseen = seen.iter().map(|byte| !byte).collect();
     // Past 25 on every axis is leaf 1, which sees the thing; anywhere else leaf 2, which
     // sees everything but it.
-    run.world.builtins.messages.vis = Vis {
+    run.world.server.messages.vis = Vis {
         nodes: vec![(0, [1, -3]), (1, [2, -3]), (2, [-2, -3])],
         planes: vec![
             (Vec3::new(1.0, 0.0, 0.0), 25.0),
@@ -634,7 +633,7 @@ fn hexen2_entities_send_what_changed() {
 /// again.
 fn clear_thing(run: &mut Running) {
     with_call(run, |call| {
-        call.context
+        call.vm
             .machine()
             .edicts_mut()
             .clear_edict(qc_edict::EdictNumber::new(THING));
@@ -740,7 +739,7 @@ fn hexen2_entities_check_flags_and_classes() {
     run.world.set_float_field(THING, "flags", 16_777_216.0);
     let mut msg = run
         .world
-        .builtins
+        .server
         .messages
         .message(NET_MAX_DATAGRAM, Overflow::Fatal);
     let error = with_call(&mut run, |call| {
@@ -815,7 +814,7 @@ fn clientdata(run: &mut Running) -> (Vec<u8>, Vec<u8>) {
     sent(run);
     let mut msg = run
         .world
-        .builtins
+        .server
         .messages
         .message(NET_MAX_DATAGRAM, Overflow::Fatal);
     with_call(run, |call| {
@@ -824,8 +823,7 @@ fn clientdata(run: &mut Running) -> (Vec<u8>, Vec<u8>) {
     .unwrap();
     let reliable = run
         .world
-        .builtins
-        .messages
+        .server
         .clients
         .get_mut(ClientId::FIRST)
         .unwrap()
@@ -951,8 +949,8 @@ fn hexen2_clientdata_sends_what_changed() {
     assert_eq!((r.byte(), r.byte()), (0, 2));
     assert_eq!(reliable, [49, 1, 1, 44, 1]);
     run.world
+        .server
         .builtins
-        .mock
         .engine_mut()
         .objectives
         .set_masks([4, 0]);
@@ -981,7 +979,7 @@ fn hexen2_objectives_start_by_the_game() {
     ] {
         let run = scene(settings, "");
         assert_eq!(
-            run.world.builtins.mock.engine().objectives.masks(),
+            run.world.server.builtins.engine().objectives.masks(),
             [0, second],
             "{settings:?}"
         );
@@ -1062,7 +1060,7 @@ void() unheard = {{ ambientsound('8 16 24', \"nothing.wav\", 0.5, 2); }};
 /// Runs progs function `name` once.
 fn call_named(run: &mut Running, name: &str) {
     with_call(run, |call| {
-        let progs = call.context.progs();
+        let progs = call.vm.progs();
         let function = progs
             .functions()
             .iter()
@@ -1074,13 +1072,13 @@ fn call_named(run: &mut Running, name: &str) {
 
 /// The server's unreliable datagram, emptied, and its reliable one.
 fn server_datagrams(run: &mut Running) -> (Vec<u8>, Vec<u8>) {
-    let messages = &mut run.world.builtins.messages;
+    let messages = &mut run.world.server.messages;
     (messages.datagram.take(), messages.reliable_datagram.take())
 }
 
 /// Sound `name`'s precache entry.
 fn sound_index(run: &Running, name: &str) -> u8 {
-    let engine = run.world.builtins.mock.engine();
+    let engine = run.world.server.builtins.engine();
     let index = engine
         .precache_index(qc_builtins::Precache::Sound, name)
         .unwrap();
@@ -1147,8 +1145,7 @@ fn hexen2_particles_and_flashes() {
     assert_eq!(reliable, b"\x09wf\n\x00\x2c\x00\x00");
     let message = run
         .world
-        .builtins
-        .messages
+        .server
         .clients
         .get_mut(ClientId::FIRST)
         .unwrap()
@@ -1163,7 +1160,7 @@ fn hexen2_particles_and_flashes() {
 #[test]
 fn hexen2_statics() {
     let run = scene(&[], &message_builtins());
-    let signon = run.world.builtins.messages.signon.bytes();
+    let signon = run.world.server.messages.signon.bytes();
     let mut stat = vec![20, 1, 0, 2, 3, 1, 50, 4, 127];
     for (coord, angle) in [([64, 0], 0), ([128, 0], 64), ([192, 0], 0)] {
         stat.extend(coord);
@@ -1233,8 +1230,7 @@ fn hexen2_effects_go_where_they_are_seen() {
     with_call(&mut run, |call| call.spawn_message(ClientId::FIRST)).unwrap();
     let spawn = run
         .world
-        .builtins
-        .messages
+        .server
         .clients
         .get_mut(ClientId::FIRST)
         .unwrap()
@@ -1254,8 +1250,7 @@ fn hexen2_effects_go_where_they_are_seen() {
     let own = [0, 1].map(effect_bytes).concat();
     let hexen2 = |run: &mut Running| {
         run.world
-            .builtins
-            .messages
+            .server
             .clients
             .get_mut(ClientId::FIRST)
             .unwrap()
@@ -1287,7 +1282,7 @@ fn hexen2_effects_go_where_they_are_seen() {
 #[test]
 fn hexen2_buffers_are_its_own() {
     let mut run = scene(&[], "");
-    let messages = &mut run.world.builtins.messages;
+    let messages = &mut run.world.server.messages;
     assert_eq!(
         [
             messages.datagram.max(),
@@ -1296,7 +1291,7 @@ fn hexen2_buffers_are_its_own() {
         ],
         [16_384; 3]
     );
-    let slot = messages.clients.get_mut(ClientId::FIRST).unwrap();
+    let slot = run.world.server.clients.get_mut(ClientId::FIRST).unwrap();
     assert_eq!(slot.message.max(), 20_000);
 }
 
@@ -1308,16 +1303,16 @@ fn hexen2_refused_messages_send_nothing() {
     server_datagrams(&mut run);
     sent(&mut run);
     let full = LIMIT_MAX_DATAGRAM.saturating_sub(3);
-    run.world.builtins.mock.engine_mut().buffers.unreliable = full;
+    run.world.server.builtins.engine_mut().buffers.unreliable = full;
     call_named(&mut run, "noises");
     call_named(&mut run, "sparks");
     let (datagram, _) = server_datagrams(&mut run);
     assert!(datagram.is_empty(), "{datagram:?}");
     call_named(&mut run, "end_free");
     assert!(server_datagrams(&mut run).1.is_empty());
-    let signon = run.world.builtins.messages.signon.bytes().len();
+    let signon = run.world.server.messages.signon.bytes().len();
     call_named(&mut run, "unheard");
-    assert_eq!(run.world.builtins.messages.signon.bytes().len(), signon);
+    assert_eq!(run.world.server.messages.signon.bytes().len(), signon);
 }
 
 // spec H2-13.17: the client's own datagram is added only when the two together are under the
@@ -1327,13 +1322,7 @@ fn hexen2_own_datagram_must_fit_under_the_maximum() {
     let mut run = scene(&[], &message_builtins());
     server_datagrams(&mut run);
     let send = |run: &mut Running, own: usize| {
-        let slot = run
-            .world
-            .builtins
-            .messages
-            .clients
-            .get_mut(ClientId::FIRST)
-            .unwrap();
+        let slot = run.world.server.clients.get_mut(ClientId::FIRST).unwrap();
         slot.hexen2_mut()
             .unwrap()
             .datagram
@@ -1360,13 +1349,7 @@ fn hexen2_own_datagram_must_fit_under_the_maximum() {
 
 /// Client 0's own datagram.
 fn own_datagram(run: &mut Running) -> Vec<u8> {
-    let slot = run
-        .world
-        .builtins
-        .messages
-        .clients
-        .get_mut(ClientId::FIRST)
-        .unwrap();
+    let slot = run.world.server.clients.get_mut(ClientId::FIRST).unwrap();
     slot.hexen2_mut().unwrap().datagram.bytes().to_vec()
 }
 
@@ -1408,23 +1391,11 @@ fn hexen2_effects_reach_to_their_distance() {
 fn hexen2_static_styles_reach_spawned_clients() {
     let mut run = scene(&[], &message_builtins());
     sent(&mut run);
-    let slot = run
-        .world
-        .builtins
-        .messages
-        .clients
-        .get_mut(ClientId::FIRST)
-        .unwrap();
+    let slot = run.world.server.clients.get_mut(ClientId::FIRST).unwrap();
     let client = slot.hexen2_mut().unwrap();
     client.flags.active = false;
     client.flags.spawned = true;
     call_named(&mut run, "static_style");
-    let slot = run
-        .world
-        .builtins
-        .messages
-        .clients
-        .get_mut(ClientId::FIRST)
-        .unwrap();
+    let slot = run.world.server.clients.get_mut(ClientId::FIRST).unwrap();
     assert_eq!(slot.message.take().first(), Some(&12));
 }

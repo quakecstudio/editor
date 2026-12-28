@@ -23,10 +23,10 @@ use qc_vm::Machine;
 use qc_vm::convert::double_to_float;
 
 use super::{CLIENT_EDICT, EdictChange, HostCommand, NamedValue, World, WorldError};
-use crate::builtins::{SimCall, field_slot};
-use crate::client::UserCmd;
 use crate::clients::ClientId;
+use crate::player::UserCmd;
 use crate::scenario::{SCN_FRAMETIME, Seconds};
+use crate::server::field_slot;
 
 /// `find` in id's builtin table (BUILTIN-8).
 const FIND: u32 = 18;
@@ -733,20 +733,19 @@ impl World {
             .collect();
         self.track_changes(Tracking::On);
         drop(self.machine.edicts_mut().take_events());
-        self.builtins.tracer = Some(Tracer::new(n, self.defs()));
+        self.server.tracer = Some(Tracer::new(n, self.defs()));
 
         // FIRE-1.4: the player when one is in the game, else the world.
-        let activator = if self.in_use(CLIENT_EDICT)
-            && self.builtins.messages.clients.is_active(ClientId::FIRST)
-        {
-            CLIENT_EDICT
-        } else {
-            0
-        };
+        let activator =
+            if self.in_use(CLIENT_EDICT) && self.server.clients.is_active(ClientId::FIRST) {
+                CLIENT_EDICT
+            } else {
+                0
+            };
         let mut events = Vec::new();
         let mut end = None;
         {
-            let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+            let mut call = self.call(progs);
             call.set_time(call.clock());
             let (this, other) = (call.value_of(n), call.value_of(activator));
             call.set_global("self", Slot::from_i32(this));
@@ -756,7 +755,7 @@ impl World {
                 .ed_find_global(b"activator")
                 .and_then(|def| i32::try_from(def.ofs).ok())
                 && call
-                    .context
+                    .vm
                     .machine()
                     .set_global(slot, Slot::from_i32(other))
                     .is_err()
@@ -794,7 +793,7 @@ impl World {
             seconds += frametime;
             self.take_trace(progs, &mut classnames, &mut events);
         };
-        self.builtins.tracer = None;
+        self.server.tracer = None;
         self.track_changes(Tracking::Off);
         Ok(FireTrace {
             fired_by,
@@ -806,7 +805,7 @@ impl World {
 
     /// Whether no entity the firing reached has a think pending (FIRE-3.2).
     fn fire_is_quiet(&self) -> bool {
-        self.builtins.tracer.as_ref().is_none_or(|tracer| {
+        self.server.tracer.as_ref().is_none_or(|tracer| {
             tracer
                 .affected
                 .iter()
@@ -823,7 +822,7 @@ impl World {
         classnames: &mut BTreeMap<usize, String>,
         events: &mut Vec<TraceEvent>,
     ) {
-        let Some(tracer) = &mut self.builtins.tracer else {
+        let Some(tracer) = &mut self.server.tracer else {
             return;
         };
         let raw = core::mem::take(&mut tracer.raw);
@@ -908,7 +907,7 @@ impl World {
         }
         let time = double_to_float(self.time());
         let affected = self
-            .builtins
+            .server
             .tracer
             .as_ref()
             .map_or_default(|tracer| tracer.affected.clone());

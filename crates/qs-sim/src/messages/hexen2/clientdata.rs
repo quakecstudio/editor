@@ -14,16 +14,17 @@ use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::float_to_int;
 
-use super::super::{
-    Message, SU_ARMOR, SU_IDEALPITCH, SU_ONGROUND, SU_PUNCH1, SU_VELOCITY1, SU_VIEWHEIGHT,
-    SU_WEAPON, SU_WEAPONFRAME, SVC_CLIENTDATA,
-};
+use super::super::Message;
 use crate::ClientId;
-use crate::builtins::{FL_ONGROUND, SimCall, field_slot};
 use crate::clients::Lifecycle;
 use crate::protocol::hexen2::{
     InvWire, SC1_FIELDS, SC2_FIELDS, SC2_OBJECTIVES, SU_IDEALROLL, SVC_UPDATE_INV,
 };
+use crate::protocol::{
+    SU_ARMOR, SU_IDEALPITCH, SU_ONGROUND, SU_PUNCH1, SU_VELOCITY1, SU_VIEWHEIGHT, SU_WEAPON,
+    SU_WEAPONFRAME, SVC_CLIENTDATA,
+};
+use crate::server::{FL_ONGROUND, ServerCall, field_slot};
 
 /// `velocity[i]/16`: a velocity's char is sixteenths.
 const VELOCITY_STEP: f32 = 16.0;
@@ -133,7 +134,7 @@ impl SentView {
     }
 }
 
-impl SimCall<'_, '_, '_> {
+impl ServerCall<'_, '_, '_> {
     /// Hexen II's `SV_WriteClientdataToMessage` after the damage, the ideal pitch and the
     /// fixangle (H2-13.14): `svc_clientdata` with the view fields that differ from what client
     /// `id` was last sent, or all of them, the ground and a rotating one; then the inventory
@@ -151,8 +152,7 @@ impl SimCall<'_, '_, '_> {
     ) -> Result<(), RunError> {
         let ent = id.edict();
         let mut sent = self
-            .sim
-            .messages
+            .server
             .clients
             .get_mut(id)
             .and_then(|slot| match slot.lifecycle_mut() {
@@ -160,7 +160,7 @@ impl SimCall<'_, '_, '_> {
                 Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
             })
             .map_or_default(|client| core::mem::take(&mut client.view));
-        let masks = self.sim.mock.engine().objectives.masks();
+        let masks = self.server.builtins.engine().objectives.masks();
         let (mut bits, sc) = self.hexen2_changes(ent, &sent, masks);
         if sent.send_all == SendAll::Everything {
             sent.send_all = SendAll::Changes;
@@ -168,7 +168,7 @@ impl SimCall<'_, '_, '_> {
         if self.flags(ent) & FL_ONGROUND != 0 {
             bits |= SU_ONGROUND;
         }
-        bits |= self.sim.messages.hexen2.rotation.advance();
+        bits |= self.server.messages.hexen2.rotation.advance();
         msg.write_byte(SVC_CLIENTDATA);
         msg.write_short(bits);
         let [_, _, viewheight] = self.vector(ent, "view_ofs").get();
@@ -206,25 +206,23 @@ impl SimCall<'_, '_, '_> {
             self.write_inventory(ent, sc, masks, &mut sent, msg);
         } else if sc != (0, 0) {
             let mut message = self
-                .sim
-                .messages
+                .server
                 .clients
                 .get_mut(id)
                 .map_or_default(|slot| core::mem::take(&mut slot.message));
             self.write_inventory(ent, sc, masks, &mut sent, &mut message);
-            if let Some(slot) = self.sim.messages.clients.get_mut(id) {
+            if let Some(slot) = self.server.clients.get_mut(id) {
                 slot.message = message;
             }
         }
         sent.old_v = self
-            .context
+            .vm
             .machine_view()
             .edicts()
             .fields(EdictNumber::new(ent))
             .map_or_default(<[Slot]>::to_vec);
         if let Some(client) =
-            self.sim
-                .messages
+            self.server
                 .clients
                 .get_mut(id)
                 .and_then(|slot| match slot.lifecycle_mut() {
@@ -247,7 +245,7 @@ impl SimCall<'_, '_, '_> {
         if sent.send_all == SendAll::Everything {
             return (SEND_ALL_BITS, (u32::MAX, u32::MAX));
         }
-        let defs = self.context.machine_view().edicts().layout().system_defs();
+        let defs = self.vm.machine_view().edicts().layout().system_defs();
         let differs = |name: &str, wire: InvWire| match wire {
             InvWire::Text | InvWire::EntityByte => {
                 self.entity_raw(ent, name) != sent.old(defs, name).as_i32()

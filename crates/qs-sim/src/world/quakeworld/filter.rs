@@ -10,7 +10,7 @@
 
 use super::World;
 use crate::clients::connection::NetAdr;
-use crate::host_commands::{Words, atoi};
+use crate::user_commands::{Words, atoi};
 use qc_vm::convert::float_to_int;
 
 /// `MAX_IPFILTERS`.
@@ -96,7 +96,7 @@ impl World {
     /// refused, which is then answered `"\nbanned.\n"` as `A2C_PRINT` and read no further.
     pub(super) fn filtered(&mut self, from: NetAdr) -> bool {
         let filterban = self.setting_value("filterban");
-        if !self.builtins.quakeworld.filters.refuses(from, filterban) {
+        if !self.server.quakeworld.filters.refuses(from, filterban) {
             return false;
         }
         self.print_back(from, b"\nbanned.\n");
@@ -106,7 +106,7 @@ impl World {
     /// `SV_AddIP_f` (QW-23.3): the first free entry, or a new one while there are fewer
     /// than 1024, set to the argument's filter, or freed again when it is bad.
     pub(super) fn addip_operator(&mut self, words: &Words) {
-        let filters = &mut self.builtins.quakeworld.filters.0;
+        let filters = &mut self.server.quakeworld.filters.0;
         let at = match filters.iter().position(|f| f.compare == FREE) {
             Some(at) => at,
             None if filters.len() == MAX_IPFILTERS => {
@@ -125,7 +125,7 @@ impl World {
                 self.print(bad.message());
                 // `ipfilters[i].compare = 0xffffffff;`, its mask as it was.
                 let mut freed = self
-                    .builtins
+                    .server
                     .quakeworld
                     .filters
                     .0
@@ -136,7 +136,7 @@ impl World {
                 freed
             }
         };
-        if let Some(entry) = self.builtins.quakeworld.filters.0.get_mut(at) {
+        if let Some(entry) = self.server.quakeworld.filters.0.get_mut(at) {
             *entry = filter;
         }
     }
@@ -152,7 +152,7 @@ impl World {
                 return;
             }
         };
-        let filters = &mut self.builtins.quakeworld.filters.0;
+        let filters = &mut self.server.quakeworld.filters.0;
         if let Some(at) = filters.iter().position(|f| *f == filter) {
             filters.remove(at);
             self.print("Removed.\n");
@@ -169,7 +169,7 @@ impl World {
     pub(super) fn listip_operator(&mut self) {
         self.print("Filter list:\n");
         let lines: Vec<String> = self
-            .builtins
+            .server
             .quakeworld
             .filters
             .0
@@ -187,14 +187,14 @@ impl World {
     /// `SV_WriteIP_f` (QW-23.3): `listip.cfg` under `com_gamedir` written with an `addip`
     /// line of each entry's compare, `"Couldn't open %s\n"` when it cannot be.
     pub(super) fn writeip_operator(&mut self) {
-        let name = format!("{}/listip.cfg", self.builtins.quakeworld.gamedir.path());
+        let name = format!("{}/listip.cfg", self.server.quakeworld.gamedir.path());
         self.print(format!("Writing {name}.\n"));
-        let files = &self.builtins.quakeworld.files.0;
+        let files = &self.server.quakeworld.files.0;
         if files.create(&name).is_err() {
             self.print(format!("Couldn't open {name}\n"));
             return;
         }
-        for filter in &self.builtins.quakeworld.filters.0 {
+        for filter in &self.server.quakeworld.filters.0 {
             let [a, b, c, d] = filter.compare;
             files.append(&name, format!("addip {a}.{b}.{c}.{d}\n").as_bytes());
         }

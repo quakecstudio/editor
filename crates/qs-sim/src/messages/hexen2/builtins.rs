@@ -14,20 +14,21 @@ use qc_builtins::hexen2_effects::{Effect, EffectParams, EffectSlot};
 use qc_vm::convert::{double_to_int, float_to_int, int_to_float};
 use qc_vm::{ErrorKind, RunError};
 
-use super::super::{
-    ATTENUATION_SCALE, DEFAULT_SOUND_PACKET_VOLUME, Message, Overflow, SND_ATTENUATION, SND_VOLUME,
-    SOUND_CHANNEL_SHIFT, SVC_LIGHTSTYLE, SVC_SOUND, SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND,
-    SVC_STUFFTEXT, VOLUME_SCALE,
-};
+use super::super::{ATTENUATION_SCALE, Message, Overflow, SOUND_CHANNEL_SHIFT, VOLUME_SCALE};
 use super::{ABSLIGHT_STEPS, BYTE, SCALE_STEPS};
 use crate::ClientId;
-use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4, PARM5, SimCall};
+use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4, PARM5};
 use crate::clients::Lifecycle;
 use crate::protocol::hexen2::{
     SND_OVERFLOW, SVC_END_EFFECT, SVC_PARTICLE_EXPLOSION, SVC_PARTICLE2, SVC_PARTICLE3,
     SVC_PARTICLE4, SVC_PLAQUE, SVC_RAINEFFECT, SVC_SOUND_UPDATE_POS, SVC_START_EFFECT,
     SVC_STOPSOUND,
 };
+use crate::protocol::{
+    DEFAULT_SOUND_PACKET_VOLUME, SND_ATTENUATION, SND_VOLUME, SVC_LIGHTSTYLE, SVC_SOUND,
+    SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STUFFTEXT,
+};
+use crate::server::ServerCall;
 use qc_builtins::Precache;
 use qc_types::{PROGS_OFS_RETURN, Slot};
 
@@ -58,23 +59,23 @@ pub(crate) enum Particles {
     Ball,
 }
 
-impl SimCall<'_, '_, '_> {
+impl ServerCall<'_, '_, '_> {
     /// `sound(e, chan, samp, vol, atten)`'s bytes, `SV_StartSound` (H2-13.16): `SND_OVERFLOW`
     /// and the number less 256 for a sound past 255; `misc/null.wav` stops the channel.
     pub(crate) fn hexen2_sound(&mut self) {
-        let ent = self.edict_of(self.context.parm_raw(PARM0));
-        let channel = float_to_int(self.context.parm_float(PARM1));
-        let sample = self.string_text(self.context.parm_raw(PARM2));
+        let ent = self.edict_of(self.vm.parm_raw(PARM0));
+        let channel = float_to_int(self.vm.parm_float(PARM1));
+        let sample = self.string_text(self.vm.parm_raw(PARM2));
         if sample.eq_ignore_ascii_case(H2_NULL_SOUND) {
             self.hexen2_channel_sound(ent, channel, ChannelSound::Stop);
             return;
         }
-        let volume = float_to_int(self.context.parm_float(PARM3) * VOLUME_SCALE);
-        let attenuation = self.context.parm_float(PARM4);
+        let volume = float_to_int(self.vm.parm_float(PARM3) * VOLUME_SCALE);
+        let attenuation = self.vm.parm_float(PARM4);
         let name = String::from_utf8_lossy(&sample).into_owned();
         let Some(mut sound_num) = self
-            .sim
-            .mock
+            .server
+            .builtins
             .engine()
             .precache_index(Precache::Sound, &name)
             .and_then(|i| i32::try_from(i).ok())
@@ -98,7 +99,7 @@ impl SimCall<'_, '_, '_> {
         }
         let centre = self.centre(ent);
         let number = i32::try_from(ent).unwrap_or(0);
-        let datagram = &mut self.sim.messages.datagram;
+        let datagram = &mut self.server.messages.datagram;
         datagram.write_byte(SVC_SOUND);
         datagram.write_byte(field_mask);
         if field_mask & SND_VOLUME != 0 {
@@ -116,8 +117,8 @@ impl SimCall<'_, '_, '_> {
 
     /// `stopsound(e, chan)` and `updatesoundpos(e, chan)`'s bytes (H2-13.16).
     pub(crate) fn hexen2_channel_sound_call(&mut self, sound: ChannelSound) {
-        let ent = self.edict_of(self.context.parm_raw(PARM0));
-        let channel = float_to_int(self.context.parm_float(PARM1));
+        let ent = self.edict_of(self.vm.parm_raw(PARM0));
+        let channel = float_to_int(self.vm.parm_float(PARM1));
         self.hexen2_channel_sound(ent, channel, sound);
     }
 
@@ -125,7 +126,7 @@ impl SimCall<'_, '_, '_> {
     fn hexen2_channel_sound(&mut self, ent: usize, channel: i32, sound: ChannelSound) {
         let centre = self.centre(ent);
         let number = i32::try_from(ent).unwrap_or(0);
-        let datagram = &mut self.sim.messages.datagram;
+        let datagram = &mut self.server.messages.datagram;
         match sound {
             ChannelSound::Stop => datagram.write_byte(SVC_STOPSOUND),
             ChannelSound::Position => datagram.write_byte(SVC_SOUND_UPDATE_POS),
@@ -141,8 +142,8 @@ impl SimCall<'_, '_, '_> {
     /// `particle2`, `particle3` and `particle4`'s bytes, `SV_StartParticle2` to `4`
     /// (H2-13.16): the colour a short, the count and the effect bytes.
     pub(crate) fn hexen2_particles(&mut self, particles: Particles) {
-        let org = self.context.parm_vector(PARM0);
-        let int = |call: &Self, n| float_to_int(call.context.parm_float(n));
+        let org = self.vm.parm_vector(PARM0);
+        let int = |call: &Self, n| float_to_int(call.vm.parm_float(n));
         let (message, color, effect, count) = match particles {
             Particles::Box => (SVC_PARTICLE2, PARM3, PARM4, PARM5),
             Particles::Cube | Particles::Ball => {
@@ -155,10 +156,10 @@ impl SimCall<'_, '_, '_> {
             }
         };
         let (color, effect, count) = (int(self, color), int(self, effect), int(self, count));
-        let dmin = self.context.parm_vector(PARM1);
-        let dmax = self.context.parm_vector(PARM2);
-        let radius = float_to_int(self.context.parm_float(PARM1));
-        let datagram = &mut self.sim.messages.datagram;
+        let dmin = self.vm.parm_vector(PARM1);
+        let dmax = self.vm.parm_vector(PARM2);
+        let radius = float_to_int(self.vm.parm_float(PARM1));
+        let datagram = &mut self.server.messages.datagram;
         datagram.write_byte(message);
         for c in org {
             datagram.write_coord(c);
@@ -185,13 +186,13 @@ impl SimCall<'_, '_, '_> {
     /// corner at the minimum's x and y and the maximum's z, the size, the direction's x and y
     /// as angles of their ints, the colour and count shorts.
     pub(crate) fn hexen2_rain(&mut self) {
-        let [min_x, min_y, _] = self.context.parm_vector(PARM0);
-        let [_, _, max_z] = self.context.parm_vector(PARM1);
-        let e_size = self.context.parm_vector(PARM2);
-        let [dir_x, dir_y, _] = self.context.parm_vector(PARM3);
-        let color = float_to_int(self.context.parm_float(PARM4));
-        let count = float_to_int(self.context.parm_float(PARM5));
-        let datagram = &mut self.sim.messages.datagram;
+        let [min_x, min_y, _] = self.vm.parm_vector(PARM0);
+        let [_, _, max_z] = self.vm.parm_vector(PARM1);
+        let e_size = self.vm.parm_vector(PARM2);
+        let [dir_x, dir_y, _] = self.vm.parm_vector(PARM3);
+        let color = float_to_int(self.vm.parm_float(PARM4));
+        let count = float_to_int(self.vm.parm_float(PARM5));
+        let datagram = &mut self.server.messages.datagram;
         datagram.write_byte(SVC_RAINEFFECT);
         for c in [min_x, min_y, max_z].into_iter().chain(e_size) {
             datagram.write_coord(c);
@@ -206,9 +207,9 @@ impl SimCall<'_, '_, '_> {
     /// `particleexplosion(org, color, radius, counter)`'s bytes, `PF_particleexplosion`
     /// (H2-13.16): three shorts of the ints.
     pub(crate) fn hexen2_particle_explosion(&mut self) {
-        let org = self.context.parm_vector(PARM0);
-        let shorts = [PARM1, PARM2, PARM3].map(|n| float_to_int(self.context.parm_float(n)));
-        let datagram = &mut self.sim.messages.datagram;
+        let org = self.vm.parm_vector(PARM0);
+        let shorts = [PARM1, PARM2, PARM3].map(|n| float_to_int(self.vm.parm_float(n)));
+        let datagram = &mut self.server.messages.datagram;
         datagram.write_byte(SVC_PARTICLE_EXPLOSION);
         for c in org {
             datagram.write_coord(c);
@@ -221,7 +222,7 @@ impl SimCall<'_, '_, '_> {
     /// `doWhiteFlash()`'s bytes, `PF_doWhiteFlash` (H2-13.16): `svc_stufftext` of `"wf\n"` to
     /// the reliable datagram.
     pub(crate) fn hexen2_white_flash(&mut self) {
-        let reliable = &mut self.sim.messages.reliable_datagram;
+        let reliable = &mut self.server.messages.reliable_datagram;
         reliable.write_byte(SVC_STUFFTEXT);
         reliable.write_string(WHITE_FLASH);
     }
@@ -230,10 +231,10 @@ impl SimCall<'_, '_, '_> {
     /// sent `svc_stufftext` and "`playerclass %i\n`" of the class, `Host_ClientCommands`, and
     /// takes the class, "`client->playerclass = newclass;`"; any other edict is left alone.
     pub(crate) fn hexen2_setclass(&mut self) {
-        let n = self.edict_of(self.context.parm_raw(PARM0));
-        let class = self.context.parm_float(PARM1);
+        let n = self.edict_of(self.vm.parm_raw(PARM0));
+        let class = self.vm.parm_float(PARM1);
         let text = format!("playerclass {}\n", float_to_int(class));
-        if let Some(client) = self.sim.messages.clients.of_edict_mut(n) {
+        if let Some(client) = self.server.clients.of_edict_mut(n) {
             client.message.write_byte(SVC_STUFFTEXT);
             client.message.write_string(text.as_bytes());
             client.stuff_bot(text.as_bytes());
@@ -249,7 +250,7 @@ impl SimCall<'_, '_, '_> {
     /// `plaque_draw(to, index)`'s bytes, `PF_plaque_draw` (H2-13.16): `svc_plaque` and the
     /// index as a short to the buffer `to` names.
     pub(crate) fn hexen2_plaque(&mut self) {
-        let index = float_to_int(self.context.parm_float(PARM1));
+        let index = float_to_int(self.vm.parm_float(PARM1));
         if let Some(message) = self.write_dest() {
             message.write_byte(SVC_PLAQUE);
             message.write_short(index);
@@ -259,17 +260,17 @@ impl SimCall<'_, '_, '_> {
     /// `lightstylestatic(style, value)`'s bytes, `PF_lightstylestatic` (H2-13.16): the style
     /// the mock set, to each client once the server is active.
     pub(crate) fn hexen2_lightstyle_static(&mut self) {
-        let engine = self.sim.mock.engine();
+        let engine = self.server.builtins.engine();
         if !engine.server_active {
             return;
         }
-        let style = float_to_int(self.context.parm_float(PARM0));
+        let style = float_to_int(self.vm.parm_float(PARM0));
         let value = usize::try_from(style)
             .ok()
             .and_then(|n| engine.lightstyles.get(n))
             .and_then(Option::clone)
             .unwrap_or_default();
-        for client in self.sim.messages.clients.iter_mut() {
+        for client in self.server.clients.iter_mut() {
             if client.is_active() || client.is_spawned() {
                 client.message.write_byte(SVC_LIGHTSTYLE);
                 client.message.write_byte(style);
@@ -281,21 +282,21 @@ impl SimCall<'_, '_, '_> {
     /// `ambientsound(pos, samp, vol, atten)`'s bytes, `PF_ambientsound` under protocol 19
     /// (H2-13.16): the sound's entry a short.
     pub(crate) fn hexen2_ambientsound(&mut self) {
-        let pos = self.context.parm_vector(PARM0);
-        let sample = self.string_text(self.context.parm_raw(PARM1));
-        let vol = self.context.parm_float(PARM2);
-        let atten = self.context.parm_float(PARM3);
+        let pos = self.vm.parm_vector(PARM0);
+        let sample = self.string_text(self.vm.parm_raw(PARM1));
+        let vol = self.vm.parm_float(PARM2);
+        let atten = self.vm.parm_float(PARM3);
         let name = String::from_utf8_lossy(&sample).into_owned();
         let Some(sound_num) = self
-            .sim
-            .mock
+            .server
+            .builtins
             .engine()
             .precache_index(Precache::Sound, &name)
             .and_then(|i| i32::try_from(i).ok())
         else {
             return;
         };
-        let signon = &mut self.sim.messages.signon;
+        let signon = &mut self.server.messages.signon;
         signon.write_byte(SVC_SPAWNSTATICSOUND);
         for c in pos {
             signon.write_coord(c);
@@ -313,7 +314,7 @@ impl SimCall<'_, '_, '_> {
     ///
     /// None: Hexen II's `SV_ModelIndex` is no error (H2-13.9).
     pub(crate) fn hexen2_static_bytes(&mut self) -> Result<Vec<u8>, RunError> {
-        let ent = self.edict_of(self.context.parm_raw(PARM0));
+        let ent = self.edict_of(self.vm.parm_raw(PARM0));
         let model = self.string_text(self.entity_raw(ent, "model"));
         let modelindex = self.model_index(&model)?;
         let byte = |call: &Self, name| float_to_int(call.float(ent, name));
@@ -321,7 +322,7 @@ impl SimCall<'_, '_, '_> {
             double_to_int(f64::from(call.float(ent, name)) * steps) & BYTE
         };
         let mut msg = self
-            .sim
+            .server
             .messages
             .message(super::H2_NET_MAXMESSAGE, Overflow::Fatal);
         msg.write_byte(SVC_SPAWNSTATIC);
@@ -356,11 +357,11 @@ impl SimCall<'_, '_, '_> {
     /// `SV_SendEffect: bad type` for a type `SV_ParseEffect` called bad.
     pub(crate) fn hexen2_start_effect(&mut self) -> Result<(), RunError> {
         let returned = self
-            .context
+            .vm
             .machine_view()
             .global(i32::from(PROGS_OFS_RETURN))
             .map_or(0.0, Slot::as_f32);
-        let effects = &self.sim.mock.engine().effects;
+        let effects = &self.server.builtins.engine().effects;
         let Some((slot, effect)) = effects
             .returned(returned)
             .and_then(|slot| effects.effect(slot).map(|effect| (slot, effect)))
@@ -373,8 +374,8 @@ impl SimCall<'_, '_, '_> {
     /// `endeffect(e, slot)`'s bytes, `PF_endeffect` (H2-13.17): `svc_end_effect` and the
     /// slot to the reliable datagram, once the mock has freed a taken slot.
     pub(crate) fn hexen2_end_effect(&mut self) {
-        let slot = float_to_int(self.context.parm_float(PARM1));
-        let reliable = &mut self.sim.messages.reliable_datagram;
+        let slot = float_to_int(self.vm.parm_float(PARM1));
+        let reliable = &mut self.server.messages.reliable_datagram;
         reliable.write_byte(SVC_END_EFFECT);
         reliable.write_byte(slot);
     }
@@ -387,7 +388,7 @@ impl SimCall<'_, '_, '_> {
     /// `SV_SendEffect: bad type` for a slot holding a type `SV_ParseEffect` called bad.
     pub(crate) fn hexen2_update_effects(&self) -> Result<Vec<u8>, RunError> {
         let mut bytes = Vec::new();
-        for (slot, effect) in self.sim.mock.engine().effects.held() {
+        for (slot, effect) in self.server.builtins.engine().effects.held() {
             let Some(params) = effect.params() else {
                 return Err(self.bad_effect());
             };
@@ -398,7 +399,7 @@ impl SimCall<'_, '_, '_> {
 
     /// `PR_RunError ("%s: bad type", __thisfunc__)` of `SV_SendEffect`.
     fn bad_effect(&self) -> RunError {
-        self.context.run_error(ErrorKind::Builtin {
+        self.vm.run_error(ErrorKind::Builtin {
             message: "SV_SendEffect: bad type".to_owned(),
         })
     }
@@ -411,19 +412,18 @@ impl SimCall<'_, '_, '_> {
         let Some(params) = effect.params() else {
             return Err(self.bad_effect());
         };
-        let cvars = &self.sim.mock.engine().cvars;
+        let cvars = &self.server.builtins.engine().cvars;
         let ce_scale = cvars.value("sv_ce_scale").unwrap_or(0.0);
         let max_size = cvars.value("sv_ce_max_size").unwrap_or(0.0);
         let bytes = self.hexen2_effect_bytes(slot, effect.kind(), params);
         let test = effect.test().filter(|_| ce_scale > 0.0);
         match test {
-            None => self.sim.messages.reliable_datagram.write_bytes(&bytes),
+            None => self.server.messages.reliable_datagram.write_bytes(&bytes),
             Some((origin, distance)) => {
                 let reach = distance * ce_scale;
                 let reach = reach * reach;
                 let active: Vec<ClientId> = self
-                    .sim
-                    .messages
+                    .server
                     .clients
                     .iter()
                     .filter(|(_, client)| client.is_active())
@@ -435,11 +435,11 @@ impl SimCall<'_, '_, '_> {
                     if dx * dx + dy * dy + dz * dz > reach {
                         continue;
                     }
-                    let Some(hexen2) = self.sim.messages.clients.get_mut(id).and_then(|slot| {
-                        match slot.lifecycle_mut() {
-                            Lifecycle::Hexen2(client) => Some(&mut **client),
-                            Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
-                        }
+                    let Some(hexen2) = self.server.clients.get_mut(id).and_then(|slot| match slot
+                        .lifecycle_mut()
+                    {
+                        Lifecycle::Hexen2(client) => Some(&mut **client),
+                        Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
                     }) else {
                         continue;
                     };
@@ -461,7 +461,7 @@ impl SimCall<'_, '_, '_> {
     /// `SV_SendEffect`'s bytes of `params` in slot `slot`, type `kind` (H2-13.17).
     fn hexen2_effect_bytes(&self, slot: EffectSlot, kind: u8, params: EffectParams) -> Vec<u8> {
         let mut msg = self
-            .sim
+            .server
             .messages
             .message(super::H2_NET_MAXMESSAGE, Overflow::Fatal);
         let msg = &mut msg;

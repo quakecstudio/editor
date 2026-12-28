@@ -11,9 +11,9 @@ use qc_vm::convert::float_to_int;
 use super::World;
 use super::save::known;
 use super::state::{RawState, State, read_globals, read_state, typed_value};
-use crate::builtins::FL_ONGROUND;
 use crate::messages::ServerCounts;
 use crate::offsets::{FieldOffset, GlobalOffset};
+use crate::server::FL_ONGROUND;
 
 /// A QuakeC value with its type (BRIDGE-5.1).
 #[derive(Clone, Debug, PartialEq)]
@@ -61,7 +61,7 @@ impl World {
     /// What the last server frame gave QuakeSpasm's developer statistics (VIEW-7.11).
     #[must_use]
     pub const fn server_counts(&self) -> &ServerCounts {
-        &self.builtins.messages.counts
+        &self.server.messages.counts
     }
 
     /// `sv.num_edicts`: every edict below it has been used on this map (EDICT-1.4).

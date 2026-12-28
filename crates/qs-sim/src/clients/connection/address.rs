@@ -10,7 +10,7 @@
 
 use core::fmt;
 
-use crate::host_commands::atoi;
+use crate::user_commands::atoi;
 
 /// The loopback address, `127.0.0.1`, which every local client and the server share.
 const LOOPBACK: [u8; 4] = [127, 0, 0, 1];

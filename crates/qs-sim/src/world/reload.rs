@@ -154,8 +154,8 @@ impl World {
         // What the migration wrote is no change of the game's.
         drop(machine.edicts_mut().take_events());
         self.machine = machine;
-        self.builtins.table = table;
-        self.builtins.profile.clear();
+        self.server.table = table;
+        self.server.profile.clear();
         self.set_debugger(None);
         Ok(migration)
     }

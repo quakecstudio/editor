@@ -14,8 +14,8 @@ use qc_progs::Progs;
 use super::{World, WorldError};
 use crate::clients::Lifecycle;
 use crate::clients::connection::NetAdr;
-use crate::host_commands::Words;
 use crate::protocol::quakeworld::A2A_PING;
+use crate::user_commands::Words;
 
 /// `MAX_MASTERS`, "max recipients for heartbeat packets".
 const MAX_MASTERS: usize = 8;
@@ -55,7 +55,7 @@ impl World {
     /// address, `none` or one that cannot be read printing `Setting nomaster mode.` and
     /// stopping, port 27000 for none, and each sent a ping; then a heartbeat is due.
     pub(super) fn setmaster_operator(&mut self, words: &Words) {
-        let masters = &mut self.builtins.quakeworld.masters;
+        let masters = &mut self.server.quakeworld.masters;
         masters.adr = Default::default();
         // id's `master_adr[i-1]` past the eighth writes past the array: not modelled, the
         // rest are not read (QW-23.2).
@@ -70,19 +70,19 @@ impl World {
             if adr.port() == 0 {
                 adr = adr.with_port(PORT_MASTER);
             }
-            if let Some(master) = self.builtins.quakeworld.masters.adr.get_mut(slot) {
+            if let Some(master) = self.server.quakeworld.masters.adr.get_mut(slot) {
                 *master = adr;
             }
             self.print(format!("Master server at {adr}\n"));
             self.print("Sending a ping.\n");
-            self.builtins.quakeworld.send_packet(adr, vec![A2A_PING, 0]);
+            self.server.quakeworld.send_packet(adr, vec![A2A_PING, 0]);
         }
-        self.builtins.quakeworld.masters.last_heartbeat = HEARTBEAT_AFTER_SETMASTER;
+        self.server.quakeworld.masters.last_heartbeat = HEARTBEAT_AFTER_SETMASTER;
     }
 
     /// `SV_Heartbeat_f` (QW-23.2): a heartbeat due at the next frame.
     pub(super) fn heartbeat_operator(&mut self) {
-        self.builtins.quakeworld.masters.last_heartbeat = HEARTBEAT_NOW;
+        self.server.quakeworld.masters.last_heartbeat = HEARTBEAT_NOW;
     }
 
     /// `Master_Heartbeat` (QW-23.2), at the end of each frame: once five minutes have passed
@@ -93,8 +93,8 @@ impl World {
     ///
     /// `SZ_GetSpace`'s fatal error, from a print redirected.
     pub(super) fn master_heartbeat(&mut self, progs: &Progs<'_>) -> Result<(), WorldError> {
-        let realtime = self.builtins.quakeworld.realtime;
-        let masters = &mut self.builtins.quakeworld.masters;
+        let realtime = self.server.quakeworld.realtime;
+        let masters = &mut self.server.quakeworld.masters;
         if realtime - masters.last_heartbeat < HEARTBEAT_SECONDS {
             return Ok(());
         }
@@ -103,8 +103,7 @@ impl World {
             .maxplayers()
             .ids()
             .filter(|&id| {
-                self.builtins
-                    .messages
+                self.server
                     .clients
                     .get(id)
                     .and_then(|slot| match slot.lifecycle() {
@@ -114,7 +113,7 @@ impl World {
                     .is_some_and(|state| state.connection.is_active())
             })
             .count();
-        let masters = &mut self.builtins.quakeworld.masters;
+        let masters = &mut self.server.quakeworld.masters;
         masters.heartbeat_sequence = masters.heartbeat_sequence.wrapping_add(1);
         let text = format!(
             "{}\n{}\n{active}\n",
@@ -136,10 +135,10 @@ impl World {
 
     /// `data` sent to each master, `"Sending heartbeat to %s\n"` printed for each.
     fn send_to_masters(&mut self, progs: &Progs<'_>, data: &[u8]) -> Result<(), WorldError> {
-        let named: Vec<NetAdr> = self.builtins.quakeworld.masters.named().collect();
+        let named: Vec<NetAdr> = self.server.quakeworld.masters.named().collect();
         for adr in named {
             self.con_printf(progs, format!("Sending heartbeat to {adr}\n").as_bytes())?;
-            self.builtins.quakeworld.send_packet(adr, data.to_vec());
+            self.server.quakeworld.send_packet(adr, data.to_vec());
         }
         Ok(())
     }

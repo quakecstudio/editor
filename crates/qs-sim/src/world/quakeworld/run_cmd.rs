@@ -16,13 +16,13 @@ use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 use qs_units::{Axis, Bounds, Vec3};
 
-use crate::builtins::{FL_ONGROUND, SimCall};
-use crate::client::UserCmd;
 use crate::clients::{ClientId, Lifecycle, Role};
 use crate::collision::{CollisionError, Host, Solid};
+use crate::player::UserCmd;
 use crate::pmove::{
     Life, MAX_PHYSENTS, MoveCmd, MoveVars, PLAYER_MINS, PhysEnt, PlayerMove, PmoveGlobals, Shape,
 };
+use crate::server::{FL_ONGROUND, ServerCall};
 
 use super::move_message::ClientMove;
 
@@ -95,7 +95,7 @@ impl MoveCmd {
     }
 }
 
-impl SimCall<'_, '_, '_> {
+impl ServerCall<'_, '_, '_> {
     /// `SV_ExecuteClientMessage`'s `clc_move` (QW-11.1): for a spawned client, unless the
     /// server is paused, `SV_PreRunCmd`, then for fewer than 20 packets lost before this one,
     /// `lastcmd` for each lost past two and the oldest and older of `cmds` for the two lost
@@ -106,7 +106,7 @@ impl SimCall<'_, '_, '_> {
         cmds: [MoveCmd; 3],
         net_drop: u32,
     ) -> Result<(), RunError> {
-        let Some(slot) = self.sim.messages.clients.get(id) else {
+        let Some(slot) = self.server.clients.get(id) else {
             return Ok(());
         };
         let Some(state) = (match slot.lifecycle() {
@@ -115,7 +115,7 @@ impl SimCall<'_, '_, '_> {
         }) else {
             return Ok(());
         };
-        if !state.connection.is_spawned() || self.sim.paused {
+        if !state.connection.is_spawned() || self.server.paused {
             return Ok(());
         }
         let role = state.role;
@@ -152,7 +152,7 @@ impl SimCall<'_, '_, '_> {
         read: ClientMove,
     ) -> Result<(), RunError> {
         let mut text = b"Failed command checksum for ".to_vec();
-        if let Some(slot) = self.sim.messages.clients.get(id) {
+        if let Some(slot) = self.server.clients.get(id) {
             text.extend_from_slice(&slot.name);
         }
         let numbers = format!("({sequence}) ({} != {})\n", read.checksum, read.calculated);
@@ -217,7 +217,7 @@ impl SimCall<'_, '_, '_> {
             self.run_think(player, frametime)?;
         }
         let result = self.player_move(id, role, cmd)?;
-        self.sim.quakeworld.pmove = result.pmove;
+        self.server.quakeworld.pmove = result.pmove;
         self.apply_move(id, role, &result, touched)
     }
 
@@ -227,8 +227,7 @@ impl SimCall<'_, '_, '_> {
     fn player_move(&self, id: ClientId, role: Role, cmd: MoveCmd) -> Result<Moved, RunError> {
         let player = id.edict();
         let (oldbuttons, entgravity, maxspeed) = self
-            .sim
-            .messages
+            .server
             .clients
             .get(id)
             .and_then(|slot| match slot.lifecycle() {
@@ -236,12 +235,12 @@ impl SimCall<'_, '_, '_> {
                 Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
             })
             .map_or_default(|state| (state.oldbuttons, state.entgravity, state.maxspeed));
-        let collision = &self.sim.collision;
+        let collision = &self.server.collision;
         let world = collision
             .model(1.0)
             .copied()
             .ok_or_else(|| self.error(CollisionError::PushWithoutBsp))?;
-        let mut pm = PlayerMove::new(collision, world, &self.sim.quakeworld.pmove);
+        let mut pm = PlayerMove::new(collision, world, &self.server.quakeworld.pmove);
         let (origin, mins) = (self.vector(player, "origin"), self.vector(player, "mins"));
         pm.origin = origin + (mins - PLAYER_MINS);
         pm.velocity = self.vector(player, "velocity");
@@ -258,7 +257,7 @@ impl SimCall<'_, '_, '_> {
         pm.vars = MoveVars {
             entgravity,
             maxspeed,
-            ..self.sim.quakeworld.movevars
+            ..self.server.quakeworld.movevars
         };
         let reach = Bounds::new(
             pm.origin.map(|o| o - PMOVE_REACH),
@@ -267,7 +266,7 @@ impl SimCall<'_, '_, '_> {
         self.add_links_to_pmove(0, player, reach, &mut pm.physents)
             .map_err(|e| self.error(e))?;
         pm.player_move().map_err(|e| self.error(e))?;
-        let pmove = self.sim.quakeworld.pmove.after(&pm);
+        let pmove = self.server.quakeworld.pmove.after(&pm);
         Ok(Moved {
             pmove,
             origin: pm.origin,
@@ -298,7 +297,7 @@ impl SimCall<'_, '_, '_> {
         physents: &mut Vec<PhysEnt>,
     ) -> Result<(), CollisionError> {
         let (mins, maxs) = (bounds.mins(), bounds.maxs());
-        let area = self.sim.collision.area();
+        let area = self.server.collision.area();
         for &check in area.listed(node, false) {
             let Some(body) = self.body(check) else {
                 continue;
@@ -321,9 +320,9 @@ impl SimCall<'_, '_, '_> {
                 return Ok(());
             }
             let shape = if body.solid == Solid::Bsp {
-                match self.sim.collision.model(body.modelindex) {
+                match self.server.collision.model(body.modelindex) {
                     Some(&model) => Shape::Brush(model),
-                    None => self.sim.quakeworld.pmove.next_box(physents),
+                    None => self.server.quakeworld.pmove.next_box(physents),
                 }
             } else {
                 Shape::Box(body.bounds)
@@ -358,8 +357,7 @@ impl SimCall<'_, '_, '_> {
     ) -> Result<(), RunError> {
         let player = id.edict();
         if let Some(state) =
-            self.sim
-                .messages
+            self.server
                 .clients
                 .get_mut(id)
                 .and_then(|slot| match slot.lifecycle_mut() {
@@ -387,7 +385,7 @@ impl SimCall<'_, '_, '_> {
             return Ok(());
         }
         // "link into place and touch triggers"
-        self.link(player, true)?;
+        self.link_and_touch(player)?;
         // "touch other objects"
         for &n in &moved.touched {
             let touch = self.function(n, "touch");

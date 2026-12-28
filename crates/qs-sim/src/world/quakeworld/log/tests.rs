@@ -18,7 +18,6 @@ use super::super::tests::{
 use super::super::{FileRefused, Files, MemoryFiles, ServerFiles};
 use super::{MAX_DATAGRAM, ServerLog, Space};
 use crate::World;
-use crate::builtins::SimCall;
 use crate::world::LoadOptions;
 
 /// The progs' `frag`, `logfrag (self, other)`.
@@ -57,7 +56,7 @@ fn printed(world: &mut World) -> Vec<String> {
 
 /// The progs' `frag` of edicts `killer` and `killed`.
 fn frag(world: &mut World, progs: &Progs<'_>, killer: usize, killed: usize) {
-    let mut call = SimCall::frame(&mut world.machine, progs, &mut world.builtins);
+    let mut call = world.call(progs);
     let killer = call.value_of(killer);
     let killed = call.value_of(killed);
     call.set_global("self", Slot::from_i32(killer));
@@ -91,7 +90,7 @@ fn logfrag_writes_both_names_to_the_buffer_and_the_file() {
         ["Logging frags to /qw/frag_0.log."]
     );
     frag(&mut world, &progs, 2, 1);
-    let log = &world.builtins.quakeworld.log;
+    let log = &world.server.quakeworld.log;
     assert_eq!(buffer(log, 1), b"\\a\\b%%c\\\n\\b%%c\\a\\\n\0");
     assert_eq!(buffer(log, 0), b"");
     assert_eq!(files.file("/qw/frag_0.log").unwrap(), b"\\b%c\\a\\\n");
@@ -106,9 +105,9 @@ fn logfrag_needs_two_client_edicts() {
     let mut world = world_with(&progs, Rc::new(MemoryFiles::default()), "b");
     frag(&mut world, &progs, 0, 1);
     frag(&mut world, &progs, 1, 0);
-    assert_eq!(world.builtins.quakeworld.log.cursize, [0, 0]);
+    assert_eq!(world.server.quakeworld.log.cursize, [0, 0]);
     frag(&mut world, &progs, 1, 3);
-    assert_eq!(buffer(&world.builtins.quakeworld.log, 1), b"\\a\\\\\n\0");
+    assert_eq!(buffer(&world.server.quakeworld.log, 1), b"\\a\\\\\n\0");
 }
 
 // spec QW-20.2: a frag that does not fit prints `SZ_GetSpace: overflow` and clears the
@@ -122,11 +121,11 @@ fn a_full_buffer_is_cleared_and_loses_the_first_byte() {
     for _ in 0..241 {
         frag(&mut world, &progs, 1, 2);
     }
-    assert_eq!(world.builtins.quakeworld.log.cursize[1], MAX_DATAGRAM - 3);
+    assert_eq!(world.server.quakeworld.log.cursize[1], MAX_DATAGRAM - 3);
     assert!(printed(&mut world).is_empty());
     frag(&mut world, &progs, 1, 2);
     assert_eq!(printed(&mut world), ["SZ_GetSpace: overflow"]);
-    let log = &world.builtins.quakeworld.log;
+    let log = &world.server.quakeworld.log;
     assert_eq!(buffer(log, 1), b"a\\b\\\n\0");
     // Its first byte went to buffer 0's last.
     assert_eq!(log.bufs[MAX_DATAGRAM - 1], b'\\');
@@ -186,8 +185,8 @@ fn the_frame_prints_the_new_sequence() {
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = world_with(&progs, Rc::new(MemoryFiles::default()), "b");
     frag(&mut world, &progs, 1, 2);
-    world.builtins.quakeworld.log.logtime = world.builtins.quakeworld.realtime - 600.5;
-    world.builtins.paused = true;
+    world.server.quakeworld.log.logtime = world.server.quakeworld.realtime - 600.5;
+    world.server.paused = true;
     world.frame(&progs, TIC).unwrap();
     assert_eq!(printed(&mut world), ["beginning fraglog sequence 2"]);
 }
@@ -218,7 +217,7 @@ fn fraglogfile_takes_the_first_free_file() {
         run(&mut world, &progs, "fraglogfile"),
         ["Can't open any logfiles."]
     );
-    assert_eq!(world.builtins.quakeworld.log.fraglogfile, None);
+    assert_eq!(world.server.quakeworld.log.fraglogfile, None);
 }
 
 /// Files that cannot be created.
@@ -254,7 +253,7 @@ fn files_that_cannot_be_created_are_refused() {
         run(&mut world, &progs, "logfile"),
         ["Logging text to /qw/qconsole.log.", "failed."]
     );
-    assert_eq!(world.builtins.quakeworld.log.logfile, None);
+    assert_eq!(world.server.quakeworld.log.logfile, None);
 }
 
 // spec QW-20.5: `logfile` names the log before opening it, then every console print not
@@ -274,9 +273,7 @@ fn logfile_writes_the_console_prints() {
         run(&mut world, &progs, "fraglogfile"),
         ["Logging frags to /qw/frag_0.log."]
     );
-    SimCall::frame(&mut world.machine, &progs, &mut world.builtins)
-        .con_printf(b"said\n")
-        .unwrap();
+    world.call(&progs).con_printf(b"said\n").unwrap();
     assert_eq!(
         run(&mut world, &progs, "logfile"),
         ["said", "File logging off."]

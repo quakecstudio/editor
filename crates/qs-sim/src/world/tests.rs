@@ -25,10 +25,9 @@ use qs_bsp::{Bsp, BspLoader, ClipNode};
 
 use super::{LoadOptions, World, WorldError};
 use crate::UserCmd;
-use crate::builtins;
-use crate::builtins::SimCall;
 use crate::collision::CONTENTS_WATER;
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec, bsp, node, plane};
+use crate::server::{self, ServerCall};
 use qc_edict::system::SystemDefs;
 use qs_vfs::Hexen2Edition;
 
@@ -334,7 +333,7 @@ pub(crate) fn running_from(
 
 /// Quake's slot of system field `name`, where these tests' progs keep it.
 pub(crate) fn field_slot(name: &str) -> usize {
-    builtins::field_slot(SystemDefs::QUAKE, name).unwrap()
+    server::field_slot(SystemDefs::QUAKE, name).unwrap()
 }
 
 pub(crate) fn world(source: &str, entities: &str) -> World {
@@ -352,18 +351,14 @@ impl World {
     pub(crate) fn with_call<T>(
         &mut self,
         progs: &Progs<'_>,
-        body: impl FnOnce(&mut SimCall<'_, '_, '_>) -> T,
+        body: impl FnOnce(&mut ServerCall<'_, '_, '_>) -> T,
     ) -> T {
-        body(&mut SimCall::frame(
-            &mut self.machine,
-            progs,
-            &mut self.builtins,
-        ))
+        body(&mut self.call(progs))
     }
 
     /// The slot of system field `name` in this world's progs, Quake's or Hexen II's.
     fn slot(&self, name: &str) -> usize {
-        builtins::field_slot(self.machine.edicts().layout().system_defs(), name).unwrap()
+        server::field_slot(self.machine.edicts().layout().system_defs(), name).unwrap()
     }
 
     pub(crate) fn set_float_field(&mut self, n: usize, name: &str, value: f32) {
@@ -395,7 +390,7 @@ impl World {
     }
 
     fn linked(&self, n: usize) -> bool {
-        self.builtins.collision.area().link_of(n).is_some()
+        self.server.collision.area().link_of(n).is_some()
     }
 }
 
@@ -1892,7 +1887,7 @@ fn the_command_sets_the_view_and_buttons() {
 // in QuakeWorld, read back signed
 #[test]
 fn a_moves_angle_arrives_as_each_game_carries_it() {
-    use crate::client::move_angle;
+    use crate::player::move_angle;
     use qc_progs::Game;
     assert_eq!(move_angle(Game::Quake, -6.6), -5.625);
     assert_eq!(move_angle(Game::Quake, 6.6), 5.625);
@@ -2883,9 +2878,14 @@ fn a_level_change_carries_the_spawn_parms_and_serverflags() {
 fn only_a_changelevel_with_one_argument_names_a_level() {
     let mut run = player(&ledge(), "", "", "");
     let mut take = |buffer: &[u8]| {
-        run.world.builtins.mock.engine_mut().command_buffer = buffer.to_vec();
+        run.world.server.builtins.engine_mut().command_buffer = buffer.to_vec();
         run.world.execute_console(&Progs::read(&run.progs).unwrap());
-        run.world.builtins.mock.engine_mut().command_buffer.clear();
+        run.world
+            .server
+            .builtins
+            .engine_mut()
+            .command_buffer
+            .clear();
         match run.world.take_host_command() {
             Some(super::HostCommand::Changelevel { map, .. }) => Some(map),
             _ => None,
@@ -2928,7 +2928,7 @@ fn only_a_changelevel_with_one_argument_names_a_level() {
         Some("e1m4")
     );
     assert!(
-        run.world.builtins.mock.engine().command_buffer.is_empty(),
+        run.world.server.builtins.engine().command_buffer.is_empty(),
         "the buffer is emptied"
     );
 }
@@ -2954,14 +2954,14 @@ fn an_inactive_client_keeps_its_parms_across_a_level_change() {
 // quotes, each into its words as COM_Parse reads them; an empty command is skipped
 #[test]
 fn console_text_splits_into_commands_and_words() {
-    let words = super::command_words(b"map e1m1; god\n\n  ;say \"a;b\" c");
+    let words = crate::command_words(b"map e1m1; god\n\n  ;say \"a;b\" c");
     let expected: Vec<Vec<Vec<u8>>> = vec![
         vec![b"map".to_vec(), b"e1m1".to_vec()],
         vec![b"god".to_vec()],
         vec![b"say".to_vec(), b"a;b".to_vec(), b"c".to_vec()],
     ];
     assert_eq!(words, expected);
-    assert!(super::command_words(b"").is_empty());
+    assert!(crate::command_words(b"").is_empty());
 }
 
 // spec FS-4.5: the progs read `registered` as 1 in the full game and 0 in the shareware
@@ -3031,9 +3031,14 @@ fn the_progs_read_the_hexen2_edition() {
 fn restart_asks_for_this_level_again() {
     let mut run = player(&ledge(), "", "", "");
     let mut take = |buffer: &[u8]| {
-        run.world.builtins.mock.engine_mut().command_buffer = buffer.to_vec();
+        run.world.server.builtins.engine_mut().command_buffer = buffer.to_vec();
         run.world.execute_console(&Progs::read(&run.progs).unwrap());
-        run.world.builtins.mock.engine_mut().command_buffer.clear();
+        run.world
+            .server
+            .builtins
+            .engine_mut()
+            .command_buffer
+            .clear();
         run.world.take_host_command()
     };
     assert_eq!(

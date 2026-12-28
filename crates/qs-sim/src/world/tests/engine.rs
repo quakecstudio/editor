@@ -249,11 +249,7 @@ fn an_infinite_velocity_is_zeroed_then_bounded() {
     let mut run = run_on(&MapSpec::default(), source, &fast);
     let check = |run: &mut Running, edict: usize| {
         let progs = Progs::read(&run.progs).unwrap();
-        let mut call = crate::builtins::SimCall::frame(
-            &mut run.world.machine,
-            &progs,
-            &mut run.world.builtins,
-        );
+        let mut call = run.world.call(&progs);
         call.check_velocity(edict);
     };
     check(&mut run, 2);

@@ -8413,3 +8413,39 @@ groups:
     verify:
     - cargo nextest run -p qs-bots -p qs-game -p qs-tests -p qs-workbench
     - cargo xtask ci
+  - key: L-274
+    title: Make qs-sim readable to a newcomer
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:chore
+    size: M
+    reqs:
+    - CONV-17
+    - ENG-18
+    summary: |
+      Justin, 2026-12-28: "do qs-sim next". It is the third of the four crates that Justin wants "to actually make sense to someone trying to understand the code", after qs-game (L-272) and qs-bots (L-273).
+
+      What was checked on `main` at b8731f268, and how:
+
+      - `world.rs` has 2,479 lines and loads a level, lets players in, changes levels, runs commands and draws. Its `prepare` alone is about 330 lines. `messages.rs` has 2,310 lines (`wc -l`).
+      - The server's own state is a type called `SimBuiltins`, and the code that runs in it is on a type called `SimCall`. id calls the first `server_t`.
+      - `client.rs` moves a player, `movement.rs` moves a monster, `motion.rs` holds a player's sizes, and `host_commands.rs` holds the commands that a player sends.
+      - The README lists spec numbers and never says how a frame runs.
+      - The server repeats itself. 21 games of Quake, Hexen II and QuakeWorld over three levels each were played twice with the same code, and every packet, sound, edict and saved game was the same. So they prove that a change of structure changes nothing in the game.
+
+      What the server does does not change. The spec codes in the comments stay. The functions that follow id's C line by line stay whole, so that they can be read beside it.
+    depends:
+    - L-273
+    deliverable:
+    - 'crates/qs-sim/src/server.rs and server/call.rs: what the server holds, and how its code reaches the QuakeC program'
+    - 'crates/qs-sim/src/world.rs and world/: one level being played, a file for each thing that is done with it'
+    - 'crates/qs-sim/src/messages.rs and messages/: what each player is sent, a file for each kind'
+    - 'crates/qs-sim/src/player.rs, monster_move.rs and user_commands.rs: files named for what they do'
+    - 'crates/qs-sim/README.md: what the crate is, its parts, one frame from start to end, and where to add things'
+    acceptance:
+    - 'The 63 played levels are the same as before in every packet, sound, edict and saved game, recorded in the PR'
+    - 'No test''s expectations change'
+    verify:
+    - cargo nextest run -p qs-sim -p qs-bots -p qs-game -p qs-tests
+    - cargo xtask ci

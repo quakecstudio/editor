@@ -15,9 +15,10 @@
 use qc_vm::RunError;
 
 use super::{Files, World};
-use crate::builtins::{PARM0, PARM1, SimCall};
+use crate::builtins::{PARM0, PARM1};
 use crate::clients::ClientId;
 use crate::protocol::quakeworld::{A2A_NACK, MAX_CLIENTS};
+use crate::server::ServerCall;
 
 /// `MAX_DATAGRAM`, the size of each of `svs.log_buf`'s two buffers.
 const MAX_DATAGRAM: usize = 1450;
@@ -195,7 +196,7 @@ fn fprintf_format(text: &[u8]) -> Vec<u8> {
     out
 }
 
-impl SimCall<'_, '_, '_> {
+impl ServerCall<'_, '_, '_> {
     /// `PF_logfrag` (QW-20.1): for two client edicts, `\killer\killed\` and a new line added
     /// to the frag log's buffer and its file, if open; nothing for any other edict.
     ///
@@ -203,15 +204,15 @@ impl SimCall<'_, '_, '_> {
     ///
     /// `G_EDICT`'s, for a parameter that is not an edict.
     pub(crate) fn logfrag(&mut self) -> Result<(), RunError> {
-        let e1 = self.context.parm_edict(PARM0)?;
-        let e2 = self.context.parm_edict(PARM1)?;
+        let e1 = self.vm.parm_edict(PARM0)?;
+        let e2 = self.vm.parm_edict(PARM1)?;
         let clients = 1..=MAX_CLIENTS;
         if !clients.contains(&e1) || !clients.contains(&e2) {
             return Ok(());
         }
         let name = |e| {
             ClientId::of_edict(e)
-                .and_then(|id| self.sim.messages.clients.get(id))
+                .and_then(|id| self.server.clients.get(id))
                 .map_or_default(|slot| slot.name.clone())
         };
         let mut s = b"\\".to_vec();
@@ -219,15 +220,15 @@ impl SimCall<'_, '_, '_> {
         s.push(b'\\');
         s.extend(name(e2));
         s.extend_from_slice(b"\\\n");
-        let qw = &mut self.sim.quakeworld;
+        let qw = &mut self.server.quakeworld;
         if qw.log.sz_print(&s) == Space::Overflowed {
             // "`Sys_Printf ("SZ_GetSpace: overflow\n"); // because Con_Printf may be
             // redirected`"
-            self.sim
+            self.server
                 .console_out
                 .extend_from_slice(b"SZ_GetSpace: overflow\n");
         }
-        let qw = &self.sim.quakeworld;
+        let qw = &self.server.quakeworld;
         if let Some(path) = &qw.log.fraglogfile {
             qw.files.0.append(path, &fprintf_format(&s));
         }
@@ -238,8 +239,8 @@ impl SimCall<'_, '_, '_> {
 impl World {
     /// `SV_CheckLog ();` in `SV_Frame` (QW-20.3), with its print.
     pub(super) fn check_log(&mut self) {
-        let realtime = self.builtins.quakeworld.realtime;
-        if let Some(sequence) = self.builtins.quakeworld.log.check(realtime) {
+        let realtime = self.server.quakeworld.realtime;
+        if let Some(sequence) = self.server.quakeworld.log.check(realtime) {
             self.print(format!("beginning fraglog sequence {sequence}\n"));
         }
     }
@@ -247,16 +248,16 @@ impl World {
     /// `SV_Logfile_f` (QW-20.5): `qconsole.log` closed, or created under `com_gamedir` and
     /// every console print written to it.
     pub(super) fn logfile_operator(&mut self) {
-        if self.builtins.quakeworld.log.logfile.is_some() {
+        if self.server.quakeworld.log.logfile.is_some() {
             // Printed before `fclose`, so the log's last line.
             self.print("File logging off.\n");
-            self.builtins.quakeworld.log.logfile = None;
+            self.server.quakeworld.log.logfile = None;
             return;
         }
-        let name = format!("{}/qconsole.log", self.builtins.quakeworld.gamedir.path());
+        let name = format!("{}/qconsole.log", self.server.quakeworld.gamedir.path());
         self.print(format!("Logging text to {name}.\n"));
-        if self.builtins.quakeworld.files.0.create(&name).is_ok() {
-            self.builtins.quakeworld.log.logfile = Some(name);
+        if self.server.quakeworld.files.0.create(&name).is_ok() {
+            self.server.quakeworld.log.logfile = Some(name);
         } else {
             self.print("failed.\n");
         }
@@ -266,12 +267,12 @@ impl World {
     /// to `frag_999.log` under `com_gamedir` that is not there created and every frag
     /// written to it.
     pub(super) fn fraglogfile_operator(&mut self) {
-        if self.builtins.quakeworld.log.fraglogfile.take().is_some() {
+        if self.server.quakeworld.log.fraglogfile.take().is_some() {
             self.print("Frag file logging off.\n");
             return;
         }
-        let gamedir = self.builtins.quakeworld.gamedir.path();
-        let files = &self.builtins.quakeworld.files.0;
+        let gamedir = self.server.quakeworld.gamedir.path();
+        let files = &self.server.quakeworld.files.0;
         let name = (0..FRAG_FILES)
             .map(|i| format!("{gamedir}/frag_{i}.log"))
             .find(|name| !files.exists(name))
@@ -281,7 +282,7 @@ impl World {
             return;
         };
         self.print(format!("Logging frags to {name}.\n"));
-        self.builtins.quakeworld.log.fraglogfile = Some(name);
+        self.server.quakeworld.log.fraglogfile = Some(name);
     }
 }
 

@@ -522,7 +522,7 @@ fn hexen2_baselines_carry_the_look() {
         vec![("maps/b_box.bsp".to_owned(), bytes)],
     );
     run.connect();
-    let signon = run.world.builtins.messages.signon.bytes().to_vec();
+    let signon = run.world.server.messages.signon.bytes().to_vec();
     let thing = signon
         .windows(3)
         .position(|w| w == [22, 32, 0])
@@ -1220,7 +1220,7 @@ fn hexen2_clients_and_bots_join_with_their_classes() {
     let classes: Vec<(f32, f32)> = (0..4)
         .map(|slot| {
             let id = crate::ClientId::new(slot).unwrap();
-            let held = run.world.builtins.messages.clients.get(id).unwrap();
+            let held = run.world.server.clients.get(id).unwrap();
             let held = held.hexen2().unwrap().playerclass;
             (held, run.world.float(id.edict(), "frags"))
         })
@@ -1251,7 +1251,7 @@ fn hexen2_setclass_tells_the_clients_slot() {
     let mut run = hexen2_with(&hexen2_ledge(), source, "", Vec::new(), options);
     run.connect();
     let first = crate::ClientId::FIRST;
-    let slot = run.world.builtins.messages.clients.get(first).unwrap();
+    let slot = run.world.server.clients.get(first).unwrap();
     assert_eq!(slot.hexen2().unwrap().playerclass, 3.0);
     assert_eq!(run.world.float(P, "playerclass"), 3.0);
     assert_eq!(

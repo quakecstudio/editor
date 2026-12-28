@@ -23,8 +23,8 @@ use qs_vfs::MissionPack;
 
 use super::save::{MAX_LIGHTSTYLES, SAVEGAME_VERSION, SaveError, next_block};
 use super::{SpawnWatch, Spawner, World};
-use crate::builtins::SimCall;
 use crate::clients::{ClientId, NUM_SPAWN_PARMS};
+use crate::server::ServerCall;
 use crate::spawn::{ParseRules, Parser, Token};
 
 /// `FL_ARCHIVE_OVERRIDE` (`server.h`): an edict `SaveGamestate` does not write.
@@ -342,7 +342,7 @@ impl World {
                 let mut comment = self.hexen2_comment(progs, stamp);
                 comment.push(b'\n');
                 out.extend_from_slice(&comment);
-                let skill = self.builtins.mock.engine().cvars.value("skill");
+                let skill = self.server.builtins.engine().cvars.value("skill");
                 for line in [
                     format_f(f64::from(skill.unwrap_or(0.0))),
                     self.map.clone(),
@@ -355,7 +355,7 @@ impl World {
                     out.extend_from_slice(self.light_style(style).unwrap_or("m").as_bytes());
                     out.push(b'\n');
                 }
-                let effects = self.builtins.mock.engine().effects.save();
+                let effects = self.server.builtins.engine().effects.save();
                 out.extend_from_slice(effects.map_err(SaveError::Effects)?.as_bytes());
                 out.extend_from_slice(b"-1\n");
                 self.write_globals(progs, &mut out)?;
@@ -373,8 +373,8 @@ impl World {
             let write = match scope {
                 GamestateScope::Level(_) => true,
                 GamestateScope::Clients => {
-                    let active = ClientId::new(client)
-                        .is_some_and(|id| self.builtins.messages.clients.is_active(id));
+                    let active =
+                        ClientId::new(client).is_some_and(|id| self.server.clients.is_active(id));
                     client = client.saturating_add(1);
                     active
                 }
@@ -410,7 +410,7 @@ impl World {
                 _ => return Err(SaveError::Unreadable),
             }
         }
-        let engine = self.builtins.mock.engine_mut();
+        let engine = self.server.builtins.engine_mut();
         for (slot, style) in engine.lightstyles.iter_mut().zip(&styles) {
             *slot = Some(String::from_utf8_lossy(style).into_owned());
         }
@@ -419,13 +419,13 @@ impl World {
         let time = f64::from(state.time);
         match mode {
             RestoreMode::Changelevel => {
-                self.builtins.mock.engine_mut().clock = time;
-                self.builtins.paused = true;
+                self.server.builtins.engine_mut().clock = time;
+                self.server.paused = true;
                 self.restore_serverflags();
             }
-            RestoreMode::Loadgame => self.builtins.mock.engine_mut().clock = time,
+            RestoreMode::Loadgame => self.server.builtins.engine_mut().clock = time,
             RestoreMode::Restart => {
-                self.builtins.mock.engine_mut().clock = time;
+                self.server.builtins.engine_mut().clock = time;
                 self.restore_serverflags();
             }
             RestoreMode::Clients => {}
@@ -460,7 +460,7 @@ impl World {
     /// [`SaveError`] for a client [`World::save_gamestate`] cannot write.
     pub fn save_leaving_clients(&mut self, progs: &Progs<'_>) -> Result<(), SaveError> {
         match self.game() {
-            Game::Hexen2 if self.builtins.mock.engine().changelevel_issued => {}
+            Game::Hexen2 if self.server.builtins.engine().changelevel_issued => {}
             Game::Hexen2 | Game::Quake | Game::QuakeWorld => return Ok(()),
         }
         let text = self.save_gamestate(progs, GamestateScope::Clients)?;
@@ -521,14 +521,14 @@ impl World {
             .map_err(|error| SaveError::Run(error.to_string()))?;
         self.carried = Some(kept);
         let class = self.field(ClientId::FIRST.edict(), "playerclass");
-        self.builtins
-            .mock
+        self.server
+            .builtins
             .engine_mut()
             .cvars
             .set("_cl_playerclass", &format_f(f64::from(class.as_f32())));
         self.set_global("cl_playerclass", class);
-        self.builtins.paused = true;
-        self.builtins.loaded = true;
+        self.server.paused = true;
+        self.server.loaded = true;
         self.arriving = None;
         Ok(())
     }
@@ -557,12 +557,11 @@ impl World {
         info.extend_from_slice(&self.hexen2_comment(progs, stamp));
         info.push(b'\n');
         let parms = self
-            .builtins
-            .messages
+            .server
             .clients
             .get(ClientId::FIRST)
             .map_or([Slot::ZERO; NUM_SPAWN_PARMS], |slot| slot.spawn_parms);
-        let cvars = &self.builtins.mock.engine().cvars;
+        let cvars = &self.server.builtins.engine().cvars;
         let setting = |name: &str| format_f(f64::from(cvars.value(name).unwrap_or(0.0)));
         let mut lines: Vec<String> = parms
             .iter()
@@ -573,7 +572,7 @@ impl World {
         lines.push(format_f(self.time()));
         lines.push(self.maxplayers().get().to_string());
         lines.extend(LOADED_SETTINGS.iter().map(|name| setting(name)));
-        let masks = self.builtins.mock.engine().objectives.masks();
+        let masks = self.server.builtins.engine().objectives.masks();
         lines.extend(masks.iter().map(u32::to_string));
         for line in lines {
             info.extend_from_slice(line.as_bytes());
@@ -606,15 +605,14 @@ impl World {
         read_version(&mut scan)?;
         self.read_edicts(progs, scan.rest(), RestoreMode::Clients, Some(id.edict()))?;
         let slot = self
-            .builtins
-            .messages
+            .server
             .clients
             .get(id)
             .filter(|slot| slot.is_active())
             .map(|slot| (slot.name.clone(), slot.colors, slot.spawn_parms));
         if let Some((name, colors, parms)) = slot {
             let name = self.make_string(name);
-            let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+            let mut call = self.call(progs);
             call.hexen2_reenter(id, name, colors, parms, arriving.time_diff)
                 .map_err(|error| SaveError::Run(error.to_string()))?;
         }
@@ -635,7 +633,7 @@ impl World {
     /// `Host_SavegameComment` (H2-16.2): the level's name, at most 20 bytes, its line ends
     /// made spaces, `stamp` from 21, in 39 characters, every space an `_`.
     fn hexen2_comment(&mut self, progs: &Progs<'_>, stamp: &SaveStamp) -> Vec<u8> {
-        let name = SimCall::frame(&mut self.machine, progs, &mut self.builtins).hexen2_level_name();
+        let name = self.call(progs).hexen2_level_name();
         let mut text = vec![b' '; COMMENT_LENGTH];
         for (at, byte) in text.iter_mut().zip(name.iter().take(COMMENT_NAME)) {
             *at = if *byte == b'\n' || *byte == b'\r' {
@@ -746,8 +744,8 @@ impl World {
         let model = (modelindex != 0.0 && model.as_i32() != 0)
             .then(|| self.string_value(progs, model))
             .flatten();
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
-        call.link(n, false)
+        let mut call = self.call(progs);
+        call.link(n)
             .map_err(|error| SaveError::Link(error.to_string()))?;
         if let Some(model) = model {
             let index = call
@@ -759,7 +757,7 @@ impl World {
     }
 }
 
-impl SimCall<'_, '_, '_> {
+impl ServerCall<'_, '_, '_> {
     /// `RestoreClients`' call for client `id` (H2-16.5): `team` from `colors`, `netname` the
     /// string `name`, `playerclass` the slot's, `parm1` to `parm16`, `time`, `self`, `PARM0`
     /// `time_diff` as a float, then `ClientReEnter`.
@@ -781,7 +779,7 @@ impl SimCall<'_, '_, '_> {
         self.set_global("self", Slot::from_i32(value));
         let parm0 = i32::from(PROGS_OFS_PARM0);
         if self
-            .context
+            .vm
             .machine()
             .set_global(parm0, Slot::from_f32(double_to_float(time_diff)))
             .is_err()

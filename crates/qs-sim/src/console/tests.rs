@@ -234,7 +234,7 @@ fn color_sets_both_colours() {
     console(&mut run, "color x -1\n");
     assert_eq!(console(&mut run, "color\n")[0], "\"color\" is \"0 13\"");
     assert_eq!(
-        run.world.builtins.mock.engine().cvars.text("_cl_color"),
+        run.world.server.builtins.engine().cvars.text("_cl_color"),
         Some("13.000000")
     );
 }
@@ -548,11 +548,11 @@ fn a_waiting_host_command_holds_the_buffer() {
 #[test]
 fn a_frame_stopped_for_the_host_keeps_the_random_source() {
     let mut run = connected();
-    let before = run.world.builtins.mock.engine().rng;
+    let before = run.world.server.builtins.engine().rng;
     let time = run.world.time();
     run.world.console("save s1\n");
     run.frames(1, 0.1).unwrap();
-    assert_eq!(run.world.builtins.mock.engine().rng, before);
+    assert_eq!(run.world.server.builtins.engine().rng, before);
     assert!(
         (run.world.time() - time).abs() < f64::EPSILON,
         "no server frame ran"
@@ -560,7 +560,7 @@ fn a_frame_stopped_for_the_host_keeps_the_random_source() {
     assert!(run.world.take_host_command().is_some());
     run.frames(1, 0.1).unwrap();
     assert_ne!(
-        run.world.builtins.mock.engine().rng,
+        run.world.server.builtins.engine().rng,
         before,
         "the next frame draws"
     );

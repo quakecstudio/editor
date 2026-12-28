@@ -22,20 +22,21 @@
 //! or the progs' `localcmd`, with one table of commands: `cmd.c`'s, the settings, the commands
 //! a client's console forwards to the server, the host's, and the debug prints.
 
+use std::collections::BTreeMap;
+
 use qc_progs::{Game, Progs};
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::float_to_int;
 use qs_bytes::stdio::format_f;
 
 use crate::clients::{ClientId, SlotKind};
-use crate::host_commands::{COLOR_MASK, COLOR_ROW, ClassRequest, MAX_COLOR, Words, atoi, tokenize};
 use crate::input::Button;
 use crate::offsets::FieldOffset;
 use crate::physics::MoveType;
 use crate::protocol::ProtocolVersion;
 use crate::settings::{MAX_EDICTS, QUAKEWORLD_SERVER_SETTINGS, registered_settings};
-use crate::spawn::ParseRules;
-use crate::world::LocalConsole;
+use crate::spawn::{ParseRules, Parser, Token};
+use crate::user_commands::{COLOR_MASK, COLOR_ROW, ClassRequest, MAX_COLOR, Words, atoi, tokenize};
 use crate::world::quakeworld::operator::USERINFO_SETTINGS;
 use crate::world::{ClientCommand, HostCommand, RawState as _, RestartFrom, World, WorldError};
 
@@ -53,6 +54,21 @@ pub(crate) enum ConsoleKind {
     /// A bot's, which has no screen: what it prints goes nowhere (BOT-1.8).
     Bot,
 }
+
+/// Another local player's console (NET-7.12), as each local client of id's engine is a host
+/// with its own `Cbuf`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct LocalConsole {
+    /// The text waiting to run, `Cbuf`'s.
+    pub(crate) buffer: Vec<u8>,
+    /// The client's commands its lines met, oldest first.
+    pub(crate) commands: Vec<ClientCommand>,
+    /// The settings its lines set, by name, over the host's.
+    pub(crate) settings: BTreeMap<String, String>,
+    /// The aliases its lines made, newest first, over the host's.
+    pub(crate) aliases: Vec<(String, String)>,
+}
+
 /// `SCR_SizeUp_f`'s and `SCR_SizeDown_f`'s step of `viewsize` (VIEW-6.5).
 const VIEWSIZE_STEP: f32 = 10.0;
 /// What `Max_Edicts_f` prints while a map runs (NET-6.12).
@@ -449,8 +465,8 @@ impl World {
     /// Text for the console's buffer, `Cbuf_AddText`: run by the next
     /// [`World::execute_console`].
     pub fn console(&mut self, text: &str) {
-        self.builtins
-            .mock
+        self.server
+            .builtins
             .engine_mut()
             .command_buffer
             .extend_from_slice(text.as_bytes());
@@ -473,11 +489,11 @@ impl World {
     /// The lines the console printed since the last call, each without its line feed; text
     /// after the last line feed waits for the rest of its line.
     pub fn take_console_output(&mut self) -> Vec<Vec<u8>> {
-        let Some(last) = self.builtins.console_out.iter().rposition(|&c| c == b'\n') else {
+        let Some(last) = self.server.console_out.iter().rposition(|&c| c == b'\n') else {
             return Vec::new();
         };
-        let rest = self.builtins.console_out.split_off(last.saturating_add(1));
-        let done = core::mem::replace(&mut self.builtins.console_out, rest);
+        let rest = self.server.console_out.split_off(last.saturating_add(1));
+        let done = core::mem::replace(&mut self.server.console_out, rest);
         done.split(|&c| c == b'\n')
             .take(done.iter().map(|&c| usize::from(c == b'\n')).sum::<usize>())
             .map(<[u8]>::to_vec)
@@ -513,8 +529,8 @@ impl World {
                 qc_progs::Game::QuakeWorld | qc_progs::Game::Hexen2 => false,
             }
         {
-            self.builtins
-                .mock
+            self.server
+                .builtins
                 .engine_mut()
                 .command_buffer
                 .extend_from_slice(text);
@@ -533,8 +549,7 @@ impl World {
     pub(crate) fn execute_consoles(&mut self, progs: &Progs<'_>) {
         self.execute_console(progs);
         let stuffed: Vec<ClientId> = self
-            .builtins
-            .messages
+            .server
             .clients
             .iter()
             .filter(|(_, slot)| !slot.stuffed.is_empty())
@@ -542,8 +557,7 @@ impl World {
             .collect();
         for id in stuffed {
             let text = self
-                .builtins
-                .messages
+                .server
                 .clients
                 .get_mut(id)
                 .map_or_default(|slot| core::mem::take(&mut slot.stuffed));
@@ -571,8 +585,10 @@ impl World {
         let console = self.local_consoles.entry(id).or_default();
         let buffer = core::mem::take(&mut console.buffer);
         let commands = core::mem::take(&mut console.commands);
-        let host_buffer =
-            core::mem::replace(&mut self.builtins.mock.engine_mut().command_buffer, buffer);
+        let host_buffer = core::mem::replace(
+            &mut self.server.builtins.engine_mut().command_buffer,
+            buffer,
+        );
         let host_commands = core::mem::replace(&mut self.client_commands, commands);
         let kind = if self.slot_kind(id) == Some(SlotKind::HostBot) {
             ConsoleKind::Bot
@@ -585,7 +601,7 @@ impl World {
         self.console_client = ClientId::FIRST;
         self.console_kind = ConsoleKind::Host;
         let buffer = core::mem::replace(
-            &mut self.builtins.mock.engine_mut().command_buffer,
+            &mut self.server.builtins.engine_mut().command_buffer,
             host_buffer,
         );
         let mut commands = core::mem::replace(&mut self.client_commands, host_commands);
@@ -647,13 +663,13 @@ impl World {
             return;
         }
         loop {
-            let buffer = core::mem::take(&mut self.builtins.mock.engine_mut().command_buffer);
+            let buffer = core::mem::take(&mut self.server.builtins.engine_mut().command_buffer);
             if buffer.is_empty() {
                 return;
             }
             let (line, rest) = next_line(&buffer);
             let line = line.to_vec();
-            self.builtins.mock.engine_mut().command_buffer = rest.to_vec();
+            self.server.builtins.engine_mut().command_buffer = rest.to_vec();
             match self.execute_line(progs, &line) {
                 Flow::Next => {}
                 Flow::Wait => return,
@@ -694,16 +710,16 @@ impl World {
         match self.console_kind {
             ConsoleKind::Host => {
                 // QW-21.3: an `rcon`'s prints go back to the address it came from.
-                if self.builtins.quakeworld.print_to_packet(text.as_ref()) {
+                if self.server.quakeworld.print_to_packet(text.as_ref()) {
                     return;
                 }
-                self.builtins.console_out.extend_from_slice(text.as_ref());
+                self.server.console_out.extend_from_slice(text.as_ref());
                 // QW-20.5: the server's `Con_Printf` echoed to `qconsole.log` while it is open.
-                let qw = &self.builtins.quakeworld;
+                let qw = &self.server.quakeworld;
                 qw.log.echo(&qw.files, text.as_ref());
             }
             ConsoleKind::Client => {
-                self.builtins.console_out.extend_from_slice(text.as_ref());
+                self.server.console_out.extend_from_slice(text.as_ref());
             }
             // BOT-1.8: only what the console itself prints; the server's prints are kept.
             ConsoleKind::Bot => {}
@@ -926,7 +942,7 @@ impl World {
                 )),
                 Some(version) => {
                     self.protocol = version;
-                    if self.builtins.mock.engine().server_active {
+                    if self.server.builtins.engine().server_active {
                         self.print("changes will not take effect until the next level load.\n");
                     }
                 }
@@ -993,7 +1009,7 @@ impl World {
             return;
         };
         let file = String::from_utf8_lossy(file).into_owned();
-        let Some(text) = (self.builtins.files)(&file) else {
+        let Some(text) = (self.server.files)(&file) else {
             self.print(format!("couldn't exec {file}\n"));
             return;
         };
@@ -1009,7 +1025,7 @@ impl World {
         match self.game() {
             qc_progs::Game::Quake | qc_progs::Game::Hexen2 => true,
             qc_progs::Game::QuakeWorld => {
-                let cvars = &self.builtins.mock.engine().cvars;
+                let cvars = &self.server.builtins.engine().cvars;
                 let on = |name| cvars.value(name).is_some_and(|value| value != 0.0);
                 on("cl_warncmd") || on("developer")
             }
@@ -1018,7 +1034,7 @@ impl World {
 
     /// `Cbuf_InsertText`: `text` before the rest of the buffer.
     fn insert_text(&mut self, text: &[u8]) {
-        let buffer = &mut self.builtins.mock.engine_mut().command_buffer;
+        let buffer = &mut self.server.builtins.engine_mut().command_buffer;
         let rest = core::mem::take(buffer);
         buffer.extend_from_slice(text);
         buffer.extend_from_slice(&rest);
@@ -1041,7 +1057,7 @@ impl World {
             self.insert_text(value.as_bytes());
             return;
         }
-        let cvars = &self.builtins.mock.engine().cvars;
+        let cvars = &self.server.builtins.engine().cvars;
         let Some(text) = own_text.or_else(|| cvars.text(&name).map(str::to_owned)) else {
             if self.warns() {
                 self.print(format!("Unknown command \"{name}\"\n"));
@@ -1055,7 +1071,7 @@ impl World {
                 let changed = value != text;
                 self.set_from_console(progs, &name, value);
                 // NET-6.12: `Max_Edicts_f`, which a set that changes the value calls.
-                if name == MAX_EDICTS && changed && self.builtins.mock.engine().server_active {
+                if name == MAX_EDICTS && changed && self.server.builtins.engine().server_active {
                     self.print(MAX_EDICTS_LATER);
                 }
             }
@@ -1082,11 +1098,7 @@ impl World {
                 qc_progs::Game::QuakeWorld => true,
                 qc_progs::Game::Quake | qc_progs::Game::Hexen2 => false,
             }
-            && self
-                .builtins
-                .messages
-                .clients
-                .is_active(self.console_client)
+            && self.server.clients.is_active(self.console_client)
         {
             self.client_commands.push(ClientCommand::RemoteScreenshot);
             return;
@@ -1098,7 +1110,7 @@ impl World {
     fn forward_args(&mut self, words: &Words, form: Forward, args: Option<&[u8]>) {
         let name = words.argv.first().cloned().unwrap_or_default();
         let client = self.console_client;
-        if !self.builtins.messages.clients.is_active(client) {
+        if !self.server.clients.is_active(client) {
             self.print(format!(
                 "Can't \"{}\", not connected\n",
                 String::from_utf8_lossy(&name)
@@ -1114,7 +1126,7 @@ impl World {
             Some(args) => text.extend_from_slice(args),
             None => text.push(b'\n'),
         }
-        if let Some(slot) = self.builtins.messages.clients.get_mut(client) {
+        if let Some(slot) = self.server.clients.get_mut(client) {
             slot.commands.push(text);
         }
     }
@@ -1131,7 +1143,7 @@ impl World {
             }
             return;
         }
-        let cvars = &self.builtins.mock.engine().cvars;
+        let cvars = &self.server.builtins.engine().cvars;
         let current = cvars.text("_cl_name").unwrap_or_default().to_owned();
         let new = match words.argv.as_slice() {
             [_] => {
@@ -1150,8 +1162,8 @@ impl World {
         if cut_text == current {
             return;
         }
-        self.builtins
-            .mock
+        self.server
+            .builtins
             .engine_mut()
             .cvars
             .set("_cl_name", &cut_text);
@@ -1159,7 +1171,7 @@ impl World {
             2 => words.args.clone(),
             _ => cut,
         };
-        if self.builtins.messages.clients.is_active(ClientId::FIRST) {
+        if self.server.clients.is_active(ClientId::FIRST) {
             self.forward_args(words, Forward::Named, Some(&args));
         }
     }
@@ -1182,8 +1194,8 @@ impl World {
         let (top, bottom) = match words.argv.as_slice() {
             [_] => {
                 let value = self
+                    .server
                     .builtins
-                    .mock
                     .engine()
                     .cvars
                     .value("_cl_color")
@@ -1202,12 +1214,12 @@ impl World {
         };
         let player_colour = top.wrapping_mul(COLOR_ROW).wrapping_add(bottom);
         // `Cvar_SetValue`: the value printed with `%f`.
-        self.builtins
-            .mock
+        self.server
+            .builtins
             .engine_mut()
             .cvars
             .set("_cl_color", &format!("{player_colour}.000000"));
-        if self.builtins.messages.clients.is_active(ClientId::FIRST) {
+        if self.server.clients.is_active(ClientId::FIRST) {
             self.forward(words, Forward::Named);
         }
     }
@@ -1223,12 +1235,12 @@ impl World {
             }
             return;
         }
-        let engine = self.builtins.mock.engine();
+        let engine = self.server.builtins.engine();
         let active = engine.server_active;
         let request = ClassRequest::read(
             words,
-            self.builtins.messages.hexen2.mission_pack,
-            active.then_some(self.builtins.messages.crc.header),
+            self.server.messages.hexen2.mission_pack,
+            active.then_some(self.server.messages.crc.header),
         );
         match request {
             ClassRequest::Show => {
@@ -1237,15 +1249,15 @@ impl World {
             }
             ClassRequest::Refused(line) => self.print(line),
             ClassRequest::Class(class) => {
-                self.builtins
-                    .mock
+                self.server
+                    .builtins
                     .engine_mut()
                     .cvars
                     .set("_cl_playerclass", &format_f(f64::from(class)));
                 if active {
                     self.set_global("cl_playerclass", Slot::from_f32(class));
                 }
-                if self.builtins.messages.clients.is_active(ClientId::FIRST) {
+                if self.server.clients.is_active(ClientId::FIRST) {
                     self.forward(words, Forward::Named);
                 }
             }
@@ -1447,7 +1459,7 @@ impl World {
     /// last, most first, each `%7i` and its name; every count is then 0.
     fn profile(&mut self, progs: &Progs<'_>) {
         let mut counts: Vec<(u64, usize)> = self
-            .builtins
+            .server
             .profile
             .iter()
             .enumerate()
@@ -1464,7 +1476,7 @@ impl World {
                 .map_or_default(|n| String::from_utf8_lossy(n).into_owned());
             self.print(format!("{count:7} {name}\n"));
         }
-        self.builtins.profile.iter_mut().for_each(|c| *c = 0);
+        self.server.profile.iter_mut().for_each(|c| *c = 0);
     }
 
     /// `COM_Path_f` (PHYS-13.7): the search path the host gave, most important first.
@@ -1475,6 +1487,46 @@ impl World {
             self.print(line);
         }
     }
+}
+
+/// `Cbuf_Execute`'s commands in `text`: split at a line end, or at a `;` outside quotes
+/// ("don't break if inside a quoted string") (PHYS-10.4).
+fn commands(text: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut line = Vec::new();
+    let mut quoted = false;
+    for &c in text {
+        if c == b'"' {
+            quoted = !quoted;
+        }
+        if c == b'\n' || (c == b';' && !quoted) {
+            out.push(core::mem::take(&mut line));
+            quoted = false;
+        } else {
+            line.push(c);
+        }
+    }
+    out.push(line);
+    out
+}
+
+/// The commands of console text with their words: `Cbuf_Execute`'s commands, each split
+/// as `Cmd_TokenizeString` splits it with `COM_Parse`; a command with no words, which
+/// `Cmd_ExecuteString` skips, is left out.
+#[must_use]
+pub fn command_words(text: &[u8]) -> Vec<Vec<Vec<u8>>> {
+    commands(text)
+        .into_iter()
+        .map(|command| {
+            let mut parser = Parser::new(&command, ParseRules::Quake);
+            let mut words = Vec::new();
+            while let Token::Word(word) = parser.next_token() {
+                words.push(word);
+            }
+            words
+        })
+        .filter(|words| !words.is_empty())
+        .collect()
 }
 
 #[cfg(test)]

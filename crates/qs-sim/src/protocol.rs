@@ -26,6 +26,69 @@ pub const PROTOCOL_RMQ: i32 = 999;
 /// `PROTOCOL_RAVEN_112`, Hexen II's `PROTOCOL_VERSION` (H2-13.1).
 pub const H2_PROTOCOL_VERSION: i32 = 19;
 
+/// The first byte of each part of a message, `svc_*` (`protocol.h`).
+pub(crate) const SVC_DISCONNECT: i32 = 2;
+pub(crate) const SVC_UPDATESTAT: i32 = 3;
+pub(crate) const SVC_SETVIEW: i32 = 5;
+pub(crate) const SVC_SOUND: i32 = 6;
+pub(crate) const SVC_TIME: i32 = 7;
+pub(crate) const SVC_PRINT: i32 = 8;
+pub(crate) const SVC_STUFFTEXT: i32 = 9;
+pub(crate) const SVC_SETANGLE: i32 = 10;
+pub(crate) const SVC_SERVERINFO: i32 = 11;
+pub(crate) const SVC_LIGHTSTYLE: i32 = 12;
+pub(crate) const SVC_UPDATENAME: i32 = 13;
+pub(crate) const SVC_UPDATEFRAGS: i32 = 14;
+pub(crate) const SVC_CLIENTDATA: i32 = 15;
+pub(crate) const SVC_UPDATECOLORS: i32 = 17;
+pub(crate) const SVC_PARTICLE: i32 = 18;
+pub(crate) const SVC_DAMAGE: i32 = 19;
+pub(crate) const SVC_SPAWNSTATIC: i32 = 20;
+pub(crate) const SVC_SPAWNBASELINE: i32 = 22;
+pub(crate) const SVC_SIGNONNUM: i32 = 25;
+pub(crate) const SVC_CENTERPRINT: i32 = 26;
+pub(crate) const SVC_SPAWNSTATICSOUND: i32 = 29;
+pub(crate) const SVC_CDTRACK: i32 = 32;
+pub(crate) const SVC_LOCALSOUND: i32 = 56;
+
+/// Which fields an entity's update carries, `U_*` (NET-3.3).
+pub(crate) const U_MOREBITS: i32 = 1 << 0;
+pub(crate) const U_ORIGIN1: i32 = 1 << 1;
+pub(crate) const U_ANGLE2: i32 = 1 << 4;
+pub(crate) const U_NOLERP: i32 = 1 << 5;
+pub(crate) const U_FRAME: i32 = 1 << 6;
+pub(crate) const U_SIGNAL: i32 = 1 << 7;
+pub(crate) const U_ANGLE1: i32 = 1 << 8;
+pub(crate) const U_ANGLE3: i32 = 1 << 9;
+pub(crate) const U_MODEL: i32 = 1 << 10;
+pub(crate) const U_COLORMAP: i32 = 1 << 11;
+pub(crate) const U_SKIN: i32 = 1 << 12;
+pub(crate) const U_EFFECTS: i32 = 1 << 13;
+pub(crate) const U_LONGENTITY: i32 = 1 << 14;
+
+/// Which fields the player's state carries, `SU_*` (NET-4.4).
+pub(crate) const SU_VIEWHEIGHT: i32 = 1 << 0;
+pub(crate) const SU_IDEALPITCH: i32 = 1 << 1;
+pub(crate) const SU_PUNCH1: i32 = 1 << 2;
+pub(crate) const SU_VELOCITY1: i32 = 1 << 5;
+pub(crate) const SU_ITEMS: i32 = 1 << 9;
+pub(crate) const SU_ONGROUND: i32 = 1 << 10;
+pub(crate) const SU_INWATER: i32 = 1 << 11;
+pub(crate) const SU_WEAPONFRAME: i32 = 1 << 12;
+pub(crate) const SU_ARMOR: i32 = 1 << 13;
+pub(crate) const SU_WEAPON: i32 = 1 << 14;
+
+/// Which fields a sound carries, `SND_*`, and the volume of one that carries none.
+pub(crate) const SND_VOLUME: i32 = 1;
+pub(crate) const SND_ATTENUATION: i32 = 2;
+pub(crate) const DEFAULT_SOUND_PACKET_VOLUME: i32 = 255;
+
+/// The level's counts the client is told, `STAT_*` (`quakedef.h`).
+pub(crate) const STAT_TOTALSECRETS: i32 = 11;
+pub(crate) const STAT_TOTALMONSTERS: i32 = 12;
+pub(crate) const STAT_SECRETS: i32 = 13;
+pub(crate) const STAT_MONSTERS: i32 = 14;
+
 /// `svc_spawnbaseline2`, `svc_spawnstatic2` and `svc_spawnstaticsound2` (NET-6.4, NET-6.5).
 pub const SVC_SPAWNBASELINE2: i32 = 42;
 pub const SVC_SPAWNSTATIC2: i32 = 43;

@@ -15,8 +15,8 @@ use qc_vm::convert::double_to_float;
 use qs_units::{Axis, Vec3};
 
 use super::{MoveType, is_nan};
-use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::collision::{FL_MONSTER, MoveKind, Solid, Trace, test_entity_position};
+use crate::server::{FL_ONGROUND, ServerCall};
 use crate::settings::Setting;
 
 /// `SOLID_PHASE`: "won't slow down when hitting entities flagged as FL_MONSTER" (H2-12.4).
@@ -52,7 +52,7 @@ pub(super) struct ChainStart {
     angles: [f32; 3],
 }
 
-impl SimCall<'_, '_, '_> {
+impl ServerCall<'_, '_, '_> {
     /// The start of `ent`'s move chain, `None` when its `movechain` is the world (H2-12.2).
     pub(super) fn chain_start(&self, ent: usize) -> Option<ChainStart> {
         let chain = self.entity(ent, "movechain");
@@ -169,7 +169,7 @@ impl SimCall<'_, '_, '_> {
                 Some(_) | None => self.set_vector(ent, "origin", trace.endpos),
             }
         }
-        self.link(ent, true)?;
+        self.link_and_touch(ent)?;
         if let Some(hit) = trace.ent {
             self.impact(ent, hit)?;
         }
@@ -192,10 +192,10 @@ impl SimCall<'_, '_, '_> {
         self.set_angles(pusher, "angles", turned.get());
         let ltime = self.float(pusher, "ltime");
         self.set_float(pusher, "ltime", ltime + movetime);
-        self.link(pusher, false)?;
+        self.link(pusher)?;
         let mut moved: Vec<(usize, Vec3)> = Vec::new();
         let mut check = 1;
-        while check < self.context.machine_view().edicts().num_edicts() {
+        while check < self.vm.machine_view().edicts().num_edicts() {
             let n = check;
             check = check.saturating_add(1);
             if self.is_free(n)
@@ -231,7 +231,7 @@ impl SimCall<'_, '_, '_> {
                         *yaw -= amove.get(YAW).copied().unwrap_or(0.0);
                     }
                     self.set_angles(m, "angles", angles);
-                    self.link(m, false)?;
+                    self.link(m)?;
                 }
                 return Ok(());
             }
@@ -340,10 +340,10 @@ impl SimCall<'_, '_, '_> {
         movetime: f32,
     ) -> Result<(), RunError> {
         self.set_vector(n, "origin", entorig);
-        self.link(n, true)?;
+        self.link_and_touch(n)?;
         self.set_vector(pusher, "origin", pushorig);
         self.set_angles(pusher, "angles", pushorigangles);
-        self.link(pusher, false)?;
+        self.link(pusher)?;
         let ltime = self.float(pusher, "ltime");
         self.set_float(pusher, "ltime", ltime - movetime);
         let blocked = self.function(pusher, "blocked");

@@ -14,11 +14,10 @@ use super::super::tests::{
 };
 use super::{Cheats, FP_MSG_TEXT, StatusRow};
 use crate::World;
-use crate::builtins::SimCall;
 use crate::clients::connection::NetAdr;
 use crate::clients::{ClientId, Phase, Role};
-use crate::host_commands::FL_GODMODE;
 use crate::physics::MoveType;
+use crate::user_commands::FL_GODMODE;
 use crate::world::LoadOptions;
 
 use super::super::tests::{checked_models, settled_with};
@@ -34,7 +33,7 @@ fn told(world: &World, id: ClientId, text: &[u8]) -> bool {
 }
 
 fn float(world: &mut World, progs: &Progs<'_>, id: ClientId, name: &str) -> f32 {
-    SimCall::frame(&mut world.machine, progs, &mut world.builtins).float(id.edict(), name)
+    world.call(progs).float(id.edict(), name)
 }
 
 // spec QW-23.5: `kick` finds the client in use by its userid, tells everyone it was kicked,
@@ -68,7 +67,7 @@ fn status_prints_a_row_of_each_client() {
     let mut world = settled(&progs, 2);
     sign_on(&mut world, &progs, first(), "\\name\\a");
     connect(&mut world, &progs, second(), "\\name\\bob\\spectator\\1");
-    let strings = world.builtins.mock.engine().strings.num_prstr();
+    let strings = world.server.builtins.engine().strings.num_prstr();
     let lines = console_lines(&mut world, &progs, "status");
     // The load is the host's wall clock: only its form is fixed.
     let line = |n: usize| lines[n].as_str();
@@ -161,7 +160,7 @@ fn quit_says_goodbye() {
     let mut world = settled(&progs, 1);
     sign_on(&mut world, &progs, first(), "\\name\\a");
     drop(console_lines(&mut world, &progs, "setmaster 10.0.0.9"));
-    drop(core::mem::take(&mut world.builtins.quakeworld.out_of_band));
+    drop(core::mem::take(&mut world.server.quakeworld.out_of_band));
     let before = link(&world, first()).netchan.outgoing_sequence;
     drop(world.take_console_output());
     world.quit_quake_world(&progs).unwrap();
@@ -179,7 +178,7 @@ fn quit_says_goodbye() {
         before.wrapping_add(1),
         "one packet sent"
     );
-    let shutdown = world.builtins.quakeworld.out_of_band.first().unwrap();
+    let shutdown = world.server.quakeworld.out_of_band.first().unwrap();
     assert_eq!(
         (shutdown.to, shutdown.data.as_slice()),
         (NetAdr::new([10, 0, 0, 9], 27000), &b"C\n"[..])
@@ -198,7 +197,7 @@ fn cheats_want_cheats() {
     assert_eq!(console_lines(&mut world, &progs, "god 1"), refused);
     assert_eq!(console_lines(&mut world, &progs, "noclip 1"), refused);
     assert_eq!(console_lines(&mut world, &progs, "give 1 h 50"), refused);
-    world.builtins.quakeworld.cheats = Cheats::Allowed;
+    world.server.quakeworld.cheats = Cheats::Allowed;
     assert_eq!(
         console_lines(&mut world, &progs, "god 4"),
         ["Userid 4 is not on the server"]
@@ -266,9 +265,9 @@ fn floodprot_prints_and_sets() {
         ["Can only track up to 10 messages."]
     );
     assert!(console_lines(&mut world, &progs, "floodprot 10 3 5").is_empty());
-    let fp = &world.builtins.quakeworld.floodprot;
+    let fp = &world.server.quakeworld.floodprot;
     assert_eq!((fp.messages, fp.per_second, fp.seconds_dead), (10, 3, 5));
-    world.builtins.quakeworld.floodprot.messages = 0;
+    world.server.quakeworld.floodprot.messages = 0;
     let mut expected = vec!["No floodprots enabled."];
     expected.extend(usage);
     assert_eq!(console_lines(&mut world, &progs, "floodprot"), expected);
@@ -300,8 +299,5 @@ fn floodprotmsg_prints_and_sets() {
         &progs,
         &format!("floodprotmsg {long}"),
     ));
-    assert_eq!(
-        world.builtins.quakeworld.floodprot.message.len(),
-        FP_MSG_TEXT
-    );
+    assert_eq!(world.server.quakeworld.floodprot.message.len(), FP_MSG_TEXT);
 }
