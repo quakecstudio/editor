@@ -18,7 +18,8 @@ use super::digest::float;
 use super::until::box_distance;
 use super::view;
 use super::{Advance, AdvanceEnd, Course, Waiting, frames_asked, refused};
-use crate::game::{Game, STEP_FRAME, f64_to_f32};
+use crate::game::{Game, STEP_FRAME};
+use crate::values::f64_to_f32;
 
 /// How far from a brush entity that opens when shot a place it is shot from may be,
 /// `AGPLAY_SHOT_REACH` (AGPLAY-4.36): as far as id's bullets go, "`traceline (src, src +

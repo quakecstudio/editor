@@ -33,7 +33,7 @@ fn found(host: &mut Host) -> Value {
 
 /// How many places and squares of the level the mind that looks for the exit knows.
 fn known(host: &Host) -> Option<(usize, usize)> {
-    let navigator = host.world.game.player_mind()?.navigator()?;
+    let navigator = host.world.level.game.player_mind()?.navigator()?;
     Some(navigator.known())
 }
 
@@ -99,7 +99,11 @@ fn what_the_player_has_seen_is_kept() {
 fn a_search_that_cannot_run_is_refused() {
     let mut host = on_map(COURSES[0], "course", &course());
     let mut refused = |params: Value| {
-        let answer = host.world.game.call(&Id::Number(1), "find_exit", &params);
+        let answer = host
+            .world
+            .level
+            .game
+            .call(&Id::Number(1), "find_exit", &params);
         let Answer::Now(Err(error)) = answer else {
             panic!("{params} was not refused");
         };
@@ -113,11 +117,13 @@ fn a_search_that_cannot_run_is_refused() {
     }
     let asked = host
         .world
+        .level
         .game
         .call(&Id::Number(2), "find_exit", &json!({ "frames": 9 }));
     assert!(matches!(asked, Answer::Later));
     let again = host
         .world
+        .level
         .game
         .call(&Id::Number(3), "find_exit", &json!({}));
     assert!(matches!(again, Answer::Now(Err(_))));
@@ -128,6 +134,7 @@ fn a_search_that_cannot_run_is_refused() {
     let mut host = on_map(quakeworld, "course", &course());
     let answer = host
         .world
+        .level
         .game
         .call(&Id::Number(4), "find_exit", &json!({}));
     let Answer::Now(Err(error)) = answer else {

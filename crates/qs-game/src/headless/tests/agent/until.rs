@@ -173,13 +173,13 @@ fn point(value: &Value) -> [f32; 3] {
 /// Whether edict `edict` of `host` is in use.
 fn in_use(host: &Host, edict: &Value) -> bool {
     let edict = usize::try_from(edict.as_u64().unwrap()).unwrap();
-    host.world.game.world().in_use(edict)
+    host.world.level.game.world().in_use(edict)
 }
 
 /// The float field `name` of edict `edict`.
 fn float_field(host: &Host, edict: &Value, name: &str) -> f32 {
     let edict = usize::try_from(edict.as_u64().unwrap()).unwrap();
-    let game = &host.world.game;
+    let game = &host.world.level.game;
     let progs = qc_progs::Progs::read_with(game.progs(), game.read_options()).unwrap();
     match game.world().edict_field(&progs, edict, name) {
         Some(qs_sim::QcValue::Float(f)) => f,
@@ -297,7 +297,7 @@ fn until_damage_stops_on_the_frame_the_client_reads_damage() {
             spawned(host, "pain", [0.0; 3]);
             json!({ "on": "damage" })
         },
-        holds: |host, _| host.world.client.damage_read() != 0,
+        holds: |host, _| host.world.level.client.damage_read() != 0,
     };
     for (name, spec) in GAMES {
         first_holds(name, spec, &case);
@@ -371,7 +371,7 @@ fn until_near_stops_on_the_frame_the_player_comes_within_the_distance() {
         },
         holds: |host, condition| {
             let edict = usize::try_from(condition["edict"].as_u64().unwrap()).unwrap();
-            let game = &host.world.game;
+            let game = &host.world.level.game;
             let progs = qc_progs::Progs::read_with(game.progs(), game.read_options()).unwrap();
             let corner = |name| match game.world().edict_field(&progs, edict, name) {
                 Some(qs_sim::QcValue::Vector(v)) => v,
@@ -487,7 +487,7 @@ fn a_restored_checkpoint_runs_the_next_frames_as_the_game_did() {
         let first = played(&mut host);
         let (restored, _) = host.call("restore", &json!({ "name": "start" }));
         assert_eq!(restored, at_checkpoint, "{name}");
-        assert!(host.world.game.paused(), "{name}");
+        assert!(host.world.level.game.paused(), "{name}");
         let second = played(&mut host);
         assert_eq!(first.0, second.0, "{name}: the origins");
         assert_eq!(first.1, second.1, "{name}: the digests");
@@ -517,7 +517,7 @@ fn a_checkpoint_of_another_level_loads_it_first() {
             digest.as_object_mut().unwrap().remove("heard");
         }
         assert_eq!(restored, at_checkpoint, "{name}");
-        assert_eq!(host.world.game.world().map(), "floor", "{name}");
+        assert_eq!(host.world.level.game.world().map(), "floor", "{name}");
         let after = advanced_state(&mut host, 10);
         assert_eq!(after["player"], "alive", "{name}: {after}");
     }
@@ -545,7 +545,7 @@ fn drops_the_checkpoints(method: &str, params: &Value) {
     host.call(method, params);
     let id = qs_bridge::Id::Number(999);
     let answer = qs_bridge::Host::call(
-        &mut host.world.game,
+        &mut host.world.level.game,
         &id,
         "restore",
         &json!({ "name": "a" }),
@@ -569,7 +569,7 @@ fn a_restore_whose_level_does_not_load_is_refused() {
     std::fs::remove_file(host._install.0.join("id1/maps/floor.bsp")).unwrap();
     let id = qs_bridge::Id::Number(9001);
     let asked = qs_bridge::Host::call(
-        &mut host.world.game,
+        &mut host.world.level.game,
         &id,
         "restore",
         &json!({ "name": "floor" }),
@@ -578,7 +578,7 @@ fn a_restore_whose_level_does_not_load_is_refused() {
     let mut refused = None;
     for _ in 0..3 {
         host.frame();
-        let responses = host.world.game.take_responses();
+        let responses = host.world.level.game.take_responses();
         if let Some((_, outcome)) = responses.into_iter().find(|(answered, _)| *answered == id) {
             refused = Some(outcome);
             break;

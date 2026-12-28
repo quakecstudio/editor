@@ -97,3 +97,12 @@ are in `crates/qs-game/src/game/tests.rs`.
 - **Spec sections:** none of its own. It is the binary of `qs-game`, whose README lists the
   sections the game implements; the bridge it serves is
   [BRIDGE-1 to BRIDGE-7](../../docs/spec/bridge-protocol.md).
+
+**The embedded view against the docked window (ENG-10, #1001).** On an Apple M-series Mac,
+2026-11-16, LibreQuake's `lq_e0m1`: the IDE's whole window with the game in its Game tab, each
+frame drawn on the device and read back, took 3.68 ms a frame on average and 8.02 ms at the
+longest over 300 frames (`cargo run --release -p quakec-studio --example embedded_game`); the
+docked window's own work was 0.02 ms a frame on average and 1.27 ms at the longest
+(`quakec-engine --benchmark 5`, which does not count the GPU). Both run the same frame code
+(`Viewer::frame`), which draws the server frame it just ran, and both are well inside one
+72 Hz frame of 13.9 ms, so the embedded view is never a frame behind the docked window.

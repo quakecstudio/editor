@@ -19,7 +19,7 @@ use super::until::Heard;
 use super::view::Visited;
 use super::{Told, Waiting, digest, refused};
 use crate::game::{Game, Reason, Server, State};
-use crate::load::Rand;
+use crate::rand::Rand;
 use crate::seats::{LocalPlayer, Seat};
 
 /// The most copies kept (AGPLAY-3.8, `AGPLAY_MOST_CHECKPOINTS`).

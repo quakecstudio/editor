@@ -61,7 +61,7 @@ pub(crate) fn from_json(value: &Value) -> Option<QcValue> {
     clippy::cast_possible_truncation,
     reason = "a bridge number is a float's value, which C's (float) cast rounds to"
 )]
-const fn f64_to_f32(value: f64) -> f32 {
+pub(crate) const fn f64_to_f32(value: f64) -> f32 {
     value as f32
 }
 

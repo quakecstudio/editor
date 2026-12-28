@@ -297,7 +297,7 @@ fn quake_world_connected() -> (Game, Client) {
 /// A host frame of `game` and its QuakeWorld `client`, the client's models described by
 /// `models`.
 fn quake_world_frame(game: &mut Game, client: &mut Client, models: &mut dyn Models) {
-    use crate::load::Rand;
+    use crate::rand::Rand;
     use crate::seats::Loopback;
 
     game.frame(FRAME);

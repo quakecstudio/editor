@@ -10,9 +10,8 @@
 //! and sinking.
 
 use std::cell::RefCell;
-use std::io::Write as _;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use eframe::egui_wgpu::{self, wgpu};
@@ -20,43 +19,36 @@ use qs_client::GameState;
 use qs_client::{
     CLIENT_SIGNONS, CON_TEXTSIZE, CON_TEXTSIZE_QUAKESPASM, Client, Connection, Console,
     ConsoleHold, ConsoleKey, ConsoleSpeed, Event, Grabbed, KeyDest, Menu, MenuEvent, MenuFrame,
-    MenuGame, MenuKey, MenuSettings, Random as _, Scores, Typed,
+    MenuGame, MenuKey, MenuSettings, Random as _, Typed,
 };
-use qs_render::{
-    Camera, Degrees, GameCallback, GameRenderer, MapCallback, MapMesh, MapRenderer, Offscreen,
-    Play, SurfaceSettings, View,
-};
+use qs_render::{Degrees, GameCallback, GameRenderer, MapCallback, MapRenderer, Offscreen, View};
 use qs_sim::ClientCommand;
-use qs_sim::input::{Button, Input, MoveSettings};
+use qs_sim::input::{Button, Input};
 use qs_sim::keys::{Bindings, K_ESCAPE, key_name};
 use qs_units::Vec3;
 use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
 
 use crate::Error;
 use crate::args::{Args, FrameFigures, HostGame, Stats};
-use crate::audio::Audio;
 use crate::bridge::Bridge;
 use crate::clock::{ClockSettings, FramePace, HostClock};
 use crate::contents::contents_at;
-use crate::demos::{DemoHost, Demos, Started};
-use crate::game::{
-    AdvanceEnd, Eye, Game, HostAction, PendingSwap, Placement, PlayerCopy, PlayerSide, Screen,
-    Server,
-};
+use crate::demos::{Demos, Started};
+use crate::game::{AdvanceEnd, Eye, HostAction, Placement, PlayerCopy, PlayerSide, Screen, Server};
 use crate::keys::{
     MouseLook, configuration, focus, keynum, modifier_keys, mouse_key, mouse_motion, runs_binding,
     wheel_key,
 };
-use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, Startup, WorldMesh};
-use crate::map_bsp::MapBsp;
-use crate::rsshot::RemoteShot;
-use crate::screenshot::Drawer;
-use crate::seats::{Loopback, Seat};
-use crate::settings::HostSettings;
-use qs_client::DemoFrameError;
+use crate::load::{ClientLink, Outcome, Startup};
+use crate::played_level::PlayedLevel;
+use crate::rand::Rand;
+use crate::screenshot::{Drawer, Frame};
+use crate::seats::Seat;
 
+mod benchmark;
 mod seat;
 
+use benchmark::Benchmark;
 use seat::{SeatView, SeatWindow, Shared};
 
 /// Map units a second walking, and running with Shift.
@@ -122,6 +114,19 @@ impl Shell {
         }
     }
 
+    /// `callback` drawn offscreen by `drawer`, from this shell's renderer.
+    fn draw(
+        self,
+        drawer: &mut Drawer,
+        callback: MapCallback,
+        size: [u32; 2],
+    ) -> Result<Frame, Error> {
+        match self {
+            Self::Window => drawer.draw(callback, size),
+            Self::Panel => drawer.draw(GameCallback(callback), size),
+        }
+    }
+
     /// `callback` as egui paints it in `rect` from this shell's renderer.
     fn paint(self, rect: egui::Rect, callback: MapCallback) -> egui::epaint::PaintCallback {
         match self {
@@ -134,7 +139,11 @@ impl Shell {
 impl Args {
     /// Opens the window on the map `loaded` holds and runs the game until it closes or the
     /// bridge's client stops it.
-    pub(crate) fn run_window(&self, loaded: Loaded, bridge: Option<Bridge>) -> Result<(), Error> {
+    pub(crate) fn run_window(
+        &self,
+        level: PlayedLevel,
+        bridge: Option<Bridge>,
+    ) -> Result<(), Error> {
         let args = self.clone();
         let benchmark = args.benchmark;
         if benchmark.is_some_and(|seconds| !seconds.is_finite() || seconds <= 0.0) {
@@ -152,7 +161,7 @@ impl Args {
             .and_then(|values| <[f32; 2]>::try_from(values).ok())
             .unwrap_or(DEFAULT_SIZE);
         let mut viewport = egui::ViewportBuilder::default()
-            .with_title(format!("QuakeC Studio preview: {}", loaded.map))
+            .with_title(format!("QuakeC Studio preview: {}", level.map))
             .with_inner_size(size);
         if let Some(at) = position {
             viewport = viewport.with_position(at);
@@ -178,14 +187,14 @@ impl Args {
                     .wgpu_render_state
                     .as_ref()
                     .ok_or("eframe started without wgpu")?;
-                let mut viewer = Viewer::new(args, loaded, bridge, state, Shell::Window);
+                let mut viewer = Viewer::new(args, level, bridge, state, Shell::Window);
                 viewer.failure = failed;
                 // BRIDGE-4.10: Wayland lets a client neither move nor raise its window.
                 let wayland = cc
                     .display_handle()
                     .is_ok_and(|handle| matches!(handle.as_raw(), RawDisplayHandle::Wayland(_)));
                 if wayland {
-                    viewer.game.set_screen(Screen::FixedWindow);
+                    viewer.level.game.set_screen(Screen::FixedWindow);
                 }
                 Ok(Box::new(viewer))
             }),
@@ -200,23 +209,23 @@ impl Viewer {
     /// What an agent's play does once the player's client has read the frame (AGPLAY-2.1,
     /// AGPLAY-3.2, AGPLAY-3.7).
     fn answer_play(&mut self) {
-        let font = self.client.console_font();
+        let font = self.level.client.console_font();
         let mut side = Side {
-            client: &mut self.client,
-            input: &mut self.input,
-            rand: &mut self.rand,
+            client: &mut self.level.client,
+            input: &mut self.level.input,
+            rand: &mut self.level.rand,
             seats: &mut self.seats,
-            demo: self.demos.playing(),
-            text_size: text_size(self.mesh.look),
+            demo: self.level.demos.playing(),
+            text_size: text_size(self.level.mesh.look),
             font,
         };
-        self.game.answer_play(&mut side);
+        self.level.game.answer_play(&mut side);
     }
 
     /// The game of `loaded` drawn on `state`'s device in `shell`, served to `bridge`'s client.
     fn new(
         args: Args,
-        loaded: Loaded,
+        mut level: PlayedLevel,
         bridge: Option<Bridge>,
         state: &egui_wgpu::RenderState,
         shell: Shell,
@@ -224,52 +233,20 @@ impl Viewer {
         let benchmark = args.benchmark;
         let stats = args.stats;
         let fly = args.fly || benchmark.is_some();
-        let Loaded {
-            map,
-            mesh,
-            play,
-            camera,
-            game,
-            audio,
-            client,
-            bsp,
-            describer,
-            rand,
-            printed,
-            client_link: _,
-            demos,
-        } = loaded;
         // The console's first lines: the host's, as `Host_Init` prints the engine's, then what the
         // map's first frame printed (CLIENT-1.7).
         // CON-5.6: QuakeSpasm's text size in its look, whose console is as wide as the window.
-        let mut console = Console::with_text_size(text_size(mesh.look));
-        console.set_font(client.console_font());
+        let mut console = Console::with_text_size(text_size(level.mesh.look));
+        console.set_font(level.client.console_font());
         let banner = format!("QuakeC Studio preview host {}\n", env!("CARGO_PKG_VERSION"));
         console.print(banner.as_bytes(), 0.0);
-        for text in &printed {
+        for text in &level.printed {
             console.print(text, 0.0);
         }
-        let triangles = mesh
-            .indices
-            .len()
-            .checked_div(TRIANGLE_CORNERS)
-            .unwrap_or(0);
-        let camera_origin = camera.origin;
-        let look = mesh.look;
-        shell.install(
-            state,
-            MapRenderer::new(
-                &state.device,
-                &state.queue,
-                (state.target_format, wgpu::TextureFormat::Depth32Float),
-                &mesh,
-                &play.assets(),
-            ),
-        );
-        let mut game = game;
+        let camera_origin = level.camera.origin;
         if shell == Shell::Panel {
             // The IDE's window is not the game's to place (BRIDGE-4.10).
-            game.set_screen(Screen::FixedWindow);
+            level.game.set_screen(Screen::FixedWindow);
         }
         // Screenshots are drawn offscreen on the window's own device (BRIDGE-4.9).
         let drawer = Some(Drawer::new(Offscreen::from_state(
@@ -278,7 +255,7 @@ impl Viewer {
         )));
         let config_file = args.definition.config_path();
         // H2-27: Hexen II's menu, with its big font, for a Hexen II client.
-        let menu = describer.menu(&client);
+        let menu = level.files.menu(&level.client);
         let mut viewer = Self {
             state: state.clone(),
             shell,
@@ -287,47 +264,30 @@ impl Viewer {
             failure: Rc::default(),
             shown: None,
             drawer,
-            remote_shot: RemoteShot::Idle,
             args,
-            map,
-            mesh,
-            camera,
-            triangles,
-            play,
-            game,
-            audio,
+            level,
             bridge,
-            client,
-            demos,
-            bsp,
-            describer,
-            rand,
             fly,
             pointer: Pointer::Free,
             placed: None,
             eye: camera_origin,
             last_set: [f32::NAN; 2],
             clock: HostClock::default(),
-            surfaces: SurfaceSettings::new(look),
             started: Instant::now(),
             last: Instant::now(),
-            benchmark,
+            benchmark: benchmark.map(Benchmark::new),
             stats,
-            frames: 0,
-            slowest: 0.0,
-            worked: 0.0,
-            longest_work: 0.0,
             console,
             dest: KeyDest::Game,
             menu,
             bindings: Bindings::new(),
-            input: Input::new(),
             motion: [0.0; 2],
             modifiers: egui::Modifiers::NONE,
             config_file,
             seats: Vec::new(),
             loading: Loading::Idle,
         };
+        viewer.install_renderer();
         viewer.seat_players(ClientLink::Connected);
         viewer
     }
@@ -338,14 +298,14 @@ impl Viewer {
         let Some(path) = &self.config_file else {
             return;
         };
-        let mlook = if self.input.held(Button::MLook) {
+        let mlook = if self.level.input.held(Button::MLook) {
             MouseLook::Held
         } else {
             MouseLook::Released
         };
         let text = configuration(
             &self.bindings.write(),
-            &self.game.world().archived_settings(),
+            &self.level.game.world().archived_settings(),
             mlook,
         );
         let written = path
@@ -357,16 +317,98 @@ impl Viewer {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one host frame in Host_Frame's order: input, the server, the client, the sound and the draw, read as one"
-    )]
+    /// One host frame drawn over the whole of `ui`, in `Host_Frame`'s order: the keys, the server,
+    /// a level asked for, what the server sent, the sound and the picture.
     fn frame(&mut self, ui: &mut egui::Ui) {
         let now = Instant::now();
         let frame = now.duration_since(self.last).as_secs_f32();
-        let seconds = frame.min(LONGEST_VIEW_FRAME);
         self.last = now;
         let rect = ui.max_rect();
+        self.read_keys(ui, rect);
+        // The bridge's commands run between two server frames (BRIDGE-4.3).
+        self.serve_bridge(ui);
+        // VIEW-7.7: with the plaque drawn and its level not yet loaded the old level runs no
+        // frame and no command, as `Host_Changelevel_f` spawns the server with none between;
+        // the rest of the command buffer runs on the new level.
+        let plaque_waits = self.loading.waits();
+        // AGPLAY-1.2: the buttons the bridge's `input` held reach this frame's move, as a key's
+        // `+` command does.
+        if !plaque_waits {
+            self.client_commands();
+        }
+        if let Some(swap) = self.level.game.take_swap()
+            && self.level.swap_map(swap)
+        {
+            self.install_renderer();
+        }
+        // AGPLAY-1.5: an advance runs whole host frames of 1/72 of a second, one a window
+        // frame, whatever the wall clock says.
+        let advancing = self.level.game.advancing();
+        let seconds = if advancing {
+            frametime_f32(FRAME)
+        } else {
+            frame.min(LONGEST_VIEW_FRAME)
+        };
+        self.move_player(ui, seconds);
+        // CLIENT-11: the host's frame, none while it is too soon for one.
+        let host_frame = if plaque_waits {
+            None
+        } else if advancing {
+            Some(FRAME)
+        } else {
+            self.filter_time(seconds)
+        };
+        let frametime = self.run_server(host_frame);
+        // The progs' `localcmd` and `stuffcmd` reach the client's commands too.
+        if !plaque_waits {
+            self.client_commands();
+        }
+        self.force_console();
+        self.apply_settings();
+        if self.act_on_host(ui, rect, seconds) {
+            return;
+        }
+        self.serve_bridge(ui);
+        // QW-14.9: a QuakeWorld client runs its own frames, sending and reading its packets.
+        // QW-21.12: a QuakeWorld client's clock stands while the game does, so a game the IDE
+        // holds does not time out.
+        let client_seconds = if self.level.game.stands() {
+            0.0
+        } else {
+            f64::from(seconds)
+        };
+        self.read_server(frametime, client_seconds);
+        // AGPLAY-2.1, AGPLAY-3.2: once the client has read the frame, the advance's conditions
+        // are checked, the copies made and the digests answered, which the next frame's
+        // bridge sends.
+        self.answer_play();
+        self.read_seats(frametime, client_seconds);
+        if let Some(benchmark) = &mut self.benchmark {
+            // A slow turn, so the whole view around the start is drawn.
+            self.level
+                .camera
+                .turn(Degrees::new(seconds * BENCHMARK_TURN), Degrees::new(0.0));
+            benchmark.count(frame, now, &mut self.started);
+        }
+        let time = now.duration_since(self.started);
+        let callback = self.draw(rect, seconds, host_frame, time);
+        self.set_title(ui, &callback, seconds);
+        self.take_shots(ui, rect, &callback);
+        if !self.paint_plaque(ui, rect) {
+            ui.painter().add(self.shell.paint(rect, callback));
+        }
+        self.show_seats(ui.ctx(), seconds);
+        ui.ctx().request_repaint();
+        if let Some(benchmark) = &mut self.benchmark
+            && benchmark.is_over(now.elapsed(), time, &self.level.map)
+        {
+            self.closed = true;
+            self.benchmark = None;
+        }
+    }
+
+    /// The keys and the mouse, for the console, the menus, the bindings and the player's view.
+    fn read_keys(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         let response = ui.allocate_rect(rect, egui::Sense::click());
         if self.shell == Shell::Panel {
             self.panel = Some(response.id);
@@ -395,13 +437,13 @@ impl Viewer {
         }
         let clicked = response.clicked() && self.dest == KeyDest::Game;
         // BRIDGE-3.5: a click in the paused game picks the edict under it for the IDE.
-        let picked = clicked && self.game.paused();
+        let picked = clicked && self.level.game.paused();
         if picked
             && let Some(at) = response.interact_pointer_pos()
             && rect.width() > 0.0
             && rect.height() > 0.0
         {
-            self.game.clicked(
+            self.level.game.clicked(
                 (at.x - rect.left()) / rect.width(),
                 (at.y - rect.top()) / rect.height(),
             );
@@ -412,50 +454,29 @@ impl Viewer {
             Click::None
         };
         self.hold_pointer(ui, click);
-        // The bridge's commands run between two server frames (BRIDGE-4.3).
-        self.serve_bridge(ui);
-        // VIEW-7.7: with the plaque drawn and its level not yet loaded the old level runs no
-        // frame and no command, as `Host_Changelevel_f` spawns the server with none between;
-        // the rest of the command buffer runs on the new level.
-        let plaque_waits = self.loading.waits();
-        // AGPLAY-1.2: the buttons the bridge's `input` held reach this frame's move, as a key's
-        // `+` command does.
-        if !plaque_waits {
-            self.client_commands();
-        }
-        if let Some(swap) = self.game.take_swap() {
-            self.draw_swap(swap);
-        }
-        // AGPLAY-1.5: an advance runs whole host frames of 1/72 of a second, one a window
-        // frame, whatever the wall clock says.
-        let advancing = self.game.advancing();
-        let seconds = if advancing {
-            frametime_f32(FRAME)
-        } else {
-            seconds
-        };
+    }
+
+    /// The player's move for a frame of `seconds`, or the free camera's.
+    fn move_player(&mut self, ui: &egui::Ui, seconds: f32) {
         if self.fly {
             // AGPLAY-1.3: the player makes no move while the free camera flies, so a turn
             // asked for then is dropped rather than made later.
-            _ = self.game.take_turn();
+            _ = self.level.game.take_turn();
             self.fly_around(ui, seconds);
         } else {
             self.steer(seconds);
         }
-        // CLIENT-11: the host's frame, none while it is too soon for one.
-        let host_frame = if plaque_waits {
-            None
-        } else if advancing {
-            Some(FRAME)
-        } else {
-            self.filter_time(seconds)
-        };
+    }
+
+    /// The server's frame when the host has one of `host_frame`; how long the server ran, 0 when
+    /// it did not.
+    fn run_server(&mut self, host_frame: Option<f64>) -> f64 {
         // CLIENT-10.6: while a demo plays the server stands still, and the client's frame is
         // the host's; AGPLAY-1.5: it counts toward an advance as the demo's.
-        let frametime = if self.demos.playing() {
-            Demos::console_frame(&mut self.game, &mut self.client);
+        if self.level.demos.playing() {
+            Demos::console_frame(&mut self.level.game, &mut self.level.client);
             if host_frame.is_some() {
-                self.game.advanced(AdvanceEnd::Done);
+                self.level.game.advanced(AdvanceEnd::Done);
             }
             host_frame.unwrap_or(0.0)
         } else {
@@ -463,7 +484,7 @@ impl Viewer {
                 // H2-28.7: uHexen2's long frame runs the server in slices. A slice that does
                 // not run (a pause, or a stop at a breakpoint) ends them, and the client moves
                 // by the slices that ran.
-                let (slices, frametime) = self.clock.adaptive(self.mesh.look, frametime);
+                let (slices, frametime) = self.clock.adaptive(self.level.mesh.look, frametime);
                 let mut ran = 0.0;
                 for slice in &slices {
                     let moved = self.advance(*slice);
@@ -474,29 +495,33 @@ impl Viewer {
                 }
                 frametime
             })
-        };
-        // The progs' `localcmd` and `stuffcmd` reach the client's commands too.
-        if !plaque_waits {
-            self.client_commands();
         }
+    }
+
+    /// Puts the console up when no server runs.
+    fn force_console(&mut self) {
         // PHYS-13.14, H2-27.15: with no server the console is forced up, `con_forcedup`, and
         // the game's keys type in it, as `Key_Event` sends a console key with
         // "`key_dest == key_game && (!con_forcedup || !consolekeys[key])`"; not under an
         // intermission that hides it.
-        if self.game.server().connection() == Connection::Disconnected
+        if self.level.game.server().connection() == Connection::Disconnected
             && self.dest == KeyDest::Game
-            && !self.client.menus_hidden()
+            && !self.level.client.menus_hidden()
         {
             self.dest = KeyDest::Console;
         }
-        self.apply_settings();
+    }
+
+    /// Does what the console or the progs asked of the host this frame, if anything; whether that
+    /// loaded a level, which ends the frame.
+    fn act_on_host(&mut self, ui: &egui::Ui, rect: egui::Rect, seconds: f32) -> bool {
         // PHYS-13.6: a level with what the player carries, a save, a load or quit; VIEW-7.7: a
         // level the client reconnects to loads after a frame with the loading plaque.
         let pending = self
             .loading
             .take_action()
             .map(|action| (action, ActionFrom::Plaque));
-        let next = pending.or_else(|| self.game.host_action().map(|a| (a, ActionFrom::Host)));
+        let next = pending.or_else(|| self.level.game.host_action().map(|a| (a, ActionFrom::Host)));
         if let Some((action, from)) = next {
             if matches!(self.loading, Loading::Idle) && self.begins_loading_plaque(&action) {
                 self.loading = Loading::Drawn {
@@ -506,11 +531,12 @@ impl Viewer {
                 };
             } else {
                 let to_game = action.removes_console(self.args.definition);
-                match self
-                    .args
-                    .act(&mut self.game, action, (&mut self.demos, &mut self.client))
-                {
-                    Acted::Load(loaded) => {
+                match self.args.act(
+                    &mut self.level.game,
+                    action,
+                    (&mut self.level.demos, &mut self.level.client),
+                ) {
+                    Outcome::Load(loaded) => {
                         self.change_level(*loaded);
                         // AGPLAY-3.3: the frame that loaded a level is checked as it ends.
                         self.answer_play();
@@ -520,154 +546,126 @@ impl Viewer {
                         self.paint_plaque(ui, rect);
                         // The other players' windows are shown each frame, or they close.
                         self.show_seats(ui.ctx(), seconds);
-                        return;
+                        return true;
                     }
-                    Acted::Quit => self.closed = true,
-                    Acted::Stay => self.loading.stayed(from),
+                    Outcome::Quit => self.closed = true,
+                    Outcome::Stay => self.loading.stayed(from),
                 }
             }
         }
-        self.serve_bridge(ui);
-        // The client reads what the server wrote and advances its clock by the server's
-        // frame, as the host does when both run in one process.
-        // QW-14.9: a QuakeWorld client runs its own frames, sending and reading its packets.
-        // QW-21.12: a QuakeWorld client's clock stands while the game does, so a game the IDE
-        // holds does not time out.
-        let client_seconds = if self.game.stands() {
-            0.0
-        } else {
-            f64::from(seconds)
+        false
+    }
+
+    /// What the server sent, after its frame of `frametime`: read by the client and passed on to
+    /// the console, the sound and the renderer.
+    fn read_server(&mut self, frametime: f64, client_seconds: f64) {
+        // H2-27.15: with no server the client reads nothing.
+        let events = match self.level.game.server().connection() {
+            Connection::Disconnected => Some(Vec::new()),
+            Connection::Connected => self.level.read_server(
+                frametime,
+                client_seconds,
+                self.started.elapsed().as_secs_f64(),
+            ),
         };
-        let read = if self.game.server().connection() == Connection::Disconnected {
-            // H2-27.15: with no server the client reads nothing.
-            Ok(Vec::new())
-        } else if match self.client.game_state() {
-            GameState::QuakeWorld(_) => true,
-            GameState::Quake | GameState::Hexen2(_) => false,
-        } {
-            // QW-26: a demo being recorded by the client, or one played in its server's place.
-            self.demos
-                .frame_quakeworld(
-                    &mut self.client,
-                    (client_seconds, self.started.elapsed().as_secs_f64()),
-                    (&mut self.describer, &mut self.rand),
-                    &mut self.game,
-                )
-                .map_err(DemoFrameError::Parse)
-        } else {
-            let packets = Loopback::FIRST.receive(self.game.world_mut());
-            // CLIENT-10.2, CLIENT-10.6: a demo being recorded takes each packet, and one being
-            // played is read in their place.
-            self.demos.frame(
-                &mut self.client,
-                (
-                    frametime_f32(frametime),
-                    self.started.elapsed().as_secs_f64(),
-                    &packets,
-                ),
-                (&mut self.describer, &mut self.rand),
-                &mut self.game,
-            )
-        };
-        match read {
-            Ok(events) => {
-                Loopback::FIRST.answer(self.game.world_mut(), &events);
-                // QW-14.2: a QuakeWorld client's models arrive after its level loaded.
-                if events
-                    .iter()
-                    .any(|event| matches!(event, Event::NewMap { .. }))
-                {
-                    self.load_models();
-                }
-                // QW-24.6: a new game directory's `Host_WriteConfiguration`.
-                if events
-                    .iter()
-                    .any(|event| matches!(event, Event::WriteConfiguration))
-                {
-                    self.write_configuration();
-                }
-                self.print_events(&events);
-                self.game.bridge_prints(&events);
-                // QW-18.1: the server's `cmd snap`.
-                self.remote_shot.ask_for(&events);
-                self.audio.handle(&events, &mut self.rand);
+        if let Some(events) = events {
+            // QW-14.2: a QuakeWorld client's models arrive after its level loaded.
+            if events
+                .iter()
+                .any(|event| matches!(event, Event::NewMap { .. }))
+            {
+                self.level.load_models();
+                self.install_renderer();
             }
-            Err(error) => tracing::warn!(%error, "client"),
+            // QW-24.6: a new game directory's `Host_WriteConfiguration`.
+            if events
+                .iter()
+                .any(|event| matches!(event, Event::WriteConfiguration))
+            {
+                self.write_configuration();
+            }
+            self.print_events(&events);
+            self.level.audio.handle(&events, &mut self.level.rand);
         }
-        // AGPLAY-2.1, AGPLAY-3.2: once the client has read the frame, the advance's conditions
-        // are checked, the copies made and the digests answered, which the next frame's
-        // bridge sends.
-        self.answer_play();
-        // L-86: each other local player's client reads what its own slot was sent.
+    }
+
+    /// Each other local player's client reads what its own slot was sent (L-86).
+    fn read_seats(&mut self, frametime: f64, client_seconds: f64) {
         let realtime = self.started.elapsed().as_secs_f64();
         for view in &mut self.seats {
             view.read(
-                &mut self.game,
+                &mut self.level.game,
                 (frametime_f32(frametime), client_seconds),
-                (&mut self.describer, &mut self.rand),
+                (&mut self.level.files, &mut self.level.rand),
                 realtime,
             );
         }
-        let aspect = rect.width() / rect.height().max(1.0);
-        if self.benchmark.is_some() {
-            // A slow turn, so the whole view around the start is drawn. The first frame
-            // starts the clock: the window's own appearance is not the renderer's.
-            self.camera
-                .turn(Degrees::new(seconds * BENCHMARK_TURN), Degrees::new(0.0));
-            if self.frames == 0 {
-                self.started = now;
-            } else {
-                self.slowest = self.slowest.max(frame);
-            }
-            self.frames = self.frames.saturating_add(1);
-        }
-        let time = now.duration_since(self.started);
+    }
 
-        let mut scene = self.client.scene();
-        self.bsp.measure_light_level(&mut self.client, &scene);
+    /// The sound and the picture of the frame at `time` after the start: the scene from the
+    /// player's eye, or the free camera's, under the status bar, the console and the menu.
+    fn draw(
+        &mut self,
+        rect: egui::Rect,
+        seconds: f32,
+        host_frame: Option<f64>,
+        time: Duration,
+    ) -> MapCallback {
+        let aspect = rect.width() / rect.height().max(1.0);
+        let mut scene = self.level.client.scene();
+        self.level
+            .bsp
+            .measure_light_level(&mut self.level.client, &scene);
         let (origin, angles) = if self.fly {
             (
-                self.camera.origin,
-                [self.camera.pitch.get(), self.camera.yaw.get(), 0.0],
+                self.level.camera.origin,
+                [
+                    self.level.camera.pitch.get(),
+                    self.level.camera.yaw.get(),
+                    0.0,
+                ],
             )
         } else {
             (scene.view.origin, scene.view.angles)
         };
         self.eye = origin;
         // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
-        self.client
-            .tint(&mut scene, contents_at(self.bsp.bsp(), origin));
-        self.game.set_eye(Eye {
+        self.level
+            .client
+            .tint(&mut scene, contents_at(self.level.bsp.bsp(), origin));
+        self.level.game.set_eye(Eye {
             origin,
             angles,
             // The view's width as it is drawn: the free camera's own, else widened by the look
             // (REND-13.6).
             fov_x: if self.fly {
-                self.camera.fov_x.get()
+                self.level.camera.fov_x.get()
             } else {
-                self.mesh
-                    .look
-                    .fov_x(scene.view.fov_x, aspect, self.play.canvases.fov_adapt)
+                self.level.mesh.look.fov_x(
+                    scene.view.fov_x,
+                    aspect,
+                    self.level.play.canvases.fov_adapt,
+                )
             },
             aspect,
         });
         // `S_Update (r_origin, vpn, vright, vup)`, once a host frame.
-        self.audio.update(
-            self.bsp.bsp(),
+        self.level.audio.update(
+            self.level.bsp.bsp(),
             scene.view.origin,
             scene.view.angles,
             f64::from(seconds),
         );
         // REND-13.7: QuakeSpasm's 2D layer is the window's own size in points; GLQuake's keeps
         // its 640 wide console, as tall as the window's shape.
-        self.play.screen = layer_size(self.mesh.look, rect);
+        self.level.play.screen = layer_size(self.level.mesh.look, rect);
         let realtime = self.started.elapsed().as_secs_f64();
-        self.client.set_realtime(realtime);
-        let mut hud = self.client.hud(self.play.screen, self.dest);
+        self.level.client.set_realtime(realtime);
+        let mut hud = self.level.client.hud(self.level.play.screen, self.dest);
         // VIEW-7.7: "`never a console with loading plaque`", nor a menu; H2-27.6: nor under
         // an intermission with `INTERMISSION_NO_MENUS`.
         let plaque = matches!(self.loading, Loading::Drawn { .. });
-        let hidden = plaque || self.client.menus_hidden();
+        let hidden = plaque || self.level.client.menus_hidden();
         if !hidden {
             hud.set_console(self.console_items(frametime_f32(host_frame.unwrap_or(0.0))));
         }
@@ -688,23 +686,27 @@ impl Viewer {
                 frametime: host_frame,
                 console_down,
                 console_forced: self.console_hold(),
-                screen_height: self.play.screen[1],
+                screen_height: self.level.play.screen[1],
                 settings,
                 bound,
             },
-            &mut self.rand,
+            &mut self.level.rand,
         );
         if !hidden {
             hud.menu = menu;
         }
         self.menu_events(events);
-        let mut callback = self
-            .play
-            .frame(&scene, &hud, self.bsp.bsp(), &mut self.mesh, aspect);
+        let mut callback = self.level.play.frame(
+            &scene,
+            &hud,
+            self.level.bsp.bsp(),
+            &mut self.level.mesh,
+            aspect,
+        );
         if self.fly {
             let mut view = View::new(
-                self.camera.clip_from_world(aspect),
-                self.camera.origin,
+                self.level.camera.clip_from_world(aspect),
+                self.level.camera.origin,
                 time.as_secs_f32(),
             );
             view.fog = callback.view.fog;
@@ -712,62 +714,84 @@ impl Viewer {
             callback.view = view;
             callback.weapon = Default::default();
         }
+        callback
+    }
+
+    /// The figures asked for of the frame of `callback`, in the title bar: egui's fonts are not
+    /// bundled (their licenses are outside deny.toml's).
+    fn set_title(&self, ui: &egui::Ui, callback: &MapCallback, seconds: f32) {
+        if self.shell == Shell::Panel {
+            return;
+        }
+        let triangles = self.level.mesh.indices.len().checked_div(TRIANGLE_CORNERS);
         let entities = callback
             .models
             .draws
             .len()
             .saturating_add(callback.sprites.draws.len());
-        if self.remote_shot.is_asked() {
+        let figures = FrameFigures {
+            triangles: triangles.unwrap_or(0),
+            entities,
+            // The eye: the client's in play, the free camera's with `--fly`.
+            eye: self.eye,
+            fps: 1.0 / seconds.max(SHORTEST_FRAME),
+        };
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(
+            self.stats.title(&self.level.map, &figures),
+        ));
+    }
+
+    /// The frame of `callback` drawn again offscreen for whoever asked: `snap`, `screenshot` and
+    /// the loading plaque. A panel also keeps it, for a `screenshot` between two frames.
+    fn take_shots(&mut self, ui: &egui::Ui, rect: egui::Rect, callback: &MapCallback) {
+        let size = pixel_size(ui, rect);
+        let shell = self.shell;
+        if self.level.remote_shot.is_asked() {
             // QW-18.4, QW-18.7: `snap` reads this frame, drawn again offscreen as `screenshot`
             // draws it.
-            let size = pixel_size(ui, rect);
-            let shell = self.shell;
             let drawer = self.drawer.as_mut();
             let shown = callback.clone();
             let name = self
+                .level
                 .game
                 .world()
                 .local_userinfo_value(qs_sim::ClientId::FIRST, b"name");
-            let events = self
-                .remote_shot
-                .take(&mut self.client, &self.play, &name, || {
-                    let drawn = drawer.map(|drawer| match shell {
-                        Shell::Window => drawer.draw(shown, size),
-                        Shell::Panel => drawer.draw(GameCallback(shown), size),
-                    })?;
+            let events = self.level.remote_shot.take(
+                &mut self.level.client,
+                &self.level.play,
+                &name,
+                || {
+                    let drawn = drawer.map(|drawer| shell.draw(drawer, shown, size))?;
                     drawn
                         .inspect_err(|error| tracing::warn!(%error, "remote screenshot"))
                         .ok()
-                });
+                },
+            );
             self.print_events(&events);
         }
-        if self.game.wants_screenshot() {
+        if self.level.game.wants_screenshot() {
             // BRIDGE-4.9: the frame drawn again offscreen at the window's size, from the same
             // callback, on the window's device.
-            let size = pixel_size(ui, rect);
-            let shell = self.shell;
-            let drawn = self.drawer.as_mut().map(|drawer| match shell {
-                Shell::Window => drawer.draw(callback.clone(), size),
-                Shell::Panel => drawer.draw(GameCallback(callback.clone()), size),
-            });
+            let drawn = self
+                .drawer
+                .as_mut()
+                .map(|drawer| shell.draw(drawer, callback.clone(), size));
             match drawn {
-                Some(Ok(frame)) => self.game.screenshot_taken(&frame),
-                Some(Err(why)) => self.game.screenshot_failed(&why.to_string()),
-                None => self.game.screenshot_failed("no GPU device"),
+                Some(Ok(frame)) => self.level.game.screenshot_taken(&frame),
+                Some(Err(why)) => self.level.game.screenshot_failed(&why.to_string()),
+                None => self.level.game.screenshot_failed("no GPU device"),
             }
         }
         if self.shell == Shell::Panel {
-            let size = pixel_size(ui, rect);
             self.shown = Some((callback.clone(), size));
         }
         if let Loading::Drawn { plaque, .. } = &mut self.loading {
             // The screen is held while the level loads and signs on, as id's stays on the
             // display while `scr_disabled_for_loading` draws nothing.
-            let size = pixel_size(ui, rect);
-            let drawn = self.drawer.as_mut().map(|drawer| match self.shell {
-                Shell::Window => drawer.draw(callback.clone(), size),
-                Shell::Panel => drawer.draw(GameCallback(callback.clone()), size),
-            });
+            let drawn = self
+                .drawer
+                .as_mut()
+                .map(|drawer| shell.draw(drawer, callback.clone(), size));
             *plaque = match drawn {
                 Some(Ok(frame)) => Some(ui.ctx().load_texture(
                     PLAQUE_TEXTURE,
@@ -784,168 +808,46 @@ impl Viewer {
                 None => None,
             };
         }
-        if !self.paint_plaque(ui, rect) {
-            ui.painter().add(self.shell.paint(rect, callback));
-        }
-        self.show_seats(ui.ctx(), seconds);
-        // egui's fonts are not bundled (their licenses are outside deny.toml's), so the stats,
-        // when asked for, go in the title bar.
-        if self.shell == Shell::Window {
-            let figures = FrameFigures {
-                triangles: self.triangles,
-                entities,
-                // The eye: the client's in play, the free camera's with `--fly`.
-                eye: self.eye,
-                fps: 1.0 / seconds.max(SHORTEST_FRAME),
-            };
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(
-                self.stats.title(&self.map, &figures),
-            ));
-        }
-        ui.ctx().request_repaint();
-        if let Some(limit) = self.benchmark {
-            let work = now.elapsed().as_secs_f32();
-            self.worked += work;
-            self.longest_work = self.longest_work.max(work);
-            let elapsed = time.as_secs_f32();
-            if elapsed >= limit && self.frames > 1 {
-                let frames = f64::from(self.frames.saturating_sub(1));
-                let mut out = std::io::stdout().lock();
-                writeln!(
-                    out,
-                    "benchmark: {} {:.0} fps average over {} frames in {elapsed:.1} s, slowest \
-                     frame {:.1} ms, work per frame {:.2} ms average and {:.2} ms longest",
-                    self.map,
-                    frames / f64::from(elapsed),
-                    self.frames.saturating_sub(1),
-                    self.slowest * 1000.0,
-                    f64::from(self.worked) / frames * 1000.0,
-                    self.longest_work * 1000.0
-                )
-                .ok();
-                self.closed = true;
-                self.benchmark = None;
-            }
-        }
     }
 
     /// Loads `map` in place of this one, the player carrying `carried`, and gives the
     /// renderer its world (PHYS-10.4); a map that does not load leaves this one running.
-    fn change_level(&mut self, loaded: Loaded) {
-        let Loaded {
-            map,
-            mesh,
-            play,
-            camera,
-            game,
-            audio,
-            client,
-            bsp,
-            describer,
-            rand,
-            printed,
-            client_link,
-            // The host keeps the demos it had: one may be recording or playing.
-            demos: _,
-        } = loaded;
+    fn change_level(&mut self, level: PlayedLevel) {
         let realtime = self.started.elapsed().as_secs_f64();
-        for text in &printed {
+        for text in &level.printed {
             self.console.print(text, realtime);
         }
-        self.triangles = mesh
-            .indices
-            .len()
-            .checked_div(TRIANGLE_CORNERS)
-            .unwrap_or(0);
-        self.map = map;
+        self.eye = level.camera.origin;
+        let link = level.client_link;
+        let old = core::mem::replace(&mut self.level, level);
+        self.level.game.carry_from(old.game);
+        // A button held stays held into the next level, and so does a demo being recorded or played.
+        self.level.input = old.input;
+        self.level.demos = old.demos;
+        self.level.remote_shot = old.remote_shot;
         // REND-13.15: the next level's surfaces are as the settings left them.
-        let surfaces = self.mesh.surfaces;
-        self.mesh = mesh;
-        self.mesh.set_surfaces(surfaces);
-        self.play = play;
+        self.level.surfaces = old.surfaces;
+        self.level.mesh.set_surfaces(old.mesh.surfaces);
         self.install_renderer();
-        self.eye = camera.origin;
-        self.camera = camera;
-        let old = core::mem::replace(&mut self.game, game);
-        self.game.carry_from(old);
-        self.client = client;
         // NET-7.13: each local player plays on in the next level in its own window, its client
         // made from the new level's first one (`Seat::new`), or kept (QW-22.4).
-        self.seat_players(client_link);
-        self.audio = audio;
-        self.bsp = bsp;
-        self.describer = describer;
-        self.rand = rand;
+        self.seat_players(link);
         self.last_set = [f32::NAN; 2];
         self.clock.restart();
-    }
-
-    /// Reads the models the client precached into the play and gives the renderer them, as a
-    /// QuakeWorld client's list arrives over the signon's frames (QW-14.2); the models read
-    /// before one that does not are drawn, and it is warned of.
-    fn load_models(&mut self) {
-        if let Err(error) =
-            self.describer
-                .load_models(&mut self.play, &mut self.client, self.bsp.bsp())
-        {
-            tracing::warn!(%error, "models");
-        }
-        self.install_renderer();
-    }
-
-    /// The swap waiting for its BSP to be drawn (BRIDGE-4.17): the mesh made from the new build,
-    /// the brush entities placed by their new models, then the swap put in place and the mesh,
-    /// its renderer and the BSP the view reads with it; a build that does not draw is refused,
-    /// and the old one stays drawn.
-    fn draw_swap(&mut self, swap: PendingSwap) {
-        let palette = self.play.palette().clone();
-        let mesh = self.describer.map_mesh(
-            (&self.map, swap.bsp().bytes()),
-            self.game.world(),
-            (&palette, self.mesh.look),
-        );
-        let WorldMesh {
-            mesh,
-            instances,
-            printed,
-        } = match mesh {
-            Ok(mesh) => mesh,
-            Err(why) => {
-                let _refused = self.game.finish_swap(swap, Err(why));
-                return;
-            }
-        };
-        let Some(bsp) = self.game.finish_swap(swap, Ok(())) else {
-            return;
-        };
-        if let Some(line) = printed {
-            self.game.console_print(line);
-        }
-        self.play.set_instances(instances);
-        self.triangles = mesh
-            .indices
-            .len()
-            .checked_div(TRIANGLE_CORNERS)
-            .unwrap_or(0);
-        let surfaces = self.mesh.surfaces;
-        self.mesh = mesh;
-        self.mesh.set_surfaces(surfaces);
-        self.install_renderer();
-        self.bsp = bsp;
     }
 
     /// `Host_FilterTime` after `seconds` of the window in the look (CLIENT-11.1,
     /// CLIENT-11.2): the host's frame time, none when it is too soon for a frame; and
     /// `Max_Fps_f`'s warning when `host_maxfps` changed past 72.
     fn filter_time(&mut self, seconds: f32) -> Option<f64> {
-        let look = self.mesh.look;
-        let world = self.game.world();
+        let look = self.level.mesh.look;
+        let world = self.level.game.world();
         let settings = ClockSettings::read(|name| world.setting(name));
         if let Some(warning) = self.clock.maxfps_warning(look, settings.maxfps) {
-            self.game.console_line(warning);
+            self.level.game.console_line(warning);
         }
         // CLIENT-11.3: "`if (!cls.timedemo && ...)`".
-        let pace = if self.demos.timedemo() {
+        let pace = if self.level.demos.timedemo() {
             FramePace::Unlimited
         } else {
             FramePace::Limited
@@ -957,8 +859,8 @@ impl Viewer {
     /// game is paused and none ran.
     fn advance(&mut self, frametime: f64) -> f64 {
         // PHYS-11.9: the menu or the console up pauses the game.
-        self.game.world_mut().set_focus(focus(self.dest));
-        if self.game.frame(frametime) {
+        self.level.game.world_mut().set_focus(focus(self.dest));
+        if self.level.game.frame(frametime) {
             frametime
         } else {
             0.0
@@ -970,7 +872,7 @@ impl Viewer {
     fn serve_bridge(&mut self, ui: &egui::Ui) {
         if self.bridge.is_none() {
             // No one hears the events of a game played on its own.
-            drop(self.game.take_events());
+            drop(self.level.game.take_events());
             return;
         }
         let running = self.serve_or_fail();
@@ -979,7 +881,7 @@ impl Viewer {
             let outer = ui.input(|input| input.viewport().outer_rect);
             tracing::info!(?asked, ?outer, "window placed");
         }
-        if let Some(placement) = self.game.take_placement() {
+        if let Some(placement) = self.level.game.take_placement() {
             place(ui.ctx(), placement);
             self.placed = Some(placement);
         }
@@ -1013,12 +915,14 @@ impl Viewer {
             self.set_pointer(ui.ctx(), next);
         } else if self.pointer == Pointer::Captured && self.fly {
             // The free camera turns as the mouse look of INPUT-2.4 would.
-            let world = self.game.world();
+            let world = self.level.game.world();
             let setting = |name: &str| world.setting(name).unwrap_or(0.0);
             let sensitivity = setting("sensitivity");
             let yaw = -motion[0] * sensitivity * setting("m_yaw");
             let pitch = motion[1] * sensitivity * setting("m_pitch");
-            self.camera.turn(Degrees::new(yaw), Degrees::new(pitch));
+            self.level
+                .camera
+                .turn(Degrees::new(yaw), Degrees::new(pitch));
         } else if self.pointer == Pointer::Captured {
             self.motion[0] += motion[0];
             self.motion[1] += motion[1];
@@ -1097,7 +1001,7 @@ impl Viewer {
             }
             // H2-27.6: "`if (cl.intermission == 12 && down) Cbuf_AddText ("map keep1\n");`",
             // for any key but Escape, which `Key_Event` handled before it.
-            if down && self.client.key_starts_mission(key) {
+            if down && self.level.client.key_starts_mission(key) {
                 self.run_line(MISSION_PACK_START);
             }
             let text = if down {
@@ -1124,41 +1028,19 @@ impl Viewer {
     /// client's.
     fn steer(&mut self, seconds: f32) {
         // The server's `svc_setangle` turned the client's view: follow it.
-        let [pitch, yaw, _] = self.client.viewangles();
+        let [pitch, yaw, _] = self.level.client.viewangles();
         if pitch.to_bits() != self.last_set[0].to_bits()
             || yaw.to_bits() != self.last_set[1].to_bits()
         {
-            self.camera.pitch = Degrees::new(pitch);
-            self.camera.yaw = Degrees::new(yaw);
+            self.level.camera.pitch = Degrees::new(pitch);
+            self.level.camera.yaw = Degrees::new(yaw);
         }
-        // AGPLAY-1.3: the bridge's `input` turns the view before the move.
-        let turn = self.game.take_turn();
-        if let Some(turn) = turn {
-            let [pitch, yaw] = turn.applied([self.camera.pitch.get(), self.camera.yaw.get()]);
-            self.camera.pitch = Degrees::new(pitch);
-            self.camera.yaw = Degrees::new(yaw);
-        }
-        let world = self.game.world();
-        let settings = MoveSettings::read(&|name| world.setting(name).unwrap_or(0.0));
+        let looking = [self.level.camera.pitch.get(), self.level.camera.yaw.get()];
         let motion = mouse_motion(self.dest, core::mem::take(&mut self.motion));
-        let mut angles = [self.camera.pitch.get(), self.camera.yaw.get(), 0.0];
-        let (cmd, drift) = self.input.frame(&settings, seconds, &mut angles, motion);
-        let mut cmd = self.game.steered(cmd);
-        // H2-17.6: the inventory slot the status bar chose rides with the move.
-        self.client.select_into(&mut cmd);
-        self.camera.pitch = Degrees::new(angles[0]);
-        self.camera.yaw = Degrees::new(angles[1]);
-        self.client.set_viewangles(angles);
-        self.client.set_move(cmd);
-        self.last_set = [self.camera.pitch.get(), self.camera.yaw.get()];
-        // AGPLAY-1.12: a turn stops the pitch drift, as a look key does.
-        if drift.stop || turn.is_some() {
-            self.client.stop_pitch_drift();
-        }
-        if drift.start {
-            self.client.start_pitch_drift();
-        }
-        Loopback::FIRST.send(self.game.world_mut(), cmd);
+        let [pitch, yaw] = self.level.steer(seconds, looking, motion);
+        self.level.camera.pitch = Degrees::new(pitch);
+        self.level.camera.yaw = Degrees::new(yaw);
+        self.last_set = [pitch, yaw];
     }
 
     /// The keys the console takes (CON-4): the backquote toggles it, as id1's `default.cfg`
@@ -1168,7 +1050,7 @@ impl Viewer {
     fn type_keys(&mut self, ui: &egui::Ui) {
         let events = ui.input(|input| input.events.clone());
         let realtime = self.started.elapsed().as_secs_f64();
-        let height = self.play.screen[1];
+        let height = self.level.play.screen[1];
         for event in events {
             // MENU-8.3: while the keys menu waits for a key, the next is its, by number.
             if self.dest == KeyDest::Menu && self.menu.grabbing() {
@@ -1182,7 +1064,7 @@ impl Viewer {
                 } => {
                     self.dest = self
                         .console
-                        .backquote(self.dest, self.game.server().connection())
+                        .backquote(self.dest, self.level.game.server().connection())
                 }
                 egui::Event::Key {
                     key: egui::Key::Escape,
@@ -1195,7 +1077,7 @@ impl Viewer {
                         KeyDest::Console => {
                             self.dest = self
                                 .console
-                                .toggle(self.dest, self.game.server().connection());
+                                .toggle(self.dest, self.level.game.server().connection());
                         }
                         KeyDest::Menu => self.menu_key(MenuKey::Escape),
                         KeyDest::Game => self.dest = self.menu.toggle(self.dest),
@@ -1234,14 +1116,14 @@ impl Viewer {
     /// `f` on the menu with what it reads of the game (MENU-3.2, MENU-6.1, MENU-7.4): the next
     /// `rand ()`, a game running, whether it may be saved, the settings and the save slots.
     fn with_menu<R>(&mut self, f: impl FnOnce(&mut Menu, &MenuGame<'_>) -> R) -> R {
-        let random = self.rand.rand();
+        let random = self.level.rand.rand();
         let settings = self.menu_settings();
         let args = &self.args;
         let slots = || args.saves();
         let game = MenuGame {
             random,
-            server_active: self.game.server() == Server::Active,
-            can_save: self.client.intermission() == 0,
+            server_active: self.level.game.server() == Server::Active,
+            can_save: self.level.client.intermission() == 0,
             settings,
             saves: &slots,
             keys_bound: &|command| {
@@ -1264,20 +1146,22 @@ impl Viewer {
     fn menu_events(&mut self, events: Vec<MenuEvent>) {
         for event in events {
             match event {
-                MenuEvent::Sound(name) => self.audio.local(name, &mut self.rand),
+                MenuEvent::Sound(name) => self.level.audio.local(name, &mut self.level.rand),
                 MenuEvent::Set { name, value } => {
-                    self.game.set_setting(name, value);
+                    self.level.game.set_setting(name, value);
                 }
                 MenuEvent::Run(line) => self.run_line(line.as_bytes()),
                 MenuEvent::Unbind(command) => self.bindings.unbind_command(command.as_bytes()),
                 // H2-27.3: `BGM_RestartMusic` by the music type the options left.
                 MenuEvent::RestartMusic => {
-                    self.audio.follow_settings(self.game.world());
-                    let midi = match self.client.game_state() {
+                    self.level.audio.follow_settings(self.level.game.world());
+                    let midi = match self.level.client.game_state() {
                         GameState::Hexen2(hexen2) => hexen2.midi_name().to_vec(),
                         GameState::Quake | GameState::QuakeWorld(_) => Vec::new(),
                     };
-                    self.audio.restart_music(self.client.cdtrack(), &midi);
+                    self.level
+                        .audio
+                        .restart_music(self.level.client.cdtrack(), &midi);
                 }
                 // H2-27.7: `Host_DeleteSave`, then `M_ScanSaves`.
                 MenuEvent::DeleteSave(slot) => {
@@ -1286,11 +1170,11 @@ impl Viewer {
                 }
                 // H2-27.6: `CL_SetupIntermission (12)`.
                 MenuEvent::MissionPackStart => {
-                    if !self.client.start_menu_intermission() {
+                    if !self.level.client.start_menu_intermission() {
                         tracing::warn!("no intermission 12 for a client that is not Hexen II's");
                     }
                 }
-                MenuEvent::PlayCd { track } => self.audio.play_cd_once(track),
+                MenuEvent::PlayCd { track } => self.level.audio.play_cd_once(track),
             }
         }
     }
@@ -1298,12 +1182,12 @@ impl Viewer {
     /// The menu's settings as the host holds them, mouse look as `+mlook` holds it
     /// (MENU-7.4, H2-27.14).
     fn menu_settings(&self) -> MenuSettings {
-        let world = self.game.world();
+        let world = self.level.game.world();
         let mut settings =
             MenuSettings::read(&|name| world.setting(name).unwrap_or(0.0), &|name| {
                 world.setting_text(name).map(str::to_owned)
             });
-        settings.hexen2.mlook = if self.input.held(Button::MLook) {
+        settings.hexen2.mlook = if self.level.input.held(Button::MLook) {
             MouseLook::Held
         } else {
             MouseLook::Released
@@ -1314,24 +1198,16 @@ impl Viewer {
     /// `con_forcedup`: the console forced up over the whole screen while the host runs no
     /// server, "`!cl.worldmodel || cls.signon != SIGNONS`" (CON-3.1, H2-27.15).
     fn console_hold(&self) -> ConsoleHold {
-        match self.game.server().connection() {
+        match self.level.game.server().connection() {
             Connection::Connected => ConsoleHold::Sliding,
             Connection::Disconnected => ConsoleHold::Forced,
         }
     }
 
-    /// `CL_Disconnect_f` (H2-27.15): every sound and the music stopped, the demos
-    /// `CL_Disconnect` stops, and the server shut down.
-    fn disconnect(&mut self) {
-        self.demo_command(&ClientCommand::Disconnect);
-        self.audio.stop_everything();
-        self.game.shut_down_server();
-    }
-
     /// `line` run on the console, what it prints printed and the client's commands it met
     /// run (CON-4.2, CON-6.1).
     fn run_line(&mut self, line: &[u8]) {
-        self.game.type_console(line);
+        self.level.game.type_console(line);
         self.show_printed();
         self.client_commands();
     }
@@ -1345,8 +1221,9 @@ impl Viewer {
             if let Event::Print(text) = event
                 && self.console.print(text, realtime)
             {
-                self.audio
-                    .local(self.console.font().talk_sound(), &mut self.rand);
+                self.level
+                    .audio
+                    .local(self.console.font().talk_sound(), &mut self.level.rand);
             }
         }
         self.show_printed();
@@ -1356,7 +1233,7 @@ impl Viewer {
     /// the console on the screen (CON-1).
     fn show_printed(&mut self) {
         let realtime = self.started.elapsed().as_secs_f64();
-        for line in self.game.take_printed() {
+        for line in self.level.game.take_printed() {
             self.console.print(&line, realtime);
         }
     }
@@ -1366,14 +1243,15 @@ impl Viewer {
     /// CON-3, REND-13.13).
     fn console_items(&mut self, seconds: f32) -> Vec<qs_client::Placed> {
         let realtime = self.started.elapsed().as_secs_f64();
-        let [_, height] = self.play.screen;
-        let look = self.mesh.look;
+        let [_, height] = self.level.play.screen;
+        let look = self.level.mesh.look;
         // REND-13.10: QuakeSpasm's console is laid out on `vid.conwidth` by `vid.conheight`.
-        let [con_width, con_height] = look.console_size(self.play.screen, &self.play.canvases);
+        let [con_width, con_height] =
+            look.console_size(self.level.play.screen, &self.level.play.canvases);
         self.console.resize(con_width);
-        let world = self.game.world();
+        let world = self.level.game.world();
         let speed = ConsoleSpeed {
-            conspeed: self.client.screen_settings().conspeed,
+            conspeed: self.level.client.screen_settings().conspeed,
             timescale: ClockSettings::read(|name| world.setting(name)).console_timescale(look),
         };
         let hold = self.console_hold();
@@ -1399,13 +1277,13 @@ impl Viewer {
                 Console::watermark(&mut drawn, lines, con_width, version.as_bytes());
             }
             // QW-24.5: the download bar under the console's text.
-            if let Some((name, percent)) = self.client.download_progress() {
+            if let Some((name, percent)) = self.level.client.download_progress() {
                 drawn.extend(self.console.download_bar(lines, name, percent));
             }
             drawn
         } else if self.dest == KeyDest::Game {
             self.console
-                .notify(realtime, self.client.screen_settings().notifytime)
+                .notify(realtime, self.level.client.screen_settings().notifytime)
         } else {
             Vec::new()
         }
@@ -1413,7 +1291,7 @@ impl Viewer {
 
     /// One key into the console's line; an entered line runs (CON-4.2).
     fn console_key(&mut self, key: ConsoleKey, height: i32, realtime: f64) {
-        let game = &self.game;
+        let game = &self.level.game;
         let typed = self
             .console
             .key(key, height, realtime, &|partial| game.complete(partial));
@@ -1425,25 +1303,10 @@ impl Viewer {
     /// The client's settings as the console and the menus left them (CON-7.4): the view size
     /// and gamma for the view and the frame, the volumes for the mixer and the music.
     fn apply_settings(&mut self) {
-        let world = self.game.world();
-        let read = HostSettings::read(|name| world.setting(name), self.mesh.look);
-        // VIEW-6.1: what the view's bounds moved, set as `Cvar_Set` does.
-        for (name, value) in self.client.set_view_settings(read.view) {
-            self.game.set_setting(name, value);
-        }
-        self.client.set_teamplay(read.teamplay);
-        self.client.set_screen_settings(read.screen);
-        self.client.set_bar_settings(read.bar);
-        self.client.set_layout(self.mesh.look.layout());
-        read.apply(&mut self.play);
-        self.audio.set_volume(read.volume);
-        self.audio.set_music_volume(read.music);
-        self.audio.follow_settings(self.game.world());
-        // REND-13.15 to REND-13.17: a change to the surfaces' settings textures and lights
-        // the map again, as QuakeSpasm's callbacks reload its textures and lightmaps.
-        let surfaces = self.game.surfaces(&mut self.surfaces, self.mesh.look);
-        if surfaces != self.mesh.surfaces {
-            self.mesh.set_surfaces(surfaces);
+        let read = self.level.apply_settings();
+        self.level.audio.set_volume(read.volume);
+        self.level.audio.set_music_volume(read.music);
+        if self.level.apply_surface_settings() {
             self.install_renderer();
         }
     }
@@ -1456,8 +1319,8 @@ impl Viewer {
                 &self.state.device,
                 &self.state.queue,
                 (self.state.target_format, wgpu::TextureFormat::Depth32Float),
-                &self.mesh,
-                &self.play.assets(),
+                &self.level.mesh,
+                &self.level.play.assets(),
             ),
         );
     }
@@ -1465,36 +1328,19 @@ impl Viewer {
     /// Runs a demo command the console met (CLIENT-10); where the keys go after it: to the
     /// game when a demo started, "get rid of the menu and/or console", else where they went.
     fn demo_command(&mut self, command: &ClientCommand) -> KeyDest {
-        let describer = &self.describer;
-        let mut host = DemoHost {
-            args: &self.args,
-            game: &mut self.game,
-            client: &mut self.client,
-            read: &|name| describer.read(name),
-        };
-        match self.demos.command(command, &mut host) {
+        match self.level.demo_command(&self.args, command) {
             Started::Demo => KeyDest::Game,
             Started::Nothing => self.dest,
         }
     }
 
-    /// The console's `fog` with its words (REND-10.6), its usage printed when it shows it.
-    fn fog(&mut self, words: &[Vec<u8>]) {
-        let now = self.client.time();
-        if let Some(usage) = self.play.fog.command_words(words, now) {
-            for line in usage.lines() {
-                self.game.console_line(line);
-            }
-        }
-    }
-
     /// The client's commands the console met, run in order (CON-6.1).
     fn client_commands(&mut self) {
-        for command in self.game.world_mut().take_client_commands() {
+        for command in self.level.game.world_mut().take_client_commands() {
             self.dest = match command {
                 ClientCommand::ToggleConsole => self
                     .console
-                    .toggle(self.dest, self.game.server().connection()),
+                    .toggle(self.dest, self.level.game.server().connection()),
                 ClientCommand::Clear => {
                     self.console.clear();
                     self.dest
@@ -1502,7 +1348,7 @@ impl Viewer {
                 // `M_ToggleMenu_f`: from the console, the console's toggle (MENU-1.1).
                 ClientCommand::ToggleMenu if self.dest == KeyDest::Console => self
                     .console
-                    .toggle(self.dest, self.game.server().connection()),
+                    .toggle(self.dest, self.level.game.server().connection()),
                 ClientCommand::ToggleMenu => self.menu.toggle(self.dest),
                 ClientCommand::MenuMain => self.menu.main(),
                 ClientCommand::MenuSinglePlayer => {
@@ -1519,13 +1365,9 @@ impl Viewer {
                 ClientCommand::MenuKeys => self.menu.keys(),
                 // H2-27.5: `menu_class`, the class menu alone.
                 ClientCommand::MenuClass => self.menu.class(),
-                ClientCommand::Disconnect => {
-                    self.disconnect();
-                    self.dest
-                }
                 ClientCommand::Help => self.menu.help(),
                 ClientCommand::MenuQuit => {
-                    let random = self.rand.rand();
+                    let random = self.level.rand.rand();
                     self.menu.quit(self.dest, random)
                 }
                 // INPUT-1.2, INPUT-2.1: the bindings and the buttons, which print to the console.
@@ -1543,86 +1385,6 @@ impl Viewer {
                     self.bindings.unbind_all();
                     self.dest
                 }
-                // VIEW-2.1, VIEW-4.2, VIEW-4.9: the view's commands.
-                ClientCommand::CenterView => {
-                    self.client.start_pitch_drift();
-                    self.dest
-                }
-                ClientCommand::BonusFlash => {
-                    self.client.bonus_flash();
-                    self.dest
-                }
-                ClientCommand::ColorShift(words) => {
-                    self.client.color_shift(&words);
-                    self.dest
-                }
-                // REND-10.6: QuakeSpasm's `fog`, which mods stuff to change the fog in play.
-                ClientCommand::Fog(words) => {
-                    self.fog(&words);
-                    self.dest
-                }
-                // HUD-1.1, QW-16.8: `sbar.c`'s scoreboard keys.
-                ClientCommand::ShowScores => {
-                    self.client.set_showscores(Scores::Shown);
-                    self.dest
-                }
-                ClientCommand::HideScores => {
-                    self.client.set_showscores(Scores::Hidden);
-                    self.dest
-                }
-                ClientCommand::ShowTeamScores => {
-                    self.client.set_showteamscores(Scores::Shown);
-                    self.dest
-                }
-                ClientCommand::HideTeamScores => {
-                    self.client.set_showteamscores(Scores::Hidden);
-                    self.dest
-                }
-                ClientCommand::Impulse(n) => {
-                    self.input.set_impulse(n);
-                    self.dest
-                }
-                // H2-23.8: Hexen II's status bar keys, their sounds and impulses.
-                ClientCommand::Bar(command) => {
-                    let outcome = self.client.bar_command(command, self.dest);
-                    if let Some(sound) = outcome.sound {
-                        self.audio.local(sound, &mut self.rand);
-                    }
-                    if let Some(impulse) = outcome.impulse {
-                        self.input.set_impulse(impulse);
-                    }
-                    self.dest
-                }
-                // QW-18.1: the client's `snap`, `nextul` and `stopul`.
-                ClientCommand::RemoteScreenshot => {
-                    self.remote_shot.ask();
-                    self.dest
-                }
-                ClientCommand::NextUpload => {
-                    let events = self.client.next_upload();
-                    self.print_events(&events);
-                    self.dest
-                }
-                ClientCommand::StopUpload => {
-                    self.client.stop_upload();
-                    self.dest
-                }
-                // QW-24.5, QW-25.4: the client's `skins`, `allskins` and `download`.
-                ClientCommand::Skins => {
-                    let events = self.client.skins_command(&mut self.describer);
-                    self.print_events(&events);
-                    self.dest
-                }
-                ClientCommand::AllSkins(words) => {
-                    let events = self.client.allskins_command(&words, &mut self.describer);
-                    self.print_events(&events);
-                    self.dest
-                }
-                ClientCommand::Download(words) => {
-                    let events = self.client.download_file(&words);
-                    self.print_events(&events);
-                    self.dest
-                }
                 ClientCommand::Record(_)
                 | ClientCommand::ReRecord(_)
                 | ClientCommand::StopDemo
@@ -1634,15 +1396,31 @@ impl Viewer {
                 // H2-17.7: `IN_CrouchDown`, "`if (Key_GetDest() == key_game)`".
                 ClientCommand::Press(Button::Crouch, _) if self.dest != KeyDest::Game => self.dest,
                 ClientCommand::Press(button, key) => {
-                    let printed = self.input.press(button, key);
+                    let printed = self.level.input.press(button, key);
                     self.print_line(printed);
                     self.dest
                 }
-                ClientCommand::Release(button, key) => {
-                    let world = self.game.world();
-                    let lookspring = world.setting("lookspring").unwrap_or(0.0);
-                    if self.input.release(button, key, lookspring).start {
-                        self.client.start_pitch_drift();
+                ClientCommand::Disconnect
+                | ClientCommand::Impulse(_)
+                | ClientCommand::Bar(_)
+                | ClientCommand::CenterView
+                | ClientCommand::BonusFlash
+                | ClientCommand::ColorShift(_)
+                | ClientCommand::Fog(_)
+                | ClientCommand::ShowScores
+                | ClientCommand::HideScores
+                | ClientCommand::ShowTeamScores
+                | ClientCommand::HideTeamScores
+                | ClientCommand::Release(..)
+                | ClientCommand::RemoteScreenshot
+                | ClientCommand::NextUpload
+                | ClientCommand::StopUpload
+                | ClientCommand::Skins
+                | ClientCommand::AllSkins(_)
+                | ClientCommand::Download(_) => {
+                    let events = self.level.client_command(&self.args, command, self.dest);
+                    if !events.is_empty() {
+                        self.print_events(&events);
                     }
                     self.dest
                 }
@@ -1674,7 +1452,7 @@ impl Viewer {
                 f32::from(u8::from(input.key_down(plus)))
                     - f32::from(u8::from(input.key_down(minus)))
             };
-            self.camera.travel(
+            self.level.camera.travel(
                 axis(egui::Key::W, egui::Key::S) * speed,
                 axis(egui::Key::D, egui::Key::A) * speed,
                 axis(egui::Key::Space, egui::Key::C) * speed,
@@ -1690,12 +1468,12 @@ impl Viewer {
             return false;
         };
         if !next.connection.reconnects()
-            || self.demos.playing()
-            || !self.client.begin_loading_plaque()
+            || self.level.demos.playing()
+            || !self.level.client.begin_loading_plaque()
         {
             return false;
         }
-        self.audio.stop_all();
+        self.level.audio.stop_all();
         self.console.clear_notify();
         self.console.put_away();
         true
@@ -1710,7 +1488,7 @@ impl Viewer {
             return false;
         };
         let realtime = self.started.elapsed().as_secs_f64();
-        if self.client.signon() == CLIENT_SIGNONS {
+        if self.level.client.signon() == CLIENT_SIGNONS {
             self.console.clear_notify();
         } else if realtime - since > LOADING_TIMEOUT {
             self.console.print(b"load failed.\n", realtime);
@@ -1734,14 +1512,14 @@ impl Viewer {
     fn show_seats(&mut self, ctx: &egui::Context, seconds: f32) {
         let realtime = self.started.elapsed().as_secs_f64();
         let mut shared = Shared {
-            game: &mut self.game,
-            play: &mut self.play,
-            mesh: &mut self.mesh,
-            bsp: &self.bsp,
+            game: &mut self.level.game,
+            play: &mut self.level.play,
+            mesh: &mut self.level.mesh,
+            bsp: &self.level.bsp,
             bindings: &self.bindings,
             shell: self.shell,
             drawer: self.drawer.as_mut(),
-            describer: &mut self.describer,
+            files: &mut self.level.files,
         };
         let mut left = Vec::new();
         self.seats.retain_mut(
@@ -1754,7 +1532,7 @@ impl Viewer {
             },
         );
         for loopback in left {
-            self.game.leave(loopback);
+            self.level.game.leave(loopback);
         }
     }
 
@@ -1763,11 +1541,11 @@ impl Viewer {
     /// signon. While a spawn function holds the load, the windows of the players waiting for
     /// it stay open.
     fn seat_players(&mut self, link: ClientLink) {
-        let text_size = text_size(self.mesh.look);
+        let text_size = text_size(self.level.mesh.look);
         let mut views = core::mem::take(&mut self.seats);
         let mut seated = Vec::new();
-        for player in self.game.local_players() {
-            let seat = Seat::new(*player, &self.client);
+        for player in self.level.game.local_players() {
+            let seat = Seat::new(*player, &self.level.client);
             match views
                 .iter()
                 .position(|view| view.seat().player().number == player.number)
@@ -1776,14 +1554,18 @@ impl Viewer {
                     let mut view = views.swap_remove(at);
                     match link {
                         ClientLink::Connected => view.rejoined(seat),
-                        ClientLink::Kept => view.kept(&self.client),
+                        ClientLink::Kept => view.kept(&self.level.client),
                     }
                     seated.push(view);
                 }
-                None => seated.push(SeatView::new(seat, text_size, self.client.console_font())),
+                None => seated.push(SeatView::new(
+                    seat,
+                    text_size,
+                    self.level.client.console_font(),
+                )),
             }
         }
-        if self.game.holds_load() {
+        if self.level.game.holds_load() {
             seated.extend(views);
         }
         self.seats = seated;
@@ -1797,19 +1579,21 @@ impl Viewer {
         if !self.serve_or_fail() {
             self.closed = true;
         }
-        if let Some(swap) = self.game.take_swap() {
-            self.draw_swap(swap);
+        if let Some(swap) = self.level.game.take_swap()
+            && self.level.swap_map(swap)
+        {
+            self.install_renderer();
         }
-        if self.game.wants_screenshot() {
+        if self.level.game.wants_screenshot() {
             let drawn = self
                 .shown
                 .clone()
                 .zip(self.drawer.as_mut())
                 .map(|((callback, size), drawer)| drawer.draw(GameCallback(callback), size));
             match drawn {
-                Some(Ok(frame)) => self.game.screenshot_taken(&frame),
-                Some(Err(why)) => self.game.screenshot_failed(&why.to_string()),
-                None => self.game.screenshot_failed("no frame drawn yet"),
+                Some(Ok(frame)) => self.level.game.screenshot_taken(&frame),
+                Some(Err(why)) => self.level.game.screenshot_failed(&why.to_string()),
+                None => self.level.game.screenshot_failed("no frame drawn yet"),
             }
         }
         if !self.serve_or_fail() {
@@ -1823,7 +1607,7 @@ impl Viewer {
         let Some(bridge) = &mut self.bridge else {
             return true;
         };
-        match bridge.serve(&mut self.game, &self.client) {
+        match bridge.serve(&mut self.level.game, &self.level.client) {
             Ok(running) => running,
             Err(error) => {
                 *self.failure.borrow_mut() = Some(error);
@@ -1903,26 +1687,14 @@ struct Viewer {
     shown: Option<(MapCallback, [u32; 2])>,
     /// The command line, for the next level's load.
     args: Args,
-    map: String,
-    mesh: MapMesh,
-    camera: Camera,
-    triangles: usize,
-    play: Play,
-    game: Game,
-    audio: Audio,
+    /// The level being played. Its `camera` is where the player looks from here on, or the free
+    /// camera with `--fly`.
+    level: PlayedLevel,
     /// The IDE's connection, when the host was started with `-bridge`.
     bridge: Option<Bridge>,
-    client: Client,
-    /// The demo being recorded and the one being played (CLIENT-10).
-    demos: Demos,
-    bsp: MapBsp,
-    describer: Describer,
-    rand: Rand,
     fly: bool,
     /// Draws `screenshot`'s frames, and `snap`'s (QW-18.4), on the window's device.
     drawer: Option<Drawer>,
-    /// A `snap` waiting for the next frame drawn (QW-18.7).
-    remote_shot: RemoteShot,
     /// Whether the window holds the mouse.
     pointer: Pointer,
     /// The placement applied last frame, whose result is logged this one.
@@ -1933,31 +1705,19 @@ struct Viewer {
     last_set: [f32; 2],
     /// The host's clock (CLIENT-11).
     clock: HostClock,
-    /// The texture mode in use and the setting's text it was read from (REND-13.16).
-    surfaces: SurfaceSettings,
     started: Instant,
     last: Instant,
-    /// The seconds a benchmark runs, when it is one.
-    benchmark: Option<f32>,
+    /// The benchmark that runs, when it is one.
+    benchmark: Option<Benchmark>,
     /// Where the frame's statistics go (L-145).
     stats: Stats,
-    /// The frames drawn so far.
-    frames: u32,
-    /// The longest frame so far, in seconds.
-    slowest: f32,
-    /// The seconds the frames' work on the CPU took so far: the simulation, the relighting
-    /// and the paint callback's recording, without the wait for the display.
-    worked: f32,
-    /// The longest such work, in seconds.
-    longest_work: f32,
     /// The console on the screen and where keys go (CON).
     console: Console,
     dest: KeyDest,
     /// The menu (MENU).
     menu: Menu,
-    /// The keys' bindings and the buttons they hold, kept from level to level (INPUT).
+    /// The keys' bindings, kept from level to level (INPUT).
     bindings: Bindings,
-    input: Input,
     /// The mouse's motion since the last move, for `IN_MouseMove` (INPUT-2.4).
     motion: [f32; 2],
     /// The modifier keys as the last frame saw them, for their key events (INPUT-3.1).
@@ -2208,10 +1968,10 @@ impl GameView {
             // started with `-bridge` does (BRIDGE-3.1), on this level and each later one.
             args.bridge = Some(std::path::PathBuf::from(PIPES));
         }
-        let loaded = args.first_map(Startup::Script)?;
+        let level = args.first_map(Startup::Script)?;
         let bridge = link.map(|(read, write)| Bridge::over(read, write));
         Ok(Self {
-            viewer: Viewer::new(args, loaded, bridge, state, Shell::Panel),
+            viewer: Viewer::new(args, level, bridge, state, Shell::Panel),
         })
     }
 
@@ -2236,7 +1996,7 @@ impl GameView {
     /// draw a frame until the answer comes.
     #[must_use]
     pub const fn answer_pending(&self) -> bool {
-        self.viewer.game.answer_pending()
+        self.viewer.level.game.answer_pending()
     }
 
     /// Shows the other local players' windows on a frame the app does not draw the game's
