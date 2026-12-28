@@ -8337,3 +8337,41 @@ groups:
     verify:
     - make ci
     - cargo xtask bench
+  - key: L-272
+    title: Make qs-game readable to a newcomer
+    labels:
+    - L7-ui
+    - area:preview
+    - type:chore
+    size: M
+    reqs:
+    - CONV-17
+    - ENG-12
+    summary: |
+      Justin, 2026-12-27: "i just want qs-game, qs-nav, qs-bots, qs-sim to actually make sense to someone trying to understand the code". This is the first of the four crates. Justin decides after it whether the others go the same way.
+
+      What was checked on `main` at fc78c9f89, and how:
+
+      - A script over the functions of each crate finds two in qs-game that are far too long to follow: `Args::load_map` in `load.rs` has 606 lines and `Viewer::frame` in `window.rs` has 467.
+      - Playing a level is written twice. `window.rs` and `headless.rs` both have `steer`, `client_commands`, `apply_settings` and `draw_swap`, and both read a frame's messages.
+      - `Loaded`, `Viewer` and `Headless` hold mostly the same fields.
+      - `game.rs` has 1,800 lines, which both run the server and answer 24 commands from the IDE.
+      - `--view-script` repeats itself. 11 maps of Quake and Hexen II were played twice, and all 66 frames and 11 sounds were the same byte for byte. So they prove that a change of structure changes no picture and no sound.
+
+      The game does not change. Code is moved and merged. The spec codes in the comments stay.
+    depends:
+    - L-270
+    deliverable:
+    - 'crates/qs-game/src/played_level.rs: the level being played, held by the window and by the run with no window, with what both do in a frame written once'
+    - 'crates/qs-game/src/load/: a file for each step of loading a level, and one for saved games'
+    - 'crates/qs-game/src/window.rs: a frame as a short list of steps in the order they run'
+    - 'crates/qs-game/src/game/commands.rs: the answers to the commands of the IDE'
+    - 'crates/qs-game/src/view_script.rs: all of the view script'
+    - 'crates/qs-game/README.md: what the crate is, its parts, one frame from start to end, and where to add things'
+    acceptance:
+    - 'The frames and the sound of the 11 view scripts are the same as before, byte for byte, recorded in the PR'
+    - 'No test''s expectations change'
+    - 'Each difference between the window and the run with no window is kept, and listed in the PR'
+    verify:
+    - cargo nextest run -p qs-game -p qs-tests -p quakec-engine -p quakec-studio
+    - cargo xtask ci
