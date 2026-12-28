@@ -7,7 +7,7 @@
 
 use eframe::egui;
 use qs_client::{Client, Console, ConsoleFont, Event, KeyDest, Models, Random, Scores};
-use qs_render::{GameCallback, MapMesh, Play};
+use qs_render::{MapMesh, Play};
 use qs_sim::ClientCommand;
 use qs_sim::input::{Input, MoveSettings};
 use qs_sim::keys::Bindings;
@@ -446,10 +446,7 @@ impl SeatView {
                 .local_userinfo_value(self.seat.player().loopback.id(), b"name");
             let client = self.seat.client_mut();
             let events = self.remote_shot.take(client, shared.play, &name, || {
-                let drawn = drawer.map(|drawer| match shell {
-                    Shell::Window => drawer.draw(shown, size),
-                    Shell::Panel => drawer.draw(GameCallback(shown), size),
-                })?;
+                let drawn = drawer.map(|drawer| shell.draw(drawer, shown, size))?;
                 drawn
                     .inspect_err(|error| tracing::warn!(%error, "remote screenshot"))
                     .ok()

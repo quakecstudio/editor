@@ -326,7 +326,7 @@ fn the_game_offers_its_commands() {
         panic!("initialize was not answered");
     };
     let capabilities = &result["capabilities"];
-    for command in super::COMMANDS {
+    for command in super::commands::COMMANDS {
         assert_eq!(capabilities[command], true, "{command}");
     }
     assert_eq!(capabilities["reload"], true, "P3-03");
@@ -980,7 +980,7 @@ fn an_offscreen_host_offers_screenshot_and_reports_a_failed_frame() {
     let (mut game, mut session) = game();
     game.set_screen(Screen::Offscreen);
     let capabilities = game.capabilities();
-    for command in super::COMMANDS {
+    for command in super::commands::COMMANDS {
         assert_eq!(
             capabilities.accepts(command),
             command != "window/place",
@@ -1016,7 +1016,7 @@ fn a_headless_host_with_no_device_offers_no_screenshot() {
     let (mut game, mut session) = game();
     game.set_screen(Screen::Headless);
     let capabilities = game.capabilities();
-    for command in super::COMMANDS {
+    for command in super::commands::COMMANDS {
         assert_eq!(
             capabilities.accepts(command),
             !matches!(command, "screenshot" | "window/place"),

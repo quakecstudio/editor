@@ -10,9 +10,8 @@
 //! and sinking.
 
 use std::cell::RefCell;
-use std::io::Write as _;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use eframe::egui_wgpu::{self, wgpu};
@@ -42,11 +41,13 @@ use crate::keys::{
 };
 use crate::load::{Acted, ClientLink, Rand, Startup};
 use crate::played_level::PlayedLevel;
-use crate::screenshot::Drawer;
+use crate::screenshot::{Drawer, Frame};
 use crate::seats::Seat;
 
+mod benchmark;
 mod seat;
 
+use benchmark::Benchmark;
 use seat::{SeatView, SeatWindow, Shared};
 
 /// Map units a second walking, and running with Shift.
@@ -109,6 +110,19 @@ impl Shell {
                     .callback_resources
                     .insert(GameRenderer(renderer)),
             ),
+        }
+    }
+
+    /// `callback` drawn offscreen by `drawer`, from this shell's renderer.
+    fn draw(
+        self,
+        drawer: &mut Drawer,
+        callback: MapCallback,
+        size: [u32; 2],
+    ) -> Result<Frame, Error> {
+        match self {
+            Self::Window => drawer.draw(callback, size),
+            Self::Panel => drawer.draw(GameCallback(callback), size),
         }
     }
 
@@ -260,12 +274,8 @@ impl Viewer {
             clock: HostClock::default(),
             started: Instant::now(),
             last: Instant::now(),
-            benchmark,
+            benchmark: benchmark.map(Benchmark::new),
             stats,
-            frames: 0,
-            slowest: 0.0,
-            worked: 0.0,
-            longest_work: 0.0,
             console,
             dest: KeyDest::Game,
             menu,
@@ -306,16 +316,98 @@ impl Viewer {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one host frame in Host_Frame's order: input, the server, the client, the sound and the draw, read as one"
-    )]
+    /// One host frame drawn over the whole of `ui`, in `Host_Frame`'s order: the keys, the server,
+    /// a level asked for, what the server sent, the sound and the picture.
     fn frame(&mut self, ui: &mut egui::Ui) {
         let now = Instant::now();
         let frame = now.duration_since(self.last).as_secs_f32();
-        let seconds = frame.min(LONGEST_VIEW_FRAME);
         self.last = now;
         let rect = ui.max_rect();
+        self.read_keys(ui, rect);
+        // The bridge's commands run between two server frames (BRIDGE-4.3).
+        self.serve_bridge(ui);
+        // VIEW-7.7: with the plaque drawn and its level not yet loaded the old level runs no
+        // frame and no command, as `Host_Changelevel_f` spawns the server with none between;
+        // the rest of the command buffer runs on the new level.
+        let plaque_waits = self.loading.waits();
+        // AGPLAY-1.2: the buttons the bridge's `input` held reach this frame's move, as a key's
+        // `+` command does.
+        if !plaque_waits {
+            self.client_commands();
+        }
+        if let Some(swap) = self.level.game.take_swap()
+            && self.level.swap_map(swap)
+        {
+            self.install_renderer();
+        }
+        // AGPLAY-1.5: an advance runs whole host frames of 1/72 of a second, one a window
+        // frame, whatever the wall clock says.
+        let advancing = self.level.game.advancing();
+        let seconds = if advancing {
+            frametime_f32(FRAME)
+        } else {
+            frame.min(LONGEST_VIEW_FRAME)
+        };
+        self.move_player(ui, seconds);
+        // CLIENT-11: the host's frame, none while it is too soon for one.
+        let host_frame = if plaque_waits {
+            None
+        } else if advancing {
+            Some(FRAME)
+        } else {
+            self.filter_time(seconds)
+        };
+        let frametime = self.run_server(host_frame);
+        // The progs' `localcmd` and `stuffcmd` reach the client's commands too.
+        if !plaque_waits {
+            self.client_commands();
+        }
+        self.force_console();
+        self.apply_settings();
+        if self.act_on_host(ui, rect, seconds) {
+            return;
+        }
+        self.serve_bridge(ui);
+        // QW-14.9: a QuakeWorld client runs its own frames, sending and reading its packets.
+        // QW-21.12: a QuakeWorld client's clock stands while the game does, so a game the IDE
+        // holds does not time out.
+        let client_seconds = if self.level.game.stands() {
+            0.0
+        } else {
+            f64::from(seconds)
+        };
+        self.read_server(frametime, client_seconds);
+        // AGPLAY-2.1, AGPLAY-3.2: once the client has read the frame, the advance's conditions
+        // are checked, the copies made and the digests answered, which the next frame's
+        // bridge sends.
+        self.answer_play();
+        self.read_seats(frametime, client_seconds);
+        if let Some(benchmark) = &mut self.benchmark {
+            // A slow turn, so the whole view around the start is drawn.
+            self.level
+                .camera
+                .turn(Degrees::new(seconds * BENCHMARK_TURN), Degrees::new(0.0));
+            benchmark.count(frame, now, &mut self.started);
+        }
+        let time = now.duration_since(self.started);
+        let callback = self.draw(rect, seconds, host_frame, time);
+        self.set_title(ui, &callback, seconds);
+        self.take_shots(ui, rect, &callback);
+        if !self.paint_plaque(ui, rect) {
+            ui.painter().add(self.shell.paint(rect, callback));
+        }
+        self.show_seats(ui.ctx(), seconds);
+        ui.ctx().request_repaint();
+        if let Some(benchmark) = &mut self.benchmark
+            && benchmark.is_over(now.elapsed(), time, &self.level.map)
+        {
+            self.closed = true;
+            self.benchmark = None;
+        }
+    }
+
+    /// The keys and the mouse, for the console, the menus, the bindings and the player's view.
+    fn read_keys(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         let response = ui.allocate_rect(rect, egui::Sense::click());
         if self.shell == Shell::Panel {
             self.panel = Some(response.id);
@@ -361,30 +453,10 @@ impl Viewer {
             Click::None
         };
         self.hold_pointer(ui, click);
-        // The bridge's commands run between two server frames (BRIDGE-4.3).
-        self.serve_bridge(ui);
-        // VIEW-7.7: with the plaque drawn and its level not yet loaded the old level runs no
-        // frame and no command, as `Host_Changelevel_f` spawns the server with none between;
-        // the rest of the command buffer runs on the new level.
-        let plaque_waits = self.loading.waits();
-        // AGPLAY-1.2: the buttons the bridge's `input` held reach this frame's move, as a key's
-        // `+` command does.
-        if !plaque_waits {
-            self.client_commands();
-        }
-        if let Some(swap) = self.level.game.take_swap()
-            && self.level.swap_map(swap)
-        {
-            self.install_renderer();
-        }
-        // AGPLAY-1.5: an advance runs whole host frames of 1/72 of a second, one a window
-        // frame, whatever the wall clock says.
-        let advancing = self.level.game.advancing();
-        let seconds = if advancing {
-            frametime_f32(FRAME)
-        } else {
-            seconds
-        };
+    }
+
+    /// The player's move for a frame of `seconds`, or the free camera's.
+    fn move_player(&mut self, ui: &egui::Ui, seconds: f32) {
         if self.fly {
             // AGPLAY-1.3: the player makes no move while the free camera flies, so a turn
             // asked for then is dropped rather than made later.
@@ -393,17 +465,14 @@ impl Viewer {
         } else {
             self.steer(seconds);
         }
-        // CLIENT-11: the host's frame, none while it is too soon for one.
-        let host_frame = if plaque_waits {
-            None
-        } else if advancing {
-            Some(FRAME)
-        } else {
-            self.filter_time(seconds)
-        };
+    }
+
+    /// The server's frame when the host has one of `host_frame`; how long the server ran, 0 when
+    /// it did not.
+    fn run_server(&mut self, host_frame: Option<f64>) -> f64 {
         // CLIENT-10.6: while a demo plays the server stands still, and the client's frame is
         // the host's; AGPLAY-1.5: it counts toward an advance as the demo's.
-        let frametime = if self.level.demos.playing() {
+        if self.level.demos.playing() {
             Demos::console_frame(&mut self.level.game, &mut self.level.client);
             if host_frame.is_some() {
                 self.level.game.advanced(AdvanceEnd::Done);
@@ -425,11 +494,11 @@ impl Viewer {
                 }
                 frametime
             })
-        };
-        // The progs' `localcmd` and `stuffcmd` reach the client's commands too.
-        if !plaque_waits {
-            self.client_commands();
         }
+    }
+
+    /// Puts the console up when no server runs.
+    fn force_console(&mut self) {
         // PHYS-13.14, H2-27.15: with no server the console is forced up, `con_forcedup`, and
         // the game's keys type in it, as `Key_Event` sends a console key with
         // "`key_dest == key_game && (!con_forcedup || !consolekeys[key])`"; not under an
@@ -440,7 +509,11 @@ impl Viewer {
         {
             self.dest = KeyDest::Console;
         }
-        self.apply_settings();
+    }
+
+    /// Does what the console or the progs asked of the host this frame, if anything; whether that
+    /// loaded a level, which ends the frame.
+    fn act_on_host(&mut self, ui: &egui::Ui, rect: egui::Rect, seconds: f32) -> bool {
         // PHYS-13.6: a level with what the player carries, a save, a load or quit; VIEW-7.7: a
         // level the client reconnects to loads after a frame with the loading plaque.
         let pending = self
@@ -472,24 +545,19 @@ impl Viewer {
                         self.paint_plaque(ui, rect);
                         // The other players' windows are shown each frame, or they close.
                         self.show_seats(ui.ctx(), seconds);
-                        return;
+                        return true;
                     }
                     Acted::Quit => self.closed = true,
                     Acted::Stay => self.loading.stayed(from),
                 }
             }
         }
-        self.serve_bridge(ui);
-        // The client reads what the server wrote and advances its clock by the server's
-        // frame, as the host does when both run in one process.
-        // QW-14.9: a QuakeWorld client runs its own frames, sending and reading its packets.
-        // QW-21.12: a QuakeWorld client's clock stands while the game does, so a game the IDE
-        // holds does not time out.
-        let client_seconds = if self.level.game.stands() {
-            0.0
-        } else {
-            f64::from(seconds)
-        };
+        false
+    }
+
+    /// What the server sent, after its frame of `frametime`: read by the client and passed on to
+    /// the console, the sound and the renderer.
+    fn read_server(&mut self, frametime: f64, client_seconds: f64) {
         // H2-27.15: with no server the client reads nothing.
         let events = match self.level.game.server().connection() {
             Connection::Disconnected => Some(Vec::new()),
@@ -518,11 +586,10 @@ impl Viewer {
             self.print_events(&events);
             self.level.audio.handle(&events, &mut self.level.rand);
         }
-        // AGPLAY-2.1, AGPLAY-3.2: once the client has read the frame, the advance's conditions
-        // are checked, the copies made and the digests answered, which the next frame's
-        // bridge sends.
-        self.answer_play();
-        // L-86: each other local player's client reads what its own slot was sent.
+    }
+
+    /// Each other local player's client reads what its own slot was sent (L-86).
+    fn read_seats(&mut self, frametime: f64, client_seconds: f64) {
         let realtime = self.started.elapsed().as_secs_f64();
         for view in &mut self.seats {
             view.read(
@@ -532,22 +599,18 @@ impl Viewer {
                 realtime,
             );
         }
-        let aspect = rect.width() / rect.height().max(1.0);
-        if self.benchmark.is_some() {
-            // A slow turn, so the whole view around the start is drawn. The first frame
-            // starts the clock: the window's own appearance is not the renderer's.
-            self.level
-                .camera
-                .turn(Degrees::new(seconds * BENCHMARK_TURN), Degrees::new(0.0));
-            if self.frames == 0 {
-                self.started = now;
-            } else {
-                self.slowest = self.slowest.max(frame);
-            }
-            self.frames = self.frames.saturating_add(1);
-        }
-        let time = now.duration_since(self.started);
+    }
 
+    /// The sound and the picture of the frame at `time` after the start: the scene from the
+    /// player's eye, or the free camera's, under the status bar, the console and the menu.
+    fn draw(
+        &mut self,
+        rect: egui::Rect,
+        seconds: f32,
+        host_frame: Option<f64>,
+        time: Duration,
+    ) -> MapCallback {
+        let aspect = rect.width() / rect.height().max(1.0);
         let mut scene = self.level.client.scene();
         self.level
             .bsp
@@ -650,16 +713,41 @@ impl Viewer {
             callback.view = view;
             callback.weapon = Default::default();
         }
+        callback
+    }
+
+    /// The figures asked for of the frame of `callback`, in the title bar: egui's fonts are not
+    /// bundled (their licenses are outside deny.toml's).
+    fn set_title(&self, ui: &egui::Ui, callback: &MapCallback, seconds: f32) {
+        if self.shell == Shell::Panel {
+            return;
+        }
+        let triangles = self.level.mesh.indices.len().checked_div(TRIANGLE_CORNERS);
         let entities = callback
             .models
             .draws
             .len()
             .saturating_add(callback.sprites.draws.len());
+        let figures = FrameFigures {
+            triangles: triangles.unwrap_or(0),
+            entities,
+            // The eye: the client's in play, the free camera's with `--fly`.
+            eye: self.eye,
+            fps: 1.0 / seconds.max(SHORTEST_FRAME),
+        };
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(
+            self.stats.title(&self.level.map, &figures),
+        ));
+    }
+
+    /// The frame of `callback` drawn again offscreen for whoever asked: `snap`, `screenshot` and
+    /// the loading plaque. A panel also keeps it, for a `screenshot` between two frames.
+    fn take_shots(&mut self, ui: &egui::Ui, rect: egui::Rect, callback: &MapCallback) {
+        let size = pixel_size(ui, rect);
+        let shell = self.shell;
         if self.level.remote_shot.is_asked() {
             // QW-18.4, QW-18.7: `snap` reads this frame, drawn again offscreen as `screenshot`
             // draws it.
-            let size = pixel_size(ui, rect);
-            let shell = self.shell;
             let drawer = self.drawer.as_mut();
             let shown = callback.clone();
             let name = self
@@ -672,10 +760,7 @@ impl Viewer {
                 &self.level.play,
                 &name,
                 || {
-                    let drawn = drawer.map(|drawer| match shell {
-                        Shell::Window => drawer.draw(shown, size),
-                        Shell::Panel => drawer.draw(GameCallback(shown), size),
-                    })?;
+                    let drawn = drawer.map(|drawer| shell.draw(drawer, shown, size))?;
                     drawn
                         .inspect_err(|error| tracing::warn!(%error, "remote screenshot"))
                         .ok()
@@ -686,12 +771,10 @@ impl Viewer {
         if self.level.game.wants_screenshot() {
             // BRIDGE-4.9: the frame drawn again offscreen at the window's size, from the same
             // callback, on the window's device.
-            let size = pixel_size(ui, rect);
-            let shell = self.shell;
-            let drawn = self.drawer.as_mut().map(|drawer| match shell {
-                Shell::Window => drawer.draw(callback.clone(), size),
-                Shell::Panel => drawer.draw(GameCallback(callback.clone()), size),
-            });
+            let drawn = self
+                .drawer
+                .as_mut()
+                .map(|drawer| shell.draw(drawer, callback.clone(), size));
             match drawn {
                 Some(Ok(frame)) => self.level.game.screenshot_taken(&frame),
                 Some(Err(why)) => self.level.game.screenshot_failed(&why.to_string()),
@@ -699,17 +782,15 @@ impl Viewer {
             }
         }
         if self.shell == Shell::Panel {
-            let size = pixel_size(ui, rect);
             self.shown = Some((callback.clone(), size));
         }
         if let Loading::Drawn { plaque, .. } = &mut self.loading {
             // The screen is held while the level loads and signs on, as id's stays on the
             // display while `scr_disabled_for_loading` draws nothing.
-            let size = pixel_size(ui, rect);
-            let drawn = self.drawer.as_mut().map(|drawer| match self.shell {
-                Shell::Window => drawer.draw(callback.clone(), size),
-                Shell::Panel => drawer.draw(GameCallback(callback.clone()), size),
-            });
+            let drawn = self
+                .drawer
+                .as_mut()
+                .map(|drawer| shell.draw(drawer, callback.clone(), size));
             *plaque = match drawn {
                 Some(Ok(frame)) => Some(ui.ctx().load_texture(
                     PLAQUE_TEXTURE,
@@ -725,55 +806,6 @@ impl Viewer {
                 }
                 None => None,
             };
-        }
-        if !self.paint_plaque(ui, rect) {
-            ui.painter().add(self.shell.paint(rect, callback));
-        }
-        self.show_seats(ui.ctx(), seconds);
-        // egui's fonts are not bundled (their licenses are outside deny.toml's), so the stats,
-        // when asked for, go in the title bar.
-        if self.shell == Shell::Window {
-            let figures = FrameFigures {
-                triangles: self
-                    .level
-                    .mesh
-                    .indices
-                    .len()
-                    .checked_div(TRIANGLE_CORNERS)
-                    .unwrap_or(0),
-                entities,
-                // The eye: the client's in play, the free camera's with `--fly`.
-                eye: self.eye,
-                fps: 1.0 / seconds.max(SHORTEST_FRAME),
-            };
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(
-                self.stats.title(&self.level.map, &figures),
-            ));
-        }
-        ui.ctx().request_repaint();
-        if let Some(limit) = self.benchmark {
-            let work = now.elapsed().as_secs_f32();
-            self.worked += work;
-            self.longest_work = self.longest_work.max(work);
-            let elapsed = time.as_secs_f32();
-            if elapsed >= limit && self.frames > 1 {
-                let frames = f64::from(self.frames.saturating_sub(1));
-                let mut out = std::io::stdout().lock();
-                writeln!(
-                    out,
-                    "benchmark: {} {:.0} fps average over {} frames in {elapsed:.1} s, slowest \
-                     frame {:.1} ms, work per frame {:.2} ms average and {:.2} ms longest",
-                    self.level.map,
-                    frames / f64::from(elapsed),
-                    self.frames.saturating_sub(1),
-                    self.slowest * 1000.0,
-                    f64::from(self.worked) / frames * 1000.0,
-                    self.longest_work * 1000.0
-                )
-                .ok();
-                self.closed = true;
-                self.benchmark = None;
-            }
         }
     }
 
@@ -1674,19 +1706,10 @@ struct Viewer {
     clock: HostClock,
     started: Instant,
     last: Instant,
-    /// The seconds a benchmark runs, when it is one.
-    benchmark: Option<f32>,
+    /// The benchmark that runs, when it is one.
+    benchmark: Option<Benchmark>,
     /// Where the frame's statistics go (L-145).
     stats: Stats,
-    /// The frames drawn so far.
-    frames: u32,
-    /// The longest frame so far, in seconds.
-    slowest: f32,
-    /// The seconds the frames' work on the CPU took so far: the simulation, the relighting
-    /// and the paint callback's recording, without the wait for the display.
-    worked: f32,
-    /// The longest such work, in seconds.
-    longest_work: f32,
     /// The console on the screen and where keys go (CON).
     console: Console,
     dest: KeyDest,

@@ -95,7 +95,7 @@ impl args::Args {
                 .view_size
                 .as_deref()
                 .and_then(|values| <[u32; 2]>::try_from(values).ok())
-                .unwrap_or(headless::VIEW_SIZE);
+                .unwrap_or(view_script::VIEW_SIZE);
             return loaded.view_script(args, &script, &audio, size);
         }
         if args.headless {
