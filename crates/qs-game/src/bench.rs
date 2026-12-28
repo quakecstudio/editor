@@ -53,7 +53,7 @@ impl BenchGame {
         let mut world = Headless::new(args.first_map(Startup::Bare)?, drawer.as_ref());
         world.seat_players(Vec::new(), ClientLink::Connected);
         for line in args.bot_lines() {
-            world.game.world_mut().console(&line);
+            world.level.game.world_mut().console(&line);
         }
         Ok(Self {
             args,
@@ -77,7 +77,7 @@ impl BenchGame {
                 Pass::Quit => return Err(Error::Load("the game quit".to_owned())),
             }
             // As the window's host does with no bridge: nobody takes what the frame tells the IDE.
-            drop(self.world.game.take_events());
+            drop(self.world.level.game.take_events());
         }
         Ok(())
     }
@@ -89,6 +89,7 @@ impl BenchGame {
     /// Why it could not be loaded.
     pub fn reload(&mut self, path: &Path) -> Result<(), Error> {
         self.world
+            .level
             .game
             .reload(&json!({ "progs": path }))
             .map(drop)
@@ -99,6 +100,7 @@ impl BenchGame {
     /// frame.
     pub fn change_level(&mut self, map: &str) {
         self.world
+            .level
             .game
             .world_mut()
             .console(&format!("changelevel {map}\n"));
@@ -107,7 +109,7 @@ impl BenchGame {
     /// The map that runs.
     #[must_use]
     pub fn map(&self) -> &str {
-        self.world.game.world().map()
+        self.world.level.game.world().map()
     }
 
     /// Draws the client's view, for a game drawn offscreen.

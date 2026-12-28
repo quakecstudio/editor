@@ -19,7 +19,7 @@ use qs_client::GameStateMut;
 use qs_client::{
     BarTexts, BigFont, ClassColors, Client, DemoRecorder, Event, Hexen2, Hexen2Bar, InfoStrings,
     MENU_BIGFONT, MENU_BIGFONT_OLD, MENU_BIGFONT_SIZES, MENU_HEXEN2_HELP, MENU_HEXEN2_PICTURES,
-    MENU_SAVEGAMES, Menu, ModelInfo, Models, PuzzleNames, QuakeWorld, Random, SaveSlot,
+    MENU_SAVEGAMES, Menu, ModelInfo, Models, PuzzleNames, Random, SaveSlot,
 };
 use qs_mdl::mdl::{IdLimits, Mdl, MdlRules};
 use qs_mdl::spr::Sprite;
@@ -49,9 +49,13 @@ use crate::demos::{Connection, Demos, Level};
 use crate::game::{Game, HeldSpawn, HostAction, NextLevel, Reporting};
 use crate::keys::host_files;
 use crate::map_bsp::MapBsp;
+use crate::played_level::PlayedLevel;
 use crate::rsshot::DiskFiles;
+use crate::rsshot::RemoteShot;
 use crate::seats::Loopback;
 use crate::settings::HostSettings;
+use qs_render::SurfaceSettings;
+use qs_sim::input::Input;
 
 /// `rand ()`'s linear congruential step, `next = next * 1103515245 + 12345`.
 const RAND_MULTIPLIER: u32 = 1_103_515_245;
@@ -140,53 +144,6 @@ pub(crate) enum ClientLink {
     Connected,
     /// The last level's clients, the first player's and each seat's, go on.
     Kept,
-}
-
-/// A map read from an install: its name, its mesh, its play assets and where its player
-/// starts.
-pub(crate) struct Loaded {
-    pub(crate) map: String,
-    pub(crate) mesh: MapMesh,
-    pub(crate) play: Play,
-    pub(crate) camera: Camera,
-    pub(crate) game: Game,
-    pub(crate) audio: Audio,
-    pub(crate) client: Client,
-    pub(crate) bsp: MapBsp,
-    pub(crate) describer: Describer,
-    pub(crate) rand: Rand,
-    /// What the map's first client frame printed for the console: the server's version line,
-    /// the divider and the level's name (CLIENT-1.7).
-    pub(crate) printed: Vec<Vec<u8>>,
-    /// Whether `client` is the level's own or the last level's, kept (QW-22.4).
-    pub(crate) client_link: ClientLink,
-    /// The demos of a host that starts on this map: their recorder holds the messages of
-    /// its connection, so `record` can start after it (CLIENT-10.2). A host that came here
-    /// from another level keeps the demos it had.
-    pub(crate) demos: Demos,
-}
-
-impl Loaded {
-    /// QW-22.4: a level that kept the clients is played by the host's client, `client`, which
-    /// goes on sending the new map's `checksum2`; the client made for the level takes its
-    /// place there, to be dropped with the level it leaves. A level's own client has read nothing
-    /// that a digest of `game`, the level left, gave.
-    fn keep_client(&mut self, game: &mut Game, client: &mut Client) {
-        if self.client_link == ClientLink::Connected {
-            game.client_made();
-        }
-        if self.client_link == ClientLink::Kept {
-            core::mem::swap(&mut self.client, client);
-            if let Some(check) = match client.game_state() {
-                GameState::QuakeWorld(state) => Some(&**state),
-                GameState::Quake | GameState::Hexen2(_) => None,
-            }
-            .map(QuakeWorld::map_check)
-            {
-                self.client.set_map_check(check);
-            }
-        }
-    }
 }
 
 /// A file of the install by name, `None` when it is not on the search path.
@@ -1124,7 +1081,7 @@ impl Args {
     /// The map the host starts on, loaded as [`Args::load_map`] loads it with `startup`,
     /// and paused when [`Args::starts_paused`]. A map loaded later, by a level change or a
     /// `map` command, is paused when the game was (`Game::carry_from`).
-    pub(crate) fn first_map(&self, startup: Startup) -> Result<Loaded, Error> {
+    pub(crate) fn first_map(&self, startup: Startup) -> Result<PlayedLevel, Error> {
         let (map, opening) = self.first_level();
         let entry = Entry {
             opening,
@@ -1189,7 +1146,7 @@ impl Args {
         host: Start,
         (save, watched, entry): (Option<&SaveGame>, Option<Watched>, Entry),
         recorder: Option<&mut DemoRecorder>,
-    ) -> Result<Loaded, Error> {
+    ) -> Result<PlayedLevel, Error> {
         let map = map.to_owned();
         let engine = self.engine();
         let show = self.show.map(|show| match show {
@@ -1772,7 +1729,7 @@ impl Args {
             .unwrap_or_else(|| Camera::new(mesh.bounds.centre(), Degrees::new(0.0)));
         let bsp = MapBsp::read(bytes.clone(), vis_file, format)
             .map_err(|e| Error::Load(e.message(&name)))?;
-        Ok(Loaded {
+        Ok(PlayedLevel {
             map,
             mesh,
             play,
@@ -1786,6 +1743,9 @@ impl Args {
             printed,
             client_link,
             demos: Demos::new(),
+            input: Input::new(),
+            surfaces: SurfaceSettings::new(look),
+            remote_shot: RemoteShot::Idle,
         })
     }
 
@@ -1876,7 +1836,7 @@ pub(crate) struct Watched {
 /// What the host does after a host command (PHYS-13.6).
 pub(crate) enum Acted {
     /// Plays this level now.
-    Load(Box<Loaded>),
+    Load(Box<PlayedLevel>),
     /// Stops.
     Quit,
     /// Goes on as it was.

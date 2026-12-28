@@ -18,6 +18,7 @@ mod headless;
 mod keys;
 mod load;
 mod map_bsp;
+mod played_level;
 mod rsshot;
 mod screenshot;
 mod seats;

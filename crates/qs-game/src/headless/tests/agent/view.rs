@@ -252,11 +252,11 @@ fn in_map(spec: HostSpec, map: &MapFile) -> Host {
 pub(super) fn state(host: &mut Host, radius: Option<f64>) -> Value {
     let params = radius.map_or_else(|| json!({}), |radius| json!({ "radius": radius }));
     let id = qs_bridge::Id::Number(8000);
-    let asked = qs_bridge::Host::call(&mut host.world.game, &id, "state", &params);
+    let asked = qs_bridge::Host::call(&mut host.world.level.game, &id, "state", &params);
     assert!(matches!(asked, qs_bridge::Answer::Later));
     for _ in 0..4 {
         host.world.answer_play();
-        let responses = host.world.game.take_responses();
+        let responses = host.world.level.game.take_responses();
         if let Some((_, outcome)) = responses.into_iter().find(|(answered, _)| *answered == id) {
             let digest = outcome.unwrap();
             check_schema("state.result", &digest).unwrap();
@@ -306,21 +306,21 @@ fn a_map_with_no_areas_has_no_view() {
     for spec in GAMES {
         let game = spec.game;
         let mut host = in_rooms(spec);
-        host.world.game.set_map_bsp(vec![0; 4]);
+        host.world.level.game.set_map_bsp(vec![0; 4]);
         let failed = state(&mut host, None);
         assert_eq!(failed["view"], Value::Null, "{game:?}: {failed}");
         let id = qs_bridge::Id::Number(8001);
-        let asked = qs_bridge::Host::call(&mut host.world.game, &id, "state", &json!({}));
+        let asked = qs_bridge::Host::call(&mut host.world.level.game, &id, "state", &json!({}));
         assert!(matches!(asked, qs_bridge::Answer::Later));
         host.world.answer_play();
-        let responses = host.world.game.take_responses();
+        let responses = host.world.level.game.take_responses();
         assert!(
             responses.iter().any(|(answered, _)| *answered == id),
             "{game:?}: the state waits"
         );
         let walk = qs_bridge::Id::Number(8002);
         let point = json!({ "point": [0.0, 0.0, 24.0] });
-        let asked = qs_bridge::Host::call(&mut host.world.game, &walk, "goto", &point);
+        let asked = qs_bridge::Host::call(&mut host.world.level.game, &walk, "goto", &point);
         let qs_bridge::Answer::Now(Err(refused)) = asked else {
             panic!("{game:?}: the walk was not refused");
         };
@@ -738,7 +738,7 @@ fn the_gun_turned_to_the_aim_strikes_the_mark() {
         );
         assert!(fire(&mut host, aim.clone()) > 0.0, "{game:?}: {aim} missed");
         // AGPLAY-1.12: the pitch the turn set holds, frames after it.
-        let held = f64::from(host.world.client.viewangles()[0]);
+        let held = f64::from(host.world.level.client.viewangles()[0]);
         assert_eq!(Some(held), aim[0].as_f64(), "{game:?}: the pitch drifted");
     }
 }
@@ -859,16 +859,16 @@ fn a_wall_with_no_model_is_seen_through() {
 fn an_answer_is_pending_until_a_frame_answers_the_state() {
     for spec in GAMES {
         let mut host = in_rooms(spec);
-        assert!(!host.world.game.answer_pending(), "{:?}", spec.game);
+        assert!(!host.world.level.game.answer_pending(), "{:?}", spec.game);
         let id = qs_bridge::Id::Number(8100);
-        let asked = qs_bridge::Host::call(&mut host.world.game, &id, "state", &json!({}));
+        let asked = qs_bridge::Host::call(&mut host.world.level.game, &id, "state", &json!({}));
         assert!(matches!(asked, qs_bridge::Answer::Later));
-        assert!(host.world.game.answer_pending(), "{:?}", spec.game);
+        assert!(host.world.level.game.answer_pending(), "{:?}", spec.game);
         for _ in 0..4 {
             host.world.answer_play();
         }
-        assert!(!host.world.game.answer_pending(), "{:?}", spec.game);
-        let answered = host.world.game.take_responses();
+        assert!(!host.world.level.game.answer_pending(), "{:?}", spec.game);
+        let answered = host.world.level.game.take_responses();
         assert!(answered.iter().any(|(answered, _)| *answered == id));
     }
 }

@@ -224,6 +224,7 @@ fn a_sound_of_the_level_before_ends_no_walk_on_the_next() {
         let id = Id::Number(7001);
         let asked = host
             .world
+            .level
             .game
             .call(&id, "advance", &json!({ "frames": 3 * WAIT }));
         assert!(matches!(asked, Answer::Later), "{game:?}");
@@ -267,6 +268,7 @@ fn a_new_levels_sounds_are_all_given() {
         host.call("console", &json!({ "command": "map rooms" }));
         let asked = host
             .world
+            .level
             .game
             .call(&id, "advance", &json!({ "frames": 3 * WAIT }));
         assert!(matches!(asked, Answer::Later), "{game:?}");
@@ -290,7 +292,7 @@ fn answered(host: &mut Host, id: &Id) -> Value {
     (0..4 * WAIT)
         .find_map(|_| {
             host.frame();
-            let responses = host.world.game.take_responses();
+            let responses = host.world.level.game.take_responses();
             responses
                 .into_iter()
                 .find_map(|(answered, outcome)| (answered == *id).then(|| outcome.unwrap()))

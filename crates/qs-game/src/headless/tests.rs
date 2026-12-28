@@ -450,10 +450,11 @@ void() worldspawn = {
                 realtime: 0.0,
             };
             let mut frames = 0;
-            while !host.world.client.signed_on() {
+            while !host.world.level.client.signed_on() {
                 if frames == 719 {
                     let printed: Vec<String> = host
                         .world
+                        .level
                         .game
                         .take_events()
                         .iter()
@@ -462,7 +463,7 @@ void() worldspawn = {
                         .collect();
                     panic!(
                         "not signed on: {:?} {printed:?}",
-                        host.world.client.missing_model()
+                        host.world.level.client.missing_model()
                     );
                 }
                 host.frame();
@@ -485,14 +486,14 @@ void() worldspawn = {
         pub(super) fn call(&mut self, method: &str, params: &Value) -> (Value, Vec<[f32; 3]>) {
             self.next_id += 1;
             let id = Id::Number(self.next_id);
-            match self.world.game.call(&id, method, params) {
+            match self.world.level.game.call(&id, method, params) {
                 Answer::Now(outcome) => (outcome.unwrap(), Vec::new()),
                 Answer::Later => {
                     let mut origins = Vec::new();
                     loop {
                         self.frame();
                         origins.push(self.origin());
-                        let responses = self.world.game.take_responses();
+                        let responses = self.world.level.game.take_responses();
                         if let Some((_, outcome)) = responses.into_iter().find(|(r, _)| *r == id) {
                             return (outcome.unwrap(), origins);
                         }
@@ -509,7 +510,7 @@ void() worldspawn = {
 
         /// The player's float field `name` on the server.
         pub(super) fn float(&self, name: &str) -> f32 {
-            let game = &self.world.game;
+            let game = &self.world.level.game;
             let progs = qc_progs::Progs::read_with(game.progs(), game.read_options()).unwrap();
             let fields = game.world().edict_fields(&progs, 1).unwrap();
             let field = fields.iter().find(|f| f.name == name).unwrap();
@@ -520,7 +521,7 @@ void() worldspawn = {
         }
 
         pub(super) fn vector(&self, name: &str) -> [f32; 3] {
-            let game = &self.world.game;
+            let game = &self.world.level.game;
             let progs = qc_progs::Progs::read_with(game.progs(), game.read_options()).unwrap();
             let fields = game.world().edict_fields(&progs, 1).unwrap();
             let field = fields.iter().find(|f| f.name == name).unwrap();
@@ -566,7 +567,7 @@ void() worldspawn = {
         let mut host = Host::new(game);
         let (result, _) = host.call("advance", &json!({ "frames": 72 }));
         assert_eq!(result["end"], "done");
-        assert!(host.world.game.paused());
+        assert!(host.world.level.game.paused());
         host
     }
 
@@ -689,7 +690,7 @@ void() worldspawn = {
         host.call("advance", &json!({ "frames": 72 }));
         let west = host.origin();
         assert!(west[0] < north[0] - 1.0, "{west:?}");
-        assert_eq!(host.world.client.viewangles()[1], 180.0);
+        assert_eq!(host.world.level.client.viewangles()[1], 180.0);
     }
 
     // spec AGPLAY-1.5: the clock stays stopped after an advance: frames the loop runs then move
@@ -700,13 +701,13 @@ void() worldspawn = {
         host.call("input", &json!({ "buttons": ["forward"] }));
         host.call("advance", &json!({ "frames": 5 }));
         let stopped = host.origin();
-        let time = host.world.game.world().time();
+        let time = host.world.level.game.world().time();
         for _ in 0..10 {
             host.frame();
         }
         assert_eq!(host.origin(), stopped);
-        assert_eq!(host.world.game.world().time(), time);
-        assert!(host.world.game.paused());
+        assert_eq!(host.world.level.game.world().time(), time);
+        assert!(host.world.level.game.paused());
     }
 
     // spec AGPLAY-1.2, AGPLAY-1.4: Hexen II's crouch is a button held as `+crouch` holds it, and
@@ -718,10 +719,10 @@ void() worldspawn = {
         let (result, _) = host.call("input", &params);
         assert!(result["time"].is_number());
         host.call("advance", &json!({ "frames": 1 }));
-        assert!(host.world.input.held(Button::Crouch));
+        assert!(host.world.level.input.held(Button::Crouch));
         host.call("input", &json!({ "buttons": [] }));
         host.call("advance", &json!({ "frames": 1 }));
-        assert!(!host.world.input.held(Button::Crouch));
+        assert!(!host.world.level.input.held(Button::Crouch));
     }
 
     // spec AGPLAY-1.5: while a demo plays each host frame of an advance is the demo's, the
@@ -739,7 +740,7 @@ void() worldspawn = {
         for _ in 0..DEMO_LOAD_FRAMES {
             host.frame();
         }
-        assert!(host.world.demos.playing(), "the demo plays");
+        assert!(host.world.level.demos.playing(), "the demo plays");
         let (ran, _) = host.call("advance", &json!({ "frames": 3 }));
         assert_eq!(ran["frames"], 3);
         assert_eq!(ran["end"], "done");
@@ -931,7 +932,7 @@ void() monster_thing = {
     /// The numbers the status bar draws in its big digits, `num_` and `anum_` pictures, left to
     /// right and top to bottom: each run of digits on one row, one number.
     fn drawn_numbers(host: &mut Host) -> Vec<i32> {
-        let hud = host.world.client.hud([320, 200], KeyDest::Game);
+        let hud = host.world.level.client.hud([320, 200], KeyDest::Game);
         let mut digits: Vec<(i32, i32, char)> = hud
             .bar
             .iter()
@@ -983,7 +984,7 @@ void() monster_thing = {
             let mut host = settled_as(spec);
             if name == "rerelease" {
                 // RRE-4.1: the host took the progs for the rerelease's.
-                let game = &host.world.game;
+                let game = &host.world.level.game;
                 let progs = qc_progs::Progs::read_with(game.progs(), game.read_options()).unwrap();
                 let patched = progs
                     .functions()
@@ -1021,7 +1022,7 @@ void() monster_thing = {
                     assert_eq!(number("health"), 80, "{name}");
                     assert_eq!(number("armor"), 50, "{name}");
                     let weapon = bar["weapon"].as_str().unwrap();
-                    let hud = host.world.client.hud([320, 200], KeyDest::Game);
+                    let hud = host.world.level.client.hud([320, 200], KeyDest::Game);
                     let marked = hud.bar.iter().any(|placed| {
                         matches!(&placed.item,
                             HudItem::Pic { name, .. } | HudItem::SubPic { name, .. }
@@ -1056,7 +1057,7 @@ void() PlayerPreThink = {
                 setup: SCORES_LATER,
                 ..HostSpec::default()
             });
-            host.world.game.world_mut().console("addbot 1 Ash\n");
+            host.world.level.game.world_mut().console("addbot 1 Ash\n");
             host.call("advance", &json!({ "frames": 432 }));
             let scores = state(&mut host)["scores"].clone();
             let rows = scores.as_array().unwrap();

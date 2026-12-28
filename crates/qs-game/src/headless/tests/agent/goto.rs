@@ -902,23 +902,23 @@ fn walked_with(
     mut each: impl FnMut(&mut Host),
 ) -> (Value, Vec<([f32; 3], f32)>) {
     let id = Id::Number(7000);
-    let asked = host.world.game.call(&id, "goto", params);
+    let asked = host.world.level.game.call(&id, "goto", params);
     assert!(matches!(asked, Answer::Later), "{params}");
     // AGPLAY-1.11: the walk's answer is pending from when it is asked until it is answered.
-    assert!(host.world.game.answer_pending(), "{params}");
+    assert!(host.world.level.game.answer_pending(), "{params}");
     let mut origins = Vec::new();
     while origins.len() < LONGEST {
         host.frame();
         origins.push((host.origin(), host.float("waterlevel")));
-        let responses = host.world.game.take_responses();
+        let responses = host.world.level.game.take_responses();
         if let Some((_, outcome)) = responses.into_iter().find(|(answered, _)| *answered == id) {
             let ended = outcome.unwrap();
             check_schema("goto.result", &ended).unwrap();
-            assert!(!host.world.game.answer_pending(), "{ended}");
+            assert!(!host.world.level.game.answer_pending(), "{ended}");
             // AGPLAY-4.17: asked for no number of frames, a walk is asked for again until it is over.
             if ended["end"] == "done" && params.get("frames").is_none() {
                 assert!(matches!(
-                    host.world.game.call(&id, "goto", params),
+                    host.world.level.game.call(&id, "goto", params),
                     Answer::Later
                 ));
                 continue;
@@ -989,7 +989,7 @@ fn the_player_walks_to_a_far_point_across_a_jump_water_and_a_lift() {
         assert!(deepest >= SWIMMING, "{game:?}: it never swam: {deepest}");
         let [x, _, z] = host.origin();
         assert!(x > 1100.0 && z > 150.0, "{game:?}: {:?}", host.origin());
-        assert!(host.world.game.paused(), "{game:?}");
+        assert!(host.world.level.game.paused(), "{game:?}");
         assert!(
             origins
                 .iter()
@@ -1179,7 +1179,7 @@ fn a_walk_goes_down_a_long_lift_in_one_go() {
                 let put = json!({ "edict": 1, "field": "origin", "value": onto });
                 let id = Id::Number(8000);
                 assert!(matches!(
-                    host.world.game.call(&id, "field/set", &put),
+                    host.world.level.game.call(&id, "field/set", &put),
                     Answer::Now(Ok(_))
                 ));
                 // The lift carries the player up, and waits at its top while it stands there.
@@ -1477,7 +1477,11 @@ fn a_walk_goes_only_to_an_edict_the_player_has_seen() {
         let item = spawned(&mut host, "item_thing", [160.0, 64.0, 1.0]);
         let refused = |host: &mut Host| {
             let id = Id::Number(7002);
-            let asked = host.world.game.call(&id, "goto", &json!({ "edict": item }));
+            let asked = host
+                .world
+                .level
+                .game
+                .call(&id, "goto", &json!({ "edict": item }));
             let Answer::Now(Err(refused)) = asked else {
                 panic!("{game:?}: a walk to an unseen edict was not refused");
             };
@@ -1495,7 +1499,11 @@ fn a_walk_goes_only_to_an_edict_the_player_has_seen() {
         super::advanced_state(&mut host, 72);
         let item = spawned(&mut host, "item_thing", [160.0, 64.0, 1.0]);
         let id = Id::Number(7003);
-        let asked = host.world.game.call(&id, "goto", &json!({ "edict": item }));
+        let asked = host
+            .world
+            .level
+            .game
+            .call(&id, "goto", &json!({ "edict": item }));
         let Answer::Now(Err(refused)) = asked else {
             panic!("{game:?}: a walk to an edict listed before the load was taken");
         };
@@ -2357,7 +2365,7 @@ fn a_walk_from_under_a_raised_lift_steps_clear_of_it() {
             let put = json!({ "edict": 1, "field": "origin", "value": under });
             let id = Id::Number(8000);
             assert!(matches!(
-                host.world.game.call(&id, "field/set", &put),
+                host.world.level.game.call(&id, "field/set", &put),
                 Answer::Now(Ok(_))
             ));
             host.call("advance", &json!({ "frames": 20 }));
@@ -2802,7 +2810,7 @@ fn a_walk_jumps_onto_the_highest_ledge() {
 fn a_walk_is_refused_while_another_runs() {
     for spec in COURSES {
         let mut host = on_course(spec);
-        let game = &mut host.world.game;
+        let game = &mut host.world.level.game;
         assert!(matches!(
             game.call(&Id::Number(1), "goto", &json!({ "point": FAR })),
             Answer::Later
@@ -2823,7 +2831,7 @@ fn a_walk_is_refused_while_another_runs() {
         };
         assert_eq!(refused.code, ErrorCode::InvalidParams);
         let mut copying = on_course(spec);
-        let game = &mut copying.world.game;
+        let game = &mut copying.world.level.game;
         assert!(matches!(
             game.call(&Id::Number(3), "checkpoint", &json!({ "name": "a" })),
             Answer::Later
