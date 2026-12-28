@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The foes that a bot has met, and how it goes back to those that it left alive when it knows no
-//! way on (BOT-4.30).
+//! Going back for foes (BOT-4.30). A way on may open only once some monsters are dead. So a bot that is
+//! to leave a level remembers each foe that it met and left alive. When it knows no way on, it goes back
+//! and kills them, the nearest first.
 
 use std::collections::BTreeMap;
 
@@ -9,24 +10,24 @@ use qs_sim::EdictNumber;
 use qs_units::Vec3;
 
 use crate::aim::angle_between;
-use crate::mind::{View, alive, has_flag, standing};
+use crate::view::{View, alive, has_flag, standing};
 
-/// How long, in seconds, a bot goes back to one foe after the other and kills none, before it goes
-/// to none any more.
+/// How long, in seconds, a bot goes back for foes and kills none before it gives up on all of them.
 const MOST_IN_VAIN: f64 = 300.0;
 /// How far, in degrees, a bot turns to see all round it: it sees half of the circle at once
-/// ([`SIGHT_CONE`](crate::mind::SIGHT_CONE)).
-const LOOKS_ROUND: f32 = 180.0;
+/// ([`SIGHT_CONE`](crate::view::SIGHT_CONE)).
+const ALL_ROUND: f32 = 180.0;
 /// `FL_ONGROUND` (`WinQuake/server.h`).
 const FL_ONGROUND: u32 = 512;
 
-/// How it is with a foe that a bot has met.
+/// What the bot knows of a foe that it met.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum State {
+enum Status {
+    /// It was alive when the bot last saw it.
     Alive,
-    /// The bot went back to it and did not get it.
-    InVain,
-    /// The bot went back to it and did not find it.
+    /// The bot went back for it and could not get it.
+    GivenUp,
+    /// The bot went back for it and did not find it.
     Lost,
     Dead,
 }
@@ -35,207 +36,215 @@ enum State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Approach {
     /// To the foe.
-    There,
-    /// To where it saw the foe from, as it knows no way to the foe.
-    InSight,
+    ToFoe,
+    /// To where the bot saw the foe from, as it knows no route to the foe.
+    ToSighting,
 }
 
-/// Where a foe stood when a bot saw it, and where the bot stood, unless it was in the air: it could
-/// not stand there to fight.
+/// Where a foe and the bot were when the bot saw it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Sighting {
-    at: Vec3,
-    from: Option<Vec3>,
+    foe: Vec3,
+    /// `None` when the bot was in the air, where it could not stand to fight.
+    bot: Option<Vec3>,
 }
 
 /// A foe that a bot has met.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Foe {
-    state: State,
-    /// Where the bot last saw it.
+    status: Status,
     last: Sighting,
-    /// Where the bot first saw it, as it stands there again when the level begins again, and where the
-    /// bot was when it first saw it from the ground.
+    /// Where the foe was at first, as it stands there again when the level begins again. The bot's
+    /// place is the first from which it saw the foe with its feet on the ground.
     first: Sighting,
     approach: Approach,
 }
 
-/// A foe to go back to, and the points to go to for it.
+/// A foe to go back for.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Quarry {
+pub(crate) struct LivingFoe {
     pub(crate) edict: EdictNumber,
+    /// Where the bot last saw it.
     pub(crate) at: Vec3,
+    /// Where the bot saw it from, `None` when it was in the air each time.
     pub(crate) seen_from: Option<Vec3>,
 }
 
-/// How far a bot has looked round, from where it is, for a foe that it came back to.
+/// How far a bot has turned round on the spot to look for a foe that it came back for.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Round {
+struct Turn {
     edict: EdictNumber,
-    /// How far its view has turned, in degrees.
+    /// How far it has turned, in degrees.
     turned: f32,
-    /// Where its view was a frame ago, in degrees.
+    /// Which way it looked a frame ago, in degrees.
     yaw: f32,
 }
 
-/// The foes that a bot has met, by their edicts, and how going back to them goes.
+/// The foes that a bot has met, and how it gets on with going back for them.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Hunt {
     foes: BTreeMap<EdictNumber, Foe>,
-    /// How long it has gone back to foes since it last killed one so.
+    /// How long it has gone back for foes since it last killed one, in seconds.
     in_vain: f64,
-    /// How it looks round for the foe that it came back to, `None` when it does not.
-    round: Option<Round>,
-    /// Whether it has killed one and not looked since for what that opened.
-    has_slain: bool,
+    /// `None` when it is not turning round.
+    turn: Option<Turn>,
+    /// Whether it has killed one and not looked yet for what that opened.
+    has_killed: bool,
 }
 
 impl Hunt {
-    /// Notes where the foes in `view` are and which are dead, and says whether one died.
-    pub(crate) fn look(&mut self, view: &View<'_>) -> bool {
-        let find = |n: usize| view.bodies.iter().find(|body| body.number == n);
-        let mut has_died = false;
+    /// Notes where the foes in `view` are and which have died. Says whether one died.
+    pub(crate) fn note_foes(&mut self, view: &View<'_>) -> bool {
+        let mut has_one_died = false;
         for (n, foe) in &mut self.foes {
-            if foe.state != State::Dead && !find(n.index()).is_some_and(alive) {
-                foe.state = State::Dead;
-                has_died = true;
+            if foe.status != Status::Dead && !view.body(n.index()).is_some_and(alive) {
+                foe.status = Status::Dead;
+                has_one_died = true;
             }
         }
         let is_in_the_air = !has_flag(view.me, FL_ONGROUND) && view.me.waterlevel <= 0.0;
-        let from = (!is_in_the_air).then(|| standing(view.me));
-        for body in view.seen.iter().filter_map(|&n| find(n)) {
-            let at = standing(body);
-            let met = Sighting { at, from };
+        let bot = (!is_in_the_air).then(|| standing(view.me));
+        for body in view.seen.iter().filter_map(|&n| view.body(n)) {
+            let sighting = Sighting {
+                foe: standing(body),
+                bot,
+            };
             let edict = EdictNumber::new(body.number);
-            // Once it has seen the foe, it looks for it from the start again.
-            self.round = self.round.filter(|round| round.edict != edict);
-            let foe = self.foes.entry(edict);
-            let foe = foe.or_insert(Foe {
-                state: State::Alive,
-                last: met,
-                first: met,
-                approach: Approach::There,
+            // The bot has found this one, and would turn all round again if it lost it.
+            self.turn = self.turn.filter(|turn| turn.edict != edict);
+            let foe = self.foes.entry(edict).or_insert(Foe {
+                status: Status::Alive,
+                last: sighting,
+                first: sighting,
+                approach: Approach::ToFoe,
             });
-            match foe.state {
-                State::Alive | State::InVain => {}
-                State::Lost => foe.state = State::Alive,
+            match foe.status {
+                Status::Alive | Status::GivenUp => {}
+                Status::Lost => foe.status = Status::Alive,
                 // The game has given a dead one's edict to another.
-                State::Dead => {
-                    foe.state = State::Alive;
-                    foe.last = met;
+                Status::Dead => {
+                    foe.status = Status::Alive;
+                    foe.last = sighting;
                 }
             }
-            foe.last.at = at;
-            foe.last.from = from.or(foe.last.from);
-            foe.first.from = foe.first.from.or(from);
+            foe.last.foe = sighting.foe;
+            foe.last.bot = bot.or(foe.last.bot);
+            foe.first.bot = foe.first.bot.or(bot);
         }
-        has_died
+        has_one_died
     }
 
-    /// The bot has gone back to a foe for `seconds` more.
-    pub(crate) fn goes_on(&mut self, seconds: f64) {
+    /// The bot has been going back for a foe for `seconds` more.
+    pub(crate) fn add_time(&mut self, seconds: f64) {
         self.in_vain += seconds;
     }
 
-    /// A foe died as the bot went back to one.
-    pub(crate) const fn slays(&mut self) {
+    /// A foe died while the bot was going back for one.
+    pub(crate) const fn note_kill(&mut self) {
         self.in_vain = 0.0;
-        self.has_slain = true;
+        self.has_killed = true;
     }
 
     /// Whether the bot has killed one since this was last asked.
-    pub(crate) fn has_slain(&mut self) -> bool {
-        std::mem::take(&mut self.has_slain)
+    pub(crate) fn take_kill(&mut self) -> bool {
+        std::mem::take(&mut self.has_killed)
     }
 
-    /// Where the bot goes for the foe `edict`, `None` for one that it does not go back to.
-    pub(crate) fn way_to(&self, edict: EdictNumber) -> Option<Vec3> {
-        let foe = self.foes.get(&edict).filter(|_| !self.is_over())?;
-        let is_alive = foe.state == State::Alive;
-        is_alive.then_some(match foe.approach {
-            Approach::There => Some(foe.last.at),
-            Approach::InSight => foe.last.from,
-        })?
-    }
-
-    /// Whether the bot that came back to the foe `edict`, and has its view at `yaw` now, has yet to look
-    /// all round for it.
-    pub(crate) fn looks_round(&mut self, edict: EdictNumber, yaw: f32) -> bool {
-        let begins = Round {
-            edict,
-            turned: 0.0,
-            yaw,
-        };
-        let round = self.round.filter(|round| round.edict == edict);
-        let mut round = round.unwrap_or(begins);
-        // What it asked for is not what it turned: the game cuts a view to steps (PHYS-9.6).
-        round.turned += angle_between(round.yaw, yaw).abs();
-        round.yaw = yaw;
-        self.round = Some(round);
-        round.turned < LOOKS_ROUND
-    }
-
-    /// The bot moves on, and so looks all round from the start where it comes to.
-    pub(crate) const fn moves(&mut self) {
-        self.round = None;
-    }
-
-    /// The foes that the bot could go back to.
-    pub(crate) fn quarries(&self) -> Vec<Quarry> {
-        let foes = self.foes.iter().filter(|_| !self.is_over());
-        foes.filter(|(_, foe)| foe.state == State::Alive)
-            .map(|(&edict, foe)| Quarry {
+    /// The foes that the bot could go back for: none once it has given up on all of them.
+    pub(crate) fn living_foes(&self) -> Vec<LivingFoe> {
+        if self.has_given_up() {
+            return Vec::new();
+        }
+        let foes = self.foes.iter();
+        foes.filter(|(_, foe)| foe.status == Status::Alive)
+            .map(|(&edict, foe)| LivingFoe {
                 edict,
-                at: foe.last.at,
-                seen_from: foe.last.from,
+                at: foe.last.foe,
+                seen_from: foe.last.bot,
             })
             .collect()
     }
 
-    /// Of `quarries`, each with the lengths of the ways to it and to where the bot saw it from, the
-    /// one that is the soonest come to, with that length: to the foe itself where there is a way.
-    pub(crate) fn goes_back(
+    /// Picks the foe that the bot comes to soonest, with the length of the route. Each of `foes` has the
+    /// length of the route to it, and of the one to where the bot saw it from, which counts only when
+    /// there is none to the foe itself.
+    pub(crate) fn pick_nearest(
         &mut self,
-        quarries: impl Iterator<Item = (Quarry, Option<f32>, Option<f32>)>,
+        foes: impl Iterator<Item = (LivingFoe, Option<f32>, Option<f32>)>,
     ) -> Option<(EdictNumber, f32)> {
-        let (edict, approach, length) = quarries
-            .filter_map(|(quarry, there, in_sight)| {
-                let there = there.map(|length| (quarry.edict, Approach::There, length));
-                there.or_else(|| Some((quarry.edict, Approach::InSight, in_sight?)))
+        let (edict, approach, length) = foes
+            .filter_map(|(foe, to_foe, to_sighting)| {
+                let to_foe = to_foe.map(|length| (foe.edict, Approach::ToFoe, length));
+                to_foe.or_else(|| Some((foe.edict, Approach::ToSighting, to_sighting?)))
             })
             .min_by(|a, b| a.2.total_cmp(&b.2))?;
         self.foes.get_mut(&edict)?.approach = approach;
         Some((edict, length))
     }
 
-    /// The bot came to where it last saw the foe `edict`, and does not see it.
-    pub(crate) fn loses(&mut self, edict: EdictNumber) {
-        if let Some(foe) = self.foes.get_mut(&edict) {
-            foe.state = State::Lost;
+    /// Where the bot goes to get at the foe `edict`, `None` for one that it does not go back for.
+    pub(crate) fn destination(&self, edict: EdictNumber) -> Option<Vec3> {
+        let foe = self.foes.get(&edict)?;
+        if self.has_given_up() || foe.status != Status::Alive {
+            return None;
+        }
+        match foe.approach {
+            Approach::ToFoe => Some(foe.last.foe),
+            Approach::ToSighting => foe.last.bot,
         }
     }
 
-    /// The bot could not get the foe `edict`, and does not go back to it. One that it lost it still
-    /// goes back to once it sees it again.
-    pub(crate) fn gives_up(&mut self, edict: EdictNumber) {
+    /// Whether the bot, which came back for the foe `edict` and now looks along `yaw`, has to turn
+    /// further to have looked all round for it.
+    pub(crate) fn keep_turning(&mut self, edict: EdictNumber, yaw: f32) -> bool {
+        let new = Turn {
+            edict,
+            turned: 0.0,
+            yaw,
+        };
+        let turn = self.turn.filter(|turn| turn.edict == edict);
+        let mut turn = turn.unwrap_or(new);
+        // What the bot asked for is not what it turned: the game cuts a view to steps (PHYS-9.6).
+        turn.turned += angle_between(turn.yaw, yaw).abs();
+        turn.yaw = yaw;
+        self.turn = Some(turn);
+        turn.turned < ALL_ROUND
+    }
+
+    /// The bot walks on, and would have to turn all round again where it comes to.
+    pub(crate) const fn stop_turning(&mut self) {
+        self.turn = None;
+    }
+
+    /// The bot came to where it last saw the foe `edict`, and does not see it. It goes back for it only
+    /// once it has seen it again.
+    pub(crate) fn lose(&mut self, edict: EdictNumber) {
+        if let Some(foe) = self.foes.get_mut(&edict) {
+            foe.status = Status::Lost;
+        }
+    }
+
+    /// The bot could not get the foe `edict`, and does not go back for it. A lost foe stays lost, so the
+    /// bot does go back for that one if it sees it again.
+    pub(crate) fn give_up(&mut self, edict: EdictNumber) {
         let foe = self.foes.get_mut(&edict);
-        if let Some(foe) = foe.filter(|foe| foe.state == State::Alive) {
-            foe.state = State::InVain;
+        if let Some(foe) = foe.filter(|foe| foe.status == Status::Alive) {
+            foe.status = Status::GivenUp;
         }
     }
 
     /// The game has begun the level again, and put each foe back where it was.
-    pub(crate) fn level_begins_again(&mut self) {
+    pub(crate) fn restart_level(&mut self) {
         self.in_vain = 0.0;
-        self.round = None;
+        self.turn = None;
         for foe in self.foes.values_mut() {
-            foe.state = State::Alive;
+            foe.status = Status::Alive;
             foe.last = foe.first;
         }
     }
 
-    /// Whether it has gone back to foes too long and killed none.
-    fn is_over(&self) -> bool {
+    /// Whether the bot has gone back for foes too long and killed none.
+    fn has_given_up(&self) -> bool {
         self.in_vain > MOST_IN_VAIN
     }
 }

@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! How a bot fights (BOT-3, BOT-5, BOT-6): the foe it fights, where it aims, when it fires, and the
-//! weapon it holds. It fights as it goes, whichever way that is.
+//! How a bot fights (BOT-3, BOT-5, BOT-6): which foe, where it aims, when it fires, and which weapon it
+//! holds. It fights as it walks: [`Fight::fight`] takes the move that the bot was going to make, and
+//! turns the view and presses the buttons in it.
 
+use qc_vm::convert::float_to_int;
 use qs_nav::WeaponRange;
-use qs_sim::{Body, Skill, UserCmd, angle_vectors};
+use qs_sim::{Body, GameBody, Skill, UserCmd, angle_vectors};
 use qs_units::Vec3;
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
 use crate::menu;
-use crate::mind::{ATTACK, SIGHT_CONE, View, distance, drinks, eye, middle};
+use crate::mind::ATTACK;
 use crate::rng::BotRng;
-use crate::weapons::{Keeps, Weapon, Weapons};
+use crate::view::{SIGHT_CONE, View, distance, eye, middle};
+use crate::weapons::{AmmoReserve, Weapon, Weapons};
 
 /// How long apart a bot draws a fresh aim error, and sends a weapon's impulse, in seconds
 /// (BOT-5.1, BOT-6.2).
@@ -34,12 +37,12 @@ const NO_ERROR: [f32; 2] = [0.0, 0.0];
 /// `INV_HP_BOOST` 2 (`impulse.hc`, BOT-10.5).
 const IMPULSE_FLASK: u8 = 101;
 
-/// A bot's fighting (BOT-3, BOT-5, BOT-6).
+/// What a bot remembers of its fight between frames (BOT-3, BOT-5, BOT-6).
 #[derive(Clone, Debug)]
 pub(crate) struct Fight {
     aim: Aim,
-    /// What it keeps of its ammunition as it fights.
-    pub(crate) keeps: Keeps,
+    /// The ammunition that it does not spend on foes.
+    pub(crate) reserve: AmmoReserve,
     /// The foe it fights, and since when it has seen it.
     foe: Option<(usize, f64)>,
     /// Its aim's error, and when it was drawn.
@@ -51,11 +54,11 @@ pub(crate) struct Fight {
 }
 
 impl Fight {
-    /// The fighting of a bot of `skill` that has seen no foe yet.
+    /// A bot of `skill` that has seen no foe yet.
     pub(crate) const fn new(skill: Skill) -> Self {
         Self {
             aim: Aim::of(skill),
-            keeps: Keeps::Nothing,
+            reserve: AmmoReserve::Nothing,
             foe: None,
             error: (NO_ERROR, f64::NEG_INFINITY),
             impulse_at: f64::NEG_INFINITY,
@@ -64,20 +67,20 @@ impl Fight {
     }
 
     /// Takes one choice at random of the menu in `text`, if it is one (BOT-7.3).
-    pub(crate) fn read(&mut self, text: &[u8], rng: &mut BotRng) {
+    pub(crate) fn read_menu(&mut self, text: &[u8], rng: &mut BotRng) {
         let choices = menu::choices(text);
         if !choices.is_empty() {
             self.choice = choices.get(rng.below(choices.len())).copied();
         }
     }
 
-    /// It fights no one any more.
-    pub(crate) const fn forget(&mut self) {
+    /// Drops the foe that it fights.
+    pub(crate) const fn forget_foe(&mut self) {
         self.foe = None;
     }
 
-    /// Picks the foe it fights (BOT-3.2): the one it fights when it still sees it, else the nearest
-    /// it sees, with since when it has seen it.
+    /// Picks the foe to fight (BOT-3.2): the same one while the bot sees it, else the nearest that it
+    /// sees.
     pub(crate) fn pick_foe(&mut self, view: &View<'_>) {
         if self.foe.is_some_and(|(foe, _)| view.seen.contains(&foe)) {
             return;
@@ -86,7 +89,7 @@ impl Fight {
         self.foe = view
             .seen
             .iter()
-            .filter_map(|&n| view.bodies.iter().find(|b| b.number == n))
+            .filter_map(|&n| view.body(n))
             .map(|body| (body.number, distance(me, body.origin)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(n, _)| (n, view.time));
@@ -96,7 +99,7 @@ impl Fight {
     /// from its eye, off by its error, drawn afresh every half second.
     pub(crate) fn aim_at(&mut self, view: &View<'_>, rng: &mut BotRng) -> Option<[f32; 2]> {
         let (foe, _) = self.foe?;
-        let body = view.bodies.iter().find(|b| b.number == foe)?;
+        let body = view.body(foe)?;
         let [pitch, yaw] = angles_to(eye(view.me), middle(body));
         if view.time - self.error.1 >= ERROR_TIME {
             self.error = (self.aim.draw_error(rng), view.time);
@@ -107,35 +110,39 @@ impl Fight {
 
     /// The view turned from where it looks toward `want`, as far as its skill turns it in a frame
     /// (BOT-5.2).
-    pub(crate) fn turns(&self, view: &View<'_>, want: [f32; 2]) -> [f32; 2] {
+    pub(crate) fn turn_toward(&self, view: &View<'_>, want: [f32; 2]) -> [f32; 2] {
         let [pitch, yaw, _] = view.me.v_angle;
         turned([pitch, yaw], want, self.aim.turn * view.seconds())
     }
 
-    /// The view turned on to its left, by steps that the game does not cut off.
-    pub(crate) fn turns_round(&self, view: &View<'_>) -> [f32; 3] {
+    /// The view turned further to the left, for a bot that looks all round, in angles that the game does
+    /// not cut down.
+    pub(crate) fn turn_left(&self, view: &View<'_>) -> [f32; 3] {
         let [_, yaw, _] = view.me.v_angle;
-        let [pitch, yaw] = self.turns(view, [0.0, yaw + SIGHT_CONE]).map(sent);
+        let [pitch, yaw] = self
+            .turn_toward(view, [0.0, yaw + SIGHT_CONE])
+            .map(to_sent_angle);
         [pitch, yaw, 0.0]
     }
 
-    /// The foe it fights, when its weapon in hand strikes only within reach, so it chases it
+    /// The foe that it fights, when the weapon in hand strikes only close by: a bot chases that one
     /// (BOT-6.4).
-    pub(crate) fn chased<'a>(&self, view: &View<'a>, weapons: &Weapons) -> Option<&'a Body> {
+    pub(crate) fn melee_foe<'a>(&self, view: &View<'a>, weapons: &Weapons) -> Option<&'a Body> {
         let (foe, _) = self.foe?;
         weapons
             .in_hand(view.me)
             .filter(|weapon| weapon.reach == WeaponRange::Melee)?;
-        view.bodies.iter().find(|body| body.number == foe)
+        view.body(foe)
     }
 
-    /// Fires in `cmd` when that looks along `aim` (BOT-5.3), and sends a menu's choice (BOT-7.3),
-    /// else a flask (BOT-10.5), else for the weapon that it `holds` from now on (BOT-6.2).
-    pub(crate) fn acts(
+    /// Presses the buttons of `cmd`. It fires when the view is on `aim`, where the foe is (BOT-5.3). It
+    /// sends one impulse at a time: a menu's choice (BOT-7.3), else the one that drinks a flask
+    /// (BOT-10.5), else the one that changes to the weapon `wanted` (BOT-6.2).
+    fn press_buttons(
         &mut self,
         view: &View<'_>,
         weapons: &Weapons,
-        holds: Option<&Weapon>,
+        wanted: Option<&Weapon>,
         aim: Option<[f32; 2]>,
         cmd: &mut UserCmd,
     ) {
@@ -146,7 +153,7 @@ impl Fight {
                 && angle_between(pitch, aim[0]).abs() <= FIRE_CONE;
             let in_hand = weapons.in_hand(view.me);
             let may_fire = in_hand.is_none_or(|weapon| {
-                weapon.has_to_spare(view.me, self.keeps) && !weapon.discharges(view.me)
+                weapon.has_to_spare(view.me, self.reserve) && !weapon.discharges(view.me)
             });
             if seen_long && on_target && may_fire {
                 cmd.buttons |= ATTACK;
@@ -157,12 +164,12 @@ impl Fight {
         }
         let impulse = if let Some(choice) = self.choice.take() {
             Some(choice)
-        } else if drinks(view.me) {
+        } else if needs_flask(view.me) {
             Some(IMPULSE_FLASK)
         } else {
-            holds
-                .filter(|best| !best.in_hand(view.me))
-                .map(|best| best.impulse)
+            wanted
+                .filter(|weapon| !weapon.in_hand(view.me))
+                .map(|weapon| weapon.impulse)
         };
         if let Some(impulse) = impulse {
             cmd.impulse = impulse;
@@ -170,36 +177,36 @@ impl Fight {
         }
     }
 
-    /// `going` with the view on `target`, a thing that is no foe, and shots at it once the view is
-    /// there (NAV-6.4).
-    pub(crate) fn shoots_at(
+    /// The move `walk` with the view turned to `target`, a thing that is no foe, such as a button that
+    /// works when it is shot. It fires once the view is there (NAV-6.4).
+    pub(crate) fn shoot_thing(
         &mut self,
         view: &View<'_>,
         weapons: &Weapons,
-        going: UserCmd,
+        walk: UserCmd,
         target: &Body,
     ) -> UserCmd {
         // It takes its time over what does not move, and does not miss.
         let gun = view.me.origin + Vec3::new(0.0, 0.0, GUN);
-        let strikes =
+        let is_melee =
             weapons.in_hand(view.me).map(|weapon| weapon.reach) == Some(WeaponRange::Melee);
-        let point = if strikes {
+        let point = if is_melee {
             let inside = Vec3::splat(INSIDE);
             gun.max(target.abs.mins() + inside)
                 .min(target.abs.maxs() - inside)
         } else {
             middle(target)
         };
-        let want = angles_to(gun, point).map(sent);
-        let [pitch, yaw] = self.turns(view, want);
-        let mut cmd = looking(going, [pitch, yaw, 0.0]);
+        let want = angles_to(gun, point).map(to_sent_angle);
+        let [pitch, yaw] = self.turn_toward(view, want);
+        let mut cmd = with_view(walk, [pitch, yaw, 0.0]);
         let far = (point - gun).length();
-        let holds = weapons.against_thing(view.me, far);
-        self.acts(view, weapons, holds, None, &mut cmd);
+        let wanted = weapons.against_thing(view.me, far);
+        self.press_buttons(view, weapons, wanted, None, &mut cmd);
         // One that bursts it puts away first, when it has another (BOT-6.6).
         let in_hand = weapons.in_hand(view.me);
         let may_fire = in_hand.is_none_or(|weapon| {
-            (weapon.blast < far || holds == Some(weapon)) && !weapon.discharges(view.me)
+            (weapon.blast < far || wanted == Some(weapon)) && !weapon.discharges(view.me)
         });
         if may_fire
             && angle_between(yaw, want[1]).abs() < ON_TARGET
@@ -210,45 +217,64 @@ impl Fight {
         cmd
     }
 
-    /// `going` with the foes `view` sees fought on the way: the view is on the foe, and the speeds
-    /// take the bot where `going` does. One that swims up looks where it goes, by which the QuakeC
-    /// finds the rim that it climbs over (`CheckWaterJump`). While it stands to shoot at `target`,
-    /// it leaves its foes alone (NAV-6.4).
-    pub(crate) fn on_the_way(
+    /// The move `walk`, with the foes in `view` fought on the way. The bot looks at the foe and still
+    /// moves where `walk` takes it. There are two exceptions:
+    ///
+    /// - A bot that swims up looks where it goes, as the QuakeC finds the rim that it climbs over by
+    ///   that (`CheckWaterJump`).
+    /// - A bot with a `target` to shoot at, a thing that is no foe, leaves its foes alone (NAV-6.4).
+    pub(crate) fn fight(
         &mut self,
         view: &View<'_>,
         weapons: &Weapons,
         rng: &mut BotRng,
-        going: UserCmd,
+        walk: UserCmd,
         target: Option<&Body>,
     ) -> UserCmd {
         self.pick_foe(view);
         if let Some(target) = target {
-            return self.shoots_at(view, weapons, going, target);
+            return self.shoot_thing(view, weapons, walk, target);
         }
         let aim = self.aim_at(view, rng);
         let mut cmd = match aim {
-            Some(aim) if going.up <= 0.0 => {
-                let [pitch, yaw] = self.turns(view, aim);
-                looking(going, [pitch, yaw, 0.0])
+            Some(aim) if walk.up <= 0.0 => {
+                let [pitch, yaw] = self.turn_toward(view, aim);
+                with_view(walk, [pitch, yaw, 0.0])
             }
-            Some(_) | None => going,
+            Some(_) | None => walk,
         };
-        let holds = weapons.against_foes(view.me, self.keeps);
-        self.acts(view, weapons, holds, aim, &mut cmd);
+        let wanted = weapons.against_foes(view.me, self.reserve);
+        self.press_buttons(view, weapons, wanted, aim, &mut cmd);
         cmd
     }
 }
 
-/// The whole degrees that reach the server as the step nearest `angle`: `MSG_WriteAngle` cuts an
+/// `angle` in whole degrees that reach the server as the step nearest to it. `MSG_WriteAngle` cuts an
 /// angle down to whole degrees, and those to a step (PHYS-9.6).
-fn sent(angle: f32) -> f32 {
+fn to_sent_angle(angle: f32) -> f32 {
     let step = CIRCLE / ANGLE_STEPS;
     ((angle.abs() / step).round() * step).ceil().copysign(angle)
 }
 
-/// `cmd` with the view at `angles`, which takes a player the same way as before.
-fn looking(cmd: UserCmd, angles: [f32; 3]) -> UserCmd {
+/// `FL_CHAINED` of `flags2` (`constant.hc`), held by chains: `UseInventoryItem` refuses the
+/// flask then.
+const FL_CHAINED: u32 = 2048;
+
+/// Whether a Hexen II player `me` should drink a flask (BOT-10.5): it carries one, its health is
+/// below half its `max_health`, and it is not held by chains.
+fn needs_flask(me: &Body) -> bool {
+    match &me.game {
+        GameBody::Hexen2(h2) => h2.as_ref(),
+        GameBody::Quake | GameBody::QuakeWorld => None,
+    }
+    .is_some_and(|h2| {
+        let chained = u32::try_from(float_to_int(h2.flags2)).is_ok_and(|f| f & FL_CHAINED != 0);
+        h2.cnt_h_boost > 0.0 && me.health < h2.max_health / 2.0 && !chained
+    })
+}
+
+/// `cmd` with the view at `angles`, and its speeds changed so that it still moves the player the same way.
+fn with_view(cmd: UserCmd, angles: [f32; 3]) -> UserCmd {
     let (forward, right, _) = angle_vectors(cmd.angles);
     let way = forward * cmd.forward + right * cmd.side + Vec3::new(0.0, 0.0, cmd.up);
     // On the ground a view's pitch slows a player little, and the speed asked for is over what it

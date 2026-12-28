@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Where a bot goes (BOT-4): its need of each item and friend, weighed by the route's length.
+//! How much a bot needs each item and friend, and which goal that makes the best (BOT-4). The need is a
+//! number, and what is far away counts for less.
 
 use qc_vm::convert::float_to_int;
 use qs_sim::spawn::PlayerClass;

@@ -8375,3 +8375,41 @@ groups:
     verify:
     - cargo nextest run -p qs-game -p qs-tests -p quakec-engine -p quakec-studio
     - cargo xtask ci
+  - key: L-273
+    title: Make qs-bots readable to a newcomer
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:chore
+    size: M
+    reqs:
+    - CONV-17
+    - ENG-18
+    summary: |
+      Justin, 2026-12-28: "qs-bots next". It is the second of the four crates that Justin wants "to actually make sense to someone trying to understand the code", after qs-game (L-272). Justin also asked for `apps/quakec-engine/README.md` to be rewritten.
+
+      What was checked on `main` at e264848ec, and how:
+
+      - `mind.rs` has 990 lines and does four jobs: what a bot sees, choosing where to go, going there, and what it tried and did not get.
+      - `playthrough.rs` holds both the check of a level and the bot that plays it.
+      - A list of the crate's functions shows names that are sentences with no subject, such as `goes`, `tries_again`, `comes_to` and `heads_for`. Three types have a `goes_back` that means something else in each.
+      - The README lists spec numbers and never says how a bot plays a frame.
+      - `apps/quakec-engine/README.md` was compared with `quakec-engine --help` and the default keys. It names an option that is gone (`--coop`) and the wrong keys to swim.
+      - The bots repeat themselves. 38 games of Quake and Hexen II (matches, playthroughs, and a player moved as an agent moves it) were played twice with the same code, and every entity was in the same place in every frame. So they prove that a change of structure changes nothing in how bots play.
+
+      How bots play does not change. The spec codes in the comments stay.
+    depends:
+    - L-272
+    deliverable:
+    - 'crates/qs-bots/src/view.rs: what a bot sees'
+    - 'crates/qs-bots/src/mind.rs and mind/: one frame of a bot, choosing where to go, and what an agent asks of a mind'
+    - 'crates/qs-bots/src/playthrough/run.rs: the bot that plays a level to check it'
+    - 'crates/qs-bots/README.md: what the crate is, its parts, one frame of a bot from start to end, and where to add things'
+    - 'apps/quakec-engine/README.md: what the program is, how to play a game with it, and its keys, in plain words'
+    acceptance:
+    - 'The 38 games are the same as before in every frame, recorded in the PR'
+    - 'No test''s expectations change'
+    - 'Each option and key that apps/quakec-engine/README.md names is one that the program has'
+    verify:
+    - cargo nextest run -p qs-bots -p qs-game -p qs-tests -p qs-workbench
+    - cargo xtask ci

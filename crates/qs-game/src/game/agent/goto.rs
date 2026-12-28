@@ -529,7 +529,7 @@ impl Game {
         let goes_on = left_off.is_some_and(|before| before.is_same(asked.to));
         let begun = self.with_progs(|game, progs| {
             if !goes_on {
-                game.with_mind(progs, |mind, _, level| mind.tries_again(level));
+                game.with_mind(progs, |mind, _, level| mind.retry_failed(level));
             }
             game.walk_frame(progs, client, 0, 1)
         });
@@ -771,7 +771,7 @@ impl Game {
                 time,
                 frametime: STEP_FRAME,
             };
-            mind.goes(&view, weapons, level, To::Place(stand.at))
+            mind.step_to(&view, weapons, level, To::Place(stand.at))
         });
         step.unwrap_or(Step::NoRoute)
     }
@@ -781,7 +781,7 @@ impl Game {
     fn stands_for(&mut self, progs: &Progs<'_>, to: Goal, me: &Body) -> Option<Vec3> {
         let here = qs_bots::standing(me);
         let mut points = self.with_mind(progs, |mind, _, level| {
-            mind.looks(level);
+            mind.look(level);
             to.points(mind, level, here)
         })?;
         points.retain(|&from| {

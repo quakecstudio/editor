@@ -1,26 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Bots for the preview host (L-87, ENG-18, ADR-0031), as `docs/spec/bots.md` describes them.
+//! The computer players (L-87, ENG-18, ADR-0031), as `docs/spec/bots.md` describes them.
 //!
-//! A bot is a client slot with no connection whose moves come from here: each server frame,
-//! [`Bots::drive`] gives each bot the server brought in (`addbot`, BOT-1) a [`Mind`], reads what
-//! a client in its place could see, and sets its move. The mod's own player QuakeC plays the
-//! bot, so bots work with any mod and the server stays id-exact. A mind goes about in
-//! the level by what it has seen of it (`qs-nav`, ADR-0036), toward the goal it needs most
-//! (BOT-4); fights the nearest foe it sees with an aim its skill sets (BOT-3, BOT-5);
-//! holds the best weapon of a table a mod may replace (BOT-6); and presses fire to respawn
-//! (BOT-3.3). Each bot draws its own random numbers (BOT-8).
+//! A bot is a player's slot on the server with no one connected to it. Before each server frame,
+//! [`Bots::drive`] gives every bot's [`Mind`] a [`View`] of what a player in its place could see, and
+//! hands the server the move that the mind answers with. The mod's own QuakeC does the rest, as it does
+//! for any player. So bots work with any mod, and the server stays id-exact.
+//!
+//! [`Playthrough`] uses one such bot to find out whether a level can be finished.
+//!
+//! The README says where everything is, and follows one frame of a bot from start to end.
 
 mod aim;
 mod fight;
-mod goals;
 mod hunt;
 mod menu;
 mod mind;
+mod need;
 mod playthrough;
 mod rng;
 #[cfg(test)]
 mod tests;
+mod view;
 mod weapons;
 
 use std::collections::BTreeMap;
@@ -32,13 +33,14 @@ use qs_sim::scenario::Driver;
 use qs_sim::{Body, BotChange, ClientId, Skill, SlotKind, UserCmd, World, WorldError};
 
 pub use aim::Aim;
+pub use mind::{Mind, Purpose};
 #[cfg(test)]
-pub(crate) use goals::follow_need;
-pub use goals::{choose, weigh};
-pub use mind::{Mind, Mode, Purpose, View, standing};
-pub use playthrough::{Ending, GameStop, PlayError, Playthrough, Seen};
+pub(crate) use need::follow_need;
+pub use need::{choose, weigh};
+pub use playthrough::{Coverage, Ending, GameStop, PlayError, Playthrough};
 pub use qs_nav::WeaponRange;
 pub use rng::BotRng;
+pub use view::{Mode, View, standing};
 pub use weapons::{Ammo, Pickup, Water, Weapon, Weapons};
 
 /// The seed a host gives its bots when it has none of its own (BOT-8.1).
@@ -64,12 +66,15 @@ impl core::fmt::Display for BotError {
 
 impl core::error::Error for BotError {}
 
-/// The bots of a game: a mind for each, the level they go about in, the weapon table and the seed.
+/// All the bots of a game.
 #[derive(Debug)]
 pub struct Bots {
     minds: BTreeMap<ClientId, Mind>,
+    /// The level that they are in, `None` in none.
     map: Option<LevelMap>,
+    /// The weapons that they know, best first.
     weapons: Weapons,
+    /// What their random numbers start from.
     seed: u64,
 }
 
@@ -127,7 +132,7 @@ impl Bots {
     /// they are.
     pub fn leave_level(&mut self) {
         for mind in self.minds.values_mut() {
-            mind.enters_level();
+            mind.forget_level();
         }
         self.map = None;
     }
@@ -250,7 +255,7 @@ impl Bots {
     }
 }
 
-/// What the minds of a level's players share in a server frame.
+/// What is the same for every bot in a server frame.
 struct Frame<'a> {
     map: Option<&'a LevelMap>,
     weapons: &'a Weapons,
@@ -260,7 +265,7 @@ struct Frame<'a> {
 }
 
 impl Frame<'_> {
-    /// The move that `mind` sends in it, `None` for a slot with no player.
+    /// The move of `mind` in this frame, `None` for a slot with no player.
     fn command(
         &self,
         mind: &mut Mind,
@@ -273,7 +278,7 @@ impl Frame<'_> {
         };
         let seen = self.mode.foes_seen(world, progs, me, &self.bodies)?;
         if let Some(text) = world.take_centre_print(id) {
-            mind.read(&text);
+            mind.read_centerprint(&text);
         }
         let view = View {
             me,

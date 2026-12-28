@@ -1585,7 +1585,7 @@ fn explored(progs: &Progs<'_>, map: &MapFile, frames: u32, goal: Goal) -> Explor
             id,
         };
         result.path.push(view.me.origin);
-        let command = bot.explore(&view, &Weapons::id(), &mut navigator, goal, game);
+        let command = bot.walk_to(&view, &Weapons::id(), &mut navigator, goal, game);
         world.set_command(id, command);
         world.frame(progs, FRAME).unwrap();
         drop(world.take_messages(id));
@@ -2778,7 +2778,7 @@ fn trapped_at(
                 id,
             }),
         );
-        if mind.has_no_way_on() || health <= 0.0 {
+        if mind.is_stuck() || health <= 0.0 {
             return Some(world.time() - began);
         }
         world.set_command(id, command);

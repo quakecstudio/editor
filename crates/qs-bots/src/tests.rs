@@ -21,7 +21,7 @@ use qs_units::{Bounds, DBounds, DVec3, Vec3};
 
 use crate::aim::{FIRE_CONE, angle_between};
 use crate::fight::Fight;
-use crate::weapons::Keeps;
+use crate::weapons::AmmoReserve;
 use crate::{
     Aim, Ammo, BotRng, Bots, Mind, Mode, Purpose, View, WeaponRange, Weapons, choose, follow_need,
 };
@@ -371,7 +371,7 @@ fn foes_in_each_kind_of_game() {
 // nearest it sees, and keeps fighting the one it fights while it sees it
 #[test]
 fn a_bot_sees_ahead_and_fights_the_nearest() {
-    use crate::mind::in_sight;
+    use crate::view::in_sight;
     let me = body(2, Vec3::new(0.0, 0.0, 24.0));
     assert!(in_sight(&me, &body(3, Vec3::new(1000.0, 0.0, 24.0))).is_some());
     assert!(
@@ -428,7 +428,7 @@ fn a_bot_takes_a_menus_choice() {
     let mut taken = Vec::new();
     for round in 1..=16 {
         let time = f64::from(2 * round);
-        mind.read(menu);
+        mind.read_centerprint(menu);
         taken.push(impulse(&mut mind, time));
         assert_eq!(impulse(&mut mind, time + 0.6), 2, "then its weapon's");
     }
@@ -437,7 +437,7 @@ fn a_bot_takes_a_menus_choice() {
         "{taken:?}"
     );
     assert!(taken.contains(&3) && taken.contains(&4), "{taken:?}");
-    mind.read(b"You need the gold key");
+    mind.read_centerprint(b"You need the gold key");
     assert_eq!(impulse(&mut mind, 40.0), 2);
 }
 
@@ -544,7 +544,7 @@ fn a_bot_with_a_blade_chases_its_foe() {
                 Some(0.0)
             }
         };
-        mind.picks(&view(&bodies[0], &bodies, &[3], 0.0), &weapons, &long);
+        mind.test_destination(&view(&bodies[0], &bodies, &[3], 0.0), &weapons, &long);
         (mind.foe_goal(), mind.item_goal())
     };
     assert_eq!(goal(AXE, -300.0, Some(100.0)), (Some(3), None));
@@ -622,7 +622,7 @@ fn the_angles_and_turns_of_the_aim() {
 // within its bound, the same error for half a second and a fresh one after
 #[test]
 fn a_bot_aims_at_its_foes_middle() {
-    use crate::mind::{apart, eye, middle};
+    use crate::view::{apart, eye, middle};
     let leaning = Body {
         view_ofs: Vec3::new(2.0, 3.0, 22.0),
         ..body(2, Vec3::new(5.0, 7.0, 24.0))
@@ -677,7 +677,7 @@ fn a_bot_runs_on_as_it_looks_at_its_foe() {
         forward: 400.0,
         ..UserCmd::default()
     };
-    let cmd = fight.on_the_way(
+    let cmd = fight.fight(
         &view(&bodies[0], &bodies, &[3], 0.0),
         &Weapons::id(),
         &mut BotRng::new(1, bot()),
@@ -713,7 +713,7 @@ fn a_bot_looks_round_by_steps_that_the_game_keeps() {
             frametime: 1.0 / 144.0,
             ..view(&bodies[0], &bodies, &[], 0.0)
         };
-        let [_, yaw, _] = fight.turns_round(&view);
+        let [_, yaw, _] = fight.turn_left(&view);
         let turned = angle_between(view_yaw, Protocol::NETQUAKE.wire_angle(yaw));
         assert!(turned > 0.0, "frame {frame}: from {view_yaw} to {yaw}");
         view_yaw = Protocol::NETQUAKE.wire_angle(yaw);
@@ -740,7 +740,7 @@ fn a_bot_shoots_at_a_thing_before_its_foes() {
             ..body(2, Vec3::ZERO)
         };
         let bodies = [me, body(3, Vec3::new(0.0, 300.0, 0.0)), panel.clone()];
-        let cmd = Fight::new(Skill::Nightmare).on_the_way(
+        let cmd = Fight::new(Skill::Nightmare).fight(
             &view(&bodies[0], &bodies, &[3], 0.0),
             &Weapons::id(),
             &mut BotRng::new(1, bot()),
@@ -774,19 +774,19 @@ fn a_bot_that_leaves_keeps_its_last_shots() {
         };
         let bodies = [me, body(3, Vec3::new(200.0, 0.0, 0.0)), panel.clone()];
         let mut fight = Fight::new(Skill::Nightmare);
-        fight.keeps = keeps;
+        fight.reserve = keeps;
         let mut rng = BotRng::new(1, bot());
         let mut at = |time| {
             let view = view(&bodies[0], &bodies, &[3], time);
-            fight.on_the_way(&view, &Weapons::id(), &mut rng, UserCmd::default(), target)
+            fight.fight(&view, &Weapons::id(), &mut rng, UserCmd::default(), target)
         };
         let first = at(0.0);
         (first.impulse, at(5.0).buttons & 1)
     };
-    assert_eq!(acts(Keeps::LastShots, 5.0, None), (1, 0));
-    assert_eq!(acts(Keeps::LastShots, 6.0, None), (0, 1));
-    assert_eq!(acts(Keeps::LastShots, 1.0, Some(&panel)), (0, 1));
-    assert_eq!(acts(Keeps::Nothing, 1.0, None), (0, 1));
+    assert_eq!(acts(AmmoReserve::LastShots, 5.0, None), (1, 0));
+    assert_eq!(acts(AmmoReserve::LastShots, 6.0, None), (0, 1));
+    assert_eq!(acts(AmmoReserve::LastShots, 1.0, Some(&panel)), (0, 1));
+    assert_eq!(acts(AmmoReserve::Nothing, 1.0, None), (0, 1));
 }
 
 // spec BOT-6.7: a bot waist deep in water does not fire the lightning gun that it has in hand, at a
@@ -808,7 +808,7 @@ fn a_bot_in_water_does_not_fire_the_lightning_gun() {
         let mut rng = BotRng::new(1, bot());
         let mut at = |time| {
             let view = view(&bodies[0], &bodies, &[3], time);
-            fight.on_the_way(&view, &Weapons::id(), &mut rng, UserCmd::default(), target)
+            fight.fight(&view, &Weapons::id(), &mut rng, UserCmd::default(), target)
         };
         at(0.0);
         at(5.0).buttons & 1 != 0
@@ -836,7 +836,7 @@ fn a_bot_does_not_blow_itself_off_a_ledge() {
         let mut at = |time| {
             let view = view(&bodies[0], &bodies, &[], time);
             let going = UserCmd::default();
-            fight.on_the_way(&view, &Weapons::id(), &mut rng, going, Some(&bodies[1]))
+            fight.fight(&view, &Weapons::id(), &mut rng, going, Some(&bodies[1]))
         };
         let first = at(0.0);
         (first.impulse, at(5.0).buttons & 1)
@@ -885,7 +885,7 @@ fn goes_for_all_along(
             frametime: 0.1,
             ..view(&bodies[0], bodies, seen, f64::from(tenth) / 10.0)
         };
-        mind.picks(&view, &Weapons::id(), &|_| Some(way));
+        mind.test_destination(&view, &Weapons::id(), &|_| Some(way));
         was.push(goal(&mind).is_some());
     }
     for (span, does) in spans {
@@ -933,7 +933,7 @@ fn a_bot_that_leaves_takes_only_what_it_is_short_of() {
         };
         let bodies = [me, item(9, classname)];
         let mut mind = Mind::new(bot(), Skill::Normal, 1).with_purpose(purpose);
-        mind.picks(&view(&bodies[0], &bodies, &[], 0.0), &Weapons::id(), &ALONG)
+        mind.test_destination(&view(&bodies[0], &bodies, &[], 0.0), &Weapons::id(), &ALONG)
     };
     let at_item = Goal::Place(Vec3::new(0.0, 0.0, 24.0));
     assert_eq!(goes_to(Purpose::Play, "item_health", 96.0), at_item);
@@ -958,7 +958,7 @@ fn a_bot_that_leaves_chases_no_foe() {
         };
         let bodies = [me, body(3, Vec3::new(100.0, 0.0, 0.0))];
         let mut mind = Mind::new(bot(), Skill::Normal, 1).with_purpose(purpose);
-        mind.picks(
+        mind.test_destination(
             &view(&bodies[0], &bodies, &[3], 0.0),
             &Weapons::id(),
             &ALONG,
@@ -989,7 +989,7 @@ fn a_dead_bot_keeps_its_view() {
 // spec BOT-3.1, BOT-3.2: health 0 is dead; a foe 2048 away is in range
 #[test]
 fn the_sight_bounds_are_exact() {
-    use crate::mind::in_sight;
+    use crate::view::in_sight;
     let me = body(2, Vec3::new(0.0, 0.0, 24.0));
     let none = Body {
         health: 0.0,
@@ -1028,7 +1028,7 @@ fn a_bot_in_coop_goes_to_its_friend() {
             mode: Mode::Coop,
             ..view(&bodies[0], &bodies, &[], 0.0)
         };
-        mind.picks(&coop, &Weapons::id(), &ALONG);
+        mind.test_destination(&coop, &Weapons::id(), &ALONG);
         mind.friend_goal()
     };
     assert_eq!(goal(body(1, Vec3::new(-100.0, 0.0, 24.0))), Some(1));
@@ -1064,7 +1064,7 @@ fn a_bot_chooses_again_every_four_seconds() {
     let goal = |mind: &mut Mind, items: &[Body], time: f64, x: f32| {
         let mut bodies = vec![body(2, Vec3::new(x, 0.0, 24.0))];
         bodies.extend_from_slice(items);
-        mind.picks(
+        mind.test_destination(
             &view(&bodies[0], &bodies, &[], time),
             &Weapons::id(),
             &ALONG,
@@ -1137,7 +1137,7 @@ fn a_bot_with_nowhere_to_go_chooses_twice_a_second() {
     };
     let mut mind = Mind::new(bot(), Skill::Normal, 1);
     let goal = |mind: &mut Mind, bodies: &[Body], time: f64| {
-        mind.picks(&view(&bodies[0], bodies, &[], time), &Weapons::id(), &ALONG);
+        mind.test_destination(&view(&bodies[0], bodies, &[], time), &Weapons::id(), &ALONG);
         mind.item_goal()
     };
     let alone = [body(2, Vec3::new(-400.0, 0.0, 24.0))];

@@ -520,7 +520,7 @@ impl Game {
             return Value::Null;
         }
         let on_things = self.with_mind(progs, |mind, _, level| {
-            mind.looks(level);
+            mind.look(level);
             let navigator = mind.navigator();
             navigator
                 .map_or_default(|navigator| navigator.places_on_moving_entities(level).collect())
