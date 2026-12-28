@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use qs_bots::{Ending, GameStop, Playthrough, Seen};
+use qs_bots::{Coverage, Ending, GameStop, Playthrough};
 use qs_bsp::BspFormat;
 use qs_commands::{Command, NoParams, Outcome, Precondition, RegisterError, Registry};
 use qs_map::{Entity, MapFile};
@@ -305,9 +305,9 @@ impl PlaySearch {
                 Ok(Playability {
                     exit,
                     exits,
-                    seen: match played.seen {
-                        Seen::All => SeenLevel::All,
-                        Seen::Part => SeenLevel::Part,
+                    seen: match played.coverage {
+                        Coverage::All => SeenLevel::All,
+                        Coverage::Part => SeenLevel::Part,
                     },
                     unreached,
                     traps,

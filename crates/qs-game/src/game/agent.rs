@@ -610,7 +610,7 @@ impl Game {
         let looked = self.with_progs(|game, progs| {
             game.mark_visited(progs);
             if game.advancing() {
-                game.with_mind(progs, |mind, _, level| mind.looks(level));
+                game.with_mind(progs, |mind, _, level| mind.look(level));
             }
         });
         if let Err(error) = looked {

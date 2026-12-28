@@ -30,15 +30,15 @@ const BLAST: f32 = 160.0;
 /// (`meteor.hc`, `assgren.hc`, `damage.hc`).
 const H2_BLAST: f32 = 140.0;
 
-/// What a bot keeps of its ammunition as it fights, for the things that it is to shoot at
-/// (BOT-6.5).
+/// The ammunition that a bot does not spend on foes, so that it can still shoot at a button that opens
+/// the way (BOT-6.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Keeps {
+pub(crate) enum AmmoReserve {
     Nothing,
     LastShots,
 }
 
-impl Keeps {
+impl AmmoReserve {
     const fn amount(self) -> f32 {
         match self {
             Self::Nothing => 0.0,
@@ -371,9 +371,9 @@ impl Weapon {
         self.water == Water::Discharges && body.waterlevel > WAIST_DEEP
     }
 
-    /// Whether `body` may fire it at a foe and still has what it `keeps` (BOT-6.5).
-    pub(crate) fn has_to_spare(&self, body: &Body, keeps: Keeps) -> bool {
-        self.ammo.of(body) - self.least >= keeps.amount()
+    /// Whether `body` may fire it at a foe and still has its `reserve` (BOT-6.5).
+    pub(crate) fn has_to_spare(&self, body: &Body, reserve: AmmoReserve) -> bool {
+        self.ammo.of(body) - self.least >= reserve.amount()
     }
 
     /// Whether `body` holds it: it has the weapon's bit, and for a class's weapon, is of that
@@ -533,10 +533,10 @@ impl Weapons {
         self.0.iter().find(|weapon| weapon.ready(body))
     }
 
-    /// The weapon that `body` should fight with: the best that leaves it what it `keeps` (BOT-6.5).
-    pub(crate) fn against_foes(&self, body: &Body, keeps: Keeps) -> Option<&Weapon> {
+    /// The weapon that `body` should fight with: the best that leaves it its `reserve` (BOT-6.5).
+    pub(crate) fn against_foes(&self, body: &Body, reserve: AmmoReserve) -> Option<&Weapon> {
         let mut weapons = self.0.iter();
-        weapons.find(|weapon| weapon.ready(body) && weapon.has_to_spare(body, keeps))
+        weapons.find(|weapon| weapon.ready(body) && weapon.has_to_spare(body, reserve))
     }
 
     /// The weapon that `body` should shoot with at a thing `far` off: the best that strikes there

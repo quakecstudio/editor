@@ -1,33 +1,64 @@
 # qs-bots
 
-The bots the preview host plays coop and deathmatch with (L-87, ENG-18, ADR-0031). A bot is a
-client slot with no connection (`qs-sim`'s `addbot`) whose moves come from here, so the mod's
-own player QuakeC plays it: bots work with any mod, id1 and LibreQuake included, and the
-server stays id-exact.
+The computer players. A bot takes a player's place in the game: each frame this crate looks at what a player
+there could see, and answers with a move, the same as a person's keys and mouse would give. The server and the
+QuakeC treat it as any other player. So bots work in every mod.
 
-- **Layer:** L4 bridges (`layers.toml`). It depends on `qs-sim` and `qs-nav` (L4), and
-  `qc-progs`, `qc-vm`, `qs-bsp` and `qs-units` (L0 and L1, `Vec3` for where a bot is and
-  aims); its tests compile maps with `qs-map` and
-  `qs-map-bsp`.
-- **Spec:** [`docs/spec/bots.md`](../../docs/spec/bots.md), BOT-3 to BOT-9, BOT-10.3 to
-  BOT-10.5 (Hexen II's bots) and BOT-12 (the playthrough), this project's design; BOT-1, BOT-10.1 and BOT-10.2 are `qs-sim`'s.
-- **Shipped:** yes, in the preview host (`qs-game`) and `scenario.run` (`qs-workbench`).
+The crate has a second use. One bot can play a level from its start to find out whether the level can be
+finished, which is what the IDE's playability check runs.
 
-## Public shape
+Finding the way round a level is a crate of its own, [`qs-nav`](../qs-nav/README.md). This crate decides where
+to go, and `qs-nav` says how to get there.
 
-- `Bots::default()`, `with_weapons` and `with_seed`, then `Bots::enter_level(bsp)` for each level
-  and `Bots::drive(world, progs, frametime)` before each server frame: a `Mind` for each bot the
-  server brought in, none for each it dropped, and each bot's move from its mind (BOT-9.1). `Bots` is
-  a `qs_sim::scenario::Driver`, so a scenario plays its bots. `Bots::minds` copies every bot's mind
-  as `BotMinds` and `Bots::set_minds` puts them back, for an agent's checkpoint of the running game
-  (AGPLAY-3.5).
-- `Mode::of` and `Mode::foes_seen`: the foes a player sees (BOT-3.2).
-- `Mind::goes(level, to)`: the player's next step to a place, for an agent's `goto` (AGPLAY-4.33). It is
-  `qs-nav`'s navigator with what the mind knows of the level.
-- `Mind::decide(view, weapons, level)`: one bot's move from what it sees (`View`): the foe it
-  fights (BOT-3), the goal it needs most weighed by the route's length (`choose`, over
-  `item_need` and `follow_need` inside the crate, BOT-4), its aim at its skill (`Aim`, BOT-5), the weapon it holds
-  (`Weapons`, id's by default, Hexen II's per class with `Weapons::hexen2`, and a game's own with
-  `Weapons::of`, BOT-6, BOT-10.3), the chase of its foe with a blade or a fist in hand (`Reach`,
-  BOT-6.4), the health flask a hurt Hexen II bot drinks (BOT-10.5), its moves along the route (BOT-7), and fire pressed in
-  turn to respawn (BOT-3.3). Each bot's random numbers are its own (`BotRng`, BOT-8).
+- **Layer:** L4 bridges.
+
+## Where things are
+
+| Place | What is there |
+| --- | --- |
+| `lib.rs` | `Bots`: all the bots of a game. Every frame it asks each one for its move |
+| `view.rs` | What a bot sees, and who its foes are |
+| `mind.rs` | `Mind`: one bot. `Mind::decide` is one frame of it |
+| `mind/goal.rs` | Choosing where to go: an item, a friend, a foe, or somewhere new |
+| `need.rs` | How much a bot needs an item, as a number |
+| `fight.rs` | Which foe to fight, where to aim, when to fire |
+| `aim.rs` | How well each skill aims |
+| `weapons.rs` | The weapons of Quake and Hexen II, best first |
+| `hunt.rs` | Going back for monsters left alive, when a level does not go on without killing them |
+| `menu.rs` | Answering a mod's menus, such as "pick a team" |
+| `rng.rs` | A bot's random numbers. The same seed plays the same game |
+| `mind/agent.rs` | What an AI agent that plays asks of a `Mind`, when it moves the player itself |
+| `playthrough.rs` | Can this level be finished? The bot that plays it is in `playthrough/run.rs`, and the search for traps in `playthrough/pits.rs` |
+
+## One frame of a bot
+
+A bot in a deathmatch sees a player across the room, and a rocket launcher lies to its left:
+
+1. `Bots::drive` runs before the server's frame. It reads every entity in the game once, for all the bots.
+2. For each bot it lists the foes in sight (`Mode::foes_seen`), and hands the bot a `View`: itself, the
+   entities, those foes and the time.
+3. `Mind::decide` starts. A dead bot presses fire to come back, and that is all it does.
+4. `Fight::pick_foe` picks the player across the room.
+5. `Mind::destination` chooses where to go. A bot keeps a goal for a few seconds, so this mostly gives the
+   last answer again. When it chooses, it lists everything that it could go for with how much it needs each.
+   What is far away counts for less. Here the rocket launcher wins.
+6. `Mind::walk_to` asks `qs-nav` for the next step to the rocket launcher, which is a move: which way, how
+   fast, jump or not.
+7. `Fight::fight` takes that move, turns the view toward the player as fast as the bot's skill can, and
+   presses fire once the aim is close. The bot still walks to the rocket launcher.
+8. `Bots::drive` gives the move to the server, and the server's frame runs.
+
+## Where to add things
+
+| To add | Go to |
+| --- | --- |
+| An item that bots should want | `Weapons::item_need` in `need.rs` |
+| A mod's weapons | A table given to `Weapons::new`. The tables of `weapons.rs` show how |
+| A new kind of thing to go for | `Goal` and `Mind::candidates` in `mind/goal.rs` |
+| A change to how hard a skill is | `aim.rs` |
+| Something that a bot does with its buttons | `Fight::press_buttons` in `fight.rs` |
+| Another thing to check in a level | `Playthrough::of` in `playthrough.rs` |
+
+A bot learns a level by going about in it, as a person does. It goes only to places that it has seen a way to.
+
+**Spec:** [bots](../../docs/spec/bots.md) and [finding the way](../../docs/spec/navigation.md).

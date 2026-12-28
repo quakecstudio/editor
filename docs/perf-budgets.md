@@ -324,6 +324,20 @@ is close to the per-event one. For a fast operation whose tail matters (`keystro
 hides the slow events, so its benchmark must make each sample reflect single events rather than
 an average of many, and say how in its doc comment.
 
+## The Game tab against the window
+
+The game runs either in the IDE's Game tab or in a window of its own. Both run the same code for a frame
+(`Viewer::frame`). This was measured once, on 2026-11-16, on an Apple M-series Mac with LibreQuake's
+`lq_e0m1` (ENG-10, [#1001](https://github.com/quakecstudio/editor/issues/1001)):
+
+| Where the game runs | Average frame | Longest frame | Measured with |
+| --- | --- | --- | --- |
+| In the Game tab, the whole IDE window drawn and read back | 3.68 ms | 8.02 ms | `cargo run --release -p quakec-studio --example embedded_game`, 300 frames |
+| In its own window, without the work of the GPU | 0.02 ms | 1.27 ms | `quakec-engine --benchmark 5` |
+
+The two rows do not measure the same work, so they do not compare with each other. Each is well inside a
+frame at 72 Hz, 13.9 ms.
+
 ## Test hardware
 
 The budgets must hold on the three reference machines from the design doc's UI acceptance test,

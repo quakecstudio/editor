@@ -19,12 +19,12 @@ fn looks(hunt: &mut Hunt, health: f32, seen: &[usize]) -> bool {
         ..body(3, THERE)
     };
     let bodies = [body(2, Vec3::ZERO), foe];
-    hunt.look(&view(&bodies[0], &bodies, seen, 0.0))
+    hunt.note_foes(&view(&bodies[0], &bodies, seen, 0.0))
 }
 
 /// The edicts that the bot could go back to.
 fn quarries(hunt: &Hunt) -> Vec<usize> {
-    hunt.quarries()
+    hunt.living_foes()
         .iter()
         .map(|foe| foe.edict.index())
         .collect()
@@ -44,7 +44,7 @@ fn a_foe_is_gone_back_to_while_it_is_alive() {
     assert_eq!(quarries(&hunt), [0; 0]);
     assert!(!looks(&mut hunt, 100.0, &[]));
     assert_eq!(quarries(&hunt), [0; 0], "one that it has not seen");
-    hunt.level_begins_again();
+    hunt.restart_level();
     assert_eq!(quarries(&hunt), [3], "it is where it was");
 }
 
@@ -56,9 +56,9 @@ fn a_foe_out_of_reach_is_fought_from_where_it_was_seen() {
     let foe = EdictNumber::new(3);
     let _ = looks(&mut hunt, 100.0, &[3]);
     let goes = |hunt: &mut Hunt, there, in_sight| {
-        let quarries = hunt.quarries().into_iter();
-        let length = hunt.goes_back(quarries.map(|quarry| (quarry, there, in_sight)));
-        (length, hunt.way_to(foe).map(|at| at.x()))
+        let quarries = hunt.living_foes().into_iter();
+        let length = hunt.pick_nearest(quarries.map(|quarry| (quarry, there, in_sight)));
+        (length, hunt.destination(foe).map(|at| at.x()))
     };
     let found = goes(&mut hunt, Some(200.0), Some(0.0));
     assert_eq!(found, (Some((foe, 200.0)), Some(200.0)));
@@ -73,18 +73,18 @@ fn a_foe_out_of_reach_is_fought_from_where_it_was_seen() {
 fn a_foe_given_up_is_left_alone() {
     let mut hunt = Hunt::default();
     let _ = looks(&mut hunt, 100.0, &[3]);
-    hunt.gives_up(EdictNumber::new(3));
+    hunt.give_up(EdictNumber::new(3));
     let _ = looks(&mut hunt, 100.0, &[3]);
     assert_eq!(quarries(&hunt), [0; 0]);
-    hunt.level_begins_again();
+    hunt.restart_level();
     assert_eq!(quarries(&hunt), [3]);
-    hunt.loses(EdictNumber::new(3));
+    hunt.lose(EdictNumber::new(3));
     assert_eq!(quarries(&hunt), [0; 0]);
-    hunt.level_begins_again();
+    hunt.restart_level();
     assert_eq!(quarries(&hunt), [3], "where it was first");
-    hunt.loses(EdictNumber::new(3));
+    hunt.lose(EdictNumber::new(3));
     // As a bot does with each goal that it is done with.
-    hunt.gives_up(EdictNumber::new(3));
+    hunt.give_up(EdictNumber::new(3));
     let _ = looks(&mut hunt, 100.0, &[3]);
     assert_eq!(quarries(&hunt), [3]);
 }
@@ -95,15 +95,15 @@ fn a_foe_given_up_is_left_alone() {
 fn a_hunt_in_vain_ends() {
     let mut hunt = Hunt::default();
     let _ = looks(&mut hunt, 100.0, &[3]);
-    hunt.goes_on(299.0);
-    hunt.slays();
-    hunt.goes_on(300.0);
+    hunt.add_time(299.0);
+    hunt.note_kill();
+    hunt.add_time(300.0);
     assert_eq!(quarries(&hunt), [3]);
-    hunt.goes_on(1.0);
+    hunt.add_time(1.0);
     assert_eq!(quarries(&hunt), [0; 0]);
-    assert_eq!(hunt.way_to(EdictNumber::new(3)), None);
-    assert!(hunt.has_slain());
-    assert!(!hunt.has_slain(), "it has looked since");
+    assert_eq!(hunt.destination(EdictNumber::new(3)), None);
+    assert!(hunt.take_kill());
+    assert!(!hunt.take_kill(), "it has looked since");
 }
 
 // spec BOT-4.30: a bot in the air keeps in mind where it last stood and saw the foe; when the level begins
@@ -119,16 +119,16 @@ fn a_foe_is_not_fought_from_the_air() {
             ..body(2, Vec3::new(from, 0.0, 0.0))
         };
         let bodies = [me, body(3, at)];
-        hunt.look(&view(&bodies[0], &bodies, &[3], 0.0));
-        let quarry = hunt.quarries().first().copied();
+        hunt.note_foes(&view(&bodies[0], &bodies, &[3], 0.0));
+        let quarry = hunt.living_foes().first().copied();
         quarry.and_then(|quarry| Some(quarry.seen_from?.x().to_bits()))
     };
     assert_eq!(sees(5.0, 0.0, THERE), None, "not yet");
     assert_eq!(sees(10.0, on_ground, far), Some(10.0_f32.to_bits()));
     assert_eq!(sees(20.0, 0.0, far), Some(10.0_f32.to_bits()));
     assert_eq!(sees(200.0, on_ground, far), Some(200.0_f32.to_bits()));
-    hunt.level_begins_again();
-    let first = hunt.quarries();
+    hunt.restart_level();
+    let first = hunt.living_foes();
     let first = first.first().map(|foe| (foe.at, foe.seen_from));
     let stood = Vec3::new(10.0, 0.0, 0.0);
     assert_eq!(first, Some((THERE, Some(stood))));
@@ -143,19 +143,19 @@ fn a_foe_is_looked_for_all_round() {
     let mut hunt = Hunt::default();
     let begins: [fn(&mut Hunt); 5] = [
         |_| {},
-        Hunt::moves,
-        |hunt| assert!(hunt.looks_round(EdictNumber::new(4), 0.0), "another foe"),
+        Hunt::stop_turning,
+        |hunt| assert!(hunt.keep_turning(EdictNumber::new(4), 0.0), "another foe"),
         |hunt| assert!(!looks(hunt, 100.0, &[3]), "it is seen"),
-        Hunt::level_begins_again,
+        Hunt::restart_level,
     ];
     for begin in begins {
         begin(&mut hunt);
-        assert!(hunt.looks_round(foe, 170.0));
-        assert!(hunt.looks_round(foe, 170.0), "it has not turned");
-        assert!(hunt.looks_round(foe, -100.0), "90 degrees on");
-        assert!(hunt.looks_round(foe, -11.0), "179 degrees on");
+        assert!(hunt.keep_turning(foe, 170.0));
+        assert!(hunt.keep_turning(foe, 170.0), "it has not turned");
+        assert!(hunt.keep_turning(foe, -100.0), "90 degrees on");
+        assert!(hunt.keep_turning(foe, -11.0), "179 degrees on");
         assert!(
-            !hunt.looks_round(foe, -10.0),
+            !hunt.keep_turning(foe, -10.0),
             "it sees half of the circle at once"
         );
     }

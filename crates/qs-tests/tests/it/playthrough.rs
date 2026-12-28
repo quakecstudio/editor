@@ -11,7 +11,7 @@
 use std::rc::Rc;
 
 use qc_progs::Progs;
-use qs_bots::{Ending, Playthrough, Seen};
+use qs_bots::{Coverage, Ending, Playthrough};
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile};
 use qs_sim::{EdictNumber, LoadOptions, MapPlace, World};
@@ -99,7 +99,10 @@ fn a_level_is_played_to_its_exit() {
     put_key(&mut map, b"-250 -90 25");
     put_key(&mut map, b"-250 95 145");
     let (found, keys) = played(&map, MOST, 2);
-    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::Left, Coverage::All)
+    );
     assert_eq!(found.traps, []);
     assert_eq!(Some(found.missed.as_slice()), keys.get(1..), "{keys:?}");
 }
@@ -207,7 +210,10 @@ fn a_foe_does_not_kill_the_player() {
             [400.0, 127.0, 250.0],
         );
         let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
-        assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+        assert_eq!(
+            (found.ending, found.coverage),
+            (Ending::Left, Coverage::All)
+        );
         assert_eq!(found.traps, []);
     }
 }
@@ -219,7 +225,10 @@ fn a_player_does_not_drown() {
     let water = cuboid([-512.0, -128.0, 0.0], [512.0, 128.0, 200.0], "*water1");
     put_in_world(&mut map, water);
     let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
-    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::Left, Coverage::All)
+    );
 }
 
 // spec BOT-12.6: a player that dies with a key begins again without it, takes it once more and leaves by
@@ -258,7 +267,10 @@ fn a_death_on_the_way_hides_no_pit() {
         [-450.0, 127.0, 250.0],
     );
     let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
-    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::Left, Coverage::All)
+    );
     let is_pit = |at: &&Vec3| at.z() < -100.0;
     assert_eq!(found.traps.iter().filter(is_pit).count(), 1, "{found:?}");
     assert_eq!(found.traps.len(), 2, "{found:?}");
@@ -281,7 +293,10 @@ fn a_pit_that_begins_the_level_again_is_a_trap() {
             [511.0, 127.0, -100.0],
         );
         let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
-        assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+        assert_eq!(
+            (found.ending, found.coverage),
+            (Ending::Left, Coverage::All)
+        );
         assert_eq!(found.traps.len(), traps, "{found:?}");
         assert_eq!(found.stops.len(), stops, "{found:?}");
         for stop in &found.stops {
@@ -395,7 +410,10 @@ fn a_key_across_lava_is_missed() {
         );
         put_key(&mut map, b"480 0 25");
         let (found, keys) = played_in(&game_that_harms(), &map, MOST, 1);
-        assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+        assert_eq!(
+            (found.ending, found.coverage),
+            (Ending::Left, Coverage::All)
+        );
         assert_eq!(found.missed, keys, "{top}");
         assert_eq!(found.traps.len(), traps, "{top}: {found:?}");
     }
@@ -430,7 +448,10 @@ fn put_lift(map: &mut MapFile, [west, east]: [f64; 2]) {
 #[test]
 fn a_pit_with_no_way_out_is_a_trap() {
     let (found, _) = played(&pit_room(), MOST, 0);
-    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::Left, Coverage::All)
+    );
     assert_eq!(found.traps.len(), 1, "{found:?}");
     assert!(
         found.traps.iter().all(|at| at.z() < -100.0),
@@ -445,7 +466,10 @@ fn a_pit_with_a_lift_is_no_trap() {
     let mut map = pit_room();
     put_lift(&mut map, [2.0, 130.0]);
     let (found, _) = played(&map, MOST, 0);
-    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::Left, Coverage::All)
+    );
     assert_eq!(found.traps, []);
 }
 
@@ -469,7 +493,10 @@ fn a_deeper_pit_in_one_with_a_lift_is_a_trap() {
     let lift = map.entities.last_mut().unwrap();
     lift.set(b"rises", b"0 0 99").unwrap();
     let (found, _) = played(&map, MOST, 0);
-    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::Left, Coverage::All)
+    );
     assert_eq!(found.traps.len(), 1, "{found:?}");
     assert!(found.traps.iter().all(|at| at.z() < -200.0), "{found:?}");
 }
@@ -498,8 +525,8 @@ fn a_pit_that_the_game_stops_in_part_of_is_not_settled() {
         );
         let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
         assert_eq!(
-            (found.ending, found.seen),
-            (Ending::Left, Seen::Part),
+            (found.ending, found.coverage),
+            (Ending::Left, Coverage::Part),
             "{found:?}"
         );
         let said = (found.traps.len(), found.stops.len());
@@ -522,8 +549,8 @@ fn a_key_is_not_missed_because_the_game_stops() {
     put_key(&mut map, b"-250 95 145");
     let (found, _) = played_in(&game_that_harms(), &map, MOST, 1);
     assert_eq!(
-        (found.ending, found.seen),
-        (Ending::Left, Seen::Part),
+        (found.ending, found.coverage),
+        (Ending::Left, Coverage::Part),
         "{found:?}"
     );
     assert_eq!(found.missed, []);
@@ -542,7 +569,10 @@ fn a_lift_takes_a_player_out_past_what_stands_in_the_pit() {
     );
     put_lift(&mut map, [2.0, 130.0]);
     let (found, _) = played(&map, MOST, 0);
-    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::Left, Coverage::All)
+    );
     assert_eq!(found.traps, []);
 }
 
@@ -558,7 +588,10 @@ fn a_deadly_pit_is_a_trap() {
         [511.0, 127.0, -100.0],
     );
     let (found, _) = played(&map, MOST, 0);
-    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::Left, Coverage::All)
+    );
     assert_eq!(found.traps.len(), 1, "{found:?}");
 }
 
@@ -569,7 +602,10 @@ fn a_key_out_of_the_pit_is_not_missed() {
     let mut map = room_map(&[([0.0, 512.0], -200.0)], None);
     put_key(&mut map, b"-450 -100 25");
     let (found, _) = played(&map, MOST, 1);
-    assert_eq!((found.ending, found.seen), (Ending::NoWayOut, Seen::All));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::NoWayOut, Coverage::All)
+    );
     assert_eq!(found.missed, []);
 }
 
@@ -600,7 +636,10 @@ fn a_key_up_a_lift_before_a_drop_is_not_missed() {
     lift.set(b"rises", b"0 0 99").unwrap();
     put_key(&mut map, b"-450 85 125");
     let (found, _) = played(&map, MOST, 1);
-    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::Left, Coverage::All)
+    );
     assert_eq!(found.missed, []);
 }
 
@@ -627,7 +666,10 @@ void() trigger_takes = {{ becomes_trigger(takes_key); }};"
     );
     put_key(&mut map, b"250 0 33");
     let (found, _) = played_in(&game, &map, MOST, 1);
-    assert_eq!((found.ending, found.seen), (Ending::NoWayOut, Seen::All));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::NoWayOut, Coverage::All)
+    );
     assert_eq!(found.missed, []);
 }
 
@@ -642,7 +684,10 @@ fn a_pit_behind_the_exit_is_no_trap() {
         [-8.0, 127.0, 250.0],
     );
     let (found, _) = played(&map, MOST, 0);
-    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::Left, Coverage::All)
+    );
     assert_eq!(found.traps, []);
 }
 
@@ -662,7 +707,10 @@ fn a_key_behind_a_shut_door_is_missed() {
     put_key(&mut map, b"-250 -90 25");
     put_key(&mut map, b"250 0 33");
     let (found, keys) = played(&map, MOST, 2);
-    assert_eq!((found.ending, found.seen), (Ending::NoWayOut, Seen::All));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::NoWayOut, Coverage::All)
+    );
     assert_eq!(Some(found.missed.as_slice()), keys.get(1..), "{keys:?}");
 }
 
@@ -684,7 +732,10 @@ fn a_key_behind_a_door_beside_the_way_is_not_missed() {
     );
     put_key(&mut map, b"250 0 33");
     let (found, _) = played(&map, MOST, 1);
-    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::Left, Coverage::All)
+    );
     assert_eq!(found.missed, []);
 }
 
@@ -723,7 +774,10 @@ void() trigger_again = {{ becomes_trigger(asks_again); }};"
         [510.0, 120.0, 100.0],
     );
     let (found, _) = played_in(&game, &map, MOST, 0);
-    assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::Left, Coverage::All)
+    );
     assert!(found.seconds > 8.0, "{}", found.seconds);
 }
 
@@ -731,7 +785,10 @@ void() trigger_again = {{ becomes_trigger(asks_again); }};"
 #[test]
 fn a_playthrough_ends_when_its_time_is_over() {
     let (found, _) = played(&shut_room(), 1.0, 0);
-    assert_eq!((found.ending, found.seen), (Ending::OutOfTime, Seen::Part));
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::OutOfTime, Coverage::Part)
+    );
     assert!((1.0..1.1).contains(&found.seconds), "{}", found.seconds);
 }
 
@@ -753,7 +810,10 @@ fn a_pool_with_one_low_rim_is_a_trap_at_the_other() {
                 put(&mut map, b"func_wall", from, to);
             }
             let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
-            assert_eq!((found.ending, found.seen), (Ending::Left, Seen::All));
+            assert_eq!(
+                (found.ending, found.coverage),
+                (Ending::Left, Coverage::All)
+            );
             assert_eq!(found.traps.len(), traps, "{found:?}");
             let is_there = |at: &Vec3| (south..north).contains(&f64::from(at.y()));
             assert!(found.traps.iter().all(is_there), "{found:?}");
