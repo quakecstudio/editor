@@ -41,7 +41,7 @@ pub(crate) use mesh::WorldMesh;
 #[cfg(test)]
 pub(crate) use server::load_failure;
 
-use client::{connect_client, printed_text};
+use client::printed_text;
 use files::required;
 use pictures::load_pictures;
 use server::StartedServer;
@@ -196,7 +196,7 @@ impl Args {
 
         let mut rand = Rand::new();
         let mut client = self.new_client(&search_path, bsp.map_checksums().checksum2);
-        let events = connect_client(&mut client, &mut server, recorder, (&mut files, &mut rand))?;
+        let events = server.connect(&mut client, recorder, (&mut files, &mut rand))?;
         let StartedServer {
             mut game,
             client_link,

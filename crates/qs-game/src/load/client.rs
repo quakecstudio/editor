@@ -70,37 +70,41 @@ impl Args {
     }
 }
 
-/// Connects `client` to the server and reads the first messages it sent: its version line, the
-/// level's name, the models and the sounds. `recorder` keeps them for a demo (CLIENT-10.2).
-/// Answers with what the messages ask to be printed and played.
-pub(super) fn connect_client(
-    client: &mut Client,
-    server: &mut StartedServer,
-    recorder: Option<&mut DemoRecorder>,
-    (files, rand): (&mut GameFiles, &mut Rand),
-) -> Result<Vec<Event>, Error> {
-    let link = server.client_link;
-    // RRE-5.2: a centre print among the first messages is kept as `scr_usekfont` says.
-    client.set_center_wrap(HostSettings::center_wrap(|name| {
-        server.game.world().setting(name)
-    }));
-    let is_quake_world = match client.game_state() {
-        GameState::QuakeWorld(_) => true,
-        GameState::Quake | GameState::Hexen2(_) => false,
-    };
-    // QW-21.16: a QuakeWorld client made for this level connects by id's handshake.
-    let mut events = Vec::new();
-    if is_quake_world && server.is_entered && link == ClientLink::Connected {
-        events = server
-            .game
-            .with_progs(|game, progs| Loopback::FIRST.handshake(game.world_mut(), progs, client))
-            .map_err(|e| Error::Load(e.message))??;
+impl StartedServer {
+    /// Connects `client` to this server and reads the first messages it sent: its version line, the
+    /// level's name, the models and the sounds. `recorder` keeps them for a demo (CLIENT-10.2).
+    /// Answers with what the messages ask to be printed and played.
+    pub(super) fn connect(
+        &mut self,
+        client: &mut Client,
+        recorder: Option<&mut DemoRecorder>,
+        (files, rand): (&mut GameFiles, &mut Rand),
+    ) -> Result<Vec<Event>, Error> {
+        let link = self.client_link;
+        // RRE-5.2: a centre print among the first messages is kept as `scr_usekfont` says.
+        client.set_center_wrap(HostSettings::center_wrap(|name| {
+            self.game.world().setting(name)
+        }));
+        let is_quake_world = match client.game_state() {
+            GameState::QuakeWorld(_) => true,
+            GameState::Quake | GameState::Hexen2(_) => false,
+        };
+        // QW-21.16: a QuakeWorld client made for this level connects by id's handshake.
+        let mut events = Vec::new();
+        if is_quake_world && self.is_entered && link == ClientLink::Connected {
+            events = self
+                .game
+                .with_progs(|game, progs| {
+                    Loopback::FIRST.handshake(game.world_mut(), progs, client)
+                })
+                .map_err(|e| Error::Load(e.message))??;
+        }
+        let world = self.game.world_mut();
+        let first = read_first_messages(client, link, world, recorder, (files, rand))?;
+        events.extend(first);
+        Loopback::FIRST.answer(self.game.world_mut(), &events);
+        Ok(events)
     }
-    let world = server.game.world_mut();
-    let first = read_first_messages(client, link, world, recorder, (files, rand))?;
-    events.extend(first);
-    Loopback::FIRST.answer(server.game.world_mut(), &events);
-    Ok(events)
 }
 
 /// What `events` print on the console.
