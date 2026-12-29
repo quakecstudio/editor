@@ -91,9 +91,7 @@ use self::player::Player;
 use self::screen::Screen;
 use self::settings::Settings;
 use self::temp_entities::Beam;
-use qs_bsp::BSP_CONTENTS_SOLID;
 use qs_sim::protocol::Protocol;
-use qs_units::Vec3;
 
 use crate::entity::Entity;
 use crate::models::{Models, Random};
@@ -343,15 +341,8 @@ impl Client {
         let step = (self.clock.time, frametime, self.settings.gravity);
         match &mut self.state {
             GameState::Hexen2(h2) => {
-                // H2-19.6: `Mod_PointInLeaf (p->org, cl.worldmodel)->contents`; a point the walk
-                // cannot place is not empty.
-                let world = self.level.world.as_ref();
-                let contents = |p: Vec3| {
-                    world
-                        .and_then(|w| w.leaf_contents(p))
-                        .unwrap_or(BSP_CONTENTS_SOLID)
-                };
-                h2.particles.update(rand, step, &contents);
+                let level = &self.level;
+                h2.particles.update(rand, step, &|p| level.leaf_contents(p));
                 // H2-21.4: `CL_UpdateEffects` after `R_UpdateParticles`.
                 self.update_effects_hexen2(rand)
             }

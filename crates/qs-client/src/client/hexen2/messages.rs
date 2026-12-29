@@ -508,6 +508,12 @@ impl Client {
             return Ok(());
         };
         self.load_precaches(models, model_names, sound_names, events)?;
+        // "`cl_entities[0].model = cl.worldmodel = cl.model_precache[1];`"
+        self.level.leafs = self
+            .level
+            .model_names
+            .get(1)
+            .and_then(|world| models.leafs(world));
         self.load_client_models(models);
         h2.slot_mut(0);
         Ok(())

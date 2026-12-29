@@ -17,7 +17,7 @@ use qs_mdl::mdl::{MDL_MAGIC, MDL_VERSION, Mdl};
 use qs_sim::Message;
 use qs_units::{Axis, Vec3};
 
-mod devstats;
+pub(crate) mod devstats;
 
 use crate::{
     Anchor, Body, CLIENT_MAX_DLIGHTS, CLIENT_MAX_EDICTS, CLIENT_MAX_STATIC_ENTITIES,

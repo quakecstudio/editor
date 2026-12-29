@@ -15,8 +15,8 @@ use crate::fixtures::{MapSpec, bsp, node, plane};
 
 use super::{
     Body, BoxHull, CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision, CollisionError,
-    FL_ITEM, FL_MONSTER, Host, MoveKind, Mover, Solid, Trace, box_on_plane_side, hull_for_entity,
-    link_edict, recursive_hull_check, sv_move, test_entity_position,
+    FL_ITEM, FL_MONSTER, Host, LeafTree, MoveKind, Mover, Solid, Trace, box_on_plane_side,
+    hull_for_entity, link_edict, recursive_hull_check, sv_move, test_entity_position,
 };
 
 fn body() -> Body {
@@ -835,18 +835,20 @@ fn efrags_are_every_open_leaf_with_no_limit() {
 // (WORLD-2.1) is at its front
 #[test]
 fn a_point_on_a_plane_is_in_the_leaf_behind_it() {
-    let floor = Collision::new(&bsp(&MapSpec::default()));
+    let floor = bsp(&MapSpec::default());
+    let leafs = LeafTree::new(&floor);
     let at = |z| Vec3::new(0.0, 0.0, z);
-    assert_eq!(floor.leaf_contents(at(1.0)), Some(CONTENTS_EMPTY));
-    assert_eq!(floor.leaf_contents(at(0.0)), Some(CONTENTS_SOLID));
-    assert_eq!(floor.leaf_contents(at(-1.0)), Some(CONTENTS_SOLID));
-    assert_eq!(floor.true_point_contents(at(0.0)).unwrap(), CONTENTS_EMPTY);
+    assert_eq!(leafs.contents(at(1.0)), Some(CONTENTS_EMPTY));
+    assert_eq!(leafs.contents(at(0.0)), Some(CONTENTS_SOLID));
+    assert_eq!(leafs.contents(at(-1.0)), Some(CONTENTS_SOLID));
+    let hull = Collision::new(&floor).true_point_contents(at(0.0));
+    assert_eq!(hull.unwrap(), CONTENTS_EMPTY);
 }
 
 // spec BSP-21.2: a tree that reaches no leaf gives none
 #[test]
 fn a_tree_that_reaches_no_leaf_has_no_contents() {
-    let contents = |spec: &MapSpec| Collision::new(&bsp(spec)).leaf_contents(Vec3::ZERO);
+    let contents = |spec: &MapSpec| LeafTree::new(&bsp(spec)).contents(Vec3::ZERO);
     let nodes = |nodes| MapSpec {
         nodes,
         ..MapSpec::default()
