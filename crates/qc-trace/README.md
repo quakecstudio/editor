@@ -10,7 +10,7 @@ compared.
 - **Spec sections:** [`trace.md`](../../docs/spec/trace.md), with examples in
   [`docs/spec/vectors/trace/`](../../docs/spec/vectors/trace/README.md). The format is our own.
 
-A `Trace` has a header and a list of `Record`s. A record is most often a `Step`, which is one instruction. The others
+A `Trace` has a header and a list of `Record`s (`record.rs`). A record is most often a `Step`, which is one instruction. The others
 say that a run began or ended, or that it failed.
 
 The same trace can be written in two ways:

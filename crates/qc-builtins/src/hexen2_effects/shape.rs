@@ -105,7 +105,7 @@ impl EffectShape {
     /// The shape of effect type `kind`, `None` for one `SV_ParseEffect` calls a bad type and
     /// `CL_ParseEffect` reads nothing of.
     #[must_use]
-    pub(super) const fn of(kind: u8) -> Option<Self> {
+    pub const fn of(kind: u8) -> Option<Self> {
         Some(match kind {
             1 => Self::Rain,
             2 => Self::Fountain,

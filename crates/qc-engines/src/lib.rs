@@ -32,14 +32,18 @@ pub mod limits;
 pub mod model_limits;
 mod tables;
 
+mod layer;
+mod unloadable;
+
+use layer::Layer;
+pub use unloadable::Unloadable;
+
 pub use check::{BuiltinRef, declared_builtins};
 pub use limits::{Applies, Bound, Bsp2, LimitFact, MapFormat, MapLimit, Measure, Past};
 pub use model_limits::{ModelBound, ModelLimit, ModelLimitFact, SkinWidthCheck};
 pub use tables::{LIMIT_SOURCES, SOURCES};
 
-use qc_builtins::table::BUILTINS;
-use qc_progs::opcode::Opcode;
-use qc_progs::{Game, PROGS_VERSION, ProgsFile};
+use qc_progs::Game;
 use qc_project::{ModuleKind, Target};
 
 /// How a progs names a builtin to the engine (ENGT-2.4).
@@ -126,218 +130,7 @@ pub enum Engine {
     Hexen2,
 }
 
-/// One part of an engine's table (ENGT-3.14, ENGT-3.11).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Layer {
-    /// id's vanilla table, `qc-builtins` (BUILTIN-5).
-    Vanilla,
-    /// The rerelease `defs.qc`.
-    Rerelease,
-    /// FTEQW's `fteextensions.qc`, server QuakeC.
-    Fteqw,
-    /// FTEQW's `fteextensions.qc`, client QuakeC.
-    FteqwCsqc,
-    /// FTEQW's `fteextensions.qc`, menu QuakeC.
-    FteqwMenuqc,
-    /// DarkPlaces' `dpextensions.qc`.
-    DarkPlaces,
-    /// DarkPlaces' `csprogsdefs.qc`, client QuakeC.
-    DarkPlacesCsqc,
-    /// DarkPlaces' `menudefs.qc`, menu QuakeC.
-    DarkPlacesMenuqc,
-    /// QuakeSpasm's `pr_builtin` array.
-    QuakeSpasm,
-    /// QuakeSpasm's names for the rerelease's `#0:ex_` builtins.
-    QuakeSpasmRerelease,
-    /// Ironwail's `pr_builtindefs`, server QuakeC.
-    Ironwail,
-    /// Ironwail's `pr_builtindefs`, client QuakeC.
-    IronwailCsqc,
-    /// vkQuake's `pr_ssqcbuiltins` array.
-    VkQuake,
-    /// vkQuake's `pr_csqcbuiltins` array.
-    VkQuakeCsqc,
-    /// vkQuake's `extensionbuiltins`, server QuakeC.
-    VkQuakeExt,
-    /// vkQuake's `extensionbuiltins`, client QuakeC.
-    VkQuakeExtCsqc,
-    /// QuakeWorld's `pr_builtin` (QW-3.2).
-    QuakeWorld,
-    /// Hexen II's `pr_builtin` (H2-4.1).
-    Hexen2,
-}
-
-/// id's builtin as a table entry.
-impl From<&qc_builtins::Builtin> for Builtin {
-    fn from(b: &qc_builtins::Builtin) -> Self {
-        Self {
-            key: BuiltinKey::Number(b.number.get()),
-            name: b.name,
-            signature: b.prototype,
-            extensions: &[],
-        }
-    }
-}
-
-impl Layer {
-    /// The generated table of a layer; empty for [`Layer::Vanilla`], [`Layer::QuakeWorld`]
-    /// and [`Layer::Hexen2`], which are not generated.
-    const fn generated(self) -> &'static [Builtin] {
-        match self {
-            Self::Vanilla | Self::QuakeWorld | Self::Hexen2 => &[],
-            Self::Rerelease => tables::RERELEASE_SSQC_BUILTINS,
-            Self::Fteqw => tables::FTEQW_SSQC_BUILTINS,
-            Self::FteqwCsqc => tables::FTEQW_CSQC_BUILTINS,
-            Self::FteqwMenuqc => tables::FTEQW_MENUQC_BUILTINS,
-            Self::DarkPlaces => tables::DARKPLACES_SSQC_BUILTINS,
-            Self::DarkPlacesCsqc => tables::DARKPLACES_CLIENT_CSQC_BUILTINS,
-            Self::DarkPlacesMenuqc => tables::DARKPLACES_MENU_MENUQC_BUILTINS,
-            Self::QuakeSpasm => tables::QUAKESPASM_SSQC_BUILTINS,
-            Self::QuakeSpasmRerelease => tables::QUAKESPASM_RERELEASE_SSQC_BUILTINS,
-            Self::Ironwail => tables::IRONWAIL_SSQC_BUILTINS,
-            Self::IronwailCsqc => tables::IRONWAIL_CSQC_BUILTINS,
-            Self::VkQuake => tables::VKQUAKE_SSQC_BUILTINS,
-            Self::VkQuakeCsqc => tables::VKQUAKE_CSQC_BUILTINS,
-            Self::VkQuakeExt => tables::VKQUAKE_EXT_SSQC_BUILTINS,
-            Self::VkQuakeExtCsqc => tables::VKQUAKE_EXT_CSQC_BUILTINS,
-        }
-    }
-
-    /// The layer's builtins, in source order.
-    fn builtins(self) -> Vec<Builtin> {
-        match self {
-            Self::Vanilla => BUILTINS.iter().map(Builtin::from).collect(),
-            Self::QuakeWorld => games::QUAKEWORLD_BUILTINS.clone(),
-            Self::Hexen2 => games::HEXEN2_BUILTINS.clone(),
-            Self::Rerelease
-            | Self::Fteqw
-            | Self::FteqwCsqc
-            | Self::FteqwMenuqc
-            | Self::DarkPlaces
-            | Self::DarkPlacesCsqc
-            | Self::DarkPlacesMenuqc
-            | Self::QuakeSpasm
-            | Self::QuakeSpasmRerelease
-            | Self::Ironwail
-            | Self::IronwailCsqc
-            | Self::VkQuake
-            | Self::VkQuakeCsqc
-            | Self::VkQuakeExt
-            | Self::VkQuakeExtCsqc => self.generated().to_vec(),
-        }
-    }
-
-    /// The layer's entry for `key`.
-    fn find(self, key: BuiltinKey) -> Option<Builtin> {
-        match (self, key) {
-            (Self::Vanilla, BuiltinKey::Number(n)) => qc_builtins::BuiltinNumber::new(n)
-                .builtin()
-                .map(Builtin::from),
-            (Self::Vanilla, BuiltinKey::Name(_)) => None,
-            (Self::QuakeWorld, _) => games::QUAKEWORLD_BUILTINS
-                .iter()
-                .find(|b| b.key == key)
-                .copied(),
-            (Self::Hexen2, _) => games::HEXEN2_BUILTINS
-                .iter()
-                .find(|b| b.key == key)
-                .copied(),
-            (
-                Self::Rerelease
-                | Self::Fteqw
-                | Self::FteqwCsqc
-                | Self::FteqwMenuqc
-                | Self::DarkPlaces
-                | Self::DarkPlacesCsqc
-                | Self::DarkPlacesMenuqc
-                | Self::QuakeSpasm
-                | Self::QuakeSpasmRerelease
-                | Self::Ironwail
-                | Self::IronwailCsqc
-                | Self::VkQuake
-                | Self::VkQuakeCsqc
-                | Self::VkQuakeExt
-                | Self::VkQuakeExtCsqc,
-                _,
-            ) => self.generated().iter().find(|b| b.key == key).copied(),
-        }
-    }
-
-    /// The layer's entry for the engine name `name` (ENGT-4.17); id's table names none.
-    fn find_named(self, name: &str) -> Option<Builtin> {
-        self.generated()
-            .iter()
-            .find(|b| matches!(b.key, BuiltinKey::Name(n) if n == name))
-            .copied()
-    }
-}
-
-/// Why an engine cannot load a program (ENGT-3.12).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unloadable {
-    /// The program is this version, not 6.
-    Version(i32),
-    /// The program has this many globals, more than a version 6 operand reaches.
-    Globals(usize),
-    /// A statement, at this index, has this opcode, which id's VM lacks.
-    Opcode {
-        /// The statement's index.
-        statement: usize,
-        /// Its opcode.
-        opcode: u32,
-    },
-}
-
-impl core::fmt::Display for Unloadable {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::Version(version) => write!(
-                f,
-                "the program is version {version}; the KEX rerelease loads version 6"
-            ),
-            Self::Globals(count) => write!(
-                f,
-                "the program has {count} globals; a version 6 statement reaches {GLOBALS_REACHED}"
-            ),
-            Self::Opcode { statement, opcode } => write!(
-                f,
-                "statement {statement} has opcode {opcode}, which id's VM, and the KEX \
-                 rerelease, lacks"
-            ),
-        }
-    }
-}
-
-/// The globals a version 6 statement's signed 16-bit operand reaches (FTE-24.2).
-const GLOBALS_REACHED: usize = 32_768;
-
 impl Engine {
-    /// Why the engine cannot load `progs`; `None` when it can (ENGT-3.12). Only KEX, which the
-    /// IDE cannot run, is held to the rerelease's own build: every engine the preview host or
-    /// a launch runs reports its own errors.
-    #[must_use]
-    pub fn unloadable(self, progs: &ProgsFile) -> Option<Unloadable> {
-        if self != Self::Kex {
-            return None;
-        }
-        let version = progs.format.version();
-        if version != PROGS_VERSION {
-            return Some(Unloadable::Version(version));
-        }
-        if progs.globals.len() > GLOBALS_REACHED {
-            return Some(Unloadable::Globals(progs.globals.len()));
-        }
-        progs
-            .statements
-            .iter()
-            .enumerate()
-            .find(|(_, s)| Opcode::from_number(s.op).is_none())
-            .map(|(statement, s)| Unloadable::Opcode {
-                statement,
-                opcode: s.op,
-            })
-    }
-
     /// Every engine, in the order of ENGT-3.14.
     pub const ALL: [Self; 9] = [
         Self::Vanilla,

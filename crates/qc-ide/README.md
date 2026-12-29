@@ -35,13 +35,23 @@ An **`AnalysisHost`** has one project open.
 | Parameter names shown in a call | `parameter_hints` | `hints.rs` |
 | Problems | `diagnostics`, `all_diagnostics` | `diagnostics.rs` |
 | Quick fixes | `code_actions` | `actions.rs` |
-| Models and sounds that the code loads | `precaches` | `diagnostics.rs` |
+| Models and sounds that the code loads | `precaches` | `diagnostics.rs`, `actions/precache.rs` |
 | Outline of a file, and every name in the project | `document_symbols`, `workspace_symbols` | `symbols.rs` |
 | Parts that can be folded away | `folding_ranges` | `highlight.rs` |
 | Formatting | `formatted` | `format.rs` |
 
-`host.rs` has the `AnalysisHost`. `guess.rs` guesses which compiler a project is written for. `syntax.rs` has what the
-features read from the syntax tree.
+`host.rs` has the `AnalysisHost`. Its folder has the parts:
+
+| Place | What is there |
+| --- | --- |
+| `host/open.rs` | Reading the project, and reading it again when a file that shapes it changes |
+| `host/overlay.rs` | The text of the files that are open in the editor |
+| `host/module.rs` | One module, and the analysis of it |
+| `host/facts.rs` | What the project's file says of the project as a whole |
+| `host/build.rs` | What a compiler needs to build the modules |
+
+`guess.rs` guesses which compiler a project is written for. `syntax.rs` has what the features read from the syntax
+tree.
 
 Three of them have rules worth knowing:
 

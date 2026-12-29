@@ -25,6 +25,8 @@ rerelease.
 | Place | What is there |
 | --- | --- |
 | `lib.rs` | `Engine` and `Builtin` |
+| `layer.rs` | The lists that each engine's own list is made of |
+| `unloadable.rs` | Whether an engine can load a program at all |
 | `tables.rs` | The lists of builtins. A program writes this file, so do not edit it |
 | `games.rs` | The builtins of QuakeWorld and Hexen II |
 | `check.rs` | `missing_builtins`, and which builtin a name in the code stands for |
