@@ -2,9 +2,10 @@
 
 //! The full compile after Play from here: started, waited for, and swapped into the game.
 
+use std::path::PathBuf;
+
 use qs_engine::{ClientError, ErrorCode};
 use qs_map_light::Sidecars;
-use std::path::PathBuf;
 
 use super::Preview;
 use crate::map::full_build::{FullBuild, Start};

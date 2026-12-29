@@ -3,8 +3,6 @@
 //! What the `preview.*` commands share, and their registration. Each command is beside the code it
 //! runs.
 
-use super::scenario::ScenarioRunCommand;
-use crate::precaches::CheckFilesCommand;
 use qs_commands::{Command, NoParams, Outcome, Precondition, RegisterError, Registry};
 use qs_map_edit::register_map_game;
 use schemars::JsonSchema;
@@ -19,6 +17,7 @@ use super::dock::DockFrame;
 use super::error::PreviewError;
 use super::events::PollControl;
 use super::game_folders::{ChooseGameCommand, GameCommand};
+use super::scenario::ScenarioRunCommand;
 use super::selection::{PickCommand, SelectCommand, SetFieldCommand};
 use super::start::PlayCommand;
 use super::{HasPreview, PlayState, Preview, engine, game_options, installed};
@@ -28,6 +27,7 @@ use crate::map::compile::{MapCompile, MapLeaks, MapPortalsCommand};
 use crate::map::play_from_here::MapPlayFromHere;
 use crate::map::playable::register_map_playable;
 use crate::map::profile::{MapChooseProfile, MapProfiles, MapRunProfile};
+use crate::precaches::CheckFilesCommand;
 use crate::testing::register_tests;
 
 /// What a `preview.*` command leaves: the play state and the last thing the loop did.

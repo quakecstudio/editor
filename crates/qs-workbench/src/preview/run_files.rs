@@ -2,9 +2,10 @@
 
 //! The files of a run, placed in the mod's folder: the program, the map and the project's assets.
 
-use qc_progs::Game;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+use qc_progs::Game;
 
 use super::error::PreviewError;
 use crate::export::{MAP_FILES, MAPS_DIR, asset_files};

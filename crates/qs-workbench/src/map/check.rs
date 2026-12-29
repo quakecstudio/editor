@@ -5,13 +5,14 @@
 //! (`qc_entities::map_check`, MAP-8); and, once a rename of a field is confirmed, the key renamed in
 //! the open maps (MAP-8.7).
 
-use qs_commands::params::ValueSource;
 use std::path::{Path, PathBuf};
 
 use qc_entities::{EntitySchema, MapDiagnosticKind};
 use qc_project::ModuleKind;
+use qs_commands::params::ValueSource;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_map::{DiagnosticKind, Entity, MapFile};
+use qs_map_edit::{ADD_A_WAD, ClassInfo, EntityIndex, QuickFix};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +23,6 @@ use crate::games::GameName;
 use crate::map::budget::BudgetKey;
 use crate::map::starts::ClassBoxes;
 use crate::{EntityCheck, EntityProblem, HasWorkbench, MapProject, Workbench, WorkbenchError};
-use qs_map_edit::{ADD_A_WAD, ClassInfo, EntityIndex, QuickFix};
 
 /// The id of `map.check`.
 pub(crate) const MAP_CHECK: &str = "map.check";

@@ -2,12 +2,13 @@
 
 //! The installs Play reads the games from, and the base folder of each game.
 
+use std::path::{Path, PathBuf};
+
 use qs_commands::{Command, NoParams, Outcome};
 use qs_engine::Flavour;
 use qs_install::Title;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
 
 use super::error::PreviewError;
 use super::{HasPreview, Played, Preview, game_files};

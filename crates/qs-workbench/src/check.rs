@@ -15,9 +15,11 @@ use std::thread::JoinHandle;
 
 use qc_ide::{AnalysisHost, Config, Symbol};
 use qc_project::Loader;
-
 use qc_project::normalize;
+use qs_commands::{Command, NoParams, Outcome};
 
+use crate::WorkbenchError;
+use crate::commands::HasWorkbench;
 use crate::open_files::FileFacts;
 use crate::problem::problems;
 use crate::{OpenFile, Problem, Workbench};
@@ -302,6 +304,30 @@ impl<L: Loader> Workbench<L> {
         self.background.sent = self.open_files.next_generation();
         let open = self.open_files.open.as_ref().map(OpenFile::path);
         checker.text(path, text.to_vec(), self.background.sent, open);
+    }
+}
+
+/// The id of the command that takes the background check's results (P3-35).
+pub const TAKE_CHECKED: &str = "project.take_checked";
+
+/// `project.take_checked`: takes what the background check worked out for the latest edit,
+/// if it has finished (P3-35); the window runs it each frame.
+pub(crate) struct TakeChecked;
+
+impl<C: HasWorkbench + 'static> Command<C> for TakeChecked {
+    const ID: &'static str = TAKE_CHECKED;
+    const SUMMARY: &'static str = "Takes the problems, symbols and highlighting the background \
+        check worked out for the latest edit, if it has finished; says whether anything changed.";
+    type Params = NoParams;
+    type Output = bool;
+    type Error = WorkbenchError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        NoParams {}: NoParams,
+    ) -> Result<Outcome<bool, C>, WorkbenchError> {
+        Ok(Outcome::outside_history(context.workbench().take_checked()))
     }
 }
 

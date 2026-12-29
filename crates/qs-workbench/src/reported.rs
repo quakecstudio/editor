@@ -2,12 +2,10 @@
 
 //! A problem a build or a check reports, as the command line, the agent and MCP read it.
 
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 
-use crate::commands::Place;
-use crate::{Diagnostic, Location};
+use crate::Diagnostic;
+use crate::Place;
 
 /// How a reported problem's place is written (FTEF-21.44): FTEQCC's `msvcstyle`, in force
 /// where the problem is, writes it as MSVC does.
@@ -89,18 +87,6 @@ impl Reported {
             code: diagnostic.code.as_str().to_owned(),
             form: PlaceForm::Gnu,
             message: diagnostic.message.clone(),
-        }
-    }
-}
-
-impl Place {
-    /// Where `span` is in the file at `path`, whose text is `text`.
-    pub(crate) fn of(path: &Path, text: &[u8], span: qc_ide::Span) -> Self {
-        Self {
-            path: path.to_path_buf(),
-            start: span.start,
-            end: span.end,
-            location: Location::of(text, span.start),
         }
     }
 }

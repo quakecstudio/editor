@@ -2,12 +2,13 @@
 
 //! The project's program as Play finds it built, and the game it plays.
 
+use std::path::{Path, PathBuf};
+
 use qc_ide::ModuleBuild;
 use qc_progs::Game;
 use qc_project::Loader;
 use qs_engine::Flavour;
 use qs_sim::debug::resolve;
-use std::path::{Path, PathBuf};
 
 use super::error::PreviewError;
 use super::game_options::GameOptions;

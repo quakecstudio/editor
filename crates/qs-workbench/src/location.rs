@@ -2,6 +2,9 @@
 
 //! A place in a text as a person reads it: its line and its column.
 
+use std::path::{Path, PathBuf};
+
+use qc_ide::Span;
 use serde::{Deserialize, Serialize};
 
 /// Why a [`Location`] names no place in a text.
@@ -119,4 +122,29 @@ impl Location {
 /// `count` plus one, as a `u32`, saturating at its largest value.
 fn one_based(count: usize) -> u32 {
     u32::try_from(count).unwrap_or(u32::MAX).saturating_add(1)
+}
+
+/// A file and a place in it: a span, with where it starts as a person reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    /// The file, as the project graph names it.
+    pub path: PathBuf,
+    /// The span's first byte.
+    pub start: usize,
+    /// The byte after the span.
+    pub end: usize,
+    /// Where the span starts.
+    pub location: Location,
+}
+
+impl Place {
+    /// Where `span` is in the file at `path`, whose text is `text`.
+    pub(crate) fn of(path: &Path, text: &[u8], span: Span) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            start: span.start,
+            end: span.end,
+            location: Location::of(text, span.start),
+        }
+    }
 }

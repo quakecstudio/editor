@@ -2,11 +2,12 @@
 
 //! Why the play loop could not do what it was asked.
 
+use std::path::PathBuf;
+
 use qc_progs::Game;
 use qs_engine::{ClientError, LaunchError, RunRootError};
 use qs_install::Title;
 use qs_units::DVec3;
-use std::path::PathBuf;
 
 use super::game_options::GameOptionsError;
 use crate::{Gravity, ModuleBuilt, Reported, WorkbenchError};

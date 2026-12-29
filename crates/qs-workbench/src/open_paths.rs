@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 
 use qc_project::{FsLoader, enclosing, normalize};
 use qs_commands::{Command, NoParams, Outcome, RegisterError, Registry};
+use qs_map_edit::{MapGame as _, opens_in_map_editor};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::commands::HasWorkbench;
 use crate::{Workbench, WorkbenchError};
-use qs_map_edit::{MapGame as _, opens_in_map_editor};
 
 /// The id of the command that opens folders and files as the system's file manager does.
 pub const OPEN_PATHS: &str = "paths.open";

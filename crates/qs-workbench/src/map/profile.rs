@@ -9,18 +9,18 @@
 //! `PROFILES_FILE` at its root, a TOML file of `[[profile]]` tables, each a `name` and its
 //! `tasks`. A project's profile of a built-in's name replaces it.
 
-use qs_units::Seconds;
 use std::path::Path;
 use std::time::Instant;
 
 use qs_bsp::{Bsp, BspLoader};
 use qs_commands::{Command, NoParams, Outcome, Precondition};
+use qs_map_edit::{MapGame as _, MapReport};
+use qs_units::Seconds;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::preview::HasPreview;
 use crate::{Workbench, WorkbenchError};
-use qs_map_edit::{MapGame as _, MapReport};
 
 mod expand;
 mod task;

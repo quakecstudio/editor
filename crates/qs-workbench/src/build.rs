@@ -12,10 +12,12 @@ use qc_ide::ModuleBuild;
 use qc_progs::Game;
 use qc_project::{Loader, ModuleKind};
 use qc_sema::FileDiagnostic;
+use qs_commands::{Command, NoParams, Outcome, Precondition};
 use serde::{Deserialize, Serialize};
 
+use crate::Place;
 use crate::build_options::{Around, Compiler, FileTimes, ListedFile, SourceForm};
-use crate::commands::Place;
+use crate::commands::HasWorkbench;
 use crate::mod_files::ModFileTexts;
 use crate::reported::{Gravity, PlaceForm, Reported};
 use crate::{Workbench, WorkbenchError};
@@ -423,6 +425,55 @@ fn write_program(output: &Path, progs: &[u8], compiled: &Compiled) -> Result<(),
         std::fs::write(&path, &dump.bytes).map_err(|e| save(&path, e))?;
     }
     Ok(())
+}
+
+/// The id of the command that builds the open project.
+pub const BUILD_PROJECT: &str = "project.build";
+
+/// The id of the command that reports the open project's problems.
+pub const CHECK_PROJECT: &str = "project.check";
+
+/// `project.build`: builds the open project.
+pub(crate) struct BuildProject;
+
+impl<C: HasWorkbench + 'static> Command<C> for BuildProject {
+    const ID: &'static str = BUILD_PROJECT;
+    const SUMMARY: &'static str = "Compiles each module of the open project, with the editor's \
+        text of each open file, and writes its progs.dat and .lno.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
+    type Params = NoParams;
+    type Output = Vec<ModuleBuilt>;
+    type Error = WorkbenchError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        NoParams {}: NoParams,
+    ) -> Result<Outcome<Vec<ModuleBuilt>, C>, WorkbenchError> {
+        Ok(Outcome::outside_history(context.workbench().build()?))
+    }
+}
+
+/// `project.check`: reports the open project's problems.
+pub(crate) struct CheckProject;
+
+impl<C: HasWorkbench + 'static> Command<C> for CheckProject {
+    const ID: &'static str = CHECK_PROJECT;
+    const ACCESS: qs_commands::Access = qs_commands::Access::Read;
+    const SUMMARY: &'static str = "Lists every error and warning in the open project, as the \
+        Problems panel does.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
+    type Params = NoParams;
+    type Output = Vec<Reported>;
+    type Error = WorkbenchError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        NoParams {}: NoParams,
+    ) -> Result<Outcome<Vec<Reported>, C>, WorkbenchError> {
+        Ok(Outcome::outside_history(context.workbench().check()?))
+    }
 }
 
 #[cfg(test)]

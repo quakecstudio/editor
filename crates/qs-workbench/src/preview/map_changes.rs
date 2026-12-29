@@ -2,12 +2,13 @@
 
 //! The open map's changes sent to the running game, so an edit shows without a compile.
 
+use std::path::Path;
+
 use qs_engine::{Client, ClientError, EntityTarget};
 use qs_map::Entity;
 use qs_map_edit::LiveChange;
 use qs_map_edit::MapGame as _;
 use serde_json::Value;
-use std::path::Path;
 
 use super::{Played, Preview, Step};
 use crate::games::GameName;

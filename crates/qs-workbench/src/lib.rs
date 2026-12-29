@@ -26,6 +26,7 @@ pub mod files_changed;
 pub mod games;
 pub mod git;
 pub mod ids;
+mod language;
 mod location;
 pub mod map;
 mod mod_files;
@@ -67,16 +68,24 @@ use qs_map_edit::{
     EntityCheck, EntityProblem, GameFolders, HasMap, LiveMap, MapEditError, MapProject, MapStore,
 };
 
-pub use crate::build::ModuleBuilt;
+pub use crate::build::{BUILD_PROJECT, CHECK_PROJECT, ModuleBuilt};
 use crate::check::BackgroundCheck;
-pub use crate::check::CheckAfterTyping;
-pub use crate::commands::*;
-pub use crate::editing::{Change, Renamed, Reverted};
+pub use crate::check::{CheckAfterTyping, TAKE_CHECKED};
+pub use crate::commands::{HasWorkbench, OPEN_PROJECT, OpenProjectParams, register};
+pub use crate::editing::{
+    Change, FORMAT_FILE, FileText, READ_FILE, REVERT_FILE, Reverted, SAVE_FILE, SaveFileParams,
+    UPDATE_FILE, UpdateFileParams,
+};
 pub use crate::error::WorkbenchError;
-pub use crate::location::{Beyond, Location};
+pub use crate::language::{
+    ActionInfo, AtParams, CODE_ACTIONS, CODE_FIX, COMPLETE, Candidate, CandidateKind,
+    CodeActionParams, DEFINITION, HOVER, HoverInfo, INLAY_HINTS, REFERENCES, RENAME, RenameParams,
+    Renamed,
+};
+pub use crate::location::{Beyond, Location, Place};
 pub use crate::map::release::CHECKLIST as RELEASE_CHECKLIST;
-pub use crate::open_files::OpenFile;
 use crate::open_files::OpenFiles;
+pub use crate::open_files::{CLOSE_FILE, CloseFileParams, OPEN_FILE, OpenFile, OpenFileParams};
 pub use crate::precaches::{CHECK_FILES, MissingFileFound};
 pub use crate::preview::game_options::{
     GameMode, GameOptions, GameOptionsError, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD, SET_GAME,

@@ -11,12 +11,12 @@
 use std::collections::BTreeSet;
 
 use qs_commands::{Command, Outcome, Precondition};
+use qs_map_edit::EntityIndex;
 use qs_sim::{MapPlace, Skill};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{GameMode, HasWorkbench, Workbench, WorkbenchError};
-use qs_map_edit::EntityIndex;
 
 /// The id of `map.entities_removed_by_skill`.
 pub const MAP_FILTER: &str = "map.entities_removed_by_skill";

@@ -5,16 +5,16 @@
 //! of the game Play plays. id's engine stops at a missing model and plays on without a missing
 //! sound, so Play refuses the first and the Problems panel warns of both, at the call.
 
-use crate::preview::{HasPreview, PreviewError};
-use qs_commands::{Command, Outcome, Precondition};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 use qc_ide::{Code, Diagnostic, Precache, Precached};
 use qc_project::Loader;
+use qs_commands::{Command, Outcome, Precondition};
 use qs_vfs::{StdFs, Vfs};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
+use crate::preview::{HasPreview, PreviewError};
 use crate::problem::problems;
 use crate::{Location, Problem, Workbench};
 

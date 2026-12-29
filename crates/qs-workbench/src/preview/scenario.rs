@@ -4,17 +4,15 @@
 //! open project's program and the game the preview plays, and its screenshots taken by the
 //! preview host started headless.
 
-use super::HasPreview;
-use super::start::socket_path;
-use qs_commands::{Command, Outcome};
-use schemars::JsonSchema;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use qc_progs::{Game, Progs, ReadOptions};
+use qc_project::Loader;
 use qs_bots::{Bots, Weapons};
 use qs_bsp::{Bsp, BspFormat, BspLoader};
+use qs_commands::{Command, Outcome};
 use qs_engine::{
     Client, ClientError, LaunchError, LaunchSpec, RunRoot, RunRootError, StepKind, locate_host,
     prepare_run_root,
@@ -23,11 +21,13 @@ use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::scenario::{HostWords, Report, Scenario, ScenarioError, Shot};
 use qs_sim::{LoadOptions, World};
 use qs_vfs::{LoadedFile, StdFs, Vfs};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::HasPreview;
+use super::start::socket_path;
 use super::{Preview, PreviewError, game_base, place_played, refuse_another_game};
 use crate::Workbench;
-use qc_project::Loader;
 
 /// What `scenario.run` answers: the run's report, and the screenshots written.
 #[derive(Clone, Debug, PartialEq, Serialize)]

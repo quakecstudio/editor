@@ -8,7 +8,13 @@ use std::time::Instant;
 
 use qc_ide::{AnalysisHost, Highlight, Span, Symbol, SyntaxClass};
 use qc_project::{Loader, normalize};
+use qs_commands::params::ValueSource;
+use qs_commands::{Command, Outcome};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
+use crate::commands::HasWorkbench;
+use crate::language::Spot;
 use crate::{Location, Workbench, WorkbenchError};
 
 /// The files open in the editor.
@@ -316,5 +322,120 @@ impl<L: Loader> Workbench<L> {
     #[must_use]
     pub const fn open(&self) -> Option<&OpenFile> {
         self.open_files.open.as_ref()
+    }
+}
+
+/// The id of the command that opens a file.
+pub const OPEN_FILE: &str = "file.open";
+
+/// The id of `file.close`.
+pub const CLOSE_FILE: &str = "file.close";
+
+/// The parameters of `file.open`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpenFileParams {
+    /// The file.
+    pub path: PathBuf,
+    /// The byte offset to put the caret at; `line` and `column` name the place when absent,
+    /// and with none of the three the caret goes at the start of the file.
+    #[serde(default)]
+    pub offset: Option<usize>,
+    /// The caret's line, from 1, with `column`; the offset, or the start of the file, places
+    /// the caret when absent.
+    #[serde(default)]
+    pub line: Option<u32>,
+    /// The caret's column, from 1, in characters, with `line`; the offset, or the start of the
+    /// file, places the caret when absent.
+    #[serde(default)]
+    pub column: Option<u32>,
+}
+
+impl OpenFileParams {
+    /// The caret at byte `offset` of `path`.
+    #[must_use]
+    pub const fn at(path: PathBuf, offset: usize) -> Self {
+        Self {
+            path,
+            offset: Some(offset),
+            line: None,
+            column: None,
+        }
+    }
+}
+
+/// What `file.open` returns.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct FileOpened {
+    /// The file, as the project graph names it.
+    pub path: PathBuf,
+    /// Where the caret is.
+    pub location: Location,
+}
+
+/// `file.open`: opens a file in the editor.
+pub(crate) struct OpenFileCommand;
+
+impl<C: HasWorkbench + 'static> Command<C> for OpenFileCommand {
+    const ID: &'static str = OPEN_FILE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
+    const SUMMARY: &'static str = "Opens a file in the editor, with the caret at a byte \
+        offset, a line and column, or the start.";
+    type Params = OpenFileParams;
+    type Output = FileOpened;
+    type Error = WorkbenchError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: OpenFileParams,
+    ) -> Result<Outcome<FileOpened, C>, WorkbenchError> {
+        let workbench = context.workbench();
+        let spot = Spot {
+            offset: params.offset,
+            line: params.line,
+            column: params.column,
+        };
+        let offset = match spot {
+            Spot {
+                offset: None,
+                line: None,
+                column: None,
+            } => 0,
+            Spot { .. } => spot.offset_in(workbench, &params.path)?,
+        };
+        let location = workbench.open_file(&params.path, offset)?;
+        let path = normalize(&params.path);
+        Ok(Outcome::outside_history(FileOpened { path, location }))
+    }
+}
+
+/// The parameters of `file.close`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CloseFileParams {
+    /// The file.
+    pub path: PathBuf,
+}
+
+/// `file.close`: closes a file's tab.
+pub(crate) struct CloseFile;
+
+impl<C: HasWorkbench + 'static> Command<C> for CloseFile {
+    const ID: &'static str = CLOSE_FILE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
+    const SUMMARY: &'static str = "Closes a file's tab, opening the tab beside it when it was \
+        the open file; its unsaved text is kept.";
+    type Params = CloseFileParams;
+    type Output = ();
+    type Error = WorkbenchError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: CloseFileParams,
+    ) -> Result<Outcome<(), C>, WorkbenchError> {
+        context.workbench().close_file(&params.path)?;
+        Ok(Outcome::outside_history(()))
     }
 }

@@ -2,10 +2,8 @@
 
 //! The tasks of a compile profile: what each is, and what running it does.
 
-use super::expand::{ExpandError, Expansions, Variable};
-use crate::WorkbenchError;
-use crate::preview::game_options::GameOptions;
-use crate::preview::{GameStart, HasPreview, PreviewError};
+use std::path::{Path, PathBuf};
+
 use qs_map_edit::textures::light_palette;
 use qs_map_edit::{MapGame as _, MapReport};
 use qs_map_light::{
@@ -15,7 +13,11 @@ use qs_map_light::{
 use qs_map_vis::{Mode, Tool, Vis, VisError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+
+use super::expand::{ExpandError, Expansions, Variable};
+use crate::WorkbenchError;
+use crate::preview::game_options::GameOptions;
+use crate::preview::{GameStart, HasPreview, PreviewError};
 
 /// How much work vis does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

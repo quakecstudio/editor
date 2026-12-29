@@ -8,11 +8,12 @@
 //!
 //! Implements `docs/spec/fire.md` FIRE-4 and FIRE-5.
 
-use qs_commands::params::ValueSource;
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_progs::Progs;
+use qs_commands::params::ValueSource;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
+use qs_map_edit::EntityIndex;
 use qs_sim::scenario::{SCN_FRAMETIME, Seconds};
 use qs_sim::{
     Callback, FIRE_SECONDS, FireBy, FireError, FireOptions, FireTrace, MapPlace, Skill, TraceEnd,
@@ -24,7 +25,6 @@ use serde::{Deserialize, Serialize};
 use crate::GameMode;
 use crate::map::spawn::MapSpawn;
 use crate::{EntityProblem, HasWorkbench, Workbench, WorkbenchError};
-use qs_map_edit::EntityIndex;
 
 /// The id of `map.fire`.
 pub const MAP_FIRE: &str = "map.fire";

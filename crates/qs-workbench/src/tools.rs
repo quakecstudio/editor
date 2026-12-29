@@ -4,11 +4,11 @@
 //! global definition of the open project, `engine.builtins`, an engine's builtin table, and
 //! `project.compile`, the project built with a verdict and counts the agent can act on.
 
-use qs_commands::params::ValueSource;
 use std::path::PathBuf;
 
 use qc_engines::{BuiltinKey, Engine};
 use qc_project::{Dialect, ModuleKind};
+use qs_commands::params::ValueSource;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

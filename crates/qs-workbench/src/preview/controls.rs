@@ -3,14 +3,15 @@
 //! The controls that act on the running game: pause, resume, step, play its player, keep and
 //! restore a copy, restart, reload and stop.
 
+use std::process::Child;
+use std::time::{Duration, Instant};
+
 use qc_project::Loader;
 use qs_commands::{Command, Outcome, Precondition};
 use qs_engine::{Client, ClientError, Foes, Look, Place, PlayerInput, StepKind, Until};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::process::Child;
-use std::time::{Duration, Instant};
 
 use super::commands::{Control, PreviewStatus};
 use super::error::PreviewError;

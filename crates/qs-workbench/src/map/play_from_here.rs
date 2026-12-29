@@ -3,10 +3,9 @@
 //! `map.play_from_here` (P6-12): the open map compiled quickly and played from a point, such as
 //! the map view's camera, while its full compile is made to be swapped in.
 
-use super::compile::CompileRegion;
-use crate::WorkbenchError;
-use crate::preview::game_options::GameOptions;
-use crate::preview::{GameStart, HasPreview, Preview, PreviewError};
+use std::collections::HashSet;
+use std::path::Path;
+
 use qs_bsp::{Bsp, BspLoader};
 use qs_commands::{Command, Outcome, Precondition};
 use qs_engine::{ClientError, ErrorCode};
@@ -18,8 +17,11 @@ use qs_sim::collision::{CONTENTS_SOLID, HullSet};
 use qs_units::{DVec3, Vec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
-use std::path::Path;
+
+use super::compile::CompileRegion;
+use crate::WorkbenchError;
+use crate::preview::game_options::GameOptions;
+use crate::preview::{GameStart, HasPreview, Preview, PreviewError};
 
 /// The id of `map.play_from_here`.
 pub const MAP_PLAY_FROM_HERE: &str = "map.play_from_here";

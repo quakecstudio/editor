@@ -10,14 +10,14 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use qc_ide::ModFiles;
+use qc_ide::Span;
 use qc_progs::{CallPassing, Op, Progs, ReadOptions, Statement};
 use qc_project::{Action, Binding, Impulse};
 use qc_types::{PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, PROGS_RESERVED_OFS, Slot};
 
+use crate::Place;
 use crate::WorkbenchError;
-use crate::commands::Place;
 use crate::reported::{Gravity, Reported};
-use qc_ide::Span;
 
 /// The file naming the mod in the Mods menu (MODF-1).
 pub(crate) const DESCRIPT_ION: &str = "descript.ion";

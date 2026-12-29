@@ -2,7 +2,8 @@
 
 //! Starting a game: the project built, its files placed, the host launched on them.
 
-use crate::precaches::MissingFileFound;
+use std::path::PathBuf;
+
 use qc_ide::Precached;
 use qc_progs::Game;
 use qc_project::Loader;
@@ -10,7 +11,6 @@ use qs_commands::{Command, Outcome, Precondition};
 use qs_engine::{LaunchSpec, RunRoot, locate_host, prepare_run_root};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 use super::commands::PreviewStatus;
 use super::error::PreviewError;
@@ -20,6 +20,7 @@ use super::program::{BuiltProgram, refuse_another_game};
 use super::run_files::{level_name, place_project_assets, place_project_map};
 use super::{GameStart, HasPreview, Host, Live, PlayState, Played, Preview, Step};
 use crate::Workbench;
+use crate::precaches::MissingFileFound;
 
 impl Preview {
     /// Builds the open project and starts the host on its first program, on `map` or the
