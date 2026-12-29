@@ -273,6 +273,13 @@ impl TravelState {
     fn run_to_start_command(&mut self, scene: &Scene<'_>, me: &Player) -> Option<UserCmd> {
         let way = self.way_to_start(me)?;
         self.jump_held = false;
+        if self.speed_aside(me) > SAME_SPEED
+            && me.on_ground
+            && me.platform.is_none()
+            && me.slides_into_lava(scene)
+        {
+            return Some(me.brake_command(scene.areas));
+        }
         let command = self.sidestep.command(scene, me, way);
         // The start may be inside a door that is shut now, over the same floor.
         let is_kept_off = self.sidestep.is_held_up() && way.length() <= START_AREA;
@@ -298,15 +305,21 @@ impl TravelState {
     ///   In the air it gains hardly any speed.
     /// - The run to the edge is long enough to gain full speed again.
     fn is_sliding_aside(&self, me: &Player) -> bool {
-        let (way, _) = (self.reachability.end - self.reachability.start)
-            .with_z(0.0)
-            .normalize();
-        let across = me.velocity.with_z(0.0);
         self.reachability.travel_type == TravelType::Leap
             && self.stage == Stage::GoingToStart
             && self.reachability.takeoff >= RUN_UP_DISTANCE
             && me.on_ground
-            && (across - way * across.dot(way).max(0.0)).length() > SAME_SPEED
+            && self.speed_aside(me) > SAME_SPEED
+    }
+
+    /// How fast the player slides sideways or backwards, off the line from the move's start to its
+    /// end.
+    fn speed_aside(&self, me: &Player) -> f32 {
+        let (way, _) = (self.reachability.end - self.reachability.start)
+            .with_z(0.0)
+            .normalize();
+        let across = me.velocity.with_z(0.0);
+        (across - way * across.dot(way).max(0.0)).length()
     }
 
     /// Whether a player that walks or drops has gone past the start, near to it. It does not turn

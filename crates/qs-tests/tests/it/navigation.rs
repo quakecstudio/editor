@@ -4294,6 +4294,48 @@ fn a_player_that_stops_brakes_and_does_not_stop_in_lava() {
     }
 }
 
+// spec NAV-3.15: a player runs to the start of a move that lies beside a pool of lava and leads along
+// it. It brakes in time not to slide into the lava. It does not beside water, nor when the move leads
+// over the lava
+#[test]
+fn a_player_brakes_on_its_way_to_a_start_beside_lava() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    for (liquid, end, brakes) in [
+        ("*lava1", [14.0, 100.0, 24.0], true),
+        ("*water1", [14.0, 100.0, 24.0], false),
+        ("*lava1", [150.0, 0.0, 24.0], false),
+    ] {
+        let mut map = room_map(&[], None);
+        let pool = cuboid([0.0, -128.0, -256.0], [512.0, 128.0, -16.0], liquid);
+        map.entities[0].items.push(Item::Brush(pool));
+        let (mut world, nav, moves) = played(&progs, &compiled(&map));
+        for (field, value) in [
+            ("origin", [4.0, 0.0, 24.0]),
+            ("velocity", [320.0, 0.0, 0.0]),
+        ] {
+            let value = QcValue::Vector(value);
+            world
+                .set_field_value(&progs, id.edict(), field, &value)
+                .unwrap();
+        }
+        let leap = Reachability {
+            travel_type: TravelType::Leap,
+            start: Vec3::new(14.0, 0.0, 24.0),
+            end: Vec3::from(end),
+            takeoff: 8.0,
+            ..moves[0]
+        };
+        let things = MovingEntities::default();
+        let scene = scene(&nav.areas, &things, &world, &progs);
+        let me = Player::of(&world, &progs, id).unwrap();
+        let command = TravelState::from_floor(leap).command(&scene, &me);
+        let goes_back = command.angles[1].abs() > 170.0;
+        assert_eq!(goes_back, brakes, "{liquid} {end:?} {command:?}");
+    }
+}
+
 // spec NAV-4.26: a player that runs at an edge does not stop when it would slide over the edge as it
 // brakes. A step down is no such edge
 #[test]

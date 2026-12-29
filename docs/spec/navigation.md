@@ -210,6 +210,15 @@ first.
   player that fell on it at 241 units a second slid off it at 110, and the trial of that leap had said
   that it works.
 
+- **NAV-3.15** A player on its way to the start of its move brakes when both of these hold:
+  - It would slide into lava even if it ran against its speed, as in NAV-3.14.
+  - It slides more than 60 units a second to a side of the line of the move, or back. A player that runs
+    along that line needs its speed for the move.
+
+  The start of a leap in id's `e4m5` is 8 units from the side of a walkway over lava. A player that ran
+  there at full speed went over the side. In the trial it came down on the walkway's rim and got back on.
+  In the game, two hundredths of a second later, it fell into the lava.
+
 ## NAV-4 The way from one floor to another
 
 **Source:** this design, after `code/botlib/be_ai_move.c` (`BotMoveToGoal`, `BotAddToAvoidReach`).
@@ -600,7 +609,7 @@ What each statement is about:
 | --- | --- |
 | What a player knows | NAV-6.1, NAV-6.12 |
 | What it is sent to | NAV-6.8, NAV-6.9, NAV-6.11, NAV-6.19 |
-| What it goes to next, and in which order | NAV-6.2, NAV-6.6, NAV-6.14, NAV-6.15, NAV-6.21, NAV-6.22, NAV-6.23, NAV-6.26, NAV-6.29, NAV-6.31 |
+| What it goes to next, and in which order | NAV-6.2, NAV-6.6, NAV-6.14, NAV-6.15, NAV-6.21, NAV-6.22, NAV-6.23, NAV-6.26, NAV-6.29, NAV-6.31, NAV-6.33 |
 | The things that it uses, and how | NAV-6.3, NAV-6.4, NAV-6.20, NAV-6.27, NAV-6.28, NAV-6.30 |
 | What sends it elsewhere | NAV-6.10, NAV-6.16 |
 | What moved what | NAV-6.13, NAV-6.17 |
@@ -896,6 +905,15 @@ What each statement is about:
   move it but has it stand still: "`if (traveltime < 0.1)`", "`self.velocity = '0 0 0';`",
   "`self.nextthink = self.ltime + 0.1;`". That is no place that the lift takes a player to.
 
+- **NAV-6.33** A player keeps the place that it had set out for through what comes first (NAV-6.14) only
+  while it set out at most 20 seconds before. After that it chooses anew from where it then is, and may
+  choose the same place again. A player that fetched a key and opened a door with it may be far from
+  where it set out, and a way that nobody had been able to go is open in front of it. In id's `e4m5` a
+  player turned back at the exit for a place that it had set out for before it had the silver key.
+
+  Quake III's bots choose a new long-term goal after as long: "`if (bs->ltg_time < FloatTime())`" and
+  "`bs->ltg_time = FloatTime() + 20;`" (`BotGetItemLongTermGoal`, `code/game/ai_dmnet.c`).
+
 ## Constants
 
 Each is named by its module of `crates/qs-nav/src/` and its name there. Where a value comes from is one
@@ -1024,6 +1042,7 @@ of these:
 | `activations::MIN_REST_TIME` | `0.5` | chosen | How long, in seconds, a thing has to have stood to set off anew (NAV-6.13) |
 | `goals::GOAL_TIMEOUT` | `60.0` | chosen | How long, in seconds, a player goes for a place before it leaves that alone, doubled each time it has set out for it (NAV-6.22) |
 | `goals::AVOID_GOAL_TIME` | `30.0` | Quake III: `AVOID_DEFAULT_TIME`, `be_ai_goal.c` | How long, in seconds, a player leaves a place alone that it has set out for, doubled each time (NAV-6.22) |
+| `goals::LONG_TERM_GOAL_TIME` | `20.0` | Quake III | How long after it set out a player still keeps a place through what comes first, in seconds (NAV-6.33). The time of `ltg_time` in `BotGetItemLongTermGoal` |
 | `avoided::MAX_TRIES` | `3` | chosen | How many times a move fails before it is given up |
 | `recent::MAX_REPEATS` | `4` | Quake III: `AVOIDREACH_TRIES`, `be_ai_move.c` | How many times in a row, each within `KEPT_OUT` of the last, a player makes a move before that counts as a failure: it goes to and fro |
 | `journey::PREDICTION_FRAMES` | `24` | chosen | The most frames of trials in a frame of the player's: past them it stands, and goes on with the trial in its next (NAV-4.4) |

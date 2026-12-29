@@ -9,7 +9,6 @@ use qs_sim::EdictNumber;
 use qs_units::Vec3;
 
 use crate::motion::player::Player;
-use crate::moving::rests::REST_TOLERANCE;
 
 /// When the entity has been stuck for this long, the player jumps, in seconds (NAV-5.15).
 const JUMP_TIMEOUT: f64 = 0.1;
@@ -79,6 +78,9 @@ impl Platform {
     /// How long the entity that carries the player has not moved, in seconds, because something is
     /// in its way (NAV-5.9). 0 when no entity carries the player. The time goes on while the player
     /// is in the air, as it jumps on the entity.
+    ///
+    /// The game puts an entity that cannot move back to exactly where it was (`SV_PushMove`). A slow
+    /// lift moves by less than a seventh of a unit in a frame.
     fn stopped_duration(&mut self, me: &Player, now: f64) -> f64 {
         let Some((edict, at)) = me.platform.zip(me.platform_position) else {
             self.stopped_at.take_if(|_| me.on_ground || me.is_swimming);
@@ -86,7 +88,7 @@ impl Platform {
         };
         let (.., since) = self
             .stopped_at
-            .filter(|&(on, was, _)| on == edict && (was - at).length() < REST_TOLERANCE)
+            .filter(|&(on, was, _)| on == edict && was == at)
             .unwrap_or((edict, at, now));
         self.stopped_at = Some((edict, at, since));
         now - since
@@ -105,7 +107,7 @@ mod tests {
     // up, also when the thing has set off with it twice; on one that moves it stays
     #[test]
     fn a_player_jumps_on_what_is_stuck_under_it() {
-        let ride_to = |entity: usize, departures: u8, speed: f32, now: f32| {
+        let ride_to = |entity: usize, departures: u8, speed: f32, seconds: f32| {
             let me = |entity: usize, height: f32| Player {
                 position: Vec3::ZERO,
                 velocity: Vec3::ZERO,
@@ -122,7 +124,14 @@ mod tests {
                 ..Platform::default()
             };
             platform.note(&me(5, 0.0), 0.0);
-            platform.note(&me(entity, speed * now), f64::from(now))
+            // The player looks in every frame.
+            let mut decision = RideDecision::Stay;
+            let mut now = 0.0;
+            while now < seconds {
+                now += 1.0 / 72.0;
+                decision = platform.note(&me(entity, speed * now), f64::from(now));
+            }
+            decision
         };
         let ride = |departures, speed, now| ride_to(5, departures, speed, now);
         for (now, decision) in [
@@ -138,8 +147,11 @@ mod tests {
             RideDecision::Jump,
             "it has set off twice"
         );
-        assert_eq!(ride(0, -10.0, 0.2), RideDecision::Stay, "it moves");
-        assert_eq!(ride_to(6, 0, 0.0, 0.2), RideDecision::Stay, "it is another");
+        for now in [0.2, 2.5, 21.0] {
+            assert_eq!(ride(0, -10.0, now), RideDecision::Stay, "a slow lift moves");
+        }
+        assert_eq!(ride(0, 0.0, 0.1), RideDecision::Jump);
+        assert_eq!(ride_to(6, 0, 0.0, 0.1), RideDecision::Stay, "it is another");
         assert_eq!(ride(1, -10.0, 0.2), RideDecision::GetOff, "it moves");
     }
 }

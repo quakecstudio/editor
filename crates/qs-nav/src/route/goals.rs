@@ -4,7 +4,7 @@
 //! (NAV-6.22). Quake III's bots avoid a goal for a while once they have chosen it
 //! (`BotAddToAvoidGoals`).
 //!
-//! Implements NAV-6.21 and NAV-6.22.
+//! Implements NAV-6.21, NAV-6.22 and NAV-6.33.
 
 use std::collections::BTreeMap;
 
@@ -17,6 +17,9 @@ const GOAL_TIMEOUT: f64 = 60.0;
 /// How long a player then leaves the place alone, in seconds. This doubles each time too. It is
 /// Quake III's `AVOID_DEFAULT_TIME`.
 const AVOID_GOAL_TIME: f64 = 30.0;
+/// How long a player that goes to what comes first still has the place that it had set out for, in
+/// seconds (NAV-6.33). Quake III's bots choose a new long-term goal after as long (`ltg_time`).
+const LONG_TERM_GOAL_TIME: f64 = 20.0;
 
 /// The place that the player is on its way to, and since when.
 #[derive(Clone, Copy, Debug)]
@@ -58,9 +61,11 @@ impl GoalHistory {
     /// it went for before is left alone from now on.
     ///
     /// `None` is something that comes before every goal, such as a key. The player goes for the
-    /// same place as before afterwards.
+    /// same place as before afterwards, unless it set out for that a while ago (NAV-6.33).
     pub(crate) fn pursue(&mut self, place: Option<PlaceId>, now: f64) -> Pursuit {
         let Some(place) = place else {
+            self.current
+                .take_if(|set_out| now - set_out.start_time > LONG_TERM_GOAL_TIME);
             return Pursuit::Continue;
         };
         match self.current {
@@ -148,6 +153,19 @@ mod tests {
         assert_eq!(goals.pursue(None, 5.0), Pursuit::Continue);
         assert_eq!(goals.place(), Some(there));
         assert!(!goals.avoids(there, 6.0));
+    }
+
+    // spec NAV-6.33: a player that goes to what comes first, 20 seconds after it set out for a place,
+    // chooses anew afterwards and may choose that place again
+    #[test]
+    fn a_long_errand_ends_a_goal() {
+        let there = PlaceId::numbered(2).unwrap();
+        let mut goals = GoalHistory::default();
+        goals.pursue(Some(there), 1.0);
+        goals.pursue(None, 21.0);
+        assert_eq!(goals.place(), Some(there));
+        goals.pursue(None, 21.5);
+        assert!(goals.place().is_none() && !goals.avoids(there, 21.5));
     }
 
     // spec NAV-6.22: a player goes for one place for a minute, and for two the next time
