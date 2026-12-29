@@ -140,7 +140,7 @@ impl Sidecars {
         let colour = value
             .get("minlight_color")
             .and_then(Value::as_array)
-            .map_or([0; AXES], &bytes);
+            .map_or([0; AXES], bytes);
         let defaults = SurfaceFlags::default();
         SurfaceFlags {
             phong_angle: number("phong_angle").unwrap_or(defaults.phong_angle),

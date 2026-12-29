@@ -31,7 +31,7 @@ Change this document and the configuration in the same PR.
 
 ## Toolchain and workspace (CONV-1)
 
-- `rust-toolchain.toml` pins an exact stable channel (`1.100.1`; vouch: `1.99.0`) with `rustfmt` and `clippy` components.
+- `rust-toolchain.toml` pins an exact stable channel (`1.101.0`; vouch: `1.99.0`) with `rustfmt` and `clippy` components.
 - Root `Cargo.toml`: `resolver = "3"`, `members = ["crates/*", "apps/*", "xtask"]`.
 - `[workspace.package]` holds `version`, `edition = "2024"`, `license`, `rust-version`,
   `repository`, `publish = false`; every crate inherits them with `*.workspace = true`.
@@ -53,7 +53,7 @@ repository = "https://github.com/quakecstudio/editor"
 publish = false
 ```
 
-The channel is `1.100.1` (vouch is on `1.99.0`), and `rust-version` equals it.
+The channel is `1.101.0` (vouch is on `1.99.0`), and `rust-version` equals it.
 
 Nightly Rust is allowed in two places only: fuzzing with cargo-fuzz (`cargo xtask fuzz`, which
 `make test-fuzz` and the scheduled `Fuzz` workflow call), and branch coverage
@@ -281,6 +281,7 @@ lto = true
 codegen-units = 1
 panic = "unwind"
 opt-level = 3
+trim-paths = "object"
 
 [profile.ci]
 inherits = "release"
@@ -294,6 +295,12 @@ are latency-bound, so this project uses `opt-level = 3`. The P0-11 benchmarks co
 **Differs from vouch:** vouch uses `panic = "abort"`. Here release builds use `panic = "unwind"`,
 because the command guard (PRIN-7) must catch a panic in one command and keep the session
 alive. Panics remain denied by lint; unwinding is the last line of defence, not a pattern.
+
+**Addition:** `trim-paths = "object"` keeps the paths of the machine that built a binary out of it.
+Without it, a release binary holds the absolute path of each dependency's source, and so the home
+directory of whoever built it. The panic hook would also write such a path to a crash record. Cargo
+puts a prefix that names no machine in place of each one. The setting is `"object"` and not `"all"`,
+because `"all"` also changes the paths in the compiler's own messages, which editors open.
 
 Tests build at `opt-level = 1` (`[profile.test]`), the workspace's crates and their dependencies
 alike, for two reasons:

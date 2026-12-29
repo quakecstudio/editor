@@ -10,7 +10,7 @@ whatever tool runs it.
 
 | Tool | Why | Where it comes from |
 | --- | --- | --- |
-| rustup | The exact toolchain in `rust-toolchain.toml` (1.100.1 with rustfmt and clippy) | [rustup.rs](https://rustup.rs/); cargo installs the pinned toolchain on first use |
+| rustup | The exact toolchain in `rust-toolchain.toml` (1.101.0 with rustfmt and clippy) | [rustup.rs](https://rustup.rs/); cargo installs the pinned toolchain on first use |
 | A C toolchain and `pkg-config` | Build scripts of dependencies, and the oracles (`cargo xtask oracles`) | The OS (`build-essential` on Debian and Ubuntu, Xcode command line tools on macOS) |
 | Python 3 with PyYAML | Everything in `plan/` | `python3-yaml`, or `pip install pyyaml` |
 | ast-grep 0.51 or later, and Python 3.11 or later | `cargo xtask conventions`' check of the branches on a game (`scripts/game-seam.py`, which reads `layers.toml` with `tomllib`) | `pip install ast-grep-cli`, or the OS package manager |

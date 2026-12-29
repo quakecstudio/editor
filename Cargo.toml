@@ -10,7 +10,7 @@ exclude = ["fuzz"]
 version = "2026.12.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
-rust-version = "1.100.1"
+rust-version = "1.101.0"
 repository = "https://github.com/quakecstudio/editor"
 publish = false
 
@@ -302,6 +302,8 @@ codegen-units = 1
 panic = "unwind"
 # Differs from vouch ("z"): the editor, compiler and renderer are latency-bound.
 opt-level = 3
+# No path of the machine that built it in a binary, the crash records included (PRIN-9).
+trim-paths = "object"
 
 # CI build-check profile: release codegen without fat LTO and a single codegen
 # unit, which dominate wall-clock time.

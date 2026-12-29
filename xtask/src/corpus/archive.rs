@@ -287,9 +287,9 @@ fn pax_path(data: &[u8]) -> Option<String> {
         let len: usize = std::str::from_utf8(rest.get(..space)?).ok()?.parse().ok()?;
         let record = rest.get(space.checked_add(1)?..len)?;
         let record = record.strip_suffix(b"\n")?;
-        let eq = record.iter().position(|&b| b == b'=')?;
-        if record.get(..eq)? == b"path" {
-            path = Some(String::from_utf8_lossy(record.get(eq.checked_add(1)?..)?).into_owned());
+        let (key, value) = record.split_once(|&b| b == b'=')?;
+        if key == b"path" {
+            path = Some(String::from_utf8_lossy(value).into_owned());
         }
         rest = rest.get(len..)?;
     }
