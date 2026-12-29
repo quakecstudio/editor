@@ -951,7 +951,7 @@ inheritance, bitfields and nested members.
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_StoreToPointer`; checked against the pinned FTEQCC on `fte_5529` and `fte_5768` (2026-12-05).
 - **FTEF-6.51** A bitfield of an element at an index that is no constant is not packed into its
-  word: `QCC_StoreToRef` packs only `if (dest->cast->type == ev_bitfld && dest->type != REF_POINTER
+  word: `QCC_StoreSRefToRef` packs only `if (dest->cast->type == ev_bitfld && dest->type != REF_POINTER
   && QCC_SRef_EvalConst(dest->index))`. So the value goes as it is to `QCC_StoreToArray`, and
   through the element's address to `QCC_StoreToPointer` (FTEF-6.18):
   - An 8- or 16-bit one is stored by `OP_STOREP_I8` or `OP_STOREP_I16` (`bfarr[k].b8 = 1` on FTE's
@@ -961,7 +961,7 @@ inheritance, bitfields and nested members.
     offset" (`else if (dest->bitofs)`).
 
   Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
-  `QCC_StoreToRef`; checked against the pinned FTEQCC on `fte`, `fte_5529` and `fte_5768`
+  `QCC_StoreSRefToRef`; checked against the pinned FTEQCC on `fte`, `fte_5529` and `fte_5768`
   (2026-12-05).
 - **FTEF-6.52** **Withdrawn** 2026-12-06: it said a struct that is not whole words is not
   stored through a pointer at an index, nor when it is wider than 16 bits, which FTEQCC stores;
@@ -5818,7 +5818,7 @@ after it. The preprocessor cannot know the second: the block is the parser's.
     - the one after its name and the brackets and parameters read with it;
     - the one after the `=`, where `QCC_PR_CheckToken ("=")` takes one;
     - for a `dotranslate_N`, its string;
-    - for a parameter, its function's body, which `QCC_PR_ParseFunctionBody` reads when it makes the
+    - for a parameter, its function's body, which `QCC_PR_ParseImmediateStatements` reads when it makes the
       parameters.
 
     So of `void(float a,\nfloat b)\nf2\n=\n\n{\n};` the pinned FTEQCC writes `a` and `b` at line 6.

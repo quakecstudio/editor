@@ -1766,7 +1766,7 @@ impl Checker<'_> {
         self.address_of(&operand, span)
     }
 
-    /// `QCC_StoreToRef`: the store of `stored` to `lhs`, of type `target`, by the kind of its
+    /// `QCC_StoreSRefToRef`: the store of `stored` to `lhs`, of type `target`, by the kind of its
     /// reference, `how` saying what is written to a definition or an element at a constant
     /// index.
     ///

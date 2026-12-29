@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73: qcc/pr_comp.c, PR_ParseDefs
 
 //! A function's parameters: the globals they take, the slots a call passes them in, and the sizes
 //! the function's record gives them.

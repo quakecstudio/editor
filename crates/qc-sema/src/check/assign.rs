@@ -1033,7 +1033,7 @@ impl Checker<'_> {
     }
 
     /// FTEF-31.37: `target` as a store writes it, a pointer's index made an integer once
-    /// (`QCC_StoreToRef`'s `QCC_SupplyConversion(dest->index, ev_integer, true)`), by
+    /// (`QCC_StoreSRefToRef`'s `QCC_SupplyConversion(dest->index, ev_integer, true)`), by
     /// [`Checker::store_to_ref`]. An index converted by emulation is not modelled: such a target
     /// has no store at an offset to write.
     pub(super) fn store_target(&mut self, target: &Value, span: Span) -> Result<Value, Fatal> {

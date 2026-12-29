@@ -558,7 +558,7 @@ impl<'a> Places<'a> {
         if definition.name != def.name {
             return None;
         }
-        // A parameter is made where `QCC_PR_ParseFunctionBody` reads its function's body.
+        // A parameter is made where `QCC_PR_ParseImmediateStatements` reads its function's body.
         if definition.kind == DefKind::Param
             && let Some(body) = definition.owner.and_then(|f| self.index.body_start(f))
         {

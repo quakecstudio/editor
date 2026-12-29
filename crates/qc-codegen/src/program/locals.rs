@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2004-2025 FTE's team and its contributors
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qcc_pr_comp.c, QCC_GetTemp, QCC_FinaliseTemps, QCC_RemapLockedTemps
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qccmain.c, QCC_UnmarshalLocals
 
 //! Where a function's parameters, locals and temporaries are, under FTEQCC. They take virtual
 //! offsets while the body is compiled, and real ones after every global of the module.

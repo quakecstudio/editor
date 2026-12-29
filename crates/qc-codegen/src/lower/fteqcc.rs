@@ -2,7 +2,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qcc_pr_comp.c, QCC_PR_ParseStatement, QCC_PR_ParseFunctionBody, QCC_StoreToRef
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qcc_pr_comp.c, QCC_PR_ParseStatement, QCC_PR_ParseImmediateStatements, QCC_StoreSRefToRef
 
 //! The statements FTEQCC emits for a body, lowered from its typed tree (ADR-0032).
 //!
@@ -101,7 +101,7 @@ struct Fteqcc<'t, 'f> {
 }
 
 impl Fteqcc<'_, '_> {
-    /// `QCC_PR_ParseFunctionBody`: the body's statements, then its `DONE` (QC-13.7).
+    /// `QCC_PR_ParseImmediateStatements`: the body's statements, then its `DONE` (QC-13.7).
     fn body(&mut self) -> Lowered<()> {
         let part = self.function.part;
         if part.opens() {
