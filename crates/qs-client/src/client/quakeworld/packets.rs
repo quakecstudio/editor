@@ -5,7 +5,7 @@
 
 use qs_sim::protocol::quakeworld::UPDATE_BACKUP;
 
-use super::Frame;
+use crate::client::quakeworld::entities::Frame;
 
 /// `cl.frames` and where in them the client stands.
 #[derive(Clone, Debug)]

@@ -10,6 +10,7 @@
               its twelve bits' share, and the net graph's numbers are small"
 )]
 
+use crate::client::quakeworld::entities::{Entities, PlayerState};
 use qc_builtins::math::anglemod;
 use qs_sim::protocol::quakeworld::{
     CLC_DELTA, CLC_MOVE, CLC_UPLOAD, PF_COMMAND, PF_DEAD, PF_GIB, PF_MODEL, PF_MSEC, PF_SKINNUM,
@@ -23,7 +24,7 @@ use qs_sim::protocol::quakeworld::{
 use qs_sim::quakeworld_client::{MoveCmd, NetAdr, Show, Shown};
 use qs_units::{Axis, Vec3};
 
-use super::{Entities, QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
+use super::{QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
 use qc_builtins::info::{InfoString, MAX_INFO_STRING};
 
 use crate::client::{
@@ -1183,9 +1184,9 @@ fn other_players_are_predicted_half_their_time() {
     let mut client = signed_on();
     client.qw_mut().unwrap().connection.realtime = 10.0;
     client.qw_mut().unwrap().connection.latency = 0.0;
-    let state = super::PlayerState {
+    let state = PlayerState {
         state_time: 9.98,
-        ..super::PlayerState::default()
+        ..PlayerState::default()
     };
     let playertime = qw(&client).player_time();
     assert!((playertime - 10.0).abs() < 1e-9, "no later than realtime");
@@ -1193,13 +1194,13 @@ fn other_players_are_predicted_half_their_time() {
     let playertime = qw(&client).player_time();
     // 500 * (9.97 - 9.98) is negative: not predicted.
     assert_eq!(qw(&client).half_move(&state, playertime), None);
-    let state = super::PlayerState {
+    let state = PlayerState {
         state_time: 9.0,
         ..state
     };
     // 500 * 0.97 truncates to 485, kept to 255.
     assert_eq!(qw(&client).half_move(&state, playertime).unwrap().msec, 255);
-    let state = super::PlayerState {
+    let state = PlayerState {
         state_time: 9.9,
         ..state
     };

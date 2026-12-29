@@ -18,10 +18,11 @@ use qs_sim::quakeworld_client::{
 use qs_units::{Axis, Bounds, Vec3};
 
 use super::{
-    Client, ParseError, PlayerNum, PlayerState, PredictedPlayer, Presence, QuakeWorld, Stage,
+    Client, ParseError, PlayerNum, PredictedPlayer, Presence, QuakeWorld, Stage,
     UPDATE_BACKUP_LIMIT, stat, too_old,
 };
 use crate::client::GameState;
+use crate::client::quakeworld::entities::PlayerState;
 use crate::view::AXES;
 
 /// `if (u->msec > 50)`: a longer command is predicted as two halves (QW-14.14).

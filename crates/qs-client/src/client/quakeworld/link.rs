@@ -9,10 +9,9 @@
 //! entities of the frame read last, each with the lights its effects make, the trail its model
 //! leaves and a carried flag.
 
-use super::{
-    Client, EntityState, Explosion, MAX_EXPLOSIONS, PITCH_SCALE, ParseError, PlayerNum, Projectile,
-    ROLL_SCALE, Stage, scene_entity,
-};
+use super::{Client, MAX_EXPLOSIONS, PITCH_SCALE, ParseError, PlayerNum, ROLL_SCALE, Stage};
+use crate::client::quakeworld::entities::{EntityState, Projectile, scene_entity};
+use crate::client::quakeworld::temp_entities::Explosion;
 use qc_builtins::math::anglemod;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_sim::angle_vectors;

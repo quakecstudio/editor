@@ -19,9 +19,10 @@ use qs_sim::quakeworld_client::{Collision, MoveCmd, MoveMessage, Shown};
 use super::cam::Moves;
 use super::predict::PlayerPrediction;
 use super::{
-    Client, Entities, Event, Models, NET_TIMINGS, ParseError, QuakeWorld, Random, Reply, Stage,
+    Client, Event, Models, NET_TIMINGS, ParseError, QuakeWorld, Random, Reply, Stage,
     UPDATE_BACKUP_LIMIT, too_old,
 };
+use crate::client::quakeworld::entities::Entities;
 use crate::client::{GameState, Score};
 
 /// The view `CL_SendCmd` makes its command from (QW-19.2).

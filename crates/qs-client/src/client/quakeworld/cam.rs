@@ -17,8 +17,9 @@ use qs_sim::quakeworld_client::{CollisionError, MoveCmd, PlayerMove, Trace};
 use qs_units::Vec3;
 
 use super::predict::WORLD_MODEL;
-use super::{Event, PlayerState, QuakeWorld, Role, Stage};
+use super::{Event, QuakeWorld, Role, Stage};
 use crate::client::Score;
+use crate::client::quakeworld::entities::PlayerState;
 use crate::hud::Autocam;
 use crate::view::AXES;
 
