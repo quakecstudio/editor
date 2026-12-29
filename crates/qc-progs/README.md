@@ -27,10 +27,11 @@ and 32-bit forms. id's engine refuses version 7, so code that acts for that engi
 | Place | What is there |
 | --- | --- |
 | `read.rs`, `write.rs` | The reader and the writer |
+| `read/` | A table of the file, where each one lies, and why a file is refused |
 | `records.rs` | The header, and one record of each table |
 | `opcode.rs` | The engine instructions of id's Quake |
 | `fte_ops.rs`, `hexen2_opcode.rs` | The instructions that FTEQCC and Hexen II add |
-| `fte_target.rs` | Which instructions each engine can run |
+| `fte_target.rs` | Which instructions each engine can run, and the output formats that `#pragma TARGET` names |
 | `game.rs` | Quake, QuakeWorld and Hexen II, and how to tell their programs apart |
 | `limits.rs` | Every limit in the spec, as a named constant |
 
