@@ -462,10 +462,11 @@ first.
   `e4m5` have a `wait` of -1 and open as the player comes. A player that took the exit for tried went to
   all the rest of the level first.
 
-  A player that is in such a way when the thing sets off first goes to the nearest place out of it. That is the place nearest
-  to where the player would run on to in the 0.5 seconds that turning round takes (NAV-4.16), as far as
-  that is still in the way. So a player that has nearly run through does not turn back. Behind a gate of
-  id's `e2m7` a block with a `dmg` of 1000 goes up and down without a stop, 224 units in 0.9 seconds.
+  A player that is in such a way when the thing sets off first goes to the nearest place out of it.
+  That is the place nearest to where the player would run on to in the 0.5 seconds that turning round
+  takes (NAV-4.16), as far as that is still in the way. So a player that has nearly run through does
+  not turn back. Behind a gate of id's `e2m7` a block with a `dmg` of 1000 goes up and down without a
+  stop, 224 units in 0.9 seconds.
 
   A place that the thing stands before is not out of its way: the player would run into the thing to get
   there. The crusher of id's `e1m6` is a `func_train` that fills a corridor and goes from one end to the
