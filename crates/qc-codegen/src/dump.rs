@@ -496,7 +496,7 @@ impl ChainDef {
                 id: def.id,
                 scope: def.scope,
                 ofs: def.ofs,
-                made_at: program.translation_places.get(&place).copied(),
+                made_at: program.translations.places.get(&place).copied(),
                 function: def.ty.function().is_some() && def.constant && def.count.is_none(),
                 string: def.ty.etype() == Etype::String,
             })

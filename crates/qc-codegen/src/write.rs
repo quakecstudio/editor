@@ -520,11 +520,11 @@ pub(crate) fn progs(
     let mut global_defs = vec![DefRecord::default()];
     let mut field_defs = vec![DefRecord::default()];
     let defs = program.take_defs();
-    let assumed = std::mem::take(&mut program.assumed);
+    let assumed = std::mem::take(&mut program.merged.assumed);
     for (place, def) in defs.iter().enumerate() {
         // FTEF-21.34: a shared block's local has no record; FTEF-21.39: nor, under
         // `omitinternals`, an internal definition.
-        if program.unrecorded.contains(&place) || reflection.omits(def, &program, index) {
+        if program.locals.unrecorded.contains(&place) || reflection.omits(def, &program, index) {
             continue;
         }
         // FTEF-14.95: a merged definition no declaration claimed keeps its merged record.

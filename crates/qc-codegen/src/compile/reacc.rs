@@ -13,7 +13,8 @@ use qc_progs::Function;
 use qc_sema::order::{ReaccDef, ReaccFunction};
 use qs_bytes::latin1_encode;
 
-use super::{At, Compiler, Lowered};
+use super::Compiler;
+use super::abort::{At, Lowered};
 
 impl Compiler<'_> {
     /// Makes the definition reacc item `def` makes, `QCC_PR_GetDef`'s allocation, and the

@@ -6,26 +6,26 @@
 //! semantic model describes (`qc_sema::ModuleIndex::spawn_functions`); FTEQCC writes it after
 //! every file, and this writes it after the array functions, lowered as any body.
 
-use qc_diag::Span;
 use qc_progs::Function;
-use qc_sema::{DefId, FileId, Location};
+use qc_sema::{DefId, Location};
 use qs_bytes::latin1_encode;
 
-use super::{Abort, At, Compiler, Lowered, operand_index};
-use crate::Internal;
+use super::abort::{At, Lowered};
+use super::{Compiler, operand_index};
+use crate::CompileError;
 use crate::lower::Body;
 use crate::program::operand;
 
 impl Compiler<'_> {
     /// Each class's spawn function the semantic model wrote a body for (FTEF-9.27).
-    pub(crate) fn emit_class_functions(&mut self) -> Result<(), (Internal, FileId, Span)> {
+    pub(crate) fn emit_class_functions(&mut self) -> Result<(), CompileError> {
         for (id, spawn) in self.index.spawn_functions() {
             let Some(location) = self.index.def(*id).map(|d| d.location) else {
                 continue;
             };
             let body = Body::spawn(spawn);
-            if let Err(Abort::Internal(internal, at)) = self.spawn_function(*id, &body, location) {
-                return Err((internal, location.file, at));
+            if let Err(abort) = self.spawn_function(*id, &body, location) {
+                return Err(abort.in_file(location.file));
             }
         }
         Ok(())
@@ -44,9 +44,9 @@ impl Compiler<'_> {
         let place = self.program.get_def(self.index, id).at(span)?;
         let parm_start = self.program.next_global().at(span)?;
         let first_statement = operand_index(self.program.statements.len()).at(span)?;
-        self.scope = Some(id);
+        self.body.scope = Some(id);
         let written = self.write_body(body, None, span);
-        self.scope = None;
+        self.body.scope = None;
         written?;
         let locals = self
             .program
