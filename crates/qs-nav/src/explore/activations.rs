@@ -4,7 +4,7 @@
 //! learns it when it uses something and then a door opens. When that door has shut again and stops
 //! the player, the player knows what to use.
 //!
-//! Implements NAV-6.13 and NAV-6.17.
+//! Implements NAV-6.13, NAV-6.17 and NAV-6.34.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -67,6 +67,12 @@ struct MotionTimes {
 }
 
 impl MotionTimes {
+    /// Whether the entity set off again so soon that it goes to and fro by itself.
+    fn goes_to_and_fro(&self) -> bool {
+        self.previous_start
+            .is_some_and(|before| self.last_start - before < OPENING_WAIT)
+    }
+
     /// Notes that the entity begins to move at `now`. True when it had hardly stopped, so it has
     /// not set off anew.
     fn continues_motion(&mut self, now: f64) -> bool {
@@ -189,6 +195,8 @@ pub(crate) struct Activations {
     activators: BTreeMap<EdictNumber, Activators>,
     /// The entities that moved when the player last looked.
     moving: BTreeSet<EdictNumber>,
+    /// Where each entity was when the player last looked.
+    origins: BTreeMap<EdictNumber, Vec3>,
     /// When each entity last moved.
     motion_times: BTreeMap<EdictNumber, MotionTimes>,
     /// How long each entity stays away from its first rest before it goes back by itself, in
@@ -201,6 +209,24 @@ pub(crate) struct Activations {
 }
 
 impl Activations {
+    /// Notes that the player has died. The level may begin again, which puts each entity back where
+    /// it was first and sets none off.
+    pub(crate) fn note_death(&mut self) {
+        self.origins.clear();
+    }
+
+    /// The entities that the player pushed or shot, and that moved another entity.
+    pub(crate) fn openers(&self) -> BTreeSet<EdictNumber> {
+        let by_moved = self.activators.iter();
+        by_moved
+            .flat_map(|(moved, by)| by.0.values().map(move |by| (moved, by.last_use)))
+            .filter(|(moved, used)| {
+                used.entity != **moved && matches!(used.action, Action::Push | Action::Shoot)
+            })
+            .map(|(_, used)| used.entity)
+            .collect()
+    }
+
     /// Where the player goes to set off again something that is back in its way.
     pub(crate) const fn return_point(&self) -> Option<(PlaceId, Vec3)> {
         self.return_to
@@ -233,6 +259,12 @@ impl Activations {
         self.motion_times.values().any(|at| at.last_start >= when)
     }
 
+    /// Whether any entity has set off since `when` that does not go to and fro.
+    pub(crate) fn any_started_once_since(&self, when: f64) -> bool {
+        let mut starts = self.motion_times.values();
+        starts.any(|at| at.last_start >= when && !at.goes_to_and_fro())
+    }
+
     /// Looks which entities have set off, and notes what moved them. When an entity has come back
     /// into the player's way, as a door that has shut again, this has the player use its activator
     /// again (NAV-6.13).
@@ -244,9 +276,22 @@ impl Activations {
         known_entities: &mut KnownEntities,
     ) {
         let now = level.world.time();
-        let moving: BTreeSet<EdictNumber> =
-            level.scene(journey.entities()).moving_entities().collect();
-        let set_off_now: Vec<EdictNumber> = moving.difference(&self.moving).copied().collect();
+        let scene = level.scene(journey.entities());
+        let moving: BTreeSet<EdictNumber> = scene.moving_entities().collect();
+        let origins: BTreeMap<EdictNumber, Vec3> = scene.origins().collect();
+        // A thing with less than a tenth of a second to go stands still for that long and is then
+        // there (NAV-6.34).
+        let has_jumped = |entity: &EdictNumber| {
+            let before = self.origins.get(entity);
+            !moving.contains(entity)
+                && !self.moving.contains(entity)
+                && before.is_some_and(|before| origins.get(entity) != Some(before))
+        };
+        let set_off_now: Vec<EdictNumber> = moving
+            .difference(&self.moving)
+            .chain(origins.keys().filter(|entity| has_jumped(entity)))
+            .copied()
+            .collect();
         for entity in set_off_now {
             let set_off = self.motion_times.get_mut(&entity);
             if !set_off.is_some_and(|at| at.continues_motion(now)) {
@@ -254,6 +299,7 @@ impl Activations {
             }
         }
         self.moving = moving;
+        self.origins = origins;
         if let Some(over) = self
             .last_use
             .take_if(|used| now - used.end_time > ACTIVATION_DELAY)

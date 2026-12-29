@@ -4,7 +4,7 @@
 //! what came of it (NAV-6.4, NAV-6.10, NAV-6.16). It runs over the unexplored parts of a floor in
 //! the same way (NAV-6.6).
 //!
-//! Implements NAV-6.4, NAV-6.10 and NAV-6.16.
+//! Implements NAV-6.4, NAV-6.10, NAV-6.16 and NAV-6.30.
 
 use qs_sim::{EdictNumber, UserCmd};
 use qs_units::{Bounds, Vec3};
@@ -85,6 +85,8 @@ pub(super) struct ActivateGoal {
     phase: ActivatePhase,
     /// When the entity began to move, `None` before that.
     moved_time: Option<f64>,
+    /// Whether the player has come against the entity.
+    has_touched: bool,
 }
 
 impl Navigator {
@@ -138,6 +140,7 @@ impl Navigator {
             start_time: now,
             phase,
             moved_time: None,
+            has_touched: false,
         }));
         self.memory.entities.note_use_started(edict);
         Some(Step::Move(UserCmd::default()))
@@ -272,7 +275,22 @@ impl Navigator {
                 end_time: now,
             });
         }
-        let is_over = is_done || activity.phase.is_over(now);
+        // What lies behind a crusher is left for another time (NAV-4.16). The player waits for one
+        // that moves now (NAV-4.19).
+        let (planner, scene) = (&self.journey.planner, level.scene(self.journey.entities()));
+        let is_out_of_reach = matches!(activity.phase, ActivatePhase::Approaching)
+            && planner.runs_into_deadly_path(&scene, me.position, activity.origin)
+            && !planner.runs_before_crusher(&scene, me.position, activity.origin);
+        let is_over = is_done || is_out_of_reach || activity.phase.is_over(now);
+        activity.has_touched |= self.memory.entities.is_against(edict, me);
+        let is_missed = is_over && !is_done && !is_out_of_reach && !activity.has_touched;
+        if is_missed
+            && action == Action::Push
+            && let Some(entity) = self.memory.entities.by_edict.get_mut(&edict)
+            && entity.drop_touch_point(activity.origin, &level.map.areas)
+        {
+            return None;
+        }
         if is_over || is_touched || (has_moved && action != Action::Exit) {
             let outcome = if has_moved {
                 ActivateResult::Moved
@@ -298,13 +316,16 @@ impl Navigator {
     fn note_tried(&mut self, frame: &Frame<'_>, edict: EdictNumber, outcome: ActivateResult) {
         let &Frame { level, me, .. } = frame;
         let range = self.memory.entities.weapon_range;
+        let leads_nowhere = !self.journey.entities().has_moved_to_rest(edict);
         let Some(entity) = self.memory.entities.by_edict.get_mut(&edict) else {
             return;
         };
         entity.use_state = UseState::Tried;
         entity.last_used_time = level.world.time();
+        // A lift that has only set off may be stopped on its way (NAV-6.32).
+        let is_unfinished_ride = entity.action == Action::StandOn && leads_nowhere;
         // A door that opens every time is news only the first time.
-        let works = !entity.has_worked && outcome != ActivateResult::Nothing;
+        let works = !entity.has_worked && outcome != ActivateResult::Nothing && !is_unfinished_ride;
         entity.has_worked |= works;
         if entity.action == Action::Push && outcome != ActivateResult::Moved {
             entity.keys = level.edicts().items(edict);

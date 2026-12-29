@@ -3,7 +3,7 @@
 //! What an agent that plays asks of the player's mind (AGPLAY-4.33). The agent says where to go, and the
 //! mind knows the level and the way there.
 
-use qs_nav::{Goal as Destination, Level, Step};
+use qs_nav::{Goal as Destination, Level, Step, TravelFlags};
 use qs_units::Vec3;
 
 use super::Mind;
@@ -53,7 +53,7 @@ impl Mind {
     /// route to none, the one nearest to `me`. `None` of no points.
     pub fn nearest(&mut self, level: Level<'_>, me: Vec3, points: &[Vec3]) -> Option<Vec3> {
         let mut navigator = self.take_navigator(level)?;
-        let lengths = navigator.route_lengths(level, points);
+        let lengths = navigator.route_lengths(level, points, TravelFlags::Slime);
         self.navigator = Some(navigator);
         let routes = points.iter().zip(lengths);
         let soonest = routes

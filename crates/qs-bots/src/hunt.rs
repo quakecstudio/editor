@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Going back for foes (BOT-4.30). A way on may open only once some monsters are dead. So a bot that is
-//! to leave a level remembers each foe that it met and left alive. When it knows no way on, it goes back
-//! and kills them, the nearest first.
+//! Going back for foes. A way on may open only once some monsters are dead. So a bot that is to leave a
+//! level remembers each foe that it met and left alive. When it knows no way on, or nothing new is left
+//! there, it goes back and kills them, the nearest first.
+//!
+//! Implements BOT-4.30, BOT-4.32 and BOT-4.33.
 
 use std::collections::BTreeMap;
 

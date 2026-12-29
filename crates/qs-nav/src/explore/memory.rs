@@ -37,11 +37,18 @@ pub(crate) struct Memory {
 
 impl Memory {
     /// Notes that the player has died (NAV-6.12). It still knows the level, but has lost its items.
-    /// It goes last to the places that it was trapped in (NAV-6.23).
+    /// It goes last to the places that it was trapped in (NAV-6.35).
     pub(crate) fn note_death(&mut self, planner: &mut Planner) {
         planner.note_trapped_in(&self.trapped_in);
         self.entities.note_death(&self.trapped_in);
         self.retries.note_death(&mut self.entities);
+        self.activations.note_death();
+    }
+
+    /// Notes that the level has begun again, which has undone what the player did in it (NAV-6.36).
+    pub(crate) fn note_restart(&mut self) {
+        self.entities
+            .use_again(&self.activations.openers(), &self.trapped_in);
     }
 
     /// Notes that the player has given up, and could still get to `places`.
@@ -159,8 +166,12 @@ impl Memory {
                 .note_seen(&body, &scene, me.position, &mut looking);
         }
         self.seen.exclude_exit_points(&self.entities, &me.motion);
-        self.entities
-            .note_points_on_rests(level, entities, self.seen.places());
+        if self
+            .entities
+            .note_points_on_rests(level, entities, self.seen.places())
+        {
+            self.retries.note_news();
+        }
         let known_entities = self.entities.by_edict.iter();
         let new = known_entities.filter(|(edict, _)| !known.contains(edict));
         new.flat_map(|(_, entity)| {

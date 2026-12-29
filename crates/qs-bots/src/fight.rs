@@ -4,9 +4,11 @@
 //! holds. It fights as it walks: [`Fight::fight`] takes the move that the bot was going to make, and
 //! turns the view and presses the buttons in it.
 
+use std::collections::BTreeMap;
+
 use qc_vm::convert::float_to_int;
 use qs_nav::WeaponRange;
-use qs_sim::{Body, GameBody, Skill, UserCmd, angle_vectors};
+use qs_sim::{Body, GameBody, Skill, UserCmd};
 use qs_units::Vec3;
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
@@ -31,11 +33,33 @@ const CIRCLE: f32 = 360.0;
 const ON_TARGET: f32 = 1.0;
 /// How far inside a box the nearest point of it is that a weapon strikes at.
 const INSIDE: f32 = 2.0;
+/// How long, in seconds, a bot stays to shoot at a foe that its shots do nothing to (BOT-6.8).
+const MOST_IN_VAIN: f64 = 4.0;
+/// The least that the view's way forward counts over the ground, squared. A swimmer that looks straight
+/// down does not get on by it.
+const LEAST_LEVEL: f32 = 0.01;
+/// How near a foe is, from the middle of one to that of the other, that a blade in hand strikes: its
+/// reach of 64 (BOT-6.4) and half the width of a large foe.
+const MELEE_REACH: f32 = 96.0;
+/// How long ago a bot counts as having seen a foe that it turns to from one farther off, in seconds.
+/// Quake III's `BotFindEnemy` sets `enemysight_time` to `FloatTime() - 2` for it.
+const ALERT_TIME: f64 = 2.0;
 /// No aim error.
 const NO_ERROR: [f32; 2] = [0.0, 0.0];
 /// Hexen II's impulse that uses the health flask, `Inventory_Quick(self.impulse - 99)` of
 /// `INV_HP_BOOST` 2 (`impulse.hc`, BOT-10.5).
 const IMPULSE_FLASK: u8 = 101;
+
+/// How a bot that stays to shoot at a foe gets on (BOT-6.8).
+#[derive(Clone, Copy, Debug)]
+struct Stay {
+    /// The weapon in hand, by its bit of `weapon`.
+    weapon: f32,
+    /// The foe's health when the bot last looked.
+    health: f32,
+    /// How long the bot has stayed since that changed, in seconds.
+    in_vain: f64,
+}
 
 /// What a bot remembers of its fight between frames (BOT-3, BOT-5, BOT-6).
 #[derive(Clone, Debug)]
@@ -45,6 +69,8 @@ pub(crate) struct Fight {
     pub(crate) reserve: AmmoReserve,
     /// The foe it fights, and since when it has seen it.
     foe: Option<(usize, f64)>,
+    /// The foes, by edict, that it has stayed to shoot at.
+    stays: BTreeMap<usize, Stay>,
     /// Its aim's error, and when it was drawn.
     error: ([f32; 2], f64),
     /// When it last sent a weapon's impulse.
@@ -60,6 +86,7 @@ impl Fight {
             aim: Aim::of(skill),
             reserve: AmmoReserve::Nothing,
             foe: None,
+            stays: BTreeMap::new(),
             error: (NO_ERROR, f64::NEG_INFINITY),
             impulse_at: f64::NEG_INFINITY,
             choice: None,
@@ -74,25 +101,77 @@ impl Fight {
         }
     }
 
+    /// Whether the bot stays where it is to shoot at the foe that it fights: it sees it, its best
+    /// weapon strikes from afar, and its shots do something (BOT-6.8).
+    pub(crate) fn is_worth_a_stay(&mut self, view: &View<'_>, weapons: &Weapons) -> bool {
+        let can_shoot = weapons.can_shoot_foes(view.me, self.reserve);
+        let foe = self.foe.filter(|(foe, _)| view.seen.contains(foe));
+        let Some(foe) = foe
+            .and_then(|(foe, _)| view.body(foe))
+            .filter(|_| can_shoot)
+        else {
+            return false;
+        };
+        self.note_attack(view, foe);
+        !self.attacks_in_vain(view, foe.number)
+    }
+
+    /// Notes that the bot has attacked `foe` for a frame more.
+    fn note_attack(&mut self, view: &View<'_>, foe: &Body) {
+        let new = Stay {
+            weapon: view.me.weapon,
+            health: foe.health,
+            in_vain: 0.0,
+        };
+        let stay = self.stays.entry(foe.number).or_insert(new);
+        #[expect(
+            clippy::float_cmp,
+            reason = "spec BOT-6.8: any change of the health counts, and of the weapon (BOT-4.33)"
+        )]
+        if stay.health != foe.health || stay.weapon != new.weapon {
+            *stay = new;
+        }
+        stay.in_vain += view.frametime;
+    }
+
+    /// Whether the bot has attacked `foe` with the weapon in hand and done nothing to it (BOT-6.8,
+    /// BOT-4.33).
+    #[expect(clippy::float_cmp, reason = "the bits of `weapon` are whole numbers")]
+    pub(crate) fn attacks_in_vain(&self, view: &View<'_>, foe: usize) -> bool {
+        let stay = self.stays.get(&foe);
+        stay.is_some_and(|stay| stay.weapon == view.me.weapon && stay.in_vain > MOST_IN_VAIN)
+    }
+
+    /// Forgets the foes that it has stayed to shoot at, as each is alive again or another one.
+    pub(crate) fn forget_stays(&mut self) {
+        self.stays.clear();
+    }
+
     /// Drops the foe that it fights.
     pub(crate) const fn forget_foe(&mut self) {
         self.foe = None;
     }
 
-    /// Picks the foe to fight (BOT-3.2): the same one while the bot sees it, else the nearest that it
-    /// sees.
+    /// Picks the foe to fight (BOT-3.5): the nearest that the bot sees. One that turns to a nearer foe
+    /// is alert already, so it need not react first.
     pub(crate) fn pick_foe(&mut self, view: &View<'_>) {
-        if self.foe.is_some_and(|(foe, _)| view.seen.contains(&foe)) {
-            return;
-        }
         let me = view.me.origin;
-        self.foe = view
+        let last = self.foe.filter(|(foe, _)| view.seen.contains(foe));
+        let since = match last {
+            Some(_) => view.time - ALERT_TIME,
+            None => view.time,
+        };
+        let nearest = view
             .seen
             .iter()
             .filter_map(|&n| view.body(n))
             .map(|body| (body.number, distance(me, body.origin)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(n, _)| (n, view.time));
+            .map(|(foe, _)| foe);
+        self.foe = nearest.map(|foe| match last {
+            Some((last, seen_since)) if last == foe => (foe, seen_since),
+            Some(_) | None => (foe, since),
+        });
     }
 
     /// Where it aims, pitch and yaw, at the foe it fights (BOT-5.1): the middle of the foe's box
@@ -199,7 +278,7 @@ impl Fight {
         };
         let want = angles_to(gun, point).map(to_sent_angle);
         let [pitch, yaw] = self.turn_toward(view, want);
-        let mut cmd = with_view(walk, [pitch, yaw, 0.0]);
+        let mut cmd = with_view(view.me, walk, [pitch, yaw, 0.0]);
         let far = (point - gun).length();
         let wanted = weapons.against_thing(view.me, far);
         self.press_buttons(view, weapons, wanted, None, &mut cmd);
@@ -239,12 +318,18 @@ impl Fight {
         let mut cmd = match aim {
             Some(aim) if walk.up <= 0.0 => {
                 let [pitch, yaw] = self.turn_toward(view, aim);
-                with_view(walk, [pitch, yaw, 0.0])
+                with_view(view.me, walk, [pitch, yaw, 0.0])
             }
             Some(_) | None => walk,
         };
         let wanted = weapons.against_foes(view.me, self.reserve);
         self.press_buttons(view, weapons, wanted, aim, &mut cmd);
+        if cmd.buttons & ATTACK != 0
+            && let Some(foe) = self.melee_foe(view, weapons)
+            && distance(view.me.origin, foe.origin) <= MELEE_REACH
+        {
+            self.note_attack(view, foe);
+        }
         cmd
     }
 }
@@ -273,21 +358,19 @@ fn needs_flask(me: &Body) -> bool {
     })
 }
 
-/// `cmd` with the view at `angles`, and its speeds changed so that it still moves the player the same way.
-fn with_view(cmd: UserCmd, angles: [f32; 3]) -> UserCmd {
-    let (forward, right, _) = angle_vectors(cmd.angles);
+/// `cmd` with the view at `angles`, and its speeds changed so that it still moves the player `me` the
+/// same way (BOT-7.4).
+fn with_view(me: &Body, cmd: UserCmd, angles: [f32; 3]) -> UserCmd {
+    let (forward, right) = me.move_vectors(cmd.angles);
     let way = forward * cmd.forward + right * cmd.side + Vec3::new(0.0, 0.0, cmd.up);
-    // On the ground a view's pitch slows a player little, and the speed asked for is over what it
-    // runs at.
-    let [pitch, yaw, _] = angles;
-    let (level, right, _) = angle_vectors([0.0, yaw, 0.0]);
-    let ahead = way.dot(level);
-    let (sin, _) = pitch.to_radians().sin_cos();
+    let (forward, right) = me.move_vectors(angles);
+    let level = forward.with_z(0.0);
+    let ahead = (way.dot(level) / level.dot(level).max(LEAST_LEVEL)).round();
     UserCmd {
         angles,
         forward: ahead,
-        side: way.dot(right),
-        up: way.z() + ahead * sin,
+        side: way.dot(right).round(),
+        up: way.z() - ahead * forward.z(),
         ..cmd
     }
 }

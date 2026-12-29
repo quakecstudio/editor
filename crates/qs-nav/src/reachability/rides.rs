@@ -124,7 +124,7 @@ impl Ground<'_> {
         found: &mut Proposed,
     ) {
         self.propose_departures(rest, motion, found);
-        let tops = Landings::of(self.areas, rest.places());
+        let tops = Landings::of(rest.places());
         let mut near = Proposed::default();
         for (id, floor) in self.areas.named_floors() {
             if !floor
@@ -185,7 +185,7 @@ impl Ground<'_> {
     ) {
         let mut near = Proposed::default();
         for (from, to) in [(one, two), (two, one)] {
-            let tops = Landings::of(self.areas, to.places());
+            let tops = Landings::of(to.places());
             for (id, floor) in from.places() {
                 for edge in self
                     .areas

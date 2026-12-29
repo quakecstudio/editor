@@ -2,7 +2,7 @@
 
 //! How a player moves now (NAV-3.1), and the commands of a player that waits, stops or falls.
 //!
-//! Implements NAV-3.1, NAV-3.9 and NAV-4.11.
+//! Implements NAV-3.1, NAV-3.9, NAV-3.14, NAV-4.11 and NAV-4.26.
 
 use qc_progs::Progs;
 use qs_sim::{ClientId, CommandTimes, EdictNumber, Motion, PLAYER_FEET, QcValue, UserCmd, World};
@@ -11,6 +11,9 @@ use qs_units::Vec3;
 use crate::areas::Areas;
 use crate::motion::travel::{HOVER_SPEED, MIDDLE_TOLERANCE, RUN_COMMAND_SPEED, START_TOLERANCE};
 use crate::moving::edicts::Edicts;
+use crate::moving::scene::{Scene, points_along};
+use crate::moving::vitals::Vitals;
+use crate::reachability::steps::MAX_FALL;
 
 /// The bit of `flags` for a player on the ground.
 const FL_ONGROUND: f32 = 512.0;
@@ -31,7 +34,7 @@ const STILL_SPEED: f32 = 1.0;
 const MIN_RUN_SPEED: f32 = 100.0;
 /// A player that falls for longer than this is held up in the air by something (NAV-4.11). It then
 /// steers one way for the second of these times, and after that another way. Both are in seconds.
-const MAX_FALL_TIME: f64 = 3.0;
+pub(crate) const MAX_FALL_TIME: f64 = 3.0;
 const AIR_STEER_TIME: f64 = 4.0;
 /// How far the player turns for the next way to steer, in degrees. It goes through all eight points
 /// of the compass, and each is far from the last.
@@ -63,6 +66,8 @@ pub struct Player {
     pub motion: Motion,
     /// When the game runs the command that the player gives now (NAV-3.4).
     pub command: CommandTimes,
+    /// What keeps the player alive.
+    pub(crate) vitals: Vitals,
 }
 
 impl Player {
@@ -92,6 +97,7 @@ impl Player {
             is_swimming: edicts.float(me, "waterlevel").unwrap_or(0.0) >= WAIST_DEEP,
             motion: world.motion(),
             command: world.command_times(id).unwrap_or(EACH_FRAME),
+            vitals: Vitals::of(&edicts, me)?,
         })
     }
 
@@ -172,9 +178,41 @@ impl Player {
     pub(crate) fn stopping_position(&self) -> Vec3 {
         let (way, speed) = self.velocity.with_z(0.0).normalize();
         self.next_command_position()
-            + way
-                * (speed * speed
-                    / (2.0 * self.motion.braking(RUN_COMMAND_SPEED).max(MIN_RUN_SPEED)))
+            + way * (speed * speed / (2.0 * self.slowing(speed).max(MIN_RUN_SPEED)))
+    }
+
+    /// What the player takes off its speed over the floor in a second, when it runs against that. A
+    /// player that goes down a slope takes off less, and gravity adds to its speed (NAV-3.14).
+    fn slowing(&self, speed: f32) -> f32 {
+        let braking = self.motion.braking(RUN_COMMAND_SPEED);
+        let falls = (-self.velocity.z()).max(0.0);
+        if !self.on_ground || falls <= 0.0 {
+            return braking;
+        }
+        let along = speed.hypot(falls);
+        let (level, down) = (speed / along, falls / along);
+        level * (braking * level - self.motion.gravity * down)
+    }
+
+    /// Whether the player, when it brakes now, still slides over lava, or over a drop of more than
+    /// `most` (NAV-3.14, NAV-4.26).
+    pub(crate) fn slides_off(&self, scene: &Scene<'_>, most: f32) -> bool {
+        let slide = self.stopping_position() - self.position;
+        points_along(slide)
+            .chain([slide])
+            .any(|gone| scene.is_over_a_drop(self.position, self.position + gone, most))
+    }
+
+    /// Whether the player, when it brakes now, still slides over lava, which may be under a drop.
+    pub(crate) fn slides_into_lava(&self, scene: &Scene<'_>) -> bool {
+        self.slides_off(scene, MAX_FALL)
+    }
+
+    /// Whether the player, when it brakes now, still slides into the way of a moving entity that
+    /// would kill it (NAV-4.16).
+    pub(crate) fn slides_into_deadly_path(&self, scene: &Scene<'_>) -> bool {
+        let is_deadly = |at: Vec3| scene.is_in_deadly_path(at, self.vitals);
+        self.on_ground && is_deadly(self.stopping_position()) && !is_deadly(self.position)
     }
 
     /// Whether a player on the ground passes near `start` before its next command. A player whose

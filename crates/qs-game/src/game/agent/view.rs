@@ -449,7 +449,7 @@ fn mean(points: &[Vec3]) -> Option<Vec3> {
 }
 
 impl Game {
-    /// The foes the player sees (AGPLAY-5.5): those a bot in its place would see (BOT-3.2) that
+    /// The foes the player sees (AGPLAY-5.5): those a bot in its place would see (BOT-3.4) that
     /// the player also sees by looking round (AGPLAY-2.9), so `foes` lists none `entities` does
     /// not, and a walk ends on no foe the player cannot see.
     pub(super) fn foes_in_sight(

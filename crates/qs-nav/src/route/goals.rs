@@ -4,7 +4,7 @@
 //! (NAV-6.22). Quake III's bots avoid a goal for a while once they have chosen it
 //! (`BotAddToAvoidGoals`).
 //!
-//! Implements NAV-6.21 and NAV-6.22.
+//! Implements NAV-6.21, NAV-6.22 and NAV-6.33.
 
 use std::collections::BTreeMap;
 
@@ -57,10 +57,11 @@ impl GoalHistory {
     /// Notes that the player goes for `place` at `now`, and says whether it should. The place that
     /// it went for before is left alone from now on.
     ///
-    /// `None` is something that comes before every goal, such as a key. The player goes for the
-    /// same place as before afterwards.
+    /// `None` is something that comes before every goal, such as a key. The player chooses anew
+    /// afterwards, and may choose the same place again (NAV-6.33).
     pub(crate) fn pursue(&mut self, place: Option<PlaceId>, now: f64) -> Pursuit {
         let Some(place) = place else {
+            self.current = None;
             return Pursuit::Continue;
         };
         match self.current {
@@ -138,16 +139,15 @@ mod tests {
         assert!(!goals.avoids(there, 61.0), "something new is there");
     }
 
-    // spec NAV-6.22: a player that goes to what comes first still goes for the same place
-    // afterwards, and does not leave that alone
+    // spec NAV-6.33: a player that goes to what comes first chooses anew afterwards, and may choose
+    // the place again that it had set out for
     #[test]
-    fn what_comes_first_does_not_put_off_a_goal() {
+    fn what_comes_first_ends_a_goal_and_does_not_put_it_off() {
         let there = PlaceId::numbered(2).unwrap();
         let mut goals = GoalHistory::default();
         goals.pursue(Some(there), 1.0);
         assert_eq!(goals.pursue(None, 5.0), Pursuit::Continue);
-        assert_eq!(goals.place(), Some(there));
-        assert!(!goals.avoids(there, 6.0));
+        assert!(goals.place().is_none() && !goals.avoids(there, 6.0));
     }
 
     // spec NAV-6.22: a player goes for one place for a minute, and for two the next time

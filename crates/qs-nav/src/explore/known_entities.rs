@@ -3,7 +3,7 @@
 //! The entities that a player has seen and may use, and the items that it carries (NAV-6.3 to
 //! NAV-6.5, NAV-6.14).
 //!
-//! Implements NAV-6.3, NAV-6.5 and NAV-6.14.
+//! Implements NAV-6.3, NAV-6.5, NAV-6.14, NAV-6.27, NAV-6.28 and NAV-6.32.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,6 +11,7 @@ use qs_sim::{Body, EdictNumber};
 use qs_units::Vec3;
 
 use crate::areas::PlaceId;
+use crate::explore::Goal;
 use crate::explore::explored::SightLine;
 use crate::explore::known_entity::{Action, KnownEntity, UseState, WeaponRange};
 use crate::motion::level::Level;
@@ -22,6 +23,9 @@ use crate::reachability::Reachability;
 
 /// The player's box is inside an entity's box when its origin is within this distance to the side.
 const TOUCH_DISTANCE: f32 = 15.0;
+/// Half a player's width. An entity that stops a player is no further than this from its origin to the
+/// side.
+const HALF_WIDTH: f32 = 16.0;
 /// How far under an entity's box the origin of a player may be that strikes the entity from beside
 /// it. `W_FireAxe` reaches 64 units from 16 over the origin, and some of that goes to the side.
 const MELEE_DEPTH: f32 = 60.0;
@@ -62,6 +66,14 @@ impl KnownEntities {
             .collect()
     }
 
+    /// Whether a player with the goal `goal` wants to use `entity` now. A door that has said which key
+    /// it wants stays shut to a player without that key (NAV-6.27).
+    pub(crate) fn is_wanted(&self, entity: &KnownEntity, goal: Goal) -> bool {
+        let lacks_key =
+            entity.action == Action::Push && entity.keys & !self.items.unwrap_or(0) != 0;
+        entity.is_wanted(goal) && !lacks_key
+    }
+
     /// Whether `entity` comes before everything else that the player looks for (NAV-6.14). It does
     /// when it is a door that the player has the key of, or the key of a door that is still locked.
     pub(crate) fn has_priority(&self, entity: &KnownEntity) -> bool {
@@ -86,6 +98,12 @@ impl KnownEntities {
         entity.is_some_and(|entity| entity.is_within_reach(me.position, TOUCH_DISTANCE))
     }
 
+    /// Whether the entity `edict` may be what stops the player where it is.
+    pub(crate) fn is_against(&self, edict: EdictNumber, me: &Player) -> bool {
+        let entity = self.by_edict.get(&edict);
+        entity.is_some_and(|entity| entity.is_within_reach(me.position, HALF_WIDTH))
+    }
+
     /// Notes that the player sets out to use the entity `edict`.
     pub(crate) fn note_use_started(&mut self, edict: EdictNumber) {
         if let Some(entity) = self.by_edict.get_mut(&edict) {
@@ -100,6 +118,23 @@ impl KnownEntities {
             entity.action == Action::Enter && entity.is_within_reach(reach.end, TOUCH_DISTANCE)
         }) {
             entity.is_entered = true;
+        }
+    }
+
+    /// Has the player use each of `openers` once more. It leaves those alone that it can use only
+    /// from places it was `trapped_in`.
+    pub(crate) fn use_again(
+        &mut self,
+        openers: &BTreeSet<EdictNumber>,
+        trapped_in: &BTreeSet<PlaceId>,
+    ) {
+        for (edict, entity) in &mut self.by_edict {
+            let mut points = entity.touch_points.keys();
+            let is_in_trap =
+                !entity.touch_points.is_empty() && points.all(|place| trapped_in.contains(place));
+            if openers.contains(edict) && !is_in_trap {
+                entity.use_state = UseState::Untried;
+            }
         }
     }
 
@@ -149,13 +184,14 @@ impl KnownEntities {
 
     /// Finds the places on moving entities from which the player may use the entities that it
     /// knows. Each moving entity that the player has `seen` a place on also becomes one to stand on
-    /// (NAV-6.3).
+    /// (NAV-6.3). Says whether one that the player stood on has come to a second rest, and so has
+    /// worked (NAV-6.32).
     pub(crate) fn note_points_on_rests(
         &mut self,
         level: &Level<'_>,
         entities: &MovingEntities,
         seen: &BTreeSet<PlaceId>,
-    ) {
+    ) -> bool {
         let scene = level.scene(entities);
         for (&edict, entity) in &mut self.by_edict {
             if matches!(
@@ -183,13 +219,22 @@ impl KnownEntities {
                 } else {
                     UseState::Untried
                 },
-                has_worked: is_ridden,
+                has_worked: is_ridden && entities.has_moved_to_rest(edict),
                 ..KnownEntity::new(Action::StandOn, bounds)
             });
             if entity.action == Action::StandOn {
                 entity.touch_points.insert(place, middle);
             }
         }
+        let mut any_worked = false;
+        for (&edict, entity) in &mut self.by_edict {
+            let is_ride = entity.action == Action::StandOn && entity.use_state == UseState::Tried;
+            if is_ride && !entity.has_worked && entities.has_moved_to_rest(edict) {
+                entity.has_worked = true;
+                any_worked = true;
+            }
+        }
+        any_worked
     }
 
     /// Looks at `body`, which may be an entity to use (NAV-6.3).
@@ -231,8 +276,15 @@ impl KnownEntities {
             && entity.action == what
         {
             entity.has_moved = has_moved(entity);
+            // The player first saw the entity away from its first rest, and the entity is back there.
+            // So the player must see it there before it knows where to use it from (NAV-6.28).
+            let is_known_elsewhere = !entity.has_moved
+                && (body.abs.mins() - entity.bounds.mins()).length() > MOVED_DISTANCE;
             if what != Action::Shoot {
-                return;
+                if !is_known_elsewhere {
+                    return;
+                }
+                entity.touch_points.clear();
             }
         }
         let middle = body.abs.mins().midpoint(body.abs.maxs());
@@ -296,6 +348,28 @@ mod tests {
     use qs_units::Bounds;
 
     use super::*;
+
+    // spec NAV-6.36: a player whose level has begun again uses again what moved something, but not
+    // from where it was trapped alone
+    #[test]
+    fn a_player_uses_its_buttons_again_when_the_level_begins_again() {
+        let [pit, hall] = [0, 1].map(|n| PlaceId::numbered(n).unwrap());
+        let edict = EdictNumber::new(7);
+        let is_wanted_again = |from: &[PlaceId], openers: BTreeSet<EdictNumber>| {
+            let mut button = KnownEntity::new(Action::Shoot, Bounds::at(Vec3::ZERO));
+            (button.use_state, button.has_worked) = (UseState::Tried, true);
+            button.touch_points = from.iter().map(|&place| (place, Vec3::ZERO)).collect();
+            let mut known_entities = KnownEntities::seen([(edict, button)]);
+            known_entities.use_again(&openers, &BTreeSet::from([pit]));
+            known_entities.by_edict[&edict].use_state == UseState::Untried
+        };
+        let button = BTreeSet::from([edict]);
+        assert!(is_wanted_again(&[hall], button.clone()));
+        assert!(is_wanted_again(&[pit, hall], button.clone()));
+        assert!(is_wanted_again(&[], button.clone()), "it was shot away");
+        assert!(!is_wanted_again(&[pit], button));
+        assert!(!is_wanted_again(&[hall], BTreeSet::new()));
+    }
 
     // spec NAV-6.12: a player that has died goes for its items again, but not for one where it was
     // trapped unless that gave it a key

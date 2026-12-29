@@ -90,6 +90,7 @@ A new rule is made in three steps:
 | `moving/rests.rs` | `MovingEntities`: each entity at each rest that it was seen at |
 | `moving/ground.rs` | the world with some of the rests in it: what is under a point, what touches a box |
 | `moving/scene.rs` | `Scene`: the place of a point now, what is there now, what is in the way |
+| `moving/vitals.rs` | `Vitals`: the health and armour of the player, and whether a blow kills it |
 | `reachability.rs`, `reachability/cost.rs` | `Reachability` and its `TravelType`; what each costs in a route |
 | `reachability/steps.rs`, `reachability/leaps.rs`, `reachability/swims.rs`, `reachability/rides.rs`, `reachability/ways_back.rs` | the proposers, each of its own kinds of move |
 | `reachability/proposed.rs`, `reachability/links.rs` | the best few of the moves proposed between two places; which places lead to which |

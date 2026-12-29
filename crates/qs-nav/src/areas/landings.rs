@@ -8,8 +8,8 @@ use std::collections::HashMap;
 
 use qs_units::DVec3;
 
+use crate::areas::PlaceId;
 use crate::areas::floor::Floor;
-use crate::areas::{Areas, PlaceId};
 
 /// The side of a [`GridCell`], in units.
 const CELL_SIZE: f64 = 128.0;
@@ -63,18 +63,12 @@ pub(crate) struct Landings {
 }
 
 impl Landings {
-    /// The points of `floors` that a leap may land on. Points under water are left out, because a
-    /// player swims there and does not land.
-    pub(crate) fn of<'f>(
-        areas: &Areas,
-        floors: impl Iterator<Item = (PlaceId, &'f Floor)>,
-    ) -> Self {
+    /// The points of `floors` that a leap may land on. A leap to one under water ends where the player
+    /// begins to swim (NAV-2.9).
+    pub(crate) fn of<'f>(floors: impl Iterator<Item = (PlaceId, &'f Floor)>) -> Self {
         let mut cells: HashMap<GridCell, Vec<LandingPoint>> = HashMap::new();
         for (place, floor) in floors {
             for position in floor.landings() {
-                if areas.swims(position.to_f32()) {
-                    continue;
-                }
                 let cell = cells.entry(GridCell::at(position)).or_default();
                 cell.push(LandingPoint { place, position });
             }

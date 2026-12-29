@@ -2,17 +2,18 @@
 
 //! The game at one moment, with what a player knows of the moving entities in it (NAV-5.3).
 //!
-//! Implements NAV-5.3 to NAV-5.8.
+//! Implements NAV-4.19, NAV-4.25 and NAV-5.3 to NAV-5.8.
 
 use qc_progs::Progs;
 use qs_sim::{Body, EdictNumber, STEP_HEIGHT, World};
 use qs_units::{Bounds, DVec3, Vec3};
 
 use crate::areas::water::Harm;
-use crate::areas::{Areas, EDGE_TOLERANCE, PlaceId};
+use crate::areas::{Areas, BrushModel, EDGE_TOLERANCE, Location, PlaceId, goes_through};
 use crate::moving::edicts::Edicts;
 use crate::moving::ground::{Ground, TOUCH_ABOVE};
-use crate::moving::rests::{MovingEntities, Rest, RestHistory};
+use crate::moving::rests::{Crusher, MovingEntities, Rest, RestHistory, time_to_leave};
+use crate::moving::vitals::Vitals;
 
 /// A player explores a level in squares with sides of this many units.
 pub(crate) const EXPLORE_CELL_SIZE: f32 = 64.0;
@@ -39,6 +40,14 @@ pub(crate) enum Obstruction {
     InTheWay,
     /// The move leads on to the entity, at this place, and the entity was not there.
     Away(PlaceId),
+}
+
+/// An entity that is at rest somewhere else than at first (NAV-4.21).
+pub(crate) struct Displaced<'a> {
+    entity: EdictNumber,
+    pub(crate) bounds: Bounds,
+    shape: &'a BrushModel,
+    origin: Vec3,
 }
 
 /// The game as it is at one moment, with what a player knows of the level (NAV-5.3).
@@ -114,11 +123,132 @@ impl<'a> Scene<'a> {
     /// Whether a moving entity passes through a player at `at` on its way from one rest to another
     /// (NAV-6.18). The entity that the player stands on does not count.
     pub(crate) fn is_in_entity_path(&self, at: Vec3) -> bool {
+        self.is_in_path_of(at, |_| true, |_, _, _| true)
+    }
+
+    /// Whether a moving entity that passes through a player at `at` would kill one with `vitals`
+    /// before the player can get out of its way (NAV-4.16). id's doors hurt what is in their way by
+    /// their `dmg`.
+    pub(crate) fn is_in_deadly_path(&self, at: Vec3, vitals: Vitals) -> bool {
+        self.is_in_path_of(
+            at,
+            |rest| rest.is_deadly(vitals),
+            // Where the entity is at its rest no player is in its way. One that rises lifts the
+            // player.
+            |rest, shape, gone| {
+                let out = shape.distance_out(at - rest.origin - gone);
+                gone.z() <= 0.0 && !gone.is_zero() && !rest.leaves_time(out, gone.length())
+            },
+        ) || self.is_about_to_be_crushed(at, vitals)
+    }
+
+    /// Whether an entity that moves now is about to crush a player with `vitals` at `at`
+    /// (NAV-4.19). One that rises lifts the player, and does not count.
+    pub(crate) fn is_about_to_be_crushed(&self, at: Vec3, vitals: Vitals) -> bool {
+        self.is_in_way_of_crusher(at, vitals, |_, _| true)
+    }
+
+    /// Whether a player with `vitals` at `at` has to get out of the way of an entity that moves now, or
+    /// be crushed. Under one that comes straight down it may stay while there is time to leave
+    /// (NAV-4.30).
+    pub(crate) fn has_to_leave(&self, at: Vec3, vitals: Vitals) -> bool {
+        self.is_in_way_of_crusher(at, vitals, |crusher, gone| {
+            let edicts = self.edicts();
+            let origin = edicts.vector(crusher.entity, "origin");
+            let velocity = edicts.vector(crusher.entity, "velocity");
+            let (Some(origin), Some(velocity)) = (origin, velocity) else {
+                return true;
+            };
+            let comes_down = velocity.with_z(0.0).is_zero();
+            let shape = self.areas.model(crusher.model).filter(|_| comes_down);
+            shape.is_none_or(|shape| {
+                let out = shape.distance_out(at - origin - gone);
+                // It comes to the player somewhere between the point before and this one.
+                let clear = (gone.length() - PATH_POINT_SPACING).max(0.0);
+                clear / velocity.length() <= time_to_leave(out)
+            })
+        })
+    }
+
+    /// Whether an entity that moves now comes to a player with `vitals` at `at`, and would kill it.
+    /// `counts` is asked with the entity and how far it goes before that.
+    fn is_in_way_of_crusher(
+        &self,
+        at: Vec3,
+        vitals: Vitals,
+        counts: impl Fn(&Crusher, Vec3) -> bool,
+    ) -> bool {
+        let gone_before = |crusher: &Crusher| {
+            let way = self.edicts().remaining_way(crusher.entity)?;
+            let origin = self.edicts().vector(crusher.entity, "origin")?;
+            let shape = self.areas.model(crusher.model).filter(|_| way.z() <= 0.0)?;
+            points_along(way).find(|&gone| self.areas.is_in(shape, origin + gone, at))
+        };
+        let crushers = self.entities.crushers.iter();
+        let mut deadly = crushers.filter(|crusher| crusher.kills(vitals));
+        deadly.any(|crusher| {
+            gone_before(crusher).is_some_and(|gone| counts(crusher, gone))
+                && self
+                    .place_at(at)
+                    .and_then(|place| self.entities.entity_of(place))
+                    != Some(crusher.entity)
+        })
+    }
+
+    /// Whether an entity that moves now, and would kill a player with `vitals`, stands between `from`
+    /// and `at` (NAV-4.19).
+    pub(crate) fn is_behind_crusher(&self, from: Vec3, at: Vec3, vitals: Vitals) -> bool {
+        let crushers = self.entities.crushers.iter();
+        let mut deadly = crushers.filter(|crusher| crusher.kills(vitals));
+        // The bounds of an arch hold what is under it too, so the shape itself counts.
+        let is_struck_by = |crusher: &Crusher| {
+            let bounds = self.bounds_of(crusher.entity)?;
+            let origin = self.edicts().vector(crusher.entity, "origin")?;
+            let shape = self.areas.model(crusher.model)?;
+            let is_struck = |point| self.areas.is_in(shape, origin, point);
+            Some(goes_through(from, at, bounds) && runs_into(from, at, is_struck))
+        };
+        deadly.any(|crusher| is_struck_by(crusher) == Some(true))
+    }
+
+    /// Whether a player with `vitals` that runs straight from `from` to `to` comes into the way of a
+    /// moving entity that would kill it (NAV-4.16). One that is in such a way already may go on.
+    pub(crate) fn runs_into_deadly_path(&self, from: Vec3, to: Vec3, vitals: Vitals) -> bool {
+        let run = Bounds::between(from, to);
+        let mut rests = self.entities.rests.iter();
+        if self.entities.crushers.is_empty()
+            && !rests.any(|rest| rest.sweep.touches(run) && rest.is_deadly(vitals))
+        {
+            return false;
+        }
+        runs_into(from, to, |at| self.is_in_deadly_path(at, vitals))
+    }
+
+    /// Whether a player with `vitals` that runs straight from `from` to `to` comes before an entity
+    /// that moves now and would crush it (NAV-4.19). The entity is past in a while.
+    pub(crate) fn runs_before_crusher(&self, from: Vec3, to: Vec3, vitals: Vitals) -> bool {
+        !self.entities.crushers.is_empty()
+            && runs_into(from, to, |at| self.is_about_to_be_crushed(at, vitals))
+    }
+
+    /// Whether a moving entity for which `counts` is true comes to a player at `at`, on its way from
+    /// one rest to another. `is_hit` is asked with the rest that it comes from, its model and how far
+    /// it has gone from there.
+    fn is_in_path_of(
+        &self,
+        at: Vec3,
+        counts: impl Fn(&Rest) -> bool,
+        is_hit: impl Fn(&Rest, &BrushModel, Vec3) -> bool,
+    ) -> bool {
+        let rests = self.entities.rests.iter();
+        let counted = rests.filter(|rest| rest.sweep.holds(at) && counts(rest));
+        if counted.clone().next().is_none() {
+            return false;
+        }
         let under = self
             .place_at(at)
             .and_then(|place| self.entities.entity_of(place));
-        let rests = self.entities.rests.iter();
-        let shaped = rests
+        let shaped = counted
             .filter(|rest| Some(rest.entity) != under)
             .filter_map(|rest| Some((rest, self.areas.model(rest.model)?)));
         shaped.into_iter().any(|(rest, shape)| {
@@ -127,11 +257,9 @@ impl<'a> Scene<'a> {
                 .filter(|other| other.entity == rest.entity)
                 .map(|other| other.origin - rest.origin);
             ways.any(|way| {
-                let step = way * (PATH_POINT_SPACING / way.length().max(PATH_POINT_SPACING));
-                std::iter::successors(Some(Vec3::ZERO), |&gone| Some(gone + step))
-                    .take_while(|gone| gone.length() <= way.length())
-                    .take(MAX_PATH_POINTS)
-                    .any(|gone| self.areas.is_in(shape, rest.origin + gone, at))
+                points_along(way)
+                    .find(|&gone| self.areas.is_in(shape, rest.origin + gone, at))
+                    .is_some_and(|gone| is_hit(rest, shape, gone))
             })
         })
     }
@@ -247,17 +375,38 @@ impl<'a> Scene<'a> {
         ))
     }
 
-    /// The boxes of the entities that are at rest somewhere else than at first, as stairs that have
-    /// risen (NAV-4.2).
-    pub(crate) fn displaced_bounds(&self) -> Vec<Bounds> {
+    /// The entities that are at rest somewhere else than at first, as stairs that have risen
+    /// (NAV-4.21, NAV-4.25).
+    pub(crate) fn displaced_entities(&self) -> Vec<Displaced<'a>> {
         let rests = self.entities.rests.iter();
         rests
             .filter(|rest| {
                 let is_first_rest = self.entities.initial_origin(rest.entity) == Some(rest.origin);
                 !is_first_rest && rest.is_occupied(self.edicts())
             })
-            .filter_map(|rest| self.bounds_of(rest.entity))
+            .filter_map(|rest| {
+                Some(Displaced {
+                    entity: rest.entity,
+                    bounds: self.bounds_of(rest.entity)?,
+                    shape: self.areas.model(rest.model)?,
+                    origin: rest.origin,
+                })
+            })
             .collect()
+    }
+
+    /// Whether a player that ends a move at `end` would be inside one of the entities `displaced`
+    /// (NAV-4.25). One that is about to move by itself does not count, as a gate that
+    /// opens again.
+    pub(crate) fn ends_inside(&self, end: Location, displaced: &[Displaced<'_>]) -> bool {
+        // A player's origin is at most this far from what its box is in.
+        let most = Vec3::splat(CONTACT_ABOVE);
+        displaced.iter().any(|there| {
+            there.bounds.grown(most).holds(end.point)
+                && self.areas.is_in(there.shape, there.origin, end.point)
+                && self.entities.entity_of(end.place) != Some(there.entity)
+                && !self.edicts().is_active(there.entity)
+        })
     }
 
     /// The entities that move now.
@@ -266,20 +415,33 @@ impl<'a> Scene<'a> {
         entities.filter(|&n| self.edicts().is_moving(n))
     }
 
+    /// Where each entity is now.
+    pub(crate) fn origins(&self) -> impl Iterator<Item = (EdictNumber, Vec3)> {
+        let entities = self.entities.edicts.iter().copied();
+        entities.filter_map(|n| Some((n, self.edicts().vector(n, "origin")?)))
+    }
+
     /// Whether what stops a player at `at` will go away without help (NAV-4.14). It will when an
     /// entity moves near there, or when someone else who is alive is close by.
     pub(crate) fn is_temporary_obstruction(&self, at: Vec3) -> bool {
+        self.has_motion_near(at) || self.has_someone_near(at, None)
+    }
+
+    /// Whether someone who is alive stands in the way close by `at`, other than the edict `except` and
+    /// one that is right there (NAV-4.14, NAV-4.22).
+    pub(crate) fn has_someone_near(&self, at: Vec3, except: Option<EdictNumber>) -> bool {
         let is_someone = |body: &Body| {
             let nearest = at.max(body.abs.mins()).min(body.abs.maxs());
             let away = nearest - at;
             let [x, y, _] = away.get().map(f32::abs);
             body.is_alive_in_the_way()
+                && except.is_none_or(|edict| body.number != edict.index())
                 && body.origin != at
                 && x < ACTOR_DISTANCE
                 && y < ACTOR_DISTANCE
                 && away.length() < NEARBY_DISTANCE
         };
-        self.has_motion_near(at) || self.world.bodies(self.progs).iter().any(is_someone)
+        self.world.bodies(self.progs).iter().any(is_someone)
     }
 
     /// Whether an entity moves so near to `at` that it may be about to let a player by (NAV-5.6).
@@ -323,4 +485,21 @@ impl<'a> Scene<'a> {
             .chain(self.areas.points_over(place, EXPLORE_CELL_SIZE))
             .collect()
     }
+}
+
+/// Points along `way` from its start, [`PATH_POINT_SPACING`] apart. A `way` of 0 has one point.
+pub(crate) fn points_along(way: Vec3) -> impl Iterator<Item = Vec3> {
+    let step = way * (PATH_POINT_SPACING / way.length().max(PATH_POINT_SPACING));
+    std::iter::successors(Some(Vec3::ZERO), move |&gone| {
+        (!step.is_zero()).then(|| gone + step)
+    })
+    .take_while(move |gone| gone.length() <= way.length())
+    .take(MAX_PATH_POINTS)
+}
+
+/// Whether a player that runs straight from `from` to `to` comes to a point for which `is_deadly` is
+/// true. One that is at such a point already may go on.
+fn runs_into(from: Vec3, to: Vec3, is_deadly: impl Fn(Vec3) -> bool) -> bool {
+    let mut points = points_along(to - from).map(|gone| from + gone).chain([to]);
+    !is_deadly(from) && points.any(is_deadly)
 }

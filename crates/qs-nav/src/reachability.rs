@@ -15,14 +15,15 @@ pub(crate) mod level_map;
 pub(crate) mod links;
 pub(crate) mod proposed;
 mod rides;
-mod steps;
+mod shared_edges;
+pub(crate) mod steps;
 mod swims;
 mod ways_back;
 
 use qs_sim::STEP_HEIGHT;
 use qs_units::{Bounds, Vec3};
 
-use crate::areas::{Location, PlaceId};
+use crate::areas::{Location, PlaceId, goes_through};
 
 /// How high a ledge a player can jump onto. `JUMP_SPEED` under id's gravity rises 45.6, and the
 /// game's frames take a little off that.
@@ -121,21 +122,6 @@ impl Reachability {
         if !matches!(self.travel_type, TravelType::Walk | TravelType::Swim) {
             return false;
         }
-        let low = (bounds.mins() - self.start).get();
-        let high = (bounds.maxs() - self.start).get();
-        let way = (self.end - self.start).get();
-        // The part of the way, from 0 to 1, that is between the sides of `bounds`.
-        let mut part = [0.0_f32, 1.0];
-        for ((low, high), way) in low.into_iter().zip(high).zip(way) {
-            if way.abs() < f32::EPSILON {
-                if low >= 0.0 || high <= 0.0 {
-                    return false;
-                }
-                continue;
-            }
-            let [one, other] = [low / way, high / way];
-            part = [part[0].max(one.min(other)), part[1].min(one.max(other))];
-        }
-        part[0] < part[1]
+        goes_through(self.start, self.end, bounds)
     }
 }

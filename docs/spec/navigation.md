@@ -95,6 +95,29 @@ first.
   (NAV-2.4), and a player that runs at the edge jumps before it (NAV-3.4). For a player that stands in
   lava already it is a floor like any other. The red armour of id's
   `e3m6` lies on an island in lava 16 deep, and leaps are the way off it.
+- **NAV-2.8** A leap is proposed only where the player has room to run fast enough for it. The run
+  starts 40, 24, 10 or 3 units back from the edge, the first of these where the player stands on the
+  floor. From rest it gains `sv_accelerate * sv_maxspeed` units a second in each second, up to
+  `sv_maxspeed`. This rule is ours. Quake III's `AAS_Reachability_Jump` starts its jump at the speed
+  that the jump needs.
+- **NAV-2.9** A leap that enters water ends where the player first swims, not on the floor under the
+  water. No leap is proposed into slime or lava. Quake III's `AAS_Reachability_Jump` stops its
+  prediction at `SE_ENTERWATER` too, and refuses one that enters the others: "don't enter slime or
+  lava and don't fall from too high".
+- **NAV-2.10** A leap is proposed only when the player gets across though it leaves the ground a frame of
+  a 72nd of a second before the edge (NAV-3.4). At 320 units a second that is up to 4.4 units of its
+  way. In id's `e3m7` a leap over lava had 2 units to spare, and the player fell short.
+- **NAV-2.11** Two floors share a part of an edge when all of these hold:
+  - an edge of the one runs along an edge of the other, from the other side;
+  - they do so for 1 unit or more;
+  - the floors are at most a step apart in height there.
+
+  When no walk is proposed from the one to the other, or back, one is proposed each way over the middle
+  of each such part. The points of NAV-2.2 may all lie beside a short part. Quake III's
+  `AAS_Reachability_EqualFloorHeight` (`code/botlib/be_aas_reach.c`) looks for areas that "`have ground
+  faces with a common edge`", and its walk goes over the middle of that edge. A gate of id's `e2m7`
+  stands where two floors share 40 units of edges 88 long. A player that ran at the gate had no move
+  back.
 
 ## NAV-3 Moves made
 
@@ -162,8 +185,12 @@ first.
   goes to the side it does not brake, though that may take it away from where it is to go. When it is
   to go somewhere else that lies ahead too, as to another player who walks on, it goes on round the
   thing. When that lies behind it, it begins with none of this.
-- **NAV-3.11** A player that goes to a side (NAV-3.10) keeps off drops there. A side has a drop when
-  the player, 8 units past where it would come to a stop, is over lava or over a drop of more than 36.
+- **NAV-3.11** **Withdrawn** 2026-12-29: a drop counted from 36 units on, so a player went off a ledge
+  28 above a slope into lava. Replaced by NAV-3.12.
+- **NAV-3.12** A player that goes to a side (NAV-3.10) keeps off drops there. A side has a drop when
+  the player, 8 units past where it would come to a stop, is over lava or more than a step below, 18
+  units. Off such a drop it could not run back to its move (NAV-4.18). A walkway of id's `e4m5` is 28
+  units above a steep slope, which goes down into lava.
   The player then goes to the other side for 20 frames. It runs straight on instead when either of
   these holds:
   - The other side has a drop too.
@@ -173,6 +200,44 @@ first.
   Quake III's bots keep off drops too. "don't enter slime or lava and don't fall from too
   high" is a comment of `BotWalkInDirection` (`code/botlib/be_ai_move.c`), and `BotAIBlocked`
   (`code/game/ai_dmq3.c`) then tries the other side.
+- **NAV-3.13** A trial fails when the player comes into lava or slime that the move is not meant to go
+  through. The move is meant to when one of its ends is in such a liquid, or when the player is in it as
+  the trial begins. Slime at an end does not allow lava. A player that rises faster than 10 units a
+  second may graze the liquid. Without this rule a trial of a leap that fell short ran on over the
+  bottom of a shallow pool of lava, got out on the far side, and said that the move works. In the game
+  the player died there, in id's `e4m5`.
+
+  Quake III's bots do the same: `AAS_PredictClientMovement` (`code/botlib/be_aas_move.c`) looks
+  "`//check for a liquid at the feet of the bot`" "`if (frame_test_vel[2] <= 10)`", and ends the
+  prediction for `SE_ENTERLAVA` and `SE_ENTERSLIME`.
+
+- **NAV-3.14** A move is not made yet when the player has come to the floor that it goes to, but would
+  slide on into lava even if it ran against its speed. The player then brakes. The move is made once the
+  player can stop before the lava. In a trial the player may come into the lava first, and the trial has
+  then failed (NAV-3.13). On a slope the player brakes less, and gravity pulls it down: the plane of the
+  slope takes its share from both, as `ClipVelocity` does (`WinQuake/sv_phys.c`).
+
+  A steep slope throws back a player that falls on it. The foot of one in id's `e4m5` is over lava. A
+  player that fell on it at 241 units a second slid off it at 110, and the trial of that leap had said
+  that it works.
+
+- **NAV-3.15** A player on its way to the start of its move brakes when both of these hold:
+  - It would slide into lava even if it ran against its speed, as in NAV-3.14.
+  - It slides more than 60 units a second to a side of the line of the move, or back. A player that runs
+    along that line needs its speed for the move.
+
+  The start of a leap in id's `e4m5` is 8 units from the side of a walkway over lava. A player that ran
+  there at full speed went over the side. In the trial it came down on the walkway's rim and got back on.
+  In the game, two hundredths of a second later, it fell into the lava.
+
+- **NAV-3.16** A player that is about to leap does not when all of these hold:
+  - At the speed that it has it would come down more than 32 units short of the move's end.
+  - It would come down there in lava, or on no floor that it can fall to (NAV-2.7).
+  - It can still stop before it slides into lava.
+
+  It stops, goes back to the start of the leap and runs again. In id's `e3m7` a foe stood on the start
+  of a leap. The player leapt from beside the foe at 173 units a second, which is half its speed, and fell
+  into the lava.
 
 ## NAV-4 The way from one floor to another
 
@@ -185,13 +250,8 @@ first.
   it or ended the level. So the trial has in it what a door or a lift does at
   that moment, and no move is tried that no one is about to make. In the air it waits to land. On the
   floor of the place it goes to it runs straight there, and has arrived within 24 units.
-- **NAV-4.2** The route is the quickest over the moves proposed, tried or not. Running from where the
-  player comes to a floor to where the next move starts counts, and so does running from there to the
-  point that the player goes to on the last floor, as it does for Quake III's `AAS_AreaTravelTime`. A
-  move takes the time to run its length at 320 units a second, and besides 0.02 seconds for a walk or a
-  fall, 0.3 for a jump and 0.9 for a leap, as each is more likely to fail. A run that a thing stands
-  across costs 3 seconds more while that thing stands elsewhere than it did first. So once the stairs of
-  id's `e2m6` have risen the player goes round to their foot, and not through the pit that they fill.
+- **NAV-4.2** **Withdrawn** 2026-12-29: a leap cost 0.9 seconds and a jump 0.3 besides its length, so a
+  player leapt over lava with a bridge beside it; replaced by NAV-4.21.
 - **NAV-4.3** A move whose trial fails, or that takes the player a second longer than its trial, is kept
   out of its routes for 6 seconds, and for 12 when it fails again. When it fails a third time the player
   gives it up, as what is in the way, a shut door or a stair that has risen, does not go by itself. Once
@@ -298,6 +358,214 @@ first.
   from then on does it fail as one that the player has never made. It may have been made by chance: in
   the lava of id's `e1m7` a player that no jump takes out of the pool is thrown out of it by what the
   boss throws.
+- **NAV-4.15** A player may stop where it stands, to fight there (BOT-6.8). It drops the move that it
+  was making, and the move has not failed. It runs against the way that it still slides, as in NAV-4.4,
+  so that it does not slide off a ledge. It does not stop in any of these cases:
+  - in the air, or on a moving thing;
+  - where it swims;
+  - in lava or slime, however shallow;
+  - while it uses something.
+- **NAV-4.26** Nor does a player stop to fight (NAV-4.15) when it would slide over an edge as it brakes.
+  Such an edge has lava past it, or a drop of more than two steps, 36 units. The player goes on with its
+  move, and fights on the way. In id's `e4m5` a player saw a foe 4 units before it was to leap over lava.
+  It stopped, and slid into the lava.
+- **NAV-4.16** No route goes into the way of a moving thing that would kill the player there. That
+  holds for where a move ends, for the run to its start and for a run over one floor. A thing that the
+  player can only use by such a run counts as tried (NAV-6.5). A player that would slide into such a
+  way brakes in time. The way
+  of a thing is all that it passes through between the rests that the player knows of (NAV-6.18). The
+  thing would kill the player when its `dmg` is as much as the player lives through with the health and
+  the armour that it has: `T_Damage` (`combat.qc`) has "`save = ceil(targ.armortype*damage);`", at most
+  `armorvalue`, and "`take = ceil(damage-save);`", and `door_blocked` (`doors.qc`) calls it with
+  "`self.dmg`". It counts only when it would come to the player before the player is out from under it.
+  The player takes 0.5 seconds to turn round and then goes 200 units a second to the nearest side, and
+  the thing comes at its `speed`. A thing that has no `speed` always counts. One that rises lifts the
+  player, and never does. Two things are allowed:
+  - to stand on such a thing, as on top of a crusher that has come down;
+  - to go on from such a place, and to go into one when a player would go through lava (NAV-4.7).
+
+  The crusher of id's `e4m2` comes down on whoever steps on the plate before it, 0.12 seconds later,
+  with a `dmg` of 100. No player gets past under it in that time. It rests for two seconds, and the way
+  is over it then. The bridge of id's `e2m2` has a `dmg` of 100 too. It takes 4 seconds to come down on
+  a player that swims under it, and the only way out of the water is there.
+- **NAV-4.17** A player that looks about goes into slime only when nothing is left that it can come to
+  dry. It goes to the first of these that it knows a way to:
+  1. its goal, by a way that keeps out of slime, or else through slime;
+  2. what has priority (NAV-6.14), by such a way, or else through slime;
+  3. what is new, or a place that it has seen and not been to (NAV-6.2), by a way that keeps out of
+     slime;
+  4. all that NAV-6.2 lists, by ways through slime too, at the cost of NAV-4.7.
+
+  In id's `e4m5` a pool of slime 16 units deep lies before the door of the silver key. A player that
+  went into slime last of all had the key, and later knew the exit, and went to all the rest of the level
+  first, for 13 minutes. Two rules go with this:
+  - A player that is in slime already may go on through it.
+  - A player that was sent to a place goes through slime for that place alone. One that only explores
+    does not go into slime.
+
+  Quake III's bots keep out of slime in the same way, unless they are in it: its AI nodes
+  (`code/game/ai_dmnet.c`) set "`bs->tfl = TFL_DEFAULT;`", and then "`if (BotInLavaOrSlime(bs)) bs->tfl
+  |= TFL_LAVA|TFL_SLIME;`".
+- **NAV-4.24** A player in slime or in lava gets out before it looks about. While it is in there it goes
+  only to these, in order:
+  1. its goal, and then what comes first (NAV-6.14);
+  2. what it looks for that is dry, or the place that it went in for;
+  3. the nearest place that is dry.
+
+  It waits in slime for a ride only when it knows no other way for any of these.
+
+  In the pool of id's `e1m6` a player that went on from one place in the slime to the next died there.
+  A platform of id's `e2m4` goes down into a moat of slime and is away for half a minute.
+- **NAV-4.27** A player in slime or in lava may know no way out, when every way to a dry place has
+  failed. Then it goes to the nearest place there that it has not seen, as the way out may be in sight
+  from there. In the pool of id's `e2m5` a player tried the same walls again and again until it died. A
+  lift further on leads out.
+- **NAV-4.28** A player on dry ground waits before it goes into slime or lava only to look about, while
+  a thing that set off in the last 10 seconds may open a dry way. A thing that goes to and fro by itself
+  does not count, as in NAV-6.25. The player waits where the move into the liquid begins. In id's `e2m5`
+  the steps over a pool of slime come out one after another as a player comes near. A player went into
+  the slime before the fourth was out, and died there.
+- **NAV-4.29** The time for a move (NAV-4.3) may be over when either of these holds:
+  - The player is in the air.
+  - It would slide into lava even if it ran against its speed, as in NAV-3.14.
+
+  The player then goes on with the move for up to 3 seconds more. A player that braked in the middle of
+  a leap in id's `e3m7` fell into the lava.
+
+  Quake III's bots look at the time for a move, `reachability_time`, only with one of these flags:
+  "`(MFL_ONGROUND|MFL_SWIMMING|MFL_AGAINSTLADDER)`". In the air they go on with `BotFinishTravel_Jump` or
+  its like (`BotMoveToGoal`, `code/botlib/be_ai_move.c`).
+- **NAV-4.25** No route makes a move that ends inside a thing which has come to rest away from its first
+  rest. There are two exceptions:
+  - The move is to a place on that thing.
+  - The thing moves again by itself, which is when its `nextthink` is above 0. A gate of id's `e1m3`
+    shuts a player in and opens after 20 seconds. The player waits for that (NAV-6.25).
+
+  The steps of id's `e1m6` sink into a pit and become
+  stairs. They then stand on most of the pit's floor, and the way on is over the part that is left. A
+  player that leapt at the rest of that floor failed each time, and so gave up the whole floor
+  (NAV-6.26).
+- **NAV-4.18** A player runs over a floor to the start of its move. The move has failed as in NAV-4.3
+  when both of these hold, as when the player was pushed off a ledge:
+  - The player stands or swims at another place than the one that the move starts from.
+  - The start is more than a step, 18 units, above the player. So the player cannot run there.
+
+  The player then chooses anew from where it is. A player in the air, or on a thing that carries it, goes
+  on with its move. So does one that only runs over another floor on its way. The way out of id's `e1m7`
+  begins behind a door that has sunk into the floor, and the top of that door is a step.
+
+  Quake III's bots drop a move then too: `BotMoveToGoal` (`code/botlib/be_ai_move.c`) asks for a new one
+  when "`ms->lastareanum != ms->areanum`". It does so for any other area, and does not count the move as
+  failed.
+- **NAV-4.19** While a thing moves, its way is also all that it has left to go. `SUB_CalcMove`
+  (`subs.qc`) has "`self.nextthink = self.ltime + traveltime;`", so that is its `velocity` for the time
+  from its `ltime` to its `nextthink`. A player keeps out of that way as in NAV-4.16 when one of these
+  is true, whatever rests it knows of:
+  - the thing would kill it by one blow, as in NAV-4.16;
+  - the thing has a `dmg` and a `wait` below 0. It never turns back: `door_blocked` (`doors.qc`) says
+    "`so let it just squash the object to death real fast`";
+  - the thing has a `dmg` and its `classname` is `train` or `func_train`. id's `func_train` (`plats.qc`)
+    names itself "`train`", and in some mods it keeps its name. It never turns back either: all that
+    `train_blocked` does, twice a second, is "`T_Damage (other, self, self, self.dmg);`". In id's `e3m3` a
+    train with a `dmg` of 30 goes up and down over a button without a stop. There is a hollow in its
+    underside that comes down round the player's head and holds the player fast.
+
+  Unlike in NAV-4.16, it does not go into such a way even when it would go through lava (NAV-4.7). The
+  thing is past in a while, and the player waits for that (NAV-6.18, NAV-6.25).
+
+  A player that comes to such a way stops before it until the thing is past. So does one that runs over a
+  floor to something that it uses, which does not count as tried then. The doors before the exit of id's
+  `e4m5` have a `wait` of -1 and open as the player comes. A player that took the exit for tried went to
+  all the rest of the level first.
+
+  A player that is in such a way when the thing sets off first goes to the nearest place out of it. NAV-4.30
+  says when.
+  That is the place nearest to where the player would run on to in the 0.5 seconds that turning round
+  takes (NAV-4.16), as far as that is still in the way. So a player that has nearly run through does
+  not turn back. Behind a gate of id's `e2m7` a block with a `dmg` of 1000 goes up and down without a
+  stop, 224 units in 0.9 seconds.
+
+  A place that the thing stands before is not out of its way: the player would run into the thing to get
+  there. The crusher of id's `e1m6` is a `func_train` that fills a corridor and goes from one end to the
+  other. The nearest place out of its way may be the end that it comes from. The shape of the thing
+  counts for this and not the box round it. The box round the bridge of id's `e2m2` holds a player that swims
+  under the bridge, and no place at all would be out of its way.
+
+  A thing that rises lifts the player, and is not kept away from by this rule. The bridge of id's `e2m2`
+  sinks at 10 units a second on a player that swims under it, and takes 9 seconds to come down.
+- **NAV-4.20** A dead end is a place that only lava leads on from, with no way back that the player knows
+  (NAV-4.12). Up to 32 such places that lead to each other are one dead end. A player does not go to one
+  only to look about, as in NAV-6.2, items 3, 4 and 6, until it has used each thing again for two
+  minutes and learnt nothing (NAV-6.7). A move that is kept out of its routes may come back in that
+  time, or a lift may come down. It goes there at once for any of these:
+  - its goal;
+  - a door or a key that comes first (NAV-6.14);
+  - a thing that it can use from there.
+
+  To a player that is in lava already no place is a dead end.
+
+  The top of a thing that the player has raised (NAV-6.14) may be a dead end too. It then waits as the
+  others do. An electrode of id's `e1m7` that has come down is one: a player that leaps on it can only
+  burn.
+
+  id's `e3m7` has a pool of lava with low ledges in it. The way on is a teleporter on a higher ledge. A
+  player that leaps down to a low one can only burn.
+- **NAV-4.22** A move that someone who is alive stopped (NAV-4.14, the second case) comes back into the
+  player's routes once nobody stands there any more, before its time is over. It then counts as a move
+  that has not failed. A move that is given up stays out (NAV-4.3). In id's `e3m7` one doorway leads on,
+  and zombies that follow the player stand in it in turn.
+- **NAV-4.23** A thing that nothing can set off again does not count for NAV-4.16, so the player goes
+  through its way. That holds when all of these are true:
+  - the thing rests, and its `nextthink` is 0;
+  - it has a `targetname`, which no edict in the game has as its `target`;
+  - its `health` and its `items` are 0, so that no shot and no key sets it off;
+  - no other edict has it as its `owner` or its `enemy`, and its own `owner` is itself or nobody. id's
+    doors are linked by these fields, and `spawn_field` (`doors.qc`) makes the door the `owner` of the
+    field round it.
+
+  `SUB_UseTargets` (`subs.qc`) says of what a trigger sets off: "`Search for (string)targetname in all
+  entities that match (string)self.target and call their .use function`". A `trigger_once` is gone once
+  it has fired: `multi_trigger` (`triggers.qc`) has "`self.think = SUB_Remove;`". The player learns of
+  the way of a thing only as it moves, so it still takes a trap that has not sprung for a wall. In id's
+  `e1m3` spiked bars shut the door of a room for 20 seconds, once. The way to the door of the gold key
+  leads through that room.
+- **NAV-4.21** The route is the quickest over the moves proposed, tried or not. Two runs count besides the
+  moves, as they do for Quake III's `AAS_AreaTravelTime`:
+  - the run from where the player comes to a floor to where the next move starts;
+  - the run over the last floor to the point that the player goes to.
+
+  A move takes the time to run its length at 320 units a second, and more by its kind:
+
+  | Move | Seconds more | Quake III's setting |
+  | --- | --- | --- |
+  | a walk, a stroke | 0.02 | |
+  | a walk off a ledge | 0.7 | `rs_startwalkoffledge` |
+  | a jump up a step | 1 | `rs_barrierjump` |
+  | a leap | 3 | `rs_startjump` |
+  | a jump out of water | 0.3 | not `rs_waterjump`, 4 seconds |
+
+  Quake III's settings are in hundredths of a second (`AAS_InitSettings`, `code/botlib/be_aas_move.c`).
+  A jump out of water costs less here. At 4 seconds a player that explores a pool would swim to all of it
+  before it tries the far shore (NAV-6.6).
+
+  So a player walks over a bridge beside a pit, and leaps over the pit only when the way round is long.
+  The leap over the lava of id's `e3m7` is 302 units long and fails about as often as not, and there is
+  a walk beside it.
+
+  A run that a thing stands across costs 3 seconds more while that thing stands elsewhere than it did
+  first. So once the stairs of id's `e2m6` have risen the player goes round to their foot, and not through
+  the pit that they fill.
+- **NAV-4.30** A player under a thing that comes straight down leaves only when it has to, as in NAV-4.16.
+  The player takes 0.5 seconds to turn round and then goes 200 units a second to the nearest side. While
+  the thing takes longer than that to come to the player, the player goes on with what it does. It takes
+  no move to another place under the thing (NAV-4.19). The place where the thing meets the player is
+  found to 16 units, and the player counts with the sooner end.
+
+  From a thing that comes from the side a player goes away at once, because the nearest side of the thing
+  says nothing about the way out of its path.
+
+  A bar shuts the player in a room of id's `e1m3`, and the ceiling comes down 444 units at 35 units a
+  second. The player has 12 seconds to shoot the button that lets it out.
 
 ## NAV-5 Things that move
 
@@ -352,6 +620,15 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   by a block over the player's head. The game leaves the thing its velocity, so it looks as if it moves.
   When it has been at one point for 2 seconds, the player gets off it as in NAV-5.8. When it has been
   there for 20 seconds, the player has no way on from there.
+- **NAV-5.15** A player on a thing that has been at one point for 0.1 seconds, as in NAV-5.9, jumps.
+  It does so also on a thing that has carried it off again (NAV-5.8). While the player is in the air
+  the time goes on that the thing has been at one point.
+
+  The player itself may be what the thing is stuck on. On a slow lift that goes down for long, each
+  frame rounds the height of the player and that of the lift on its own. So the player sinks into the
+  lift by less than a thousandth of a unit, `SV_PushMove` (`WinQuake/sv_phys.c`) finds it in solid, and
+  the lift stops and hurts it in each frame. The lift of id's `e2m6` does so to a player that stands
+  still on it for 16 seconds.
 - **NAV-5.10** At a rest a thing may be where no player stands on it. Two examples:
   - the lifts of id's `e2m6`, which rest under water;
   - the lift of id's `e4m1`, which comes up out of the floor of a pool.
@@ -375,6 +652,10 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   where the floor goes on there. At the edge it may touch what sends the thing off, and so hold it
   away. When the thing is on its way down to that rest already, the player does not wait: it drops
   after the thing and stands in its middle.
+- **NAV-5.16** A lift may pick up a player that swims over it (NAV-5.10). What the player tried as it
+  swam then no longer holds, and the player rides. In the pool of slime of id's `e2m5` a player swam on
+  to the lift that leads out. Its next move, tried before the lift set off, took it back off into the
+  slime.
 - **NAV-5.14** A thing may set off under a player that has come to it, as a button sinks that is
   stood on. While it is no more than a step, 18, from its rest and on its way out, the player that
   it carries is still at the place there.
@@ -391,11 +672,11 @@ What each statement is about:
 | --- | --- |
 | What a player knows | NAV-6.1, NAV-6.12 |
 | What it is sent to | NAV-6.8, NAV-6.9, NAV-6.11, NAV-6.19 |
-| What it goes to next, and in which order | NAV-6.2, NAV-6.6, NAV-6.14, NAV-6.15, NAV-6.21, NAV-6.22, NAV-6.23 |
-| The things that it uses, and how | NAV-6.3, NAV-6.4, NAV-6.20 |
+| What it goes to next, and in which order | NAV-6.2, NAV-6.6, NAV-6.14, NAV-6.15, NAV-6.21, NAV-6.22, NAV-6.26, NAV-6.29, NAV-6.31, NAV-6.33, NAV-6.35 |
+| The things that it uses, and how | NAV-6.3, NAV-6.4, NAV-6.20, NAV-6.27, NAV-6.28, NAV-6.30 |
 | What sends it elsewhere | NAV-6.10, NAV-6.16 |
-| What moved what | NAV-6.13, NAV-6.17 |
-| When it tries again, waits or gives up | NAV-6.5, NAV-6.7, NAV-6.18 |
+| What moved what | NAV-6.13, NAV-6.17, NAV-6.36 |
+| When it tries again, waits or gives up | NAV-6.5, NAV-6.7, NAV-6.18, NAV-6.25, NAV-6.32, NAV-6.37 |
 
 ### Behaviour
 
@@ -511,7 +792,7 @@ What each statement is about:
 - **NAV-6.9** A player that has several points to choose from asks how long the way to each is. It first
   looks about, so that one that has just come into a level knows where it stands. A way's
   length is what the player runs, at 320 units a second, in the time that its moves are taken to take
-  (NAV-4.2). A point that it knows no way to has none.
+  (NAV-4.21). A point that it knows no way to has none.
 - **NAV-6.10** A player that comes to a `trigger_teleport` or a `trigger_push` that it knows tries going
   into it in a copy of the game. When it hangs over the floor by up to 40 units more than the player's
   height, the player jumps up into it. Once over its top the player lets itself be sent. When the player
@@ -611,6 +892,13 @@ What each statement is about:
      floor, whatever its goal is.
   2. A player on its way to a point stands still while a move is only kept out of its routes for a
      time (NAV-4.3), and for 10 seconds after a thing set off, as a lift comes back by itself.
+- **NAV-6.25** A player that looks for the way out or for all there is waits as in NAV-6.18, item 2,
+  once it has also used each thing again (NAV-6.7). It does not wait for a thing that went off twice
+  within 10 seconds, as that goes to and fro by itself. Its moves are in the routes already, or are kept
+  out for a time. Else a lift that goes round would keep a player in a pit from ever saying that it has
+  no way out. Quake III's bots do not give up on a thing that is
+  on its way either: "`this isn't a failure... just wait till the elevator comes down`"
+  (`BotTravel_Elevator`, `code/botlib/be_ai_move.c`).
 - **NAV-6.19** A point that a player is to go to is at a place of the world, or at one of any rest
   of a thing that the player has seen, though the thing is away. It is no place when no player fits
   there.
@@ -628,18 +916,84 @@ What each statement is about:
   before. A thing that can be used from several places is left alone while any one of them is. Else the
   player would go for those places in turn and for nothing else. The player goes to such a place all the
   same when nothing else is left to do, or once it has seen something new to use there.
-- **NAV-6.23** A player that begins again leaves the places that it was trapped in for last. These are
-  the places that it could still go to when it had no way on (NAV-6.12). A move into one of them from
-  outside costs 60 seconds more. A key that lies there does not come before all else (NAV-6.14).
+- **NAV-6.23** **Withdrawn** 2026-12-29: a player that did what comes first still went to the place that it
+  had set out for. Replaced by NAV-6.33 and NAV-6.35.
+- **NAV-6.24** A `trigger_teleport` or a `trigger_push` that sent the player nowhere is tried again
+  once something has moved and gives a new place to enter it from. The player tries it only from the
+  new places. The first air tube of id's `e3m5` has a lid over it, and a player that comes to it
+  before the lid opens goes nowhere. This rule is ours. A Quake III bot has its moves from a file that
+  is worked out before the level is played.
+- **NAV-6.26** A place is put off when three moves to it have failed since the player was last there
+  (NAV-4.3). The player does not go there only to look about, as in NAV-6.2, items 3, 4 and 6, while
+  anything else on that list is left. It goes there as before when a thing that was in the way sets off
+  (NAV-4.3), and when it comes there by another way. In id's `e3m7` a floor under a lift's rim took up
+  400 seconds.
+- **NAV-6.27** A player leaves alone a door that has said which key it wants (NAV-6.14) for as long as it
+  does not have that key. This holds against NAV-6.5 and NAV-6.7 too. The door cannot open for it.
+- **NAV-6.28** A player may have seen a thing for the first time when that was away from its first rest,
+  as a door that stood open. When the player begins the level again, the thing is back at its first rest.
+  The player then learns anew, once it sees the thing, from where it can use it. What it knows of what
+  the thing did stays.
+- **NAV-6.29** A player that goes through lava because nothing else is left (NAV-4.7) may die there. So it
+  first notes the places that it can still go to, as one that has no way on does (NAV-6.12), and leaves
+  those for last when it begins again (NAV-6.35). It does not note them when it is in lava already.
+- **NAV-6.30** A player may run at a door or a button for its whole time (NAV-6.4) and never come against
+  it. Such a run does not count as a use. The player leaves out the point that it ran from, and uses the
+  thing from another. When it has left out every point it knows them all again, and the run counts. A
+  button of id's `e1m1` is under a ledge: a player that runs at it from there goes over its top.
+- **NAV-6.31** A player says when nothing new is left that it knows a way to. That is while it goes to one
+  of these, which it has seen already:
+  - a floor that it has not been on (NAV-6.2, item 4);
+  - a thing to use again (NAV-6.2, item 5);
+  - a part of a floor where it has not been (NAV-6.2, item 6), or where it was when something opened
+    (NAV-6.13).
+- **NAV-6.32** A thing that the player stands on has worked once the player has seen it at a second rest.
+  Until then it counts as one that did nothing, and the player goes back to it as in NAV-6.5. Something
+  may stop a lift on its way up, and id's `plat_crush` (`plats.qc`) then sends it down again. A demon
+  that stands at the lift of id's `e3m7` does so.
 
-  None of this holds for the player's goal, nor for what comes first (NAV-6.14). The player goes to
-  those and still has the place that it had set out for, to which it goes on. So a player on its way to
-  the room behind a shutter goes into the room once it stands in the open shutter.
+  A second rest is further from the first than the thing moves in a tenth of a second. A lift that is
+  stopped just after it set off has less than that to go back. Then `SUB_CalcMove` (`subs.qc`) does not
+  move it but has it stand still: "`if (traveltime < 0.1)`", "`self.velocity = '0 0 0';`",
+  "`self.nextthink = self.ltime + 0.1;`". That is no place that the lift takes a player to.
 
-  Quake III's bots do so. They choose a new goal when `ltg_time` is over, which they set to `FloatTime() +
-  20`, and when there is none to choose they call `trap_BotResetAvoidGoals` (`BotGetItemLongTermGoal`,
-  `code/game/ai_dmnet.c`). "Add the chosen goal to the goals to avoid for a while" is a comment of
-  `BotChooseLTGItem` (`code/botlib/be_ai_goal.c`).
+- **NAV-6.33** A player that goes to its goal or to what comes first (NAV-6.14) no longer has the place that
+  it had set out for. It chooses anew afterwards, from where it then is. It may choose the same place
+  again, as it does not leave that alone (NAV-6.22). So a player that goes into a shutter that has
+  opened goes on into the room behind it, which is then the nearest. A player that gets out of slime
+  still has its place (NAV-4.24). Else it would go in for the same place again and again, and its time
+  for that place would never be over.
+
+  In id's `e4m5` a player opened the door to the exit with the silver key. It turned back at the exit for
+  a place that it had set out for before that, and came back 15 minutes later.
+
+  Quake III's bots do so for a fight: "`//empty the goal stack`", "`trap_BotEmptyGoalStack(bs->gs);`"
+  (`AINode_Seek_LTG`, `code/game/ai_dmnet.c`). They choose a new long-term goal every 20 seconds besides:
+  "`if (bs->ltg_time < FloatTime())`", "`bs->ltg_time = FloatTime() + 20;`" (`BotGetItemLongTermGoal`).
+- **NAV-6.34** A thing sets off too when it is somewhere else all at once and had no speed. id's
+  `SUB_CalcMove` (`subs.qc`) does that to a thing with less than a tenth of a second to go:
+  "`if (traveltime < 0.1)`", "`self.velocity = '0 0 0';`", "`self.nextthink = self.ltime + 0.1;`". The five steps over the slime
+  of id's `e2m5` come out of the wall so, and a player that did not know it went into the slime. When a
+  level begins again its things are back where they were first, and none of them has set off.
+- **NAV-6.35** A player that begins again leaves the places that it was trapped in for last. These are the
+  places that it could still go to when it had no way on (NAV-6.12). A move into one of them from outside
+  costs 60 seconds more. A key that lies there does not come before all else (NAV-6.14). None of this
+  holds for the player's goal, nor for anything else that comes first.
+- **NAV-6.36** When a player dies in single player, the level begins again (PHYS-10.6), and all that the
+  player did in it is undone. The player then uses again each thing that it pushed or shot and that moved
+  another thing (NAV-6.13), as if it had not used it. It leaves alone a thing that it can use only from
+  places that it was trapped in (NAV-6.35). In a game that goes on after a death, as in coop, it does
+  not do this.
+
+  In id's `e3m7` a target that is shot opens a hatch over a shaft. A shut hatch is a floor to walk on, so
+  it never stops the player, and NAV-6.13 has the player shoot the target again only for what stops it.
+- **NAV-6.37** A player that has nowhere to go may be held up only by a thing that moves now and would
+  crush it (NAV-4.19). That is so when a place that it cannot come to is at the end of a move that is
+  not kept out for another reason, and the thing is in the way of that move or of the run to its start.
+  The player then stands still. In a while the thing is past, or it goes up, and the move is in the
+  routes again. This holds for a player that only explores too. Without it the player takes the moment for a
+  dead end (NAV-6.12). Behind the gate of id's `e2m7` that NAV-4.19 tells of, the only way back is under
+  the block.
 
 ## Constants
 
@@ -662,7 +1016,7 @@ of these:
 | `areas::PLANE_TOLERANCE` | `0.02` | chosen | How near a plane a corner is taken to be on it, in units |
 | `areas::MIN_CORNERS` | `3` | worked out from: a triangle | The corners of the least piece of a plane that has an area |
 | `areas::FLOOR_DEPTH` | `20.0` | worked out from: a step, 18, and a little | How far down a player that stands on a floor may be above it, as on a step's edge |
-| `areas::EDGE_TOLERANCE` | `1.0` | chosen | How far outside a floor's edge a point is still taken to be over it, in units |
+| `areas::EDGE_TOLERANCE` | `1.0` | chosen | How far outside a floor's edge a point is still taken to be over it, in units, and how far apart two edges are that run along each other (NAV-2.11) |
 | `areas::CONTACT_INSET` | `14.0` | worked out from: half a player's box, 16, less 2 | How far to the side of a thing's box a player's origin is once the player has run into the thing by a unit or two (NAV-6.4) |
 | `areas::MAX_FLOOR_SQUARES` | `128` | chosen | The most squares along a floor |
 | `areas::MAX_PIECES` | `4000000` | chosen | The most pieces the floors are cut into before the map is refused |
@@ -689,7 +1043,9 @@ of these:
 | `leaps::MIN_LEAP` | `24.0` | chosen | The shortest leap: a shorter one is a step or a fall |
 | `leaps::MAX_LEAPS` | `14` | chosen | The most leaps proposed from one point of an edge, the shortest first |
 | `leaps::MAX_LEAP_SLOPE` | `0.5` | chosen | How far to a side of straight out from an edge a leap may go: half its length |
+| `leaps::EARLY_TAKEOFF` | `1/72` | worked out from: a frame of a 72nd of a second | How much sooner than at the edge a player may leave the ground (NAV-2.10, NAV-3.4) |
 | `leaps::FLIGHT_POINTS` | `10` | chosen | The points of a leap's flight at which it is looked whether the player fits there |
+| `leaps::SWIM_POINTS` | `60` | chosen | How many points of a leap's flight are looked at, to see where the player falls into a liquid |
 | `floor::CORNER_INSET` | `0.3` | chosen | How far a corner of a floor is drawn in toward its middle, for a leap to land beside the corner |
 | `floor::LANDING_INSET` | `16.0` | worked out from: half a player's width, 16 | How far in from an edge of a floor, toward its middle, a leap over that edge lands |
 | `water::LIQUIDS` | `CONTENTS_LAVA..=-3` | the game: `bspfile.h` | `CONTENTS_LAVA`, `CONTENTS_SLIME` and `CONTENTS_WATER` |
@@ -720,6 +1076,7 @@ of these:
 | `prediction::MAX_WAIT_FRAMES` | `1440.0` | chosen | The most frames of a trial that the player waits in, for a thing to come, to take it along or to let it by: twenty seconds |
 | `prediction::FREE_FLIGHT_FRAMES` | `72.0` | chosen | The frames of one flight that are taken off the trial's: a second, longer than a jump (NAV-3.6) |
 | `prediction::MAX_EXTRA_FLIGHT_FRAMES` | `1440.0` | chosen | The most frames in the air besides those: twenty seconds (NAV-3.6) |
+| `prediction::RISING_SPEED` | `10.0` | Quake III: `AAS_PredictClientMovement`, `be_aas_move.c` | A player that rises faster than this may graze a liquid in a trial, in units a second (NAV-3.13) |
 | `prediction::IDLE_WAIT_FRAMES` | `72.0` | chosen | The frames of a trial that the player waits in for a thing that nothing is about to move: a second (NAV-5.6) |
 | `prediction::STILL_DISTANCE` | `0.2` | chosen | How far a player moves in a frame, at least, not to be still |
 | `prediction::TELEPORT_DISTANCE` | `60.0` | chosen | How far a player goes in a frame at most, unless something sends it |
@@ -735,8 +1092,9 @@ of these:
 | `player::MAX_FALL_TIME` | `3.0` | worked out from: under id's gravity, 800, a fall comes to the game's highest speed, 2000, in 2.5 seconds | How long a player is in the air before something holds it up there, and how long it then steers one way, in seconds (NAV-4.11) |
 | `player::AIR_STEER_TIME` | `4.0` | chosen | as the one above |
 | `player::AIR_STEER_TURN` | `135.0` | chosen | How far round the next way is, in degrees: the eight of the compass in turn, each far from the last |
+| `travel::SHORT_LEAP_DISTANCE` | `32.0` | the game | A player's width. A leap that comes down further than this before its end is too slow (NAV-3.16) |
 | `travel::RUN_UP_DISTANCE` | `24.0` | chosen | How far a player at rest runs until it is about as fast as it goes, under id's `sv_accelerate` of 10 (NAV-3.7) |
-| `travel::DEEP_EDGE` | `36.0` | chosen | How deep the floor drops at an edge that a player does not slide over: two steps (NAV-3.7) |
+| `travel::DEEP_EDGE` | `36.0` | chosen | How deep the floor drops at an edge that a player does not slide over: two steps (NAV-3.7, NAV-4.26) |
 | `travel::START_AREA` | `32.0` | worked out from: a player's width, 32 | How near the start of its move a player makes the move from where it is, when something keeps it from the start: a player's width |
 | `player::CLEAR_AHEAD` | `9.0` | the game: `CheckWaterJump`, `client.qc` | How far ahead of its middle a player's box is clear when no wall is within the 24 units that the game looks for one to throw it up at: its half width less, and a little |
 | `player::SWIM_YAWS` | `[0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]` | chosen | Where a player in water may face, in degrees |
@@ -747,6 +1105,10 @@ of these:
 | `sidestep::SIDE_CLEARANCE` | `8.0` | worked out from: two frames at 320 units a second, rounded down | How much floor there must be to the side, past where the player would come to a stop |
 | `rests::SOLID_BSP` | `4.0` | the game: `server.h` | `SOLID_BSP` |
 | `rests::REST_TOLERANCE` | `1.0` | chosen | How near a rest a thing's origin is for it to be there, in units |
+| `planner::MAX_DEAD_END_PLACES` | `32` | chosen | The most places that are a dead end together (NAV-4.20). More are a part of the level |
+| `rests::LEAVE_DELAY` | `0.5` | chosen | How long a player takes to turn round and leave when a thing comes at it, in seconds (NAV-4.16) |
+| `rests::LEAVE_SPEED` | `200.0` | worked out from: the speed of a player that swims, 224 | How fast a player gets out of the way, in units a second (NAV-4.16) |
+| `rests::SHORTEST_TRIP` | `0.1` | the game: `SUB_CalcMove`, `subs.qc` | A thing that has less far to go than it moves in this time stands still for as long, in seconds (NAV-6.32) |
 | `rests::MAX_RESTS` | `8` | chosen | The most rests of one thing that are kept |
 | `rests::LANDING_DISTANCE` | `300.0` | worked out from: a running jump under id's gravity | How far across from a thing the floors lie that moves lead on to it from: a running jump's length |
 | `rides::MAX_EDGE_DISTANCE` | `1500.0` | chosen | How far across from a thing a floor has a corner that may have an edge as near as that |
@@ -774,15 +1136,18 @@ of these:
 | `ways_back::RECOVERY_DISTANCE` | `256.0` | chosen | How far a player at no place looks for one, and the most points that it tries in turn |
 | `ways_back::MAX_RECOVERY_POINTS` | `64` | chosen | as the one above |
 | `cost::RUN_SPEED` | `320.0` | worked out from: `sv_maxspeed` | The speed a move's length is turned into a time by |
-| `cost::STEP_COST` | `20` | chosen | What a move is taken to cost, in milliseconds besides its length, by how likely it is to fail |
-| `cost::JUMP_COST` | `300` | chosen | as the one above |
-| `cost::LEAP_COST` | `900` | chosen | as the one above |
+| `cost::STEP_COST` | `20` | chosen | What a walk or a stroke is taken to cost, in milliseconds besides its length (NAV-4.21) |
+| `cost::LEDGE_COST` | `700` | Quake III: `rs_startwalkoffledge` | The same for a walk off a ledge |
+| `cost::BARRIER_JUMP_COST` | `1000` | Quake III: `rs_barrierjump` | The same for a jump up a step |
+| `cost::WATER_JUMP_COST` | `300` | chosen | The same for a jump out of water |
+| `cost::LEAP_COST` | `3000` | Quake III: `rs_startjump` | The same for a leap |
 | `cost::RIDE_COST` | `3000` | chosen | The same for a ride, and for a thing that is to come first |
 | `avoided::FAILURE_COST` | `3000` | chosen | The same for each move to a place that has failed since the player was there |
 | `avoided::GIVEN_UP_COST` | `60000` | chosen | The same for a move that was given up before (NAV-4.3) |
 | `planner::SLIME_COST` | `60000` | chosen | The same for going into slime, so much that a player does it when it has nowhere else to go |
-| `planner::DETOUR_COST` | `3000` | chosen | The same for a run that something which has moved there stands across: the way round it, or a try in vain (NAV-4.2) |
-| `planner::TRAP_COST` | `60000` | chosen | The same for going where the player knows no way back from (NAV-4.12), and into a place that it was trapped in before (NAV-6.23) |
+| `planner::DETOUR_COST` | `3000` | chosen | The same for a run that something which has moved there stands across: the way round it, or a try in vain (NAV-4.21) |
+| `planner::TRAP_COST` | `60000` | chosen | The same for going where the player knows no way back from (NAV-4.12), and into a place that it was trapped in before (NAV-6.35) |
+| `platform::JUMP_TIMEOUT` | `0.1` | chosen | How long the thing that carries a player is stuck before the player jumps, in seconds (NAV-5.15) |
 | `platform::GET_OFF_TIMEOUT` | `2.0` | chosen | How long the thing that carries a player is stuck before the player gets off it, and before that has no way on from there, in seconds (NAV-5.9) |
 | `platform::GIVE_UP_TIMEOUT` | `20.0` | chosen | as the one above |
 | `journey::LOOK_INTERVAL` | `0.1` | chosen | How often, in seconds, a player looks about, and where the things that move are |
@@ -793,6 +1158,7 @@ of these:
 | `known_entity::TELEPORTER_CLASSES` | `[b"trigger_teleport", b"trigger_push"]` | the game: the games' QuakeC | The classes of what sends a player elsewhere, in each of the games |
 | `known_entity::JUMP_REACH` | `40.0` | worked out from: a jump under id's gravity, 800 | How much higher than it stands a player's box is at the top of a jump, and a little less |
 | `ground::TOUCH_MARGIN` | `20.0` | worked out from: half a player's width, 16 | How far to the side of a thing's box a player's origin is as it touches it, and a little more |
+| `known_entities::HALF_WIDTH` | `16.0` | the game: half a player's width | How far to the side of it a player's origin is when it stops the player |
 | `known_entities::TOUCH_DISTANCE` | `15.0` | worked out from: half a player's width, 16 | How far to the side of it a player's origin is with its box in it |
 | `ground::TOUCH_BELOW` | `32.0` | worked out from: the top of a player's box | How far under and over a thing's box a player's origin is as it touches it |
 | `ground::TOUCH_ABOVE` | `24.0` | worked out from: the bottom of a player's box | as the one above |

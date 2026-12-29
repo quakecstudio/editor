@@ -3,7 +3,7 @@
 //! A run over the floor that the player is on, to a point of that floor. Such a run needs no route
 //! (NAV-3.10, NAV-4.13).
 //!
-//! Implements NAV-4.13.
+//! Implements NAV-4.13 and NAV-4.19.
 
 use qs_sim::{STEP_HEIGHT, UserCmd};
 use qs_units::Vec3;
@@ -61,6 +61,10 @@ impl FloorRun {
         me: &Player,
         to: Vec3,
     ) -> Step {
+        let scene = level.scene(entities);
+        if me.slides_into_deadly_path(&scene) {
+            return Step::Move(me.brake_command(&level.map.areas));
+        }
         let way = (to - me.position).with_z(0.0);
         // A swimmer must come to the height of its goal too.
         let up = to.z() - me.position.z();
@@ -70,15 +74,20 @@ impl FloorRun {
             self.current = None;
             return Step::Arrived;
         }
-        if self.is_blocked(planner, entities, level, me, to) {
+        // The crusher is past in a while (NAV-4.19).
+        if planner.runs_before_crusher(&scene, me.position, to) {
+            return Step::Move(me.brake_command(&level.map.areas));
+        }
+        if planner.runs_into_deadly_path(&scene, me.position, to)
+            || self.is_blocked(planner, entities, level, me, to)
+        {
+            self.current = None;
             return Step::NoRoute;
         }
         let mut sidestep = self.current.map_or(Sidestep::NEW, |run| run.sidestep);
         // The player stops first when it slides away from its goal, as after a jump, or would slide
         // over an edge. A player that goes round something may move away from its goal for that.
-        let scene = level.scene(entities);
-        let slides_off =
-            me.on_ground && scene.is_over_a_drop(me.position, me.stopping_position(), DEEP_EDGE);
+        let slides_off = me.on_ground && me.slides_off(&scene, DEEP_EDGE);
         let slides_back = me.velocity.dot(way) < 0.0 && !sidestep.is_held_up();
         if (slides_back || slides_off) && !me.is_at_rest() {
             return Step::Move(me.brake_command(&level.map.areas));

@@ -13,11 +13,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
+use qs_sim::Motion;
 use qs_sim::collision::HullSet;
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use super::{Areas, CONTENTS_SOLID, Floor, NavError, PlaceId};
 use crate::moving::ground::{Ground, TOUCH_BELOW};
+use crate::reachability::TravelType;
 
 /// Half a room's length and width, its height, and how thick its walls are.
 const LONG: f64 = 256.0;
@@ -100,6 +102,38 @@ fn stand_point(floors: &[Floor], point: [f64; 2]) -> Vec<f64> {
     heights.sort_by(f64::total_cmp);
     heights.dedup_by(|a, b| (*a - *b).abs() < 0.1);
     heights
+}
+
+// spec NAV-2.11: two floors that share a part of an edge are joined by a walk each way, though none of
+// the points along either edge is on that part. The two floors are those of id's `e2m7` at a gate, moved
+// to the middle of a room.
+#[test]
+fn floors_that_share_a_part_of_an_edge_are_joined_by_walks() {
+    let mut level = areas(vec![slab(-LONG, LONG, 0.0)]);
+    let height = f64::from(STANDS);
+    let area = level.floors[0].area;
+    let floor = |corners: [[f64; 2]; 3]| Floor {
+        area,
+        corners: corners.map(|[x, y]| DVec3::new(x, y, height)).to_vec(),
+    };
+    level.floors = vec![
+        floor([[68.0, -88.0], [68.0, 0.0], [-20.0, 0.0]]),
+        floor([[-68.0, 88.0], [-68.0, 0.0], [20.0, 0.0]]),
+    ];
+    level.floors_of = vec![Vec::new(); level.areas.count];
+    level.floors_of[area.index()] = vec![PlaceId(0), PlaceId(1)];
+    let walks: Vec<_> = level
+        .reachabilities(&Motion::DECLARED)
+        .into_iter()
+        .filter(|reach| reach.travel_type == TravelType::Walk)
+        .collect();
+    for (from, to) in [(PlaceId(0), PlaceId(1)), (PlaceId(1), PlaceId(0))] {
+        let walk = walks.iter().find(|walk| (walk.from, walk.to) == (from, to));
+        assert!(
+            walk.is_some_and(|walk| walk.start.x().abs() < 20.0),
+            "{from:?} to {to:?}: {walks:?}"
+        );
+    }
 }
 
 // spec NAV-1.1, NAV-1.2: a point where a player's box fits is in an area, one where it would be in

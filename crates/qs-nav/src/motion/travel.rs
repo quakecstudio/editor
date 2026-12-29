@@ -8,7 +8,7 @@
 #[cfg(test)]
 mod tests;
 
-use qs_sim::{ClientId, STEP_HEIGHT, UserCmd};
+use qs_sim::{ClientId, JUMP_SPEED, STEP_HEIGHT, UserCmd};
 use qs_units::Vec3;
 
 use crate::areas::PlaceId;
@@ -17,6 +17,7 @@ use crate::motion::prediction::{MovePrediction, PredictionResult};
 use crate::motion::sidestep::Sidestep;
 use crate::moving::scene::Scene;
 use crate::reachability::leaps::MIN_LEAP_DROP;
+use crate::reachability::steps::MAX_FALL;
 use crate::reachability::{Landing, Reachability, TravelType};
 
 /// The speed that a player asks for, which is more than any game lets it run at.
@@ -46,8 +47,19 @@ const START_AREA: f32 = 32.0;
 /// A player at rest is at about full speed after this distance, under id's `sv_accelerate`.
 const RUN_UP_DISTANCE: f32 = 24.0;
 
+/// A leap that would come down further than this before its end is too slow: a player's width.
+const SHORT_LEAP_DISTANCE: f32 = 32.0;
+
 /// A player does not slide over an edge where the floor drops by more than this: two steps.
 pub(crate) const DEEP_EDGE: f32 = 2.0 * STEP_HEIGHT;
+
+/// `command` with the jump pressed as well.
+pub(crate) const fn jumping(command: UserCmd) -> UserCmd {
+    UserCmd {
+        buttons: command.buttons | JUMP_BUTTON,
+        ..command
+    }
+}
 
 /// A move that a player is making (NAV-3).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -151,6 +163,20 @@ impl TravelState {
             && !scene.is_descending_to(self.reachability.to)
     }
 
+    /// Whether a player on its way to the move's start can no longer run there (NAV-4.18), as when it
+    /// was pushed off a ledge. It is at another place than the one that the move starts from, and
+    /// more than a step below the start. Quake III's bots drop a move then too (`BotMoveToGoal`).
+    pub(crate) fn has_left_floor(&self, scene: &Scene<'_>, me: &Player) -> bool {
+        let Reachability { from, start, .. } = self.reachability;
+        let is_below = start.z() - me.position.z() > STEP_HEIGHT;
+        self.stage == Stage::GoingToStart
+            && (me.on_ground || me.is_swimming)
+            && me.platform.is_none()
+            && scene
+                .place_at(me.position)
+                .map_or_else(|| !scene.is_there(from), |place| place != from && is_below)
+    }
+
     /// Whether the entity that the player waits for is at rest elsewhere, and nothing is about to
     /// move it (NAV-5.6).
     pub(crate) fn is_waiting_in_vain(&self, scene: &Scene<'_>) -> bool {
@@ -177,6 +203,17 @@ impl TravelState {
 
     /// The command for the next frame. `me` is how the player moves now (NAV-3.2 to NAV-3.4).
     pub fn command(&mut self, scene: &Scene<'_>, me: &Player) -> UserCmd {
+        // A move may end in such a way when nothing passes there now. The player waits out what is on
+        // its way there already (NAV-4.19).
+        let end = self.reachability.end;
+        let may_go_in = !scene.is_about_to_be_crushed(end, me.vitals)
+            && scene.is_in_deadly_path(end, me.vitals);
+        if !may_go_in && me.slides_into_deadly_path(scene) {
+            return me.brake_command(scene.areas);
+        }
+        if self.slides_on_into_lava(scene, me) {
+            return me.brake_command(scene.areas);
+        }
         if self.reachability.travel_type == TravelType::Elevator && me.is_swimming {
             return self.board_command(me);
         }
@@ -208,13 +245,16 @@ impl TravelState {
         }
         self.run_to_start_command(scene, me)
             .or_else(|| {
-                let slides_off = me.platform.is_none()
-                    && scene.is_over_a_drop(me.position, me.stopping_position(), DEEP_EDGE);
+                let slides_off = me.platform.is_none() && me.slides_off(scene, DEEP_EDGE);
                 let stops = self.is_sliding_aside(me) && !slides_off;
                 stops.then(|| me.brake_command(scene.areas))
             })
             .unwrap_or_else(|| {
                 let footing = self.footing(scene, me);
+                if self.should_jump(me, footing) && self.falls_short(scene, me) {
+                    self.stage = Stage::GoingToStart;
+                    return me.brake_command(scene.areas);
+                }
                 self.steer(me, footing)
             })
     }
@@ -240,6 +280,13 @@ impl TravelState {
     fn run_to_start_command(&mut self, scene: &Scene<'_>, me: &Player) -> Option<UserCmd> {
         let way = self.way_to_start(me)?;
         self.jump_held = false;
+        if self.speed_aside(me) > SAME_SPEED
+            && me.on_ground
+            && me.platform.is_none()
+            && me.slides_into_lava(scene)
+        {
+            return Some(me.brake_command(scene.areas));
+        }
         let command = self.sidestep.command(scene, me, way);
         // The start may be inside a door that is shut now, over the same floor.
         let is_kept_off = self.sidestep.is_held_up() && way.length() <= START_AREA;
@@ -265,15 +312,21 @@ impl TravelState {
     ///   In the air it gains hardly any speed.
     /// - The run to the edge is long enough to gain full speed again.
     fn is_sliding_aside(&self, me: &Player) -> bool {
-        let (way, _) = (self.reachability.end - self.reachability.start)
-            .with_z(0.0)
-            .normalize();
-        let across = me.velocity.with_z(0.0);
         self.reachability.travel_type == TravelType::Leap
             && self.stage == Stage::GoingToStart
             && self.reachability.takeoff >= RUN_UP_DISTANCE
             && me.on_ground
-            && (across - way * across.dot(way).max(0.0)).length() > SAME_SPEED
+            && self.speed_aside(me) > SAME_SPEED
+    }
+
+    /// How fast the player slides sideways or backwards, off the line from the move's start to its
+    /// end.
+    fn speed_aside(&self, me: &Player) -> f32 {
+        let (way, _) = (self.reachability.end - self.reachability.start)
+            .with_z(0.0)
+            .normalize();
+        let across = me.velocity.with_z(0.0);
+        (across - way * across.dot(way).max(0.0)).length()
     }
 
     /// Whether a player that walks or drops has gone past the start, near to it. It does not turn
@@ -398,6 +451,27 @@ impl TravelState {
         }
     }
 
+    /// Whether a leap from here and now would come down over lava, short of its end, and the player
+    /// can still stop before the edge (NAV-3.16).
+    fn falls_short(&self, scene: &Scene<'_>, me: &Player) -> bool {
+        if self.reachability.travel_type != TravelType::Leap
+            || self.jump_held
+            || me.platform.is_some()
+        {
+            return false;
+        }
+        let end = self.reachability.end;
+        let jumper = Player {
+            velocity: me.velocity.with_z(JUMP_SPEED),
+            ..*me
+        };
+        let flight = me.velocity.with_z(0.0) * jumper.fall_time_to(end.z());
+        let (way, distance) = (end - me.position).with_z(0.0).normalize();
+        distance - flight.dot(way) > SHORT_LEAP_DISTANCE
+            && scene.is_over_a_drop(me.position, me.position + flight, MAX_FALL)
+            && !me.slides_into_lava(scene)
+    }
+
     /// The speed up that the player asks for. In a liquid it swims to the height of the move's end.
     /// To climb out over a rim it always goes up. On land this is 0.
     fn swim_speed(&self, me: &Player) -> f32 {
@@ -427,9 +501,23 @@ impl TravelState {
     /// (NAV-3.5).
     #[must_use]
     pub fn is_made(&self, scene: &Scene<'_>, me: &Player) -> bool {
+        self.has_come_to_end(scene, me) && !self.slides_on_into_lava(scene, me)
+    }
+
+    /// Whether the player stands or swims at the place that the move leads to.
+    fn has_come_to_end(&self, scene: &Scene<'_>, me: &Player) -> bool {
         (me.on_ground || me.is_swimming)
             && self.ends_at(self.reaches(scene, me.position))
             && !self.is_still_on(scene, me)
+    }
+
+    /// Whether the player has come to the place that the move leads to, but slides on into lava from
+    /// there even when it brakes (NAV-3.14).
+    fn slides_on_into_lava(&self, scene: &Scene<'_>, me: &Player) -> bool {
+        self.has_come_to_end(scene, me)
+            && me.on_ground
+            && me.platform.is_none()
+            && me.slides_into_lava(scene)
     }
 
     /// The place at `at`. On a ride, every floor on top of the entity at its end counts as the end

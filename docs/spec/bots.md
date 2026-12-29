@@ -212,13 +212,19 @@ opens them.
 
   In coop its foes are every edict that is a monster (`flags & FL_MONSTER`), alive and can be hurt
   (`takedamage` not 0). Its friends, in coop, are the other clients that are alive.
-- **BOT-3.2** A bot sees a foe within 2048 units whose middle, its box's, is within 90 degrees
-  of where the bot looks, side to side, when a line from the bot's eye to that middle meets
-  nothing before the foe. Of the foes it sees, it fights the nearest, and keeps fighting the
-  one it fights while it still sees it.
+- **BOT-3.2** **Withdrawn** 2026-12-29: a bot fought on with a foe farther off while a nearer one
+  stood in its way; replaced by BOT-3.4 and BOT-3.5.
 - **BOT-3.3** A dead bot (`deadflag` not 0) moves nothing and releases fire, jump and use. It
   presses fire in the next frame, and so on in turn. id's `PlayerDeathThink` waits for every button
   to be released and then for one to be pressed before `respawn`.
+- **BOT-3.4** A bot sees a foe within 2048 units whose middle, its box's, is within 90 degrees
+  of where the bot looks, side to side, when a line from the bot's eye to that middle meets
+  nothing before the foe.
+- **BOT-3.5** Of the foes that it sees, a bot fights the nearest. It turns from one that it still sees
+  to a nearer one, and then counts as having seen that one for 2 seconds, so it fires with no time to
+  react (BOT-5.3). So do Quake III's bots. `BotFindEnemy` (`code/game/ai_dmq3.c`) passes over a foe
+  only "if this enemy is further away than the current one", and sets `enemysight_time` to
+  "`FloatTime() - 2`" for a nearer one.
 
 ## BOT-4 Where a bot goes
 
@@ -342,6 +348,35 @@ opens them.
   as id's does in single player, each foe is alive again where the bot first saw it. The bot
   goes there, or to where it stood when it first saw the foe from the ground, and the five minutes
   begin anew.
+- **BOT-4.31** A bot that is in a level to leave it, or to see all of it, does not let the items that lie
+  about there hold it up:
+  - It goes for an item only when the way there is no longer than 480 units, which a player runs in a
+    second and a half. BOT-4.32 has the one exception.
+  - When it turns from an item that it still needs, it passes that item over as if it had not got it in
+    time (BOT-4.26), whatever made it turn.
+  - What it did not get it passes over for 30 seconds the first time, in place of ten.
+
+  Quake III's bots do the same on the way to a goal. `BotNearbyGoal` (`code/game/ai_dmnet.c`) is called
+  with "`range = 150;`", in hundredths of a second, and `BotChooseNBGItem` (`code/botlib/be_ai_goal.c`)
+  takes an item only "`if (t > 0 && t < maxtime)`". It puts the item that it takes on the list of those
+  to avoid at once, "`BotAddToAvoidGoals(gs, bestitem->number, avoidtime);`", for as long as the item
+  takes to come back or for "`#define AVOID_DEFAULT_TIME		30`". Without this rule a bot runs to and fro
+  between the two cages of id's `e4m2`, each with an item in it, for minutes.
+- **BOT-4.32** A bot that finds no way on goes back to a foe that it left alive (BOT-4.30). When it has no
+  weapon to shoot a foe with (BOT-6.5), it goes first for an item that it needs, however far. Without
+  such an item, or a way to one, it goes back to the foe with what it has. While it knows a way on, it
+  goes on without ammunition. The door out of id's `e1m3` is at the top of a lift, and a bot that had
+  shot all that it had there went down again for shells.
+- **BOT-4.33** A bot goes back to foes, as in BOT-4.30 and BOT-4.32, also when it still knows a way on but
+  nothing new is left there (NAV-6.31). It does so before it walks over the floors that it has only seen.
+  A foe that it can come to only through slime it leaves until no way on is left (NAV-4.17).
+  The way out of id's `e4m7` opens once two vores are dead, and a bot that first walked over the whole
+  of that level had no time left for them.
+
+  It does not go back to a foe that it attacked in vain with the weapon in hand, and leaves it off when it
+  has. It has attacked in vain when it did so for four seconds, as in BOT-6.8, and the foe's health has
+  not changed. With a blade only the time counts in which the foe is within 96 units of it: the reach of
+  64 (BOT-6.4) and half the width of a large foe. An axe does not kill id's zombie, and `e4m7` has several.
 
 ## BOT-5 Aim
 
@@ -379,6 +414,10 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
   discharges: `W_FireLightning` (`weapons.qc`) has "`// explode if under water`" and "`if
   (self.waterlevel > 1) { T_RadiusDamage (self, self, 35*self.ammo_cells, world);`", so a bot
   with a `waterlevel` above 1 does not hold one that discharges.
+- **BOT-6.9** A bot holds and fires no weapon that discharges once its feet are in water, at a
+  `waterlevel` above 0. The game moves the bot after the bot has chosen, and fires the weapon after that.
+  So a bot at a `waterlevel` of 1 may be deeper by then. In id's `e4m5` a bot that bobbed at the surface
+  of a pool shot at a foe, and its lightning gun killed it.
 - **BOT-6.4** A weapon of the table says how far it strikes: from afar, or only within reach of its
   holder. id's axe strikes within reach: `W_FireAxe` traces "`traceline (source, source +
   v_forward*64, FALSE, self);`", and so do Hexen II's first weapon of each class and the Paladin's
@@ -393,6 +432,10 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
 
   A bot that is in a level to leave it, or to see all of it, chases no foe but one that it goes back to
   (BOT-4.30). It strikes at those in its reach as it goes.
+  Quake III's bots do the same. One with only a gauntlet and no quad damage has a `BotAggression` of 0
+  (`code/game/ai_dmq3.c`). So `BotWantsToRetreat` holds, and the bot goes on to its goal and strikes as
+  it goes (`AINode_Battle_Retreat`, `code/game/ai_dmnet.c`). id's zombie, which no axe kills, would hold
+  up a bot that chased it.
 
   With a weapon that strikes from afar, or with no foe, it chooses its goals as BOT-4.25 says; with
   no level to go about in it stands (BOT-7.2).
@@ -415,6 +458,18 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
 - **BOT-6.7** A bot does not fire a weapon where it would discharge (BOT-6.3), at a foe or at a thing.
   It may still have such a weapon in hand there for a while. It changes weapons no more than twice a
   second (BOT-6.2), and it may have no other.
+- **BOT-6.8** A bot that is in a level to leave it, or to see all of it, stops where it is when it sees
+  a foe that it can shoot at, and shoots at it. It goes on when any of these holds:
+  - it sees the foe no more, or the foe is dead;
+  - it has shot in vain for four seconds, as at id's zombie, which only an explosion kills: the foe's
+    health has not changed;
+  - it has no weapon that strikes from afar with ammunition to spare (BOT-6.5);
+  - it cannot stop where it is (NAV-4.15).
+
+  A way on may open only once some monsters are dead, as the last door of id's `e4m7` does. A bot that
+  walks by them has to come back later (BOT-4.30). Quake III's bots leave their goal for a fight as well:
+  "if there is an enemy", `AINode_Seek_LTG` calls `trap_BotEmptyGoalStack` and `AIEnter_Battle_Fight`
+  (`code/game/ai_dmnet.c`).
 
 ## BOT-7 How a bot moves
 
@@ -435,6 +490,11 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
   a space, `.`, `:`, `)` or `-`, and followed by words: Team Fortress's `Menu_Team` (`MENU.QC`)
   lists "Team One", "Team Two" and "Auto Team" so, and a player who takes none stays an observer. A
   menu shown again is chosen from again.
+- **BOT-7.4** A bot that looks at a foe or at a thing to shoot at moves the same way as it would with its
+  view where it walks. The server reads the view's angles in steps (PHYS-9.6), and it moves a player on
+  land by the pitch of its model, a third of the view's (PHYS-9.1). So the forward and side speeds are
+  worked out from the angles that the server reads, and are whole numbers. A leap that was tried with
+  the view along the way (NAV-3.6) would otherwise go up to two degrees beside its line.
 
 ## BOT-8 Random numbers
 
