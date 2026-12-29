@@ -179,6 +179,11 @@ void() pushes_west = {{
     if (who.takedamage) who.velocity = '-300 0 0';
     self.nextthink = time + 0.1;
 }};
+void() monster_huge = {{
+    self.flags = 32;
+    self.solid = 3;
+    setsize(self, '-256 -128 -24', '256 128 40');
+}};
 void() monster_pusher = {{ self.flags = 32; self.think = pushes_west; self.nextthink = time + 1; }};
 void() burns_and_throws = {{
     self.touch = does_nothing;
@@ -574,6 +579,19 @@ fn a_pit_with_no_way_out_is_a_trap() {
         "{:?}",
         found.traps
     );
+}
+
+// spec BOT-12.8: a monster that leaves no room in the pit does not hide the trap
+#[test]
+fn a_pit_that_a_monster_fills_is_a_trap() {
+    let mut map = pit_room();
+    put_at(&mut map, b"monster_huge", b"256 0 -176");
+    let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::Left, Coverage::All)
+    );
+    assert_eq!(found.traps.len(), 1, "{found:?}");
 }
 
 // spec BOT-12.8: no move leads out of a pit but by a lift, which takes a player out: it is no trap

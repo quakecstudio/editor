@@ -20,7 +20,7 @@ use qs_units::Vec3;
 
 use super::pits::Pits;
 use super::{Coverage, Dangers, Ending, FL_GODMODE, FRAME, GameStop, PlayError, SAME_TRAP, Setup};
-use crate::view::{FL_MONSTER, has_flag, standing};
+use crate::view::{has_flag, standing};
 use crate::{DEFAULT_SEED, Mind, Purpose};
 
 /// How long, in seconds, after the player asked for `god` it asks again when it is not in it.
@@ -322,21 +322,9 @@ impl Run {
         surroundings
     }
 
-    /// A copy of the game with no monster or missile in it (BOT-12.11).
+    /// A copy of the game with no monster or missile in it (BOT-12.11), and a player with air.
     fn without_foes(&self, setup: &Setup<'_>) -> Result<World, PlayError> {
-        let mut world = self.world.copy_to_try();
-        for body in world.bodies(setup.progs) {
-            // A grenade that lies still is no less a missile. What else has a box does no harm.
-            let has_box = match Solid::from_float(body.solid) {
-                Solid::BBox | Solid::SlideBox => true,
-                Solid::Not | Solid::Trigger | Solid::Bsp | Solid::Other(_) => false,
-            };
-            if body.number != setup.id.edict() && (has_box || has_flag(&body, FL_MONSTER)) {
-                world
-                    .remove_entity(setup.progs, body.number)
-                    .map_err(PlayError::Edit)?;
-            }
-        }
+        let mut world = setup.without_foes(self.world.copy_to_try())?;
         // The player does not come up for air as a person does, so that it drowns says nothing of the
         // level. A game that has no such field keeps no such time.
         #[expect(

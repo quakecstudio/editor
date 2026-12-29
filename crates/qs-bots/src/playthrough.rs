@@ -17,10 +17,11 @@ mod run;
 
 use qc_progs::Progs;
 use qs_bsp::Bsp;
+use qs_sim::collision::Solid;
 use qs_sim::{Body, ClientId, EdictNumber, EditError, World, WorldError};
 use qs_units::Vec3;
 
-use crate::view::has_flag;
+use crate::view::{FL_MONSTER, has_flag};
 use crate::{BotError, Bots};
 use pits::Pits;
 use run::Run;
@@ -236,6 +237,23 @@ impl Setup<'_> {
             world.client_command(self.id, "god");
         }
         world
+    }
+
+    /// The game `world` with no monster or missile in it.
+    fn without_foes(&self, mut world: World) -> Result<World, PlayError> {
+        for body in world.bodies(self.progs) {
+            // A grenade that lies still is no less a missile. What else has a box does no harm.
+            let has_box = match Solid::from_float(body.solid) {
+                Solid::BBox | Solid::SlideBox => true,
+                Solid::Not | Solid::Trigger | Solid::Bsp | Solid::Other(_) => false,
+            };
+            if body.number != self.id.edict() && (has_box || has_flag(&body, FL_MONSTER)) {
+                world
+                    .remove_entity(self.progs, body.number)
+                    .map_err(PlayError::Edit)?;
+            }
+        }
+        Ok(world)
     }
 
     /// The player after one more frame of `world`, a copy of the game. `None` when it is dead then.
