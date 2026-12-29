@@ -986,6 +986,58 @@ fn a_bot_that_leaves_takes_only_what_it_is_short_of() {
     assert_eq!(goes_to(Purpose::Play, "item_health", 100.0), Goal::Explore);
 }
 
+// spec BOT-4.31: a bot on its way through a level goes for an item that is near, and for a far one only
+// with nothing to shoot with; one that plays goes for either
+#[test]
+fn a_bot_that_leaves_goes_out_of_its_way_only_a_little() {
+    let goes = |purpose, shells, length| {
+        let me = Body {
+            health: 40.0,
+            ammo: [shells, 0.0, 0.0, 0.0],
+            ..body(2, Vec3::ZERO)
+        };
+        let bodies = [me, item(9, "item_health")];
+        let mut mind = Mind::new(bot(), Skill::Normal, 1).with_purpose(purpose);
+        let view = view(&bodies[0], &bodies, &[], 0.0);
+        mind.test_destination(&view, &Weapons::id(), &|_| Some(length));
+        mind.item_goal() == Some(9)
+    };
+    for purpose in [Purpose::Leave, Purpose::SeeAll] {
+        assert!(goes(purpose, 25.0, 480.0), "{purpose:?}");
+        assert!(!goes(purpose, 25.0, 481.0), "{purpose:?}");
+        assert!(goes(purpose, 0.0, 481.0), "{purpose:?}");
+    }
+    assert!(goes(Purpose::Play, 25.0, 481.0));
+}
+
+// spec BOT-4.31: a bot on its way through a level that turns from an item, because there is no way to
+// it now, does not go back for it for 30 seconds, and the next time for 60; one that plays may at once
+#[test]
+fn a_bot_that_leaves_does_not_go_back_and_forth_between_items() {
+    let times = |purpose| {
+        let bodies = [body(2, Vec3::ZERO), item(9, "weapon_rocketlauncher")];
+        let mut mind = Mind::new(bot(), Skill::Normal, 1).with_purpose(purpose);
+        let mut set_out = Vec::new();
+        for time in 0..100_u8 {
+            // The way there is lost as soon as the bot has gone for it.
+            let is_lost = mind.item_goal().is_some();
+            let last = mind.item_goal();
+            let time = f64::from(time) * 5.0;
+            mind.test_destination(
+                &view(&bodies[0], &bodies, &[], time),
+                &Weapons::id(),
+                &|_| (!is_lost).then_some(100.0),
+            );
+            if last.is_none() && mind.item_goal().is_some() {
+                set_out.push(time);
+            }
+        }
+        set_out
+    };
+    assert_eq!(times(Purpose::Leave), [0.0, 35.0, 100.0, 225.0, 470.0]);
+    assert_eq!(times(Purpose::Play)[..3], [0.0, 10.0, 20.0]);
+}
+
 // spec BOT-6.9: a bot with a blade chases a foe that it sees, whatever it is there for
 #[test]
 fn a_bot_with_a_blade_chases_whatever_it_is_there_for() {

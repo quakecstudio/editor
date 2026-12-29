@@ -155,6 +155,7 @@ mod tests {
 
     use super::*;
     use crate::motion::player::EACH_FRAME;
+    use crate::moving::vitals::Vitals;
 
     /// The ways that a player on the ground at each of `speeds` along east is turned to, in
     /// degrees.
@@ -177,6 +178,7 @@ mod tests {
             is_swimming: false,
             motion: Motion::DECLARED,
             command: EACH_FRAME,
+            vitals: Vitals::UNHURT,
         };
         let east = Vec3::new(64.0, 0.0, 0.0);
         let ways = speeds
@@ -230,6 +232,7 @@ mod tests {
             is_swimming: false,
             motion: Motion::DECLARED,
             command: EACH_FRAME,
+            vitals: Vitals::UNHURT,
         };
         let east = Vec3::new(64.0, 0.0, 0.0);
         let mut turns = Vec::new();

@@ -11,6 +11,7 @@ use qs_units::Vec3;
 use crate::areas::Areas;
 use crate::motion::travel::{HOVER_SPEED, MIDDLE_TOLERANCE, RUN_COMMAND_SPEED, START_TOLERANCE};
 use crate::moving::edicts::Edicts;
+use crate::moving::vitals::Vitals;
 
 /// The bit of `flags` for a player on the ground.
 const FL_ONGROUND: f32 = 512.0;
@@ -63,6 +64,8 @@ pub struct Player {
     pub motion: Motion,
     /// When the game runs the command that the player gives now (NAV-3.4).
     pub command: CommandTimes,
+    /// What keeps the player alive.
+    pub(crate) vitals: Vitals,
 }
 
 impl Player {
@@ -92,6 +95,7 @@ impl Player {
             is_swimming: edicts.float(me, "waterlevel").unwrap_or(0.0) >= WAIST_DEEP,
             motion: world.motion(),
             command: world.command_times(id).unwrap_or(EACH_FRAME),
+            vitals: Vitals::of(&edicts, me)?,
         })
     }
 

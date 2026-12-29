@@ -404,6 +404,7 @@ impl Journey {
             point: me.position,
         };
         self.planner.note_return_places(place);
+        self.planner.vitals = Some(me.vitals);
         let route = loop {
             match choose(&self.planner, &level.scene(&self.entities), here) {
                 Choice::Follow(route) => {

@@ -15,6 +15,7 @@ use qs_units::{Bounds, Vec3};
 use crate::areas::water::Harm;
 use crate::areas::{Location, PlaceId};
 use crate::moving::scene::Scene;
+use crate::moving::vitals::Vitals;
 use crate::reachability::cost::{RIDE_COST, RUN_SPEED, running};
 use crate::reachability::{Landing, Reachability, TravelType};
 use crate::route::avoided::AvoidedReachabilities;
@@ -112,6 +113,8 @@ pub(crate) struct Planner {
     /// The point that the player is to stand at in the end.
     pub(crate) target: Option<Location>,
     return_places: Option<ReturnPlaces>,
+    /// What keeps the player alive now, `None` before it has planned a move.
+    pub(crate) vitals: Option<Vitals>,
     /// The places that the player was trapped in before it last started again (NAV-6.23).
     trapped_in: BTreeSet<PlaceId>,
 }
@@ -125,6 +128,7 @@ impl Planner {
             goals: GoalHistory::default(),
             target: None,
             return_places: None,
+            vitals: None,
             trapped_in: BTreeSet::new(),
         }
     }
@@ -257,6 +261,9 @@ impl Planner {
                 if done.contains(&reach.to) || !self.is_usable(scene, id, reach, risk) {
                     continue;
                 }
+                if risk != Risk::Lava && self.runs_into_deadly_path(scene, at.point, reach.start) {
+                    continue;
+                }
                 let run_to_target = target
                     .filter(|target| target.place == reach.to)
                     .map_or(0, |target| {
@@ -275,8 +282,8 @@ impl Planner {
     ///
     /// - It failed the player lately.
     /// - It goes on to an entity that is away and was never seen to come back.
-    /// - It goes into lava, or where the player knows no way back from, and `risk` does not allow
-    ///   that.
+    /// - It goes into lava, into the way of what would kill the player, or where the player knows no
+    ///   way back from, and `risk` does not allow that.
     fn is_usable(
         &self,
         scene: &Scene<'_>,
@@ -288,8 +295,24 @@ impl Planner {
             scene.harm(reach.to) == Harm::Kills && scene.harm(reach.from) != Harm::Kills;
         !self.avoided.is_avoided(id, scene.world.time())
             && (scene.is_destination_ready(reach) || scene.may_return(reach.to))
-            && (risk == Risk::Lava || !into_lava)
+            && (risk == Risk::Lava || !(into_lava || self.goes_into_a_deadly_path(scene, reach)))
             && (risk != Risk::Return || !self.is_one_way(reach.from, reach.to))
+    }
+
+    /// Whether a player that runs straight from `from` to `to` comes into the way of a moving entity
+    /// that would kill it (NAV-4.16).
+    fn runs_into_deadly_path(&self, scene: &Scene<'_>, from: Vec3, to: Vec3) -> bool {
+        self.vitals
+            .is_some_and(|vitals| scene.runs_into_deadly_path(from, to, vitals))
+    }
+
+    /// Whether the move `reach` ends in the way of a moving entity that would kill the player, and
+    /// does not begin there (NAV-4.16).
+    fn goes_into_a_deadly_path(&self, scene: &Scene<'_>, reach: &Reachability) -> bool {
+        self.vitals.is_some_and(|vitals| {
+            scene.is_in_deadly_path(reach.end, vitals)
+                && !scene.is_in_deadly_path(reach.start, vitals)
+        })
     }
 
     /// What it costs a player at `at` to run to the start of the move `reach` and make it, in
@@ -403,9 +426,13 @@ impl Planner {
         })
     }
 
-    /// Whether the run from `here` to `to` over the same floor is avoided now, because what stopped
-    /// the player last time is still between them (NAV-4.13).
+    /// Whether the run from `here` to `to` over the same floor is avoided now. It is when it goes
+    /// into the way of what would kill the player (NAV-4.16), or when what stopped the player last
+    /// time is still between them (NAV-4.13).
     pub(crate) fn is_run_avoided(&self, scene: &Scene<'_>, here: Location, to: Vec3) -> bool {
+        if self.runs_into_deadly_path(scene, here.point, to) {
+            return true;
+        }
         let Some(id) = self.failed_floor_run(here.place, to) else {
             return false;
         };

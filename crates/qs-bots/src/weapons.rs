@@ -539,6 +539,12 @@ impl Weapons {
         weapons.find(|weapon| weapon.ready(body) && weapon.has_to_spare(body, reserve))
     }
 
+    /// Whether the weapon that `body` should fight with strikes from afar.
+    pub(crate) fn can_shoot_foes(&self, body: &Body, reserve: AmmoReserve) -> bool {
+        self.against_foes(body, reserve)
+            .is_some_and(|weapon| weapon.reach == WeaponRange::Ranged)
+    }
+
     /// The weapon that `body` should shoot with at a thing `far` off: the best that strikes there
     /// and does not burst so near its holder, else the best that it has (BOT-6.6).
     pub(crate) fn against_thing(&self, body: &Body, far: f32) -> Option<&Weapon> {

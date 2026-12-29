@@ -96,8 +96,7 @@ impl Fight {
     /// Whether the bot stays where it is to shoot at the foe that it fights: it sees it, its best
     /// weapon strikes from afar, and its shots do something (BOT-6.8).
     pub(crate) fn is_worth_a_stay(&mut self, view: &View<'_>, weapons: &Weapons) -> bool {
-        let weapon = weapons.against_foes(view.me, self.reserve);
-        let can_shoot = weapon.is_some_and(|weapon| weapon.reach == WeaponRange::Ranged);
+        let can_shoot = weapons.can_shoot_foes(view.me, self.reserve);
         let foe = self.foe.filter(|(foe, _)| view.seen.contains(foe));
         let Some(foe) = foe
             .and_then(|(foe, _)| view.body(foe))

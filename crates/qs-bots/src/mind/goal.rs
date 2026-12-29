@@ -24,6 +24,11 @@ const KEEP_IDLE_GOAL: f64 = 0.5;
 /// How long a bot avoids an item or a foe that it did not get the first time, in seconds, and how often
 /// that doubles (BOT-4.26).
 const AVOID_TIME: f64 = 10.0;
+/// The same for a bot on its way through a level, Quake III's `AVOID_DEFAULT_TIME` (BOT-4.31).
+const AVOID_TIME_ON_THE_WAY: f64 = 30.0;
+/// The longest way that a bot on its way through a level goes for an item, in units (BOT-4.31): what a
+/// player runs in a second and a half, the `range` of Quake III's `BotNearbyGoal`.
+const LONGEST_DETOUR: f32 = 480.0;
 const MOST_DOUBLINGS: u8 = 6;
 /// How long a bot tries for an item or a foe (BOT-4.26): this many seconds, and one more for each
 /// [`WALKED_IN_A_SECOND`] units of the route.
@@ -57,6 +62,22 @@ impl Purpose {
             Self::Play => Destination::Explore,
             Self::SeeAll => Destination::ExploreEverything,
             Self::Leave => Destination::Exit,
+        }
+    }
+
+    /// How long a bot avoids an item or a foe that it did not get the first time, in seconds.
+    const fn avoid_time(self) -> f64 {
+        match self {
+            Self::Play => AVOID_TIME,
+            Self::Leave | Self::SeeAll => AVOID_TIME_ON_THE_WAY,
+        }
+    }
+
+    /// The longest way that a bot goes for an item, in units (BOT-4.31).
+    const fn longest_detour(self) -> f32 {
+        match self {
+            Self::Play => f32::INFINITY,
+            Self::Leave | Self::SeeAll => LONGEST_DETOUR,
         }
     }
 
@@ -153,7 +174,9 @@ impl Mind {
             || chased != self.chased
             || view.time - self.chosen_at >= keep
         {
+            let last = self.goal;
             self.goal = self.choose_goal(view, weapons, chased, routes);
+            self.note_dropped_item(view, weapons, last);
             self.chosen_at = view.time;
             self.chased = chased;
             self.is_goal_done = false;
@@ -212,7 +235,15 @@ impl Mind {
     ) -> Goal {
         let candidates = self.candidates(view, weapons, chased);
         let places: Vec<Vec3> = candidates.iter().map(|candidate| candidate.at).collect();
-        let lengths = routes.lengths(&places);
+        let mut lengths = routes.lengths(&places);
+        // A bot with nothing to shoot with cannot do without what it finds.
+        if weapons.can_shoot_foes(view.me, self.purpose.ammo_reserve()) {
+            let longest = self.purpose.longest_detour();
+            for (candidate, length) in candidates.iter().zip(&mut lengths) {
+                let is_item = matches!(candidate.goal, Goal::Item(_));
+                *length = length.filter(|&length| !is_item || length <= longest);
+            }
+        }
         let weighed: Vec<(f32, Option<f32>)> = candidates
             .iter()
             .zip(lengths)
@@ -239,6 +270,22 @@ impl Mind {
             return Goal::Wander(at);
         }
         Goal::Explore
+    }
+
+    /// The bot had the goal `last` and has chosen again. One on its way through a level avoids an item
+    /// that it left lying, whatever made it turn away (BOT-4.31).
+    fn note_dropped_item(&mut self, view: &View<'_>, weapons: &Weapons, last: Goal) {
+        let is_on_its_way = match self.purpose {
+            Purpose::Play => false,
+            Purpose::Leave | Purpose::SeeAll => true,
+        };
+        if let Goal::Item(item) = last
+            && is_on_its_way
+            && self.goal != last
+            && view.needs_item(item, weapons)
+        {
+            self.avoid(item, view.time);
+        }
     }
 
     /// Everything that the bot could go for.
@@ -339,7 +386,8 @@ impl Mind {
         if let Some(attempt) = known {
             attempt.spent = 0.0;
             attempt.limit = 0.0;
-            attempt.avoid_until = now + AVOID_TIME * f64::from(attempt.failures).exp2();
+            attempt.avoid_until =
+                now + self.purpose.avoid_time() * f64::from(attempt.failures).exp2();
             attempt.failures = attempt.failures.saturating_add(1).min(MOST_DOUBLINGS);
         }
     }

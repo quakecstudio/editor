@@ -50,6 +50,9 @@ void() does_nothing = {};
 void() func_wall = { self.solid = 4; self.movetype = 7; setmodel(self, self.model); };
 .float ltime;
 .float rises_for;
+.float dmg;
+.float armortype;
+.float armorvalue;
 .vector rises;
 void() lift_moves;
 void() lift_rests = {
@@ -1100,6 +1103,88 @@ fn an_explorer_crosses_between_things_that_meet_later() {
     );
     let explored = explored(&progs, &map, 14400, Goal::Exit);
     assert!(explored.left, "{}", explored.frame);
+}
+
+// spec NAV-4.16: a player does not go under a block that it has seen come down when a blow of the block
+// would kill it, and does when it would live, for its health or for its armour. The block is in the
+// middle of a floor, before the start of a move, or at the end of one.
+#[test]
+fn a_player_keeps_out_from_under_a_block_that_would_kill_it() {
+    let one_floor: &[_] = &[([0.0, 512.0], 0.0)];
+    let step_behind: &[_] = &[([0.0, 232.0], 0.0), ([232.0, 512.0], 16.0)];
+    let step_under: &[_] = &[([0.0, 100.0], 0.0), ([100.0, 512.0], 16.0)];
+    let cases = [
+        (one_floor, 100.0, 0.0, 0.0, false),
+        (step_behind, 100.0, 0.0, 0.0, false),
+        (step_under, 100.0, 0.0, 0.0, false),
+        (one_floor, 99.0, 0.0, 0.0, true),
+        (step_behind, 99.0, 0.0, 0.0, true),
+        (step_under, 99.0, 0.0, 0.0, true),
+        (one_floor, 100.0, 0.3, 1.0, true),
+        (one_floor, 130.0, 0.3, 200.0, true),
+        (one_floor, 143.0, 0.3, 200.0, false),
+    ];
+    for (floors, damage, armor_share, armor, expected) in cases {
+        let arrives = crosses_under_a_block(floors, damage, armor_share, armor);
+        assert_eq!(
+            arrives, expected,
+            "{floors:?} {damage} {armor_share} {armor}"
+        );
+    }
+}
+
+/// Whether a player with 100 health crosses `floors` within 15 seconds. A block with a `dmg` of
+/// `damage` goes up and down there.
+fn crosses_under_a_block(
+    floors: &[([f64; 2], f64)],
+    damage: f32,
+    armor_share: f32,
+    armor: f32,
+) -> bool {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    let mut map = room_map(floors, None);
+    let (min, max) = ([100.0, -128.0, 17.0], [200.0, 128.0, 121.0]);
+    put(&mut map, b"func_lift", min, max);
+    let block = map.entities.last_mut().unwrap();
+    block.set(b"rises", b"0 0 129").unwrap();
+    block.set(b"rises_for", b"4").unwrap();
+    let (mut world, nav, _) = played(&progs, &compiled(&map));
+    let crusher = world.bodies(&progs);
+    let crusher = crusher.iter().find(|body| body.classname == b"func_lift");
+    let crusher = crusher.unwrap().number;
+    for (edict, field, value) in [
+        (crusher, "dmg", damage),
+        (id.edict(), "armortype", armor_share),
+        (id.edict(), "armorvalue", armor),
+    ] {
+        let value = QcValue::Float(value);
+        world.set_field_value(&progs, edict, field, &value).unwrap();
+    }
+    let mut navigator = Navigator::new(&nav, &Player::of(&world, &progs, id).unwrap());
+    for frame in 0..1800 {
+        let level = Level {
+            map: &nav,
+            world: &world,
+            progs: &progs,
+            id,
+        };
+        // It sees the block come down and go up before it sets out.
+        let step = if frame < 720 {
+            navigator.look(level);
+            Step::Move(UserCmd::default())
+        } else {
+            navigator.step(level, Goal::Place(Vec3::new(400.0, 0.0, 40.0)))
+        };
+        let Step::Move(command) = step else {
+            return step == Step::Arrived;
+        };
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    false
 }
 
 // spec NAV-5.5: a step that has sunk for good is not waited for, as the player has not seen it come

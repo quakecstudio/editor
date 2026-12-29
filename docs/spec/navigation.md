@@ -314,6 +314,19 @@ first.
   - where it swims;
   - in lava or slime, however shallow;
   - while it uses something.
+- **NAV-4.16** No route goes into the way of a moving thing that would kill the player there. That
+  holds for where a move ends, for the run to its start and for a run over one floor. The way
+  of a thing is all that it passes through between the rests that the player knows of (NAV-6.18). The
+  thing would kill the player when its `dmg` is as much as the player lives through with the health and
+  the armour that it has: `T_Damage` (`combat.qc`) has "`save = ceil(targ.armortype*damage);`", at most
+  `armorvalue`, and "`take = ceil(damage-save);`", and `door_blocked` (`doors.qc`) calls it with
+  "`self.dmg`". Two things are allowed:
+  - to stand on such a thing, as on top of a crusher that has come down;
+  - to go on from such a place, and to go into one when a player would go through lava (NAV-4.7).
+
+  The crusher of id's `e4m2` comes down on whoever steps on the plate before it, 0.12 seconds later,
+  with a `dmg` of 100. No player gets past under it in that time. It rests for two seconds, and the way
+  is over it then.
 
 ## NAV-5 Things that move
 

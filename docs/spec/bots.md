@@ -342,6 +342,20 @@ opens them.
   as id's does in single player, each foe is alive again where the bot first saw it. The bot
   goes there, or to where it stood when it first saw the foe from the ground, and the five minutes
   begin anew.
+- **BOT-4.31** A bot that is in a level to leave it, or to see all of it, does not let the items that lie
+  about there hold it up:
+  - It goes for an item only when the way there is no longer than 480 units, which a player runs in a
+    second and a half. A bot that has no weapon to shoot a foe with (BOT-6.5) goes for one however far.
+  - When it turns from an item that it still needs, it passes that item over as if it had not got it in
+    time (BOT-4.26), whatever made it turn.
+  - What it did not get it passes over for 30 seconds the first time, in place of ten.
+
+  Quake III's bots do the same on the way to a goal. `BotNearbyGoal` (`code/game/ai_dmnet.c`) is called
+  with "`range = 150;`", in hundredths of a second, and `BotChooseNBGItem` (`code/botlib/be_ai_goal.c`)
+  takes an item only "`if (t > 0 && t < maxtime)`". It puts the item that it takes on the list of those
+  to avoid at once, "`BotAddToAvoidGoals(gs, bestitem->number, avoidtime);`", for as long as the item
+  takes to come back or for "`#define AVOID_DEFAULT_TIME		30`". Without this rule a bot runs to and fro
+  between the two cages of id's `e4m2`, each with an item in it, for minutes.
 
 ## BOT-5 Aim
 

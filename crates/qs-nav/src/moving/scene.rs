@@ -13,6 +13,7 @@ use crate::areas::{Areas, EDGE_TOLERANCE, PlaceId};
 use crate::moving::edicts::Edicts;
 use crate::moving::ground::{Ground, TOUCH_ABOVE};
 use crate::moving::rests::{MovingEntities, Rest, RestHistory};
+use crate::moving::vitals::Vitals;
 
 /// A player explores a level in squares with sides of this many units.
 pub(crate) const EXPLORE_CELL_SIZE: f32 = 64.0;
@@ -114,11 +115,42 @@ impl<'a> Scene<'a> {
     /// Whether a moving entity passes through a player at `at` on its way from one rest to another
     /// (NAV-6.18). The entity that the player stands on does not count.
     pub(crate) fn is_in_entity_path(&self, at: Vec3) -> bool {
+        self.is_in_path_of(at, |_| true)
+    }
+
+    /// Whether a moving entity that passes through a player at `at` would kill one with `vitals`
+    /// (NAV-4.16). id's doors hurt what is in their way by their `dmg`.
+    pub(crate) fn is_in_deadly_path(&self, at: Vec3, vitals: Vitals) -> bool {
+        self.is_in_path_of(at, |entity| {
+            let damage = self.edicts().float(entity, "dmg");
+            damage.is_some_and(|damage| damage > 0.0 && vitals.are_ended_by(damage))
+        })
+    }
+
+    /// Whether a player with `vitals` that runs straight from `from` to `to` comes into the way of a
+    /// moving entity that would kill it (NAV-4.16). One that is in such a way already may go on.
+    pub(crate) fn runs_into_deadly_path(&self, from: Vec3, to: Vec3, vitals: Vitals) -> bool {
+        let way = to - from;
+        let step = way * (PATH_POINT_SPACING / way.length().max(PATH_POINT_SPACING));
+        let points = std::iter::successors(Some(Vec3::ZERO), |&gone| Some(gone + step))
+            .take_while(|gone| gone.length() < way.length())
+            .take(MAX_PATH_POINTS);
+        let mut points = points.map(|gone| from + gone).chain([to]);
+        let is_deadly = |at: Vec3| self.is_in_deadly_path(at, vitals);
+        !is_deadly(from) && points.any(is_deadly)
+    }
+
+    /// Whether a moving entity for which `counts` is true passes through a player at `at`.
+    fn is_in_path_of(&self, at: Vec3, counts: impl Fn(EdictNumber) -> bool) -> bool {
+        let mut rests = self.entities.rests.iter();
+        let counted = rests.clone().filter(|rest| counts(rest.entity));
+        if !rests.any(|rest| counts(rest.entity)) {
+            return false;
+        }
         let under = self
             .place_at(at)
             .and_then(|place| self.entities.entity_of(place));
-        let rests = self.entities.rests.iter();
-        let shaped = rests
+        let shaped = counted
             .filter(|rest| Some(rest.entity) != under)
             .filter_map(|rest| Some((rest, self.areas.model(rest.model)?)));
         shaped.into_iter().any(|(rest, shape)| {
