@@ -3,7 +3,7 @@
 //! The search for the cheapest route to a place (NAV-4.21). Only the first move of a route is kept,
 //! because the player plans again after each move.
 //!
-//! Implements NAV-4.7, NAV-4.12, NAV-4.17, NAV-4.20, NAV-4.24, NAV-6.9, NAV-6.21 and NAV-6.23.
+//! Implements NAV-4.7, NAV-4.12, NAV-4.17, NAV-4.20, NAV-4.24, NAV-6.9, NAV-6.21 and NAV-6.35.
 
 pub(crate) mod visits;
 
@@ -31,7 +31,7 @@ const DETOUR_COST: u32 = 3000;
 /// way.
 const SLIME_COST: u32 = 60_000;
 /// What it adds to go where the player knows no way back from, as down into a pit (NAV-4.12), or to
-/// a place that the player was trapped in before (NAV-6.23).
+/// a place that the player was trapped in before (NAV-6.35).
 const TRAP_COST: u32 = 60_000;
 
 /// A route, as a player keeps it: its first move, and the place that the player has set out for
@@ -57,8 +57,8 @@ pub(crate) enum Lead {
 }
 
 impl Route {
-    /// The same way, but not toward a goal. The player goes there first and then on to the goal
-    /// that it had before (NAV-6.22).
+    /// The same way, but not toward a goal. The player goes there first and then chooses anew
+    /// (NAV-6.33).
     pub(crate) const fn without_goal_place(self) -> Self {
         Self {
             goal_place: None,
@@ -72,6 +72,8 @@ impl Route {
 pub(crate) enum Choice {
     /// It goes by this route.
     Follow(Route),
+    /// It stands still, as a better way may open soon (NAV-4.28).
+    Wait,
     /// It is where it wants to be.
     Arrived,
     /// Nothing leads on.
@@ -91,7 +93,7 @@ impl Choice {
                 lead: Lead::Seen,
                 ..route
             }),
-            Self::Arrived | Self::NoRoute => self,
+            Self::Wait | Self::Arrived | Self::NoRoute => self,
         }
     }
 }
@@ -158,7 +160,7 @@ pub(crate) struct Planner {
     return_places: Option<ReturnPlaces>,
     /// What keeps the player alive now, `None` before it has planned a move.
     pub(crate) vitals: Option<Vitals>,
-    /// The places that the player was trapped in before it last started again (NAV-6.23).
+    /// The places that the player was trapped in before it last started again (NAV-6.35).
     trapped_in: BTreeSet<PlaceId>,
 }
 
@@ -177,7 +179,7 @@ impl Planner {
     }
 
     /// Notes the places that the player was trapped in, as it starts again. It goes there last from
-    /// now on (NAV-6.23).
+    /// now on (NAV-6.35).
     pub(crate) fn note_trapped_in(&mut self, trapped_in: &BTreeSet<PlaceId>) {
         self.trapped_in.clone_from(trapped_in);
     }

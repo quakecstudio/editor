@@ -366,6 +366,12 @@ impl<'a> Scene<'a> {
         entities.filter(|&n| self.edicts().is_moving(n))
     }
 
+    /// Where each entity is now.
+    pub(crate) fn origins(&self) -> impl Iterator<Item = (EdictNumber, Vec3)> {
+        let entities = self.entities.edicts.iter().copied();
+        entities.filter_map(|n| Some((n, self.edicts().vector(n, "origin")?)))
+    }
+
     /// Whether what stops a player at `at` will go away without help (NAV-4.14). It will when an
     /// entity moves near there, or when someone else who is alive is close by.
     pub(crate) fn is_temporary_obstruction(&self, at: Vec3) -> bool {

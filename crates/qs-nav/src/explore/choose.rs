@@ -22,7 +22,7 @@
 //!
 //! A new kind of thing to go to is a new method of [`Search`], at its place in this list.
 //!
-//! Implements NAV-4.17, NAV-4.20, NAV-4.24, NAV-4.27, NAV-6.2, NAV-6.14, NAV-6.15, NAV-6.22, NAV-6.23 and NAV-6.26.
+//! Implements NAV-4.17, NAV-4.20, NAV-4.24, NAV-4.27, NAV-4.28, NAV-6.2, NAV-6.14, NAV-6.15, NAV-6.22, NAV-6.26, NAV-6.33 and NAV-6.35.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -121,7 +121,7 @@ impl Memory {
             risk: dry,
             ..without_avoided
         };
-        keeps_dry
+        let choice = keeps_dry
             .goal_route()
             .or_else(|| search.goal_route())
             .or_else(|| keeps_dry.priority_entity())
@@ -140,7 +140,12 @@ impl Memory {
                     .then(|| with_dead_ends.exploration_choice())
                     .flatten()
             })
-            .unwrap_or(Choice::NoRoute)
+            .unwrap_or(Choice::NoRoute);
+        if search.waits_before_liquid(choice) {
+            Choice::Wait
+        } else {
+            choice
+        }
     }
 
     /// The entity that the player at `at` uses next, of those that it can use from the place
@@ -248,7 +253,7 @@ impl Search<'_, '_> {
         let mut first = known_entities.places_to_use(|entity| {
             known_entities.is_wanted(entity, self.goal) && known_entities.has_priority(entity)
         });
-        // A key in a pit that the player was trapped in waits until the rest is tried (NAV-6.23).
+        // A key in a pit that the player was trapped in waits until the rest is tried (NAV-6.35).
         first.retain(|&place| !self.planner.leads_into_a_trap(self.here.place, place));
         if first.contains(&self.here.place) {
             return Some(Choice::Arrived);
@@ -392,6 +397,25 @@ impl Search<'_, '_> {
             || self.planner.goals.place() == Some(place)
     }
 
+    /// Whether the player stands still rather than follow `choice` (NAV-4.28). The choice would take
+    /// it from dry ground into slime or lava only to look about, while something that set off a
+    /// short time ago may open a dry way.
+    fn waits_before_liquid(&self, choice: Choice) -> bool {
+        let Choice::Follow(route) = choice else {
+            return false;
+        };
+        let to = self.planner.reachabilities.get(route.first);
+        let now = self.now();
+        route.goal_place.is_some()
+            && !self.is_in_harm()
+            && to.is_some_and(|reach| self.scene.harm(reach.to) != Harm::None)
+            && self
+                .memory
+                .activations
+                .any_started_once_since(now - OPENING_WAIT)
+            && !self.memory.retries.has_run_out_of_time(now)
+    }
+
     /// The way on to the place that the player went into the slime or the lava for (NAV-4.24). It may lead
     /// by a lift that stands in there.
     fn on_through_liquid(&self) -> Option<Choice> {
@@ -402,14 +426,20 @@ impl Search<'_, '_> {
         self.route_to(|there| there == place)
     }
 
-    /// The quickest way out of the slime or the lava that the player is in (NAV-4.24).
+    /// The quickest way out of the slime or the lava that the player is in (NAV-4.24). The player
+    /// still goes for the place that it went in for. So the time that it has for that runs on
+    /// (NAV-6.22), and it does not go in again and again.
     fn way_out_of_liquid(&self) -> Option<Choice> {
         if !self.is_in_harm() {
             return None;
         }
-        self.priority_route_to(self.risk, |there| {
+        let route = self.route(self.risk, |there| {
             self.scene.harm(there.place) == Harm::None
-        })
+        })?;
+        Some(Choice::Follow(Route {
+            goal_place: self.planner.goals.place(),
+            ..route
+        }))
     }
 
     /// The way to the nearest place that the player has not seen, for one that is in slime or in lava
@@ -436,8 +466,8 @@ impl Search<'_, '_> {
         self.route(self.risk, is_goal).map(Choice::Follow)
     }
 
-    /// The route to a place for which `is_wanted` is true. It has priority, so the player keeps the
-    /// goal that it had set out for.
+    /// The route to a place for which `is_wanted` is true. It has priority, so it is not a goal that
+    /// the player keeps (NAV-6.33).
     fn priority_route_to(
         &self,
         risk: Risk,

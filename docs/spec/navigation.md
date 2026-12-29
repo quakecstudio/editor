@@ -400,6 +400,21 @@ first.
   failed. Then it goes to the nearest place there that it has not seen, as the way out may be in sight
   from there. In the pool of id's `e2m5` a player tried the same walls again and again until it died. A
   lift further on leads out.
+- **NAV-4.28** A player on dry ground waits before it goes into slime or lava only to look about, while
+  a thing that set off in the last 10 seconds may open a dry way. A thing that goes to and fro by itself
+  does not count, as in NAV-6.25. The player waits where the move into the liquid begins. In id's `e2m5`
+  the steps over a pool of slime come out one after another as a player comes near. A player went into
+  the slime before the fourth was out, and died there.
+- **NAV-4.29** The time for a move (NAV-4.3) may be over when either of these holds:
+  - The player is in the air.
+  - It would slide into lava even if it ran against its speed, as in NAV-3.14.
+
+  The player then goes on with the move for up to 3 seconds more. A player that braked in the middle of
+  a leap in id's `e3m7` fell into the lava.
+
+  Quake III's bots look at the time for a move, `reachability_time`, only with one of these flags:
+  "`(MFL_ONGROUND|MFL_SWIMMING|MFL_AGAINSTLADDER)`". In the air they go on with `BotFinishTravel_Jump` or
+  its like (`BotMoveToGoal`, `code/botlib/be_ai_move.c`).
 - **NAV-4.25** No route makes a move that ends inside a thing which has come to rest away from its first
   rest. There are two exceptions:
   - The move is to a place on that thing.
@@ -609,7 +624,7 @@ What each statement is about:
 | --- | --- |
 | What a player knows | NAV-6.1, NAV-6.12 |
 | What it is sent to | NAV-6.8, NAV-6.9, NAV-6.11, NAV-6.19 |
-| What it goes to next, and in which order | NAV-6.2, NAV-6.6, NAV-6.14, NAV-6.15, NAV-6.21, NAV-6.22, NAV-6.23, NAV-6.26, NAV-6.29, NAV-6.31, NAV-6.33 |
+| What it goes to next, and in which order | NAV-6.2, NAV-6.6, NAV-6.14, NAV-6.15, NAV-6.21, NAV-6.22, NAV-6.26, NAV-6.29, NAV-6.31, NAV-6.33, NAV-6.35 |
 | The things that it uses, and how | NAV-6.3, NAV-6.4, NAV-6.20, NAV-6.27, NAV-6.28, NAV-6.30 |
 | What sends it elsewhere | NAV-6.10, NAV-6.16 |
 | What moved what | NAV-6.13, NAV-6.17 |
@@ -853,19 +868,8 @@ What each statement is about:
   before. A thing that can be used from several places is left alone while any one of them is. Else the
   player would go for those places in turn and for nothing else. The player goes to such a place all the
   same when nothing else is left to do, or once it has seen something new to use there.
-- **NAV-6.23** A player that begins again leaves the places that it was trapped in for last. These are
-  the places that it could still go to when it had no way on (NAV-6.12). A move into one of them from
-  outside costs 60 seconds more. A key that lies there does not come before all else (NAV-6.14).
-
-  None of this holds for the player's goal, nor for what comes first (NAV-6.14). The player goes to
-  those and still has the place that it had set out for, to which it goes on. So a player on its way to
-  the room behind a shutter goes into the room once it stands in the open shutter.
-
-  Quake III's bots do so. They choose a new goal when `ltg_time` is over, which they set to `FloatTime() +
-  20`, and when there is none to choose they call `trap_BotResetAvoidGoals` (`BotGetItemLongTermGoal`,
-  `code/game/ai_dmnet.c`). "Add the chosen goal to the goals to avoid for a while" is a comment of
-  `BotChooseLTGItem` (`code/botlib/be_ai_goal.c`).
-
+- **NAV-6.23** **Withdrawn** 2026-12-29: a player that did what comes first still went to the place that it
+  had set out for. Replaced by NAV-6.33 and NAV-6.35.
 - **NAV-6.24** A `trigger_teleport` or a `trigger_push` that sent the player nowhere is tried again
   once something has moved and gives a new place to enter it from. The player tries it only from the
   new places. The first air tube of id's `e3m5` has a lid over it, and a player that comes to it
@@ -884,7 +888,7 @@ What each statement is about:
   the thing did stays.
 - **NAV-6.29** A player that goes through lava because nothing else is left (NAV-4.7) may die there. So it
   first notes the places that it can still go to, as one that has no way on does (NAV-6.12), and leaves
-  those for last when it begins again (NAV-6.23). It does not note them when it is in lava already.
+  those for last when it begins again (NAV-6.35). It does not note them when it is in lava already.
 - **NAV-6.30** A player may run at a door or a button for its whole time (NAV-6.4) and never come against
   it. Such a run does not count as a use. The player leaves out the point that it ran from, and uses the
   thing from another. When it has left out every point it knows them all again, and the run counts. A
@@ -905,14 +909,28 @@ What each statement is about:
   move it but has it stand still: "`if (traveltime < 0.1)`", "`self.velocity = '0 0 0';`",
   "`self.nextthink = self.ltime + 0.1;`". That is no place that the lift takes a player to.
 
-- **NAV-6.33** A player keeps the place that it had set out for through what comes first (NAV-6.14) only
-  while it set out at most 20 seconds before. After that it chooses anew from where it then is, and may
-  choose the same place again. A player that fetched a key and opened a door with it may be far from
-  where it set out, and a way that nobody had been able to go is open in front of it. In id's `e4m5` a
-  player turned back at the exit for a place that it had set out for before it had the silver key.
+- **NAV-6.33** A player that goes to its goal or to what comes first (NAV-6.14) no longer has the place that
+  it had set out for. It chooses anew afterwards, from where it then is. It may choose the same place
+  again, as it does not leave that alone (NAV-6.22). So a player that goes into a shutter that has
+  opened goes on into the room behind it, which is then the nearest. A player that gets out of slime
+  still has its place (NAV-4.24). Else it would go in for the same place again and again, and its time
+  for that place would never be over.
 
-  Quake III's bots choose a new long-term goal after as long: "`if (bs->ltg_time < FloatTime())`" and
-  "`bs->ltg_time = FloatTime() + 20;`" (`BotGetItemLongTermGoal`, `code/game/ai_dmnet.c`).
+  In id's `e4m5` a player opened the door to the exit with the silver key. It turned back at the exit for
+  a place that it had set out for before that, and came back 15 minutes later.
+
+  Quake III's bots do so for a fight: "`//empty the goal stack`", "`trap_BotEmptyGoalStack(bs->gs);`"
+  (`AINode_Seek_LTG`, `code/game/ai_dmnet.c`). They choose a new long-term goal every 20 seconds besides:
+  "`if (bs->ltg_time < FloatTime())`", "`bs->ltg_time = FloatTime() + 20;`" (`BotGetItemLongTermGoal`).
+- **NAV-6.34** A thing sets off too when it is somewhere else all at once and had no speed. id's
+  `SUB_CalcMove` (`subs.qc`) does that to a thing with less than a tenth of a second to go:
+  "`if (traveltime < 0.1)`", "`self.velocity = '0 0 0';`", "`self.nextthink = self.ltime + 0.1;`". The five steps over the slime
+  of id's `e2m5` come out of the wall so, and a player that did not know it went into the slime. When a
+  level begins again its things are back where they were first, and none of them has set off.
+- **NAV-6.35** A player that begins again leaves the places that it was trapped in for last. These are the
+  places that it could still go to when it had no way on (NAV-6.12). A move into one of them from outside
+  costs 60 seconds more. A key that lies there does not come before all else (NAV-6.14). None of this
+  holds for the player's goal, nor for anything else that comes first.
 
 ## Constants
 
@@ -1042,7 +1060,6 @@ of these:
 | `activations::MIN_REST_TIME` | `0.5` | chosen | How long, in seconds, a thing has to have stood to set off anew (NAV-6.13) |
 | `goals::GOAL_TIMEOUT` | `60.0` | chosen | How long, in seconds, a player goes for a place before it leaves that alone, doubled each time it has set out for it (NAV-6.22) |
 | `goals::AVOID_GOAL_TIME` | `30.0` | Quake III: `AVOID_DEFAULT_TIME`, `be_ai_goal.c` | How long, in seconds, a player leaves a place alone that it has set out for, doubled each time (NAV-6.22) |
-| `goals::LONG_TERM_GOAL_TIME` | `20.0` | Quake III | How long after it set out a player still keeps a place through what comes first, in seconds (NAV-6.33). The time of `ltg_time` in `BotGetItemLongTermGoal` |
 | `avoided::MAX_TRIES` | `3` | chosen | How many times a move fails before it is given up |
 | `recent::MAX_REPEATS` | `4` | Quake III: `AVOIDREACH_TRIES`, `be_ai_move.c` | How many times in a row, each within `KEPT_OUT` of the last, a player makes a move before that counts as a failure: it goes to and fro |
 | `journey::PREDICTION_FRAMES` | `24` | chosen | The most frames of trials in a frame of the player's: past them it stands, and goes on with the trial in its next (NAV-4.4) |
@@ -1065,7 +1082,7 @@ of these:
 | `avoided::GIVEN_UP_COST` | `60000` | chosen | The same for a move that was given up before (NAV-4.3) |
 | `planner::SLIME_COST` | `60000` | chosen | The same for going into slime, so much that a player does it when it has nowhere else to go |
 | `planner::DETOUR_COST` | `3000` | chosen | The same for a run that something which has moved there stands across: the way round it, or a try in vain (NAV-4.21) |
-| `planner::TRAP_COST` | `60000` | chosen | The same for going where the player knows no way back from (NAV-4.12), and into a place that it was trapped in before (NAV-6.23) |
+| `planner::TRAP_COST` | `60000` | chosen | The same for going where the player knows no way back from (NAV-4.12), and into a place that it was trapped in before (NAV-6.35) |
 | `platform::JUMP_TIMEOUT` | `0.1` | chosen | How long the thing that carries a player is stuck before the player jumps, in seconds (NAV-5.15) |
 | `platform::GET_OFF_TIMEOUT` | `2.0` | chosen | How long the thing that carries a player is stuck before the player gets off it, and before that has no way on from there, in seconds (NAV-5.9) |
 | `platform::GIVE_UP_TIMEOUT` | `20.0` | chosen | as the one above |

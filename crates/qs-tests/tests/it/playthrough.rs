@@ -1023,7 +1023,7 @@ fn a_pool_with_one_low_rim_is_a_trap_at_the_other() {
     }
 }
 
-// spec NAV-6.23: a player sees a key for the door in a pit, and is trapped there. The next time it
+// spec NAV-6.35: a player sees a key for the door in a pit, and is trapped there. The next time it
 // looks round the rest of the level first, finds another key behind a wall, and leaves by the door
 #[test]
 fn a_player_trapped_in_a_pit_takes_the_longer_way_the_next_time() {

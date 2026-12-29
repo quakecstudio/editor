@@ -6,6 +6,7 @@
 //!
 //! Implements NAV-6.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use qs_sim::UserCmd;
@@ -292,9 +293,16 @@ impl Navigator {
         }: &Frame<'_>,
     ) -> Option<UserCmd> {
         let memory = &self.memory;
-        let choose =
-            |planner: &Planner, scene: &Scene<'_>, here| memory.choose(planner, scene, here, goal);
-        let command = self.journey.advance(level, me, &choose)?;
+        let last_choice = Cell::new(None);
+        let choose = |planner: &Planner, scene: &Scene<'_>, here| {
+            let choice = memory.choose(planner, scene, here, goal);
+            last_choice.set(Some(choice));
+            choice
+        };
+        let command = self.journey.advance(level, me, &choose).or_else(|| {
+            let waits = last_choice.get() == Some(Choice::Wait);
+            waits.then(|| me.brake_command(&level.map.areas))
+        })?;
         if let Some(reach) = self.journey.teleporting_reachability() {
             self.memory.entities.note_entered(reach);
         }
@@ -384,7 +392,7 @@ impl Navigator {
     }
 
     /// Notes that the player has no way on from the places that it can still get to from `here`
-    /// (NAV-6.23).
+    /// (NAV-6.35).
     fn note_trapped(&mut self, level: &Level<'_>, here: Location) {
         let scene = level.scene(self.journey.entities());
         let seen = |place| self.memory.seen.has_seen(place);

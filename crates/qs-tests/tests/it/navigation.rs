@@ -101,6 +101,8 @@ void() func_sags = {
     self.think = sags;
     self.nextthink = self.ltime + self.starts_at;
 };
+void() hops = { setorigin(self, self.rises); };
+void() func_hops = { func_wall(); self.think = hops; self.nextthink = self.ltime + self.starts_at; };
 void() func_opens = { func_wall(); self.touch = door_opens; };
 void() func_lift = { func_wall(); lift_rests(); };
 .float has_key;
@@ -2037,6 +2039,116 @@ fn a_player_goes_through_slime_last() {
         let is_dry = before.any(|at| at.x() < -350.0);
         assert_eq!(is_dry, is_dry_first, "{liquid} {beyond:?}");
     }
+}
+
+// spec NAV-6.34: a gate has no velocity and is open all at once, while a player presses a button. The
+// player has seen it set off, so it waits beside a pool of slime and goes over the bridge that is there later
+#[test]
+fn a_player_sees_a_gate_that_jumps_set_off() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 200.0], -16.0), ([200.0, 512.0], 0.0)], None);
+    let pool = cuboid([0.0, -128.0, -16.0], [200.0, 128.0, -1.0], "*slime0");
+    map.entities[0].items.push(Item::Brush(pool));
+    for (min, max) in [
+        ([-511.0, -60.0, 0.0], [-504.0, 60.0, 60.0]),
+        ([250.0, -120.0, 0.0], [290.0, 120.0, 100.0]),
+    ] {
+        put(&mut map, b"func_dull", min, max);
+    }
+    for (min, max, way, starts_at) in [
+        (
+            [-150.0, -127.0, 0.0],
+            [-140.0, 127.0, 120.0],
+            b"0 0 124".as_slice(),
+            b"2",
+        ),
+        (
+            [1.0, -127.0, 108.0],
+            [199.0, 127.0, 120.0],
+            b"0 0 -120",
+            b"6",
+        ),
+    ] {
+        put(&mut map, b"func_hops", min, max);
+        let hops = map.entities.last_mut().unwrap();
+        hops.set(b"rises", way).unwrap();
+        hops.set(b"starts_at", starts_at).unwrap();
+    }
+    let path = explored(&progs, &map, 4320, Goal::Exit).path;
+    let beyond = path.iter().position(|at| at.x() > 215.0).unwrap();
+    let mut before = path.iter().take(beyond);
+    assert!(before.all(|at| at.z() > 20.0), "it goes into the slime");
+}
+
+// spec NAV-4.29: something holds a player up on its way to a leap over lava, for any time. The time for the
+// move may be over while the player is in the air. It goes on with the leap, and does not fall into the
+// lava
+#[test]
+fn a_player_in_the_air_goes_on_with_its_leap() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 150.0], -200.0), ([150.0, 512.0], 0.0)], None);
+    let pool = cuboid([0.0, -128.0, -200.0], [150.0, 128.0, -80.0], "*lava1");
+    map.entities[0].items.push(Item::Brush(pool));
+    map.entities[1].set(b"origin", b"-100 0 32").unwrap();
+    let (min, max) = ([400.0, -120.0, 0.0], [510.0, 120.0, 100.0]);
+    put(&mut map, b"trigger_changelevel", min, max);
+    let bsp = compiled(&map);
+    let id = ClientId::FIRST;
+    for held_until in (60..170).step_by(5) {
+        let (mut world, nav, _) = played(&progs, &bsp);
+        let player = |world: &World| Player::of(world, &progs, id).unwrap();
+        let mut navigator = Navigator::new(&nav, &player(&world));
+        let mut frame = 0;
+        while player(&world).position.x() < 200.0 {
+            let level = Level {
+                map: &nav,
+                world: &world,
+                progs: &progs,
+                id,
+            };
+            let Step::Move(command) = navigator.step(level, Goal::Exit) else {
+                panic!("held for {held_until}: no way in frame {frame}");
+            };
+            let is_held = (20..held_until).contains(&frame);
+            let command = if is_held { UserCmd::default() } else { command };
+            world.set_command(id, command);
+            world.frame(&progs, FRAME).unwrap();
+            drop(world.take_messages(id));
+            let at = player(&world).position;
+            assert!(at.z() > -40.0, "held for {held_until}: {at:?}");
+            frame += 1;
+            assert!(frame < 1440, "held for {held_until}: {at:?}");
+        }
+    }
+}
+
+// spec NAV-4.28: a bridge comes down over a pool of slime. A player that would go through the slime to a
+// button waits for the bridge, and goes over it
+#[test]
+fn a_player_waits_for_a_bridge_before_it_goes_through_slime() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 96.0], -16.0), ([96.0, 512.0], 0.0)], None);
+    let pool = cuboid([0.0, -128.0, -16.0], [96.0, 128.0, -1.0], "*slime0");
+    map.entities[0].items.push(Item::Brush(pool));
+    let (min, max) = ([150.0, -120.0, 0.0], [190.0, 120.0, 100.0]);
+    put(&mut map, b"func_dull", min, max);
+    let (min, max) = ([1.0, -127.0, 108.0], [95.0, 127.0, 120.0]);
+    put(&mut map, b"func_sags", min, max);
+    let bridge = map.entities.last_mut().unwrap();
+    for (name, value) in [
+        (b"rises".as_slice(), b"0 0 -20".as_slice()),
+        (b"starts_at", b"0.6"),
+        (b"rises_for", b"6"),
+    ] {
+        bridge.set(name, value).unwrap();
+    }
+    let path = explored(&progs, &map, 4320, Goal::Exit).path;
+    let beyond = path.iter().position(|at| at.x() > 110.0).unwrap();
+    let mut before = path.iter().take(beyond);
+    assert!(before.all(|at| at.z() > 20.0), "it goes into the slime");
 }
 
 // spec NAV-4.24: a player that begins under slime comes out on the shore beside it, and does not first

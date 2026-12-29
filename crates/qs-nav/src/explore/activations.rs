@@ -4,7 +4,7 @@
 //! learns it when it uses something and then a door opens. When that door has shut again and stops
 //! the player, the player knows what to use.
 //!
-//! Implements NAV-6.13 and NAV-6.17.
+//! Implements NAV-6.13, NAV-6.17 and NAV-6.34.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -195,6 +195,8 @@ pub(crate) struct Activations {
     activators: BTreeMap<EdictNumber, Activators>,
     /// The entities that moved when the player last looked.
     moving: BTreeSet<EdictNumber>,
+    /// Where each entity was when the player last looked.
+    origins: BTreeMap<EdictNumber, Vec3>,
     /// When each entity last moved.
     motion_times: BTreeMap<EdictNumber, MotionTimes>,
     /// How long each entity stays away from its first rest before it goes back by itself, in
@@ -207,6 +209,12 @@ pub(crate) struct Activations {
 }
 
 impl Activations {
+    /// Notes that the player has died. The level may begin again, which puts each entity back where
+    /// it was first and sets none off.
+    pub(crate) fn note_death(&mut self) {
+        self.origins.clear();
+    }
+
     /// Where the player goes to set off again something that is back in its way.
     pub(crate) const fn return_point(&self) -> Option<(PlaceId, Vec3)> {
         self.return_to
@@ -256,9 +264,22 @@ impl Activations {
         known_entities: &mut KnownEntities,
     ) {
         let now = level.world.time();
-        let moving: BTreeSet<EdictNumber> =
-            level.scene(journey.entities()).moving_entities().collect();
-        let set_off_now: Vec<EdictNumber> = moving.difference(&self.moving).copied().collect();
+        let scene = level.scene(journey.entities());
+        let moving: BTreeSet<EdictNumber> = scene.moving_entities().collect();
+        let origins: BTreeMap<EdictNumber, Vec3> = scene.origins().collect();
+        // A thing with less than a tenth of a second to go stands still for that long and is then
+        // there (NAV-6.34).
+        let has_jumped = |entity: &EdictNumber| {
+            let before = self.origins.get(entity);
+            !moving.contains(entity)
+                && !self.moving.contains(entity)
+                && before.is_some_and(|before| origins.get(entity) != Some(before))
+        };
+        let set_off_now: Vec<EdictNumber> = moving
+            .difference(&self.moving)
+            .chain(origins.keys().filter(|entity| has_jumped(entity)))
+            .copied()
+            .collect();
         for entity in set_off_now {
             let set_off = self.motion_times.get_mut(&entity);
             if !set_off.is_some_and(|at| at.continues_motion(now)) {
@@ -266,6 +287,7 @@ impl Activations {
             }
         }
         self.moving = moving;
+        self.origins = origins;
         if let Some(over) = self
             .last_use
             .take_if(|used| now - used.end_time > ACTIVATION_DELAY)

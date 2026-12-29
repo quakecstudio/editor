@@ -16,7 +16,7 @@ use qs_units::Vec3;
 
 use crate::areas::{Location, PlaceId};
 use crate::motion::level::Level;
-use crate::motion::player::{AirSteering, Player};
+use crate::motion::player::{AirSteering, MAX_FALL_TIME, Player};
 use crate::motion::prediction::{MovePrediction, PredictionResult};
 use crate::motion::travel::{TravelState, jumping};
 use crate::moving::rests::MovingEntities;
@@ -51,6 +51,24 @@ struct CurrentTravel {
     /// The game at the end of the move's prediction. The next move is tried from there. `None`
     /// while that is being done.
     predicted_world: Option<Box<World>>,
+}
+
+impl CurrentTravel {
+    /// Whether the move has taken `me` too long at the time of `scene`. A player in the air, or one
+    /// that can no longer stop before lava, has longer, as it can do nothing better than go on
+    /// (NAV-4.29).
+    fn is_late(&self, scene: &Scene<'_>, me: &Player) -> bool {
+        let now = scene.world.time();
+        if now <= self.deadline {
+            return false;
+        }
+        let extra = if me.is_in_the_air() || me.slides_into_lava(scene) {
+            MAX_FALL_TIME
+        } else {
+            0.0
+        };
+        now > self.deadline + extra
+    }
 }
 
 /// The move that the player will make next, while it is tried in a copy of the game.
@@ -376,7 +394,7 @@ impl Journey {
                 .avoided
                 .failures_by_place
                 .remove(&current.travel.planned().to);
-        } else if now > current.deadline || current.travel.has_left_floor(&scene, me) {
+        } else if current.is_late(&scene, me) || current.travel.has_left_floor(&scene, me) {
             match current.id {
                 Some(id) => self.planner.avoided.note_stopped(
                     &self.planner.reachabilities,
@@ -444,7 +462,7 @@ impl Journey {
                 Choice::NoRoute if self.planner.reachabilities.from(place).next().is_none() => {
                     return self.begin_recovery(level, &me, Some(place));
                 }
-                Choice::Arrived | Choice::NoRoute => {
+                Choice::Wait | Choice::Arrived | Choice::NoRoute => {
                     self.failed_recoveries = 0;
                     return false;
                 }

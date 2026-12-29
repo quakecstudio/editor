@@ -34,7 +34,7 @@ const STILL_SPEED: f32 = 1.0;
 const MIN_RUN_SPEED: f32 = 100.0;
 /// A player that falls for longer than this is held up in the air by something (NAV-4.11). It then
 /// steers one way for the second of these times, and after that another way. Both are in seconds.
-const MAX_FALL_TIME: f64 = 3.0;
+pub(crate) const MAX_FALL_TIME: f64 = 3.0;
 const AIR_STEER_TIME: f64 = 4.0;
 /// How far the player turns for the next way to steer, in degrees. It goes through all eight points
 /// of the compass, and each is far from the last.
