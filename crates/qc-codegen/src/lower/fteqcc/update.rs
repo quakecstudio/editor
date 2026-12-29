@@ -81,10 +81,6 @@ impl Fteqcc<'_, '_> {
     /// (FTEF-29.13), into the statement that made it where it can be. What a pointer points
     /// at is updated in place through it, or loaded and stored back (FTEF-29.24, FTEF-29.19).
     /// A field of 8 or 16 bits is not covered yet.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one update over every kind of target, in FTEQCC's order"
-    )]
     pub(super) fn update(
         &mut self,
         node: &Node,
@@ -101,8 +97,66 @@ impl Fteqcc<'_, '_> {
             }
             None => return Err(gap.into()),
         };
-        let field = self.is_field(target)?;
-        let place = if field {
+        let place = self.updated_place(target, etype, gap)?;
+        let postfix = matches!(node.kind, Kind::Expr(Expr::Postfix(_)));
+        let mark = self.copies.len();
+        let [_, by] = Opcode::of(op).ok_or(gap)?.operand_etypes();
+        // FTEF-6.44: an 8- or 16-bit place is loaded before the value is read.
+        let narrow_place = self.narrow(target).is_some()
+            && matches!(place, Updated::Pointer(..) | Updated::NarrowElement(..));
+        let first = if narrow_place {
+            None
+        } else {
+            Some(self.update_operand(node, value, (by, scale), gap)?)
+        };
+        // FTE-18.13: a call's value read first is copied out of `RETURN` before the getter's
+        // call that reads the element overwrites it.
+        let operand_mark = self.copies.len();
+        if let Some((Name::Return, _)) = first {
+            self.live = Some(if by == Etype::Vector { VECTOR_WORDS } else { 1 });
+        }
+        if let Some((operand, _)) = first
+            && IN_PLACE.contains(&op)
+            && let Some(value) = self.update_in_place(target, place, (op, operand), mark, gap)?
+        {
+            return Ok(value);
+        }
+        let copied = used == ValueUse::Read && postfix;
+        let (place, current) = self.read_updated(target, (place, mark), copied, gap)?;
+        let operand = match first {
+            Some((operand, constant)) => (self.renamed(operand, operand_mark), constant),
+            None => self.update_operand(node, value, (by, scale), gap)?,
+        };
+        let updated = self.emit(node, None, op, current, Some(operand), gap)?;
+        // FTEF-29.2: a compound assignment's result is converted to the target's type; a
+        // step's is stored as it is (FTEF-29.5).
+        let updated = match value {
+            Some(_) => {
+                let result = self.result_etype(node, op).ok_or(gap)?;
+                self.convert(node, updated, result, etype, gap)?.0
+            }
+            None => updated.0,
+        };
+        let new = match place {
+            Updated::Place(place) => place,
+            Updated::Packed(..)
+            | Updated::Accessor(..)
+            | Updated::Field(..)
+            | Updated::Pointer(..)
+            | Updated::Element(..)
+            | Updated::Global(..)
+            | Updated::NarrowElement(..) => updated,
+        };
+        self.write_updated(node, target, place, updated, gap)?;
+        // FTEF-29.13: a step after its operand reads the old value, the copy, the field's load
+        // or the definition; a step before it and a compound assignment the new one.
+        Ok(if postfix { current.0 } else { new })
+    }
+
+    /// What an update of `target`, of the type `etype`, reads and stores: its entity, pointer or
+    /// index read now.
+    fn updated_place(&mut self, target: &Node, etype: Etype, gap: Gap) -> Lowered<Updated> {
+        Ok(if self.is_field(target)? {
             let (entity, field) = self.field_place(target, gap)?;
             Updated::Field(entity, field)
         } else if let Some((def, offset, narrow)) = self.narrow_element_offset(target, gap)? {
@@ -139,43 +193,79 @@ impl Fteqcc<'_, '_> {
             Updated::Global(def, self.integer(at, &mut word))
         } else {
             Updated::Place(self.update_place(target, gap)?)
+        })
+    }
+
+    /// FTEF-29.17: `op` of `operand` into `place` through its address, and the update's value;
+    /// `None` for a place that has none. `mark` is how many copies out of `RETURN` there were
+    /// when the place was read.
+    fn update_in_place(
+        &mut self,
+        target: &Node,
+        place: Updated,
+        (op, operand): (Op, Name),
+        mark: usize,
+        gap: Gap,
+    ) -> Lowered<Option<Name>> {
+        let address = match place {
+            // A field an array's getter gave is copied out of `RETURN` by a call the value
+            // makes.
+            Updated::Field(entity, field) => {
+                let (entity, field) = (self.renamed(entity, mark), self.renamed(field, mark));
+                self.made(Op::Address, entity, field)
+            }
+            // FTEF-29.24: through the pointer, or `OP_ADD_PIW` of it and an index other than 0.
+            Updated::Pointer(pointer, index) if self.narrow(target).is_none() => {
+                let pointer = self.renamed(pointer, mark);
+                let index = match index {
+                    Some(((at, constant), word)) => {
+                        let at = (self.renamed(at, mark), constant);
+                        Some(self.index_integer(target, (at, word), gap)?)
+                    }
+                    None => None,
+                };
+                match index {
+                    Some((_, Some(constant))) if constant.eval_int() == Some(0) => pointer,
+                    Some((at, _)) => self.made(Op::AddPiw, pointer, at),
+                    None => pointer,
+                }
+            }
+            Updated::Pointer(..)
+            | Updated::Place(_)
+            | Updated::Packed(..)
+            | Updated::Accessor(..)
+            | Updated::Element(..)
+            | Updated::Global(..)
+            | Updated::NarrowElement(..) => return Ok(None),
         };
-        let postfix = matches!(node.kind, Kind::Expr(Expr::Postfix(_)));
-        let mark = self.copies.len();
-        let [_, by] = Opcode::of(op).ok_or(gap)?.operand_etypes();
-        // FTEF-6.44: an 8- or 16-bit place is loaded before the value is read.
-        let narrow_place = self.narrow(target).is_some()
-            && matches!(place, Updated::Pointer(..) | Updated::NarrowElement(..));
-        let first = if narrow_place {
-            None
-        } else {
-            Some(self.update_operand(node, value, (by, scale), gap)?)
-        };
-        // FTE-18.13: a call's value read first is copied out of `RETURN` before the getter's
-        // call that reads the element overwrites it.
-        let operand_mark = self.copies.len();
-        if let Some((Name::Return, _)) = first {
-            self.live = Some(if by == Etype::Vector { VECTOR_WORDS } else { 1 });
-        }
-        let current = match place {
+        let makes = Opcode::of(op).is_some_and(Opcode::makes_value);
+        let made = makes.then(|| Name::Made(self.next()));
+        self.push(BodyStatement {
+            a: Some(operand),
+            b: Some(address),
+            c: made,
+            ..BodyStatement::bare(op)
+        });
+        // FTEF-29.18: one with no result gives the value it was given.
+        Ok(Some(made.unwrap_or(operand)))
+    }
+
+    /// Reads `place`, which `target` is, before the update: the place as it is stored to, and
+    /// its value, in a temporary of its own when `copied`. `mark` is how many copies out of
+    /// `RETURN` there were when the place was read.
+    fn read_updated(
+        &mut self,
+        target: &Node,
+        (place, mark): (Updated, usize),
+        copied: bool,
+        gap: Gap,
+    ) -> Lowered<(Updated, Val)> {
+        let etype = target.typed.etype.ok_or(gap)?;
+        Ok(match place {
             Updated::Field(entity, field) => {
                 // A field an array's getter gave is copied out of `RETURN` by a call the value
                 // makes.
                 let (entity, field) = (self.renamed(entity, mark), self.renamed(field, mark));
-                if IN_PLACE.contains(&op) {
-                    let address = self.made(Op::Address, entity, field);
-                    let makes = Opcode::of(op).is_some_and(Opcode::makes_value);
-                    let made = makes.then(|| Name::Made(self.next()));
-                    let operand = first.ok_or(gap)?;
-                    self.push(BodyStatement {
-                        a: Some(operand.0),
-                        b: Some(address),
-                        c: made,
-                        ..BodyStatement::bare(op)
-                    });
-                    // FTEF-29.18: one with no result gives the value it was given.
-                    return Ok(made.unwrap_or(operand.0));
-                }
                 // FTEF-27.9: a load the target lacks by the load it is written as.
                 let load = field_load_op(Some(etype)).ok_or(gap)?;
                 let load = match emulation(load) {
@@ -189,7 +279,7 @@ impl Fteqcc<'_, '_> {
             // temporary first, by the store of its type (`QCC_StoreToSRef(tmp, ret, ...)`), and
             // adds to the copy; FTEF-27.9: an `OP_STORE_I` or `OP_STORE_P` the target lacks by
             // the store it is written as.
-            Updated::Place(place) if used == ValueUse::Read && postfix => {
+            Updated::Place(place) if copied => {
                 let store = match etype {
                     Etype::Pointer => Some(Op::StoreP),
                     etype => definition_store(etype),
@@ -216,7 +306,7 @@ impl Fteqcc<'_, '_> {
                 let at = self.renamed(at, mark);
                 let read =
                     self.getter_call(target, Name::ArrayGet(def), (at, of), IndexRead::Twice);
-                let read = if used == ValueUse::Read && postfix {
+                let read = if copied {
                     let copy = Name::Made(self.next());
                     self.push(BodyStatement {
                         a: Some(read),
@@ -229,9 +319,7 @@ impl Fteqcc<'_, '_> {
                 };
                 (Updated::Accessor(def, at, of), (read, None))
             }
-            // FTEF-29.24: through the pointer, or `OP_ADD_PIW` of it and an index other than 0,
-            // by the in-place opcode where the target has one; FTEF-29.19: else loaded by
-            // `OP_LOADP_*` at the index made an integer, its value the old one, and stored at
+            // FTEF-29.19: what a pointer points at is loaded by `OP_LOADP_*` at the index made an integer, its value the old one, and stored at
             // the index made an integer again.
             Updated::Pointer(pointer, index) => {
                 let pointer = self.renamed(pointer, mark);
@@ -244,23 +332,6 @@ impl Fteqcc<'_, '_> {
                 if let Some(narrow) = narrow {
                     let loaded = self.narrow_load(target, narrow, (pointer, index), gap)?;
                     (Updated::Pointer(pointer, read), (loaded, None))
-                } else if IN_PLACE.contains(&op) {
-                    let address = match index {
-                        Some((_, Some(constant))) if constant.eval_int() == Some(0) => pointer,
-                        Some((at, _)) => self.made(Op::AddPiw, pointer, at),
-                        None => pointer,
-                    };
-                    let makes = Opcode::of(op).is_some_and(Opcode::makes_value);
-                    let made = makes.then(|| Name::Made(self.next()));
-                    let operand = first.ok_or(gap)?;
-                    self.push(BodyStatement {
-                        a: Some(operand.0),
-                        b: Some(address),
-                        c: made,
-                        ..BodyStatement::bare(op)
-                    });
-                    // FTEF-29.18: one with no result gives the value it was given.
-                    return Ok(made.unwrap_or(operand.0));
                 } else {
                     let load = self.pointer_load_op(target, etype).ok_or(gap)?;
                     let loaded = Name::Made(self.next());
@@ -299,32 +370,19 @@ impl Fteqcc<'_, '_> {
                 let loaded = self.made_from(load, number);
                 (Updated::Global(def, at), (loaded, None))
             }
-        };
-        let (place, current) = current;
-        let operand = match first {
-            Some((operand, constant)) => (self.renamed(operand, operand_mark), constant),
-            None => self.update_operand(node, value, (by, scale), gap)?,
-        };
-        let updated = self.emit(node, None, op, current, Some(operand), gap)?;
-        // FTEF-29.2: a compound assignment's result is converted to the target's type; a
-        // step's is stored as it is (FTEF-29.5).
-        let updated = match value {
-            Some(_) => {
-                let result = self.result_etype(node, op).ok_or(gap)?;
-                self.convert(node, updated, result, etype, gap)?.0
-            }
-            None => updated.0,
-        };
-        let new = match place {
-            Updated::Place(place) => place,
-            Updated::Packed(..)
-            | Updated::Accessor(..)
-            | Updated::Field(..)
-            | Updated::Pointer(..)
-            | Updated::Element(..)
-            | Updated::Global(..)
-            | Updated::NarrowElement(..) => updated,
-        };
+        })
+    }
+
+    /// Stores `updated` back to `place`, which `target` is.
+    fn write_updated(
+        &mut self,
+        node: &Node,
+        target: &Node,
+        place: Updated,
+        updated: Name,
+        gap: Gap,
+    ) -> Lowered<()> {
+        let etype = target.typed.etype.ok_or(gap)?;
         match place {
             Updated::Packed(word, bitfield) => {
                 self.pack(node, (updated, None), (word, bitfield), gap)?;
@@ -380,9 +438,7 @@ impl Fteqcc<'_, '_> {
                 }
             }
         }
-        // FTEF-29.13: a step after its operand reads the old value, the copy, the field's load
-        // or the definition; a step before it and a compound assignment the new one.
-        Ok(if postfix { current.0 } else { new })
+        Ok(())
     }
 
     /// An update's operand: its value converted to the opcode's right operand (FTEF-29.2), or a

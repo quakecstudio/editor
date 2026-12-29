@@ -17,10 +17,6 @@ use crate::lower::zeroes::Zeroes;
 impl Fteqcc<'_, '_> {
     /// FTEF-29.13: `a = b`, the `OP_STORE_*` the check chose of the value to a definition of its
     /// type; the assignment's value is the value stored.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one match over every kind of target, each arm FTEQCC's store for it"
-    )]
     pub(super) fn assign(&mut self, node: &Node, used: ValueUse) -> Lowered<Name> {
         let [target, value] = node.children.as_slice() else {
             return Err(Internal::Unlowered.into());
@@ -46,6 +42,142 @@ impl Fteqcc<'_, '_> {
             return self.bit_store(node, (target, value), packed, used);
         }
         let target_etype = target.typed.etype;
+        let by_words = self.assigned_by_words(node, target)?;
+        let store = node.typed.opcode.filter(|_| !by_words);
+        let Some(store) = store else {
+            return self.struct_assign(node, (target, value));
+        };
+        let words = if store == Op::StoreV { VECTOR_WORDS } else { 1 };
+        // FTEF-27.9: an `OP_STORE_I` the target lacks is written as `OP_STORE_F`.
+        let written = match emulation(store) {
+            Emulation::Replaced(other) if !self.context_target(node).valid(store) => other,
+            _ => store,
+        };
+        // A value of another type than the target's is converted first (FTEF-29.21); a truth
+        // value is a float's.
+        let (Some(to), Some(from)) = (&target.typed.ty, &value.typed.ty) else {
+            return Err(Gap::Store.into());
+        };
+        let decayed;
+        let from = if self.whole_member_array(value)? {
+            decayed = Type::Pointer(from.clone().into());
+            &decayed
+        } else {
+            from
+        };
+        let converts = !as_stored(from, to);
+        let cast = target_etype.filter(|_| converts);
+        // FTEF-23.8: a value stored to a boolean is compared with zero first; a boolean of
+        // anything but a definition is not covered yet.
+        let truth = to.fteqcc_scalar().is_some_and(CScalar::is_boolean);
+        if truth
+            && (target.kind != Kind::Expr(Expr::Name)
+                || self.through_pointer(target)?
+                || self.by_global_number(target)?
+                || self.is_field(target)?
+                || self.by_address(target)?)
+        {
+            return Err(Gap::Store.into());
+        }
+        // FTEF-24.18: an entity's field under `qccx`, the field and the entity, then the value,
+        // stored as a field is.
+        if self.qccx_field(target) {
+            let (entity, field) = self.qccx_operands(target, Gap::Store)?;
+            let mark = self.copies.len();
+            let value = self.converted_value(node, value, cast)?;
+            let (entity, field) = (self.renamed(entity, mark), self.renamed(field, mark));
+            let through = target_etype
+                .ok_or(Gap::Store)?
+                .storep(&self.context_target(target));
+            self.write_field(target, (entity, field), value, through);
+            return Ok(value);
+        }
+        if self.through_pointer(target)? {
+            let value = self.pointer_store(node, (target, value), cast)?;
+            return Ok(self.assigned(value, used, words));
+        }
+        if target.kind == Kind::Expr(Expr::Index) && self.character(target)?.is_some() {
+            return self.character_store(target, value);
+        }
+        if self.by_global_number(target)? {
+            let value = self.global_store(node, (target, value), cast)?;
+            return Ok(self.assigned(value, used, words));
+        }
+        // FTEF-31.34: and an element of a struct field's member array at an index that is no
+        // constant.
+        let rooted = match self.field_rooted(target)? {
+            Some(entity) if self.rooted_by_value(target, entity)? => Some(entity),
+            _ => None,
+        };
+        if let Some(entity) = self.member_element(target)?.or(rooted) {
+            let (entity, field) = self.element_field(target, entity, Gap::Store)?;
+            let value = self.converted_value(node, value, cast)?;
+            let through = target_etype
+                .ok_or(Gap::Store)?
+                .storep(&self.context_target(target));
+            self.write_field(target, (entity, field), value, through);
+            return Ok(self.assigned(value, used, words));
+        }
+        // FTEF-31.33, FTEF-6.34: an element of an entity's array of fields, or a member of a
+        // struct a field holds, is written as a field is.
+        let field = self.is_field(target)? || self.field_rooted(target)?.is_some();
+        // An index in the entity's own expression is the entity's, not the field's.
+        let addressed = !field && self.by_address(target)?;
+        let place = matches!(
+            target.kind,
+            Kind::Expr(Expr::Name | Expr::Paren | Expr::Index | Expr::Member | Expr::Call)
+        ) && !field
+            && !addressed;
+        // FTEF-19.81: a 64-bit value is stored whole where the target has `OP_STORE_I64`.
+        let wide = store == Op::StoreI64 && self.context_target(node).valid(store);
+        let word = matches!(store, Op::StoreI | Op::StoreP) || wide;
+        if !store.is_vanilla_store() && !((place || field || addressed) && word) {
+            return Err(Gap::Store.into());
+        }
+        if converts && !place && !field && !addressed {
+            return Err(Gap::Store.into());
+        }
+        if addressed {
+            let value = self.indexed_store(node, (target, value), cast)?;
+            return Ok(self.assigned(value, used, words));
+        }
+        if field {
+            let value = self.field_store(node, (target, value), cast)?;
+            return Ok(self.assigned(value, used, words));
+        }
+        if self.set_by_function(target)? {
+            // FTEF-19.78: the assignment's value is the value stored, read again.
+            return self.array_set((node, target), value, (store, used), cast);
+        }
+        let target = self.assigned_place(target)?;
+        let read = self.value(value)?;
+        let value = match target_etype {
+            Some(to) if truth => {
+                let from = value.typed.etype.ok_or(Gap::Store)?;
+                let read = (read, value.typed.constant);
+                self.stored_truth(node, read, (from, to), Gap::Store)?.0
+            }
+            _ => match cast {
+                Some(to) => self.converted(node, value, read, to, Gap::Store)?.0,
+                None => read,
+            },
+        };
+        // `opt_assignments`: a value the statement before made is made in the target instead.
+        if let Some(made) = self.collapsed_by(value, written) {
+            made.c = Some(target);
+            return Ok(target);
+        }
+        self.push(BodyStatement {
+            a: Some(value),
+            b: Some(target),
+            ..BodyStatement::bare(written)
+        });
+        Ok(self.assigned(value, used, words))
+    }
+
+    /// Whether the assignment `node` copies its value to `target` by its words, whichever store
+    /// the check gave it.
+    fn assigned_by_words(&self, node: &Node, target: &Node) -> Lowered<bool> {
         // FTEF-6.31: a struct or a union is copied by its words to an element at a constant
         // index, whichever store the check gave the element,
         let constant_element = target.kind == Kind::Expr(Expr::Index)
@@ -54,7 +186,7 @@ impl Fteqcc<'_, '_> {
                 _ => false,
             };
         let structured = matches!(
-            target_etype,
+            target.typed.etype,
             Some(
                 Etype::Struct
                     | Etype::Union
@@ -76,202 +208,70 @@ impl Fteqcc<'_, '_> {
             .and_then(|ty| self.accessor_words(ty))
             .is_some()
             && !self.is_field(target)?;
-        let whole = self.copied_whole(node, target)?;
-        let store = node
-            .typed
-            .opcode
-            .filter(|_| !by_words && !accessor && !whole);
-        let Some(store) = store else {
-            return self.struct_assign(node, (target, value));
-        };
-        // FTEF-27.9: an `OP_STORE_I` the target lacks is written as `OP_STORE_F`.
-        let written = match emulation(store) {
-            Emulation::Replaced(other) if !self.context_target(node).valid(store) => other,
-            _ => store,
-        };
-        // A value of another type than the target's is converted first (FTEF-29.21); a truth
-        // value is a float's.
-        let (Some(to), Some(from)) = (&target.typed.ty, &value.typed.ty) else {
-            return Err(Gap::Store.into());
-        };
-        let decayed;
-        let from = if self.whole_member_array(value)? {
-            decayed = Type::Pointer(from.clone().into());
-            &decayed
-        } else {
-            from
-        };
-        let converts = !as_stored(from, to);
-        // FTEF-23.8: a value stored to a boolean is compared with zero first; a boolean of
-        // anything but a definition is not covered yet.
-        let truth = to.fteqcc_scalar().is_some_and(CScalar::is_boolean);
-        if truth
-            && (target.kind != Kind::Expr(Expr::Name)
-                || self.through_pointer(target)?
-                || self.by_global_number(target)?
-                || self.is_field(target)?
-                || self.by_address(target)?)
-        {
-            return Err(Gap::Store.into());
+        Ok(by_words || accessor || self.copied_whole(node, target)?)
+    }
+
+    /// The value of an assignment of `words` words, `value`. FTE-18.13: one that is read is
+    /// still the call's, in `RETURN`.
+    fn assigned(&mut self, value: Name, used: ValueUse, words: u32) -> Name {
+        if value == Name::Return && used == ValueUse::Read {
+            self.live = Some(words);
         }
-        // FTEF-24.18: an entity's field under `qccx`, the field and the entity, then the value,
-        // stored as a field is.
-        if self.qccx_field(target) {
-            let (entity, field) = self.qccx_operands(target, Gap::Store)?;
-            let mark = self.copies.len();
-            let read = self.value(value)?;
-            let value = match target_etype {
-                Some(to) if converts => self.converted(node, value, read, to, Gap::Store)?.0,
-                _ => read,
-            };
-            let (entity, field) = (self.renamed(entity, mark), self.renamed(field, mark));
-            let through = target_etype
-                .ok_or(Gap::Store)?
-                .storep(&self.context_target(target));
-            self.write_field(target, (entity, field), value, through);
-            return Ok(value);
+        value
+    }
+
+    /// The value of `value`, converted to `to` when it is given.
+    fn converted_value(&mut self, node: &Node, value: &Node, to: Option<Etype>) -> Lowered<Name> {
+        let read = self.value(value)?;
+        match to {
+            Some(to) => Ok(self.converted(node, value, read, to, Gap::Store)?.0),
+            None => Ok(read),
         }
-        if self.through_pointer(target)? {
-            let to = target_etype.filter(|_| converts);
-            let value = self.pointer_store(node, (target, value), to)?;
-            if value == Name::Return && used == ValueUse::Read {
-                self.live = Some(if store == Op::StoreV { VECTOR_WORDS } else { 1 });
-            }
-            return Ok(value);
-        }
-        if target.kind == Kind::Expr(Expr::Index) && self.character(target)?.is_some() {
-            return self.character_store(target, value);
-        }
-        if self.by_global_number(target)? {
-            let to = target_etype.filter(|_| converts);
-            let value = self.global_store(node, (target, value), to)?;
-            if value == Name::Return && used == ValueUse::Read {
-                self.live = Some(if store == Op::StoreV { VECTOR_WORDS } else { 1 });
-            }
-            return Ok(value);
-        }
-        // FTEF-31.34: and an element of a struct field's member array at an index that is no
-        // constant.
-        let rooted = match self.field_rooted(target)? {
-            Some(entity) if self.rooted_by_value(target, entity)? => Some(entity),
-            _ => None,
-        };
-        if let Some(entity) = self.member_element(target)?.or(rooted) {
-            let (entity, field) = self.element_field(target, entity, Gap::Store)?;
-            let read = self.value(value)?;
-            let value = match target_etype {
-                Some(to) if converts => self.converted(node, value, read, to, Gap::Store)?.0,
-                _ => read,
-            };
-            let through = target_etype
-                .ok_or(Gap::Store)?
-                .storep(&self.context_target(target));
-            self.write_field(target, (entity, field), value, through);
-            if value == Name::Return && used == ValueUse::Read {
-                self.live = Some(if store == Op::StoreV { VECTOR_WORDS } else { 1 });
-            }
-            return Ok(value);
-        }
-        // FTEF-31.33, FTEF-6.34: an element of an entity's array of fields, or a member of a
-        // struct a field holds, is written as a field is.
-        let field = self.is_field(target)? || self.field_rooted(target)?.is_some();
-        // An index in the entity's own expression is the entity's, not the field's.
-        let addressed = !field && self.by_address(target)?;
-        let place = matches!(
-            target.kind,
-            Kind::Expr(Expr::Name | Expr::Paren | Expr::Index | Expr::Member | Expr::Call)
-        ) && !field
-            && !addressed;
-        // FTEF-19.81: a 64-bit value is stored whole where the target has `OP_STORE_I64`.
-        let wide = store == Op::StoreI64 && self.context_target(node).valid(store);
-        let word = matches!(store, Op::StoreI | Op::StoreP) || wide;
-        if !store.is_vanilla_store() && !((place || field || addressed) && word) {
-            return Err(Gap::Store.into());
-        }
-        if converts && !place && !field && !addressed {
-            return Err(Gap::Store.into());
-        }
-        let words = if store == Op::StoreV { VECTOR_WORDS } else { 1 };
-        if addressed {
-            let to = target_etype.filter(|_| converts);
-            let value = self.indexed_store(node, (target, value), to)?;
-            if value == Name::Return && used == ValueUse::Read {
-                self.live = Some(words);
-            }
-            return Ok(value);
-        }
-        if field {
-            let to = target_etype.filter(|_| converts);
-            let value = self.field_store(node, (target, value), to)?;
-            if value == Name::Return && used == ValueUse::Read {
-                self.live = Some(words);
-            }
-            return Ok(value);
-        }
-        let element = match target.kind {
+    }
+
+    /// The element of an array that `target` is, or that it is a member of.
+    fn target_element<'n>(&'n self, target: &'n Node) -> Lowered<Option<&'n Node>> {
+        Ok(match target.kind {
             Kind::Expr(Expr::Member) => {
                 Some(self.only_child(target)?).filter(|of| of.kind == Kind::Expr(Expr::Index))
             }
             Kind::Expr(Expr::Index) => Some(target),
             _ => None,
+        })
+    }
+
+    /// Whether `target` is an element at an index that is no constant, which the array's setter
+    /// stores.
+    fn set_by_function(&self, target: &Node) -> Lowered<bool> {
+        let Some(element) = self.target_element(target)? else {
+            return Ok(false);
         };
-        let target = if target.kind == Kind::Expr(Expr::Member) && element.is_none() {
-            self.struct_member(target, Gap::Store)?
-        } else if let Some(element) = element {
-            let [base, index] = element.children.as_slice() else {
-                return Err(Internal::Unlowered.into());
-            };
-            if self.element_component_by_functions(element)? {
-                return Err(Gap::Store.into());
-            }
-            // FTEF-5.6: an element of a row is stored by the setter when any index of the
-            // chain is no constant.
-            let base_node = self.index_base(*base)?;
-            let chained =
-                base_node.kind == Kind::Expr(Expr::Index) && self.indexed_by_value(base_node)?;
-            if self.node(*index)?.typed.constant.is_none() || chained {
-                // FTEF-19.78: the assignment's value is the value stored, read again.
-                let to = target_etype.filter(|_| converts);
-                return self.array_set((node, target), value, (store, used), to);
-            }
-            if target.kind == Kind::Expr(Expr::Member) {
-                self.struct_member(target, Gap::Store)?
-            } else {
-                self.element(target)?
-            }
-        } else if target.kind == Kind::Expr(Expr::Call) {
+        let [base, index] = element.children.as_slice() else {
+            return Err(Internal::Unlowered.into());
+        };
+        if self.element_component_by_functions(element)? {
+            return Err(Gap::Store.into());
+        }
+        // FTEF-5.6: an element of a row is stored by the setter when any index of the
+        // chain is no constant.
+        let base = self.index_base(*base)?;
+        let chained = base.kind == Kind::Expr(Expr::Index) && self.indexed_by_value(base)?;
+        Ok(self.node(*index)?.typed.constant.is_none() || chained)
+    }
+
+    /// The definition, or the word of one, that `target` names.
+    fn assigned_place(&mut self, target: &Node) -> Lowered<Name> {
+        match target.kind {
+            Kind::Expr(Expr::Member) => self.struct_member(target, Gap::Store),
+            Kind::Expr(Expr::Index) => self.element(target),
             // FTEF-29.27: a call's value is stored to as `RETURN`, which the store writes over.
-            let returned = self.call(target, Gap::Store)?;
-            self.live = None;
-            returned
-        } else {
-            self.place(target)?
-        };
-        let read = self.value(value)?;
-        let value = match target_etype {
-            Some(to) if truth => {
-                let from = value.typed.etype.ok_or(Gap::Store)?;
-                let read = (read, value.typed.constant);
-                self.stored_truth(node, read, (from, to), Gap::Store)?.0
+            Kind::Expr(Expr::Call) => {
+                let returned = self.call(target, Gap::Store)?;
+                self.live = None;
+                Ok(returned)
             }
-            Some(to) if converts => self.converted(node, value, read, to, Gap::Store)?.0,
-            _ => read,
-        };
-        // `opt_assignments`: a value the statement before made is made in the target instead.
-        if let Some(made) = self.collapsed_by(value, written) {
-            made.c = Some(target);
-            return Ok(target);
+            _ => self.place(target),
         }
-        self.push(BodyStatement {
-            a: Some(value),
-            b: Some(target),
-            ..BodyStatement::bare(written)
-        });
-        // FTE-18.13: an assignment whose value is read is still the call's, in `RETURN`.
-        if value == Name::Return && used == ValueUse::Read {
-            self.live = Some(words);
-        }
-        Ok(value)
     }
 
     /// FTEF-6.31: `a = b` of a struct or a union, `QCC_StoreToSRef`'s `default:`: `OP_STORE_V`
