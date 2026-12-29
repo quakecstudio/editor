@@ -42,9 +42,14 @@ graph warns about it on every system (`W0402`). A PreQCC module is the exception
 
 | Place | What is there |
 | --- | --- |
-| `lib.rs` | `Project`, `Module`, and opening a project |
+| `open.rs` | Opening a project |
+| `project.rs`, `module.rs`, `dialect.rs` | What a project, a module, a dialect and a target are |
 | `manifest.rs` | Reading `quakec.toml` |
-| `graph.rs` | `build_graph` |
+| `graph.rs` | `build_graph`, which reads the files one after another |
+| `graph/form.rs`, `line.rs`, `cursor.rs` | Which form `progs.src` is in, the words of its lines, and how far each file is read |
+| `graph/follow.rs` | The directives and pragmas that decide which files are read |
+| `graph/find.rs` | Finding the file that a name means |
+| `graph/missing.rs` | What is read when a module's source is missing |
 | `options.rs` | A module's compiler options |
 | `stating.rs` | Writing each module's game into `quakec.toml` |
 

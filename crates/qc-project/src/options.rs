@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use qc_preproc::{CommandLine, FlagSettings, FteFlag, HELP_OPTIONS};
 
-use crate::{Define, Dialect, MissingSource};
+use crate::{Define, Dialect, MissingSource, normalize};
 
 /// The options FTEQCC's front end takes to archive or decompile instead of compiling
 /// (`qcctui.c`, `main`: `-d`, `-l`, `-x`, `-p`, `-z`, `-0`, `-9`).
@@ -53,6 +53,16 @@ pub(crate) struct CompilerOptions {
 }
 
 impl CompilerOptions {
+    /// The include directories the options give a module whose source is `src`. PRJ-2.18: FTEQCC
+    /// runs in the source's directory, so an `-I` is under it.
+    pub(crate) fn include_dirs_from(&self, src: &Path) -> Vec<PathBuf> {
+        let src_dir = src.parent().unwrap_or_else(|| Path::new(""));
+        self.include_dirs
+            .iter()
+            .map(|dir| normalize(&src_dir.join(dir)))
+            .collect()
+    }
+
     /// Reads `options` for a module in `dialect`. Under FTEQCC's dialects an option that names
     /// a source file (an argument that is no option), the source or the output (`-srcfile`,
     /// `-src`, `-o`), or makes FTEQCC archive, decompile, print its version, preprocess only

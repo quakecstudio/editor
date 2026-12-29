@@ -637,6 +637,28 @@ fn fteqcc_lists_dirs_and_once_use_the_compiled_file() {
     assert_eq!(names(&graph), ["src/a.qc", "src/b.qh", "src/b.qh"]);
 }
 
+// spec PRJ-5.8: a directory `#pragma includedir` gives again is searched once, so a file that is
+// read until the graph is full and gives one each time still ends
+// spec PRJ-6.4: the graph is full
+#[test]
+fn a_repeated_includedir_is_searched_once() {
+    let a = "#pragma includedir x\n#include \"a.qc\"\n#include \"a.qc\"\n";
+    for dialect in [
+        qc_lexer::Dialect::Vanilla,
+        qc_lexer::Dialect::Fteqcc,
+        qc_lexer::Dialect::Gmqcc,
+    ] {
+        let graph = build(&GraphSpec {
+            files: &[("progs.src", "progs.dat\na.qc\n"), ("a.qc", a)],
+            dialect,
+            ..GraphSpec::default()
+        });
+        assert_eq!(graph.files.len(), crate::PRJ_MAX_FILES, "{dialect:?}");
+        let last = diags(&graph).pop().unwrap_or_default();
+        assert!(last.starts_with("E0407 a.qc"), "{dialect:?}: {last}");
+    }
+}
+
 // spec PRJ-5.8: `#pragma includedir` with no path adds no directory
 #[test]
 fn includedir_without_a_path() {

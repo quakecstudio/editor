@@ -5,9 +5,10 @@
 use std::path::{Path, PathBuf};
 
 use super::loader;
+use crate::module::{PRJ_CSQC_OUTPUT, PRJ_MENUQC_OUTPUT, PRJ_SSQC_OUTPUT};
 use crate::{
-    ActionFault, Binding, Define, Dialect, Impulse, ManifestError, ModuleKind, Opening,
-    PRJ_CSQC_OUTPUT, PRJ_MENUQC_OUTPUT, PRJ_SSQC_OUTPUT, Project, ProjectError, Target, open_dir,
+    ActionFault, Binding, Define, Dialect, Impulse, ManifestError, ModuleKind, Opening, Project,
+    ProjectError, Target, open_dir,
 };
 
 /// Opens directory `proj` holding `quakec.toml` with `manifest`, and `files` under it.
