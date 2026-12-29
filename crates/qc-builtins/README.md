@@ -1,86 +1,62 @@
 # qc-builtins
 
-The builtins are the engine's functions that a QuakeC program calls, such as `spawn` and
-`traceline`. A program calls one by its number. This crate has the builtins of Quake, QuakeWorld and
-Hexen II, and vkQuake's extensions.
+The engine's functions that a QuakeC program calls, such as `spawn`, `random` and `traceline`. They are called
+**builtins**, and a program calls one by its number. The crate has those of Quake, QuakeWorld and Hexen II, and the
+ones that vkQuake adds.
+
+- **Layer:** L1 VM.
+- **Spec sections:** [`builtins.md`](../../docs/spec/builtins.md) but for BUILTIN-17, RRE-1 of
+  [`rerelease.md`](../../docs/spec/engine/rerelease.md), DIFF-6 and DIFF-7 of
+  [`differential.md`](../../docs/spec/differential.md), QW-3 and QW-9 of
+  [`quakeworld.md`](../../docs/spec/quakeworld.md), and H2-4, H2-6, H2-7 and H2-15 of
+  [`hexen2.md`](../../docs/spec/hexen2.md).
 
 ## The three types
 
 | Type | What it is | Who uses it |
 | --- | --- | --- |
-| `EngineState` | What the engine keeps that a builtin reads or writes: the settings, the clock, the precache lists, the random source | The two types below |
-| `BaseBuiltins` | Every builtin that needs no map, over an `EngineState` | The game's server, `Server` in `qs-sim` |
-| `MockBuiltins` | `BaseBuiltins`, and mocks of the builtins that need a map | Tests, the comparison with id's VM, the fuzz target, and the IDE's `vm.run` |
+| `EngineState` | What a builtin reads or writes in the engine: the settings, the clock, the lists of models and sounds, the random numbers | The two types below |
+| `BaseBuiltins` | Every builtin that needs no map | The game's server, in [`qs-sim`](../qs-sim/README.md) |
+| `MockBuiltins` | `BaseBuiltins`, with made-up answers for the builtins that need a map | Tests, the comparison with id's VM, the fuzz target, and the IDE's `vm.run` |
 
-Some builtins need the map, such as `traceline` and `walkmove` (BUILTIN-4.4). They are answered in one
-of two places:
+Some builtins need the map, such as `traceline` and `walkmove`. They are answered in one of two places:
 
-- **In the game**, `Server` answers them from the real map.
-- **With no map**, `MockBuiltins` answers as if the map were empty space with a floor under each
-  entity (DIFF-7). A trace hits nothing and a step always succeeds. vkQuake's `strftime` is mocked
-  too: it is always 1970 (BUILTIN-18.7).
+- **In the game**, the server answers them from the real map.
+- **With no map**, `MockBuiltins` answers as if the map were empty space with a floor under each entity. A trace hits
+  nothing and a step always succeeds.
 
-`BaseBuiltins` has none of them. A call fails as an unimplemented builtin, so the game never gets a
-mocked answer. vkQuake's `tracebox` and `strftime` have only a mock so far. A server under vkQuake's
-rules refuses them, and the game does not use those rules.
+`BaseBuiltins` does not have them, and a call fails. So the game never gets a made-up answer.
 
-`EngineState` counts the bytes of each message buffer, because a full buffer is an error that the
-program sees. The bytes themselves are in `qs-sim`.
+vkQuake's `tracebox` and `strftime` have only a made-up answer so far. A server under vkQuake's rules refuses them,
+and the game does not use those rules.
 
-## The rest of the crate
+## Where things are
 
-- `table`: the number, name, prototype and class of builtins 1 to 78 (BUILTIN-1, BUILTIN-4,
-  BUILTIN-5). The numbers with no builtin (5, 33, 39, 42, 50, 60 to 66, 71) are absent.
-- `math`: the builtins that only compute, such as `normalize` and `ftos` (BUILTIN-6, BUILTIN-7).
-- `BuiltinError`, `RuntimeError` and `FatalError`: the errors a builtin raises, one variant to a
-  message, each shown with id's bytes (BUILTIN-3, DIFF-8.2).
-- `localization`: the rerelease's keyed strings of `localization/loc_english.txt`, looked up
-  by the text the print builtins and `WriteString` send (RRE-1).
-- vkQuake's extension builtins (BUILTIN-18): `tokenize`, the token list `tokenize`,
-  `tokenize_console` and `tokenizebyseparator` fill and `argv` reads; `printf`, `sprintf`'s
-  directive reader and the C conversions it hands each directive to; `atof`, C's `strtod` of the
-  longest numeric prefix; `strconv`, a string's case and Quake's coloured-character offsets;
-  `cstring`, the C string comparisons the string builtins call; and `strftime`, C's `strftime`
-  of the mocked instant.
+| Place | What is there |
+| --- | --- |
+| `table.rs` | Quake's builtins 1 to 78: the number, name and parameters of each |
+| `dispatch.rs` | `BaseBuiltins`: from a number to the function that does the work |
+| `dispatch/` | Those functions for Quake: `numbers`, `entity`, `placing`, `precache`, `console`, `effects`, `message` and `debug` |
+| `dispatch/parms.rs`, `dispatch/engine_vars.rs` | Reading a builtin's arguments and writing its result, and the variables that the engine itself uses |
+| `dispatch/quakeworld.rs`, `dispatch/hexen2.rs`, `dispatch/vkquake.rs` | The table of each of these engines, with a folder for its functions where there are many |
+| `dispatch/mock.rs` | `MockBuiltins` |
+| `engine_state.rs` | `EngineState`. Its folder has the parts: `cvars`, `message`, `precache`, `profile`, `rng` and `strings` |
+| `math.rs`, `hexen2_math.rs` | The sums behind the builtins that only compute, such as `normalize` |
+| `error.rs` | The errors, each with id's message |
+| `localization.rs` | The rerelease's texts, which a program names by a key |
+| `info.rs`, `userinfo.rs` | The settings that a player sends, such as a name and colours, in QuakeWorld and in vkQuake |
+| `hexen2_effects.rs` | Hexen II's effects, such as rain: the ones that are running, what each sends, and saving them |
+| `hexen2_frames.rs`, `hexen2_objectives.rs`, `hexen2_strings.rs` | The rest of Hexen II's |
+| `printf.rs` | vkQuake's `sprintf`: reading the format, then writing each part |
+| `tokenize.rs`, `strbuf.rs`, `vkstrings.rs`, `strconv.rs`, `cstring.rs`, `strftime.rs`, `files.rs` | The rest of vkQuake's, mostly for text |
 
-## Layer
+## Adding a builtin
 
-L1 VM. It depends on `qc-vm`, `qc-edict` (both L1) and `qc-progs`, `qc-types` and `qs-units`
-(all L0), and nothing higher. The math builtins compute with `qs_units::Vec3`; their
-signatures keep `[f32; 3]`, the VM's vector slots.
+1. Write its statement in [`builtins.md`](../../docs/spec/builtins.md), with the engine's C open.
+2. Put the work in the file for its kind, and its number in the engine's table.
+3. If it needs the map, the real answer goes in `qs-sim`, and a made-up one in `dispatch/mock.rs`.
 
-## Spec sections
+## Tests
 
-- **Spec sections:** [BUILTIN-1, BUILTIN-2, BUILTIN-3, BUILTIN-4, BUILTIN-5, BUILTIN-6,
-  BUILTIN-7, BUILTIN-8, BUILTIN-9, BUILTIN-10, BUILTIN-11, BUILTIN-12, BUILTIN-13, BUILTIN-14,
-  BUILTIN-15, BUILTIN-16, BUILTIN-18](../../docs/spec/builtins.md), the rerelease's
-  localization [RRE-1](../../docs/spec/engine/rerelease.md) (`localization`), and the mock
-  engine of [DIFF-6, DIFF-7](../../docs/spec/differential.md), and QuakeWorld's table and its
-  `logfrag` and `stof`, [QW-3](../../docs/spec/quakeworld.md), and Hexen II's table size and
-  settings, [H2-2.3, H2-2.5 and H2-4](../../docs/spec/hexen2.md), Hexen II's own table and its math builtins in `hexen2_math`; [H2-7 and H2-15](../../docs/spec/hexen2.md), its effect slots and their saved text in `hexen2_effects`. BUILTIN-17, the rerelease's
-  prototypes, is not implemented here: no code or test cites it, and its statements are in the
-  coverage baseline.
-- **Not this crate's:** RRE-1.10, the localization file's lookup on the search path, which
-  `qs-vfs` implements and cites.
-
-## Properties
-
-`src/properties.rs` holds the proptest properties of the readers of outside text, the
-invariants the `qc-builtins` fuzz target (`fuzz/fuzz_targets/qc_builtins.rs`) checks on
-arbitrary bytes:
-
-- `Localization::loc_load_file` reads a file only up to its first zero, skips a UTF-8 byte
-  order mark, and reads `key = "value"` entries back by `$key`, the first of a repeated key
-  kept (RRE-1.7, RRE-1.2).
-- `pf_var_string` fits its 1024-byte buffer with its terminator, and with no file loaded is
-  the parameters joined and cut to 1023 bytes (RRE-1.9).
-- `Tokens::tokenize` and `Tokens::split` keep at most 64 tokens, each inside the text after
-  the one before, `argv` at most 1023 bytes and the same from a negative index, and -1 or the
-  null string outside the list; a split token is the text from its start to its end
-  (BUILTIN-18.23, BUILTIN-18.24).
-- `sprintf`'s text stops at 1023 bytes for any format and arguments, and a format with no
-  directive is itself (BUILTIN-18.8).
-- `atof` reads back every finite double Rust writes, after white space and a sign, ignoring
-  what follows the number, and every finite double written exactly in hexadecimal, padded with
-  zero digits, bit for bit: a hexadecimal number is correctly rounded at any length
-  (BUILTIN-18.25).
+`src/properties.rs` checks the code that reads text from outside, on random text. `cargo xtask fuzz qc-builtins` runs
+the same checks for longer. `cargo xtask differential` compares the results with id's own code.

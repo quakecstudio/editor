@@ -1,47 +1,37 @@
 # qs-layout
 
-The workbench layout (UI-2): which of the left, right and bottom panels are shown and how big
-each is, kept in `layout.toml` in the app's data directory (`qs_paths::AppDirs::data`), and the
-commands that change it, `view.toggle_panel` and `view.resize_panel`, and the focus commands
-`view.focus_editor`, `view.focus_left_panel`, `view.focus_right_panel` and
-`view.focus_bottom_panel`, which name the area that has the keyboard (`Layout::focus`),
-showing a hidden panel first; the focus and its count of commands (`Layout::focus_requests`,
-which lets the window apply every one) are not written to the file.
+How the app's window is arranged: which panels are open, how big they are, how the editor is split, and how the map
+view is set up. It also has the default keys for every command.
 
-- **Layer:** L5 commands. It depends on `qs-commands`, `qs-units` (the `Vec3` a map view's
-  camera stands at), `schemars`, `serde` and `toml`.
-- **Decision:** plan requirement UI-2, P2-17 (#73); not engine behaviour.
-- **Spec sections:** none; it implements a plan requirement, not engine behaviour.
-- **Shipped:** yes.
+It draws nothing. The window reads a `Layout` and shows it. The commands change it, so that you, a key and an agent
+all arrange the window in the same way.
 
-## Prior art
+- **Layer:** L5 commands.
+- **Spec sections:** none. The plan asks for it as requirements UI-2, UI-16 and UI-23.
 
-The model is **Zed's and VS Code's** workbench: a panel's visibility and size are view state,
-saved between runs, and changed by commands a keybinding or the palette can run. Neither puts a
-hidden panel in the edit history, so both commands here run outside it
-(`qs_commands::Outcome::outside_history`): `edit.undo` passes them by.
+The arrangement is kept in `layout.toml`, in the app's data folder. Undo passes over these commands, as it does in Zed
+and VS Code: opening a panel is not an edit.
 
-## Public shape
+## Two kinds of command
 
-- `Layout`, `PanelState` and `Panel`: the three panels' visibility and size; `Layout::read` and
-  `Layout::write` for the file, the default when there is none.
-- `HasLayout` and `register`: the commands for any context with a `Layout`.
-- `TOGGLE_PANEL`, `RESIZE_PANEL` and their parameter types, so the app runs them without
-  spelling their ids.
-- The default keys (`keys.rs`, UI-23, MAP-20): `DEFAULT_KEYS`, a key for every command that
-  takes no value, with where it is taken and what it follows, TrenchBroom's action or our own
-  reason; `UNKEYED`, every other command and why it has no key; and `VIEW_KEYS`, the keys the
-  map view takes itself (`ViewKey`). The window's keymap, `docs/keymap.md` and the tests that
-  no command is left out and no key is taken twice all read these tables.
-- The 3D view from the keyboard (`map_look.rs`, UI-23): `view.map_top` to `view.map_isometric`
-  (`StandardView`), `view.map_orbit_*`, `view.map_pan_*`, `view.map_zoom_in` and `_out`, and
-  the four saved views (`view.map_save_view_1` to `_4`, `view.map_view_1` to `_4`), each a
-  `MapLook` the map editor carries out once (`Layout::map_look`, counted by `map_looks`); the
-  saved views (`MapViews`) are written to the layout file.
-- The editor's layout and navigation commands (`editor.rs`, P4-32, UI-16), named as Zed's
-  are: `view.split_right`, `view.split_down` and `view.close_split` (`Split`),
-  `editor.toggle_soft_wrap` (`SoftWrap`) and `view.toggle_outline` (`Outline`), which the
-  layout keeps and its file writes; and `editor.fold`, `editor.unfold`, `editor.fold_all`,
-  `editor.unfold_all`, `editor.go_to_line` (a line from 1, or none to be asked),
-  `editor.go_to_symbol` and `view.tab_switcher`, each an `EditorRequest` the window carries
-  out once (`Layout::editor_request`, counted by `editor_requests` as the focus commands are).
+- **Some change what is kept**, such as `view.toggle_panel`. The window sees the new `Layout` when it next draws.
+- **Some ask the window to do something once**, such as `editor.go_to_line` or `view.focus_editor`. The `Layout` holds
+  the request and counts the requests, so that the window does each one and none twice.
+
+## Where things are
+
+| Place | What is there |
+| --- | --- |
+| `lib.rs` | `Layout`, the panels, and where the keyboard goes |
+| `docks.rs` | The three docks and the panels in them |
+| `editor.rs` | Splitting the editor, wrapping lines, folding, and going to a line |
+| `keys.rs` | The default keys |
+| `map_view.rs`, `map_look.rs`, `map_camera.rs`, `map_grid.rs` | The map editor's views, moving its camera by keys, its camera settings and its grid |
+| `zoom.rs` | Making everything bigger |
+| `stage_manager.rs` | Whether macOS has Stage Manager on, which moves windows about |
+
+## Adding a key
+
+Every command must be in one of two lists in `keys.rs`: `DEFAULT_KEYS`, with its key, or `UNKEYED`, with the reason
+that it has none. A test fails if a command is in neither, or if a key is used twice. Then run `cargo xtask keymap`
+to write [`docs/keymap.md`](../../docs/keymap.md) again.

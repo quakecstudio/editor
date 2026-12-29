@@ -232,6 +232,204 @@ fn clamp_to(lexed: &mut qc_lexer::Lexed, len: usize) {
     }
 }
 
+/// The walk over a text's tokens that sorts every byte of it into [`Piece`]s.
+struct Walk<'a> {
+    /// What the walk has made so far.
+    input: Input<'a>,
+    lexable: Lexable<'a>,
+    lexed: qc_lexer::Lexed,
+    dialect: Dialect,
+    text: Text,
+    /// The byte after the last one sorted.
+    at: usize,
+    /// The directive line the walk is in.
+    line: Option<Line>,
+}
+
+impl<'a> Walk<'a> {
+    /// Lexes `source`, as [`Input::new`] is given it, with none of it sorted yet.
+    fn new(source: &'a [u8], dialect: Dialect, text: Text, flags: &[(usize, LexFlags)]) -> Self {
+        let lexable = Lexable::new(source, dialect, text);
+        let mut lexed = lex_marked(&lexable.text, dialect, flags);
+        clamp_to(&mut lexed, source.len());
+        let input = Input {
+            source,
+            pieces: Vec::with_capacity(lexed.tokens.len().saturating_mul(2)),
+            tokens: Vec::with_capacity(lexed.tokens.len()),
+            diagnostics: Vec::new(),
+            lexical: Vec::new(),
+            flags: flags.to_vec(),
+        };
+        Self {
+            input,
+            lexable,
+            lexed,
+            dialect,
+            text,
+            at: 0,
+            line: None,
+        }
+    }
+
+    /// Whether a line break stands between two offsets of the file.
+    fn line_break_in(&self, from: usize, to: usize) -> bool {
+        self.input
+            .source
+            .get(from..to)
+            .is_some_and(|text| text.contains(&b'\n'))
+    }
+
+    /// Closes the directive line the walk is in when it ends before `start`, the next token's.
+    fn close_line_before(&mut self, start: usize) {
+        match self.line {
+            Some(Line::Vanilla { hash }) if self.line_break_in(hash, start) => {
+                self.input.pieces.push(Piece::CloseDirective);
+                self.line = None;
+            }
+            Some(Line::Fte { end }) if start >= end => {
+                self.input.gap(self.at, end);
+                self.input.pieces.push(Piece::CloseDirective);
+                self.at = self.at.max(end);
+                self.line = None;
+            }
+            Some(Line::Vanilla { .. } | Line::Fte { .. }) | None => {}
+        }
+    }
+
+    /// Opens a directive line when the token at `index`, which starts at `hash`, is the `#` of
+    /// one. The code before the token is read from `from`.
+    fn open_line(&mut self, index: usize, from: usize, hash: usize) {
+        if !self.dialect.has_fteqcc_extensions() {
+            if starts_directive(self.input.source, &self.lexed.tokens, index) {
+                self.input.pieces.push(Piece::OpenDirective);
+                self.line = Some(Line::Vanilla { hash });
+            }
+            return;
+        }
+        let is_hash = self
+            .lexed
+            .tokens
+            .get(index)
+            .is_some_and(|t| t.kind == TokenKind::Punct(Punct::Hash));
+        if !is_hash {
+            return;
+        }
+        let Some(end) = self.lexable.directive_end(from, hash) else {
+            return;
+        };
+        // The preprocessor reads the directive's text as bytes, so the lexical errors in it are
+        // none (FTEF-14.51).
+        let directive = hash..end;
+        self.lexed
+            .diagnostics
+            .retain(|d| !directive.contains(&d.span.start));
+        // The `#` ends by `end`, so it stays at `index`.
+        relex_from(&mut self.lexed, &self.lexable.text, end, self.dialect);
+        clamp_to(&mut self.lexed, self.input.source.len());
+        self.input.pieces.push(Piece::OpenDirective);
+        self.line = Some(Line::Fte { end });
+    }
+
+    /// Adds the token at `index`: a leaf when it is trivia or in a directive line, else a token
+    /// the parser reads.
+    fn token(&mut self, index: usize) {
+        let Some(token) = self.lexed.tokens.get(index) else {
+            return;
+        };
+        let kind = SyntaxKind::from_token_kind(&token.kind);
+        if self.line.is_some() || kind.is_trivia() {
+            self.input.pieces.push(Piece::Leaf(kind, token.span));
+            return;
+        }
+        let written = || {
+            latin1(
+                self.lexable
+                    .text
+                    .get(token.span.range())
+                    .unwrap_or_default(),
+            )
+        };
+        let (text, value) = match &token.kind {
+            TokenKind::Name(name) => (name.clone(), None),
+            TokenKind::String(bytes) => (latin1(bytes), None),
+            TokenKind::Float(value) => (written(), Some(*value)),
+            TokenKind::Punct(punct) => (punct.as_str().to_owned(), None),
+            TokenKind::Vector(_)
+            | TokenKind::FrameRef(_)
+            | TokenKind::Frames(_)
+            | TokenKind::FrameCommand(_) => (written(), None),
+        };
+        let tok = Tok {
+            kind,
+            span: token.span,
+            piece: self.input.pieces.len(),
+            position: self.position(token),
+            text,
+            value,
+        };
+        self.input
+            .pieces
+            .push(Piece::Token(self.input.tokens.len()));
+        self.input.tokens.push(tok);
+    }
+
+    /// Where `token` stands on its line.
+    fn position(&self, token: &qc_lexer::Token) -> LinePosition {
+        let start = token.span.start;
+        let column0 = start == self.lexable.start
+            || self
+                .input
+                .source
+                .get(start.wrapping_sub(1))
+                .is_some_and(|&b| b == b'\n');
+        if column0 {
+            LinePosition::Column0
+        } else if token.line_start {
+            LinePosition::Indented
+        } else {
+            LinePosition::Within
+        }
+    }
+
+    /// Sorts what is after the last token, and gives the input.
+    fn finish(mut self) -> Input<'a> {
+        let (at, text_end) = (self.at, self.lexable.end);
+        match self.line {
+            Some(Line::Vanilla { .. }) => {
+                if self.line_break_in(at, text_end) {
+                    self.input.pieces.push(Piece::CloseDirective);
+                    self.input.gap(at, text_end);
+                } else {
+                    self.input.gap(at, text_end);
+                    self.input.pieces.push(Piece::CloseDirective);
+                }
+            }
+            Some(Line::Fte { end }) => {
+                let end = end.clamp(at, text_end);
+                self.input.gap(at, end);
+                self.input.pieces.push(Piece::CloseDirective);
+                self.input.gap(end, text_end);
+            }
+            None => self.input.gap(at, text_end),
+        }
+        // A preprocessor's text is the tokens the preprocessor lexed from the files and their
+        // expansions, which reported their lexical errors and warnings there, so lexing it again
+        // reports none (QC-9.21).
+        if self.text.is_source() {
+            self.input.diagnostics = self.lexed.diagnostics;
+        } else {
+            self.input.lexical = self.lexed.diagnostics;
+        }
+        let len = self.input.source.len();
+        if text_end < len {
+            self.input
+                .pieces
+                .push(Piece::Leaf(SyntaxKind::Skipped, Span::new(text_end, len)));
+        }
+        self.input
+    }
+}
+
 impl<'a> Input<'a> {
     /// Lexes `source`, a `text`, in `dialect` and classifies everything between the tokens.
     /// A source file's directive lines are QC-9.1's under the vanilla dialect and FTEF-14.51's
@@ -242,155 +440,22 @@ impl<'a> Input<'a> {
         text: Text,
         flags: &[(usize, LexFlags)],
     ) -> Self {
-        let lexable = Lexable::new(source, dialect, text);
-        let mut lexed = lex_marked(&lexable.text, dialect, flags);
-        clamp_to(&mut lexed, source.len());
-        let mut input = Self {
-            source,
-            pieces: Vec::with_capacity(lexed.tokens.len().saturating_mul(2)),
-            tokens: Vec::with_capacity(lexed.tokens.len()),
-            diagnostics: Vec::new(),
-            lexical: Vec::new(),
-            flags: flags.to_vec(),
-        };
-        let text_end = lexable.end;
-        let fte = dialect.has_fteqcc_extensions();
-        let mut at = 0_usize;
-        let mut line: Option<Line> = None;
+        let mut walk = Walk::new(source, dialect, text, flags);
         let mut index = 0_usize;
-        while let Some(span) = lexed.tokens.get(index).map(|t| t.span) {
-            match line {
-                Some(Line::Vanilla { hash }) => {
-                    let line_break = source
-                        .get(hash..span.start)
-                        .is_some_and(|text| text.contains(&b'\n'));
-                    if line_break {
-                        input.pieces.push(Piece::CloseDirective);
-                        line = None;
-                    }
-                }
-                Some(Line::Fte { end }) if span.start >= end => {
-                    input.gap(at, end);
-                    input.pieces.push(Piece::CloseDirective);
-                    at = at.max(end);
-                    line = None;
-                }
-                Some(Line::Fte { .. }) | None => {}
-            }
-            input.gap(at, span.start);
+        while let Some(span) = walk.lexed.tokens.get(index).map(|t| t.span) {
+            walk.close_line_before(span.start);
+            walk.input.gap(walk.at, span.start);
             // Where the code before the token is read from: after the token or directive before
             // it (FTEF-14.53).
-            let from = at;
-            at = span.end;
-            if line.is_none() && text.is_source() {
-                if fte {
-                    let hash = lexed
-                        .tokens
-                        .get(index)
-                        .is_some_and(|t| t.kind == TokenKind::Punct(Punct::Hash));
-                    let end = hash
-                        .then(|| lexable.directive_end(from, span.start))
-                        .flatten();
-                    if let Some(end) = end {
-                        // The preprocessor reads the directive's text as bytes, so the lexical
-                        // errors in it are none (FTEF-14.51).
-                        let directive = span.start..end;
-                        lexed
-                            .diagnostics
-                            .retain(|d| !directive.contains(&d.span.start));
-                        // The `#` ends by `end`, so it stays at `index`.
-                        relex_from(&mut lexed, &lexable.text, end, dialect);
-                        clamp_to(&mut lexed, source.len());
-                        input.pieces.push(Piece::OpenDirective);
-                        line = Some(Line::Fte { end });
-                    }
-                } else if starts_directive(source, &lexed.tokens, index) {
-                    input.pieces.push(Piece::OpenDirective);
-                    line = Some(Line::Vanilla { hash: span.start });
-                }
+            let from = walk.at;
+            walk.at = span.end;
+            if walk.line.is_none() && text.is_source() {
+                walk.open_line(index, from, span.start);
             }
-            let Some(token) = lexed.tokens.get(index) else {
-                break;
-            };
+            walk.token(index);
             index = index.saturating_add(1);
-            let kind = SyntaxKind::from_token_kind(&token.kind);
-            if line.is_some() || kind.is_trivia() {
-                input.pieces.push(Piece::Leaf(kind, token.span));
-                continue;
-            }
-            let column0 = token.span.start == lexable.start
-                || source
-                    .get(token.span.start.wrapping_sub(1))
-                    .is_some_and(|&b| b == b'\n');
-            let position = if column0 {
-                LinePosition::Column0
-            } else if token.line_start {
-                LinePosition::Indented
-            } else {
-                LinePosition::Within
-            };
-            let (text, value) = match &token.kind {
-                TokenKind::Name(name) => (name.clone(), None),
-                TokenKind::String(bytes) => (latin1(bytes), None),
-                TokenKind::Float(value) => (
-                    latin1(lexable.text.get(token.span.range()).unwrap_or_default()),
-                    Some(*value),
-                ),
-                TokenKind::Punct(punct) => (punct.as_str().to_owned(), None),
-                TokenKind::Vector(_)
-                | TokenKind::FrameRef(_)
-                | TokenKind::Frames(_)
-                | TokenKind::FrameCommand(_) => (
-                    latin1(lexable.text.get(token.span.range()).unwrap_or_default()),
-                    None,
-                ),
-            };
-            input.pieces.push(Piece::Token(input.tokens.len()));
-            input.tokens.push(Tok {
-                kind,
-                span: token.span,
-                piece: input.pieces.len().saturating_sub(1),
-                position,
-                text,
-                value,
-            });
         }
-        match line {
-            Some(Line::Vanilla { .. }) => {
-                let line_break = source
-                    .get(at..text_end)
-                    .is_some_and(|gap| gap.contains(&b'\n'));
-                if line_break {
-                    input.pieces.push(Piece::CloseDirective);
-                    input.gap(at, text_end);
-                } else {
-                    input.gap(at, text_end);
-                    input.pieces.push(Piece::CloseDirective);
-                }
-            }
-            Some(Line::Fte { end }) => {
-                let end = end.clamp(at, text_end);
-                input.gap(at, end);
-                input.pieces.push(Piece::CloseDirective);
-                input.gap(end, text_end);
-            }
-            None => input.gap(at, text_end),
-        }
-        // A preprocessor's text is the tokens the preprocessor lexed from the files and their
-        // expansions, which reported their lexical errors and warnings there, so lexing it again
-        // reports none (QC-9.21).
-        if text.is_source() {
-            input.diagnostics = lexed.diagnostics;
-        } else {
-            input.lexical = lexed.diagnostics;
-        }
-        if text_end < source.len() {
-            input.pieces.push(Piece::Leaf(
-                SyntaxKind::Skipped,
-                Span::new(text_end, source.len()),
-            ));
-        }
-        input
+        walk.finish()
     }
 
     /// Splits the bytes the lexer skipped between `start` and `end` into trivia tokens.

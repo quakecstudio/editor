@@ -1,31 +1,28 @@
 # qs-checkpoint
 
-Checkpoints of a project's files (P4-05, AGT-4): each one a git commit whose tree holds every
-file of the project, written as git's own loose objects (zlib streams named by their SHA-1) on
-a private ref `refs/checkpoints/<n>`. The store is a bare repository of its own: in a git
-working tree it is `.git/quakec-studio/checkpoints`, out of the project's history and its
-garbage collection; elsewhere it is the hidden `.quakec-studio/checkpoints`. Git reads it as it
-reads any repository (`git --git-dir <store> log refs/checkpoints/1`).
+Keeps copies of a project, so that you can go back to one. The built-in agent makes one before it changes your files.
 
-`Store::create` records every regular file under the root but `.git`, `.quakec-studio` and
-`build/`; `Store::restore` writes back every file a checkpoint holds, byte for byte, removes
-every file it does not hold and the folders that leaves empty, so the project is exactly as it
-was. `Store::list` lists the checkpoints with their labels.
+A checkpoint is a git commit, in a repository of its own. Your project's history does not show it, and `git gc` in
+your project does not remove it. It works for a project that does not use git, too.
 
-The model is Cursor's and Zed's agent checkpoints, kept the way `git stash` keeps its commits:
-as ordinary git objects on a ref outside the branches.
+- **Layer:** L0 formats.
+- **Spec sections:** none. The plan asks for it as requirement AGT-4.
 
-- **Layer:** L0, beside the other file formats: git's object format, over `sha1_smol` and
-  `miniz_oxide`. It depends on `serde` and `schemars` for the checkpoint the commands write as
-  JSON. The commands are `qs-workbench`'s `checkpoint.*`.
-- **Spec sections:** none; git's object format is git's, not the engine's.
-- **Shipped:** yes.
+Everything is in `src/lib.rs`. A `Store` holds one project's checkpoints:
 
-## Invariants
+- `Store::create` copies every file of the project, but not `.git`, `.quakec-studio` or `build/`.
+- `Store::restore` makes the project as it was. It also **removes** each file that the checkpoint does not have.
+- `Store::list` lists them.
 
-Tests in `src/tests.rs`:
+The store is in `.git/quakec-studio/checkpoints`, or in `.quakec-studio/checkpoints` when there is no git. Git can
+read it:
 
-- For any tree of files checkpointed and any tree after it, a restore gives the first back
-  exactly (a property test).
-- `git fsck --strict` passes on the store, and `git ls-tree` and `git log` read its
-  checkpoints, each with the one before as its parent.
+```bash
+git --git-dir .git/quakec-studio/checkpoints log refs/checkpoints/1
+```
+
+The commands that people and agents use are `checkpoint.*`, in [`qs-workbench`](../qs-workbench/README.md).
+
+## Tests
+
+For random files, going back gives exactly the files that there were. `git fsck` finds nothing wrong with a store.

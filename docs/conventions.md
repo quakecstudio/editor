@@ -798,7 +798,7 @@ pub(crate) fn check_one(/* ... */) -> Result<usize, String> {
 ```
 
 After: an enum with one variant for each of `check_one`'s five failures, and `Display` for
-the text, as `ReadError` in `crates/qc-progs/src/read.rs` does. The public
+the text, as `ReadError` in `crates/qc-progs/src/read/error.rs` does. The public
 `DeletionReport::failures`, a `Vec<String>` today, then holds the enum, so a caller can match
 on it:
 

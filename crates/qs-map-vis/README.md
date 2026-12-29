@@ -1,24 +1,35 @@
 # qs-map-vis
 
-The visibility compiler: from the portal file `qs-map-bsp` writes, each leaf's potentially
-visible set, compressed into the BSP's visibility lump, and each leaf's ambient sound levels, as
-id's `vis` finds them.
+The second of the three map compilers. For each part of a map, it works out which other parts can be seen from there.
+The game draws only those, and that is what made Quake quick enough. It also sets how loud water and sky sound in each
+part.
 
-- **Layer:** L4 bridges (`layers.toml`). A portal's winding is a list of `qs_units::Vec3`, and
-  `portal_windings` gives each portal of a portal file as a `PortalOutline`, its points in
-  order round it.
-- **Spec:** [`docs/spec/vis.md`](../../docs/spec/vis.md), VIS-1 to VIS-7.
-- **Portal files:** id's `PRT1`, numbered by leaf, and ericw-tools' `PRT2`, numbered by cluster
-  of leaves, which `qs-map-bsp`'s extended dialect writes for a map with detail (VIS-7).
-- **Modes:** fast (`-fast`: each portal sees what a flood through facing portals reaches) and
-  full (the portal flow at test levels 0 to 4, 2 by default), on every thread the machine has,
-  with the same result on any of them (VIS-4.7, VIS-7.7).
-- **Flows:** id's for a `PRT1` file; ericw-tools' for a `PRT2` file, and for a `PRT1` one when
-  asked (`Vis::flowing_as`), as the extended dialect's compile asks: its target checks, its
-  separating planes and its narrowing of might-see sets as flows end (VIS-7.5 to VIS-7.9).
+It reads the `.bsp` and the portal file from [`qs-map-bsp`](../qs-map-bsp/README.md). A **portal** is the opening
+between two parts of the map that touch.
 
-id's vis is not a portable upstream until the license review rules on it (`docs/porting.md`,
-P4-22), so its flow is written from the spec, which was written from vis's source at the pinned
-commit, read and run as an oracle (`cargo xtask oracles maps`). Reading `PRT2` and expanding its
-clusters to leaves are ported from ericw-tools' `common/prtfile.cc` and `vis/vis.cc`, and its
-flow from `vis/flow.cc` (ADR-0025).
+- **Layer:** L4 bridges.
+- **Spec sections:** [`vis.md`](../../docs/spec/vis.md).
+- **Ported from:** ericw-tools ([ADR-0025](../../docs/adr/0025-ericw-tools-vis-and-light.md)), for what the extended
+  compiler does. What id's `vis` does is written from the spec.
+
+## Using it
+
+`Vis::run` takes the two files and gives the new `.bsp`. There are two `Mode`s:
+
+- **Fast** counts a part as seen if there is any way to it through portals that face the right way. The result is too
+  generous, but it is quick. Use it while you build.
+- **Full** follows the view through each portal, and narrows it by the edges of the ones before. It can take long. Use
+  it for a map that you give to players.
+
+`Vis::flowing_as` chooses whether id's rules are followed or ericw-tools'. The result is the same on any number of
+processors.
+
+## Where things are
+
+| Place | What is there |
+| --- | --- |
+| `lib.rs` | `Vis`, `Mode` and `Level` |
+| `portals.rs` | Reading the portal file: id's `PRT1`, or ericw-tools' `PRT2` |
+| `flow.rs` | Following the view from portal to portal |
+| `lump.rs` | Packing the answer into the `.bsp`, and the sound levels |
+| `winding.rs` | The shapes of the portals, and cutting them |

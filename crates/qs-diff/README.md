@@ -1,23 +1,20 @@
 # qs-diff
 
-Line diffs. `script` is the shortest edit script from one list of lines to another (Myers'
-O(ND) algorithm, as git uses), giving up on a minimal script past `MAX_EDITS` edits so a
-caller never waits on a huge diff. `hunks` groups a script into runs of changed lines.
+Finds what changed between two lists of lines. The editor shows changes with it, and the changes that an agent
+proposes are cut into pieces with it. So you accept or refuse exactly the pieces that you see.
 
-The editor's inline diff (`qs-editor-view`) and the staged edits an agent proposes
-(`qs-workbench`, P4-04) both read their changes from it, so a hunk the reviewer sees is the
-same hunk the editor shows.
+- **Layer:** L0 formats. It depends on no other crate here.
+- **Spec sections:** none.
 
-- **Layer:** L0, with no dependencies: it knows nothing of files, text encodings or the UI.
-  The lines are any `PartialEq` items.
-- **Spec sections:** none; a line diff is not engine or format behaviour.
-- **Shipped:** yes.
+Both functions are in `src/lib.rs`:
 
-## Invariants
+- `script` gives the shortest list of steps from one list to the other: keep, remove or add a line. It uses Myers'
+  method, as git does. When two texts differ too much, it stops looking for the shortest, so that you never wait.
+- `hunks` gathers the steps into runs of changed lines.
 
-Property tests in `src/tests.rs`:
+It knows nothing of files. A line can be any type that can be compared.
 
-- The script turns the first list into the second, and its equal steps are a longest common
-  subsequence, so no script is shorter (within `MAX_EDITS`).
-- The hunks are in order, never empty on both sides and never touching, and putting each
-  hunk's new lines in place of its old lines gives the second list.
+## Tests
+
+For random lists, the steps turn the first into the second, and no list of steps is shorter. Putting in each hunk's
+new lines gives the second list.

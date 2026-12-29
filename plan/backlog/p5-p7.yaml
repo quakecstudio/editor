@@ -8783,3 +8783,47 @@ groups:
     - 'A test edits a file that is included twice, and go to definition finds the place in the edited text'
     verify:
     - cargo nextest run -p qc-sema
+  - key: L-284
+    title: Make the rest of the qc crates and every README readable to a newcomer
+    labels:
+    - L2-syntax
+    - area:language
+    - type:chore
+    size: L
+    reqs:
+    - CONV-17
+    - LANG-1
+    - LANG-2
+    - LANG-3
+    summary: |
+      Justin, 2026-12-29, after the compiler (L-282): "what about cleaning up the other crates we haven't touched recently, at a minimum we should clean up their README.md files". Then, of the `qc-*` crates: "shouldn't we do readability audits of the qc- crates as well like we have been doing with teh qs- and apps/ ones?" One branch and one PR, because "ci takes too long".
+
+      What was checked on `main` at 9e331e88c, and how:
+
+      - 55 READMEs of crates, apps and `xtask` list statement numbers and do not say what the crate is for (read one by one).
+      - The largest files are `parser/mod.rs` of qc-syntax with 3,693 lines, `dispatch.rs` of qc-builtins with 2,828, `ast.rs` of qc-syntax with 2,174 and `lib.rs` of qc-lexer with 1,829 (`wc -l`).
+      - qc-diag names each diagnostic code in three lists, and qc-progs each of FTE's opcodes in two. A new one has to be added to each list.
+      - `qc-lno` is small and clear, so its code stays as it is.
+
+      The program that compared the compiler's output for L-282 does so again. It covers 192,180 snippets and generated programs and 52 modules of the corpus.
+
+      The work also found a fault. A `#pragma includedir` that a project reads again and again adds its directory to the list each time, up to 65,536 times. Then every include searches each copy. The new test ran for over three minutes without ending before the fix, and takes under a second after it.
+    depends:
+    - L-282
+    deliverable:
+    - 'README.md of every crate that L-274 to L-282 did not cover: what the crate is, its parts, and where things are'
+    - 'crates/qc-lexer, qc-preproc, qc-syntax, qc-project and qc-diag: files by what each reads; each diagnostic code in one list'
+    - 'crates/qc-progs, qc-types, qc-vm, qc-edict, qc-builtins and qc-trace: files by topic and by engine; each opcode in one list'
+    - 'crates/qc-ide, qc-engines and qc-entities: files by topic; completion and the finding of an entity class as named steps'
+    - 'crates/qc-project/src/graph/follow.rs: an include directory is searched once'
+    acceptance:
+    - 'No test''s expectations change; tests change only in the paths they import'
+    - 'Every corpus module, the generated programs and the tests'' snippets compile to the same bytes with the same diagnostics as before, recorded in the PR'
+    - 'A test reads one `#pragma includedir` many times and the project opens at once'
+    - 'The virtual machine is as fast as before, measured and recorded in the PR'
+    - 'No CONV-17 baseline entry is added but for code that moved'
+    verify:
+    - cargo nextest run --workspace
+    - cargo xtask differential --fast
+    - cargo xtask compiler-diff --fast
+    - cargo xtask ci

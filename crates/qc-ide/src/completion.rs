@@ -20,8 +20,7 @@ use std::path::Path;
 
 use qc_project::Loader;
 use qc_sema::{DefId, DefKind, Definition, FileId, ModuleIndex, SimpleType, Type};
-use qc_syntax::SyntaxKind;
-use qc_syntax::ast;
+use qc_syntax::{Dialect, SyntaxKind, ast};
 
 use crate::host::AnalysisHost;
 use crate::syntax::{enclosing_function, member_access};
@@ -35,6 +34,26 @@ pub struct Completion {
     pub kind: DefKind,
     /// Its type, as FTEQCC writes it, such as `float(entity)`.
     pub detail: String,
+}
+
+impl Completion {
+    /// The completion that names `def`.
+    fn of(def: &Definition) -> Self {
+        Self {
+            label: def.name.clone(),
+            kind: def.kind,
+            detail: def.ty.fteqcc_name(),
+        }
+    }
+
+    /// The completion that names the member `label`, of type `ty`, of a value.
+    fn member(label: &str, ty: &Type) -> Self {
+        Self {
+            label: label.to_owned(),
+            kind: DefKind::Field,
+            detail: ty.fteqcc_name(),
+        }
+    }
 }
 
 impl<L: Loader> AnalysisHost<L> {
@@ -51,109 +70,133 @@ impl<L: Loader> AnalysisHost<L> {
             return Vec::new();
         };
         let index = &data.analysis.index;
-        // QC-12.5: a name resolves at its position in compilation order, so only the globals
-        // declared before the cursor are visible; with autoprototyping every one is (FTE-22.3).
-        let declared = if state.autoproto() {
-            None
-        } else {
-            declared_before(index, file, offset)
-        };
         let access = member_access(parse, offset);
-        let fields_only = access.is_some();
         let function: Option<DefId> = enclosing_function(parse, offset)
             .and_then(|name| index.definition_at(file, name.span().start))
             .map(|(def, _)| def);
-        let base = access.as_ref().map(|access| {
+        let mut members = Vec::new();
+        if let Some(access) = &access {
             let ty = access
                 .base
                 .as_ref()
                 .map_or(Type::Unknown, |base| expr_type(index, file, function, base));
-            resolved(index, ty, access.operator)
-        });
-        let mut seen: HashSet<&str> = HashSet::new();
-        let mut out = Vec::new();
-        match &base {
-            // FTE-9.1: a vector's members are its three components; vanilla QuakeC has none.
-            Some(Type::Simple(SimpleType::Vector))
-                if state.dialect != qc_syntax::Dialect::Vanilla
-                    && access
-                        .as_ref()
-                        .is_some_and(|a| a.operator == SyntaxKind::Dot) =>
-            {
-                return ["x", "y", "z"]
-                    .into_iter()
-                    .map(|label| Completion {
-                        label: label.to_owned(),
-                        kind: DefKind::Field,
-                        detail: Type::Simple(SimpleType::Float).fteqcc_name(),
-                    })
-                    .collect();
+            let base = resolved(index, ty, access.operator);
+            if let Some(only) = own_members(index, &base, access.operator, state.dialect) {
+                return only;
             }
-            // A struct's or union's members (FTEF-6.13), and nothing else.
-            Some(ty) if index.struct_shape(ty).is_some() => {
-                return index.struct_shape(ty).map_or_default(|shape| {
-                    shape
-                        .members
-                        .iter()
-                        .map(|member| Completion {
-                            label: member.name.clone(),
-                            kind: DefKind::Field,
-                            detail: member.ty.fteqcc_name(),
-                        })
-                        .collect()
-                });
-            }
-            // A value of another simple type has no members.
-            Some(Type::Simple(simple)) if *simple != SimpleType::Entity => return Vec::new(),
             // FTEF-17.3: a class's members, its own and its parents', come before the fields.
-            Some(ty) => {
-                for def in index
-                    .class_members(ty)
-                    .into_iter()
-                    .filter_map(|id| index.def(id))
-                {
-                    if seen.insert(def.name.as_str()) {
-                        out.push(Completion {
-                            label: def.name.clone(),
-                            kind: def.kind,
-                            detail: def.ty.fteqcc_name(),
-                        });
-                    }
-                }
-            }
-            None => {}
+            members = index.class_members(&base);
         }
-        let visible = |id: usize, def: &Definition| -> bool {
-            if def.generated || def.member_of.is_some() {
-                return false;
-            }
-            if def.kind.is_global() && declared.is_some_and(|end| id >= end) {
-                return false;
-            }
-            if fields_only {
-                return def.kind == DefKind::Field;
-            }
-            match def.kind {
-                DefKind::Global | DefKind::Function | DefKind::Field => true,
-                DefKind::Param => function.is_some() && def.owner == function,
-                DefKind::Local => {
-                    function.is_some()
-                        && def.owner == function
-                        && def.location.file == file
-                        && def.location.span.start < offset
-                }
-            }
+        let cursor = Cursor {
+            file,
+            offset,
+            function,
+            // QC-12.5: a name resolves at its position in compilation order, so only the globals
+            // declared before the cursor are visible; with autoprototyping every one is
+            // (FTE-22.3).
+            declared: if state.autoproto() {
+                None
+            } else {
+                declared_before(index, file, offset)
+            },
+            wanted: if access.is_some() {
+                Wanted::Fields
+            } else {
+                Wanted::Names
+            },
         };
-        for (id, def) in index.defs().iter().enumerate() {
-            if visible(id, def) && seen.insert(def.name.as_str()) {
-                out.push(Completion {
-                    label: def.name.clone(),
-                    kind: def.kind,
-                    detail: def.ty.fteqcc_name(),
-                });
+        let visible = index
+            .defs()
+            .iter()
+            .enumerate()
+            .filter(|(id, def)| cursor.sees(*id, def))
+            .map(|(_, def)| def);
+        let mut seen: HashSet<&str> = HashSet::new();
+        members
+            .into_iter()
+            .filter_map(|id| index.def(id))
+            .chain(visible)
+            .filter(|def| seen.insert(def.name.as_str()))
+            .map(Completion::of)
+            .collect()
+    }
+}
+
+/// The members of a value of type `base` when they are all that `operator` can be followed by;
+/// `None` when an entity's fields can follow it.
+fn own_members(
+    index: &ModuleIndex,
+    base: &Type,
+    operator: SyntaxKind,
+    dialect: Dialect,
+) -> Option<Vec<Completion>> {
+    // FTE-9.1: a vector's members are its three components; vanilla QuakeC has none.
+    if *base == Type::Simple(SimpleType::Vector)
+        && dialect != Dialect::Vanilla
+        && operator == SyntaxKind::Dot
+    {
+        let float = Type::Simple(SimpleType::Float);
+        return Some(
+            ["x", "y", "z"]
+                .map(|name| Completion::member(name, &float))
+                .into(),
+        );
+    }
+    // A struct's or union's members (FTEF-6.13), and nothing else.
+    if let Some(shape) = index.struct_shape(base) {
+        let members = shape.members.iter();
+        return Some(
+            members
+                .map(|member| Completion::member(&member.name, &member.ty))
+                .collect(),
+        );
+    }
+    // A value of another simple type has no members.
+    matches!(base, Type::Simple(simple) if *simple != SimpleType::Entity).then(Vec::new)
+}
+
+/// What can come at the cursor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wanted {
+    /// A name on its own.
+    Names,
+    /// A field, after `.` or `->`.
+    Fields,
+}
+
+/// Where the cursor is, for telling which definitions can be named there.
+struct Cursor {
+    file: FileId,
+    offset: usize,
+    /// The function the cursor is in.
+    function: Option<DefId>,
+    /// How many definitions come before the cursor; `None` when a later one can be named too.
+    declared: Option<usize>,
+    wanted: Wanted,
+}
+
+impl Cursor {
+    /// Whether `def`, definition number `id` of the module, can be named here.
+    fn sees(&self, id: usize, def: &Definition) -> bool {
+        if def.generated || def.member_of.is_some() {
+            return false;
+        }
+        if def.kind.is_global() && self.declared.is_some_and(|end| id >= end) {
+            return false;
+        }
+        if self.wanted == Wanted::Fields {
+            return def.kind == DefKind::Field;
+        }
+        let in_function = self.function.is_some() && def.owner == self.function;
+        match def.kind {
+            DefKind::Global | DefKind::Function | DefKind::Field => true,
+            DefKind::Param => in_function,
+            DefKind::Local => {
+                in_function
+                    && def.location.file == self.file
+                    && def.location.span.start < self.offset
             }
         }
-        out
     }
 }
 

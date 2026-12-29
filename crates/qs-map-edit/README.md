@@ -1,45 +1,54 @@
 # qs-map-edit
 
-Map editing (P6-40): the open map and the map commands that need no QuakeC, moved out of
-`qs-workbench` so the map editor stands on the map formats alone.
+The map editor without its window: the map that is open, and every command that changes it. The app, the command line
+and agents all edit maps with these commands.
 
-- **Layer:** L5 commands. It depends on `qs-commands` (L5), `qs-map-bsp` (L4, for the report a
-  compile gives the map view), `qs-map`, `qs-bsp`, `qs-wad`, `qs-vfs`, `qs-diff` and `qs-units`
-  (L0, for the `DVec3` of a point of the map, the `DBounds` of a box in it, the `Vec3` of a
-  leak's trail and an entity's size, and the `Axis` a tool names),
-  `image`, `schemars`, `serde`, `serde_json` and `tracing`. `layers.toml`'s `[forbidden]` table
-  keeps it from depending directly on any `qc-` crate, `qs-workbench` or `qs-engine`, and
-  `cargo xtask layers` checks it.
-- **Decision:** plan requirement ARCH-1 and the P6-40 refactor (#941); not engine behaviour.
-- **Spec sections:** its tests cite MAP-6, MAP-9 to MAP-13 and MAP-15
-  ([`map.md`](../../docs/spec/map.md)), WAD-6 to WAD-8, BSP-19 and START-4
-  ([`starts.md`](../../docs/spec/starts.md)).
-- **Shipped:** yes.
+It works on map files alone and never reads QuakeC. What it needs to know about the mod, it asks for.
+TrenchBroom keeps the two apart in the same way.
 
-## Prior art
+- **Layer:** L5 commands. `layers.toml` forbids it to use any `qc-*` crate, `qs-workbench` or `qs-engine`.
+- **Spec sections:** its tests cite [`map.md`](../../docs/spec/map.md), WAD-6 to WAD-8, BSP-19 and
+  [`starts.md`](../../docs/spec/starts.md).
 
-TrenchBroom keeps the map document and its editing apart from the game's code: a game
-configuration and the entity definitions are what it is told of the game. This crate does the
-same through a seam: it is told the project's entity classes and the running game's state, and
-never reads QuakeC.
+## Three words to know
 
-## Public shape
+- A **`MapDocument`** is the open map. It comes from a `.map`, or from a `.bsp`, of which only the entities can be
+  edited. The file is kept byte for byte, so a saved map differs only where you changed it.
+- The **`MapStore`** holds the document in a session.
+- **`HasMap`** is the trait by which this crate asks for the rest: the project (`MapProject`), which knows the entity
+  classes, and the running game (`LiveMap`), which can be shown an edit at once.
+  [`qs-workbench`](../qs-workbench/README.md) answers both.
 
-- `MapStore` and `MapDocument`: the open map, read from a `.map` or a shipped `.bsp`'s entity
-  lump (`map.open`), edited through `qs-map`'s lossless document so a saved map differs only
-  where an edit changed it (MAP-7), and saved as a `.map`, a `.ent` beside a BSP, or the BSP
-  with its entity lump rewritten (`map.save`).
-- The map commands, registered by `register_map_edit`: entity edits (`map.select`,
-  `map.place_entity`, `map.move_entity`, `map.rotate_entity`, `map.delete_entity`, `map.duplicate_entity`, `map.set_key`,
-  `map.remove_key`), brushes and their tools (`map.brush_*`), shapes, layers and groups,
-  links, prefabs, the outline, the issues list, staged edits for review, face UVs and texture
-  alignment, the textures the map names, `texture.import`, backups (`backup`), and
-  `map.resolve_disk_change` and `map.compare_with_disk` after another program wrote the map. `register_map_game`
-  adds the commands only a context with a game offers.
-- The seam (`HasMap`): a context gives the map store (`map_store`), the project
-  (`MapProject`: its folder, an entity class, the targeting keys and a check of a map's
-  entities) and the running game (`LiveMap`: whether it plays the map, taking a `LiveChange`,
-  and its folders). `qs-workbench` answers it from the server QuakeC and the preview.
-- `MapEditError`: why a map command failed; `qs-workbench` carries it unchanged.
-- `testing`, with the `testing` feature: the map context and map fixtures the crate's tests
-  use, which the workbench's map compile tests share.
+## An edit
+
+Each command that changes the map goes through `edits.rs`. The change is made whole or not at all. Then the running
+game is told, and one undo step is kept. The step holds only what changed.
+
+## Where the commands are
+
+| Commands | Place |
+| --- | --- |
+| Opening, saving, and entities: `map.open`, `map.set_key` | `lib.rs` |
+| Flags, and pointing one entity at another | `flags.rs`, `links.rs` |
+| Brushes: `map.brush_*` | `brushes.rs`, `brush_tools.rs`, `shapes.rs` |
+| Textures, and how they lie on a face | `textures.rs`, `uv.rs`, `texture_import.rs` |
+| Layers, groups, and copies that change together | `containers.rs`, `groups.rs` |
+| Pieces kept to use again | `prefabs.rs` |
+| The outline, the search and the list of problems | `outline.rs`, `query.rs` and `query/`, `issues.rs` |
+| Making rooms and whole levels, with [`qs-map-gen`](../qs-map-gen/README.md) | `build.rs`, `generate.rs` |
+| What an agent reads before it edits | `inspect.rs`, `survey.rs` |
+| An agent's changes, waiting for you to accept | `review.rs` |
+| Backups, and a file that another program changed | `backup.rs`, `disk.rs` |
+
+[`docs/commands.md`](../../docs/commands.md) lists every command with its parameters.
+
+## Adding a command
+
+1. Write it in the file for its kind, with its parameters as a type.
+2. Make the change through `edits.rs`, so that undo and the running game work.
+3. Register it in `register_map_edit`. If it needs a game, use `register_map_game`.
+4. Run `cargo xtask commands` to write the reference again.
+
+## Tests
+
+`testing.rs` has a map, a project and a game to test with. Other crates can use it with the `testing` feature.

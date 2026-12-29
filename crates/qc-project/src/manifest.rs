@@ -391,93 +391,15 @@ pub fn tasks(text: &str) -> Result<Vec<Task>, ManifestError> {
 
 /// Parses and checks `quakec.toml` (PRJ-2.1 to PRJ-2.6).
 pub(crate) fn parse(text: &str) -> Result<Parsed, ManifestError> {
-    let line_at = |start: usize| {
-        let before = text.get(..start).unwrap_or_default();
-        before
-            .bytes()
-            .filter(|b| *b == b'\n')
-            .count()
-            .saturating_add(1)
-    };
     let manifest: Manifest = toml::from_str(text).map_err(|e| ManifestError::Toml {
-        line: e.span().map_or(1, |span| line_at(span.start)),
+        line: e.span().map_or(1, |span| line_at(text, span.start)),
         message: e.message().to_owned(),
     })?;
-    if let Some(title) = &manifest.project.title
-        && (title.trim().is_empty() || title.contains(char::is_control))
-    {
-        return Err(ManifestError::BadTitle(title.clone()));
-    }
-    if manifest.modules.is_empty() {
-        return Err(ManifestError::NoModule);
-    }
-    if let Some(name) = &manifest.project.mod_name
-        && !valid_mod_name(name)
-    {
-        return Err(ManifestError::BadModName(name.clone()));
-    }
-    if let Some(base) = &manifest.project.base
-        && !valid_base(base, manifest.project.mod_name.as_deref())
-    {
-        return Err(ManifestError::BadBase(base.clone()));
-    }
+    manifest.check()?;
     let mut modules: Vec<CheckedModule> = Vec::new();
-    for module in manifest.modules {
-        let name = module
-            .name
-            .unwrap_or_else(|| module.kind.as_str().to_owned());
-        if modules.iter().any(|m| m.name == name) {
-            return Err(ManifestError::DuplicateModule(name));
-        }
-        if rooted(Path::new(&module.src)) {
-            return Err(ManifestError::RootedSrc(name));
-        }
-        if let Some(output) = &module.output {
-            let path = Path::new(output);
-            let escapes = path.components().any(|c| c == Component::ParentDir);
-            if rooted(path) || escapes {
-                return Err(ManifestError::OutputOutside(name));
-            }
-        }
-        if let Some(dir) = module.include_dirs.iter().find(|d| rooted(Path::new(d))) {
-            return Err(ManifestError::RootedIncludeDir {
-                module: name,
-                dir: dir.clone(),
-            });
-        }
-        let mut defines = Vec::new();
-        for entry in &module.defines {
-            let Some(define) = Define::parse(entry) else {
-                return Err(ManifestError::BadDefine {
-                    module: name,
-                    entry: entry.clone(),
-                });
-            };
-            defines.push(define);
-        }
-        if let Some(entry) = module
-            .fixed
-            .iter()
-            .find(|entry| entry.contains('=') || Define::parse(entry).is_none())
-        {
-            return Err(ManifestError::BadFixed {
-                module: name,
-                entry: entry.clone(),
-            });
-        }
-        modules.push(CheckedModule {
-            name,
-            kind: module.kind,
-            src: module.src,
-            dialect: module.dialect,
-            target: module.target,
-            output: module.output,
-            game: module.game,
-            defines,
-            include_dirs: module.include_dirs,
-            fixed: module.fixed,
-            options: module.options,
-        });
+    for table in manifest.modules {
+        let module = CheckedModule::of(table, &modules)?;
+        modules.push(module);
     }
     if let Some(name) = &manifest.project.default_module
         && !modules.iter().any(|module| module.name == *name)
@@ -499,7 +421,7 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, ManifestError> {
     }
     let mut actions = Vec::new();
     for table in manifest.actions {
-        let line = line_at(table.span().start);
+        let line = line_at(text, table.span().start);
         actions.push(Action::of(table.into_inner(), line)?);
     }
     Ok(Parsed {
@@ -508,6 +430,100 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, ManifestError> {
         tasks,
         actions,
     })
+}
+
+/// The number of the line of `text` that holds the byte `start`.
+fn line_at(text: &str, start: usize) -> usize {
+    let before = text.get(..start).unwrap_or_default();
+    before
+        .bytes()
+        .filter(|b| *b == b'\n')
+        .count()
+        .saturating_add(1)
+}
+
+impl Manifest {
+    /// Checks the `[project]` table, and that there is a module.
+    fn check(&self) -> Result<(), ManifestError> {
+        if let Some(title) = &self.project.title
+            && (title.trim().is_empty() || title.contains(char::is_control))
+        {
+            return Err(ManifestError::BadTitle(title.clone()));
+        }
+        if self.modules.is_empty() {
+            return Err(ManifestError::NoModule);
+        }
+        if let Some(name) = &self.project.mod_name
+            && !valid_mod_name(name)
+        {
+            return Err(ManifestError::BadModName(name.clone()));
+        }
+        if let Some(base) = &self.project.base
+            && !valid_base(base, self.project.mod_name.as_deref())
+        {
+            return Err(ManifestError::BadBase(base.clone()));
+        }
+        Ok(())
+    }
+}
+
+impl CheckedModule {
+    /// The module `table` declares, checked, after the modules `earlier` of the file.
+    fn of(table: ModuleTable, earlier: &[Self]) -> Result<Self, ManifestError> {
+        let name = table.name.unwrap_or_else(|| table.kind.as_str().to_owned());
+        if earlier.iter().any(|m| m.name == name) {
+            return Err(ManifestError::DuplicateModule(name));
+        }
+        if rooted(Path::new(&table.src)) {
+            return Err(ManifestError::RootedSrc(name));
+        }
+        if let Some(output) = &table.output {
+            let path = Path::new(output);
+            let escapes = path.components().any(|c| c == Component::ParentDir);
+            if rooted(path) || escapes {
+                return Err(ManifestError::OutputOutside(name));
+            }
+        }
+        if let Some(dir) = table.include_dirs.iter().find(|d| rooted(Path::new(d))) {
+            return Err(ManifestError::RootedIncludeDir {
+                module: name,
+                dir: dir.clone(),
+            });
+        }
+        let mut defines = Vec::new();
+        for entry in &table.defines {
+            let Some(define) = Define::parse(entry) else {
+                return Err(ManifestError::BadDefine {
+                    module: name,
+                    entry: entry.clone(),
+                });
+            };
+            defines.push(define);
+        }
+        if let Some(entry) = table
+            .fixed
+            .iter()
+            .find(|entry| entry.contains('=') || Define::parse(entry).is_none())
+        {
+            return Err(ManifestError::BadFixed {
+                module: name,
+                entry: entry.clone(),
+            });
+        }
+        Ok(Self {
+            name,
+            kind: table.kind,
+            src: table.src,
+            dialect: table.dialect,
+            target: table.target,
+            output: table.output,
+            game: table.game,
+            defines,
+            include_dirs: table.include_dirs,
+            fixed: table.fixed,
+            options: table.options,
+        })
+    }
 }
 
 /// Whether `path` has a root (`/x`) or, on Windows, a drive (`C:`) (PRJ-2.5).

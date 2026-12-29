@@ -1,29 +1,27 @@
 # qs-pak
 
-Reads PAK archives, the files Quake keeps its game data in. `Pak::read` loads an archive held
-in memory and `Pak::read_from` one in a seekable file, reading only the header and directory;
-both are id's `COM_LoadPackFile` with the bounds checks id's engine leaves out, and reject
-malformed input with a typed `PakError`, never a panic. `Pak::find` is the archive half of
-`COM_FindFile`, and `entry_data` and `read_entry` return an entry's bytes. Ported from
-`WinQuake/common.c` at the commit pinned in [`docs/porting.md`](../../docs/porting.md); the
-directory CRC is `qs-bytes`'s port of `crc.c`.
+Reads and writes PAK files. Quake keeps its game data in them: a PAK is one file that holds many, each with a name
+such as `maps/e1m1.bsp`.
 
-`write_pak` writes an archive (PAK-6, P4-27): the files in the order of their names' bytes,
-contents after the header and the directory last, with no times or padding, so the same files
-give the same bytes. Names the 56-byte field cannot hold, a name given twice, more than 2048
-files and an archive past 2 GiB are a `PakWriteError`.
+- **Layer:** L0 formats.
+- **Spec sections:** [`pak.md`](../../docs/spec/pak.md).
+- **Ported from:** id's `common.c`.
 
-- **Layer:** L0 formats. It depends on `qs-bytes` for its reads and the CRC; `qs-vfs` builds on it.
-- **Spec sections:** PAK-1 to PAK-6 in [`pak.md`](../../docs/spec/pak.md).
-- **Not this crate's:** PAK-1.4 (an archive that cannot be opened), the filesystem's, tested in
-  `qs-vfs`.
-- **Shipped:** yes.
+## Reading
 
-## Invariants
+- `Pak::read` reads an archive that is in memory.
+- `Pak::read_from` reads one from disk. It reads only the list of files, and gets a file's bytes when you ask.
+- `Pak::find` finds a file by name.
 
-Property tests in `src/tests.rs` and the fuzz target `fuzz/fuzz_targets/qs_pak.rs`
-(`cargo xtask fuzz qs-pak`):
+A bad archive gives a `PakError`. Which archive wins when two hold the same name is decided in
+[`qs-vfs`](../qs-vfs/README.md).
 
-- Arbitrary bytes never panic either loader, and the two loaders agree (PAK-1, PAK-2).
-- Every entry reads the same from memory and through a seekable file (PAK-3.2).
-- An archive built from any names and data reads back with the same names and data, in order.
+## Writing
+
+`write_pak` in `write.rs` sorts the files by name and adds no times. So the same files always give the same archive. A
+`PakWriteError` says what the format cannot hold, such as a name that is too long.
+
+## Tests
+
+For random bytes, both readers give the same answer. An archive made of random files reads back the same.
+`cargo xtask fuzz qs-pak` feeds it random bytes.

@@ -1,29 +1,30 @@
 # qs-bridge
 
-The IDE bridge protocol, [`bridge-protocol.md`](../../docs/spec/bridge-protocol.md): the
-messages the preview host and the IDE's client send each other over a local socket, framed as
-LSP frames them, as JSON-RPC 2.0, and the session's rules. The preview host (`apps/quakec-engine`,
-P3-02) serves it; the IDE's bridge client (`qs-engine`, P3-06) speaks it.
+The messages that the IDE and the running game send each other. The game may be a program of its own, so they talk
+over a local connection. Both sides use this crate, and so they cannot disagree about a message.
 
-- **Layer:** L4 bridges. It depends on `jsonschema` and `serde_json`.
-- **Spec sections:** BRIDGE-1 to BRIDGE-4 and BRIDGE-7; the values of BRIDGE-5 are checked by
-  the schemas of [`bridge-schema/`](../../docs/spec/bridge-schema/), built into the crate.
-- **Shipped:** yes.
+[`qs-engine`](../qs-engine/README.md) is the IDE's side. [`qs-game`](../qs-game/README.md) is the game's.
 
-## Public shape
+- **Layer:** L4 bridges.
+- **Spec sections:** [`bridge-protocol.md`](../../docs/spec/bridge-protocol.md), and AGPLAY-1, AGPLAY-3 and AGPLAY-4 of
+  [`agent-play.md`](../../docs/spec/agent-play.md).
 
-- `read_frame(reader)` and `write_frame(writer, content)`: one message's content, read from
-  or written to a stream with its `Content-Length` header (BRIDGE-1.2).
-- `Message::parse(content)` and `Message::to_bytes()`: a request, a notification or a
-  response; a message that does not read gives the error response to send instead
-  (BRIDGE-1.3, BRIDGE-1.4).
-- `Session::handle(host, message)`: `initialize` first, the protocol version, the
-  capabilities, each command's parameters checked against its schema, then the command run
-  on the `Host` (BRIDGE-2, BRIDGE-4.2, BRIDGE-6.2); `Reply` says what to send and whether to
-  close the connection.
-- `event(method, params)`: an event's notification (BRIDGE-3).
-- `ErrorCode` and `RpcError`: the errors of BRIDGE-7.
-- `PlayerInput`, `PlayerButton`, `ViewTurn` and `InventoryKey`: an agent's `input`
-  (AGPLAY-1); `Until`, `Place` and `FieldValue`: the conditions an `advance` waits on, read
-  with `Until::list` (AGPLAY-3.1 to AGPLAY-3.4); `Place` is also where `goto` walks
-  (AGPLAY-4.17).
+A message is JSON, in the form called JSON-RPC 2.0. Its length goes before it, as in the Language Server Protocol.
+There are three kinds: a request, its response, and a notification, which wants no answer.
+
+## Where things are
+
+| Place | What is there |
+| --- | --- |
+| `framing.rs` | `read_frame` and `write_frame`: one message on the connection |
+| `message.rs` | `Message`, and the errors that an answer can carry |
+| `session.rs` | `Session`, the game's side. It checks each request and gives it to a `Host`, which does the work |
+| `schemas.rs` | What each request and answer must look like, from [`bridge-schema/`](../../docs/spec/bridge-schema/) |
+| `input.rs` | What an agent can ask of the player: keys to press, a place to walk to, and what to wait for |
+| `base64.rs` | Pictures as text |
+
+## Adding a request
+
+1. Write it in `bridge-protocol.md`, with a schema in `bridge-schema/`.
+2. Add it to `schemas.rs`.
+3. Do the work in the `Host` of `qs-game`, and add a method to the `Client` of `qs-engine`.

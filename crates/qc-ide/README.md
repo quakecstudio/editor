@@ -1,58 +1,67 @@
 # qc-ide
 
-The editor features of QuakeC Studio over the semantic model, with no protocol: go-to-definition,
-find-references, rename, hover (with the engine-target database's entry for a builtin),
-completion, semantic highlighting, parameter-name inlay hints and diagnostics (LANG-7). The
-language server ([`apps/lsp`](../../apps/lsp/README.md)) translates these answers to the
-Language Server Protocol, and the desktop editor will read them in process, so a modder gets the
-same answers in VS Code, Zed or Neovim as in QuakeC Studio (LANG-9).
+What the editor can tell you about QuakeC code: where a name is defined, who uses it, what could come next, and what
+is wrong.
 
-This follows rust-analyzer's split of its `ide` crate, which answers questions in its own terms
-over the semantic database, from the `rust-analyzer` binary, which owns the protocol, the main
-loop and the conversion of offsets to lines and columns. Here every answer is in byte offsets
-and paths, and lines, columns and encodings are the front end's.
+The desktop app and the [language server](../../apps/lsp/README.md) both ask this crate. So you get the same answers
+in QuakeC Studio as in VS Code, Zed or Neovim. It knows nothing of screens or protocols. An answer is a path and a
+range of bytes, and the caller turns that into a line and a column.
 
-- **Layer:** L3 semantics. It depends on `qc-sema` and `qc-engines` (L3), `qc-syntax` and
-  `qc-project` (L2) and `qc-diag` (L0).
-- **Spec sections:** none of its own. It reads the resolution of
-  [`language.md`](../../docs/spec/language.md) QC-11 and QC-12 (FTE-22 and FTEF-17 under FTEQCC)
-  through `qc-sema`, and the engine tables of
-  [`engine-targets.md`](../../docs/spec/engine-targets.md) through `qc-engines`; its tests cite
-  the statements its choices rest on.
-- **Shipped:** yes.
+The design comes from rust-analyzer, whose `ide` crate has the same place.
+
+- **Layer:** L3 semantics. [`qc-sema`](../qc-sema/README.md) works out what the code means, and
+  [`qc-engines`](../qc-engines/README.md) knows the engines.
+- **Spec sections:** none of its own. The tests cite the statements that an answer rests on.
 
 ## How it works
 
-An `AnalysisHost` opens a project directory with `qc_project::open_dir` and keeps one
-incremental `qc_sema::Db` per module, since each module compiles its own files in its own order
-(QC-23.3). A file several modules compile, such as a shared `defs.qc`, is in each of their
-databases, and a definition in it is the same definition in each: its references and its rename
-span every such module. The text of a file the editor has open (`set_overlay`) replaces its text
-on disk in every module; editing a `quakec.toml` or a `.src` file opens the project again, keeping
-the database of each module whose files are unchanged, and a file no module compiles is analysed
-as a module of its own while it is open. A module's analysis,
-its files' trees as written, its declared builtins and its `W0311` warnings are derived once per
-edit.
+An **`AnalysisHost`** has one project open.
 
-| Feature | Method | What it reads |
+- It keeps a separate `qc_sema::Db` for each module, because each module compiles its own files in its own order.
+- Two modules can share a file, such as `defs.qc`. Then finding uses and renaming cover both.
+- `set_overlay` gives it the text of a file that is open in the editor. That text is used in place of the disk's.
+- An edit to `quakec.toml` or a `.src` file opens the project again. Modules whose files are the same keep their work.
+- A file that no module compiles is read as a module of its own while it is open.
+
+## What it answers
+
+| Feature | Method | File |
 | --- | --- | --- |
-| Go-to-definition | `definition` | `ModuleIndex::definition_at`, a later declaration going to the first (QC-11.5) |
-| Find-references | `references` | `ModuleIndex::references`, across every module that compiles the definition's file |
-| Rename | `prepare_rename`, `rename` | Every declaration and use, a vector's components with it (QC-11.7); refused for a name the engine binds (EDICT-2.2, EDICT-3.2, EDICT-3.4), through a macro (QC-9.7), and unless the edited modules resolve to the same definitions, uses and diagnostics; a function or field a map may name comes with a caution (EDICT-8.2, EDICT-8.6), which the server turns into edits the modder confirms (ADR-0019) |
-| Hover | `hover` | The declaration as written, its comment, and for a builtin the target engine's entry and every engine's (ENGT-3.9, ENGT-3.11) |
-| Completion | `completions` | The globals declared before the cursor (QC-12.5; all with autoprototyping, FTE-22.3), and the enclosing function's parameters and earlier locals (QC-12.1); after `.` or `->` the members of what the access is made on: a vector's `x`, `y` and `z` (FTE-9.1), a class's and its parents' members then the fields (FTEF-17.3), the fields otherwise (QC-16.6) |
-| Highlighting | `highlights` | Each resolved name by what it names, with declaration, constant (QC-11.6, vanilla) and builtin modifiers |
-| Inlay hints | `parameter_hints` | The parameter name of each argument (QC-13.5), from the declaration that names them (QC-13.11) |
-| Diagnostics | `diagnostics`, `all_diagnostics` | The project graph's, the preprocessor's and parser's, the semantic model's, `W0311` for the target engine, and the editor's own: `W0321` for a local no expression names (QCD-7.115) and `W0322` for a model or sound a call uses that no precache names (QCD-7.125) |
-| Precaches | `precaches` | Each model and sound a server module precaches by a string literal or a constant string global, which `qs-workbench` looks up in the project and the game (QCD-7.124) |
-| Quick fixes | `code_actions` | A missing builtin declared with its number and signature from the engine table (`E0301`), an unknown field changed to the nearest within two edits (`E0301`, `E0318`, `E0319`), an unused local's declaration removed (`W0321`), a missing precache added to `worldspawn` (`W0322`) |
-| Folding | `folding_ranges` | Each block and block comment over several lines (P4-32) |
-| Formatting | `format`, `formatted` | Each line indented with tabs to its depth in the blocks, a statement an `if`, `while`, `for`, `else` or `do` governs without braces one more, trailing white space removed, one line break at the end; never joins or splits a line or touches a token, so the program compiles to the same `progs.dat`, and lines in block comments and directives are kept (P4-34) |
+| Go to definition, find references | `definition`, `references` | `navigation.rs` |
+| Rename | `prepare_rename`, `rename` | `rename.rs` |
+| Hover | `hover` | `hover.rs` |
+| Completion | `completions` | `completion.rs` |
+| Colours that depend on meaning | `highlights` | `highlight.rs` |
+| Parameter names shown in a call | `parameter_hints` | `hints.rs` |
+| Problems | `diagnostics`, `all_diagnostics` | `diagnostics.rs` |
+| Quick fixes | `code_actions` | `actions.rs` |
+| Models and sounds that the code loads | `precaches` | `diagnostics.rs`, `actions/precache.rs` |
+| Outline of a file, and every name in the project | `document_symbols`, `workspace_symbols` | `symbols.rs` |
+| Parts that can be folded away | `folding_ranges` | `highlight.rs` |
+| Formatting | `formatted` | `format.rs` |
 
-A position just after a name names it, as an editor's cursor at the end of a word does.
+`host.rs` has the `AnalysisHost`. Its folder has the parts:
+
+| Place | What is there |
+| --- | --- |
+| `host/open.rs` | Reading the project, and reading it again when a file that shapes it changes |
+| `host/overlay.rs` | The text of the files that are open in the editor |
+| `host/module.rs` | One module, and the analysis of it |
+| `host/facts.rs` | What the project's file says of the project as a whole |
+| `host/build.rs` | What a compiler needs to build the modules |
+
+`guess.rs` guesses which compiler a project is written for. `syntax.rs` has what the features read from the syntax
+tree.
+
+Three of them have rules worth knowing:
+
+- **Rename** refuses a name that the engine needs, and a name that comes from a macro. After the edit, it checks that
+  the code still means the same. It gives a warning when a map may use the old name.
+- **Formatting** changes only the space at the ends of a line. It never joins or splits a line, so the program
+  compiles to the same `progs.dat`.
+- **Completion** offers only what is declared above the cursor, unless the compiler allows a later one.
 
 ## Tests
 
-The tests in `src/tests/` build each project in memory through one factory (`ProjectSpec`) and
-cite the statement each pins. The language server's tests drive every feature through the
-protocol, and `cargo xtask lsp-corpus` drives it against the rerelease.
+The tests in `src/tests/` build small projects in memory with `ProjectSpec`. `cargo xtask lsp-corpus` asks the
+language server about the whole rerelease.

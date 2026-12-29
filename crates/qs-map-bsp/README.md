@@ -1,56 +1,60 @@
 # qs-map-bsp
 
-Compiles a `.map` to a BSP, the portal file `vis` reads and the leak file, as id's `qbsp`
-does: brushes loaded and grown for the clipping hulls, CSG, the BSP tree, portals, the outside
-fill, face merging, T-junctions and the BSP written. `qbsp` is in `qutils/`, not a portable
-upstream until the license review rules on it (P4-22), so it is described from its source in
-[`qbsp.md`](../../docs/spec/qbsp.md) and run as an oracle; no code is ported from it.
+The first of the three map compilers. It turns a `.map`, which an editor saves, into a `.bsp`, which the game loads.
+Then [`qs-map-vis`](../qs-map-vis/README.md) works out what can be seen from where, and
+[`qs-map-light`](../qs-map-light/README.md) adds the light.
 
-- **`Compiler::compile`** takes the map's bytes and an optional WAD2 for the textures lump and
-  gives a `Compiled`: the BSP, the portal file when the outside was filled, the leak file once
-  an entity stands in empty space, and the warnings qbsp would have printed.
-- **`Dialect::Id`** is qbsp exactly: its parser, its fixed-size tables and its errors. On the
-  corpus it gives BSP and portal files byte-identical to qbsp's. Single-precision `vec_t`,
-  double-precision epsilons, `Q_rint`, `VectorMA` and qbsp's linked-list orders are kept as the
-  spec states them.
-- **`Dialect::Extended`**, the default, is ericw-tools' qbsp for Quake, ported cleanly from
-  `ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266` under
-  [ADR-0023](../../docs/adr/0023-ericw-tools-porting-upstream.md) into `src/extended/`
-  ([design](../../docs/design/extended-qbsp.md)): Valve 220 maps and external map instances,
-  double precision, a brush BSP built from the brushes as Quake II's qbsp builds it, the fill
-  from the void, faces from the visible brush sides, T-junctions fixed by minimum-weight
-  triangulation, and BSP29 when every value fits it, else `BSP2` (QBSP-14, QBSP-15). It shares
-  none of the id dialect's pipeline.
+- **Layer:** L4 bridges.
+- **Spec sections:** [`qbsp.md`](../../docs/spec/qbsp.md), and BSP-23 of [`bsp.md`](../../docs/spec/bsp.md).
+- **Design:** [`extended-qbsp.md`](../../docs/design/extended-qbsp.md).
 
-- **Layer:** L4 bridges. It depends on `qs-map` to read the map, `qs-bsp` to write the BSP,
-  `qs-wad` for the textures and `qs-units` (L0) for `Vec3`, the points and normals of the id
-  dialect, and `Bounds`, the box a tree and its portals are built in. qbsp's double-precision
-  `VectorLength`, `VectorNormalize` and `VectorMA` stay in `math.rs` beside it. The extended
-  dialect works in `f64`, as ericw-tools' qbsp does: its points are `DVec3` and its boxes
-  `DBounds`.
-- **Threads:** the extended dialect builds its trees, their portals and its T-junction fix on
-  a `rayon` pool of the machine's threads, as ericw-tools builds them on TBB's: a brush BSP
-  forks at every node, which only a work-stealing pool keeps every thread busy with. The
-  output is the same on any number of threads. On LibreQuake's `lq-e1m1` the compile takes
-  2.05 s on the reference Mac, ericw-tools' qbsp 2.25 s (`docs/perf-budgets.md`).
-- **Spec sections:** QBSP-1 to QBSP-15 in [`qbsp.md`](../../docs/spec/qbsp.md); BSP-23 in
-  [`bsp.md`](../../docs/spec/bsp.md) for the file it writes; MAP-1 to MAP-7 in
-  [`map.md`](../../docs/spec/map.md) for what it reads.
-- **Shipped:** yes.
+## Two compilers in one
 
-## Differential result
+`Compiler::compile` works in one of two ways, and they share almost no code:
 
-A recorded local run on 2026-11-12: id's qbsp, built from `qutils/` at the commit
-`qbsp.md` pins, and the id dialect each compiled 133 `.map` files, the LibreQuake maps
-(`lq_*`, `lqdm*`, `b_*`, `prefab_*` and the rest) and the progs_dump test maps (`pd_*`), and
-the outputs were compared with `cmp`. The 9 maps qbsp compiles gave byte-identical BSPs and
-portal files, and the other 124 stopped with the error qbsp stopped with (qbsp leaves the
-files it wrote before stopping, a portal file for one of them; the id dialect gives only the
-error). The extended
-dialect compiled all 133, 11 of them as `BSP2`. The map differential (P6-07) runs the same
-comparison in CI.
+| `Dialect` | What it does | Place |
+| --- | --- | --- |
+| `Extended`, the default | What ericw-tools' `qbsp` does, which most mappers use today. It reads Valve 220 maps and writes the larger `BSP2` when a map needs it. It is ported ([ADR-0023](../../docs/adr/0023-ericw-tools-porting-upstream.md)) | `extended/` |
+| `Id` | Exactly what id's `qbsp` does, with its limits and its errors. It is written from the spec | The other files |
 
-`cargo run --release -p xtask -- map-diff` on 2026-11-13 compared the extended dialect with
-ericw-tools' qbsp on the 26 maps of the map corpus and the two fixtures: 0 of 2000 sampled
-traces differ in any hull, leaks and entities agree on every map, and face counts are within a
-few percent (lq-e2m5 46409 against 46450). The nightly Differential workflow runs it.
+The result is a `Compiled`: the `.bsp`, the portal file that the next compiler reads, and the warnings. If the map
+has a **leak**, there is no portal file. A leak is a gap in the walls between the inside and the empty space around the
+map. `Compiled` then has a trail of points that leads out through the gap, for the map editor to draw.
+
+## How a map is compiled
+
+Both ways take the same steps, for the world and for each moving part such as a door:
+
+1. **Read the brushes.** They are read once more for each size of thing that moves, each time a little bigger. The
+   game then moves a point through the bigger ones, which is quicker than moving a box.
+2. **Cut away what overlaps.**
+3. **Build the tree.** The space is cut in two by a wall, and each half again, until every piece is solid or empty.
+4. **Find the portals.** A portal is the opening between two empty pieces that touch.
+5. **Fill the outside.** Whatever no entity can reach becomes solid. If an entity can reach the outside, that is a
+   leak.
+6. **Join the faces** into bigger ones, and mend the corners where three meet, so that no cracks show.
+7. **Write the file.**
+
+| Step | `Id` | `Extended`, under `extended/` |
+| --- | --- | --- |
+| The run as a whole | `compile.rs` | `process.rs` |
+| Brushes | `brush.rs` | `map.rs`, `brush.rs` |
+| Overlaps | `csg.rs` | `chop.rs` |
+| The tree | `tree.rs` | `tree.rs` |
+| Portals | `portals.rs`, `prt.rs` | `portals.rs`, `prt.rs` |
+| The outside | `outside.rs` | `outside.rs` |
+| Faces and corners | `merge.rs`, `tjunc.rs` | `faces.rs`, `tjunc.rs` |
+| The file | `output.rs` | `output.rs` |
+
+`light_flags.rs` has what `qs-map-light` needs to know and the `.bsp` cannot hold.
+
+## Things to keep in mind
+
+- `Id` works in `f32` and `Extended` in `f64`, as the tools do. The order of the sums matters.
+- `Extended` uses every processor. The result is the same with any number of them.
+
+## Tests
+
+`cargo run --release -p xtask -- map-diff` compiles whole maps with the real tools and with this crate, and compares
+them. `Id` gives the same files as id's `qbsp`, byte for byte. `Extended` agrees with ericw-tools on the leaks, the
+entities and where things bump into walls. The number of faces differs by a few in a hundred.

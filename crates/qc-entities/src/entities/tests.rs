@@ -6,10 +6,8 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use super::{
-    Choice, EntityClass, Fgd, FileUse, Found, Key, KeyType, ModuleCode, Placement, Shape,
-    parse_quaked, quaked_comments,
-};
+use super::comment::{parse_quaked, quaked_comments};
+use super::{Choice, EntityClass, Fgd, FileUse, Found, Key, KeyType, ModuleCode, Placement, Shape};
 use qc_sema::{Db, FileId, ModuleInput};
 
 /// The definitions every fixture declares, as id's `defs.qc` does.

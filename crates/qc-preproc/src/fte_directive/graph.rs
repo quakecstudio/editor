@@ -11,17 +11,23 @@
 //! met where the preprocessor meets one. The graph opens the files; [`FteFileReader::next`] says
 //! what it met.
 
+use crate::fte_directive::scan::LineEnd;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use qc_lexer::{Code, Dialect, Punct, TokenKind};
 
-use super::{
-    Definer, Directive, EOF_IN_COMMENT, Earlier, ElifTest, Gap, IfTest, Junk, Skipped, TextStart,
-    WORD_TOO_LONG, byte_at, com_parse, condition, elif_defined, lossy, qcc_load_as, read,
-    simple_get_token, skip_side, skip_to_end_of_line, starts_line, too_long, whitespace,
+use super::conditional::{Earlier, Skipped, condition, elif_defined, skip_side};
+use super::read::{Definer, Directive, ElifTest, IfTest, read};
+use super::scan::{
+    EOF_IN_COMMENT, Gap, Junk, TextStart, byte_at, skip_to_end_of_line, starts_line, whitespace,
 };
+use super::word::{WORD_TOO_LONG, simple_get_token, too_long};
+use super::{com_parse, lossy, qcc_load_as};
+use crate::FileId;
 use crate::fte_macro::{Reading, Splices, read_define};
-use crate::{FileId, Lexing, TokenStream, Variadic};
+use crate::macros::Variadic;
+use crate::token_stream::{Lexing, TokenStream};
 
 /// The most `#includelist`s and `#pragma DONT_COMPILE_THIS_FILE`s one inside another's reading
 /// the graph reads, as the preprocessor's bound on nested directives (FTEF-14.96, PRJ-5.14).
@@ -453,57 +459,12 @@ impl FteFileReader {
             | Directive::Build { end, .. }
             | Directive::ForceCrc { end, .. }
             | Directive::Pack { end, .. } => self.at = end.at,
-            Directive::Define { definer, word_end } => {
-                let reading = Reading::File(FileId::new(0), text);
-                let (read, stop) = read_define(&reading, word_end, Splices::Kept);
-                if let Ok(definition) = read {
-                    let name = lossy(text.get(definition.name.clone()).unwrap_or_default());
-                    let value = lossy(definition.value.bytes());
-                    let new = GraphMacro {
-                        value,
-                        params: definition.params,
-                        variadic: definition.variadic,
-                    };
-                    let old = state.macros.get(&name);
-                    let same = old.is_some_and(|old| {
-                        old.params == new.params && old.variadic == new.variadic
-                    });
-                    // FTEF-14.39: "append with no previous define is treated as just a regular
-                    // define", and one of other parameters replaces it.
-                    let value = match (definer, old) {
-                        (Definer::Append, Some(old)) if same => {
-                            format!("{} {}", old.value, new.value).trim_end().to_owned()
-                        }
-                        _ => new.value.clone(),
-                    };
-                    state.insert(name, GraphMacro { value, ..new });
-                }
-                self.at = skip_to_end_of_line(text, stop, Junk::Ignored).at;
-            }
+            Directive::Define { definer, word_end } => self.define(state, definer, word_end),
             Directive::Undef { name, end } => {
                 state.undefine(&lossy(text.get(name).unwrap_or_default()));
                 self.at = end.at;
             }
-            Directive::If { test, name, end } => {
-                let (value, end) = match test {
-                    IfTest::Expression(from) => {
-                        let macros = |name: &str| state.value(name).map(str::to_owned);
-                        let (value, stop) = condition(text, from, &macros);
-                        let end = skip_to_end_of_line(text, stop, Junk::Ignored).at;
-                        (value.unwrap_or(false), end)
-                    }
-                    IfTest::Defined | IfTest::NotDefined => {
-                        let name = lossy(text.get(name).unwrap_or_default());
-                        (state.is_defined(&name) == (test == IfTest::Defined), end.at)
-                    }
-                };
-                if value {
-                    state.ifs = state.ifs.saturating_add(1);
-                    self.at = end;
-                } else {
-                    self.skip(state, end, Earlier::NoSideTaken);
-                }
-            }
+            Directive::If { test, name, end } => self.if_directive(state, test, name, end),
             Directive::NotIf { word } => self.at = word.end,
             Directive::Else { end } => {
                 if state.ifs == 0 {
@@ -557,6 +518,65 @@ impl FteFileReader {
             }
         }
         None
+    }
+
+    /// `#define` or `#append` whose name is read after `word_end`: the macro it gives `state`.
+    fn define(&mut self, state: &mut ModuleState, definer: Definer, word_end: usize) {
+        let text = self.text.as_slice();
+        let reading = Reading::File(FileId::new(0), text);
+        let (read, stop) = read_define(&reading, word_end, Splices::Kept);
+        if let Ok(definition) = read {
+            let name = lossy(text.get(definition.name.clone()).unwrap_or_default());
+            let value = lossy(definition.value.bytes());
+            let new = GraphMacro {
+                value,
+                params: definition.params,
+                variadic: definition.variadic,
+            };
+            let old = state.macros.get(&name);
+            let same =
+                old.is_some_and(|old| old.params == new.params && old.variadic == new.variadic);
+            // FTEF-14.39: "append with no previous define is treated as just a regular
+            // define", and one of other parameters replaces it.
+            let value = match (definer, old) {
+                (Definer::Append, Some(old)) if same => {
+                    format!("{} {}", old.value, new.value).trim_end().to_owned()
+                }
+                _ => new.value.clone(),
+            };
+            state.insert(name, GraphMacro { value, ..new });
+        }
+        self.at = skip_to_end_of_line(text, stop, Junk::Ignored).at;
+    }
+
+    /// `#if`, `#ifdef` or `#ifndef`, with its test, the name it tests and its line's end as they
+    /// were read: reading goes on in the side that is taken, or after the side that is not.
+    fn if_directive(
+        &mut self,
+        state: &mut ModuleState,
+        test: IfTest,
+        name: Range<usize>,
+        end: LineEnd,
+    ) {
+        let text = self.text.as_slice();
+        let (value, end) = match test {
+            IfTest::Expression(from) => {
+                let macros = |name: &str| state.value(name).map(str::to_owned);
+                let (value, stop) = condition(text, from, &macros);
+                let end = skip_to_end_of_line(text, stop, Junk::Ignored).at;
+                (value.unwrap_or(false), end)
+            }
+            IfTest::Defined | IfTest::NotDefined => {
+                let name = lossy(text.get(name).unwrap_or_default());
+                (state.is_defined(&name) == (test == IfTest::Defined), end.at)
+            }
+        };
+        if value {
+            state.ifs = state.ifs.saturating_add(1);
+            self.at = end;
+        } else {
+            self.skip(state, end, Earlier::NoSideTaken);
+        }
     }
 
     /// Skips a side from `from`, the end of its conditional's line, as

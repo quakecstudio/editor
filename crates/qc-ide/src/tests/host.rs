@@ -7,7 +7,7 @@ use std::path::Path;
 use qc_project::MemoryLoader;
 
 use super::{ProjectSpec, host, nth, one, path};
-use crate::host::directive_lines;
+use crate::host::overlay::directive_lines;
 use crate::{AnalysisHost, Config};
 
 // spec QC-12.5: an open file's text replaces the text on disk until it is closed

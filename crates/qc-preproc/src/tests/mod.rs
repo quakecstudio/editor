@@ -12,11 +12,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use proptest::prelude::*;
 
-use qc_lexer::lex;
+use qc_lexer::{TokenKind, lex};
 
 use super::{
     Code, FileOutput, FileSpan, LIMIT_QCC_MAX_FRAMES, MemoryLoader, PpToken, Preprocessor,
-    SourceMap, TokenKind,
+    SourceMap,
 };
 
 /// Held by each test that writes macro expansions near a file's bound (FTEF-14.28, QC-9.18),

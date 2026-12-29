@@ -12,7 +12,8 @@
 use qc_lexer::{Code, LexFlag};
 use qc_preproc::{Enabled, Keyword};
 
-use super::{Parser, Scope};
+use super::Parser;
+use super::recover::Scope;
 use crate::ast::ReaccNumber;
 use crate::kind::SyntaxKind as K;
 
