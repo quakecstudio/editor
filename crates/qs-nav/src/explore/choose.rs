@@ -16,10 +16,11 @@
 //! route (NAV-6.5).
 //!
 //! The player goes through 1 to 4 once before all that, by ways that keep out of slime (NAV-4.17).
+//! It goes to look at a place that only lava leads on from after all that (NAV-4.20).
 //!
 //! A new kind of thing to go to is a new method of [`Search`], at its place in this list.
 //!
-//! Implements NAV-4.17, NAV-6.2, NAV-6.14, NAV-6.15, NAV-6.22 and NAV-6.23.
+//! Implements NAV-4.17, NAV-4.20, NAV-6.2, NAV-6.14, NAV-6.15, NAV-6.22 and NAV-6.23.
 
 use std::collections::BTreeSet;
 
@@ -35,11 +36,13 @@ use crate::moving::rests::RestHistory;
 use crate::moving::scene::Scene;
 use crate::route::planner::{Choice, Planner, Risk};
 
-/// What a search leaves out (NAV-6.22).
+/// What a search leaves out. Each leaves out all that is after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Exclude {
-    /// What the player has set out for lately.
+    /// What the player has set out for lately (NAV-6.22).
     AvoidedGoals,
+    /// Places to look at that only lava leads on from (NAV-4.20).
+    DeadEnds,
     Nothing,
 }
 
@@ -82,7 +85,11 @@ impl Memory {
             goal,
             goal_risk: Risk::Slime,
             risk: wet,
+            exclude: Exclude::DeadEnds,
+        };
+        let with_dead_ends = Search {
             exclude: Exclude::Nothing,
+            ..search
         };
         let without_avoided = Search {
             exclude: Exclude::AvoidedGoals,
@@ -102,6 +109,7 @@ impl Memory {
             .or_else(|| search.priority_entity())
             .or_else(|| without_avoided.exploration_choice())
             .or_else(|| search.exploration_choice())
+            .or_else(|| with_dead_ends.exploration_choice())
             .unwrap_or(Choice::NoRoute)
     }
 
@@ -257,7 +265,10 @@ impl Search<'_> {
         }
         let new =
             known_entities.places_to_use(|entity| is_new(entity) && !self.is_excluded(entity));
-        self.route_to(|place| !self.memory.seen.has_seen(place) || new.contains(&place))
+        self.route_to(|place| {
+            new.contains(&place)
+                || (!self.memory.seen.has_seen(place) && !self.is_excluded_dead_end(place))
+        })
     }
 
     /// 4. A place of the world that the player has seen and not been to.
@@ -270,6 +281,7 @@ impl Search<'_> {
             seen.has_unexplored_points(place)
                 && !seen.has_visited(place)
                 && self.scene.entities.entity_of(place).is_none()
+                && !self.is_excluded_dead_end(place)
         })
     }
 
@@ -310,7 +322,9 @@ impl Search<'_> {
         if seen.has_unexplored_points(self.here.place) {
             return Some(Choice::Arrived);
         }
-        self.route_to(|place| seen.has_unexplored_points(place))
+        self.route_to(|place| {
+            seen.has_unexplored_points(place) && !self.is_excluded_dead_end(place)
+        })
     }
 
     fn now(&self) -> f64 {
@@ -324,11 +338,18 @@ impl Search<'_> {
             && entity.is_avoided(self.memory.entities.weapon_range, avoids)
     }
 
+    /// Whether this search leaves out `place`, where the player would only look about, as only lava
+    /// leads on from there.
+    fn is_excluded_dead_end(&self, place: PlaceId) -> bool {
+        self.exclude != Exclude::Nothing
+            && self.planner.is_dead_end(self.scene, self.here.place, place)
+    }
+
     /// The route to a place for which `is_wanted` is true, and that this search does not leave out.
     fn route_to(&self, is_wanted: impl Fn(PlaceId) -> bool) -> Option<Choice> {
         let is_goal = |there: Location| {
             is_wanted(there.place)
-                && (self.exclude == Exclude::Nothing
+                && (self.exclude != Exclude::AvoidedGoals
                     || !self.planner.goals.avoids(there.place, self.now()))
         };
         self.planner

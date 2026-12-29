@@ -3,7 +3,7 @@
 //! The search for the cheapest route to a place (NAV-4.2). Only the first move of a route is kept,
 //! because the player plans again after each move.
 //!
-//! Implements NAV-4.2, NAV-4.7, NAV-4.12, NAV-4.17, NAV-6.9, NAV-6.21 and NAV-6.23.
+//! Implements NAV-4.2, NAV-4.7, NAV-4.12, NAV-4.17, NAV-4.20, NAV-6.9, NAV-6.21 and NAV-6.23.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -71,6 +71,9 @@ impl Choice {
         route.map_or(Self::NoRoute, Self::Follow)
     }
 }
+
+/// The most places that are a dead end together (NAV-4.20). More are a part of the level.
+const MAX_DEAD_END_PLACES: usize = 32;
 
 /// What a player is ready to go into (NAV-4.7, NAV-4.12, NAV-4.17). Each allows all that is before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -418,6 +421,31 @@ impl Planner {
         self.return_places
             .as_ref()
             .is_some_and(|returns| returns.places.contains(&place) && !returns.places.contains(&to))
+    }
+
+    /// Whether only lava leads on from `place`, and the player knows no way back from there to
+    /// `here` (NAV-4.20).
+    pub(crate) fn is_dead_end(&self, scene: &Scene<'_>, here: PlaceId, place: PlaceId) -> bool {
+        if !self.is_one_way(here, place) {
+            return false;
+        }
+        let mut found = BTreeSet::from([place]);
+        let mut left = vec![place];
+        let mut is_by_lava = false;
+        while let Some(at) = left.pop() {
+            let moves = self.reachabilities.from(at);
+            for to in moves.filter_map(|id| Some(self.reachabilities.get(id)?.to)) {
+                if scene.harm(to) == Harm::Kills {
+                    is_by_lava = true;
+                } else if found.insert(to) {
+                    left.push(to);
+                }
+            }
+            if found.len() > MAX_DEAD_END_PLACES {
+                return false;
+            }
+        }
+        is_by_lava
     }
 
     /// Whether a player that goes from `place` to `to` goes where it was trapped before.

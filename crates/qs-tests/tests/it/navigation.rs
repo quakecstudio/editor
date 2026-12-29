@@ -1879,6 +1879,83 @@ fn a_player_goes_through_lava_when_there_is_no_other_way() {
     }
 }
 
+/// A shore, and to its east a ledge in a pool.
+#[derive(Clone, Copy, Debug)]
+struct PoolLedge {
+    /// How high the ledge is. The shore is at 0.
+    height: f64,
+    /// What fills the pool on each side of the ledge, 20 units below it. Without it the floor is there.
+    liquids: [Option<&'static str>; 2],
+    /// Whether the way out of the level is on the ledge.
+    has_exit: bool,
+}
+
+impl PoolLedge {
+    /// Whether the player goes over the shore before it goes to the ledge. It goes to the ledge in the
+    /// end.
+    fn is_shore_first(self) -> bool {
+        let progs_bytes = progs_of(GAME);
+        let progs = Progs::read(&progs_bytes).unwrap();
+        let mut map = room_map(&[([60.0, 160.0], self.height)], None);
+        for (liquid, [from, to]) in self.liquids.into_iter().zip([[0.0, 60.0], [160.0, 512.0]]) {
+            let (bottom, top) = match liquid {
+                Some(_) => (-256.0, self.height - 20.0),
+                None => (-300.0, self.height),
+            };
+            let (min, max) = ([from, -128.0, bottom], [to, 128.0, top]);
+            let pool = cuboid(min, max, liquid.unwrap_or("rock"));
+            map.entities[0].items.push(Item::Brush(pool));
+        }
+        map.entities[1].set(b"origin", b"-40 0 32").unwrap();
+        if self.has_exit {
+            let (min, max) = (
+                [80.0, -120.0, self.height],
+                [140.0, 120.0, self.height + 90.0],
+            );
+            put(&mut map, b"trigger_changelevel", min, max);
+        }
+        let explored = explored(&progs, &map, 2880, Goal::Exit);
+        assert_eq!(explored.left, self.has_exit, "{self:?}");
+        let ledge = explored.path.iter().position(|at| at.x() > 50.0).unwrap();
+        let shore = explored.path.iter().position(|at| at.x() < -430.0);
+        shore.is_some_and(|shore| shore < ledge)
+    }
+}
+
+// spec NAV-4.20: a player looks at all of the shore before it leaps down to a low ledge in lava, from
+// which it cannot come back. It goes to the ledge first when the way out is there, when it can come
+// back, when there is no lava, and when more of the level lies beyond
+#[test]
+fn a_player_goes_to_look_at_a_ledge_in_lava_last() {
+    let lava = Some("*lava1");
+    let low = PoolLedge {
+        height: -90.0,
+        liquids: [lava, lava],
+        has_exit: false,
+    };
+    let (exit, high) = (
+        PoolLedge {
+            has_exit: true,
+            ..low
+        },
+        PoolLedge {
+            height: -30.0,
+            ..low
+        },
+    );
+    let [dry, large] =
+        [[None, None], [lava, Some("*water1")]].map(|liquids| PoolLedge { liquids, ..low });
+    for (ledge, is_shore_first) in [
+        (low, true),
+        (exit, false),
+        (high, false),
+        (dry, false),
+        (large, false),
+    ] {
+        assert_eq!(ledge.is_shore_first(), is_shore_first, "{ledge:?}");
+    }
+}
+
 // spec NAV-4.3: a player that has tried three times to come to a floor that a thing lies over gives
 // it up
 #[test]

@@ -363,6 +363,15 @@ first.
   A player that is in such a way when the thing sets off first goes to the nearest place out of it. A
   thing that rises lifts the player, and is not kept away from by this rule. The bridge of id's `e2m2`
   sinks at 10 units a second on a player that swims under it, and takes 9 seconds to come down.
+- **NAV-4.20** A dead end is a place that only lava leads on from, with no way back that the player knows
+  (NAV-4.12). Up to 32 such places that lead to each other are one dead end. A player does not go to one
+  only to look about, as in NAV-6.2, items 3, 4 and 6, while anything else on that list is left. It goes
+  there at once for either of these:
+  - its goal, or what comes first (NAV-6.14);
+  - a thing that it can use from there.
+
+  id's `e3m7` has a pool of lava with low ledges in it. The way on is a teleporter on a higher ledge. A
+  player that leaps down to a low one can only burn.
 
 ## NAV-5 Things that move
 
@@ -832,6 +841,7 @@ of these:
 | `sidestep::SIDE_CLEARANCE` | `8.0` | worked out from: two frames at 320 units a second, rounded down | How much floor there must be to the side, past where the player would come to a stop |
 | `rests::SOLID_BSP` | `4.0` | the game: `server.h` | `SOLID_BSP` |
 | `rests::REST_TOLERANCE` | `1.0` | chosen | How near a rest a thing's origin is for it to be there, in units |
+| `planner::MAX_DEAD_END_PLACES` | `32` | chosen | The most places that are a dead end together (NAV-4.20). More are a part of the level |
 | `rests::LEAVE_DELAY` | `0.5` | chosen | How long a player takes to turn round and leave when a thing comes at it, in seconds (NAV-4.16) |
 | `rests::LEAVE_SPEED` | `200.0` | worked out from: the speed of a player that swims, 224 | How fast a player gets out of the way, in units a second (NAV-4.16) |
 | `rests::MAX_RESTS` | `8` | chosen | The most rests of one thing that are kept |
