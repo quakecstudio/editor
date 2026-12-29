@@ -164,8 +164,13 @@ first.
   thing. When that lies behind it, it begins with none of this.
 - **NAV-3.11** A player that goes to a side (NAV-3.10) keeps off drops there. A side has a drop when
   the player, 8 units past where it would come to a stop, is over lava or over a drop of more than 36.
-  The player then goes to the other side for 20 frames. With a drop on both sides it goes to neither,
-  and runs straight on. Quake III's bots do the same. "don't enter slime or lava and don't fall from too
+  The player then goes to the other side for 20 frames. It runs straight on instead when either of
+  these holds:
+  - The other side has a drop too.
+  - The player has turned from a drop already since it last ran straight on. So it does not run to and
+    fro on a beam, or between a drop and a wall.
+
+  Quake III's bots keep off drops too. "don't enter slime or lava and don't fall from too
   high" is a comment of `BotWalkInDirection` (`code/botlib/be_ai_move.c`), and `BotAIBlocked`
   (`code/game/ai_dmq3.c`) then tries the other side.
 

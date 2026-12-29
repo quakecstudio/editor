@@ -60,6 +60,8 @@ pub(crate) struct Sidestep {
     speed: f32,
     /// How many more frames the player goes to the side for.
     sidestep_frames: u8,
+    /// Whether the player has turned from a drop since it last ran straight on.
+    has_turned_from_drop: bool,
 }
 
 impl Sidestep {
@@ -69,6 +71,7 @@ impl Sidestep {
         blocked_frames: 0,
         speed: 0.0,
         sidestep_frames: 0,
+        has_turned_from_drop: false,
     };
 
     /// Whether the player is going to the side now.
@@ -113,6 +116,8 @@ impl Sidestep {
         if self.blocked_frames > BLOCKED_FRAMES {
             if is_aside {
                 self.side = self.side.other();
+            } else {
+                self.has_turned_from_drop = false;
             }
             self.blocked_frames = 0;
             self.sidestep_frames = SIDESTEP_FRAMES;
@@ -124,8 +129,8 @@ impl Sidestep {
         }
     }
 
-    /// Has a player that goes to a side with a drop go to the other side. With a drop on both sides
-    /// it goes to neither (NAV-3.11).
+    /// Has a player that goes to a side with a drop go to the other side. At a second drop, or with
+    /// one on both sides, it goes straight on again (NAV-3.11).
     fn keep_off_drops(&mut self, me: &Player, way: Vec3, is_drop: impl Fn(Vec3) -> bool) {
         let has_drop = |side: Side| {
             let (aside, _) = side.of(way).normalize();
@@ -135,11 +140,12 @@ impl Sidestep {
             return;
         }
         self.side = self.side.other();
-        self.sidestep_frames = if has_drop(self.side) {
+        self.sidestep_frames = if self.has_turned_from_drop || has_drop(self.side) {
             0
         } else {
             SIDESTEP_FRAMES
         };
+        self.has_turned_from_drop = true;
     }
 }
 
@@ -203,5 +209,41 @@ mod tests {
         assert_eq!(on_ledge(&is_right), [ahead, [90.0; 9]].concat());
         assert_eq!(on_ledge(&is_left), [ahead, [-90.0; 9]].concat());
         assert_eq!(on_ledge(&|at| is_right(at) || is_left(at)), [0.0; 18]);
+        // Held up on the other side too, it does not go back to the drop, but straight on.
+        let held = turned_beside(is_right, [0.0; 27]);
+        assert_eq!(held, [ahead, [90.0; 9], ahead].concat());
+    }
+
+    // spec NAV-3.11: on a beam with a drop on either side the player does not run to and fro, but
+    // goes straight on at the second drop
+    #[test]
+    fn a_player_on_a_beam_tries_the_way_ahead_again() {
+        const RUN: f32 = 320.0;
+        const BEAM: f32 = 40.0;
+        let mut round = Sidestep::NEW;
+        let mut me = Player {
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            on_ground: true,
+            platform: None,
+            platform_position: None,
+            is_swimming: false,
+            motion: Motion::DECLARED,
+            command: EACH_FRAME,
+        };
+        let east = Vec3::new(64.0, 0.0, 0.0);
+        let mut turns = Vec::new();
+        for _ in 0_u8..60 {
+            let command = round.go_round(&me, east, || false, |at| at.y().abs() > BEAM);
+            let turn = command.angles[1];
+            if turns.last() != Some(&turn) {
+                turns.push(turn);
+            }
+            // The thing ahead stops it, and nothing does to the sides.
+            let aside = if turn == 0.0 { 0.0 } else { RUN.copysign(turn) };
+            me.velocity = Vec3::new(0.0, aside, 0.0);
+            me.position += me.velocity * (1.0 / 72.0);
+        }
+        assert_eq!(turns.get(..4), Some(&[0.0, -90.0, 90.0, 0.0][..]));
     }
 }

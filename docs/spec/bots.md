@@ -638,10 +638,17 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
   level, there is no answer but that error.
 - **BOT-12.13** Nothing that hits the player pushes it, with one exception: a trigger that hurts it.
   `god` keeps a blow from hurting the player, but not from pushing it: id's `T_Damage` (`combat.qc`)
-  adds to `velocity` before it looks at `FL_GODMODE`. So the player's `takedamage` is 0 while the game
-  runs a frame, and has its value back after. `T_Damage` begins with "`if (!targ.takedamage)`",
-  "`return;`". The push of a trigger that hurts comes from the copies of BOT-12.11, where
-  `takedamage` has its value.
+  adds to `velocity` before it looks at `FL_GODMODE`. So each frame is also played in a copy of the
+  game in which the player's `takedamage` is 0. `T_Damage` begins with "`if (!targ.takedamage)`",
+  "`return;`". After the frame the player has the velocity that it has in that copy. When a trigger
+  hurt the player in the frame, it has its velocity in the copy with `god` of BOT-12.11 instead, which
+  has the trigger's push. That is so only where the player is at the same point in both.
+
+  Nothing else is taken from the copy. The game itself goes on with a player that can be hit, as the
+  game may count on that:
+  - id's `hurt_touch` (`triggers.qc`) hurts once a second, as it rests after a hit;
+  - a hit wears armour down;
+  - a game may set `takedamage` itself.
 
   So the playthrough does not find these:
   - a ledge from which monsters keep knocking players into lava;

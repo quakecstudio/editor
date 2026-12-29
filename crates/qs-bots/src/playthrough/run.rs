@@ -7,8 +7,9 @@
 //! the frame in a copy of the game with no monsters in it and `god` off, and does to the player what
 //! that did.
 //!
-//! `god` keeps a blow from hurting the player, but not from pushing it, as off a ledge into lava. So in
-//! the game itself nothing can hit the player at all (BOT-12.13).
+//! `god` keeps a blow from hurting the player, but not from pushing it, as off a ledge into lava. So
+//! the frame is also played in a copy in which nothing can hit the player, which says how fast it moves
+//! after the frame (BOT-12.13).
 
 use std::collections::BTreeSet;
 
@@ -225,8 +226,7 @@ impl Run {
             }
             Surroundings::Safe => None,
         };
-        let takes_damage = self.takedamage(setup);
-        self.set_player(setup, "takedamage", &QcValue::Float(0.0))?;
+        let not_hit = self.not_hit(setup)?;
         self.world.frame(progs, FRAME).map_err(PlayError::World)?;
         // No one reads what the game sends or sounds.
         drop(self.world.take_messages(id));
@@ -238,10 +238,7 @@ impl Run {
         if has_left_level(&self.world, progs, id, asked.as_ref()) {
             return Ok(FrameResult::Left);
         }
-        // A game that has put the player back in the level has set this anew.
-        if self.takedamage(setup) <= 0.0 {
-            self.set_player(setup, "takedamage", &QcValue::Float(takes_damage))?;
-        }
+        let mut without_push = setup.player_after_frame(not_hit)?;
         match tried {
             Some((_, None)) => return Ok(FrameResult::Died),
             Some((copy, Some(harmed))) => {
@@ -253,22 +250,36 @@ impl Run {
                 {
                     let health = me.health - (with_god.health - harmed.health);
                     self.set_player(setup, "health", &QcValue::Float(health.max(harmed.health)))?;
-                    // A trigger that hurts pushes too.
+                    // A trigger that hurts pushes too. Where a foe stood in the player's way, the
+                    // player of the copy without foes is not where this one is.
                     if me.origin == with_god.origin {
-                        let velocity = QcValue::Vector(with_god.velocity.get());
-                        self.set_player(setup, "velocity", &velocity)?;
+                        without_push = Some(with_god);
                     }
                 }
             }
             None => {}
         }
+        if let Some(without_push) = without_push {
+            let velocity = QcValue::Vector(without_push.velocity.get());
+            self.set_player(setup, "velocity", &velocity)?;
+        }
         Ok(FrameResult::InLevel)
     }
 
-    /// The player's `takedamage`: 0 when nothing can hit it.
-    fn takedamage(&self, setup: &Setup<'_>) -> f32 {
-        let me = setup.player(&self.world);
-        me.map_or(0.0, |me| me.takedamage)
+    /// A copy of the game in which nothing can hit the player, so that nothing pushes it (BOT-12.13).
+    /// The game itself goes on with a player that can be hit: a trigger that hurts rests after a hit,
+    /// and a hit wears armour down.
+    fn not_hit(&self, setup: &Setup<'_>) -> Result<World, PlayError> {
+        let mut world = self.world.copy_to_try();
+        world
+            .set_field_value(
+                setup.progs,
+                setup.id.edict(),
+                "takedamage",
+                &QcValue::Float(0.0),
+            )
+            .map_err(PlayError::Edit)?;
+        Ok(world)
     }
 
     /// Sets a field of the player's edict.
