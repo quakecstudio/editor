@@ -375,6 +375,21 @@ first.
   player's routes once nobody stands there any more, before its time is over. It then counts as a move
   that has not failed. A move that is given up stays out (NAV-4.3). In id's `e3m7` one doorway leads on,
   and zombies that follow the player stand in it in turn.
+- **NAV-4.23** A thing that nothing can set off again does not count for NAV-4.16, so the player goes
+  through its way. That holds when all of these are true:
+  - the thing rests, and its `nextthink` is 0;
+  - it has a `targetname`, which no edict in the game has as its `target`;
+  - its `health` and its `items` are 0, so that no shot and no key sets it off;
+  - no other edict has it as its `owner` or its `enemy`, and its own `owner` is itself or nobody. id's
+    doors are linked by these fields, and `spawn_field` (`doors.qc`) makes the door the `owner` of the
+    field round it.
+
+  `SUB_UseTargets` (`subs.qc`) says of what a trigger sets off: "`Search for (string)targetname in all
+  entities that match (string)self.target and call their .use function`". A `trigger_once` is gone once
+  it has fired: `multi_trigger` (`triggers.qc`) has "`self.think = SUB_Remove;`". The player learns of
+  the way of a thing only as it moves, so it still takes a trap that has not sprung for a wall. In id's
+  `e1m3` spiked bars shut the door of a room for 20 seconds, once. The way to the door of the gold key
+  leads through that room.
 - **NAV-4.21** The route is the quickest over the moves proposed, tried or not. Two runs count besides the
   moves, as they do for Quake III's `AAS_AreaTravelTime`:
   - the run from where the player comes to a floor to where the next move starts;

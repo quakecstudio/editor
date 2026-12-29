@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Reading the fields of the game's edicts.
+//!
+//! Implements NAV-4.23.
+
+use std::collections::BTreeSet;
 
 use qc_progs::Progs;
 use qc_vm::convert::float_to_int;
@@ -12,6 +16,16 @@ use qs_units::{Bounds, Vec3};
 pub(crate) struct Edicts<'a> {
     world: &'a World,
     progs: &'a Progs<'a>,
+}
+
+/// What the things of a game can set off (NAV-4.23).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Triggerable {
+    /// The names that the things have as their `target`.
+    names: BTreeSet<Vec<u8>>,
+    /// The edicts that another has as its `owner` or its `enemy`, as the field round a door has the
+    /// door.
+    linked: BTreeSet<usize>,
 }
 
 impl<'a> Edicts<'a> {
@@ -76,5 +90,50 @@ impl<'a> Edicts<'a> {
     pub(crate) fn bounds(self, edict: EdictNumber) -> Option<Bounds> {
         let low = self.vector(edict, "absmin")?;
         Some(Bounds::new(low, self.vector(edict, "absmax")?))
+    }
+
+    /// What all the things that are in the game now can set off (NAV-4.23).
+    pub(crate) fn triggerable(self) -> Triggerable {
+        let mut found = Triggerable::default();
+        for edict in (0..self.world.num_edicts()).map(EdictNumber::new) {
+            found.names.extend(self.name(edict, "target"));
+            let linked = ["owner", "enemy"].map(|field| self.linked(edict, field));
+            let others = linked.into_iter().flatten();
+            found
+                .linked
+                .extend(others.filter(|&other| other != edict.index()));
+        }
+        found
+    }
+
+    /// Whether `edict` rests for good, because nothing is left that could set it off (NAV-4.23).
+    /// `triggerable` is what the things in the game can set off.
+    pub(crate) fn is_spent(self, edict: EdictNumber, triggerable: &Triggerable) -> bool {
+        let is_its_own = self
+            .linked(edict, "owner")
+            .is_none_or(|owner| owner == edict.index());
+        let name = self.name(edict, "targetname");
+        name.is_some_and(|name| !triggerable.names.contains(&name))
+            && is_its_own
+            && !triggerable.linked.contains(&edict.index())
+            && !self.is_active(edict)
+            && self.is_zero(edict, "health")
+            && self.is_zero(edict, "items")
+    }
+
+    /// The string field `name` of `edict`, `None` when it is empty.
+    fn name(self, edict: EdictNumber, name: &str) -> Option<Vec<u8>> {
+        match self.field(edict, name) {
+            Some(QcValue::String(value)) if !value.is_empty() => Some(value),
+            Some(_) | None => None,
+        }
+    }
+
+    /// The edict in the field `name` of `edict`, `None` when that is the world.
+    fn linked(self, edict: EdictNumber, name: &str) -> Option<usize> {
+        match self.field(edict, name) {
+            Some(QcValue::Entity(other)) if other != 0 => Some(other),
+            Some(_) | None => None,
+        }
     }
 }

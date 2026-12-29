@@ -124,7 +124,7 @@ impl<'a> Scene<'a> {
     pub(crate) fn is_in_deadly_path(&self, at: Vec3, vitals: Vitals) -> bool {
         self.is_in_path_of(
             at,
-            |rest| rest.damage > 0.0 && vitals.are_ended_by(rest.damage),
+            |rest| rest.is_deadly(vitals),
             // Where the entity is at its rest no player is in its way. One that rises lifts the
             // player.
             |rest, shape, gone| {

@@ -106,6 +106,41 @@ void() func_lift = { func_wall(); lift_rests(); };
 .float has_key;
 .float shut_until;
 .float cnt;
+void() trap_springs;
+void() trap_rests = {
+    self.velocity = '0 0 0';
+    self.think = trap_springs;
+    if (self.wait) self.nextthink = self.ltime + self.wait;
+};
+void() trap_returns = {
+    self.velocity = '0 0 0' - self.rises;
+    self.think = trap_rests;
+    self.nextthink = self.ltime + 1;
+};
+void() trap_waits = {
+    self.velocity = '0 0 0';
+    self.think = trap_returns;
+    self.nextthink = self.ltime + 1;
+};
+void() trap_springs = {
+    self.velocity = self.rises;
+    self.think = trap_waits;
+    self.nextthink = self.ltime + 1;
+};
+void() func_trap = {
+    func_wall();
+    self.think = trap_springs;
+    self.nextthink = self.ltime + 1;
+};
+.entity partner;
+void() finds_trap = {
+    self.partner = find(world, classname, \"func_trap\");
+    if (self.cnt == 1) self.owner = self.partner;
+    if (self.cnt == 2) self.enemy = self.partner;
+    if (self.cnt == 3) self.partner.owner = self;
+    if (self.cnt == 4) self.partner.owner = self.partner;
+};
+void() info_partner = { self.think = finds_trap; self.nextthink = time + 0.5; };
 void() brief_shuts = {
     self.velocity = '0 0 140';
     self.think = door_stops;
@@ -1151,6 +1186,20 @@ struct UnderBlock {
     key: Option<&'static [u8]>,
     /// How far east the block begins, which is 100 units long.
     east: f64,
+    /// The block comes down only once, and not again and again.
+    trap: Option<Trap>,
+}
+
+/// The keys of an entity, with their values.
+type Keys = &'static [(&'static [u8], &'static [u8])];
+
+/// What makes a block a trap that springs once.
+#[derive(Clone, Copy, Debug)]
+struct Trap {
+    /// The keys of the block.
+    trap: Keys,
+    /// The keys of another thing in the level.
+    partner: Keys,
 }
 
 impl Default for UnderBlock {
@@ -1165,6 +1214,7 @@ impl Default for UnderBlock {
             goal: Goal::Place(Vec3::new(400.0, 0.0, 40.0)),
             key: None,
             east: 0.0,
+            trap: None,
         }
     }
 }
@@ -1182,14 +1232,30 @@ impl UnderBlock {
         let progs = Progs::read(&progs_bytes).unwrap();
         let id = ClientId::FIRST;
         let mut map = room_map(self.floors, None);
+        // A trap falls from where a lift is at its top.
+        let (class, bottom, rises) = match self.trap {
+            Some(_) => (b"func_trap", self.bottom + 129.0, b"0 0 -129".as_slice()),
+            None => (b"func_lift", self.bottom, b"0 0 129".as_slice()),
+        };
         let (min, max) = (
-            [self.east, -128.0, self.bottom],
-            [self.east + 100.0, 128.0, self.bottom + 104.0],
+            [self.east, -128.0, bottom],
+            [self.east + 100.0, 128.0, bottom + 104.0],
         );
-        put(&mut map, b"func_lift", min, max);
+        put(&mut map, class, min, max);
         let block = map.entities.last_mut().unwrap();
-        block.set(b"rises", b"0 0 129").unwrap();
+        block.set(b"rises", rises).unwrap();
         block.set(b"rises_for", b"4").unwrap();
+        if let Some(Trap { trap, partner }) = self.trap {
+            for (key, value) in trap {
+                block.set(key, value).unwrap();
+            }
+            let mut other = Entity::new();
+            other.set(b"classname", b"info_partner").unwrap();
+            for (key, value) in partner {
+                other.set(key, value).unwrap();
+            }
+            map.push_entity(other);
+        }
         if let Some(origin) = self.key {
             let mut key = Entity::new();
             key.set(b"classname", b"item_key").unwrap();
@@ -1198,7 +1264,7 @@ impl UnderBlock {
         }
         let (mut world, nav, _) = played(&progs, &compiled(&map));
         let bodies = world.bodies(&progs);
-        let block = bodies.iter().find(|body| body.classname == b"func_lift");
+        let block = bodies.iter().find(|body| body.classname == class);
         let block = block.unwrap().number;
         for (edict, field, value) in [
             (block, "dmg", self.damage),
@@ -1340,6 +1406,35 @@ fn a_player_kept_out_by_a_block_tries_what_else_there_is() {
     };
     let path = kept_out.path();
     assert!(path.iter().any(|at| at.x() < -440.0));
+}
+
+// spec NAV-4.23: a player goes under a block that would have killed it once nothing is left to set the
+// block off, and keeps out while something may
+#[test]
+fn a_player_goes_through_the_way_of_a_trap_that_is_spent() {
+    let trap: Keys = &[(b"targetname", b"trap")];
+    let cases: [(Keys, Keys, bool); 11] = [
+        (trap, &[], true),
+        (trap, &[(b"target", b"other")], true),
+        // The block is its own owner, as a door of id's is.
+        (trap, &[(b"cnt", b"4")], true),
+        (trap, &[(b"target", b"trap")], false),
+        // The other thing has the block as its owner, then as its enemy, and then owns the block.
+        (trap, &[(b"cnt", b"1")], false),
+        (trap, &[(b"cnt", b"2")], false),
+        (trap, &[(b"cnt", b"3")], false),
+        (&[], &[], false),
+        (&[(b"targetname", b"trap"), (b"health", b"5")], &[], false),
+        (&[(b"targetname", b"trap"), (b"items", b"1")], &[], false),
+        (&[(b"targetname", b"trap"), (b"wait", b"600")], &[], false),
+    ];
+    for (trap, partner, expected) in cases {
+        let block = UnderBlock {
+            trap: Some(Trap { trap, partner }),
+            ..UnderBlock::default()
+        };
+        assert_eq!(block.is_gone_under(), expected, "{trap:?} {partner:?}");
+    }
 }
 
 /// A block that sets off over the middle of a room without the player having seen it move. The east

@@ -10,6 +10,7 @@
 //!
 //! Implements NAV-5.
 
+use std::cell::LazyCell;
 use std::collections::BTreeSet;
 
 use qc_progs::Progs;
@@ -56,9 +57,11 @@ pub(crate) struct Rest {
     bounds: DBounds,
     pub(crate) history: RestHistory,
     /// The entity's `dmg`, by which it hurts what is in its way.
-    pub(crate) damage: f32,
+    damage: f32,
     /// The entity's `speed`, in units a second. 0 when it has none.
     speed: f32,
+    /// Whether nothing was left to set the entity off when the player last looked (NAV-4.23).
+    is_spent: bool,
     /// Whether the entity was there, and did not move, when the player last looked.
     was_occupied: bool,
 }
@@ -96,6 +99,12 @@ impl Rest {
             .vector(self.entity, "origin")
             .is_some_and(|origin| (origin - self.origin).length() < REST_TOLERANCE)
             && !edicts.is_moving(self.entity)
+    }
+
+    /// Whether the entity may come at a player with `vitals` again, and would kill it (NAV-4.16,
+    /// NAV-4.23).
+    pub(crate) fn is_deadly(&self, vitals: Vitals) -> bool {
+        !self.is_spent && self.damage > 0.0 && vitals.are_ended_by(self.damage)
     }
 
     /// Whether a player that is `out` units from the nearest side of this entity can get out from
@@ -288,6 +297,8 @@ impl MovingEntities {
         self.crushers.clear();
         // Finding the moves of a rest takes a while, so each look adds at most one new rest.
         let mut new = None;
+        // Few entities hurt anyone, so this is worked out only when there is one.
+        let triggerable = LazyCell::new(|| edicts.triggerable());
         // The rests that an entity has come to since the last look.
         let mut come = Vec::new();
         for entity in world.entities() {
@@ -319,6 +330,7 @@ impl MovingEntities {
                     come.push(rest.first_place);
                 }
                 rest.was_occupied = is_at_rest;
+                rest.is_spent = rest.damage > 0.0 && edicts.is_spent(edict, &triggerable);
             }
             if new.is_some() || is_known || self.rest_count(edict) >= MAX_RESTS || is_moving {
                 continue;
@@ -419,6 +431,7 @@ impl MovingEntities {
             water_points: wet,
             damage: 0.0,
             speed: 0.0,
+            is_spent: false,
             was_occupied: true,
         }
     }
@@ -449,6 +462,7 @@ mod tests {
             history: RestHistory::Returned,
             damage: 0.0,
             speed: 0.0,
+            is_spent: false,
             was_occupied: true,
         }
     }
