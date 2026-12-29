@@ -1,147 +1,148 @@
 # qs-workbench
 
-The workbench (UI-2): the open project and the open file, what the Project, Symbols and
-Problems panels list, the commands that open a project or a file, `project.open` and
-`file.open`, and those that build and check the project, `project.build` and `project.check`.
+The project a person has open, and everything that can be done with it. It holds the open files, the
+problems and the open map. It builds the project, starts the game on it and talks to that game while it
+runs.
 
-- **Layer:** L5 commands. It depends on `qs-commands` (L5), `qc-codegen` (L4), `qc-engines`,
-  `qc-ide` and `qc-sema` (L3), `qc-project` (L2), `qc-progs`, `qs-diff`, `qs-checkpoint`,
-  `qs-pak`, `qs-vfs`, `qs-install` and `qs-units` (L0, the `Vec3` of a point to go to or light
-  at, and the `DVec3` and `DBounds` of a point and a box of the map), `schemars`, `serde` and `tracing`.
-- **Decision:** plan requirement UI-2, P2-19 (#75); not engine behaviour.
-- **Spec sections:** ENGT-3.12, the program a KEX rerelease target's build writes, which it
-  refuses when KEX cannot load it; otherwise it implements a plan requirement, not engine
-  behaviour. A diagnostic's line counts LF bytes only, as the lexer does (QC-1.2). QCT-1 to
-  QCT-4 ([`qc-tests.md`](../../docs/spec/qc-tests.md)), a project's tests and `project.test`.
-  PRJ-2.11, how a task runs. PRJ-2.23, `project.state_games`, which writes each module's game
-  into `quakec.toml`; PRJ-3.13, the module Play, `project.test`, `scenario.run`, `vm.run` and
-  export play; PRJ-3.14, the install each title plays over. FIRE-4 and FIRE-5 ([`fire.md`](../../docs/spec/fire.md)),
-  `map.fire` and `map.logic_issues`: an entity of the open map fired in `qs-sim` and the
-  issues only running shows. BALANCE-2 to BALANCE-4 ([`balance.md`](../../docs/spec/balance.md)),
-  `map.balance`: the open map's balance sheets on each skill, read from its spawn in `qs-sim`.
-  BUDGET-1 to BUDGET-3 ([`budget.md`](../../docs/spec/budget.md)), `map.budget`: how much of the
-  target engine's limits (ENGT-5) the open map uses, from the last compile and a spawn with room
-  past id's limits.
+The window, the command line, the built-in agent and MCP all work through this crate. Each thing a
+person can do is a command, such as `project.build` or `preview.play`. So all four do it the same way.
+This crate draws nothing.
+
+- **Layer:** L5 commands ([`docs/layers.md`](../../docs/layers.md)).
 - **Shipped:** yes.
+- **Every command and its parameters:** [`docs/commands.md`](../../docs/commands.md), which is generated.
 
-## Prior art
+What it leaves to other crates:
 
-The model is **VS Code's and Zed's** workbench: the Explorer's tree, the Outline and the
-Problems list read the language server's answers, and choosing a row opens the file at that
-place through the same command a keybinding or the palette runs. Opening is view state, not
-an edit, so both commands run outside the edit history
-(`qs_commands::Outcome::outside_history`), as `qs-layout`'s do.
+- `qs-commands` runs a command, checks what it needs and keeps the undo history.
+- `qc-ide` reads the project's QuakeC and answers questions about it. `qc-codegen` compiles it.
+- `qs-map-edit` edits the open map. The workbench holds the map and answers what the editor asks about
+  the project's code and the running game.
+- `qs-engine` starts the game's program and carries messages to and from it.
+- `apps/desktop` draws the panels from what the workbench holds.
 
-## Public shape
+## Words to know
 
-- `Workbench`: opens a project (`open_project`) and a file (`open_file`), and lists the
-  project's files as a tree (`tree`), its problems with their lines and columns (`problems`)
-  and every symbol (`project_symbols`), worked out when the project opens so a frame only
-  reads them; `OpenFile` holds the open file's text, caret and outline.
-- `Location`, `Problem`, `TreeEntry` and `EntryKind`, `OpenFile` and `WorkbenchError`.
-- `build` and `check`: each module of the open project compiled with `qc-codegen` from the
-  editor's text of each open file, its progs.dat written to its output and its .lno beside it
-  (PRJ-3.7, LNO-1.4), a module with errors writing nothing; and the project's problems, as
-  `ModuleBuilt` and `Reported` values the commands return.
-- Tabs, as Zed keeps them: each file opened gets one (`tabs`), the most recent first in
-  `history`; `close_file` and `file.close` close one, returning to the tab open before it
-  (Zed's `activate_on_close: "history"`), its unsaved text kept; `is_unsaved` marks a file
-  edited since it was saved; `OpenFile::symbol_at` names the definition a caret is in, for the
-  breadcrumb.
-- `RecentProjects` and `recent_path`: the projects opened most recently, kept in the data
-  directory, for the Project section to offer before a project is open.
-- The play loop and the debugger (`preview`, `debug`, `entities`): the preview host started
-  on the project's program, its entities, the debugger's breakpoints, stack and watches, and
-  the `preview.*` commands.
-- Staged edits (`staged`, P4-04, AGT-3): `stage` and `edit.stage_change` take a change to several
-  files and stage it as hunks, the runs of changed lines of `qs-diff`'s Myers diff. While a
-  hunk waits, the semantic model and a build read the file with it, and nothing is written
-  to disk; `decide`, `edit.accept` and `edit.reject` settle hunks one by one, a rejected hunk
-  putting back its lines byte for byte. Once a file's hunks are all decided, the accepted ones
-  are the editor's unsaved text, which `file.save` writes; with none accepted the file is
-  exactly as it was. `edit.staged` lists the hunks waiting. The model is Zed's agent panel
-  and Cursor's review: hunks shown in the buffer, kept or rejected each, the buffer the
-  language server reads all along.
-- Tests (`testing`, P4-26, QCT): `run_tests` and `project.test` build the project once, call
-  each `test_` function alone in the VM over the mock engine as `vm.run` does, a run error
-  such as `error("...")` failing it, then play each `tests/*.scenario` in `qs-sim` over the
-  game folder given or the first install found, skipping them with no game; the result lists
-  each test's kind, verdict and message, and the counts. The CLI's `quakec-ide test`, the
-  palette and the agent run the same command.
-- Formatting and quick fixes (P4-34, UI-18): `file.format` formats a file's text, which the
-  editor takes, unsaved; `code.actions` lists the quick fixes at a place and `code.fix` applies
-  one; `file.inlay_hints` lists each argument's parameter name.
-- Project search and replace (`search`, P4-33, UI-17): `project.search` takes matching case,
-  whole words and regular expressions and answers each match's byte range; `file.replace_all`
-  replaces every match in one file and saves it, one undoable step per file, so replacing across
-  a project is the command once per file; `file.replace_range` changes one range of a file's
-  text, unsaved, as an edit in a multibuffer excerpt does.
-- The agent reference (`reference`, L-45, L-46, AGT-9): `project.reference` answers one topic
-  of `docs/agent-reference/` (the language in short and in each dialect, the engine's entity
-  model, monsters, weapons, items, triggers, models, maps, the workflow), so an agent that reaches the IDE over MCP reads what the built-in agent's prompt
-  is built from.
-- Entity definitions (`entity_classes`, P5-03, MAP-1): `project.entities` lists the entity
-  classes the project's server QuakeC defines, read from its spawn functions by `qc-sema`, and
-  with `fgd` writes them as an FGD file for other map editors
-  (`quakec-ide run project.entities '{"fgd": "mod.fgd"}' --project <dir>`).
-- Map diagnostics (`map_check`, P5-04, MAP-8): `map.check` gives a `.map`'s diagnostics, its
-  format's (`qs-map`) and its entities' against the project's server QuakeC, each unknown
-  classname or key with the name to write instead; `map.rename_key`, run once the person
-  confirms the caution `symbol.rename` gives for a field, renames the key in every open map,
-  unsaved and undoable.
-- The open map is `qs-map-edit`'s (P6-40): the workbench holds its `MapStore` and answers the
-  map commands' seam from the server QuakeC and the preview. `files.changed` takes the files
-  another program wrote: the open map is read again, or with unsaved edits kept for
-  `map.resolve_disk_change` and `map.compare_with_disk`, and changed QuakeC is read again (P5-17, MAP-32).
-- Git (`git`, P4-35, UI-19): `git.status`, `git.diff`, `git.stage` and `git.unstage` (a file
-  or one hunk), `git.commit`, `git.branches`, `git.switch`, `git.create_branch`, `git.log`,
-  `git.blame`, `git.conflicts`, `git.resolve` and `git.head_text`, over `qs-git` in the open
-  project's repository. A switch is refused while the editor has unsaved edits, and reads the
-  open tabs and the project again, as a restored checkpoint does; a resolved conflict is
-  written and saved.
-- Terminal and tasks (`terminal`, P4-36, UI-20): `task.list` and `task.run` list and run the
-  project's `[[task]]` tables (PRJ-2.10), each by the user's shell in the project directory
-  (PRJ-2.11), and `terminal.new`, `terminal.send`, `terminal.poll` and `terminal.close` open a
-  shell, write a line to it, take every tab's output and exit without waiting, and close a tab,
-  ending its process. The tabs (`Terminals`) live in the workbench; each keeps its last MiB
-  of output. The processes run on pipes, not a pseudo-terminal, as a first terminal.
-- Export (`export`, P4-28, QA-15): `project.export` builds the project and writes a zip
-  players install, `build/<mod>.zip` by default, holding the mod folder. That folder has the
-  programs from `build/<mod>/`, the project's own assets under `ASSET_DIRS` (no `.map`
-  sources), loose or packed into `pak0.pak`, a generated `README.txt` (the game the mod needs
-  and how to install it), and the license and notice files at the project's top. It never
-  follows a link, so the run roots under `build/run/` (ADR-0008) are never read. It refuses a
-  file that is id's: one in `FS_KNOWN_FILES` (FS-6.2), or one whose bytes are a member of a
-  PAK in the game folder's `id1` or `rerelease/id1`. It lists every asset the project's
-  attribution file does not name. The same sources export to the same zip.
-- The agent's tools (`tools` and `engine`, P4-03, AGT-2): `project.symbols`, `project.files`,
-  `project.search` (every match of a text, unsaved edits included), `engine.builtins`
-  and `project.compile`, the project built with whether it is clean and its counts; and over the
-  running game, `engine.inspect` (edicts, one edict's fields, the globals or the stack),
-  `engine.console` (a command and the lines it printed) and `engine.screenshot` (the frame
-  as a PNG, in `build/screenshots` by default). The engine tools are functions over the
-  bridge's client, which `cargo xtask bridge-client` runs against the headless host in CI.
-  `game.add_bot` and `game.remove_bot` type `addbot` and `removebot` at the running game's
-  console (BOT-9.3), and a scenario on a game with room for bots plays them with `qs-bots`
-  (BOT-9.2). `game.act` plays the running game as its player (AGPLAY-1.9): it sends the bridge's
-  `input`, the buttons held, a turn, an impulse, then `advance`, the frames to run on the
-  stopped clock, and answers when they have run, with the state digest after them; with `until`
-  the frames stop on the first frame one of its conditions holds (AGPLAY-3.9): the player dies,
-  is hurt or hears a foe, the level changes or ends, the player is near a point or an edict, an edict is
-  removed or one of its fields holds a value. `game.state` answers the digest alone
-  (AGPLAY-2.7): the level, whether the player plays, what its status bar shows, where it is and
-  the entities near it. `game.checkpoint` keeps a named copy of the running game and
-  `game.restore` puts it back, paused, so an agent can try a stretch of play again from the same
-  point (AGPLAY-3.9). `game.goto` walks the player to a point or an edict as a bot walks,
-  holding its buttons, and answers once the walk arrives or stops (AGPLAY-4.19). `game.find_exit` has a
-  bot play the player and look for the level's exit (AGPLAY-6.1).
-- Checkpoints (`checkpoints`, P4-05, AGT-4): `checkpoint.create` records every file of the
-  project as git objects on a private ref (`qs-checkpoint`), `checkpoint.list` lists them, and
-  `checkpoint.restore` puts every file back, deletions included, dropping the editor's
-  unsaved text and staged hunks so the IDE shows the checkpoint.
-- `HasWorkbench` and `register`: the commands for any context with a `Workbench`. Such a
-  context also has the open map (`qs_map_edit::HasMap`): its `MapStore` is the workbench's
-  (`Workbench::maps_mut`). The workbench answers the map seam (`MapProject` from the server
-  QuakeC, `LiveMap` from `Preview`), and `SendLive` sends a `LiveChange` over the bridge.
-- `OPEN_PROJECT`, `OPEN_FILE` and their parameter types, so the app runs them without
-  spelling their ids.
+- **Workbench**: the open project and all that is known about it.
+- **Module**: one program that a project builds, such as the server's `progs.dat` or the client's
+  `csprogs.dat`.
+- **Preview**: the game that Play starts, and what the IDE knows of it.
+- **Host**: the program that runs the game, `quakec-engine`. It is a process of its own, unless the game
+  is shown in the IDE's window.
+- **Bridge**: the messages between the IDE and the host
+  ([`bridge-protocol.md`](../../docs/spec/bridge-protocol.md)).
+- **Mod folder**: `build/<mod>/` in the project. It holds what the game reads of the project: the
+  program, the maps and the assets.
+- **Run root**: the folder the host starts in. It joins the game's own files with the mod folder.
+- **Staged edit**: a change to a file that waits for someone to accept it.
+- **Open map**: the `.map` in the map view, with its unsaved edits.
+
+## Where things are
+
+All paths are under `src/`.
+
+| Path | What it holds |
+| --- | --- |
+| `lib.rs` | `Workbench`: its fields, opening a project, and what the panels read each frame |
+| `commands.rs` | `HasWorkbench`, which gives a command the workbench, and `register`, which lists the commands |
+| `tree.rs`, `problem.rs`, `location.rs` | What the Project and Problems panels list, and a place as a line and a column |
+| `open_files.rs`, `editing.rs` | The tabs and the file shown; changing, saving, reverting and formatting a file |
+| `language.rs`, `next_edit.rs`, `search.rs` | Definition, references, completion, rename and quick fixes; suggested edits; search and replace |
+| `check.rs` | The check that runs on its own thread as you type |
+| `build.rs`, `build_options.rs`, `reported.rs` | Building and checking the project; what a compiler's options do around a build; a problem as a command answers it |
+| `staged.rs`, `checkpoints.rs`, `git.rs` | Edits that wait for a decision, copies of the whole project, and git |
+| `testing.rs`, `vm_run.rs` | The project's tests, and one function called alone |
+| `precaches.rs`, `mod_files.rs`, `export.rs` | Files the game will not find, the files an engine's menus read, and the zip that players install |
+| `models.rs`, `model_budget.rs`, `sprites.rs` | Reading and changing models and sprites |
+| `games.rs`, `entity_classes.rs`, `tools.rs`, `reference.rs`, `sources.rs` | Facts about the project for a person or an agent: its games, its entities, its symbols, the language, and the values a parameter may take |
+| `terminal.rs`, `open_paths.rs`, `files_changed.rs`, `recent.rs` | Shells and tasks, files handed over by the system, files changed by another program, and recent projects |
+| `preview.rs`, `preview/` | The running game |
+| `map.rs`, `map/` | The open map compiled, spawned and checked |
+
+The running game, in `preview/`:
+
+| Path | What it holds |
+| --- | --- |
+| `../preview.rs` | `Preview`: its state and its settings, and `HasPreview`, which gives a command the preview |
+| `start.rs` | Play, from the build to the started host |
+| `program.rs`, `run_files.rs`, `game_folders.rs` | The program that Play plays, the files it puts in the mod folder, and the game's own files |
+| `controls.rs`, `selection.rs`, `debugging.rs` | Pause, step, restart, reload and stop; the picked entity; breakpoints and watches |
+| `events.rs`, `entities.rs`, `debug.rs` | What the host tells, and what is kept of it: the entities, and where the game stopped |
+| `map_changes.rs`, `full_swap.rs` | The open map's edits sent to the game, and the full compile put in the place of a fast one |
+| `engine.rs` | What an agent uses to look at the game and play it |
+| `installed.rs`, `scenario.rs` | Playing an installed game with no project, and playing a scenario file |
+
+The open map, in `map/`:
+
+| Path | What it holds |
+| --- | --- |
+| `compile.rs`, `profile.rs`, `profile/` | Compiling the map, and lists of tasks that compile it and start the game |
+| `play_from_here.rs`, `full_build.rs` | Playing from a point, and the full compile that runs behind it |
+| `spawn.rs` | The map spawned with the project's program, with no window |
+| `filter.rs`, `logic.rs`, `balance.rs`, `budget.rs`, `playable.rs` | Checks that read that spawned map: what a skill removes, what the triggers do, the monsters and items, the engine's limits, and whether the level can be finished |
+| `check.rs`, `starts.rs`, `release.rs` | Checks that need no running game: keys and values, player starts, and what a released map needs |
+
+## One Play, from the click to the running game
+
+The Play button runs `preview.play`. The command is `PlayCommand` in `preview/start.rs`, which calls
+`Preview::play`. These steps happen in this order.
+
+1. **Build.** `Preview::checked_build` asks for `Workbench::built_program` (`preview/program.rs`). That
+   compiles the module to play (`build.rs`) and puts its program in the mod folder. A project that does not
+   compile stops here.
+2. **Look for missing files.** `Workbench::missing_files` (`precaches.rs`) finds the models and sounds the
+   code names that are in neither the project nor the game. They are only noted, since the game may never
+   ask for them.
+3. **Place the map**, when Play was given one. `place_project_map` (`preview/run_files.rs`) copies a map
+   that the project compiled into the mod folder.
+4. **Stop the game that runs now.** The program is checked first: one built for another game is refused.
+5. **Place the assets.** `place_project_assets` copies the project's models, sounds and other files into
+   the mod folder.
+6. **Make the run root.** `game_base` (`preview/game_folders.rs`) finds the game's own files, and
+   `qs_engine::prepare_run_root` joins them with the mod folder.
+7. **Start the host.** `Preview::launch` starts `quakec-engine`, or the game inside the IDE's window. From
+   here the preview is `Live` and has a connection to the host.
+8. **Set the breakpoints and read the entities**, so that the panels have something to show.
+
+Play returns once these are done. From then on `Preview::poll` (`preview/events.rs`) reads what the host has
+sent: console lines, entities that came or went, a breakpoint reached. The window calls it on each frame, and
+an agent through `preview.poll`.
+
+When a step fails, `Preview::noted` puts the reason in the status and in the console. So the window shows it,
+whoever asked for the Play.
+
+**Play from here** (`map/play_from_here.rs`) differs in two ways. It first compiles the open map quickly.
+When the game runs, it moves the player to the point given. A full compile then runs behind the game and
+replaces the fast one when it is done. A map that leaks gets no full compile.
+
+## Where to add things
+
+| To add | Look at |
+| --- | --- |
+| A command | The file of the code it runs. Write the command beside that code, and register it in `commands.rs`, or in `preview/commands.rs` when it needs the game. Then run `cargo xtask commands` and `cargo xtask keymap` |
+| A field of `Workbench` | The type that already holds that topic, such as `OpenFiles` or `MapWork`. A new field in `lib.rs` is for a new topic |
+| Something the panels show | Work it out when a file changes, in `check.rs` and `editing.rs`. A frame only reads it |
+| A step of Play | `preview/start.rs` |
+| Something the host tells | `Preview::take_event` in `preview/events.rs`, and [`bridge-protocol.md`](../../docs/spec/bridge-protocol.md) first |
+| A task of a compile profile | `Task` in `map/profile/task.rs` |
+| A check of the open map | `map/spawn.rs` when it needs the spawned map, else `map/check.rs`. Its findings join `map.issues` |
+| A step of the build | `build_module` in `build.rs` |
+
+A test of one part is beside that part. `testing.rs` is not such a test: it is the code that runs a
+project's own tests.
+
+## Specifications
+
+Most of this crate is ours to design, so it follows the plan and the tools it is modelled on. VS Code and Zed
+are the model for the editor and the panels, and Roblox Studio for Play. These parts follow a written
+specification:
+
+| Part | Specification |
+| --- | --- |
+| The project file, tasks and the module played | [`project-file.md`](../../docs/spec/project-file.md) (PRJ) |
+| Compiler options around a build | [`language.md`](../../docs/spec/language.md) (QC), [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md) (FTEF) |
+| The running game | [`bridge-protocol.md`](../../docs/spec/bridge-protocol.md) (BRIDGE), [`agent-play.md`](../../docs/spec/agent-play.md) (AGPLAY) |
+| Scenarios and a project's tests | [`scenario.md`](../../docs/spec/scenario.md) (SCN), [`qc-tests.md`](../../docs/spec/qc-tests.md) (QCT) |
+| The open map's checks | [`fire.md`](../../docs/spec/fire.md) (FIRE), [`balance.md`](../../docs/spec/balance.md) (BALANCE), [`budget.md`](../../docs/spec/budget.md) (BUDGET), [`starts.md`](../../docs/spec/starts.md) (START), [`map-release.md`](../../docs/spec/map-release.md) (RELEASE) |
+
+`build_options.rs` is ported from id's `qcc` and from FTEQCC. Its header names the functions.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Editing the open project: an editor's text, saving it, renaming a name across files, and
-//! the language features asked at a place: definition, references, hover and completion.
+//! Editing the open project's files: the text the editor gives, and saving, reverting and
+//! formatting it.
 
 use std::path::{Path, PathBuf};
 

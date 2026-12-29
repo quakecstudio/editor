@@ -158,6 +158,17 @@ impl<L: Loader> Workbench<L> {
     pub fn inlay_hints(&mut self, path: &Path) -> Vec<qc_ide::ParameterHint> {
         self.host.parameter_hints(path, Span::new(0, usize::MAX))
     }
+
+    /// `range` as a [`Place`], with its location in the file's current text.
+    fn place(&mut self, range: FileRange) -> Place {
+        let text = self.host.text(&range.path).unwrap_or_default();
+        Place {
+            location: Location::of(&text, range.span.start),
+            start: range.span.start,
+            end: range.span.end,
+            path: range.path,
+        }
+    }
 }
 
 /// `text` with each `(span, replacement)` of `edits` made; the spans do not overlap.
@@ -199,19 +210,6 @@ pub const COMPLETE: &str = "symbol.complete";
 
 /// The id of the command that renames a name everywhere it is written.
 pub const RENAME: &str = "symbol.rename";
-
-impl<L: Loader> Workbench<L> {
-    /// `range` as a [`Place`], with its location in the file's current text.
-    fn place(&mut self, range: FileRange) -> Place {
-        let text = self.host.text(&range.path).unwrap_or_default();
-        Place {
-            location: Location::of(&text, range.span.start),
-            start: range.span.start,
-            end: range.span.end,
-            path: range.path,
-        }
-    }
-}
 
 /// The parameters of a command asked at a place: a file and a byte offset in it.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

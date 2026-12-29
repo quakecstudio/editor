@@ -8,10 +8,11 @@
 //! lists: a file tree relative to the project, symbols, and each diagnostic with its line and
 //! column.
 //!
+//! The crate's README says what each file holds, how one Play runs and where to add things.
+//!
 //! # Layer
 //!
-//! L5 commands. It depends on `qs-commands` (L5), `qc-codegen` (L4), `qc-ide` and `qc-sema`
-//! (L3), `qc-project` (L2), and `qc-progs` (L0).
+//! L5 commands.
 
 mod build;
 mod build_options;

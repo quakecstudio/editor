@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The workbench commands: opening a project and a file, editing and saving a file, and the
-//! language features over the open project.
+//! What the workbench's commands share: [`HasWorkbench`], the context they run in, their
+//! registration, and `project.open`. Every other command is beside the code it runs.
 
 use std::path::PathBuf;
 
@@ -181,5 +181,3 @@ impl<C: HasWorkbench + 'static> Command<C> for OpenProject {
         Ok(Outcome::outside_history(ProjectOpened { files }))
     }
 }
-
-impl<L: Loader> Workbench<L> {}
