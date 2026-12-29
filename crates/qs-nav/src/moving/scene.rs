@@ -449,22 +449,19 @@ impl<'a> Scene<'a> {
     }
 }
 
-/// Points along `way` from its start, [`PATH_POINT_SPACING`] apart.
+/// Points along `way` from its start, [`PATH_POINT_SPACING`] apart. A `way` of 0 has one point.
 pub(crate) fn points_along(way: Vec3) -> impl Iterator<Item = Vec3> {
     let step = way * (PATH_POINT_SPACING / way.length().max(PATH_POINT_SPACING));
-    std::iter::successors(Some(Vec3::ZERO), move |&gone| Some(gone + step))
-        .take_while(move |gone| gone.length() <= way.length())
-        .take(MAX_PATH_POINTS)
+    std::iter::successors(Some(Vec3::ZERO), move |&gone| {
+        (!step.is_zero()).then(|| gone + step)
+    })
+    .take_while(move |gone| gone.length() <= way.length())
+    .take(MAX_PATH_POINTS)
 }
 
 /// Whether a player that runs straight from `from` to `to` comes to a point for which `is_deadly` is
 /// true. One that is at such a point already may go on.
 fn runs_into(from: Vec3, to: Vec3, is_deadly: impl Fn(Vec3) -> bool) -> bool {
-    let way = to - from;
-    let step = way * (PATH_POINT_SPACING / way.length().max(PATH_POINT_SPACING));
-    let points = std::iter::successors(Some(Vec3::ZERO), |&gone| Some(gone + step))
-        .take_while(|gone| gone.length() < way.length())
-        .take(MAX_PATH_POINTS);
-    let mut points = points.map(|gone| from + gone).chain([to]);
+    let mut points = points_along(to - from).map(|gone| from + gone).chain([to]);
     !is_deadly(from) && points.any(is_deadly)
 }

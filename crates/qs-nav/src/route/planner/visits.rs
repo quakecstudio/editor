@@ -37,7 +37,7 @@ type Unvisited = (
 /// out only as far as someone asks for them, and are kept for whoever asks next.
 ///
 /// The run over the last floor to the player's target counts too. So where a doorway has the same
-/// floor on both sides, the player leaves it on the side of the target (NAV-4.2).
+/// floor on both sides, the player leaves it on the side of the target (NAV-4.21).
 pub(crate) struct Visits<'a> {
     planner: &'a Planner,
     scene: Scene<'a>,

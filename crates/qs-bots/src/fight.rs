@@ -38,15 +38,17 @@ const MOST_IN_VAIN: f64 = 4.0;
 /// The least that the view's way forward counts over the ground, squared. A swimmer that looks straight
 /// down does not get on by it.
 const LEAST_LEVEL: f32 = 0.01;
+/// How near a foe is, from the middle of one to that of the other, that a blade in hand strikes: its
+/// reach of 64 (BOT-6.4) and half the width of a large foe.
+const MELEE_REACH: f32 = 96.0;
+/// How long ago a bot counts as having seen a foe that it turns to from one farther off, in seconds.
+/// Quake III's `BotFindEnemy` sets `enemysight_time` to `FloatTime() - 2` for it.
+const ALERT_TIME: f64 = 2.0;
 /// No aim error.
 const NO_ERROR: [f32; 2] = [0.0, 0.0];
 /// Hexen II's impulse that uses the health flask, `Inventory_Quick(self.impulse - 99)` of
 /// `INV_HP_BOOST` 2 (`impulse.hc`, BOT-10.5).
 const IMPULSE_FLASK: u8 = 101;
-
-/// How near a foe is, from the middle of one to that of the other, that a blade in hand strikes: its
-/// reach of 64 (BOT-6.4) and half the width of a large foe.
-const MELEE_REACH: f32 = 96.0;
 
 /// How a bot that stays to shoot at a foe gets on (BOT-6.8).
 #[derive(Clone, Copy, Debug)]
@@ -76,10 +78,6 @@ pub(crate) struct Fight {
     /// The impulse of the menu's choice it took and has not yet sent (BOT-7.3).
     choice: Option<u8>,
 }
-
-/// How long ago a bot counts as having seen a foe that it turns to from one farther off, in seconds.
-/// Quake III's `BotFindEnemy` sets `enemysight_time` to `FloatTime() - 2` for it.
-const ALERT_TIME: f64 = 2.0;
 
 impl Fight {
     /// A bot of `skill` that has seen no foe yet.

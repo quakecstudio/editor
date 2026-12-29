@@ -82,6 +82,9 @@ pub struct Body {
 }
 
 impl Body {
+    /// What `SV_LinkEdict` takes off each side of the box of an edict that is not an item.
+    pub const LINK_MARGIN: f32 = 1.0;
+
     /// The ways, forward and to the right, that a move sent with the view at `angles` takes this
     /// player. The server reads the angles in steps (PHYS-9.6, H2-17.9, QW-11.5). A swimmer moves where
     /// its view points. On land Quake and Hexen II move a player by the pitch of its model, which
@@ -105,9 +108,6 @@ impl Body {
         let (forward, right, _) = angle_vectors([pitch, yaw, 0.0]);
         (forward.with_z(0.0), right)
     }
-
-    /// What `SV_LinkEdict` takes off each side of the box of an edict that is not an item.
-    pub const LINK_MARGIN: f32 = 1.0;
 
     /// Whether it is a player or a monster that is alive, and that others cannot pass through.
     #[must_use]

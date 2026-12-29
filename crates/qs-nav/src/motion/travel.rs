@@ -24,14 +24,6 @@ use crate::reachability::{Landing, Reachability, TravelType};
 pub(crate) const RUN_COMMAND_SPEED: f32 = 400.0;
 /// The bit of the buttons for a jump.
 const JUMP_BUTTON: u8 = 2;
-
-/// `command` with the jump pressed as well.
-pub(crate) const fn jumping(command: UserCmd) -> UserCmd {
-    UserCmd {
-        buttons: command.buttons | JUMP_BUTTON,
-        ..command
-    }
-}
 /// A player this near to a move's start, across, is at the start.
 pub(crate) const START_TOLERANCE: f32 = 8.0;
 /// A player still runs off an entity that has gone no further than this: a player's height.
@@ -60,6 +52,14 @@ const SHORT_LEAP_DISTANCE: f32 = 32.0;
 
 /// A player does not slide over an edge where the floor drops by more than this: two steps.
 pub(crate) const DEEP_EDGE: f32 = 2.0 * STEP_HEIGHT;
+
+/// `command` with the jump pressed as well.
+pub(crate) const fn jumping(command: UserCmd) -> UserCmd {
+    UserCmd {
+        buttons: command.buttons | JUMP_BUTTON,
+        ..command
+    }
+}
 
 /// A move that a player is making (NAV-3).
 #[derive(Clone, Copy, Debug, PartialEq)]
