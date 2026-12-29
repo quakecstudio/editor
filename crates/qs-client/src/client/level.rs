@@ -3,7 +3,9 @@
 
 //! The level the server plays, as its messages tell it.
 
-use qs_sim::collision::Collision;
+use qs_bsp::BSP_CONTENTS_SOLID;
+use qs_sim::collision::{Collision, LeafTree};
+use qs_units::Vec3;
 
 use super::{CLIENT_MAX_LIGHTSTYLES, Score};
 use crate::models::ModelInfo;
@@ -27,6 +29,9 @@ pub(super) struct Level {
     /// The world's tree and brush models, which a Quake client's static entities take their
     /// efrags in (VIEW-7.12); a QuakeWorld client's are its own.
     pub(super) world: Option<Collision>,
+    /// The leaves of the world, `cl.worldmodel`, which Hexen II's particles and effects ask of
+    /// (H2-19.6): there from the serverinfo on, as `CL_ParseServerInfo` sets it.
+    pub(super) leafs: Option<LeafTree>,
     /// The efrags the static entities take, `cl.num_efrags`, found again once a static entity
     /// or the world changes (VIEW-7.12).
     pub(super) efrags: Option<i32>,
@@ -48,7 +53,19 @@ impl Default for Level {
             intermission: 0,
             completed_time: 0.0,
             world: None,
+            leafs: None,
             efrags: None,
         }
+    }
+}
+
+impl Level {
+    /// `Mod_PointInLeaf (p, cl.worldmodel)->contents`; a point the walk cannot place is solid
+    /// (H2-19.6).
+    pub(super) fn leaf_contents(&self, p: Vec3) -> i32 {
+        self.leafs
+            .as_ref()
+            .and_then(|leafs| leafs.contents(p))
+            .unwrap_or(BSP_CONTENTS_SOLID)
     }
 }

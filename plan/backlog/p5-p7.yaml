@@ -8593,3 +8593,38 @@ groups:
     verify:
     - cargo nextest run -p qs-client -p qs-game -p qs-render -p qs-workbench -p qs-tests
     - cargo xtask ci
+  - key: L-279
+    title: Hexen II's client knows its map before the first effect runs
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-18
+    summary: |
+      The Portal of Praevus map `tibet1` never starts. The client stops while it loads with "Snow entity top plane is not in an empty area (sorry!)", every time. Found on 2026-12-28 while recording games for L-278.
+
+      The cause, found by printing the snow's box and what is around its top:
+
+      - `R_SnowEffect` starts each flake at the top of the snow's box, and asks the map whether that point is empty.
+      - The client read the serverinfo and ran its first effects before the host gave it the map. With no map, every point is solid. So the first flake stopped the client.
+      - uHexen2 at cdf67886 has the map by then. `CL_ParseServerInfo` (`engine/hexen2/cl_parse.c`) sets "`cl_entities[0].model = cl.worldmodel = cl.model_precache[1];`".
+      - The clients of other local players were never given a map at all (`rg set_collision crates`: one caller, for the first player's client).
+
+      A second difference is in the same place. `Mod_PointInLeaf` (`engine/h2shared/gl_model.c`) goes to a plane's front only "`if (d > 0)`", so a point on a plane is in the leaf at its back (BSP-21.1). Our client walked the server's hull, which sends such a point to the front (WORLD-2.1).
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; main at 119894eb1, release build; Hexen II with Portal of Praevus from GOG
+    depends:
+    - L-278
+    deliverable:
+    - 'crates/qs-client/src/models.rs: `Models::leafs`, which a Hexen II client asks for the map''s leaves as it reads the serverinfo'
+    - 'crates/qs-sim/src/collision/area.rs: `LeafTree::contents`, the contents of the leaf that `Mod_PointInLeaf` finds'
+    acceptance:
+    - 'A test: snow that starts right after the serverinfo falls'
+    - 'A test: a point on a plane is in the leaf at the plane''s back'
+    - 'tibet1 starts and plays, recorded in the PR'
+    verify:
+    - cargo nextest run -p qs-sim -p qs-client -p qs-game
+    - cargo xtask hexen2-play <install>
+    - cargo xtask ci

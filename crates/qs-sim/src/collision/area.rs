@@ -9,6 +9,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/world.c, SV_CreateAreaNode, SV_ClearWorld, SV_UnlinkEdict, SV_TouchLinks, SV_FindTouchedLeafs, SV_LinkEdict, SV_ClipToLinks, SV_MoveBounds, SV_Move, SV_TestEntityPosition
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/common.c, ClearLink, RemoveLink, InsertLinkBefore
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/mathlib.c, BoxOnPlaneSide
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/model.c, Mod_PointInLeaf
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_refrag.c, R_SplitEntityOnNode
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/world.c, SV_UnlinkEdict, SV_TouchLinks, SV_LinkEdict, SV_ClipToLinks, SV_Move
 
@@ -263,6 +264,24 @@ impl LeafTree {
         let mut leafs = Vec::new();
         self.find(0, abs, (&mut leafs, usize::MAX), self.nodes.len());
         leafs.len()
+    }
+
+    /// `Mod_PointInLeaf (p, model)->contents`: the contents of the leaf `p` is in. A
+    /// point on a plane goes to its back (BSP-21.1), where a hull's walk goes to its front
+    /// (WORLD-2.1). `None` when the walk reaches no leaf (BSP-21.2).
+    #[must_use]
+    pub fn contents(&self, p: Vec3) -> Option<i32> {
+        let mut child = 0_i32;
+        for _ in 0..=self.nodes.len() {
+            let Ok(node) = usize::try_from(child) else {
+                let leaf = usize::try_from((-1_i32).wrapping_sub(child)).ok()?;
+                return self.leaf_contents.get(leaf).copied();
+            };
+            let &(plane, [front, back]) = self.nodes.get(node)?;
+            let distance = self.planes.get(plane)?.distance(p.get());
+            child = if distance > 0.0 { front } else { back };
+        }
+        None
     }
 
     /// The walk from `child`, each leaf but a solid one added to `out` while it holds fewer

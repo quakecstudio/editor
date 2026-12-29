@@ -13,7 +13,6 @@
 use crate::scene::{DrawLooks, EntitySlot, PoseBlend, SceneEntity};
 use qc_builtins::hexen2_effects::EffectParams;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
-use qs_bsp::BSP_CONTENTS_SOLID;
 use qs_sim::angle_vectors;
 use qs_units::{Axis, Vec3};
 
@@ -1237,7 +1236,7 @@ impl Client {
                                 (time, min_org, max_org),
                                 (flags, Vec3::from(dir)),
                                 count,
-                                &|p| self.leaf_contents(p),
+                                &|p| self.level.leaf_contents(p),
                             )
                             .map_err(ParseError::Particle)?;
                         *next_time = 0.0;
@@ -1489,7 +1488,7 @@ impl Client {
                             };
                             let oldorg = ent.origin;
                             ent.origin = ent.origin.scaled_add(frametime, *velocity);
-                            let moving = self.leaf_contents(ent.origin) == CONTENTS_EMPTY;
+                            let moving = self.level.leaf_contents(ent.origin) == CONTENTS_EMPTY;
                             if moving {
                                 for (a, s) in ent.angles.iter_mut().zip(spin) {
                                     *a += frametime * s;
@@ -1527,16 +1526,6 @@ impl Client {
             }
         }
         Ok(())
-    }
-
-    /// `Mod_PointInLeaf (p, cl.worldmodel)->contents`; a point the walk cannot place is not
-    /// empty (H2-19.6).
-    fn leaf_contents(&self, p: Vec3) -> i32 {
-        self.level
-            .world
-            .as_ref()
-            .and_then(|w| w.point_contents(p).ok())
-            .unwrap_or(BSP_CONTENTS_SOLID)
     }
 
     /// The poses of an effect's or a stream's entity drawing `model` at `frame`, its lerp
