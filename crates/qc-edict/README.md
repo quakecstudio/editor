@@ -18,9 +18,14 @@ This crate has the memory and its rules. How entities move and think is in [`qs-
 
 | Place | What is there |
 | --- | --- |
-| `store.rs` | `EdictStore`, the array: making an entity, removing one, and reading its fields |
+| `store.rs` | `EdictStore`, the array: making it for a map, and reading and writing an entity's fields |
+| `store/allocate.rs` | Taking a place for a new entity, and freeing the place of one that is removed |
+| `store/edict.rs` | One entity's place in the array |
+| `store/error.rs` | What can go wrong |
 | `layout.rs` | `EdictLayout`: how big an edict is for one program, and how QuakeC's number for it is worked out |
 | `system.rs` | `SystemDefs`: the globals and fields that the engine itself uses, such as `self` and `origin`, for each game |
+| `system/quake.rs`, `system/quakeworld.rs`, `system/hexen2.rs` | Those globals and fields, one list for each game |
+| `system/name_index.rs`, `system/slots.rs` | Finding one by its name, and where Quake's are in another game |
 | `number.rs` | `EdictNumber` |
 | `new_string.rs` | Reading the escapes in a map's text values |
 
