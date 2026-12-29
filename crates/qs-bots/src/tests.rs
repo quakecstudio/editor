@@ -978,8 +978,8 @@ fn a_bot_that_leaves_takes_only_what_it_is_short_of() {
     assert_eq!(goes_to(Purpose::Play, "item_health", 100.0), Goal::Explore);
 }
 
-// spec BOT-4.31: a bot on its way through a level goes for an item that is near, and for a far one only
-// with nothing to shoot with; one that plays goes for either
+// spec BOT-4.31: a bot on its way through a level goes for an item that is near, and for no far one, with
+// or without something to shoot with; one that plays goes for either
 #[test]
 fn a_bot_that_leaves_goes_out_of_its_way_only_a_little() {
     let goes = |purpose, shells, length| {
@@ -997,9 +997,42 @@ fn a_bot_that_leaves_goes_out_of_its_way_only_a_little() {
     for purpose in [Purpose::Leave, Purpose::SeeAll] {
         assert!(goes(purpose, 25.0, 480.0), "{purpose:?}");
         assert!(!goes(purpose, 25.0, 481.0), "{purpose:?}");
-        assert!(goes(purpose, 0.0, 481.0), "{purpose:?}");
+        assert!(!goes(purpose, 0.0, 481.0), "{purpose:?}");
     }
     assert!(goes(Purpose::Play, 25.0, 481.0));
+}
+
+// spec BOT-4.32: a bot that has no way on fetches an item from afar when it has nothing to shoot with, and
+// keeps to it when it chooses again, until it has the item; then a far item is no goal again
+#[test]
+fn a_bot_with_no_way_on_and_no_shots_fetches_an_item() {
+    let far = |_: Vec3| Some(5000.0);
+    let me = |shells, health| Body {
+        health,
+        ammo: [shells, 0.0, 0.0, 0.0],
+        ..body(2, Vec3::ZERO)
+    };
+    let fetches = |shells, health, length: &dyn Fn(Vec3) -> Option<f32>| {
+        let bodies = [me(shells, health), item(9, "item_health")];
+        let mut mind = Mind::new(bot(), Skill::Normal, 1).with_purpose(Purpose::Leave);
+        let view = view(&bodies[0], &bodies, &[], 0.0);
+        let does = mind.test_fetch_item(&view, &Weapons::id(), length);
+        assert_eq!(does, mind.item_goal() == Some(9));
+        does.then_some(mind)
+    };
+    assert!(fetches(25.0, 40.0, &far).is_none(), "it has shells");
+    assert!(fetches(0.0, 100.0, &far).is_none(), "it needs none");
+    assert!(fetches(0.0, 40.0, &|_| None).is_none(), "no way there");
+    let mut mind = fetches(0.0, 40.0, &far).unwrap();
+    let mut goal_at = |time, health| {
+        let bodies = [me(0.0, health), item(9, "item_health")];
+        let view = view(&bodies[0], &bodies, &[], time);
+        mind.test_destination(&view, &Weapons::id(), &far);
+        mind.item_goal()
+    };
+    assert_eq!(goal_at(5.0, 40.0), Some(9), "still on its way");
+    assert_eq!(goal_at(6.0, 100.0), None);
+    assert_eq!(goal_at(60.0, 40.0), None, "a far one is no goal again");
 }
 
 // spec BOT-4.31: a bot on its way through a level that turns from an item, because there is no way to

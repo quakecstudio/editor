@@ -168,6 +168,9 @@ impl Mind {
             let last = self.goal;
             self.goal = self.choose_goal(view, weapons, chased, routes);
             self.note_dropped_item(view, weapons, last);
+            if self.goal != last {
+                self.fetched = None;
+            }
             self.chosen_at = view.time;
             self.chased = chased;
             self.is_goal_done = false;
@@ -234,29 +237,7 @@ impl Mind {
         routes: &mut Routes<'_>,
     ) -> Goal {
         let candidates = self.candidates(view, weapons, chased);
-        let places: Vec<Vec3> = candidates.iter().map(|candidate| candidate.at).collect();
-        let mut lengths = routes.lengths(&places);
-        // A bot with nothing to shoot with cannot do without what it finds.
-        if weapons.can_shoot_foes(view.me, self.purpose.ammo_reserve()) {
-            let longest = self.purpose.longest_detour();
-            for (candidate, length) in candidates.iter().zip(&mut lengths) {
-                let is_item = matches!(candidate.goal, Goal::Item(_));
-                *length = length.filter(|&length| !is_item || length <= longest);
-            }
-        }
-        let weighed: Vec<(f32, Option<f32>)> = candidates
-            .iter()
-            .zip(lengths)
-            .map(|(candidate, length)| (candidate.need, length))
-            .collect();
-        if let Some(best) = choose(&weighed)
-            && let Some(&Candidate { goal, .. }) = candidates.get(best)
-        {
-            let length = weighed.get(best).and_then(|&(_, length)| length);
-            if let Some(edict) = goal.edict_to_get() {
-                let walking = walking_time(length.unwrap_or(0.0));
-                self.try_for(edict, (SHORTEST_ATTEMPT + walking).min(LONGEST_ATTEMPT));
-            }
+        if let Some(goal) = self.choose_among(&candidates, self.purpose.longest_detour(), routes) {
             return goal;
         }
         if matches!(self.goal, Goal::Wander(_)) && !self.is_goal_done {
@@ -270,6 +251,60 @@ impl Mind {
             return Goal::Wander(at);
         }
         Goal::Explore
+    }
+
+    /// The best of `candidates` that the bot knows a way to, if any. It goes for an item only when the way
+    /// there is at most `longest`, or when it set out to fetch that one.
+    fn choose_among(
+        &mut self,
+        candidates: &[Candidate],
+        longest: f32,
+        routes: &mut Routes<'_>,
+    ) -> Option<Goal> {
+        let places: Vec<Vec3> = candidates.iter().map(|candidate| candidate.at).collect();
+        let is_too_far = |goal, length| match goal {
+            Goal::Item(item) => length > longest && self.fetched != Some(item),
+            Goal::Friend(_) | Goal::Foe(_) | Goal::Explore | Goal::Wander(_) => false,
+        };
+        let weighed: Vec<(f32, Option<f32>)> = candidates
+            .iter()
+            .zip(routes.lengths(&places))
+            .map(|(candidate, length)| {
+                let length = length.filter(|&length| !is_too_far(candidate.goal, length));
+                (candidate.need, length)
+            })
+            .collect();
+        let best = choose(&weighed)?;
+        let goal = candidates.get(best)?.goal;
+        let length = weighed.get(best).and_then(|&(_, length)| length);
+        if let Some(edict) = goal.edict_to_get() {
+            let walking = walking_time(length.unwrap_or(0.0));
+            self.try_for(edict, (SHORTEST_ATTEMPT + walking).min(LONGEST_ATTEMPT));
+        }
+        Some(goal)
+    }
+
+    /// Has a bot that is to go back for a foe, with nothing to shoot it with, go first for an item that
+    /// it needs, however far (BOT-4.32). False when it has something to shoot with, or knows no way to
+    /// an item.
+    pub(super) fn fetch_item(
+        &mut self,
+        view: &View<'_>,
+        weapons: &Weapons,
+        routes: &mut Routes<'_>,
+    ) -> bool {
+        if weapons.can_shoot_foes(view.me, self.purpose.ammo_reserve()) {
+            return false;
+        }
+        let mut items = self.candidates(view, weapons, None);
+        items.retain(|candidate| matches!(candidate.goal, Goal::Item(_)));
+        let Some(goal) = self.choose_among(&items, f32::INFINITY, routes) else {
+            return false;
+        };
+        self.goal = goal;
+        self.fetched = goal.edict_to_get();
+        self.chosen_at = view.time;
+        true
     }
 
     /// The bot had the goal `last` and has chosen again. One on its way through a level avoids an item
@@ -341,6 +376,7 @@ impl Mind {
     /// Has the bot without a goal, so that it chooses one at its next move.
     pub(super) fn clear_goal(&mut self) {
         self.goal = Goal::Explore;
+        self.fetched = None;
         self.is_goal_done = false;
         self.chosen_at = f64::NEG_INFINITY;
     }
@@ -400,6 +436,17 @@ impl Mind {
     ) -> Destination {
         self.fight.pick_foe(view);
         self.destination(view, weapons, &mut Routes::Given(length))
+    }
+
+    /// [`Mind::fetch_item`], with a route to each place as long as `length` says.
+    #[cfg(test)]
+    pub(crate) fn test_fetch_item(
+        &mut self,
+        view: &View<'_>,
+        weapons: &Weapons,
+        length: &dyn Fn(Vec3) -> Option<f32>,
+    ) -> bool {
+        self.fetch_item(view, weapons, &mut Routes::Given(length))
     }
 
     /// Where the bot aims at the foe it fights.

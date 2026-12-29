@@ -351,7 +351,7 @@ opens them.
 - **BOT-4.31** A bot that is in a level to leave it, or to see all of it, does not let the items that lie
   about there hold it up:
   - It goes for an item only when the way there is no longer than 480 units, which a player runs in a
-    second and a half. A bot that has no weapon to shoot a foe with (BOT-6.5) goes for one however far.
+    second and a half. BOT-4.32 has the one exception.
   - When it turns from an item that it still needs, it passes that item over as if it had not got it in
     time (BOT-4.26), whatever made it turn.
   - What it did not get it passes over for 30 seconds the first time, in place of ten.
@@ -362,6 +362,11 @@ opens them.
   to avoid at once, "`BotAddToAvoidGoals(gs, bestitem->number, avoidtime);`", for as long as the item
   takes to come back or for "`#define AVOID_DEFAULT_TIME		30`". Without this rule a bot runs to and fro
   between the two cages of id's `e4m2`, each with an item in it, for minutes.
+- **BOT-4.32** A bot that finds no way on goes back to a foe that it left alive (BOT-4.30). When it has no
+  weapon to shoot a foe with (BOT-6.5), it goes first for an item that it needs, however far. Without
+  such an item, or a way to one, it goes back to the foe with what it has. While it knows a way on, it
+  goes on without ammunition. The door out of id's `e1m3` is at the top of a lift, and a bot that had
+  shot all that it had there went down again for shells.
 
 ## BOT-5 Aim
 

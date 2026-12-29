@@ -50,6 +50,8 @@ pub struct Mind {
     is_goal_done: bool,
     /// The foe it was chasing when it chose its goal, whether or not it knew a way to it (BOT-6.4).
     chased: Option<EdictNumber>,
+    /// The item that it goes for however far, to have something to kill a foe with (BOT-4.32).
+    fetched: Option<EdictNumber>,
     /// The items and foes that it has tried to get (BOT-4.26).
     attempts: Vec<Attempt>,
     /// The foes that it has met, when it is there to leave the level or to see all of it.
@@ -75,6 +77,7 @@ impl Mind {
             chosen_at: f64::NEG_INFINITY,
             is_goal_done: false,
             chased: None,
+            fetched: None,
             attempts: Vec::new(),
             hunt: Hunt::default(),
             is_stuck: false,
@@ -295,7 +298,8 @@ impl Mind {
         None
     }
 
-    /// With no way on, makes a foe that the bot left alive its goal: the one it can come to soonest.
+    /// With no way on, makes a foe that the bot left alive its goal: the one it can come to soonest. A
+    /// bot with nothing to shoot with fetches something first (BOT-4.32).
     /// With none, but one killed since the last time, has `navigator` try again what failed, as a door
     /// may have opened (BOT-4.30). `false` when there is neither.
     fn hunt_foe(
@@ -306,6 +310,11 @@ impl Mind {
         level: Level<'_>,
     ) -> bool {
         let foes = self.hunt.living_foes();
+        self.is_goal_done = false;
+        let mut routes = Routes::Known(level, navigator);
+        if !foes.is_empty() && self.fetch_item(view, weapons, &mut routes) {
+            return true;
+        }
         let at: Vec<Vec3> = foes.iter().map(|foe| foe.at).collect();
         // A foe that the bot saw only from the air has only the route to the foe itself.
         let seen_from = foes.iter().map(|foe| foe.seen_from.unwrap_or(foe.at));
@@ -324,7 +333,6 @@ impl Mind {
         let foes = foes
             .map(|(foe, (to_foe, to_sighting))| (foe, to_foe, to_sighting.filter(|_| can_shoot)));
         let nearest = self.hunt.pick_nearest(foes);
-        self.is_goal_done = false;
         if let Some((foe, length)) = nearest {
             self.goal = Goal::Foe(foe);
             self.chased = Some(foe);
