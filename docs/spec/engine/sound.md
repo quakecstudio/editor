@@ -270,7 +270,7 @@ QuakeSpasm does.
   streams only 16-bit samples (`width` 2).
 - **SND-6.2** `BGM_UpdateStream`, run before `S_Update` each frame, does nothing when the
   stream is not playing or "`bgmvolume.value <= 0`". Otherwise, while `s_rawend` is less than
-  `paintedtime + MAX_RAW_SAMPLES`, it reads `bufferSamples * rate / shm->speed` frames, at
+  `paintedtime + MAX_RAW_SAMPLES`, it reads `bufferSamples * bgmstream->info.rate / shm->speed` frames, at
   most 16384 bytes, into `S_RawSamples` at `bgmvolume`. At the stream's end a looping stream
   rewinds, and a second end with nothing read between prints "`Stream keeps returning EOF.`"
   and stops; a stream that cannot rewind prints "`Stream seek error (%i), stopping.`"; one

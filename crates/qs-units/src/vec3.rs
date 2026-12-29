@@ -200,8 +200,8 @@ impl Vec3 {
         a * x + b * y + c * z
     }
 
-    /// QuakeSpasm's `DoublePrecisionDotProduct (x, y)`: `(double)x[0]*y[0] + (double)x[1]*y[1]
-    /// + (double)x[2]*y[2]`, each product and sum in double.
+    /// QuakeSpasm's `DoublePrecisionDotProduct (x, y)`: `(double)x[0]*y[0] + (double)x[1]*y[1] +
+    /// (double)x[2]*y[2]`, each product and sum in double.
     #[must_use]
     pub fn dot_f64(self, other: Self) -> f64 {
         let [a, b, c] = self.0.map(f64::from);

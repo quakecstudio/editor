@@ -45,7 +45,7 @@ use crate::intrinsic::Intrinsics;
 use crate::lower::{FileDecls, lower_file};
 use crate::order::FileOrder;
 use crate::resolve::{
-    FileDiagnostic, FilePlace, FileSource, FirstPass, ModuleIndex, ResolveOptions, Sources,
+    FileDiagnostic, FilePlace, FileSource, FirstPass, ModuleIndex, Pass, ResolveOptions, Sources,
     resolve_module,
 };
 use crate::symbol::{FileId, Location};
@@ -211,15 +211,6 @@ pub struct Db {
     analysis: Option<Memo<(ModuleInput, Rc<ModuleAnalysis>)>>,
     /// Query-run counters.
     counts: Cell<QueryCounts>,
-}
-
-/// Which pass of FTEQCC's two-pass compile a file is read for (FTEF-12.18).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Pass {
-    /// The first of two, read with its own flags.
-    First,
-    /// The second, or the only one.
-    Second,
 }
 
 impl Db {

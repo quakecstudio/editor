@@ -5,39 +5,80 @@
 //
 // Ported from id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73: qcc/pr_comp.c, PR_GetDef, PR_ParseDefs
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qcc_pr_comp.c, QCC_PR_GetDef, QCC_PR_ParseDefs
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qcc_pr_lex.c, typecmp, typecmp_lax
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qccmain.c, QCC_PR_FinishCompilation
 
 //! Declaring a module's top-level definitions and their redeclaration (QC-11, FTEF-17,
 //! FTEF-19): the definition list, `qcc`'s and FTEQCC's type comparison of a redeclaration,
 //! qualifiers, `extern`, and the functions left undefined at the end (QC-11.8).
 
-use qc_diag::Code;
-use qc_syntax::c_scalar::CScalar;
-use std::collections::HashSet;
+pub(super) mod initialiser;
+mod qualifiers;
+mod redeclaration;
+mod undefined;
+
+pub(in crate::resolve) use initialiser::Init;
+
 use std::rc::Rc;
 
-use crate::lower::Binum;
-use crate::lower::{
-    ArrayDim, ExternBase, LiteralValue, Qualifier, RawAggregate, RawDecl, RawParamInfo,
-};
-use crate::resolve::aggregate::{AggregateSite, Initialised};
-use crate::resolve::types::ExpansionScope;
-use crate::resolve::{
-    COMPONENTS, DeclFacts, Facts, Fatal, FileDiagnostic, Holder, Init, MAX_TYPEDEF_DEPTH,
-    MISDECLARED_BUILTINS, Origin, Pending, Redeclaration, Resolver, Special, TypeCheck,
-    defaults_agree,
-};
-use crate::symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
-use crate::ty::{FunctionType, Type};
+use qc_diag::Code;
 use qc_syntax::ast::AstNode;
+use redeclaration::TypeCheck;
+
+use crate::lower::{ArrayDim, LiteralValue, Qualifier, RawDecl, RawParamInfo};
+use crate::resolve::COMPONENTS;
+use crate::resolve::body::Pending;
+use crate::resolve::init::Fatal;
+use crate::resolve::resolver::{Facts, Resolver};
+use crate::resolve::types::{ExpansionScope, MAX_TYPEDEF_DEPTH};
+use crate::symbol::{DefId, DefKind, Definition, FileId, Location};
+use crate::ty::{FunctionType, Type};
+
+pub(in crate::resolve) use redeclaration::{REPLACEABLE_BUILTINS, Redeclaration};
+
+/// Where a definition being declared comes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::resolve) enum Origin {
+    /// A declaration in the source.
+    #[default]
+    Source,
+    /// A component `_x`, `_y` or `_z` of a vector being declared (QC-11.7).
+    Component,
+}
+
+/// What FTEQCC's rules read of a declaration when they make or redeclare its definition.
+#[derive(Default)]
+pub(in crate::resolve) struct DeclFacts<'d> {
+    /// Where it comes from.
+    pub(in crate::resolve) origin: Origin,
+    /// Whether the caller made the type and array checks of a redeclaration already.
+    pub(in crate::resolve) checked: bool,
+    /// `GDF_CONST` (FTEF-19.3).
+    pub(in crate::resolve) constant: bool,
+    /// `GDF_SAVED` (FTEF-19.82): a declaration of the program's with no `nosave`.
+    pub(in crate::resolve) saved: bool,
+    /// The first array dimension (FTEF-19.8).
+    pub(in crate::resolve) array: Option<ArrayDim>,
+    /// The function type's parameters (FTEF-19.6).
+    pub(in crate::resolve) params: &'d [RawParamInfo],
+    /// The unit of a `static` (FTEF-19.12).
+    pub(in crate::resolve) statics: Option<FileId>,
+    /// The `deprecated` reason (FTEF-19.13).
+    pub(in crate::resolve) deprecated: Option<&'d str>,
+}
+
+/// What [`Resolver::declare_special`] did with a top-level declaration.
+pub(in crate::resolve) enum Special<'a> {
+    /// It declared it, with the function bodies it brings.
+    Declared(Vec<Pending<'a>>),
+    /// It is a plain definition, whose qualifiers' warnings ended it when `qualifier_fatal`.
+    Plain { qualifier_fatal: bool },
+}
 
 /// How deep a vector's type is read for its components: the type, and a field's type.
 const COMPONENT_TYPEDEF_DEPTH: usize = 2;
 
 impl<'a> Resolver<'a> {
     pub(in crate::resolve) fn fact_mut(&mut self, def: DefId) -> Option<&mut Facts> {
-        self.facts.get_mut(def.index())
+        self.defs.facts.get_mut(def.index())
     }
 
     /// Adds a definition and returns its id. A class member is not a global by its name.
@@ -47,17 +88,18 @@ impl<'a> Resolver<'a> {
         // A class's members are made by `QCC_PR_ParseEntClass`, not as definitions named so,
         // and a type's name, which `declare_special` defines with no type, as a type.
         // An unknown name's `variant` (FTEF-19.69) is warned of where the name is reported.
-        let type_name = (def.ty == Type::Unknown && self.type_names.contains(&def.name))
+        let type_name = (def.ty == Type::Unknown && self.types.names.contains(&def.name))
             || def.generated && def.kind == DefKind::Local;
         if self.profile.warns_keyword_names()
             && def.member_of.is_none()
             && !type_name
             && self
+                .reading
                 .keywords
                 .named_definition(&def.name, def.ty.is_function())
                 .is_some()
         {
-            let what = if self.keywords.coexist() {
+            let what = if self.reading.keywords.coexist() {
                 "coexisting"
             } else {
                 "disabling"
@@ -67,10 +109,14 @@ impl<'a> Resolver<'a> {
         }
         let id = DefId::new(self.index.defs.len());
         if def.kind.is_global() && def.member_of.is_none() {
-            self.globals.entry(def.name.clone()).or_default().push(id);
+            self.defs
+                .globals
+                .entry(def.name.clone())
+                .or_default()
+                .push(id);
         }
         self.index.defs.push(def);
-        self.facts.push(Facts::default());
+        self.defs.facts.push(Facts::default());
         id
     }
 
@@ -82,7 +128,7 @@ impl<'a> Resolver<'a> {
             let Type::Named(name) = &ty else {
                 return ty;
             };
-            match self.named(&self.typedefs, name.as_ref()) {
+            match self.named(&self.types.typedefs, name.as_ref()) {
                 Some(aliased) => ty = aliased.clone(),
                 None => return ty,
             }
@@ -122,54 +168,6 @@ impl<'a> Resolver<'a> {
             })),
             Type::Unknown | Type::Simple(_) | Type::Named(_) => ty,
         }
-    }
-
-    /// Whether a redeclaration's type `ty` matches the earlier `old` (QC-11.5): equal, or
-    /// either unknown; under FTEQCC also when the model does not follow either (FTEF-17.21).
-    pub(in crate::resolve) fn same_type(&self, old: &Type, ty: &Type) -> bool {
-        if self.profile.redeclaration_by_typecmp() {
-            self.typecmp(old, ty)
-        } else {
-            old.redeclares_in_qcc(ty)
-        }
-    }
-
-    /// FTEQCC's `typecmp_lax` of a redeclaration (FTEF-19.7, FTEF-19.70): of a function, the
-    /// return types and the parameters both lists have the same, a class's or struct's by its
-    /// name, and every parameter one list has beyond the other `optional`, whether either is
-    /// variadic not mattering; of any other type, `typecmp_lax`, which takes an accessor for its
-    /// base.
-    pub(in crate::resolve) fn lax_same(
-        &self,
-        old: &Type,
-        old_params: &[RawParamInfo],
-        ty: &Type,
-        params: &[RawParamInfo],
-    ) -> bool {
-        let (Type::Function(a), Type::Function(b)) = (old, ty) else {
-            return self.typecmp_lax(old, ty);
-        };
-        if !self.typecmp_lax(&a.ret, &b.ret) {
-            return false;
-        }
-        let shared = a.params.len().min(b.params.len());
-        let types_agree = a
-            .params
-            .iter()
-            .zip(&b.params)
-            .all(|(x, y)| self.same_param(x, y, MAX_TYPEDEF_DEPTH));
-        let outs_agree = old_params
-            .iter()
-            .zip(params)
-            .all(|(x, y)| x.passing.comes_back() == y.passing.comes_back());
-        let optional_beyond = |list: &[Type], info: &[RawParamInfo]| {
-            (shared..list.len()).all(|i| info.get(i).is_some_and(|p| p.optional))
-        };
-        types_agree
-            && outs_agree
-            && defaults_agree(old_params, params)
-            && optional_beyond(&a.params, old_params)
-            && optional_beyond(&b.params, params)
     }
 
     /// Declares, or redeclares, a global-scope name (QC-11.5), and the components of a
@@ -236,7 +234,7 @@ impl<'a> Resolver<'a> {
                 TypeCheck::Mismatch => return existing,
                 TypeCheck::Replaced => {
                     self.index.redeclarations.truncate(at);
-                    if let Some(defs) = self.globals.get_mut(name) {
+                    if let Some(defs) = self.defs.globals.get_mut(name) {
                         defs.retain(|d| *d != existing);
                     }
                 }
@@ -272,7 +270,7 @@ impl<'a> Resolver<'a> {
         }
         if let Init::Literal(literal) = init {
             self.note_builtin_function(id, name, literal);
-            self.literals.insert(id, literal.clone());
+            self.defs.literals.insert(id, literal.clone());
         }
         // QC-11.7: `PR_GetDef` makes `name_x`, `name_y` and `name_z` for a new vector, and
         // `.float` fields of the same names for a new `.vector` field. QC-11.11: the vector's
@@ -293,11 +291,12 @@ impl<'a> Resolver<'a> {
                 let word = words
                     .and_then(|w| w.get(index).copied())
                     .map(LiteralValue::Float);
-                let component_init = if self.profile.components_initialised() {
-                    Init::of(init.is_initialized(), word.as_ref())
-                } else {
-                    Init::Uninitialized
-                };
+                let component_init =
+                    if init.is_initialized() && self.profile.components_initialised() {
+                        Init::given(word.as_ref())
+                    } else {
+                        Init::Uninitialized
+                    };
                 let facts = DeclFacts {
                     origin: Origin::Component,
                     constant,
@@ -333,337 +332,6 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn redeclared(&mut self, location: Location, def: DefId) -> DefId {
-        self.index.redeclarations.push(Reference { location, def });
-        def
-    }
-
-    /// The type check of a redeclaration (QC-11.5, FTEF-19.7), with FTEQCC's rules for the
-    /// differences it accepts, for a declaration from `origin`.
-    pub(in crate::resolve) fn check_redeclared_type(
-        &mut self,
-        r: &Redeclaration<'_>,
-        origin: Origin,
-    ) -> TypeCheck {
-        let Some(def) = self.index.defs.get(r.existing.index()) else {
-            return TypeCheck::Mismatch;
-        };
-        let old = def.ty.clone();
-        let kind = def.kind;
-        let facts = self.facts.get(r.existing.index());
-        let field_component = facts.is_some_and(|f| f.field_component);
-        let referenced = facts.is_some_and(|f| f.referenced);
-        let params = facts.map_or(&[][..], |f| f.params.as_slice());
-        let defaults_ok = defaults_agree(params, r.params);
-        let resolved_old = self.resolved(&old);
-        let resolved_ty = self.resolved(r.ty);
-        let lax = self.lax_same(&resolved_old, params, &resolved_ty, r.params);
-        // QC-11.12: a vector field's component has `qcc`'s `type_floatfield`, which no `.float`
-        // written in the source is, and only another component's lookup has.
-        if self.profile.field_components_typed_apart()
-            && field_component != (origin == Origin::Component)
-            && kind == DefKind::Field
-        {
-            self.mismatch(r.name, r.location, &old, r.ty);
-            return TypeCheck::Mismatch;
-        }
-        let same =
-            self.same_type(&old, r.ty) && (!self.profile.redeclaration_by_typecmp() || defaults_ok);
-        if same {
-            return TypeCheck::Same;
-        }
-        if !self.profile.redeclaration_by_typecmp() {
-            self.mismatch(r.name, r.location, &old, r.ty);
-            return TypeCheck::Mismatch;
-        }
-        let (old, ty) = (resolved_old, resolved_ty);
-        // FTEF-19.7: at file level a difference only in optional arguments is a warning, and
-        // a declaration with more parameters gives the definition its type.
-        if lax {
-            let silent = match (&old, &ty) {
-                (Type::Function(a), Type::Function(b)) => {
-                    a.params.len() == b.params.len() && a.variadic && !b.variadic
-                }
-                _ => false,
-            };
-            if !silent {
-                self.report(
-                    Code::W0209,
-                    r.location,
-                    format!(
-                        "Optional arguments differ on redeclaration of {}. {}, should be {}",
-                        r.name,
-                        self.type_name(&ty),
-                        self.type_name(&old)
-                    ),
-                );
-            }
-            if let (Type::Function(a), Type::Function(b)) = (&old, &ty)
-                && b.params.len() > a.params.len()
-            {
-                let new_ty = r.ty.clone();
-                if let Some(def) = self.index.defs.get_mut(r.existing.index()) {
-                    def.ty = new_ty;
-                }
-                let params = r.params.to_vec();
-                if let Some(facts) = self.fact_mut(r.existing) {
-                    facts.params = params;
-                }
-            }
-            return TypeCheck::Same;
-        }
-        if MISDECLARED_BUILTINS.contains(&r.name) {
-            self.report(
-                Code::W0210,
-                r.location,
-                format!(
-                    "{} builtin was wrongly redefined as {}. ignoring later definition",
-                    r.name,
-                    ty.fteqcc_name()
-                ),
-            );
-            return TypeCheck::Ignored;
-        }
-        if self.extensions.contains(&r.location.file) && old.is_function() {
-            self.report(
-                Code::W0210,
-                r.location,
-                format!(
-                    "{} builtin was redefined as {}. ignoring alternative definition",
-                    r.name,
-                    ty.fteqcc_name()
-                ),
-            );
-            return TypeCheck::Ignored;
-        }
-        if self.unused.contains(&r.existing) && !referenced {
-            self.report(
-                Code::W0211,
-                r.location,
-                format!(
-                    "Type redeclaration of {} {} replaces existing variable",
-                    ty.fteqcc_name(),
-                    r.name
-                ),
-            );
-            return TypeCheck::Replaced;
-        }
-        // FTEF-19.7: "c89-style dumb redeclarations": `T(...)` of a function already declared.
-        if let (Type::Function(_), Type::Function(b)) = (&old, &ty)
-            && b.variadic
-            && b.params.is_empty()
-        {
-            return TypeCheck::Ignored;
-        }
-        self.mismatch(r.name, r.location, &old, r.ty);
-        TypeCheck::Mismatch
-    }
-
-    /// The checks of a global's initialiser before its value is read: what `QCC_PR_ParseDefs`
-    /// reports at the `=` (FTEF-19.57), an array's value and dimensions (FTEF-19.8) and a braced
-    /// initialiser read against the type (FTEF-19.47). Returns whether the declaration was
-    /// aborted.
-    fn check_initialiser_shape(
-        &mut self,
-        file: FileId,
-        decl: &RawDecl,
-        existing: Option<DefId>,
-        location: Location,
-    ) -> bool {
-        if self.profile.definition_checks()
-            && (self.check_initialisation(decl, existing, location)
-                || self.check_array_value(file, self.array_of(decl), &decl.ty, decl.value.as_ref())
-                || self.check_array_declaration(file, decl, location))
-        {
-            return true;
-        }
-        let Some(aggregate) = decl
-            .aggregate
-            .as_ref()
-            .filter(|_| self.profile.fteqcc_diagnostics())
-        else {
-            return false;
-        };
-        let def = Initialised {
-            name: &decl.name,
-            holder: Holder::Global,
-        };
-        // FTEF-19.62: a folded size bounds the initialiser as a written one does.
-        let sized;
-        let aggregate = match (self.array_of(decl), aggregate.sizes.split_first()) {
-            (Some(ArrayDim::Sized(size)), Some((None, rest))) => {
-                let mut sizes = vec![Some(size)];
-                sizes.extend_from_slice(rest);
-                sized = RawAggregate {
-                    sizes,
-                    ..aggregate.clone()
-                };
-                &sized
-            }
-            _ => aggregate,
-        };
-        self.check_aggregate(file, aggregate, &decl.ty, def, AggregateSite::Global)
-            .is_err()
-    }
-
-    pub(in crate::resolve) fn mismatch(
-        &mut self,
-        name: &str,
-        location: Location,
-        old: &Type,
-        ty: &Type,
-    ) {
-        // QCD-3.5: `PR_GetDef` finds the earlier definition with another type.
-        // FTEF-23.8: `TypeName` prints `type_bint` by its own name, which a cast does not.
-        let shown = |ty: &Type| match ty.fteqcc_scalar() {
-            Some(CScalar::Bool) => "__bint".to_owned(),
-            _ => self.type_name(ty),
-        };
-        let message = if self.profile.fteqcc_diagnostics() {
-            format!(
-                "Type mismatch on redeclaration of {name}. {}, should be {}",
-                shown(ty),
-                shown(old)
-            )
-        } else {
-            format!("Type mismatch on redeclaration of {name}")
-        };
-        self.report(Code::E0205, location, message);
-    }
-
-    /// FTEF-19.8: under FTEQCC a redeclaration gives the same array size as the definition,
-    /// where it gives a size: `QCC_PR_GetDef` compares `def->arraysize != arraysize &&
-    /// arraysize>=0`. An unsized definition takes the size. `local` spaces its message as
-    /// FTEQCC's local branch does. Returns whether the sizes differ, a fatal error.
-    pub(in crate::resolve) fn check_array(&mut self, r: &Redeclaration<'_>, local: bool) -> bool {
-        if !self.profile.definition_checks() {
-            return false;
-        }
-        let size = |dim: Option<ArrayDim>| match dim {
-            None => Some(0),
-            Some(ArrayDim::Sized(n)) => Some(n),
-            Some(ArrayDim::Unsized | ArrayDim::Unknown) => None,
-        };
-        let old = self.facts.get(r.existing.index()).and_then(|f| f.array);
-        let (Some(new), Some(was)) = (size(r.array), size(old)) else {
-            if matches!(old, Some(ArrayDim::Unsized))
-                && let Some(facts) = self.fact_mut(r.existing)
-            {
-                facts.array = r.array;
-            }
-            return false;
-        };
-        if new != was {
-            let message = if local {
-                format!(
-                    "Array sizes for redecleration of {} do not match ({was} -> {new})",
-                    r.name
-                )
-            } else {
-                format!(
-                    "Array sizes for redecleration of {} do not match ({was}->{new})",
-                    r.name
-                )
-            };
-            self.report(Code::E0220, r.location, message);
-            return true;
-        }
-        false
-    }
-
-    /// Handles the initialiser of a redeclaration of an existing definition (QC-11.5).
-    pub(in crate::resolve) fn redeclare(&mut self, r: &Redeclaration<'_>) {
-        let Some(def) = self.index.defs.get(r.existing.index()) else {
-            return;
-        };
-        if !r.init.is_initialized() {
-            return;
-        }
-        let literal = r.init.literal();
-        let existing = r.existing;
-        let name = r.name;
-        if def.initialized {
-            // FTE-22.6: FTEQCC compares a second initialiser with the first and accepts it
-            // when the two are the same value; FTEF-17.8: it does not compare them when the
-            // first is `noref`.
-            let same = self.profile.reinitialise_with_same_value()
-                && (literal.is_some_and(|literal| self.same_value(existing, name, literal))
-                    || self.unused.contains(&existing));
-            if !same
-                && self.profile.reinitialise_with_same_value()
-                && self.parseentitydata(existing, name)
-            {
-                self.report(
-                    Code::W0223,
-                    r.location,
-                    "incompatible redeclaration. Please validate builtin numbers. \
-                     parseentitydata is #613"
-                        .to_owned(),
-                );
-                return;
-            }
-            if !same {
-                // FTE-23.17: FTEQCC makes a new builtin function for a builtin it reuses none
-                // for.
-                if let Some(literal) = literal {
-                    self.note_builtin_function(existing, name, literal);
-                }
-                if !self.profile.reinitialise_with_same_value() {
-                    // QCD-3.6: initialising a name that is already initialised.
-                    self.report(Code::E0206, r.location, format!("{name} redeclared"));
-                } else if literal.is_some() || matches!(r.ty, Type::Function(_)) {
-                    // FTE-22.6: a constant's other words are "incompatible redeclaration"; a
-                    // value that is no constant was "not constant" and is not compared.
-                    let message = "incompatible redeclaration".to_owned();
-                    self.report(Code::E0363, r.location, message);
-                }
-            }
-            return;
-        }
-        self.mark_initialized(existing);
-        if let Some(literal) = literal {
-            self.note_builtin_function(existing, name, literal);
-            self.literals.insert(existing, literal.clone());
-        }
-    }
-
-    /// FTEF-19.58: FTEQCC accepts `parseentitydata` given another builtin after `#608` or
-    /// `#613`, "dpextensions is WRONG", and makes it `#613`.
-    pub(in crate::resolve) fn parseentitydata(&mut self, existing: DefId, name: &str) -> bool {
-        if name != "parseentitydata" {
-            return false;
-        }
-        let Some(LiteralValue::Builtin { number, .. }) = self.literals.get_mut(&existing) else {
-            return false;
-        };
-        if !matches!(number.get(), 608 | 613) {
-            return false;
-        }
-        *number = Binum::new(613);
-        true
-    }
-
-    /// Whether `literal`, initialising `existing` (named `name`) again, is the value it has
-    /// (FTE-22.6, FTEF-17.10). A builtin is when FTEQCC reuses `existing`'s builtin function
-    /// for it (FTE-23.17): the one it made first with the same number and engine name, the
-    /// definition's own name standing in for none.
-    pub(in crate::resolve) fn same_value(
-        &self,
-        existing: DefId,
-        name: &str,
-        literal: &LiteralValue,
-    ) -> bool {
-        let Some(first) = self.literals.get(&existing) else {
-            return false;
-        };
-        match (first.builtin_function(name), literal.builtin_function(name)) {
-            (Some(first), Some(key)) => {
-                first == key && self.builtin_functions.get(&key) == Some(&existing)
-            }
-            _ => first == literal,
-        }
-    }
-
     /// Records the builtin function FTEQCC makes for `def` when `literal` is a builtin, unless
     /// one with its number and engine name was made before (FTE-23.17).
     pub(in crate::resolve) fn note_builtin_function(
@@ -673,28 +341,8 @@ impl<'a> Resolver<'a> {
         literal: &LiteralValue,
     ) {
         if let Some(key) = literal.builtin_function(name) {
-            self.builtin_functions.entry(key).or_insert(def);
+            self.defs.builtin_functions.entry(key).or_insert(def);
         }
-    }
-
-    /// FTEF-19.3: whether FTEQCC makes a new definition of `decl` a constant: `const`, or, at
-    /// file level and not `var`, initialised, a function or a field (`GDF_CONST`). An
-    /// `autocvar_` never is (FTEF-19.16).
-    pub(in crate::resolve) fn constant_at_file_level(decl: &RawDecl) -> bool {
-        !decl.name.starts_with("autocvar_")
-            && Self::constness(decl, decl.initialized() || decl.skipped_init)
-    }
-
-    /// FTEF-19.3: the constness `QCC_PR_ParseDefs` gives a file-level declaration, initialised
-    /// or not: `const`, or not `var` and initialised, a function or a field; FTEF-21.11: an
-    /// initialised one not under `assumevar`; FTEF-21.7: C's function pointer is a `var`.
-    pub(in crate::resolve) fn constness(decl: &RawDecl, initialised: bool) -> bool {
-        decl.has(&Qualifier::Const)
-            || (!decl.has(&Qualifier::Var)
-                && !decl.pointer_var
-                && ((initialised && !decl.assumevar)
-                    || decl.ty.is_function()
-                    || decl.ty.is_field()))
     }
 
     /// What [`Resolver::declare_top_level`] declares before a plain definition: a type's
@@ -708,7 +356,7 @@ impl<'a> Resolver<'a> {
         location: Location,
     ) -> Special<'a> {
         if let Some(kind) = decl.type_kind {
-            self.type_names.insert(decl.name.clone());
+            self.types.names.insert(decl.name.clone());
             self.declare_type_name(kind, decl, location);
             // FTEF-17.1: a type's name may be declared again, a class first forward and then
             // with its body, and a typedef in more than one header.
@@ -720,7 +368,7 @@ impl<'a> Resolver<'a> {
                 Init::Uninitialized,
             );
             // FTEF-21.41: `QCC_PR_NewType` makes the type once, where its name is first read.
-            if self.type_defs.insert(def) {
+            if self.types.type_defs.insert(def) {
                 self.index.type_names.push(def);
             }
             if let Some(class) = &decl.class {
@@ -774,10 +422,6 @@ impl<'a> Resolver<'a> {
 
     /// Declares one top-level declaration, and returns the function bodies it brings, to
     /// resolve now or, with autoprototyping, after every declaration (FTE-22.3).
-    #[expect(
-        clippy::too_many_lines,
-        reason = "QCC_PR_ParseDefs' checks of one global definition, in its order"
-    )]
     pub(in crate::resolve) fn declare_top_level(
         &mut self,
         file: FileId,
@@ -839,7 +483,6 @@ impl<'a> Resolver<'a> {
         if self.profile.definition_checks() && self.check_defaults(file, decl) {
             return Vec::new();
         }
-        let mut aborted = false;
         // FTEF-14.95: `QCC_PR_GetDef` claims a merged definition of the name before the
         // initialiser is checked, so a body for a merged function is a redeclaration of one.
         if self.lookup_global(&decl.name).is_none() {
@@ -853,7 +496,7 @@ impl<'a> Resolver<'a> {
             Ok(existing) => existing,
             Err(found) => return pending(found),
         };
-        aborted |= qualifier_fatal;
+        let mut aborted = qualifier_fatal;
         // FTEF-19.12: `static` on a name another file defined is "can't redefine non-static
         // as static".
         if self.profile.qualifiers()
@@ -871,51 +514,25 @@ impl<'a> Resolver<'a> {
             );
             aborted = true;
         }
-        let was_initialized =
-            existing.is_some_and(|d| self.index.def(d).is_some_and(|d| d.initialized));
-        aborted = aborted || self.check_initialiser_shape(file, decl, existing, location);
-        let reported = self.index.diagnostics.len();
-        // QC-11.5: id's qcc reports "NAME redeclared" at the `=`, before it reads the value.
-        let value = if aborted
-            || (!self.profile.reinitialise_with_same_value()
-                && was_initialized
-                && decl.initialized())
-        {
-            Ok(None)
+        let literal = if aborted {
+            Err(Fatal)
         } else {
-            let value = decl
-                .value
-                .as_ref()
-                .filter(|value| !decl.ty.string_of_chars(self.array_of(decl), value));
-            self.check_value(file, &decl.name, &decl.ty, value, Holder::Global)
+            self.read_initialiser(file, decl, existing)
         };
-        // FTE-22.6: a value FTEQCC found no constant is not compared with the first.
-        let not_constant = self
-            .index
-            .diagnostics
-            .get(reported..)
-            .is_some_and(|new| new.iter().any(|d| d.diagnostic.code == Code::E0214));
-        let literal = match value {
-            Ok(_) if not_constant && self.profile.reinitialise_with_same_value() => None,
-            Ok(value) => value.or_else(|| decl.literal().cloned()),
-            Err(Fatal) => {
-                aborted = true;
-                None
-            }
-        };
+        let aborted = literal.is_err();
         // FTEF-15.5: a definition marked `wrap`, `weak` or `accumulate`, or one after such a
         // definition, is given again without "NAME redeclared"; an `extern` one has its body
         // elsewhere.
         let replaces =
-            decl.redefinable() || existing.is_some_and(|d| self.redefinable.contains(&d));
+            decl.redefinable() || existing.is_some_and(|d| self.defs.redefinable.contains(&d));
         let external = self.is_extern(decl) && self.resolved(&decl.ty).is_function();
         let shared = decl.has(&Qualifier::Shared);
         let initialized = decl.initialized() || external || (self.profile.qualifiers() && shared);
         let marks_only = (external || shared) && !decl.initialized();
-        let init = if aborted || (replaces && existing.is_some()) || marks_only {
+        let init = if aborted || (replaces && existing.is_some()) || marks_only || !initialized {
             Init::Uninitialized
         } else {
-            Init::of(initialized, literal.as_ref())
+            Init::given(literal.as_ref().ok().and_then(Option::as_ref))
         };
         // FTEF-17.9: a builtin given for a function that has a body is a warning, and the
         // function keeps its body.
@@ -923,8 +540,8 @@ impl<'a> Resolver<'a> {
             && !aborted
             && decl.is_builtin()
             && let Some(existing) = existing
-            && self.bodies.contains(&existing)
-            && !self.unused.contains(&existing)
+            && self.defs.bodies.contains(&existing)
+            && !self.defs.unused.contains(&existing)
         {
             self.report(
                 Code::W0206,
@@ -935,7 +552,7 @@ impl<'a> Resolver<'a> {
             self.redeclared(location, existing);
             return Vec::new();
         }
-        let statics = (self.profile.qualifiers() && decl.is_static()).then_some(self.unit);
+        let statics = (self.profile.qualifiers() && decl.is_static()).then_some(self.reading.unit);
         let facts = DeclFacts {
             origin: Origin::Source,
             checked: true,
@@ -948,6 +565,21 @@ impl<'a> Resolver<'a> {
             deprecated: decl.deprecated(),
         };
         let def = self.declare_global_with(&decl.name, &decl.ty, kind, location, init, &facts);
+        self.note_declaration(file, decl, def);
+        if aborted {
+            return pending(def);
+        }
+        if (replaces && initialized) || marks_only {
+            self.mark_initialized(def);
+        }
+        self.note_definition(file, decl, def);
+        pending(def)
+    }
+
+    /// Records what the declaration `decl` says of the definition `def` it makes or declares
+    /// again, `aborted` or not.
+    fn note_declaration(&mut self, file: FileId, decl: &RawDecl, def: DefId) {
+        let shared = decl.has(&Qualifier::Shared);
         // FTEF-21.41: the comment after the declaration's `;` is the last definition's.
         if let Some(semicolon) = decl.semicolon {
             let at = self.at(file, semicolon);
@@ -958,15 +590,8 @@ impl<'a> Resolver<'a> {
             let at = self.at(file, made);
             self.index.made_places.entry(def).or_insert(at);
         }
-        // FTEF-22.5: `if (externfnc && !pr_scope) { ... def->isextern = true; }`.
-        // `QCC_PR_FinishCompilation` checks the constant ones, every function but a `var` one.
-        let constant = !decl.has(&Qualifier::Var) && !decl.pointer_var;
-        if self.profile.qualifiers() && external && constant && !aborted {
-            self.externs.insert(def);
-        }
         if let Some(f) = self.fact_mut(def) {
             f.shared |= shared;
-            f.builtin |= decl.is_builtin() && !aborted;
             f.accumulate |= decl.has(&Qualifier::Accumulate);
             // FTEQCC's `noref` marks a definition referenced too (`def->referenced = true;`).
             f.referenced |= decl.is_noref();
@@ -980,11 +605,23 @@ impl<'a> Resolver<'a> {
         if decl.has(&Qualifier::Used) {
             self.index.kept.insert(def);
         }
-        if aborted {
-            return pending(def);
+    }
+
+    /// Records that `decl` defines `def`: its body, and whether a later definition may replace
+    /// this one (FTEF-15.5).
+    fn note_definition(&mut self, file: FileId, decl: &RawDecl, def: DefId) {
+        // FTEF-22.5: `if (externfnc && !pr_scope) { ... def->isextern = true; }`.
+        // `QCC_PR_FinishCompilation` checks the constant ones, every function but a `var` one.
+        let external = self.is_extern(decl) && self.resolved(&decl.ty).is_function();
+        let constant = !decl.has(&Qualifier::Var) && !decl.pointer_var;
+        if self.profile.qualifiers() && external && constant {
+            self.defs.externs.insert(def);
+        }
+        if let Some(f) = self.fact_mut(def) {
+            f.builtin |= decl.is_builtin();
         }
         if let Some(body) = decl.body() {
-            self.bodies.insert(def);
+            self.defs.bodies.insert(def);
             // FTEF-21.41: `func->line = pr_source_line;` where the body starts.
             if let Some(syntax) = &body.syntax {
                 let start = AstNode::syntax(syntax).span().start;
@@ -992,53 +629,16 @@ impl<'a> Resolver<'a> {
                 self.index.body_starts.insert(def, at);
             }
         }
-        if (replaces && initialized) || marks_only {
-            self.mark_initialized(def);
-        }
         if decl.has(&Qualifier::Weak) || decl.has(&Qualifier::Accumulate) || decl.accessor_body {
-            self.redefinable.insert(def);
-        } else if decl.initialized() && !self.facts.get(def.index()).is_some_and(|f| f.accumulate) {
-            self.redefinable.remove(&def);
-        }
-        pending(def)
-    }
-
-    /// QC-11.5, FTEF-19.7, FTEF-19.8: the definition a top-level declaration redeclares, found
-    /// and checked as `PR_GetDef` and `QCC_PR_GetDef` find it, before any initialiser is read;
-    /// `None` for a new one, and `Err` with the definition when the declaration is refused.
-    pub(in crate::resolve) fn find_existing(
-        &mut self,
-        decl: &RawDecl,
-        location: Location,
-    ) -> Result<Option<DefId>, DefId> {
-        let Some(found) = self.lookup_global(&decl.name) else {
-            return Ok(None);
-        };
-        let redeclaration = Redeclaration {
-            existing: found,
-            name: &decl.name,
-            ty: &decl.ty,
-            location,
-            init: Init::Uninitialized,
-            params: &decl.params,
-            array: self.array_of(decl),
-        };
-        // QC-11.5: a refused redeclaration still names the definition.
-        match self.check_redeclared_type(&redeclaration, Origin::Source) {
-            TypeCheck::Mismatch => Err(self.redeclared(location, found)),
-            TypeCheck::Replaced => {
-                if let Some(defs) = self.globals.get_mut(&decl.name) {
-                    defs.retain(|d| *d != found);
-                }
-                Ok(None)
-            }
-            TypeCheck::Same | TypeCheck::Ignored => {
-                if self.check_array(&redeclaration, false) {
-                    Err(self.redeclared(location, found))
-                } else {
-                    Ok(Some(found))
-                }
-            }
+            self.defs.redefinable.insert(def);
+        } else if decl.initialized()
+            && !self
+                .defs
+                .facts
+                .get(def.index())
+                .is_some_and(|f| f.accumulate)
+        {
+            self.defs.redefinable.remove(&def);
         }
     }
 
@@ -1049,191 +649,5 @@ impl<'a> Resolver<'a> {
             (Some(ArrayDim::Unknown), Some(&size)) => Some(ArrayDim::Sized(size)),
             (array, _) => array,
         }
-    }
-
-    /// FTEF-19.16: an `autocvar_` defined as a constant or static is made neither, with a
-    /// warning.
-    pub(in crate::resolve) fn warn_autocvar(&mut self, decl: &RawDecl, location: Location) {
-        if !decl.name.starts_with("autocvar_") {
-            return;
-        }
-        let what = if Self::constness(decl, decl.initialized() || decl.skipped_init) {
-            "constant"
-        } else if decl.is_static() {
-            "static"
-        } else {
-            return;
-        };
-        self.report(
-            Code::W0213,
-            location,
-            format!(
-                "Autocvar \"{}\" defined as {what}. attempting to correct that for you.",
-                decl.name
-            ),
-        );
-    }
-
-    /// Whether `QCC_PR_ParseDefs` keeps the `extern` of a declaration whose base type is `base`
-    /// (FTEF-21.10): when the type, its typedefs read, is a function's, or one the model does not
-    /// know.
-    pub(in crate::resolve) fn extern_kept(&self, base: &ExternBase) -> bool {
-        let ty = self.resolved(&base.ty);
-        ty.is_function() || ty == Type::Unknown
-    }
-
-    /// Whether `decl` is `extern` once `QCC_PR_ParseDefs` has tested it against its base type
-    /// (FTEF-21.10).
-    pub(in crate::resolve) fn is_extern(&self, decl: &RawDecl) -> bool {
-        decl.has(&Qualifier::Extern)
-            && decl
-                .extern_base
-                .as_ref()
-                .is_none_or(|base| self.extern_kept(base))
-    }
-
-    /// FTEF-19.13 and the warnings of `QCC_PR_ParseDefs` about qualifiers it ignores
-    /// (FTEF-19.16): `extern` on what is no function, conflicting storage classes or
-    /// constness, a function modifier on what is no function, and `accumulate` on what is no
-    /// function, an error.
-    pub(in crate::resolve) fn warn_qualifiers(
-        &mut self,
-        decl: &RawDecl,
-        location: Location,
-    ) -> bool {
-        let function = decl.ty.is_function();
-        // FTEF-21.10: an `extern` on a base type that is no function's is dropped, with its
-        // warning when `qcfuncs` is on.
-        if decl
-            .extern_base
-            .as_ref()
-            .is_some_and(|base| base.qcfuncs && !self.extern_kept(base))
-        {
-            self.report(
-                Code::W0214,
-                location,
-                "extern keyword may only apply to qc functions.".to_owned(),
-            );
-        }
-        // `istypedef+externfnc+isauto+isstatic+shared+(aliasof!=NULL)>1`, `isstatic` with its
-        // `#pragma defaultstatic` default (FTEF-21.14).
-        let storage = [Qualifier::Auto, Qualifier::Shared]
-            .iter()
-            .filter(|q| decl.has(q))
-            .count()
-            .saturating_add(usize::from(self.is_extern(decl)))
-            .saturating_add(usize::from(decl.is_static()))
-            .saturating_add(usize::from(decl.alias().is_some()));
-        if storage > 1 {
-            self.report(
-                Code::W0214,
-                location,
-                "Conflicting storage classes.".to_owned(),
-            );
-        }
-        // `isconstant+isvar>1`, C's function pointer a `var` (`isvar |= isptr>0`, FTEF-21.7).
-        if decl.has(&Qualifier::Const) && (decl.has(&Qualifier::Var) || decl.pointer_var) {
-            self.report(Code::W0214, location, "Conflicting constness.".to_owned());
-        }
-        let modifier = [
-            Qualifier::Inline,
-            Qualifier::Wrap,
-            Qualifier::Weak,
-            Qualifier::Accumulate,
-        ]
-        .iter()
-        .any(|q| decl.has(q));
-        if modifier && !function {
-            self.report(
-                Code::W0214,
-                location,
-                "function modifier on non-function.".to_owned(),
-            );
-        }
-        if decl.has(&Qualifier::Accumulate) && !function {
-            self.report(
-                Code::E0230,
-                location,
-                format!("accumulate applies only to functions, not {}", decl.name),
-            );
-            return true;
-        }
-        // FTEF-19.61: a global `__auto` is allocated by `memalloc`, or `malloc`, which
-        // `QCC_PR_EmulationFunc` finds by name.
-        if decl.has(&Qualifier::Auto)
-            && self.lookup_global("memalloc").is_none()
-            && self.lookup_global("malloc").is_none()
-        {
-            let message = format!(
-                "memalloc not yet defined, cannot define __auto {} at global scope",
-                decl.name
-            );
-            self.report(Code::E0365, location, message);
-            return true;
-        }
-        false
-    }
-
-    /// QC-11.8, QCD-3.11: every global function must be defined; report those that are not.
-    /// Under FTEQCC one marked `noref`, by its qualifier or `#pragma noref 1`, that the module
-    /// does not refer to is not reported (FTEF-17.11): FTEQCC's check skips a definition `if
-    /// (d->unused && !d->used)`.
-    ///
-    /// FTEF-22.5: in the same pass, definition by definition, an `extern` function is an error
-    /// on a target with no `extern`. Like the undefined functions, and unlike FTEQCC's check,
-    /// which a module with errors never reaches, it is reported whatever else was (QCD-1.4).
-    pub(in crate::resolve) fn check_undefined_functions(&mut self) {
-        let used: HashSet<DefId> = self.index.refs.iter().map(|r| r.def).collect();
-        let externs_refused = self
-            .profile
-            .target()
-            .is_some_and(|target| !target.supports_extern());
-        let mut undefined: Vec<FileDiagnostic> = Vec::new();
-        for (index, def) in self.index.defs.iter().enumerate() {
-            let id = DefId::new(index);
-            if externs_refused && self.externs.contains(&id) && self.resolved(&def.ty).is_function()
-            {
-                undefined.push(FileDiagnostic::new(
-                    Code::E0239,
-                    def.location,
-                    "extern is not supported with this target format".to_owned(),
-                ));
-            }
-            let skipped =
-                self.profile.qualifiers() && self.unused.contains(&id) && !used.contains(&id);
-            // FTEF-19.41: a member function a class declares and nothing defines has no body
-            // either, a virtual one among them, which is a field of function type.
-            let var_member = def
-                .member_of
-                .is_some_and(|c| self.var_members.contains(&(c, def.name.clone())));
-            // An array of member functions is an array of fields, which no body defines.
-            let member_array = self
-                .facts
-                .get(id.index())
-                .is_some_and(|f| f.array.is_some());
-            let member_function = def.member_of.is_some()
-                && !var_member
-                && !member_array
-                && (def.kind == DefKind::Function
-                    || (def.kind == DefKind::Field && self.resolved(&def.ty).is_function()));
-            let function =
-                (def.kind == DefKind::Function && def.member_of.is_none()) || member_function;
-            if function && !def.initialized && !def.generated && !skipped {
-                // FTEF-17.11: FTEQCC's `QCC_PR_Warning(ERR_NOFUNC, ..., "function %s has no
-                // body", d->name)`.
-                let message = if self.profile.fteqcc_diagnostics() {
-                    // A member function is named `CLASS::NAME`, as FTEQCC defines it.
-                    let class = def.member_of.and_then(|c| self.index.defs.get(c.index()));
-                    match class {
-                        Some(class) => format!("function {}::{} has no body", class.name, def.name),
-                        None => format!("function {} has no body", def.name),
-                    }
-                } else {
-                    format!("function {} was not defined", def.name)
-                };
-                undefined.push(FileDiagnostic::new(Code::E0211, def.location, message));
-            }
-        }
-        self.index.diagnostics.extend(undefined);
     }
 }

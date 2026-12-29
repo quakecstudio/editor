@@ -601,7 +601,7 @@ impl AliasModel {
                         })
                 }
             };
-            // REND-4.12: `verts1->v * iblend + verts2->v * blend`, and the shade dots the same.
+            // REND-4.12: `verts1->v[0]*iblend + verts2->v[0]*blend` for each axis, and the shade dots the same.
             let position = position1 * iblend + position2 * blend;
             let shade = dot(normal1) * iblend + dot(normal2) * blend;
             // H2-22.3: Hexen II's `tmatrix` in the model's own space.

@@ -590,7 +590,7 @@ Vanilla `qcc` has `void`, `float`, `vector`, `string` and `entity` only (QC-10.1
 - **FTE-14.6** A struct value stored to another of its type is copied a word group at a time,
   `STORE_V` for each three words and `STORE_F` for the rest. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
-  `QCC_StoreToRef`.
+  `QCC_StoreSRefToRef`.
 - **FTE-14.7** A struct's aggregate initialiser `{ a, b }` writes each member's value at its
   word in order, an array of structs one brace group per element (FTE-13.10). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseInitializerType`.
@@ -1286,7 +1286,7 @@ behaviour.
 **Source:** `qcc_pr_lex.c`, `QCC_PR_Lex`, `QCC_PR_LexNumber` and `QCC_PR_LexString`;
 `qcc_pr_comp.c`, `QCC_PR_ParseInitializerType_Internal`, `QCC_PR_GenerateBuiltinFunction` and
 the "dupe initialisation" comparison of `QCC_PR_GenerateInitializerType`; `qccmain.c`,
-`WriteData`; fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`, the FTEQCC that
+`QCC_WriteData`; fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`, the FTEQCC that
 `cargo xtask oracles build` builds. id's `qcc`: `qcc/pr_lex.c`, `qcc/pr_comp.c`,
 id-Software/Quake-Tools@`c0d1b91c74eb654365ac7755bc837e497caaca73`.
 

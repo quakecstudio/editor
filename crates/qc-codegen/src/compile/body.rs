@@ -13,9 +13,11 @@ use qc_diag::Span;
 use qc_sema::order::{self, Init, ValueForm};
 use qc_sema::{DefId, FileId};
 
+use super::Compiler;
+use super::abort::{At, Lowered};
 use super::allocate::{CreationOrder, Overlapping, Slots};
 use super::arrays::Access;
-use super::{At, Compiler, Lowered, Written};
+use super::function::Written;
 use crate::Internal;
 use crate::back_end::Allocation;
 use crate::lower::Body;
@@ -27,7 +29,7 @@ impl<'a> Compiler<'a> {
     /// the body as the semantic model reads its declarations, none for a class's spawn function
     /// (FTEF-9.27).
     ///
-    /// [`Internal::Unwritable`] for a body [`writable`] refuses, and
+    /// [`Internal::Unwritable`] for a body [`Body::writable`] refuses, and
     /// [`Internal::DefaultUnknown`] for one whose calls pass a default the semantic model did
     /// not know of.
     pub(super) fn write_body(
@@ -44,9 +46,9 @@ impl<'a> Compiler<'a> {
         if !self.defaults_kept(body) {
             return Err(Internal::DefaultUnknown).at(named);
         }
-        self.writing = syntax;
+        self.body.source = syntax;
         let written = self.write_statements(body, syntax, named);
-        self.writing = None;
+        self.body.source = None;
         written
     }
 
@@ -60,7 +62,7 @@ impl<'a> Compiler<'a> {
     ) -> Lowered<()> {
         let generated = body.statements();
         // QC-21.5: the allocation pass the profile chooses (ADR-0020).
-        let mut slots = match self.back_end.allocation {
+        let mut slots = match self.options.back_end.allocation {
             Allocation::CreationOrder => Slots::CreationOrder(CreationOrder::default()),
             Allocation::Overlapping => {
                 Slots::Overlapping(Overlapping::new(generated, body.effects()))
@@ -262,7 +264,7 @@ impl<'a> Compiler<'a> {
             Effect::Fields(at) => {
                 let expansion = self.index.field_expansion(self.file, at).at(span)?;
                 self.program.expand_fields(self.index, expansion).at(span)?;
-                self.locals_end = self.program.next_global().at(span)?;
+                self.body.locals_end = self.program.next_global().at(span)?;
                 return Ok(());
             }
         };
@@ -270,7 +272,7 @@ impl<'a> Compiler<'a> {
         if let Name::Def(id, _) = name
             && self.index.def(id).is_some_and(|d| d.owner.is_some())
         {
-            self.locals_end = self.program.next_global().at(span)?;
+            self.body.locals_end = self.program.next_global().at(span)?;
         }
         Ok(())
     }
@@ -407,7 +409,7 @@ impl<'a> Compiler<'a> {
     /// What a bare `return` of the function being compiled is (FTE-18.10, QC-13.8): the
     /// `ret*` local under FTEQCC in a function that returns a value, else `RETURN` of nothing.
     pub(super) fn bare_return_kind(&self) -> BareReturn {
-        let returns_value = self.body_return.as_ref().is_some_and(|ty| {
+        let returns_value = self.body.returns.as_ref().is_some_and(|ty| {
             // A C scalar's basic type is the model's (FTEF-19.81).
             let scalar = match ty {
                 ValueType::Of(t) => self.index.scalar(t).is_some(),
@@ -415,7 +417,7 @@ impl<'a> Compiler<'a> {
             };
             scalar || ty.etype() != qc_types::Etype::Void
         });
-        if returns_value && self.dialect.has_fteqcc_extensions() {
+        if returns_value && self.options.dialect.has_fteqcc_extensions() {
             BareReturn::RetLocal
         } else {
             BareReturn::Plain
@@ -500,7 +502,7 @@ impl<'a> Compiler<'a> {
                 .checked_add(word)
                 .at(span)?,
             Name::VaList(word) => {
-                let list = self.va_list.at(span)?;
+                let list = self.body.va_list.at(span)?;
                 self.program
                     .def(list)
                     .at(span)?
@@ -515,7 +517,7 @@ impl<'a> Compiler<'a> {
                 self.program.def(place).at(span)?.ofs
             }
             Name::VaListNumber => {
-                let list = self.va_list.at(span)?;
+                let list = self.body.va_list.at(span)?;
                 let place = self
                     .program
                     .address_immediate(list, Reloc::GlobalNumber, 0)
@@ -523,7 +525,7 @@ impl<'a> Compiler<'a> {
                 self.program.def(place).at(span)?.ofs
             }
             Name::Prior => {
-                let prior = self.prior.at(span)?;
+                let prior = self.body.prior.at(span)?;
                 self.program.def(prior).at(span)?.ofs
             }
             Name::ArrayGet(id) | Name::ArraySet(id) => {
@@ -549,7 +551,7 @@ impl<'a> Compiler<'a> {
             }
             // FTEF-18.2: the nested function's number, its immediate made as it is stored.
             Name::Nested(local) => {
-                let place = self.nested_local(self.writing, local, span)?.at(span)?;
+                let place = self.nested_local(self.body.source, local, span)?.at(span)?;
                 self.program.def(place).at(span)?.ofs
             }
             Name::Default(slot) => {

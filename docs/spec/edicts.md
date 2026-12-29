@@ -558,7 +558,7 @@ write any of them at any time; the engine's writes are listed here.
 
 **Source:** as EDICT-9 to EDICT-11, and `WinQuake/sv_phys.c`, `sv_move.c`, `sv_user.c`,
 `world.c`, `pr_cmds.c` (`PF_setorigin`, `SetMinMaxSize`, `PF_setmodel`, `PF_droptofloor`,
-`PF_changeyaw`, `PF_findradius`, `PF_walkmove`, `PF_movetogoal`), `sv_main.c`
+`PF_changeyaw`, `PF_findradius`, `PF_walkmove`), `sv_move.c` (`SV_MoveToGoal`), `sv_main.c`
 (`SV_WriteClientdataToMessage`), `host_cmd.c` (`Host_Spawn_f`, `Host_Name_f`, `Host_Color_f`
 and the cheats `god`, `notarget`, `noclip`, `fly`, `give`).
 

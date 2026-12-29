@@ -8,6 +8,7 @@
 //! statements, globals and fields, with its definitions, which a declaration claims
 //! (FTEF-14.95).
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use qc_progs::Statement;
@@ -33,6 +34,19 @@ pub(crate) struct Assumed {
     pub(crate) saved: bool,
     /// Whether it is a definition of the progs or a merged vector's component.
     pub(crate) part: MergedPart,
+}
+
+/// What a `#merge` started the program from, and what the declarations have claimed of it.
+#[derive(Debug, Default)]
+pub(crate) struct Merged {
+    /// The progs a `#merge` started the program from (FTEF-14.93).
+    pub(super) progs: Option<Rc<MergedProgs>>,
+    /// Where in [`Program::defs`] each merged definition at an offset is, by its place in the
+    /// merged progs's definitions (FTEF-14.95).
+    pub(super) places: HashMap<usize, usize>,
+    /// The merged definitions no declaration has claimed, by their place in [`Program::defs`],
+    /// whose records keep the merged type (FTEF-14.95).
+    pub(crate) assumed: HashMap<usize, Assumed>,
 }
 
 impl Program {
@@ -70,8 +84,8 @@ impl Program {
                 count: None,
                 id: None,
             });
-            self.merged_places.insert(at, place);
-            self.assumed.insert(
+            self.merged.places.insert(at, place);
+            self.merged.assumed.insert(
                 place,
                 Assumed {
                     ty: def.ty,
@@ -80,7 +94,7 @@ impl Program {
                 },
             );
         }
-        self.merged = Some(Rc::clone(merged));
+        self.merged.progs = Some(Rc::clone(merged));
         Ok(())
     }
 
@@ -94,7 +108,7 @@ impl Program {
         id: DefId,
         at: usize,
     ) -> Result<Option<usize>, Internal> {
-        let Some(merged) = self.merged.clone() else {
+        let Some(merged) = self.merged.progs.clone() else {
             return Ok(None);
         };
         let Some(def) = merged.defs.get(at) else {
@@ -103,14 +117,14 @@ impl Program {
         let definition = index.def(id).ok_or(Internal::NoDefinition)?;
         match def.place {
             MergedPlace::At(_) => {
-                let Some(&place) = self.merged_places.get(&at) else {
+                let Some(&place) = self.merged.places.get(&at) else {
                     return Ok(None);
                 };
                 // A global vector's component keeps its `GDF_STRIP`: no record, claimed or not.
-                if let Some(assumed) = self.assumed.remove(&place)
+                if let Some(assumed) = self.merged.assumed.remove(&place)
                     && !assumed.recorded()
                 {
-                    self.unrecorded.insert(place);
+                    self.locals.unrecorded.insert(place);
                 }
                 let constant = index.is_constant(id);
                 self.store

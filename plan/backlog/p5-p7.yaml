@@ -8707,3 +8707,74 @@ groups:
     verify:
     - cargo nextest run -p quakec-studio
     - cargo xtask ci
+  - key: L-282
+    title: Make the QuakeC compiler readable to a newcomer
+    labels:
+    - L4-bridges
+    - area:compiler
+    - type:chore
+    size: L
+    reqs:
+    - CONV-17
+    - COMP-1
+    summary: |
+      Justin, 2026-12-29, after the desktop app (L-281): "yea do those next", of qc-sema and qc-codegen. They are the two halves of our compiler: `qc-sema` works out what a program means and checks it, `qc-codegen` writes the `progs.dat`.
+
+      What was checked on `main` at 8aefc9dd9, and how:
+
+      - `lower/fteqcc.rs` of qc-codegen has 10,758 lines and one `impl` of 250 functions (`wc -l`, `rg`). `program.rs` has 1,988 lines, `compile.rs` 1,400 and `lib.rs` 885.
+      - The largest files of qc-sema are `check/reference.rs` with 2,134 lines, `resolve/mod.rs` with 1,817, `check/assign.rs` with 1,816 and `lower/types.rs` with 1,715.
+      - 51 functions of qc-sema and 26 of qc-codegen have more than 100 lines. Nine have more than 200, the longest `check/call.rs`'s `call` with 423 and `lower/fteqcc.rs`'s `call` with 415 (a script over the source).
+      - `Resolver` has 53 fields in one list, `ModuleIndex` 41, `Compiler` 31 and `Program` 27.
+      - Both READMEs list statement numbers. Neither says how a program goes through the crate. The design documents do, for a reader who finds them.
+      - The hardest step, the split of `lower/fteqcc.rs` into 29 files by topic, was tried first. All 822 tests of qc-codegen passed. A comparison program compiled 192,180 snippets and generated programs and 52 modules of the corpus with the old code and the new. Every progs, line map, diagnostic, typed tree and lowered body was the same.
+
+      What the compiler does does not change. The spec codes in the comments stay.
+
+      The work also turned up names of FTEQCC functions that FTEQCC does not have, such as a body parser and a class parser. Justin, 2026-12-29: "no separate PR, fix it now and figure out how to prevent this from reoccurring." A search of every citation against the pinned sources found 14 names in no source, about 40 names given to the wrong file and about 50 quotations that were not word for word. `cargo xtask licenses` checks only the form of a header, so nothing caught them.
+    depends:
+    - L-281
+    deliverable:
+    - 'crates/qc-codegen/src/lower/fteqcc.rs and lower/fteqcc/: the lowering of a body, a file for each part of the language, its state grouped by topic'
+    - 'crates/qc-codegen/src/: the compile of a module as named steps; `Compiled`, the errors, the declarations and the functions in files of their own; `Program` a file for each thing it holds'
+    - 'crates/qc-sema/src/: the largest files of `check/`, `resolve/` and `lower/` split by topic; `Resolver` and `ModuleIndex` in files of their own'
+    - 'crates/qc-sema/README.md and crates/qc-codegen/README.md: what each crate is, its parts, one program from the text to the progs, and where to add things'
+    - 'docs/design/semantic-model.md and docs/design/back-end.md: their module maps'
+    - 'xtask/src/citations.rs: `cargo xtask citations`, a step of `cargo xtask ci` and a pre-push hook, which fetches each source docs/porting.md pins and looks up every file, function and line of C the repository cites'
+    - 'every wrong citation it finds corrected from the source, in the code, docs/ and plan/'
+    acceptance:
+    - 'No test''s expectations change; tests change only in the paths they import'
+    - '`cargo xtask citations` passes on the repository, and its tests show each kind of wrong citation failing'
+    - 'Every corpus module, the generated programs and the tests'' snippets compile to the same bytes with the same diagnostics as before, recorded in the PR'
+    - 'No CONV-17 baseline entry is added'
+    verify:
+    - cargo nextest run -p qc-sema -p qc-codegen -p qc-entities
+    - cargo xtask compiler-diff --fast
+    - cargo xtask ci
+  - key: L-283
+    title: A file a project includes twice is named by either of its two ids
+    labels:
+    - L3-semantics
+    - area:language
+    - type:bug
+    size: S
+    reqs:
+    - LANG-4
+    summary: |
+      The semantic model puts some definitions in one file on one run and in another file on the next. Found on 2026-12-29 while comparing two runs of the same compiler for L-282.
+
+      Xonotic's `menu/skin.qh` includes `skin-customizable.inc` twice. The project's file graph then gives that path two file ids, here 88 and 89. In six runs, the 499 definitions of that file were in file 88 four times and in file 89 twice.
+
+      The cause: `Db::analyze` in `crates/qc-sema/src/db.rs` goes through its files, a `HashMap`, to fill a second map from each path to its id. The last id of a path stays, and the order of a `HashMap` changes from run to run.
+
+      The compiled `progs.dat` was the same in every run. Not checked: what the editor shows for the id that is not chosen.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; main at 8aefc9dd9; Xonotic's menu program at the corpus's commit
+    depends:
+    - L-282
+    deliverable:
+    - 'crates/qc-sema/src/db.rs: one id for each path, the lowest'
+    acceptance:
+    - 'A test with a file listed twice finds each definition in the file with the lower id'
+    verify:
+    - cargo nextest run -p qc-sema

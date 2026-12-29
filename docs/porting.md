@@ -87,6 +87,20 @@ port from them is for behaviour id's engine lacks (the rerelease's engine suppor
 L-13 adopts. Each place the host departs from id's engine is a spec statement with its reason and an
 expected difference in the engine differential against id's engine.
 
+## Sources read, never ported
+
+The specifications and the code also cite these sources. Nothing is ported from them.
+`cargo xtask citations` checks what is cited of them, as it does for the upstreams above.
+
+| Source | Commit | Read for |
+| --- | --- | --- |
+| [`DarkPlacesEngine/darkplaces`](https://github.com/DarkPlacesEngine/darkplaces) | `5d80f03e26871b273da103f3b750820a3718c01a` | The engine-target database ([ADR-0014](adr/0014-engine-fact-sources.md)) |
+| [`Shpoike/Quakespasm`](https://github.com/Shpoike/Quakespasm) | `4c0c55f7830715cf8670f586c7be01ebce262d23` | QSS: the files a mod may hold |
+| [`TrenchBroom/TrenchBroom`](https://github.com/TrenchBroom/TrenchBroom) | `8f329f11e65e3d21b355a42bcae199cb3e4e0812` | The map editor's behaviour and keys |
+| [`videogamepreservation/hexen2`](https://github.com/videogamepreservation/hexen2) | `eac5fd50832ce2509226761b3b1a387c468e7a50` | Raven's own Hexen II, where uHexen2 differs from it |
+| [`id-Software/quake-rerelease-qc`](https://github.com/id-Software/quake-rerelease-qc) | `634eefab09a77eb7b5f5ca7078ba3d8784a91142` | The rerelease's QuakeC |
+| [`graphitemaster/gmqcc`](https://github.com/graphitemaster/gmqcc) | `b2a319efb41069b9a250e76991dbe505ff8d030d` | GMQCC's command line, at the later commit `docs/spec/project-file.md` cites |
+
 ## Which source is authoritative
 
 | Layer | Behaviour | Authoritative source |
@@ -250,6 +264,34 @@ Fails H5, an upstream that is not registered:
 // Ported from example/quake-port@0123456789abcdef0123456789abcdef01234567: src/vm.c, run
 ```
 
+### The rule `cargo xtask citations` enforces
+
+A name or a quotation written from memory looks as good as a true one. So this check fetches each
+source of the two tables above at its commit and looks for what the repository cites. It reads the
+comments of every Rust file, every Markdown file and `plan/`. It keeps the sources in the cache of
+the test assets and prints where. Search them there before writing a citation.
+
+1. **C1.** A `Ported from` line names a commit a table pins, a file of it, and functions which that
+   file defines. A call of the function is no definition.
+2. **C2.** Names in backticks beside a file in backticks are in that file:
+   - After the file and a comma, as in "`pr_edict.c`, `ED_NewString`", the file defines the name.
+   - Before "in" or "of" and the file, or in brackets after it, the file has the name.
+3. **C3.** A name in backticks with an upstream's prefix (`SV_`, `PF_`, `QCC_PR_`, ...) is in some
+   source. `Mod_Load*` stands for every name that starts so. The names the documents say FTEQCC does
+   not have are listed in `xtask/src/citations.rs`.
+4. **C4.** C in backticks that reads a member with `->` is in some source, statement by statement.
+   - White space, braces and comments do not count.
+   - `...` stands for what is left out.
+   - A paraphrase is written as prose, with no backticks round it.
+   - An example of FTEQCC's own pointers uses names of at most three letters.
+
+5. **C5.** Every backtick has its pair, or what follows it in the paragraph would be read wrongly.
+   A line of a wrapped formula does not start with `+ `, `- ` or `* `, which Markdown reads as an
+   item of a list.
+
+The check proves that a name exists, not that what is said of it is true. Reading the function
+proves that.
+
 ## Writing the port
 
 - **Name it after id's function**, in snake case: `ED_NewString` becomes `ed_new_string`.
@@ -316,6 +358,7 @@ earlier ports were:
 ## Porting PR checklist
 
 - [ ] Header follows [File headers](#file-headers); `cargo xtask licenses` passes.
+- [ ] Every name and quotation was copied from the source; `cargo xtask citations` passes.
 - [ ] The rustdoc names id's function and says which spec section it implements.
 - [ ] The spec section exists, cites the file, function and commit, and every statement has
       a test that cites it.

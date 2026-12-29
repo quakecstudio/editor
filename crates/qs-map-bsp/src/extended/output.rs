@@ -7,7 +7,8 @@
 // Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: qbsp/faces.cc, EmitVertex, EmitFaceVertices, EmitVertices_R, GetEdge, EmitEdges, EmitFaceFragment, EmitFaces_R, EmitFaces
 // Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: qbsp/map.cc, find_emitted_hash_vector, add_hash_vector, add_hash_edge
 
-//! The tree written into BSP lumps, ericw-tools' `writebsp.cc` and `EmitFaces` (QBSP-15.43 to
+//! The tree written into BSP lumps, ericw-tools' `writebsp.cc` and the `EmitFaces` of its
+//! `faces.cc` (QBSP-15.43 to
 //! QBSP-15.46): planes and texinfo as they are first used, vertices welded, edges shared once,
 //! faces, nodes and leaves in order, and each clipping hull's clip nodes.
 

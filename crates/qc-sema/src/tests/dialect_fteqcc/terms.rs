@@ -97,28 +97,28 @@ fn qccx_and_qcfuncs_2_are_reported_as_fteqcc_reports_them() {
     PreludeCase::check_all(&QCCX_AND_QCFUNCS.rows()[250..]);
 }
 
-// spec FTEF-30.3: a conditional's arms are stored and compared as `QCC_PR_ParseTernary` does
+// spec FTEF-30.3: a conditional's arms are stored and compared as `QCC_PR_RefExpression` does
 // spec FTEF-30.1: `~` of a value of each type
 #[test]
 fn conditionals_1_are_reported_as_fteqcc_reports_them() {
     PreludeCase::check_all(&CONDITIONALS.rows()[0..250]);
 }
 
-// spec FTEF-30.3: a conditional's arms are stored and compared as `QCC_PR_ParseTernary` does
+// spec FTEF-30.3: a conditional's arms are stored and compared as `QCC_PR_RefExpression` does
 // spec FTEF-30.1: `~` of a value of each type
 #[test]
 fn conditionals_2_are_reported_as_fteqcc_reports_them() {
     PreludeCase::check_all(&CONDITIONALS.rows()[250..500]);
 }
 
-// spec FTEF-30.3: a conditional's arms are stored and compared as `QCC_PR_ParseTernary` does
+// spec FTEF-30.3: a conditional's arms are stored and compared as `QCC_PR_RefExpression` does
 // spec FTEF-30.1: `~` of a value of each type
 #[test]
 fn conditionals_3_are_reported_as_fteqcc_reports_them() {
     PreludeCase::check_all(&CONDITIONALS.rows()[500..750]);
 }
 
-// spec FTEF-30.3: a conditional's arms are stored and compared as `QCC_PR_ParseTernary` does
+// spec FTEF-30.3: a conditional's arms are stored and compared as `QCC_PR_RefExpression` does
 // spec FTEF-30.1: `~` of a value of each type
 #[test]
 fn conditionals_4_are_reported_as_fteqcc_reports_them() {

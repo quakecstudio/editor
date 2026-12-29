@@ -8,7 +8,7 @@
 
 use qc_progs::Op;
 
-use crate::check::assign::lexed_string;
+use crate::check::assign::text::lexed_string;
 use crate::check::convert::{Choice, Operand, choose_opcode};
 use crate::check::etype::Etype;
 use crate::check::opcodes::{OPCODES, candidates};

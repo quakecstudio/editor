@@ -523,7 +523,7 @@ host: a client and a server in one process (`cmd_source == src_command`).
   `Cmd_TokenizeString` (PHYS-11.1) and does nothing with no words; else the first word, ASCII
   case-insensitively, names a command; failing that an alias (PHYS-13.12); failing that a setting
   (PHYS-13.3). The commands are `cmd.c`'s (`stuffcmds`, `exec`, `echo`, `alias`, `cmd`, `wait`),
-  `Host_InitCommands`' and `ED_Init`'s and `COM_Init`'s debug prints. `echo` prints each argument
+  `Host_InitCommands`' and `PR_Init`'s and `COM_Init`'s debug prints. `echo` prints each argument
   and a space, then a line feed.
 - **PHYS-13.2** **Withdrawn** 2026-12-11: it said the preview host has no command-line `+`
   commands for `stuffcmds` to run; replaced by PHYS-13.12 and PHYS-13.13.

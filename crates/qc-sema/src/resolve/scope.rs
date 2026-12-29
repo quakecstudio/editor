@@ -10,39 +10,109 @@
 //! function being resolved, and FTEQCC's scoped names, case-insensitive lookup and `for`
 //! statement scopes (FTE-22.1, FTEF-16.4, FTEF-19.19, FTEF-19.33).
 
-use qc_diag::Code;
-use qc_syntax::Keyword;
+use crate::resolve::resolver::Resolver;
 use std::collections::{HashMap, HashSet};
 
-use crate::resolve::{Found, Resolver, Scope, is_intrinsic};
-use crate::symbol::{DefId, DefKind, Definition};
+use qc_diag::Code;
+use qc_syntax::Keyword;
+
+use crate::symbol::{DefId, DefKind, Definition, FileId};
 use crate::ty::Type;
+
+/// Words FTEQCC reads as part of an expression rather than as names a program defines, when
+/// no definition has the name: `this` and `super` in a member function, `prior` in a `__wrap`
+/// function, and the intrinsics `QCC_PR_ParseRefValue` declares on demand (FTEF-17.4,
+/// FTEF-19.16). `sizeof` is parsed as a term of its own (FTEF-18.12), never a name.
+pub(in crate::resolve) fn is_intrinsic(name: &str) -> bool {
+    matches!(
+        name,
+        "this"
+            | "super"
+            | "prior"
+            | "_length"
+            | "nil"
+            | "randomv"
+            | "random"
+            | "alloca"
+            | "entnum"
+            | "autocvar"
+            | "used_model"
+            | "used_sound"
+            | "va_arg"
+            | "..."
+            | "_"
+    )
+}
+
+/// What a name use resolves to.
+pub(in crate::resolve) enum Found {
+    /// A definition: the use is a reference to it.
+    Def(DefId),
+    /// No definition, and no error: a member that is no definition, or an intrinsic.
+    Nothing,
+    /// Nothing, with an error of its own (FTEF-19.16).
+    Error(Code, String),
+    /// Nothing: "Unknown value" (QCD-4.1).
+    Unknown,
+    /// An intrinsic no definition names, which `QCC_PR_ParseRefValue` defines as a global
+    /// function of its name (FTEF-17.22).
+    Intrinsic,
+}
+
+/// The function whose body is being resolved, where its locals start in the definition
+/// list, and the class it is a member function of.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::resolve) struct Scope {
+    pub(in crate::resolve) owner: DefId,
+    /// The compiled file the body is in, whose text [`Self::at`] is an offset of.
+    pub(in crate::resolve) file: FileId,
+    pub(in crate::resolve) locals_start: usize,
+    pub(in crate::resolve) class: Option<DefId>,
+    /// The byte offset the lookup is made at, which a `for` statement's locals are found
+    /// before the end of (FTEF-19.19).
+    pub(in crate::resolve) at: usize,
+    /// Whether the body is a member function's written in its class, compiled where it
+    /// stands (FTEF-17.16).
+    pub(in crate::resolve) inline_member: bool,
+}
+
+/// Where a nested function is declared in the function around it (FTEF-18.40).
+#[derive(Clone, Copy, Debug)]
+pub(in crate::resolve) struct Enclosing {
+    /// The scope of the function around it, at the nested function's declaration.
+    pub(in crate::resolve) scope: Scope,
+    /// The definitions made before it, beyond which the outer function's locals are not yet
+    /// declared.
+    pub(in crate::resolve) end: usize,
+}
 
 impl Resolver<'_> {
     /// Looks up a global name: the first global definition with that name (QC-12.2). Under
     /// FTEQCC a `static` global of another unit is not seen (FTEF-19.12), and the next
     /// definition of the name is.
     pub(in crate::resolve) fn lookup_global(&self, name: &str) -> Option<DefId> {
-        let defs = self.globals.get(name)?;
+        let defs = self.defs.globals.get(name)?;
         defs.iter().copied().find(|def| {
             !self.profile.qualifiers()
                 || self
+                    .defs
                     .facts
                     .get(def.index())
                     .and_then(|f| f.statics)
-                    .is_none_or(|unit| unit == self.unit)
+                    .is_none_or(|unit| unit == self.reading.unit)
         })
     }
 
     /// Whether a global named `name` is a `static` of another unit, which [`Self::lookup_global`]
     /// passes over (FTEF-19.60).
     pub(in crate::resolve) fn static_elsewhere(&self, name: &str) -> bool {
-        self.globals.get(name).is_some_and(|defs| {
+        self.defs.globals.get(name).is_some_and(|defs| {
             defs.iter().any(|def| {
-                self.facts
+                self.defs
+                    .facts
                     .get(def.index())
                     .and_then(|f| f.statics)
-                    .is_some_and(|unit| unit != self.unit)
+                    .is_some_and(|unit| unit != self.reading.unit)
             })
         })
     }
@@ -78,13 +148,14 @@ impl Resolver<'_> {
     /// The type name the program defined that `name` is, in any case under `-Fcaseinsens`
     /// (FTEF-19.33): the one written so, else the greatest of those that differ in case.
     pub(in crate::resolve) fn type_name_spelled(&self, name: &str) -> Option<&str> {
-        if let Some(exact) = self.type_names.get(name) {
+        if let Some(exact) = self.types.names.get(name) {
             return Some(exact.as_str());
         }
         if !self.profile.case_insensitive() {
             return None;
         }
-        self.type_names
+        self.types
+            .names
             .iter()
             .filter(|t| t.eq_ignore_ascii_case(name))
             .max()
@@ -127,7 +198,7 @@ impl Resolver<'_> {
         if let Some(def) = def {
             // FTEF-19.38: a type's name is no value; `QCC_PR_ParseValue` finds no definition by
             // it.
-            if self.profile.name_use_checks() && !type_ok && self.type_defs.contains(&def) {
+            if self.profile.name_use_checks() && !type_ok && self.types.type_defs.contains(&def) {
                 return Found::Unknown;
             }
             return Found::Def(def);
@@ -136,7 +207,7 @@ impl Resolver<'_> {
             return Found::Unknown;
         }
         // FTEF-20.11: `keyword_class && !strcmp(name, "this")`, and `super` so.
-        if matches!(name, "this" | "super") && !self.keywords.has(Keyword::Class) {
+        if matches!(name, "this" | "super") && !self.reading.keywords.has(Keyword::Class) {
             return Found::Unknown;
         }
         let class = scope.and_then(|s| s.class);
@@ -150,7 +221,13 @@ impl Resolver<'_> {
                 "Cannot use 'super' outside of an OO function".to_owned(),
             ),
             "super" => match class {
-                Some(class) if self.classes.get(&class).is_some_and(|c| c.parent.is_none()) => {
+                Some(class)
+                    if self
+                        .classes
+                        .infos
+                        .get(&class)
+                        .is_some_and(|c| c.parent.is_none()) =>
+                {
                     let class_name = self.index.def(class).map_or_default(|d| d.name.clone());
                     Found::Error(Code::E0312, format!("class {class_name} has no super"))
                 }
@@ -178,7 +255,7 @@ impl Resolver<'_> {
         let class = match (prefix, own) {
             ("super", _) => own.and_then(|c| self.parent_of(c)),
             ("this", Some(own)) => Some(own),
-            _ => self.named(&self.class_names, prefix).copied(),
+            _ => self.named(&self.classes.names, prefix).copied(),
         };
         // FTEF-19.33: the scope of `Scope::name` is read as a type name.
         if prefix != "super"
@@ -191,7 +268,7 @@ impl Resolver<'_> {
         }
         // FTEF-6.42: a struct's members are reached through a value, never as `Struct::name`,
         // but its `static` members are the globals `Struct::name` (FTEF-6.16).
-        if class.is_none() && self.struct_defs.contains_key(&self.type_key(prefix)) {
+        if class.is_none() && self.types.struct_defs.contains_key(&self.type_key(prefix)) {
             return self
                 .lookup_global(&format!("{prefix}::{name}"))
                 .map_or(Found::Unknown, Found::Def);
@@ -226,7 +303,7 @@ impl Resolver<'_> {
     /// (FTE-9.1), an array's `length` (FTE-13.3), or a field of a struct or accessor the
     /// module defines (FTE-14.2, FTEF-6.5, FTEF-10.2).
     pub(in crate::resolve) fn is_member_name(&self, name: &str) -> bool {
-        matches!(name, "x" | "y" | "z" | "length") || self.has_name(&self.members, name)
+        matches!(name, "x" | "y" | "z" | "length") || self.has_name(&self.types.members, name)
     }
 
     /// The parameter or local of the function in `scope` named `name` (QC-12.1), but for one
@@ -254,17 +331,18 @@ impl Resolver<'_> {
                     d.owner == Some(scope.owner)
                         && wanted(d)
                         && self.in_scope_at(*index, scope.at)
-                        && (!statics_only || self.facts.get(*index).is_some_and(|f| f.static_local))
+                        && (!statics_only
+                            || self.defs.facts.get(*index).is_some_and(|f| f.static_local))
                 })
                 .map(|(index, _)| DefId::new(index))
         };
         let mut found = newest(scope, self.index.defs.len(), false);
-        let mut outer = self.enclosing.get(&scope.owner);
+        let mut outer = self.defs.enclosing.get(&scope.owner);
         while found.is_none()
             && let Some(around) = outer
         {
             found = newest(around.scope, around.end, true);
-            outer = self.enclosing.get(&around.scope.owner);
+            outer = self.defs.enclosing.get(&around.scope.owner);
         }
         found
     }
@@ -272,7 +350,7 @@ impl Resolver<'_> {
     /// Whether the definition at `index` is in scope at byte `at`: not a `for` statement's
     /// local whose statement ended before it (FTEF-19.19).
     pub(in crate::resolve) fn in_scope_at(&self, index: usize, at: usize) -> bool {
-        let facts = self.facts.get(index);
+        let facts = self.defs.facts.get(index);
         facts.and_then(|f| f.scope_end).is_none_or(|end| at < end)
             && facts
                 .and_then(|f| f.scope_start)
@@ -322,7 +400,8 @@ impl Resolver<'_> {
         let local =
             scope.and_then(|scope| self.find_local(scope, |d| d.name.eq_ignore_ascii_case(name)));
         local.or_else(|| {
-            self.globals
+            self.defs
+                .globals
                 .keys()
                 .filter(|global| global.eq_ignore_ascii_case(name))
                 .filter_map(|global| self.lookup_global(global))
@@ -345,7 +424,7 @@ impl Resolver<'_> {
             let member = || {
                 scope
                     .class
-                    .filter(|_| !self.has_name_key(&self.class_names, name))
+                    .filter(|_| !self.has_name_key(&self.classes.names, name))
                     .and_then(|c| self.member_seen(c, name, scope))
                     .filter(|id| {
                         has_self

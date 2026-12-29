@@ -56,7 +56,7 @@ texture darkened by the lightmap. The map view and the preview host draw the wor
 - **REND-1.9** A brush entity's model (a submodel `*n` of the map, or model 0 of a BSP of its
   own, such as `maps/b_bh25.bsp`) is drawn with its own faces moved to the entity: `R_DrawBrushModel`
   negates `angles[0]`, calls `R_RotateForEntity` and negates it back, and `R_RotateForEntity` is
-  `glTranslatef (e->origin)`, `glRotatef (e->angles[1], 0, 0, 1)`,
+  `glTranslatef (e->origin[0], e->origin[1], e->origin[2])`, `glRotatef (e->angles[1], 0, 0, 1)`,
   `glRotatef (-e->angles[0], 0, 1, 0)`, `glRotatef (e->angles[2], 1, 0, 0)`. A corner is
   therefore turned by roll about x, then by `+angles[0]` about y, then by yaw about z, then
   moved by the origin. Its texture and lightmap coordinates are its own, unmoved.
@@ -383,7 +383,7 @@ world's light below the entity.
   depth range, after the scene and before the water ("hack the depth range to prevent view model
   from poking into walls").
 - **REND-4.12** QuakeSpasm's `GL_DrawAliasFrame` blends two poses when they differ: a vertex
-  is `verts1->v * iblend + verts2->v * blend` with `blend` the entity's lerp fraction
+  is `verts1->v[0]*iblend + verts2->v[0]*blend`, and the same of y and z, with `blend` the entity's lerp fraction
   (CLIENT-7.3) and `iblend = 1 - blend`, and its shade dot `shadedots[n1] * iblend +
   shadedots[n2] * blend` from the two poses' normals; equal poses draw the first with no
   blend. The preview host draws the blend; GLQuake (REND-4.4) is the `blend` 0 case.

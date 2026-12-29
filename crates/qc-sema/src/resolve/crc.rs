@@ -8,10 +8,10 @@
 //! `ForcedCRC` as the module's files set it, in their order (FTEF-12.5, FTEF-35.3).
 //! Ported from FTEQCC's behaviour under ADR-0017's clean-port policy.
 
+use crate::resolve::resolver::Resolver;
 use qc_diag::Code;
 
 use crate::lower::FileDecls;
-use crate::resolve::Resolver;
 use crate::symbol::FileId;
 
 /// Where a forced CRC is written.
@@ -48,7 +48,7 @@ impl Resolver<'_> {
         }
         due.sort_by_key(|&(at, _, _)| at);
         for (at, source, nth) in due {
-            if at > before || !self.crcs_run.insert((file, source, nth)) {
+            if at > before || !self.merges.crcs_run.insert((file, source, nth)) {
                 continue;
             }
             match source {

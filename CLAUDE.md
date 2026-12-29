@@ -108,6 +108,7 @@ cargo xtask conv17-baseline               # remove fixed entries from that basel
 cargo xtask adr                           # ADRs follow the template and are indexed
 cargo xtask layers [--write]              # no crate depends on a higher layer (layers.toml); check (or write) the crate table of docs/layers.md
 cargo xtask licenses                      # SPDX lines and ported-file headers; skips cached specs
+cargo xtask citations                     # every upstream file, function and line of C cited is in the pinned source, which it fetches and prints the folder of (network the first time)
 cargo xtask attribution                   # every asset is listed in ATTRIBUTION.md
 cargo xtask notices --out <file>          # the third-party notices a release package carries (ADR-0029); --check: every linked crate states a license
 cargo xtask oracles                       # build the oracles from id's sources, run the VM vectors and the builtin and grammar differentials (network, C compiler)
@@ -260,7 +261,8 @@ separate worktrees. See
 
 1. **Don't panic in shipped code**: no `unwrap`, `expect`, `panic!`, `[]` indexing, unchecked
    arithmetic or `as` casts. Write out what C does instead.
-2. **Don't state what a spec, or id's code, requires from memory.** Quote it: the section and
+2. **Don't state what a spec, or id's code, requires from memory**, nor the name of a function or
+   file of an upstream's. Open the source `cargo xtask citations` fetches and copy it. Quote it: the section and
    the verbatim text, from `specs/`, `docs/spec/`, id's source at the pinned commit, or a URL
    fetched this session. Report MUST, SHOULD and MAY as written, and say so when the source is
    silent. See [`.claude/rules/specs-are-source-of-truth.md`](.claude/rules/specs-are-source-of-truth.md).

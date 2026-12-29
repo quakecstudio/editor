@@ -7,24 +7,52 @@
 //! Classes and accessors: their members, parents, member functions and the
 //! member lookup of an access (FTEF-9, FTEF-10, FTEF-17.1 to FTEF-17.3).
 
-use crate::resolve::Init;
-use crate::resolve::body::SizeRead;
+use std::collections::{HashMap, HashSet};
+
 use qc_diag::{Code, Span};
 use qc_preproc::FteFlag;
-use std::collections::HashMap;
 
 use crate::cast::Kind;
-use crate::lower::ArrayDim;
 use crate::lower::{
-    IntConst, MemberBase, MemberKind, MemberStorage, Qualification, RawClass, RawDecl, RawMember,
-    RawUse,
+    ArrayDim, IntConst, MemberBase, MemberKind, MemberStorage, Qualification, RawClass, RawDecl,
+    RawMember, RawUse,
 };
-use crate::resolve::{
-    COMPONENTS, ClassInfo, Found, MAX_CLASS_DEPTH, Pending, Resolver, Scope, SpawnFunction,
-    StructMatch,
-};
+use crate::resolve::body::{Pending, SizeRead};
+use crate::resolve::global::initialiser::Init;
+use crate::resolve::resolver::Resolver;
+use crate::resolve::scope::{Found, Scope};
+use crate::resolve::types::structs::StructMatch;
+use crate::resolve::{COMPONENTS, MAX_CLASS_DEPTH, SpawnFunction};
 use crate::symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 use crate::ty::{SimpleType, Type};
+
+/// The classes defined so far.
+#[derive(Debug, Default)]
+pub(in crate::resolve) struct Classes {
+    /// Every class the module defines, by its type-name definition (FTEF-9).
+    pub(in crate::resolve) infos: HashMap<DefId, ClassInfo>,
+    /// Each class's type-name definition, by its name.
+    pub(in crate::resolve) names: HashMap<String, DefId>,
+    /// The first member of any class with each name, for an access whose base's class is not
+    /// known (FTEF-17.3).
+    pub(in crate::resolve) any_member: HashMap<String, DefId>,
+    /// The `var` members of each class, by the class and the member's name (FTEF-19.41).
+    pub(in crate::resolve) var_members: HashSet<(DefId, String)>,
+    /// Each class's spawn function the model declared, with the class (FTEF-9.5).
+    pub(in crate::resolve) spawn_functions: Vec<(DefId, DefId)>,
+}
+
+/// What the resolver knows of an FTEQCC class (FTEF-9).
+#[derive(Debug)]
+pub(in crate::resolve) struct ClassInfo {
+    /// The parent class's name, if any.
+    pub(in crate::resolve) parent: Option<String>,
+    /// The class's own members by name.
+    pub(in crate::resolve) members: HashMap<String, DefId>,
+    /// The members of the body given, in order, each with its type and array suffix, once a
+    /// body was (FTEF-9.13).
+    pub(in crate::resolve) shape: Option<Vec<(String, Type, Option<String>)>>,
+}
 
 impl<'a> Resolver<'a> {
     /// `accessor Name : Base` (FTEF-10.6): the base is a type and no struct or union, and the
@@ -34,11 +62,12 @@ impl<'a> Resolver<'a> {
             return;
         };
         let key = self.type_key(&decl.name);
-        let known = self.accessor_bases.get(&key).cloned();
+        let known = self.types.accessor_bases.get(&key).cloned();
         // `if (newt && newt->type != ev_accessor) ... "Type %s cannot be redefined as an
         // accessor"`: the name of a typedef, class, enum, struct or registered type.
         if known.is_none()
-            && (self.other_sized_type_named(&decl.name) || self.struct_defs.contains_key(&key))
+            && (self.other_sized_type_named(&decl.name)
+                || self.types.struct_defs.contains_key(&key))
         {
             let message = format!("Type {} cannot be redefined as an accessor", decl.name);
             self.report(Code::E0258, location, message);
@@ -111,7 +140,7 @@ impl<'a> Resolver<'a> {
             // name in the chain that is no type yet was reported where it was written.
             None if self.base_reaches(&resolved, &decl.name) => {}
             None => {
-                self.accessor_bases.insert(key, resolved);
+                self.types.accessor_bases.insert(key, resolved);
             }
         }
     }
@@ -148,7 +177,7 @@ impl<'a> Resolver<'a> {
         let name = self.index.def(def).map_or_default(|d| d.name.clone());
         // FTEF-9.12: a class given a body whose name is another kind of type with a size is
         // "Parent class changed on redeclaration".
-        if self.named(&self.class_names, &name).is_none() && self.sized_type_named(&name) {
+        if self.named(&self.classes.names, &name).is_none() && self.sized_type_named(&name) {
             if class.body
                 && let Some(location) = self.index.def(def).map(|d| d.location)
             {
@@ -165,10 +194,13 @@ impl<'a> Resolver<'a> {
         self.check_parent(def, &name, class);
         let parent_reported = self.index.diagnostics.len() != reported;
         // The class is the one its name finds, in any case under `-Fcaseinsens` (FTEF-19.33).
-        let class_def = self.named(&self.class_names, &name).copied().unwrap_or(def);
-        self.class_names.entry(name.clone()).or_insert(def);
+        let class_def = self
+            .named(&self.classes.names, &name)
+            .copied()
+            .unwrap_or(def);
+        self.classes.names.entry(name.clone()).or_insert(def);
         self.declare_spawnfunc(def, &name);
-        let info = self.classes.entry(def).or_insert_with(|| ClassInfo {
+        let info = self.classes.infos.entry(def).or_insert_with(|| ClassInfo {
             parent: None,
             members: HashMap::new(),
             shape: None,
@@ -190,7 +222,11 @@ impl<'a> Resolver<'a> {
             .collect();
         if class.body
             && !parent_reported
-            && let Some(old) = self.classes.get(&class_def).and_then(|c| c.shape.clone())
+            && let Some(old) = self
+                .classes
+                .infos
+                .get(&class_def)
+                .and_then(|c| c.shape.clone())
             && let Some(location) = self.index.def(def).map(|d| d.location)
         {
             let differing = old
@@ -212,7 +248,7 @@ impl<'a> Resolver<'a> {
             }
         }
         if class.body
-            && let Some(info) = self.classes.get_mut(&class_def)
+            && let Some(info) = self.classes.infos.get_mut(&class_def)
         {
             info.shape.get_or_insert(shape);
         }
@@ -234,7 +270,7 @@ impl<'a> Resolver<'a> {
                 continue;
             }
             if member.is_var {
-                self.var_members.insert((def, member.name.clone()));
+                self.classes.var_members.insert((def, member.name.clone()));
             }
             let Some(member_kind) = self.member_kind(def, &name, member, location) else {
                 continue;
@@ -247,6 +283,7 @@ impl<'a> Resolver<'a> {
             };
             let existing = self
                 .classes
+                .infos
                 .get(&def)
                 .and_then(|c| c.members.get(&member.name))
                 .copied();
@@ -271,7 +308,7 @@ impl<'a> Resolver<'a> {
                     DefKind::Function => true,
                     DefKind::Field | DefKind::Param | DefKind::Local => false,
                 };
-                if constant && let Some(facts) = self.facts.get_mut(id.index()) {
+                if constant && let Some(facts) = self.defs.facts.get_mut(id.index()) {
                     facts.constant = true;
                 }
                 if kind == DefKind::Field && member.array.is_none() {
@@ -280,7 +317,7 @@ impl<'a> Resolver<'a> {
                 // FTEF-31.2: a member array is an array of fields, indexed by its length, the
                 // integer its size is (`QCC_PR_IntConstExpr`), `16i` as `16`.
                 if let Some(dimension) = self.member_dimension(file, member)
-                    && let Some(facts) = self.facts.get_mut(id.index())
+                    && let Some(facts) = self.defs.facts.get_mut(id.index())
                 {
                     facts.array = Some(dimension);
                 }
@@ -311,13 +348,16 @@ impl<'a> Resolver<'a> {
         let Some(parent) = &class.parent else {
             // A body with no parent is the entity's child (`fieldtype = type_entity;`), so a
             // class that had a parent class changes it.
-            let class_def = self.named(&self.class_names, name).copied().unwrap_or(def);
-            let had_parent = self.classes.get(&class_def).is_some_and(|info| {
+            let class_def = self
+                .named(&self.classes.names, name)
+                .copied()
+                .unwrap_or(def);
+            let had_parent = self.classes.infos.get(&class_def).is_some_and(|info| {
                 !info.members.is_empty()
                     && info
                         .parent
                         .as_ref()
-                        .is_some_and(|p| self.named(&self.class_names, p).is_some())
+                        .is_some_and(|p| self.named(&self.classes.names, p).is_some())
             });
             if class.body
                 && had_parent
@@ -334,7 +374,7 @@ impl<'a> Resolver<'a> {
         let Some(location) = self.index.def(def).map(|d| d.location) else {
             return;
         };
-        let found = self.named(&self.class_names, parent).copied();
+        let found = self.named(&self.classes.names, parent).copied();
         let entity = parent == "__entity" || (parent == "entity" && !self.profile.qcfuncs_off());
         if found.is_none() && !entity {
             let parent_type = Type::Named(parent.as_str().into());
@@ -347,7 +387,7 @@ impl<'a> Resolver<'a> {
                 }
             });
             if !basic_word && self.unknown_type_name(&parent_type, &[], 0).is_some()
-                || (name == parent && !self.class_names.contains_key(name))
+                || (name == parent && !self.classes.names.contains_key(name))
             {
                 self.report(
                     Code::E0240,
@@ -359,8 +399,8 @@ impl<'a> Resolver<'a> {
             let kind = self.resolved(&parent_type).fteqcc_kind();
             if basic_word
                 || !matches!(kind, Kind::Entity | Kind::Opaque)
-                || self.has_name(&self.structs, parent)
-                || self.named(&self.enum_types, parent).is_some()
+                || self.has_name(&self.types.structs, parent)
+                || self.named(&self.enums.types, parent).is_some()
             {
                 self.report(
                     Code::E0241,
@@ -371,16 +411,21 @@ impl<'a> Resolver<'a> {
             }
         }
         // The class is the one its name finds, in any case under `-Fcaseinsens`.
-        let class_def = self.named(&self.class_names, name).copied().unwrap_or(def);
+        let class_def = self
+            .named(&self.classes.names, name)
+            .copied()
+            .unwrap_or(def);
         let redeclared = self
             .classes
+            .infos
             .get(&class_def)
             .is_some_and(|info| !info.members.is_empty());
         let before = self
             .classes
+            .infos
             .get(&class_def)
             .and_then(|info| info.parent.as_ref())
-            .and_then(|p| self.named(&self.class_names, p).copied());
+            .and_then(|p| self.named(&self.classes.names, p).copied());
         if redeclared && before != found {
             self.report(
                 Code::E0242,
@@ -408,10 +453,10 @@ impl<'a> Resolver<'a> {
                 member_of: Some(def),
                 generated: true,
             });
-            if let Some(info) = self.classes.get_mut(&def) {
+            if let Some(info) = self.classes.infos.get_mut(&def) {
                 info.members.entry(component.clone()).or_insert(id);
             }
-            self.any_member.entry(component).or_insert(id);
+            self.classes.any_member.entry(component).or_insert(id);
         }
     }
 
@@ -520,11 +565,11 @@ impl<'a> Resolver<'a> {
 
     /// The first parent of the class `def` that has a nonvirtual member function `name`.
     fn nonvirtual_in_parents(&self, def: DefId, name: &str) -> Option<String> {
-        let mut parent = self.classes.get(&def)?.parent.clone();
+        let mut parent = self.classes.infos.get(&def)?.parent.clone();
         for _ in 0..MAX_CLASS_DEPTH {
             let parent_name = parent.take()?;
-            let parent_def = self.named(&self.class_names, &parent_name).copied()?;
-            let info = self.classes.get(&parent_def)?;
+            let parent_def = self.named(&self.classes.names, &parent_name).copied()?;
+            let info = self.classes.infos.get(&parent_def)?;
             let nonvirtual = info.members.get(name).is_some_and(|member| {
                 self.index
                     .def(*member)
@@ -562,13 +607,13 @@ impl<'a> Resolver<'a> {
         if let Some(facts) = self.fact_mut(id) {
             facts.constant = true;
         }
-        self.spawnfuncs.push((id, class));
+        self.classes.spawn_functions.push((id, class));
     }
 
     /// FTEF-9.27: the body of each class's spawn function the program gives none, as
     /// `QCC_PR_EmitClassFromFunction` writes it after every file.
     pub(in crate::resolve) fn write_spawn_functions(&mut self) {
-        for (spawnfunc, class) in std::mem::take(&mut self.spawnfuncs) {
+        for (spawnfunc, class) in std::mem::take(&mut self.classes.spawn_functions) {
             let Some(location) = self
                 .index
                 .def(spawnfunc)
@@ -656,7 +701,7 @@ impl<'a> Resolver<'a> {
         }
         // FTEF-21.31: under `rootconstructor`, at the end of the last file, the root's first
         // (`if (flag_rootconstructor)` swaps the calls' `a` end for end).
-        if self.end_flags.has(FteFlag::Rootconstructor) {
+        if self.reading.end_flags.has(FteFlag::Rootconstructor) {
             constructors.reverse();
         }
         SpawnFunction {
@@ -710,9 +755,9 @@ impl<'a> Resolver<'a> {
         decl: &'a RawDecl,
         location: Location,
     ) -> Vec<Pending<'a>> {
-        let Some(class) = self.named(&self.class_names, scope).copied() else {
+        let Some(class) = self.named(&self.classes.names, scope).copied() else {
             let name = format!("{scope}::{}", decl.name);
-            if self.has_name(&self.structs, scope) {
+            if self.has_name(&self.types.structs, scope) {
                 if self.lookup_global(&name).is_none() {
                     self.report(
                         Code::E0226,
@@ -725,7 +770,11 @@ impl<'a> Resolver<'a> {
             }
             // A global named `Scope::name`, as FTEQCC names it.
             let kind = decl.ty.top_level_kind();
-            let init = Init::of(decl.initialized(), decl.literal());
+            let init = if decl.initialized() {
+                Init::given(decl.literal())
+            } else {
+                Init::Uninitialized
+            };
             let def = self.declare_global(&name, &decl.ty, kind, location, init);
             return decl
                 .body()
@@ -747,7 +796,7 @@ impl<'a> Resolver<'a> {
                 // FTEF-19.57: a body for a member already initialised, as for any definition.
                 if decl.body().is_some()
                     && !decl.redefinable()
-                    && !self.redefinable.contains(&existing)
+                    && !self.defs.redefinable.contains(&existing)
                     && self.index.def(existing).is_some_and(|d| d.initialized)
                 {
                     self.report(
@@ -822,7 +871,7 @@ impl<'a> Resolver<'a> {
     pub(in crate::resolve) fn member_in(&self, class: DefId, name: &str) -> Option<DefId> {
         let mut current = class;
         for _ in 0..MAX_CLASS_DEPTH {
-            let info = self.classes.get(&current)?;
+            let info = self.classes.infos.get(&current)?;
             if let Some(id) = self.named(&info.members, name) {
                 return Some(*id);
             }
@@ -853,20 +902,21 @@ impl<'a> Resolver<'a> {
             member_of: Some(class),
             generated: false,
         });
-        if let Some(info) = self.classes.get_mut(&class) {
+        if let Some(info) = self.classes.infos.get_mut(&class) {
             info.members.insert(name.to_owned(), id);
         }
-        self.any_member.entry(name.to_owned()).or_insert(id);
+        self.classes.any_member.entry(name.to_owned()).or_insert(id);
         id
     }
 
     /// The parent of class `class`.
     pub(in crate::resolve) fn parent_of(&self, class: DefId) -> Option<DefId> {
         self.classes
+            .infos
             .get(&class)?
             .parent
             .as_ref()
-            .and_then(|p| self.named(&self.class_names, p).copied())
+            .and_then(|p| self.named(&self.classes.names, p).copied())
     }
 
     /// Whether `from`, an entity or a class, or a class it derives from, is `to` to
@@ -899,7 +949,7 @@ impl<'a> Resolver<'a> {
     /// The class a type names, if it names one (FTEF-17.3).
     pub(in crate::resolve) fn class_of(&self, ty: &Type) -> Option<DefId> {
         let ty = self.resolved(ty);
-        self.named(&self.class_names, ty.type_name()?).copied()
+        self.named(&self.classes.names, ty.type_name()?).copied()
     }
 
     /// The selector of a member access (FTE-9, FTE-13, FTE-14, FTEF-17.3).
@@ -917,6 +967,7 @@ impl<'a> Resolver<'a> {
             && let MemberBase::Name(base) = &use_.base
             && let Some(def) = self.lookup(scope, base)
             && self
+                .defs
                 .facts
                 .get(def.index())
                 .is_some_and(|f| f.array.is_some())
@@ -955,7 +1006,7 @@ impl<'a> Resolver<'a> {
         if let Some(field) = field {
             return Found::Def(field);
         }
-        if let Some(member) = self.named(&self.any_member, name) {
+        if let Some(member) = self.named(&self.classes.any_member, name) {
             return Found::Def(*member);
         }
         if def.is_some() || self.is_member_name(name) {

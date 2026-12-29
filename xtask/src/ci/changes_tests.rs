@@ -10,11 +10,12 @@
     reason = "test code: a failed unwrap is a failed test"
 )]
 
+use crate::repo;
 use crate::test_dirs::fresh;
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -30,7 +31,7 @@ fn script() -> PathBuf {
 /// Runs the script with `args` in `dir`, `stdin` on its standard input;
 /// returns its standard output. Every verdict exits 0.
 fn run(dir: &Path, args: &[&str], stdin: &str) -> String {
-    let mut child = Command::new("bash")
+    let mut child = repo::outside_hook("bash")
         .arg(script())
         .args(args)
         .current_dir(dir)
@@ -205,11 +206,10 @@ fn repository(name: &str) -> PathBuf {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
+    let output = repo::git_in(dir)
         .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
         .args(["-c", "commit.gpgsign=false"])
         .args(args)
-        .current_dir(dir)
         .output()
         .unwrap();
     assert!(
@@ -271,7 +271,7 @@ fn an_empty_diff_is_full() {
 fn a_diff_outside_a_repository_is_full() {
     let dir = fresh("ci-changes/no-repository");
     let ceiling = dir.parent().unwrap();
-    let output = Command::new("bash")
+    let output = repo::outside_hook("bash")
         .arg(script())
         .args(["diff", "HEAD~1", "HEAD"])
         .current_dir(&dir)

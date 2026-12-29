@@ -415,7 +415,7 @@ impl Sym {
         }
     }
 
-    /// Whether it is constant and no temporary (`sym->constant && !sym->temp`).
+    /// Whether it is constant and no temporary (`var_a.sym->constant` and `!var_a.sym->temp`).
     pub(crate) const fn constant(self) -> bool {
         match self {
             Self::Temp => false,
@@ -560,7 +560,7 @@ impl Value {
     }
 
     /// `QCC_GetRefName`: `base.field` for a field, `base[index]` for an element or a string's
-    /// character, `base->index` through a pointer (`TEMP` for no index), else its label, an
+    /// character, `base->i` through a pointer (`TEMP` for no index), else its label, an
     /// accessor's member included (FTEF-29.8).
     pub(crate) fn ref_name(&self) -> String {
         let index_name =

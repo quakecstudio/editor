@@ -1400,8 +1400,8 @@ impl Play {
     /// `net` 64 right of the view rectangle's corner and `turtle` at it; QuakeWorld's rate
     /// "`x = vid.width - strlen(st) * 8 - 8; y = vid.height - sb_lines - 8;`"; and
     /// `gfx/pause.lmp`, GLQuake's "`(vid.width - pic->width)/2, (vid.height - 48 -
-    /// pic->height)/2`", QuakeSpasm's on its menu canvas at "`(320 - pic->width)/2, (240 - 48
-    /// - pic->height)/2`"; `gfx/loading.lmp` where the pause is (VIEW-7.7).
+    /// pic->height)/2`", QuakeSpasm's on its menu canvas at "`(320 - pic->width)/2, (240 - 48 -
+    /// pic->height)/2`"; `gfx/loading.lmp` where the pause is (VIEW-7.7).
     fn draw_screen_pics(&self, hud: &Hud, flat: &mut FlatFrame) {
         let [vx, vy, _, _] = self.view_rect(hud);
         let [width, height] = self.screen;
@@ -1856,8 +1856,8 @@ impl Play {
                 }
             }
             (Anchor::Centered | Anchor::Top, Look::QuakeSpasm) => {
-                // "`glOrtho (0, 640, 200, 0, ...); glViewport (glx + (glwidth - 320*s) / 2, gly
-                // + (glheight - 200*s) / 2, 640*s, 200*s);`", y counted up from the bottom.
+                // "`glOrtho (0, 640, 200, 0, ...); glViewport (glx + (glwidth - 320*s) / 2, gly +
+                // (glheight - 200*s) / 2, 640*s, 200*s);`", y counted up from the bottom.
                 let s = self.canvases.menu(self.screen);
                 let menu = [BAR_WIDTH, MENU_HEIGHT].map(f32_of_i32);
                 let left = truncate((w - menu[0] * s) / 2.0);
@@ -2297,7 +2297,7 @@ fn lmp_left(x: LmpX, width: i32, image_width: u32) -> i32 {
     }
 }
 
-/// `(width - pic->width) / 2`: the left edge that centres a picture `image_width` wide in a
+/// `(vid.width - pic->width)/2`: the left edge that centres a picture `image_width` wide in a
 /// canvas `width` wide.
 fn centred(width: i32, image_width: u32) -> i32 {
     width

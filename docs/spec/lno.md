@@ -5,7 +5,7 @@ never renumbered, never reused, withdrawn rather than deleted.
 
 Describes the `.lno` file: a table that gives the source line, and optionally the source
 column, of every statement in a `progs.dat`. id never defined it: id's `qcc` keeps
-`statement_linenums` in memory only to print statements (`qcc/qcc.c`, `PrintStatement`,
+`statement_linenums` in memory only to print statements (`qcc/qcc.c`, `PR_PrintStatement`,
 Quake-Tools@`c0d1b91c74eb654365ac7755bc837e497caaca73`) and never writes it, and id's engine
 does not read one (`WinQuake/pr_edict.c`, `PR_LoadProgs`,
 Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`). The format is described from the programs
@@ -31,7 +31,7 @@ Implemented by `qc-lno` (P1-28). A statement no test cites yet is listed in
 
 ## LNO-1 Which programs write and read a .lno
 
-**Source:** FTEQCC `qccmain.c`, `WriteData` (the `statement_linenums` setup and the block
+**Source:** FTEQCC `qccmain.c`, `QCC_WriteData` (the `statement_linenums` setup and the block
 after "Compile finished"), the `optimisations` table and `QCC_SetDefaultProperties`; FTE
 `pr_edict.c`, `PR_ReallyLoadProgs`; GMQCC `ir.cpp`, `ir_builder::generate`, `main.cpp`,
 `options_parse`; DarkPlaces `prvm_edict.c`, `PRVM_LoadLNO`.
@@ -66,7 +66,7 @@ These statements say when a `.lno` exists, so a reader knows which files to expe
 
 ## LNO-2 Header
 
-**Source:** FTEQCC `qccmain.c`, `WriteData` (`lnotype`, `version` and the six `SafeWrite`
+**Source:** FTEQCC `qccmain.c`, `QCC_WriteData` (`lnotype`, `version` and the six `SafeWrite`
 calls); GMQCC `code.cpp`, `code_write`; FTE `pr_edict.c`, `PR_ReallyLoadProgs`; DarkPlaces
 `prvm_edict.c`, `PRVM_LoadLNO`.
 
@@ -109,7 +109,7 @@ calls); GMQCC `code.cpp`, `code_write`; FTE `pr_edict.c`, `PR_ReallyLoadProgs`; 
 
 ## LNO-3 Line and column tables
 
-**Source:** FTEQCC `qccmain.c`, `WriteData`; `qcc_pr_comp.c`, the statement builders that set
+**Source:** FTEQCC `qccmain.c`, `QCC_WriteData`; `qcc_pr_comp.c`, the statement builders that set
 `linenum` and `QCC_PR_SimpleInitStatement`; `qcc_pr_lex.c`, `QCC_PR_Lex`
 (`pr_token_line_last`) and the `#pragma line` handler. GMQCC `code.cpp`,
 `code_push_statement`, `code_write`, `code_t::code_t`; `gmqcc.h`, `code_t`, `lex_ctx_t`;
@@ -207,7 +207,7 @@ line table.
 
 ## LNO-6 Writing a .lno
 
-**Source:** FTEQCC `qccmain.c`, `WriteData`; GMQCC `code.cpp`, `code_write`. The checks are
+**Source:** FTEQCC `qccmain.c`, `QCC_WriteData`; GMQCC `code.cpp`, `code_write`. The checks are
 the editor's own.
 
 ### Behaviour

@@ -266,7 +266,7 @@ impl LeafTree {
         leafs.len()
     }
 
-    /// `Mod_PointInLeaf (p, model)->contents`: the contents of the leaf `p` is in. A
+    /// The `contents` of the leaf `p` is in, as `Mod_PointInLeaf` finds it. A
     /// point on a plane goes to its back (BSP-21.1), where a hull's walk goes to its front
     /// (WORLD-2.1). `None` when the walk reaches no leaf (BSP-21.2).
     #[must_use]

@@ -25,7 +25,7 @@ three sets of system definitions, which the header CRC names.
 ### Behaviour
 
 - **H2-1.1** The header CRC names the system definitions, and any other fails: `switch
-  (progs->crc) { case PROGS_V103_CRC: def = globals_v103; progvstr = "H2/v1.03"; ... case
+  (progs->crc) { ... case PROGS_V103_CRC: def = globals_v103; progvstr = "H2/v1.03"; ... case
   PROGS_V111_CRC: def = globals_v111; progvstr = "H2/v1.11"; ... case PROGS_V112_CRC: def =
   globals_v112; progvstr = "H2MP/v1.12"; ... default: Host_Error ("Unexpected crc ( %d ) for %s",
   progs->crc, progname); }`, with `#define PROGS_V103_CRC 14046`, `#define PROGS_V111_CRC 38488`
@@ -201,9 +201,9 @@ statement's operands as in `vm.md`, `OFS_PARM0` is slot 4 and `OFS_PARM1` slot 7
   and a full local stack names `EnterFunction`, `PR_RunError ("%s: locals stack overflow",
   __thisfunc__)`.
 - **H2-3.3** `CALL1` to `CALL8` pass their first two arguments in operands b and c, before
-  anything else the call does, even for a null function: `case OP_CALL2: ... VectorCopy(c->vector,
-  G_VECTOR(OFS_PARM1)); case OP_CALL1: VectorCopy(b->vector, G_VECTOR(OFS_PARM0)); case
-  OP_CALL0: ...`, falling through from `OP_CALL8`. So `CALL2` and above copy c's three slots to
+  anything else the call does, even for a null function: `case OP_CALL2: vecptr =
+  G_VECTOR(OFS_PARM1); VectorCopy(c->vector, vecptr); case OP_CALL1: vecptr = G_VECTOR(OFS_PARM0);
+  VectorCopy(b->vector, vecptr); case OP_CALL0: ...`, falling through from `OP_CALL8`. So `CALL2` and above copy c's three slots to
   `OFS_PARM1` and then b's to `OFS_PARM0`, `CALL1` only b's, `CALL0` nothing; each copy goes
   slot by slot, x first. The rest of the call is VM-14's.
 - **H2-3.4** `STATE` sets `self`'s `nextthink` to `(float)((double)time + 0.05)`
@@ -251,7 +251,7 @@ statement's operands as in `vm.md`, `OFS_PARM0` is slot 4 and `OFS_PARM1` slot 7
     written to c.
 - **H2-3.9** `OP_FETCH_GBL_F`, `_S`, `_E` and `_FNC` copy element `(int)b` of the global array at
   a to c, and `OP_FETCH_GBL_V` the three slots of vector element `(int)b`, at `a + 3 * (int)b`.
-  The array's last index is the int in the slot before it: `if (i < 0 || i > G_INT(st->a - 1))
+  The array's last index is the int in the slot before it: `if (i < 0 || i > G_INT(st->a - 1)) { ...
   PR_RunError("array index out of bounds: %d", i);`.
 - **H2-3.10** A run's switch starts unset; it is a local of `PR_ExecuteProgram`, so a nested run
   (VM-18) has its own (`int case_type = -1; float switch_float = 0;`). `OP_SWITCH_F` sets it to
@@ -340,7 +340,8 @@ its system globals and fields where H2-1 puts them.
   return; any other edict goes to `ED_Free` as id's does.
 - **H2-4.4** `findradius(org, rad)` (22) is `PF_findradius`. It squares `rad` in a float (`rad *=
   rad;`) and tests each edict that is not free and not `SOLID_NOT`. Axis by axis, x first, it
-  computes `d = org[i] - (ent->v.origin[i] + (ent->v.mins[i] + ent->v.maxs[i]) * 0.5)` in doubles
+  computes `d = org[0] - (ent->v.origin[0] + (ent->v.mins[0] + ent->v.maxs[0]) * 0.5)`, with 1 for y
+  and 2 for z, in doubles
   and stores it in the float `d`. It sums `d * d` in the float `lensq`. The edict is skipped as soon
   as `lensq > rad`. There is no square root, so an edict id's `Length (eorg) > rad` would keep can
   be dropped and the other way about, and an edict with a NaN distance stays in. The chain is linked
@@ -854,8 +855,8 @@ Like FS-6, this is this project's own rule: uHexen2 is given its base directory.
   `aliasmins[0] = aliasmins[1] = aliasmins[2] = 32768;` and `aliasmaxs[...] = -32768;`, takes
   every vertex of every pose, a group's frames included (`Mod_LoadAliasFrame`,
   `Mod_LoadAliasGroup`), through `R_AliasTransformVector`, which is MDL-5.3's position (the
-  matrix's other entries are 0), and keeps `mod->mins[i] = aliasmins[i] - 10;` and
-  `mod->maxs[i] = aliasmaxs[i] + 10;`, in single precision. A sprite's are MDL's
+  matrix's other entries are 0), and keeps `mod->mins[0] = aliasmins[0] - 10;` and
+  `mod->maxs[0] = aliasmaxs[0] + 10;`, and the same for y and z, in single precision. A sprite's are MDL's
   (`Mod_LoadSpriteModel`, `-psprite->maxwidth/2` to `psprite->maxwidth/2`). The dedicated
   server, h2ded, built with `SERVERONLY`, loads only brush models (`sv_model.c`'s
   `Mod_LoadModel` calls `Mod_LoadBrushModel` alone, and the precache builtins skip
@@ -953,7 +954,7 @@ Like FS-6, this is this project's own rule: uHexen2 is given its base directory.
 - **H2-11.5** A `SOLID_BSP` entity with any angle not 0 links with a box of
   `origin` less and plus the largest of `fabs(mins[i])` and `fabs(maxs[i])` on every axis,
   before the item or edge widening (WORLD-6.2). `SV_ClipMoveToEntity` turns a `SOLID_BSP`
-  entity's move into its frame when `fabs(ent->v.angles[i]) > 1` for some axis:
+  entity's move into its frame when `fabs(ent->v.angles[0]) > 1`, or the same of angle 1 or 2:
   `AngleVectors (ent->v.angles, forward, right, up)` (H2-4.22), then each point becomes
   `DotProduct (temp, forward)`, `-DotProduct (temp, right)` and `DotProduct (temp, up)`. A
   trace that moved (`trace.fraction != 1`) turns its end and its plane's normal back with the
@@ -2826,7 +2827,7 @@ while `+showinfo` is held. H2-18.10 reads the fields it draws.
 `SCR_CheckDrawCenterString`, `UpdateInfoMessage`, `Plaque_Draw`, `Info_Plaque_Draw`,
 `I_Print`, `SB_IntermissionOverlay`, `SCR_UpdateScreen`), `engine/hexen2/cl_string.c`
 (`CL_LoadInfoStrings`, `CL_GetInfoString`), `engine/hexen2/cl_input.c` (`IN_infoPlaqueDown`,
-`IN_infoPlaqueUp`), `engine/hexen2/cl_main.c` (`CL_SetupIntermission`),
+`IN_infoPlaqueUp`), `engine/hexen2/cl_inlude.c` (`CL_SetupIntermission`),
 `engine/hexen2/cl_demo.c` (`CL_PlayDemo_f`, `CL_StopPlayback`), `engine/hexen2/cl_parse.c`
 (`CL_ParseServerMessage`'s `svc_print`), `Bottom_Plaque_Draw` and
 `engine/hexen2/menu.c` (`M_Print`), `engine/hexen2/console.c` (`Con_Print`). Hexen II lays its centre print, its plaques and its

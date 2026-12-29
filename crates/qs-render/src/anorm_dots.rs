@@ -2,7 +2,7 @@
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/anorm_dots.h, r_avertexnormal_dots
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_rmain.c, r_avertexnormal_dots
 
 //! `r_avertexnormal_dots` (REND-4.8): how brightly each of the 256 normal indices is lit, for
 //! each of 16 yaw steps of the entity.

@@ -19,6 +19,7 @@ GPL source may be ported directly. A port is done when four things exist togethe
    One `Ported from <owner>/<repo>@<40-hex commit>: <path>, <Function>[, <Function>...]` line
    per upstream file, the commit from the upstream table in `docs/porting.md`, and that
    upstream's copyright line above ours. `cargo xtask licenses` enforces it (rules H1 to H5).
+   `cargo xtask citations` checks that the file exists and defines each function.
    The item's rustdoc names id's function and says `Implements <SECTION>`.
 2. **A spec section** in `docs/spec/`, written with the C open: the source with its commit,
    numbered statements covering the edge cases and any undefined behaviour, named constants
@@ -30,6 +31,11 @@ GPL source may be ported directly. A port is done when four things exist togethe
    local run (the command, the inputs and the result) in the PR and the spec's test vectors.
 
 Rules that are easy to miss:
+
+- **Never write an upstream name, file or quotation from memory.** Run `cargo xtask citations`: it
+  fetches every pinned source and prints the folder. Find the function there with `rg`, read it, and
+  copy its name and the file it is defined in. In December 2026 fourteen names in this repository
+  were found to exist in no pinned source, though each one looked right.
 
 - Port only from an upstream and commit listed in `docs/porting.md`. A source whose license is
   compatible with GPL-3.0-or-later may always be read and ported (Justin, 2026-11-29): adding it

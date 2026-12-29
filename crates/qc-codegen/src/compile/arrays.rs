@@ -18,14 +18,16 @@ use qc_preproc::{CompilerFlags, FteFlag};
 use qc_progs::opcode::Opcode;
 use qc_progs::{CallPassing, Function, Op};
 use qc_sema::order::{Aggregate, Element, Value as Written};
-use qc_sema::{DefId, FileId, FunctionType, Location, SimpleType, StructShape, Type, VarargCount};
+use qc_sema::{CScalar, DefId, FunctionType, Location, SimpleType, StructShape, Type, VarargCount};
 use qc_types::Etype;
 use qs_bytes::latin1_encode;
 
-use super::{Abort, At, CScalar, Compiler, Lowered, Value, ValueKind, operand_index};
-use crate::Internal;
+use super::abort::{Abort, At, Lowered};
+use super::value::{Value, ValueKind};
+use super::{Compiler, operand_index};
 use crate::ops::{self, Operator};
 use crate::program::{Literal, OFS_PARM0, OFS_RETURN, ValueType, operand};
+use crate::{CompileError, Internal};
 
 /// The words of a parameter's slot.
 const PARM_WORDS: u32 = 3;
@@ -126,9 +128,9 @@ impl Compiler<'_> {
     /// FTEF-32.36: the getter of the variadic function's `__va_list`, `ArrayGet*__va_list`, an
     /// array of vectors, made the first time its `va_arg` needs it.
     pub(super) fn va_list_getter(&mut self, span: Span) -> Lowered<usize> {
-        let place = self.va_list.at(span)?;
+        let place = self.body.va_list.at(span)?;
         let def = self.program.def(place).at(span)?;
-        let scope = self.scope.at(span)?;
+        let scope = self.body.scope.at(span)?;
         let elem = ValueType::simple(Etype::Vector);
         let array = Array {
             place,
@@ -154,7 +156,7 @@ impl Compiler<'_> {
         }
         let def = self.program.def(array.place).at(span)?;
         let ValueType::Of(elem) = &array.elem else {
-            return Err(Abort::Internal(Internal::Unsupported, span));
+            return Err(Abort::new(Internal::Unsupported, span));
         };
         let float = Type::Simple(SimpleType::Float);
         let (name, ret, params) = match access {
@@ -203,7 +205,7 @@ impl Compiler<'_> {
 
     /// `QCC_PR_EmitArrayGetFunction` and `QCC_PR_EmitArraySetFunction` for each array function
     /// made, in the order they were made, after every file (FTE-13.8, FTE-13.11).
-    pub(crate) fn emit_array_functions(&mut self) -> Result<(), (Internal, FileId, Span)> {
+    pub(crate) fn emit_array_functions(&mut self) -> Result<(), CompileError> {
         for mut made in std::mem::take(&mut self.array_functions) {
             // FTE-21.9: a local array's offset is real only once its block is laid out.
             if let Some(def) = self.program.def(made.array.place) {
@@ -214,8 +216,8 @@ impl Compiler<'_> {
                 Access::Get => self.emit_getter(&made),
                 Access::Set => self.emit_setter(&made),
             };
-            if let Err(Abort::Internal(internal, at)) = emitted {
-                return Err((internal, file, at));
+            if let Err(abort) = emitted {
+                return Err(abort.in_file(file));
             }
         }
         Ok(())
@@ -363,7 +365,7 @@ impl Compiler<'_> {
         let s_name = self.program.copy_string(&latin1_encode(&name)).at(span)?;
         let s_file = self.s_files.get(&file).copied().at(span)?;
         let value_size =
-            u8::try_from(value_words).map_err(|_| Abort::Internal(Internal::TooLarge, span))?;
+            u8::try_from(value_words).map_err(|_| Abort::new(Internal::TooLarge, span))?;
         self.program.functions.push(Function {
             first_statement,
             parm_start: operand(parm_start).at(span)?,
@@ -593,7 +595,7 @@ impl Compiler<'_> {
     /// type, then `OP_CALL1` to `OP_CALL8`; on a target with `OP_CALL1H` the first two are the
     /// call's own operands and only the rest are stored (FTEF-32.19).
     fn call(&mut self, function: u32, arguments: &[u32], span: Span) -> Lowered<()> {
-        let by_operands = self.calls.operands();
+        let by_operands = self.options.calls.operands();
         for (slot, &argument) in arguments.iter().enumerate().skip(by_operands) {
             let to = u32::try_from(slot)
                 .ok()
@@ -602,7 +604,7 @@ impl Compiler<'_> {
                 .at(span)?;
             self.store_word(argument, to, Etype::Float, span)?;
         }
-        let calls = match self.calls {
+        let calls = match self.options.calls {
             CallPassing::Slots => Op::CALLS,
             CallPassing::Operands => Op::CALLS_BY_OPERANDS,
         };
@@ -653,7 +655,7 @@ impl Compiler<'_> {
     /// FTE-18.12 for a word `from`: when it is a temporary the statement before wrote, that
     /// statement writes `to` instead; true when it did.
     fn fold_word_into(&mut self, from: u32, to: u32) -> bool {
-        if !self.dialect.has_fteqcc_extensions() {
+        if !self.options.dialect.has_fteqcc_extensions() {
             return false;
         }
         // A definition's word, an immediate's among them, is never a temporary.
@@ -687,12 +689,12 @@ impl Compiler<'_> {
         let size = ty.type_words(self.index);
         let total = size.checked_mul(count.unwrap_or(1)).at(span)?;
         let mut words =
-            vec![0; usize::try_from(total).map_err(|_| Abort::Internal(Internal::TooLarge, span))?];
+            vec![0; usize::try_from(total).map_err(|_| Abort::new(Internal::TooLarge, span))?];
         match count {
             Some(count) => {
                 let items = &aggregate.elements;
                 if u32::try_from(items.len()).ok().is_none_or(|n| n > count) {
-                    return Err(Abort::Internal(Internal::Unsupported, span));
+                    return Err(Abort::new(Internal::Unsupported, span));
                 }
                 for (k, item) in (0_u32..).zip(items) {
                     let at = k.checked_mul(size).at(span)?;
@@ -715,19 +717,19 @@ impl Compiler<'_> {
         let value = match item {
             Element::Braces(aggregate) => return self.braces_words(ty, aggregate, words, at),
             Element::Value(value) => value,
-            Element::Other(span) => return Err(Abort::Internal(Internal::Unlowered, *span)),
+            Element::Other(span) => return Err(Abort::new(Internal::Unlowered, *span)),
         };
         let span = value.span;
         // A struct's value is braces.
         if let ValueType::Of(t) = ty
             && self.index.struct_shape(t).is_some()
         {
-            return Err(Abort::Internal(Internal::Unlowered, span));
+            return Err(Abort::new(Internal::Unlowered, span));
         }
         let named = self.program.named_functions();
         let value = self.value_words(ty, value)?;
         self.program.named_functions_at(named, at);
-        let start = usize::try_from(at).map_err(|_| Abort::Internal(Internal::TooLarge, span))?;
+        let start = usize::try_from(at).map_err(|_| Abort::new(Internal::TooLarge, span))?;
         let end = start.checked_add(value.len()).at(span)?;
         words.get_mut(start..end).at(span)?.copy_from_slice(&value);
         Ok(())
@@ -744,7 +746,7 @@ impl Compiler<'_> {
     ) -> Lowered<()> {
         let span = aggregate.span;
         let ValueType::Of(t) = ty else {
-            return Err(Abort::Internal(Internal::Unlowered, span));
+            return Err(Abort::new(Internal::Unlowered, span));
         };
         // FTEF-5.2: an array type's braces are its one member's elements, each at its index
         // times the element's words.
@@ -759,7 +761,7 @@ impl Compiler<'_> {
             let size = element.type_words(self.index);
             let items = &aggregate.elements;
             if u32::try_from(items.len()).ok().is_none_or(|n| n > count) {
-                return Err(Abort::Internal(Internal::Unsupported, span));
+                return Err(Abort::new(Internal::Unsupported, span));
             }
             for (k, value) in (0_u32..).zip(items) {
                 let to = k
@@ -778,7 +780,7 @@ impl Compiler<'_> {
             for (name, value) in names.iter().zip(&aggregate.elements) {
                 let member = shape.members.iter().find(|m| m.name == *name).at(span)?;
                 if member.elements.is_some() {
-                    return Err(Abort::Internal(Internal::Unsupported, span));
+                    return Err(Abort::new(Internal::Unsupported, span));
                 }
                 let to = at.checked_add(member.word).at(span)?;
                 self.item_words(&ValueType::Of(member.ty.clone()), value, words, to)?;
@@ -786,11 +788,11 @@ impl Compiler<'_> {
             return Ok(());
         }
         if aggregate.elements.len() > shape.members.len() {
-            return Err(Abort::Internal(Internal::Unsupported, span));
+            return Err(Abort::new(Internal::Unsupported, span));
         }
         for (member, value) in shape.members.iter().zip(&aggregate.elements) {
             if member.elements.is_some() {
-                return Err(Abort::Internal(Internal::Unsupported, span));
+                return Err(Abort::new(Internal::Unsupported, span));
             }
             let to = at.checked_add(member.word).at(span)?;
             self.item_words(&ValueType::Of(member.ty.clone()), value, words, to)?;
@@ -823,10 +825,10 @@ impl Compiler<'_> {
                 vec![
                     0;
                     usize::try_from(ty.type_words(self.index))
-                        .map_err(|_| Abort::Internal(Internal::TooLarge, span))?
+                        .map_err(|_| Abort::new(Internal::TooLarge, span))?
                 ]
             }
-            Some(_) => return Err(Abort::Internal(Internal::Unsupported, span)),
+            Some(_) => return Err(Abort::new(Internal::Unsupported, span)),
             None => self.constant_words(ty, expr)?,
         })
     }
@@ -848,7 +850,7 @@ impl Compiler<'_> {
             return Ok(vec![0]);
         }
         if !self.constant(place) || self.type_of(&value).etype() != ty.etype() {
-            return Err(Abort::Internal(Internal::Unsupported, span));
+            return Err(Abort::new(Internal::Unsupported, span));
         }
         let ofs = self.program.def(place).at(span)?.ofs;
         Ok((0..ty.type_words(self.index))

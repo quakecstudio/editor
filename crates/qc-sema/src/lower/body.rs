@@ -10,16 +10,16 @@ use qc_syntax::ast::{self, AstNode as _};
 use qc_syntax::c_scalar::CScalar;
 use qc_syntax::{CompilerFlags, SyntaxKind, SyntaxNode};
 
-use crate::ty::{SimpleType, Type};
-
 use super::Cx;
 use super::decl::{
-    ArrayDim, LiteralValue, Qualifier, RawAggregate, RawValue, ValueKind, array_dim,
-    declarator_type, inner_dims, lower_array_sizes, lower_initializer_uses, qualifiers_of,
-    raw_aggregate, raw_value,
+    ArrayDim, LiteralValue, Qualifier, RawAggregate, RawValue, ValueKind, declarator_type,
+    qualifiers_of,
 };
 use super::expr::{RawUse, UseKind, lower_expr};
-use super::types::{TypedefScope, typedef_diagnostics};
+use crate::lower::decl::array::{array_dim, inner_dims, lower_array_sizes};
+use crate::lower::decl::initialiser::{lower_initializer_uses, raw_aggregate, raw_value};
+use crate::lower::types::typedefs::{TypedefScope, typedef_diagnostics};
+use crate::ty::{SimpleType, Type};
 
 /// A function body's parameters, locals and the names it uses (QC-13).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -165,7 +165,7 @@ impl RawLocal {
 }
 
 /// The next-think name of a state header `[frame, next]`, if present (QC-13.6).
-pub(super) fn next_think_of(fn_body: &ast::FunctionBody) -> Option<(String, Span)> {
+pub(in crate::lower) fn next_think_of(fn_body: &ast::FunctionBody) -> Option<(String, Span)> {
     let state = fn_body.state()?;
     let token = state.next()?;
     Some((token.text_lossless(), token.span()))

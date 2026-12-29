@@ -2439,7 +2439,7 @@ impl<L: Loader> Preprocessor<L> {
     }
 
     /// Closes the chunk `chunk`, whose last token has been read (`QCC_PR_UnInclude`, and its
-    /// `c->inside--`), and reports its lexical errors outside the text a macro used in it took
+    /// `currentchunk->cnst->inside--`), and reports its lexical errors outside the text a macro used in it took
     /// as arguments, each where its first byte came from, a stored body's or a use's, and once
     /// at that place (FTEF-14.77).
     ///

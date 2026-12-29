@@ -36,7 +36,7 @@ const WORD_BYTES: u32 = 4;
 /// (`def->symbolheader != def`).
 const COMPONENTS: [&str; 3] = ["_x", "_y", "_z"];
 
-/// The words of a vector, whose components `QCC_DumpSymbols` lists under it.
+/// The words of a vector, whose components the dump passes over.
 const VECTOR_WORDS: u32 = 3;
 
 /// Where a comment line of a `.pot` starts, a line between comments, and the start of the
@@ -496,7 +496,7 @@ impl ChainDef {
                 id: def.id,
                 scope: def.scope,
                 ofs: def.ofs,
-                made_at: program.translation_places.get(&place).copied(),
+                made_at: program.translations.places.get(&place).copied(),
                 function: def.ty.function().is_some() && def.constant && def.count.is_none(),
                 string: def.ty.etype() == Etype::String,
             })
@@ -558,7 +558,7 @@ impl<'a> Places<'a> {
         if definition.name != def.name {
             return None;
         }
-        // A parameter is made where `QCC_PR_ParseFunctionBody` reads its function's body.
+        // A parameter is made where `QCC_PR_ParseImmediateStatements` reads its function's body.
         if definition.kind == DefKind::Param
             && let Some(body) = definition.owner.and_then(|f| self.index.body_start(f))
         {

@@ -9,16 +9,19 @@
 //! the 8- and 16-bit integers' bits, and a struct's or union's members placed bit by bit with
 //! their alignment, bitfields packed.
 
+use crate::resolve::resolver::Resolver;
 use qc_progs::Op;
 use qc_syntax::c_scalar::CScalar;
 
 use crate::check::etype::Etype;
-use crate::lower::LiteralValue;
-use crate::lower::{ArrayDim, StructMember, StructOrigin};
-use crate::resolve::{
-    InitialValue, MAX_CLASS_DEPTH, MemberShape, RecordShape, Resolver, Scalar, ShapeKind,
-    StructShape,
-};
+use crate::lower::{ArrayDim, LiteralValue, StructMember, StructOrigin};
+use crate::resolve::InitialValue;
+use crate::resolve::MAX_CLASS_DEPTH;
+use crate::resolve::MemberShape;
+use crate::resolve::RecordShape;
+use crate::resolve::Scalar;
+use crate::resolve::ShapeKind;
+use crate::resolve::StructShape;
 use crate::symbol::DefId;
 use crate::tree::Context;
 use crate::ty::Type;
@@ -130,7 +133,7 @@ impl Resolver<'_> {
             return None;
         };
         let key = self.type_key(self.struct_type_name(name)?);
-        let def = self.struct_defs.get(&key)?;
+        let def = self.types.struct_defs.get(&key)?;
         if !def.defined {
             return None;
         }
@@ -225,7 +228,7 @@ impl Resolver<'_> {
     pub(in crate::resolve) fn record_shapes(&mut self) {
         let mut pending = Vec::new();
         for (i, def) in self.index.defs.iter().enumerate() {
-            match self.facts.get(i).and_then(|f| f.array) {
+            match self.defs.facts.get(i).and_then(|f| f.array) {
                 Some(ArrayDim::Sized(count)) => {
                     self.index.arrays.insert(DefId::new(i), count);
                     // FTEF-31.15: `def->arraylengthprefix = !rootsymbol && !def->localscope &&
@@ -246,10 +249,10 @@ impl Resolver<'_> {
                 }
                 None => {}
             }
-            if self.facts.get(i).is_some_and(|f| f.constant) {
+            if self.defs.facts.get(i).is_some_and(|f| f.constant) {
                 self.index.constants.insert(DefId::new(i));
             }
-            if self.facts.get(i).is_some_and(|f| f.saved) {
+            if self.defs.facts.get(i).is_some_and(|f| f.saved) {
                 self.index.saved.insert(DefId::new(i));
             }
             pending.push(def.ty.clone());
@@ -259,12 +262,12 @@ impl Resolver<'_> {
                 pending.push(target.as_ref().clone());
             }
         }
-        for (id, constant) in &self.integer_items {
+        for (id, constant) in &self.enums.integer_items {
             if let Some(value) = constant.initial_value() {
                 self.index.initial_values.entry(*id).or_insert(value);
             }
         }
-        for (id, literal) in &self.literals {
+        for (id, literal) in &self.defs.literals {
             if let LiteralValue::Float(bits) = literal {
                 self.index
                     .initial_values
@@ -276,7 +279,7 @@ impl Resolver<'_> {
         let mut written = named.clone();
         // FTEF-10.7: an accessor member's type, the type its setter stores and its index's,
         // which a compiler makes a value of to call its functions.
-        written.extend(self.accessors.values().flat_map(|facts| {
+        written.extend(self.types.accessors.values().flat_map(|facts| {
             [facts.ty.clone(), facts.set_ty.clone()]
                 .into_iter()
                 .chain(facts.indexer.clone())
@@ -358,7 +361,7 @@ impl Resolver<'_> {
     }
 
     /// Keeps the type the named type `ty` stands for, a typedef's or an enum's base, for
-    /// [`ModuleIndex::alias`].
+    /// [`ModuleIndex::alias`](crate::ModuleIndex::alias).
     fn record_alias(&mut self, ty: &Type) {
         // FTEF-19.92: a field of a typedef of a basic or a function type is a field of that
         // type, as FTEQCC's field type holds the type the typedef names; the typedef the field
@@ -378,8 +381,8 @@ impl Resolver<'_> {
             return;
         };
         let base = match (
-            self.named(&self.strict_enums, name),
-            self.named(&self.enum_types, name),
+            self.named(&self.enums.strict, name),
+            self.named(&self.enums.types, name),
         ) {
             (Some(base), _) | (None, Some(base)) => base.clone(),
             (None, None) => self.resolved(ty),
@@ -433,7 +436,7 @@ impl Resolver<'_> {
         let narrow = resolved.is_narrow_integer();
         // A class itself, not a pointer to one, which `type_name` would look through.
         let class = matches!(&resolved, Type::Named(name)
-            if self.named(&self.class_names, name).is_some());
+            if self.named(&self.classes.names, name).is_some());
         let number = if self.is_accessor_type(ty) {
             Etype::ACCESSOR_NUMBER
         } else if narrow {
@@ -471,6 +474,7 @@ impl Resolver<'_> {
             return None;
         };
         let def = self
+            .types
             .struct_defs
             .get(&self.type_key(self.struct_type_name(&name)?))?;
         let parent = match &def.parent {
@@ -493,6 +497,7 @@ impl Resolver<'_> {
             return None;
         };
         let def = self
+            .types
             .struct_defs
             .get(&self.type_key(self.struct_type_name(name)?))?;
         let layout = self.layout(&resolved)?;

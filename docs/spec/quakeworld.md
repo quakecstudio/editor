@@ -1153,7 +1153,7 @@ the rate choke lets a packet go (QW-12.4), and so in which frame a datagram take
 
   Its flags also mark a player dead, `if (ent->v.health <= 0) pflags |= PF_DEAD;`, and gibbed, `if
   (ent->v.mins[2] != -24) pflags |= PF_GIB;`, which add no bytes. Each nail is six bytes,
-  `(int)(ent->v.origin[i]+4096)>>1` for each of x, y and z in twelve bits, the pitch in sixteenths
+  `(int)(ent->v.origin[0]+4096)>>1`, and the same of y and z, each in twelve bits, the pitch in sixteenths
   of a turn in four and the yaw in 256ths in eight.
 - **QW-13.15** `SV_FullClientUpdate` writes `svc_updatefrags`, the slot and `old_frags`;
   `svc_updateping` and `SV_CalcPing`; `svc_updatepl` and `lossage`; `svc_updateentertime` and

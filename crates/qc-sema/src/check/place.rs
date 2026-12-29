@@ -12,7 +12,7 @@
 //! of a reference agree on where it is (FTEF-31.48, FTEF-31.32).
 
 use crate::check::constant::Constant;
-use crate::check::reference::narrow_bits;
+use crate::check::reference::narrow::narrow_bits;
 use crate::check::{MemberStart, Reference, Sym, Value};
 use crate::symbol::DefId;
 

@@ -105,8 +105,8 @@ enum GlowKind {
     Missile,
 }
 
-/// The test `Mod_SetAliasModelExtraFlags` puts a model's name to: "`!q_strncasecmp
-/// (mod->name, name, count)`", and for one "`&& strlen(mod->name) == length`".
+/// The test `Mod_SetAliasModelExtraFlags` puts a model's name to: `q_strncasecmp`
+/// with so many characters, and for one the name's length too, "`strlen(mod->name) == 12`".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct GlowName {
     name: &'static str,

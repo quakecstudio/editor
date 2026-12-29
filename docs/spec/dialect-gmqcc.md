@@ -300,8 +300,8 @@ defines `QCC_SUPPORT_ACCUMULATE`, `QCC_SUPPORT_ERASEABLE` and `QCC_SUPPORT_ALIAS
   `CONSTRUCTOR(DamageText, ...)` gives `return = this;` in one body and the constructor's
   statements in an accumulated one.
 - **GMQ-16.6** An alias is no definition of its own: `parse_variable` adds it to no global table
-  (`if (!(var->m_flags & AST_FLAG_ALIAS)) { parser_addglobal(...) } else { ast_expression *find =
-  parser_find_global(parser, var->m_desc); ... util_htset(parser->aliases, var->m_name.c_str(),
+  (`if (!(var->m_flags & AST_FLAG_ALIAS)) { parser_addglobal(parser, var->m_name, var); ... }
+  else { ast_expression *find = parser_find_global(parser, var->m_desc); ... util_htset(parser->aliases, var->m_name.c_str(),
   find);`), and `parser_find_global` reads `parser->aliases` before the globals, so a use of its
   name is a use of the target. A `vector` alias's components are the other names of the
   target's (`/* generate aliases for vector components */` `util_htset(parser->aliases,
@@ -621,8 +621,8 @@ _scores[MAX_SCORE];`, `#define scores(this) _scores[(this).m_id]`), used as
 - **GMQ-25.3** Any other `a ** b` is a call of `pow` with `a` and `b`: `ast_call::make(...,
   parser->m_intrin.func("pow"))` with the two operands as its arguments. `func_self` takes the
   program's global `pow` when it is a function that a builtin number initialises (`if ((find =
-  parser_find_global(parser, name)) && ... m_vtype == TYPE_FUNCTION) for (auto &it :
-  m_parser->functions) if (... it->m_name == ... && it->m_builtin < 0) return find;`, where
+  parser_find_global(m_parser, name)) && ((ast_value*)find)->m_vtype == TYPE_FUNCTION)
+  for (auto &it : m_parser->functions) if (... && it->m_builtin < 0) return find;`, where
   `#N` sets `func->m_builtin = -builtin_num-1`); a `pow` with a body of its own is not taken.
   Otherwise it takes GMQCC's own `pow`, the intrinsic whose alias is `pow` (`func_try(offsetof(
   intrin_func_t, alias), name)`, the table's `{&intrin::pow_, "__builtin_pow", "pow", 2}`).
@@ -987,7 +987,7 @@ first, with `-std=gmqcc` and the options it names.
   `includes`, `flags`, `warnings` and `optimizations` (so of `[errors]` with a name it does not
   have), or "invalid_variable `NAME` in section: `SECTION`". A file with neither prints nothing.
 - **GMQ-35.4** Under `[includes]`, a line names a file, read as the first is, its settings in their
-  place; `FILE` is then the last file opened, and `TEXT` "failed to open file `NAME' for inclusion"
+  place; `FILE` is then the last file opened, and `TEXT` "failed to open file \`NAME' for inclusion"
   of one that is not. The included file is read with the include's text as its error handle
   (`opts_ini_parse(file, &opts_ini_load, &error, parse_file)`). So the include's text is the
   included file's last setting's. The "expected something" appended after it shows only when the

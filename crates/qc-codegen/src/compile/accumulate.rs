@@ -12,10 +12,11 @@ use qc_progs::Function;
 use qc_sema::order::{self, Declarator};
 use qc_sema::{DefId, FileId};
 
-use super::{
-    Abort, At, Compiler, FunctionInit, Internal, Lowered, Recovery, Written, operand_index,
-};
-use crate::lower::{Body, Part, RetLocal};
+use super::abort::{At, Lowered};
+use super::function::{FunctionInit, Written};
+use super::{Compiler, operand_index};
+use crate::lower::{Body, Part, Recovery, RetLocal};
+use crate::{CompileError, Internal};
 
 /// A function `accumulate` marks: its record, made at its first body, and its bodies.
 pub(super) struct Accumulated<'a> {
@@ -77,7 +78,7 @@ impl<'a> Compiler<'a> {
 
     /// Writes each function `accumulate` marks, its bodies one after another, into the record
     /// its first body made.
-    pub(crate) fn accumulated_functions(&mut self) -> Result<(), (Internal, FileId, Span)> {
+    pub(crate) fn accumulated_functions(&mut self) -> Result<(), CompileError> {
         for at in 0..self.accumulated.len() {
             let Some(function) = self.accumulated.get(at) else {
                 continue;
@@ -87,7 +88,7 @@ impl<'a> Compiler<'a> {
                 continue;
             };
             self.enter_file(first.file);
-            self.scope = None;
+            self.body.scope = None;
             let written = Written {
                 wrap: false,
                 nested: false,
@@ -98,8 +99,8 @@ impl<'a> Compiler<'a> {
                 (def, place),
                 FunctionInit::Accumulated(at),
             );
-            if let Err(Abort::Internal(internal, span)) = result {
-                return Err((internal, self.file, span));
+            if let Err(abort) = result {
+                return Err(abort.in_file(self.file));
             }
         }
         Ok(())
@@ -118,7 +119,7 @@ impl<'a> Compiler<'a> {
             let named = part.name.span;
             self.enter_file(part.file);
             let start = part.body.span.start;
-            self.body_start = Some(start);
+            self.body.start = Some(start);
             self.set_line(named);
             if number == 0 {
                 self.parameters(part.declarator, named)?;
@@ -134,7 +135,7 @@ impl<'a> Compiler<'a> {
                 self.write_part(part.body, named, (Part::of(number, parts.len()), ret_local))?;
         }
         self.enter_file(first.file);
-        self.body_start = Some(first_start);
+        self.body.start = Some(first_start);
         Ok(())
     }
 
@@ -148,11 +149,10 @@ impl<'a> Compiler<'a> {
         part: (Part, RetLocal),
     ) -> Lowered<RetLocal> {
         // Every body is written from its lowering; a function with no typed body has none.
-        let typed = self
-            .typed_body()
-            .ok_or(Abort::Internal(Internal::Unwritable, span))?;
+        let typed = self.typed_body().ok_or(Internal::Unwritable).at(span)?;
         let function = self.lowered_function(part).at(span)?;
-        let lowered = Body::lowered(typed, self.dialect, &function, Recovery::Refuse).at(span)?;
+        let lowered =
+            Body::lowered(typed, self.options.dialect, &function, Recovery::Refuse).at(span)?;
         self.write_body(&lowered, Some(body), span)?;
         // FTEF-15.5: the `ret*` local a part before returned stays the function's to return at
         // its end, though this part does not name it.

@@ -6,16 +6,17 @@
 //! reaches, and the end of a function that returns a value reached with none. It generates the
 //! functions in the order the program defines them and stops at the first that fails.
 
+use crate::resolve::resolver::Resolver;
 use std::collections::HashMap;
 
 use qc_diag::{Code, Span};
 use qc_preproc::{DeadCodeFolding, GmqccCodegen, GmqccReport, LogicJumps};
 use qc_syntax::ast::BinaryOp;
 
-use super::{MAX_TYPEDEF_DEPTH, Resolver};
 use crate::cast::ConstType;
 use crate::check::TypedBody;
 use crate::intrinsic::Intrinsic;
+use crate::resolve::types::MAX_TYPEDEF_DEPTH;
 use crate::symbol::{DefId, FileId, Location};
 use crate::tree::{Expr, IfTest, Kind, Node, NodeId, Outcome, Stmt, Tree};
 use crate::ty::{SimpleType, Type};
@@ -549,7 +550,7 @@ impl Resolver<'_> {
         if !self.profile.gmqcc() {
             return;
         }
-        let options = self.gmqcc;
+        let options = self.gmqcc.codegen;
         let erred = self.index.diagnostics.iter().any(|d| {
             d.diagnostic.is_error()
                 && !(d.diagnostic.code == Code::E0386
@@ -558,7 +559,7 @@ impl Resolver<'_> {
         if erred {
             return;
         }
-        let generation = std::mem::take(&mut self.generation);
+        let generation = std::mem::take(&mut self.gmqcc.generated);
         let mut files: HashMap<DefId, Vec<FileId>> = HashMap::new();
         for generated in &generation {
             if let Generated::Body(def, file) = *generated {
@@ -633,11 +634,11 @@ impl Resolver<'_> {
             .zip(files)
             .map(|(tree, &file)| (file, tree))
             .collect();
-        let findings = Blocks::generate(&bodies, self.gmqcc, returns);
+        let findings = Blocks::generate(&bodies, self.gmqcc.codegen, returns);
         for finding in findings {
             let (report, codes, at, message) = match finding {
                 Finding::Unreachable(file, span) => (
-                    self.gmqcc.unreachable_code,
+                    self.gmqcc.codegen.unreachable_code,
                     (Code::E0387, Code::W0326),
                     match reported {
                         Reported::Own => self.at(file, span),
@@ -646,7 +647,7 @@ impl Resolver<'_> {
                     "unreachable statement".to_owned(),
                 ),
                 Finding::EndReached(label) => (
-                    self.gmqcc.missing_return_values,
+                    self.gmqcc.codegen.missing_return_values,
                     (Code::E0385, Code::W0324),
                     location,
                     format!("control reaches end of non-void function (`{name}`) via {label}"),

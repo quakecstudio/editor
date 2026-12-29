@@ -7,12 +7,13 @@
 //! Reporting a diagnostic under the warning settings in force where it is found
 //! (FTEF-19.22), at a location mapped back to its source (QC-9.7).
 
+use crate::resolve::resolver::Resolver;
 use qc_diag::{Code, Span};
 use qc_syntax::Keywords;
 
 use crate::expand::settings_at;
+use crate::resolve::FileDiagnostic;
 use crate::resolve::FileSource;
-use crate::resolve::{FileDiagnostic, Resolver};
 use crate::symbol::{FileId, Location};
 
 impl<'a> Resolver<'a> {
@@ -28,7 +29,7 @@ impl<'a> Resolver<'a> {
     /// Reports `code` at `location`, as the warning settings in force have it (FTEF-19.22): a
     /// warning they ignore is not reported, and one they make an error is `E0125`.
     pub(in crate::resolve) fn report(&mut self, code: Code, location: Location, message: String) {
-        let code = match self.settings {
+        let code = match self.reading.settings {
             Some(settings) if self.profile.fteqcc_diagnostics() => {
                 match settings.reported_code(code) {
                     Some(code) => code,
@@ -43,17 +44,17 @@ impl<'a> Resolver<'a> {
     }
 
     /// FTEF-19.22: takes the warning settings in force at `at` in the compiled file
-    /// `self.unit`, as FTEQCC's `qccwarningaction` stands when it reads there.
+    /// `self.reading.unit`, as FTEQCC's `qccwarningaction` stands when it reads there.
     pub(in crate::resolve) fn settle(&mut self, at: usize) {
-        if let Some(source) = self.source(self.unit) {
-            self.settings = settings_at(source.warnings, at).or(self.settings);
+        if let Some(source) = self.source(self.reading.unit) {
+            self.reading.settings = settings_at(source.warnings, at).or(self.reading.settings);
             // FTEF-20.17: and the keywords the parser read there.
-            self.keywords = Keywords::at(source.keywords, at);
+            self.reading.keywords = Keywords::at(source.keywords, at);
         }
     }
 
     /// What was read with the compiled file `file`, when the files were preprocessed.
     pub(in crate::resolve) fn source(&self, file: FileId) -> Option<FileSource<'a>> {
-        self.sources.get(file.index()).copied()
+        self.inputs.sources.get(file.index()).copied()
     }
 }

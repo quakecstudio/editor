@@ -12,6 +12,8 @@
 //!   crate table is the one `layers.toml` renders; `layers --write` writes it.
 //! - `licenses`: checks the SPDX header of every file and the ported-file
 //!   header rule in `docs/porting.md`.
+//! - `citations`: fetches the upstream sources `docs/porting.md` pins and checks
+//!   that every file, function and line of C the repository cites is in them.
 //! - `attribution`: checks every asset file is listed in `ATTRIBUTION.md`.
 //! - `notices`: writes the third-party notices a release package carries
 //!   (`--out`), or checks every crate the binaries link states a license.
@@ -84,6 +86,7 @@ mod attribution;
 mod bench;
 mod bridge_client;
 mod ci;
+mod citations;
 mod codegen_corpus;
 mod commands;
 mod compatibility;
@@ -214,6 +217,8 @@ enum Task {
     LexCorpus(lex_corpus::Args),
     /// SPDX lines and ported-file headers.
     Licenses,
+    /// Every upstream file, function and line of C cited is in the pinned source.
+    Citations,
     /// Write the third-party notices a release package carries, or check every linked crate
     /// states a license.
     Notices(notices::Args),
@@ -332,6 +337,7 @@ fn run(root: &Path, task: &Task, ci_steps: &[ci::Step]) -> bool {
             };
         }
         Task::Licenses => return print_outcome("licenses", licenses::run(root)),
+        Task::Citations => return print_outcome("citations", citations::run(root)),
     };
     match result {
         Ok(passed) => passed,
@@ -352,6 +358,7 @@ pub(crate) fn in_process_check(command: &str) -> Option<Check> {
         "conventions" => Some(conventions::check),
         "layers" => Some(layers::check),
         "licenses" => Some(licenses::run),
+        "citations" => Some(citations::run),
         "attribution" => Some(attribution::run),
         "notices" => Some(notices::check),
         "contrast" => Some(contrast::check),
@@ -451,6 +458,7 @@ mod tests {
             "conventions",
             "layers",
             "licenses",
+            "citations",
             "commands",
             "engines",
             "bench",

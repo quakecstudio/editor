@@ -94,7 +94,7 @@ on the profile; they come from `expand`'s tables at the offset being read
   `resolve` maps to what it names.
 - **`Definition`, `DefId`, `Reference`** (`symbol.rs`): one entry of the definition list
   (QC-12.2) and one use bound to it.
-- **`Facts`** (`resolve/facts.rs`): what FTEQCC keeps in its `def_t` beyond the definition:
+- **`Facts`** (`resolve/resolver.rs`): what FTEQCC keeps in its `def_t` beyond the definition:
   constness, array size, parameters, `static`, `shared`, `noref`, scope ends.
 - **`TypeTable`** (`resolve/types/`): the typedefs, structs and unions, classes, enums and
   accessors the module declares, with their members, as `QCC_PR_ParseType` and its callers
@@ -123,28 +123,30 @@ thresholds in `clippy.toml`).
 | `ty.rs`, `symbol.rs`, `nav.rs` | types, definitions and references, navigation queries | |
 | `cast.rs` | the conversions and casts between kinds | `QCC_TryEvaluateCast`, `QCC_SupplyConversion` |
 | `lower/mod.rs` | `FileDecls`, `lower_file` and the lowering context `Cx` | |
-| `lower/decl.rs` | declarations, declarators, qualifiers, initialiser values | `QCC_PR_ParseDefs` (syntax side); `PR_ParseDefs` |
-| `lower/types.rs` | struct, union, class, enum, typedef and accessor declarations | `QCC_PR_ParseType`, `QCC_PR_ParseStruct`, `QCC_PR_ParseEnum` |
+| `lower/decl.rs`, `lower/decl/` | declarations, declarators, qualifiers, initialiser values | `QCC_PR_ParseDefs` (syntax side); `PR_ParseDefs` |
+| `lower/types.rs`, `lower/types/` | struct, union, class, enum, typedef and accessor declarations | `QCC_PR_ParseType`, `QCC_PR_ParseStruct`, `QCC_PR_ParseEnum` |
 | `lower/body.rs` | function bodies, statements and locals | `QCC_PR_ParseStatement` (syntax side) |
 | `lower/expr.rs` | the names an expression uses | `QCC_PR_ParseValue` (syntax side) |
-| `resolve/mod.rs` | `resolve_module`, the passes (autoprototyping) and `ModuleIndex` | `QCC_main`, `QCC_PR_FinishCompilation` |
+| `resolve/mod.rs`, `resolve/resolver.rs` | `resolve_module`; the resolver's state and one pass over the files | `QCC_PR_ParseDefs`; `PR_ParseDefs` |
+| `resolve/sources.rs` | what a module is resolved from, and its one or two passes (autoprototyping) | `QCC_main` |
+| `resolve/index.rs`, `resolve/shape.rs` | `ModuleIndex`, and the shapes of types the code generator reads | |
 | `resolve/profile.rs` | `Profile` and its named dialect rules | |
 | `resolve/report.rs` | reporting under the warning settings in force | `QCC_PR_Warning`, `QCC_PR_ParseWarning` |
 | `resolve/scope.rs` | the scopes and lookup of names | `QCC_PR_GetDef` (lookup); `PR_GetDef` |
-| `resolve/global.rs` | declaring globals and redeclaration | `QCC_PR_GetDef` (declare), `typecmp`; `PR_GetDef` |
+| `resolve/global.rs`, `resolve/global/` | declaring globals; their redeclaration, qualifiers and initialisers, and the functions left undefined | `QCC_PR_GetDef` (declare), `typecmp`, `QCC_PR_FinishCompilation`; `PR_GetDef` |
 | `resolve/init.rs` | initialisers and constant values | `QCC_PR_ParseInitializerType`; `PR_ParseImmediate` |
 | `resolve/types/` | typedefs, enums, structs and unions, classes, accessors | `QCC_PR_ParseType` and its callers |
-| `resolve/body.rs` | parameters, locals, aliases, state headers and the uses of a body | `QCC_PR_ParseFunctionBody`, `QCC_PR_ParseState` |
+| `resolve/body.rs`, `resolve/body/` | parameters, locals, aliases, state headers and the uses of a body | `QCC_PR_ParseImmediateStatements`, `QCC_PR_ParseState` |
 | `check/mod.rs` | `TypedBody`, the `Env` the resolver gives the checks, checking one function or a global's initialiser | `QCC_PR_ParseImmediateStatements` |
 | `check/expr.rs` | the checker, terms and binary operators: the type of each expression | `QCC_PR_RefTerm`, `QCC_PR_RefExpression` |
 | `check/convert.rs`, `check/opcodes.rs` | the opcode table and the choice of an operator's opcode | `pr_opcodes`, `QCC_PR_ChooseOpcode`, `QCC_canConv` |
 | `check/fold.rs`, `check/constant.rs` | constant values and their folding | `QCC_SRef_EvalConst`, `QCC_PR_StatementFlags` (folding) |
-| `check/emulate.rs`, `check/pointer.rs`, `check/compare.rs` | the model of FTEQCC's temporaries and last statement, and the emission diagnostics it decides: opcodes the target lacks, pointer arithmetic, the comparison warnings, statements at global scope | `QCC_PR_StatementFlags` |
+| `check/emulate.rs`, `check/emulate/`, `check/pointer.rs`, `check/compare.rs` | the model of FTEQCC's temporaries and last statement, and the emission diagnostics it decides: opcodes the target lacks, pointer arithmetic, the comparison warnings, statements at global scope | `QCC_PR_StatementFlags` |
 | `check/term.rs`, `check/truth.rs` | prefix operators, casts, vectors, `sizeof`, truth tests and `?:` | `QCC_PR_RefTerm`, `QCC_PR_GenerateLogicalNot`, `QCC_Generate_OP_IFNOT` |
-| `check/reference.rs` | indexing, reads, addresses and stores to references | `QCC_PR_ParseRefArrayPointer`, `QCC_RefToDef`, `QCC_StoreSRefToRef` |
-| `check/assign.rs` | assignments and compound assignments | `QCC_PR_RefExpression` (assignment), `QCC_StoreSRefToRef` |
+| `check/reference.rs`, `check/reference/` | indexing, reads, addresses and stores to references | `QCC_PR_ParseRefArrayPointer`, `QCC_RefToDef`, `QCC_StoreSRefToRef` |
+| `check/assign.rs`, `check/assign/` | assignments and compound assignments | `QCC_PR_RefExpression` (assignment), `QCC_StoreSRefToRef` |
 | `check/member.rs`, `check/accessor.rs` | member access on entities, structs, classes, vectors and pointers; accessor members | `QCC_PR_ParseField`, `QCC_PR_BuildAccessorRef` |
-| `check/call.rs`, `check/format.rs` | calls, arguments and intrinsics; the builtins whose arguments are checked | `QCC_PR_ParseFunctionCall`, `QCC_PR_GenerateFunctionCallRef`, `QCC_VerifyFormatString` |
+| `check/call.rs`, `check/call/`, `check/format.rs` | calls, arguments and intrinsics; the builtins whose arguments are checked | `QCC_PR_ParseFunctionCall`, `QCC_PR_GenerateFunctionCallRef`, `QCC_VerifyFormatString` |
 | `check/statement.rs`, `check/flow.rs` | statements, and the layout of their jumps for missing returns and unreachable code | `QCC_PR_ParseStatement`, `QCC_CheckForDeadAndMissingReturns` |
 | `check/vanilla.rs` | id's `qcc`'s checks under the vanilla profile | `PR_Expression`, `PR_Term`, `PR_ParseFunctionCall` |
 | `resolve/types/layout.rs` | struct and union layout, `sizeof` | `QCC_PR_ParseStruct` |

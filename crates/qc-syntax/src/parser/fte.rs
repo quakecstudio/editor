@@ -1130,7 +1130,7 @@ impl Parser<'_> {
             self.error(Code::E0203, message);
             return;
         }
-        // FTEF-10.10: `get` and `set` are among the qualifiers `QCC_PR_ParseClass` reads in any
+        // FTEF-10.10: `get` and `set` are among the qualifiers `QCC_PR_ParseEntClass` reads in any
         // order, and either makes the member an accessor's.
         let get_set =
             |n| self.checks(n, Enabled::Always, "get") || self.checks(n, Enabled::Always, "set");

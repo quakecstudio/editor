@@ -57,7 +57,7 @@ const IT_INVISIBILITY: i32 = 524_288;
 const IT_INVULNERABILITY: i32 = 1_048_576;
 const IT_QUAD: i32 = 4_194_304;
 
-/// Rogue's item bits, `quakedef.h`'s `RIT_` (HUD-5).
+/// Rogue's item bits, `quakedef.h`'s `RIT_*` (HUD-5).
 const RIT_SHELLS: i32 = 128;
 const RIT_NAILS: i32 = 256;
 const RIT_ROCKETS: i32 = 512;
@@ -491,7 +491,7 @@ pub enum LmpX {
     At(i32),
     /// Centred on the canvas, `(vid.width - pic->width)/2`.
     Centred,
-    /// Centred on this x, `x - pic->width/2` (QW-16.6).
+    /// Centred on this x, `160-pic->width/2` for 160 (QW-16.6).
     Around(i32),
 }
 

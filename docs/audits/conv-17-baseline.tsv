@@ -3,8 +3,18 @@
 # line when its item is fixed (P5-19) and never adds one. A line added by hand is a
 # reviewed exception, such as listed code moved or renamed; say why in a comment above it.
 # moved unchanged: L-105 made field_ui a method, Theme::field_ui
-bool-argument	apps/desktop/src/palette.rs	Theme::field_ui
 # moved unchanged: L-105 made modifiers a method, ModuleData::modifiers
+# moved unchanged: L-105 made field_ui a method, Theme::field_ui
+# moved unchanged: L-105 made row a method, Theme::row
+# moved unchanged: L-105 made default_text a method, Type::default_text
+# moved unchanged: L-105 made default_text a method, Type::default_text
+# moved unchanged: L-105 made default_text a method, Type::default_text
+# moved unchanged: L-105 made skin_images a method, Palette::skin_images
+# moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
+# moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
+# moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
+# moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
+bool-argument	apps/desktop/src/palette.rs	Theme::field_ui
 bool-argument	crates/qc-ide/src/highlight.rs	ModuleData::modifiers
 bool-argument	crates/qc-ide/src/navigation.rs	AnalysisHost::references
 bool-argument	crates/qc-lexer/src/flags.rs	LexFlags::with
@@ -49,12 +59,10 @@ bool-argument	crates/qc-sema/src/db.rs	Db::set_autoproto
 bool-argument	crates/qc-sema/src/expand.rs	ProtoPlan::new
 bool-argument	crates/qc-sema/src/expand.rs	preprocess
 bool-argument	crates/qc-sema/src/nav.rs	ModuleIndex::references
-bool-argument	crates/qc-sema/src/resolve/body.rs	Resolver::declare_alias_def
-bool-argument	crates/qc-sema/src/resolve/global.rs	Resolver::check_array
-bool-argument	crates/qc-sema/src/resolve/global.rs	Resolver::constness
+bool-argument	crates/qc-sema/src/resolve/body/aliases.rs	Resolver::declare_alias_def
+bool-argument	crates/qc-sema/src/resolve/global/redeclaration.rs	Resolver::check_array
+bool-argument	crates/qc-sema/src/resolve/global/qualifiers.rs	Resolver::constness
 bool-argument	crates/qc-sema/src/resolve/init.rs	Resolver::warn_constness_change
-bool-argument	crates/qc-sema/src/resolve/mod.rs	Init::of
-bool-argument	crates/qc-sema/src/resolve/mod.rs	Resolver::pass
 bool-argument	crates/qc-sema/src/resolve/scope.rs	Resolver::resolve_value
 bool-argument	crates/qc-sema/src/resolve/types/classes.rs	Resolver::add_member
 bool-argument	crates/qc-syntax/src/c_scalar.rs	CWords::made
@@ -94,12 +102,12 @@ free-fn-on-type	crates/qc-preproc/src/fte_macro.rs	read_define
 free-fn-on-type	crates/qc-progs/src/write.rs	encode_tables
 free-fn-on-type	crates/qc-progs/src/write.rs	write
 free-fn-on-type	crates/qc-sema/src/cast.rs	pointees_agree
-free-fn-on-type	crates/qc-sema/src/check/emulate.rs	conversion_opcodes
+free-fn-on-type	crates/qc-sema/src/check/emulate/table.rs	conversion_opcodes
 free-fn-on-type	crates/qc-sema/src/check/fold.rs	lanes
 free-fn-on-type	crates/qc-sema/src/check/fold.rs	lanes_f
 free-fn-on-type	crates/qc-sema/src/check/fold.rs	round
 free-fn-on-type	crates/qc-sema/src/check/mod.rs	converts
-free-fn-on-type	crates/qc-sema/src/check/reference.rs	narrow_bits
+free-fn-on-type	crates/qc-sema/src/check/reference/narrow.rs	narrow_bits
 free-fn-on-type	crates/qc-sema/src/check/reference.rs	word_type
 free-fn-on-type	crates/qc-sema/src/check/term.rs	signed_arithmetic
 free-fn-on-type	crates/qc-sema/src/check/truth.rs	is_truth
@@ -234,9 +242,7 @@ magic-number	apps/desktop/src/main.rs	main:600.0
 magic-number	apps/desktop/src/main.rs	main:900.0
 magic-number	apps/desktop/src/main.rs	main:960.0
 magic-number	apps/desktop/src/palette.rs	Palette::list_ui:200.0
-# moved unchanged: L-105 made field_ui a method, Theme::field_ui
 magic-number	apps/desktop/src/palette.rs	Theme::field_ui:32.0
-# moved unchanged: L-105 made row a method, Theme::row
 magic-number	apps/desktop/src/palette.rs	Theme::row:48.0
 magic-number	apps/desktop/src/theme.rs	parse_color:16
 magic-number	apps/desktop/src/theme.rs	parse_color:6
@@ -276,7 +282,6 @@ magic-number	crates/qc-builtins/src/engine_state.rs	EngineState::model_bounds_fo
 magic-number	crates/qc-builtins/src/engine_state.rs	EngineState::model_bounds_for:3
 magic-number	crates/qc-builtins/src/engine_state.rs	Rng::next_rand:16
 magic-number	crates/qc-builtins/src/engine_state.rs	Rng::next_rand:32767
-magic-number	crates/qc-codegen/src/compile.rs	Compiler::function:8
 magic-number	crates/qc-codegen/src/compile/arrays.rs	Compiler::emit_getter:3
 magic-number	crates/qc-codegen/src/compile/arrays.rs	Compiler::emit_setter:3
 magic-number	crates/qc-codegen/src/compile/arrays.rs	Compiler::ladder:4
@@ -285,7 +290,6 @@ magic-number	crates/qc-codegen/src/compile/arrays.rs	Compiler::set_ladder:4
 magic-number	crates/qc-codegen/src/precache.rs	Precaches::record:13
 magic-number	crates/qc-codegen/src/precache.rs	Precaches::record:14
 magic-number	crates/qc-codegen/src/program.rs	Program::emit_result:3
-magic-number	crates/qc-codegen/src/program.rs	ValueType::words:3
 magic-number	crates/qc-codegen/src/write.rs	progs:3
 magic-number	crates/qc-codegen/src/write.rs	wrap_short_operands:32768
 magic-number	crates/qc-edict/src/layout.rs	EdictLayout::new:4
@@ -504,11 +508,11 @@ magic-number	crates/qc-sema/src/cast.rs	Literal::of_fteqcc_number:8
 magic-number	crates/qc-sema/src/cast.rs	assumed_int:2147483647
 magic-number	crates/qc-sema/src/cast.rs	assumed_int:4294967295
 magic-number	crates/qc-sema/src/cast.rs	assumed_int:9223372036854775807
-magic-number	crates/qc-sema/src/check/assign.rs	Checker::convert_to:3
-magic-number	crates/qc-sema/src/check/assign.rs	Checker::local_declarator:8
+magic-number	crates/qc-sema/src/check/assign/conversion.rs	Checker::convert_to:3
+magic-number	crates/qc-sema/src/check/assign/local.rs	Checker::local_declarator:8
 magic-number	crates/qc-sema/src/check/call.rs	Checker::generate_call:3
-magic-number	crates/qc-sema/src/check/call.rs	Checker::intrinsic_value:3
-magic-number	crates/qc-sema/src/check/call.rs	Checker::intrinsic_value:4
+magic-number	crates/qc-sema/src/check/call/intrinsic.rs	Checker::intrinsic_value:3
+magic-number	crates/qc-sema/src/check/call/intrinsic.rs	Checker::intrinsic_value:4
 magic-number	crates/qc-sema/src/check/constant.rs	Constant::of_number:10
 magic-number	crates/qc-sema/src/check/constant.rs	Constant::of_number:16
 magic-number	crates/qc-sema/src/check/constant.rs	Constant::of_number:36
@@ -519,10 +523,10 @@ magic-number	crates/qc-sema/src/check/convert.rs	Operand::cost_to:200
 magic-number	crates/qc-sema/src/check/convert.rs	Operand::cost_to:201
 magic-number	crates/qc-sema/src/check/convert.rs	Operand::cost_to:3
 magic-number	crates/qc-sema/src/check/convert.rs	Operand::cost_to:9
-magic-number	crates/qc-sema/src/check/emulate.rs	Checker::unsigned:2147483648
-magic-number	crates/qc-sema/src/check/emulate.rs	Checker::unsigned:255
-magic-number	crates/qc-sema/src/check/emulate.rs	Checker::unsigned:32
-magic-number	crates/qc-sema/src/check/emulate.rs	Checker::unsigned:8
+magic-number	crates/qc-sema/src/check/emulate/expand.rs	Checker::unsigned:2147483648
+magic-number	crates/qc-sema/src/check/emulate/expand.rs	Checker::unsigned:255
+magic-number	crates/qc-sema/src/check/emulate/expand.rs	Checker::unsigned:32
+magic-number	crates/qc-sema/src/check/emulate/expand.rs	Checker::unsigned:8
 magic-number	crates/qc-sema/src/check/etype.rs	Etype::numeric_ranking:10
 magic-number	crates/qc-sema/src/check/etype.rs	Etype::numeric_ranking:15
 magic-number	crates/qc-sema/src/check/etype.rs	Etype::numeric_ranking:3
@@ -548,14 +552,14 @@ magic-number	crates/qc-sema/src/check/pointer.rs	Checker::pointee:8
 magic-number	crates/qc-sema/src/check/pointer.rs	Checker::pointer_offset:8
 magic-number	crates/qc-sema/src/check/pointer.rs	Checker::pointer_step:8
 magic-number	crates/qc-sema/src/check/pointer.rs	bytes:8
-magic-number	crates/qc-sema/src/check/reference.rs	Checker::extend_bits:8
-magic-number	crates/qc-sema/src/check/reference.rs	Checker::load_from_array:3
-magic-number	crates/qc-sema/src/check/reference.rs	Checker::load_from_pointer:16
-magic-number	crates/qc-sema/src/check/reference.rs	Checker::load_from_pointer:8
-magic-number	crates/qc-sema/src/check/reference.rs	Checker::narrow_local:31
+magic-number	crates/qc-sema/src/check/reference/narrow.rs	Checker::extend_bits:8
+magic-number	crates/qc-sema/src/check/reference/array.rs	Checker::load_from_array:3
+magic-number	crates/qc-sema/src/check/reference/load.rs	Checker::load_from_pointer:16
+magic-number	crates/qc-sema/src/check/reference/load.rs	Checker::load_from_pointer:8
+magic-number	crates/qc-sema/src/check/reference/narrow.rs	Checker::narrow_local:31
 magic-number	crates/qc-sema/src/check/reference.rs	Checker::read:8
-magic-number	crates/qc-sema/src/check/reference.rs	narrow_bits:16
-magic-number	crates/qc-sema/src/check/reference.rs	narrow_bits:8
+magic-number	crates/qc-sema/src/check/reference/narrow.rs	narrow_bits:16
+magic-number	crates/qc-sema/src/check/reference/narrow.rs	narrow_bits:8
 magic-number	crates/qc-sema/src/check/term.rs	Checker::length:3
 magic-number	crates/qc-sema/src/check/term.rs	Checker::negate:3
 magic-number	crates/qc-sema/src/check/term.rs	Checker::size_of:3
@@ -563,9 +567,9 @@ magic-number	crates/qc-sema/src/check/term.rs	Checker::size_of:31
 magic-number	crates/qc-sema/src/check/term.rs	Checker::vector_of:3
 magic-number	crates/qc-sema/src/check/truth.rs	Checker::condition_arm:3
 magic-number	crates/qc-sema/src/check/vanilla.rs	Vanilla::call:8
-magic-number	crates/qc-sema/src/lower/types.rs	IntConst::of:9.0e15
+magic-number	crates/qc-sema/src/lower/types/enums.rs	IntConst::of:9.0e15
 magic-number	crates/qc-sema/src/resolve/aggregate.rs	Resolver::read_element:3
-magic-number	crates/qc-sema/src/resolve/global.rs	Resolver::parseentitydata:613
+magic-number	crates/qc-sema/src/resolve/global/redeclaration.rs	Resolver::parseentitydata:613
 magic-number	crates/qc-sema/src/resolve/init.rs	Resolver::check_named_value:3
 magic-number	crates/qc-sema/src/resolve/types/layout.rs	Resolver::layout_at:16
 magic-number	crates/qc-sema/src/resolve/types/layout.rs	Resolver::layout_at:3
@@ -573,11 +577,8 @@ magic-number	crates/qc-sema/src/resolve/types/layout.rs	Resolver::layout_at:8
 magic-number	crates/qc-sema/src/resolve/types/layout.rs	Resolver::member_layout:32
 magic-number	crates/qc-sema/src/resolve/types/structs.rs	Resolver::check_struct_members:64
 magic-number	crates/qc-sema/src/ty.rs	Type::word_size:3
-# moved unchanged: L-105 made default_text a method, Type::default_text
 magic-number	crates/qc-sema/src/ty.rs	Type::default_text:16
-# moved unchanged: L-105 made default_text a method, Type::default_text
 magic-number	crates/qc-sema/src/ty.rs	Type::default_text:32
-# moved unchanged: L-105 made default_text a method, Type::default_text
 magic-number	crates/qc-sema/src/ty.rs	Type::default_text:64
 magic-number	crates/qc-syntax/src/binum.rs	fteqcc_int:10
 magic-number	crates/qc-syntax/src/binum.rs	fteqcc_int:16
@@ -835,7 +836,6 @@ magic-number	crates/qs-pak/src/lib.rs	Header::parse:8
 magic-number	crates/qs-pak/src/lib.rs	Pak::with_directory:4
 magic-number	crates/qs-render/src/alias.rs	AliasModel::read:0.5
 magic-number	crates/qs-render/src/alias.rs	AliasModel::read:3
-# moved unchanged: L-105 made skin_images a method, Palette::skin_images
 magic-number	crates/qs-render/src/alias.rs	Palette::skin_images:4
 magic-number	crates/qs-render/src/alias.rs	word:4
 magic-number	crates/qs-render/src/camera.rs	multiply:4
@@ -861,12 +861,8 @@ magic-number	crates/qs-render/src/mesh.rs	mip_map:8
 magic-number	crates/qs-render/src/mesh.rs	resample:16
 magic-number	crates/qs-render/src/mesh.rs	resample:255
 magic-number	crates/qs-render/src/mesh.rs	resample:4
-# moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
 magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:128
-# moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
 magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:256
-# moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
-# moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
 magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:4
 magic-number	crates/qs-render/src/pick.rs	MapMesh::pick:3
 magic-number	crates/qs-sim/src/collision/area.rs	Area::create:0.5

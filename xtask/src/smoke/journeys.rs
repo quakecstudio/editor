@@ -2,8 +2,8 @@
 
 //! The smoke test's journeys, each a thing a person or an agent does end to end.
 
+use crate::repo;
 use std::path::Path;
-use std::process::Command;
 
 pub(crate) mod agent;
 pub(crate) mod command_line;
@@ -24,7 +24,7 @@ fn git_init(project: &Path) -> Result<(), String> {
         &["config", "user.email", "smoke@example.invalid"],
         &["config", "commit.gpgsign", "false"],
     ] {
-        let made = Command::new("git").args(args).current_dir(project).status();
+        let made = repo::git_in(project).args(args).status();
         if !made.is_ok_and(|status| status.success()) {
             return Err(format!(
                 "git {} in {} failed",

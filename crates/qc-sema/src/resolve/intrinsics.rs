@@ -6,12 +6,28 @@
 //! intrinsic's is the intrinsic's function once its file declares it, and until then is wanted,
 //! so the module is analysed again with the files that make it.
 
+use crate::resolve::resolver::Resolver;
 use qc_diag::{Code, Span};
 
+use super::ModuleIndex;
 use super::generation::Generated;
-use super::{Found, ModuleIndex, Resolver};
 use crate::intrinsic::{DEBUG_TYPESTRING, Intrinsic, IntrinsicFiles, Intrinsics, Spelling};
+use crate::resolve::generation;
+use crate::resolve::scope::Found;
 use crate::symbol::{DefId, FileId, Location};
+
+/// What GMQCC adds: its intrinsics and the functions it generates.
+pub(in crate::resolve) struct Gmqcc {
+    /// Whether the first file declares the GMQCC intrinsics (GMQ-33.1).
+    pub(in crate::resolve) intrinsics: Intrinsics,
+    /// Each GMQCC intrinsic the module names that no file declares, where it is first named
+    /// (GMQ-33.1).
+    pub(in crate::resolve) wanted: Vec<(Intrinsic, Location)>,
+    /// Under GMQCC, what the command line sets for its code generation's checks (GMQ-34).
+    pub(in crate::resolve) codegen: qc_preproc::GmqccCodegen,
+    /// The functions GMQCC generates, in the order it made them (GMQ-34.1).
+    pub(in crate::resolve) generated: Vec<generation::Generated>,
+}
 
 impl Resolver<'_> {
     /// GMQ-33.2: what `name`, which no definition has, is under GMQCC (`intrin::func` in
@@ -41,7 +57,7 @@ impl Resolver<'_> {
     /// The file that declares the intrinsics, as a definition's location names it: the
     /// module's first.
     fn intrinsics_file(&self) -> Option<FileId> {
-        match self.intrinsics {
+        match self.gmqcc.intrinsics {
             Intrinsics::Undeclared => None,
             Intrinsics::DeclaredFirst => Some(self.at(FileId::new(0), Span::new(0, 0)).file),
         }
@@ -65,8 +81,8 @@ impl Resolver<'_> {
 
     /// Notes that the module names `intrinsic` at `location`, the first place kept.
     pub(in crate::resolve) fn want_intrinsic(&mut self, intrinsic: Intrinsic, location: Location) {
-        if self.wanted_intrinsics.iter().all(|&(i, _)| i != intrinsic) {
-            self.wanted_intrinsics.push((intrinsic, location));
+        if self.gmqcc.wanted.iter().all(|&(i, _)| i != intrinsic) {
+            self.gmqcc.wanted.push((intrinsic, location));
         }
     }
 
@@ -80,11 +96,13 @@ impl Resolver<'_> {
             return;
         };
         let named = self
-            .generation
+            .gmqcc
+            .generated
             .iter()
             .any(|g| matches!(*g, Generated::Intrinsic(i, _) if i == intrinsic));
         if !named {
-            self.generation
+            self.gmqcc
+                .generated
                 .push(Generated::Intrinsic(intrinsic, location));
         }
     }
@@ -93,18 +111,19 @@ impl Resolver<'_> {
     /// `func_self` taking the program's builtin of a name first; or the errors of those it
     /// cannot make, each at the place its intrinsic is first named.
     pub(in crate::resolve) fn make_intrinsics(&mut self) {
-        if self.wanted_intrinsics.is_empty() {
+        if self.gmqcc.wanted.is_empty() {
             return;
         }
-        let wanted: Vec<Intrinsic> = self.wanted_intrinsics.iter().map(|&(i, _)| i).collect();
+        let wanted: Vec<Intrinsic> = self.gmqcc.wanted.iter().map(|&(i, _)| i).collect();
         let builtin = |name: &str| {
             self.lookup_global(name)
-                .is_some_and(|def| self.builtin_functions.values().any(|&b| b == def))
+                .is_some_and(|def| self.defs.builtin_functions.values().any(|&b| b == def))
         };
         let (files, unmade) = IntrinsicFiles::make(&wanted, &builtin);
         for (root, why) in unmade {
             let location = self
-                .wanted_intrinsics
+                .gmqcc
+                .wanted
                 .iter()
                 .find(|&&(i, _)| i == root)
                 .map(|&(_, location)| location);

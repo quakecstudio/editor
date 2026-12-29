@@ -591,8 +591,8 @@ impl Machine {
     }
 
     /// `MULSTOREP_V`: `b[i] *= a` through the pointer in b for each component in turn, each
-    /// result written to `c[0]`, as uHexen2's `c->vector[0] = (ptr->vector[i] *= a->_float)`
-    /// for every i does: c's y and z are left as they were.
+    /// result written to `c[0]`, as uHexen2's `c->vector[0] = (ptr->vector[0] *= a->_float)`
+    /// and its like for 1 and 2 do: c's y and z are left as they were.
     fn mulstorep_v(&mut self, progs: &Progs<'_>, st: &Statement) -> Result<Control, RunError> {
         let (number, field) = self.vector_target(progs, st)?;
         for slot in (field..).take(PROGS_VECTOR_SLOTS) {

@@ -284,7 +284,7 @@ null.
 
 ## FTEF-4 Pointer types and pointer operators
 
-**Source:** `qcc_pr_lex.c`, `QCC_PR_PointerType`, `QCC_PointerTypeTo` and the `*` loop of
+**Source:** `qcc_pr_comp.c`, `QCC_PointerTypeTo`; `qcc_pr_lex.c`, `QCC_PR_PointerType` and the `*` loop of
 `QCC_PR_ParseType`; the `pr_punctuation[]` table (`->`, `*^`, `&`, `*`) and
 `QCC_PR_LexPunctuation`, fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`.
 Vanilla pointers: [`progs.md`](progs.md) PROGS-16.4.
@@ -321,7 +321,7 @@ addresses. The corpus uses `(__variant *)` casts and `&tcp_irc`-style address-of
 
 ## FTEF-5 Arrays with a declared size and multiple dimensions
 
-**Source:** `qcc_pr_comp.c`, `QCC_PR_ParseArrayType` and the `[` handling in the type parsers,
+**Source:** `qcc_pr_lex.c`, `QCC_PR_ParseArrayType` and the `[` handling in the type parsers,
 fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`. Rerelease subset: inferred-size
 arrays and `.length` are `dialect-fteqcc-rerelease.md` FTE-13.
 
@@ -367,7 +367,8 @@ one dimension.
   index out of bounds (0 <= i < B)", and one that is no constant is `OP_BOUNDCHECK`ed by `B` where
   the target has it. `a[i].length` is `B`. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
-  `QCC_GenArrayType`, `QCC_PR_ParseArrayType`, `QCC_PR_ParseRefArrayPointer`.
+  `QCC_GenArrayType`, `QCC_PR_ParseRefArrayPointer`; `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_ParseArrayType`.
 - **FTEF-5.7** The braces of a value of an array type are its member's elements ("weird
   typedefed array hack", `QCC_PR_ParseInitializerType((type)->params[0].arraysize, ...)`), so
   `float a[2][2] = { {1, 2}, {3, 4} };`, global or local, gives each row its braces; a value
@@ -384,7 +385,7 @@ one dimension.
 
 ## FTEF-6 `struct` and `union`
 
-**Source:** `qcc_pr_comp.c`, `QCC_PR_ParseStruct` (shared by `struct` and `union`); `qccmain.c`,
+**Source:** `qcc_pr_lex.c`, `QCC_PR_ParseStruct` (shared by `struct` and `union`); `qccmain.c`,
 the `keyword_struct` and `keyword_union` entries of `compiler_flag[]`,
 fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`. Rerelease subset: `typedef struct`
 is `dialect-fteqcc-rerelease.md` FTE-14.
@@ -891,7 +892,8 @@ inheritance, bitfields and nested members.
 - **FTEF-6.46** Take a narrow member of an element at an index that is no constant, `nsarr[k].d` of
   a struct `{ __int8 c; __int8 d; float f; }`. It is an element of the array counted in the member's
   units. The index is multiplied by the struct's units (`idx =
-  QCC_PR_Statement(&pr_opcodes[OP_MUL_I], idx, QCC_MakeIntConst(t->align/p->type->align), NULL)`, 8
+  QCC_PR_Statement(&pr_opcodes[OP_MUL_I], QCC_SupplyConversion(idx, ev_integer, true),
+  QCC_MakeIntConst(t->align/p->type->align), NULL)`, 8
   bytes for that struct). The member's units are then added (`ofs*=(32/p->type->align);
   ofs+=(mbitofs>>3);`). It is read and stored through the array's address as a narrow element at
   such an index is (FTEF-31.40). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
@@ -951,7 +953,7 @@ inheritance, bitfields and nested members.
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_StoreToPointer`; checked against the pinned FTEQCC on `fte_5529` and `fte_5768` (2026-12-05).
 - **FTEF-6.51** A bitfield of an element at an index that is no constant is not packed into its
-  word: `QCC_StoreToRef` packs only `if (dest->cast->type == ev_bitfld && dest->type != REF_POINTER
+  word: `QCC_StoreSRefToRef` packs only `if (dest->cast->type == ev_bitfld && dest->type != REF_POINTER
   && QCC_SRef_EvalConst(dest->index))`. So the value goes as it is to `QCC_StoreToArray`, and
   through the element's address to `QCC_StoreToPointer` (FTEF-6.18):
   - An 8- or 16-bit one is stored by `OP_STOREP_I8` or `OP_STOREP_I16` (`bfarr[k].b8 = 1` on FTE's
@@ -961,7 +963,7 @@ inheritance, bitfields and nested members.
     offset" (`else if (dest->bitofs)`).
 
   Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
-  `QCC_StoreToRef`; checked against the pinned FTEQCC on `fte`, `fte_5529` and `fte_5768`
+  `QCC_StoreSRefToRef`; checked against the pinned FTEQCC on `fte`, `fte_5529` and `fte_5768`
   (2026-12-05).
 - **FTEF-6.52** **Withdrawn** 2026-12-06: it said a struct that is not whole words is not
   stored through a pointer at an index, nor when it is wider than 16 bits, which FTEQCC stores;
@@ -1124,7 +1126,7 @@ dialect aliases any type.
 
 ## FTEF-8 `enum`, `enumflags` and typed or scoped enums
 
-**Source:** `qcc_pr_comp.c`/`qcc_pr_lex.c`, `QCC_PR_ParseEnum` (bare and `flags` forms);
+**Source:** `qcc_pr_comp.c`, `QCC_PR_ParseEnum` (bare and `flags` forms);
 `qccmain.c`, the `keyword_enum` ("kinda like in c") and `keyword_enumflags` ("like enum, but
 doubles instead of adds 1") entries, fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`.
 Rerelease subset: the bare `enum { ... }` and `enum : int` / `enum class` forms are
@@ -1190,11 +1192,11 @@ full dialect also uses `enumflags`.
   `optional enumflags:float{WP_REFERENCEPACKAGE, WP_FULLPACKAGEPATH} flags` is, defines its
   items where the type is read, with the values an enum at file level gives them (FTE-15.9):
   `whichpack(name, WP_FULLPACKAGEPATH)` passes the constant 2. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
-  `engine/qclib/qcc_pr_lex.c`, `QCC_PR_ParseType`, `QCC_PR_ParseEnum`; checked against the
+  `engine/qclib/qcc_pr_lex.c`, `QCC_PR_ParseType`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseEnum`; checked against the
   pinned FTEQCC's output on the standard target and an FTE one (2026-11-19).
 ## FTEF-9 Classes
 
-**Source:** `qcc_pr_comp.c`, `QCC_PR_ParseEntClass` (parsed by `QCC_PR_ParseType` on the
+**Source:** `qcc_pr_lex.c`, `QCC_PR_ParseEntClass` (parsed by `QCC_PR_ParseType` on the
 `class` keyword, guarded by `flag_qcfuncs`); `qccmain.c`, the `keyword_class` entry,
 fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`. Classes are entity subtypes
 ([`progs.md`](progs.md) PROGS-16, entities; [`edicts.md`](edicts.md), fields).
@@ -1316,8 +1318,8 @@ heavily class-based (547 `class` declarations across the three mods).
 - **FTEF-9.14** A class is an entity type (`QCC_PR_NewType(classname, ev_entity, ...)`). An implicit
   cast between two entity types, a class either side, is made (`QCC_TryEvaluateCast`, `totype ==
   ev_entity && src.cast->type == ev_entity`). It has the warning `W0220` "Implicit cast from A to B"
-  when `typecmp_lax` finds the target neither the value's type nor a class it derives from (`for (t
-  = src.cast; t; t = t->parentclass) if (!typecmp_lax(t, cast)) break;`). A class with no parent
+  when `typecmp_lax` finds the target neither the value's type nor a class it derives from (`QCC_type_t
+  *t = src.cast; while(t) { if (!typecmp_lax(t, cast)) break; t = t->parentclass; }`). A class with no parent
   class derives from the entity. `typecmp_lax` compares no class names. It compares a class's
   members, its `params`, as a function's parameters:
   - There must be as many on each side (`if (!a->params[t].optional) return 1;` past the shorter).
@@ -1371,7 +1373,7 @@ heavily class-based (547 `class` declarations across the three mods).
   `QCC_Error`, which ends FTEQCC, the fatal error `E0379`, and a typedef of a function type makes
   a function. The words are those written, not the class's `virtual:` or `nonvirtual:` default.
   Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
-  `QCC_PR_ParseClass`.
+  `QCC_PR_ParseEntClass`.
 - **FTEF-9.18** A `static` or `const` data member is the global `CLASS::NAME` of its type, and no
   field. A `const` one is a constant (`GDF_CONST`). `CLASS::NAME` names a member through the class
   (`QCC_PR_GetDef` of `CLASS::NAME`):
@@ -1542,7 +1544,7 @@ heavily class-based (547 `class` declarations across the three mods).
   `QCC_PR_ParseRefValue`; checked against the pinned FTEQCC's output on an FTE target (2026-11-19).
 ## FTEF-10 Accessors
 
-**Source:** `qcc_pr_comp.c`, `QCC_PR_ParseAccessorMember` and the `accessor` branch of
+**Source:** `qcc_pr_lex.c`, `QCC_PR_ParseAccessorMember` and the `accessor` branch of
 `QCC_PR_ParseType`; `qccmain.c`, the `keyword_accessor` entry,
 fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`.
 
@@ -1617,7 +1619,7 @@ others).
 - **FTEF-10.9** `QCC_PR_ParseAccessorMember` reads a member's type as a type's name and its `*`s,
   so a parameter list after it stands where the `=` is expected: `get float() x = {};` and `set
   void(float v) y = {};` are the fatal error `E0204` "expected =, found (".
-- **FTEF-10.10** In a class, `get` and `set` are among the qualifiers `QCC_PR_ParseClass` reads
+- **FTEF-10.10** In a class, `get` and `set` are among the qualifiers `QCC_PR_ParseEntClass` reads
   before a member's type. They come in any order with `nonvirtual`, `virtual`, `static`, `const`,
   `var`, `ignore`, `strip` and `inline`. Either makes the member an accessor's, a `set` one when
   `set` is among them: `virtual get float x = { ... };` and `get virtual float x`. `virtual` among
@@ -1625,7 +1627,7 @@ others).
   `static` or `const` the fatal error `E0378` "static accessors are not supported". A name after the
   type is the member's, `get` and `set` included. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
-  `QCC_PR_ParseClass`.
+  `QCC_PR_ParseEntClass`.
 - **FTEF-10.11** An accessor member whose value is a name, `get float x = g;`, declares that
   function with the member's function type (`QCC_PR_GetSRef(functype, funcname, NULL, true, 0,
   GDF_CONST)`): `this` of the accessor's or class's type, then the index and for `set` the value,
@@ -3328,7 +3330,7 @@ profile the preprocessor reads them as FTEQCC does.
   this model does not follow such a body, which the code generator then refuses
   (`Internal::Unfollowed`) rather than write other code. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
-  `QCC_PR_Pragma`; `engine/qclib/qccmain.c`, `QCC_PR_CommandLinePrecompilerOptions`,
+  `QCC_PR_Precompiler`; `engine/qclib/qccmain.c`, `QCC_PR_CommandLinePrecompilerOptions`,
   `QCC_SetDefaultProperties`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_StatementFlags`.
 - **FTEF-14.89** `QCC_PR_CommandLinePrecompilerOptions` reads FTEQCC's whole command line in order:
   a module's `-I` and `-D` options (FTEF-14.48, FTEF-14.49), then the dialect's and the module's own
@@ -5032,7 +5034,7 @@ pinned FTEQCC gives it with every warning on but those `QCC_SetDefaultProperties
   `const unsigned = 1;` and `typedef float t; const t = 1;` are "\"=\" - not a name". `static
   entity;` and `typedef float t; static t;` declare nothing, as the pinned FTEQCC compiles them.
   Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
-  `QCC_PR_ParseDefs`, `QCC_PR_ParseType`.
+  `QCC_PR_ParseDefs`; `engine/qclib/qcc_pr_lex.c`, `QCC_PR_ParseType`.
 - **FTEF-19.80** `nil` that names no definition is the integer constant 0 (`QCC_PR_ParseRefValue`:
   `if (!strcmp(name, "nil")) d = QCC_MakeIntConst(0);`), so a global or `static` initialised with
   it, `string s = nil;`, `var void(float) f = nil;`, is no unknown value of FTEF-19.48 and is
@@ -5713,7 +5715,7 @@ after it. The preprocessor cannot know the second: the block is the parser's.
 - **FTEF-21.29** Under `nullemptystr` in force where it is made, an empty string immediate is
   string offset 0 (`QCC_CopyString`: `if (!*str) return !flag_nullemptystr;`); an immediate of
   the same text made before the flag keeps the offset it was given. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
-  `engine/qclib/qcc_pr_comp.c`, `QCC_CopyString`.
+  `engine/qclib/qccmain.c`, `QCC_CopyString`.
 - **FTEF-21.30** Under `brokenarray` an array named with no index is its first element (`if
   (r->type == REF_ARRAYHEAD && flag_brokenarrays) { r->type = REF_GLOBAL; ... }`); an index
   still selects its element. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefValue`.
@@ -5747,7 +5749,7 @@ after it. The preprocessor cannot know the second: the block is the parser's.
   `__ext__fasttrackarrays`, a float global made before the function's parameters: `IFNOT_I` of it
   past the rest, `CONV_FTOI` of the index, then the pointer store. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
-  `QCC_PR_ArraySetter`, `QCC_PR_ArrayGetter`.
+  `QCC_PR_EmitArraySetFunction`, `QCC_PR_EmitArrayGetFunction`.
 - **FTEF-21.36** Under a target with `pointerrelocs` (`QCC_OPCodeSetTarget`) some addresses are the
   immediate `QCC_MakeGAddress` makes. They are an address at global scope, and in a function one of
   an array's element at a constant index. The immediate is a global whose word is the definition's
@@ -5760,8 +5762,8 @@ after it. The preprocessor cannot know the second: the block is the parser's.
   past its parameters as a double (`ftype->vargtodouble = !flag_qcfuncs &&
   flag_assume_double;`, `if (!p && e->cast->type == ev_float && t->vargtodouble)`), and its
   name has `(*)` after the return type; a type read without them passes the float. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
-  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseFunctionType`, `QCC_PR_ParseFunctionCall`,
-  `TypeName`.
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseFunctionCall`; `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_ParseFunctionType`, `TypeName`.
 - **FTEF-21.38** Under `assumeint` `&&` or `||` of two constants folds to an integer (`return
   flag_assume_integer?QCC_MakeIntConst(1):QCC_MakeFloatConst(1);`), without it to a float.
   Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_Statement`.
@@ -5777,9 +5779,9 @@ after it. The preprocessor cannot know the second: the block is the parser's.
   Each is under the name it was read by, with each NUL byte a space and without the line feed the
   loader writes after it. With it off the zip holds the data files alone. The pinned FTEQCC is built
   without zlib in the oracle, so it writes no zip; the tests pin the order and the names
-  `QCC_PR_PackagerAddFiles` takes from `qcc_sourcefile`. Source:
+  `WriteSourceFiles` takes from `qcc_sourcefile`. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`,
-  `QCC_WriteData`; `engine/qclib/qcc_pr_lex.c`, `QCC_LoadFile`.
+  `QCC_WriteData`; `engine/qclib/qcc_cmdlib.c`, `QCC_LoadFile`.
 - **FTEF-21.41** Each dump flag in force at the end of the compile writes a file beside the
   output, named `<output>.<suffix>` (`snprintf(line, sizeof(line), "%s.fld", outputname)`), in
   `QCC_WriteData`'s order:
@@ -5818,7 +5820,7 @@ after it. The preprocessor cannot know the second: the block is the parser's.
     - the one after its name and the brackets and parameters read with it;
     - the one after the `=`, where `QCC_PR_CheckToken ("=")` takes one;
     - for a `dotranslate_N`, its string;
-    - for a parameter, its function's body, which `QCC_PR_ParseFunctionBody` reads when it makes the
+    - for a parameter, its function's body, which `QCC_PR_ParseImmediateStatements` reads when it makes the
       parameters.
 
     So of `void(float a,\nfloat b)\nf2\n=\n\n{\n};` the pinned FTEQCC writes `a` and `b` at line 6.
@@ -6582,7 +6584,7 @@ the statements it would emit are code generation's.
   - For any other type the offset times its size in words is added by `OP_ADD_PIW`. Emulated, that
     opcode multiplies by `VMWORDSIZE` (4) and adds.
 
-  A subtraction's size is negated as an unsigned value, `QCC_MakeIntConst(-aux_type->size)`, so it
+  A subtraction's size is negated as an unsigned value, `QCC_MakeIntConst(-var_c.cast->aux_type->size)`, so it
   is always the warning `W0234` "Constant int operand 4294967295 will be truncated to -1" (for a
   size of 1). The difference of two pointers of different types by `typecmp` is the fatal error
   `E0327` "incompatible pointer types"; of one type it is their byte difference divided by the size.
@@ -6618,7 +6620,7 @@ as far as they report.
   `OP_OR_I`), each emitted or emulated in turn. Each word's comparison gives FTEF-28.1's
   warnings, so `l == l` of an `__int64` warns "Result of comparison is constant" twice.
 - **FTEF-27.14** A prefix `++` or `--` of a pointer adds `QCC_MakeIntConst(preinc *
-  aux_type->size)` by `OP_ADD_PIW`, the size in words of what it points at, 1 for `void`. The size
+  e.cast->aux_type->size)` by `OP_ADD_PIW`, the size in words of what it points at, 1 for `void`. The size
   is unsigned, so `--` adds its negation and warns as FTEF-27.10's subtraction: `--p` of a `vector
   *` is `W0234` "Constant int operand 4294967293 will be truncated to -3", and on the id target
   both steps are then `OP_ADD_I`'s helper warning and refusal.
@@ -6644,8 +6646,8 @@ as far as they report.
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_GetTemp`, `QCC_FreeTemp`, `QCC_PR_StatementFlags`, `QCC_VarAtOffset`.
 - **FTEF-27.17** `!` of an `int` is `OP_NOT_I` (`QCC_PR_GenerateLogicalNot`: `t == ev_integer
-  || t == ev_uint`): of a constant it folds to the int constant `!v` (`case OP_NOT_I:
-  return QCC_MakeIntConst(!eval_a->_int)` in `QCC_PR_StatementFlags`), so `!(K1 || 512)` is
+  || t == ev_uint`): of a constant it folds to the int constant `!v` (`case
+  OP_NOT_I: ... return QCC_MakeIntConst(!eval_a->_int);` in `QCC_PR_StatementFlags`), so `!(K1 || 512)` is
   the int 0 and `f = !(K1 || 512);` stores the float 0 (FTEF-27.27); of a value, on the vanilla
   target, where `OP_NOT_I` is not valid, it is `OP_EQ_FNC` of the value and the int 0 (`case
   OP_NOT_I: return QCC_PR_StatementFlags(&pr_opcodes[OP_EQ_FNC], var_a, QCC_MakeIntConst(0),
@@ -6804,7 +6806,7 @@ as far as they report.
   (`if (numstatements && !(statements[numstatements-1].flags&STF_NOFOLD))`). `QCC_CollapseStore`
   renames the last statement's `c` to the destination whatever its flags (`if (opt_assignments &&
   OpAssignsToC(statements[numstatements-1].op) && source.sym == statements[numstatements-1].c.sym
-  ...) statement->c.sym = dest.sym;`). So the pinned FTEQCC's `i = k >> 1` with `#pragma target dp`
+  ...) ... statement->c.sym = dest.sym;`). So the pinned FTEQCC's `i = k >> 1` with `#pragma target dp`
   writes the positive form into `i` and the negative form into a temporary nothing reads. For a
   negative `k` `i` keeps its value. Inside a larger expression, `(k >> 2) + (i >> 1)`, the
   statements are FTEQCC's. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
@@ -6872,7 +6874,7 @@ temporary). The semantic model keeps each value's symbol (`crates/qc-sema/src/ch
   "Parameters for || are the same", and with either constant "Result of comparison is constant".
   A comparison whose operands' types `typecmp_lax` tells apart leaves the switch before its
   constant check (FTEF-28.3) and warns of nothing. Any other with both operands constant symbols
-  (`sym->constant && !sym->temp`), or, unless it is a float or vector equality, `<=` or `>=`,
+  (`var_a.sym->constant && var_b.sym->constant && !var_a.sym->temp && !var_b.sym->temp`), or, unless it is a float or vector equality, `<=` or `>=`,
   with one symbol on both sides, is "Result of comparison is constant": `s == s`, `e == e`, `a <
   a` and `"x" == "y"` are, `a == a` is not, and two constants of a float comparison fold first
   (FTEF-26.2). A function's and a field's definitions are constant symbols, so `fn == fn2` of two
@@ -6973,7 +6975,7 @@ The semantic model checks assignments in `crates/qc-sema/src/check/assign.rs`.
   - `base.field` for a field;
   - `base[index]` for an element or a string's character, the index `IMMEDIATE` for a constant
     (`arr[IMMEDIATE]`);
-  - `base->index` through a pointer, `TEMP` for no index (`p->TEMP` for `*p`);
+  - `base->i` through a pointer, `TEMP` for no index (`p->TEMP` for `*p`);
   - the base's name for anything else, an accessor's member included (its branch writes the member's
     name, then `break`s and returns the base's).
 
@@ -7957,7 +7959,7 @@ and a parenthesised expression.
   `if (def->type->type == ev_vector) ((int *)qcc_pr_globals)[numpr_globals] = def->arraysize-1;
   else ((int *)qcc_pr_globals)[numpr_globals] = (def->arraysize*def->type->size)-1;
   numpr_globals+=1;`. It is the bound Hexen II's `OP_FETCH_GBL_*` checks an index against (uHexen2's
-  `if (i < 0 || i > G_INT(st->a - 1)) PR_RunError("array index out of bounds: %d", i);`). Run with
+  `if (i < 0 || i > G_INT(st->a - 1)) { ... PR_RunError("array index out of bounds: %d", i);`). Run with
   `-Thexen2`, `.float fa[4]; .vector va[2]; vector vv[3];` and a local `float la[5];` give 3, 5, 2
   and 4 in the global before each. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qccmain.c`, `QCC_FinaliseDef`; checked against the pinned FTEQCC (2026-12-10).

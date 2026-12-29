@@ -104,7 +104,7 @@ The passes are chosen by the dialect's profile (`back_end.rs`, `BackEnd::of`):
 | Pass | Vanilla | FTEQCC | Where |
 | --- | --- | --- | --- |
 | Allocation | each value a new slot in creation order (QC-21.5) | a slot reused once its value is dead, from the module's shared temporaries; a value read after a call in the function's block (FTE-21.8) | `compile/allocate.rs`, `CreationOrder`, `Overlapping` |
-| Layout | parameters, locals and temporaries among the globals as they are met (QC-21.4) | a block per function after every global (FTE-21.9) | `program.rs`, `open_block`, `resolve_blocks` |
+| Layout | parameters, locals and temporaries among the globals as they are met (QC-21.4) | a block per function after every global (FTE-21.9) | `program/locals.rs`, `open_block`, `resolve_blocks` |
 
 Every body of the corpus codebases that compile and of 2,000 generated programs of seed 1 is
 written from the layer. The vanilla output is byte for byte what it was when the syntax walk
@@ -139,9 +139,9 @@ flowchart LR
    checker, which keeps only the model of FTEQCC's temporaries and last statement that decides
    them (ADR-0032, "Amendment").
 3. **Passes** over `Ir`, chosen by the dialect profile, each with its spec statements: the
-   FTEQCC behaviours now inline in `compile.rs` (`opt_assignments`, FTE-18.12; the return
-   global's copies, FTE-18.13; the `?:` result as a local). No pass optimises beyond what the dialect's own compiler does
-   (Justin, 2026-11-28).
+   FTEQCC behaviours that `lower/fteqcc/` carries out as it lowers (`opt_assignments`, FTE-18.12;
+   the return global's copies, FTE-18.13; the `?:` result as a local). No pass optimises beyond
+   what the dialect's own compiler does (Justin, 2026-11-28).
 4. **Allocation**: each temporary gets a slot. Vanilla `qcc` takes a new slot for every temporary
    (QC-21.5). The FTEQCC profile reuses them as `QCC_GetTemp` does under `opt_overlaptemps`
    (FTE-21.8):
@@ -155,10 +155,10 @@ flowchart LR
    A big mod needs it: Arcane Dimensions had 94,535 globals with a new slot per temporary, where
    FTEQCC's progs has 22,799 and fits version 6.
 5. **Layout and writing**: definitions, blocks (FTE-21.9), immediates and temporaries get
-   their global offsets, then the progs and its `.lno` are written, as `write.rs` does today.
+   their global offsets, then `write.rs` writes the progs and its `.lno`.
 
 The statements' order stays `qcc`'s: the lowering visits each body in the order `qcc`'s and
-FTEQCC's parsers emit, as `compile.rs` does now, so the vanilla output stays byte for byte
+FTEQCC's parsers emit, so the vanilla output stays byte for byte
 `qcc`'s where QC-27 says it is.
 
 ### An example
