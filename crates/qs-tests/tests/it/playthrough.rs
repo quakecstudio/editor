@@ -116,6 +116,7 @@ fn game_that_harms() -> String {
     assert!(GAME.contains(idle) && GAME.contains(moves));
     let burns = ".float burns_at;
 void(entity who, float much) harms = {
+    if (!who.takedamage) return;
     if (who.flags & 64) return;
     who.health = who.health - much;
 };
@@ -172,6 +173,46 @@ void() healer = {{
 }};
 void() stops_later = {{ self.think = stops; self.nextthink = time + 3; }};
 void() trigger_quiet = {{ becomes_trigger(does_nothing); }};
+void() pushes_west = {{
+    local entity who;
+    who = find(world, classname, \"player\");
+    if (who.takedamage) who.velocity = '-300 0 0';
+    self.nextthink = time + 0.1;
+}};
+void() monster_huge = {{
+    self.flags = 32;
+    self.solid = 3;
+    setsize(self, '-256 -128 -24', '256 128 40');
+}};
+void() monster_pusher = {{ self.flags = 32; self.think = pushes_west; self.nextthink = time + 1; }};
+void() burns_and_throws = {{
+    self.touch = does_nothing;
+    if (!other.takedamage) return;
+    other.velocity = '0 0 500';
+    harms(other, 30);
+}};
+void() trigger_thrower = {{ becomes_trigger(burns_and_throws); }};
+void() rested = {{ self.solid = 1; self.nextthink = -1; }};
+void() hurts = {{
+    if (!other.takedamage) return;
+    self.solid = 0;
+    harms(other, 30);
+    self.think = rested;
+    self.nextthink = time + 1;
+}};
+void() trigger_hurts = {{ becomes_trigger(hurts); }};
+.float armor;
+void() arms = {{ self.touch = does_nothing; other.armor = 1; }};
+void() trigger_armor = {{ becomes_trigger(arms); }};
+void() burns_armor = {{
+    if (!other.takedamage) return;
+    self.touch = does_nothing;
+    if (other.armor) {{ other.armor = 0; return; }}
+    harms(other, 30);
+}};
+void() trigger_burn_armor = {{ becomes_trigger(burns_armor); }};
+void() shields = {{ other.takedamage = 0; }};
+void() trigger_shield = {{ becomes_trigger(shields); }};
 void() monster_killer = {{ self.flags = 32; self.think = kills_all; self.nextthink = time + 1; }};",
         GAME.replace(idle, burns)
             .replace(moves, "void() swims_or_jumps = {")
@@ -216,6 +257,40 @@ fn a_foe_does_not_kill_the_player() {
         );
         assert_eq!(found.traps, []);
     }
+}
+
+// spec BOT-12.13: a monster whose blows push the player back from the way out does not keep it in the
+// level
+#[test]
+fn a_foe_does_not_push_the_player() {
+    let mut map = long_room(&[([0.0, 512.0], 0.0)]);
+    put_at(&mut map, b"monster_pusher", b"300 100 24");
+    let (found, _) = played_in(&game_that_harms(), &map, 60.0, 0);
+    assert_eq!(found.ending, Ending::Left, "{found:?}");
+}
+
+// spec BOT-12.13: a trigger that hurts the player pushes it as well, here up into the exit
+#[test]
+fn a_trigger_that_hurts_pushes_the_player() {
+    let ending = |thrower: &[u8]| {
+        let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+        put(
+            &mut map,
+            b"trigger_changelevel",
+            [-300.0, -127.0, 150.0],
+            [0.0, 127.0, 250.0],
+        );
+        put(
+            &mut map,
+            thrower,
+            [-120.0, -127.0, 0.0],
+            [-100.0, 127.0, 60.0],
+        );
+        let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+        found.ending
+    };
+    assert_eq!(ending(b"trigger_thrower"), Ending::Left);
+    assert_eq!(ending(b"trigger_quiet"), Ending::NoWayOut);
 }
 
 // spec BOT-12.11: that a player drowns is not counted, as it does not come up for air
@@ -361,6 +436,52 @@ fn harm_adds_up_until_the_player_dies() {
     }
 }
 
+// spec BOT-12.13: the game goes on with a player that can be hit, so a trigger rests after a hit as
+// id's does, and does not hurt again in each frame that the player is in it
+#[test]
+fn a_trigger_that_hurts_rests_after_a_hit() {
+    let mut map = long_room(&[([0.0, 512.0], 0.0)]);
+    put(
+        &mut map,
+        b"trigger_hurts",
+        [-300.0, -127.0, 0.0],
+        [0.0, 127.0, 250.0],
+    );
+    let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+    assert_eq!(found.ending, Ending::Left, "{found:?}");
+}
+
+// spec BOT-12.13: what the game does to the player as it hits it holds: armour takes one hit and no
+// more, and a player that the game lets nothing hit is hit by nothing
+#[test]
+fn what_the_game_does_to_a_player_that_it_hits_holds() {
+    for (first, burns, ending) in [
+        (b"trigger_quiet".as_slice(), 4, Ending::NoWayOut),
+        (b"trigger_armor", 4, Ending::Left),
+        (b"trigger_armor", 5, Ending::NoWayOut),
+        (b"trigger_shield", 5, Ending::Left),
+    ] {
+        let mut map = long_room(&[([0.0, 512.0], 0.0)]);
+        put(
+            &mut map,
+            first,
+            [-360.0, -127.0, 0.0],
+            [-350.0, 127.0, 250.0],
+        );
+        for at in 0..burns {
+            let west = 60.0f64.mul_add(f64::from(at), -300.0);
+            put(
+                &mut map,
+                b"trigger_burn_armor",
+                [west, -127.0, 0.0],
+                [west + 8.0, 127.0, 250.0],
+            );
+        }
+        let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+        assert_eq!(found.ending, ending, "{burns}: {found:?}");
+    }
+}
+
 // spec BOT-12.11: only what `god` kept from the player is taken from it, so what heals it does so though it
 // is in a trigger all the while, and it lives through more than kills it otherwise
 #[test]
@@ -458,6 +579,19 @@ fn a_pit_with_no_way_out_is_a_trap() {
         "{:?}",
         found.traps
     );
+}
+
+// spec BOT-12.8: a monster that leaves no room in the pit does not hide the trap
+#[test]
+fn a_pit_that_a_monster_fills_is_a_trap() {
+    let mut map = pit_room();
+    put_at(&mut map, b"monster_huge", b"256 0 -176");
+    let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+    assert_eq!(
+        (found.ending, found.coverage),
+        (Ending::Left, Coverage::All)
+    );
+    assert_eq!(found.traps.len(), 1, "{found:?}");
 }
 
 // spec BOT-12.8: no move leads out of a pit but by a lift, which takes a player out: it is no trap

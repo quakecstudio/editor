@@ -128,6 +128,7 @@ impl<'a> Pits<'a> {
         let Some(mut pits) = self.smallest_first(setup, &unchecked) else {
             return Ok(Coverage::Part);
         };
+        let without_foes = setup.without_foes(world.clone())?;
         let mut coverage = Coverage::All;
         // The traps that a player might get into, had the game not stopped on the way in.
         let mut unentered: BTreeSet<PlaceId> = BTreeSet::new();
@@ -143,7 +144,16 @@ impl<'a> Pits<'a> {
                 continue;
             };
             let pit = self.pit_of(place);
-            match self.try_to_escape(setup, world, place, at)? {
+            // A monster that stands there says nothing of the level.
+            let room = [world, &without_foes].into_iter().find_map(|world| {
+                let with_player = self.with_player_in(setup, world, place, at)?;
+                Some((world, with_player))
+            });
+            let (world, escape) = match room {
+                Some((world, with_player)) => (world, self.try_to_escape(setup, with_player)?),
+                None => (world, Escape::Unknown),
+            };
+            match escape {
                 Escape::GotOut(mut visited) => {
                     visited.insert(place);
                     let safe = safe_places(&self.map.areas, &self.backward, visited);
@@ -247,18 +257,9 @@ impl<'a> Pits<'a> {
         unchecked.retain(|place| !into.contains(place));
     }
 
-    /// Puts a player that knows nothing of the level at `place`, whose middle is `at`, in a copy of
-    /// `world`, and has it look for the way out.
-    fn try_to_escape(
-        &mut self,
-        setup: &Setup<'_>,
-        world: &World,
-        place: PlaceId,
-        at: Vec3,
-    ) -> Result<Escape, PlayError> {
-        let Some(world) = self.with_player_in(setup, world, place, at) else {
-            return Ok(Escape::Unknown);
-        };
+    /// Has the player of `world`, which knows nothing of the level, look for the way out from where it
+    /// has been put.
+    fn try_to_escape(&mut self, setup: &Setup<'_>, world: World) -> Result<Escape, PlayError> {
         let mut run = Run::new(setup, world);
         let mut escape = Escape::Unknown;
         while run.seconds() < TIME_TO_ESCAPE && (setup.keep_playing)(self.seconds + run.seconds()) {
