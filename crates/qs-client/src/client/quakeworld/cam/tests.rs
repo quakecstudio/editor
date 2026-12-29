@@ -105,9 +105,9 @@ fn room() -> Collision {
 /// [`SPECTATOR`], in the room.
 fn spectating(players: &[(usize, i32)]) -> (QuakeWorld, Vec<Score>) {
     let mut qw = QuakeWorld::new(0, 0);
-    qw.stage = Stage::Active;
+    qw.connection.stage = Stage::Active;
     qw.role = Role::Spectator;
-    qw.collision = Some(room());
+    qw.prediction.collision = Some(room());
     qw.set_solid_entities();
     qw.players[0].userinfo = InfoString::of(b"\\*spectator\\1", MAX_INFO_STRING);
     let mut scores = vec![Score::default(); MAX_CLIENTS];
@@ -125,8 +125,12 @@ fn spectating(players: &[(usize, i32)]) -> (QuakeWorld, Vec<Score>) {
 /// What the client's reliable message holds, the connection then started again so the next
 /// call sees only what is written after this one.
 fn reliable(qw: &mut QuakeWorld) -> Vec<u8> {
-    let packet = qw.netchan.transmit(&[], 0.0, Shown::default()).unwrap();
-    qw.netchan = Netchan::setup(Side::Client { qport: 0 }, NetAdr::default(), 0.0);
+    let packet = qw
+        .connection
+        .netchan
+        .transmit(&[], 0.0, Shown::default())
+        .unwrap();
+    qw.connection.netchan = Netchan::setup(Side::Client { qport: 0 }, NetAdr::default(), 0.0);
     packet[HEADER..].to_vec()
 }
 
@@ -196,7 +200,7 @@ fn no_target_is_found_among_spectators() {
     qw.cam_finish_move(&mut pressed(BUTTON_ATTACK), [0.0; 3], &scores);
     assert_eq!(qw.cam.autocam, CamMode::None);
     qw.role = Role::Spectator;
-    qw.stage = Stage::OnServer;
+    qw.connection.stage = Stage::OnServer;
     qw.cam_finish_move(&mut pressed(BUTTON_ATTACK), [0.0; 3], &scores);
     assert_eq!(qw.cam.autocam, CamMode::None);
 }
@@ -276,7 +280,7 @@ fn the_camera_watches_from_the_nearest_place_it_can_see() {
     assert_eq!(own, qw.cam.desired_position);
     assert_eq!(reliable(&mut qw), tmove(qw.cam.desired_position.get()));
     // Within 16 units the server is not told.
-    qw.realtime = 0.05;
+    qw.connection.realtime = 0.05;
     qw.cam_track(&scores, &mut viewangles).unwrap();
     assert_eq!(reliable(&mut qw), b"");
 }
@@ -292,7 +296,7 @@ fn a_lost_player_is_waited_for() {
     // Under the floor, out of the player's sight.
     let hidden = [0.0, 0.0, 0.0];
     qw.cam.desired_position = Vec3::from(hidden);
-    qw.realtime = 1.0;
+    qw.connection.realtime = 1.0;
     qw.cam.lastviewtime = 0.95;
     qw.cam_track(&scores, &mut [0.0; 3]).unwrap();
     assert_eq!(qw.cam.desired_position, Vec3::from(hidden));
@@ -322,7 +326,7 @@ fn a_camera_whose_player_left_turns_off() {
     qw.role = Role::Player;
     assert_eq!(qw.cam_track(&scores, &mut [0.0; 3]).unwrap(), Moves::Kept);
     qw.role = Role::Spectator;
-    qw.collision = None;
+    qw.prediction.collision = None;
     assert_eq!(qw.cam_track(&scores, &mut [0.0; 3]).unwrap(), Moves::Kept);
     assert_eq!(qw.cam.locked, Lock::Free);
 }
@@ -380,7 +384,7 @@ fn a_disconnect_resets_the_camera() {
 #[test]
 fn a_stopped_command_carries_the_cameras_view() {
     let (mut qw, _) = spectating(&[]);
-    qw.pending.forward = 200.0;
+    qw.connection.pending.forward = 200.0;
     let view = ViewCmd {
         base: [5.0, 6.0, 0.0],
         viewangles: [90.0, 180.0, 0.0],

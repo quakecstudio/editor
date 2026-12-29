@@ -34,12 +34,9 @@ use qs_sim::protocol::quakeworld::{
     SVC_TEMP_ENTITY, SVC_UPDATEENTERTIME, SVC_UPDATEFRAGS, SVC_UPDATEPING, SVC_UPDATEPL,
     SVC_UPDATESTAT, SVC_UPDATESTATLONG, SVC_UPDATEUSERINFO, TE_BLOOD, TE_EXPLOSION, TE_GUNSHOT,
     TE_LIGHTNINGBLOOD, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_COLORMAP, U_EFFECTS, U_FRAME, U_MODEL,
-    U_MOREBITS, U_NUMBER_MASK, U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_REMOVE, U_SKIN, UPDATE_BACKUP,
-    UPDATE_MASK,
+    U_MOREBITS, U_NUMBER_MASK, U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_REMOVE, U_SKIN, UPDATE_MASK,
 };
-use qs_sim::quakeworld_client::{
-    Collision, MoveCmd, MoveVars, NetAdr, Netchan, PhysEnt, PmoveGlobals, Side,
-};
+use qs_sim::quakeworld_client::{MoveCmd, MoveVars, NetAdr, Netchan, Side};
 use qs_sim::{ParseRules, angle_vectors, next_line, tokenize};
 use qs_units::{Axis, Vec3};
 
@@ -56,17 +53,19 @@ use crate::message::{
     SOUND_VOLUME_FULL,
 };
 use crate::models::{ModelInfo, ModelKind, Models, Random};
-use crate::scene::{EntitySlot, PlayerTexture, PoseBlend, SceneEntity};
+use crate::scene::{EntitySlot, PoseBlend, SceneEntity};
 use crate::view::{AXES, Body, Dialect, Footing, Hit, QuakeWorldView};
 use qs_sim::protocol::{EntAlpha, EntScale};
 
 mod bar;
 mod cam;
+mod connection;
 mod connectionless;
 mod demo;
 mod download;
 mod link;
 mod net_graph;
+mod packets;
 mod predict;
 mod send;
 mod skin;
@@ -74,7 +73,11 @@ mod skin;
 mod tests;
 mod upload;
 
+use self::connection::Connection;
 pub use self::demo::QuakeWorldDemo;
+use self::link::Placed;
+use self::packets::Packets;
+use self::predict::Prediction;
 pub use self::send::QuakeWorldSettings;
 pub use self::skin::{SKIN_HEIGHT, SKIN_WIDTH, SkinFault, SkinPic};
 
@@ -486,7 +489,6 @@ pub struct QuakeWorld {
     map_check: u32,
     /// `cls.qport`, which every packet it sends carries (QW-21.1).
     qport: u16,
-    stage: Stage,
     /// `cl.servercount`.
     servercount: i32,
     /// `cl.playernum`.
@@ -495,64 +497,13 @@ pub struct QuakeWorld {
     sound_names: Vec<String>,
     model_names: Vec<String>,
     baselines: Vec<Baseline>,
-    /// `cls.netchan`, the client's end of the connection (QW-14.9).
-    netchan: Netchan,
-    /// `cl.frames`, indexed by sequence `& UPDATE_MASK`.
-    frames: Vec<Frame>,
-    /// `cl.parsecount`, the client's sequence the last packet read answered.
-    parsecount: u32,
-    /// `parsecounttime`, when that sequence was sent.
-    parsecounttime: f64,
-    /// `cl.validsequence`: the sequence whose packet entities were last read whole, 0 for
-    /// none.
-    validsequence: u32,
     /// `cl.movemessages`, the commands made this level (QW-14.10).
     movemessages: u32,
-    /// `cls.latency`.
-    latency: f64,
-    /// `realtime`, the client's clock (QW-14.9).
-    realtime: f64,
-    /// `oldrealtime`, when its last frame ran.
-    oldrealtime: f64,
-    /// `packet_latency`, `CL_CalcNet`'s record of the last `NET_TIMINGS` sequences.
-    packet_latency: Vec<i32>,
-    /// The move the input made for the next command, `CL_BaseMove`'s, with the impulse not
-    /// yet sent.
-    pending: qs_sim::UserCmd,
-    /// The packets the client sent this frame, for the host to carry.
-    sent: Vec<Vec<u8>>,
-    /// `cl.simorg`, the predicted origin.
-    simorg: Vec3,
-    /// `cl.simvel`.
-    simvel: Vec3,
-    /// `cl.simangles`: `cl.viewangles` as the prediction found them, or the intermission's.
-    simangles: [f32; 3],
-    /// What `pmove.c`'s globals keep from one move to the next.
-    pmove: PmoveGlobals,
-    /// `pmove.physents` as `CL_SetSolidEntities` left them, the world first.
-    physents: Vec<PhysEnt>,
-    /// `predicted_players`.
-    predicted: Vec<PredictedPlayer>,
-    /// The hulls of the level's brush models, `cl.model_precache[...]->hulls`, the host's to
-    /// give.
-    collision: Option<Collision>,
     /// The client's settings.
     settings: QuakeWorldSettings,
-    /// Where each packet entity was drawn last frame, `cl_oldvisedicts`' keys and origins.
-    old_origins: Vec<(usize, Vec3)>,
-    /// The entity slots this frame links, `cl_visedicts`: `CL_EmitEntities` starts the list
-    /// empty, so a slot not linked again is not drawn.
-    linked: Vec<usize>,
-    /// The flags the players carry this frame, `CL_AddFlagModels`' entities.
-    flags: Vec<SceneEntity>,
     players: Vec<PlayerInfo>,
-    projectiles: Vec<Projectile>,
-    explosions: Vec<Option<Explosion>>,
     /// `cl.serverinfo`.
     serverinfo: InfoString,
-    /// `movevars` from the serverdata, `svc_maxspeed` and `svc_entgravity`, which the
-    /// prediction reads.
-    movevars: MoveVars,
     /// `cl.punchangle`.
     punch: f32,
     /// `cl.completed_time`, the int `realtime` the intermission or finale began (QW-16.6).
@@ -563,26 +514,25 @@ pub struct QuakeWorld {
     upload: Option<upload::Upload>,
     /// The spectator camera, `cl_cam.c`'s statics (QW-19.1).
     cam: cam::Cam,
-    /// The out-of-band state of `cls`, connecting and after (QW-21.10).
-    link: connectionless::Connecting,
     /// `cls`'s download (QW-24.1).
     download: download::Download,
     /// The client's game directory and files (QW-24.6).
     gamedir: download::GameDir,
     /// `skin.c`'s cache and `allskins` (QW-25.1).
     skins: skin::Skins,
-    /// Each player's texture, `playertextures + i`, as `R_TranslatePlayerSkin` last made it
-    /// (QW-25.6).
-    textures: Vec<Option<PlayerTexture>>,
-    /// The client's settings that are text: `baseskin` (QW-25.2).
-    baseskin: Vec<u8>,
-    /// The textures made so far, which numbers the next (QW-25.6).
-    uploads: u32,
     /// `cls`'s demo being recorded or played (QW-26).
     demos: demo::Demos,
     /// The model of the server's list that could not be loaded, which disconnected the client
     /// (QW-14.2), until it next connects.
     missing_model: Option<String>,
+    /// Its end of the connection, which outlasts a level.
+    connection: Connection,
+    /// The server's packets, as far back as one can be read against.
+    packets: Packets,
+    /// Where its own player and the others are thought to be.
+    prediction: Prediction,
+    /// What this frame drew beside the players.
+    placed: Placed,
 }
 
 impl QuakeWorld {
@@ -590,12 +540,14 @@ impl QuakeWorld {
     /// `cl.frames[cl.parsecount]` whose state that packet held, numbered from 1, and its packet
     /// entities.
     pub(in crate::client) fn sent_entities(&self) -> Vec<SentEntity> {
-        let Some(frame) = self.frame(self.parsecount) else {
+        let Some(frame) = self.frame(self.packets.parsecount) else {
             return Vec::new();
         };
         let players = (1..)
             .zip(&frame.playerstate)
-            .filter(|(_, state)| state.messagenum == self.parsecount && state.modelindex != 0)
+            .filter(|(_, state)| {
+                state.messagenum == self.packets.parsecount && state.modelindex != 0
+            })
             .map(|(number, state)| SentEntity {
                 number,
                 origin: state.origin,
@@ -617,68 +569,36 @@ impl QuakeWorld {
         Self {
             map_check,
             qport,
-            stage: Stage::Connected,
             servercount: 0,
             playernum: PlayerNum::default(),
             role: Role::Player,
             sound_names: Vec::new(),
             model_names: Vec::new(),
             baselines: vec![Baseline::default(); QW_MAX_EDICTS],
-            // `memset`'s channel, to no address, until the server's connection.
-            netchan: Netchan::setup(
-                Side::Client {
-                    qport: i32::from(qport),
-                },
-                NetAdr::default(),
-                0.0,
-            ),
-            frames: vec![Frame::default(); UPDATE_BACKUP],
-            parsecount: 0,
-            parsecounttime: 0.0,
-            validsequence: 0,
             movemessages: 0,
-            latency: 0.0,
-            realtime: 0.0,
-            oldrealtime: 0.0,
-            packet_latency: vec![0; NET_TIMINGS],
-            pending: qs_sim::UserCmd::default(),
-            sent: Vec::new(),
-            simorg: Vec3::from([0.0; AXES]),
-            simvel: Vec3::from([0.0; AXES]),
-            simangles: [0.0; AXES],
-            pmove: PmoveGlobals::default(),
-            physents: Vec::new(),
-            predicted: vec![PredictedPlayer::default(); MAX_CLIENTS],
-            collision: None,
             settings: QuakeWorldSettings::default(),
-            old_origins: Vec::new(),
-            linked: Vec::new(),
-            flags: Vec::new(),
             players: vec![PlayerInfo::default(); MAX_CLIENTS],
-            projectiles: Vec::new(),
-            explosions: vec![None; MAX_EXPLOSIONS],
             serverinfo: InfoString::new(MAX_SERVERINFO_STRING),
-            movevars: MoveVars::default(),
             punch: 0.0,
             completed_time: 0,
             board: Board::default(),
             upload: None,
             cam: cam::Cam::default(),
-            link: connectionless::Connecting::default(),
             download: download::Download::default(),
             gamedir: download::GameDir::default(),
             skins: skin::Skins::default(),
-            textures: vec![None; MAX_CLIENTS],
-            baseskin: skin::BASESKIN.to_vec(),
-            uploads: 0,
             demos: demo::Demos::default(),
             missing_model: None,
+            connection: Connection::new(qport),
+            packets: Packets::default(),
+            prediction: Prediction::default(),
+            placed: Placed::default(),
         }
     }
 
     /// `cl.simorg`, the predicted origin (QW-14.14).
     pub(super) const fn simorg(&self) -> Vec3 {
-        self.simorg
+        self.prediction.simorg
     }
 
     /// `CL_ClearState`: `cl` cleared, the models' hulls with it, and what is not `cl`'s kept:
@@ -689,26 +609,18 @@ impl QuakeWorld {
     /// players' textures and the base skin.
     fn cleared(&mut self) -> Self {
         Self {
-            stage: self.stage,
-            netchan: self.netchan.clone(),
-            latency: self.latency,
-            realtime: self.realtime,
-            oldrealtime: self.oldrealtime,
-            packet_latency: core::mem::take(&mut self.packet_latency),
-            pending: self.pending,
-            sent: core::mem::take(&mut self.sent),
-            pmove: self.pmove,
+            connection: self.connection.clone(),
+            prediction: Prediction {
+                pmove: self.prediction.pmove,
+                ..Prediction::default()
+            },
             settings: self.settings,
             board: self.board.cleared(),
             upload: self.upload.take(),
             cam: self.cam,
-            link: core::mem::take(&mut self.link),
             download: core::mem::take(&mut self.download),
             gamedir: self.gamedir.clone(),
             skins: core::mem::take(&mut self.skins),
-            textures: core::mem::take(&mut self.textures),
-            baseskin: core::mem::take(&mut self.baseskin),
-            uploads: self.uploads,
             demos: core::mem::take(&mut self.demos),
             ..Self::new(self.map_check, self.qport)
         }
@@ -735,7 +647,7 @@ impl QuakeWorld {
     /// The client's state in the signon (QW-14.2).
     #[must_use]
     pub const fn stage(&self) -> Stage {
-        self.stage
+        self.connection.stage
     }
 
     /// Whether it plays or watches.
@@ -764,19 +676,20 @@ impl QuakeWorld {
     /// `cls.netchan.outgoing_sequence - cls.netchan.incoming_acknowledged`, the sequences
     /// sent the server has not answered (VIEW-7.4).
     pub(in crate::client) const fn unacknowledged(&self) -> u32 {
-        self.netchan
+        self.connection
+            .netchan
             .outgoing()
-            .wrapping_sub(self.netchan.acknowledged())
+            .wrapping_sub(self.connection.netchan.acknowledged())
     }
 
     /// The frame of sequence `sequence`, `cl.frames[sequence & UPDATE_MASK]`.
     fn frame(&self, sequence: u32) -> Option<&Frame> {
-        self.frames.get(frame_index(sequence))
+        self.packets.frames.get(frame_index(sequence))
     }
 
     /// The frame of sequence `sequence`, to write.
     fn frame_mut(&mut self, sequence: u32) -> Option<&mut Frame> {
-        self.frames.get_mut(frame_index(sequence))
+        self.packets.frames.get_mut(frame_index(sequence))
     }
 
     /// `CL_ParseClientdata` (QW-14.11): the packet answers the client's sequence the server
@@ -784,21 +697,25 @@ impl QuakeWorld {
     /// latency drifts toward what it took, down at once and up a millisecond a packet,
     /// unless it is below 0 or above a second.
     fn parse_clientdata(&mut self) {
-        let realtime = self.realtime;
-        self.parsecount = self.netchan.acknowledged();
-        let Some(frame) = self.frames.get_mut(frame_index(self.parsecount)) else {
+        let realtime = self.connection.realtime;
+        self.packets.parsecount = self.connection.netchan.acknowledged();
+        let Some(frame) = self
+            .packets
+            .frames
+            .get_mut(frame_index(self.packets.parsecount))
+        else {
             return;
         };
-        self.parsecounttime = frame.senttime;
+        self.packets.parsecounttime = frame.senttime;
         frame.reply = Reply::At(realtime);
         // `float latency;`
         let latency = f64::from(double_to_float(realtime - frame.senttime));
         if (0.0..=1.0).contains(&latency) {
-            if latency < self.latency {
-                self.latency = latency;
+            if latency < self.connection.latency {
+                self.connection.latency = latency;
             } else {
                 // "drift up, so correction are needed"
-                self.latency += LATENCY_DRIFT;
+                self.connection.latency += LATENCY_DRIFT;
             }
         }
     }
@@ -806,7 +723,7 @@ impl QuakeWorld {
     /// `svc_chokecount` (QW-14.11): the `count` frames before the one acknowledged were choked,
     /// `cl.frames[ (cls.netchan.incoming_acknowledged-1-j)&UPDATE_MASK ].receivedtime = -2;`.
     fn mark_choked(&mut self, count: i32) {
-        let acknowledged = self.netchan.acknowledged();
+        let acknowledged = self.connection.netchan.acknowledged();
         for j in 0..u32::try_from(count).unwrap_or(0) {
             let sequence = acknowledged.wrapping_sub(1).wrapping_sub(j);
             if let Some(frame) = self.frame_mut(sequence) {
@@ -818,8 +735,8 @@ impl QuakeWorld {
     /// `FlushEntityPacket` (QW-14.12): "can't render a frame", `cl.validsequence = 0;`, the
     /// packet's frame marked invalid, and its entities read to the short 0 and passed over.
     fn flush_entity_packet(&mut self, r: &mut Reader<'_>) -> Result<(), ParseError> {
-        self.validsequence = 0;
-        let incoming = self.netchan.incoming();
+        self.packets.validsequence = 0;
+        let incoming = self.connection.netchan.incoming();
         if let Some(frame) = self.frame_mut(incoming) {
             frame.entities = Entities::Flushed;
         }
@@ -935,7 +852,7 @@ impl Client {
     ) -> Result<(), ParseError> {
         let mut r = Reader::new(bytes);
         let qw = self.qw_reading()?;
-        qw.projectiles.clear();
+        qw.placed.projectiles.clear();
         qw.parse_clientdata();
         let mut stuffed = Vec::new();
         loop {
@@ -1073,19 +990,19 @@ impl Client {
                     self.level.intermission = INTERMISSION_LEVEL_END;
                     // "`cl.completed_time = realtime;`", stored in an int.
                     let qw = self.qw_reading()?;
-                    qw.completed_time = double_to_int(qw.realtime);
+                    qw.completed_time = double_to_int(qw.connection.realtime);
                     let origin = r.coords();
                     let angles = [r.angle(), r.angle(), r.angle()];
                     // "`cl.simorg[i] = MSG_ReadCoord ();`", "`cl.simangles[i] = MSG_ReadAngle
                     // ();`", "`VectorCopy (vec3_origin, cl.simvel);`" (VIEW-5.1).
-                    qw.simorg = origin;
-                    qw.simangles = angles;
-                    qw.simvel = Vec3::from([0.0; AXES]);
+                    qw.prediction.simorg = origin;
+                    qw.prediction.simangles = angles;
+                    qw.prediction.simvel = Vec3::from([0.0; AXES]);
                 }
                 SVC_FINALE => {
                     self.level.intermission = INTERMISSION_FINALE;
                     let qw = self.qw_reading()?;
-                    qw.completed_time = double_to_int(qw.realtime);
+                    qw.completed_time = double_to_int(qw.connection.realtime);
                     events.push(Event::CenterPrint(r.string()));
                 }
                 SVC_SELLSCREEN => events.push(Event::SellScreen),
@@ -1139,8 +1056,8 @@ impl Client {
                 SVC_SOUNDLIST => self.parse_soundlist(&mut r, models, events)?,
                 SVC_PACKETENTITIES => self.parse_packet_entities(&mut r, Update::Full)?,
                 SVC_DELTAPACKETENTITIES => self.parse_packet_entities(&mut r, Update::Delta)?,
-                SVC_MAXSPEED => self.qw_reading()?.movevars.maxspeed = r.float(),
-                SVC_ENTGRAVITY => self.qw_reading()?.movevars.entgravity = r.float(),
+                SVC_MAXSPEED => self.qw_reading()?.prediction.movevars.maxspeed = r.float(),
+                SVC_ENTGRAVITY => self.qw_reading()?.prediction.movevars.entgravity = r.float(),
                 SVC_SETPAUSE => {
                     self.level.paused = r.byte() != 0;
                     events.push(Event::Pause(self.level.paused));
@@ -1239,8 +1156,8 @@ impl Client {
         qw.servercount = servercount;
         qw.playernum = playernum;
         qw.role = role;
-        qw.movevars = movevars;
-        qw.stage = Stage::OnServer;
+        qw.prediction.movevars = movevars;
+        qw.connection.stage = Stage::OnServer;
         let mut divider = b"\n\n\x1d".to_vec();
         divider.extend([DIVIDER_MIDDLE; DIVIDER_LENGTH]);
         divider.extend(b"\x1f\n\n");
@@ -1391,7 +1308,7 @@ impl Client {
             GameState::QuakeWorld(state) => Some(&**state),
             GameState::Quake | GameState::Hexen2(_) => None,
         }
-        .map_or_default(|qw| (qw.simorg, qw.simangles));
+        .map_or_default(|qw| (qw.prediction.simorg, qw.prediction.simangles));
         let hit = Hit {
             armor,
             blood,
@@ -1417,9 +1334,9 @@ impl Client {
             GameState::QuakeWorld(state) => Some(&mut **state),
             GameState::Quake | GameState::Hexen2(_) => None,
         }?;
-        qw.simangles[2] = 0.0;
+        qw.prediction.simangles[2] = 0.0;
         let flags = qw
-            .frame(qw.netchan.incoming())
+            .frame(qw.connection.netchan.incoming())
             .and_then(|f| f.playerstate.get(qw.playernum.index()))
             .map_or(0, |state| state.flags);
         let body = if flags & PF_GIB != 0 {
@@ -1429,12 +1346,12 @@ impl Client {
         } else {
             Body::Alive
         };
-        let moved = match qw.pmove.onground() {
+        let moved = match qw.prediction.pmove.onground() {
             Some(_) => Footing::OnGround,
             None => Footing::InAir,
         };
         let forwardmove = qw
-            .frame(qw.netchan.outgoing().wrapping_sub(1))
+            .frame(qw.connection.netchan.outgoing().wrapping_sub(1))
             .and_then(|f| f.cmd.moves.first().copied())
             .map_or(0.0, f32::from);
         let view = QuakeWorldView {
@@ -1444,9 +1361,9 @@ impl Client {
         };
         Some(SimulatedView {
             view,
-            origin: qw.simorg,
-            angles: qw.simangles,
-            velocity: qw.simvel,
+            origin: qw.prediction.simorg,
+            angles: qw.prediction.simangles,
+            velocity: qw.prediction.simvel,
             forwardmove,
         })
     }
@@ -1506,7 +1423,7 @@ impl Client {
         score.name = name.get(..SCOREBOARD_NAME).unwrap_or(&name).to_vec();
         score.colors = (top.wrapping_shl(COLOR_SHIFT) & TOP_BITS) | (bottom & BOTTOM_BITS);
         let i = usize::try_from(slot).unwrap_or(0);
-        if self.qw_reading()?.stage == Stage::Active {
+        if self.qw_reading()?.connection.stage == Stage::Active {
             let _found = self.skin_find(i, models, events);
         }
         self.translate_player_skin(i, models, events);
@@ -1523,7 +1440,7 @@ impl Client {
         let frame = r.byte();
         let (parsecount, parsecounttime) = {
             let qw = self.qw_reading()?;
-            (qw.parsecount, qw.parsecounttime)
+            (qw.packets.parsecount, qw.packets.parsecounttime)
         };
         // "the other player's last move was likely some time before the packet was sent out,
         // so accurately track the exact time it was valid at"
@@ -1616,7 +1533,7 @@ impl Client {
         update: Update,
     ) -> Result<(), ParseError> {
         let qw = self.qw_reading()?;
-        let newpacket = qw.netchan.incoming();
+        let newpacket = qw.connection.netchan.incoming();
         if let Some(frame) = qw.frame_mut(newpacket) {
             frame.entities = Entities::Read;
         }
@@ -1632,17 +1549,17 @@ impl Client {
         let full = oldpacket.is_none();
         let old = match oldpacket {
             Some(oldpacket) => {
-                if too_old(qw.netchan.outgoing(), oldpacket) {
+                if too_old(qw.connection.netchan.outgoing(), oldpacket) {
                     // "we can't use this, it is too old"
                     return qw.flush_entity_packet(r);
                 }
-                qw.validsequence = newpacket;
+                qw.packets.validsequence = newpacket;
                 qw.frame(oldpacket)
                     .map_or_default(|f| f.packet_entities.clone())
             }
             // "this is a full update that we can start delta compressing from now"
             None => {
-                qw.validsequence = newpacket;
+                qw.packets.validsequence = newpacket;
                 Vec::new()
             }
         };
@@ -1684,7 +1601,7 @@ impl Client {
                 // "new from baseline"
                 if word & U_REMOVE != 0 {
                     if full {
-                        qw.validsequence = 0;
+                        qw.packets.validsequence = 0;
                         // "WARNING: U_REMOVE on full update"
                         return qw.flush_entity_packet(r);
                     }
@@ -1699,7 +1616,7 @@ impl Client {
             // `newnum == oldnum`: "delta from previous"
             if full {
                 // "WARNING: delta on full update", and the packet read on.
-                qw.validsequence = 0;
+                qw.packets.validsequence = 0;
             }
             if word & U_REMOVE != 0 {
                 oldindex = oldindex.saturating_add(1);
@@ -1728,7 +1645,7 @@ impl Client {
             let Some(qw) = self.qw_mut() else {
                 continue;
             };
-            if qw.projectiles.len() == MAX_PROJECTILES {
+            if qw.placed.projectiles.len() == MAX_PROJECTILES {
                 continue;
             }
             let [b0, b1, b2, b3, b4, b5] = bits;
@@ -1755,7 +1672,7 @@ impl Client {
                 .wrapping_mul(b5)
                 .checked_div(NAIL_YAW_STEPS)
                 .unwrap_or(0);
-            qw.projectiles.push(Projectile {
+            qw.placed.projectiles.push(Projectile {
                 origin: Vec3::from(origin),
                 angles: [
                     f32::from(i16::try_from(pitch).unwrap_or(0)),
@@ -1819,13 +1736,14 @@ impl Client {
             return;
         };
         let index = qw
+            .placed
             .explosions
             .iter()
             .position(Option::is_none)
             .unwrap_or_else(|| {
                 let mut oldest = time;
                 let mut index = 0;
-                for (i, ex) in qw.explosions.iter().enumerate() {
+                for (i, ex) in qw.placed.explosions.iter().enumerate() {
                     if let Some(ex) = ex
                         && ex.start < oldest
                     {
@@ -1835,7 +1753,7 @@ impl Client {
                 }
                 index
             });
-        if let Some(slot) = qw.explosions.get_mut(index) {
+        if let Some(slot) = qw.placed.explosions.get_mut(index) {
             *slot = Some(Explosion {
                 origin,
                 start: time,
@@ -1858,7 +1776,7 @@ impl Client {
             GameState::QuakeWorld(state) => Some(&**state),
             GameState::Quake | GameState::Hexen2(_) => None,
         }
-        .and_then(|qw| qw.frame(qw.parsecount))
+        .and_then(|qw| qw.frame(qw.packets.parsecount))
         .and_then(|f| f.playerstate.get(player).copied())
         .unwrap_or_default();
         let (forward, _, _) = angle_vectors(state.viewangles);
@@ -1924,7 +1842,7 @@ impl Client {
                     events.push(Event::StopAllSounds);
                     self.level.intermission = 0;
                     if let Some(qw) = self.qw_mut() {
-                        qw.stage = Stage::Connected;
+                        qw.connection.stage = Stage::Connected;
                     }
                     events.push(Event::Print(b"\nChanging map...\n".to_vec()));
                 }
@@ -1943,7 +1861,7 @@ impl Client {
             GameState::QuakeWorld(state) => Some(&**state),
             GameState::Quake | GameState::Hexen2(_) => None,
         }
-        .map_or(Vec3::ZERO, |qw| qw.simvel);
+        .map_or(Vec3::ZERO, |qw| qw.prediction.simvel);
         if self.level.intermission == 0 {
             self.player.mvelocity = [simvel; 2];
         }
@@ -1964,7 +1882,7 @@ impl Client {
             GameState::QuakeWorld(state) => Some(&mut **state),
             GameState::Quake | GameState::Hexen2(_) => None,
         } {
-            qw.linked.push(n);
+            qw.placed.slots.push(n);
         }
         let Some(ent) = self.entities.get_mut(n) else {
             return;
@@ -2021,13 +1939,13 @@ impl Client {
         // a kick, which is negative, is gone before it is drawn (QW-14.14).
         qw.punch = (qw.punch - PUNCH_RETURN * frametime).max(0.0);
         self.player.punchangle = [qw.punch, 0.0, 0.0];
-        let mut drawn = core::mem::take(&mut qw.flags);
+        let mut drawn = core::mem::take(&mut qw.placed.flags);
         if spikeindex != 0 {
-            for pr in &qw.projectiles {
+            for pr in &qw.placed.projectiles {
                 drawn.push(scene_entity(spikeindex, pr.origin, pr.angles, 0));
             }
         }
-        for slot in &mut qw.explosions {
+        for slot in &mut qw.placed.explosions {
             let Some(ex) = slot else {
                 continue;
             };

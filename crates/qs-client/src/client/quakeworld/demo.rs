@@ -457,7 +457,7 @@ impl QuakeWorld {
     /// player's frags, ping, loss, entry time and userinfo; the light styles and the stats;
     /// `skins`; each message with its own sequence from 1, then the channel's sequences.
     fn write_start(&mut self, client: &RecordedState<'_>) {
-        let realtime = self.realtime;
+        let realtime = self.connection.realtime;
         let mut seq = 1_i32;
         let mut buf = Written::default();
         let mut flush = |demos: &mut Demos, buf: &mut Written| {
@@ -477,7 +477,7 @@ impl QuakeWorld {
             .string(self.gamedir.file.as_bytes())
             .byte(playernum)
             .string(client.levelname);
-        let m = self.movevars;
+        let m = self.prediction.movevars;
         for value in [
             m.gravity,
             m.stopspeed,
@@ -600,14 +600,17 @@ impl QuakeWorld {
         // "get the client to check and download skins"
         buf.byte(i32::from(SVC_STUFFTEXT)).string(b"skins\n");
         flush(&mut self.demos, &mut buf);
-        let (outgoing, incoming) = (self.netchan.outgoing(), self.netchan.incoming());
+        let (outgoing, incoming) = (
+            self.connection.netchan.outgoing(),
+            self.connection.netchan.incoming(),
+        );
         self.demos.write_set(realtime, outgoing, incoming);
     }
 
     /// `CL_GetDemoMessage` (QW-26.5): the next record, when its time has come, read; none when
     /// it has not, or the demo stopped.
     fn demo_message(&mut self, clock: Clock) -> Result<Option<(f32, Record)>, ParseError> {
-        let stage = self.stage;
+        let stage = self.connection.stage;
         let Some(playback) = self.demos.playback.as_mut() else {
             return Ok(None);
         };
@@ -632,20 +635,20 @@ impl QuakeWorld {
                 playback.td_start = TimeDemoStart::Now;
             }
             // "warp"
-            self.realtime = demo;
+            self.connection.realtime = demo;
         } else if clock == Clock::Running && matches!(stage, Stage::OnServer | Stage::Active) {
             // "allways grab until fully connected"
-            if self.realtime + MOST_BEHIND < demo {
+            if self.connection.realtime + MOST_BEHIND < demo {
                 // "too far back"
-                self.realtime = demo - MOST_BEHIND;
+                self.connection.realtime = demo - MOST_BEHIND;
                 return Ok(None);
-            } else if self.realtime < demo {
+            } else if self.connection.realtime < demo {
                 // "don't need another message yet"
                 return Ok(None);
             }
         } else {
             // "we're warping"
-            self.realtime = demo;
+            self.connection.realtime = demo;
         }
         playback.record_at = playback.demo.at;
         let record = playback.demo.read();
@@ -676,7 +679,7 @@ impl QuakeWorld {
     /// `CL_StopPlayback` (QW-26.5): the demo closed and the client disconnected.
     pub(in crate::client) fn stop_playback(&mut self) {
         if self.demos.playback.take().is_some() {
-            self.stage = Stage::Disconnected;
+            self.connection.stage = Stage::Disconnected;
         }
     }
 }
@@ -794,7 +797,7 @@ impl Client {
         let [_, name] = words else {
             return Ok(print("record <demoname>\n"));
         };
-        if qw.stage != Stage::Active {
+        if qw.connection.stage != Stage::Active {
             return Ok(print("You must be connected to record.\n"));
         }
         let mut events = self.stop_quakeworld_recording_if_any();
@@ -873,7 +876,7 @@ impl Client {
         if !qw.demos.recording() {
             return vec![Event::Print(b"Not recording a demo.\n".to_vec())];
         }
-        let realtime = qw.realtime;
+        let realtime = qw.connection.realtime;
         qw.demos.stop(realtime);
         vec![Event::Print(b"Completed demo\n".to_vec())]
     }
@@ -900,11 +903,12 @@ impl Client {
             record_at: serverdata_at,
             serverdata_at,
         });
-        qw.stage = Stage::DemoStart;
-        let realtime = qw.realtime;
-        qw.netchan = Netchan::setup(Side::Client { qport: 0 }, NetAdr::default(), realtime);
-        qw.realtime = 0.0;
-        qw.oldrealtime = 0.0;
+        qw.connection.stage = Stage::DemoStart;
+        let realtime = qw.connection.realtime;
+        qw.connection.netchan =
+            Netchan::setup(Side::Client { qport: 0 }, NetAdr::default(), realtime);
+        qw.connection.realtime = 0.0;
+        qw.connection.oldrealtime = 0.0;
         Ok(())
     }
 
@@ -941,20 +945,25 @@ impl Client {
             match record {
                 Record::Cmd { cmd, viewangles } => {
                     let qw = self.qw_reading()?;
-                    let sequence = qw.netchan.outgoing();
+                    let sequence = qw.connection.netchan.outgoing();
                     if let Some(frame) = qw.frame_mut(sequence) {
                         frame.cmd = cmd;
                         frame.senttime = f64::from(demotime);
                         // "we haven't gotten a reply yet"
                         frame.reply = Reply::Waiting;
                     }
-                    let incoming = qw.netchan.incoming();
-                    qw.netchan.set_sequences(sequence.wrapping_add(1), incoming);
+                    let incoming = qw.connection.netchan.incoming();
+                    qw.connection
+                        .netchan
+                        .set_sequences(sequence.wrapping_add(1), incoming);
                     self.player.viewangles = viewangles;
                 }
                 Record::Read(packet) => self.read_packet(&packet, models, rand, events)?,
                 Record::Set { outgoing, incoming } => {
-                    self.qw_reading()?.netchan.set_sequences(outgoing, incoming);
+                    self.qw_reading()?
+                        .connection
+                        .netchan
+                        .set_sequences(outgoing, incoming);
                 }
                 Record::Corrupted => {
                     events.push(Event::Print(b"Corrupted demo.\n".to_vec()));

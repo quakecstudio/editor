@@ -9,6 +9,10 @@
 //! entities of the frame read last, each with the lights its effects make, the trail its model
 //! leaves and a carried flag.
 
+use super::{
+    Client, EntityState, Explosion, MAX_EXPLOSIONS, PITCH_SCALE, ParseError, PlayerNum, Projectile,
+    ROLL_SCALE, Stage, scene_entity,
+};
 use qc_builtins::math::anglemod;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_sim::angle_vectors;
@@ -16,11 +20,7 @@ use qs_sim::protocol::quakeworld::MAX_CLIENTS;
 use qs_sim::quakeworld_client::Role;
 use qs_units::{Axis, Vec3};
 
-use super::{
-    Client, EntityState, PITCH_SCALE, ParseError, PlayerNum, ROLL_SCALE, Stage, scene_entity,
-};
-use crate::client::GameState;
-use crate::client::{Event, ModelIndex};
+use crate::client::{Event, GameState, ModelIndex};
 use crate::models::{Models, Random, flags};
 use crate::particles::{Trail, TrailSpacing};
 use crate::scene::SceneEntity;
@@ -56,6 +56,32 @@ const FLAG_RIGHT: f32 = 22.0;
 const FLAG_DOWN: f32 = 16.0;
 const FLAG_TILT: f32 = 45.0;
 
+/// What a frame placed in the world beside the players.
+#[derive(Clone, Debug)]
+pub(super) struct Placed {
+    /// The entity slots this frame links, `cl_visedicts`: `CL_EmitEntities` starts the list
+    /// empty, so a slot not linked again is not drawn.
+    pub(super) slots: Vec<usize>,
+    /// Where each packet entity was drawn last frame, `cl_oldvisedicts`' keys and origins.
+    pub(super) old_origins: Vec<(usize, Vec3)>,
+    /// The flags the players carry this frame, `CL_AddFlagModels`' entities.
+    pub(super) flags: Vec<SceneEntity>,
+    pub(super) projectiles: Vec<Projectile>,
+    pub(super) explosions: Vec<Option<Explosion>>,
+}
+
+impl Default for Placed {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            old_origins: Vec::new(),
+            flags: Vec::new(),
+            projectiles: Vec::new(),
+            explosions: vec![None; MAX_EXPLOSIONS],
+        }
+    }
+}
+
 impl Client {
     /// `CL_EmitEntities` (QW-14.16): for an active client with a valid frame, the players,
     /// then the packet entities; the projectiles and the temporary entities follow after the
@@ -76,11 +102,11 @@ impl Client {
         }) else {
             return Ok(());
         };
-        qw.flags.clear();
-        if qw.stage != Stage::Active || qw.validsequence == 0 {
+        qw.placed.flags.clear();
+        if qw.connection.stage != Stage::Active || qw.packets.validsequence == 0 {
             return Ok(());
         }
-        qw.linked.clear();
+        qw.placed.slots.clear();
         self.clock.messages = [self.clock.time, self.clock.messages[0]];
         self.link_players(rand)?;
         self.link_packet_entities(rand);
@@ -101,7 +127,8 @@ impl Client {
         };
         let own = qw.playernum.entity();
         let wearers: Vec<usize> = qw
-            .linked
+            .placed
+            .slots
             .iter()
             .filter(|&&n| n != own)
             .filter_map(|&n| self.entities.get(n))
@@ -123,7 +150,7 @@ impl Client {
             return;
         };
         let mut linked = vec![false; self.entities.len()];
-        for &n in &qw.linked {
+        for &n in &qw.placed.slots {
             if let Some(slot) = linked.get_mut(n) {
                 *slot = true;
             }
@@ -152,17 +179,17 @@ impl Client {
             return Ok(());
         };
         let playertime = qw.player_time();
-        let parsecount = qw.parsecount;
+        let parsecount = qw.packets.parsecount;
         let playernum = qw.playernum.index();
         let states = qw
             .frame(parsecount)
             .map_or_default(|f| f.playerstate.clone());
         let view_message = qw
-            .frame(qw.netchan.incoming())
+            .frame(qw.connection.netchan.incoming())
             .and_then(|f| f.playerstate.get(playernum))
             .copied()
             .unwrap_or_default();
-        let simorg = qw.simorg;
+        let simorg = qw.prediction.simorg;
         let mut placed = Vec::new();
         for (j, state) in states.iter().enumerate().take(MAX_CLIENTS) {
             // "not present this frame"
@@ -272,9 +299,9 @@ impl Client {
             return;
         };
         let pack = qw
-            .frame(qw.netchan.incoming())
+            .frame(qw.connection.netchan.incoming())
             .map_or_default(|f| f.packet_entities.clone());
-        let old = core::mem::take(&mut qw.old_origins);
+        let old = core::mem::take(&mut qw.placed.old_origins);
         let mut drawn = Vec::new();
         let time = self.clock.time;
         for s1 in &pack {
@@ -360,7 +387,7 @@ impl Client {
             }
         }
         if let Some(qw) = self.qw_mut() {
-            qw.old_origins = drawn;
+            qw.placed.old_origins = drawn;
         }
     }
 
@@ -409,7 +436,7 @@ impl Client {
             scene_entity(flag, at, [angles[0], angles[1], angles[2] - FLAG_TILT], 0);
         entity.skin = team;
         if let Some(qw) = self.qw_mut() {
-            qw.flags.push(entity);
+            qw.placed.flags.push(entity);
         }
     }
 }

@@ -118,8 +118,8 @@ impl Client {
     fn run_streams(&mut self, h2: &mut Hexen2, rand: &mut dyn Random) -> usize {
         let time = self.clock.time;
         let mut count = 0;
-        for i in 0..h2.streams.len() {
-            let Some(stream) = h2.streams.get_mut(i) else {
+        for i in 0..h2.effects.streams.len() {
+            let Some(stream) = h2.effects.streams.get_mut(i) else {
                 break;
             };
             let Some(kind) = stream.kind else {

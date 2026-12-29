@@ -787,7 +787,11 @@ fn hexen2_frames_hold_150_states() {
         read(&mut c, update(1 << 14, n, |_| {})).unwrap();
     }
     assert_eq!(c.signon, 4);
-    assert_eq!(h2(&c).frames[1].count, 150, "the 151st is not counted");
+    assert_eq!(
+        h2(&c).deltas.frames[1].count,
+        150,
+        "the 151st is not counted"
+    );
     read(&mut c, reference(2, 2)).unwrap();
     let base = h2(&c).base_entities();
     assert_eq!(base.len(), 150);

@@ -189,7 +189,7 @@ fn a_missing_skin_wears_the_base() {
         printed(&events),
         ["Couldn't load skin skins/tf_scout.pcx\n"]
     );
-    let texture = qw(&client).textures[2].clone().unwrap();
+    let texture = qw(&client).skins.textures[2].clone().unwrap();
     assert!(matches!(texture.source, SkinSource::Pic(pic) if pic.texels()[0] == 5));
     let mut disk = Disk {
         absent: vec!["skins/tf_scout.pcx", "skins/base.pcx"],
@@ -197,7 +197,7 @@ fn a_missing_skin_wears_the_base() {
     };
     let (mut client, _) = wearing(&mut disk, 2, "\\name\\Ranger\\skin\\tf_scout");
     assert_eq!(
-        qw(&client).textures[2].clone().unwrap().source,
+        qw(&client).skins.textures[2].clone().unwrap().source,
         SkinSource::Base
     );
     let at = qw(&client).players[2].skin.unwrap();
@@ -238,7 +238,7 @@ fn noskins_wears_the_model_skin() {
     )
     .unwrap();
     assert_eq!(
-        qw(&client).textures[2].clone().unwrap().source,
+        qw(&client).skins.textures[2].clone().unwrap().source,
         SkinSource::Base
     );
     client.qw_mut().unwrap().settings.noskins = 2.0;
@@ -310,13 +310,13 @@ fn a_player_texture_follows_their_colours() {
     client.qw_mut().unwrap().settings.playermip = 1.0;
     let info = "\\name\\Ranger\\skin\\red\\topcolor\\4\\bottomcolor\\20";
     read_with(&mut client, &mut disk, userinfo(2, info)).unwrap();
-    let first = qw(&client).textures[2].clone().unwrap();
+    let first = qw(&client).skins.textures[2].clone().unwrap();
     assert_eq!(first.colors, 0x4d);
     assert_eq!(first.mip, 1);
     assert!(matches!(first.source, SkinSource::Pic(_)));
     let info = "\\name\\Ranger\\skin\\red\\topcolor\\-3\\bottomcolor\\2";
     read_with(&mut client, &mut disk, userinfo(2, info)).unwrap();
-    let second = qw(&client).textures[2].clone().unwrap();
+    let second = qw(&client).skins.textures[2].clone().unwrap();
     assert_eq!(second.colors, 0x02);
     assert_ne!(second.upload, first.upload);
 }
@@ -328,24 +328,27 @@ fn a_texture_is_made_again_for_the_skin_named() {
     let mut disk = Disk::default();
     let mut client = signed_on();
     read_with(&mut client, &mut disk, userinfo(2, "\\skin\\red")).unwrap();
-    assert_eq!(qw(&client).textures[2], None);
+    assert_eq!(qw(&client).skins.textures[2], None);
     read_with(&mut client, &mut disk, userinfo(2, "\\name\\R\\skin\\red")).unwrap();
-    let first = qw(&client).textures[2].clone().unwrap().upload;
+    let first = qw(&client).skins.textures[2].clone().unwrap().upload;
     client.qw_mut().unwrap().players[2].skin = Some(0);
     let mut events = Vec::new();
     client.translate_player_skin(2, &mut disk, &mut events);
-    assert_ne!(qw(&client).textures[2].clone().unwrap().upload, first);
+    assert_ne!(qw(&client).skins.textures[2].clone().unwrap().upload, first);
     client.set_base_skin(b"blue");
     read_with(&mut client, &mut disk, userinfo(3, "\\name\\B")).unwrap();
     let at = qw(&client).players[3].skin.unwrap();
-    let upload = qw(&client).textures[3].clone().unwrap().upload;
+    let upload = qw(&client).skins.textures[3].clone().unwrap().upload;
     client.translate_player_skin(3, &mut disk, &mut events);
     assert_eq!(
         qw(&client).players[3].skin,
         Some(at),
         "baseskin is not the userinfo's"
     );
-    assert_eq!(qw(&client).textures[3].clone().unwrap().upload, upload);
+    assert_eq!(
+        qw(&client).skins.textures[3].clone().unwrap().upload,
+        upload
+    );
 }
 
 // spec QW-25.7: a player model drawn for a player with no skin finds one, unless

@@ -78,7 +78,7 @@ impl Client {
         .bar_lines();
         let bar = QuakeWorldBar {
             time: self.clock.time,
-            realtime: qw.realtime,
+            realtime: qw.connection.realtime,
             stats: &self.player.stats,
             item_gettime: &self.player.item_gettime,
             faceanimtime: self.view.faceanimtime,

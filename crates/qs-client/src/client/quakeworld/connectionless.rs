@@ -101,29 +101,29 @@ impl QuakeWorld {
         }
         let mut packet = OUT_OF_BAND.to_vec();
         packet.extend_from_slice(data);
-        self.link.sent.push((to, packet));
+        self.connection.connecting.sent.push((to, packet));
     }
 
     /// `CL_SendConnectPacket` (QW-21.11): while disconnected, `connect_time` is now, `*ip` in
     /// the userinfo the server's address, and "`connect %i %i %i \"%s\"\n`" of the protocol,
     /// `cls.qport`, the challenge and the userinfo goes to the server.
     fn send_connect_packet(&mut self) {
-        if self.stage != Stage::Disconnected {
+        if self.connection.stage != Stage::Disconnected {
             return;
         }
-        self.link.connect_time = ConnectTime::At(self.realtime);
-        let server = self.link.server;
-        let _refused = self.link.userinfo.set_value_for_star_key(
+        self.connection.connecting.connect_time = ConnectTime::At(self.connection.realtime);
+        let server = self.connection.connecting.server;
+        let _refused = self.connection.connecting.userinfo.set_value_for_star_key(
             b"*ip",
             server.to_string().as_bytes(),
             HighChars::Client,
         );
         let mut text = format!(
             "connect {PROTOCOL_VERSION} {} {} \"",
-            self.qport, self.link.challenge
+            self.qport, self.connection.connecting.challenge
         )
         .into_bytes();
-        text.extend_from_slice(self.link.userinfo.as_bytes());
+        text.extend_from_slice(self.connection.connecting.userinfo.as_bytes());
         text.extend_from_slice(b"\"\n");
         self.send_out_of_band(server, &text);
     }
@@ -132,16 +132,16 @@ impl QuakeWorld {
     /// `CL_BeginServerConnect` or five seconds after it last asked, "`Connecting to %s...\n`"
     /// and a `getchallenge` to the server.
     fn check_for_resend(&mut self, events: &mut Vec<Event>) {
-        if self.stage != Stage::Disconnected {
+        if self.connection.stage != Stage::Disconnected {
             return;
         }
-        match self.link.connect_time {
+        match self.connection.connecting.connect_time {
             ConnectTime::Idle => return,
-            ConnectTime::At(when) if self.realtime - when < RESEND_SECONDS => return,
+            ConnectTime::At(when) if self.connection.realtime - when < RESEND_SECONDS => return,
             ConnectTime::Begun | ConnectTime::At(_) => {}
         }
-        self.link.connect_time = ConnectTime::At(self.realtime);
-        let server = self.link.server;
+        self.connection.connecting.connect_time = ConnectTime::At(self.connection.realtime);
+        let server = self.connection.connecting.server;
         events.push(Event::Print(
             format!("Connecting to {server}...\n").into_bytes(),
         ));
@@ -170,8 +170,8 @@ impl QuakeWorld {
             .rposition(|&b| !is_c_space(b))
             .map_or(start, |at| at.saturating_add(1));
         let id = id.get(start..end).unwrap_or_default();
-        let localid = &self.link.localid;
-        if self.link.remote_commands == RemoteCommands::NeedLocalId
+        let localid = &self.connection.connecting.localid;
+        if self.connection.connecting.remote_commands == RemoteCommands::NeedLocalId
             && (localid.is_empty() || localid.as_slice() != id)
         {
             events.push(Event::Print(RULE.to_vec()));
@@ -199,7 +199,7 @@ impl QuakeWorld {
             return events;
         }
         events.push(Event::StuffText(cmdtext));
-        self.link.remote_commands = RemoteCommands::NeedLocalId;
+        self.connection.connecting.remote_commands = RemoteCommands::NeedLocalId;
         events
     }
 
@@ -221,25 +221,25 @@ impl QuakeWorld {
         match c {
             S2C_CONNECTION => {
                 events.push(Event::Print(b"connection\n".to_vec()));
-                if self.stage.connected() {
+                if self.connection.stage.connected() {
                     if !playing {
                         events.push(Event::Print(b"Dup connect received.  Ignored.\n".to_vec()));
                     }
                     return events;
                 }
-                self.netchan = Netchan::setup(
+                self.connection.netchan = Netchan::setup(
                     Side::Client {
                         qport: i32::from(self.qport),
                     },
                     from,
-                    self.realtime,
+                    self.connection.realtime,
                 );
-                self.link.server = from;
+                self.connection.connecting.server = from;
                 self.forward(b"new");
-                self.stage = Stage::Connected;
+                self.connection.stage = Stage::Connected;
                 events.push(Event::Print(b"Connected.\n".to_vec()));
                 // "localid required now for remote cmds"
-                self.link.remote_commands = RemoteCommands::NeedLocalId;
+                self.connection.connecting.remote_commands = RemoteCommands::NeedLocalId;
             }
             A2C_CLIENT_COMMAND => events.extend(self.client_command_packet(from, &mut r)),
             A2C_PRINT => {
@@ -253,7 +253,7 @@ impl QuakeWorld {
             }
             S2C_CHALLENGE => {
                 events.push(Event::Print(b"challenge\n".to_vec()));
-                self.link.challenge = atoi(&r.string());
+                self.connection.connecting.challenge = atoi(&r.string());
                 self.send_connect_packet();
             }
             other => {
@@ -267,15 +267,15 @@ impl QuakeWorld {
 
     /// `CL_BeginServerConnect` (QW-21.11): `connect_time = 0`, then `CL_CheckForResend`.
     pub(super) fn begin_server_connect(&mut self, events: &mut Vec<Event>) {
-        self.link.connect_time = ConnectTime::Begun;
+        self.connection.connecting.connect_time = ConnectTime::Begun;
         self.check_for_resend(events);
     }
 
     /// `CL_ReadPackets`' timeout (QW-21.12): a client not disconnected that has accepted no
     /// packet for longer than `cl_timeout` seconds.
     fn timed_out(&self) -> bool {
-        self.stage.connected()
-            && self.realtime - f64::from(self.netchan.last_received())
+        self.connection.stage.connected()
+            && self.connection.realtime - f64::from(self.connection.netchan.last_received())
                 > f64::from(self.settings.timeout)
     }
 }
@@ -293,10 +293,10 @@ impl Client {
         userinfo: InfoString,
     ) -> Result<Vec<Event>, GameStateError> {
         let qw = self.qw_mut().ok_or(GameStateError::NotQuakeWorld)?;
-        qw.stage = Stage::Disconnected;
+        qw.connection.stage = Stage::Disconnected;
         qw.missing_model = None;
-        qw.link.server = server;
-        qw.link.userinfo = userinfo;
+        qw.connection.connecting.server = server;
+        qw.connection.connecting.userinfo = userinfo;
         let mut events = Vec::new();
         qw.begin_server_connect(&mut events);
         Ok(events)
@@ -308,7 +308,7 @@ impl Client {
     pub(super) fn reconnect_quake_world(&mut self, events: &mut Vec<Event>) {
         events.push(Event::StopAllSounds);
         if let Some(qw) = self.qw_mut()
-            && qw.stage == Stage::Connected
+            && qw.connection.stage == Stage::Connected
         {
             events.push(Event::Print(b"reconnecting...\n".to_vec()));
             qw.forward(b"new");
@@ -327,7 +327,7 @@ impl Client {
             GameState::QuakeWorld(state) => Some(&mut **state),
             GameState::Quake | GameState::Hexen2(_) => None,
         } {
-            qw.link.localid = localid.to_vec();
+            qw.connection.connecting.localid = localid.to_vec();
         }
     }
 
@@ -341,7 +341,7 @@ impl Client {
         }
         .map_or_else(Vec::new, |qw| {
             // QW-26.2: `CL_GetMessage` writes every packet it reads to a recording.
-            let realtime = qw.realtime;
+            let realtime = qw.connection.realtime;
             qw.demos.write_message(realtime, packet);
             qw.connectionless_packet(from, packet)
         })
@@ -354,7 +354,9 @@ impl Client {
             GameState::QuakeWorld(state) => Some(&mut **state),
             GameState::Quake | GameState::Hexen2(_) => None,
         }
-        .map_or_else(Vec::new, |qw| core::mem::take(&mut qw.link.sent))
+        .map_or_else(Vec::new, |qw| {
+            core::mem::take(&mut qw.connection.connecting.sent)
+        })
     }
 
     /// `CL_ReadPackets`' packet before `CL_ParseServerMessage` (QW-21.10, QW-21.12): one out
@@ -366,7 +368,7 @@ impl Client {
         events: &mut Vec<Event>,
     ) -> Option<Vec<u8>> {
         let qw = self.qw_mut()?;
-        let from = qw.link.server;
+        let from = qw.connection.connecting.server;
         if packet.starts_with(&OUT_OF_BAND) {
             events.extend(qw.connectionless_packet(from, packet));
             return None;
@@ -376,8 +378,9 @@ impl Client {
             return None;
         }
         let payload = qw
+            .connection
             .netchan
-            .process(packet, qw.realtime, qw.settings.shown)
+            .process(packet, qw.connection.realtime, qw.settings.shown)
             .map(<[u8]>::to_vec);
         qw.print_netchan(events);
         payload
@@ -399,7 +402,7 @@ impl Client {
             return false;
         };
         qw.check_for_resend(events);
-        qw.stage == Stage::Disconnected
+        qw.connection.stage == Stage::Disconnected
     }
 
     /// `CL_Disconnect` (QW-21.13): not connecting any more and every sound stopped; a client
@@ -410,28 +413,32 @@ impl Client {
         let Some(qw) = self.qw_mut() else {
             return;
         };
-        qw.link.connect_time = ConnectTime::Idle;
+        qw.connection.connecting.connect_time = ConnectTime::Idle;
         // QW-26.4, QW-26.5: a demo being played stops; a client not disconnected ends the
         // demo it records.
         if qw.demos.playing() {
             qw.stop_playback();
-        } else if qw.stage != Stage::Disconnected {
+        } else if qw.connection.stage != Stage::Disconnected {
             if qw.demos.recording() {
                 events.extend(self.stop_quakeworld_recording());
             }
             let Some(qw) = self.qw_mut() else {
                 return;
             };
-            let realtime = qw.realtime;
+            let realtime = qw.connection.realtime;
             let mut drop = vec![CLC_STRINGCMD];
             drop.extend_from_slice(b"drop\0");
             for _ in 0..DROP_SENDS {
-                if let Some(packet) = qw.netchan.transmit(&drop, realtime, qw.settings.shown) {
-                    qw.sent.push(packet);
+                if let Some(packet) =
+                    qw.connection
+                        .netchan
+                        .transmit(&drop, realtime, qw.settings.shown)
+                {
+                    qw.connection.sent.push(packet);
                 }
             }
             qw.print_netchan(events);
-            qw.stage = Stage::Disconnected;
+            qw.connection.stage = Stage::Disconnected;
         }
         let Some(qw) = self.qw_mut() else {
             return;

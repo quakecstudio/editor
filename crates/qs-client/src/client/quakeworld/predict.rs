@@ -12,7 +12,8 @@
 use qc_vm::convert::{double_to_float, double_to_int};
 use qs_sim::protocol::quakeworld::{MAX_CLIENTS, PF_DEAD};
 use qs_sim::quakeworld_client::{
-    CollisionError, Life, MoveCmd, PLAYER_MAXS, PLAYER_MINS, PhysEnt, PlayerMove, Role, Shape,
+    Collision, CollisionError, Life, MoveCmd, MoveVars, PLAYER_MAXS, PLAYER_MINS, PhysEnt,
+    PlayerMove, PmoveGlobals, Role, Shape,
 };
 use qs_units::{Axis, Bounds, Vec3};
 
@@ -37,6 +38,44 @@ const HALF_MOVE_MS: f64 = 500.0;
 /// `if (msec > 255) msec = 255;`.
 const MAX_PREDICT_MSEC: u8 = 255;
 
+/// What the prediction works from and what it found, `cl.sim*` and `pmove`.
+#[derive(Clone, Debug)]
+pub(super) struct Prediction {
+    /// `cl.simorg`, the predicted origin.
+    pub(super) simorg: Vec3,
+    /// `cl.simvel`.
+    pub(super) simvel: Vec3,
+    /// `cl.simangles`: `cl.viewangles` as the prediction found them, or the intermission's.
+    pub(super) simangles: [f32; 3],
+    /// What `pmove.c`'s globals keep from one move to the next.
+    pub(super) pmove: PmoveGlobals,
+    /// `pmove.physents` as `CL_SetSolidEntities` left them, the world first.
+    pub(super) physents: Vec<PhysEnt>,
+    /// `predicted_players`.
+    pub(super) predicted: Vec<PredictedPlayer>,
+    /// The hulls of the level's brush models, `cl.model_precache[...]->hulls`, the host's to
+    /// give.
+    pub(super) collision: Option<Collision>,
+    /// `movevars` from the serverdata, `svc_maxspeed` and `svc_entgravity`, which the
+    /// prediction reads.
+    pub(super) movevars: MoveVars,
+}
+
+impl Default for Prediction {
+    fn default() -> Self {
+        Self {
+            simorg: Vec3::from([0.0; AXES]),
+            simvel: Vec3::from([0.0; AXES]),
+            simangles: [0.0; AXES],
+            pmove: PmoveGlobals::default(),
+            physents: Vec::new(),
+            predicted: vec![PredictedPlayer::default(); MAX_CLIENTS],
+            collision: None,
+            movevars: MoveVars::default(),
+        }
+    }
+}
+
 /// Whether `CL_SetUpPlayerPrediction` predicts the other players' moves, its `dopred`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PlayerPrediction {
@@ -50,13 +89,13 @@ impl QuakeWorld {
     /// `CL_SetSolidEntities` (QW-14.13): the world, physent 0, then each entity of the frame
     /// of `cl.parsecount` whose model has a hull 1, `hulls[1].firstclipnode`, at its origin.
     pub(super) fn set_solid_entities(&mut self) {
-        self.physents = self.solid_entities();
+        self.prediction.physents = self.solid_entities();
     }
 
     /// [`Self::set_solid_entities`]' physents.
     fn solid_entities(&self) -> Vec<PhysEnt> {
         let mut physents = Vec::new();
-        let Some(collision) = self.collision.as_ref() else {
+        let Some(collision) = self.prediction.collision.as_ref() else {
             return physents;
         };
         let Some(world) = collision.model(WORLD_MODEL) else {
@@ -67,7 +106,7 @@ impl QuakeWorld {
             shape: Shape::Brush(*world),
             info: 0,
         });
-        let Some(frame) = self.frame(self.parsecount) else {
+        let Some(frame) = self.frame(self.packets.parsecount) else {
             return physents;
         };
         for state in &frame.packet_entities {
@@ -100,9 +139,9 @@ impl QuakeWorld {
         life: Life,
     ) -> Result<(), CollisionError> {
         let playertime = self.player_time();
-        let parsecount = self.parsecount;
+        let parsecount = self.packets.parsecount;
         let own = self
-            .frame(self.netchan.outgoing())
+            .frame(self.connection.netchan.outgoing())
             .and_then(|f| f.playerstate.get(self.playernum.index()))
             .map_or(Vec3::ZERO, |s| s.origin);
         let states = self
@@ -127,7 +166,7 @@ impl QuakeWorld {
                             {
                                 kept.command.msec = command.msec;
                             }
-                            let physents = self.physents.clone();
+                            let physents = self.prediction.physents.clone();
                             self.predict_usercmd(state, command, (Role::Player, life), &physents)?
                                 .origin
                         }
@@ -135,7 +174,7 @@ impl QuakeWorld {
                     }
                 };
             }
-            if let Some(slot) = self.predicted.get_mut(j) {
+            if let Some(slot) = self.prediction.predicted.get_mut(j) {
                 *slot = player;
             }
         }
@@ -146,11 +185,11 @@ impl QuakeWorld {
     /// `cl_solid_players`, a box of the player's size at each predicted player that is present
     /// and not dead, but `playernum`.
     pub(super) fn solid_players(&self, playernum: PlayerNum) -> Vec<PhysEnt> {
-        let mut physents = self.physents.clone();
+        let mut physents = self.prediction.physents.clone();
         if self.settings.solid_players == 0.0 {
             return physents;
         }
-        for (j, player) in self.predicted.iter().enumerate() {
+        for (j, player) in self.prediction.predicted.iter().enumerate() {
             if player.active == Presence::Absent
                 || j == playernum.index()
                 || player.flags & PF_DEAD != 0
@@ -168,7 +207,8 @@ impl QuakeWorld {
 
     /// `playertime = realtime - cls.latency + 0.02;`, no later than `realtime`.
     pub(super) fn player_time(&self) -> f64 {
-        (self.realtime - self.latency + PLAYER_LEAD).min(self.realtime)
+        (self.connection.realtime - self.connection.latency + PLAYER_LEAD)
+            .min(self.connection.realtime)
     }
 
     /// A player's last command with `msec` half the time from its move to `playertime`, at
@@ -211,15 +251,15 @@ impl QuakeWorld {
             let temp = self.predict_usercmd(from, split, (role, life), physents)?;
             return self.predict_usercmd(&temp, split, (role, life), physents);
         }
-        let Some(collision) = self.collision.as_ref() else {
+        let Some(collision) = self.prediction.collision.as_ref() else {
             return Ok(*from);
         };
         let Some(world) = collision.model(WORLD_MODEL).copied() else {
             return Ok(*from);
         };
-        let mut pm = PlayerMove::new(collision, world, &self.pmove);
+        let mut pm = PlayerMove::new(collision, world, &self.prediction.pmove);
         pm.physents = physents.to_vec();
-        pm.vars = self.movevars;
+        pm.vars = self.prediction.movevars;
         pm.origin = from.origin;
         pm.angles = u.angles;
         pm.velocity = from.velocity;
@@ -229,7 +269,7 @@ impl QuakeWorld {
         pm.role = role;
         pm.cmd = u;
         pm.player_move()?;
-        self.pmove = self.pmove.after(&pm);
+        self.prediction.pmove = self.prediction.pmove.after(&pm);
         Ok(PlayerState {
             waterjumptime: pm.waterjumptime,
             oldbuttons: pm.cmd.buttons,
@@ -270,17 +310,22 @@ impl Client {
         }
         // `if (cl_pushlatency.value > 0) Cvar_Set ("pushlatency", "0");`
         let pushlatency = f64::from(qw.settings.pushlatency.min(0.0));
-        let time = (qw.realtime - qw.latency - pushlatency * PUSHLATENCY_SCALE).min(qw.realtime);
+        let time =
+            (qw.connection.realtime - qw.connection.latency - pushlatency * PUSHLATENCY_SCALE)
+                .min(qw.connection.realtime);
         self.clock.time = double_to_float(time);
         if intermission != 0
-            || qw.validsequence == 0
-            || too_old(qw.netchan.outgoing(), qw.netchan.incoming())
+            || qw.packets.validsequence == 0
+            || too_old(
+                qw.connection.netchan.outgoing(),
+                qw.connection.netchan.incoming(),
+            )
         {
             return Ok(());
         }
         // "`VectorCopy (cl.viewangles, cl.simangles);`"
-        qw.simangles = viewangles;
-        let incoming = qw.netchan.incoming();
+        qw.prediction.simangles = viewangles;
+        let incoming = qw.connection.netchan.incoming();
         let playernum = qw.playernum;
         let state_of = |qw: &QuakeWorld, sequence: u32| {
             qw.frame(sequence)
@@ -291,12 +336,12 @@ impl Client {
         // "this is the last frame received from the server"
         let mut from = (incoming, state_of(qw, incoming));
         // "we can now render a frame": "first update is the final signon stage".
-        if qw.stage == Stage::OnServer {
-            qw.stage = Stage::Active;
+        if qw.connection.stage == Stage::OnServer {
+            qw.connection.stage = Stage::Active;
         }
         if qw.settings.nopred != 0.0 {
-            qw.simvel = from.1.velocity;
-            qw.simorg = from.1.origin;
+            qw.prediction.simvel = from.1.velocity;
+            qw.prediction.simorg = from.1.origin;
             return Ok(());
         }
         // "predict forward until cl.time <= to->senttime"
@@ -304,7 +349,8 @@ impl Client {
         let role = qw.role;
         let mut to = None;
         let mut i = 1;
-        while i < UPDATE_BACKUP_LIMIT && incoming.wrapping_add(i) < qw.netchan.outgoing() {
+        while i < UPDATE_BACKUP_LIMIT && incoming.wrapping_add(i) < qw.connection.netchan.outgoing()
+        {
             let sequence = incoming.wrapping_add(i);
             let cmd = qw.frame(sequence).map_or_default(|f| f.cmd);
             let moved = qw
@@ -347,13 +393,13 @@ impl Client {
             .any(|axis| jump[axis].abs() > TELEPORT_DISTANCE)
         {
             // "teleported, so don't lerp"
-            qw.simvel = to.velocity;
-            qw.simorg = to.origin;
+            qw.prediction.simvel = to.velocity;
+            qw.prediction.simorg = to.origin;
             return Ok(());
         }
         let f = double_to_float(f);
-        qw.simorg = from.origin.scaled_add(f, to.origin - from.origin);
-        qw.simvel = from.velocity.scaled_add(f, to.velocity - from.velocity);
+        qw.prediction.simorg = from.origin.scaled_add(f, to.origin - from.origin);
+        qw.prediction.simvel = from.velocity.scaled_add(f, to.velocity - from.velocity);
         Ok(())
     }
 

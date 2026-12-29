@@ -710,37 +710,37 @@ impl Hexen2 {
         if room == Room::Full {
             return None;
         }
-        let at = self.effect_entities.iter().position(Option::is_none)?;
-        let slot = self.effect_entities.get_mut(at)?;
+        let at = self.effects.entities.iter().position(Option::is_none)?;
+        let slot = self.effects.entities.get_mut(at)?;
         *slot = Some(EffectEntity::default());
         Some(EffectEntityId(at))
     }
 
     /// The effect entity `id`.
     fn effect_entity_mut(&mut self, id: EffectEntityId) -> Option<&mut EffectEntity> {
-        self.effect_entities.get_mut(id.0).and_then(Option::as_mut)
+        self.effects.entities.get_mut(id.0).and_then(Option::as_mut)
     }
 
     /// `r_origin`: the view origin of the frame drawn.
     pub(in crate::client) fn set_view_origin(&mut self, origin: Vec3) {
-        self.view_origin = origin;
+        self.effects.view_origin = origin;
     }
 
     /// The effect entity `id`, if it is in use.
     #[must_use]
     pub fn effect_entity(&self, id: EffectEntityId) -> Option<&EffectEntity> {
-        self.effect_entities.get(id.0).and_then(Option::as_ref)
+        self.effects.entities.get(id.0).and_then(Option::as_ref)
     }
 
     /// `CL_FreeEffect` (H2-21.6): its entities freed and the slot cleared.
     pub(super) fn free_effect(&mut self, slot: EffectSlot) {
-        let Some(effect) = self.effects.get_mut(slot.0) else {
+        let Some(effect) = self.effects.slots.get_mut(slot.0) else {
             return;
         };
         let held = effect.run.entities();
         *effect = super::ClientEffect::default();
         for id in held {
-            if let Some(slot) = self.effect_entities.get_mut(id.0) {
+            if let Some(slot) = self.effects.entities.get_mut(id.0) {
                 *slot = None;
             }
         }
@@ -801,7 +801,7 @@ impl Client {
         slot: EffectSlot,
         rand: &mut dyn Random,
     ) -> Result<(), ParseError> {
-        let Some(effect) = h2.effects.get(slot.0).copied() else {
+        let Some(effect) = h2.effects.slots.get(slot.0).copied() else {
             return Ok(());
         };
         let Some(params) = effect.params else {
@@ -891,7 +891,7 @@ impl Client {
                     let Some(entity) = h2.new_effect_entity(full) else {
                         h2.free_effect(slot);
                         for id in entities.iter().take(i) {
-                            if let Some(slot) = h2.effect_entities.get_mut(id.0) {
+                            if let Some(slot) = h2.effects.entities.get_mut(id.0) {
                                 *slot = None;
                             }
                         }
@@ -1039,7 +1039,7 @@ impl Client {
                 }
             },
         };
-        if let Some(effect) = h2.effects.get_mut(slot.0) {
+        if let Some(effect) = h2.effects.slots.get_mut(slot.0) {
             effect.run = run;
         }
         Ok(())
@@ -1069,7 +1069,7 @@ impl Client {
         for i in 0..count {
             let Some(entity) = h2.new_effect_entity(full) else {
                 for id in (Chunks { count: i, ..chunks }).held() {
-                    if let Some(slot) = h2.effect_entities.get_mut(id.0) {
+                    if let Some(slot) = h2.effects.entities.get_mut(id.0) {
                         *slot = None;
                     }
                 }
@@ -1172,8 +1172,8 @@ impl Client {
         rand: &mut dyn Random,
     ) -> Result<(), ParseError> {
         let time = self.clock.time;
-        for index in 0..h2.effects.len() {
-            let Some(effect) = h2.effects.get(index).copied() else {
+        for index in 0..h2.effects.slots.len() {
+            let Some(effect) = h2.effects.slots.get(index).copied() else {
                 break;
             };
             if effect.kind == 0 {
@@ -1223,7 +1223,7 @@ impl Client {
                         count,
                     },
                 ) => {
-                    let eye = h2.view_origin;
+                    let eye = h2.effects.view_origin;
                     let (min_org, max_org) = (Vec3::from(min_org), Vec3::from(max_org));
                     let mut centre = (min_org + max_org) * SNOW_MIDDLE;
                     centre[Axis::Z] = eye.z();
@@ -1519,7 +1519,7 @@ impl Client {
                 h2.free_effect(EffectSlot(index));
                 continue;
             }
-            if let Some(slot) = h2.effects.get_mut(index) {
+            if let Some(slot) = h2.effects.slots.get_mut(index) {
                 slot.run = run;
             }
             for id in links {

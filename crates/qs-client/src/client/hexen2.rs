@@ -18,18 +18,17 @@
 //! frames an entity update is read against, each entity's scale, draw flags, absolute light and
 //! colour shade, the inventory, the effects, the streams and the particles.
 
-use crate::view::{AXES, Dialect, FULL_TURN, Footing, HALF_TURN, Hit};
-use qc_builtins::hexen2_effects::H2_MAX_EFFECTS;
+use crate::view::{Dialect, FULL_TURN, Footing, HALF_TURN, Hit};
 use qc_edict::SoundEntity;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qs_bsp::Bsp;
 use qs_sim::protocol::hexen2::{
-    InvWire, MAX_CLIENT_STATES, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UQE_113,
-    SC1_FIELDS, SC1_INV, SC2_FIELDS, SC2_OBJECTIVES, SND_OVERFLOW, SND_OVERFLOW2, SU_IDEALROLL,
-    SVC_CLEAR_EDICTS, SVC_CLEAR_VIEW_FLAGS, SVC_END_EFFECT, SVC_MIDI_NAME, SVC_MOD_NAME,
-    SVC_PARTICLE_EXPLOSION, SVC_PARTICLE2, SVC_PARTICLE3, SVC_PARTICLE4, SVC_PLAQUE,
-    SVC_RAINEFFECT, SVC_REFERENCE, SVC_SET_VIEW_FLAGS, SVC_SET_VIEW_TINT, SVC_SETANGLE_INTERPOLATE,
-    SVC_SKYBOX, SVC_SOUND_UPDATE_POS, SVC_START_EFFECT, SVC_TOGGLE_STATBAR, SVC_UPDATE_INV,
+    InvWire, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UQE_113, SC1_FIELDS, SC1_INV,
+    SC2_FIELDS, SC2_OBJECTIVES, SND_OVERFLOW, SND_OVERFLOW2, SU_IDEALROLL, SVC_CLEAR_EDICTS,
+    SVC_CLEAR_VIEW_FLAGS, SVC_END_EFFECT, SVC_MIDI_NAME, SVC_MOD_NAME, SVC_PARTICLE_EXPLOSION,
+    SVC_PARTICLE2, SVC_PARTICLE3, SVC_PARTICLE4, SVC_PLAQUE, SVC_RAINEFFECT, SVC_REFERENCE,
+    SVC_SET_VIEW_FLAGS, SVC_SET_VIEW_TINT, SVC_SETANGLE_INTERPOLATE, SVC_SKYBOX,
+    SVC_SOUND_UPDATE_POS, SVC_START_EFFECT, SVC_TOGGLE_STATBAR, SVC_UPDATE_INV,
     SVC_UPDATE_KINGOFHILL, SVC_UPDATECLASS,
 };
 use qs_sim::{BarCommand, UserCmd};
@@ -43,7 +42,7 @@ use super::{
 use crate::client::GameStateMut;
 use crate::console::KeyDest;
 use crate::entity::Entity;
-use crate::hud::{BarOutcome, BarState};
+use crate::hud::BarOutcome;
 use crate::light::{StyleScale, light_point};
 use crate::message::{
     PARTICLE_DIRECTION_STEP, PARTICLE_EXPLOSION_MARKER, Reader, SND_ATTENUATION,
@@ -69,17 +68,21 @@ mod bar;
 mod effect_run;
 mod effects;
 mod frames;
+mod inventory;
 mod relink;
 mod stream_run;
 #[cfg(test)]
 mod tests;
 
+use self::bar::Bar;
 pub(super) use self::bar::BarFrame;
 pub use self::bar::{BarSettings, BarTexts};
+use self::effect_run::EffectSlot;
 pub use self::effect_run::{Chunks, EffectEntity, EffectEntityId, EffectRun, FlashWay};
-use self::effect_run::{EffectSlot, H2_MAX_EFFECT_ENTITIES};
+use self::effects::Effects;
 pub use self::effects::{ClientEffect, Stream, StreamKind, StreamOwner};
-use self::frames::{Build, Frame};
+use self::frames::Deltas;
+use self::inventory::Inventory;
 pub use self::relink::{DynamicLightSettings, ExtraLights, LightColors};
 pub(super) use self::relink::{H2_EF_NODRAW, H2_ROTATE_PHASE, H2_ROTATE_SPEED};
 
@@ -328,30 +331,12 @@ pub struct Hexen2 {
     king_of_hill: i32,
     /// The edition the client runs, whose `oem` setting `CL_SetupIntermission` reads.
     edition: Hexen2Edition,
-    /// `cl.frames`: 0 the base, 1 the frame being built, 2 the two merged.
-    frames: [Frame; 3],
-    need_build: Build,
-    current_frame: u8,
-    last_frame: u8,
-    reference_frame: u8,
-    current_sequence: u8,
-    last_sequence: u8,
-    /// `cl.RemoveList` and `cl.NumToRemove`.
-    remove_list: [i32; MAX_CLIENT_STATES],
-    num_to_remove: i32,
     /// Each entity slot's Hexen II state, beside the client's entities.
     entities: Vec<Hexen2Entity>,
     /// Each static entity's looks, beside the client's statics.
     statics: Vec<Looks>,
     /// `cl.idealroll`.
     idealroll: f32,
-    /// `cl.v`'s fields `svc_update_inv` sends, by [`SC1_FIELDS`] and [`SC2_FIELDS`].
-    sc1: [f32; SC1_FIELDS.len()],
-    sc2: [f32; SC2_FIELDS.len()],
-    /// `cl.puzzle_pieces`.
-    puzzle_pieces: [Vec<u8>; PUZZLE_PIECES],
-    /// `cl.info_mask` and `cl.info_mask2`, the mission pack's objectives.
-    info_masks: [u32; 2],
     /// `cl.midi_name`.
     midi_name: Vec<u8>,
     /// `cl.viewent.drawflags` and `cl.viewent.colorshade`.
@@ -363,30 +348,22 @@ pub struct Hexen2 {
     mission_pack: MissionPack,
     /// `intro_playing`, a global `CL_ClearState` keeps.
     intro: Intro,
-    /// `cl.Effects`.
-    effects: Vec<ClientEffect>,
-    /// `cl_Streams`.
-    streams: [Stream; MAX_STREAMS],
     /// The plaque, a line of `strings.txt` counted from 0, `None` for none (`SCR_SetPlaqueMessage`).
     plaque: Option<StringLine>,
     /// The intermission's screen.
     intermission: Option<IntermissionScreen>,
     /// The particles, `r_part.c`'s (H2-19).
     pub(super) particles: Hexen2Particles,
-    /// `EffectEntities` and `EntityUsed`: the entities the effects draw (H2-21.2).
-    effect_entities: Vec<Option<EffectEntity>>,
-    /// `r_origin`, the last frame's view origin, which the snow reads (H2-21.4).
-    view_origin: Vec3,
-    /// The status bar's state and `cl`'s inventory (H2-23).
-    bar: BarState,
-    /// What `Inv_Update` sent last, which the next move carries, `clc_inv_select`.
-    selection: Option<u8>,
-    /// The files the status bar reads.
-    texts: BarTexts,
-    /// The settings the status bar reads.
-    bar_settings: BarSettings,
     /// A `Host_Error` the screen raised as it was drawn, which the next frame returns.
     screen_error: Option<ParseError>,
+    /// The frames the server's updates are read against.
+    deltas: Deltas,
+    /// The client effects and the streams that run.
+    effects: Effects,
+    /// The status bar.
+    bar: Bar,
+    /// The player's edict as the server last sent it.
+    inventory: Inventory,
 }
 
 /// `MAX_PLAYER_CLASS` and `PORTALS_EXTRA_CLASSES`: the classes with the mission pack, and how
@@ -403,40 +380,23 @@ impl Hexen2 {
             protocol: PROTOCOL_RAVEN_112,
             king_of_hill: 0,
             edition,
-            frames: [Frame::default(), Frame::default(), Frame::default()],
-            need_build: Build::Fresh,
-            current_frame: CLEARED_FRAME,
-            current_sequence: CLEARED_FRAME,
-            last_frame: CLEARED_REFERENCE,
-            reference_frame: CLEARED_REFERENCE,
-            last_sequence: CLEARED_REFERENCE,
-            remove_list: [0; MAX_CLIENT_STATES],
-            num_to_remove: 0,
             entities: Vec::new(),
             statics: Vec::new(),
             idealroll: 0.0,
-            sc1: [0.0; SC1_FIELDS.len()],
-            sc2: [0.0; SC2_FIELDS.len()],
-            puzzle_pieces: Default::default(),
-            info_masks: [0; 2],
             midi_name: Vec::new(),
             view_drawflags: 0,
             view_colorshade: 0,
             classes: Vec::new(),
             mission_pack,
             intro: Intro::Absent,
-            effects: vec![ClientEffect::default(); H2_MAX_EFFECTS],
-            streams: [Stream::default(); MAX_STREAMS],
             plaque: None,
             intermission: None,
             particles: Hexen2Particles::default(),
-            effect_entities: vec![None; H2_MAX_EFFECT_ENTITIES],
-            view_origin: Vec3::from([0.0; AXES]),
-            bar: BarState::new(),
-            selection: None,
-            texts: BarTexts::default(),
-            bar_settings: BarSettings::default(),
             screen_error: None,
+            deltas: Deltas::default(),
+            effects: Effects::default(),
+            bar: Bar::default(),
+            inventory: Inventory::default(),
         }
     }
 
@@ -446,15 +406,10 @@ impl Hexen2 {
     fn cleared(&self) -> Self {
         let mut particles = self.particles.clone();
         particles.clear();
-        // `sbar.c`'s statics outlast `cl`; `SB_InvReset` empties `cl`'s inventory.
-        let mut bar = self.bar.clone();
-        bar.reset_inventory();
         Self {
             king_of_hill: self.king_of_hill,
             particles,
-            bar,
-            texts: self.texts.clone(),
-            bar_settings: self.bar_settings,
+            bar: self.bar.cleared(),
             intro: self.intro,
             ..Self::new(self.edition, self.mission_pack)
         }
@@ -530,19 +485,19 @@ impl Hexen2 {
                 .find(|((field, wire), _)| *field == name && *wire != InvWire::Text)
                 .map(|(_, &value)| value)
         };
-        find(&SC1_FIELDS, &self.sc1).or_else(|| find(&SC2_FIELDS, &self.sc2))
+        find(&SC1_FIELDS, &self.inventory.sc1).or_else(|| find(&SC2_FIELDS, &self.inventory.sc2))
     }
 
     /// `cl.puzzle_pieces`: each piece's name, at most 9 bytes.
     #[must_use]
     pub const fn puzzle_pieces(&self) -> &[Vec<u8>; PUZZLE_PIECES] {
-        &self.puzzle_pieces
+        &self.inventory.puzzle_pieces
     }
 
     /// `cl.info_mask` and `cl.info_mask2`.
     #[must_use]
     pub const fn info_masks(&self) -> [u32; 2] {
-        self.info_masks
+        self.inventory.info_masks
     }
 
     /// `cl.midi_name`.
@@ -629,13 +584,13 @@ impl Hexen2 {
     /// Effect slot `n`.
     #[must_use]
     pub fn effect(&self, n: usize) -> Option<ClientEffect> {
-        self.effects.get(n).copied()
+        self.effects.slots.get(n).copied()
     }
 
     /// The streams.
     #[must_use]
     pub const fn streams(&self) -> &[Stream; MAX_STREAMS] {
-        &self.streams
+        &self.effects.streams
     }
 
     /// The plaque's line of `strings.txt`, counted from 0.
@@ -722,13 +677,15 @@ impl Hexen2 {
             }
         }
         let [sc1, sc2] = masks;
-        for (bit, ((_, wire), value)) in SC1_FIELDS.iter().zip(&mut self.sc1).enumerate() {
+        for (bit, ((_, wire), value)) in SC1_FIELDS.iter().zip(&mut self.inventory.sc1).enumerate()
+        {
             if has(sc1, bit) {
                 r.inventory_field(*wire, value, None);
             }
         }
-        let mut pieces = self.puzzle_pieces.iter_mut();
-        for (bit, ((_, wire), value)) in SC2_FIELDS.iter().zip(&mut self.sc2).enumerate() {
+        let mut pieces = self.inventory.puzzle_pieces.iter_mut();
+        for (bit, ((_, wire), value)) in SC2_FIELDS.iter().zip(&mut self.inventory.sc2).enumerate()
+        {
             let piece = if *wire == InvWire::Text {
                 pieces.next()
             } else {
@@ -739,7 +696,10 @@ impl Hexen2 {
             }
         }
         if self.protocol > PROTOCOL_RAVEN_111 {
-            for (mask, info) in SC2_OBJECTIVES.into_iter().zip(&mut self.info_masks) {
+            for (mask, info) in SC2_OBJECTIVES
+                .into_iter()
+                .zip(&mut self.inventory.info_masks)
+            {
                 if sc2 & mask != 0 {
                     *info = u32::from_le_bytes(r.long().to_le_bytes());
                 }
@@ -749,7 +709,7 @@ impl Hexen2 {
         // `SC2_INV` is 0.
         if sc1 & SC1_INV != 0 {
             let counts = self.bar_values().counts;
-            self.bar.inventory_changed(&counts);
+            self.bar.state.inventory_changed(&counts);
             self.send_selection();
         }
     }

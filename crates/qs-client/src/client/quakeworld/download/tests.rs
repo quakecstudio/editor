@@ -249,7 +249,7 @@ fn a_model_that_cannot_be_loaded_disconnects() {
              this server.\n\n",
         ]
     );
-    assert_eq!(qw(&client).stage, Stage::Disconnected);
+    assert_eq!(qw(&client).connection.stage, Stage::Disconnected);
     // spec CLIENT-12.4: the model is kept for the host until the client next connects
     assert_eq!(client.missing_model(), Some("*1"));
     client
@@ -280,7 +280,7 @@ fn a_download_holds_off_the_level_change() {
         .string("changing\nreconnect\n");
     let events = read_with(&mut client, &mut disk, stuffed).unwrap();
     assert!(printed(&events).is_empty());
-    assert_eq!(qw(&client).stage, Stage::OnServer);
+    assert_eq!(qw(&client).connection.stage, Stage::OnServer);
     let mut events = Vec::new();
     client.disconnect_quake_world(&mut events);
     assert_eq!(client.download_progress(), None);
@@ -341,12 +341,12 @@ fn the_base_game_directories_keep_com_gamedir() {
 fn the_download_command_fetches_one_file() {
     let memory = Rc::new(MemoryFiles::default());
     let mut client = client_on(memory.clone());
-    qw_mut(&mut client).stage = Stage::Disconnected;
+    qw_mut(&mut client).connection.stage = Stage::Disconnected;
     assert_eq!(
         printed(&client.download_file(&[b"download".to_vec(), b"a.txt".to_vec()])),
         ["Must be connected.\n"]
     );
-    qw_mut(&mut client).stage = Stage::OnServer;
+    qw_mut(&mut client).connection.stage = Stage::OnServer;
     assert_eq!(
         printed(&client.download_file(&[b"download".to_vec()])),
         ["Usage: download <datafile>\n"]

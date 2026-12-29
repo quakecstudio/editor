@@ -20,12 +20,11 @@ use qs_sim::protocol::quakeworld::{
     TE_EXPLOSION, TE_GUNSHOT, TE_LIGHTNING2, TE_LIGHTNINGBLOOD, U_ANGLE1, U_ANGLE2, U_ANGLE3,
     U_COLORMAP, U_MODEL, U_MOREBITS, U_ORIGIN1, U_REMOVE,
 };
-use qs_sim::quakeworld_client::{MoveCmd, Show, Shown};
+use qs_sim::quakeworld_client::{MoveCmd, NetAdr, Show, Shown};
 use qs_units::{Axis, Vec3};
 
 use super::{Entities, QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
 use qc_builtins::info::{InfoString, MAX_INFO_STRING};
-use qs_sim::quakeworld_client::NetAdr;
 
 use crate::client::{
     BarLayout, Client, DemoPace, Event, GameState, GameStateError, MissionPacks, ParseError,
@@ -178,7 +177,7 @@ pub(super) fn commands(events: &[Event]) -> Vec<String> {
 /// last the client read, acknowledging the client's packet of that sequence, or the last the
 /// client sent when it has sent fewer.
 pub(super) fn packet(client: &Client, msg: Msg) -> Vec<u8> {
-    let netchan = &qw(client).netchan;
+    let netchan = &qw(client).connection.netchan;
     let sequence = netchan.incoming().wrapping_add(1);
     let acknowledged = netchan.outgoing().saturating_sub(1).min(sequence);
     let mut bytes = sequence.to_le_bytes().to_vec();
@@ -192,7 +191,7 @@ pub(super) fn packet(client: &Client, msg: Msg) -> Vec<u8> {
 /// whichever parity each had (`Netchan_Process`).
 pub(super) fn acknowledge_reliable(client: &mut Client) {
     for parity in [0, 1u32 << 31, 0, 1 << 31] {
-        let netchan = &qw(client).netchan;
+        let netchan = &qw(client).connection.netchan;
         let sequence = netchan.incoming().wrapping_add(1);
         let acknowledged = netchan.outgoing().saturating_sub(1) | parity;
         let mut bytes = sequence.to_le_bytes().to_vec();
@@ -227,7 +226,7 @@ pub(super) fn read(
 ) -> Result<Vec<Event>, ParseError> {
     let packet = packet(client, msg);
     // `Host_Frame`'s clock, with no frame held back for the rate.
-    client.qw_mut().unwrap().realtime += f64::from(frametime);
+    client.qw_mut().unwrap().connection.realtime += f64::from(frametime);
     client.frame(frametime, &[packet], &mut AnyModel, &mut NoRand)
 }
 
@@ -537,13 +536,13 @@ fn a_frame_places_the_players_and_entities() {
         .short(40 | i16::try_from(U_REMOVE).unwrap())
         .short(41)
         .short(0);
-    let valid = qw(&client).validsequence;
+    let valid = qw(&client).packets.validsequence;
     assert_ne!(valid, 0);
     let kept = qw(&client).frame(valid).unwrap().packet_entities.clone();
     assert_eq!(kept.len(), 2);
     read(&mut client, 1.0, removed).unwrap();
-    let incoming = qw(&client).netchan.incoming();
-    assert_eq!(qw(&client).validsequence, 0, "no frame to draw");
+    let incoming = qw(&client).connection.netchan.incoming();
+    assert_eq!(qw(&client).packets.validsequence, 0, "no frame to draw");
     assert_eq!(
         qw(&client).frame(incoming).unwrap().entities,
         Entities::Flushed
@@ -635,8 +634,8 @@ fn delta_packets_change_the_frame_they_delta_from() {
     .short(0);
     client.take_sent_packets();
     read(&mut client, 0.0, full).unwrap();
-    let valid = qw(&client).validsequence;
-    assert_eq!(valid, qw(&client).netchan.incoming());
+    let valid = qw(&client).packets.validsequence;
+    assert_eq!(valid, qw(&client).connection.netchan.incoming());
     assert!(
         !asks_delta_from(&mut client, valid),
         "not active when the move was sent"
@@ -650,8 +649,8 @@ fn delta_packets_change_the_frame_they_delta_from() {
         .short(41 | i16::try_from(U_REMOVE).unwrap())
         .short(0);
     read(&mut client, 0.0, delta).unwrap();
-    let incoming = qw(&client).netchan.incoming();
-    assert_eq!(qw(&client).validsequence, incoming);
+    let incoming = qw(&client).connection.netchan.incoming();
+    assert_eq!(qw(&client).packets.validsequence, incoming);
     let frame = qw(&client).frame(incoming).unwrap();
     assert_eq!(frame.entities, Entities::Read);
     assert_eq!(frame.packet_entities.len(), 1);
@@ -676,7 +675,7 @@ fn delta_packets_change_the_frame_they_delta_from() {
         .coord(32.0)
         .short(0);
     read(&mut client, 0.0, moved).unwrap();
-    let incoming = qw(&client).netchan.incoming();
+    let incoming = qw(&client).connection.netchan.incoming();
     let frame = qw(&client).frame(incoming).unwrap();
     assert_eq!(frame.packet_entities[0].origin[Axis::X], 32.0);
     assert_eq!(
@@ -686,7 +685,7 @@ fn delta_packets_change_the_frame_they_delta_from() {
     // `cl_nodelta 1`: no delta asked.
     client.qw_mut().unwrap().settings.nodelta = 1.0;
     read(&mut client, 0.0, Msg::default()).unwrap();
-    let valid = qw(&client).validsequence;
+    let valid = qw(&client).packets.validsequence;
     assert_ne!(valid, 0);
     assert!(!asks_delta_from(&mut client, valid));
 }
@@ -703,21 +702,29 @@ fn a_delta_from_a_frame_too_old_is_flushed() {
         Msg::default().byte(SVC_PACKETENTITIES).short(0),
     )
     .unwrap();
-    let valid = qw(&client).validsequence;
+    let valid = qw(&client).packets.validsequence;
     assert_ne!(valid, 0);
     // The client sends on with no answer until its valid frame is 63 behind.
     let gap = usize::try_from(UPDATE_BACKUP_LIMIT).unwrap();
-    let outgoing = usize::try_from(qw(&client).netchan.outgoing()).unwrap();
+    let outgoing = usize::try_from(qw(&client).connection.netchan.outgoing()).unwrap();
     let valid_at = usize::try_from(valid).unwrap();
     idle(&mut client, valid_at + gap - outgoing);
-    assert_eq!(qw(&client).validsequence, valid, "62 behind is kept");
+    assert_eq!(
+        qw(&client).packets.validsequence,
+        valid,
+        "62 behind is kept"
+    );
     client.take_sent_packets();
     idle(&mut client, 1);
-    assert_eq!(qw(&client).validsequence, 0, "63 behind is forgotten");
+    assert_eq!(
+        qw(&client).packets.validsequence,
+        0,
+        "63 behind is forgotten"
+    );
     let sent = client.take_sent_packets();
     assert!(!sent.last().unwrap().contains(&CLC_DELTA));
     // The server answers a move that asked for a delta from that old frame.
-    let next = qw(&client).netchan.incoming().wrapping_add(1);
+    let next = qw(&client).connection.netchan.incoming().wrapping_add(1);
     client
         .qw_mut()
         .unwrap()
@@ -734,7 +741,7 @@ fn a_delta_from_a_frame_too_old_is_flushed() {
         .string("after")
         .string("1");
     read(&mut client, 0.0, delta).unwrap();
-    assert_eq!(qw(&client).validsequence, 0);
+    assert_eq!(qw(&client).packets.validsequence, 0);
     assert_eq!(qw(&client).frame(next).unwrap().entities, Entities::Flushed);
     assert_eq!(
         qw(&client).serverinfo(),
@@ -761,14 +768,14 @@ fn nails_are_unpacked_and_drawn_for_their_frame() {
     let mut msg = Msg::default().byte(SVC_NAILS).byte(1);
     msg.0.extend(bytes);
     read(&mut client, 0.0, msg).unwrap();
-    let nails = &qw(&client).projectiles;
+    let nails = &qw(&client).placed.projectiles;
     assert_eq!(nails.len(), 1);
     assert_eq!(nails[0].origin, Vec3::new(2.0, 4.0, 6.0));
     assert_eq!(nails[0].angles, [90.0, 90.0, 0.0]);
     assert!(client.drawn.entities.iter().any(|e| e.model.0 == 3));
     read(&mut client, 0.0, Msg::default()).unwrap();
     assert!(
-        qw(&client).projectiles.is_empty(),
+        qw(&client).placed.projectiles.is_empty(),
         "dropped with the next packet"
     );
 }
@@ -806,7 +813,7 @@ fn temp_entities_read_as_quakeworld_writes_them() {
     assert_eq!(frames(&client), [2]);
     read(&mut client, 0.1, Msg::default()).unwrap();
     assert!(frames(&client).is_empty(), "past its three frames");
-    assert!(qw(&client).explosions.iter().all(Option::is_none));
+    assert!(qw(&client).placed.explosions.iter().all(Option::is_none));
 }
 
 // spec QW-14.4: a player's userinfo names it and gives its colours, each outside 0 to 13 taken
@@ -895,7 +902,7 @@ fn sent_cmd(client: &Client, sequence: u32) -> MoveCmd {
 /// The client's frame at `frametime` with no packet, the move `cmd` made for it.
 fn moved(client: &mut Client, frametime: f32, cmd: qs_sim::UserCmd) {
     client.set_move(cmd);
-    client.qw_mut().unwrap().realtime += f64::from(frametime);
+    client.qw_mut().unwrap().connection.realtime += f64::from(frametime);
     client
         .frame(frametime, &[], &mut AnyModel, &mut NoRand)
         .unwrap();
@@ -915,7 +922,7 @@ fn the_first_two_moves_of_a_level_carry_no_time() {
     };
     client.set_move(cmd);
     // The serverdata's frame sends the level's first move.
-    let first = qw(&client).netchan.outgoing();
+    let first = qw(&client).connection.netchan.outgoing();
     read(&mut client, 0.05, serverdata(0)).unwrap();
     client.player.viewangles = [10.0, 20.001, 0.0];
     for _ in 0..3 {
@@ -970,6 +977,7 @@ fn the_loss_counts_the_moves_with_no_reply() {
     assert_eq!(last[10], CLC_MOVE);
     // The signon's last move, its two idle frames' and these ten wait on a reply.
     let waiting = qw(&client)
+        .connection
         .packet_latency
         .iter()
         .filter(|&&l| l == 9999)
@@ -985,20 +993,20 @@ fn the_loss_counts_the_moves_with_no_reply() {
 fn the_latency_is_the_quickest_reply() {
     let mut client = signed_on();
     read(&mut client, 0.5, Msg::default()).unwrap();
-    let first = qw(&client).latency;
+    let first = qw(&client).connection.latency;
     assert!(first > 0.0 && first <= 1.0, "{first}");
     // Answered at once: the latency drops to 0.
-    let acked = qw(&client).netchan.outgoing() - 1;
-    client.qw_mut().unwrap().frame_mut(acked).unwrap().senttime = qw(&client).realtime;
+    let acked = qw(&client).connection.netchan.outgoing() - 1;
+    client.qw_mut().unwrap().frame_mut(acked).unwrap().senttime = qw(&client).connection.realtime;
     read(&mut client, 0.0, Msg::default()).unwrap();
-    assert_eq!(qw(&client).latency, 0.0);
+    assert_eq!(qw(&client).connection.latency, 0.0);
     // A slower one drifts it up.
     read(&mut client, 0.25, Msg::default()).unwrap();
-    assert!((qw(&client).latency - 0.001).abs() < 1e-9);
+    assert!((qw(&client).connection.latency - 0.001).abs() < 1e-9);
     // A reply more than a second late is not counted.
-    let before = qw(&client).latency;
+    let before = qw(&client).connection.latency;
     read(&mut client, 2.0, Msg::default()).unwrap();
-    assert_eq!(qw(&client).latency, before);
+    assert_eq!(qw(&client).connection.latency, before);
 }
 
 // spec QW-14.11: `svc_chokecount` marks the frames before the one acknowledged choked
@@ -1008,7 +1016,7 @@ fn a_chokecount_marks_the_frames_before() {
     idle(&mut client, 4);
     let msg = Msg::default().byte(SVC_CHOKECOUNT).byte(2);
     read(&mut client, 0.0, msg).unwrap();
-    let acked = qw(&client).netchan.acknowledged();
+    let acked = qw(&client).connection.netchan.acknowledged();
     for back in 1..=2 {
         assert_eq!(
             qw(&client).frame(acked - back).unwrap().reply,
@@ -1029,8 +1037,8 @@ fn no_prediction_puts_the_view_where_the_server_last_had_it() {
     let mut msg = playerinfo(0, [8.0, 16.0, 24.0], [0.0; 3], 0);
     msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
     read(&mut client, 1.0, msg).unwrap();
-    assert_eq!(qw(&client).simorg, Vec3::new(8.0, 16.0, 24.0));
-    assert_eq!(qw(&client).simvel, Vec3::new(100.0, 0.0, 0.0));
+    assert_eq!(qw(&client).prediction.simorg, Vec3::new(8.0, 16.0, 24.0));
+    assert_eq!(qw(&client).prediction.simvel, Vec3::new(100.0, 0.0, 0.0));
 }
 
 // spec VIEW-5.1: QuakeWorld's eye is `cl.simorg` even when the own player has no model, as a
@@ -1067,9 +1075,12 @@ fn the_intermission_moves_the_predicted_player() {
         .byte(64)
         .byte(0);
     read(&mut client, 1.0, msg).unwrap();
-    assert_eq!(qw(&client).simorg, Vec3::new(100.0, 200.0, 300.0));
-    assert_eq!(qw(&client).simangles, [0.0, 90.0, 0.0]);
-    assert_eq!(qw(&client).simvel, Vec3::ZERO);
+    assert_eq!(
+        qw(&client).prediction.simorg,
+        Vec3::new(100.0, 200.0, 300.0)
+    );
+    assert_eq!(qw(&client).prediction.simangles, [0.0, 90.0, 0.0]);
+    assert_eq!(qw(&client).prediction.simvel, Vec3::ZERO);
     let view = client.scene().view;
     assert_eq!(view.origin, Vec3::new(100.0, 200.0, 300.0));
     assert!((view.angles[1] - 90.0).abs() < 1.0, "{:?}", view.angles);
@@ -1170,15 +1181,15 @@ fn a_frame_runs_at_the_rate() {
 #[test]
 fn other_players_are_predicted_half_their_time() {
     let mut client = signed_on();
-    client.qw_mut().unwrap().realtime = 10.0;
-    client.qw_mut().unwrap().latency = 0.0;
+    client.qw_mut().unwrap().connection.realtime = 10.0;
+    client.qw_mut().unwrap().connection.latency = 0.0;
     let state = super::PlayerState {
         state_time: 9.98,
         ..super::PlayerState::default()
     };
     let playertime = qw(&client).player_time();
     assert!((playertime - 10.0).abs() < 1e-9, "no later than realtime");
-    client.qw_mut().unwrap().latency = 0.05;
+    client.qw_mut().unwrap().connection.latency = 0.05;
     let playertime = qw(&client).player_time();
     // 500 * (9.97 - 9.98) is negative: not predicted.
     assert_eq!(qw(&client).half_move(&state, playertime), None);
@@ -1282,7 +1293,7 @@ fn the_intermission_draws_quakeworlds_overlay() {
         .byte(0)
         .byte(0);
     read(&mut client, 2.75, msg).unwrap();
-    let realtime = qw(&client).realtime;
+    let realtime = qw(&client).connection.realtime;
     assert_eq!(qw(&client).completed_time, realtime as i32);
     let hud = client.hud([640, 480], KeyDest::Game);
     assert!(hud.bar.is_empty());
@@ -1333,7 +1344,7 @@ fn the_scores_ask_for_the_pings() {
     alive(&mut client);
     acknowledge_reliable(&mut client);
     let _ = client.take_sent_packets();
-    client.qw_mut().unwrap().realtime = 10.0;
+    client.qw_mut().unwrap().connection.realtime = 10.0;
     drop(client.hud([640, 480], KeyDest::Game));
     assert!(!asked(&mut client));
     client.set_showscores(Scores::Shown);
@@ -1342,7 +1353,7 @@ fn the_scores_ask_for_the_pings() {
     drop(client.hud([640, 480], KeyDest::Game));
     assert!(!asked(&mut client));
     acknowledge_reliable(&mut client);
-    client.qw_mut().unwrap().realtime = 12.5;
+    client.qw_mut().unwrap().connection.realtime = 12.5;
     drop(client.hud([640, 480], KeyDest::Game));
     assert!(asked(&mut client));
 }
@@ -1375,7 +1386,14 @@ fn the_net_graph_sits_above_the_bar() {
         }
     );
     let qw = qw(&client);
-    let lost = qw.packet_latency.iter().filter(|&&l| l == 9999).count() * 100 / 256;
+    let lost = qw
+        .connection
+        .packet_latency
+        .iter()
+        .filter(|&&l| l == 9999)
+        .count()
+        * 100
+        / 256;
     let text: String = graph
         .iter()
         .filter_map(|p| match p.item {
@@ -1393,7 +1411,8 @@ fn the_net_graph_sits_above_the_bar() {
     };
     assert_eq!((*x, *gy), (8, y + 16));
     assert_eq!(texels.len(), 256 * 32);
-    let newest = qw.packet_latency[usize::try_from(qw.netchan.outgoing()).unwrap() % 256];
+    let newest = qw.connection.packet_latency
+        [usize::try_from(qw.connection.netchan.outgoing()).unwrap() % 256];
     let bottom_right = texels[31 * 256 + 255];
     let expected = match newest {
         10000 => 0x6f,
@@ -1558,7 +1577,7 @@ fn the_clients_channel_prints_what_it_is_shown() {
     assert!(text.starts_with("<-- s="), "{text}");
     assert!(text.contains("\n--> s="), "{text}");
     // A packet two past the last read: one dropped, after the packet's own line.
-    let netchan = &qw(&client).netchan;
+    let netchan = &qw(&client).connection.netchan;
     let sequence = netchan.incoming().wrapping_add(2);
     let acknowledged = netchan.outgoing().saturating_sub(1);
     let mut bytes = sequence.to_le_bytes().to_vec();

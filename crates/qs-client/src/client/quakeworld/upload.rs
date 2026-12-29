@@ -12,8 +12,7 @@
 use qs_sim::protocol::quakeworld::CLC_UPLOAD;
 
 use super::Stage;
-use crate::client::GameState;
-use crate::client::{Client, Event};
+use crate::client::{Client, Event, GameState};
 
 /// "`if (r > 768) r = 768;`": the most bytes one chunk carries.
 const UPLOAD_CHUNK: usize = 768;
@@ -37,7 +36,7 @@ impl Client {
             GameState::QuakeWorld(state) => Some(&**state),
             GameState::Quake | GameState::Hexen2(_) => None,
         }
-        .is_some_and(|qw| qw.upload.is_none() && qw.stage != Stage::Connected)
+        .is_some_and(|qw| qw.upload.is_none() && qw.connection.stage != Stage::Connected)
     }
 
     /// `CL_StartUpload` (QW-18.6): nothing before `ca_onserver`; else `data` replaces any
@@ -50,7 +49,7 @@ impl Client {
         }) else {
             return Vec::new();
         };
-        if qw.stage == Stage::Connected {
+        if qw.connection.stage == Stage::Connected {
             return Vec::new();
         }
         let mut events = Vec::new();
@@ -98,7 +97,7 @@ impl Client {
         msg.push(u8::try_from(percent).unwrap_or(u8::MAX));
         msg.extend_from_slice(chunk);
         let done = upload.pos == size;
-        qw.netchan.write_reliable(&msg);
+        qw.connection.netchan.write_reliable(&msg);
         let mut events = Vec::new();
         if developer {
             events.push(Event::Print(

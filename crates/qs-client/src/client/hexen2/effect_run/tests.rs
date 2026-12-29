@@ -153,7 +153,7 @@ fn h2(c: &Client) -> &Hexen2 {
 
 /// The effect entities in use.
 fn used(c: &Client) -> usize {
-    h2(c).effect_entities.iter().flatten().count()
+    h2(c).effects.entities.iter().flatten().count()
 }
 
 /// The visible entities drawing model `name`.
