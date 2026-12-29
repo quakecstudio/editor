@@ -18,7 +18,7 @@ use crate::resolve::profile::Profile;
 use crate::symbol::FileId;
 use crate::ty::Type;
 
-/// What one compiled file's analysis read it at, for [`resolve_module_at_targets`]: its output
+/// What one compiled file's analysis read it at, for [`resolve_module_at_targets`](crate::resolve_module_at_targets): its output
 /// targets (FTEF-25) and frame rates (FTEF-14.88), each with the offset it holds from.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FileBuild<'a> {
@@ -32,7 +32,7 @@ pub struct FileBuild<'a> {
     pub forced_crcs: &'a [(usize, ForcedCrc)],
 }
 
-/// What [`resolve_mapped`] knows of where the files' declarations came from.
+/// What [`Sources::resolve_mapped`] knows of where the files' declarations came from.
 #[derive(Default)]
 pub(crate) struct Sources<'a> {
     /// For each entry of the files, what was read with it. With none a span is in the file of
@@ -52,7 +52,7 @@ pub(crate) struct Sources<'a> {
 }
 
 impl Sources<'_> {
-    /// [`resolve_module`] for files the parser read after preprocessing, located through
+    /// [`resolve_module`](crate::resolve_module) for files the parser read after preprocessing, located through
     /// These sources, so every location in the index is a span of a source file.
     ///
     /// With autoprototyping FTEQCC reads the module twice (FTE-22.3, FTEF-12.18): the first pass,

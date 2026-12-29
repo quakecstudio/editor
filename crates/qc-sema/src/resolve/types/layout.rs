@@ -361,7 +361,7 @@ impl Resolver<'_> {
     }
 
     /// Keeps the type the named type `ty` stands for, a typedef's or an enum's base, for
-    /// [`ModuleIndex::alias`].
+    /// [`ModuleIndex::alias`](crate::ModuleIndex::alias).
     fn record_alias(&mut self, ty: &Type) {
         // FTEF-19.92: a field of a typedef of a basic or a function type is a field of that
         // type, as FTEQCC's field type holds the type the typedef names; the typedef the field

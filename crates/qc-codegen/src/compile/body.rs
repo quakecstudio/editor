@@ -29,7 +29,7 @@ impl<'a> Compiler<'a> {
     /// the body as the semantic model reads its declarations, none for a class's spawn function
     /// (FTEF-9.27).
     ///
-    /// [`Internal::Unwritable`] for a body [`writable`] refuses, and
+    /// [`Internal::Unwritable`] for a body [`Body::writable`] refuses, and
     /// [`Internal::DefaultUnknown`] for one whose calls pass a default the semantic model did
     /// not know of.
     pub(super) fn write_body(

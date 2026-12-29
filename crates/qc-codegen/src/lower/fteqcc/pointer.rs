@@ -592,10 +592,10 @@ impl<'t> Fteqcc<'t, '_> {
     /// pointer and its index ([`Self::pointer_index`]), then the value, converted `to` the
     /// pointee's type first (FTEF-29.21). A word type by its `OP_STOREP_*`; a 64-bit value by
     /// `OP_STOREP_I64`, or else two `OP_STOREP_FLD`; a struct or a union word by word, by
-    /// [`OpcodeTarget::offset_store_pieces`] on a target whose stores take an offset, each at
+    /// [`OpcodeTarget::offset_store_pieces`](qc_progs::OpcodeTarget::offset_store_pieces) on a target whose stores take an offset, each at
     /// its word's index, `OP_ADD_I` of the index and the word, the word alone with no index;
     /// FTEF-6.45, FTEF-6.50: on one whose stores take none, through the pointer moved to the
-    /// index by `OP_ADD_PIW`, then by [`OpcodeTarget::moved_store_pieces`] each through the
+    /// index by `OP_ADD_PIW`, then by [`OpcodeTarget::moved_store_pieces`](qc_progs::OpcodeTarget::moved_store_pieces) each through the
     /// pointer moved on to its word. A pointer that is a call's value is copied before a call
     /// the value makes (FTE-18.13). A pointee narrower than a word, or of bits of its own, is
     /// not covered yet.

@@ -455,7 +455,7 @@ impl Fteqcc<'_, '_> {
     }
 
     /// FTE-14.9: `value` stored to `to`, of type `ty`, by `QCC_PR_GenerateInitializerType`'s
-    /// stores ([`OpcodeTarget::initialiser_pieces`]), each a word of the two; a zero from
+    /// stores ([`OpcodeTarget::initialiser_pieces`](qc_progs::OpcodeTarget::initialiser_pieces)), each a word of the two; a zero from
     /// zeroes of each store's size, a word stored alone from the integer 0.
     fn initialiser_store(
         &mut self,

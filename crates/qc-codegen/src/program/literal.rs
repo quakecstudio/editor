@@ -237,7 +237,7 @@ impl Program {
         Ok(place)
     }
 
-    /// What a definition that holds `literal` holds as [`Store`] indexes it: the text of a
+    /// What a definition that holds `literal` holds as [`Store`](super::store::Store) indexes it: the text of a
     /// string; else its first word, or under [`LiteralSharing::Initialised`], which compares
     /// floats, for a zero either zero's word, as `0 == -0`.
     pub(super) fn held(&self, literal: &Literal) -> Vec<Held> {

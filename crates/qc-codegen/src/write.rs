@@ -156,7 +156,7 @@ impl Fte32Reason {
 impl Program {
     /// FTE-13.19: the records of the array element `name` of type `ty` at `ofs`: its own, a struct
     /// element's typed `ev_struct`, then each member's that starts at a word, `name.member`
-    /// ([`member_records`]); an array type's element as FTEF-5.8 says.
+    /// ([`Program::member_records`]); an array type's element as FTEF-5.8 says.
     fn element_records(
         &mut self,
         out: &mut Vec<DefRecord>,

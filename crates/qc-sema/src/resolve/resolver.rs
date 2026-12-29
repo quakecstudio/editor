@@ -118,7 +118,7 @@ pub(in crate::resolve) struct Defs {
     pub(in crate::resolve) enclosing: HashMap<DefId, Enclosing>,
 }
 
-/// What the resolver knows of a definition beyond its [`Definition`], as `qcc` and FTEQCC keep
+/// What the resolver knows of a definition beyond its [`Definition`](crate::Definition), as `qcc` and FTEQCC keep
 /// it in their `def_t`.
 #[derive(Clone, Debug, Default)]
 pub(in crate::resolve) struct Facts {

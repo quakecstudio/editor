@@ -256,9 +256,9 @@ impl Fteqcc<'_, '_> {
     /// `case ev_struct:`). With an index and an alignment narrower than a word, the pointer is
     /// moved to it first: the index times `32/align`, or a word's bytes for words, added by
     /// `OP_ADD_I`, and stored through at no index. On a target whose stores take an offset, its
-    /// whole words by [`OpcodeTarget::offset_store_pieces`], each at its word's index, then the
+    /// whole words by [`OpcodeTarget::offset_store_pieces`](qc_progs::OpcodeTarget::offset_store_pieces), each at its word's index, then the
     /// 16 or 8 bits left by one small store at the index of the whole words in its units; on
-    /// one whose stores take none, by [`OpcodeTarget::moved_store_pieces`] of its words through
+    /// one whose stores take none, by [`OpcodeTarget::moved_store_pieces`](qc_progs::OpcodeTarget::moved_store_pieces) of its words through
     /// the pointer moved to the index by `OP_ADD_PIW` and on to each word. Any other bits left
     /// are the check's error "Underwrote".
     pub(super) fn narrow_struct_store(

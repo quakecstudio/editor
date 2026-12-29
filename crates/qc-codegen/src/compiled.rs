@@ -40,7 +40,7 @@ pub struct Compiled {
     /// What FTEQCC prints as it writes the program, before writing it (FTEF-21.46).
     pub printed: String,
     /// `verbose` once every file is read (FTEF-21.46), which says what is printed once the
-    /// program is written ([`after_writing`]).
+    /// program is written ([`after_writing`](crate::after_writing)).
     pub verbosity: qc_preproc::Verbosity,
     /// The flags in force once every file is read, which say which dumps are written.
     pub(crate) end_flags: qc_preproc::CompilerFlags,

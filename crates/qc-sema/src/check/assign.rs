@@ -451,7 +451,7 @@ impl Checker<'_> {
     }
 
     /// FTEF-29.3: a store to an array named bare, its head, is "left operand must be an
-    /// l-value (did you mean NAME[0]?)" (`QCC_StoreSRefToRef`, `REF_ARRAYHEAD`).
+    /// l-value (did you mean NAME\[0\]?)" (`QCC_StoreSRefToRef`, `REF_ARRAYHEAD`).
     pub(super) fn not_an_lvalue(&mut self, lhs: &Value, span: Span) {
         if lhs.is_array_head() {
             let message = format!(

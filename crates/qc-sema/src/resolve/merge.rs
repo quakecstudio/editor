@@ -34,7 +34,7 @@ pub(in crate::resolve) struct Merges {
     /// The `#forcecrc`s and `CodeSys`s set, by file and position among the file's.
     pub(in crate::resolve) crcs_run: HashSet<(FileId, crc::CrcSource, usize)>,
     /// Each merged definition no declaration has claimed yet, by its name: its place in
-    /// [`ModuleIndex::merged_rc`]'s definitions (FTEF-14.95).
+    /// [`ModuleIndex::merged_rc`](crate::ModuleIndex::merged_rc)'s definitions (FTEF-14.95).
     pub(in crate::resolve) assumed: HashMap<String, usize>,
     /// Where the `#merge` the merged definitions came from stands.
     pub(in crate::resolve) location: Option<Location>,

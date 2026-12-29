@@ -27,7 +27,7 @@ use crate::ty::{FunctionType, Type};
 
 /// A module's resolved semantic index: its definitions, references and diagnostics.
 ///
-/// Built by [`resolve_module`] from the module's files in compilation order. Go-to-definition
+/// Built by [`resolve_module`](crate::resolve_module) from the module's files in compilation order. Go-to-definition
 /// and find-references read it (`crate::nav`).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ModuleIndex {

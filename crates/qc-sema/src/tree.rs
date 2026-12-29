@@ -565,7 +565,7 @@ pub(crate) struct Open {
 pub(crate) struct Builder {
     tree: Tree,
     open: Vec<Vec<NodeId>>,
-    /// The `case` last closed at each span, which [`Builder::set_opcode`] gives its jump.
+    /// The `case` last closed at each span, which [`Builder::set_case_opcode`] gives its jump.
     cases: HashMap<(usize, usize), NodeId>,
 }
 
