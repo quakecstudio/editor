@@ -8593,3 +8593,44 @@ groups:
     verify:
     - cargo nextest run -p qs-client -p qs-game -p qs-render -p qs-workbench -p qs-tests
     - cargo xtask ci
+  - key: L-280
+    title: Make qs-workbench readable to a newcomer
+    labels:
+    - L5-commands
+    - area:editor
+    - type:chore
+    size: M
+    reqs:
+    - CONV-17
+    - UI-2
+    summary: |
+      Justin, 2026-12-28, after qs-client (L-278): "ok, start on qs-workbench". The window, the command line, the built-in agent and MCP all open, build, check and play a project through this crate.
+
+      What was checked on `main` at c9e499757, and how:
+
+      - `preview.rs` has 3,496 lines (`wc -l`). One `impl Preview` in it has 1,356 of them. The same file holds about 25 commands and the code that puts a run's files in place.
+      - `Workbench` has 35 fields in one list (read in `lib.rs`). They belong to six topics, such as the open files, the check after typing and what was last found about the open map.
+      - `lib.rs` holds the workbench, the project's tree, the open file, the problems and a 214-line error type.
+      - Opening a project, a switched git branch and a restored checkpoint each spell out the same four steps that read the project's state again (`lib.rs`, `git.rs`, `checkpoints.rs`).
+      - `build_module` in `build.rs` has 237 lines and an exception to the line limit.
+      - About 40 files stand side by side with no grouping. Ten of them are about the open map.
+      - The README lists features by plan number. It never says how the parts fit together or how Play runs.
+      - The crate's own 465 tests run 90.2% of its lines (`cargo llvm-cov nextest`).
+      - The hardest step, the split of `preview.rs`, was tried first. A script moved whole items, and a comparison of the code lines before and after shows that they only moved. All 465 tests passed.
+
+      What the crate does does not change. The spec codes in the comments stay.
+    depends:
+    - L-278
+    deliverable:
+    - 'crates/qs-workbench/src/preview.rs and preview/: a file for each part of the play loop, each command beside the code it runs'
+    - 'crates/qs-workbench/src/lib.rs: `Workbench`, its fields grouped by topic; the error, the tree, the open file and the problems in files of their own'
+    - 'crates/qs-workbench/src/map/: the files about the open map'
+    - 'crates/qs-workbench/src/build.rs: the build of a module as named steps'
+    - 'crates/qs-workbench/README.md: what the crate is, its parts, one Play from the click to the running game, and where to add things'
+    acceptance:
+    - 'No test''s expectations change; tests change only in the paths they import'
+    - 'docs/commands.md and docs/keymap.md, which are generated from the commands, are the same as before'
+    verify:
+    - cargo nextest run -p qs-workbench -p qs-mcp -p qs-tests
+    - cargo xtask bridge-client <game root>
+    - cargo xtask ci
