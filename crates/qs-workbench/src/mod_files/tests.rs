@@ -13,7 +13,8 @@ use qc_ide::ModFiles;
 use qc_project::{Action, Binding, FsLoader, Impulse};
 
 use super::{BINDLIST, DESCRIPT_ION, IRONWAIL_REQUIRED, ModFileTexts};
-use crate::build::{Gravity, ModuleBuilt};
+use crate::build::ModuleBuilt;
+use crate::reported::Gravity;
 use crate::{Config, Workbench};
 
 /// An action of `label` bound to `binding`.

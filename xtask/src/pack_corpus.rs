@@ -25,7 +25,7 @@ use qs_pak::Pak;
 use qs_render::PictureFormat;
 use qs_vfs::zip::{Zip, ZipError};
 use qs_wad::map_wad::MapWad;
-use qs_workbench::map_budget::{Bsp2, Engine, LineBound, MapBudget, Past, Standing, Used};
+use qs_workbench::map::budget::{Bsp2, Engine, LineBound, MapBudget, Past, Standing, Used};
 use qs_workbench::model_budget::ModelBudget;
 use serde::{Deserialize, Serialize};
 

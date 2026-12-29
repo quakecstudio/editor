@@ -16,7 +16,7 @@ use serde_json::json;
 
 use super::{ExportError, ExportParams, Exported, PROJECT_EXPORT};
 use crate::games::GameName;
-use crate::map_compile::tests::Context;
+use crate::map::compile::tests::Context;
 use crate::{Config, Preview, PreviewConfig, Workbench, register, register_preview};
 
 /// A project on disk to export: what it holds beyond its program.

@@ -15,7 +15,7 @@ use qs_mdl::spr::{SPR_ST_SYNC, SPR_VP_PARALLEL, SPR_VP_PARALLEL_UPRIGHT, SpriteF
 use serde_json::json;
 
 use super::*;
-use crate::map_compile::tests::Context;
+use crate::map::compile::tests::Context;
 use crate::preview::{Preview, PreviewConfig};
 use crate::{Config, Workbench, register, register_preview};
 

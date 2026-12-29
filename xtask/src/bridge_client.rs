@@ -17,8 +17,8 @@ use qs_engine::{
 use qs_map_edit::{EntityIndex, LiveChange};
 use qs_vfs::{LoadedFile, StdFs, Vfs};
 use qs_workbench::SendLive;
-use qs_workbench::full_build::brush_models;
 use qs_workbench::ids::Edict;
+use qs_workbench::map::full_build::brush_models;
 use serde_json::{Value, json};
 
 /// How long an event may take to come.

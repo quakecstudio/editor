@@ -7,7 +7,7 @@
 
 use eframe::egui::{ProgressBar, RichText, Ui};
 use qs_map_edit::MapRevision;
-use qs_workbench::map_budget::{BudgetLine, LineBound, MapBudget, Standing, Used};
+use qs_workbench::map::budget::{BudgetLine, LineBound, MapBudget, Standing, Used};
 
 use crate::strings::{Text, budget_meter, budget_unbounded, budget_unknown, limit_unknown};
 use crate::theme::{Theme, Token};

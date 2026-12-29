@@ -9,8 +9,13 @@ use std::path::{Path, PathBuf};
 
 use qc_ide::{Code, Diagnostic, Precache, Precached};
 use qc_project::Loader;
+use qs_commands::{Command, Outcome, Precondition};
 use qs_vfs::{StdFs, Vfs};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
+use crate::preview::{HasPreview, PreviewError};
+use crate::problem::problems;
 use crate::{Location, Problem, Workbench};
 
 /// The game's search path precached files are looked up on, with the engine's words that
@@ -39,8 +44,8 @@ impl<L: Loader> Workbench<L> {
     /// looked up on; `None` when no game is found, and nothing is then reported. The problems
     /// are listed again when it changes.
     pub fn set_game_base(&mut self, base: Option<PathBuf>) {
-        if self.game_base != base {
-            self.game_base = base;
+        if self.play.game_base != base {
+            self.play.game_base = base;
             self.problems = self.all_problems();
         }
     }
@@ -48,7 +53,7 @@ impl<L: Loader> Workbench<L> {
     /// Every precache whose file is neither under the project's folder nor on the game's
     /// search path (QCD-7.124), by path then source order; none with no project or no game.
     pub fn missing_files(&mut self) -> Vec<MissingFile> {
-        let (Some(root), Some(base)) = (self.root.clone(), self.game_base.clone()) else {
+        let (Some(root), Some(base)) = (self.root.clone(), self.play.game_base.clone()) else {
             return Vec::new();
         };
         let mut words = vec!["-basedir".to_owned(), base.to_string_lossy().into_owned()];
@@ -59,15 +64,16 @@ impl<L: Loader> Workbench<L> {
         // The search path is read once per game and add-on, not at every edit: opening it
         // reads each archive's directory.
         if self
+            .play
             .search_path
             .as_ref()
             .is_none_or(|files| files.words != words)
         {
-            self.search_path = Vfs::new(StdFs, &words, ".")
+            self.play.search_path = Vfs::new(StdFs, &words, ".")
                 .ok()
                 .map(|vfs| GameSearchPath { words, vfs });
         }
-        let Some(GameSearchPath { vfs: game, .. }) = &self.search_path else {
+        let Some(GameSearchPath { vfs: game, .. }) = &self.play.search_path else {
             return Vec::new();
         };
         let mut missing = Vec::new();
@@ -103,7 +109,7 @@ impl<L: Loader> Workbench<L> {
     /// The project's problems by file: in each, the analysis's, then the precached files the
     /// game will not find.
     pub(crate) fn all_problems(&mut self) -> Vec<Problem> {
-        let mut problems = crate::problems(&mut self.host);
+        let mut problems = problems(&mut self.host);
         self.add_missing_files(&mut problems);
         problems
     }
@@ -130,5 +136,51 @@ impl MissingFile {
             .strip_prefix(root)
             .unwrap_or(&self.problem.path);
         format!("{}:{}", path.display(), self.problem.location.line())
+    }
+}
+
+/// The id of the command that lists the files the project precaches that the game would not
+/// find.
+pub const CHECK_FILES: &str = "project.check_files";
+
+/// A precached file the game would not find, as `project.check_files` lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MissingFileFound {
+    /// The file: a model's path, or a sound's under `sound/`.
+    pub file: String,
+    /// Where the call that precaches it is, `defs.qc:12` from the project's folder.
+    pub at: String,
+}
+
+/// `project.check_files`: the precached files in neither the project nor the game (L-151).
+pub(crate) struct CheckFilesCommand;
+
+impl<C: HasPreview + 'static> Command<C> for CheckFilesCommand {
+    const ID: &'static str = CHECK_FILES;
+    const SUMMARY: &'static str = "Checks that each model and sound the open project precaches \
+        exists, in the project or in the game's files. The Problems \
+        panel shows the missing ones where they are precached.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
+    type Params = qs_commands::NoParams;
+    type Output = Vec<MissingFileFound>;
+    type Error = PreviewError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        _params: qs_commands::NoParams,
+    ) -> Result<Outcome<Vec<MissingFileFound>, C>, PreviewError> {
+        let (workbench, preview) = context.workbench_and_preview();
+        workbench.set_game_base(preview.game_base_path(workbench.played_game()));
+        let root = workbench.root().map_or_default(Path::to_path_buf);
+        let found = workbench
+            .missing_files()
+            .iter()
+            .map(|missing| MissingFileFound {
+                file: missing.file.clone(),
+                at: missing.at(&root),
+            })
+            .collect();
+        Ok(Outcome::outside_history(found))
     }
 }

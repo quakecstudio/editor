@@ -20,7 +20,7 @@ use qs_commands::{Registry, Session};
 use qs_map_edit::MAP_OPEN;
 use qs_sim::{LoadOptions, UserCmd, World};
 use qs_units::Vec3;
-use qs_workbench::map_profile::{FULL_PROFILE, MAP_RUN_PROFILE, ProfileRun, TaskResult};
+use qs_workbench::map::profile::{FULL_PROFILE, MAP_RUN_PROFILE, ProfileRun, TaskResult};
 use qs_workbench::{
     Config, HasPreview, HasWorkbench, Preview, PreviewConfig, Workbench, register, register_preview,
 };

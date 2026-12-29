@@ -224,27 +224,19 @@ impl<L: qc_project::Loader> Workbench<L> {
         if self.root.is_none() {
             return Err(WorkbenchError::NoProject);
         }
-        for path in self.tabs.clone() {
-            if self.unsaved.contains(&path) {
+        for path in self.open_files.tabs.clone() {
+            if self.open_files.unsaved.contains(&path) {
                 continue;
             }
             if let Ok(text) = std::fs::read(&path)
                 && self.host.text(&path).as_deref() != Some(text.as_slice())
             {
                 self.set_text(&path, text, Source::Elsewhere)?;
-                self.host
-                    .remove_overlay(&path)
-                    .map_err(WorkbenchError::Project)?;
-                self.unsaved.remove(&path);
+                self.drop_text(&path)?;
             }
         }
         self.host.reload().map_err(WorkbenchError::Project)?;
-        // The files are not the ones the suggestions were made from.
-        self.next_edits.forget();
-        self.find_project_files();
-        self.refresh_tree();
-        self.problems = self.all_problems();
-        self.symbols = self.host.workspace_symbols();
+        self.list_project_again();
         Ok(())
     }
 }
@@ -397,7 +389,13 @@ git_command!(
 
 /// Refuses a switch while files have unsaved edits, which git cannot see.
 fn no_unsaved<C: HasWorkbench>(context: &mut C) -> Result<(), GitCommandError> {
-    let unsaved: Vec<PathBuf> = context.workbench().unsaved.iter().cloned().collect();
+    let unsaved: Vec<PathBuf> = context
+        .workbench()
+        .open_files
+        .unsaved
+        .iter()
+        .cloned()
+        .collect();
     if unsaved.is_empty() {
         Ok(())
     } else {
@@ -468,7 +466,7 @@ git_command!(
 /// is what git wrote.
 fn current_text<C: HasWorkbench>(context: &mut C, path: &Path) -> Result<String, GitCommandError> {
     let workbench = context.workbench();
-    let bytes = if workbench.unsaved.contains(&normalize(path)) {
+    let bytes = if workbench.open_files.unsaved.contains(&normalize(path)) {
         workbench.text(path)
     } else {
         std::fs::read(path).ok().or_else(|| workbench.text(path))

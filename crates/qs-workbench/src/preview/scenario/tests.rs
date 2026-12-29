@@ -13,7 +13,7 @@ use qc_project::MemoryLoader;
 use qs_sim::scenario::Scenario;
 
 use super::{ScenarioRunError, image_path};
-use crate::full_build::tests::compiled_room;
+use crate::map::full_build::tests::compiled_room;
 use crate::preview::{Preview, PreviewConfig, PreviewError};
 use crate::vm_run::tests::system_defs;
 use crate::vm_run::tests::system_defs_of;
