@@ -128,7 +128,20 @@ impl Machine {
                 return Err(self.run_error(progs, ErrorKind::Interrupted));
             }
 
-            let (instruction, statement) = self.decode(progs, game, statement)?;
+            // Decoded here and not in a function of its own: returning the instruction with the
+            // statement or an error made every program 11 to 34% slower.
+            // VM-3.4: an opcode above 65 fails with Bad opcode; above 104 in Hexen II's VM (H2-3.1).
+            let Some(instruction) = Instruction::decode(statement.op, game) else {
+                let opcode = statement.op;
+                return Err(self.run_error(progs, ErrorKind::BadOpcode { opcode }));
+            };
+            // H2-3.11: Hexen II's VM widens a version 6 program's operands.
+            let statement = match game {
+                Game::Hexen2 if !progs.format().has_fte_header() => {
+                    instruction.hexen2_v6_operands(statement)
+                }
+                Game::Hexen2 | Game::Quake | Game::QuakeWorld => statement,
+            };
             let control = match instruction {
                 Instruction::Id(opcode) => ops::execute_statement(
                     self, progs, server, builtins, observer, opcode, &statement,
@@ -204,29 +217,6 @@ impl Machine {
             error.statement = -1;
             error
         })
-    }
-
-    /// The instruction of `statement` in the VM of `game`, and the operands that VM gives it.
-    #[inline]
-    fn decode(
-        &self,
-        progs: &Progs<'_>,
-        game: Game,
-        statement: Statement,
-    ) -> Result<(Instruction, Statement), RunError> {
-        // VM-3.4: an opcode above 65 fails with Bad opcode; above 104 in Hexen II's VM (H2-3.1).
-        let Some(instruction) = Instruction::decode(statement.op, game) else {
-            let opcode = statement.op;
-            return Err(self.run_error(progs, ErrorKind::BadOpcode { opcode }));
-        };
-        // H2-3.11: Hexen II's VM widens a version 6 program's operands.
-        let statement = match game {
-            Game::Hexen2 if !progs.format().has_fte_header() => {
-                instruction.hexen2_v6_operands(statement)
-            }
-            Game::Hexen2 | Game::Quake | Game::QuakeWorld => statement,
-        };
-        Ok((instruction, statement))
     }
 }
 
