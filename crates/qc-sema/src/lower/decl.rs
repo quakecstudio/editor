@@ -4,25 +4,37 @@
 //! values of initialisers, as `QCC_PR_ParseDefs` and `PR_ParseDefs` read them (QC-11, FTEF-15,
 //! FTEF-19).
 
-use crate::check::{NO_FUNCTION, is_function_name, joined_string};
+pub(super) mod array;
+pub(super) mod initialiser;
+pub(super) mod literal;
+pub(super) mod qualifier;
+
 use std::collections::HashSet;
 
+use initialiser::made_at;
 use qc_diag::Span;
 use qc_preproc::{FteFlag, PragmaDefault};
 use qc_syntax::ast::{self, AstNode as _};
 use qc_syntax::c_scalar::CScalar;
-use qc_syntax::{CompilerFlags, Dialect, SyntaxKind, SyntaxNode};
-
-use crate::cast::{ConstType, Literal};
-use crate::check::constant::unquoted;
-use crate::ty::{Passing, SimpleType, Type};
+use qc_syntax::{CompilerFlags, SyntaxKind, SyntaxNode};
+use qualifier::deprecated_of;
 
 use super::body::{RawBody, RawParam, next_think_of, omitted_type};
 use super::expr::{RawUse, lower_expr};
-use crate::check::SizeReader;
-
-use super::types::{EnumItem, InnerDim, RawClass, TypeKind, lower_enum};
+use super::types::{EnumItem, InnerDim, RawClass, TypeKind};
 use super::{Cx, first_word, token_text};
+use crate::check::is_function_name;
+use crate::lower::types::enums::lower_enum;
+use crate::ty::{Passing, SimpleType, Type};
+
+pub(crate) use array::ArrayDim;
+pub(super) use array::{array_dim, inner_dims, lower_array_sizes, size_expr};
+pub use initialiser::ValueKind;
+pub(crate) use initialiser::{RawAggregate, RawBraces, RawElement, RawInit, RawValue};
+pub(super) use initialiser::{lower_initializer_uses, raw_aggregate, raw_value};
+pub use literal::{Binum, BuiltinFunction, LiteralValue};
+pub use qualifier::Qualifier;
+pub(crate) use qualifier::qualifiers_of;
 
 /// A name a file declares, before cross-file resolution.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,140 +146,6 @@ pub(crate) struct ExternBase {
     pub qcfuncs: bool,
 }
 
-/// A declaration qualifier FTEQCC's `QCC_PR_ParseDefs` reads before a type (FTEF-15.1), written
-/// as such or after `__`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Qualifier {
-    /// `extern`: the body is elsewhere (FTEF-15.5).
-    Extern,
-    /// `static`: visible in its file, or a local kept between calls.
-    Static,
-    /// `shared`: kept when the progs change (FTEF-19.11).
-    Shared,
-    /// `const`.
-    Const,
-    /// `var`: a variable, even if initialised (FTE-11).
-    Var,
-    /// `nonstatic`.
-    Nonstatic,
-    /// `noref` or `unused` (FTEF-17.8).
-    Noref,
-    /// `used`.
-    Used,
-    /// `nosave`.
-    Nosave,
-    /// `strip` or `ignore`.
-    Strip,
-    /// `inline`.
-    Inline,
-    /// `wrap` (FTEF-15.5).
-    Wrap,
-    /// `weak` (FTEF-15.5).
-    Weak,
-    /// `accumulate` (FTEF-15.5).
-    Accumulate,
-    /// `deprecated`, with its reason if it gives one (FTEF-19.13).
-    Deprecated(Option<String>),
-    /// `auto`, which a later `register` undoes (FTEF-19.61).
-    Auto,
-    /// The attribute `alias(NAME)` or `alias("NAME")`: the definition names the one `NAME`
-    /// names (FTEF-21.9).
-    Alias(String),
-}
-
-impl Qualifier {
-    /// The qualifier a qualifier node's word and text name; `None` for a word that is none. The
-    /// parser made the node only of a qualifier with its keyword on, `__` and the word in any
-    /// case, or the word in any case under `caseinsens` (FTEF-20.2, FTEF-20.7).
-    fn of(word: &str, text: &str) -> Option<Self> {
-        let bare = word.strip_prefix("__").unwrap_or(word).to_ascii_lowercase();
-        Some(match bare.as_str() {
-            "extern" => Self::Extern,
-            "static" => Self::Static,
-            "shared" => Self::Shared,
-            "const" => Self::Const,
-            "var" => Self::Var,
-            "nonstatic" => Self::Nonstatic,
-            "noref" | "unused" => Self::Noref,
-            "used" => Self::Used,
-            "nosave" => Self::Nosave,
-            "strip" | "ignore" => Self::Strip,
-            "inline" => Self::Inline,
-            "wrap" => Self::Wrap,
-            "weak" => Self::Weak,
-            "accumulate" => Self::Accumulate,
-            "auto" => Self::Auto,
-            "deprecated" => Self::Deprecated(
-                text.split_once('"')
-                    .and_then(|(_, rest)| rest.rsplit_once('"'))
-                    .map(|(reason, _)| reason.to_owned()),
-            ),
-            _ => return None,
-        })
-    }
-
-    /// Whether the declaration or local declaration `node` is written with this qualifier
-    /// (FTEF-15.1): `wrap` for a definition that replaces the one before it and may call it as
-    /// `prior` (FTEF-15.5), `static` for a nested function that keeps its name (FTEF-18.2).
-    #[must_use]
-    pub fn declares(&self, node: &SyntaxNode) -> bool {
-        qualifiers_of(node).contains(self)
-    }
-}
-
-/// A value initialiser, as the semantic model reads it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RawValue {
-    /// The initialiser's span.
-    pub span: Span,
-    /// What it is.
-    pub kind: ValueKind,
-    /// The text of its first token, which FTEQCC's "expected {, found X" names (FTEF-19.8).
-    pub first: String,
-    /// For a string literal, its bytes as FTEQCC reads them, `pr_immediate_strlen`
-    /// (FTEF-19.8); `None` for any other value.
-    pub string_len: Option<u32>,
-    /// The compiler flags at the token after it, where FTEQCC casts or converts it once it has
-    /// read it (FTEF-22.1).
-    pub cast_flags: CompilerFlags,
-    /// The expression as written, when it is [`ValueKind::Other`], which the check stage reads
-    /// at global scope (FTEF-34.9).
-    pub syntax: Option<ast::Expr>,
-    /// The types written in its casts and `sizeof`, by where each starts (FTEF-34.9).
-    pub written_types: Vec<(usize, Type)>,
-}
-
-/// The shape of a value initialiser (QC-11.3, FTEF-19.31).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ValueKind {
-    /// A literal, with the type the dialect gives it.
-    Literal(Literal),
-    /// A name by itself.
-    Name(String),
-    /// FTEQCC's `_(...)` translation intrinsic, and whether its argument is one string
-    /// literal (FTEF-19.31).
-    Translate(bool),
-    /// An element of a named array, `name[index]` (FTEF-19.39).
-    Indexed(String),
-    /// A literal cast to a type, `(T)0`, a value of that type (FTEF-19.43).
-    Cast(Type),
-    /// Any other expression, whose type the model does not compute (FTEF-19.63).
-    Other,
-}
-
-/// The first dimension of an array declarator (FTEF-5.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ArrayDim {
-    /// A size the model reads: a number literal, or the count of an unsized array's
-    /// initialiser.
-    Sized(u32),
-    /// `[]` with nothing to size it, which FTEQCC's `QCC_PR_GetDef` compares with no other
-    /// size.
-    Unsized,
-    /// A size given by an expression, which the check stage folds (FTEF-19.62).
-    Unknown,
-}
-
 /// A parameter of a declaration's function type, as FTEQCC compares two redeclarations
 /// (FTEF-19.6, FTEF-19.7).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -285,20 +163,6 @@ pub(crate) struct RawParamInfo {
     /// The default value when it is a literal, compared as the "dupe initialisation"
     /// comparison compares values (FTE-22.6).
     pub default_literal: Option<LiteralValue>,
-}
-
-/// A declaration's initialiser, as resolution reads it (QC-11.5).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum RawInit {
-    /// A value or an aggregate; under FTEQCC its value when it is a literal, which FTEQCC
-    /// compares when a name is initialised twice (FTE-22.6, FTEF-17.10), and `None` under the
-    /// vanilla profile, which compares no two values (QCD-3.6).
-    Value(Option<LiteralValue>),
-    /// A builtin number, `= #n` (QC-13.3), which FTEQCC does not let replace a function with a
-    /// body (FTEF-17.9); under FTEQCC its binding as a value (FTE-23.17).
-    Builtin(Option<LiteralValue>),
-    /// A function's lowered body.
-    Body(Box<RawBody>),
 }
 
 impl RawDecl {
@@ -467,438 +331,6 @@ impl RawDecl {
     }
 }
 
-/// The value initialiser `expr` is, in `cx`'s dialect (QC-11.3, FTEF-19.31): a literal
-/// with its type, which FTEQCC gives a number by its digits and suffix (FTEF-3.1) and vanilla
-/// always `float` (QC-4); a plain name; or another expression.
-pub(super) fn raw_value(expr: &ast::Expr, cx: Cx<'_>) -> RawValue {
-    let fte = cx.dialect.has_fteqcc_extensions();
-    let span = expr.syntax().span();
-    let flags = cx.lex_flags_at(span.start);
-    let kind = match expr {
-        ast::Expr::Literal(literal) => match (literal.kind(), literal.token()) {
-            (Some(ast::LiteralKind::Float), Some(token)) => {
-                let text = token.text_lossless();
-                // FTEF-13.3: a character constant is a float, its code, and FTEF-19.24: an
-                // `__int32` under `assumeint`.
-                if fte && !text.starts_with('\'') {
-                    ValueKind::Literal(Literal::of_fteqcc_number(&text, flags))
-                } else if fte && flags.has(qc_lexer::LexFlag::AssumeInt) {
-                    ValueKind::Literal(Literal::of(ConstType::Integer))
-                } else {
-                    ValueKind::Literal(Literal::of(ConstType::Float))
-                }
-            }
-            (Some(ast::LiteralKind::FrameRef), _) => {
-                ValueKind::Literal(Literal::of(ConstType::Float))
-            }
-            (Some(ast::LiteralKind::Vector), _) => {
-                ValueKind::Literal(Literal::of(ConstType::Vector))
-            }
-            (Some(ast::LiteralKind::String), _) => {
-                ValueKind::Literal(Literal::of(ConstType::String))
-            }
-            (None, _) | (Some(ast::LiteralKind::Float), None) => ValueKind::Other,
-        },
-        ast::Expr::Name(name) => match (name.scope(), name.name()) {
-            // FTEF-14.82: outside every function `__FUNC__` is the string "<NO FUNCTION>".
-            (None, Some(t)) if fte && is_function_name(&t.text_lossless()) => {
-                ValueKind::Literal(Literal::of(ConstType::String))
-            }
-            (None, Some(t)) => ValueKind::Name(t.text_lossless()),
-            // FTEF-19.10: `Enum::value` names the enum's value.
-            (Some(scope), Some(t)) => {
-                ValueKind::Name(format!("{}::{}", scope.text_lossless(), t.text_lossless()))
-            }
-            (_, None) => ValueKind::Other,
-        },
-        ast::Expr::Call(call) if fte && is_translate(call) => {
-            let args: Vec<ast::Expr> = call.args().map_or_default(|a| a.args().collect());
-            let string = matches!(
-                args.as_slice(),
-                [ast::Expr::Literal(l)] if l.kind() == Some(ast::LiteralKind::String)
-            );
-            ValueKind::Translate(string)
-        }
-        ast::Expr::Index(index) if fte => match index.base() {
-            Some(ast::Expr::Name(base)) if base.scope().is_none() => base
-                .name()
-                .map_or(ValueKind::Other, |t| ValueKind::Indexed(t.text_lossless())),
-            _ => ValueKind::Other,
-        },
-        // FTEF-19.43: `(T)0` is a value of `T`, which the definition's type must take.
-        ast::Expr::Cast(cast) if fte && matches!(cast.operand(), Some(ast::Expr::Literal(_))) => {
-            cast.ty()
-                .map_or(ValueKind::Other, |t| ValueKind::Cast(cx.ty(&t)))
-        }
-        _ => ValueKind::Other,
-    };
-    let first = expr
-        .syntax()
-        .descendants_with_tokens()
-        .find_map(|e| match e {
-            qc_syntax::SyntaxElement::Token(t) if !t.kind().is_trivia() => Some(t.text_lossless()),
-            qc_syntax::SyntaxElement::Token(_) | qc_syntax::SyntaxElement::Node(_) => None,
-        })
-        .unwrap_or_default();
-    let string_len = match expr {
-        ast::Expr::Literal(literal) => string_len(literal, cx),
-        _ => None,
-    };
-    let syntax = matches!(
-        kind,
-        ValueKind::Other | ValueKind::Indexed(_) | ValueKind::Name(_) | ValueKind::Cast(_)
-    )
-    .then(|| expr.clone());
-    let written_types = match &syntax {
-        Some(expr) => super::body::written_types(expr.syntax(), cx),
-        None => Vec::new(),
-    };
-    RawValue {
-        span,
-        kind,
-        first,
-        string_len,
-        cast_flags: cx.next_flags(span.end),
-        syntax,
-        written_types,
-    }
-}
-
-/// FTEF-21.41: the token `QCC_PR_ParseDefs` has read when it calls `QCC_PR_GetDef` for the
-/// name `declarator` declares, whose line `def->s_line` takes: the token after the name and the
-/// brackets and parameters read with it, or after the `=` `QCC_PR_CheckToken ("=")` takes.
-/// `None` when the declaration ends first.
-fn made_at(decl: &ast::Declaration, declarator: &ast::Declarator) -> Option<Span> {
-    let name = declarator.name()?.span();
-    let mut tokens = decl
-        .syntax()
-        .tokens()
-        .filter(|t| !t.kind().is_trivia())
-        .skip_while(|t| t.span().start < name.end);
-    let mut depth: u32 = 0;
-    loop {
-        let token = tokens.next()?;
-        match token.kind() {
-            SyntaxKind::LBracket | SyntaxKind::LParen => depth = depth.saturating_add(1),
-            SyntaxKind::RBracket | SyntaxKind::RParen if depth > 0 => {
-                depth = depth.saturating_sub(1);
-            }
-            SyntaxKind::Eq if depth == 0 => return tokens.next().map(|t| t.span()),
-            _ if depth == 0 => return Some(token.span()),
-            _ => {}
-        }
-    }
-}
-
-/// Whether `call` calls FTEQCC's `_` translation intrinsic (FTEF-19.31).
-fn is_translate(call: &ast::CallExpr) -> bool {
-    matches!(
-        call.callee(),
-        Some(ast::Expr::Name(name)) if name.scope().is_none()
-            && name.name().is_some_and(|t| t.text_lossless() == "_")
-    )
-}
-
-/// The first dimension of a declarator's array suffixes, sized by `init` when it is `[]`
-/// (FTEF-5.1): `QCC_PR_ParseDefArray` counts an aggregate's elements, or a string's bytes and its
-/// terminator.
-/// The bytes of the string literal `literal` as FTEQCC's lexer reads them,
-/// `pr_immediate_strlen` (FTEF-19.8); `None` when it is no string.
-fn string_len(literal: &ast::Literal, cx: Cx<'_>) -> Option<u32> {
-    if literal.kind() != Some(ast::LiteralKind::String) {
-        return None;
-    }
-    // FTEF-16.8: adjacent parts are one string.
-    let flags = cx.lex_flags_at(literal.syntax().span().start);
-    let bytes = joined_string(literal.syntax(), NO_FUNCTION, (cx.dialect, flags))?;
-    u32::try_from(bytes.len()).ok()
-}
-
-/// A braced initialiser and the sizes of its declarator's array dimensions, each a number or
-/// `None`, which `QCC_PR_ParseInitializerType_Internal` reads against the type (FTEF-19.47).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RawAggregate {
-    /// The initialiser.
-    pub init: RawBraces,
-    /// Each dimension's size when it is a number; `None` for `[]` or another expression.
-    pub sizes: Vec<Option<u32>>,
-}
-
-/// `{ ... }` in an initialiser.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RawBraces {
-    /// Whether it names its members, `{ .a = 1 }`.
-    pub designated: bool,
-    /// In designated braces, the first element that names no member, which FTEQCC refuses
-    /// (FTEF-19.64).
-    pub plain: Option<Span>,
-    /// The span of its `{`, where an error about it as an element stands.
-    pub open: Span,
-    /// The span of its `}` when a `,` comes before it, which a struct whose members all have
-    /// values leaves to what reads on (FTEF-19.65).
-    pub trailing: Option<Span>,
-    /// Its elements, in order.
-    pub elements: Vec<RawElement>,
-    /// In designated braces, the member each element names, in the elements' order.
-    pub names: Vec<String>,
-}
-
-/// One element of a braced initialiser.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum RawElement {
-    /// A braced one.
-    Braces(RawBraces),
-    /// A value, read as a definition's value is.
-    Value(RawValue),
-}
-
-impl RawElement {
-    /// The text and span of its first token.
-    #[must_use]
-    pub(crate) fn first(&self) -> (String, Span) {
-        match self {
-            Self::Braces(braces) => ("{".to_owned(), braces.open),
-            Self::Value(value) => (value.first.clone(), value.span),
-        }
-    }
-}
-
-/// The braces `agg`, each element lowered.
-fn raw_braces(agg: &ast::AggregateInit, cx: Cx<'_>) -> RawBraces {
-    let mut tokens = agg
-        .syntax()
-        .descendants_with_tokens()
-        .filter_map(|e| match e {
-            qc_syntax::SyntaxElement::Token(t) if !t.kind().is_trivia() => Some(t),
-            qc_syntax::SyntaxElement::Token(_) | qc_syntax::SyntaxElement::Node(_) => None,
-        });
-    let open = tokens
-        .next()
-        .map_or_else(|| agg.syntax().span(), |t| t.span());
-    let designated = tokens.next().is_some_and(|t| t.text_lossless() == ".");
-    let elements = agg
-        .syntax()
-        .children()
-        .filter_map(|node| match ast::AggregateInit::cast(node.clone()) {
-            Some(inner) => Some(RawElement::Braces(raw_braces(&inner, cx))),
-            None => ast::Expr::cast(node).map(|expr| RawElement::Value(raw_value(&expr, cx))),
-        })
-        .collect();
-    // The first significant element after `{` and after each `,`, the braces' own children:
-    // a designated one starts with its `.`.
-    // `}` straight after `{` is empty braces; after a `,` it stands where a `.` is expected.
-    let mut starts = Vec::new();
-    let mut after = None;
-    let mut trailing = None;
-    for element in agg.syntax().children_with_tokens() {
-        let (text, span) = match &element {
-            qc_syntax::SyntaxElement::Token(t) if t.kind().is_trivia() => continue,
-            qc_syntax::SyntaxElement::Token(t) => (t.text_lossless(), t.span()),
-            qc_syntax::SyntaxElement::Node(n) => (String::new(), n.span()),
-        };
-        if matches!(text.as_str(), "{" | ",") {
-            after = Some(text);
-            continue;
-        }
-        if after.as_deref() == Some(",") && text == "}" {
-            trailing = Some(span);
-        }
-        if after.as_deref() == Some(",") || (after.is_some() && text != "}") {
-            starts.push((text, span));
-        }
-        after = None;
-    }
-    let plain = designated
-        .then(|| {
-            starts
-                .iter()
-                .find(|(text, _)| text != ".")
-                .map(|(_, span)| *span)
-        })
-        .flatten();
-    RawBraces {
-        designated,
-        plain,
-        open,
-        trailing,
-        elements,
-        names: agg.designated_names(),
-    }
-}
-
-/// The braced initialiser of `declarator`, if it has one.
-pub(super) fn raw_aggregate(
-    declarator: &ast::Declarator,
-    init: Option<&ast::Initializer>,
-    cx: Cx<'_>,
-) -> Option<RawAggregate> {
-    let Some(ast::Initializer::Aggregate(syntax)) = init else {
-        return None;
-    };
-    let sizes = declarator
-        .array_suffixes()
-        .map(|suffix| match suffix.children().find_map(ast::Expr::cast) {
-            Some(ast::Expr::Literal(literal)) => literal
-                .token()
-                .and_then(|t| t.text_lossless().parse::<u32>().ok()),
-            _ => None,
-        })
-        .collect();
-    Some(RawAggregate {
-        init: raw_braces(syntax, cx),
-        sizes,
-    })
-}
-
-/// FTEF-19.62: the first dimension's size, when it is an expression other than a number
-/// literal.
-pub(super) fn size_expr(declarator: &ast::Declarator) -> Option<ast::Expr> {
-    let suffix = declarator.array_suffixes().next()?;
-    match suffix.children().find_map(ast::Expr::cast)? {
-        // FTEF-19.62: a number the lowering reads is the size; any other, such as `3i` or
-        // `0x10`, `QCC_PR_IntConstExpr` folds as an expression.
-        ast::Expr::Literal(literal)
-            if literal
-                .token()
-                .is_some_and(|t| t.text_lossless().parse::<u32>().is_ok()) =>
-        {
-            None
-        }
-        expr => Some(expr),
-    }
-}
-
-pub(super) fn array_dim(
-    declarator: &ast::Declarator,
-    init: Option<&ast::Initializer>,
-    cx: Cx<'_>,
-) -> Option<ArrayDim> {
-    let suffix = declarator.array_suffixes().next()?;
-    let mut exprs = suffix.children().filter_map(ast::Expr::cast);
-    let Some(size) = exprs.next() else {
-        return Some(match init {
-            Some(ast::Initializer::Aggregate(agg)) => {
-                let count = agg
-                    .syntax()
-                    .children()
-                    .filter(|n| {
-                        ast::Expr::can_cast(n.kind()) || n.kind() == SyntaxKind::AggregateInit
-                    })
-                    .count();
-                u32::try_from(count).map_or(ArrayDim::Unknown, ArrayDim::Sized)
-            }
-            // `dim[0] = pr_immediate_strlen+1;`: the string's bytes and its terminator.
-            Some(ast::Initializer::Value(ast::Expr::Literal(literal)))
-                if literal.kind() == Some(ast::LiteralKind::String) =>
-            {
-                string_len(literal, cx)
-                    .and_then(|n| n.checked_add(1))
-                    .map_or(ArrayDim::Unknown, ArrayDim::Sized)
-            }
-            Some(_) => ArrayDim::Unknown,
-            None => ArrayDim::Unsized,
-        });
-    };
-    let ast::Expr::Literal(literal) = size else {
-        return Some(ArrayDim::Unknown);
-    };
-    let text = literal.token().map_or_default(|t| t.text_lossless());
-    Some(
-        text.parse::<u32>()
-            .map_or(ArrayDim::Unknown, ArrayDim::Sized),
-    )
-}
-
-/// The sizes of a declarator's array dimensions after its first, when it has two or more and
-/// each is an integer `QCC_PR_IntConstExpr` reads, as a struct member's are (FTEF-6.36):
-/// `QCC_PR_ParseArrayType` makes the element type an array type of each, the last innermost
-/// (`QCC_GenArrayType`, FTEF-5.2). Empty otherwise.
-pub(super) fn inner_dims(declarator: &ast::Declarator, cx: Cx<'_>) -> Vec<InnerDim> {
-    declarator
-        .array_suffixes()
-        .skip(1)
-        .map(|suffix| InnerDim::of(&suffix, SizeReader::DefArray, cx))
-        .collect()
-}
-
-/// The qualifiers of the `Qualifier` children of `node` (FTEF-15.1), and of its attribute lists
-/// (FTEF-21.9), in order.
-pub(crate) fn qualifiers_of(node: &SyntaxNode) -> Vec<Qualifier> {
-    let mut out = Vec::new();
-    for child in node.children() {
-        match child.kind() {
-            SyntaxKind::Qualifier => {
-                let word = first_word(&child);
-                // FTEF-19.61: `register` sets `isauto=false`.
-                if word
-                    .strip_prefix("__")
-                    .unwrap_or(&word)
-                    .eq_ignore_ascii_case("register")
-                {
-                    out.retain(|q| *q != Qualifier::Auto);
-                    continue;
-                }
-                out.extend(Qualifier::of(&word, &token_text(&child)));
-            }
-            SyntaxKind::AttributeList => {
-                let Some(list) = ast::AttributeList::cast(child) else {
-                    continue;
-                };
-                out.extend(list.attributes().filter_map(|a| attribute_qualifier(&a)));
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-/// The qualifier an attribute is (FTEF-21.9): `alias` the name or string it gives, `accumulate`,
-/// `eraseable` a `noref` and `__deprecated` its reason; `None` for an unknown one, which the
-/// parser warned of.
-fn attribute_qualifier(attribute: &ast::Attribute) -> Option<Qualifier> {
-    let name = attribute.name()?;
-    let word = name.text_lossless();
-    let mut arguments = attribute.arguments();
-    // `QCC_PR_CheckName` as the parser read the names, and `__deprecated` in any case after
-    // its `__` (FTEF-20.2).
-    let deprecated = word
-        .strip_prefix("__")
-        .is_some_and(|rest| rest.eq_ignore_ascii_case("deprecated"));
-    match if deprecated {
-        "__deprecated"
-    } else {
-        word.as_str()
-    } {
-        "alias" => {
-            let target =
-                arguments.find(|t| matches!(t.kind(), SyntaxKind::Name | SyntaxKind::StringLit))?;
-            let text = target.text_lossless();
-            Some(Qualifier::Alias(
-                if target.kind() == SyntaxKind::StringLit {
-                    text.trim_matches('"').to_owned()
-                } else {
-                    text
-                },
-            ))
-        }
-        "accumulate" => Some(Qualifier::Accumulate),
-        "eraseable" => Some(Qualifier::Noref),
-        "__deprecated" => {
-            let reason: String = arguments
-                .filter(|t| t.kind() == SyntaxKind::StringLit)
-                .map(|t| t.text_lossless().trim_matches('"').to_owned())
-                .collect();
-            Some(Qualifier::Deprecated(
-                attribute
-                    .arguments()
-                    .any(|t| t.kind() == SyntaxKind::StringLit)
-                    .then_some(reason),
-            ))
-        }
-        _ => None,
-    }
-}
-
 /// The parameters of a parameter list as FTEQCC's redeclaration rules compare them
 /// (FTEF-19.6, FTEF-19.7): each one's type, its `optional` and out marks and its default
 /// value.
@@ -927,207 +359,16 @@ fn param_infos(list: &ast::ParamList, cx: Cx<'_>) -> Vec<RawParamInfo> {
     out
 }
 
-/// The value of a literal initialiser (FTE-22.6). A float is kept as its bits, so two
-/// initialisers are the same value exactly when FTEQCC's word-by-word comparison finds them
-/// equal.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LiteralValue {
-    /// A float literal (QC-4).
-    Float(u32),
-    /// A vector literal (QC-5).
-    Vector([u32; 3]),
-    /// A string literal as written, quotes included (QC-6).
-    String(String),
-    /// Under FTEQCC, a builtin initialiser: the `binum` FTEQCC binds and the engine name it
-    /// reads, `None` when it reads none and names the builtin after the definition (FTE-23.17).
-    Builtin {
-        /// The builtin number (FTE-17.6), 0 for a builtin bound by name alone (FTE-17.5).
-        number: Binum,
-        /// The engine name (`ast::Builtin::engine_name`).
-        name: Option<String>,
-    },
-    /// Under FTEQCC, any other initialiser, as its tokens' text: two written the same way
-    /// have the same value (FTEF-17.10).
-    Text(String),
-}
-
-/// A builtin initialiser's number, FTEQCC's `binum` (FTE-17.6): from -2^31 to 2^31 - 1, so
-/// unlike a progs.dat's builtin number it may be negative.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Binum(i32);
-
-impl Binum {
-    /// A builtin bound by name alone, which FTEQCC numbers 0 (FTE-17.5).
-    pub(crate) const BY_NAME: Self = Self(0);
-
-    /// The binum `number`.
-    #[must_use]
-    pub const fn new(number: i32) -> Self {
-        Self(number)
-    }
-
-    /// The number.
-    #[must_use]
-    pub const fn get(self) -> i32 {
-        self.0
-    }
-}
-
-/// The number and engine name of a builtin function FTEQCC makes (FTE-23.17): it reuses a
-/// function only for a builtin with both the same.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct BuiltinFunction {
-    /// The `binum`.
-    pub number: Binum,
-    /// The engine name, or the definition's own name when the initialiser gives none.
-    pub name: String,
-}
-
-impl LiteralValue {
-    /// The builtin function FTEQCC makes for this value initialising a definition named
-    /// `definition`, if it is a builtin: `QCC_PR_GenerateBuiltinFunction(def.sym, binum,
-    /// *fname?fname:def.sym->name)` names it after the definition when it reads no engine name
-    /// (FTE-23.17).
-    #[must_use]
-    pub fn builtin_function(&self, definition: &str) -> Option<BuiltinFunction> {
-        let Self::Builtin { number, name } = self else {
-            return None;
-        };
-        Some(BuiltinFunction {
-            number: *number,
-            name: name.clone().unwrap_or_else(|| definition.to_owned()),
-        })
-    }
-
-    /// The value of an initialiser under FTEQCC: a literal's, or else its text (FTEF-17.10).
-    pub(super) fn of_fteqcc(init: Option<&ast::Initializer>, cx: Cx<'_>) -> Option<Self> {
-        let init = init?;
-        match init {
-            // A body is a definition, never a value two may share.
-            ast::Initializer::Body(_) => None,
-            ast::Initializer::Builtin(builtin) => {
-                // FTE-23.17: a builtin is the `binum` FTEQCC binds (FTE-17.6), 0 when it reads
-                // a string or name in place of the number (FTE-17.5), and its engine name. One
-                // FTEQCC binds no number for, or reads neither for, is an error, compared by
-                // its text.
-                let number =
-                    builtin
-                        .binding(qc_syntax::Dialect::Fteqcc)
-                        .map(|binding| match binding {
-                            ast::Binding::Number(number) => Binum::new(number),
-                            ast::Binding::Name => Binum::BY_NAME,
-                        });
-                Some(number.map_or_else(
-                    || Self::Text(token_text(init.syntax())),
-                    |number| Self::Builtin {
-                        number,
-                        // FTEF-12.12: its strings are read with the flags they were lexed with.
-                        name: builtin.engine_name(cx.lex_flags_at(builtin.syntax().span().start)),
-                    },
-                ))
-            }
-            ast::Initializer::Aggregate(_) | ast::Initializer::Value(_) => {
-                let literal = match init {
-                    ast::Initializer::Value(expr) => Self::of_literal(
-                        expr,
-                        Dialect::Fteqcc,
-                        cx.lex_flags_at(expr.syntax().span().start),
-                    ),
-                    ast::Initializer::Aggregate(_)
-                    | ast::Initializer::Body(_)
-                    | ast::Initializer::Builtin(_) => None,
-                };
-                literal.or_else(|| Some(Self::Text(token_text(init.syntax()))))
-            }
-        }
-    }
-
-    /// The value of the expression `expr` under FTEQCC's comparison, or the vanilla one: a
-    /// literal's, or under FTEQCC its text (FTEF-17.10).
-    fn of_expr(expr: &ast::Expr, cx: Cx<'_>) -> Option<Self> {
-        let flags = cx.lex_flags_at(expr.syntax().span().start);
-        if cx.dialect.has_fteqcc_extensions() {
-            if function_name(expr) {
-                return Some(Self::String(format!("\"{NO_FUNCTION}\"")));
-            }
-            Self::of_literal(expr, Dialect::Fteqcc, flags)
-                .or_else(|| Some(Self::Text(token_text(expr.syntax()))))
-        } else {
-            Self::of_literal(expr, Dialect::Vanilla, flags)
-        }
-    }
-
-    /// The value of `expr` when it is a literal, read as the dialect's lexer reads it: a
-    /// number's or a vector's words (QC-4, QC-5; FTEF-3, FTEF-13.3), with the compiler flags
-    /// `flags` it was lexed with (FTEF-12.12), a string as written.
-    pub(super) fn of_literal(
-        expr: &ast::Expr,
-        dialect: Dialect,
-        flags: qc_lexer::LexFlags,
-    ) -> Option<Self> {
-        let ast::Expr::Literal(literal) = expr else {
-            return None;
-        };
-        let token = literal.token()?;
-        match literal.kind()? {
-            ast::LiteralKind::Float | ast::LiteralKind::Vector => {
-                // The lexer reads the token's bytes, not their Latin-1 text (QC-1.1).
-                let lexed = qc_lexer::lex_flagged(token.text(), dialect, flags, &|_| None);
-                match lexed.tokens.as_slice() {
-                    [token] => match token.kind {
-                        qc_lexer::TokenKind::Float(value) => Some(Self::Float(value.to_bits())),
-                        qc_lexer::TokenKind::Vector(value) => {
-                            Some(Self::Vector(value.map(f32::to_bits)))
-                        }
-                        _ => None,
-                    },
-                    _ => None,
-                }
-            }
-            // Adjacent string literals are one string (QC-6), kept as one quoted text so that
-            // two spellings of one value are the same constant.
-            ast::LiteralKind::String => {
-                let parts: String = literal
-                    .syntax()
-                    .child_tokens()
-                    .filter(|t| !t.kind().is_trivia())
-                    .map(|t| t.text_lossless())
-                    .collect();
-                Some(Self::String(format!("\"{}\"", unquoted(&parts))))
-            }
-            ast::LiteralKind::FrameRef => None,
-        }
-    }
-}
-
-/// The reason a `deprecated` qualifier among `qualifiers` gives, `Some("")` for none.
-fn deprecated_of(qualifiers: &[Qualifier]) -> Option<&str> {
-    qualifiers.iter().find_map(|q| match q {
-        Qualifier::Deprecated(reason) => Some(reason.as_deref().unwrap_or("")),
-        Qualifier::Extern
-        | Qualifier::Static
-        | Qualifier::Shared
-        | Qualifier::Const
-        | Qualifier::Var
-        | Qualifier::Nonstatic
-        | Qualifier::Noref
-        | Qualifier::Used
-        | Qualifier::Nosave
-        | Qualifier::Strip
-        | Qualifier::Inline
-        | Qualifier::Wrap
-        | Qualifier::Weak
-        | Qualifier::Accumulate
-        | Qualifier::Auto
-        | Qualifier::Alias(_) => None,
-    })
-}
-
 /// `base` under the `*`s and parameter lists a struct, union, class, enum or accessor declaration
 /// took as its type's with `qcfuncs` on (FTEF-6.8, FTEF-21.7): `struct S { float a; } *p, q;`
 /// declares two pointers, `enum { A }(float) h` a function. A type with no declarator after it,
 /// `struct S { float a; } (x);`, is recorded as one, whose names are checked (FTEF-19.35).
-pub(super) fn decl_base(decl: &SyntaxNode, base: Type, cx: Cx<'_>, out: &mut Vec<RawDecl>) -> Type {
+pub(in crate::lower) fn decl_base(
+    decl: &SyntaxNode,
+    base: Type,
+    cx: Cx<'_>,
+    out: &mut Vec<RawDecl>,
+) -> Type {
     let mut base = decl
         .child_tokens()
         .filter(|t| t.kind() == SyntaxKind::Star)
@@ -1226,7 +467,7 @@ pub(super) fn lower_declaration(decl: &ast::Declaration, cx: Cx<'_>, out: &mut V
 /// Whether the declaration type `node`, lowered to `ty`, is surely no function's, which
 /// `QCC_PR_ParseDefs` tests its `extern` against (FTEF-21.10): a vanilla or C type word, a
 /// field or a pointer. A type a program names may be a function's typedef.
-pub(super) fn no_function(node: &ast::Type, ty: &Type) -> bool {
+pub(in crate::lower) fn no_function(node: &ast::Type, ty: &Type) -> bool {
     match node {
         ast::Type::Field(_) | ast::Type::Pointer(_) => true,
         ast::Type::Function(_) => false,
@@ -1243,7 +484,11 @@ pub(super) fn no_function(node: &ast::Type, ty: &Type) -> bool {
 /// list before its name, and for C's function pointer `(*name)(params)` the function of those
 /// parameters, a pointer to it for each `*` past the first; then a C-style declarator's own list
 /// after the name (FTE-17.1).
-pub(super) fn declarator_type(base: &Type, declarator: &ast::Declarator, cx: Cx<'_>) -> Type {
+pub(in crate::lower) fn declarator_type(
+    base: &Type,
+    declarator: &ast::Declarator,
+    cx: Cx<'_>,
+) -> Type {
     let mut ty = base.clone();
     for _ in 0..declarator.pointer_depth() {
         ty = Type::Pointer(std::rc::Rc::new(ty));
@@ -1362,46 +607,6 @@ impl Type {
             }
             lower_array_sizes(&declarator, cx, &mut raw.uses);
             out.push(raw);
-        }
-    }
-}
-
-/// The names a value or aggregate initialiser uses, in source order (FTE-10.2, QC-12.5), and
-/// those of GMQCC's builtin number written as an expression (GMQ-15.1); a body's are none.
-pub(super) fn lower_initializer_uses(
-    init: Option<&ast::Initializer>,
-    cx: Cx<'_>,
-    uses: &mut Vec<RawUse>,
-) {
-    match init {
-        Some(ast::Initializer::Value(expr)) => lower_expr(expr, cx, uses),
-        Some(ast::Initializer::Aggregate(agg)) => lower_aggregate(agg, cx, uses),
-        Some(ast::Initializer::Builtin(builtin)) => {
-            if let Some(expr) = builtin.expression() {
-                lower_expr(&expr, cx, uses);
-            }
-        }
-        Some(ast::Initializer::Body(_)) | None => {}
-    }
-}
-
-/// The names the items of an aggregate use, those of the aggregates inside it too: a
-/// struct's members in an array's element, `{ { a, b }, { c, d } }`.
-fn lower_aggregate(aggregate: &ast::AggregateInit, cx: Cx<'_>, uses: &mut Vec<RawUse>) {
-    for item in aggregate.syntax().children() {
-        if let Some(inner) = ast::AggregateInit::cast(item.clone()) {
-            lower_aggregate(&inner, cx, uses);
-        } else if let Some(element) = ast::Expr::cast(item) {
-            lower_expr(&element, cx, uses);
-        }
-    }
-}
-
-/// The names an array declarator's size expressions use (FTEF-5.1).
-pub(super) fn lower_array_sizes(declarator: &ast::Declarator, cx: Cx<'_>, uses: &mut Vec<RawUse>) {
-    for suffix in declarator.array_suffixes() {
-        for expr in suffix.children().filter_map(ast::Expr::cast) {
-            lower_expr(&expr, cx, uses);
         }
     }
 }

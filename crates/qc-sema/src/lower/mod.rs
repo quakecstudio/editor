@@ -15,6 +15,19 @@ mod expr;
 mod reacc;
 mod types;
 
+use decl::{decl_base, lower_declaration};
+use qc_diag::{Diagnostic, Span};
+use qc_preproc::{Enabled, FteFlag};
+use qc_syntax::ast::{self, AstNode as _};
+use qc_syntax::c_scalar::CContext;
+use qc_syntax::{CompilerFlags, Dialect, Keyword, Keywords, Parse, SyntaxKind, SyntaxNode};
+use types::{InnerDim, nested_type, record_fields};
+
+use crate::lower::types::enums::lower_enum;
+use crate::lower::types::structs::{BlockStruct, lower_struct};
+use crate::symbol::FileId;
+use crate::ty::{FunctionType, Type, TypeContext, VarargFloats};
+
 pub(crate) use body::{RawAlias, RawBody, RawLocal, RawParam, StatePart};
 pub(crate) use decl::{
     ArrayDim, BuiltinFunction, ExternBase, RawAggregate, RawBraces, RawDecl, RawElement, RawInit,
@@ -27,18 +40,7 @@ pub(crate) use types::{
     RawClass, RawMember, RawStruct, StructMember, StructOrigin, StructScope, TypeKind,
 };
 
-use qc_diag::{Diagnostic, Span};
-use qc_preproc::{Enabled, FteFlag};
-use qc_syntax::ast::{self, AstNode as _};
-use qc_syntax::c_scalar::CContext;
-use qc_syntax::{CompilerFlags, Dialect, Keyword, Keywords, Parse, SyntaxKind, SyntaxNode};
-
-use crate::symbol::FileId;
-use crate::ty::{FunctionType, Type, TypeContext, VarargFloats};
-
 pub(crate) use decl::qualifiers_of;
-use decl::{decl_base, lower_declaration};
-use types::{BlockStruct, InnerDim, lower_enum, lower_struct, nested_type, record_fields};
 
 /// Every declaration a file contributes, in source order.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -534,7 +536,7 @@ impl ArrayTypes {
     /// The array type of `sizes` of `element` (`QCC_GenArrayType`), named for its element as
     /// written and the sizes as C writes them, `float[3][4]`, made with the types inside it
     /// unless made already; `at` is where the first declarator that needs it is written.
-    fn of(&mut self, element: &Type, sizes: &[InnerDim], at: Span) -> Type {
+    pub(in crate::lower) fn of(&mut self, element: &Type, sizes: &[InnerDim], at: Span) -> Type {
         let Some((dim, rest)) = sizes.split_first() else {
             return element.clone();
         };

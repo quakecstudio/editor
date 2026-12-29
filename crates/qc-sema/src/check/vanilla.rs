@@ -14,7 +14,7 @@ use qc_diag::{Code, Span};
 use qc_progs::Op;
 use qc_syntax::ast::{self, AstNode as _, BinaryOp, LiteralKind};
 
-use crate::check::assign::lexed_string;
+use crate::check::assign::text::lexed_string;
 use crate::check::constant::Constant;
 use crate::check::expr::Fatal;
 use crate::check::{Env, TypedBody};
@@ -245,7 +245,7 @@ impl Vanilla<'_> {
 
     /// A `local` declaration: each local declared where it is (QC-11.10); one with an
     /// initialiser is initialised once, as a global is, which the code generator writes.
-    fn local(&mut self, local: &ast::LocalDecl) {
+    pub(in crate::check) fn local(&mut self, local: &ast::LocalDecl) {
         for declarator in local.declarators() {
             let def = declarator
                 .name()

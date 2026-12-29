@@ -6,19 +6,18 @@
 
 //! Structs and unions: their definitions, redeclaration and members (FTEF-6).
 
-use crate::resolve::resolver::Resolver;
 use std::rc::Rc;
 
 use qc_diag::{Code, Span};
 
 use crate::check::{SizeReader, StructMemberFacts};
 use crate::lower::{ArrayDim, IntConst, MemberBase, RawStruct, StructMember, StructOrigin};
-use crate::resolve::ExpandedField;
-use crate::resolve::FieldExpansion;
-use crate::resolve::MAX_CLASS_DEPTH;
 use crate::resolve::body::{ScopedFacts, SizeRead};
-use crate::resolve::global::{DeclFacts, Init};
+use crate::resolve::global::DeclFacts;
+use crate::resolve::global::initialiser::Init;
+use crate::resolve::resolver::Resolver;
 use crate::resolve::scope::Scope;
+use crate::resolve::{ExpandedField, FieldExpansion, MAX_CLASS_DEPTH};
 use crate::symbol::{DefKind, FileId, Location};
 use crate::ty::{SimpleType, Type};
 

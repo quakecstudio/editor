@@ -5,9 +5,8 @@
 use qc_diag::Span;
 use qc_syntax::ast::{self, AstNode as _};
 
-use crate::ty::Type;
-
 use super::Cx;
+use crate::ty::Type;
 
 /// One use of a name (QC-12.5).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,7 +99,7 @@ fn member_base(base: &ast::Expr, cx: Cx<'_>) -> MemberBase {
     }
 }
 
-pub(super) fn lower_expr(expr: &ast::Expr, cx: Cx<'_>, uses: &mut Vec<RawUse>) {
+pub(in crate::lower) fn lower_expr(expr: &ast::Expr, cx: Cx<'_>, uses: &mut Vec<RawUse>) {
     let fte = cx.dialect.has_fteqcc_extensions();
     match expr {
         ast::Expr::Name(name_ref) => {

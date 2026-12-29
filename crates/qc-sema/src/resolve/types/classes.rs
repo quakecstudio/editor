@@ -7,7 +7,6 @@
 //! Classes and accessors: their members, parents, member functions and the
 //! member lookup of an access (FTEF-9, FTEF-10, FTEF-17.1 to FTEF-17.3).
 
-use crate::resolve::resolver::Resolver;
 use std::collections::{HashMap, HashSet};
 
 use qc_diag::{Code, Span};
@@ -18,13 +17,12 @@ use crate::lower::{
     ArrayDim, IntConst, MemberBase, MemberKind, MemberStorage, Qualification, RawClass, RawDecl,
     RawMember, RawUse,
 };
-use crate::resolve::COMPONENTS;
-use crate::resolve::MAX_CLASS_DEPTH;
-use crate::resolve::SpawnFunction;
 use crate::resolve::body::{Pending, SizeRead};
-use crate::resolve::global::Init;
+use crate::resolve::global::initialiser::Init;
+use crate::resolve::resolver::Resolver;
 use crate::resolve::scope::{Found, Scope};
 use crate::resolve::types::structs::StructMatch;
+use crate::resolve::{COMPONENTS, MAX_CLASS_DEPTH, SpawnFunction};
 use crate::symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 use crate::ty::{SimpleType, Type};
 

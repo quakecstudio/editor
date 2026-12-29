@@ -17,11 +17,11 @@ use crate::DefId;
 use crate::check::constant::Constant;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
-use crate::check::pointer;
-use crate::check::reference::{expected_after, narrow_bits};
+use crate::check::reference::expected_after;
+use crate::check::reference::narrow::narrow_bits;
 use crate::check::{
     Bitfield, Constness, ElementRef, FieldRef, MemberArray, MemberStart, PointerRef, Reference,
-    Sym, Value,
+    Sym, Value, pointer,
 };
 use crate::ty::{SimpleType, Type};
 

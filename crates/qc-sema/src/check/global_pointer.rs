@@ -16,7 +16,7 @@ use crate::VECTOR_WORDS;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checker, Fatal};
 use crate::check::pointer::int;
-use crate::check::reference::ArrayRead;
+use crate::check::reference::array::ArrayRead;
 use crate::check::{Sym, Value};
 use crate::ty::Type;
 

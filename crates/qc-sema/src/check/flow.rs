@@ -178,7 +178,7 @@ impl Layout {
     }
 
     /// A label `name:`, at the next statement.
-    pub(super) fn label(&mut self, name: String) {
+    pub(in crate::check) fn label(&mut self, name: String) {
         let at = self.mark();
         self.labels.push((name, at));
     }

@@ -3,7 +3,6 @@
 //! The resolver as the check stage reads it ([`Env`]): one body's references, the module's
 //! definitions and types, the flags in force and the reporting under the warning settings.
 
-use crate::resolve::resolver::Resolver;
 use std::collections::HashMap;
 
 use qc_diag::{Code, Span};
@@ -22,11 +21,10 @@ use crate::check::{
 use crate::file_lists::Naming;
 use crate::intrinsic::Intrinsic;
 use crate::lower::{ArrayDim, LiteralValue, RawLocal, ValueKind};
-use crate::resolve::FieldExpansion;
-use crate::resolve::InitialValue;
-use crate::resolve::Layout;
-use crate::resolve::global::Init;
+use crate::resolve::global::initialiser::Init;
+use crate::resolve::resolver::Resolver;
 use crate::resolve::types::{AccessorFacts, MAX_TYPEDEF_DEPTH};
+use crate::resolve::{FieldExpansion, InitialValue, Layout};
 use crate::symbol::{DefId, DefKind, Definition, FileId};
 use crate::tree::Context;
 use crate::ty::Type;
