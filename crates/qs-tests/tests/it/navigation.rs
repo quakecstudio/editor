@@ -20,7 +20,7 @@ use qs_nav::{
     Areas, Goal, Journey, Level, LevelMap, MovingEntities, Navigator, Player, PredictionResult,
     Reachability, Scene, Step, TravelState, TravelType,
 };
-use qs_sim::{ClientId, LoadOptions, QcValue, Skill, UserCmd, World};
+use qs_sim::{Body, ClientId, LoadOptions, QcValue, Skill, UserCmd, World};
 use qs_units::{DBounds, DVec3, Vec3};
 
 use crate::shape_stairs::{FRAME, progs_of};
@@ -2852,6 +2852,66 @@ fn a_bot_on_a_lift_that_is_stuck_between_walls_is_trapped() {
     let mut mind = Mind::new(ClientId::FIRST, Skill::Hard, 1).with_purpose(Purpose::Leave);
     let at = trapped_at(&mut world, &nav, &progs, &mut mind, 100.0).unwrap();
     assert!((120.0..200.0).contains(&at), "{at}");
+}
+
+// spec NAV-4.15, BOT-6.8: a bot on its way out stops for a foe that it comes to see, shoots at it for
+// four seconds in vain, and then goes on and leaves
+#[test]
+fn a_bot_stops_on_its_way_for_a_foe() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+    let exit = b"trigger_changelevel";
+    put(&mut map, exit, [480.0, -120.0, 0.0], [510.0, 120.0, 100.0]);
+    let (mut world, nav, _) = played(&progs, &compiled(&map));
+    let mut mind = Mind::new(id, Skill::Hard, 1).with_purpose(Purpose::Leave);
+    let (mut stood, mut shots, mut has_left) = (0.0, 0, false);
+    while world.time() < 30.0 && !has_left {
+        let mut bodies = world.bodies(&progs);
+        let mut me = bodies.iter().find(|b| b.number == 1).unwrap().clone();
+        // `IT_SHOTGUN`, in hand and with shells.
+        (me.items, me.weapon, me.ammo[0]) = (1.0, 1.0, 25.0);
+        let foe = Body {
+            number: bodies.len() + 1,
+            origin: Vec3::new(400.0, 100.0, 24.0),
+            ..me.clone()
+        };
+        let seen = if me.origin.x() > -200.0 {
+            vec![foe.number]
+        } else {
+            Vec::new()
+        };
+        bodies.push(foe);
+        let view = View {
+            me: &me,
+            bodies: &bodies,
+            collision: world.collision(),
+            seen: &seen,
+            mode: Mode::of(&world),
+            time: world.time(),
+            frametime: FRAME,
+        };
+        let level = Level {
+            map: &nav,
+            world: &world,
+            progs: &progs,
+            id,
+        };
+        let command = mind.decide(&view, &Weapons::id(), Some(level));
+        if !seen.is_empty() && command.forward == 0.0 && command.side == 0.0 {
+            stood += FRAME;
+            shots += u16::from(command.buttons & 1);
+        }
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+        let bodies = world.bodies(&progs);
+        has_left = bodies.iter().any(|b| b.number == 1 && b.solid < 1.0);
+    }
+    assert!(has_left);
+    assert!((3.9..4.2).contains(&stood), "{stood}");
+    assert!(shots > 100, "{shots}");
 }
 
 // spec NAV-6.7, BOT-4.28: a bot shut in with a door that never opens tries it again for two minutes

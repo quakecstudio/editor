@@ -4,6 +4,8 @@
 //! holds. It fights as it walks: [`Fight::fight`] takes the move that the bot was going to make, and
 //! turns the view and presses the buttons in it.
 
+use std::collections::BTreeMap;
+
 use qc_vm::convert::float_to_int;
 use qs_nav::WeaponRange;
 use qs_sim::{Body, GameBody, Skill, UserCmd, angle_vectors};
@@ -31,11 +33,22 @@ const CIRCLE: f32 = 360.0;
 const ON_TARGET: f32 = 1.0;
 /// How far inside a box the nearest point of it is that a weapon strikes at.
 const INSIDE: f32 = 2.0;
+/// How long, in seconds, a bot stays to shoot at a foe that its shots do nothing to (BOT-6.8).
+const MOST_IN_VAIN: f64 = 4.0;
 /// No aim error.
 const NO_ERROR: [f32; 2] = [0.0, 0.0];
 /// Hexen II's impulse that uses the health flask, `Inventory_Quick(self.impulse - 99)` of
 /// `INV_HP_BOOST` 2 (`impulse.hc`, BOT-10.5).
 const IMPULSE_FLASK: u8 = 101;
+
+/// How a bot that stays to shoot at a foe gets on (BOT-6.8).
+#[derive(Clone, Copy, Debug)]
+struct Stay {
+    /// The foe's health when the bot last looked.
+    health: f32,
+    /// How long the bot has stayed since that changed, in seconds.
+    in_vain: f64,
+}
 
 /// What a bot remembers of its fight between frames (BOT-3, BOT-5, BOT-6).
 #[derive(Clone, Debug)]
@@ -45,6 +58,8 @@ pub(crate) struct Fight {
     pub(crate) reserve: AmmoReserve,
     /// The foe it fights, and since when it has seen it.
     foe: Option<(usize, f64)>,
+    /// The foes, by edict, that it has stayed to shoot at.
+    stays: BTreeMap<usize, Stay>,
     /// Its aim's error, and when it was drawn.
     error: ([f32; 2], f64),
     /// When it last sent a weapon's impulse.
@@ -60,6 +75,7 @@ impl Fight {
             aim: Aim::of(skill),
             reserve: AmmoReserve::Nothing,
             foe: None,
+            stays: BTreeMap::new(),
             error: (NO_ERROR, f64::NEG_INFINITY),
             impulse_at: f64::NEG_INFINITY,
             choice: None,
@@ -72,6 +88,39 @@ impl Fight {
         if !choices.is_empty() {
             self.choice = choices.get(rng.below(choices.len())).copied();
         }
+    }
+
+    /// Whether the bot stays where it is to shoot at the foe that it fights: it sees it, its best
+    /// weapon strikes from afar, and its shots do something (BOT-6.8).
+    pub(crate) fn is_worth_a_stay(&mut self, view: &View<'_>, weapons: &Weapons) -> bool {
+        let weapon = weapons.against_foes(view.me, self.reserve);
+        let can_shoot = weapon.is_some_and(|weapon| weapon.reach == WeaponRange::Ranged);
+        let foe = self.foe.filter(|(foe, _)| view.seen.contains(foe));
+        let Some(foe) = foe
+            .and_then(|(foe, _)| view.body(foe))
+            .filter(|_| can_shoot)
+        else {
+            return false;
+        };
+        let new = Stay {
+            health: foe.health,
+            in_vain: 0.0,
+        };
+        let stay = self.stays.entry(foe.number).or_insert(new);
+        #[expect(
+            clippy::float_cmp,
+            reason = "spec BOT-6.8: any change of the health counts"
+        )]
+        if stay.health != foe.health {
+            *stay = new;
+        }
+        stay.in_vain += view.frametime;
+        stay.in_vain <= MOST_IN_VAIN
+    }
+
+    /// Forgets the foes that it has stayed to shoot at, as each is alive again or another one.
+    pub(crate) fn forget_stays(&mut self) {
+        self.stays.clear();
     }
 
     /// Drops the foe that it fights.
@@ -126,7 +175,7 @@ impl Fight {
     }
 
     /// The foe that it fights, when the weapon in hand strikes only close by: a bot chases that one
-    /// (BOT-6.4).
+    /// (BOT-6.9).
     pub(crate) fn melee_foe<'a>(&self, view: &View<'a>, weapons: &Weapons) -> Option<&'a Body> {
         let (foe, _) = self.foe?;
         weapons

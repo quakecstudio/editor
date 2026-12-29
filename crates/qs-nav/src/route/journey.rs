@@ -127,6 +127,12 @@ impl Journey {
         self.floor_run = FloorRun::default();
     }
 
+    /// Drops the move that the player is making. It has not failed (NAV-4.15).
+    pub(crate) fn stop(&mut self) {
+        self.current = None;
+        self.next = None;
+    }
+
     /// Looks where the entities of `level` are. When one is at a rest that is new to the player,
     /// this adds the moves to and from that rest. False when nothing is new (NAV-5.2, NAV-5.4).
     fn note_new_rests(&mut self, level: &Level<'_>, motion: &Motion) -> bool {

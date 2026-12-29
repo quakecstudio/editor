@@ -135,7 +135,7 @@ fn another_classes_weapon_is_not_held() {
     assert!(weapons.best(&quake).is_none());
 }
 
-// spec BOT-6.4: every class's first weapon, and the Paladin's vorpal sword, strike only within
+// spec BOT-6.9: every class's first weapon, and the Paladin's vorpal sword, strike only within
 // reach; the rest strike from afar
 #[test]
 fn a_hexen2_classes_blades_strike_within_reach() {

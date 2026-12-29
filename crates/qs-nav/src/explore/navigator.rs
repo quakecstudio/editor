@@ -82,6 +82,21 @@ impl Navigator {
         self.memory.note_death(&mut self.journey.planner);
     }
 
+    /// Has the player stop where it stands, so that it can fight there. It drops the move that it was
+    /// making, which has not failed. False when it cannot stop (NAV-4.15): in the air, in a liquid, on
+    /// a moving entity, or while it uses something.
+    pub fn stop(&mut self, level: Level<'_>) -> bool {
+        let Some(me) = level.player() else {
+            return false;
+        };
+        let can_stop =
+            me.on_ground && !me.is_swimming && me.platform.is_none() && self.activity.is_none();
+        if can_stop {
+            self.journey.stop();
+        }
+        can_stop
+    }
+
     /// Has the player look round without going anywhere (NAV-6.1). [`Navigator::step`] does this
     /// too.
     pub fn look(&mut self, level: Level<'_>) {

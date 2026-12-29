@@ -39,7 +39,7 @@ const TELEPORTER_WATCH_TIME: f64 = 30.0;
 const SHOOT_TIME: f64 = 6.0;
 
 /// How far a player's weapon reaches. This decides where the player goes to hit an entity (NAV-6.4,
-/// BOT-6.4).
+/// BOT-6.9).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WeaponRange {
     /// Far: a shot, a missile or a beam.

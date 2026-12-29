@@ -513,7 +513,7 @@ fn each_bot_draws_its_own_numbers() {
     assert_eq!(rng.below(0), 0);
 }
 
-// spec BOT-6.4: a bot whose weapon in hand strikes only within reach, id's axe, chases the foe it
+// spec BOT-6.9: a bot whose weapon in hand strikes only within reach, id's axe, chases the foe it
 // fights before all else, when it knows a way to it; with a weapon that strikes from afar it does
 // not
 #[test]
@@ -947,26 +947,62 @@ fn a_bot_that_leaves_takes_only_what_it_is_short_of() {
     assert_eq!(goes_to(Purpose::Play, "item_health", 100.0), Goal::Explore);
 }
 
-// spec BOT-6.4: a bot with a blade chases a foe when it is there to play, and goes on when it is
-// there to leave
+// spec BOT-6.9: a bot with a blade chases a foe that it sees, whatever it is there for
 #[test]
-fn a_bot_that_leaves_chases_no_foe() {
-    let goes_to = |purpose| {
+fn a_bot_with_a_blade_chases_whatever_it_is_there_for() {
+    for purpose in [Purpose::Play, Purpose::Leave, Purpose::SeeAll] {
         let me = Body {
             weapon: AXE,
             ..body(2, Vec3::ZERO)
         };
         let bodies = [me, body(3, Vec3::new(100.0, 0.0, 0.0))];
         let mut mind = Mind::new(bot(), Skill::Normal, 1).with_purpose(purpose);
-        mind.test_destination(
-            &view(&bodies[0], &bodies, &[3], 0.0),
-            &Weapons::id(),
-            &ALONG,
-        )
+        let view = view(&bodies[0], &bodies, &[3], 0.0);
+        mind.test_destination(&view, &Weapons::id(), &ALONG);
+        assert_eq!(mind.foe_goal(), Some(3), "{purpose:?}");
+    }
+}
+
+// spec BOT-6.8: a bot stays to shoot at a foe that it sees for as long as its shots do something, and
+// for four seconds more; not without ammunition to spare, and not at a foe out of sight
+#[test]
+fn a_bot_stays_to_shoot_at_a_foe_that_it_hurts() {
+    let stays = |fight: &mut Fight, shells, health, seen: &[usize], frames: u16| {
+        let me = Body {
+            ammo: [shells, 0.0, 0.0, 0.0],
+            ..body(2, Vec3::ZERO)
+        };
+        let foe = Body {
+            health,
+            ..body(3, Vec3::new(200.0, 0.0, 0.0))
+        };
+        let bodies = [me, foe];
+        let mut stayed = true;
+        for _ in 0..frames {
+            let view = view(&bodies[0], &bodies, seen, 0.0);
+            fight.pick_foe(&view);
+            stayed = fight.is_worth_a_stay(&view, &Weapons::id());
+        }
+        stayed
     };
-    assert!(matches!(goes_to(Purpose::Play), Goal::Place(_)));
-    assert_eq!(goes_to(Purpose::Leave), Goal::Exit);
-    assert_eq!(goes_to(Purpose::SeeAll), Goal::ExploreEverything);
+    let new = || {
+        let mut fight = Fight::new(Skill::Hard);
+        fight.reserve = AmmoReserve::LastShots;
+        fight
+    };
+    // Four seconds are 288 frames.
+    let mut fight = new();
+    assert!(stays(&mut fight, 25.0, 60.0, &[3], 280));
+    assert!(!stays(&mut fight, 25.0, 60.0, &[3], 20), "in vain");
+    assert!(stays(&mut fight, 25.0, 40.0, &[3], 280), "it hurt the foe");
+    assert!(!stays(&mut fight, 25.0, 40.0, &[3], 20), "in vain again");
+    fight.forget_stays();
+    assert!(
+        stays(&mut fight, 25.0, 40.0, &[3], 1),
+        "the level began again"
+    );
+    assert!(!stays(&mut new(), 5.0, 60.0, &[3], 1), "its last shots");
+    assert!(!stays(&mut new(), 25.0, 60.0, &[], 1), "out of sight");
 }
 
 // spec BOT-3.3: a dead bot keeps looking where it looked

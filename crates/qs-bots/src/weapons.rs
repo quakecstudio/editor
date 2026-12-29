@@ -164,7 +164,7 @@ pub struct Weapon {
     pub value: f32,
     /// What it does fired in water (BOT-6.3).
     pub water: Water,
-    /// How far it strikes (BOT-6.4).
+    /// How far it strikes (BOT-6.9).
     pub reach: WeaponRange,
     /// How far from where its shot strikes that harms, its holder too; 0 when it does not burst
     /// (BOT-6.6).
@@ -230,7 +230,7 @@ const H2_VALUE_3: f32 = 70.0;
 const H2_VALUE_4: f32 = 100.0;
 /// Each class's least mana for its fourth, third and second weapons, `W_CheckNoAmmo` without
 /// the Tome of Power (BOT-10.3), and how far its second weapon strikes: the Paladin's vorpal
-/// sword is a blade, `vorpal_normal_fire` calling `vorpal_melee` (BOT-6.4).
+/// sword is a blade, `vorpal_normal_fire` calling `vorpal_melee` (BOT-6.9).
 /// Last is how far the shots of its third weapon burst (BOT-6.6).
 const H2_CLASSES: [(PlayerClass, [f32; 3], WeaponRange, f32); 4] = [
     (
@@ -483,7 +483,7 @@ impl Weapons {
                     H2_VALUE_2,
                     second_reach,
                 ),
-                // Every class's first weapon is a blade or a fist (BOT-6.4).
+                // Every class's first weapon is a blade or a fist (BOT-6.9).
                 (
                     H2_WEAPON1,
                     IMPULSE_WEAPON1,
