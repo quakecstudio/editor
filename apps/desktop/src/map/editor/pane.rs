@@ -14,6 +14,7 @@ use crate::map::browser::ClassDrag;
 use crate::map::groups::overview_keys;
 use crate::map::panes::{Pane, Projection};
 use crate::map::prefabs::PrefabDrag;
+use crate::map::tools::PaneInput;
 use crate::map::tools::{MapTool, PickMode};
 use crate::pick::{Answer, Pick};
 use crate::theme::Theme;
@@ -212,11 +213,13 @@ impl MapEditor {
         if self.tools.tool() != MapTool::Select {
             let found = self.tools.input(
                 ui,
-                &at.response,
-                &self.drawn.scene,
-                at.frame.hidden,
-                &at.projection,
-                at.pane,
+                PaneInput {
+                    response: &at.response,
+                    scene: &self.drawn.scene,
+                    hidden: at.frame.hidden,
+                    projection: &at.projection,
+                    pane: at.pane,
+                },
             );
             return found.into_iter().map(MapAction::Brush).collect();
         }

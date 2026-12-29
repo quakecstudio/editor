@@ -12,6 +12,7 @@ use qs_map_edit::ExtrudeMode;
 use qs_map_edit::{BrushIndex, EntityIndex};
 use qs_units::{Axis, DVec3};
 
+use super::properties::{AlignFields, TURN_BY};
 use super::{BrushAction, BrushTools};
 use crate::strings::Text;
 
@@ -33,6 +34,12 @@ const UNSCALED: DVec3 = DVec3::splat(1.0);
 /// What the panel's tool fields hold.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ToolFields {
+    /// The texture alignment.
+    pub(super) align: AlignFields,
+    /// The degrees Turn turns the selection by (P7-08).
+    pub(super) turn_by: f64,
+    /// The name typed for a prefab of the selection.
+    pub(super) prefab_name: String,
     wall: f64,
     scale: DVec3,
     along: Axis,
@@ -50,6 +57,9 @@ pub(super) struct ToolFields {
 impl Default for ToolFields {
     fn default() -> Self {
         Self {
+            align: AlignFields::default(),
+            turn_by: TURN_BY,
+            prefab_name: String::new(),
             wall: DEFAULT_WALL,
             scale: UNSCALED,
             along: Axis::X,
