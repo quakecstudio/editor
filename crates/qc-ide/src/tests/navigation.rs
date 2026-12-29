@@ -30,6 +30,28 @@ fn definition_of_a_use_in_another_file() {
     assert_eq!(found, Some(at("defs.qc", defs, "health", 0)));
 }
 
+// spec QC-9.2: a file included twice answers for the text last edited, whichever include read it
+#[test]
+fn definition_in_a_file_included_twice_and_edited() {
+    let list = "float health;\n";
+    let edited = "\n\nfloat health;\n";
+    let code = "#include \"list.inc\"\n#include \"list.inc\"\nvoid() f = { health = 1; };\n";
+    // Each host reads its files in an order of its own.
+    for _ in 0..8 {
+        let mut host = host(&ProjectSpec {
+            files: &[("code.qc", code)],
+            extra: &[("list.inc", list)],
+            ..ProjectSpec::default()
+        });
+        host.set_overlay(&path("list.inc"), edited.as_bytes())
+            .unwrap();
+        let found = host.definition(&path("code.qc"), nth(code, "health", 0));
+        assert_eq!(found, Some(at("list.inc", edited, "health", 0)));
+        let itself = host.definition(&path("list.inc"), nth(edited, "health", 0));
+        assert_eq!(itself, found);
+    }
+}
+
 // spec QC-11.5: the name of a function's body goes to its prototype
 #[test]
 fn definition_of_a_body_is_its_prototype() {
