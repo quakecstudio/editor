@@ -367,8 +367,9 @@ fn foes_in_each_kind_of_game() {
     assert!(!Mode::Coop.is_foe(&me, &hardy));
 }
 
-// spec BOT-3.2: a foe is in sight within 2048 and 90 degrees of the view; the bot fights the
-// nearest it sees, and keeps fighting the one it fights while it sees it
+// spec BOT-3.4, BOT-3.5: a foe is in sight within 2048 and 90 degrees of the view. The bot fights the
+// nearest that it sees. It fires at once at one that comes nearer than the one it fights, and reacts
+// first to one that it sees after none
 #[test]
 fn a_bot_sees_ahead_and_fights_the_nearest() {
     use crate::view::in_sight;
@@ -393,19 +394,10 @@ fn a_bot_sees_ahead_and_fights_the_nearest() {
     let aim_at = |mind: &mut Mind, seen: &[usize], time: f64| {
         mind.decide(&view(&bodies[0], &bodies, seen, time), &Weapons::id(), None)
     };
-    aim_at(&mut mind, &[4], 0.0);
-    // The far foe is fought until it is out of sight, though the near one comes into it.
-    aim_at(&mut mind, &[3, 4], 0.1);
-    assert_eq!(
-        aim_at(&mut mind, &[3, 4], 0.2).buttons & 1,
-        1,
-        "still the first, seen 0.2 s"
-    );
-    assert_eq!(
-        aim_at(&mut mind, &[3], 0.21).buttons & 1,
-        0,
-        "the near one, just seen"
-    );
+    assert_eq!(aim_at(&mut mind, &[4], 0.0).buttons & 1, 0, "just seen");
+    assert_eq!(aim_at(&mut mind, &[3, 4], 0.01).buttons & 1, 1, "nearer");
+    aim_at(&mut mind, &[], 0.02);
+    assert_eq!(aim_at(&mut mind, &[3], 0.03).buttons & 1, 0, "seen anew");
 }
 
 // spec BOT-7.3: a bot shown a menu sends one of its numbers at its next impulse, ahead of a
@@ -618,7 +610,7 @@ fn the_angles_and_turns_of_the_aim() {
     assert_eq!(turned([0.0, 0.0], [5.0, -5.0], 10.0), [5.0, -5.0]);
 }
 
-// spec BOT-3.2, BOT-5.1: a bot aims from its eye at the middle of its foe's box, off by an error
+// spec BOT-3.4, BOT-5.1: a bot aims from its eye at the middle of its foe's box, off by an error
 // within its bound, the same error for half a second and a fresh one after
 #[test]
 fn a_bot_aims_at_its_foes_middle() {
@@ -1119,7 +1111,7 @@ fn a_dead_bot_keeps_its_view() {
     assert_eq!(cmd.angles, [10.0, 45.0, 0.0]);
 }
 
-// spec BOT-3.1, BOT-3.2: health 0 is dead; a foe 2048 away is in range
+// spec BOT-3.1, BOT-3.4: health 0 is dead; a foe 2048 away is in range
 #[test]
 fn the_sight_bounds_are_exact() {
     use crate::view::in_sight;

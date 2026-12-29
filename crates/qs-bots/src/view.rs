@@ -13,7 +13,7 @@ use qs_units::Vec3;
 use crate::aim::{angle_between, angles_to};
 use crate::weapons::Weapons;
 
-/// How far a bot sees, and how far to either side of where it looks (BOT-3.2).
+/// How far a bot sees, and how far to either side of where it looks (BOT-3.4).
 pub(crate) const SIGHT_RANGE: f32 = 2048.0;
 pub(crate) const SIGHT_CONE: f32 = 90.0;
 
@@ -60,7 +60,7 @@ impl Mode {
         }
     }
 
-    /// The foes among `bodies` that `me` sees in this kind of game (BOT-3.2): within its sight,
+    /// The foes among `bodies` that `me` sees in this kind of game (BOT-3.4): within its sight,
     /// and the line from its eye to the middle of the foe's box meets nothing before the foe.
     ///
     /// # Errors
@@ -88,7 +88,7 @@ impl Mode {
     }
 }
 
-/// What a bot sees in a frame (BOT-1.6, BOT-3.2).
+/// What a bot sees in a frame (BOT-1.6, BOT-3.4).
 #[derive(Clone, Copy, Debug)]
 pub struct View<'a> {
     /// Its own edict.
@@ -208,7 +208,7 @@ pub(crate) fn alive(body: &Body) -> bool {
     body.deadflag == 0.0 && body.health > 0.0
 }
 
-/// Whether `body` is where `me` could see it (BOT-3.2), before the line to it is traced: in
+/// Whether `body` is where `me` could see it (BOT-3.4), before the line to it is traced: in
 /// range and within the cone of where it looks; and the two ends of that line.
 #[must_use]
 pub(crate) fn in_sight(me: &Body, body: &Body) -> Option<(Vec3, Vec3)> {

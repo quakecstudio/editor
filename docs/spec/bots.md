@@ -212,13 +212,19 @@ opens them.
 
   In coop its foes are every edict that is a monster (`flags & FL_MONSTER`), alive and can be hurt
   (`takedamage` not 0). Its friends, in coop, are the other clients that are alive.
-- **BOT-3.2** A bot sees a foe within 2048 units whose middle, its box's, is within 90 degrees
-  of where the bot looks, side to side, when a line from the bot's eye to that middle meets
-  nothing before the foe. Of the foes it sees, it fights the nearest, and keeps fighting the
-  one it fights while it still sees it.
+- **BOT-3.2** **Withdrawn** 2026-12-29: a bot fought on with a foe farther off while a nearer one
+  stood in its way; replaced by BOT-3.4 and BOT-3.5.
 - **BOT-3.3** A dead bot (`deadflag` not 0) moves nothing and releases fire, jump and use. It
   presses fire in the next frame, and so on in turn. id's `PlayerDeathThink` waits for every button
   to be released and then for one to be pressed before `respawn`.
+- **BOT-3.4** A bot sees a foe within 2048 units whose middle, its box's, is within 90 degrees
+  of where the bot looks, side to side, when a line from the bot's eye to that middle meets
+  nothing before the foe.
+- **BOT-3.5** Of the foes that it sees, a bot fights the nearest. It turns from one that it still sees
+  to a nearer one, and then counts as having seen that one for 2 seconds, so it fires with no time to
+  react (BOT-5.3). So do Quake III's bots. `BotFindEnemy` (`code/game/ai_dmq3.c`) passes over a foe
+  only "if this enemy is further away than the current one", and sets `enemysight_time` to
+  "`FloatTime() - 2`" for a nearer one.
 
 ## BOT-4 Where a bot goes
 

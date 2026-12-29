@@ -421,7 +421,7 @@ checkpoint keeps the whole game to go back to.
 ## AGPLAY-4 Walking to a place
 
 **Source:** this design, over NAV-4 and NAV-6 (how a player finds its way),
-BOT-3.2 (what a bot sees) and AGPLAY-1 (the player's buttons). The prior
+BOT-3.4 (what a bot sees) and AGPLAY-1 (the player's buttons). The prior
 art is Claude Plays Pokemon's `navigate_to`: code walks the path and the model chooses where.
 
 Steering a level one button at a time costs an agent hundreds of calls a room. `goto` walks the
@@ -676,7 +676,7 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
   `AGPLAY_SURFACE_REACH` units of it. Each has its `kind`, `point` and `distance`; nearest first,
   then by point.
 - **AGPLAY-5.5** `foes` lists, in edict order, the foes the player sees as a walk sees one
-  (AGPLAY-4.10, BOT-3.2):
+  (AGPLAY-4.10, BOT-3.4):
   - It is a monster in coop or single player, or another player in deathmatch, alive.
   - It is within 2048 units and 90 degrees of where the player looks.
   - The line from the player's eye to the middle of the foe's box is clear.

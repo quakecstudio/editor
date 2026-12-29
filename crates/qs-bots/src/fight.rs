@@ -71,6 +71,10 @@ pub(crate) struct Fight {
     choice: Option<u8>,
 }
 
+/// How long ago a bot counts as having seen a foe that it turns to from one farther off, in seconds.
+/// Quake III's `BotFindEnemy` sets `enemysight_time` to `FloatTime() - 2` for it.
+const ALERT_TIME: f64 = 2.0;
+
 impl Fight {
     /// A bot of `skill` that has seen no foe yet.
     pub(crate) const fn new(skill: Skill) -> Self {
@@ -130,20 +134,26 @@ impl Fight {
         self.foe = None;
     }
 
-    /// Picks the foe to fight (BOT-3.2): the same one while the bot sees it, else the nearest that it
-    /// sees.
+    /// Picks the foe to fight (BOT-3.5): the nearest that the bot sees. One that turns to a nearer foe
+    /// is alert already, so it need not react first.
     pub(crate) fn pick_foe(&mut self, view: &View<'_>) {
-        if self.foe.is_some_and(|(foe, _)| view.seen.contains(&foe)) {
-            return;
-        }
         let me = view.me.origin;
-        self.foe = view
+        let last = self.foe.filter(|(foe, _)| view.seen.contains(foe));
+        let since = match last {
+            Some(_) => view.time - ALERT_TIME,
+            None => view.time,
+        };
+        let nearest = view
             .seen
             .iter()
             .filter_map(|&n| view.body(n))
             .map(|body| (body.number, distance(me, body.origin)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(n, _)| (n, view.time));
+            .map(|(foe, _)| foe);
+        self.foe = nearest.map(|foe| match last {
+            Some((last, seen_since)) if last == foe => (foe, seen_since),
+            Some(_) | None => (foe, since),
+        });
     }
 
     /// Where it aims, pitch and yaw, at the foe it fights (BOT-5.1): the middle of the foe's box
