@@ -331,7 +331,7 @@ impl TextureBrowser {
                 painter.rect_filled(rect, CORNER, theme.color(Token::SurfaceViewport));
                 match self.picture(ui.ctx(), texture) {
                     Some(handle) => {
-                        let size = handle.size_vec2();
+                        let size = handle.resolution_vec2();
                         let scale = (CELL / size.x).min(CELL / size.y);
                         let fitted = Vec2::new(size.x * scale, size.y * scale);
                         let at = egui::Rect::from_center_size(rect.center(), fitted);

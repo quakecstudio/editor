@@ -234,14 +234,12 @@ impl Walls {
     pub(crate) fn shares(&self) -> Option<[f64; 4]> {
         let walls = self.of_walls();
         let level = self.flat + self.sloped;
-        (walls > 0.0 && level > 0.0).then(|| {
-            [
-                self.axis / walls,
-                self.diagonal / walls,
-                self.other / walls,
-                self.sloped / level,
-            ]
-        })
+        (walls > 0.0 && level > 0.0).then_some([
+            self.axis / walls,
+            self.diagonal / walls,
+            self.other / walls,
+            self.sloped / level,
+        ])
     }
 }
 

@@ -336,9 +336,7 @@ impl TJuncs<'_> {
             out.push(verts.into_iter().map(vertex).collect());
             best.sort_unstable_by(|a, b| b.cmp(a));
             for t in best {
-                if t < triangles.len() {
-                    triangles.remove(t);
-                }
+                triangles.try_remove(t);
             }
         }
         out
