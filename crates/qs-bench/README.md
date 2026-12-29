@@ -1,32 +1,32 @@
 # qs-bench
 
-The performance-budget benchmarks: one criterion benchmark per budget in
-[`docs/perf-budgets.md`](../../docs/perf-budgets.md) (PRIN-5, ENG-13, TEST-8).
+Measures how quick the IDE and the game are, and how much memory they take. [`docs/perf-budgets.md`](../../docs/perf-budgets.md)
+has a **budget** for each thing measured, such as 8.33 ms from a key press to the letter on the screen.
 
-- **Layer:** `tests` in `layers.toml` ([`docs/layers.md`](../../docs/layers.md)); it may depend on
-  any crate it benchmarks, and nothing depends on it.
+- **Layer:** `tests`. It may use every crate, and none may use it.
 - **Spec sections:** none.
-- **Shipped:** no.
-
-The time benchmarks are in `benches/budgets.rs`, in the criterion group `budgets`. A budget marked
-`pending` has a placeholder; the issue named in its row replaces the placeholder with the real
-measurement and marks the row `active` in the same PR.
-
-`id1_recompile` (active) edits `W_FireAxe` in id 1.01's `weapons.qc` and rebuilds `progs.dat`
-through one `qc_sema::Db`, as the editor does after a save. It reads id 1.01 from the directory
-in `QS_BENCH_ID1`, which `cargo xtask bench` fetches into the asset cache (`cargo xtask corpus
-fetch id-1.01`) and sets.
-
-The memory measurements are in `benches/memory.rs` (TEST-13), one per row of the memory table. Its
-global allocator, `peak_alloc`, adds up the bytes taken and freed. `cargo xtask bench` runs the
-program once for each row. A soak repeats one operation and reports what the heap held after its
-tenth round and after its last. With `--leaking` it keeps something of every round, to prove that
-its row would fail.
-
-Run them through xtask, which checks the budgets and records the JSON history:
 
 ```bash
-cargo xtask bench            # or make bench
-cargo xtask bench history
-cargo xtask bench soak       # the soaks alone, 20 rounds each
+cargo xtask bench            # measure everything
+cargo xtask bench history    # what was measured before
+cargo xtask bench soak       # only the search for memory that is never given back
 ```
+
+It fails when something is over its budget, or more than 10% slower than the last time on the same computer. If a change
+is slower for a good reason, `cargo xtask bench --accept` records that.
+
+## Where things are
+
+| Place | What is there |
+| --- | --- |
+| `benches/budgets.rs` | The time that things take, one benchmark for each row |
+| `benches/memory.rs`, `benches/memory/` | The memory that things take |
+| `benches/shared/` | What both need: the app, id's code and the maps |
+| `src/lib.rs` | Only the tests of how memory is counted |
+
+A **soak** does one thing again and again and looks at the memory after the tenth time and after the last. If it grew,
+something is kept that should not be. Each soak also runs once with a leak put in on purpose, and must then fail.
+
+## Adding a budget
+
+Add a row to `docs/perf-budgets.md` and a benchmark with the same name here.
