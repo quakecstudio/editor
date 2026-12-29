@@ -163,7 +163,7 @@ fn the_counts_are_drawn_with_devstats() {
 
 /// A map split at x = 0 into two open leaves above a solid one below z = 0, with brush model
 /// `*1` from (-10, -10, 10) to (10, 10, 20) as `Mod_LoadSubmodels` keeps it.
-fn halves() -> Bsp<'static> {
+pub(crate) fn halves() -> Bsp<'static> {
     let plane = |normal, dist, plane_type| Plane {
         normal,
         dist,

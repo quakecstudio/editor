@@ -9,6 +9,7 @@
     reason = "test code: a failed unwrap or index is a failed test; the numbers are exact"
 )]
 
+use qs_sim::collision::LeafTree;
 use qs_sim::protocol::hexen2::{SVC_END_EFFECT, SVC_START_EFFECT};
 use qs_sim::{Message, Overflow};
 use qs_units::{Axis, Vec3};
@@ -20,6 +21,7 @@ use crate::client::{Client, ModelIndex, ParseError};
 use crate::message::{SVC_SERVERINFO, SVC_TIME};
 use crate::models::{ModelInfo, ModelKind, Models, Random};
 use crate::particles::hexen2::sin_cos;
+use crate::tests::devstats::halves;
 use core::f32::consts::FRAC_PI_4;
 
 /// Every model is there: a sprite of [`SPRITE_FRAMES`] frames, the rest brush models.
@@ -80,6 +82,7 @@ const CE_WHITE_FLASH: i32 = 10;
 const CE_SM_EXPLOSION: i32 = 15;
 const CE_RIDER_DEATH: i32 = 18;
 const CE_TELEPORTERPUFFS: i32 = 38;
+const CE_SNOW: i32 = 43;
 const CE_GRAVITYWELL: i32 = 44;
 const CE_CHUNK: i32 = 55;
 const CE_LSHOCK: i32 = 58;
@@ -592,4 +595,46 @@ fn hexen2_bone_shard_flies() {
     assert_eq!(ent.origin, Vec3::new(25.0, 0.0, 0.0));
     assert_eq!(ent.angles, [0.0, 90.0, 0.0]);
     assert_eq!(c.level.model_names[ent.model.get()], "models/boneshot.mdl");
+}
+
+/// The map of [`halves`], open above z = 0.
+struct OpenMap;
+
+impl Models for OpenMap {
+    fn describe(&mut self, name: &str) -> Option<ModelInfo> {
+        Sprites.describe(name)
+    }
+
+    fn load(&mut self, name: &str) -> Option<Vec<u8>> {
+        Sprites.load(name)
+    }
+
+    fn leafs(&mut self, world: &str) -> Option<LeafTree> {
+        assert_eq!(world, SERVER_MODELS[0]);
+        Some(LeafTree::new(&halves()))
+    }
+}
+
+// spec H2-19.6: the client knows the world from the serverinfo on, so snow that starts before
+// the host has loaded anything falls, and snow whose top is in the floor stops the client
+#[test]
+fn snow_falls_as_soon_as_the_serverinfo_is_read() {
+    let snowed = |top: f32| {
+        let mut c = connected(&mut OpenMap);
+        let bytes = one(|m| {
+            m.write_byte(SVC_TIME);
+            m.write_float(1.0);
+            start(0, CE_SNOW, |m| {
+                coords(m, [-8.0, -8.0, -64.0]);
+                coords(m, [8.0, 8.0, top]);
+                m.write_byte(0);
+                coords(m, [0.0, 0.0, -10.0]);
+                m.write_byte(5);
+            })(m);
+        });
+        c.frame(1.0, &[bytes], &mut OpenMap, &mut NoRand)
+            .map(|_| h2(&c).scene_particles().len())
+    };
+    assert_eq!(snowed(32.0), Ok(5));
+    assert!(matches!(snowed(-32.0), Err(ParseError::Particle(_))));
 }

@@ -40,6 +40,39 @@ pub struct ModuleBuilt {
     pub printed: String,
 }
 
+impl ModuleBuilt {
+    /// Lists `compiled` as its options ask, writes it to the module's output, and takes the steps that
+    /// follow the writing.
+    fn write(&mut self, around: &Around<'_>, compiled: &Compiled) -> Result<(), WorkbenchError> {
+        // QC-25.8: `-asm` lists before the program is written; a name it cannot find ends the run.
+        let listed = around.listing(compiled);
+        self.printed.push_str(&listed.printed);
+        if !listed.problems.is_empty() {
+            self.problems.extend(listed.problems);
+            return Ok(());
+        }
+        // FTEF-21.46: what FTEQCC prints as it writes the program, and once it has.
+        self.printed.push_str(&compiled.printed);
+        let progs = program_bytes(&self.output, compiled)?;
+        write_program(&self.output, &progs, compiled)?;
+        self.built = true;
+        self.printed.push_str(&qc_codegen::after_writing(
+            compiled.verbosity,
+            progs.len(),
+            &self.output.with_extension("lno"),
+        ));
+        // FTEF-21.41: `dumpfilenames` prints its lists once the progs is written.
+        if let Some(lists) = &compiled.file_lists {
+            self.printed.push_str(lists);
+        }
+        // The program is written; what `-copy` and `-pak` could not do is reported beside it.
+        let after = around.after_writing(compiled);
+        self.printed.push_str(&after.printed);
+        self.problems.extend(after.problems);
+        Ok(())
+    }
+}
+
 impl<L: Loader> Workbench<L> {
     /// Compiles each module of the open project, the editor's text of each open file
     /// included, and writes its program to its output and its line map beside it, the
@@ -310,7 +343,7 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
                     "target",
                     unloadable_message(&why, &compiled),
                 )),
-                None => write_compiled(&around, &compiled, &mut done)?,
+                None => done.write(&around, &compiled)?,
             }
         }
         Err(CompileError::Diagnostics(errors)) => done.problems.extend(errors.iter().map(report)),
@@ -349,41 +382,6 @@ fn unloadable_message(why: &Unloadable, compiled: &Compiled) -> String {
         (Some(name), None) => format!("{why}: in {name}"),
         (None, _) => why.to_string(),
     }
-}
-
-/// Lists `compiled` as its options ask, writes it to `done`'s output, and takes the steps that
-/// follow the writing.
-fn write_compiled(
-    around: &Around<'_>,
-    compiled: &Compiled,
-    done: &mut ModuleBuilt,
-) -> Result<(), WorkbenchError> {
-    // QC-25.8: `-asm` lists before the program is written; a name it cannot find ends the run.
-    let listed = around.listing(compiled);
-    done.printed.push_str(&listed.printed);
-    if !listed.problems.is_empty() {
-        done.problems.extend(listed.problems);
-        return Ok(());
-    }
-    // FTEF-21.46: what FTEQCC prints as it writes the program, and once it has.
-    done.printed.push_str(&compiled.printed);
-    let progs = program_bytes(&done.output, compiled)?;
-    write_program(&done.output, &progs, compiled)?;
-    done.built = true;
-    done.printed.push_str(&qc_codegen::after_writing(
-        compiled.verbosity,
-        progs.len(),
-        &done.output.with_extension("lno"),
-    ));
-    // FTEF-21.41: `dumpfilenames` prints its lists once the progs is written.
-    if let Some(lists) = &compiled.file_lists {
-        done.printed.push_str(lists);
-    }
-    // The program is written; what `-copy` and `-pak` could not do is reported beside it.
-    let after = around.after_writing(compiled);
-    done.printed.push_str(&after.printed);
-    done.problems.extend(after.problems);
-    Ok(())
 }
 
 /// `compiled`'s program as `output` will hold it.

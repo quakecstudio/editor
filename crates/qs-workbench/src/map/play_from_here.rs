@@ -362,22 +362,24 @@ fn write_played(maps: &Path, name: &str, lit: &Lighted) -> Result<(), PreviewErr
     Ok(())
 }
 
-/// Puts the running game's player as near `origin` as its box is free of the map's entities too,
-/// which the BSP's hull does not hold, and answers where that is (BRIDGE-4.19); `None` when an
-/// entity fills the place and every height near it.
-fn place_player(
-    preview: &mut Preview,
-    origin: Vec3,
-    angles: [f32; 3],
-) -> Result<Option<Vec3>, PreviewError> {
-    let client = preview.client().ok_or(PreviewError::NotRunning)?;
-    match client.place_player_near(origin.get(), angles) {
-        Ok(placed) => Ok(Some(Vec3::from(placed))),
-        Err(ClientError::Rpc {
-            code: ErrorCode::InvalidParams,
-            ..
-        }) => Ok(None),
-        Err(error) => Err(error.into()),
+impl Preview {
+    /// Puts the running game's player as near `origin` as its box is free of the map's entities too,
+    /// which the BSP's hull does not hold, and answers where that is (BRIDGE-4.19); `None` when an
+    /// entity fills the place and every height near it.
+    fn place_player(
+        &mut self,
+        origin: Vec3,
+        angles: [f32; 3],
+    ) -> Result<Option<Vec3>, PreviewError> {
+        let client = self.client().ok_or(PreviewError::NotRunning)?;
+        match client.place_player_near(origin.get(), angles) {
+            Ok(placed) => Ok(Some(Vec3::from(placed))),
+            Err(ClientError::Rpc {
+                code: ErrorCode::InvalidParams,
+                ..
+            }) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 }
 
@@ -469,7 +471,7 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayFromHere {
         let game = params.game.unwrap_or_else(|| workbench.game());
         preview.play_built(built, Some(name.clone()), params.start, game)?;
         let angles = angles.unwrap_or_default().map(single);
-        let Some(origin) = place_player(preview, origin, angles)? else {
+        let Some(origin) = preview.place_player(origin, angles)? else {
             preview.stop();
             return Err(params.no_room(eye));
         };
