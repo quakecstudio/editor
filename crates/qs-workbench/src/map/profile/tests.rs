@@ -12,10 +12,11 @@ use std::path::{Path, PathBuf};
 use qs_bsp::{Bsp, BspLoader};
 use serde_json::json;
 
+use super::task::TaskError;
 use super::{
     ExpandError, Expansions, FAST_PROFILE, FULL_PROFILE, LightSpeed, MAP_CHOOSE_PROFILE,
-    MAP_PROFILES, MAP_RUN_PROFILE, PROFILES_FILE, Profile, ProfileRun, Task, TaskError, TaskResult,
-    Variable, VisSpeed,
+    MAP_PROFILES, MAP_RUN_PROFILE, PROFILES_FILE, Profile, ProfileRun, Task, TaskResult, Variable,
+    VisSpeed,
 };
 use crate::OPEN_PROJECT;
 use crate::map::compile::tests::{Context, open};
@@ -348,7 +349,8 @@ fn files_of_an_earlier_compile_are_removed() {
 // of characters, none included, and `?` for any one; anything else must match exactly
 #[test]
 fn a_name_pattern_matches_with_stars_and_marks() {
-    let matches = |pattern: &str, name: &str| super::NamePattern(pattern.to_owned()).matches(name);
+    let matches =
+        |pattern: &str, name: &str| super::task::NamePattern(pattern.to_owned()).matches(name);
     for (pattern, name) in [
         ("*.prt", "e1m1.prt"),
         ("*", ""),

@@ -14,6 +14,7 @@ pub mod compile;
 pub mod filter;
 pub mod full_build;
 pub mod logic;
+pub mod play_from_here;
 pub mod playable;
 pub mod profile;
 pub(crate) mod release;

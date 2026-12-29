@@ -66,13 +66,12 @@ use qs_workbench::entity_classes::{EntitiesFound, EntitiesParams, PROJECT_ENTITI
 use qs_workbench::files_changed::{FILES_CHANGED, FilesChanged, FilesChangedParams};
 use qs_workbench::map::balance::{BalanceParams, MAP_BALANCE, MapBalance};
 use qs_workbench::map::budget::{BudgetParams, MAP_BUDGET, MAP_BUDGET_FOUND, MapBudget};
-use qs_workbench::map::compile::{
-    MAP_LEAKS, MAP_PLAY_FROM_HERE, MAP_PORTALS, MapPortals, PlayFromHereParams,
-};
+use qs_workbench::map::compile::{MAP_LEAKS, MAP_PORTALS, MapPortals};
 use qs_workbench::map::filter::{FilterParams, MAP_FILTER, MapFiltered};
 use qs_workbench::map::logic::{
     FireParams, LogicIssues, LogicParams, MAP_FIRE, MAP_LOGIC_ISSUES, MapFired,
 };
+use qs_workbench::map::play_from_here::{MAP_PLAY_FROM_HERE, PlayFromHereParams};
 use qs_workbench::map::playable::{
     Answer, MAP_PLAYABILITY, MAP_PLAYABILITY_FOUND, Playability, PlayabilityParams,
 };

@@ -17,6 +17,7 @@ use qs_wad::texture::{Dither, Palette};
 use serde_json::json;
 
 use super::{MAP_COMPILE, MAP_LEAKS, MAP_PORTALS, MapPortals};
+use crate::map::play_from_here::MAP_PLAY_FROM_HERE;
 use crate::preview::{HasPreview, Preview, PreviewConfig};
 use crate::{Config, HasWorkbench, OPEN_PROJECT, Workbench, register, register_preview};
 use qs_map_edit::testing::{Opening, level_bsp, room};
@@ -573,9 +574,7 @@ fn play_from_outside_the_region_is_refused() {
         "eye": [500, 500, 500],
         "region": { "box": { "min": [-200, -200, -200], "max": [200, 200, 200] } }
     });
-    let error = session
-        .execute(super::MAP_PLAY_FROM_HERE, params)
-        .unwrap_err();
+    let error = session.execute(MAP_PLAY_FROM_HERE, params).unwrap_err();
     assert!(error.to_string().contains("outside the region"), "{error}");
     assert!(!path.with_extension("bsp").exists(), "nothing was compiled");
 }
@@ -585,7 +584,7 @@ fn play_from_outside_the_region_is_refused() {
 // is the eye; a map with no start is refused before anything compiles, and plays from an eye
 #[test]
 fn with_no_eye_a_map_plays_from_its_own_start() {
-    use super::PlayFromHereParams;
+    use crate::map::play_from_here::PlayFromHereParams;
     use crate::preview::{GameStart, PreviewError};
     let params = |eye, angles| PlayFromHereParams {
         eye,
@@ -631,9 +630,7 @@ fn with_no_eye_a_map_plays_from_its_own_start() {
     let path = dir.join("empty.map");
     std::fs::write(&path, world).unwrap();
     let mut session = open(&path);
-    let error = session
-        .execute(super::MAP_PLAY_FROM_HERE, json!({}))
-        .unwrap_err();
+    let error = session.execute(MAP_PLAY_FROM_HERE, json!({})).unwrap_err();
     assert!(error.to_string().contains("no player start"), "{error}");
     assert!(!path.with_extension("bsp").exists(), "nothing was compiled");
 
@@ -641,7 +638,7 @@ fn with_no_eye_a_map_plays_from_its_own_start() {
     let path = room("region-start", "wall", Opening::Sealed);
     let mut session = open(&path);
     let far = json!({ "region": { "box": { "min": [300, 300, 300], "max": [400, 400, 400] } } });
-    let error = session.execute(super::MAP_PLAY_FROM_HERE, far).unwrap_err();
+    let error = session.execute(MAP_PLAY_FROM_HERE, far).unwrap_err();
     assert!(
         error
             .to_string()
@@ -881,7 +878,7 @@ fn two_rooms_are_joined_using_the_places_the_brush_tools_answer() {
 // none when there is nothing to say
 #[test]
 fn the_played_status_says_all_it_found() {
-    use super::{PlaceLight, played_status};
+    use crate::map::play_from_here::{PlaceLight, played_status};
     use crate::preview::GameStart;
 
     let dark = |classname: &str| PlaceLight {
@@ -966,7 +963,7 @@ fn a_world_with_no_brushes_is_refused_as_such() {
     for (id, params) in [
         (MAP_LEAKS, json!({})),
         (MAP_COMPILE, json!({})),
-        (super::MAP_PLAY_FROM_HERE, json!({ "eye": [0, 0, 48] })),
+        (MAP_PLAY_FROM_HERE, json!({ "eye": [0, 0, 48] })),
     ] {
         let error = session.execute(id, params).unwrap_err();
         assert!(

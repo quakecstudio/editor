@@ -19,7 +19,7 @@ use qs_map_light::{Light, Sampling};
 use qs_sim::{LoadOptions, UserCmd, World};
 use qs_units::{DBounds, DVec3, Vec3};
 use qs_wad::write::WadBuilder;
-use qs_workbench::map::compile::PlayFromHereParams;
+use qs_workbench::map::play_from_here::PlayFromHereParams;
 
 use crate::shape_stairs::{EYE, FRAME, progs};
 
@@ -134,7 +134,7 @@ fn a_new_map_plays_from_the_camera() {
 // starts off lights nothing
 #[test]
 fn what_stands_in_an_unlit_room_is_reported_dark() {
-    use qs_workbench::map::compile::PlaceLight;
+    use qs_workbench::map::play_from_here::PlaceLight;
 
     let mut text = map();
     text.extend_from_slice(

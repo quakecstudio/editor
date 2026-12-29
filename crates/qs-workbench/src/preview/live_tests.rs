@@ -811,7 +811,7 @@ fn map_session(name: &str) -> (Session<MapContext>, Launches) {
 #[test]
 fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
     use crate::SET_GAME;
-    use crate::map::compile::MAP_PLAY_FROM_HERE;
+    use crate::map::play_from_here::MAP_PLAY_FROM_HERE;
     let (mut session, (counts, seen)) = map_session("dm-bots");
     session
         .execute(
@@ -841,7 +841,7 @@ fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
 // `play_skill`); with none the host starts at the game's own
 #[test]
 fn a_play_starts_the_host_at_the_skill_given() {
-    use crate::map::compile::MAP_PLAY_FROM_HERE;
+    use crate::map::play_from_here::MAP_PLAY_FROM_HERE;
     use crate::preview::PLAY;
     let (mut session, (counts, _)) = map_session("skill");
     session
