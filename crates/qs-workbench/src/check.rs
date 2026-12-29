@@ -13,12 +13,35 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 
-use qc_ide::{AnalysisHost, Config, Highlight, Span, Symbol, SyntaxClass};
+use qc_ide::{AnalysisHost, Config, Symbol};
 use qc_project::Loader;
 
 use qc_project::normalize;
 
-use crate::{Problem, problems};
+use crate::open_files::FileFacts;
+use crate::problem::problems;
+use crate::{OpenFile, Problem, Workbench};
+
+/// Where the check after an edit from the editor runs (P3-35).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CheckAfterTyping {
+    /// On a thread of its own, its results taken by [`Workbench::take_checked`]: the frame
+    /// only sets the text. The app's choice.
+    #[default]
+    OffTheFrame,
+    /// In the edit, before it returns: for tests and tools that drive frames by hand.
+    OnTheFrame,
+}
+
+/// The check after typing, off the frame, when the workbench was made with one (P3-35).
+#[derive(Debug, Default)]
+pub(crate) struct BackgroundCheck {
+    pub(crate) checker: Option<Checker>,
+    /// The generation of the last text the checker was sent, whose result is the one to take.
+    sent: u64,
+    /// The generation of the last result taken from the checker.
+    checked: u64,
+}
 
 /// What the workbench tells the thread, in the order it happened.
 enum Job {
@@ -45,18 +68,8 @@ pub(crate) struct Checked {
     pub(crate) problems: Vec<Problem>,
     /// The project's symbols.
     pub(crate) symbols: Vec<Symbol>,
-    /// The open file and its outline, highlighting and syntax classes, when one was open.
-    pub(crate) file: Option<FileFacts>,
-}
-
-/// What was worked out for the file open in the editor.
-#[derive(Debug)]
-pub(crate) struct FileFacts {
-    pub(crate) path: PathBuf,
-    pub(crate) outline: Vec<Symbol>,
-    pub(crate) highlights: Vec<Highlight>,
-    pub(crate) classes: Vec<(Span, SyntaxClass)>,
-    pub(crate) folds: Vec<Span>,
+    /// The file open in the editor and what the analysis says of it, when one was open.
+    pub(crate) file: Option<(PathBuf, FileFacts)>,
 }
 
 /// The thread and its two channels. Dropping it closes the jobs channel, and the thread ends
@@ -185,13 +198,9 @@ fn run<L: Loader>(
             left.fetch_sub(done, Ordering::SeqCst);
             continue;
         }
-        let file = open.as_ref().map(|path| FileFacts {
-            path: path.clone(),
-            outline: host.document_symbols(path),
-            highlights: host.highlights(path),
-            classes: host.syntax_classes(path),
-            folds: host.folding_ranges(path),
-        });
+        let file = open
+            .as_ref()
+            .map(|path| (path.clone(), FileFacts::of(&mut host, path)));
         let checked = Checked {
             generation,
             problems: problems(&mut host),
@@ -203,6 +212,96 @@ fn run<L: Loader>(
         if sent.is_err() {
             return;
         }
+    }
+}
+
+impl<L: Loader> Workbench<L> {
+    /// A workbench that checks an edit from the editor as `check` says (P3-35).
+    pub fn with_check(loader: L, config: Config, check: CheckAfterTyping) -> Self
+    where
+        L: Clone + Send + 'static,
+    {
+        match check {
+            CheckAfterTyping::OffTheFrame => Self::checked_in_background(loader, config),
+            CheckAfterTyping::OnTheFrame => Self::new(loader, config),
+        }
+    }
+
+    /// A workbench whose check after typing runs off the frame (P3-35): an edit from the
+    /// editor sets the text at once, and the problems, symbols and the open file's outline and
+    /// highlighting follow when [`Workbench::take_checked`] finds them worked out on another
+    /// thread, which reads files through its own copy of `loader`.
+    pub(crate) fn checked_in_background(loader: L, config: Config) -> Self
+    where
+        L: Clone + Send + 'static,
+    {
+        let checker = Checker::spawn(loader.clone(), config.clone());
+        let mut workbench = Self::new(loader, config);
+        workbench.background.checker = Some(checker);
+        workbench
+    }
+
+    /// Takes the background check's newest result, if one has arrived for the latest edit:
+    /// the problems, the symbols and the open file's outline and highlighting it worked out.
+    /// Returns whether anything changed. A result for an older edit is dropped, a newer one
+    /// being on its way.
+    pub fn take_checked(&mut self) -> bool {
+        let Some(checked) = self.background.checker.as_ref().and_then(Checker::take) else {
+            return false;
+        };
+        self.apply(checked)
+    }
+
+    /// Whether the background check is at work, on a project just opened or an edit, or has a result
+    /// of the latest edit that is not taken.
+    #[must_use]
+    pub fn is_checking(&self) -> bool {
+        self.background.checker.as_ref().is_some_and(|checker| {
+            checker.is_busy() || self.background.checked != self.background.sent
+        })
+    }
+
+    /// Waits for the background check to finish the latest edit and takes its result, as
+    /// [`Workbench::take_checked`] does; for tests and benchmarks, never the frame. `false`
+    /// with no background check.
+    #[cfg(test)]
+    pub(crate) fn wait_checked(&mut self) -> bool {
+        let Some(checker) = &self.background.checker else {
+            return false;
+        };
+        while let Some(checked) = checker.wait() {
+            if checked.generation == self.background.sent {
+                return self.apply(checked);
+            }
+        }
+        false
+    }
+
+    fn apply(&mut self, checked: Checked) -> bool {
+        if checked.generation != self.background.sent {
+            return false;
+        }
+        self.background.checked = checked.generation;
+        let mut problems = checked.problems;
+        self.add_missing_files(&mut problems);
+        self.problems = problems;
+        self.symbols = checked.symbols;
+        // The edit has been checked: the typing has paused long enough to ask the rename.
+        self.settle_next_edit();
+        if let Some((path, facts)) = checked.file {
+            self.open_files.set_facts(&path, facts);
+        }
+        true
+    }
+
+    /// Sends `text`, now the text of `path`, to the background check, when there is one.
+    pub(crate) fn check_in_background(&mut self, path: &Path, text: &[u8]) {
+        let Some(checker) = &self.background.checker else {
+            return;
+        };
+        self.background.sent = self.open_files.next_generation();
+        let open = self.open_files.open.as_ref().map(OpenFile::path);
+        checker.text(path, text.to_vec(), self.background.sent, open);
     }
 }
 

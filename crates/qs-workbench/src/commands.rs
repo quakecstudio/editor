@@ -231,7 +231,7 @@ impl<C: HasWorkbench + 'static> Command<C> for OpenProject {
         let workbench = context.workbench();
         workbench.open_project(&params.path)?;
         let files = workbench
-            .tree
+            .tree()
             .iter()
             .filter(|entry| matches!(entry.kind, EntryKind::File(_)))
             .count();

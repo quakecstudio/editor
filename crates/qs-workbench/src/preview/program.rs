@@ -10,14 +10,32 @@ use qs_sim::debug::resolve;
 use std::path::{Path, PathBuf};
 
 use super::error::PreviewError;
+use super::game_options::GameOptions;
 use super::run_files::place_program;
 use crate::games::GameName;
+use crate::precaches::GameSearchPath;
 use crate::{Workbench, WorkbenchError};
+
+/// What Play plays, as the user chose it, and what was read to answer about it.
+#[derive(Debug, Default)]
+pub(crate) struct PlayChoice {
+    /// The module Play builds and runs, when one was chosen (L-152).
+    pub(crate) module: Option<String>,
+    /// The game Play plays and the open map is checked for (L-86, L-88): single player, coop or
+    /// deathmatch, the players and the bots, as `preview.set_game` chose them.
+    pub(crate) game: GameOptions,
+    /// The base folder of the game Play plays, whose files precaches are looked up in (L-151).
+    pub(crate) game_base: Option<PathBuf>,
+    /// That game's search path, kept while the game and the project's add-on stay the same.
+    pub(crate) search_path: Option<GameSearchPath>,
+    /// The program `preview.breakpoint` last looked a line up in (BRIDGE-4.9).
+    line_program: Option<LineProgram>,
+}
 
 /// The project's server program as [`Workbench::statement_on_line`] last compiled it, and the
 /// hash of its files' names and text it was compiled from.
 #[derive(Debug)]
-pub(crate) struct LineProgram {
+struct LineProgram {
     key: u64,
     progs: Vec<u8>,
     lines: Vec<i32>,
@@ -44,7 +62,7 @@ impl<L: Loader> Workbench<L> {
         self.root()?;
         let line = i32::try_from(line).ok()?;
         let name = file.to_string_lossy().replace('\\', "/");
-        let mut cached = self.line_program.take();
+        let mut cached = self.play.line_program.take();
         for module in self.host.project_modules() {
             if module.kind != qc_project::ModuleKind::Ssqc {
                 continue;
@@ -76,7 +94,7 @@ impl<L: Loader> Workbench<L> {
         let progs =
             qc_progs::Progs::read_with(&program.progs, qc_progs::ReadOptions::UNCHECKED).ok()?;
         let found = resolve(&progs, &program.lines, &name, line).is_some();
-        self.line_program = Some(program);
+        self.play.line_program = Some(program);
         Some(found)
     }
 

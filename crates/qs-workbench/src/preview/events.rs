@@ -9,8 +9,11 @@ use serde_json::Value;
 use super::commands::Control;
 use super::debug::{Location, StopReason};
 use super::error::PreviewError;
-use super::{CONSOLE_LINES, PlayState, Preview, Step};
+use super::{PlayState, Preview, Step};
 use crate::ids::Edict;
+
+/// The most console lines the preview keeps; older ones are dropped.
+const CONSOLE_LINES: usize = 1000;
 
 impl Preview {
     /// Reads the host's events: its state changes and console lines; the host closing the

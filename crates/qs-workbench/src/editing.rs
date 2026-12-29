@@ -10,6 +10,7 @@ use qc_project::{Loader, normalize};
 
 use qs_commands::{BoxError, UndoStep};
 
+use crate::open_files::FileFacts;
 use crate::staged::StagedFile;
 use crate::{HasWorkbench, Workbench, WorkbenchError};
 
@@ -130,7 +131,7 @@ impl<L: Loader> Workbench<L> {
         self.set_text(&path, text, Source::Editor)?;
         // With a background check the name's places are asked for when the edit's check is
         // back (`Workbench::apply`), so no key waits for them.
-        if self.checker.is_none() {
+        if self.background.checker.is_none() {
             self.settle_next_edit();
         }
         Ok(())
@@ -154,50 +155,51 @@ impl<L: Loader> Workbench<L> {
         self.host
             .set_overlay(&path, &text)
             .map_err(WorkbenchError::Project)?;
-        self.unsaved.insert(path.clone());
+        self.open_files.unsaved.insert(path.clone());
         self.refresh_tree();
+        self.check_in_background(&path, &text);
         // P3-35: the editor's edit is checked on the background thread; the frame keeps the
         // last results until `take_checked` finds the new ones.
-        if source == Source::Editor
-            && let Some(checker) = &self.checker
-        {
-            self.generation = self.generation.wrapping_add(1);
-            self.sent = self.generation;
-            let open = self.open.as_ref().map(|open| open.path.clone());
-            checker.text(&path, text.clone(), self.sent, open.as_deref());
-            if let Some(open) = self.open.as_mut()
-                && open.path == path
-            {
-                open.offset = open.offset.min(text.len());
-                open.text = text;
-                open.revision = self.generation;
-            }
+        if source == Source::Editor && self.background.checker.is_some() {
+            self.open_files.set_text(&path, text);
             return Ok(());
         }
-        if let Some(checker) = &self.checker {
-            self.generation = self.generation.wrapping_add(1);
-            self.sent = self.generation;
-            let open = self.open.as_ref().map(|open| open.path.clone());
-            checker.text(&path, text.clone(), self.sent, open.as_deref());
-        }
-        self.problems = self.all_problems();
-        self.symbols = self.host.workspace_symbols();
-        if let Some(open) = self.open.as_mut()
-            && open.path == path
-        {
-            open.offset = open.offset.min(text.len());
-            open.text = text;
-            open.outline = self.host.document_symbols(&path);
-            open.highlights = self.host.highlights(&path);
-            open.classes = self.host.syntax_classes(&path);
-            open.folds = self.host.folding_ranges(&path);
-            self.generation = self.generation.wrapping_add(1);
-            open.revision = self.generation;
+        self.list_problems_and_symbols();
+        if self.open_files.shows(&path) {
+            let facts = FileFacts::of(&mut self.host, &path);
+            self.open_files.set_facts(&path, facts);
+            self.open_files.set_text(&path, text);
             if source == Source::Elsewhere {
-                open.version = self.generation;
+                self.open_files.replace_editor_text();
             }
         }
         Ok(())
+    }
+
+    /// Drops the editor's text of `path`: the project reads the file on disk again, and nothing
+    /// of it is unsaved.
+    pub(crate) fn drop_text(&mut self, path: &Path) -> Result<(), WorkbenchError> {
+        self.host
+            .remove_overlay(path)
+            .map_err(WorkbenchError::Project)?;
+        self.open_files.unsaved.remove(path);
+        Ok(())
+    }
+
+    /// Works out the problems and the symbols again, from the texts as they are now.
+    fn list_problems_and_symbols(&mut self) {
+        self.problems = self.all_problems();
+        self.symbols = self.host.workspace_symbols();
+    }
+
+    /// Lists the project again, its files, its problems and its symbols, after files came, went
+    /// or changed on disk: a project opened, a branch switched, a checkpoint restored.
+    pub(crate) fn list_project_again(&mut self) {
+        // The files are not the ones the suggestions were made from.
+        self.next_edits.forget();
+        self.find_project_files();
+        self.refresh_tree();
+        self.list_problems_and_symbols();
     }
 
     /// The current text of `path`: an editor's, else what is on disk.
@@ -238,9 +240,9 @@ impl<L: Loader> Workbench<L> {
             std::fs::create_dir_all(folder).map_err(unwritten)?;
         }
         std::fs::write(&path, text).map_err(unwritten)?;
-        self.saved_at = Some(std::time::Instant::now());
+        self.open_files.saved_at = Some(std::time::Instant::now());
         if !waiting {
-            self.unsaved.remove(&path);
+            self.open_files.unsaved.remove(&path);
         }
         Ok(())
     }
@@ -257,7 +259,7 @@ impl<L: Loader> Workbench<L> {
         let path = normalize(path);
         let saved =
             std::fs::read(&path).map_err(|_| WorkbenchError::NoFile { path: path.clone() })?;
-        if !self.unsaved.contains(&path) && self.reviewed_text(&path).is_none() {
+        if !self.open_files.unsaved.contains(&path) && self.reviewed_text(&path).is_none() {
             return Ok(None);
         }
         let thrown = self.host.text(&path).map(|text| Reverted {
@@ -266,10 +268,7 @@ impl<L: Loader> Workbench<L> {
         });
         // The editor's text becomes the disk's, so the editor shows it, then is dropped.
         self.set_text(&path, saved, Source::Elsewhere)?;
-        self.host
-            .remove_overlay(&path)
-            .map_err(WorkbenchError::Project)?;
-        self.unsaved.remove(&path);
+        self.drop_text(&path)?;
         Ok(thrown)
     }
 
@@ -290,7 +289,7 @@ impl<L: Loader> Workbench<L> {
 
     /// When a file was last saved, once: the save a reload that follows measures from (L-147).
     pub(crate) const fn take_saved_at(&mut self) -> Option<std::time::Instant> {
-        self.saved_at.take()
+        self.open_files.saved_at.take()
     }
 
     /// Where the name at byte `offset` of `path` is defined.

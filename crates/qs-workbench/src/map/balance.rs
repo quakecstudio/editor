@@ -27,7 +27,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::GameMode;
-use crate::map::filter::MapSpawn;
+use crate::map::spawn::MapSpawn;
 use crate::{HasWorkbench, Workbench, WorkbenchError};
 
 /// The id of `map.balance`.

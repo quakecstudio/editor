@@ -10,7 +10,6 @@
 use crate::precaches::MissingFileFound;
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use qc_ide::Precached;
 use qs_engine::{Client, EmbeddedHost, Flavour, WindowPlacement};
@@ -59,7 +58,7 @@ pub use events::{ConsoleLine, POLL};
 pub(crate) use game_folders::game_base;
 pub use game_folders::{CHOOSE_GAME, ChooseGameParams, GAME, Installs};
 pub use map_changes::SendLive;
-pub(crate) use program::{LineProgram, refuse_another_game};
+pub(crate) use program::{PlayChoice, refuse_another_game};
 pub(crate) use run_files::{place_played, place_program, placed_program};
 pub use selection::{
     FieldSet, PickParams, SELECT, SET_FIELD, SelectParams, SelectedEntity, SetFieldParams,
@@ -67,13 +66,6 @@ pub use selection::{
 pub use start::{PLAY, PlayParams};
 
 use entities::Entities;
-
-/// The most console lines the preview keeps; older ones are dropped.
-const CONSOLE_LINES: usize = 1000;
-/// How long the host has to stop after `shutdown` before it is killed.
-const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
-/// How long `stop` waits between looks at whether the host has stopped.
-const SHUTDOWN_POLL: Duration = Duration::from_millis(20);
 
 /// Whether the game is running.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

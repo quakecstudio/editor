@@ -205,7 +205,7 @@ impl<L: qc_project::Loader> Workbench<L> {
         };
         let project = project.filter(|dir| !self.is_open_project(dir));
         if let Some(dir) = &project
-            && !self.unsaved.is_empty()
+            && !self.open_files.unsaved.is_empty()
         {
             return Err(not_opened(
                 NotOpenedWhy::UnsavedChanges,

@@ -116,10 +116,10 @@ impl<L: crate::Loader> MapProject for Workbench<L> {
     fn entity_check(&mut self) -> Option<EntityCheck> {
         // L-77: what `map.playability` last found, while the map is the same; it needs no
         // project.
-        let playable = self.playable.clone();
+        let playable = self.map_work.playable.clone();
         // BUDGET-3.3: what `map.budget` last found, while the map, the target and the sources
         // are the same.
-        let budget = self.budget.clone();
+        let budget = self.map_work.budget.clone();
         let inputs = self.budget_inputs();
         let budget_problems =
             move |text: &[u8]| budget.problems(&BudgetKey::of(text.to_vec(), inputs));
@@ -139,7 +139,7 @@ impl<L: crate::Loader> MapProject for Workbench<L> {
             }));
         };
         // FIRE-5.3: what `map.logic_issues` last found, while the map and the sources are the same.
-        let logic = self.logic.clone();
+        let logic = self.map_work.logic.clone();
         let sources = self.source_key();
         // START-4: the boxes of the project's classes, for the entities in solid.
         let boxes = match self.server_entities() {

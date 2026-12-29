@@ -22,7 +22,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::GameMode;
-use crate::map::filter::MapSpawn;
+use crate::map::spawn::MapSpawn;
 use crate::{EntityProblem, HasWorkbench, Workbench, WorkbenchError};
 use qs_map_edit::EntityIndex;
 
@@ -824,7 +824,7 @@ impl<L: crate::Loader> Workbench<L> {
                     point: None,
                 })
                 .collect();
-            self.logic = LogicFound {
+            self.map_work.logic = LogicFound {
                 map: file.to_bytes(),
                 sources,
                 problems,

@@ -495,7 +495,7 @@ impl<L: crate::Loader> Workbench<L> {
     pub(crate) fn release(&mut self) -> Option<Release> {
         let played = self.played_game().maps();
         let document = self.maps.map()?;
-        Some(Release::of(document, (&mut self.released, played)))
+        Some(Release::of(document, (&mut self.map_work.released, played)))
     }
 }
 

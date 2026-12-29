@@ -28,9 +28,9 @@ use serde::{Deserialize, Serialize};
 pub use qc_engines::{Bsp2, Engine, MapLimit, Past};
 
 use crate::GameMode;
-use crate::map::filter::MapSpawn;
 use crate::map::logic::SourceKey;
 use crate::map::playable::Answer;
+use crate::map::spawn::MapSpawn;
 use crate::{HasWorkbench, Workbench, WorkbenchError};
 
 /// The id of `map.budget`.
@@ -835,7 +835,7 @@ impl<L: crate::Loader> Workbench<L> {
     /// those (BUDGET-3.3).
     fn keep_budget(&mut self, found: &MapBudget, key: BudgetKey) {
         if self.budget_key() == key {
-            self.budget = BudgetFound {
+            self.map_work.budget = BudgetFound {
                 key,
                 found: Some(found.clone()),
                 problems: found.problems(),
@@ -860,7 +860,7 @@ impl<L: crate::Loader> Workbench<L> {
                     // A run the workbench dropped, for a later one, is waited on by no one.
                     drop(send.send(job.run()));
                 });
-                self.budget_run = Some(BudgetRun { key, done });
+                self.map_work.budget_run = Some(BudgetRun { key, done });
                 Ok(None)
             }
         }
@@ -870,18 +870,22 @@ impl<L: crate::Loader> Workbench<L> {
     /// those it was made of, kept as [`Answer::Now`] keeps one; else the one kept while they
     /// are the same; else `None`.
     fn budget_found(&mut self) -> Option<MapBudget> {
-        if let Some(run) = self.budget_run.take() {
+        if let Some(run) = self.map_work.budget_run.take() {
             match run.done.try_recv() {
                 Ok(found) => self.keep_budget(&found, run.key),
                 Err(TryRecvError::Empty) => {
-                    self.budget_run = Some(run);
+                    self.map_work.budget_run = Some(run);
                     return None;
                 }
                 Err(TryRecvError::Disconnected) => {}
             }
         }
         let key = self.budget_key();
-        self.budget.found.clone().filter(|_| self.budget.key == key)
+        self.map_work
+            .budget
+            .found
+            .clone()
+            .filter(|_| self.map_work.budget.key == key)
     }
 }
 

@@ -14,9 +14,10 @@ use qc_progs::{CallPassing, Op, Progs, ReadOptions, Statement};
 use qc_project::{Action, Binding, Impulse};
 use qc_types::{PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, PROGS_RESERVED_OFS, Slot};
 
-use crate::build::{Gravity, PlaceForm, Reported};
+use crate::WorkbenchError;
 use crate::commands::Place;
-use crate::{Location, WorkbenchError};
+use crate::reported::{Gravity, Reported};
+use qc_ide::Span;
 
 /// The file naming the mod in the Mods menu (MODF-1).
 pub(crate) const DESCRIPT_ION: &str = "descript.ion";
@@ -155,22 +156,15 @@ impl ModFileTexts<'_> {
             .get(start..)
             .and_then(|rest| rest.iter().position(|&b| b == b'\n'))
             .map_or(manifest.len(), |at| start.saturating_add(at));
+        let message = format!(
+            "action \"{}\" binds impulse {}, which no QuakeC of the project tests: a key \
+             bound to it does nothing",
+            action.label,
+            impulse.get()
+        );
         Reported {
-            form: PlaceForm::Gnu,
-            place: Some(Place {
-                path: path.to_path_buf(),
-                start,
-                end,
-                location: Location::of(manifest, start),
-            }),
-            gravity: Gravity::Warning,
-            code: UNTESTED_IMPULSE.to_owned(),
-            message: format!(
-                "action \"{}\" binds impulse {}, which no QuakeC of the project tests: a key \
-                 bound to it does nothing",
-                action.label,
-                impulse.get()
-            ),
+            place: Some(Place::of(path, manifest, Span::new(start, end))),
+            ..Reported::of_module(Gravity::Warning, UNTESTED_IMPULSE, message)
         }
     }
 }

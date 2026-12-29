@@ -198,7 +198,7 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
     /// The module Play builds and runs, when one was chosen (L-152).
     #[must_use]
     pub fn module(&self) -> Option<&str> {
-        self.module.as_deref()
+        self.play.module.as_deref()
     }
 
     /// The module Play, `project.test`, `scenario.run`, `vm.run` and `project.export` play
@@ -206,7 +206,8 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
     /// `default_module`; `None` when neither names one.
     #[must_use]
     pub fn played_module(&self) -> Option<String> {
-        self.module
+        self.play
+            .module
             .clone()
             .filter(|name| self.known_module(name).is_ok())
             .or_else(|| self.host.project_default_module().map(str::to_owned))
@@ -231,7 +232,7 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
         if let Some(name) = &module {
             self.known_module(name)?;
         }
-        self.module = module;
+        self.play.module = module;
         Ok(())
     }
 

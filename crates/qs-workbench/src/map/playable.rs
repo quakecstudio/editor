@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::GameMode;
 use crate::map::compile::COMPILE_DIALECT;
-use crate::map::filter::MapSpawn;
+use crate::map::spawn::MapSpawn;
 use crate::preview::HasPreview;
 use crate::{Workbench, WorkbenchError};
 
@@ -388,7 +388,7 @@ impl<L: crate::Loader> Workbench<L> {
                     .iter()
                     .filter_map(|&n| exported.get(n).copied())
                     .collect();
-                let bsp = match &self.last_compile {
+                let bsp = match &self.map_work.last_compile {
                     Some(last) if last.map == text && last.maps == played => last.bsp.clone(),
                     Some(_) | None => self.compile_map(game, None)?.0.bsp,
                 };
@@ -415,7 +415,7 @@ impl<L: crate::Loader> Workbench<L> {
         if let Some(document) = self.map()
             && document.file().to_bytes() == text
         {
-            self.playable = PlayFound::of(found, document.file(), text);
+            self.map_work.playable = PlayFound::of(found, document.file(), text);
         }
     }
 
@@ -441,7 +441,7 @@ impl<L: crate::Loader> Workbench<L> {
                     // A run the workbench dropped, for a later one, is waited on by no one and ends.
                     drop(send.send(search.answer(&|| waits.strong_count() > 0)));
                 });
-                self.play_run = Some(PlayRun {
+                self.map_work.play_run = Some(PlayRun {
                     map: text,
                     done,
                     _wanted: wanted,
@@ -459,21 +459,21 @@ impl<L: crate::Loader> Workbench<L> {
     ///
     /// What the search failed with.
     fn playability_found(&mut self) -> Result<Option<Playability>, WorkbenchError> {
-        if let Some(run) = self.play_run.take() {
+        if let Some(run) = self.map_work.play_run.take() {
             match run.done.try_recv() {
                 Ok(answer) => {
                     let found = answer?;
                     self.keep_playability(&found, run.map);
                 }
                 Err(TryRecvError::Empty) => {
-                    self.play_run = Some(run);
+                    self.map_work.play_run = Some(run);
                     return Ok(None);
                 }
                 Err(TryRecvError::Disconnected) => {}
             }
         }
         let text = self.map().map(|document| document.file().to_bytes());
-        Ok(text.and_then(|text| self.playable.found(&text)))
+        Ok(text.and_then(|text| self.map_work.playable.found(&text)))
     }
 }
 

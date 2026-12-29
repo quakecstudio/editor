@@ -754,7 +754,7 @@ impl<L: crate::Loader> Workbench<L> {
     /// [`FULL_PROFILE`].
     #[must_use]
     pub fn chosen_profile(&self) -> &str {
-        self.profile.as_deref().unwrap_or(FULL_PROFILE)
+        self.map_work.profile.as_deref().unwrap_or(FULL_PROFILE)
     }
 }
 
@@ -902,7 +902,7 @@ impl<C: HasPreview + 'static> Command<C> for MapChooseProfile {
         {
             return Err(WorkbenchError::UnknownProfile { name: name.clone() });
         }
-        workbench.profile = params.profile;
+        workbench.map_work.profile = params.profile;
         Ok(Outcome::outside_history(
             workbench.chosen_profile().to_owned(),
         ))

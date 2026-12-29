@@ -15,6 +15,7 @@ use qc_ide::{Code, Diagnostic, Precache, Precached};
 use qc_project::Loader;
 use qs_vfs::{StdFs, Vfs};
 
+use crate::problem::problems;
 use crate::{Location, Problem, Workbench};
 
 /// The game's search path precached files are looked up on, with the engine's words that
@@ -43,8 +44,8 @@ impl<L: Loader> Workbench<L> {
     /// looked up on; `None` when no game is found, and nothing is then reported. The problems
     /// are listed again when it changes.
     pub fn set_game_base(&mut self, base: Option<PathBuf>) {
-        if self.game_base != base {
-            self.game_base = base;
+        if self.play.game_base != base {
+            self.play.game_base = base;
             self.problems = self.all_problems();
         }
     }
@@ -52,7 +53,7 @@ impl<L: Loader> Workbench<L> {
     /// Every precache whose file is neither under the project's folder nor on the game's
     /// search path (QCD-7.124), by path then source order; none with no project or no game.
     pub fn missing_files(&mut self) -> Vec<MissingFile> {
-        let (Some(root), Some(base)) = (self.root.clone(), self.game_base.clone()) else {
+        let (Some(root), Some(base)) = (self.root.clone(), self.play.game_base.clone()) else {
             return Vec::new();
         };
         let mut words = vec!["-basedir".to_owned(), base.to_string_lossy().into_owned()];
@@ -63,15 +64,16 @@ impl<L: Loader> Workbench<L> {
         // The search path is read once per game and add-on, not at every edit: opening it
         // reads each archive's directory.
         if self
+            .play
             .search_path
             .as_ref()
             .is_none_or(|files| files.words != words)
         {
-            self.search_path = Vfs::new(StdFs, &words, ".")
+            self.play.search_path = Vfs::new(StdFs, &words, ".")
                 .ok()
                 .map(|vfs| GameSearchPath { words, vfs });
         }
-        let Some(GameSearchPath { vfs: game, .. }) = &self.search_path else {
+        let Some(GameSearchPath { vfs: game, .. }) = &self.play.search_path else {
             return Vec::new();
         };
         let mut missing = Vec::new();
@@ -107,7 +109,7 @@ impl<L: Loader> Workbench<L> {
     /// The project's problems by file: in each, the analysis's, then the precached files the
     /// game will not find.
     pub(crate) fn all_problems(&mut self) -> Vec<Problem> {
-        let mut problems = crate::problems(&mut self.host);
+        let mut problems = problems(&mut self.host);
         self.add_missing_files(&mut problems);
         problems
     }

@@ -5,21 +5,38 @@
 
 use qc_project::Loader;
 use qs_commands::{Command, Outcome, Precondition};
-use qs_engine::{Client, Foes, Look, Place, PlayerInput, StepKind, Until};
+use qs_engine::{Client, ClientError, Foes, Look, Place, PlayerInput, StepKind, Until};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::process::Child;
 use std::time::{Duration, Instant};
 
 use super::commands::{Control, PreviewStatus};
 use super::error::PreviewError;
-use super::{HasPreview, Host, PlayState, Preview, SHUTDOWN_POLL, SHUTDOWN_WAIT};
+use super::{HasPreview, Host, PlayState, Preview};
 use crate::Workbench;
+
+/// How long the host has to stop after `shutdown` before it is killed.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
+/// How long `stop` waits between looks at whether the host has stopped.
+const SHUTDOWN_POLL: Duration = Duration::from_millis(20);
 
 impl Preview {
     /// The running host's client, or [`PreviewError::NotRunning`].
     pub(super) fn live_client(&mut self) -> Result<&mut Client, PreviewError> {
         self.client().ok_or(PreviewError::NotRunning)
+    }
+
+    /// Asks the running game for something the user did, and clears the status: what the toolbar
+    /// said of the last action is not this one's (L-147).
+    fn ask_game<T>(
+        &mut self,
+        ask: impl FnOnce(&mut Client) -> Result<T, ClientError>,
+    ) -> Result<T, PreviewError> {
+        let answer = ask(self.live_client()?)?;
+        self.status = None;
+        Ok(answer)
     }
 
     /// Pauses the game between frames (BRIDGE-4.9).
@@ -28,9 +45,7 @@ impl Preview {
     ///
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
     pub fn pause(&mut self) -> Result<(), PreviewError> {
-        self.live_client()?.pause()?;
-        // L-147: what the toolbar said of the last action is not this one's.
-        self.status = None;
+        self.ask_game(Client::pause)?;
         self.state = PlayState::Paused;
         Ok(())
     }
@@ -41,9 +56,7 @@ impl Preview {
     ///
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
     pub fn resume(&mut self) -> Result<(), PreviewError> {
-        self.live_client()?.resume()?;
-        // L-147: what the toolbar said of the last action is not this one's.
-        self.status = None;
+        self.ask_game(Client::resume)?;
         self.state = PlayState::Playing;
         self.debugger.resumed();
         match self.entities.selected().map(|s| s.edict) {
@@ -62,9 +75,7 @@ impl Preview {
         if self.state == PlayState::Playing {
             self.pause()?;
         }
-        self.live_client()?.step(StepKind::Frame)?;
-        // L-147: what the toolbar said of the last action is not this one's.
-        self.status = None;
+        self.ask_game(|client| client.step(StepKind::Frame))?;
         self.state = PlayState::Paused;
         Ok(())
     }
@@ -84,12 +95,10 @@ impl Preview {
         frames: u32,
         until: &[Until],
     ) -> Result<Value, PreviewError> {
-        let client = self.live_client()?;
-        client.input(input)?;
-        let answer = client.advance(frames, until)?;
-        // L-147: what the toolbar said of the last action is not this one's.
-        self.status = None;
-        Ok(answer)
+        self.ask_game(|client| {
+            client.input(input)?;
+            client.advance(frames, until)
+        })
     }
 
     /// The running game's state digest (AGPLAY-2.7), the entities within `radius` of the
@@ -114,10 +123,7 @@ impl Preview {
         frames: Option<u32>,
         foes: Foes,
     ) -> Result<Value, PreviewError> {
-        let answer = self.live_client()?.goto(to, frames, foes)?;
-        // L-147: what the toolbar said of the last action is not this one's.
-        self.status = None;
-        Ok(answer)
+        self.ask_game(|client| client.goto(to, frames, foes))
     }
 
     /// Has a bot's mind play the player, which looks for the level's exit, for at most `frames`, the
@@ -128,10 +134,7 @@ impl Preview {
     ///
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
     pub fn find_exit(&mut self, frames: Option<u32>) -> Result<Value, PreviewError> {
-        let answer = self.live_client()?.find_exit(frames)?;
-        // L-147: what the toolbar said of the last action is not this one's.
-        self.status = None;
-        Ok(answer)
+        self.ask_game(|client| client.find_exit(frames))
     }
 
     /// Keeps a copy of the running game as `name` (AGPLAY-3.9): its name, map and time.
@@ -149,10 +152,7 @@ impl Preview {
     ///
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
     pub fn restore(&mut self, name: &str) -> Result<Value, PreviewError> {
-        let answer = self.live_client()?.restore(name)?;
-        // L-147: what the toolbar said of the last action is not this one's.
-        self.status = None;
-        Ok(answer)
+        self.ask_game(|client| client.restore(name))
     }
 
     /// Starts the map again, as id's console command `restart` does.
@@ -161,9 +161,7 @@ impl Preview {
     ///
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
     pub fn restart(&mut self) -> Result<(), PreviewError> {
-        self.live_client()?.console("restart")?;
-        // L-147: what the toolbar said of the last action is not this one's.
-        self.status = None;
+        self.ask_game(|client| client.console("restart"))?;
         Ok(())
     }
 
@@ -226,25 +224,7 @@ impl Preview {
             };
         match &mut live.host {
             Host::Process(child) => {
-                let wait = if asked { SHUTDOWN_WAIT } else { Duration::ZERO };
-                let started = Instant::now();
-                loop {
-                    match child.try_wait() {
-                        Ok(Some(_)) => break,
-                        Ok(None) if started.elapsed() < wait => {
-                            std::thread::sleep(SHUTDOWN_POLL);
-                        }
-                        Ok(None) | Err(_) => {
-                            if let Err(error) = child.kill() {
-                                tracing::warn!(%error, "the preview host could not be stopped");
-                            }
-                            if let Err(error) = child.wait() {
-                                tracing::warn!(%error, "the preview host was not waited for");
-                            }
-                            break;
-                        }
-                    }
-                }
+                stop_process(child, if asked { SHUTDOWN_WAIT } else { Duration::ZERO });
             }
             Host::Embedded => {
                 if let Some(embedded) = &mut self.embedded {
@@ -257,6 +237,26 @@ impl Preview {
         self.entities.clear();
         self.pending.clear();
         self.debugger.unset_all();
+    }
+}
+
+/// Waits at most `wait` for `child` to stop, then kills it.
+fn stop_process(child: &mut Child, wait: Duration) {
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) if started.elapsed() < wait => std::thread::sleep(SHUTDOWN_POLL),
+            Ok(None) | Err(_) => {
+                if let Err(error) = child.kill() {
+                    tracing::warn!(%error, "the preview host could not be stopped");
+                }
+                if let Err(error) = child.wait() {
+                    tracing::warn!(%error, "the preview host was not waited for");
+                }
+                return;
+            }
+        }
     }
 }
 
