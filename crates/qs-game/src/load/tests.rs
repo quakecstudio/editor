@@ -14,7 +14,9 @@ use qs_vfs::{FS_POP_PATH, FS_POP_TABLE, LoadedFile, StdFs, Vfs};
 
 use std::rc::Rc;
 
-use qs_bsp::{BSP_LIT_MAGIC, BSP_LIT_VERSION, ConsolePrint, LitChoice, PathId, ent_file_names};
+use qs_bsp::{
+    BSP_LIT_MAGIC, BSP_LIT_VERSION, BspFormat, ConsolePrint, LitChoice, PathId, ent_file_names,
+};
 
 use qs_mdl::mdl::MdlRules;
 
@@ -445,6 +447,7 @@ fn two_directories(files: Vec<(String, Vec<u8>, usize)>) -> GameFiles {
         }),
         path_ids: vec![PathId::FIRST.next(), PathId::FIRST],
         rules: MdlRules::Quake,
+        format: BspFormat::Quake,
         liquids: qs_render::Liquids::Quake,
     }
 }

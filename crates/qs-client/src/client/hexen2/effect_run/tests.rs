@@ -75,7 +75,6 @@ impl Random for NoRand {
 const SERVER_MODELS: [&str; 2] = ["maps/demo1.bsp", "models/whtsmk1.spr"];
 
 /// The `CE_*` types the tests start.
-const CE_SNOW: i32 = 2;
 const CE_QUAKE: i32 = 3;
 const CE_WHITE_SMOKE: i32 = 4;
 const CE_BG_CIRCLE_EXP: i32 = 8;
@@ -83,6 +82,7 @@ const CE_WHITE_FLASH: i32 = 10;
 const CE_SM_EXPLOSION: i32 = 15;
 const CE_RIDER_DEATH: i32 = 18;
 const CE_TELEPORTERPUFFS: i32 = 38;
+const CE_SNOW: i32 = 43;
 const CE_GRAVITYWELL: i32 = 44;
 const CE_CHUNK: i32 = 55;
 const CE_LSHOCK: i32 = 58;

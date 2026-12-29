@@ -73,7 +73,7 @@ pub(crate) struct GameFiles {
     /// Whose loader reads the alias models: Hexen II's reads Raven's format too (H2-10.6).
     pub(super) rules: MdlRules,
     /// How the game's maps are laid out: Hexen II's have eight hulls in each model (H2-10.1).
-    format: BspFormat,
+    pub(super) format: BspFormat,
     /// Which liquids the game blends at `r_wateralpha` (REND-9.1, H2-22.14).
     pub(super) liquids: Liquids,
 }
