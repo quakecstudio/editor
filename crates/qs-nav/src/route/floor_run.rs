@@ -3,7 +3,7 @@
 //! A run over the floor that the player is on, to a point of that floor. Such a run needs no route
 //! (NAV-3.10, NAV-4.13).
 //!
-//! Implements NAV-4.13.
+//! Implements NAV-4.13 and NAV-4.19.
 
 use qs_sim::{STEP_HEIGHT, UserCmd};
 use qs_units::Vec3;
@@ -73,6 +73,10 @@ impl FloorRun {
         if is_over && is_level {
             self.current = None;
             return Step::Arrived;
+        }
+        // The crusher is past in a while (NAV-4.19).
+        if planner.runs_before_crusher(&scene, me.position, to) {
+            return Step::Move(me.brake_command(&level.map.areas));
         }
         if planner.runs_into_deadly_path(&scene, me.position, to)
             || self.is_blocked(planner, entities, level, me, to)

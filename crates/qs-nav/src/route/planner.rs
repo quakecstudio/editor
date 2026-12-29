@@ -289,6 +289,13 @@ impl Planner {
             .is_some_and(|vitals| scene.runs_into_deadly_path(from, to, vitals))
     }
 
+    /// Whether a player that runs straight from `from` to `to` comes before an entity that moves now
+    /// and would crush it (NAV-4.19).
+    pub(crate) fn runs_before_crusher(&self, scene: &Scene<'_>, from: Vec3, to: Vec3) -> bool {
+        self.vitals
+            .is_some_and(|vitals| scene.runs_before_crusher(from, to, vitals))
+    }
+
     /// Whether an entity that moves now is about to crush the player at `at` (NAV-4.19).
     pub(crate) fn is_about_to_be_crushed(&self, scene: &Scene<'_>, at: Vec3) -> bool {
         self.vitals

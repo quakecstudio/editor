@@ -205,10 +205,9 @@ impl TravelState {
     pub fn command(&mut self, scene: &Scene<'_>, me: &Player) -> UserCmd {
         // A move may end in such a way when nothing passes there now. The player waits out what is on
         // its way there already (NAV-4.19).
-        let is_under = |at| scene.is_about_to_be_crushed(at, me.vitals);
         let end = self.reachability.end;
-        let is_blocked = is_under(end);
-        let may_go_in = !is_blocked && scene.is_in_deadly_path(end, me.vitals);
+        let may_go_in = !scene.is_about_to_be_crushed(end, me.vitals)
+            && scene.is_in_deadly_path(end, me.vitals);
         if !may_go_in && me.slides_into_deadly_path(scene) {
             return me.brake_command(scene.areas);
         }
@@ -222,7 +221,7 @@ impl TravelState {
         if self.stage == Stage::GoingToStart
             && self.reachability.travel_type != TravelType::Elevator
             && is_from_there
-            && (self.is_destination_away(scene) || (is_blocked && !is_under(me.position)))
+            && self.is_destination_away(scene)
         {
             return self.stand_back_command(scene, me);
         }

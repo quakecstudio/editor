@@ -1057,3 +1057,25 @@ fn a_player_trapped_in_a_pit_takes_the_longer_way_the_next_time() {
     assert_eq!(found.ending, Ending::Left, "{found:?}");
     assert!(found.traps.iter().any(|at| at.z() < 0.0), "{found:?}");
 }
+
+// spec NAV-6.36: a button opens a hatch over the shaft that the way out is in, and the player dies before
+// it comes there. The level begins again with the hatch shut, and the player uses the button again
+// before it goes all over the level
+#[test]
+fn a_player_opens_a_hatch_again_when_the_level_begins_again() {
+    let mut map = room_map(&[([0.0, 100.0], -240.0), ([100.0, 512.0], 0.0)], None);
+    begin_at(&mut map, b"400 0 32");
+    put_key(&mut map, b"400 -60 25");
+    let button = ([440.0, 110.0, 0.0], [480.0, 127.0, 60.0]);
+    put(&mut map, b"func_pressed", button.0, button.1);
+    let hatch = ([0.0, -127.0, -16.0], [100.0, 127.0, 0.0]);
+    put(&mut map, b"func_door", hatch.0, hatch.1);
+    let robber = ([120.0, -127.0, 0.0], [160.0, 127.0, 100.0]);
+    put(&mut map, b"trigger_robber", robber.0, robber.1);
+    let exit = ([1.0, -120.0, -238.0], [99.0, 120.0, -150.0]);
+    put(&mut map, b"trigger_changelevel", exit.0, exit.1);
+    let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+    assert_eq!(found.ending, Ending::Left, "{found:?}");
+    assert_eq!(found.traps.len(), 1, "it dies once: {found:?}");
+    assert!(found.seconds < 12.0, "{found:?}");
+}

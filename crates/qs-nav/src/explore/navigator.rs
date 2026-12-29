@@ -419,8 +419,7 @@ impl Navigator {
     }
 
     /// The command of a player that an entity which moves now is about to crush (NAV-4.19). The
-    /// player leaves off what it does. One that the entity has held in one spot for long cannot get
-    /// out.
+    /// player leaves off what it does.
     fn get_out_from_under(&mut self, frame: &Frame<'_>) -> Option<UserCmd> {
         let me = frame.me;
         let is_clear = |planner: &Planner, scene: &Scene<'_>, at| {
@@ -428,9 +427,7 @@ impl Navigator {
                 && !planner.is_behind_crusher(scene, me.position, at)
         };
         let scene = frame.level.scene(self.journey.entities());
-        if is_clear(&self.journey.planner, &scene, me.position)
-            || self.memory.retries.is_stationary(frame.level.world.time())
-        {
+        if is_clear(&self.journey.planner, &scene, me.position) {
             return None;
         }
         // Turning round takes time too. So a player that is near the far side goes on.

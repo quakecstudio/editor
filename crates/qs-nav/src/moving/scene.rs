@@ -183,14 +183,14 @@ impl<'a> Scene<'a> {
         {
             return false;
         }
-        let way = to - from;
-        let step = way * (PATH_POINT_SPACING / way.length().max(PATH_POINT_SPACING));
-        let points = std::iter::successors(Some(Vec3::ZERO), |&gone| Some(gone + step))
-            .take_while(|gone| gone.length() < way.length())
-            .take(MAX_PATH_POINTS);
-        let mut points = points.map(|gone| from + gone).chain([to]);
-        let is_deadly = |at: Vec3| self.is_in_deadly_path(at, vitals);
-        !is_deadly(from) && points.any(is_deadly)
+        runs_into(from, to, |at| self.is_in_deadly_path(at, vitals))
+    }
+
+    /// Whether a player with `vitals` that runs straight from `from` to `to` comes before an entity
+    /// that moves now and would crush it (NAV-4.19). The entity is past in a while.
+    pub(crate) fn runs_before_crusher(&self, from: Vec3, to: Vec3, vitals: Vitals) -> bool {
+        !self.entities.crushers.is_empty()
+            && runs_into(from, to, |at| self.is_about_to_be_crushed(at, vitals))
     }
 
     /// Whether a moving entity for which `counts` is true comes to a player at `at`, on its way from
@@ -455,4 +455,16 @@ pub(crate) fn points_along(way: Vec3) -> impl Iterator<Item = Vec3> {
     std::iter::successors(Some(Vec3::ZERO), move |&gone| Some(gone + step))
         .take_while(move |gone| gone.length() <= way.length())
         .take(MAX_PATH_POINTS)
+}
+
+/// Whether a player that runs straight from `from` to `to` comes to a point for which `is_deadly` is
+/// true. One that is at such a point already may go on.
+fn runs_into(from: Vec3, to: Vec3, is_deadly: impl Fn(Vec3) -> bool) -> bool {
+    let way = to - from;
+    let step = way * (PATH_POINT_SPACING / way.length().max(PATH_POINT_SPACING));
+    let points = std::iter::successors(Some(Vec3::ZERO), |&gone| Some(gone + step))
+        .take_while(|gone| gone.length() < way.length())
+        .take(MAX_PATH_POINTS);
+    let mut points = points.map(|gone| from + gone).chain([to]);
+    !is_deadly(from) && points.any(is_deadly)
 }

@@ -457,8 +457,12 @@ first.
   Unlike in NAV-4.16, it does not go into such a way even when it would go through lava (NAV-4.7). The
   thing is past in a while, and the player waits for that (NAV-6.18, NAV-6.25).
 
-  A player at the start of a move into such a way stands back until the thing is past. One that is in
-  such a way when the thing sets off first goes to the nearest place out of it. That is the place nearest
+  A player that comes to such a way stops before it until the thing is past. So does one that runs over a
+  floor to something that it uses, which does not count as tried then. The doors before the exit of id's
+  `e4m5` have a `wait` of -1 and open as the player comes. A player that took the exit for tried went to
+  all the rest of the level first.
+
+  A player that is in such a way when the thing sets off first goes to the nearest place out of it. That is the place nearest
   to where the player would run on to in the 0.5 seconds that turning round takes (NAV-4.16), as far as
   that is still in the way. So a player that has nearly run through does not turn back. Behind a gate of
   id's `e2m7` a block with a `dmg` of 1000 goes up and down without a stop, 224 units in 0.9 seconds.
@@ -466,9 +470,6 @@ first.
   A place that the thing stands before is not out of its way: the player would run into the thing to get
   there. The crusher of id's `e1m6` is a `func_train` that fills a corridor and goes from one end to the
   other. The nearest place out of its way may be the end that it comes from.
-
-  A player that has been within 32 units of one spot for 30 seconds in such a way cannot get out of it. It
-  goes on as if the thing were not there, until it has no way on (NAV-6.7).
 
   A thing that rises lifts the player, and is not kept away from by this rule. The bridge of id's `e2m2`
   sinks at 10 units a second on a player that swims under it, and takes 9 seconds to come down.

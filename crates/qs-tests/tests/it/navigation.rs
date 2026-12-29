@@ -1711,6 +1711,25 @@ fn a_player_does_not_run_into_a_wall_that_comes_at_it() {
     assert!(path.iter().all(|&east| east < -350.0), "{path:?}");
 }
 
+// spec NAV-4.19: a player that comes to the way out while a door that never turns back still slides out
+// of the way waits for the door, and does not leave the way out for the rest of the level
+#[test]
+fn a_player_waits_before_the_way_out_for_a_door_that_slides_away() {
+    let door = SaggingBlock {
+        damage: b"2",
+        wait: b"-1",
+        west: 464.0,
+        east: 478.0,
+        bottom: 17.0,
+        way: b"0 80 0",
+        starts_at: b"0.9",
+        lasts: b"4",
+        goal: Goal::Exit,
+    };
+    let path = door.path();
+    assert!(path.last().is_some_and(|&east| east > 460.0), "{path:?}");
+}
+
 // spec NAV-6.25: a player that looks for the way out, and has tried all there is, waits while a step to
 // the ledge where the way out is comes down
 #[test]
@@ -2508,6 +2527,8 @@ struct PoolLedge {
     liquids: [Option<&'static str>; 2],
     /// Whether the way out of the level is on the ledge.
     has_exit: bool,
+    /// Whether there is a step between the two at first, which sinks into the pool for good.
+    has_step: bool,
 }
 
 impl PoolLedge {
@@ -2534,6 +2555,23 @@ impl PoolLedge {
             );
             put(&mut map, b"trigger_changelevel", min, max);
         }
+        if self.has_step {
+            let top = self.height / 2.0;
+            put(
+                &mut map,
+                b"func_sags",
+                [1.0, -127.0, top - 16.0],
+                [59.0, 127.0, top],
+            );
+            let step = map.entities.last_mut().unwrap();
+            for (name, value) in [
+                (b"rises".as_slice(), b"0 0 -400".as_slice()),
+                (b"starts_at", b"0.9"),
+                (b"rises_for", b"0.3"),
+            ] {
+                step.set(name, value).unwrap();
+            }
+        }
         let explored = explored(&progs, &map, 14_400, Goal::Exit);
         assert_eq!(explored.left, self.has_exit, "{self:?}");
         let ledge = explored.path.iter().position(|at| at.x() > 50.0).unwrap();
@@ -2551,7 +2589,7 @@ impl PoolLedge {
 }
 
 // spec NAV-4.20: a player looks at all of the shore before it leaps down to a low ledge in lava, from
-// which it cannot come back. It goes to the ledge first when the way out is there, when it can come
+// which it cannot come back, also when a step that led back has sunk. It goes to the ledge first when the way out is there, when it can come
 // back, when there is no lava, and when more of the level lies beyond
 #[test]
 fn a_player_goes_to_look_at_a_ledge_in_lava_last() {
@@ -2560,6 +2598,11 @@ fn a_player_goes_to_look_at_a_ledge_in_lava_last() {
         height: -90.0,
         liquids: [lava, lava],
         has_exit: false,
+        has_step: false,
+    };
+    let by_step = PoolLedge {
+        has_step: true,
+        ..low
     };
     let (exit, high) = (
         PoolLedge {
@@ -2575,6 +2618,7 @@ fn a_player_goes_to_look_at_a_ledge_in_lava_last() {
         [[None, None], [lava, Some("*water1")]].map(|liquids| PoolLedge { liquids, ..low });
     for (ledge, is_shore_first) in [
         (low, true),
+        (by_step, true),
         (exit, false),
         (high, false),
         (dry, false),

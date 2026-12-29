@@ -275,13 +275,12 @@ impl Navigator {
                 end_time: now,
             });
         }
-        // What lies behind a crusher is left for another time (NAV-4.16).
+        // What lies behind a crusher is left for another time (NAV-4.16). The player waits for one
+        // that moves now (NAV-4.19).
+        let (planner, scene) = (&self.journey.planner, level.scene(self.journey.entities()));
         let is_out_of_reach = matches!(activity.phase, ActivatePhase::Approaching)
-            && self.journey.planner.runs_into_deadly_path(
-                &level.scene(self.journey.entities()),
-                me.position,
-                activity.origin,
-            );
+            && planner.runs_into_deadly_path(&scene, me.position, activity.origin)
+            && !planner.runs_before_crusher(&scene, me.position, activity.origin);
         let is_over = is_done || is_out_of_reach || activity.phase.is_over(now);
         activity.has_touched |= self.memory.entities.is_against(edict, me);
         let is_missed = is_over && !is_done && !is_out_of_reach && !activity.has_touched;
