@@ -6,24 +6,22 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::{self, Pos2, Rect, Response, Role, Sense, Ui, WidgetInfo};
+use qs_layout::ViewKey;
 use qs_map_edit::{EntityIndex, MAP_SAVE, MapReport};
 use qs_units::DVec3;
-
-use crate::keymap;
-use crate::map::browser::ClassDrag;
-use crate::map::groups::overview_keys;
-use crate::map::panes::{Pane, Projection};
-use crate::map::prefabs::PrefabDrag;
-use crate::map::tools::PaneInput;
-use crate::map::tools::{MapTool, PickMode};
-use crate::pick::{Answer, Pick};
-use crate::theme::Theme;
-use qs_layout::ViewKey;
 
 use super::actions::{ClipboardAction, MapAction, ViewSetting};
 use super::camera::Framing;
 use super::shortcuts::{arrange_keys, grid_key, selection_keys};
 use super::{Keyboard, MapEditor};
+use crate::keymap;
+use crate::map::browser::ClassDrag;
+use crate::map::groups::overview_keys;
+use crate::map::panes::{Pane, Projection};
+use crate::map::prefabs::PrefabDrag;
+use crate::map::tools::{MapTool, PaneInput, PickMode};
+use crate::pick::{Answer, Pick};
+use crate::theme::Theme;
 
 /// How far in front of the camera a class dropped into the view is placed, in map units.
 const PLACE_DISTANCE: f32 = 256.0;

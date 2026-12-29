@@ -3,18 +3,17 @@
 //! Going to a place: a file and a line of it, through the finder, the pickers, the palette or a
 //! command.
 
-use qs_editor_view::fold::Folds;
-use qs_workbench::EntryKind;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use eframe::egui::{Id, Ui};
+use qs_editor_view::fold::Folds;
 use qs_editor_view::{Position, Selection};
 use qs_layout::{EditorRequest, GO_TO_LINE};
 use qs_map_edit::opens_in_map_editor;
 use qs_workbench::open_paths::{OPEN_PATHS, OpenPathsParams, PathsOpened, TAKE_OPENED_PATHS};
 use qs_workbench::terminal::TaskInfo;
-use qs_workbench::{OPEN_FILE, OpenFileParams, PLAY_INSTALLED, TASK_LIST};
+use qs_workbench::{EntryKind, OPEN_FILE, OpenFileParams, PLAY_INSTALLED, TASK_LIST};
 
 use super::Shell;
 use super::area::{Area, CentreTab};

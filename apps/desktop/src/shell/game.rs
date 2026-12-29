@@ -2,23 +2,22 @@
 
 //! The running game: where it is shown, and what the panels read of it.
 
-use crate::game_view::GameSlot;
 use eframe::egui;
 use eframe::egui::Ui;
 use eframe::egui_wgpu::RenderState;
 use qs_layout::{GamePlace, GameScreen};
 use qs_map_edit::{GameFile, GameFileKind, GameFilesParams, MAP_GAME_FILES};
-use qs_workbench::POLL;
 use qs_workbench::dock::DockFrame;
 use qs_workbench::tools::{FunctionFound, PROJECT_FUNCTIONS};
 use qs_workbench::{
-    DOCK, FieldSet, PlayState, PreviewStatus, SELECT, SET_FIELD, STOP, SelectParams,
+    DOCK, FieldSet, POLL, PlayState, PreviewStatus, SELECT, SET_FIELD, STOP, SelectParams,
     SelectedEntity, SetFieldParams, WATCH_NAMES, WatchName,
 };
 
 use super::Shell;
 use super::area::{Area, CentreTab};
 use crate::entities::EntityAction;
+use crate::game_view::GameSlot;
 use crate::keymap::Platform;
 use crate::project::Jump;
 use crate::strings::Text;

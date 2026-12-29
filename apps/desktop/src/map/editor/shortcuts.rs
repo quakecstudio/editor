@@ -10,13 +10,12 @@ use qs_map_edit::{BrushIndex, EntityIndex, MAP_SELECT};
 use qs_render::Camera;
 use qs_units::{Axis, DVec3, Vec3};
 
+use super::MapEditor;
+use super::actions::{Arrange, MapAction};
 use crate::keymap;
 use crate::map::panes::Pane;
 use crate::map::select::{Picked, Region};
 use crate::map::tools::BrushAction;
-
-use super::MapEditor;
-use super::actions::{Arrange, MapAction};
 
 /// TrenchBroom turns a selection by a right angle (`half_pi`).
 const QUARTER_TURN: f64 = 90.0;

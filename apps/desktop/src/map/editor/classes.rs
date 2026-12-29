@@ -8,10 +8,9 @@ use std::sync::Arc;
 
 use qs_map_edit::ClassInfo;
 
+use super::MapEditor;
 use crate::map::scene::{ClassLook, Line, load_models};
 use crate::suggest::Offer;
-
-use super::MapEditor;
 
 /// The project's entity classes and their models.
 #[derive(Debug, Default)]

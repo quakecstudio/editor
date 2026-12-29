@@ -3,7 +3,6 @@
 //! Drawing the agent panel: which agent runs, the threads, the task box and the proposed
 //! changes.
 
-use super::thread_view::RUNNING;
 use std::path::PathBuf;
 
 use eframe::egui;
@@ -13,6 +12,7 @@ use qs_commands::{Precondition, Preconditions};
 use qs_workbench::{HunkId, StagedHunk};
 
 use super::setup::Setup;
+use super::thread_view::RUNNING;
 use super::{AgentPanel, Follow, Picked, Runs, ThreadIndex};
 use crate::strings::{Text, icon_hint};
 use crate::theme::{Theme, Token};

@@ -14,13 +14,12 @@ use qs_map_edit::{EntityIndex, MapDocument};
 use qs_render::{Camera, Degrees};
 use qs_units::{Axis, Bounds, DVec3, Vec3};
 
+use super::MapEditor;
+use super::actions::{MapAction, ViewSetting};
 use crate::icons::{self, Icon};
 use crate::keymap;
 use crate::map::panes::{Pane, Plan, PlanCamera, Projection};
 use crate::strings::Text;
-
-use super::MapEditor;
-use super::actions::{MapAction, ViewSetting};
 
 /// Degrees turned per point the pointer drags with the right button (TrenchBroom: look).
 const TURN: f32 = 0.25;

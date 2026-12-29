@@ -24,27 +24,10 @@ mod rays;
 mod shape;
 mod tool;
 
-pub(crate) use action::BrushAction;
-#[cfg(test)]
-use action::TextureChange;
-use drag::Drag;
-pub(crate) use drag::Readout;
-#[cfg(test)]
-use drag::Restrict;
-pub(crate) use input::PaneInput;
-#[cfg(test)]
-use points::third_clip_point;
-#[cfg(test)]
-use properties::{AlignFields, AlignPart};
-pub(crate) use rays::Ray;
-#[cfg(test)]
-use rays::{at_height, facing, meets};
-use shape::ShapeOptions;
-pub(crate) use tool::MapTool;
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::Ui;
+use qs_layout::MapGrid;
 use qs_map::TextureLock;
 use qs_map_edit::uv::FaceRef;
 use qs_map_edit::{BrushIndex, EntityIndex, KeepPart};
@@ -56,8 +39,6 @@ use crate::map::scene::Scene;
 pub(crate) use crate::map::uv::PickMode;
 use crate::map::uv::UvEditor;
 use crate::strings::Text;
-use qs_layout::MapGrid;
-use tool_fields::ToolFields;
 
 mod tool_fields;
 
@@ -274,3 +255,22 @@ impl BrushTools {
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) use action::BrushAction;
+#[cfg(test)]
+use action::TextureChange;
+use drag::Drag;
+pub(crate) use drag::Readout;
+#[cfg(test)]
+use drag::Restrict;
+pub(crate) use input::PaneInput;
+#[cfg(test)]
+use points::third_clip_point;
+#[cfg(test)]
+use properties::{AlignFields, AlignPart};
+pub(crate) use rays::Ray;
+#[cfg(test)]
+use rays::{at_height, facing, meets};
+use shape::ShapeOptions;
+pub(crate) use tool::MapTool;
+use tool_fields::ToolFields;

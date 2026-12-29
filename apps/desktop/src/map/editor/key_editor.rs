@@ -8,17 +8,16 @@ use std::collections::{BTreeMap, HashMap};
 use eframe::egui::{self, RichText, Ui};
 use qs_map_edit::{EntityIndex, EntityKeys, FileOrigin, GameFile, GameFileKind, MapRevision};
 
+use super::MapEditor;
+use super::actions::MapAction;
+use super::classes::Classes;
+use super::linking::Linking;
 use crate::icons::{Icon, Toggled};
 use crate::map::fields::{Field, Searched, Typed, spawnflags};
 use crate::map::scene::{CLASSNAME, SPAWNFLAGS, Scene};
 use crate::strings::{self, Text, also_selected};
 use crate::suggest::{Offer, Offers, Suggest};
 use crate::theme::{Theme, Token};
-
-use super::MapEditor;
-use super::actions::MapAction;
-use super::classes::Classes;
-use super::linking::Linking;
 
 /// The key editor's columns: the key, its value and its buttons.
 const KEY_COLUMNS: usize = 3;

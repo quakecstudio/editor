@@ -3,11 +3,10 @@
 //! What the map editor is given of the project and the game: textures, entity classes, the files
 //! a key may name, and prefabs.
 
-use qs_map_edit::MapGame as _;
 use std::path::Path;
 
 use qs_map_edit::textures::TextureSources;
-use qs_map_edit::{GameFile, GameFilesParams, MAP_GAME_FILES, MAP_PREFABS, Prefabs};
+use qs_map_edit::{GameFile, GameFilesParams, MAP_GAME_FILES, MAP_PREFABS, MapGame as _, Prefabs};
 use qs_workbench::entity_classes::{EntitiesFound, EntitiesParams, PROJECT_ENTITIES};
 
 use super::MapFeature;

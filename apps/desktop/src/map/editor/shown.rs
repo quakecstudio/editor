@@ -9,10 +9,9 @@ use qs_map_edit::{EntityIndex, MapDocument, MapRevision};
 use qs_sim::Skill;
 use qs_workbench::{GameMode, GameOptions};
 
+use super::MapEditor;
 use crate::map::scene::LinkView;
 use crate::strings::Text;
-
-use super::MapEditor;
 
 /// The entities the map view shows: every one, or those the game spawns at a skill or in a
 /// kind of game (P5-13, `map.entities_removed_by_skill`).

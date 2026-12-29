@@ -16,16 +16,14 @@ pub(crate) use checks::Budgeting;
 
 use std::path::PathBuf;
 
-use qs_map_edit::MapRevision;
-use qs_map_edit::{MAP_OPEN, MapDocument, MapOpenParams};
+use qs_map_edit::{MAP_OPEN, MapDocument, MapOpenParams, MapRevision};
 
+use crate::disk_watch::DiskWatch;
 use crate::entities::{Outliner, Properties};
 use crate::features::{Commands, ShellRequest};
 use crate::map::editor::{DiskNotice, MapEditor};
 use crate::map::view::MapView;
 use crate::shell::{CentreTab, ShellError, Workspace};
-
-use crate::disk_watch::DiskWatch;
 
 /// The map's state.
 #[derive(Default)]

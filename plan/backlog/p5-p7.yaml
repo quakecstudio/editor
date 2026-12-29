@@ -8701,7 +8701,7 @@ groups:
     - 'apps/desktop/src/tests/: the window''s tests by topic, with the helpers they share in one place'
     - 'apps/desktop/README.md: what the app is, its parts, one frame from the input to the picture, and where to add things'
     acceptance:
-    - 'No test''s expectations change; tests change only in the paths they import'
+    - 'No test''s expectations change; tests change only in the paths they import and in the type of an argument that was a `bool`'
     - 'The pictures that the snapshot scripts draw are the same byte for byte'
     - 'docs/commands.md and docs/keymap.md, which are generated from the commands, are the same as before'
     verify:

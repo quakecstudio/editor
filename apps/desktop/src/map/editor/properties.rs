@@ -6,13 +6,12 @@
 use eframe::egui::{RichText, Ui};
 use qs_map_edit::{EntityIndex, Keep, MapReport};
 
+use super::MapEditor;
+use super::actions::MapAction;
 use crate::icons::Icon;
 use crate::map::groups::selection_ui;
 use crate::strings::Text;
 use crate::theme::{Theme, Token};
-
-use super::MapEditor;
-use super::actions::MapAction;
 
 /// What the map editor says about the map's file on disk (P5-17).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

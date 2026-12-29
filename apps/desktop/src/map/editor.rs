@@ -23,6 +23,19 @@ mod shortcuts;
 mod shown;
 mod toolbar;
 
+pub use actions::{Arrange, ClipboardAction, MapAction, MenuAction, ViewSetting};
+use browsers::Browsers;
+use camera::{Cameras, Framing};
+use classes::Classes;
+pub(crate) use drawing::{box_lines, rgb};
+use drawn::Drawn;
+use key_editor::KeyEditor;
+use linking::Linking;
+use pane::Frame;
+pub use properties::DiskNotice;
+pub use shown::ShowFilter;
+use shown::Shown;
+
 use std::collections::BTreeSet;
 
 use eframe::egui::{self, Pos2, Ui};
@@ -47,19 +60,6 @@ use crate::map::review::ReviewView;
 use crate::map::tools::BrushTools;
 use crate::pick::{Answer, Pick};
 use crate::theme::Theme;
-
-pub use actions::{Arrange, ClipboardAction, MapAction, MenuAction, ViewSetting};
-use browsers::Browsers;
-use camera::{Cameras, Framing};
-use classes::Classes;
-pub(crate) use drawing::{box_lines, rgb};
-use drawn::Drawn;
-use key_editor::KeyEditor;
-use linking::Linking;
-use pane::Frame;
-pub use properties::DiskNotice;
-pub use shown::ShowFilter;
-use shown::Shown;
 
 /// The height of the entity browser below the view, in points (the mockup's texture
 /// browser), at most half the space.

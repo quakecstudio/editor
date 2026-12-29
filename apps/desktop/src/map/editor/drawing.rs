@@ -7,13 +7,12 @@ use eframe::egui::{self, Color32, Painter, Pos2, Stroke, Ui};
 use qs_map_edit::EntityIndex;
 use qs_units::{Bounds, Vec3};
 
+use super::MapEditor;
+use super::pane::PaneFrame;
 use crate::map::panes::{Pane, Projection};
 use crate::map::scene::{EntityShape, Line};
 use crate::strings::Text;
 use crate::theme::{Theme, Token};
-
-use super::MapEditor;
-use super::pane::PaneFrame;
 
 /// How far in from the 3D pane's corner the Lit view's note is written, in points.
 const NOTE_MARGIN: f32 = 8.0;

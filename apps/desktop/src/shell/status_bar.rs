@@ -3,7 +3,6 @@
 //! The status bar: the panels' buttons, the counts of problems, the edits waiting for review and the
 //! game's state.
 
-use super::centre::BAR_MARGIN;
 use eframe::egui;
 use eframe::egui::{Button, Id, RichText, Ui, accesskit};
 use qs_commands::Precondition;
@@ -12,6 +11,7 @@ use qs_workbench::PlayState;
 
 use super::Shell;
 use super::area::{Area, CentreTab, name_area};
+use super::centre::BAR_MARGIN;
 use crate::features::{ShellRequest, panel_command, panel_icon, panel_topic};
 use crate::icons::{Icon, Toggled};
 use crate::map::feature::MapFeature;

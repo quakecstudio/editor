@@ -8,6 +8,9 @@ use qs_map_edit::{EntityIndex, MapDocument, MapFound, MapIssue, MapRevision, Pre
 use qs_workbench::map::balance::MapBalance;
 use qs_workbench::map::logic::{LogicIssues, MapFired};
 
+use super::MapEditor;
+use super::actions::MapAction;
+use super::camera::Framing;
 use crate::help::Topic;
 use crate::map::balance::BalancePane;
 use crate::map::browser::EntityBrowser;
@@ -18,10 +21,6 @@ use crate::map::texture_browser::TextureBrowser;
 use crate::map::tools::BrushAction;
 use crate::strings::Text;
 use crate::theme::Theme;
-
-use super::MapEditor;
-use super::actions::MapAction;
-use super::camera::Framing;
 
 /// The browsers of the tab below the map view, as the mockup has them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

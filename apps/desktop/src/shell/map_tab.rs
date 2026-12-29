@@ -4,8 +4,7 @@
 
 use eframe::egui;
 use eframe::egui::Ui;
-use qs_map_edit::MAP_GENERATE;
-use qs_map_edit::MapGame as _;
+use qs_map_edit::{MAP_GENERATE, MapGame as _};
 use qs_render::{Camera, MapMesh};
 
 use super::Shell;

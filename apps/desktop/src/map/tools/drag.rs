@@ -3,9 +3,6 @@
 //! What the left button drags: the drag's start, what it shows on the way, and the edit it ends
 //! in.
 
-use super::input::PaneInput;
-use super::rays::facing;
-use crate::map::panes::Pane;
 use std::collections::BTreeMap;
 
 use eframe::egui::{Pos2, Ui};
@@ -15,12 +12,13 @@ use qs_map_edit::{BrushIndex, EntityIndex, ExtrudeMode};
 use qs_units::{Axis, DVec3, Vec3};
 
 use super::action::BrushAction;
+use super::input::PaneInput;
 use super::rays::{
-    ALONG_PLANE, Ray, at_height, ground_box, meets, single_point, snapped, upright_facing,
+    ALONG_PLANE, Ray, at_height, facing, ground_box, meets, single_point, snapped, upright_facing,
 };
 use super::tool::MapTool;
 use super::{BrushRef, BrushTools};
-use crate::map::panes::Projection;
+use crate::map::panes::{Pane, Projection};
 use crate::map::scene::{Scene, single};
 use crate::strings::{measure_readout, move_readout};
 

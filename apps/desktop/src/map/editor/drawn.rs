@@ -13,10 +13,9 @@ use qs_map_edit::{EntityIndex, MapDocument, MapRevision};
 #[cfg(test)]
 use qs_units::Bounds;
 
+use super::MapEditor;
 use crate::map::scene::{ClassLook, Line, Scene};
 use crate::map::shading::{ShadedView, TRIGGER, TexturedFrom};
-
-use super::MapEditor;
 
 /// The external maps the view draws (MAP-14): the project's folder they are looked for in after
 /// the map's own, every file an instance may name, watched so one written or made is drawn, the

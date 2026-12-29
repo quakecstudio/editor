@@ -7,7 +7,6 @@ use qs_layout::{
     MapShadingParams,
 };
 use qs_map::TextureLock;
-use qs_map_edit::MapSearchParams;
 use qs_map_edit::texture_import::{AddWadParams, MAP_ADD_WAD, TEXTURE_IMPORT, TextureImportParams};
 use qs_map_edit::{
     AddLayerParams, ContainerParams, Copied, CopyParams, EntityIndex, EntityListParams,
@@ -17,9 +16,10 @@ use qs_map_edit::{
     MAP_MAKE_BRUSH_ENTITY, MAP_MAKE_STRUCTURAL, MAP_MOVE, MAP_MOVE_TO, MAP_PASTE, MAP_PLACE,
     MAP_PLACE_PREFAB, MAP_REMOVE_KEY, MAP_SEARCH, MAP_SELECT, MAP_SEPARATE, MAP_SET_FLAG,
     MAP_SET_KEY, MAP_SET_LAYER, MAP_SHOW_ALL, MAP_TURN, MAP_UNGROUP, MAP_UNLOCK_ALL,
-    MakeBrushEntityParams, MakeStructuralParams, MapFixParams, MapFound, MoveParams, MoveToParams,
-    PasteParams, PlaceParams, PlacePrefabParams, RemoveKeyParams, SelectParams as MapSelectParams,
-    Selection, SetFlagParams, SetKeyParams, SetLayerParams, TurnParams,
+    MakeBrushEntityParams, MakeStructuralParams, MapFixParams, MapFound, MapSearchParams,
+    MoveParams, MoveToParams, PasteParams, PlaceParams, PlacePrefabParams, RemoveKeyParams,
+    SelectParams as MapSelectParams, Selection, SetFlagParams, SetKeyParams, SetLayerParams,
+    TurnParams,
 };
 use qs_units::DVec3;
 

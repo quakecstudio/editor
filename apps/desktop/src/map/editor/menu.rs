@@ -5,12 +5,11 @@
 use eframe::egui;
 use qs_map_edit::{EntityIndex, EntityKeys};
 
-use crate::map::groups::GroupAction;
-use crate::strings::{Text, select_all_of};
-
 use super::MapEditor;
 use super::actions::{MapAction, MenuAction};
 use super::pane::PaneFrame;
+use crate::map::groups::GroupAction;
+use crate::strings::{Text, select_all_of};
 
 impl MapEditor {
     /// The view's context menu, as TrenchBroom's (P7-08): group and ungroup, a brush entity of

@@ -2,24 +2,21 @@
 
 //! The code editor in the centre: what is drawn around it and beside it.
 
-use super::workspace::Workspace;
-use crate::debugger::DebugAction;
-use crate::editor::Request;
-use qs_editor_view::{Position, Wrap};
-use qs_layout::SoftWrap;
-use qs_workbench::debug::Debugger;
 use std::path::Path;
 
 use eframe::egui;
 use eframe::egui::{Id, RichText, Ui, accesskit};
-use qs_editor_view::{Fixable, LineNote, LineSuggestion, NoteSeverity, ViewStyle};
-use qs_layout::{Outline, Split};
+use qs_editor_view::{Fixable, LineNote, LineSuggestion, NoteSeverity, Position, ViewStyle, Wrap};
+use qs_layout::{Outline, SoftWrap, Split};
+use qs_workbench::debug::Debugger;
 use qs_workbench::next_edit::NextEdit;
 use qs_workbench::{Code, FsLoader, OpenFile, UPDATE_FILE, UpdateFileParams, Workbench};
 
 use super::Shell;
 use super::area::{Area, CentreTab, EDITOR_AREA, name_area};
-use crate::editor::Editor;
+use super::workspace::Workspace;
+use crate::debugger::DebugAction;
+use crate::editor::{Editor, Request};
 use crate::features::Commands;
 use crate::help::Topic;
 use crate::project::Jump;
