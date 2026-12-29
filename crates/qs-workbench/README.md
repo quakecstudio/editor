@@ -56,6 +56,7 @@ All paths are under `src/`.
 | `models.rs`, `model_budget.rs`, `sprites.rs` | Reading and changing models and sprites |
 | `games.rs`, `entity_classes.rs`, `tools.rs`, `reference.rs`, `sources.rs` | Facts about the project for a person or an agent: its games, its entities, its symbols, the language, and the values a parameter may take |
 | `terminal.rs`, `open_paths.rs`, `files_changed.rs`, `recent.rs` | Shells and tasks, files handed over by the system, files changed by another program, and recent projects |
+| `error.rs`, `ids.rs` | Why the workbench could not do what it was asked, and the numbers it names things by |
 | `preview.rs`, `preview/` | The running game |
 | `map.rs`, `map/` | The open map compiled, spawned and checked |
 
@@ -70,6 +71,7 @@ The running game, in `preview/`:
 | `events.rs`, `entities.rs`, `debug.rs` | What the host tells, and what is kept of it: the entities, and where the game stopped |
 | `map_changes.rs`, `full_swap.rs` | The open map's edits sent to the game, and the full compile put in the place of a fast one |
 | `engine.rs` | What an agent uses to look at the game and play it |
+| `game_options.rs`, `game_files.rs`, `dock.rs` | Single player, coop or deathmatch and its bots; whether a game folder is complete; where the game's window goes |
 | `installed.rs`, `scenario.rs` | Playing an installed game with no project, and playing a scenario file |
 
 The open map, in `map/`:

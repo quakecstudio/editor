@@ -4,7 +4,7 @@
 //!
 //! Editing the map is `qs-map-edit`'s. What is here needs the project's program or a running
 //! game: [`check`] answers what the map editor asks of the project, [`compile`] and [`profile`]
-//! make a BSP, [`spawn`] spawns the map in `qs-sim`, and [`filter`], [`logic`], [`balance`],
+//! make a BSP, `spawn` spawns the map in `qs-sim`, and [`filter`], [`logic`], [`balance`],
 //! [`budget`] and [`playable`] read their answers from that world.
 
 pub mod balance;

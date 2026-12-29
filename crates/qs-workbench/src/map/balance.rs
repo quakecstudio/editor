@@ -251,7 +251,7 @@ impl Inventory {
         }
     }
 
-    /// What a pickup gave: `after` less [`Inventory::emptied`]'s player, each gain above 0.
+    /// What a pickup gave: `after` less an emptied player, each gain above 0.
     fn given(after: &Self) -> Self {
         Self {
             health: (after.health - PROBE_HEALTH).max(0.0),

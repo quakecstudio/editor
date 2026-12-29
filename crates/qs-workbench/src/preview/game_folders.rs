@@ -67,8 +67,7 @@ impl Preview {
         }
     }
 
-    /// The title whose folder the map editor reads first for a project that plays `game`
-    /// ([`Self::flavour_for`]).
+    /// The title whose folder the map editor reads first for a project that plays `game`.
     #[must_use]
     pub const fn title(&self, game: GameName) -> Title {
         self.flavour_for(game).title()
@@ -99,8 +98,8 @@ impl Preview {
         game_files::Starters::check(self.game_folder(Title::Quake))
     }
 
-    /// The base directory the game's files are read from for a project that plays `game`
-    /// ([`Self::game_base`]); `None` when no install is found.
+    /// The base directory the game's files are read from for a project that plays `game`;
+    /// `None` when no install is found.
     #[must_use]
     pub fn game_base_path(&self, game: GameName) -> Option<std::path::PathBuf> {
         self.game_base(game).ok().map(|base| base.path)

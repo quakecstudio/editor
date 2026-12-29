@@ -77,7 +77,7 @@ impl Preview {
 
     /// Sets field `field` of the selected edict to the value `text` names, read as the
     /// field's type, while the game is paused (`field/set`), and when the host applies it; an
-    /// edit the host holds until the game resumes is listed in [`PreviewStatus`]'s `held`, and
+    /// edit the host holds until the game resumes is listed in [`PreviewStatus`](super::PreviewStatus)'s `held`, and
     /// one it applied at once has the edict read again.
     ///
     /// # Errors

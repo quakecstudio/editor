@@ -105,7 +105,7 @@ impl Node {
     }
 }
 
-/// `files` as a tree under `root`, as [`Workbench::tree`] lists it.
+/// `files` as a tree under `root`, as [`Workbench::tree`](crate::Workbench::tree) lists it.
 pub(crate) fn tree(files: &[PathBuf], root: &Path) -> Vec<TreeEntry> {
     let mut top = Node::default();
     for path in files {
