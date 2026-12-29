@@ -2,19 +2,18 @@
 
 //! The game at one moment, with what a player knows of the moving entities in it (NAV-5.3).
 //!
-//! Implements NAV-5.3 to NAV-5.8.
+//! Implements NAV-4.19, NAV-4.25 and NAV-5.3 to NAV-5.8.
 
 use qc_progs::Progs;
 use qs_sim::{Body, EdictNumber, STEP_HEIGHT, World};
 use qs_units::{Bounds, DVec3, Vec3};
 
 use crate::areas::water::Harm;
-use crate::areas::{Areas, BrushModel, EDGE_TOLERANCE, PlaceId};
+use crate::areas::{Areas, BrushModel, EDGE_TOLERANCE, Location, PlaceId};
 use crate::moving::edicts::Edicts;
 use crate::moving::ground::{Ground, TOUCH_ABOVE};
 use crate::moving::rests::{MovingEntities, Rest, RestHistory};
 use crate::moving::vitals::Vitals;
-use crate::reachability::Reachability;
 
 /// A player explores a level in squares with sides of this many units.
 pub(crate) const EXPLORE_CELL_SIZE: f32 = 64.0;
@@ -347,16 +346,16 @@ impl<'a> Scene<'a> {
             .collect()
     }
 
-    /// Whether a player that makes the move `reach` would end up inside one of the entities
-    /// `displaced` (NAV-4.25). One that is about to move by itself does not count, as a gate that
+    /// Whether a player that ends a move at `end` would be inside one of the entities `displaced`
+    /// (NAV-4.25). One that is about to move by itself does not count, as a gate that
     /// opens again.
-    pub(crate) fn ends_inside(&self, reach: &Reachability, displaced: &[Displaced<'_>]) -> bool {
+    pub(crate) fn ends_inside(&self, end: Location, displaced: &[Displaced<'_>]) -> bool {
         // A player's origin is at most this far from what its box is in.
         let most = Vec3::splat(CONTACT_ABOVE);
         displaced.iter().any(|there| {
-            there.bounds.grown(most).holds(reach.end)
-                && self.areas.is_in(there.shape, there.origin, reach.end)
-                && self.entities.entity_of(reach.to) != Some(there.entity)
+            there.bounds.grown(most).holds(end.point)
+                && self.areas.is_in(there.shape, there.origin, end.point)
+                && self.entities.entity_of(end.place) != Some(there.entity)
                 && !self.edicts().is_active(there.entity)
         })
     }

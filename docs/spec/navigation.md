@@ -174,8 +174,12 @@ first.
   goes to the side it does not brake, though that may take it away from where it is to go. When it is
   to go somewhere else that lies ahead too, as to another player who walks on, it goes on round the
   thing. When that lies behind it, it begins with none of this.
-- **NAV-3.11** A player that goes to a side (NAV-3.10) keeps off drops there. A side has a drop when
-  the player, 8 units past where it would come to a stop, is over lava or over a drop of more than 36.
+- **NAV-3.11** **Withdrawn** 2026-12-29: a drop counted from 36 units on, so a player went off a ledge
+  28 above a slope into lava. Replaced by NAV-3.12.
+- **NAV-3.12** A player that goes to a side (NAV-3.10) keeps off drops there. A side has a drop when
+  the player, 8 units past where it would come to a stop, is over lava or more than a step below, 18
+  units. Off such a drop it could not run back to its move (NAV-4.18). A walkway of id's `e4m5` is 28
+  units above a steep slope, which goes down into lava.
   The player then goes to the other side for 20 frames. It runs straight on instead when either of
   these holds:
   - The other side has a drop too.
@@ -348,7 +352,10 @@ first.
   2. what it looks for that is dry, or the place that it went in for;
   3. the nearest place that is dry.
 
+  It waits in slime for a ride only when it knows no other way for any of these.
+
   In the pool of id's `e1m6` a player that went on from one place in the slime to the next died there.
+  A platform of id's `e2m4` goes down into a moat of slime and is away for half a minute.
 - **NAV-4.25** No route makes a move that ends inside a thing which has come to rest away from its first
   rest. There are two exceptions:
   - The move is to a place on that thing.
@@ -398,6 +405,8 @@ first.
   - its goal;
   - a door or a key that comes first (NAV-6.14);
   - a thing that it can use from there.
+
+  To a player that is in lava already no place is a dead end.
 
   The top of a thing that the player has raised (NAV-6.14) may be a dead end too. It then waits as the
   others do. An electrode of id's `e1m7` that has come down is one: a player that leaps on it can only
@@ -552,8 +561,8 @@ What each statement is about:
 | --- | --- |
 | What a player knows | NAV-6.1, NAV-6.12 |
 | What it is sent to | NAV-6.8, NAV-6.9, NAV-6.11, NAV-6.19 |
-| What it goes to next, and in which order | NAV-6.2, NAV-6.6, NAV-6.14, NAV-6.15, NAV-6.21, NAV-6.22, NAV-6.23 |
-| The things that it uses, and how | NAV-6.3, NAV-6.4, NAV-6.20 |
+| What it goes to next, and in which order | NAV-6.2, NAV-6.6, NAV-6.14, NAV-6.15, NAV-6.21, NAV-6.22, NAV-6.23, NAV-6.26, NAV-6.29, NAV-6.31 |
+| The things that it uses, and how | NAV-6.3, NAV-6.4, NAV-6.20, NAV-6.27, NAV-6.28, NAV-6.30 |
 | What sends it elsewhere | NAV-6.10, NAV-6.16 |
 | What moved what | NAV-6.13, NAV-6.17 |
 | When it tries again, waits or gives up | NAV-6.5, NAV-6.7, NAV-6.18, NAV-6.25 |
@@ -828,6 +837,16 @@ What each statement is about:
 - **NAV-6.29** A player that goes through lava because nothing else is left (NAV-4.7) may die there. So it
   first notes the places that it can still go to, as one that has no way on does (NAV-6.12), and leaves
   those for last when it begins again (NAV-6.23). It does not note them when it is in lava already.
+- **NAV-6.30** A player may run at a door or a button for its whole time (NAV-6.4) and never come against
+  it. Such a run does not count as a use. The player leaves out the point that it ran from, and uses the
+  thing from another. When it has left out every point it knows them all again, and the run counts. A
+  button of id's `e1m1` is under a ledge: a player that runs at it from there goes over its top.
+- **NAV-6.31** A player says when nothing new is left that it knows a way to. That is while it goes to one
+  of these, which it has seen already:
+  - a floor that it has not been on (NAV-6.2, item 4);
+  - a thing to use again (NAV-6.2, item 5);
+  - a part of a floor where it has not been (NAV-6.2, item 6), or where it was when something opened
+    (NAV-6.13).
 
 ## Constants
 
@@ -989,6 +1008,7 @@ of these:
 | `known_entity::TELEPORTER_CLASSES` | `[b"trigger_teleport", b"trigger_push"]` | the game: the games' QuakeC | The classes of what sends a player elsewhere, in each of the games |
 | `known_entity::JUMP_REACH` | `40.0` | worked out from: a jump under id's gravity, 800 | How much higher than it stands a player's box is at the top of a jump, and a little less |
 | `ground::TOUCH_MARGIN` | `20.0` | worked out from: half a player's width, 16 | How far to the side of a thing's box a player's origin is as it touches it, and a little more |
+| `known_entities::HALF_WIDTH` | `16.0` | the game: half a player's width | How far to the side of it a player's origin is when it stops the player |
 | `known_entities::TOUCH_DISTANCE` | `15.0` | worked out from: half a player's width, 16 | How far to the side of it a player's origin is with its box in it |
 | `ground::TOUCH_BELOW` | `32.0` | worked out from: the top of a player's box | How far under and over a thing's box a player's origin is as it touches it |
 | `ground::TOUCH_ABOVE` | `24.0` | worked out from: the bottom of a player's box | as the one above |

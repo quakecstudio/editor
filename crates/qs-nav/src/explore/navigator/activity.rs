@@ -4,7 +4,7 @@
 //! what came of it (NAV-6.4, NAV-6.10, NAV-6.16). It runs over the unexplored parts of a floor in
 //! the same way (NAV-6.6).
 //!
-//! Implements NAV-6.4, NAV-6.10 and NAV-6.16.
+//! Implements NAV-6.4, NAV-6.10, NAV-6.16 and NAV-6.30.
 
 use qs_sim::{EdictNumber, UserCmd};
 use qs_units::{Bounds, Vec3};
@@ -85,6 +85,8 @@ pub(super) struct ActivateGoal {
     phase: ActivatePhase,
     /// When the entity began to move, `None` before that.
     moved_time: Option<f64>,
+    /// Whether the player has come against the entity.
+    has_touched: bool,
 }
 
 impl Navigator {
@@ -138,6 +140,7 @@ impl Navigator {
             start_time: now,
             phase,
             moved_time: None,
+            has_touched: false,
         }));
         self.memory.entities.note_use_started(edict);
         Some(Step::Move(UserCmd::default()))
@@ -280,6 +283,15 @@ impl Navigator {
                 activity.origin,
             );
         let is_over = is_done || is_out_of_reach || activity.phase.is_over(now);
+        activity.has_touched |= self.memory.entities.is_against(edict, me);
+        let is_missed = is_over && !is_done && !is_out_of_reach && !activity.has_touched;
+        if is_missed
+            && action == Action::Push
+            && let Some(entity) = self.memory.entities.by_edict.get_mut(&edict)
+            && entity.drop_touch_point(activity.origin, &level.map.areas)
+        {
+            return None;
+        }
         if is_over || is_touched || (has_moved && action != Action::Exit) {
             let outcome = if has_moved {
                 ActivateResult::Moved

@@ -1127,6 +1127,43 @@ fn a_bot_stays_to_shoot_at_a_foe_that_it_hurts() {
     assert!(!stays(&mut new(), 25.0, 60.0, &[], 1), "out of sight");
 }
 
+// spec BOT-4.33: a bot that strikes a foe with its axe for four seconds and does nothing to it does so in
+// vain, until the foe is hurt or the bot has another weapon; one that is too far to strike does not
+#[test]
+fn a_bot_knows_that_its_axe_does_nothing() {
+    let strikes = |fight: &mut Fight, health, away, frames: u16| {
+        let me = Body {
+            weapon: AXE,
+            items: AXE,
+            ..body(2, Vec3::ZERO)
+        };
+        let foe = Body {
+            health,
+            // As high as the bot's eye, so that it need not turn.
+            ..body(3, Vec3::new(away, 0.0, 20.0))
+        };
+        let bodies = [me, foe];
+        let mut rng = BotRng::new(1, bot());
+        for frame in 0..frames {
+            let view = view(&bodies[0], &bodies, &[3], f64::from(frame) / 72.0);
+            let still = view.stand_still();
+            fight.fight(&view, &Weapons::id(), &mut rng, still, None);
+        }
+        let armed = Body {
+            weapon: SHOTGUN,
+            ..bodies[0].clone()
+        };
+        let in_vain = |me| fight.attacks_in_vain(&view(me, &bodies, &[3], 0.0), 3);
+        [in_vain(&bodies[0]), in_vain(&armed)]
+    };
+    let mut fight = Fight::new(Skill::Hard);
+    assert_eq!(strikes(&mut fight, 60.0, 40.0, 280), [false, false]);
+    assert_eq!(strikes(&mut fight, 60.0, 40.0, 100), [true, false]);
+    assert_eq!(strikes(&mut fight, 40.0, 40.0, 60), [false, false], "hurt");
+    let mut fight = Fight::new(Skill::Hard);
+    assert_eq!(strikes(&mut fight, 60.0, 200.0, 400), [false, false], "far");
+}
+
 // spec BOT-3.3: a dead bot keeps looking where it looked
 #[test]
 fn a_dead_bot_keeps_its_view() {

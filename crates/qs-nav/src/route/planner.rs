@@ -3,7 +3,7 @@
 //! The search for the cheapest route to a place (NAV-4.21). Only the first move of a route is kept,
 //! because the player plans again after each move.
 //!
-//! Implements NAV-4.7, NAV-4.12, NAV-4.17, NAV-4.20, NAV-6.9, NAV-6.21 and NAV-6.23.
+//! Implements NAV-4.7, NAV-4.12, NAV-4.17, NAV-4.20, NAV-4.24, NAV-6.9, NAV-6.21 and NAV-6.23.
 
 pub(crate) mod visits;
 
@@ -43,6 +43,17 @@ const TRAP_COST: u32 = 60_000;
 pub(crate) struct Route {
     pub(crate) first: ReachabilityId,
     pub(crate) goal_place: Option<PlaceId>,
+    pub(crate) lead: Lead,
+}
+
+/// Whether a player learns something new where a route leads (NAV-6.31).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Lead {
+    /// It may, or the route leads to its goal.
+    #[default]
+    New,
+    /// It has seen what is there, and goes there because nothing new is left.
+    Seen,
 }
 
 impl Route {
@@ -71,6 +82,17 @@ impl Choice {
     /// [`Choice::Follow`] when there is a route, or else [`Choice::NoRoute`].
     pub(crate) fn of(route: Option<Route>) -> Self {
         route.map_or(Self::NoRoute, Self::Follow)
+    }
+
+    /// The same choice, of something that the player has seen already.
+    pub(crate) const fn to_seen(self) -> Self {
+        match self {
+            Self::Follow(route) => Self::Follow(Route {
+                lead: Lead::Seen,
+                ..route
+            }),
+            Self::Arrived | Self::NoRoute => self,
+        }
     }
 }
 
@@ -179,6 +201,7 @@ impl Planner {
         let to_nearest = Route {
             first: nearest.first?,
             goal_place: Some(end.place),
+            lead: Lead::New,
         };
         let Some(kept) = self.goals.place().filter(|&kept| kept != end.place) else {
             return Some(to_nearest);
@@ -195,6 +218,7 @@ impl Planner {
                 to_kept.first?
             },
             goal_place: Some(kept),
+            lead: Lead::New,
         })
     }
 
@@ -221,6 +245,7 @@ impl Planner {
     ///
     /// - It failed the player lately.
     /// - It goes on to an entity that is away and was never seen to come back.
+    /// - The player would wait in slime for a ride, and `risk` does not allow slime (NAV-4.24).
     /// - It goes into slime, into lava, into the way of what would kill the player, or where the
     ///   player knows no way back from, and `risk` does not allow that.
     fn is_usable(
@@ -233,10 +258,11 @@ impl Planner {
         let harms = (scene.harm(reach.from), scene.harm(reach.to));
         let into_lava = harms.1 == Harm::Kills && harms.0 != Harm::Kills;
         let into_slime = harms == (Harm::None, Harm::Hurts);
+        let waits_in_slime = reach.travel_type == TravelType::Elevator && harms.0 == Harm::Hurts;
         !self.avoided.is_avoided(id, scene.world.time())
             && scene.may_arrive(reach)
             && (risk == Risk::Lava || !(into_lava || self.goes_into_a_deadly_path(scene, reach)))
-            && (risk >= Risk::Slime || !into_slime)
+            && (risk >= Risk::Slime || !(into_slime || waits_in_slime))
             && (risk != Risk::Return || !self.is_one_way(reach.from, reach.to))
     }
 
@@ -316,6 +342,7 @@ impl Planner {
             Some(Route {
                 first,
                 goal_place: None,
+                lead: Lead::New,
             })
         };
         // The moves without lava have had their turn already.
@@ -350,8 +377,11 @@ impl Planner {
     }
 
     /// Whether only lava leads on from `place`, and the player knows no way back from there to
-    /// `here` (NAV-4.20).
+    /// `here` (NAV-4.20). To a player that is in lava every place is better than where it is.
     pub(crate) fn is_dead_end(&self, scene: &Scene<'_>, here: PlaceId, place: PlaceId) -> bool {
+        if scene.harm(here) == Harm::Kills {
+            return false;
+        }
         let mut found = BTreeSet::from([place]);
         let mut left = vec![place];
         let mut is_by_lava = false;

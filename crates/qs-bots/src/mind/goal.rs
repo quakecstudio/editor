@@ -196,7 +196,11 @@ impl Mind {
                 (!self.is_avoided(foe, view.time)).then_some(foe)
             }
             Purpose::Leave | Purpose::SeeAll => match self.goal {
-                Goal::Foe(n) => self.hunt.destination(n).map(|_| n),
+                Goal::Foe(n) => {
+                    let is_in_vain = self.fight.attacks_in_vain(view, n.index());
+                    let to = self.hunt.destination(n).filter(|_| !is_in_vain);
+                    to.map(|_| n)
+                }
                 Goal::Item(_) | Goal::Friend(_) | Goal::Explore | Goal::Wander(_) => None,
             },
         }

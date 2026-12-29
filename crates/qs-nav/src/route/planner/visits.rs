@@ -2,7 +2,7 @@
 
 //! The places round a player in the order of what it costs to come to them (NAV-4.21).
 //!
-//! Implements NAV-4.21.
+//! Implements NAV-4.21 and NAV-4.25.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap};
@@ -104,7 +104,11 @@ impl Visits<'_> {
             if self.done.contains(&reach.to) || !planner.is_usable(scene, id, reach, self.risk) {
                 continue;
             }
-            if scene.ends_inside(reach, &self.displaced) {
+            let end = Location {
+                place: reach.to,
+                point: reach.end,
+            };
+            if scene.ends_inside(end, &self.displaced) {
                 continue;
             }
             let goes_under = || is_soon_crushed(reach.start) || is_soon_crushed(reach.end);

@@ -407,6 +407,19 @@ impl KnownEntity {
         }
     }
 
+    /// Leaves out the point `from`, where the player ran at the entity and never came against it
+    /// (NAV-6.30). False when that was the last point. Then the player knows them all again, because
+    /// someone may have stood in its way.
+    pub(crate) fn drop_touch_point(&mut self, from: Vec3, areas: &Areas) -> bool {
+        self.touch_points.retain(|_, at| *at != from);
+        let has_more = !self.touch_points.is_empty();
+        if !has_more {
+            self.rests_checked = 0;
+            self.find_world_touch_points(areas);
+        }
+        has_more
+    }
+
     /// Finds the points on the world's floors from which the player uses the entity.
     pub(crate) fn find_world_touch_points(&mut self, areas: &Areas) {
         self.add_use_points(&Ground::new(areas, Vec::new()));

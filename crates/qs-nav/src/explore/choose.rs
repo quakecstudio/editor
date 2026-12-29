@@ -21,7 +21,7 @@
 //!
 //! A new kind of thing to go to is a new method of [`Search`], at its place in this list.
 //!
-//! Implements NAV-4.17, NAV-4.20, NAV-6.2, NAV-6.14, NAV-6.15, NAV-6.22, NAV-6.23 and NAV-6.26.
+//! Implements NAV-4.17, NAV-4.20, NAV-4.24, NAV-6.2, NAV-6.14, NAV-6.15, NAV-6.22, NAV-6.23 and NAV-6.26.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -127,6 +127,8 @@ impl Memory {
             .or_else(|| keeps_dry.nearest_unvisited())
             .or_else(|| search.goal_route())
             .or_else(|| search.priority_entity())
+            .or_else(|| search.on_through_liquid())
+            .or_else(|| keeps_dry.way_out_of_liquid())
             .or_else(|| search.way_out_of_liquid())
             .or_else(|| without_avoided.exploration_choice())
             .or_else(|| search.exploration_choice())
@@ -265,7 +267,7 @@ impl Search<'_, '_> {
         let choice = self
             .nearest_unknown()
             .or_else(|| self.nearest_unvisited())
-            .or_else(|| self.entity_to_retry());
+            .or_else(|| self.entity_to_retry().map(Choice::to_seen));
         if choice.is_some() {
             return choice;
         }
@@ -278,6 +280,7 @@ impl Search<'_, '_> {
         }
         self.unexplained_start_point()
             .or_else(|| self.unexplored_floor())
+            .map(Choice::to_seen)
     }
 
     /// 3. The nearest place that the player has not seen, or entity that it has not tried.
@@ -311,6 +314,7 @@ impl Search<'_, '_> {
                 && self.scene.entities.entity_of(place).is_none()
                 && !self.is_last_resort(place)
         })
+        .map(Choice::to_seen)
     }
 
     /// 5. An entity to try again. The one used least comes first, however near another is
@@ -384,6 +388,16 @@ impl Search<'_, '_> {
         !self.is_in_harm()
             || self.scene.harm(place) == Harm::None
             || self.planner.goals.place() == Some(place)
+    }
+
+    /// The way on to the place that the player went into the slime or the lava for (NAV-4.24). It may lead
+    /// by a lift that stands in there.
+    fn on_through_liquid(&self) -> Option<Choice> {
+        let place = self.planner.goals.place()?;
+        if !self.is_in_harm() || self.memory.seen.has_visited(place) {
+            return None;
+        }
+        self.route_to(|there| there == place)
     }
 
     /// The quickest way out of the slime or the lava that the player is in (NAV-4.24).

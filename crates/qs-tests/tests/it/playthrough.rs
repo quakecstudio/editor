@@ -144,7 +144,7 @@ void() stops = {{ objerror(\"nowhere\"); }};
 void() trigger_stops = {{ becomes_trigger(stops); }};
 void() kills_early = {{ if (time < 2) harms(other, 1000); }};
 void() trigger_early = {{ becomes_trigger(kills_early); }};
-void() robs_early = {{ if (time < 8) if (other.has_key) harms(other, 1000); }};
+void() robs_early = {{ if (time < 6) if (other.has_key) harms(other, 1000); }};
 void() trigger_robber = {{ becomes_trigger(robs_early); }};
 void() hisses = {{ harms(find(world, classname, \"player\"), 1000); self.nextthink = time + 0.1; }};
 void() still_grenade = {{
@@ -882,6 +882,25 @@ fn a_player_goes_back_to_a_foe_that_it_left() {
     let (found, _) = played(&map, MOST, 0);
     assert_eq!(found.ending, Ending::Left, "{found:?}");
     assert_eq!(found.traps, []);
+}
+
+// spec NAV-6.31, BOT-4.33: the same in a room with many blocks to stand on. The player goes back to the
+// foe before it goes up on each of them
+#[test]
+fn a_player_goes_back_to_a_foe_before_it_walks_over_the_level() {
+    let game = GAME.replace("if (time > 150)", "if (time > 15)");
+    assert_ne!(game, GAME);
+    let mut map = shut_room();
+    for x in [-420.0, -350.0, -280.0, -210.0, -140.0, -70.0] {
+        for y in [-120.0, -60.0, 0.0, 60.0] {
+            let block = cuboid([x, y, 0.0], [x + 34.0, y + 30.0, 16.0], "rock");
+            put_in_world(&mut map, block);
+        }
+    }
+    put_at(&mut map, b"monster_shy", b"-470 90 24");
+    let (found, _) = played_in(&game, &map, MOST, 0);
+    assert_eq!(found.ending, Ending::Left, "{found:?}");
+    assert!(found.seconds < 30.0, "{}", found.seconds);
 }
 
 // spec BOT-12.6: a game that asks for its level again, as id's does in single player when the player

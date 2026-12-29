@@ -109,6 +109,13 @@ impl Navigator {
         }
     }
 
+    /// Whether nothing new is left that the player knows a way to, so that it goes to what it has seen
+    /// already (NAV-6.31).
+    #[must_use]
+    pub fn only_goes_to_seen(&self) -> bool {
+        self.journey.only_goes_to_seen()
+    }
+
     /// Has the player try again what did nothing before, as if it had just found out that something
     /// works (NAV-6.5).
     pub const fn retry_failed(&mut self) {
@@ -353,7 +360,8 @@ impl Navigator {
         let now = level.world.time();
         let is_hemmed_in = !me.is_swimming && self.memory.retries.is_confined(&points, now);
         if let Some(command) = self.journey.cross_lava(level, me) {
-            // It may die there, and is not to come back here soon after that.
+            // It may die there, and is not to come back here soon after that
+            // (NAV-6.29).
             if level.scene(self.journey.entities()).harm(here.place) != Harm::Kills {
                 self.note_trapped(level, here);
             }

@@ -253,6 +253,15 @@ impl Mind {
         let walk = match step {
             Step::Move(walk) => {
                 self.hunt.stop_turning();
+                // Before it goes to what it has seen already, it goes back for the foes that it left
+                // alive (BOT-4.33).
+                if self.purpose != Purpose::Play
+                    && self.has_just_chosen(view)
+                    && to == self.purpose.default_destination()
+                    && navigator.only_goes_to_seen()
+                {
+                    self.hunt_foe(view, weapons, navigator, level);
+                }
                 walk
             }
             Step::Arrived | Step::NoRoute if has_hunt => view.stand_still(),
@@ -298,8 +307,13 @@ impl Mind {
         None
     }
 
-    /// With no way on, makes a foe that the bot left alive its goal: the one it can come to soonest. A
-    /// bot with nothing to shoot with fetches something first (BOT-4.32).
+    /// Whether the bot has chosen its goal in this frame.
+    fn has_just_chosen(&self, view: &View<'_>) -> bool {
+        self.chosen_at >= view.time
+    }
+
+    /// Makes a foe that the bot left alive its goal: the one it can come to soonest. A bot with nothing
+    /// to shoot with fetches something first (BOT-4.32).
     /// With none, but one killed since the last time, has `navigator` try again what failed, as a door
     /// may have opened (BOT-4.30). `false` when there is neither.
     fn hunt_foe(
@@ -309,7 +323,8 @@ impl Mind {
         navigator: &mut Navigator,
         level: Level<'_>,
     ) -> bool {
-        let foes = self.hunt.living_foes();
+        let mut foes = self.hunt.living_foes();
+        foes.retain(|foe| !self.fight.attacks_in_vain(view, foe.edict.index()));
         self.is_goal_done = false;
         let mut routes = Routes::Known(level, navigator);
         if !foes.is_empty() && self.fetch_item(view, weapons, &mut routes) {

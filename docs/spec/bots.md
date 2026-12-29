@@ -367,6 +367,15 @@ opens them.
   such an item, or a way to one, it goes back to the foe with what it has. While it knows a way on, it
   goes on without ammunition. The door out of id's `e1m3` is at the top of a lift, and a bot that had
   shot all that it had there went down again for shells.
+- **BOT-4.33** A bot goes back to foes, as in BOT-4.30 and BOT-4.32, also when it still knows a way on but
+  nothing new is left there (NAV-6.31). It does so before it walks over the floors that it has only seen.
+  The way out of id's `e4m7` opens once two vores are dead, and a bot that first walked over the whole
+  of that level had no time left for them.
+
+  It does not go back to a foe that it attacked in vain with the weapon in hand, and leaves it off when it
+  has. It has attacked in vain when it did so for four seconds, as in BOT-6.8, and the foe's health has
+  not changed. With a blade only the time counts in which the foe is within 96 units of it: the reach of
+  64 (BOT-6.4) and half the width of a large foe. An axe does not kill id's zombie, and `e4m7` has several.
 
 ## BOT-5 Aim
 

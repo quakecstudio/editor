@@ -26,7 +26,7 @@ use crate::route::Step;
 use crate::route::floor_run::FloorRun;
 use crate::route::goals::Pursuit;
 use crate::route::known_reachabilities::ReachabilityId;
-use crate::route::planner::{Choice, Planner, Risk};
+use crate::route::planner::{Choice, Lead, Planner, Risk};
 use crate::route::platform::{Platform, RideDecision};
 use crate::route::recent::RecentTravels;
 
@@ -76,6 +76,8 @@ pub(crate) enum ExitPolicy {
 #[derive(Clone)]
 pub struct Journey {
     pub(crate) planner: Planner,
+    /// What the player went to when it last chose.
+    lead: Lead,
     recent: RecentTravels,
     current: Option<CurrentTravel>,
     next: Option<NextTravel>,
@@ -101,6 +103,7 @@ impl Journey {
     pub fn new(reachabilities: Arc<[Reachability]>) -> Self {
         Self {
             planner: Planner::new(reachabilities),
+            lead: Lead::New,
             recent: RecentTravels::default(),
             current: None,
             next: None,
@@ -118,6 +121,7 @@ impl Journey {
     /// Notes that the player has died and will be somewhere else. It forgets what it was doing.
     pub(crate) fn note_death(&mut self) {
         self.planner.goals.note_death();
+        self.lead = Lead::New;
         self.current = None;
         self.recent.last = None;
         self.next = None;
@@ -125,6 +129,11 @@ impl Journey {
         self.platform.note_left();
         self.air_steering = AirSteering::NEW;
         self.floor_run = FloorRun::default();
+    }
+
+    /// Whether the player goes to what it has seen already, as nothing new is left.
+    pub(crate) fn only_goes_to_seen(&self) -> bool {
+        self.lead == Lead::Seen
     }
 
     /// Drops the move that the player is making. It has not failed (NAV-4.15).
@@ -420,6 +429,7 @@ impl Journey {
                     self.failed_recoveries = 0;
                     let now = level.world.time();
                     if self.planner.goals.pursue(route.goal_place, now) == Pursuit::Continue {
+                        self.lead = route.lead;
                         break route;
                     }
                     // The player has gone for that goal for too long. It leaves the goal alone now,

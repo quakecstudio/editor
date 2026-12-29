@@ -44,9 +44,15 @@ const NO_ERROR: [f32; 2] = [0.0, 0.0];
 /// `INV_HP_BOOST` 2 (`impulse.hc`, BOT-10.5).
 const IMPULSE_FLASK: u8 = 101;
 
+/// How near a foe is, from the middle of one to that of the other, that a blade in hand strikes: its
+/// reach of 64 (BOT-6.4) and half the width of a large foe.
+const MELEE_REACH: f32 = 96.0;
+
 /// How a bot that stays to shoot at a foe gets on (BOT-6.8).
 #[derive(Clone, Copy, Debug)]
 struct Stay {
+    /// The weapon in hand, by its bit of `weapon`.
+    weapon: f32,
     /// The foe's health when the bot last looked.
     health: f32,
     /// How long the bot has stayed since that changed, in seconds.
@@ -108,20 +114,34 @@ impl Fight {
         else {
             return false;
         };
+        self.note_attack(view, foe);
+        !self.attacks_in_vain(view, foe.number)
+    }
+
+    /// Notes that the bot has attacked `foe` for a frame more.
+    fn note_attack(&mut self, view: &View<'_>, foe: &Body) {
         let new = Stay {
+            weapon: view.me.weapon,
             health: foe.health,
             in_vain: 0.0,
         };
         let stay = self.stays.entry(foe.number).or_insert(new);
         #[expect(
             clippy::float_cmp,
-            reason = "spec BOT-6.8: any change of the health counts"
+            reason = "spec BOT-6.8: any change of the health counts, and of the weapon (BOT-4.33)"
         )]
-        if stay.health != foe.health {
+        if stay.health != foe.health || stay.weapon != new.weapon {
             *stay = new;
         }
         stay.in_vain += view.frametime;
-        stay.in_vain <= MOST_IN_VAIN
+    }
+
+    /// Whether the bot has attacked `foe` with the weapon in hand and done nothing to it (BOT-6.8,
+    /// BOT-4.33).
+    #[expect(clippy::float_cmp, reason = "the bits of `weapon` are whole numbers")]
+    pub(crate) fn attacks_in_vain(&self, view: &View<'_>, foe: usize) -> bool {
+        let stay = self.stays.get(&foe);
+        stay.is_some_and(|stay| stay.weapon == view.me.weapon && stay.in_vain > MOST_IN_VAIN)
     }
 
     /// Forgets the foes that it has stayed to shoot at, as each is alive again or another one.
@@ -306,6 +326,12 @@ impl Fight {
         };
         let wanted = weapons.against_foes(view.me, self.reserve);
         self.press_buttons(view, weapons, wanted, aim, &mut cmd);
+        if cmd.buttons & ATTACK != 0
+            && let Some(foe) = self.melee_foe(view, weapons)
+            && distance(view.me.origin, foe.origin) <= MELEE_REACH
+        {
+            self.note_attack(view, foe);
+        }
         cmd
     }
 }

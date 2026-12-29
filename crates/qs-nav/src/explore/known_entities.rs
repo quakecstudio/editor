@@ -3,7 +3,7 @@
 //! The entities that a player has seen and may use, and the items that it carries (NAV-6.3 to
 //! NAV-6.5, NAV-6.14).
 //!
-//! Implements NAV-6.3, NAV-6.5 and NAV-6.14.
+//! Implements NAV-6.3, NAV-6.5, NAV-6.14, NAV-6.27 and NAV-6.28.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,6 +23,9 @@ use crate::reachability::Reachability;
 
 /// The player's box is inside an entity's box when its origin is within this distance to the side.
 const TOUCH_DISTANCE: f32 = 15.0;
+/// Half a player's width. An entity that stops a player is no further than this from its origin to the
+/// side.
+const HALF_WIDTH: f32 = 16.0;
 /// How far under an entity's box the origin of a player may be that strikes the entity from beside
 /// it. `W_FireAxe` reaches 64 units from 16 over the origin, and some of that goes to the side.
 const MELEE_DEPTH: f32 = 60.0;
@@ -93,6 +96,12 @@ impl KnownEntities {
     pub(crate) fn is_touched(&self, edict: EdictNumber, me: &Player) -> bool {
         let entity = self.by_edict.get(&edict);
         entity.is_some_and(|entity| entity.is_within_reach(me.position, TOUCH_DISTANCE))
+    }
+
+    /// Whether the entity `edict` may be what stops the player where it is.
+    pub(crate) fn is_against(&self, edict: EdictNumber, me: &Player) -> bool {
+        let entity = self.by_edict.get(&edict);
+        entity.is_some_and(|entity| entity.is_within_reach(me.position, HALF_WIDTH))
     }
 
     /// Notes that the player sets out to use the entity `edict`.
@@ -241,7 +250,7 @@ impl KnownEntities {
         {
             entity.has_moved = has_moved(entity);
             // The player first saw the entity away from its first rest, and the entity is back there.
-            // So the player must see it there before it knows where to use it from.
+            // So the player must see it there before it knows where to use it from (NAV-6.28).
             let is_known_elsewhere = !entity.has_moved
                 && (body.abs.mins() - entity.bounds.mins()).length() > MOVED_DISTANCE;
             if what != Action::Shoot {
