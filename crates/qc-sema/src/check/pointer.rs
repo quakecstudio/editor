@@ -148,7 +148,7 @@ impl Checker<'_> {
     /// FTEF-29.5: a postfix's step of a pointer: for a narrow type (`aux_type->bits`) the step
     /// in bytes added by `OP_ADD_I`, first, for a value read (`QCC_RefToDef`), under
     /// `undefwordsize` the fatal error "not allowed to make assumptions about pointer sizes.
-    /// sorry."; else the step in words, `inc * aux_type->size` (a word for `void`), added by
+    /// sorry."; else the step in words, `inc *= ref->cast->aux_type->size` (a word for `void`), added by
     /// `OP_ADD_PIW`. The value keeps the pointer's type.
     pub(super) fn pointer_step(
         &mut self,
@@ -292,7 +292,7 @@ impl Checker<'_> {
         )
     }
 
-    /// `QCC_MakeIntConst(-aux_type->size)`: the size is unsigned, so its negation is
+    /// `QCC_MakeIntConst(-var_c.cast->aux_type->size)`: the size is unsigned, so its negation is
     /// `2^32 - size`, which "will be truncated" to `-size`.
     pub(super) fn negated_size(&mut self, words: Option<i32>, span: Span) -> Value {
         let Some(words) = words else {

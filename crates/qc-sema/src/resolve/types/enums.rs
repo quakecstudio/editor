@@ -6,8 +6,10 @@
 
 //! Enums and their values (FTE-15, FTEF-8, FTEF-19.10, FTEF-19.36).
 
-use qc_diag::Code;
+use crate::resolve::resolver::Resolver;
+use std::collections::HashMap;
 
+use qc_diag::Code;
 use qc_progs::Op;
 
 use crate::cast::{ConstType, Kind, Source, Supply};
@@ -16,9 +18,40 @@ use crate::check::fold::{Folded, fold};
 use crate::lower::{
     EnumItem, GmqccAttribute, GmqccEnum, LiteralValue, RawDecl, RawValue, ValueKind,
 };
-use crate::resolve::{EnumCursor, Resolver};
-use crate::symbol::{DefKind, Definition, FileId, Location};
+use crate::symbol::{DefId, DefKind, Definition, FileId, Location};
 use crate::ty::{SimpleType, Type};
+
+/// The enums defined so far, and the one being read.
+#[derive(Debug, Default)]
+pub(in crate::resolve) struct Enums {
+    /// The named enums' types by their names, each its base type (FTEF-19.10, FTEF-8.6).
+    pub(in crate::resolve) types: HashMap<String, Type>,
+    /// The base type of each `enum class`, whose values are of its own type (FTEF-19.10).
+    pub(in crate::resolve) strict: HashMap<String, Type>,
+    /// The value of each name of a named enum, by the enum's name and the name's (FTEF-19.36).
+    pub(in crate::resolve) values: HashMap<(String, String), f64>,
+    /// Whether the enum being declared names a type already, so `QCC_PR_ParseEnum` reads its
+    /// name as the base type and keeps no names under it (FTEF-19.10).
+    pub(in crate::resolve) redeclared: bool,
+    /// The value the next name of the enum being read gets when it is given none
+    /// (FTEF-19.10).
+    pub(in crate::resolve) next: EnumCursor,
+    /// The value of each item of an enum of an integer base, the constant `QCC_MakeIntConst`
+    /// and its kin make of it (FTEF-19.52).
+    pub(in crate::resolve) integer_items: HashMap<DefId, Constant>,
+}
+
+/// Where the count of the enum being read is (FTEF-19.10).
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::resolve) enum EnumCursor {
+    /// At its first name: 0, or 1 for `enumflags`.
+    #[default]
+    Start,
+    /// At this value.
+    Known(f64),
+    /// After a value the model does not compute.
+    Unknown,
+}
 
 impl<'a> Resolver<'a> {
     /// Whether the base of the enum whose first name is `item` is refused, reported at its
@@ -28,13 +61,13 @@ impl<'a> Resolver<'a> {
         // FTEF-19.85: a name already a type is read as the legacy base (`QCC_PR_ParseType(false,
         // true, false)`, FTEF-19.10), so a `:` after it is where `QCC_PR_Expect("{")` fails. An
         // enum with no name has no such word; the flag is the last named enum's.
-        if self.enum_redeclared && item.enum_name.is_some() && item.colon.is_some() {
+        if self.enums.redeclared && item.enum_name.is_some() && item.colon.is_some() {
             self.report(Code::E0204, location, "expected {, found :".to_owned());
             return true;
         }
         // FTEF-19.85: `QCC_PR_ParseEnum` reads the base before it makes the enum's type, so a
         // base that names the enum is no type yet.
-        if !self.enum_redeclared
+        if !self.enums.redeclared
             && let Some(name) = &item.enum_name
             && self.mentions(&item.base, name)
         {
@@ -74,12 +107,12 @@ impl<'a> Resolver<'a> {
         let base = self.resolved(&item.base);
         // FTEF-19.44: a base that is a class, a struct or a union, as the legacy form reads a
         // class's name, is no number: "values for enums of this type must be initialised".
-        let class_base = self.enum_redeclared
+        let class_base = self.enums.redeclared
             && item.enum_name.as_ref().is_some_and(|n| {
-                self.has_name_key(&self.class_names, n)
-                    || self.struct_defs.contains_key(&self.type_key(n))
+                self.has_name_key(&self.classes.names, n)
+                    || self.types.struct_defs.contains_key(&self.type_key(n))
             })
-            || matches!(&base, Type::Named(n) if self.has_name_key(&self.class_names, n))
+            || matches!(&base, Type::Named(n) if self.has_name_key(&self.classes.names, n))
             || self.is_struct_type(&base);
         if class_base {
             self.report(
@@ -91,9 +124,9 @@ impl<'a> Resolver<'a> {
         }
         let numeric = base.fteqcc_kind().is_numeric();
         if item.first {
-            self.enum_next = EnumCursor::Start;
+            self.enums.next = EnumCursor::Start;
         }
-        let next = match self.enum_next {
+        let next = match self.enums.next {
             EnumCursor::Start => Some(if item.flags { 1.0 } else { 0.0 }),
             EnumCursor::Known(next) => Some(next),
             EnumCursor::Unknown => None,
@@ -120,7 +153,7 @@ impl<'a> Resolver<'a> {
         }
         // FTEF-19.36: a name an enum gave again with another value is "NAME::ITEM already
         // declared".
-        if let (Some(enum_name), Some(v), false) = (&item.enum_name, value, self.enum_redeclared) {
+        if let (Some(enum_name), Some(v), false) = (&item.enum_name, value, self.enums.redeclared) {
             // FTEF-19.33: the enum is found in any case under `-Fcaseinsens`; the name is
             // compared exactly (`strcmp (acc->fieldname, name)`), so `A` and `a` are two.
             let key = (self.type_key(enum_name), decl.name.clone());
@@ -128,15 +161,15 @@ impl<'a> Resolver<'a> {
                 clippy::float_cmp,
                 reason = "spec FTEF-19.36: FTEQCC compares the constants' values exactly"
             )]
-            let differs = self.enum_values.get(&key).is_some_and(|old| *old != v);
+            let differs = self.enums.values.get(&key).is_some_and(|old| *old != v);
             if differs {
                 let message = format!("{enum_name}::{} already declared", decl.name);
                 self.report(Code::E0251, location, message);
             }
-            self.enum_values.entry(key).or_insert(v);
+            self.enums.values.entry(key).or_insert(v);
         }
         // A value the model does not compute leaves every later implicit one unknown.
-        self.enum_next = value.map_or(EnumCursor::Unknown, |v| {
+        self.enums.next = value.map_or(EnumCursor::Unknown, |v| {
             if item.flags {
                 // FTEF-19.10: `next_i <<= 1;` then `if (!next_i) next_f = next_i = 1;`, where
                 // `next_i` holds the value's integer part.
@@ -166,6 +199,7 @@ impl<'a> Resolver<'a> {
             });
         // The same declaration read by the other pass is one definition for navigation.
         if self
+            .defs
             .globals
             .get(&decl.name)
             .into_iter()
@@ -183,10 +217,10 @@ impl<'a> Resolver<'a> {
         if let Type::Named(strict) = &decl.ty
             && decl.ty != base
             // The same base for every name of the enum, so the chain is walked once.
-            && self.strict_enums.get(strict.as_ref()) != Some(&base)
+            && self.enums.strict.get(strict.as_ref()) != Some(&base)
             && !self.base_reaches(&base, strict)
         {
-            self.strict_enums.insert(strict.to_string(), base.clone());
+            self.enums.strict.insert(strict.to_string(), base.clone());
         }
         let id = self.push_def(Definition {
             name: decl.name.clone(),
@@ -198,7 +232,7 @@ impl<'a> Resolver<'a> {
             member_of: None,
             generated: false,
         });
-        if let Some(newer) = self.globals.get_mut(&decl.name)
+        if let Some(newer) = self.defs.globals.get_mut(&decl.name)
             && let Some(last) = newer.pop()
         {
             newer.insert(0, last);
@@ -207,10 +241,10 @@ impl<'a> Resolver<'a> {
             facts.constant = true;
         }
         if let Some(literal) = literal {
-            self.literals.insert(id, literal);
+            self.defs.literals.insert(id, literal);
         }
         if let Some(constant) = value.and_then(|v| integer_item(base.fteqcc_kind(), v)) {
-            self.integer_items.insert(id, constant);
+            self.enums.integer_items.insert(id, constant);
         }
     }
 
@@ -242,12 +276,12 @@ impl<'a> Resolver<'a> {
             } else {
                 0.0
             };
-            self.enum_next = EnumCursor::Known(start);
+            self.enums.next = EnumCursor::Known(start);
         }
         // GMQ-31.3: `parser_find_field`, then `parser_find_global`, finds no earlier name.
         if let Some(old) = self.lookup_global(&decl.name) {
             let place = self.index.def(old).and_then(|d| {
-                let place = self.places.get(&d.location.file)?;
+                let place = self.inputs.places.get(&d.location.file)?;
                 Some(format!(
                     "{}:{}",
                     place.name,
@@ -262,7 +296,7 @@ impl<'a> Resolver<'a> {
             self.report(Code::E0251, location, message);
         }
         // GMQ-31.1: `var->m_constval.vfloat = (flag) ? (num *= 2) : (num ++);`.
-        let count = match self.enum_next {
+        let count = match self.enums.next {
             EnumCursor::Known(count) => count,
             EnumCursor::Start | EnumCursor::Unknown => 0.0,
         };
@@ -289,7 +323,7 @@ impl<'a> Resolver<'a> {
         if let Some(facts) = self.fact_mut(id) {
             facts.constant = true;
         }
-        self.literals.insert(id, float_literal(implicit));
+        self.defs.literals.insert(id, float_literal(implicit));
         // `parser_addglobal` before `parse_expression_leave`: the value may name the item.
         self.resolve_uses(file, None, &decl.uses);
         let written = item.value.as_ref().map(|value| {
@@ -307,7 +341,7 @@ impl<'a> Resolver<'a> {
         });
         let value = written.flatten().unwrap_or(implicit);
         // `num = (var->m_constval.vfloat = asvalue->m_constval.vfloat) + 1;`
-        self.enum_next = EnumCursor::Known(if written.is_some() { value + 1.0 } else { next });
+        self.enums.next = EnumCursor::Known(if written.is_some() { value + 1.0 } else { next });
         // GMQ-31.2: `values[i]->m_constval.vfloat = values.size() - i - 1;`.
         let value = if gmqcc.attribute == GmqccAttribute::Reverse {
             let after = gmqcc.count.saturating_sub(gmqcc.position).saturating_sub(1);
@@ -315,7 +349,7 @@ impl<'a> Resolver<'a> {
         } else {
             value
         };
-        self.literals.insert(id, float_literal(value));
+        self.defs.literals.insert(id, float_literal(value));
     }
 
     /// FTEF-19.10: an `enumflags` value that is no whole number, or has more than one bit set,
@@ -390,7 +424,7 @@ impl<'a> Resolver<'a> {
                 if matches!(supply, Supply::Explicit | Supply::Mismatch) {
                     return None;
                 }
-                let constant = self.facts.get(def.index()).is_some_and(|f| f.constant)
+                let constant = self.defs.facts.get(def.index()).is_some_and(|f| f.constant)
                     && self.index.def(def).is_some_and(|d| d.initialized);
                 if !constant {
                     self.report(
@@ -403,7 +437,7 @@ impl<'a> Resolver<'a> {
                 if supply == Supply::Lax {
                     return next;
                 }
-                match self.literals.get(&def) {
+                match self.defs.literals.get(&def) {
                     Some(LiteralValue::Float(bits)) => Some(f64::from(f32::from_bits(*bits))),
                     Some(_) | None => None,
                 }

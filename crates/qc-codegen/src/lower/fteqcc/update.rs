@@ -23,6 +23,15 @@ use super::{Fteqcc, ValueUse};
 use crate::Internal;
 use crate::ir::{BodyStatement, Name};
 
+/// What an update does with the value its target had.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OldValue {
+    /// Read where it is: the update's own value is the new one.
+    InPlace,
+    /// Copied to a temporary first: a postfix step whose value is read gives it (FTEF-29.13).
+    Copied,
+}
+
 /// What an update stores its value to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Updated {
@@ -125,8 +134,12 @@ impl Fteqcc<'_, '_> {
         {
             return Ok(value);
         }
-        let copied = used == ValueUse::Read && postfix;
-        let (place, current) = self.read_updated(target, (place, mark), copied, gap)?;
+        let old = if used == ValueUse::Read && postfix {
+            OldValue::Copied
+        } else {
+            OldValue::InPlace
+        };
+        let (place, current) = self.read_updated(target, (place, mark), old, gap)?;
         let operand = match first {
             Some((operand, constant)) => (self.renamed(operand, operand_mark), constant),
             None => self.update_operand(node, value, (by, scale), gap)?,
@@ -255,13 +268,13 @@ impl Fteqcc<'_, '_> {
     }
 
     /// Reads `place`, which `target` is, before the update: the place as it is stored to, and
-    /// its value, in a temporary of its own when `copied`. `mark` is how many copies out of
+    /// its value, kept as `old` says. `mark` is how many copies out of
     /// `RETURN` there were when the place was read.
     fn read_updated(
         &mut self,
         target: &Node,
         (place, mark): (Updated, usize),
-        copied: bool,
+        old: OldValue,
         gap: Gap,
     ) -> Lowered<(Updated, Val)> {
         let etype = target.typed.etype.ok_or(gap)?;
@@ -283,7 +296,7 @@ impl Fteqcc<'_, '_> {
             // temporary first, by the store of its type (`QCC_StoreToSRef(tmp, ret, ...)`), and
             // adds to the copy; FTEF-27.9: an `OP_STORE_I` or `OP_STORE_P` the target lacks by
             // the store it is written as.
-            Updated::Place(place) if copied => {
+            Updated::Place(place) if old == OldValue::Copied => {
                 let store = match etype {
                     Etype::Pointer => Some(Op::StoreP),
                     etype => definition_store(etype),
@@ -310,7 +323,7 @@ impl Fteqcc<'_, '_> {
                 let at = self.renamed(at, mark);
                 let read =
                     self.getter_call(target, Name::ArrayGet(def), (at, of), IndexRead::Twice);
-                let read = if copied {
+                let read = if old == OldValue::Copied {
                     let copy = Name::Made(self.next());
                     self.push(BodyStatement {
                         a: Some(read),
@@ -524,7 +537,7 @@ impl Fteqcc<'_, '_> {
     }
 
     /// FTEF-29.5: the step of a pointer `target`, the opcode adding it and the units of one,
-    /// `inc * aux_type->size`: a narrow type's bytes by `OP_ADD_I`, else words by `OP_ADD_PIW`,
+    /// `inc *= ref->cast->aux_type->size`: a narrow type's bytes by `OP_ADD_I`, else words by `OP_ADD_PIW`,
     /// one for `void`; `None` for a pointee of no size the lowering knows.
     fn pointer_step(&self, target: &Node) -> Option<(Op, i32)> {
         let Some(Type::Pointer(pointee)) = target.typed.ty.as_ref() else {

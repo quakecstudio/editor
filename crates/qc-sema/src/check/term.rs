@@ -202,7 +202,7 @@ impl Checker<'_> {
         let (op, by) = match etype {
             Etype::Integer => (Op::AddI, constant(Constant::int(step))),
             Etype::Uint => (Op::AddU, constant(Constant::int(step))),
-            // `QCC_MakeIntConst(preinc * aux_type->size)`, the size unsigned, so `--p` is "will
+            // `QCC_MakeIntConst(preinc * e.cast->aux_type->size)`, the size unsigned, so `--p` is "will
             // be truncated" as a subtraction's (FTEF-27.10).
             Etype::Pointer => {
                 let words = match self.pointee(&ty) {

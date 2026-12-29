@@ -6,21 +6,55 @@
 
 //! Structs and unions: their definitions, redeclaration and members (FTEF-6).
 
-use crate::check::SizeReader;
-use crate::resolve::Init;
-use crate::resolve::body::SizeRead;
-use qc_diag::Code;
+use crate::resolve::resolver::Resolver;
+use std::rc::Rc;
 
-use crate::check::StructMemberFacts;
+use qc_diag::{Code, Span};
+
+use crate::check::{SizeReader, StructMemberFacts};
 use crate::lower::{ArrayDim, IntConst, MemberBase, RawStruct, StructMember, StructOrigin};
-use crate::resolve::{
-    ComparedMember, DeclFacts, ExpandedField, FieldExpansion, MAX_CLASS_DEPTH, Resolver, Scope,
-    ScopedFacts, StructDef, StructMatch,
-};
+use crate::resolve::ExpandedField;
+use crate::resolve::FieldExpansion;
+use crate::resolve::MAX_CLASS_DEPTH;
+use crate::resolve::body::{ScopedFacts, SizeRead};
+use crate::resolve::global::{DeclFacts, Init};
+use crate::resolve::scope::Scope;
 use crate::symbol::{DefKind, FileId, Location};
 use crate::ty::{SimpleType, Type};
-use qc_diag::Span;
-use std::rc::Rc;
+
+/// A struct member as `typecmp_strict` compares it on redeclaration (FTEF-6.37): its name,
+/// type, array suffixes and bitfield width.
+pub(in crate::resolve) type ComparedMember = (String, Type, Vec<String>, Option<Option<u32>>);
+
+/// What `QCC_PR_FindStructMember` finds for a member access on a struct value (FTEF-6.42).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::resolve) enum StructMatch {
+    /// The access is made on no struct value the model knows.
+    NotStruct,
+    /// One member, in the struct or a parent.
+    One,
+    /// More than one member of the named struct matches.
+    Several(String),
+    /// No member of the named struct or its parents.
+    None(String),
+}
+
+/// A struct or union `QCC_PR_ParseStruct` made (FTEF-6.37).
+#[derive(Clone, Debug)]
+pub(in crate::resolve) struct StructDef {
+    /// The tag as the body wrote it, which `typecmp_strict` compares with `STRCMP` (FTEF-6.37).
+    pub(in crate::resolve) name: String,
+    /// The own members of its body.
+    pub(in crate::resolve) members: Vec<StructMember>,
+    /// The parent's name, as the type table keys it.
+    pub(in crate::resolve) parent: Option<String>,
+    /// Whether a body defined it, else a tag named it.
+    pub(in crate::resolve) defined: bool,
+    /// Whether it is a union (FTEF-6.7).
+    pub(in crate::resolve) union: bool,
+    /// Whether a body wrote it or it is an array type, whose one member is unnamed (FTEF-5.2).
+    pub(in crate::resolve) origin: StructOrigin,
+}
 
 /// Where `QCC_PR_ExpandUnionToFields` declares its fields: `pr_scope`, the function it is in,
 /// if any (FTEF-6.40).
@@ -60,7 +94,7 @@ impl<'a> Resolver<'a> {
                 self.declare_struct(file, first);
                 continue;
             };
-            let saved = self.struct_defs.clone();
+            let saved = self.types.struct_defs.clone();
             let mut open = vec![(block_end, saved.clone())];
             let mut kept = Vec::new();
             self.declare_struct(file, first);
@@ -75,21 +109,21 @@ impl<'a> Resolver<'a> {
                     && *closed <= st.at
                 {
                     if let Some((_, before)) = open.pop() {
-                        self.struct_defs = before;
-                        self.struct_defs.extend(kept.iter().cloned());
+                        self.types.struct_defs = before;
+                        self.types.struct_defs.extend(kept.iter().cloned());
                     }
                 }
                 if open
                     .last()
                     .is_none_or(|(innermost, _)| *innermost != block_end)
                 {
-                    open.push((block_end, self.struct_defs.clone()));
+                    open.push((block_end, self.types.struct_defs.clone()));
                 }
                 self.declare_struct(file, st);
                 self.keep_block_struct(st, &mut kept);
             }
-            self.struct_defs = saved;
-            self.struct_defs.extend(kept);
+            self.types.struct_defs = saved;
+            self.types.struct_defs.extend(kept);
         }
     }
 
@@ -107,12 +141,17 @@ impl<'a> Resolver<'a> {
             None if st.body && st.scope.block_end().is_some() => (st.tag.clone(), st.tag.clone()),
             None => return,
         };
-        let Some(def) = self.struct_defs.get(&self.type_key(&declared)).cloned() else {
+        let Some(def) = self
+            .types
+            .struct_defs
+            .get(&self.type_key(&declared))
+            .cloned()
+        else {
             return;
         };
         let key = self.type_key(&own);
-        self.struct_defs.insert(key.clone(), def.clone());
-        self.type_names.insert(own);
+        self.types.struct_defs.insert(key.clone(), def.clone());
+        self.types.names.insert(own);
         kept.push((key, def));
     }
 
@@ -120,20 +159,23 @@ impl<'a> Resolver<'a> {
     /// once, the first time a declaration needs it, its size folded (FTEF-6.36).
     fn declare_array_type(&mut self, file: FileId, st: &RawStruct) {
         if let Some(name) = &st.name {
-            self.type_names.insert(name.clone());
+            self.types.names.insert(name.clone());
             let key = self.type_key(name);
-            if self.struct_defs.contains_key(&key) {
+            if self.types.struct_defs.contains_key(&key) {
                 return;
             }
             let members = self.fold_member_sizes(file, &st.members);
-            self.struct_defs.entry(key).or_insert_with(|| StructDef {
-                name: name.clone(),
-                members,
-                parent: None,
-                defined: true,
-                union: true,
-                origin: StructOrigin::ArrayType,
-            });
+            self.types
+                .struct_defs
+                .entry(key)
+                .or_insert_with(|| StructDef {
+                    name: name.clone(),
+                    members,
+                    parent: None,
+                    defined: true,
+                    union: true,
+                    origin: StructOrigin::ArrayType,
+                });
         }
     }
 
@@ -168,9 +210,9 @@ impl<'a> Resolver<'a> {
             let key = self.type_key(parent);
             // The struct's own name is no type yet (`newt = QCC_TypeForName(tname)` comes after
             // the parent): `struct S : S` is "not yet defined".
-            let is_struct = self.struct_defs.contains_key(&key)
+            let is_struct = self.types.struct_defs.contains_key(&key)
                 || (st.scope.block_end().is_some()
-                    && self.type_names.contains(parent.as_str())
+                    && self.types.names.contains(parent.as_str())
                     && !self.other_sized_type_named(parent));
             let own = st.name.as_deref().is_some_and(|n| self.type_key(n) == key);
             let known = is_struct
@@ -202,7 +244,10 @@ impl<'a> Resolver<'a> {
         let key = name
             .map(|n| self.type_key(n))
             .or_else(|| st.body.then(|| self.type_key(&st.tag)));
-        let known = key.as_ref().and_then(|k| self.struct_defs.get(k)).cloned();
+        let known = key
+            .as_ref()
+            .and_then(|k| self.types.struct_defs.get(k))
+            .cloned();
         let sized = name.is_some_and(|n| self.sized_type_named(n));
         if let Some(def) = &known
             && (def.defined || def.parent.is_some())
@@ -218,7 +263,7 @@ impl<'a> Resolver<'a> {
         }
         if !st.body {
             if let (Some(key), None) = (&key, &known) {
-                self.struct_defs.insert(
+                self.types.struct_defs.insert(
                     key.clone(),
                     StructDef {
                         name: name.unwrap_or_default().to_owned(),
@@ -240,13 +285,12 @@ impl<'a> Resolver<'a> {
                 let global = format!("{owner}::{}", member.name);
                 let at = self.at(file, member.span);
                 let kind = member.ty.top_level_kind();
-                self.declare_global(
-                    &global,
-                    &member.ty,
-                    kind,
-                    at,
-                    Init::of(member.initialized, None),
-                );
+                let init = if member.initialized {
+                    Init::Opaque
+                } else {
+                    Init::Uninitialized
+                };
+                self.declare_global(&global, &member.ty, kind, at, init);
             }
         }
         // `oldparm = QCC_PR_FindStructMember(newt, parmname, &ofs, &bitofs)`: a member the
@@ -301,7 +345,7 @@ impl<'a> Resolver<'a> {
             return;
         }
         if let Some(key) = key {
-            self.struct_defs.insert(
+            self.types.struct_defs.insert(
                 key,
                 StructDef {
                     name: name.unwrap_or_default().to_owned(),
@@ -365,7 +409,7 @@ impl<'a> Resolver<'a> {
             let Some(key) = &current else {
                 return false;
             };
-            let Some(def) = self.struct_defs.get(key) else {
+            let Some(def) = self.types.struct_defs.get(key) else {
                 return false;
             };
             if def.members.iter().any(|m| {
@@ -446,7 +490,7 @@ impl<'a> Resolver<'a> {
                 self.report(Code::E0255, location, message);
                 return;
             }
-            // FTEF-6.29: `isvirt && type->type != ev_function`, which goes on.
+            // FTEF-6.29: `(isnonvirt || isvirt) && type->type != ev_function`, which goes on.
             if member.is_virtual && !function {
                 let message = "[non]virtual members must be functions".to_owned();
                 self.report(Code::E0369, location, message);
@@ -465,7 +509,7 @@ impl<'a> Resolver<'a> {
     /// Whether the global `name` is a constant (`QCC_PR_IntConstExpr` reads a constant's value).
     fn names_constant(&self, name: &str) -> bool {
         self.lookup_global(name)
-            .is_some_and(|def| self.facts.get(def.index()).is_some_and(|f| f.constant))
+            .is_some_and(|def| self.defs.facts.get(def.index()).is_some_and(|f| f.constant))
     }
 
     /// FTEF-6.36: each array size of a struct member, `QCC_PR_IntConstExpr()`, is an integer
@@ -502,7 +546,8 @@ impl<'a> Resolver<'a> {
     }
 
     /// Whether `ty` is a struct or union a member cannot hold yet, one with no body so far or
-    /// the one being defined (`type == newt || ((type->type == ev_struct || ev_union) &&
+    /// the one being defined (`type == newt || ((type->type == ev_struct ||
+    /// type->type == ev_union) &&
     /// !type->size)`, FTEF-6.7).
     pub(in crate::resolve) fn incomplete_struct(&self, ty: &Type, own: Option<&str>) -> bool {
         let Type::Named(name) = ty else {
@@ -521,7 +566,7 @@ impl<'a> Resolver<'a> {
         if own.is_some_and(|own| self.type_key(own) == key) {
             return true;
         }
-        match self.struct_defs.get(&key) {
+        match self.types.struct_defs.get(&key) {
             Some(def) => !def.defined,
             None => tagged.is_some() && !self.other_sized_type_named(bare),
         }
@@ -530,7 +575,8 @@ impl<'a> Resolver<'a> {
     /// The tag a struct the type table knows as `bare` was written with: a body's struct's,
     /// kept under a name of its own, prints as its tag (FTEF-6.37).
     pub(in crate::resolve) fn struct_tag<'n>(&'n self, bare: &'n str) -> &'n str {
-        self.struct_defs
+        self.types
+            .struct_defs
             .get(&self.type_key(bare))
             .map_or(bare, |def| def.name.as_str())
     }
@@ -548,7 +594,8 @@ impl<'a> Resolver<'a> {
             // `struct float` is `float`.
             return (bare.starts_with('{') || !self.other_sized_type_named(bare)).then_some(bare);
         }
-        self.struct_defs
+        self.types
+            .struct_defs
             .contains_key(&self.type_key(bare))
             .then_some(bare)
     }
@@ -597,6 +644,7 @@ impl<'a> Resolver<'a> {
         };
         // FTE-13: an array's member is its `length`, no member of its elements' struct.
         if self
+            .defs
             .facts
             .get(def.index())
             .is_some_and(|f| f.array.is_some())
@@ -619,7 +667,7 @@ impl<'a> Resolver<'a> {
             let Some(key) = &current else {
                 break;
             };
-            let Some(def) = self.struct_defs.get(key) else {
+            let Some(def) = self.types.struct_defs.get(key) else {
                 return StructMatch::NotStruct;
             };
             match self.matching_members(&def.members, name, MAX_CLASS_DEPTH) {
@@ -630,6 +678,7 @@ impl<'a> Resolver<'a> {
             current.clone_from(&def.parent);
         }
         if !self
+            .types
             .struct_defs
             .get(&self.type_key(bare))
             .is_some_and(|d| d.defined)
@@ -655,7 +704,7 @@ impl<'a> Resolver<'a> {
         let Some(bare) = self.struct_type_name(&name) else {
             return false;
         };
-        match self.struct_defs.get(&self.type_key(bare)) {
+        match self.types.struct_defs.get(&self.type_key(bare)) {
             Some(def) if !def.defined => true,
             Some(_) => self
                 .layout(&Type::Named(name))
@@ -698,6 +747,7 @@ impl<'a> Resolver<'a> {
             return None;
         };
         let def = self
+            .types
             .struct_defs
             .get(&self.type_key(self.struct_type_name(type_name)?))?;
         let own = self.struct_placement(ty, depth).map(|(_, own)| own);
@@ -739,7 +789,8 @@ impl<'a> Resolver<'a> {
             return None;
         };
         let key = self.type_key(self.struct_type_name(&name)?);
-        self.struct_defs
+        self.types
+            .struct_defs
             .get(&key)
             .filter(|def| def.defined)
             .cloned()
@@ -798,7 +849,7 @@ impl<'a> Resolver<'a> {
         };
         let Some(def) = self
             .struct_type_name(&name)
-            .and_then(|bare| self.struct_defs.get(&self.type_key(bare)))
+            .and_then(|bare| self.types.struct_defs.get(&self.type_key(bare)))
             .cloned()
         else {
             return;

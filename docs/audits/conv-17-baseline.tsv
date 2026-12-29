@@ -53,8 +53,6 @@ bool-argument	crates/qc-sema/src/resolve/body.rs	Resolver::declare_alias_def
 bool-argument	crates/qc-sema/src/resolve/global.rs	Resolver::check_array
 bool-argument	crates/qc-sema/src/resolve/global.rs	Resolver::constness
 bool-argument	crates/qc-sema/src/resolve/init.rs	Resolver::warn_constness_change
-bool-argument	crates/qc-sema/src/resolve/mod.rs	Init::of
-bool-argument	crates/qc-sema/src/resolve/mod.rs	Resolver::pass
 bool-argument	crates/qc-sema/src/resolve/scope.rs	Resolver::resolve_value
 bool-argument	crates/qc-sema/src/resolve/types/classes.rs	Resolver::add_member
 bool-argument	crates/qc-syntax/src/c_scalar.rs	CWords::made
@@ -276,7 +274,6 @@ magic-number	crates/qc-builtins/src/engine_state.rs	EngineState::model_bounds_fo
 magic-number	crates/qc-builtins/src/engine_state.rs	EngineState::model_bounds_for:3
 magic-number	crates/qc-builtins/src/engine_state.rs	Rng::next_rand:16
 magic-number	crates/qc-builtins/src/engine_state.rs	Rng::next_rand:32767
-magic-number	crates/qc-codegen/src/compile.rs	Compiler::function:8
 magic-number	crates/qc-codegen/src/compile/arrays.rs	Compiler::emit_getter:3
 magic-number	crates/qc-codegen/src/compile/arrays.rs	Compiler::emit_setter:3
 magic-number	crates/qc-codegen/src/compile/arrays.rs	Compiler::ladder:4
@@ -285,7 +282,6 @@ magic-number	crates/qc-codegen/src/compile/arrays.rs	Compiler::set_ladder:4
 magic-number	crates/qc-codegen/src/precache.rs	Precaches::record:13
 magic-number	crates/qc-codegen/src/precache.rs	Precaches::record:14
 magic-number	crates/qc-codegen/src/program.rs	Program::emit_result:3
-magic-number	crates/qc-codegen/src/program.rs	ValueType::words:3
 magic-number	crates/qc-codegen/src/write.rs	progs:3
 magic-number	crates/qc-codegen/src/write.rs	wrap_short_operands:32768
 magic-number	crates/qc-edict/src/layout.rs	EdictLayout::new:4

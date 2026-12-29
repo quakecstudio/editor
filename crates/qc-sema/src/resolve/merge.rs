@@ -9,6 +9,8 @@
 //! known by name but hidden, their types only assumed, until a global declaration of the name
 //! claims one, taking its storage and its value with the declaration's type.
 
+use crate::resolve::resolver::Resolver;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use qc_diag::Code;
@@ -17,9 +19,29 @@ use qc_types::{DefType, Etype};
 
 use crate::expand::MergeMark;
 use crate::lower::{Binum, LiteralValue};
-use crate::resolve::{DeclFacts, FileId, Resolver};
+use crate::resolve::FileId;
+use crate::resolve::crc;
+use crate::resolve::global::DeclFacts;
 use crate::symbol::{DefId, DefKind, Definition, Location};
 use crate::ty::{SimpleType, Type};
+
+/// The `#merge`s and forced CRCs run so far.
+#[derive(Debug, Default)]
+pub(in crate::resolve) struct Merges {
+    /// The `#merge`s run, by their compiled file and their place among its `#merge`s, so a
+    /// second pass runs none again.
+    pub(in crate::resolve) run: HashSet<(FileId, usize)>,
+    /// The `#forcecrc`s and `CodeSys`s set, by file and position among the file's.
+    pub(in crate::resolve) crcs_run: HashSet<(FileId, crc::CrcSource, usize)>,
+    /// Each merged definition no declaration has claimed yet, by its name: its place in
+    /// [`ModuleIndex::merged_rc`]'s definitions (FTEF-14.95).
+    pub(in crate::resolve) assumed: HashMap<String, usize>,
+    /// Where the `#merge` the merged definitions came from stands.
+    pub(in crate::resolve) location: Option<Location>,
+    /// Whether a function has been made, by a body or a builtin, which a `#merge` after it
+    /// refuses (FTEF-14.93).
+    pub(in crate::resolve) functions_made: bool,
+}
 
 /// FTEQCC's `ev_integer`.
 const EV_INTEGER: u16 = 8;
@@ -221,7 +243,7 @@ impl MergedProgs {
             }
             Etype::Function => {
                 let function = self.progs.functions.get(usize::try_from(word).ok()?)?;
-                // `if (in->first_statement <= 0) builtin = -in->first_statement;`
+                // `if (in->first_statement <= 0) { functions[numfunctions].builtin = -in->first_statement;`
                 (function.first_statement <= 0).then(|| LiteralValue::Builtin {
                     number: Binum::new(function.first_statement.wrapping_neg()),
                     name: None,
@@ -304,10 +326,10 @@ impl Resolver<'_> {
         // Two `#merge`s with no token between them stand at one place: each is run by its
         // position among the file's.
         for (nth, (at, mark)) in source.merges.iter().enumerate() {
-            if *at > before || self.merges_run.contains(&(file, nth)) {
+            if *at > before || self.merges.run.contains(&(file, nth)) {
                 continue;
             }
-            self.merges_run.insert((file, nth));
+            self.merges.run.insert((file, nth));
             self.run_merge(mark);
         }
     }
@@ -316,7 +338,7 @@ impl Resolver<'_> {
     fn run_merge(&mut self, mark: &MergeMark) {
         // `if (numstatements != 1)` and `if (numfunctions != 1)`: a function made, or a progs
         // merged, before.
-        if self.functions_made || self.index.merged.is_some() {
+        if self.merges.functions_made || self.index.merged.is_some() {
             self.report(Code::E0121, mark.location, TOO_LATE.to_owned());
             return;
         }
@@ -326,9 +348,9 @@ impl Resolver<'_> {
         let merged = MergedProgs::of(progs.to_file());
         for (at, def) in merged.defs.iter().enumerate() {
             // A name's first definition is the one `QCC_PR_GetDef` finds.
-            self.assumed.entry(def.name.clone()).or_insert(at);
+            self.merges.assumed.entry(def.name.clone()).or_insert(at);
         }
-        self.merge_location = Some(mark.location);
+        self.merges.location = Some(mark.location);
         // `QCC_PR_DummyDef` of a vector makes its components as definitions a name finds, with
         // no declaration to claim them, floats or float fields.
         let components: Vec<(String, Type, DefKind)> = merged
@@ -371,10 +393,10 @@ impl Resolver<'_> {
         location: Location,
         decl: &DeclFacts<'_>,
     ) -> Option<DefId> {
-        let at = *self.assumed.get(name)?;
+        let at = *self.merges.assumed.get(name)?;
         let merged = Rc::clone(self.index.merged.as_ref()?);
         let def = merged.defs.get(at)?;
-        self.assumed.remove(name);
+        self.merges.assumed.remove(name);
         if Some(def.ty.basic()) != self.basic_type(ty) {
             self.report(
                 Code::E0205,
@@ -386,7 +408,7 @@ impl Resolver<'_> {
             name: name.to_owned(),
             ty: ty.clone(),
             kind,
-            location: self.merge_location.unwrap_or(location),
+            location: self.merges.location.unwrap_or(location),
             owner: None,
             initialized: true,
             member_of: None,
@@ -403,7 +425,7 @@ impl Resolver<'_> {
         }
         if let Some(literal) = literal {
             self.note_builtin_function(id, name, &literal);
-            self.literals.insert(id, literal);
+            self.defs.literals.insert(id, literal);
         }
         self.index.merge_claims.insert(id, at);
         Some(id)

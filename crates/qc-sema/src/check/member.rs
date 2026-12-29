@@ -862,7 +862,7 @@ impl Checker<'_> {
             _ if member.is_array_head() => self.member_array(base, member, word, span)?,
             // FTEF-6.46: a narrow integer member of an element at an index that is no constant
             // is the element of the array's narrow units at the index counted in them
-            // (`idx = OP_MUL_I(idx, t->align/p->type->align)`, then the member's units added),
+            // (times `t->align/p->type->align`, then the member's units added),
             // read and stored through the array's address as an element of such an array is.
             Reference::Element(element)
                 if element.index.known().is_none()
@@ -1060,7 +1060,7 @@ impl Checker<'_> {
                 ..Value::constant(Constant::int(0))
             });
         };
-        // `idx = OP_MUL_I(idx, t->align/p->type->align)`: an index of the struct's units
+        // `OP_MUL_I` by `t->align/p->type->align`: an index of the struct's units
         // counted in the member's narrower ones.
         let index = match index {
             Some(index) if align != within => {

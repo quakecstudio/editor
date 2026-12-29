@@ -1049,7 +1049,7 @@ impl Checker<'_> {
         self.is_large(&self.function.ret)
     }
 
-    /// Whether `ty` is larger than a vector, `ty->size > type_vector->size`, so a function
+    /// Whether `ty` is larger than a vector, `t->aux_type->size > type_vector->size`, so a function
     /// returns it through a pointer its caller passes.
     pub(super) fn is_large(&self, ty: &Type) -> bool {
         self.env.layout(ty).is_some_and(|l| l.words > VECTOR_WORDS)

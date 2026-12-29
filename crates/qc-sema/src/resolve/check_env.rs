@@ -3,9 +3,7 @@
 //! The resolver as the check stage reads it ([`Env`]): one body's references, the module's
 //! definitions and types, the flags in force and the reporting under the warning settings.
 
-use crate::file_lists::Naming;
-use crate::intrinsic::Intrinsic;
-use crate::resolve::Init;
+use crate::resolve::resolver::Resolver;
 use std::collections::HashMap;
 
 use qc_diag::{Code, Span};
@@ -21,11 +19,14 @@ use crate::check::etype::Etype;
 use crate::check::{
     Constness, CvarValue, Env, FunctionFacts, ParamFacts, PathList, Shape, StructMemberFacts, Temps,
 };
-use crate::lower::ValueKind;
-use crate::lower::{ArrayDim, LiteralValue, RawLocal};
-use crate::resolve::{
-    AccessorFacts, FieldExpansion, InitialValue, Layout, MAX_TYPEDEF_DEPTH, Resolver,
-};
+use crate::file_lists::Naming;
+use crate::intrinsic::Intrinsic;
+use crate::lower::{ArrayDim, LiteralValue, RawLocal, ValueKind};
+use crate::resolve::FieldExpansion;
+use crate::resolve::InitialValue;
+use crate::resolve::Layout;
+use crate::resolve::global::Init;
+use crate::resolve::types::{AccessorFacts, MAX_TYPEDEF_DEPTH};
 use crate::symbol::{DefId, DefKind, Definition, FileId};
 use crate::tree::Context;
 use crate::ty::Type;
@@ -74,11 +75,11 @@ impl BodyEnv<'_, '_> {
     /// change them (FTEF-14.43).
     fn message_place(&self, span: Span) -> Option<(String, u32)> {
         let location = self.resolver.at(self.file, span);
-        let place = self.resolver.places.get(&location.file)?;
+        let place = self.resolver.inputs.places.get(&location.file)?;
         let line = i64::try_from(place.line(location.span.start)).ok()?;
         let marks = self
             .resolver
-            .source(self.resolver.unit)
+            .source(self.resolver.reading.unit)
             .map_or(&[][..], |source| source.message_places);
         let index = marks.partition_point(|(from, _, _)| *from <= span.start);
         let mark = index.checked_sub(1).and_then(|i| marks.get(i));
@@ -221,12 +222,13 @@ impl Env for BodyEnv<'_, '_> {
                     let folded = InitialValue::new(words.to_vec());
                     self.resolver.index.initial_values.insert(def, folded);
                 }
-                self.resolver.literals.insert(def, literal);
+                self.resolver.defs.literals.insert(def, literal);
             }
             return false;
         }
         let before = self
             .resolver
+            .defs
             .literals
             .get(&def)
             .map_or(CvarValue::Unknown, CvarValue::of_literal);
@@ -267,7 +269,7 @@ impl Env for BodyEnv<'_, '_> {
                 && d.location.file == place.file
                 && d.location.span.start == place.span.start
         });
-        if let Some(facts) = found.and_then(|at| self.resolver.facts.get_mut(at)) {
+        if let Some(facts) = found.and_then(|at| self.resolver.defs.facts.get_mut(at)) {
             facts.array = Some(ArrayDim::Sized(size));
         }
     }
@@ -301,11 +303,12 @@ impl Env for BodyEnv<'_, '_> {
     }
 
     fn strict_enum(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Named(name) if self.resolver.named(&self.resolver.strict_enums, name).is_some())
+        matches!(ty, Type::Named(name) if self.resolver.named(&self.resolver.enums.strict, name).is_some())
     }
 
     fn is_array(&self, def: DefId) -> bool {
         self.resolver
+            .defs
             .facts
             .get(def.index())
             .is_some_and(|f| f.array.is_some())
@@ -317,7 +320,7 @@ impl Env for BodyEnv<'_, '_> {
         };
         if self
             .resolver
-            .named(&self.resolver.strict_enums, name)
+            .named(&self.resolver.enums.strict, name)
             .is_none()
         {
             return Vec::new();
@@ -387,7 +390,7 @@ impl Env for BodyEnv<'_, '_> {
             ret,
             accumulate: self
                 .owner
-                .and_then(|owner| self.resolver.facts.get(owner.index()))
+                .and_then(|owner| self.resolver.defs.facts.get(owner.index()))
                 .is_some_and(|f| f.accumulate),
             variadic,
             params,
@@ -460,7 +463,7 @@ impl Env for BodyEnv<'_, '_> {
     }
 
     fn params(&self, def: DefId) -> Option<Vec<ParamFacts>> {
-        let facts = self.resolver.facts.get(def.index())?;
+        let facts = self.resolver.defs.facts.get(def.index())?;
         if facts.params.is_empty() {
             return None;
         }
@@ -494,7 +497,7 @@ impl Env for BodyEnv<'_, '_> {
     }
 
     fn array_length(&self, def: DefId) -> Option<u32> {
-        match self.resolver.facts.get(def.index())?.array.as_ref()? {
+        match self.resolver.defs.facts.get(def.index())?.array.as_ref()? {
             ArrayDim::Sized(length) => Some(*length),
             ArrayDim::Unsized | ArrayDim::Unknown => None,
         }
@@ -509,6 +512,7 @@ impl Env for BodyEnv<'_, '_> {
 
     fn constant(&self, def: DefId) -> bool {
         self.resolver
+            .defs
             .facts
             .get(def.index())
             .is_some_and(|f| f.constant)
@@ -519,7 +523,7 @@ impl Env for BodyEnv<'_, '_> {
             return Constness::Variable;
         }
 
-        if let Some(constant) = self.resolver.integer_items.get(&def) {
+        if let Some(constant) = self.resolver.enums.integer_items.get(&def) {
             return Constness::Known(*constant);
         }
         // FTEF-34.15: a float or vector constant whose initialiser expression folded is that
@@ -527,7 +531,7 @@ impl Env for BodyEnv<'_, '_> {
         if let Some(known) = self.folded_value(def) {
             return Constness::Known(known);
         }
-        match self.resolver.literals.get(&def) {
+        match self.resolver.defs.literals.get(&def) {
             Some(LiteralValue::Float(bits)) => {
                 Constness::Known(self.number_constant(def, f32::from_bits(*bits)))
             }
@@ -576,7 +580,7 @@ impl Env for BodyEnv<'_, '_> {
         if !self.constant(def) {
             return None;
         }
-        match self.resolver.literals.get(&def) {
+        match self.resolver.defs.literals.get(&def) {
             Some(LiteralValue::String(text)) => Some(unquoted(text)),
             _ => None,
         }
@@ -586,7 +590,7 @@ impl Env for BodyEnv<'_, '_> {
         if !self.constant(def) {
             return None;
         }
-        let Some(LiteralValue::String(text)) = self.resolver.literals.get(&def) else {
+        let Some(LiteralValue::String(text)) = self.resolver.defs.literals.get(&def) else {
             return None;
         };
         let lexed = qc_lexer::lex_flagged(
@@ -605,7 +609,7 @@ impl Env for BodyEnv<'_, '_> {
     }
 
     fn initialised_elements(&self, def: DefId) -> Option<usize> {
-        self.resolver.facts.get(def.index())?.elements
+        self.resolver.defs.facts.get(def.index())?.elements
     }
 
     fn accessor(&self, ty: &Type, member: &str) -> Option<AccessorFacts> {
@@ -616,6 +620,7 @@ impl Env for BodyEnv<'_, '_> {
             };
             if let Some(facts) = self
                 .resolver
+                .types
                 .accessors
                 .get(&(name.to_string(), member.to_owned()))
             {
@@ -643,6 +648,7 @@ impl Env for BodyEnv<'_, '_> {
             };
             if self
                 .resolver
+                .types
                 .accessors
                 .keys()
                 .any(|(owner, _)| owner == name.as_ref())
@@ -674,6 +680,7 @@ impl Env for BodyEnv<'_, '_> {
 
     fn field_component(&self, def: DefId) -> bool {
         self.resolver
+            .defs
             .facts
             .get(def.index())
             .is_some_and(|facts| facts.field_component)
@@ -686,7 +693,7 @@ impl Env for BodyEnv<'_, '_> {
     fn this_type(&self) -> Option<Type> {
         // FTEF-18.40: a nested function's `this` is that of the member function around it.
         let mut owner = self.owner?;
-        while let Some(around) = self.resolver.enclosing.get(&owner) {
+        while let Some(around) = self.resolver.defs.enclosing.get(&owner) {
             owner = around.scope.owner;
         }
         let class = self.resolver.index.def(owner)?.member_of?;
@@ -703,7 +710,7 @@ impl Env for BodyEnv<'_, '_> {
     }
 
     fn missing_return_values(&self) -> qc_preproc::GmqccReport {
-        self.resolver.gmqcc.missing_return_values
+        self.resolver.gmqcc.codegen.missing_return_values
     }
 
     fn return_assigned_before(&self) -> bool {
@@ -722,6 +729,7 @@ impl Env for BodyEnv<'_, '_> {
 
     fn builtin(&self, def: DefId) -> bool {
         self.resolver
+            .defs
             .builtin_functions
             .values()
             .any(|&builtin| builtin == def)
@@ -761,13 +769,14 @@ impl Env for BodyEnv<'_, '_> {
         self.resolver.class_of(ty).is_some_and(|class| {
             self.resolver
                 .classes
+                .infos
                 .get(&class)
                 .is_none_or(|c| c.shape.is_none() && c.parent.is_none())
         })
     }
 
     fn type_named(&self, def: DefId) -> Option<Type> {
-        if !self.resolver.type_defs.contains(&def) {
+        if !self.resolver.types.type_defs.contains(&def) {
             return None;
         }
         let def = self.resolver.index.def(def)?;

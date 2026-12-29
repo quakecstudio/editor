@@ -642,7 +642,7 @@ impl Fteqcc<'_, '_> {
             }
             return Ok(Some((def, at.0, place)));
         };
-        // `idx = OP_MUL_I(idx, t->align/p->type->align)`: the element's words counted in the
+        // `OP_MUL_I` of the index and `t->align/p->type->align`: the element's words counted in the
         // member's units, then the member's own units added.
         let per_word = WORD_BITS.checked_div(narrow.bits).ok_or(gap)?;
         if per_word != 1 {

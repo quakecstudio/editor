@@ -9,8 +9,7 @@
 //! Function bodies: parameters, locals, aliases, state headers and the names a body uses
 //! (QC-12.5, QC-13, FTEF-19.1, FTEF-19.14, FTEF-20.5).
 
-use crate::check::is_function_name;
-use crate::resolve::Init;
+use crate::resolve::resolver::Resolver;
 use qc_diag::{Code, Span};
 use qc_preproc::FteFlag;
 use qc_syntax::CompilerFlags;
@@ -18,20 +17,48 @@ use qc_syntax::ast::{self, AstNode as _};
 
 use crate::InitialValue;
 use crate::cast::{Kind, Source, Supply};
-use crate::check::{SizeReader, array_length, check_body};
+use crate::check::{SizeReader, array_length, check_body, is_function_name};
 use crate::lower::{
     ArrayDim, Qualifier, RawAlias, RawBody, RawDecl, RawLocal, RawUse, RawValue, StatePart,
     UseKind, ValueKind,
 };
+use crate::resolve::AliasKind;
+use crate::resolve::AliasOf;
+use crate::resolve::COMPONENTS;
 use crate::resolve::aggregate::{AggregateSite, Initialised};
 use crate::resolve::check_env::{BodyEnv, FunctionName};
+use crate::resolve::global::{DeclFacts, Init, Origin, Redeclaration};
+use crate::resolve::init::Holder;
+use crate::resolve::scope::{Enclosing, Found, Scope};
 use crate::resolve::types::ExpansionScope;
-use crate::resolve::{
-    AliasKind, AliasOf, COMPONENTS, DeclFacts, Enclosing, Found, Holder, Origin, Pending,
-    Redeclaration, Resolver, Scope, ScopedFacts,
-};
 use crate::symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 use crate::ty::{SimpleType, Type};
+
+/// What FTEQCC's rules read of a parameter or local.
+#[derive(Clone, Copy, Default)]
+pub(in crate::resolve) struct ScopedFacts {
+    /// Where it comes from.
+    pub(in crate::resolve) origin: Origin,
+    /// The first array dimension (FTEF-19.8).
+    pub(in crate::resolve) array: Option<ArrayDim>,
+    /// `static` (FTEF-19.12).
+    pub(in crate::resolve) statics: bool,
+    /// `extern`, a lookup of a definition made elsewhere rather than a new one (FTEF-19.59).
+    pub(in crate::resolve) external: bool,
+    /// Whether `subscope` is on where it is declared, so a local of the name found again is
+    /// a new one (FTEF-21.12).
+    pub(in crate::resolve) subscope: bool,
+}
+
+/// A function body waiting to be resolved: its file, its function, its class and the
+/// declaration it is the body of.
+pub(in crate::resolve) type Pending<'a> = (
+    FileId,
+    DefId,
+    Option<DefId>,
+    &'a RawBody,
+    Option<&'a RawDecl>,
+);
 
 /// How an array's size is read: by which of FTEQCC's readers, under the compiler flags in force
 /// at it, with the types its casts and `sizeof`s write by where each starts.
@@ -147,10 +174,10 @@ impl<'a> Resolver<'a> {
         let (defs, refs) = (self.index.defs.len(), self.index.refs.len());
         self.resolve_pending(pending);
         self.index.defs.truncate(defs);
-        self.facts.truncate(defs);
+        self.defs.facts.truncate(defs);
         self.index.refs.truncate(refs);
         // A body may define a global (an `autocvar_` local, FTEF-19.16), which is cut off too.
-        for ids in self.globals.values_mut() {
+        for ids in self.defs.globals.values_mut() {
             ids.retain(|id| id.index() < defs);
         }
     }
@@ -160,21 +187,16 @@ impl<'a> Resolver<'a> {
         (file, def, class, body, decl): Pending<'a>,
     ) {
         // A body is read in its own unit (FTEF-19.12).
-        self.unit = file;
-        self.body_typedefs.clone_from(&body.typedefs);
+        self.reading.unit = file;
+        self.types.body_typedefs.clone_from(&body.typedefs);
         self.resolve_body(file, def, class, body, decl, FunctionName::Named);
-        self.body_typedefs.clear();
+        self.types.body_typedefs.clear();
     }
 
     /// Resolves one function body: its parameters, its state header, its locals and name
     /// uses (QC-12.1, QC-12.5), in the class `class` when it is a member function's
     /// (FTEF-17.2). `decl` is the declaration the body defines, whose state header names the
     /// next think function.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one body in FTEQCC's order: parameters, state header, locals, uses, check, \
-                  nested functions"
-    )]
     pub(in crate::resolve) fn resolve_body(
         &mut self,
         file: FileId,
@@ -192,12 +214,68 @@ impl<'a> Resolver<'a> {
             class,
             at: 0,
             // FTEF-18.40: a nested function is read where it stands in the function around it.
-            inline_member: self.enclosing.get(&owner).map_or_else(
+            inline_member: self.defs.enclosing.get(&owner).map_or_else(
                 || class.is_some() && decl.is_none(),
                 |e| e.scope.inline_member,
             ),
         };
         let reported = self.index.diagnostics.len();
+        self.report_header(file, owner, body);
+        self.declare_parameters(scope, body, decl);
+        // The body's name uses, the state header's first: its frame and next function.
+        self.use_defs.clear();
+        // FTEF-19.14: the state header's frame is read before its next function is declared.
+        self.resolve_uses(file, Some(scope), &body.state_uses);
+        if self.profile.body_checks() {
+            self.check_state_literals(file, body);
+        }
+        if let Some(decl) = decl
+            && let Some((next_name, next_span)) = &decl.next_think
+        {
+            self.declare_next_think(file, scope.class, next_name, *next_span);
+        }
+        // FTEF-20.5: a `state` statement declares its next think function as a header does.
+        for (next_name, next_span) in &body.next_thinks {
+            self.settle(next_span.start);
+            self.declare_next_think(file, scope.class, next_name, *next_span);
+        }
+        let nested = self.declare_locals(scope, body);
+        for alias in &body.aliases {
+            self.declare_alias(file, scope, alias);
+        }
+        // QC-12.5: resolve each name use against globals and this function's own locals.
+        self.resolve_uses(file, Some(scope), &body.uses);
+        if let Some(syntax) = &body.syntax {
+            let uses = std::mem::take(&mut self.use_defs);
+            let mut env = BodyEnv {
+                resolver: self,
+                file,
+                owner: Some(owner),
+                reported,
+                in_class: class.is_some(),
+                inline_member: scope.inline_member,
+                uses: &uses,
+                flags: &body.flags,
+                lex: &body.lex_flags,
+                written: &body.written_types,
+                locals: &body.locals,
+                naming,
+            };
+            // GMQ-34.1: GMQCC makes the function when its body starts.
+            env.resolver
+                .gmqcc
+                .generated
+                .push(super::generation::Generated::Body(owner, file));
+            let typed = check_body(&mut env, syntax);
+            if let Some(earlier) = self.index.bodies.insert(owner, typed) {
+                self.index.earlier_bodies.push((owner, earlier));
+            }
+        }
+        self.resolve_nested(file, reported, nested);
+    }
+
+    /// Reports what the parser found in the body, and the parameters it gives no name.
+    fn report_header(&mut self, file: FileId, owner: DefId, body: &RawBody) {
         // `f->name`, a member function's `CLASS::NAME`.
         let function = self.index.def(owner).map_or_else(String::new, |d| {
             match d.member_of.and_then(|class| self.index.def(class)) {
@@ -228,12 +306,17 @@ impl<'a> Resolver<'a> {
                 );
             }
         }
+    }
+
+    /// Declares the function's parameters, and the count of its variadic arguments.
+    fn declare_parameters(&mut self, scope: Scope, body: &RawBody, decl: Option<&RawDecl>) {
+        let Scope { file, owner, .. } = scope;
         let mut previous: Option<DefId> = None;
         // FTEF-7.5: a definition of a typedef'd function type has the typedef's parameters.
         let typedef_params = decl
             .filter(|_| body.params.is_empty())
             .and_then(|d| d.ty.type_name())
-            .and_then(|n| self.typedef_params.get(&self.type_key(n)).cloned())
+            .and_then(|n| self.types.typedef_params.get(&self.type_key(n)).cloned())
             .unwrap_or_default();
         let mut own = Vec::new();
         for param in body.params.iter().chain(&typedef_params) {
@@ -265,23 +348,16 @@ impl<'a> Resolver<'a> {
                 self.index.arg_counts.insert(owner, count);
             }
         }
-        // The body's name uses, the state header's first: its frame and next function.
-        self.use_defs.clear();
-        // FTEF-19.14: the state header's frame is read before its next function is declared.
-        self.resolve_uses(file, Some(scope), &body.state_uses);
-        if self.profile.body_checks() {
-            self.check_state_literals(file, body);
-        }
-        if let Some(decl) = decl
-            && let Some((next_name, next_span)) = &decl.next_think
-        {
-            self.declare_next_think(file, scope.class, next_name, *next_span);
-        }
-        // FTEF-20.5: a `state` statement declares its next think function as a header does.
-        for (next_name, next_span) in &body.next_thinks {
-            self.settle(next_span.start);
-            self.declare_next_think(file, scope.class, next_name, *next_span);
-        }
+    }
+
+    /// Declares the body's locals, in order. Returns the functions defined among them, each with
+    /// its body.
+    fn declare_locals<'b>(
+        &mut self,
+        scope: Scope,
+        body: &'b RawBody,
+    ) -> Vec<(DefId, &'b RawBody, FunctionName)> {
+        let file = scope.file;
         // QC-11.10, QC-11.9: locals; a local field or function is an error (QCD-3.8 is the
         // parser's; the semantic check is QC-11.9).
         for (ty, span) in &body.type_only {
@@ -308,28 +384,7 @@ impl<'a> Resolver<'a> {
                 );
                 continue;
             }
-            // FTEF-19.74: `T x;` with `T` no type is the expression `T`, then `x` where the
-            // statement wants its `;`.
-            if let Some((name, type_span)) = &local.bare_type
-                && self.profile.fteqcc_diagnostics()
-                && self
-                    .unknown_type_name(&local.ty, &body.typedefs, local.span.start)
-                    .is_some()
-            {
-                if bare_reported != Some(type_span.start) {
-                    bare_reported = Some(type_span.start);
-                    let type_location = self.at(file, *type_span);
-                    if self.lookup_in_scope(scope, name).is_none() {
-                        let message = format!("Unknown value \"{name}\".");
-                        self.report(Code::E0301, type_location, message);
-                        self.define_variant(name, Some(scope.owner), type_location);
-                    }
-                    let found = &local.name;
-                    self.report(Code::W0205, location, "Expected punctuation".to_owned());
-                    let message = "Statement does not do anything".to_owned();
-                    self.report(Code::W0313, type_location, message);
-                    self.report(Code::E0204, location, format!("expected ;, found {found}"));
-                }
+            if self.is_bare_type(scope, body, local, &mut bare_reported) {
                 continue;
             }
             // FTEF-19.20: a type name no type has is "not a type", and no local is made.
@@ -352,7 +407,9 @@ impl<'a> Resolver<'a> {
                 && let Some(def) = self.lookup_in_scope_exactly(at, &local.name)
             {
                 let end = self.index.defs.len();
-                self.enclosing.insert(def, Enclosing { scope: at, end });
+                self.defs
+                    .enclosing
+                    .insert(def, Enclosing { scope: at, end });
                 let naming = if local.is_static() {
                     FunctionName::Named
                 } else {
@@ -363,7 +420,7 @@ impl<'a> Resolver<'a> {
             // FTEF-19.19: what the declaration made new leaves scope with its `for`; a local
             // it found again stays.
             if let Some(end) = local.scope_end {
-                for f in self.facts.iter_mut().skip(made) {
+                for f in self.defs.facts.iter_mut().skip(made) {
                     f.scope_end = Some(end);
                 }
             }
@@ -371,37 +428,46 @@ impl<'a> Resolver<'a> {
         for (ty, span) in expansions {
             self.expand_local_union((file, scope), ty, *span);
         }
-        for alias in &body.aliases {
-            self.declare_alias(file, scope, alias);
-        }
-        // QC-12.5: resolve each name use against globals and this function's own locals.
-        self.resolve_uses(file, Some(scope), &body.uses);
-        if let Some(syntax) = &body.syntax {
-            let uses = std::mem::take(&mut self.use_defs);
-            let mut env = BodyEnv {
-                resolver: self,
-                file,
-                owner: Some(owner),
-                reported,
-                in_class: class.is_some(),
-                inline_member: scope.inline_member,
-                uses: &uses,
-                flags: &body.flags,
-                lex: &body.lex_flags,
-                written: &body.written_types,
-                locals: &body.locals,
-                naming,
-            };
-            // GMQ-34.1: GMQCC makes the function when its body starts.
-            env.resolver
-                .generation
-                .push(super::generation::Generated::Body(owner, file));
-            let typed = check_body(&mut env, syntax);
-            if let Some(earlier) = self.index.bodies.insert(owner, typed) {
-                self.index.earlier_bodies.push((owner, earlier));
+        nested
+    }
+
+    /// FTEF-19.74: whether `local` is declared with a name that is no type, which is an
+    /// expression and no declaration. Reports it once for each such name, whose place
+    /// `reported` keeps.
+    fn is_bare_type(
+        &mut self,
+        scope: Scope,
+        body: &RawBody,
+        local: &RawLocal,
+        reported: &mut Option<usize>,
+    ) -> bool {
+        let file = scope.file;
+        let location = self.at(file, local.span);
+        // FTEF-19.74: `T x;` with `T` no type is the expression `T`, then `x` where the
+        // statement wants its `;`.
+        if let Some((name, type_span)) = &local.bare_type
+            && self.profile.fteqcc_diagnostics()
+            && self
+                .unknown_type_name(&local.ty, &body.typedefs, local.span.start)
+                .is_some()
+        {
+            if *reported != Some(type_span.start) {
+                *reported = Some(type_span.start);
+                let type_location = self.at(file, *type_span);
+                if self.lookup_in_scope(scope, name).is_none() {
+                    let message = format!("Unknown value \"{name}\".");
+                    self.report(Code::E0301, type_location, message);
+                    self.define_variant(name, Some(scope.owner), type_location);
+                }
+                let found = &local.name;
+                self.report(Code::W0205, location, "Expected punctuation".to_owned());
+                let message = "Statement does not do anything".to_owned();
+                self.report(Code::W0313, type_location, message);
+                self.report(Code::E0204, location, format!("expected ;, found {found}"));
             }
+            return true;
         }
-        self.resolve_nested(file, reported, nested);
+        false
     }
 
     /// FTEF-18.2: the functions a body defines, resolved once the body is, each as a function
@@ -429,7 +495,7 @@ impl<'a> Resolver<'a> {
                 })
             });
             if !unfinished {
-                let class = self.enclosing.get(&def).and_then(|e| e.scope.class);
+                let class = self.defs.enclosing.get(&def).and_then(|e| e.scope.class);
                 self.resolve_body(file, def, class, inner, None, naming);
             }
         }
@@ -863,92 +929,8 @@ impl<'a> Resolver<'a> {
                 at: use_.span.start,
                 ..s
             });
-            let found = match (&use_.scope, use_.kind) {
-                (Some(prefix), UseKind::Value | UseKind::Member | UseKind::TypeOrValue)
-                    if self.profile.name_use_checks() =>
-                {
-                    self.resolve_scoped(scope, prefix, &use_.name)
-                }
-                (_, UseKind::Value) => self.resolve_value(scope, &use_.name, false),
-                (_, UseKind::TypeOrValue) => self.resolve_value(scope, &use_.name, true),
-                (_, UseKind::CastTo { from }) => {
-                    // FTEF-6.12: in a body the check stage refuses the cast as it reads it.
-                    if scope.is_none() && self.struct_type_name(&use_.name).is_some() {
-                        let message = format!("Cannot cast from {from} to struct {}", use_.name);
-                        self.report(Code::E0213, location, message);
-                    }
-                    Found::Nothing
-                }
-                (_, UseKind::TypeName) => {
-                    let ty = Type::Named(use_.name.as_str().into());
-                    let typedefs = self.body_typedefs.clone();
-                    self.check_type_names(&ty, &typedefs, use_.span.start, location);
-                    Found::Nothing
-                }
-                // FTEF-16.15: `QCC_PR_ParseType` finds no type of the name, so `(x)` is the
-                // value in parentheses, which the check stage reads with what follows.
-                (_, UseKind::CastName) => {
-                    let ty = Type::Named(use_.name.as_str().into());
-                    let typedefs = self.body_typedefs.clone();
-                    if self
-                        .unknown_type_name(&ty, &typedefs, use_.span.start)
-                        .is_none()
-                    {
-                        Found::Nothing
-                    } else {
-                        self.resolve_value(scope, &use_.name, false)
-                    }
-                }
-                (_, UseKind::Member) => self.resolve_member(scope, use_),
-                (_, UseKind::NamedField) => {
-                    let def = self.lookup(scope, &use_.name);
-                    def.map_or(Found::Nothing, Found::Def)
-                }
-            };
-            // FTEF-24.1: in a body, what a member names when it is no field is the check
-            // stage's to judge from the base's type, as is a member no definition has
-            // (`QCC_PR_ParseField`); the definition is passed on, with no reference made.
-            let found = match (found, scope) {
-                (Found::Nothing | Found::Unknown, Some(at))
-                    if use_.kind == UseKind::Member && self.profile.name_use_checks() =>
-                {
-                    if let Some(def) = self.lookup_in_scope(at, &use_.name) {
-                        self.use_defs.insert(use_.span.start, def);
-                    }
-                    Found::Nothing
-                }
-                (found, _) => found,
-            };
-            // GMQ-33.2: under GMQCC a name no definition has may name an intrinsic.
-            let found = match found {
-                Found::Unknown if use_.scope.is_none() && self.profile.gmqcc() => {
-                    self.gmqcc_intrinsic(&use_.name, location)
-                }
-                found => found,
-            };
-            match found {
-                Found::Def(def) => {
-                    if let Some(f) = self.fact_mut(def) {
-                        f.referenced = true;
-                    }
-                    if self.profile.name_use_checks()
-                        && let Some(reason) = self
-                            .facts
-                            .get(def.index())
-                            .and_then(|f| f.deprecated.clone())
-                    {
-                        let name = &use_.name;
-                        let message = if reason.is_empty() {
-                            format!("Variable \"{name}\" is deprecated")
-                        } else {
-                            format!("Variable \"{name}\" is deprecated: {reason}")
-                        };
-                        self.report(Code::W0314, location, message);
-                    }
-                    self.use_defs.insert(use_.span.start, def);
-                    self.index.refs.push(Reference { location, def });
-                    self.name_intrinsic(def, location);
-                }
+            match self.find_use(scope, use_, location) {
+                Found::Def(def) => self.refer_to(def, use_, location),
                 Found::Nothing => {}
                 Found::Intrinsic => {
                     let id = self.define_intrinsic(&use_.name, location);
@@ -965,61 +947,160 @@ impl<'a> Resolver<'a> {
                     if use_.scope.is_none()
                         && self.profile.fteqcc_diagnostics()
                         && is_function_name(&use_.name) => {}
-                Found::Unknown => {
-                    // FTEF-19.45: FTEQCC makes an unknown name a `variant` and reports it with a
-                    // full stop, `QCC_PR_ParseWarning (ERR_UNKNOWNVALUE, "Unknown value
-                    // \"%s\".", name)`; a scoped name has none.
-                    let message = match &use_.scope {
-                        Some(prefix) => format!("Unknown value \"{prefix}::{}\"", use_.name),
-                        None if self.profile.fteqcc_diagnostics() => {
-                            // FTEF-19.60: the lookup passed over another unit's `static` of
-                            // the name (`foundstatic && !allocate`).
-                            if self.static_elsewhere(&use_.name) {
-                                let message = format!("{} defined static", use_.name);
-                                self.report(Code::W0315, location, message);
-                            }
-                            // The `variant` is made by `QCC_PR_GetDef`, which warns of an
-                            // `autocvar_` name in a body (FTEF-19.16) and of a keyword's name
-                            // (FTEF-20.4) first.
-                            if scope.is_some() && use_.name.starts_with("autocvar_") {
-                                let message = format!(
-                                    "Autocvar \"{}\" defined with local scope. promoting to \
-                                     global.",
-                                    use_.name
-                                );
-                                self.report(Code::W0213, location, message);
-                            }
-                            if self.profile.warns_keyword_names()
-                                && self.keywords.named_definition(&use_.name, false).is_some()
-                            {
-                                let what = if self.keywords.coexist() {
-                                    "coexisting"
-                                } else {
-                                    "disabling"
-                                };
-                                let message = format!(
-                                    "\"{}\" keyword used as variable name - {what}",
-                                    use_.name
-                                );
-                                self.report(Code::W0221, location, message);
-                            }
-                            format!("Unknown value \"{}\".", use_.name)
-                        }
-                        None => format!("Unknown value \"{}\"", use_.name),
-                    };
-                    self.report(Code::E0301, location, message);
-                    // FTEF-19.69: `QCC_PR_GetSRef(type_variant, name, pr_scope, true, ...)`
-                    // defines the name in the function, or at global scope a global (FTEF-19.71),
-                    // which its later uses find and the check stage reads as a `variant`.
-                    if use_.scope.is_none() && self.profile.fteqcc_diagnostics() {
-                        let id = self.define_variant(&use_.name, scope.map(|s| s.owner), location);
-                        if let Some(f) = self.fact_mut(id) {
-                            f.scope_start = Some(use_.span.start);
-                        }
-                        self.use_defs.insert(use_.span.start, id);
-                    }
+                Found::Unknown => self.report_unknown(scope, use_, location),
+            }
+        }
+    }
+
+    /// What the name use `use_`, at `location`, is.
+    fn find_use(&mut self, scope: Option<Scope>, use_: &RawUse, location: Location) -> Found {
+        let found = match (&use_.scope, use_.kind) {
+            (Some(prefix), UseKind::Value | UseKind::Member | UseKind::TypeOrValue)
+                if self.profile.name_use_checks() =>
+            {
+                self.resolve_scoped(scope, prefix, &use_.name)
+            }
+            (_, UseKind::Value) => self.resolve_value(scope, &use_.name, false),
+            (_, UseKind::TypeOrValue) => self.resolve_value(scope, &use_.name, true),
+            (_, UseKind::CastTo { from }) => {
+                // FTEF-6.12: in a body the check stage refuses the cast as it reads it.
+                if scope.is_none() && self.struct_type_name(&use_.name).is_some() {
+                    let message = format!("Cannot cast from {from} to struct {}", use_.name);
+                    self.report(Code::E0213, location, message);
+                }
+                Found::Nothing
+            }
+            (_, UseKind::TypeName) => {
+                let ty = Type::Named(use_.name.as_str().into());
+                let typedefs = self.types.body_typedefs.clone();
+                self.check_type_names(&ty, &typedefs, use_.span.start, location);
+                Found::Nothing
+            }
+            // FTEF-16.15: `QCC_PR_ParseType` finds no type of the name, so `(x)` is the
+            // value in parentheses, which the check stage reads with what follows.
+            (_, UseKind::CastName) => {
+                let ty = Type::Named(use_.name.as_str().into());
+                let typedefs = self.types.body_typedefs.clone();
+                if self
+                    .unknown_type_name(&ty, &typedefs, use_.span.start)
+                    .is_none()
+                {
+                    Found::Nothing
+                } else {
+                    self.resolve_value(scope, &use_.name, false)
                 }
             }
+            (_, UseKind::Member) => self.resolve_member(scope, use_),
+            (_, UseKind::NamedField) => {
+                let def = self.lookup(scope, &use_.name);
+                def.map_or(Found::Nothing, Found::Def)
+            }
+        };
+        // FTEF-24.1: in a body, what a member names when it is no field is the check
+        // stage's to judge from the base's type, as is a member no definition has
+        // (`QCC_PR_ParseField`); the definition is passed on, with no reference made.
+        let found = match (found, scope) {
+            (Found::Nothing | Found::Unknown, Some(at))
+                if use_.kind == UseKind::Member && self.profile.name_use_checks() =>
+            {
+                if let Some(def) = self.lookup_in_scope(at, &use_.name) {
+                    self.use_defs.insert(use_.span.start, def);
+                }
+                Found::Nothing
+            }
+            (found, _) => found,
+        };
+        // GMQ-33.2: under GMQCC a name no definition has may name an intrinsic.
+        match found {
+            Found::Unknown if use_.scope.is_none() && self.profile.gmqcc() => {
+                self.gmqcc_intrinsic(&use_.name, location)
+            }
+            found => found,
+        }
+    }
+
+    /// Makes the use `use_` a reference to `def`, with a warning when `def` is deprecated
+    /// (FTEF-19.13).
+    fn refer_to(&mut self, def: DefId, use_: &RawUse, location: Location) {
+        if let Some(f) = self.fact_mut(def) {
+            f.referenced = true;
+        }
+        if self.profile.name_use_checks()
+            && let Some(reason) = self
+                .defs
+                .facts
+                .get(def.index())
+                .and_then(|f| f.deprecated.clone())
+        {
+            let name = &use_.name;
+            let message = if reason.is_empty() {
+                format!("Variable \"{name}\" is deprecated")
+            } else {
+                format!("Variable \"{name}\" is deprecated: {reason}")
+            };
+            self.report(Code::W0314, location, message);
+        }
+        self.use_defs.insert(use_.span.start, def);
+        self.index.refs.push(Reference { location, def });
+        self.name_intrinsic(def, location);
+    }
+
+    /// Reports that `use_` names nothing (QCD-4.1), and under FTEQCC defines the name so that
+    /// its later uses find it (FTEF-19.69).
+    fn report_unknown(&mut self, scope: Option<Scope>, use_: &RawUse, location: Location) {
+        // FTEF-19.45: FTEQCC makes an unknown name a `variant` and reports it with a
+        // full stop, `QCC_PR_ParseWarning (ERR_UNKNOWNVALUE, "Unknown value
+        // \"%s\".", name)`; a scoped name has none.
+        let message = match &use_.scope {
+            Some(prefix) => format!("Unknown value \"{prefix}::{}\"", use_.name),
+            None if self.profile.fteqcc_diagnostics() => {
+                // FTEF-19.60: the lookup passed over another unit's `static` of
+                // the name (`foundstatic && !allocate`).
+                if self.static_elsewhere(&use_.name) {
+                    let message = format!("{} defined static", use_.name);
+                    self.report(Code::W0315, location, message);
+                }
+                // The `variant` is made by `QCC_PR_GetDef`, which warns of an
+                // `autocvar_` name in a body (FTEF-19.16) and of a keyword's name
+                // (FTEF-20.4) first.
+                if scope.is_some() && use_.name.starts_with("autocvar_") {
+                    let message = format!(
+                        "Autocvar \"{}\" defined with local scope. promoting to \
+                         global.",
+                        use_.name
+                    );
+                    self.report(Code::W0213, location, message);
+                }
+                if self.profile.warns_keyword_names()
+                    && self
+                        .reading
+                        .keywords
+                        .named_definition(&use_.name, false)
+                        .is_some()
+                {
+                    let what = if self.reading.keywords.coexist() {
+                        "coexisting"
+                    } else {
+                        "disabling"
+                    };
+                    let message =
+                        format!("\"{}\" keyword used as variable name - {what}", use_.name);
+                    self.report(Code::W0221, location, message);
+                }
+                format!("Unknown value \"{}\".", use_.name)
+            }
+            None => format!("Unknown value \"{}\"", use_.name),
+        };
+        self.report(Code::E0301, location, message);
+        // FTEF-19.69: `QCC_PR_GetSRef(type_variant, name, pr_scope, true, ...)`
+        // defines the name in the function, or at global scope a global (FTEF-19.71),
+        // which its later uses find and the check stage reads as a `variant`.
+        if use_.scope.is_none() && self.profile.fteqcc_diagnostics() {
+            let id = self.define_variant(&use_.name, scope.map(|s| s.owner), location);
+            if let Some(f) = self.fact_mut(id) {
+                f.scope_start = Some(use_.span.start);
+            }
+            self.use_defs.insert(use_.span.start, id);
         }
     }
 
@@ -1151,14 +1232,22 @@ impl<'a> Resolver<'a> {
                 ),
             );
             let kind = local.ty.top_level_kind();
-            let init = Init::of(local.initialized, local.literal.as_ref());
+            let init = if local.initialized {
+                Init::given(local.literal.as_ref())
+            } else {
+                Init::Uninitialized
+            };
             self.declare_global(&local.name, &local.ty, kind, location, init);
             return;
         }
         if self.profile.body_checks() && local.global_function {
             // FTEF-21.10: a C function declared in a body is a global constant, its body
             // elsewhere unless one follows it there.
-            let init = Init::of(local.initialized, None);
+            let init = if local.initialized {
+                Init::Opaque
+            } else {
+                Init::Uninitialized
+            };
             self.declare_global(&local.name, &local.ty, DefKind::Function, location, init);
             return;
         }
@@ -1275,7 +1364,7 @@ impl<'a> Resolver<'a> {
         }
         self.mark_initialized(def);
         if let Some(literal) = literal {
-            self.literals.insert(def, literal);
+            self.defs.literals.insert(def, literal);
         }
     }
 
@@ -1361,6 +1450,7 @@ impl<'a> Resolver<'a> {
                     return Some(existing);
                 }
                 let was_static = self
+                    .defs
                     .facts
                     .get(existing.index())
                     .is_some_and(|f| f.static_local);

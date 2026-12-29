@@ -738,7 +738,7 @@ impl<'e> Checker<'e> {
                 Constness::Opaque
             }
         };
-        // A converted operand is what `QCC_EvaluateCast(lhsd, *op->type_a, true)` gives, of the
+        // A converted operand is what `QCC_EvaluateCast(lhsd, (*op->type_a), true)` gives, of the
         // row's type, a temporary the conversion made (FTEF-23.9); a null constant is cast so
         // too, and the opcode's warnings then read the row's type.
         let converted = |value: &Value, operand: Operand, row: OpType| {

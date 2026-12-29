@@ -70,9 +70,9 @@ pub(super) struct Arguments {
     wides: Vec<Wide>,
     /// The values the call's own operands name.
     registers: [Option<Held>; 2],
-    /// The slot the next argument starts at, a struct passed in pieces taking one for each
-    /// three of its words (FTEF-32.25).
-    pub(super) next_slot: usize,
+    /// How many slots they take: one each, and a struct passed in pieces one for each three of
+    /// its words (FTEF-32.25). The next argument starts at the slot after them.
+    pub(super) slots_taken: usize,
 }
 
 /// `self` while a method's call has made it the object (FTEF-9.26).
@@ -137,27 +137,25 @@ impl Call<'_> {
     }
 
     /// The defaults of the parameters after the arguments, to the slots the call passes past
-    /// the arguments', which end at `next_slot`. The call counts at most the engine's slots
+    /// the `taken` the arguments have. The call counts at most the engine's slots
     /// (FTE-18.6), here `passed`: none follows where no parameter is left, and a count of all
     /// of them is every one left only when they all fit.
     pub(super) fn defaults_after(
         &self,
         index: &ModuleIndex,
         passed: usize,
-        next_slot: usize,
+        taken: usize,
     ) -> Lowered<Vec<DefaultArgument>> {
         let slots = usize::try_from(ENGINE_SLOTS).map_err(|_| Internal::TooLarge)?;
         let args = self.args.len();
         let left = self.function.params.len().saturating_sub(args);
-        let defaulted = match passed.checked_sub(next_slot) {
+        let defaulted = match passed.checked_sub(taken) {
             _ if left == 0 => 0,
-            Some(defaulted) if passed < slots || next_slot.saturating_add(left) <= slots => {
-                defaulted
-            }
+            Some(defaulted) if passed < slots || taken.saturating_add(left) <= slots => defaulted,
             _ => return Err(self.gap.into()),
         };
         let params = args..args.saturating_add(defaulted);
-        let after = defaults(index, self.callee, self.function, (params, next_slot));
+        let after = defaults(index, self.callee, self.function, (params, taken));
         Ok(after.ok_or(self.gap)?)
     }
 }
@@ -192,8 +190,8 @@ impl Fteqcc<'_, '_> {
         read: &mut Arguments,
     ) -> Lowered<()> {
         let (index, function, gap) = (self.function.index, call.function, call.gap);
-        let slot = read.next_slot;
-        read.next_slot = slot.saturating_add(1);
+        let slot = read.slots_taken;
+        read.slots_taken = slot.saturating_add(1);
         let register = call.register(slot);
         // FTE-18.7: an argument left empty is its parameter's default, read where it is.
         if arg.kind == Kind::Expr(Expr::Empty) {
@@ -244,7 +242,7 @@ impl Fteqcc<'_, '_> {
                 }
                 let taken = usize::try_from(words.div_ceil(VECTOR_WORDS))
                     .map_err(|_| Internal::TooLarge)?;
-                read.next_slot = slot.saturating_add(taken);
+                read.slots_taken = slot.saturating_add(taken);
                 read.wides.push(Wide {
                     value: self.held(value),
                     slot,

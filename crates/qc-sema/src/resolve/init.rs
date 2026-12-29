@@ -10,6 +10,8 @@
 //! defaults, cast to the definition's type as FTEQCC casts them (QC-11.3, FTEF-19.2 to
 //! FTEF-19.6, FTEF-19.31).
 
+use crate::resolve::resolver::Facts;
+use crate::resolve::resolver::Resolver;
 use qc_diag::Code;
 use qc_preproc::{CompilerFlags, FteFlag};
 use qc_syntax::c_scalar::CScalar;
@@ -18,9 +20,29 @@ use crate::cast::{Cast, ConstType, Kind, Source, Supply};
 use crate::check::converts;
 use crate::check::reference::word_type;
 use crate::lower::{ArrayDim, LiteralValue, Qualifier, RawDecl, RawValue, ValueKind};
-use crate::resolve::{Facts, Fatal, Holder, MAX_TYPEDEF_DEPTH, REPLACEABLE_BUILTINS, Resolver};
+use crate::resolve::global::REPLACEABLE_BUILTINS;
+use crate::resolve::scope::Scope;
+use crate::resolve::types::MAX_TYPEDEF_DEPTH;
 use crate::symbol::{DefId, DefKind, FileId, Location};
 use crate::ty::{SimpleType, Type};
+
+/// A fatal error reported: FTEQCC's `QCC_PR_ParseError`, after which it reads nothing more of
+/// the declaration.
+pub(in crate::resolve) struct Fatal;
+
+/// What holds a definition an initialiser initialises, which decides FTEF-19.3's constness
+/// check.
+#[derive(Clone, Copy)]
+pub(in crate::resolve) enum Holder {
+    /// A global.
+    Global,
+    /// A `static` local.
+    Static(Scope),
+    /// A `const` local.
+    Const(Scope),
+    /// Any other local, whose initialiser is only cast (FTEF-19.3).
+    Local(Scope),
+}
 
 impl Resolver<'_> {
     /// FTEF-19.57, FTEF-19.11: what `QCC_PR_ParseDefs` reports of an initialiser before it reads
@@ -42,6 +64,7 @@ impl Resolver<'_> {
                 && let Some(existing) = existing
                 && self.index.def(existing).is_some_and(|d| d.initialized)
                 && !self
+                    .defs
                     .facts
                     .get(existing.index())
                     .is_some_and(|f| f.accumulate)
@@ -59,7 +82,7 @@ impl Resolver<'_> {
             return false;
         }
         let flag = |read: fn(&Facts) -> bool| {
-            existing.is_some_and(|d| self.facts.get(d.index()).is_some_and(read))
+            existing.is_some_and(|d| self.defs.facts.get(d.index()).is_some_and(read))
         };
         let (shared, accumulating, builtin) = (
             flag(|f| f.shared),
@@ -125,7 +148,7 @@ impl Resolver<'_> {
             }
             return false;
         }
-        if initialized && existing.is_some_and(|e| !self.redefinable.contains(&e)) {
+        if initialized && existing.is_some_and(|e| !self.defs.redefinable.contains(&e)) {
             if builtin && REPLACEABLE_BUILTINS.contains(&decl.name.as_str()) {
                 self.report(
                     Code::W0217,
@@ -133,7 +156,7 @@ impl Resolver<'_> {
                     format!("{} already declared as a builtin", decl.name),
                 );
                 if let Some(existing) = existing {
-                    self.unused.insert(existing);
+                    self.defs.unused.insert(existing);
                 }
             } else {
                 self.report(
@@ -166,7 +189,10 @@ impl Resolver<'_> {
                 {
                     return;
                 }
-                self.facts.get(existing.index()).is_some_and(|f| f.constant)
+                self.defs
+                    .facts
+                    .get(existing.index())
+                    .is_some_and(|f| f.constant)
             }
             None => Self::constant_at_file_level(decl),
         };
@@ -206,74 +232,13 @@ impl Resolver<'_> {
         };
         let location = self.at(file, value.span);
         if !self.profile.initialisers_cast() {
-            let ValueKind::Literal(literal) = &value.kind else {
-                return Ok(None);
-            };
-            let expected = match ty {
-                Type::Simple(SimpleType::Float) => Some(ConstType::Float),
-                Type::Simple(SimpleType::Vector) => Some(ConstType::Vector),
-                Type::Simple(SimpleType::String) => Some(ConstType::String),
-                Type::Unknown => return Ok(None),
-                Type::Simple(_)
-                | Type::Field(_)
-                | Type::Function(_)
-                | Type::Named(_)
-                | Type::Pointer(_) => None,
-            };
-            if expected != Some(literal.ty) {
-                self.report(
-                    Code::E0207,
-                    location,
-                    format!("wrong immediate type for {name}"),
-                );
-                return Err(Fatal);
-            }
-            return Ok(None);
+            return self.check_vanilla_value(name, ty, value, location);
         }
         let ty = self.resolved(ty);
         // FTEF-6.12: a struct is initialised by an aggregate only; a struct value is no other
         // type's, and neither is another type's a struct's: "Cannot cast from X to Y".
         if self.profile.type_declarations() {
-            let is_struct = |ty: &Type| self.is_struct_type(ty);
-            let target_struct = is_struct(&ty);
-            let from = match &value.kind {
-                ValueKind::Literal(literal) if target_struct => Some(literal.ty.name().to_owned()),
-                ValueKind::Name(source_name) => {
-                    let found = match holder {
-                        Holder::Local(scope) | Holder::Static(scope) | Holder::Const(scope) => {
-                            self.lookup_in_scope(scope, source_name)
-                        }
-                        Holder::Global => self.lookup_used_global(source_name),
-                    };
-                    found
-                        .and_then(|d| self.index.def(d))
-                        .map(|d| self.resolved(&d.ty))
-                        .filter(|source| source != &ty)
-                        .filter(|source| target_struct || is_struct(source))
-                        .map(|source| self.type_name(&source))
-                }
-                // A cast from a struct is reported as the cast's own use (`UseKind::CastTo`).
-                ValueKind::Cast(cast) => {
-                    let source = self.resolved(cast);
-                    (source != ty
-                        && !matches!(source, Type::Pointer(_))
-                        && target_struct
-                        && !is_struct(&source))
-                    .then(|| self.type_name(&source))
-                }
-                ValueKind::Literal(_)
-                | ValueKind::Translate(_)
-                | ValueKind::Indexed(_)
-                | ValueKind::Other => None,
-            };
-            if let Some(from) = from {
-                self.report(
-                    Code::E0213,
-                    location,
-                    format!("Cannot cast from {from} to {}", self.type_name(&ty)),
-                );
-                return Err(Fatal);
-            }
+            self.check_struct_value(&ty, value, holder, location)?;
         }
         match &value.kind {
             ValueKind::Literal(literal) => {
@@ -317,7 +282,7 @@ impl Resolver<'_> {
                 }
                 let source = match self.resolved(cast) {
                     // A class is an entity (`QCC_PR_NewType(classname, ev_entity, ...)`).
-                    Type::Named(n) if self.has_name_key(&self.class_names, &n) => {
+                    Type::Named(n) if self.has_name_key(&self.classes.names, &n) => {
                         Type::Simple(SimpleType::Entity)
                     }
                     other => other,
@@ -327,7 +292,7 @@ impl Resolver<'_> {
                 // (FTEF-10.8).
                 let base = match &source {
                     Type::Named(n) => self
-                        .named(&self.accessor_bases, &self.type_key(n))
+                        .named(&self.types.accessor_bases, &self.type_key(n))
                         .map(|b| self.resolved(b)),
                     _ => None,
                 };
@@ -352,7 +317,11 @@ impl Resolver<'_> {
                         Holder::Global => self.lookup_used_global(array),
                     };
                     if let Some(source) = found
-                        && !self.facts.get(source.index()).is_some_and(|f| f.constant)
+                        && !self
+                            .defs
+                            .facts
+                            .get(source.index())
+                            .is_some_and(|f| f.constant)
                     {
                         self.report(
                             Code::E0214,
@@ -367,6 +336,91 @@ impl Resolver<'_> {
         }
     }
 
+    /// QCD-3.7: `qcc`'s check of a value initialiser, whose literal is of the definition's type.
+    fn check_vanilla_value(
+        &mut self,
+        name: &str,
+        ty: &Type,
+        value: &RawValue,
+        location: Location,
+    ) -> Result<Option<LiteralValue>, Fatal> {
+        let ValueKind::Literal(literal) = &value.kind else {
+            return Ok(None);
+        };
+        let expected = match ty {
+            Type::Simple(SimpleType::Float) => Some(ConstType::Float),
+            Type::Simple(SimpleType::Vector) => Some(ConstType::Vector),
+            Type::Simple(SimpleType::String) => Some(ConstType::String),
+            Type::Unknown => return Ok(None),
+            Type::Simple(_)
+            | Type::Field(_)
+            | Type::Function(_)
+            | Type::Named(_)
+            | Type::Pointer(_) => None,
+        };
+        if expected != Some(literal.ty) {
+            self.report(
+                Code::E0207,
+                location,
+                format!("wrong immediate type for {name}"),
+            );
+            return Err(Fatal);
+        }
+        Ok(None)
+    }
+
+    /// FTEF-6.12: refuses a struct's value for another type, and any value for a struct, which
+    /// an aggregate alone initialises.
+    fn check_struct_value(
+        &mut self,
+        ty: &Type,
+        value: &RawValue,
+        holder: Holder,
+        location: Location,
+    ) -> Result<(), Fatal> {
+        let is_struct = |ty: &Type| self.is_struct_type(ty);
+        let target_struct = is_struct(ty);
+        let from = match &value.kind {
+            ValueKind::Literal(literal) if target_struct => Some(literal.ty.name().to_owned()),
+            ValueKind::Name(source_name) => {
+                let found = match holder {
+                    Holder::Local(scope) | Holder::Static(scope) | Holder::Const(scope) => {
+                        self.lookup_in_scope(scope, source_name)
+                    }
+                    Holder::Global => self.lookup_used_global(source_name),
+                };
+                found
+                    .and_then(|d| self.index.def(d))
+                    .map(|d| self.resolved(&d.ty))
+                    .filter(|source| source != ty)
+                    .filter(|source| target_struct || is_struct(source))
+                    .map(|source| self.type_name(&source))
+            }
+            // A cast from a struct is reported as the cast's own use (`UseKind::CastTo`).
+            ValueKind::Cast(cast) => {
+                let source = self.resolved(cast);
+                (source != *ty
+                    && !matches!(source, Type::Pointer(_))
+                    && target_struct
+                    && !is_struct(&source))
+                .then(|| self.type_name(&source))
+            }
+            ValueKind::Literal(_)
+            | ValueKind::Translate(_)
+            | ValueKind::Indexed(_)
+            | ValueKind::Other => None,
+        };
+        if let Some(from) = from {
+            self.report(
+                Code::E0213,
+                location,
+                format!("Cannot cast from {from} to {}", self.type_name(ty)),
+            );
+            return Err(Fatal);
+        }
+        Ok(())
+    }
+
     /// [`Resolver::check_value`] of a value that is the name `source_name`, cast with the
     /// flags `flags` at the token after it (FTEF-22.6).
     /// Whether a global's value that is a cast of a literal to `ty` is read by the check stage
@@ -376,7 +430,7 @@ impl Resolver<'_> {
         let lone_value = matches!(ty, Type::Named(name) if !name.contains(char::is_whitespace))
             && self.unknown_type_name(ty, &[], usize::MAX).is_some();
         let strict =
-            matches!(ty, Type::Named(name) if self.named(&self.strict_enums, name).is_some());
+            matches!(ty, Type::Named(name) if self.named(&self.enums.strict, name).is_some());
         self.profile.fteqcc_diagnostics() && (lone_value || strict)
     }
 
@@ -384,14 +438,25 @@ impl Resolver<'_> {
     /// `ty` by opcodes, which the check stage reads at global scope (FTEF-34.9).
     pub(in crate::resolve) fn converted_variable(&self, source_name: &str, ty: &Type) -> bool {
         self.converted_global(source_name, ty)
-            .is_some_and(|source| !self.facts.get(source.index()).is_some_and(|f| f.constant))
+            .is_some_and(|source| {
+                !self
+                    .defs
+                    .facts
+                    .get(source.index())
+                    .is_some_and(|f| f.constant)
+            })
     }
 
     /// FTEF-19.72: whether a global's value, the global constant `source_name`, converts to `ty`
     /// by folding, which the check stage does at global scope.
     pub(in crate::resolve) fn converted_constant(&self, source_name: &str, ty: &Type) -> bool {
         self.converted_global(source_name, ty)
-            .is_some_and(|source| self.facts.get(source.index()).is_some_and(|f| f.constant))
+            .is_some_and(|source| {
+                self.defs
+                    .facts
+                    .get(source.index())
+                    .is_some_and(|f| f.constant)
+            })
     }
 
     /// The global `source_name` under FTEQCC's diagnostics, when its type converts to `ty` by
@@ -427,13 +492,13 @@ impl Resolver<'_> {
         // plain name, as a named enum's values are (FTEF-19.10).
         // FTEF-9.18: `Class::name` is the class's member, a field of the entity or a global.
         let class_member = source_name.split_once("::").and_then(|(prefix, bare)| {
-            let class = self.named(&self.class_names, prefix).copied()?;
+            let class = self.named(&self.classes.names, prefix).copied()?;
             self.member_in(class, bare)
         });
         let found = class_member.or_else(|| lookup(source_name)).or_else(|| {
             let (prefix, bare) = source_name.split_once("::")?;
-            (!self.has_name_key(&self.class_names, prefix)
-                && !self.struct_defs.contains_key(&self.type_key(prefix)))
+            (!self.has_name_key(&self.classes.names, prefix)
+                && !self.types.struct_defs.contains_key(&self.type_key(prefix)))
             .then(|| lookup(bare))
             .flatten()
         });
@@ -500,8 +565,15 @@ impl Resolver<'_> {
         let source_ty = word_type(&self.resolved(&source_ty));
         // FTEF-29.11: a constant whose word is 0 is null (`QCC_SRef_IsNull`), which casts to
         // any type but a struct or union with no warning.
-        let null = self.facts.get(source.index()).is_some_and(|f| f.constant)
-            && matches!(self.literals.get(&source), Some(LiteralValue::Float(0)))
+        let null = self
+            .defs
+            .facts
+            .get(source.index())
+            .is_some_and(|f| f.constant)
+            && matches!(
+                self.defs.literals.get(&source),
+                Some(LiteralValue::Float(0))
+            )
             && !self.is_struct_type(ty);
         // A strict enum's value is refused even when it is null (FTEF-19.10).
         match self.strict_enum_cast(&source_ty, ty, location, flags) {
@@ -516,7 +588,11 @@ impl Resolver<'_> {
             return Ok(None);
         }
         // FTEF-9.18: `Class::function` is the function `Class::function`, virtual or not.
-        let constant = self.facts.get(source.index()).is_some_and(|f| f.constant)
+        let constant = self
+            .defs
+            .facts
+            .get(source.index())
+            .is_some_and(|f| f.constant)
             || (class_member.is_some() && source_ty.is_function());
         if !constant {
             if matches!(holder, Holder::Global | Holder::Static(_)) {
@@ -557,7 +633,7 @@ impl Resolver<'_> {
         // FTEF-19.58: a name of the same type gives its value, which a later initialiser is
         // compared with.
         Ok((source_ty == *ty)
-            .then(|| self.literals.get(&source).cloned())
+            .then(|| self.defs.literals.get(&source).cloned())
             .flatten())
     }
 
@@ -640,7 +716,7 @@ impl Resolver<'_> {
     pub(in crate::resolve) fn accessor_of(&self, a: &Type, b: &Type) -> bool {
         let base_of = |ty: &Type| match self.resolved(ty) {
             Type::Named(name) => self
-                .named(&self.accessor_bases, &self.type_key(&name))
+                .named(&self.types.accessor_bases, &self.type_key(&name))
                 .cloned(),
             _ => None,
         };
@@ -662,7 +738,7 @@ impl Resolver<'_> {
         // Either side may be the enum: no other type casts to it either.
         let (strict, base) = [from, to].into_iter().find_map(|ty| match ty {
             Type::Named(name) => self
-                .named(&self.strict_enums, name.as_ref())
+                .named(&self.enums.strict, name.as_ref())
                 .map(|base| (name.clone(), base.clone())),
             _ => None,
         })?;
@@ -727,14 +803,14 @@ impl Resolver<'_> {
         // checked against its base (`for (tmp = cast; tmp->type == ev_accessor; ...)`).
         let base_of = |ty: &Type| match ty {
             Type::Named(name) => self
-                .named(&self.accessor_bases, &self.type_key(name))
+                .named(&self.types.accessor_bases, &self.type_key(name))
                 .map(|base| self.resolved_deep(base, MAX_TYPEDEF_DEPTH)),
             _ => None,
         };
         // FTEF-9.14: a class is cast as an entity, with a warning when neither the value's
         // class nor any it derives from has the members of the class it is cast to.
         let class_of =
-            |ty: &Type| matches!(ty, Type::Named(n) if self.has_name_key(&self.class_names, n));
+            |ty: &Type| matches!(ty, Type::Named(n) if self.has_name_key(&self.classes.names, n));
         let entity = Type::Simple(SimpleType::Entity);
         if let Source::Typed(from) = source {
             let from = self.resolved_deep(from, MAX_TYPEDEF_DEPTH);
@@ -781,7 +857,7 @@ impl Resolver<'_> {
         // FTEF-8.6: a named enum's type casts as its base's kind, under its own name.
         let enum_base = |ty: &Type| match ty {
             Type::Named(name) => self
-                .named(&self.enum_types, name)
+                .named(&self.enums.types, name)
                 .map(|base| self.resolved_deep(base, MAX_TYPEDEF_DEPTH)),
             _ => None,
         };
@@ -859,7 +935,12 @@ impl Resolver<'_> {
                     let Some(source) = self.lookup_global(name) else {
                         continue;
                     };
-                    if !self.facts.get(source.index()).is_some_and(|f| f.constant) {
+                    if !self
+                        .defs
+                        .facts
+                        .get(source.index())
+                        .is_some_and(|f| f.constant)
+                    {
                         self.report(
                             Code::E0217,
                             location,
@@ -871,7 +952,7 @@ impl Resolver<'_> {
                         .index
                         .def(source)
                         .is_some_and(|d| d.initialized || d.ty.is_field());
-                    if !initialized && !self.autoproto {
+                    if !initialized && !self.reading.autoproto {
                         self.report(
                             Code::E0218,
                             location,

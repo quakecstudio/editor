@@ -9,13 +9,13 @@
 //! the names of structs, unions, classes, enums and accessors, and whether a written type
 //! names one declared before it.
 
-mod classes;
-mod enums;
+pub(super) mod classes;
+pub(super) mod enums;
 mod layout;
 mod structs;
 
-pub(crate) use layout::Layout;
-pub(in crate::resolve) use structs::ExpansionScope;
+use crate::resolve::resolver::Resolver;
+use std::collections::{HashMap, HashSet};
 
 use qc_diag::{Code, Span};
 use qc_syntax::c_scalar::{CContext, CScalar, REGISTERED_TYPES};
@@ -23,10 +23,90 @@ use qc_syntax::c_scalar::{CContext, CScalar, REGISTERED_TYPES};
 use crate::cast::Kind;
 use crate::check::Shape;
 use crate::check::etype::Etype;
+use crate::lower::RawParam;
 use crate::lower::{RawDecl, TypeKind};
-use crate::resolve::{MAX_TYPEDEF_DEPTH, Resolver, TABLE_TYPES};
-use crate::symbol::Location;
+use crate::resolve::types::structs::StructDef;
+use crate::symbol::{DefId, Location};
 use crate::ty::{FunctionType, SimpleType, Type};
+
+pub(crate) use layout::Layout;
+pub(in crate::resolve) use structs::ExpansionScope;
+
+/// The structs, typedefs and accessors defined so far, and every name that is a type.
+#[derive(Debug, Default)]
+pub(in crate::resolve) struct NamedTypes {
+    /// The type each `typedef` names (FTEF-19.9).
+    pub(in crate::resolve) typedefs: HashMap<String, Type>,
+    /// The named parameters of each typedef of a function type, by the type's key, which a
+    /// definition of the type takes as its body's (FTEF-7.5).
+    pub(in crate::resolve) typedef_params: HashMap<String, Vec<RawParam>>,
+    /// The `typedef`s of the body being resolved, each with where it stands (FTEF-19.20).
+    pub(in crate::resolve) body_typedefs: Vec<(String, Span)>,
+    /// The names of the structs and unions (FTEF-19.15).
+    pub(in crate::resolve) structs: HashSet<String>,
+    /// The structs and unions defined so far, by name (FTEF-6.37).
+    pub(in crate::resolve) struct_defs: HashMap<String, StructDef>,
+    /// The definitions that stand for a type's name, which are no values (FTEF-19.38).
+    pub(in crate::resolve) type_defs: HashSet<DefId>,
+    /// The names declared as types so far: classes, structs, unions, typedefs, enums and
+    /// accessors (FTEF-19.20).
+    pub(in crate::resolve) names: HashSet<String>,
+    /// The base type of each accessor (FTEF-10.6).
+    pub(in crate::resolve) accessor_bases: HashMap<String, Type>,
+    /// Each accessor's and class's `get` and `set` members, by the owner and the member's name
+    /// (FTEF-10.3): the member's type, and whether it has each.
+    pub(in crate::resolve) accessors: HashMap<(String, String), AccessorFacts>,
+    /// The field names of every struct and accessor the module defines (FTE-14.1, FTEF-6,
+    /// FTEF-10).
+    pub(in crate::resolve) members: HashSet<String>,
+}
+
+/// An accessor member as the check stage reads it (FTEF-10.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AccessorFacts {
+    /// The member's type, `acc->type`: the type of the member declared first.
+    pub(crate) ty: Type,
+    /// The type its setter stores, its `set` member's.
+    pub(crate) set_ty: Type,
+    /// Whether it has a `get` member.
+    pub(crate) get: bool,
+    /// Whether it has a `set` member.
+    pub(crate) set: bool,
+    /// The type of its index, `indexertype`, when it takes one.
+    pub(crate) indexer: Option<Type>,
+    /// The name of the function a read calls, `getset_func[0]`, when its `get` member gives
+    /// one.
+    pub(crate) getter: Option<String>,
+    /// The name of the function a store calls, `getset_func[1]`.
+    pub(crate) setter: Option<String>,
+}
+
+/// The names `QCC_main` registers with `QCC_PR_NewType` that are in the table `QCC_TypeForName`
+/// searches and are no `QCC_PR_ParseType` C word (FTEF-19.20, FTEF-19.33): found in any case under
+/// `-Fcaseinsens`, as `Hash_GetInsensitive` finds them. `string`, `vector` and `entity` are there
+/// only while `qcfuncs` is on when they are named (FTEF-19.28).
+const TABLE_TYPES: [&str; 17] = [
+    "void",
+    "float",
+    "__double",
+    "__int32",
+    "__uint32",
+    "__int64",
+    "__uint64",
+    "__variant",
+    "__int8",
+    "__uint8",
+    "__int16",
+    "__uint16",
+    "__bfloat",
+    "__bint",
+    "variant",
+    "__int",
+    "__uint",
+];
+
+/// The deepest chain of typedefs followed (FTEF-19.9).
+pub(in crate::resolve) const MAX_TYPEDEF_DEPTH: usize = 64;
 
 impl Resolver<'_> {
     /// The name of a type: FTEF-19.9 compares a `typedef` with the one of the same name before
@@ -42,7 +122,7 @@ impl Resolver<'_> {
         }
         match kind {
             TypeKind::Struct => {
-                self.structs.insert(decl.name.clone());
+                self.types.structs.insert(decl.name.clone());
             }
             TypeKind::Typedef => {
                 let Some(ty) = &decl.typedef else {
@@ -95,14 +175,14 @@ impl Resolver<'_> {
                     decl.typedef
                         .as_ref()
                         .and_then(Type::type_name)
-                        .and_then(|n| self.typedef_params.get(&self.type_key(n)).cloned())
+                        .and_then(|n| self.types.typedef_params.get(&self.type_key(n)).cloned())
                         .unwrap_or_default()
                 } else {
                     decl.typedef_params.clone()
                 };
                 let key = self.type_key(&decl.name);
-                self.typedef_params.entry(key).or_insert(params);
-                match self.named(&self.typedefs, &decl.name) {
+                self.types.typedef_params.entry(key).or_insert(params);
+                match self.named(&self.types.typedefs, &decl.name) {
                     Some(old) if !old.fteqcc_same(&ty) => {
                         let message = format!(
                             "Cannot redeclare typedef {} from {} to {}",
@@ -118,7 +198,7 @@ impl Resolver<'_> {
                     // reported where that base is written.
                     None if self.base_reaches(&ty, &decl.name) => {}
                     None => {
-                        self.typedefs.insert(decl.name.clone(), ty);
+                        self.types.typedefs.insert(decl.name.clone(), ty);
                     }
                 }
             }
@@ -128,13 +208,16 @@ impl Resolver<'_> {
                 // FTEF-19.10: `type = QCC_PR_ParseType(false, true, false)` finds any type's
                 // name, a class's or struct's among them (FTEF-19.44).
                 let other = self.other_sized_type_named(&decl.name)
-                    || self.struct_defs.contains_key(&self.type_key(&decl.name));
-                self.enum_redeclared = other || self.enum_types.contains_key(&decl.name);
+                    || self
+                        .types
+                        .struct_defs
+                        .contains_key(&self.type_key(&decl.name));
+                self.enums.redeclared = other || self.enums.types.contains_key(&decl.name);
                 // FTEF-19.85: a base that leads back to the enum makes no type of it.
-                if !self.enum_redeclared && !self.base_reaches(&decl.ty, &decl.name) {
-                    self.enum_types.insert(decl.name.clone(), decl.ty.clone());
+                if !self.enums.redeclared && !self.base_reaches(&decl.ty, &decl.name) {
+                    self.enums.types.insert(decl.name.clone(), decl.ty.clone());
                 }
-                if self.enum_redeclared {
+                if self.enums.redeclared {
                     self.report(
                         Code::W0224,
                         location,
@@ -163,7 +246,7 @@ impl Resolver<'_> {
     /// enum or a typedef.
     pub(in crate::resolve) fn sized_type_named(&self, name: &str) -> bool {
         let key = self.type_key(name);
-        if let Some(def) = self.struct_defs.get(&key) {
+        if let Some(def) = self.types.struct_defs.get(&key) {
             return def.defined;
         }
         self.other_sized_type_named(name)
@@ -181,22 +264,22 @@ impl Resolver<'_> {
         };
         REGISTERED_TYPES.iter().any(|other| same(other))
             || CScalar::named(name).is_some()
-            || self.class_names.keys().any(|other| same(other))
-            || self.enum_types.keys().any(|other| same(other))
-            || self.typedefs.keys().any(|other| same(other))
+            || self.classes.names.keys().any(|other| same(other))
+            || self.enums.types.keys().any(|other| same(other))
+            || self.types.typedefs.keys().any(|other| same(other))
     }
 
     /// What another kind of type named `name` is, for "Cannot redeclare typedef" (FTEF-19.9): a
     /// struct, a class, an accessor or an enum, found in any case under `-Fcaseinsens`.
     pub(in crate::resolve) fn other_type_named(&self, name: &str) -> Option<String> {
         let key = self.type_key(name);
-        if self.struct_defs.contains_key(&key) {
+        if self.types.struct_defs.contains_key(&key) {
             return Some(format!("struct {name}"));
         }
-        if self.has_name_key(&self.class_names, name) {
+        if self.has_name_key(&self.classes.names, name) {
             return Some(format!("class {name}"));
         }
-        if self.accessor_bases.contains_key(&key) {
+        if self.types.accessor_bases.contains_key(&key) {
             return Some(name.to_owned());
         }
         let same = |other: &String| {
@@ -206,14 +289,15 @@ impl Resolver<'_> {
                 other == name
             }
         };
-        self.enum_types
+        self.enums
+            .types
             .keys()
             .any(same)
             .then(|| format!("enum {name}"))
     }
 
-    /// Whether a bitfield may have type `ty` (`type->type == ev_integer || ev_uint || ev_int64 ||
-    /// ev_uint64`, FTEF-6.9): a type the model follows by its kind, a type a program names being
+    /// Whether a bitfield may have type `ty` (`type->type == ev_integer || type->type == ev_uint ||
+    /// type->type == ev_int64 || type->type == ev_uint64`, FTEF-6.9): a type the model follows by its kind, a type a program names being
     /// one it does not follow.
     pub(in crate::resolve) fn bitfield_type(&self, ty: &Type) -> bool {
         // An 8- or 16-bit integer is `ev_bitfld` itself, no integer type.
@@ -305,7 +389,7 @@ impl Resolver<'_> {
         at: usize,
     ) -> bool {
         let exact = REGISTERED_TYPES.contains(&name)
-            || self.type_names.contains(name)
+            || self.types.names.contains(name)
             || typedefs
                 .iter()
                 .any(|(t, seen)| t == name && seen.start < at && at < seen.end);
@@ -319,7 +403,11 @@ impl Resolver<'_> {
                         && ["string", "vector", "entity"]
                             .iter()
                             .any(|t| t.eq_ignore_ascii_case(name)))
-                    || self.type_names.iter().any(|t| t.eq_ignore_ascii_case(name))
+                    || self
+                        .types
+                        .names
+                        .iter()
+                        .any(|t| t.eq_ignore_ascii_case(name))
                     || typedefs.iter().any(|(t, seen)| {
                         t.eq_ignore_ascii_case(name) && seen.start < at && at < seen.end
                     })))
@@ -406,24 +494,25 @@ impl Resolver<'_> {
         if matches!(name, "__variant" | "variant") {
             return plain(Etype::Variant);
         }
-        if let Some(base) = self.named(&self.strict_enums, name) {
+        if let Some(base) = self.named(&self.enums.strict, name) {
             return Some(Shape {
                 etype: Etype::Enum,
                 holds: self.shape(base).map(|s| s.etype),
             });
         }
-        if let Some(base) = self.named(&self.accessor_bases, &self.type_key(name)) {
+        if let Some(base) = self.named(&self.types.accessor_bases, &self.type_key(name)) {
             return self.shape(base);
         }
         // FTEF-8.6: a named enum's type is of its base type's kind.
-        if let Some(base) = self.named(&self.enum_types, name) {
+        if let Some(base) = self.named(&self.enums.types, name) {
             return self.shape(base);
         }
-        if self.has_name_key(&self.class_names, name) {
+        if self.has_name_key(&self.classes.names, name) {
             return plain(Etype::Entity);
         }
         if let Some(bare) = self.struct_type_name(name) {
             let union = self
+                .types
                 .struct_defs
                 .get(&self.type_key(bare))
                 .is_some_and(|st| st.union);
@@ -462,9 +551,9 @@ impl Resolver<'_> {
                     continue;
                 }
                 let bases = [
-                    self.named(&self.strict_enums, next),
-                    self.named(&self.enum_types, next),
-                    self.named(&self.accessor_bases, &self.type_key(next)),
+                    self.named(&self.enums.strict, next),
+                    self.named(&self.enums.types, next),
+                    self.named(&self.types.accessor_bases, &self.type_key(next)),
                 ];
                 todo.extend(bases.into_iter().flatten().map(|b| self.resolved(b)));
             }
@@ -494,7 +583,7 @@ impl Resolver<'_> {
                 if let Some(class) = self.class_type_name(ty) {
                     return class;
                 }
-                if let Some(base) = self.named(&self.strict_enums, name) {
+                if let Some(base) = self.named(&self.enums.strict, name) {
                     return format!("enum {name}:{}", self.type_name(base));
                 }
                 // FTEF-24.7: a named union is made `ev_struct` (`QCC_PR_NewType(tname, ev_struct,
@@ -527,7 +616,7 @@ impl Resolver<'_> {
         let Type::Named(name) = ty else {
             return None;
         };
-        self.has_name_key(&self.class_names, name)
+        self.has_name_key(&self.classes.names, name)
             .then(|| format!("class {name}"))
     }
 
@@ -604,7 +693,7 @@ impl Resolver<'_> {
     pub(in crate::resolve) fn is_accessor_type(&self, ty: &Type) -> bool {
         match self.resolved(ty) {
             Type::Named(name) => self
-                .named(&self.accessor_bases, &self.type_key(&name))
+                .named(&self.types.accessor_bases, &self.type_key(&name))
                 .is_some(),
             _ => false,
         }
@@ -615,8 +704,8 @@ impl Resolver<'_> {
     fn plain_enum_base(&self, ty: &Type) -> Type {
         let ty = self.resolved(ty);
         match &ty {
-            Type::Named(name) if self.named(&self.strict_enums, name).is_none() => self
-                .named(&self.enum_types, name)
+            Type::Named(name) if self.named(&self.enums.strict, name).is_none() => self
+                .named(&self.enums.types, name)
                 .map_or_else(|| ty.clone(), |base| self.resolved(base)),
             _ => ty,
         }
@@ -668,7 +757,7 @@ impl Resolver<'_> {
     /// an entity or a class given no body.
     fn compared_members(&self, ty: &Type) -> Vec<Type> {
         self.class_of(ty)
-            .and_then(|class| self.classes.get(&class)?.shape.as_ref())
+            .and_then(|class| self.classes.infos.get(&class)?.shape.as_ref())
             .map_or_default(|shape| shape.iter().map(|(_, ty, _)| ty.clone()).collect())
     }
 

@@ -70,7 +70,7 @@ impl Module<'_> {
         }
         let mut compiler = Compiler::new(&index, &names, self.compile_options(), program);
         self.compile_files(&mut compiler)?;
-        finish(&mut compiler)?;
+        compiler.finish()?;
         self.write(compiler, &index, warnings, line_of)
     }
 
@@ -319,41 +319,6 @@ impl Module<'_> {
         }
         Ok(())
     }
-}
-
-/// What follows the last file, in order: the functions kept until now and those the compiler
-/// writes itself, and each offset and number that was not known before.
-fn finish(compiler: &mut Compiler<'_>) -> Result<(), CompileError> {
-    // FTEF-15.5, GMQ-16.2: each function `accumulate` marks, its bodies one after another.
-    compiler.accumulated_functions()?;
-    let program = &mut compiler.program;
-    // FTEF-32.23: every function has its number now.
-    program
-        .resolve_function_relocs()
-        .map_err(CompileError::unlocated)?;
-    // FTE-21.9: every function's block of private locals is laid out after the globals,
-    // statics and immediates of the module, before the array functions' own; under id's layout
-    // there is none.
-    program.resolve_blocks().map_err(CompileError::unlocated)?;
-    // FTEF-21.36: every address a global holds, now that every definition has its offset.
-    program.resolve_relocs().map_err(CompileError::unlocated)?;
-    // FTE-21.8: then the module's shared temporaries, as `QCC_FinaliseTemps` follows
-    // `QCC_UnmarshalLocals`.
-    program
-        .resolve_shared_temps()
-        .map_err(CompileError::unlocated)?;
-    compiler.emit_array_functions()?;
-    compiler.emit_class_functions()?;
-    // FTEF-9.29: the pools' fields follow every other field.
-    compiler
-        .program
-        .number_class_fields()
-        .map_err(CompileError::unlocated)?;
-    // FTE-21.8: the shared temporaries the spawn functions took, laid out after them.
-    compiler
-        .program
-        .resolve_shared_temps()
-        .map_err(CompileError::unlocated)
 }
 
 /// `currentsourcefile`: the number of the source file being compiled, which `annotate` prints

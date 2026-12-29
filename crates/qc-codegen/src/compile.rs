@@ -174,6 +174,39 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    /// What follows the last file, in order: the functions kept until now and those the compiler
+    /// writes itself, and each offset and number that was not known before.
+    pub(crate) fn finish(&mut self) -> Result<(), CompileError> {
+        // FTEF-15.5, GMQ-16.2: each function `accumulate` marks, its bodies one after another.
+        self.accumulated_functions()?;
+        let program = &mut self.program;
+        // FTEF-32.23: every function has its number now.
+        program
+            .resolve_function_relocs()
+            .map_err(CompileError::unlocated)?;
+        // FTE-21.9: every function's block of private locals is laid out after the globals,
+        // statics and immediates of the module, before the array functions' own; under id's layout
+        // there is none.
+        program.resolve_blocks().map_err(CompileError::unlocated)?;
+        // FTEF-21.36: every address a global holds, now that every definition has its offset.
+        program.resolve_relocs().map_err(CompileError::unlocated)?;
+        // FTE-21.8: then the module's shared temporaries, as `QCC_FinaliseTemps` follows
+        // `QCC_UnmarshalLocals`.
+        program
+            .resolve_shared_temps()
+            .map_err(CompileError::unlocated)?;
+        self.emit_array_functions()?;
+        self.emit_class_functions()?;
+        // FTEF-9.29: the pools' fields follow every other field.
+        self.program
+            .number_class_fields()
+            .map_err(CompileError::unlocated)?;
+        // FTE-21.8: the shared temporaries the spawn functions took, laid out after them.
+        self.program
+            .resolve_shared_temps()
+            .map_err(CompileError::unlocated)
+    }
+
     /// Compiles one declaration of the file.
     fn item(&mut self, item: &'a Item) -> Lowered<()> {
         self.enter_item(item)?;

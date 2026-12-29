@@ -5,6 +5,9 @@
 use qc_sema::{FunctionType, ModuleIndex, SimpleType, Type};
 use qc_types::Etype;
 
+/// The words of a vector (QC-10.1).
+const VECTOR_WORDS: u32 = 3;
+
 /// A type as `qcc`'s expressions carry it (QC-10): one the semantic model gives, or `qcc`'s
 /// own `type_floatfield`, the type of a vector field's components, which no type written in the
 /// source is (QC-11.12).
@@ -49,7 +52,11 @@ impl ValueType {
 
     /// The words a value of this type takes, `type_size` (`QC_TYPE_SIZE`, QC-10.1).
     pub(crate) fn words(&self) -> u32 {
-        if self.etype() == Etype::Vector { 3 } else { 1 }
+        if self.etype() == Etype::Vector {
+            VECTOR_WORDS
+        } else {
+            1
+        }
     }
 
     /// For a field type, the type of what the field holds: `aux_type` (QC-16.1).

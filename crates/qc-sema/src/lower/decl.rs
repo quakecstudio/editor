@@ -117,7 +117,7 @@ pub struct RawDecl {
     /// against, which resolution reads with the typedefs it knows (FTEF-21.10).
     pub(crate) extern_base: Option<ExternBase>,
     /// For the last declarator of a declaration, the `;` that ends it, after which
-    /// `QCC_PR_CheckTokenComment(";", &def->comment)` reads its comment (FTEF-21.41).
+    /// `QCC_PR_CheckTokenComment (";", def?&def->comment:NULL)` reads its comment (FTEF-21.41).
     pub(crate) semicolon: Option<Span>,
     /// The token `QCC_PR_GetDef` is called at, whose line is `def->s_line` (FTEF-21.41).
     pub(crate) made_at: Option<Span>,

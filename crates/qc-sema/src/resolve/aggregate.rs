@@ -9,6 +9,7 @@
 //! to its members, a union's one, each member's in turn, and each value as a definition's value
 //! is; what is left over is the reader's caller's to read.
 
+use crate::resolve::resolver::Resolver;
 use qc_diag::Code;
 use qc_preproc::{CompilerFlags, FrameRate};
 use qc_progs::{Op, OpcodeTarget};
@@ -16,7 +17,7 @@ use qc_progs::{Op, OpcodeTarget};
 use crate::lower::{
     IntConst, RawAggregate, RawBraces, RawElement, RawValue, StructOrigin, ValueKind,
 };
-use crate::resolve::{Fatal, Holder, Resolver};
+use crate::resolve::init::{Fatal, Holder};
 use crate::symbol::FileId;
 use crate::tree::Context;
 use crate::ty::{SimpleType, Type};
@@ -52,7 +53,7 @@ impl Resolver<'_> {
     /// The unit's output targets and frame rates, each with the offset it holds from, in a
     /// [`Context`] with the compiler flags `flags`.
     pub(in crate::resolve) fn context(&self, flags: &[(usize, CompilerFlags)]) -> Context {
-        let source = self.source(self.unit);
+        let source = self.source(self.reading.unit);
         Context::new(
             flags.to_vec(),
             source.map_or_else(Vec::new, |source| source.targets.to_vec()),
@@ -64,7 +65,7 @@ impl Resolver<'_> {
     /// at or before it, else the first.
     pub(in crate::resolve) fn target_at(&self, at: usize) -> OpcodeTarget {
         let marks = self
-            .source(self.unit)
+            .source(self.reading.unit)
             .map_or(&[][..], |source| source.targets);
         Context::mark_at(marks, at)
     }
@@ -73,7 +74,7 @@ impl Resolver<'_> {
     /// at or before it, else the first, the command line's.
     pub(in crate::resolve) fn frame_rate_at(&self, at: usize) -> FrameRate {
         let marks = self
-            .source(self.unit)
+            .source(self.reading.unit)
             .map_or(&[][..], |source| source.frame_rates);
         Context::mark_at(marks, at)
     }

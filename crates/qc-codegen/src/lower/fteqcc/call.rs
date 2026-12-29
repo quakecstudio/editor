@@ -58,14 +58,10 @@ impl<'t> Fteqcc<'t, '_> {
             return Ok(value);
         }
         self.intrinsic(callee);
-        // FTEF-32.39: a callee that names no function, `(c ? f : g)`, is a value made first.
-        let computed = matches!(callee.kind, Kind::Expr(Expr::Ternary));
-        if !computed
-            && !matches!(
-                callee.kind,
-                Kind::Expr(Expr::Name | Expr::Member | Expr::Prior)
-            )
-        {
+        if !matches!(
+            callee.kind,
+            Kind::Expr(Expr::Name | Expr::Member | Expr::Prior | Expr::Ternary)
+        ) {
             return Err(gap.into());
         }
         if self.is_translation(callee) {
@@ -124,9 +120,9 @@ impl<'t> Fteqcc<'t, '_> {
             operands,
             gap,
         };
-        let (called, newself) = self.called(callee, computed, gap)?;
+        let (called, newself) = self.called(callee, gap)?;
         let read = self.read_arguments(&call)?;
-        let after = call.defaults_after(index, passed, read.next_slot)?;
+        let after = call.defaults_after(index, passed, read.slots_taken)?;
         let after_count = after.len();
         // FTEF-9.26: `self` kept and the object made `self` before the arguments are passed,
         // an argument that names `self` the kept one.
@@ -215,12 +211,7 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// The function `callee` is, read before the arguments, and for a method the definition of
     /// `self` and the object the call makes it.
-    fn called(
-        &mut self,
-        callee: &Node,
-        computed: bool,
-        gap: Gap,
-    ) -> Lowered<(Name, Option<(DefId, Name)>)> {
+    fn called(&mut self, callee: &Node, gap: Gap) -> Lowered<(Name, Option<(DefId, Name)>)> {
         // A function read from a field is loaded before the arguments.
         let bare = self.member_field(callee);
         // FTEF-9.26: a method's object is read once, before the function a virtual method
@@ -230,13 +221,14 @@ impl<'t> Fteqcc<'t, '_> {
                 let called = self.field_load(callee, gap)?;
                 Ok((called, Some((this, self.entity(object)?))))
             }
-            (Some(this), None) if callee.kind == Kind::Expr(Expr::Member) && !computed => {
+            (Some(this), None) if callee.kind == Kind::Expr(Expr::Member) => {
                 let (called, object) = self.method(callee, gap)?;
                 Ok((called, Some((this, object))))
             }
             _ => {
-                // FTEF-24.5: a member read through a pointer is loaded from it.
-                let called = if computed || callee.kind == Kind::Expr(Expr::Member) {
+                // FTEF-24.5: a member read through a pointer is loaded from it. FTEF-32.39: a
+                // callee that names no function, `(c ? f : g)`, is a value made first.
+                let called = if matches!(callee.kind, Kind::Expr(Expr::Member | Expr::Ternary)) {
                     self.value(callee)?
                 } else if callee.kind == Kind::Expr(Expr::Prior) {
                     Name::Prior
