@@ -20,7 +20,7 @@ targets = [
 
 [advisories]
 # An unmaintained crate anywhere in the graph is reported, not only the workspace's own: the
-# default until cargo-deny 0.22, kept so a notice like chrono's below stays a decision.
+# default until cargo-deny 0.22, kept so a notice like zvariant's below stays a decision.
 unmaintained = "all"
 # Every ignore names the advisory and says in a comment why it does not apply.
 ignore = [
@@ -32,16 +32,6 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant moved into zbus 6; AccessKit's Linux backend has not moved yet (#79)" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names moved into zbus 6; AccessKit's Linux backend has not moved yet (#79)" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive moved into zbus 6; AccessKit's Linux backend has not moved yet (#79)" },
-    # chrono is "unmaintained", a notice and not a vulnerability. It is not ours: rmcp (the MCP
-    # server) and schemars (the commands' JSON schemas) depend on it at the versions we pin.
-    # Decided 2026-11-17 (Justin); the ignore comes out when they drop it.
-    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; rmcp and schemars still depend on it" },
-    # A message with an unknown header field, from another program on the same message bus, stops
-    # zbus reading from it (Linux only). Fixed in zbus 6.9.0, but the newest accesskit_unix (0.24.2)
-    # and atspi (0.30.0) still need zbus 5. What is lost is screen reader support or the keyring
-    # until the app starts again. Decided 2026-12-27 (Justin); the ignore comes out when AccessKit
-    # moves to zbus 6.
-    { id = "RUSTSEC-2026-0724", reason = "fixed only in zbus 6.9; AccessKit's Linux backend still needs zbus 5" },
 ]
 
 [licenses]

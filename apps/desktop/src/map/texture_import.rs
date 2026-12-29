@@ -155,7 +155,7 @@ impl ImportPreview {
                 });
                 let ready = match self.picture(ctx, palette) {
                     Ok(handle) => {
-                        let size = handle.size_vec2();
+                        let size = handle.resolution_vec2();
                         let scale = (PICTURE / size.x).min(PICTURE / size.y);
                         ui.image((handle.id(), Vec2::new(size.x * scale, size.y * scale)));
                         true

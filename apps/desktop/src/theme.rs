@@ -8,8 +8,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle,
-    Vec2,
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Stroke,
+    TextStyle, Vec2,
 };
 use serde::Deserialize;
 
@@ -35,6 +35,12 @@ const UI: &str = "ui";
 const UI_SEMIBOLD: &str = "ui-semibold";
 const CODE: &str = "code";
 const ICONS: &str = "icons";
+
+/// How far an icon is lowered, as a part of the font size, so that it stands in the middle of a row
+/// of IBM Plex Sans. egui puts a glyph of a fallback font on the first font's baseline, and all of
+/// a Lucide icon is above its own. Plex's ascent and descent are 1.025 and 0.275 of the font size,
+/// and Lucide's row is 1.09 with an ascent of 1: 1 + (1.025 + 0.275 - 1.09) / 2 - 1.025.
+const ICON_DROP: f32 = 0.08;
 const CJK: &str = "cjk";
 
 /// The semibold interface family, for titles and panel headings.
@@ -438,13 +444,17 @@ impl Theme {
             (UI, PLEX_SANS),
             (UI_SEMIBOLD, PLEX_SANS_SEMIBOLD),
             (CODE, JETBRAINS_MONO),
-            (ICONS, LUCIDE),
             (CJK, NOTO_SANS_SC),
         ] {
             fonts
                 .font_data
                 .insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
         }
+        let icons = FontData::from_static(LUCIDE).tweak(FontTweak {
+            y_offset_factor: ICON_DROP,
+            ..FontTweak::default()
+        });
+        fonts.font_data.insert(ICONS.to_owned(), Arc::new(icons));
         let chain = |first: &str| vec![first.to_owned(), ICONS.to_owned(), CJK.to_owned()];
         fonts.families.insert(FontFamily::Proportional, chain(UI));
         fonts.families.insert(FontFamily::Monospace, chain(CODE));
