@@ -89,6 +89,10 @@ pub(crate) struct Location {
     pub(crate) point: Vec3,
 }
 
+/// The origin of a player that touches a box is at most this far outside it along each axis: half the
+/// player's width, and its height over and under the origin, whichever is more, with a unit to spare.
+const PLAYER_REACH: Vec3 = Vec3::new(17.0, 17.0, 33.0);
+
 /// A brush model of the level other than the world, at the position the map gives it (NAV-5.1).
 #[derive(Clone, Debug)]
 pub(crate) struct BrushModel {
@@ -96,6 +100,8 @@ pub(crate) struct BrushModel {
     root: i32,
     /// The floors of the model.
     pub(crate) floors: Vec<Floor>,
+    /// A box round all the points where the origin of a player inside the model can be.
+    pub(crate) reach: Bounds,
 }
 
 impl BrushModel {
@@ -255,7 +261,12 @@ impl Areas {
         for model in bsp.models.iter().skip(1) {
             let head = *model.headnode.get(PLAYER_HULL).ok_or(NavError::NoHull)?;
             let floors = areas.cut_hull(head)?;
-            areas.models.push(BrushModel { root: head, floors });
+            let bounds = Bounds::new(Vec3::from(model.mins), Vec3::from(model.maxs));
+            areas.models.push(BrushModel {
+                root: head,
+                floors,
+                reach: bounds.grown(PLAYER_REACH),
+            });
         }
         areas.flood(bsp)?;
         let floors = areas.floors.iter().map(|floor| floor.middle().to_f32());

@@ -157,6 +157,13 @@ impl<'a> Scene<'a> {
     /// Whether a player with `vitals` that runs straight from `from` to `to` comes into the way of a
     /// moving entity that would kill it (NAV-4.16). One that is in such a way already may go on.
     pub(crate) fn runs_into_deadly_path(&self, from: Vec3, to: Vec3, vitals: Vitals) -> bool {
+        let run = Bounds::between(from, to);
+        let mut rests = self.entities.rests.iter();
+        if self.entities.crushers.is_empty()
+            && !rests.any(|rest| rest.sweep.touches(run) && rest.is_deadly(vitals))
+        {
+            return false;
+        }
         let way = to - from;
         let step = way * (PATH_POINT_SPACING / way.length().max(PATH_POINT_SPACING));
         let points = std::iter::successors(Some(Vec3::ZERO), |&gone| Some(gone + step))
@@ -176,9 +183,9 @@ impl<'a> Scene<'a> {
         counts: impl Fn(&Rest) -> bool,
         is_hit: impl Fn(&Rest, &BrushModel, Vec3) -> bool,
     ) -> bool {
-        let mut rests = self.entities.rests.iter();
-        let counted = rests.clone().filter(|rest| counts(rest));
-        if !rests.any(&counts) {
+        let rests = self.entities.rests.iter();
+        let counted = rests.filter(|rest| rest.sweep.holds(at) && counts(rest));
+        if counted.clone().next().is_none() {
             return false;
         }
         let under = self

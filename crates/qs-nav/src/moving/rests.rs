@@ -56,6 +56,9 @@ pub(crate) struct Rest {
     water_points: Vec<(PlaceId, Vec3)>,
     bounds: DBounds,
     pub(crate) history: RestHistory,
+    /// A box round all the points where the entity meets a player on its way between the rests that are
+    /// known. A quick look at it tells that a player elsewhere is out of the way.
+    pub(crate) sweep: Bounds,
     /// The entity's `dmg`, by which it hurts what is in its way.
     damage: f32,
     /// The entity's `speed`, in units a second. 0 when it has none.
@@ -335,7 +338,15 @@ impl MovingEntities {
             if new.is_some() || is_known || self.rest_count(edict) >= MAX_RESTS || is_moving {
                 continue;
             }
+            let mut sweep = shape.reach.moved(entity.origin);
+            for other in self.rests.iter().filter(|other| other.entity == edict) {
+                sweep = sweep.joined(other.sweep);
+            }
+            for other in self.rests.iter_mut().filter(|other| other.entity == edict) {
+                other.sweep = sweep;
+            }
             let rest = Rest {
+                sweep,
                 damage: edicts.float(edict, "dmg").unwrap_or(0.0),
                 speed: edicts.float(edict, "speed").unwrap_or(0.0),
                 ..self.new_rest(areas, shape, edict, model, entity.origin)
@@ -429,6 +440,7 @@ impl MovingEntities {
             stand_points: stands,
             floor_numbers: numbers,
             water_points: wet,
+            sweep: Bounds::at(origin),
             damage: 0.0,
             speed: 0.0,
             is_spent: false,
@@ -460,6 +472,7 @@ mod tests {
             water_points: Vec::new(),
             bounds: DBounds::at(DVec3::ZERO),
             history: RestHistory::Returned,
+            sweep: Bounds::at(Vec3::ZERO),
             damage: 0.0,
             speed: 0.0,
             is_spent: false,
