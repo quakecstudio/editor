@@ -497,8 +497,7 @@ fn only_the_fte_targets_support_extern() {
 // spec FTEF-25.3: a `#pragma opcode` holds from the token after it
 #[test]
 fn opcode_targets_hold_from_the_token_after_their_pragma() {
-    use crate::OpcodeTarget;
-    use qc_progs::Op;
+    use qc_progs::{Op, OpcodeTarget};
     let (_, out) = one_fte(
         "float a;\n#pragma opcode enable ADD_I\nfloat b;\n#pragma target fte\nfloat c;\n\
          #pragma target id\nfloat d;\n",

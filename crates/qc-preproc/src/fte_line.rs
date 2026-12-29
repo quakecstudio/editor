@@ -8,12 +8,13 @@
 
 use qc_lexer::{Dialect, Lexed};
 
+use crate::FileId;
 use crate::fte_directive::{
     Directive, IfTest, Junk, TextStart, byte_at, condition, read, simple_get_token,
     skip_to_end_of_line, starts_line,
 };
 use crate::fte_macro::{Reading, Splices, read_define};
-use crate::{FileId, Lexing, Relexed, merge_errors};
+use crate::token_stream::{Lexing, Relexed, merge_errors};
 
 /// Under an FTEQCC dialect, where the text of the directive whose `#` is at `hash` in a file's
 /// `text` ends: the offset the preprocessor reads on from after it, with nothing run. `None`

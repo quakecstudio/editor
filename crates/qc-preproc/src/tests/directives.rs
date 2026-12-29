@@ -6,9 +6,12 @@
 use std::path::{Path, PathBuf};
 
 use super::{codes, one_fte, tokens};
+use crate::fte_directive::conditional::{Earlier, Side, false_side, false_side_after};
+use crate::fte_directive::paths::include_candidates;
+use crate::fte_directive::read::{ElifTest, Pragma};
+use crate::fte_directive::scan::LineEnd;
 use crate::fte_directive::{
-    Definer, Directive, Earlier, ElifTest, FteState, Gap, IfTest, Junk, LineEnd, Pragma, Side,
-    TextStart, com_parse, false_side, false_side_after, include_candidates, join_paths, read,
+    Definer, Directive, FteState, Gap, IfTest, Junk, TextStart, com_parse, join_paths, read,
     simple_get_token, skip_to_end_of_line, starts_line, whitespace,
 };
 use crate::{

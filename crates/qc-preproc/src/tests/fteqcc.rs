@@ -2,12 +2,14 @@
 
 //! The FTEQCC preprocessor's directives and macros (`docs/spec/dialect-fteqcc.md`, FTEF-14).
 
+use crate::frames::FTE_MAX_FRAMES;
 use std::fmt::Write as _;
 use std::path::Path;
 
 use super::{codes, fte_project, one, one_fte, tokens};
 use crate::fte_directive::join_paths;
-use crate::{Code, CompilerFlags, Dialect, MemoryLoader, PragmaDefault, Preprocessor, TokenKind};
+use crate::{Code, CompilerFlags, Dialect, MemoryLoader, PragmaDefault, Preprocessor};
+use qc_lexer::TokenKind;
 
 /// The tokens of `text` preprocessed under the FTEQCC dialect, and its diagnostic codes.
 fn fte(text: &str) -> (String, Vec<Code>) {
@@ -689,10 +691,8 @@ fn frame_macros_limit_is_the_program() {
     let files = [("a.qc", "$frame a b\n"), ("b.qc", "$frame c\nx = $c + $b;")];
     let (_, outputs) = super::fte_project(&files, &["a.qc", "b.qc"], false);
     assert_eq!(tokens(&outputs[1]), "x = 0 + 1 ;");
-    let all: Vec<String> = (0..crate::FTE_MAX_FRAMES)
-        .map(|i| format!("g{i}"))
-        .collect();
-    let fits = format!("$frame {}\n", all[..crate::FTE_MAX_FRAMES - 1].join(" "));
+    let all: Vec<String> = (0..FTE_MAX_FRAMES).map(|i| format!("g{i}")).collect();
+    let fits = format!("$frame {}\n", all[..FTE_MAX_FRAMES - 1].join(" "));
     assert_eq!(fte(&fits).1, vec![]);
     let full = format!("$frame {}\n", all.join(" "));
     assert_eq!(fte(&full).1, vec![Code::E0504]);

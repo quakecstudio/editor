@@ -6,14 +6,18 @@
 //! outcomes of the programs these cases come from were compared with the pinned FTEQCC in the
 //! builtins differential's macro-text family (`cargo xtask oracles builtins`).
 
+use crate::token_stream::Lexing;
+use crate::token_stream::TokenStream;
+use crate::token_stream::lex_from;
+use crate::token_stream::moved_frames;
 use std::fmt::Write as _;
 use std::path::Path;
 
 use super::{codes, one, one_fte, tokens};
-use crate::{
-    Code, FTE_MAX_EXPANDED_TOKENS, FileOutput, MemoryLoader, PpToken, Preprocessor, TokenKind,
-};
+use crate::run::FTE_MAX_EXPANDED_TOKENS;
+use crate::{Code, FileOutput, MemoryLoader, PpToken, Preprocessor};
 use qc_lexer::Dialect;
+use qc_lexer::TokenKind;
 
 /// The tokens of `text` under FTEQCC, those that touch written together (QC-9.16), and its
 /// diagnostic codes.
@@ -770,7 +774,7 @@ type Read = (TokenKind, qc_lexer::Span, bool);
 
 /// The tokens of `stream` from where reading stands, and its lexical errors (code and place, in
 /// the order they were found).
-fn read_on(stream: &crate::TokenStream) -> (Vec<Read>, Vec<(Code, usize)>) {
+fn read_on(stream: &TokenStream) -> (Vec<Read>, Vec<(Code, usize)>) {
     let tokens = stream
         .tokens
         .get(stream.pos..)
@@ -788,13 +792,8 @@ fn read_on(stream: &crate::TokenStream) -> (Vec<Read>, Vec<(Code, usize)>) {
 
 /// What reading `stream`, lexed from `text`, on at `offset` must give: the whole rest of the
 /// text from there lexed, after the lexical errors `stream` found before it.
-fn whole_rest(
-    stream: &crate::TokenStream,
-    text: &[u8],
-    offset: usize,
-    dialect: Dialect,
-) -> crate::TokenStream {
-    let rest = crate::lex_from(text, offset..text.len(), crate::Lexing::plain(dialect));
+fn whole_rest(stream: &TokenStream, text: &[u8], offset: usize, dialect: Dialect) -> TokenStream {
+    let rest = lex_from(text, offset..text.len(), Lexing::plain(dialect));
     let shift = |s: qc_lexer::Span| {
         qc_lexer::Span::new(s.start.saturating_add(offset), s.end.saturating_add(offset))
     };
@@ -803,7 +802,7 @@ fn whole_rest(
         .into_iter()
         .map(|mut t| {
             t.span = shift(t.span);
-            t.kind = crate::moved_frames(t.kind, shift);
+            t.kind = moved_frames(t.kind, shift);
             t
         })
         .collect();
@@ -817,12 +816,12 @@ fn whole_rest(
             d
         }))
         .collect();
-    crate::TokenStream {
+    TokenStream {
         tokens,
         pos: 0,
         diagnostics,
         read_on: offset,
-        key: crate::Lexing::plain(dialect).key(),
+        key: Lexing::plain(dialect).key(),
     }
 }
 
@@ -847,7 +846,7 @@ fn in_directive_line(text: &[u8], offset: usize) -> bool {
 /// first difference, if any.
 fn reading_on_differs(text: &[u8], offset: usize, second: usize) -> Option<String> {
     for dialect in [Dialect::Vanilla, Dialect::Fteqcc] {
-        let stream = crate::TokenStream::lex(text, crate::Lexing::plain(dialect));
+        let stream = TokenStream::lex(text, Lexing::plain(dialect));
         if in_directive_line(text, offset) {
             continue;
         }
@@ -857,9 +856,9 @@ fn reading_on_differs(text: &[u8], offset: usize, second: usize) -> Option<Strin
         // Reading stood at the start, which leaves the new tokens room before the kept ones,
         // or right at `offset`, which leaves none.
         for start in [0, before] {
-            let mut read = crate::TokenStream::lex(text, crate::Lexing::plain(dialect));
+            let mut read = TokenStream::lex(text, Lexing::plain(dialect));
             read.pos = start;
-            read.resume_at(text, offset, crate::Lexing::plain(dialect));
+            read.resume_at(text, offset, Lexing::plain(dialect));
             if read_on(&read) != read_on(&whole) {
                 return Some(format!("{shown:?} at {offset} from {start}, {dialect:?}"));
             }
@@ -869,7 +868,7 @@ fn reading_on_differs(text: &[u8], offset: usize, second: usize) -> Option<Strin
                 continue;
             }
             let again = whole_rest(&read, text, second, dialect);
-            read.resume_at(text, second, crate::Lexing::plain(dialect));
+            read.resume_at(text, second, Lexing::plain(dialect));
             if read_on(&read) != read_on(&again) {
                 return Some(format!(
                     "{shown:?} at {offset} then {second} from {start}, {dialect:?}"
@@ -883,13 +882,8 @@ fn reading_on_differs(text: &[u8], offset: usize, second: usize) -> Option<Strin
 /// Reading `text`, lexed under FTEQCC, on at `offset`: the bytes lexed again, the tokens the
 /// stream then holds and its lexical errors.
 fn relexed(text: &str, offset: usize) -> (usize, usize, usize) {
-    let mut stream =
-        crate::TokenStream::lex(text.as_bytes(), crate::Lexing::plain(Dialect::Fteqcc));
-    let bytes = stream.resume_at(
-        text.as_bytes(),
-        offset,
-        crate::Lexing::plain(Dialect::Fteqcc),
-    );
+    let mut stream = TokenStream::lex(text.as_bytes(), Lexing::plain(Dialect::Fteqcc));
+    let bytes = stream.resume_at(text.as_bytes(), offset, Lexing::plain(Dialect::Fteqcc));
     (bytes, stream.tokens.len(), stream.diagnostics.len())
 }
 
