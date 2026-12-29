@@ -1535,7 +1535,7 @@ impl Client {
         self.level
             .world
             .as_ref()
-            .and_then(|w| w.point_contents(p).ok())
+            .and_then(|w| w.leaf_contents(p))
             .unwrap_or(BSP_CONTENTS_SOLID)
     }
 

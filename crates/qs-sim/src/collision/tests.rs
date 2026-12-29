@@ -831,6 +831,31 @@ fn efrags_are_every_open_leaf_with_no_limit() {
     );
 }
 
+// spec BSP-21.1: a point on a plane is in the leaf at its back, where the hull's walk
+// (WORLD-2.1) is at its front
+#[test]
+fn a_point_on_a_plane_is_in_the_leaf_behind_it() {
+    let floor = Collision::new(&bsp(&MapSpec::default()));
+    let at = |z| Vec3::new(0.0, 0.0, z);
+    assert_eq!(floor.leaf_contents(at(1.0)), Some(CONTENTS_EMPTY));
+    assert_eq!(floor.leaf_contents(at(0.0)), Some(CONTENTS_SOLID));
+    assert_eq!(floor.leaf_contents(at(-1.0)), Some(CONTENTS_SOLID));
+    assert_eq!(floor.true_point_contents(at(0.0)).unwrap(), CONTENTS_EMPTY);
+}
+
+// spec BSP-21.2: a tree that reaches no leaf gives none
+#[test]
+fn a_tree_that_reaches_no_leaf_has_no_contents() {
+    let contents = |spec: &MapSpec| Collision::new(&bsp(spec)).leaf_contents(Vec3::ZERO);
+    let nodes = |nodes| MapSpec {
+        nodes,
+        ..MapSpec::default()
+    };
+    assert_eq!(contents(&nodes(Vec::new())), None, "no nodes");
+    assert_eq!(contents(&nodes(vec![node(0, [0, 0])])), None, "a cycle");
+    assert_eq!(contents(&nodes(vec![node(0, [-9, -9])])), None, "no leaf 8");
+}
+
 // spec WORLD-6.4: an axial plane compares the distance with the box; a general plane the
 // corners its sign bits pick
 #[test]

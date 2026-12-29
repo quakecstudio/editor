@@ -348,7 +348,7 @@ impl Client {
                 let world = self.level.world.as_ref();
                 let contents = |p: Vec3| {
                     world
-                        .and_then(|w| w.point_contents(p).ok())
+                        .and_then(|w| w.leaf_contents(p))
                         .unwrap_or(BSP_CONTENTS_SOLID)
                 };
                 h2.particles.update(rand, step, &contents);

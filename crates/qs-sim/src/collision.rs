@@ -333,6 +333,13 @@ impl Collision {
         &self.area
     }
 
+    /// `Mod_PointInLeaf (p, model)->contents` over the world (BSP-21.1), `None` when the walk
+    /// reaches no leaf.
+    #[must_use]
+    pub fn leaf_contents(&self, p: Vec3) -> Option<i32> {
+        self.leafs.contents(p)
+    }
+
     /// The efrags a static entity whose box is `abs` takes in the world,
     /// QuakeSpasm's `R_SplitEntityOnNode` (VIEW-7.12).
     #[must_use]
