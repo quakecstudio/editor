@@ -6,7 +6,10 @@ use std::path::PathBuf;
 
 use eframe::egui;
 use qs_map_edit::backup::{Backup, MAP_BACKUP, MAP_BACKUPS, MAP_RESTORE_BACKUP, RestoreParams};
-use qs_map_edit::{MapDocument, MapOnDisk};
+use qs_map_edit::{
+    BspSave, Keep, MAP_COMPARE, MAP_RESOLVE, MAP_SAVE, MapDifference, MapDocument, MapOnDisk,
+    MapSaved, ResolveParams, SaveParams,
+};
 use qs_workbench::files_changed::{FILES_CHANGED, FilesChanged, FilesChangedParams};
 
 use super::MapFeature;
@@ -79,6 +82,56 @@ impl MapFeature {
             }
             Err(error) => tracing::warn!(%error, "the changed files were not read"),
         }
+    }
+
+    /// Saves the open map.
+    pub(super) fn save(
+        &mut self,
+        commands: &mut Commands<'_>,
+    ) -> Result<serde_json::Value, ShellError> {
+        let saved: Result<MapSaved, ShellError> =
+            commands.attempt(MAP_SAVE, &SaveParams { bsp: BspSave::Ent });
+        match saved {
+            Ok(saved) => {
+                self.disk_watch.wrote(saved.path);
+                Ok(serde_json::Value::Null)
+            }
+            Err(error) => {
+                // A refusal may be a change the watcher missed: look now, so the notice offers
+                // a way out.
+                self.check_map_on_disk(commands);
+                Err(error)
+            }
+        }
+    }
+
+    /// Settles a map that another program wrote while it had unsaved edits, by keeping the one
+    /// or the other.
+    pub(super) fn resolve(
+        &mut self,
+        commands: &mut Commands<'_>,
+        keep: Keep,
+    ) -> Result<serde_json::Value, ShellError> {
+        let resolved: Result<serde_json::Value, ShellError> =
+            commands.attempt(MAP_RESOLVE, &ResolveParams { keep });
+        if resolved.is_ok() {
+            self.map_editor.set_disk(DiskNotice::None);
+        }
+        resolved
+    }
+
+    /// Lists how the open map differs from its file, in the notice about the file.
+    pub(super) fn compare(
+        &mut self,
+        commands: &mut Commands<'_>,
+    ) -> Result<serde_json::Value, ShellError> {
+        let compared: Vec<MapDifference> = commands.attempt(MAP_COMPARE, &serde_json::json!({}))?;
+        let lines = compared
+            .into_iter()
+            .map(|d| format!("{}: {}", d.entity, d.text))
+            .collect();
+        self.map_editor.set_disk(DiskNotice::Compared(lines));
+        Ok(serde_json::Value::Null)
     }
 
     /// Puts the open map's newest backup in the editor (P6-20).

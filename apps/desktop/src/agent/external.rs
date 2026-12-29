@@ -23,7 +23,7 @@ use qs_settings::ExternalAgent;
 use qs_workbench::{APPLY_EDIT, READ_FILE};
 use serde_json::json;
 
-use super::{CALL, FAILED, RAN, THREAD_MAX_HEIGHT};
+use super::thread_view::{CALL, FAILED, RAN, THREAD_MAX_HEIGHT};
 use crate::markdown::Part;
 use crate::strings::Text;
 use crate::theme::{Theme, Token};
