@@ -1,46 +1,44 @@
 # qs-log
 
-Crash-safe logging for QuakeC Studio (QA-7): a `tracing` subscriber that writes to the per-OS
-log directory, rotates by size, caps how much is kept, writes a crash record on panic and keeps
-source text out of every log.
+Writes our log files. A program calls `init` once when it starts. After that, every crate logs with the macros of the
+`tracing` crate, such as `info!`.
 
-- **Layer:** L0. It depends on `qs-paths` for the log directory, and on `tracing` and
-  `tracing-subscriber` (`std` and `registry` features only).
-- **Decision:** crash-safe logging, plan requirement QA-7 (not engine behaviour).
-- **Spec sections:** none; it implements a plan requirement, not engine behaviour.
-- **Shipped:** yes.
+```rust
+qs_log::init(&qs_log::LogConfig::for_app(&qs_paths::current()?))
+```
 
-## Use
+- **Layer:** L0 formats. It asks [`qs-paths`](../qs-paths/README.md) where the logs go.
+- **Spec sections:** none. The plan asks for it as requirement QA-7.
 
-A binary calls `qs_log::init(&qs_log::LogConfig::for_app(&qs_paths::current()?))` once at
-startup; every crate then logs with the ordinary `tracing` macros.
+## What it promises
 
-| What | Behaviour |
+| What | How |
 | --- | --- |
-| Location | `<logs>/quakec-studio.log`, where `<logs>` is `qs_paths::AppDirs::logs()` (ADR-0011); another process names its own file with `LogConfig::file_stem`, as `quakec-lsp` writes `quakec-lsp.log` |
-| Crash safety | Each event is one unbuffered append, so a crash loses at most the event being written |
-| Rotation | Before an event would take the file past 5 MiB, it becomes `quakec-studio.1.log`, older files move up one, and the fifth is deleted: at most 25 MiB in all. An event larger than a file is cut and marked `[truncated]` |
-| Crash record | A panic writes `crash-<UTC time>-<pid>.log` (time, version, thread, location, backtrace), syncs it to disk, logs an `ERROR` line naming it, then runs the previous panic hook |
-| Filtering | `RUST_LOG` directives: a default level and `target=level` pairs, comma-separated (`info,qs_vm=trace`); `info` when unset. Span and field filters are not supported |
-| Line format | `2026-10-03T04:00:00.000Z  INFO target: span{fields}: message key=value`, one line per event, line breaks in values escaped |
+| A crash loses almost nothing | Each line is written at once |
+| The logs stay small | A file is closed at 5 MiB and five are kept, so 25 MiB at most |
+| A crash leaves a record | A panic writes `crash-<time>-<pid>.log`, with the place and the calls that led to it |
+| You choose how much is logged | `RUST_LOG`, such as `info,qs_vm=trace`. It is `info` when you set nothing |
 
-## Keeping source text out
+The desktop app writes `quakec-studio.log`. Another program names its own file with `LogConfig::file_stem`.
 
-QA-7 says source text is never logged. Three rules enforce it:
+## Your code is never logged
 
-1. **`SourceText`.** Wrap QuakeC, map text or any other user content in `qs_log::SourceText`
-   before it can reach a log, an error or a panic. Its `Display` and `Debug` print only
-   `<redacted N bytes>`, so it is safe in a message, a field and a span.
-2. **Field names.** A field named `source`, `src`, `source_text`, `text`, `snippet`,
-   `content` or `contents` (`SOURCE_FIELD_NAMES`) is redacted whatever its type, in events and
-   spans.
-3. **Panics.** The crash record and the log line for a panic never contain the panic message,
-   only its length, because a panic message can hold anything.
+People send us logs, so a log must not hold their work. Three rules see to that:
 
-Text interpolated into a message without `SourceText` (`info!("{}", text)`) is not detected;
-the rules make the safe form the easy one. The previous panic hook, Rust's default unless
-something else installed one, still prints the panic message to standard error, which is a
-terminal, not a log file.
+1. **Wrap it.** Put QuakeC, map text or anything else that a user wrote in `SourceText`. It prints only its length.
+2. **Some names are always hidden.** A field called `text`, `source`, `content` or the like is hidden, whatever is in
+   it. `SOURCE_FIELD_NAMES` lists them.
+3. **A panic's message is not written.** Only its length is, because the message can hold anything.
 
-The test `source_text_is_redacted_through_every_api` in `src/tests.rs` logs a snippet through
-each of these paths and asserts that no log file contains it.
+There is one gap: text put straight into a message, as in `info!("{}", text)`, is not caught. Wrap it.
+
+## Where things are
+
+| Place | What is there |
+| --- | --- |
+| `lib.rs` | `LogConfig` and `init` |
+| `layer.rs` | Turning an event into a line |
+| `writer.rs` | The file, and starting a new one |
+| `redact.rs` | `SourceText` |
+| `panic.rs` | The crash record |
+| `time.rs` | Times for lines and file names |

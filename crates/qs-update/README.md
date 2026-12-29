@@ -1,45 +1,38 @@
 # qs-update
 
-The update check (P4-19, QA-11, PRIN-9): the app says that a later release exists and how to
-get it with what installed this one. It never downloads or installs a release.
+Says when there is a newer release, and how to get it. It never downloads or installs one.
 
-- **Layer:** L5 commands. It depends on `serde`, `serde_json`, `tracing` and `ureq`.
-- **Spec sections:** none in `docs/spec/`; the request is listed in
-  [`docs/privacy.md`](../../docs/privacy.md) and the feed in
-  [`docs/releasing.md`](../../docs/releasing.md).
-- **Shipped:** yes.
+- **Layer:** L5 commands.
+- **Spec sections:** none. [`privacy.md`](../../docs/privacy.md) lists the request that it makes, and
+  [`releasing.md`](../../docs/releasing.md) says how the answer is published.
 
-| Part | What it does |
-| --- | --- |
-| `Version` | A release's version, `YYYY.MM.N`, ordered as the releases were made |
-| `Feed`, `Found::check` | The feed, `{"version", "url"}`, read through a `Fetch` once and compared with the version running; a feed whose page is not one of the app's release pages is refused |
-| `Https` | The one request: a `GET` of `https://packages.quakecstudio.com/latest.json` with no query, no body and the `User-Agent` `quakec-studio`, given up after ten seconds and read to 4096 bytes at most; a redirect is not followed |
-| `Install::channel` | How the app was installed, from files and the environment alone, with no process started |
-| `Channel::command`, `Channel::download` | That install's own way to update: its package manager's command, or the release page |
-| `State` | When the background check last had an answer and what it found, kept in `update.json` of the app's data directory, so it asks at most once in `CHECK_INTERVAL`, a day |
+## How it asks
 
-| Channel | Found by | Update |
+It makes one request, for `https://packages.quakecstudio.com/latest.json`. The request names the app, and says nothing
+about you or your computer. The app asks when you run `help.check_for_updates`. It asks by itself, once a day, only
+when the setting `updates.check` is `daily`.
+
+## How you update
+
+That depends on how the app was installed. `Install::channel` works it out from the files that are there:
+
+| Channel | How it is known | How to update |
 | --- | --- | --- |
-| `Homebrew` | macOS, `/opt/homebrew/Caskroom/quakec-studio` exists | `brew upgrade --cask quakec-studio` |
-| `MacPackage` | macOS otherwise | download |
-| `Msi` | Windows, the executable under `ProgramFiles` or `ProgramW6432`, compared without regard to case | `winget upgrade SmokeTurner.QuakeCStudio`, or download |
-| `PortableZip` | Windows otherwise | download |
-| `Flatpak` | `/.flatpak-info` exists | download |
-| `AppImage` | `APPIMAGE` is set | download |
-| `Deb` | the executable under `/usr` and not `/usr/local`, `/var/lib/dpkg/info/quakec-studio.list` exists | `sudo apt update && sudo apt install --only-upgrade quakec-studio` |
-| `Rpm` | the executable under `/usr` and not `/usr/local`, `/var/lib/rpm` or `/usr/lib/sysimage/rpm` exists | `sudo dnf upgrade quakec-studio`, or `yum` where `/usr/bin/dnf` is missing |
-| `Unpackaged` | none of them: a build run from where it was made | download |
+| `Homebrew` | macOS, and Homebrew has a folder for the app | `brew upgrade --cask quakec-studio` |
+| `MacPackage` | macOS otherwise | Download |
+| `Msi` | Windows, and the app is under Program Files | `winget upgrade SmokeTurner.QuakeCStudio`, or download |
+| `PortableZip` | Windows otherwise | Download |
+| `Flatpak` | `/.flatpak-info` exists | Download |
+| `AppImage` | `APPIMAGE` is set | Download |
+| `Deb` | The app is under `/usr` but not `/usr/local`, and `dpkg` lists it | `sudo apt update && sudo apt install --only-upgrade quakec-studio` |
+| `Rpm` | The app is under `/usr` but not `/usr/local`, and there is an RPM database | `sudo dnf upgrade quakec-studio`, or `yum` where there is no `dnf` |
+| `Unpackaged` | None of these: you built it | Download |
 
-The feed is `packaging/latest.json` with the release's version filled in, which the release
-workflow writes to quakecstudio/packages on a tag with no `-`. The desktop app
-(`apps/desktop/src/update.rs`) asks it when `help.check_for_updates` is run, and as it starts
-only once `updates.check` is `daily`.
+## Where things are
 
-## Tests
-
-`src/tests.rs`: the order of versions and what is not one; the feed the release writes, a newer,
-the same and an older release, and a malformed feed; the request against a local server that
-records it (one `GET`, the fixed `User-Agent`, nothing else sent), an unreachable feed and a
-redirect, which is not followed; each
-channel from a fixture file tree and environment; when a check is due, and the state kept
-between runs.
+| Place | What is there |
+| --- | --- |
+| `version.rs` | `Version`, such as `2026.12.1`, and which of two is newer |
+| `feed.rs` | The request, and checking the answer. A link that is not to one of our release pages is refused |
+| `channel.rs` | How the app was installed |
+| `state.rs` | When it last asked, kept in `update.json` |
