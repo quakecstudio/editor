@@ -6,7 +6,7 @@
 //!
 //! A bot does not try for one thing for ever: see [`Attempt`].
 
-use qs_nav::{Goal as Destination, Level, Navigator};
+use qs_nav::{Goal as Destination, Level, Navigator, TravelFlags};
 use qs_sim::{Body, EdictNumber, PLAYER_FEET};
 use qs_units::Vec3;
 
@@ -489,8 +489,8 @@ impl Mind {
 
 /// The routes that a bot knows as it chooses where to go.
 pub(super) enum Routes<'a> {
-    /// Those that its navigator has found in the level.
-    Known(Level<'a>, &'a mut Navigator),
+    /// Those that its navigator has found in the level and that the flags allow.
+    Known(Level<'a>, &'a mut Navigator, TravelFlags),
     /// One to each place, as long as this says.
     #[cfg(test)]
     Given(&'a dyn Fn(Vec3) -> Option<f32>),
@@ -500,7 +500,7 @@ impl Routes<'_> {
     /// How long the route to each of `places` is, `None` for one that the bot knows no route to.
     fn lengths(&mut self, places: &[Vec3]) -> Vec<Option<f32>> {
         match self {
-            Self::Known(level, navigator) => navigator.route_lengths(*level, places),
+            Self::Known(level, navigator, flags) => navigator.route_lengths(*level, places, *flags),
             #[cfg(test)]
             Self::Given(length) => places.iter().map(|&place| length(place)).collect(),
         }
@@ -509,7 +509,7 @@ impl Routes<'_> {
     /// One of the places that the bot has seen, chosen by `rng`.
     fn random_place(&self, rng: &mut BotRng) -> Option<Vec3> {
         match self {
-            Self::Known(level, navigator) => {
+            Self::Known(level, navigator, _) => {
                 let n = rng.below(navigator.known().0);
                 navigator.place_seen(*level, n)
             }

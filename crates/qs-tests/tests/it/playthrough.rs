@@ -884,6 +884,16 @@ fn a_player_goes_back_to_a_foe_that_it_left() {
     assert_eq!(found.traps, []);
 }
 
+/// Puts blocks to stand on all over the west half of `map`.
+fn put_blocks(map: &mut MapFile) {
+    for x in [-420.0, -350.0, -280.0, -210.0, -140.0, -70.0] {
+        for y in [-120.0, -60.0, 0.0, 60.0] {
+            let block = cuboid([x, y, 0.0], [x + 34.0, y + 30.0, 16.0], "rock");
+            put_in_world(map, block);
+        }
+    }
+}
+
 // spec NAV-6.31, BOT-4.33: the same in a room with many blocks to stand on. The player goes back to the
 // foe before it goes up on each of them
 #[test]
@@ -891,16 +901,55 @@ fn a_player_goes_back_to_a_foe_before_it_walks_over_the_level() {
     let game = GAME.replace("if (time > 150)", "if (time > 15)");
     assert_ne!(game, GAME);
     let mut map = shut_room();
-    for x in [-420.0, -350.0, -280.0, -210.0, -140.0, -70.0] {
-        for y in [-120.0, -60.0, 0.0, 60.0] {
-            let block = cuboid([x, y, 0.0], [x + 34.0, y + 30.0, 16.0], "rock");
-            put_in_world(&mut map, block);
-        }
-    }
+    put_blocks(&mut map);
     put_at(&mut map, b"monster_shy", b"-470 90 24");
     let (found, _) = played_in(&game, &map, MOST, 0);
     assert_eq!(found.ending, Ending::Left, "{found:?}");
     assert!(found.seconds < 30.0, "{}", found.seconds);
+}
+
+// spec NAV-4.17, BOT-4.33: with a pool of slime between them, the player looks at the rest of the dry floor
+// before it goes back to the foe. So it comes on the trigger that opens the way out, and is gone before
+// the foe would have opened it
+#[test]
+fn a_player_goes_through_slime_to_a_foe_last() {
+    let game = GAME.replace("if (time > 150)", "if (time > 15)").replace(
+        "if (player.origin_x < self.origin_x + 60)",
+        "if (player.origin_x > self.origin_x - 60)",
+    );
+    let mut map = room_map(
+        &[
+            ([0.0, 120.0], 0.0),
+            ([120.0, 400.0], -64.0),
+            ([400.0, 512.0], 0.0),
+        ],
+        None,
+    );
+    put_blocks(&mut map);
+    let pool = cuboid([120.0, -128.0, -256.0], [400.0, 128.0, -8.0], "*slime1");
+    put_in_world(&mut map, pool);
+    put_at(&mut map, b"monster_shy", b"480 0 24");
+    put(
+        &mut map,
+        b"trigger_once",
+        [-220.0, 100.0, 0.0],
+        [-180.0, 127.0, 60.0],
+    );
+    put(
+        &mut map,
+        b"func_door",
+        [-470.0, -127.0, 0.0],
+        [-460.0, 127.0, 200.0],
+    );
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [-510.0, -120.0, 0.0],
+        [-490.0, 120.0, 100.0],
+    );
+    let (found, _) = played_in(&game, &map, MOST, 0);
+    assert_eq!(found.ending, Ending::Left, "{found:?}");
+    assert!(found.seconds < 15.0, "{}", found.seconds);
 }
 
 // spec BOT-12.6: a game that asks for its level again, as id's does in single player when the player

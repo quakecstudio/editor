@@ -189,6 +189,16 @@ first.
   Quake III's bots keep off drops too. "don't enter slime or lava and don't fall from too
   high" is a comment of `BotWalkInDirection` (`code/botlib/be_ai_move.c`), and `BotAIBlocked`
   (`code/game/ai_dmq3.c`) then tries the other side.
+- **NAV-3.13** A trial fails when the player comes into lava or slime that the move is not meant to go
+  through. The move is meant to when one of its ends is in such a liquid, or when the player is in it as
+  the trial begins. Slime at an end does not allow lava. A player that rises faster than 10 units a
+  second may graze the liquid. Without this rule a trial of a leap that fell short ran on over the
+  bottom of a shallow pool of lava, got out on the far side, and said that the move works. In the game
+  the player died there, in id's `e4m5`.
+
+  Quake III's bots do the same: `AAS_PredictClientMovement` (`code/botlib/be_aas_move.c`) looks
+  "`//check for a liquid at the feet of the bot`" "`if (frame_test_vel[2] <= 10)`", and ends the
+  prediction for `SE_ENTERLAVA` and `SE_ENTERSLIME`.
 
 ## NAV-4 The way from one floor to another
 
@@ -852,6 +862,11 @@ What each statement is about:
   may stop a lift on its way up, and id's `plat_crush` (`plats.qc`) then sends it down again. A demon
   that stands at the lift of id's `e3m7` does so.
 
+  A second rest is further from the first than the thing moves in a tenth of a second. A lift that is
+  stopped just after it set off has less than that to go back. Then `SUB_CalcMove` (`subs.qc`) does not
+  move it but has it stand still: "`if (traveltime < 0.1)`", "`self.velocity = '0 0 0';`",
+  "`self.nextthink = self.ltime + 0.1;`". That is no place that the lift takes a player to.
+
 ## Constants
 
 Each is named by its module of `crates/qs-nav/src/` and its name there. Where a value comes from is one
@@ -933,6 +948,7 @@ of these:
 | `prediction::MAX_WAIT_FRAMES` | `1440.0` | chosen | The most frames of a trial that the player waits in, for a thing to come, to take it along or to let it by: twenty seconds |
 | `prediction::FREE_FLIGHT_FRAMES` | `72.0` | chosen | The frames of one flight that are taken off the trial's: a second, longer than a jump (NAV-3.6) |
 | `prediction::MAX_EXTRA_FLIGHT_FRAMES` | `1440.0` | chosen | The most frames in the air besides those: twenty seconds (NAV-3.6) |
+| `prediction::RISING_SPEED` | `10.0` | Quake III: `AAS_PredictClientMovement`, `be_aas_move.c` | A player that rises faster than this may graze a liquid in a trial, in units a second (NAV-3.13) |
 | `prediction::IDLE_WAIT_FRAMES` | `72.0` | chosen | The frames of a trial that the player waits in for a thing that nothing is about to move: a second (NAV-5.6) |
 | `prediction::STILL_DISTANCE` | `0.2` | chosen | How far a player moves in a frame, at least, not to be still |
 | `prediction::TELEPORT_DISTANCE` | `60.0` | chosen | How far a player goes in a frame at most, unless something sends it |
@@ -963,6 +979,7 @@ of these:
 | `planner::MAX_DEAD_END_PLACES` | `32` | chosen | The most places that are a dead end together (NAV-4.20). More are a part of the level |
 | `rests::LEAVE_DELAY` | `0.5` | chosen | How long a player takes to turn round and leave when a thing comes at it, in seconds (NAV-4.16) |
 | `rests::LEAVE_SPEED` | `200.0` | worked out from: the speed of a player that swims, 224 | How fast a player gets out of the way, in units a second (NAV-4.16) |
+| `rests::SHORTEST_TRIP` | `0.1` | the game: `SUB_CalcMove`, `subs.qc` | A thing that has less far to go than it moves in this time stands still for as long, in seconds (NAV-6.32) |
 | `rests::MAX_RESTS` | `8` | chosen | The most rests of one thing that are kept |
 | `rests::LANDING_DISTANCE` | `300.0` | worked out from: a running jump under id's gravity | How far across from a thing the floors lie that moves lead on to it from: a running jump's length |
 | `rides::MAX_EDGE_DISTANCE` | `1500.0` | chosen | How far across from a thing a floor has a corner that may have an edge as near as that |

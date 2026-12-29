@@ -369,6 +369,7 @@ opens them.
   shot all that it had there went down again for shells.
 - **BOT-4.33** A bot goes back to foes, as in BOT-4.30 and BOT-4.32, also when it still knows a way on but
   nothing new is left there (NAV-6.31). It does so before it walks over the floors that it has only seen.
+  A foe that it can come to only through slime it leaves until no way on is left (NAV-4.17).
   The way out of id's `e4m7` opens once two vores are dead, and a bot that first walked over the whole
   of that level had no time left for them.
 

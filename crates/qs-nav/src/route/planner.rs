@@ -99,6 +99,15 @@ impl Choice {
 /// The most places that are a dead end together (NAV-4.20). More are a part of the level.
 const MAX_DEAD_END_PLACES: usize = 32;
 
+/// The routes that a player asks for (NAV-6.9), as the travel flags of Quake III's bots are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TravelFlags {
+    /// Those that keep out of slime, unless the player is in it already (`TFL_DEFAULT`).
+    Default,
+    /// Also those through slime (`TFL_SLIME`).
+    Slime,
+}
+
 /// What a player is ready to go into (NAV-4.7, NAV-4.12, NAV-4.17). Each allows all that is before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Risk {
@@ -229,9 +238,14 @@ impl Planner {
         &self,
         scene: &Scene<'_>,
         here: Location,
+        flags: TravelFlags,
         knows: impl Fn(PlaceId) -> bool,
     ) -> BTreeMap<PlaceId, (f32, Vec3)> {
-        self.visits(scene, here, Risk::Slime, None, &knows)
+        let risk = match flags {
+            TravelFlags::Default => Risk::NoReturn,
+            TravelFlags::Slime => Risk::Slime,
+        };
+        self.visits(scene, here, risk, None, &knows)
             .filter(|visit| knows(visit.at.place) || visit.at.place == here.place)
             .map(|visit| {
                 let seconds = Duration::from_millis(visit.cost.into()).as_secs_f32();

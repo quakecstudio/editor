@@ -41,7 +41,7 @@ pub(crate) const LIQUID_SAMPLE_STEP: f32 = 4.0;
 const MAX_WATER_PLACES: usize = 200_000;
 
 /// What a liquid does to a player that stands or swims in it (NAV-4.7).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Harm {
     /// The player is in water or in no liquid.
     #[default]

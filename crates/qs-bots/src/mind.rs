@@ -9,7 +9,7 @@ mod agent;
 mod goal;
 
 use qc_vm::convert::float_to_int;
-use qs_nav::{Goal as Destination, Level, Navigator, Step, WeaponRange};
+use qs_nav::{Goal as Destination, Level, Navigator, Step, TravelFlags, WeaponRange};
 use qs_sim::{Body, ClientId, EdictNumber, STEP_HEIGHT, Skill, UserCmd};
 use qs_units::Vec3;
 
@@ -173,7 +173,11 @@ impl Mind {
         };
         self.fight.pick_foe(view);
         self.note_foes(view);
-        let to = self.destination(view, weapons, &mut Routes::Known(level, &mut navigator));
+        let to = self.destination(
+            view,
+            weapons,
+            &mut Routes::Known(level, &mut navigator, TravelFlags::Slime),
+        );
         let cmd = if let Some(foe) = self.foe_to_charge(view, weapons) {
             let [_, yaw] = angles_to(view.me.origin, foe.origin);
             let charge = UserCmd {
@@ -241,7 +245,8 @@ impl Mind {
         let has_no_way_on = self.purpose != Purpose::Play
             && to == self.purpose.default_destination()
             && step == Step::NoRoute;
-        let has_hunt = has_no_way_on && self.hunt_foe(view, weapons, navigator, level);
+        let has_hunt =
+            has_no_way_on && self.hunt_foe(view, weapons, navigator, level, TravelFlags::Slime);
         self.is_stuck = has_no_way_on && !has_hunt;
         if self.is_stuck {
             // The `kill` that this asks for puts the bot at the start at once, so it never sees itself
@@ -260,7 +265,7 @@ impl Mind {
                     && to == self.purpose.default_destination()
                     && navigator.only_goes_to_seen()
                 {
-                    self.hunt_foe(view, weapons, navigator, level);
+                    self.hunt_foe(view, weapons, navigator, level, TravelFlags::Default);
                 }
                 walk
             }
@@ -312,8 +317,8 @@ impl Mind {
         self.chosen_at >= view.time
     }
 
-    /// Makes a foe that the bot left alive its goal: the one it can come to soonest. A bot with nothing
-    /// to shoot with fetches something first (BOT-4.32).
+    /// Makes a foe that the bot left alive its goal: the one it can come to soonest, by a route that
+    /// `flags` allow. A bot with nothing to shoot with fetches something first (BOT-4.32).
     /// With none, but one killed since the last time, has `navigator` try again what failed, as a door
     /// may have opened (BOT-4.30). `false` when there is neither.
     fn hunt_foe(
@@ -322,20 +327,18 @@ impl Mind {
         weapons: &Weapons,
         navigator: &mut Navigator,
         level: Level<'_>,
+        flags: TravelFlags,
     ) -> bool {
         let mut foes = self.hunt.living_foes();
         foes.retain(|foe| !self.fight.attacks_in_vain(view, foe.edict.index()));
         self.is_goal_done = false;
-        let mut routes = Routes::Known(level, navigator);
-        if !foes.is_empty() && self.fetch_item(view, weapons, &mut routes) {
-            return true;
-        }
+        let has_foes = !foes.is_empty();
         let at: Vec<Vec3> = foes.iter().map(|foe| foe.at).collect();
         // A foe that the bot saw only from the air has only the route to the foe itself.
         let seen_from = foes.iter().map(|foe| foe.seen_from.unwrap_or(foe.at));
         let seen_from: Vec<Vec3> = seen_from.collect();
-        let to_foes = navigator.route_lengths(level, &at);
-        let to_sightings = navigator.route_lengths(level, &seen_from);
+        let to_foes = navigator.route_lengths(level, &at, flags);
+        let to_sightings = navigator.route_lengths(level, &seen_from, flags);
         // From where it saw the foe, the bot can only shoot at it.
         let weapon = weapons.against_foes(view.me, self.purpose.ammo_reserve());
         let can_shoot = weapon.map_or_else(
@@ -348,6 +351,12 @@ impl Mind {
         let foes = foes
             .map(|(foe, (to_foe, to_sighting))| (foe, to_foe, to_sighting.filter(|_| can_shoot)));
         let nearest = self.hunt.pick_nearest(foes);
+        // With no way on, what it fetches may also open the way to a foe that it cannot come to.
+        let goes_for_foe = nearest.is_some() || (has_foes && flags == TravelFlags::Slime);
+        let mut routes = Routes::Known(level, navigator, flags);
+        if goes_for_foe && self.fetch_item(view, weapons, &mut routes) {
+            return true;
+        }
         if let Some((foe, length)) = nearest {
             self.goal = Goal::Foe(foe);
             self.chased = Some(foe);

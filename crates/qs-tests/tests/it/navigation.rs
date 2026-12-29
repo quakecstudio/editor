@@ -18,7 +18,7 @@ use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_nav::{
     Areas, Goal, Journey, Level, LevelMap, MovingEntities, Navigator, Player, PredictionResult,
-    Reachability, Scene, Step, TravelState, TravelType,
+    Reachability, Scene, Step, TravelFlags, TravelState, TravelType,
 };
 use qs_sim::{Body, ClientId, LoadOptions, QcValue, Skill, UserCmd, World};
 use qs_units::{DBounds, DVec3, Vec3};
@@ -422,9 +422,10 @@ void() plat_rises = {
         self.nextthink = self.ltime + 1;
     }
 };
+void() plat_is_back = { self.origin = '0 0 0'; };
 void() plat_turns_back = {
-    self.velocity = '0 0 -160';
-    self.think = door_stops;
+    self.velocity = '0 0 0';
+    self.think = plat_is_back;
     self.nextthink = self.ltime + 0.1;
 };
 void() is_at_middle = {
@@ -445,11 +446,11 @@ void() is_at_held_middle = {
     is_at_middle();
     if (plat.velocity_z != 0 && !other.has_key) {
         plat.think = plat_turns_back;
-        plat.nextthink = plat.ltime + 0.1;
+        plat.nextthink = plat.ltime + 0.09;
     }
 };
 void() trigger_held_middle = { becomes_trigger(is_at_held_middle); };
-void() func_slab = { func_wall(); };
+void() func_slab = { func_wall(); self.speed = 160; };
 void() knocks = {
     if (time < self.shut_until)
         return;
@@ -852,6 +853,40 @@ fn shallow_lava_is_leapt_over() {
             )
         });
         assert_eq!(made, is_leapt, "{liquid:?}: {leaps:?}");
+    }
+}
+
+// spec NAV-3.13: a player can run through a shallow pool from one floor to another, but a trial of that
+// fails in slime and in lava, unless the move goes there
+#[test]
+fn a_trial_ends_in_slime_and_lava() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    for (liquid, runs_through) in [("*water1", true), ("*slime0", false), ("*lava1", false)] {
+        let mut map = room_map(&[([0.0, 160.0], -16.0), ([160.0, 512.0], 0.0)], None);
+        let pool = cuboid([0.0, -128.0, -16.0], [160.0, 128.0, -2.0], liquid);
+        map.entities[0].items.push(Item::Brush(pool));
+        let (world, nav, moves) = played(&progs, &compiled(&map));
+        let is_reached = |made: &Reachability| {
+            matches!(
+                tried(made, &nav.areas, &world, &progs),
+                PredictionResult::Reached(_)
+            )
+        };
+        let into = *over(&moves, TravelType::Walk).first().unwrap();
+        let place_at = |x| {
+            nav.areas
+                .place_at(Vec3::new(x, into.start.y(), 24.0))
+                .unwrap()
+        };
+        let across = Reachability {
+            from: place_at(-100.0),
+            to: place_at(300.0),
+            end: Vec3::new(300.0, into.start.y(), 24.0),
+            ..into
+        };
+        assert!(is_reached(&into), "{liquid}");
+        assert_eq!(is_reached(&across), runs_through, "{liquid}");
     }
 }
 
@@ -4550,6 +4585,7 @@ fn a_player_finds_the_way_to_a_point_it_has_not_seen() {
                 id,
             },
             &[here, to],
+            TravelFlags::Slime,
         ));
         let Step::Move(command) = step else {
             end = Some(step);
@@ -4960,6 +4996,7 @@ fn a_way_is_as_long_as_the_run_over_its_floors() {
             id,
         },
         &[to],
+        TravelFlags::Slime,
     )[0]
     .unwrap();
     // 700 straight on, and a little for the step.

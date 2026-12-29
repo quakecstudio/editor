@@ -33,6 +33,9 @@ pub(crate) const REST_TOLERANCE: f32 = 1.0;
 pub(crate) const LEAVE_DELAY: f32 = 0.5;
 /// How fast a player gets out of the way, in units a second. It swims a little faster.
 const LEAVE_SPEED: f32 = 200.0;
+/// An entity that has less far to go than it moves in this time stands still for as long, and is then
+/// there, in seconds (NAV-6.32).
+const SHORTEST_TRIP: f32 = 0.1;
 /// The most rests of one entity that are kept.
 const MAX_RESTS: usize = 8;
 
@@ -238,10 +241,14 @@ impl MovingEntities {
         Some(first.origin)
     }
 
-    /// Whether the player has seen the entity `edict` at more than one rest, so that it knows where
-    /// a ride on it leads (NAV-6.32).
+    /// Whether the player has seen the entity `edict` at a second rest, so that it knows where a ride
+    /// on it leads (NAV-6.32).
     pub(crate) fn has_moved_to_rest(&self, edict: EdictNumber) -> bool {
-        self.rest_count(edict) > 1
+        let mut rests = self.rests.iter().filter(|rest| rest.entity == edict);
+        let Some(first) = rests.next() else {
+            return false;
+        };
+        rests.any(|rest| (rest.origin - first.origin).length() > first.speed * SHORTEST_TRIP)
     }
 
     /// How many rests of the entity `edict` are known.

@@ -4,12 +4,13 @@
 //! before it keeps it (`AAS_PredictClientMovement`), with movement code of its own. Here the game
 //! itself moves the player.
 //!
-//! Implements NAV-3.6 and NAV-3.7.
+//! Implements NAV-3.6, NAV-3.7 and NAV-3.13.
 
 use qc_progs::Progs;
 use qs_sim::{ClientId, EdictNumber, HostCommand, QcValue, World};
 use qs_units::Vec3;
 
+use crate::areas::water::Harm;
 use crate::motion::player::{FRAMES_A_SECOND, Player, SAME_SPEED};
 use crate::motion::travel::{RUN_COMMAND_SPEED, TravelState};
 use crate::moving::edicts::Edicts;
@@ -42,6 +43,9 @@ const STILL_DISTANCE: f32 = 0.2;
 /// A player that moves further than this in a frame was sent there, as by a teleporter.
 const TELEPORT_DISTANCE: f32 = 60.0;
 
+/// A player that rises faster than this may graze a liquid, in units a second (NAV-3.13).
+const RISING_SPEED: f32 = 10.0;
+
 /// A move being made in a copy of the game, to see where the move ends (NAV-3.6). Quake III's
 /// `AAS_PredictClientMovement` (`be_aas_move.c`) does this with a model of the player's physics. A
 /// prediction may run over several frames of the real game (NAV-4.4).
@@ -53,6 +57,8 @@ pub(crate) struct MovePrediction {
     /// The player when the prediction began, and the player now, both in the copy.
     start: Player,
     me: Player,
+    /// The worst liquid that the move is meant to go through (NAV-3.13).
+    most_harm: Harm,
     /// How the prediction ended, `None` while it runs.
     pub(crate) result: Option<PredictionResult>,
     /// How many frames have run, and in how many of them the player waited.
@@ -84,12 +90,18 @@ impl MovePrediction {
             .with_z(0.0)
             .length()
             + attempt.reachability.across();
+        let Reachability { from, to, .. } = attempt.reachability;
+        let most_harm = scene
+            .harm(from)
+            .max(scene.harm(to))
+            .max(scene.areas.harm_at(me.position));
         Some(Self {
             travel: attempt,
             world_copy: copy,
             id,
             start: me,
             me,
+            most_harm,
             result: None,
             frames: 0.0,
             waited_frames: 0.0,
@@ -231,6 +243,9 @@ impl MovePrediction {
             world: &self.world_copy,
             ..*scene
         };
+        if me.velocity.z() <= RISING_SPEED && scene.areas.harm_at(me.position) > self.most_harm {
+            return Some(PredictionResult::EndedAt(me.position));
+        }
         if self.travel.is_made(&now, &me) {
             return Some(PredictionResult::Reached(self.frames / FRAMES_A_SECOND));
         }

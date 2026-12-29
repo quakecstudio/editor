@@ -26,7 +26,7 @@ use crate::moving::scene::{Scene, points_along};
 use crate::reachability::level_map::LevelMap;
 use crate::route::Step;
 use crate::route::journey::{ExitPolicy, Journey};
-use crate::route::planner::{Choice, Planner, Risk};
+use crate::route::planner::{Choice, Planner, Risk, TravelFlags};
 
 mod activity;
 
@@ -178,8 +178,13 @@ impl Navigator {
 
     /// How far the player has to go to each of `points`, by the routes that it knows (NAV-6.9).
     /// This is the distance that it would run in the time. `None` for a point that it knows no way
-    /// to. The player looks round first.
-    pub fn route_lengths(&mut self, level: Level<'_>, points: &[Vec3]) -> Vec<Option<f32>> {
+    /// to that `flags` allow. The player looks round first.
+    pub fn route_lengths(
+        &mut self,
+        level: Level<'_>,
+        points: &[Vec3],
+        flags: TravelFlags,
+    ) -> Vec<Option<f32>> {
         let Some(me) = level.player() else {
             return vec![None; points.len()];
         };
@@ -192,10 +197,9 @@ impl Navigator {
             place,
             point: me.position,
         };
-        let lengths = self
-            .journey
-            .planner
-            .lengths(&scene, here, |place| self.memory.seen.has_seen(place));
+        let lengths = self.journey.planner.lengths(&scene, here, flags, |place| {
+            self.memory.seen.has_seen(place)
+        });
         let to = |&point: &Vec3| {
             let &(length, at) = lengths.get(&scene.place_at_any_rest(point)?)?;
             Some(length + (point - at).with_z(0.0).length())
@@ -382,7 +386,10 @@ impl Navigator {
     fn note_trapped(&mut self, level: &Level<'_>, here: Location) {
         let scene = level.scene(self.journey.entities());
         let seen = |place| self.memory.seen.has_seen(place);
-        let left = self.journey.planner.lengths(&scene, here, seen);
+        let left = self
+            .journey
+            .planner
+            .lengths(&scene, here, TravelFlags::Slime, seen);
         self.memory.note_trapped_in(left.into_keys());
     }
 
