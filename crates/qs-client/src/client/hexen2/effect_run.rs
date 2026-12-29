@@ -10,18 +10,18 @@
 //! models the client loads by name, and each type's frame by frame work, its particles, its
 //! animation and its end.
 
+use crate::scene::{DrawLooks, EntitySlot, PoseBlend, SceneEntity};
 use qc_builtins::hexen2_effects::EffectParams;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 use qs_bsp::BSP_CONTENTS_SOLID;
 use qs_sim::angle_vectors;
 use qs_units::{Axis, Vec3};
 
-use super::super::{Client, EntitySlot, GameState, ModelIndex, ParseError};
+use super::super::{Client, GameState, ModelIndex, ParseError};
 use super::Hexen2;
 use crate::entity::Entity;
 use crate::models::{ModelKind, Models, Random};
 use crate::particles::hexen2::{Hexen2Trail, SnowFlags, normalize_fast, sin_cos};
-use crate::scene::{DrawLooks, PoseBlend, SceneEntity};
 use crate::view::AXES;
 
 #[cfg(test)]
@@ -710,37 +710,37 @@ impl Hexen2 {
         if room == Room::Full {
             return None;
         }
-        let at = self.effect_entities.iter().position(Option::is_none)?;
-        let slot = self.effect_entities.get_mut(at)?;
+        let at = self.effects.entities.iter().position(Option::is_none)?;
+        let slot = self.effects.entities.get_mut(at)?;
         *slot = Some(EffectEntity::default());
         Some(EffectEntityId(at))
     }
 
     /// The effect entity `id`.
     fn effect_entity_mut(&mut self, id: EffectEntityId) -> Option<&mut EffectEntity> {
-        self.effect_entities.get_mut(id.0).and_then(Option::as_mut)
+        self.effects.entities.get_mut(id.0).and_then(Option::as_mut)
     }
 
     /// `r_origin`: the view origin of the frame drawn.
     pub(in crate::client) fn set_view_origin(&mut self, origin: Vec3) {
-        self.view_origin = origin;
+        self.effects.view_origin = origin;
     }
 
     /// The effect entity `id`, if it is in use.
     #[must_use]
     pub fn effect_entity(&self, id: EffectEntityId) -> Option<&EffectEntity> {
-        self.effect_entities.get(id.0).and_then(Option::as_ref)
+        self.effects.entities.get(id.0).and_then(Option::as_ref)
     }
 
     /// `CL_FreeEffect` (H2-21.6): its entities freed and the slot cleared.
     pub(super) fn free_effect(&mut self, slot: EffectSlot) {
-        let Some(effect) = self.effects.get_mut(slot.0) else {
+        let Some(effect) = self.effects.slots.get_mut(slot.0) else {
             return;
         };
         let held = effect.run.entities();
         *effect = super::ClientEffect::default();
         for id in held {
-            if let Some(slot) = self.effect_entities.get_mut(id.0) {
+            if let Some(slot) = self.effects.entities.get_mut(id.0) {
                 *slot = None;
             }
         }
@@ -752,11 +752,13 @@ impl Client {
     /// could not load is `Host_Error`'s "Mod_ForName: %s not found" (H2-21.1).
     pub(super) fn effect_model(&self, name: &str) -> Result<(ModelIndex, i32), ParseError> {
         let index = self
+            .level
             .model_names
             .iter()
             .position(|n| n == name)
             .ok_or_else(|| ParseError::ModelNotFound(name.to_owned()))?;
         let frames = match self
+            .level
             .models
             .get(index)
             .and_then(Option::as_ref)
@@ -776,12 +778,12 @@ impl Client {
     /// server's (H2-21.1).
     pub(super) fn load_client_models(&mut self, models: &mut dyn Models) {
         for name in H2_CLIENT_MODELS {
-            if self.model_names.iter().any(|n| n == name) {
+            if self.level.model_names.iter().any(|n| n == name) {
                 continue;
             }
             if let Some(info) = models.describe(name) {
-                self.model_names.push(name.to_owned());
-                self.models.push(Some(info));
+                self.level.model_names.push(name.to_owned());
+                self.level.models.push(Some(info));
             }
         }
     }
@@ -799,13 +801,13 @@ impl Client {
         slot: EffectSlot,
         rand: &mut dyn Random,
     ) -> Result<(), ParseError> {
-        let Some(effect) = h2.effects.get(slot.0).copied() else {
+        let Some(effect) = h2.effects.slots.get(slot.0).copied() else {
             return Ok(());
         };
         let Some(params) = effect.params else {
             return Ok(());
         };
-        let full = if self.visedicts.len() >= self.limits.visedicts {
+        let full = if self.drawn.entities.len() >= self.limits.visedicts {
             Room::Full
         } else {
             Room::Free
@@ -889,7 +891,7 @@ impl Client {
                     let Some(entity) = h2.new_effect_entity(full) else {
                         h2.free_effect(slot);
                         for id in entities.iter().take(i) {
-                            if let Some(slot) = h2.effect_entities.get_mut(id.0) {
+                            if let Some(slot) = h2.effects.entities.get_mut(id.0) {
                                 *slot = None;
                             }
                         }
@@ -1037,7 +1039,7 @@ impl Client {
                 }
             },
         };
-        if let Some(effect) = h2.effects.get_mut(slot.0) {
+        if let Some(effect) = h2.effects.slots.get_mut(slot.0) {
             effect.run = run;
         }
         Ok(())
@@ -1067,7 +1069,7 @@ impl Client {
         for i in 0..count {
             let Some(entity) = h2.new_effect_entity(full) else {
                 for id in (Chunks { count: i, ..chunks }).held() {
-                    if let Some(slot) = h2.effect_entities.get_mut(id.0) {
+                    if let Some(slot) = h2.effects.entities.get_mut(id.0) {
                         *slot = None;
                     }
                 }
@@ -1147,7 +1149,7 @@ impl Client {
         let Some(mut h2) = self.state.take_hexen2() else {
             return Ok(());
         };
-        let frametime = self.time - self.oldtime;
+        let frametime = self.clock.time - self.clock.old_time;
         // H2-21.4: "`if (!frametime) return;`"
         if frametime == 0.0 {
             self.state = GameState::Hexen2(h2);
@@ -1169,9 +1171,9 @@ impl Client {
         frametime: f32,
         rand: &mut dyn Random,
     ) -> Result<(), ParseError> {
-        let time = self.time;
-        for index in 0..h2.effects.len() {
-            let Some(effect) = h2.effects.get(index).copied() else {
+        let time = self.clock.time;
+        for index in 0..h2.effects.slots.len() {
+            let Some(effect) = h2.effects.slots.get(index).copied() else {
                 break;
             };
             if effect.kind == 0 {
@@ -1221,7 +1223,7 @@ impl Client {
                         count,
                     },
                 ) => {
-                    let eye = h2.view_origin;
+                    let eye = h2.effects.view_origin;
                     let (min_org, max_org) = (Vec3::from(min_org), Vec3::from(max_org));
                     let mut centre = (min_org + max_org) * SNOW_MIDDLE;
                     centre[Axis::Z] = eye.z();
@@ -1517,7 +1519,7 @@ impl Client {
                 h2.free_effect(EffectSlot(index));
                 continue;
             }
-            if let Some(slot) = h2.effects.get_mut(index) {
+            if let Some(slot) = h2.effects.slots.get_mut(index) {
                 slot.run = run;
             }
             for id in links {
@@ -1530,7 +1532,8 @@ impl Client {
     /// `Mod_PointInLeaf (p, cl.worldmodel)->contents`; a point the walk cannot place is not
     /// empty (H2-19.6).
     fn leaf_contents(&self, p: Vec3) -> i32 {
-        self.world
+        self.level
+            .world
             .as_ref()
             .and_then(|w| w.point_contents(p).ok())
             .unwrap_or(BSP_CONTENTS_SOLID)
@@ -1539,26 +1542,30 @@ impl Client {
     /// The poses of an effect's or a stream's entity drawing `model` at `frame`, its lerp
     /// reset: `None` for a model not an alias model.
     pub(super) fn effect_poses(&self, model: ModelIndex, frame: i32) -> Option<PoseBlend> {
-        let info = self.models.get(model.get()).and_then(Option::as_ref)?;
+        let info = self
+            .level
+            .models
+            .get(model.get())
+            .and_then(Option::as_ref)?;
         matches!(info.kind, ModelKind::Alias { .. }).then(|| {
             let mut entity = Entity::new();
             entity.model = model.get();
             entity.frame = frame;
             entity.lerpflags.reset_anim = true;
-            entity.setup_alias_frame(info, self.time, self.lerp)
+            entity.setup_alias_frame(info, self.clock.time, self.settings.lerp)
         })
     }
 
     /// `CL_LinkEntity`: effect entity `id` joins the visible list while it has room.
     fn link_effect_entity(&mut self, h2: &Hexen2, id: EffectEntityId) {
-        if self.visedicts.len() >= self.limits.visedicts {
+        if self.drawn.entities.len() >= self.limits.visedicts {
             return;
         }
         let Some(ent) = h2.effect_entity(id) else {
             return;
         };
         let poses = self.effect_poses(ent.model, ent.frame);
-        self.visedicts.push(SceneEntity {
+        self.drawn.entities.push(SceneEntity {
             entity: EntitySlot::NONE,
             model: ent.model,
             origin: ent.origin,

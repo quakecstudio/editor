@@ -8,6 +8,7 @@
 //! Hexen II's entity updates (H2-18.3, H2-18.7): the frames the server's updates are read
 //! against, `svc_reference`'s merge, `svc_clear_edicts` and the baselines.
 
+use super::{BE_ON, CLEARED_FRAME, CLEARED_REFERENCE, H2_MAX_MODELS, Hexen2, Hexen2Entity, Looks};
 use qc_vm::convert::double_to_float;
 use qs_sim::protocol::THIRD_SHIFT;
 use qs_sim::protocol::hexen2::{
@@ -15,15 +16,47 @@ use qs_sim::protocol::hexen2::{
 };
 use qs_units::{Axis, Vec3};
 
-use super::super::{
-    BYTE_BITS, CLIENT_SIGNONS, Client, ParseError, SYNC_RANGE, U_ANGLE1, U_ANGLE2, U_ANGLE3,
-    U_FRAME, U_LONGENTITY, U_MODEL, U_MOREBITS, U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_STEP,
-};
-use super::{BE_ON, H2_MAX_MODELS, Hexen2, Hexen2Entity, Looks};
+use super::super::{CLIENT_SIGNONS, Client, ParseError};
+use crate::client::quake::SYNC_RANGE;
 use crate::entity::{Baseline, Entity};
-use crate::message::Reader;
+use crate::message::{
+    BYTE_BITS, Reader, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_FRAME, U_LONGENTITY, U_MODEL, U_MOREBITS,
+    U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_STEP,
+};
 use crate::models::Random;
 use crate::view::AXES;
+
+/// `cl.frames` and where in them the client stands (H2-18.7).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Deltas {
+    /// `cl.frames`: 0 the base, 1 the frame being built, 2 the two merged.
+    pub(super) frames: [Frame; 3],
+    pub(super) need_build: Build,
+    pub(super) current_frame: u8,
+    pub(super) last_frame: u8,
+    pub(super) reference_frame: u8,
+    pub(super) current_sequence: u8,
+    pub(super) last_sequence: u8,
+    /// `cl.RemoveList` and `cl.NumToRemove`.
+    pub(super) remove_list: [i32; MAX_CLIENT_STATES],
+    pub(super) num_to_remove: i32,
+}
+
+impl Default for Deltas {
+    fn default() -> Self {
+        Self {
+            frames: [Frame::default(), Frame::default(), Frame::default()],
+            need_build: Build::Fresh,
+            current_frame: CLEARED_FRAME,
+            last_frame: CLEARED_REFERENCE,
+            reference_frame: CLEARED_REFERENCE,
+            current_sequence: CLEARED_FRAME,
+            last_sequence: CLEARED_REFERENCE,
+            remove_list: [0; MAX_CLIENT_STATES],
+            num_to_remove: 0,
+        }
+    }
+}
 
 /// `entity_state2_t`: an entity as one of the client's frames keeps it (H2-18.7).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -79,7 +112,7 @@ pub(super) enum Build {
 impl Hexen2 {
     /// Each entity of frame 0 with its model, which `svc_reference` marks on.
     pub(super) fn base_entities(&self) -> Vec<(i32, i32)> {
-        let [base, ..] = &self.frames;
+        let [base, ..] = &self.deltas.frames;
         base.states
             .iter()
             .take(base.count)
@@ -89,7 +122,7 @@ impl Hexen2 {
 
     /// The `i`th entry of frame 0 whose index is `num`, as `CL_ParseUpdate` looks it up.
     pub(super) fn reference(&self, num: i32) -> Option<usize> {
-        let [base, ..] = &self.frames;
+        let [base, ..] = &self.deltas.frames;
         base.states
             .iter()
             .take(base.count)
@@ -100,29 +133,29 @@ impl Hexen2 {
     /// into frame 0 less the entities removed, when the reference frame is one the server can
     /// name; the entities of frame 0 are marked on and given their models.
     pub(super) fn read_reference(&mut self, r: &mut Reader<'_>) {
-        self.last_frame = self.current_frame;
-        self.last_sequence = self.current_sequence;
-        self.current_frame = r.byte_u8();
-        self.current_sequence = r.byte_u8();
-        match self.need_build {
+        self.deltas.last_frame = self.deltas.current_frame;
+        self.deltas.last_sequence = self.deltas.current_sequence;
+        self.deltas.current_frame = r.byte_u8();
+        self.deltas.current_sequence = r.byte_u8();
+        match self.deltas.need_build {
             Build::Fresh => {
-                for frame in &mut self.frames {
+                for frame in &mut self.deltas.frames {
                     frame.count = 0;
                 }
-                self.need_build = Build::Building;
-                self.reference_frame = self.current_frame;
+                self.deltas.need_build = Build::Building;
+                self.deltas.reference_frame = self.deltas.current_frame;
             }
-            _ if self.last_sequence != self.current_sequence => {
-                if (1..=MAX_FRAMES).contains(&self.reference_frame) {
+            _ if self.deltas.last_sequence != self.deltas.current_sequence => {
+                if (1..=MAX_FRAMES).contains(&self.deltas.reference_frame) {
                     self.merge();
                 }
-                let [_, building, merged] = &mut self.frames;
+                let [_, building, merged] = &mut self.deltas.frames;
                 building.count = 0;
                 merged.count = 0;
-                self.need_build = Build::Building;
-                self.reference_frame = self.current_frame;
+                self.deltas.need_build = Build::Building;
+                self.deltas.reference_frame = self.deltas.current_frame;
             }
-            _ => self.need_build = Build::Done,
+            _ => self.deltas.need_build = Build::Done,
         }
     }
 
@@ -133,10 +166,10 @@ impl Hexen2 {
         let entities = i32::try_from(self.entities.len()).unwrap_or(i32::MAX);
         let (mut remove, mut orig, mut new) = (0_usize, 0_usize, 0_usize);
         let mut merged: Vec<EntityState> = Vec::new();
-        let [base, building, _] = &self.frames;
+        let [base, building, _] = &self.deltas.frames;
         for i in 0..entities {
-            let removed = usize::try_from(self.num_to_remove).is_ok_and(|n| remove < n)
-                && self.remove_list.get(remove) == Some(&i);
+            let removed = usize::try_from(self.deltas.num_to_remove).is_ok_and(|n| remove < n)
+                && self.deltas.remove_list.get(remove) == Some(&i);
             if removed {
                 remove = remove.saturating_add(1);
             } else if new < building.count && building.index_at(new) == Some(i) {
@@ -151,7 +184,7 @@ impl Hexen2 {
                 new = new.saturating_add(1);
             }
         }
-        let [base, _, out] = &mut self.frames;
+        let [base, _, out] = &mut self.deltas.frames;
         // `cl.frames[2].states[AddedIndex]`: no more than the array holds.
         merged.truncate(MAX_CLIENT_STATES);
         out.count = merged.len();
@@ -165,14 +198,14 @@ impl Hexen2 {
     /// while a frame is being built, kept in the remove list.
     pub(super) fn read_clear_edicts(&mut self, r: &mut Reader<'_>) -> Vec<i32> {
         let count = r.byte();
-        let building = self.need_build != Build::Done;
+        let building = self.deltas.need_build != Build::Done;
         if building {
-            self.num_to_remove = count;
+            self.deltas.num_to_remove = count;
         }
         let mut cleared = Vec::new();
         for i in 0..usize::try_from(count).unwrap_or(0) {
             let k = r.short();
-            if building && let Some(slot) = self.remove_list.get_mut(i) {
+            if building && let Some(slot) = self.deltas.remove_list.get_mut(i) {
                 *slot = k;
             }
             cleared.push(k);
@@ -242,14 +275,14 @@ impl Client {
             r.byte()
         };
         let n = self.h2_entity_num(h2, num)?;
-        let maxclients = self.maxclients;
-        let mtime = self.mtime;
+        let maxclients = self.level.maxclients;
+        let mtime = self.clock.messages;
         let reference_at = h2.reference(num);
         let (Some(ent), Some(slot)) = (self.entities.get_mut(n), h2.entities.get_mut(n)) else {
             return Err(ParseError::EntityNumber(num));
         };
         slot.flags |= BE_ON;
-        let mut reference = match reference_at.and_then(|i| h2.frames[0].states.get(i)) {
+        let mut reference = match reference_at.and_then(|i| h2.deltas.frames[0].states.get(i)) {
             Some(state) => *state,
             None => EntityState {
                 index: num,
@@ -266,10 +299,10 @@ impl Client {
             },
         };
         // "new sequence, first valid frame": the update kept in frame 1, while it has room.
-        let keep_at = if h2.need_build == Build::Done {
+        let keep_at = if h2.deltas.need_build == Build::Done {
             None
         } else {
-            let [_, building, _] = &mut h2.frames;
+            let [_, building, _] = &mut h2.deltas.frames;
             let at = building.count;
             (at < MAX_CLIENT_STATES).then(|| {
                 building.count = at.saturating_add(1);
@@ -283,7 +316,7 @@ impl Client {
                 index: num,
                 ..EntityState::default()
             };
-            if let Some(state) = reference_at.and_then(|i| h2.frames[0].states.get_mut(i)) {
+            if let Some(state) = reference_at.and_then(|i| h2.deltas.frames[0].states.get_mut(i)) {
                 *state = reference;
             }
         }
@@ -304,8 +337,8 @@ impl Client {
             usize::try_from(reference.modelindex).unwrap_or(0)
         };
         kept.modelindex = i32::try_from(modnum).unwrap_or(0);
-        let model = self.models.get(modnum).and_then(Option::as_ref);
-        let current = self.models.get(ent.model).and_then(Option::as_ref);
+        let model = self.level.models.get(modnum).and_then(Option::as_ref);
+        let current = self.level.models.get(ent.model).and_then(Option::as_ref);
         // `if (model != ent->model)`: two slots without a model are the same null pointer.
         if modnum != ent.model && (model.is_some() || current.is_some()) {
             ent.model = modnum;
@@ -408,7 +441,7 @@ impl Client {
             ent.angles = ent.msg_angles[0];
             ent.forcelink = true;
         }
-        if let Some(state) = keep_at.and_then(|at| h2.frames[1].states.get_mut(at)) {
+        if let Some(state) = keep_at.and_then(|at| h2.deltas.frames[1].states.get_mut(at)) {
             *state = kept;
         }
         Ok(())

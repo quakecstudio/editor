@@ -9,15 +9,17 @@
 //! What Hexen II's `CL_RelinkEntities` does beyond Quake's (H2-20): its effects' lights and
 //! particles, its models' trails and the lights some of them carry.
 
+use crate::client::lights::DLight;
 use qc_vm::convert::{double_to_float, int_to_float};
 use qs_sim::angle_vectors;
 use qs_units::{Axis, Vec3};
 
-use super::super::{
-    BRIGHT_RADIUS, BRIGHT_UP, Client, DIM_RADIUS, DLight, FLASH_AHEAD, FLASH_MINLIGHT,
-    FLASH_RADIUS, FLASH_UP, LIGHT_JITTER,
-};
+use super::super::Client;
 use crate::client::GameState;
+use crate::client::relink::{
+    BRIGHT_RADIUS, BRIGHT_UP, DIM_RADIUS, FLASH_AHEAD, FLASH_MINLIGHT, FLASH_RADIUS, FLASH_UP,
+    LIGHT_JITTER,
+};
 use crate::entity::Entity;
 use crate::models::Random;
 use crate::particles::hexen2::Hexen2Trail;
@@ -212,7 +214,7 @@ impl Client {
         (oldorg, origin): (Vec3, Vec3),
         model_flags: i32,
     ) {
-        let time = self.time;
+        let time = self.clock.time;
         let Some(&Entity {
             angles, effects, ..
         }) = self.entities.get(i)
@@ -273,7 +275,7 @@ impl Client {
         let (radius, life, color) = match light {
             MissileLight::Dark => return,
             MissileLight::Always(radius, life, color) => (radius, life, color),
-            MissileLight::Extra(color) => match self.view_settings.lights.extra {
+            MissileLight::Extra(color) => match self.settings.view.lights.extra {
                 ExtraLights::Off => return,
                 ExtraLights::On => (EXTRA_RADIUS, MISSILE_LIFE, color),
             },
@@ -292,9 +294,9 @@ impl Client {
         life: f64,
         color: Option<[f32; 3]>,
     ) -> &mut DLight {
-        let colors = self.view_settings.lights.colors;
-        let die = double_to_float(f64::from(self.time) + life);
-        let dl = self.alloc_dlight(key);
+        let colors = self.settings.view.lights.colors;
+        let die = double_to_float(f64::from(self.clock.time) + life);
+        let dl = self.lights.alloc(key, self.clock.time);
         dl.origin = origin;
         dl.radius = radius;
         dl.die = die;

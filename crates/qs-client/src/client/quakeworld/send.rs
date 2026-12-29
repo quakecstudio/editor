@@ -19,11 +19,11 @@ use qs_sim::quakeworld_client::{Collision, MoveCmd, MoveMessage, Shown};
 use super::cam::Moves;
 use super::predict::PlayerPrediction;
 use super::{
-    Client, Entities, Event, Models, NET_TIMINGS, ParseError, QuakeWorld, Random, Reply, Stage,
+    Client, Event, Models, NET_TIMINGS, ParseError, QuakeWorld, Random, Reply, Stage,
     UPDATE_BACKUP_LIMIT, too_old,
 };
-use crate::client::GameState;
-use crate::client::Score;
+use crate::client::quakeworld::entities::Entities;
+use crate::client::{GameState, Score};
 
 /// The view `CL_SendCmd` makes its command from (QW-19.2).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -191,16 +191,18 @@ impl Client {
             GameState::Quake | GameState::Hexen2(_) => None,
         }?;
         qw.settings = settings;
-        qw.realtime += time;
-        if qw.oldrealtime > qw.realtime {
-            qw.oldrealtime = 0.0;
+        qw.connection.realtime += time;
+        if qw.connection.oldrealtime > qw.connection.realtime {
+            qw.connection.oldrealtime = 0.0;
         }
         // "framerate is too high"; QW-26.7: "`if (!cls.timedemo && ...)`".
-        if !qw.demos.timedemo() && qw.realtime - qw.oldrealtime < 1.0 / settings.fps() {
+        if !qw.demos.timedemo()
+            && qw.connection.realtime - qw.connection.oldrealtime < 1.0 / settings.fps()
+        {
             return None;
         }
-        let frametime = (qw.realtime - qw.oldrealtime).min(LONGEST_FRAME);
-        qw.oldrealtime = qw.realtime;
+        let frametime = (qw.connection.realtime - qw.connection.oldrealtime).min(LONGEST_FRAME);
+        qw.connection.oldrealtime = qw.connection.realtime;
         Some(double_to_float(frametime))
     }
 
@@ -223,11 +225,11 @@ impl Client {
             GameState::Quake | GameState::Hexen2(_) => None,
         } {
             let impulse = if cmd.impulse == 0 {
-                qw.pending.impulse
+                qw.connection.pending.impulse
             } else {
                 cmd.impulse
             };
-            qw.pending = UserCmd { impulse, ..cmd };
+            qw.connection.pending = UserCmd { impulse, ..cmd };
         }
     }
 
@@ -239,12 +241,12 @@ impl Client {
             GameState::QuakeWorld(state) => Some(&mut **state),
             GameState::Quake | GameState::Hexen2(_) => None,
         } {
-            qw.collision = Some(collision);
+            qw.prediction.collision = Some(collision);
             qw.set_solid_entities();
         } else {
             // VIEW-7.12: a Quake client's static entities take their efrags in it.
-            self.world = Some(collision);
-            self.efrags = None;
+            self.level.world = Some(collision);
+            self.level.efrags = None;
         }
     }
 
@@ -255,7 +257,7 @@ impl Client {
             GameState::QuakeWorld(state) => Some(&mut **state),
             GameState::Quake | GameState::Hexen2(_) => None,
         }
-        .map_or_else(Vec::new, |qw| core::mem::take(&mut qw.sent))
+        .map_or_else(Vec::new, |qw| core::mem::take(&mut qw.connection.sent))
     }
 
     /// `Host_Frame` from `CL_ReadPackets` on (QW-14.9): each packet out of band read as such
@@ -280,14 +282,14 @@ impl Client {
             for packet in packets {
                 // QW-26.2: `CL_GetMessage`'s `CL_WriteDemoMessage (&net_message);`.
                 let qw = self.qw_reading()?;
-                let realtime = qw.realtime;
+                let realtime = qw.connection.realtime;
                 qw.demos.write_message(realtime, packet);
                 self.read_packet(packet, models, rand, &mut events)?;
             }
         }
         self.check_timeout(&mut events);
         // `CL_BaseMove`'s `VectorCopy (cl.viewangles, cmd->angles);`, before `Cam_Track`.
-        let base = self.viewangles;
+        let base = self.player.viewangles;
         // QW-26.5: "`if (cls.demoplayback) return; // sendcmds come from the demo`".
         let playing = self.quakeworld_demo_playing();
         if !self.resend_if_disconnected(&mut events)
@@ -298,14 +300,14 @@ impl Client {
             }
         {
             let moves = qw
-                .cam_track(&self.scores, &mut self.viewangles)
+                .cam_track(&self.level.scores, &mut self.player.viewangles)
                 .map_err(|e| ParseError::Predict(e.to_string()))?;
             let view = ViewCmd {
                 base,
-                viewangles: self.viewangles,
+                viewangles: self.player.viewangles,
                 moves,
             };
-            events.extend(qw.send_cmd(view, frametime, &self.scores));
+            events.extend(qw.send_cmd(view, frametime, &self.level.scores));
             qw.print_netchan(&mut events);
         }
         let life = self.life();
@@ -359,7 +361,7 @@ impl QuakeWorld {
     /// What the channel printed, `showpackets`', `showdrop`'s and an overflow's lines
     /// (QW-12.9), on the console.
     pub(super) fn print_netchan(&mut self, events: &mut Vec<Event>) {
-        let printed = self.netchan.take_printed();
+        let printed = self.connection.netchan.take_printed();
         if !printed.is_empty() {
             events.push(Event::Print(printed));
         }
@@ -375,7 +377,7 @@ impl QuakeWorld {
         let mut msg = vec![CLC_STRINGCMD];
         msg.extend_from_slice(text);
         msg.push(0);
-        self.netchan.write_reliable(&msg);
+        self.connection.netchan.write_reliable(&msg);
     }
 
     /// `CL_SendCmd` (QW-14.10): the command of the next sequence made, `Cam_FinishMove`
@@ -384,8 +386,8 @@ impl QuakeWorld {
     /// from it for an active client under `cl_nodelta 0`, and the packet sent. What the
     /// camera printed.
     fn send_cmd(&mut self, view: ViewCmd, frametime: f32, scores: &[Score]) -> Option<Event> {
-        let sequence = self.netchan.outgoing();
-        let realtime = self.realtime;
+        let sequence = self.connection.netchan.outgoing();
+        let realtime = self.connection.realtime;
         let mut cmd = self.finish_move(view, frametime);
         let printed = self.cam_finish_move(&mut cmd, view.viewangles, scores);
         if let Some(frame) = self.frame_mut(sequence) {
@@ -401,15 +403,15 @@ impl QuakeWorld {
         };
         let mut message = MoveMessage::write([cmd_of(2), cmd_of(1), cmd], sequence, lost);
         // "request delta compression of entities"
-        if too_old(sequence, self.validsequence) {
-            self.validsequence = 0;
+        if too_old(sequence, self.packets.validsequence) {
+            self.packets.validsequence = 0;
         }
         // QW-26.2: "`&& !cls.demorecording`".
-        let delta = (self.validsequence != 0
+        let delta = (self.packets.validsequence != 0
             && self.settings.nodelta == 0.0
-            && self.stage == Stage::Active
+            && self.connection.stage == Stage::Active
             && !self.demos.recording())
-        .then_some(self.validsequence);
+        .then_some(self.packets.validsequence);
         if let Some(frame) = self.frame_mut(sequence) {
             frame.delta_sequence = delta;
         }
@@ -420,11 +422,12 @@ impl QuakeWorld {
         if self.demos.recording() {
             self.demos.write_cmd(realtime, &cmd, view.viewangles);
         }
-        if let Some(packet) = self
-            .netchan
-            .transmit(message.bytes(), realtime, self.settings.shown)
+        if let Some(packet) =
+            self.connection
+                .netchan
+                .transmit(message.bytes(), realtime, self.settings.shown)
         {
-            self.sent.push(packet);
+            self.connection.sent.push(packet);
         }
         printed
     }
@@ -435,12 +438,12 @@ impl QuakeWorld {
     /// the moves to `MakeChar`'s steps and the view's angles to 16 bits.
     pub(super) fn finish_move(&mut self, view: ViewCmd, frametime: f32) -> MoveCmd {
         let input = match view.moves {
-            Moves::Kept => self.pending,
+            Moves::Kept => self.connection.pending,
             Moves::Stopped => UserCmd {
                 forward: 0.0,
                 side: 0.0,
                 up: 0.0,
-                ..self.pending
+                ..self.connection.pending
             },
         };
         // `cmd->forwardmove += ...`: each move a short.
@@ -465,7 +468,7 @@ impl QuakeWorld {
         }
         cmd.msec = u8::try_from(ms & i32::from(u8::MAX)).unwrap_or(0);
         cmd.angles = view.viewangles;
-        cmd.impulse = core::mem::take(&mut self.pending.impulse);
+        cmd.impulse = core::mem::take(&mut self.connection.pending.impulse);
         // "chop down so no extra bits are kept that the server wouldn't get"
         cmd.moves = cmd.moves.map(|m| {
             let m = (i32::from(m) & MOVE_STEP_MASK).clamp(-MOVE_LIMIT, MOVE_LIMIT);
@@ -482,7 +485,7 @@ impl QuakeWorld {
     /// choked, an invalid delta, or the time its reply took times 20; the loss, in percent of
     /// the last 256, those dropped.
     pub(super) fn calc_net(&mut self) -> u8 {
-        let outgoing = self.netchan.outgoing();
+        let outgoing = self.connection.netchan.outgoing();
         for back in 0..=UPDATE_BACKUP_LIMIT {
             let i = outgoing.wrapping_sub(back);
             let Some(frame) = self.frame(i) else {
@@ -494,11 +497,12 @@ impl QuakeWorld {
                 Reply::At(_) if frame.entities == Entities::Flushed => INVALID_DELTA,
                 Reply::At(received) => double_to_int((received - frame.senttime) * LATENCY_SCALE),
             };
-            if let Some(slot) = self.packet_latency.get_mut(timing_index(i)) {
+            if let Some(slot) = self.connection.packet_latency.get_mut(timing_index(i)) {
                 *slot = latency;
             }
         }
         let lost = self
+            .connection
             .packet_latency
             .iter()
             .filter(|&&l| l == DROPPED)

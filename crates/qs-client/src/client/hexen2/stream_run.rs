@@ -8,14 +8,14 @@
 //! Hexen II's streams as they are drawn (H2-21.7): a beam of entities every 30 units from
 //! the source to the destination, each frame.
 
+use crate::scene::{DrawLooks, EntitySlot, SceneEntity};
 use qc_vm::convert::{double_to_int, int_to_float};
 use qs_units::Vec3;
 
-use super::super::{Client, EntitySlot, GameState, ModelIndex};
+use super::super::{Client, GameState, ModelIndex};
 use super::{Hexen2, StreamKind};
 use crate::models::Random;
 use crate::particles::hexen2::{normalize_fast, q_sqrt};
-use crate::scene::{DrawLooks, SceneEntity};
 use crate::view::{AXES, FULL_TURN, HALF_TURN};
 
 #[cfg(test)]
@@ -116,10 +116,10 @@ impl Client {
 
     /// Each stream's entities (H2-21.7); the frame ends where the entities run out.
     fn run_streams(&mut self, h2: &mut Hexen2, rand: &mut dyn Random) -> usize {
-        let time = self.time;
+        let time = self.clock.time;
         let mut count = 0;
-        for i in 0..h2.streams.len() {
-            let Some(stream) = h2.streams.get_mut(i) else {
+        for i in 0..h2.effects.streams.len() {
+            let Some(stream) = h2.effects.streams.get_mut(i) else {
                 break;
             };
             let Some(kind) = stream.kind else {
@@ -240,14 +240,14 @@ impl Client {
 
     /// `NewStreamEntity`'s test: room in the visible list and fewer than 128 drawn.
     fn stream_room(&self, count: usize) -> bool {
-        self.visedicts.len() < self.limits.visedicts && count < MAX_STREAM_ENTITIES
+        self.drawn.entities.len() < self.limits.visedicts && count < MAX_STREAM_ENTITIES
     }
 
     /// `NewStreamEntity`: `ent` joins the visible list.
     fn push_stream_entity(&mut self, count: &mut usize, ent: StreamEntity) {
         *count = count.saturating_add(1);
         let poses = self.effect_poses(ent.model, ent.frame);
-        self.visedicts.push(SceneEntity {
+        self.drawn.entities.push(SceneEntity {
             entity: EntitySlot::NONE,
             model: ent.model,
             origin: ent.origin,

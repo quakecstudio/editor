@@ -41,6 +41,34 @@ const COUNT_FIELDS: [&str; INVENTORY_SLOTS] = [
     "cnt_invincibility",
 ];
 
+/// The status bar: what it shows and what it reads.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Bar {
+    /// The status bar's state and `cl`'s inventory (H2-23).
+    pub(super) state: BarState,
+    /// What `Inv_Update` sent last, which the next move carries, `clc_inv_select`.
+    pub(super) selection: Option<u8>,
+    /// The files the status bar reads.
+    pub(super) texts: BarTexts,
+    /// The settings the status bar reads.
+    pub(super) settings: BarSettings,
+}
+
+impl Bar {
+    /// `CL_ClearState`'s: `sbar.c`'s statics outlast `cl`, and `SB_InvReset` empties `cl`'s
+    /// inventory.
+    pub(super) fn cleared(&self) -> Self {
+        let mut state = self.state.clone();
+        state.reset_inventory();
+        Self {
+            state,
+            selection: None,
+            texts: self.texts.clone(),
+            settings: self.settings,
+        }
+    }
+}
+
 /// The files Hexen II's status bar reads (H2-23.5 to H2-23.7): `strings.txt`'s lines for the
 /// classes' abilities, `puzzles.txt` and `gfx/player.lmp`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -96,32 +124,33 @@ pub(in crate::client) struct BarFrame<'a> {
 impl Hexen2 {
     /// The files the status bar reads, as the host loaded them.
     pub fn set_bar_texts(&mut self, texts: BarTexts) {
-        self.texts = texts;
+        self.bar.texts = texts;
     }
 
     /// The settings the status bar reads.
     pub fn set_bar_settings(&mut self, settings: BarSettings) {
-        self.bar_settings = settings;
-        self.bar.set_dm_setting(settings.dm_mode);
+        self.bar.settings = settings;
+        self.bar.state.set_dm_setting(settings.dm_mode);
     }
 
     /// The status bar's state.
     #[must_use]
     pub const fn bar(&self) -> &BarState {
-        &self.bar
+        &self.bar.state
     }
 
     /// What the top bar shows of the player (AGPLAY-2.4), for the class the settings name.
     #[must_use]
     pub fn bar_reading(&self) -> Hexen2Reading {
         let pieces = self
+            .inventory
             .puzzle_pieces
             .iter()
             .filter(|name| !name.is_empty())
-            .map(|name| self.texts.puzzles.find(name).unwrap_or(name).to_vec())
+            .map(|name| self.bar.texts.puzzles.find(name).unwrap_or(name).to_vec())
             .collect();
         self.bar_values()
-            .reading(self.bar_settings.class, self.mission_pack, pieces)
+            .reading(self.bar.settings.class, self.mission_pack, pieces)
     }
 
     /// `cl.v`'s fields the bar reads.
@@ -161,20 +190,20 @@ impl Hexen2 {
     /// `Inv_Update`'s "`cl.v.inventory = ...`" and its `clc_inv_select`, kept for the next
     /// move, when the bar sent one.
     pub(super) fn send_selection(&mut self) {
-        let Some(value) = self.bar.take_selection() else {
+        let Some(value) = self.bar.state.take_selection() else {
             return;
         };
-        for ((name, _), field) in super::SC1_FIELDS.iter().zip(&mut self.sc1) {
+        for ((name, _), field) in super::SC1_FIELDS.iter().zip(&mut self.inventory.sc1) {
             if *name == "inventory" {
                 *field = f32::from(value);
             }
         }
-        self.selection = Some(value);
+        self.bar.selection = Some(value);
     }
 
     /// The inventory slot the next move sends, `clc_inv_select`, taken (H2-17.6).
     pub fn take_selection(&mut self) -> Option<u8> {
-        self.selection.take()
+        self.bar.selection.take()
     }
 
     /// One of the status bar's commands (H2-23.8, H2-24.4), at `time` in `intermission` with
@@ -185,7 +214,7 @@ impl Hexen2 {
         (time, intermission): (f32, i32),
         keys: (i32, KeyDest),
     ) -> BarOutcome {
-        let outcome = self.bar.command(command, (time, intermission), keys);
+        let outcome = self.bar.state.command(command, (time, intermission), keys);
         self.send_selection();
         outcome
     }
@@ -197,29 +226,29 @@ impl Hexen2 {
             time: frame.time,
             frametime: frame.frametime,
             values,
-            class: self.bar_settings.class,
+            class: self.bar.settings.class,
             mission_pack: self.mission_pack,
             gametype: frame.gametype,
             scores: frame.scores,
             classes: &self.classes,
             viewentity: frame.viewentity,
             king_of_hill: self.king_of_hill,
-            puzzle_pieces: &self.puzzle_pieces,
-            strings: &self.texts.strings,
-            puzzles: &self.texts.puzzles,
-            class_colors: self.texts.class_colors.as_ref(),
+            puzzle_pieces: &self.inventory.puzzle_pieces,
+            strings: &self.bar.texts.strings,
+            puzzles: &self.bar.texts.puzzles,
+            class_colors: self.bar.texts.class_colors.as_ref(),
             viewsize: frame.viewsize,
-            barspeed: self.bar_settings.barspeed,
+            barspeed: self.bar.settings.barspeed,
         }
     }
 
     /// `SB_ViewSizeChanged` then `Sbar_Draw` for `frame` (H2-23).
     pub(in crate::client) fn status_bar(&mut self, frame: &BarFrame<'_>) -> Vec<Placed> {
-        self.bar.resize(frame.viewsize, frame.intermission);
+        self.bar.state.resize(frame.viewsize, frame.intermission);
         let values = self.bar_values();
-        let mut state = self.bar.clone();
+        let mut state = self.bar.state.clone();
         let items = self.bar_view(frame, &values).status_bar(&mut state);
-        self.bar = state;
+        self.bar.state = state;
         self.send_selection();
         items
     }
@@ -231,12 +260,12 @@ impl Hexen2 {
         let text = Hexen2Screen { screen };
         let message = self
             .plaque
-            .and_then(|line| self.texts.strings.get(line.index()))
+            .and_then(|line| self.bar.texts.strings.get(line.index()))
             .map_or(&[][..], Vec::as_slice);
         let mut out = text.plaque(message);
-        if self.bar.objectives() == Showing::Shown {
-            let objectives = &self.texts.objectives;
-            let message = objectives.message(self.info_masks);
+        if self.bar.state.objectives() == Showing::Shown {
+            let objectives = &self.bar.texts.objectives;
+            let message = objectives.message(self.inventory.info_masks);
             out.extend(text.info_plaque(&message, objectives));
         }
         out
@@ -266,10 +295,10 @@ impl Hexen2 {
             },
         }];
         let index = screen.message_index.index();
-        let Some(message) = self.texts.strings.get(index) else {
+        let Some(message) = self.bar.texts.strings.get(index) else {
             self.screen_error = Some(ParseError::IntermissionString {
                 index,
-                count: self.texts.strings.len(),
+                count: self.bar.texts.strings.len(),
             });
             return (out, None);
         };
@@ -301,6 +330,6 @@ impl Hexen2 {
 
     /// `SB_ViewSizeChanged` alone, for a frame the bar is not drawn in.
     pub(in crate::client) fn resize_bar(&mut self, viewsize: i32, intermission: i32) {
-        self.bar.resize(viewsize, intermission);
+        self.bar.state.resize(viewsize, intermission);
     }
 }

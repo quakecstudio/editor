@@ -12,6 +12,7 @@
     reason = "test code: a failed unwrap or index is a failed test; the numbers are the spec's"
 )]
 
+use crate::entity::LerpSettings;
 use qs_mdl::mdl::{MDL_MAGIC, MDL_VERSION, Mdl};
 use qs_sim::Message;
 use qs_units::{Axis, Vec3};
@@ -19,14 +20,16 @@ use qs_units::{Axis, Vec3};
 mod devstats;
 
 use crate::{
-    CLIENT_MAX_DLIGHTS, CLIENT_MAX_EDICTS, CLIENT_MAX_STATIC_ENTITIES, CLIENT_MAX_TEMP_ENTITIES,
-    CLIENT_MAX_VISEDICTS, CLIENT_SIGNONS, Client, ClientLimits, Console, ConsoleHold, ConsoleSpeed,
-    Contents, Dialect, Drift, DriftRules, Event, Footing, FrameInfo, Hit, IdleSettings,
-    LcdSettings, LerpSettings, MissionPacks, ModelIndex, ModelInfo, ModelKind, Models,
-    PART_ABSOLUTE_MIN_PARTICLES, PART_RAMP1, PART_RAMP3, ParseError, ParticleType, Particles,
-    Random, Reader, RefdefBounds, Scores, ScreenPic, ScreenSettings, SoundEntity, SoundRef, Trail,
-    TrailSpacing, ViewGame, ViewInput, ViewSettings, ViewSize, ViewState, WHITE_LIGHT, angledelta,
-    flags, gamma_table, stat,
+    Anchor, Body, CLIENT_MAX_DLIGHTS, CLIENT_MAX_EDICTS, CLIENT_MAX_STATIC_ENTITIES,
+    CLIENT_MAX_TEMP_ENTITIES, CLIENT_MAX_VISEDICTS, CLIENT_SIGNONS, CenterMode, CenterPrint,
+    CenterWrap, Client, ClientLimits, Console, ConsoleHold, ConsoleSpeed, Contents, CrossPixmap,
+    Crosshair, CrosshairSettings, Dialect, Drift, DriftRules, Event, Footing, FrameInfo,
+    HUD_CENTER_LINE_LENGTH, Hit, HudInput, HudItem, IdleSettings, KeyDest, Layout, LcdSettings,
+    LmpX, MissionPacks, ModelIndex, ModelInfo, ModelKind, Models, PART_ABSOLUTE_MIN_PARTICLES,
+    PART_RAMP1, PART_RAMP3, ParseError, ParticleType, Particles, Placed, QuakeWorldView,
+    RRE_CENTER_WRAP_COLUMNS, Random, Reader, RefdefBounds, Score, Scores, ScreenPic,
+    ScreenSettings, SoundEntity, SoundRef, Trail, TrailSpacing, ViewGame, ViewInput, ViewSettings,
+    ViewSize, ViewState, WHITE_LIGHT, angledelta, flags, gamma_table, sort_frags, stat,
 };
 
 /// `rand ()` returning the values given, then 0.
@@ -2968,11 +2971,6 @@ fn colour_shifts_and_the_blend() {
     );
 }
 
-use crate::{
-    Anchor, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH, HudInput, HudItem,
-    KeyDest, LmpX, Placed, RRE_CENTER_WRAP_COLUMNS, Score, sort_frags,
-};
-
 fn hud_input<'a>(
     stats: &'a [i32; 32],
     gettime: &'a [f32; 32],
@@ -3960,7 +3958,6 @@ fn an_entity_slot_names_its_client() {
 }
 
 use crate::client::Role;
-use crate::{Body, CrossPixmap, Crosshair, CrosshairSettings, Layout, QuakeWorldView};
 
 /// QuakeWorld's view of a living player standing still at `[10, 20, 30]`, looking along
 /// `[5, 90, 0]`, with a punch.
@@ -4522,9 +4519,9 @@ fn a_string_stops_at_a_nul_a_255_the_end_or_2047_bytes() {
 // HEARD_KEPT, an empty one not kept; a count past what was read gives none, and the oldest go once more are read
 #[test]
 fn the_lines_heard_since_a_count() {
-    use crate::client::Heard;
+    use crate::client::HeardLines;
     use crate::{HEARD_KEPT, Shown};
-    let mut heard = Heard::default();
+    let mut heard = HeardLines::default();
     assert_eq!(heard.since(0), (Vec::new(), 0));
     heard.read(Shown::Console, b"");
     assert_eq!(heard.since(0), (Vec::new(), 0), "an empty line is no line");

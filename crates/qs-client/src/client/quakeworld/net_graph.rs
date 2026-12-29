@@ -9,8 +9,7 @@
 
 use super::QuakeWorld;
 use super::send::{CHOKED, DROPPED, INVALID_DELTA, timing_index};
-use crate::client::Client;
-use crate::client::GameState;
+use crate::client::{Client, GameState};
 use crate::hud::{Anchor, CHAR_SIZE, HUD_SBAR_HEIGHT, HudItem, NET_GRAPH_SIZE, Placed};
 use crate::menu::text_box;
 
@@ -40,10 +39,11 @@ impl QuakeWorld {
     fn net_graph(&mut self) -> (u8, Vec<u8>) {
         let lost = self.calc_net();
         let mut texels = vec![TRANSPARENT; GRAPH_WIDTH.saturating_mul(GRAPH_HEIGHT)];
-        let outgoing = self.netchan.outgoing();
+        let outgoing = self.connection.netchan.outgoing();
         for a in 0..GRAPH_WIDTH {
             let sequence = outgoing.wrapping_sub(u32::try_from(a).unwrap_or(0));
             let latency = self
+                .connection
                 .packet_latency
                 .get(timing_index(sequence))
                 .copied()

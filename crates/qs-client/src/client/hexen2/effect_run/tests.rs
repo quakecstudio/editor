@@ -16,7 +16,8 @@ use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::super::Hexen2;
 use super::{EffectRun, FlashWay, H2_CLIENT_MODELS, H2_MAX_EFFECT_ENTITIES};
-use crate::client::{Client, ModelIndex, ParseError, SVC_SERVERINFO, SVC_TIME};
+use crate::client::{Client, ModelIndex, ParseError};
+use crate::message::{SVC_SERVERINFO, SVC_TIME};
 use crate::models::{ModelInfo, ModelKind, Models, Random};
 use crate::particles::hexen2::sin_cos;
 use core::f32::consts::FRAC_PI_4;
@@ -152,13 +153,14 @@ fn h2(c: &Client) -> &Hexen2 {
 
 /// The effect entities in use.
 fn used(c: &Client) -> usize {
-    h2(c).effect_entities.iter().flatten().count()
+    h2(c).effects.entities.iter().flatten().count()
 }
 
 /// The visible entities drawing model `name`.
 fn drawn(c: &Client, name: &str) -> usize {
-    let index = c.model_names.iter().position(|n| n == name).unwrap();
-    c.visedicts
+    let index = c.level.model_names.iter().position(|n| n == name).unwrap();
+    c.drawn
+        .entities
         .iter()
         .filter(|e| e.model == ModelIndex::new(index))
         .count()
@@ -179,21 +181,22 @@ fn smoke(slot: i32, kind: i32, velocity: [f32; 3], framelength: f32) -> impl FnO
 #[test]
 fn hexen2_effects_load_their_models_after_the_servers() {
     let c = connected(&mut Sprites);
-    assert_eq!(&c.model_names[1..=SERVER_MODELS.len()], SERVER_MODELS);
+    assert_eq!(&c.level.model_names[1..=SERVER_MODELS.len()], SERVER_MODELS);
     assert_eq!(
-        c.model_names.len(),
+        c.level.model_names.len(),
         1 + SERVER_MODELS.len() + H2_CLIENT_MODELS.len() - 1
     );
     assert_eq!(
-        c.model_names
+        c.level
+            .model_names
             .iter()
             .filter(|n| n.as_str() == "models/whtsmk1.spr")
             .count(),
         1
     );
-    assert_eq!(c.models.len(), c.model_names.len());
+    assert_eq!(c.level.models.len(), c.level.model_names.len());
     let mut c = connected(&mut ServerOnly);
-    assert_eq!(c.model_names.len(), 1 + SERVER_MODELS.len());
+    assert_eq!(c.level.model_names.len(), 1 + SERVER_MODELS.len());
     let bytes = one(|m| start(0, CE_BG_CIRCLE_EXP, |m| coords(m, [0.0; 3]))(m));
     assert_eq!(
         c.frame(0.0, &[bytes], &mut ServerOnly, &mut NoRand),
@@ -407,7 +410,7 @@ fn hexen2_chunks_fly_fall_and_shrink() {
     // 30 + 100 * (40 / 40.0)
     assert_eq!(ent.scale, 130);
     assert_eq!((ent.skin, ent.drawflags), (0, 0));
-    assert_eq!(c.model_names[ent.model.get()], "models/shard1.mdl");
+    assert_eq!(c.level.model_names[ent.model.get()], "models/shard1.mdl");
     tick(&mut c, 0.0, 0.0, chunks(WEBS, 1));
     let EffectRun::Chunk(webs) = h2(&c).effect(1).unwrap().run else {
         panic!("not chunks");
@@ -588,5 +591,5 @@ fn hexen2_bone_shard_flies() {
     let ent = *h2(&c).effect_entity(entity).unwrap();
     assert_eq!(ent.origin, Vec3::new(25.0, 0.0, 0.0));
     assert_eq!(ent.angles, [0.0, 90.0, 0.0]);
-    assert_eq!(c.model_names[ent.model.get()], "models/boneshot.mdl");
+    assert_eq!(c.level.model_names[ent.model.get()], "models/boneshot.mdl");
 }
