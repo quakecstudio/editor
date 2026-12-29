@@ -21,8 +21,8 @@ const COLOR_ROW_SHIFT: i32 = 4;
 const CLASS_COLOR_OFFSETS: [usize; 5] = [2 * 14 * 256, 0, 14 * 256, 2 * 14 * 256, 2 * 14 * 256];
 /// "`if (top > 10) top = 0;`": the colours a class's rows hold (H2-22.9).
 const CLASS_COLORS: usize = 10;
-/// The rows of a class in `gfx/player.lmp` before its colours' rows: "`colorA = playerTranslation
-/// + 256 + ...`", "`colorB = colorA + 256`" and "`sourceA = colorB + 256 + ...`" (H2-22.9).
+/// The rows of a class in `gfx/player.lmp` before its colours' rows: "`colorA = playerTranslation +
+/// 256 + ...`", "`colorB = colorA + 256`" and "`sourceA = colorB + 256 + ...`" (H2-22.9).
 const SHIRT_ROW: usize = 1;
 const TROUSERS_ROW: usize = 2;
 const FIRST_COLOR_ROW: usize = 3;

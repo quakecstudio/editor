@@ -2666,7 +2666,7 @@ fn fitz_texture<'a>(
             levels: MipLevels::First,
         }));
     }
-    // BSP-20.5: `int pixels = mt->width*mt->height` multiplies as unsigned; a product that
+    // BSP-20.5: `pixels = mt->width*mt->height` multiplies as unsigned; a product that
     // does not fit an int would make QuakeSpasm copy a negative count.
     let pixels = usize::try_from(width.wrapping_mul(height))
         .ok()

@@ -134,7 +134,7 @@ thresholds in `clippy.toml`).
 | `resolve/global.rs` | declaring globals and redeclaration | `QCC_PR_GetDef` (declare), `typecmp`; `PR_GetDef` |
 | `resolve/init.rs` | initialisers and constant values | `QCC_PR_ParseInitializerType`; `PR_ParseImmediate` |
 | `resolve/types/` | typedefs, enums, structs and unions, classes, accessors | `QCC_PR_ParseType` and its callers |
-| `resolve/body.rs` | parameters, locals, aliases, state headers and the uses of a body | `QCC_PR_ParseFunctionBody`, `QCC_PR_ParseState` |
+| `resolve/body.rs` | parameters, locals, aliases, state headers and the uses of a body | `QCC_PR_ParseImmediateStatements`, `QCC_PR_ParseState` |
 | `check/mod.rs` | `TypedBody`, the `Env` the resolver gives the checks, checking one function or a global's initialiser | `QCC_PR_ParseImmediateStatements` |
 | `check/expr.rs` | the checker, terms and binary operators: the type of each expression | `QCC_PR_RefTerm`, `QCC_PR_RefExpression` |
 | `check/convert.rs`, `check/opcodes.rs` | the opcode table and the choice of an operator's opcode | `pr_opcodes`, `QCC_PR_ChooseOpcode`, `QCC_canConv` |

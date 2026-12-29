@@ -823,7 +823,7 @@ impl core::fmt::Display for Hexen2ParticleError {
     }
 }
 
-/// The contents of the world's leaf at a point, `Mod_PointInLeaf (p, cl.worldmodel)->contents`.
+/// The `contents` of the world's leaf at a point, as `Mod_PointInLeaf` finds it.
 pub(crate) type LeafContents<'a> = &'a dyn Fn(Vec3) -> i32;
 
 /// Hexen II's particle pool (H2-19.1): the live particles, oldest first, the newest being

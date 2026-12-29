@@ -8730,6 +8730,8 @@ groups:
       - The hardest step, the split of `lower/fteqcc.rs` into 29 files by topic, was tried first. All 822 tests of qc-codegen passed. A comparison program compiled 192,180 snippets and generated programs and 52 modules of the corpus with the old code and the new. Every progs, line map, diagnostic, typed tree and lowered body was the same.
 
       What the compiler does does not change. The spec codes in the comments stay.
+
+      The work also turned up names of FTEQCC functions that FTEQCC does not have, such as a body parser and a class parser. Justin, 2026-12-29: "no separate PR, fix it now and figure out how to prevent this from reoccurring." A search of every citation against the pinned sources found 14 names in no source, about 40 names given to the wrong file and about 50 quotations that were not word for word. `cargo xtask licenses` checks only the form of a header, so nothing caught them.
     depends:
     - L-281
     deliverable:
@@ -8738,8 +8740,11 @@ groups:
     - 'crates/qc-sema/src/: the largest files of `check/`, `resolve/` and `lower/` split by topic; `Resolver` and `ModuleIndex` in files of their own'
     - 'crates/qc-sema/README.md and crates/qc-codegen/README.md: what each crate is, its parts, one program from the text to the progs, and where to add things'
     - 'docs/design/semantic-model.md and docs/design/back-end.md: their module maps'
+    - 'xtask/src/citations.rs: `cargo xtask citations`, a step of `cargo xtask ci` and a pre-push hook, which fetches each source docs/porting.md pins and looks up every file, function and line of C the repository cites'
+    - 'every wrong citation it finds corrected from the source, in the code, docs/ and plan/'
     acceptance:
     - 'No test''s expectations change; tests change only in the paths they import'
+    - '`cargo xtask citations` passes on the repository, and its tests show each kind of wrong citation failing'
     - 'Every corpus module, the generated programs and the tests'' snippets compile to the same bytes with the same diagnostics as before, recorded in the PR'
     - 'No CONV-17 baseline entry is added'
     verify:

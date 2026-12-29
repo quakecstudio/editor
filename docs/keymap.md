@@ -45,7 +45,7 @@ Every command's default key (UI-21). A key follows TrenchBroom's default where T
 | `project.test` | `secondary-shift-t` | anywhere | ours: T for test |
 | `project.export` | `secondary-alt-e` | anywhere | ours: E for export |
 | `checkpoint.create` | `secondary-alt-s` | anywhere | ours: a save beside the file's |
-| `terminal.new` | `ctrl-shift-`` | anywhere | ours: VS Code's Create New Terminal |
+| `terminal.new` | `` ctrl-shift-` `` | anywhere | ours: VS Code's Create New Terminal |
 | `settings.open` | `secondary-,` | anywhere | ours: the settings key of every Mac app, and Zed's |
 | `map.save` | `secondary-s` | in the Map tab | TrenchBroom's `Menu/File/Save` |
 | `map.copy` | `secondary-c` | in the Map tab | TrenchBroom's `Menu/Edit/Copy` |

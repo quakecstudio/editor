@@ -661,7 +661,7 @@ impl Client {
             let Some(ex) = slot else {
                 continue;
             };
-            // `int f = 10*(cl.time - ex->start)`, truncated toward 0.
+            // `f = 10*(cl.time - ex->start)`, truncated toward 0.
             let f = float_to_int(EXPLOSION_FRAME_RATE * (time - ex.start));
             if usize::try_from(f).is_ok_and(|f| f >= frames) || frames == 0 {
                 *slot = None;

@@ -31,7 +31,7 @@ pub(crate) enum Step {
 }
 
 /// The steps, cheapest first.
-pub(crate) const STEPS: [Step; 20] = [
+pub(crate) const STEPS: [Step; 21] = [
     Step::Cargo(&["fmt", "--all", "--check"]),
     Step::Program("plan", "python3", &["plan/check.py"]),
     Step::Program(
@@ -52,6 +52,7 @@ pub(crate) const STEPS: [Step; 20] = [
     Step::Xtask("adr"),
     Step::Xtask("layers"),
     Step::Xtask("licenses"),
+    Step::Xtask("citations"),
     Step::Xtask("attribution"),
     Step::Xtask("notices"),
     Step::Xtask("contrast"),
@@ -295,6 +296,7 @@ mod tests {
             "cargo xtask adr",
             "cargo xtask layers",
             "cargo xtask licenses",
+            "cargo xtask citations",
             "cargo xtask attribution",
             "cargo xtask notices",
             "cargo xtask contrast",
@@ -419,6 +421,7 @@ mod tests {
                 "adr",
                 "layers",
                 "licenses",
+                "citations",
                 "attribution",
                 "notices",
                 "contrast",

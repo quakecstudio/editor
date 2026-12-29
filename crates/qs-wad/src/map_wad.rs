@@ -245,7 +245,7 @@ impl<'a> MapWad<'a> {
             .map(|(per, bytes)| pixels / per * bytes)?;
         let pixels_pos = entry.filepos + i64::try_from(WAD_MIPTEX_HEADER_SIZE).ok()?;
         let (mut palette, lump_bytes) = if pal {
-            // WAD3-3.3: the count when `pixels / 64 * 85 + 2 <= info->size`.
+            // WAD3-3.3: the count when `(pixels / 64 * 85 + 2) <= info->size`.
             let mut palette = 2_i64;
             if mips + 2 <= entry.size {
                 palette += i64::from(self.u16_at(pixels_pos + mips)) * COLOR_BYTES;

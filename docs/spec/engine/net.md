@@ -146,8 +146,8 @@ id's client knows, and a recorded message stream from id's engine compares with 
 | --- | --- | --- |
 | `NET_PROTOCOL_VERSION` | 15 | `protocol.h`, `PROTOCOL_VERSION` |
 | `NET_VERSION` | `1.09` | `quakedef.h`, `VERSION` |
-| `NET_GAME_COOP` | 0 | `quakedef.h`, `GAME_COOP` |
-| `NET_GAME_DEATHMATCH` | 1 | `quakedef.h`, `GAME_DEATHMATCH` |
+| `NET_GAME_COOP` | 0 | `protocol.h`, `GAME_COOP` |
+| `NET_GAME_DEATHMATCH` | 1 | `protocol.h`, `GAME_DEATHMATCH` |
 | `NET_STAT_TOTALSECRETS` | 11 | `quakedef.h`, `STAT_TOTALSECRETS` |
 | `NET_STAT_TOTALMONSTERS` | 12 | `quakedef.h`, `STAT_TOTALMONSTERS` |
 | `NET_STAT_SECRETS` | 13 | `quakedef.h`, `STAT_SECRETS` |
@@ -261,8 +261,8 @@ id's client knows, and a recorded message stream from id's engine compares with 
 
 **Source:** `WinQuake/pr_cmds.c`, `PF_bprint`, `PF_sprint`, `PF_centerprint`, `PF_stuffcmd`,
 `PF_sound`, `PF_ambientsound`, `PF_particle`, `PF_lightstyle`, `PF_makestatic`, `PF_WriteByte`
-to `PF_WriteEntity`; `WinQuake/sv_main.c`, `SV_StartSound`, `SV_StartParticle`,
-`SV_BroadcastPrintf`.
+to `PF_WriteEntity`; `WinQuake/sv_main.c`, `SV_StartSound`, `SV_StartParticle`;
+`WinQuake/host.c`, `SV_BroadcastPrintf`.
 
 ### Behaviour
 

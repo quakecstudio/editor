@@ -60,7 +60,7 @@ impl Default for Level {
 }
 
 impl Level {
-    /// `Mod_PointInLeaf (p, cl.worldmodel)->contents`; a point the walk cannot place is solid
+    /// The `contents` of the leaf `Mod_PointInLeaf` finds in `cl.worldmodel`; a point the walk cannot place is solid
     /// (H2-19.6).
     pub(super) fn leaf_contents(&self, p: Vec3) -> i32 {
         self.leafs

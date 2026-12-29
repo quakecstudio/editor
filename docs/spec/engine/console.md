@@ -122,8 +122,8 @@ The console keeps the last text printed as fixed-width lines in one buffer of
 - **CON-4.8** `toggleconsole` leaves the console for the game, clearing the line, when the
   client is connected; else it opens the main menu. From any other destination it opens the
   console. Either way the notify times are cleared. id1's `default.cfg` binds it to the
-  backquote and `~` ("`bind \` "toggleconsole"`"), and the backquote is never typed into the
-  line (`Key_Init`: "`consolekeys['\`'] = false;`"), so it reaches the binding.
+  backquote and `~` ("`` bind ` "toggleconsole" ``"), and the backquote is never typed into the
+  line (`Key_Init`: "`` consolekeys['`'] = false; ``"), so it reaches the binding.
 - **CON-4.9** In a menu the backquote does nothing: `Key_Event` runs a key's binding there only
   for a `menubound` key ("`key_dest == key_menu && menubound[key]`"), which `Key_Init` makes
   Escape and the F keys, and gives the rest to `M_Keydown`, which has no case for it.

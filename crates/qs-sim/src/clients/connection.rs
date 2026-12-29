@@ -383,7 +383,7 @@ impl Link {
         self.write(bytes)
     }
 
-    /// The signon replies' `if (host_client->num_backbuf) { host_client->num_backbuf = 0;
+    /// The signon replies' `if (host_client->num_backbuf) { ... host_client->num_backbuf = 0;
     /// SZ_Clear(&host_client->netchan.message); }`.
     pub(crate) fn drop_backbufs(&mut self) {
         if !self.backbufs.is_empty() {

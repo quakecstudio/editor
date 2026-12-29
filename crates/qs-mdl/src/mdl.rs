@@ -4,7 +4,7 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/model.c, Mod_LoadAliasModel, Mod_LoadAliasSkin, Mod_LoadAliasSkinGroup, Mod_LoadAliasFrame, Mod_LoadAliasGroup
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/anorms.h, r_avertexnormals
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/r_alias.c, r_avertexnormals
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_model.c, Mod_LoadAliasModel, Mod_LoadAliasModelNew, Mod_LoadAliasFrame, Mod_LoadAliasGroup, R_AliasTransformVector
 
 //! Alias models: id's `.mdl` files, read as `Mod_LoadAliasModel` reads them (MDL-1 to MDL-5),

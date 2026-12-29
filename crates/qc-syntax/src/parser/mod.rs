@@ -1798,7 +1798,7 @@ impl<'a> Parser<'a> {
         if self.member_global {
             // A `static` or `virtual` member is a global of the struct's, `Struct::member`:
             // `if (QCC_PR_CheckToken("=") || (type->type == ev_function &&
-            // QCC_PR_PeekToken("{"))) QCC_PR_ParseInitializerDef(d, 0);`, a body or a value.
+            // QCC_PR_PeekToken("{"))) ... QCC_PR_ParseInitializerDef(d, 0);`, a body or a value.
             if self.at(K::Eq) {
                 self.bump();
                 if function && (self.at(K::LBrace) || self.at(K::LBracket)) {

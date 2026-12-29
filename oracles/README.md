@@ -464,7 +464,7 @@ artifacts later differential tests read. The check requires each progs.dat to lo
 progs's four counts and exactly one line per statement (LNO-3.1, LNO-3.3), and both to have the
 SHA-256 recorded in `xtask/src/oracles/rerelease.rs`. The progs.dat's digest is taken with the
 bytes between the header and the first table zeroed, because FTEQCC writes its copyright text
-there (`qccmain.c`, `WriteData`) and, unless the source sets `#copyright`, that text holds the
+there (`qccmain.c`, `QCC_WriteData`) and, unless the source sets `#copyright`, that text holds the
 date of the compile and of the FTEQCC build. When the artifacts already have the recorded
 digests, as after a CI cache hit, they are checked without compiling again. CI runs this in the
 Linux `Test Assets` job and caches `target/oracles/rerelease` on `oracles/`, the xtask oracle

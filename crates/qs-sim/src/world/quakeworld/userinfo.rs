@@ -487,8 +487,8 @@ impl World {
         })
     }
 
-    /// `Info_SetValueForKey (cl->userinfo, key, value, MAX_INFO_STRING); val =
-    /// Info_ValueForKey (cl->userinfo, key);`.
+    /// `Info_SetValueForKey (cl->userinfo, "name", newname, MAX_INFO_STRING); val =
+    /// Info_ValueForKey (cl->userinfo, "name");`, for any key.
     fn set_and_look_up(&mut self, table: InfoTable, key: &[u8], value: &[u8]) -> InfoValue {
         self.info_op(|info, high| {
             let _refused = info.set_value_for_key(table, key, value, high);

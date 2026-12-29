@@ -690,7 +690,7 @@ impl EdictStore {
 
     /// Sets everything in edict `number` to zero and clears its free flag, id's `ED_ClearEdict`.
     ///
-    /// Implements EDICT-6.5: `memset(&e->v, 0, entityfields * 4); e->free = false`. The header
+    /// Implements EDICT-6.5: `memset (&e->v, 0, progs->entityfields * 4); e->free = false`. The header
     /// is otherwise left as it was, including `freetime` (EDICT-6.5); the edict's
     /// [`Clearings`] counts one more, for Hexen II's baseline, which it clears too (H2-5.4).
     /// Does nothing for a number the array does not hold.

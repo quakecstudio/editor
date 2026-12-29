@@ -912,7 +912,7 @@ flags `Mod_LoadFaces` gave (BSP-9.1, BSP-9.5) and nothing later clears it. WinQu
 `Mod_LoadLeafs` is the same function without those lines, and `WinQuake/model.h` defines the
 `SURF_` flags up to `SURF_DRAWBACKGROUND` 0x40 only. QS, which reads BSP2, removed the code
 (`//johnfitz -- removed code to mark surfaces as SURF_UNDERWATER` in each of its
-`Mod_ProcessLeafs_` functions); GLQuake reads no BSP2, and `qs-bsp` applies GLQuake's rule to
+`Mod_ProcessLeafs_*` functions); GLQuake reads no BSP2, and `qs-bsp` applies GLQuake's rule to
 BSP2 as it applies GLQuake's extent limit.
 
 The flag changes only how GLQuake draws the face (`WinQuake/gl_rsurf.c`): The renderer treats it so:
@@ -1421,7 +1421,7 @@ what `qs-bsp` does. QS prints many messages without failing (`Con_Warning`, `Con
 - **BSP-20.19** QS tells a leaf from a node as id does (BSP-12.7): its `Mod_SetParent` has `if
   (node->contents < 0)` `return;`, its `Mod_MakeHull0` `if (child->contents < 0)`, and its `mnode_t`
   and `mleaf_t` (`Quake/gl_model.h`) share the layout BSP-12.7 describes, with `out->efrags = NULL;`
-  in each `Mod_ProcessLeafs_` function. So a leaf whose `contents` is 0 or more crashes QS when node
+  in each `Mod_ProcessLeafs_*` function. So a leaf whose `contents` is 0 or more crashes QS when node
   0's tree reaches it. It gives an undefined hull 0 child when only another model's nodes name it.
   That includes leaf 0 when BSP-20.15 or BSP-20.16 puts it in place of a leaf that does not exist.
   `qs-bsp` fails such a BSP with the default loader as with id's, after reading the children by

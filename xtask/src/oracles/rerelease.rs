@@ -294,7 +294,7 @@ pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// The SHA-256 of a progs.dat with the bytes between the header and the first table zeroed:
-/// FTEQCC writes its copyright text there (`qccmain.c`, `WriteData`), which holds the date.
+/// FTEQCC writes its copyright text there (`qccmain.c`, `QCC_WriteData`), which holds the date.
 fn progs_digest(progs: &[u8]) -> Option<String> {
     let header = *Progs::read(progs).ok()?.header();
     let first = [

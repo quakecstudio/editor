@@ -1882,7 +1882,7 @@ impl ServerCall<'_, '_, '_> {
         written.map_err(|error| self.size_error(error, msg.len()))
     }
 
-    /// The signon replies' `if (host_client->num_backbuf) { host_client->num_backbuf = 0;
+    /// The signon replies' `if (host_client->num_backbuf) { ... host_client->num_backbuf = 0;
     /// SZ_Clear(&host_client->netchan.message); }`.
     fn drop_backbufs_for_reply(&mut self, id: ClientId) {
         if let Some(link) = self.client_link_mut(id) {

@@ -36,7 +36,7 @@ const WORD_BYTES: u32 = 4;
 /// (`def->symbolheader != def`).
 const COMPONENTS: [&str; 3] = ["_x", "_y", "_z"];
 
-/// The words of a vector, whose components `QCC_DumpSymbols` lists under it.
+/// The words of a vector, whose components the dump passes over.
 const VECTOR_WORDS: u32 = 3;
 
 /// Where a comment line of a `.pot` starts, a line between comments, and the start of the

@@ -374,7 +374,7 @@ pub struct Mover {
     pub hull: f32,
     /// `(int)move_ent->v.flags`.
     pub flags: i32,
-    /// `(int)sv.edicts->v.spawnflags`.
+    /// `(int)(sv.edicts->v.spawnflags)`.
     pub world_spawnflags: i32,
 }
 

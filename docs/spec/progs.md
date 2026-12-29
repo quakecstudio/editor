@@ -351,7 +351,7 @@ save and load games; execution never reads them.
 ## PROGS-12 Globals
 
 **Source:** `WinQuake/pr_edict.c`, `PR_LoadProgs`; `WinQuake/progs.h`, `G_FLOAT`, `G_INT`;
-`qcc/qcc.c`, `WriteData`; `qcc/pr_comp.c`, `PR_BeginCompilation`.
+`qcc/qcc.c`, `WriteData`, `PR_BeginCompilation`.
 
 ### Behaviour
 
@@ -564,7 +564,7 @@ rejects it (PROGS-3.1). The editor reads it whenever the header's version is 7 (
 ## PROGS-20 FTE 32-bit statements and definitions
 
 **Source:** `engine/qclib/pr_comp.h`, `dstatement32_t`, `ddef32_t`; `engine/qclib/qccmain.c`,
-`WriteData` (fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`).
+`QCC_WriteData` (fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`).
 
 FTEQCC switches to the 32-bit layout when a program has more than 65530 globals or a jump too
 far for 16 bits.
@@ -587,7 +587,7 @@ far for 16 bits.
 ## PROGS-21 FTE optional tables and compression
 
 **Source:** `engine/qclib/pr_edict.c`, `PR_ReallyLoadProgs`; `engine/qclib/qccmain.c`,
-`WriteData`, `WriteBodylessFuncs`; `engine/qclib/qcd_main.c`, `QC_decode`
+`QCC_WriteData`, `WriteBodylessFuncs`; `engine/qclib/qcd_main.c`, `QC_decode`
 (fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`).
 
 ### Behaviour

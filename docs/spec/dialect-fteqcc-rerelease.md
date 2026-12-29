@@ -1286,7 +1286,7 @@ behaviour.
 **Source:** `qcc_pr_lex.c`, `QCC_PR_Lex`, `QCC_PR_LexNumber` and `QCC_PR_LexString`;
 `qcc_pr_comp.c`, `QCC_PR_ParseInitializerType_Internal`, `QCC_PR_GenerateBuiltinFunction` and
 the "dupe initialisation" comparison of `QCC_PR_GenerateInitializerType`; `qccmain.c`,
-`WriteData`; fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`, the FTEQCC that
+`QCC_WriteData`; fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`, the FTEQCC that
 `cargo xtask oracles build` builds. id's `qcc`: `qcc/pr_lex.c`, `qcc/pr_comp.c`,
 id-Software/Quake-Tools@`c0d1b91c74eb654365ac7755bc837e497caaca73`.
 

@@ -31,9 +31,9 @@ const STAMP_ROWS: [i32; 3] = [1, 11, 21];
 const STAMP_LIMIT: usize = 79;
 /// `draw_chars[i] == 0` becomes "`255; // proper transparent color`" in `Draw_Init`.
 const CHAR_TRANSPARENT: u8 = 255;
-/// `pcx->palette[48]`.
+/// `unsigned char palette[48]` of `pcx_t`.
 const PCX_HEADER_PALETTE: usize = 48;
-/// `pcx->filler[58]`.
+/// `char filler[58]` of `pcx_t`.
 const PCX_FILLER: usize = 58;
 /// "`pcx->manufacturer = 0x0a; // PCX id`".
 const PCX_MANUFACTURER: u8 = 0x0a;

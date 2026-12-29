@@ -26,6 +26,8 @@ LSP spec" and "id's VM does not do that" are claims that need evidence.
 
 ## Citing engine behaviour
 
+- `cargo xtask citations` fetches the pinned sources, prints where they are, and fails on a name,
+  file or line of C they do not have. Read them there; never write one from memory.
 - The statement is in `docs/spec/` with a stable ID, written with id's C open, citing the
   file, function and commit. If it is not there yet, write it there first.
 - Code names the section it implements (`Implements VM-12`); tests cite the statement

@@ -157,8 +157,8 @@ dividing plane, so a move tests only the entities near it.
   - Any other leaf adds its number less one, while the entity has fewer than `MAX_ENT_LEAFS` (16).
   - A node goes on into child 0 when `BOX_ON_PLANE_SIDE` of `absmin`, `absmax` and its plane has bit
     1, and into child 1 when it has bit 2.
-- **WORLD-6.4** `BOX_ON_PLANE_SIDE (emins, emaxs, p)` for a plane of type 0 to 2 is 1 when `p->dist
-  <= emins[type]`, else 2 when `p->dist >= emaxs[type]`, else 3. For any other plane it is
+- **WORLD-6.4** `BOX_ON_PLANE_SIDE (emins, emaxs, p)` for a plane of type 0 to 2 is 1 when `(p)->dist <=
+  (emins)[(p)->type]`, else 2 when `(p)->dist >= (emaxs)[(p)->type]`, else 3. For any other plane it is
   `BoxOnPlaneSide`: `dist1` is the dot product of the normal with the corner whose coordinate on
   each axis is `emaxs` where the normal is 0 or more and `emins` where it is negative (the plane's
   `signbits`). `dist2` is the same with the opposite corner. Bit 1 is set when `dist1 >= p->dist`

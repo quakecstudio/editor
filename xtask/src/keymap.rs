@@ -133,9 +133,9 @@ fn keymap<C: 'static>(registry: &Registry<C>) -> String {
         };
         writeln!(
             out,
-            "| `{}` | `{}` | {context} | {follows} |",
+            "| `{}` | {} | {context} | {follows} |",
             key.command,
-            key.keys.replace('|', "\\|")
+            code(&key.keys.replace('|', "\\|"))
         )
         .ok();
     }
@@ -147,7 +147,7 @@ fn keymap<C: 'static>(registry: &Registry<C>) -> String {
          | What it does | Keys | Follows |\n| --- | --- | --- |\n",
     );
     for row in &VIEW_KEYS {
-        let keys: Vec<String> = row.keys.iter().map(|keys| format!("`{keys}`")).collect();
+        let keys: Vec<String> = row.keys.iter().map(|keys| code(keys)).collect();
         let follows = match row.follows {
             Follows::TrenchBroom(action) => format!("TrenchBroom's `{action}`"),
             Follows::Own(why) => format!("ours: {why}"),
@@ -175,6 +175,15 @@ fn keymap<C: 'static>(registry: &Registry<C>) -> String {
         writeln!(out, "| `{command}` | {why} | {summary} |").ok();
     }
     out
+}
+
+/// `keys` as a span of code, whose marks are doubled when it has a backtick of its own.
+fn code(keys: &str) -> String {
+    if keys.contains('`') {
+        format!("`` {keys} ``")
+    } else {
+        format!("`{keys}`")
+    }
 }
 
 #[cfg(test)]

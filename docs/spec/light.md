@@ -1440,11 +1440,11 @@ The world's settings, each with its default; a second name is another key for th
 ## LIGHT-22 Debug output
 
 **Source:** ericw-tools `light/light.cc`, `light_main`, `FindDebugFace`, `Face_NearestCentroid`,
-`FindDebugVert`, `Vertex_NearestPoint`, `ExportObj`, `ExportObjFace`, `SetupLights`;
+`FindDebugVert`, `Vertex_NearestPoint`, `ExportObj`, `ExportObjFace`;
 `light/ltface.cc`, `LightFace`, `LightFace_DirtDebug`, `LightFace_PhongDebug`,
 `LightFace_OccludedDebug`, `LightFace_DebugNeighbours`, `LightFace_DebugMottle`,
-`CalcPoints_Debug`, `PrintFaceInfo`; `light/surflight.cc`, `MakeSurfaceLights`;
-`light/entities.cc`, `WriteEntitiesToString`; `include/common/qvec.hh`, `mangle_from_vec`;
+`CalcPoints_Debug`, `PrintFaceInfo`; `light/entities.cc`, `SetupLights`,
+`MakeSurfaceLights`, `WriteEntitiesToString`; `include/common/qvec.hh`, `mangle_from_vec`;
 `light/phong.cc`, `GetSurfaceVertexNormal`.
 
 ### Behaviour

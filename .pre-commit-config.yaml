@@ -72,6 +72,14 @@ repos:
         pass_filenames: false
         stages: [pre-push]
 
+      - id: citations
+        name: cargo xtask citations
+        entry: cargo xtask citations
+        language: system
+        types_or: [rust, markdown, yaml]
+        pass_filenames: false
+        stages: [pre-push]
+
       - id: cargo-test
         name: cargo test --all-features
         entry: cargo test --locked --workspace --all-features

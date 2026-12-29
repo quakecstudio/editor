@@ -1133,7 +1133,7 @@ impl Run {
         }
     }
 
-    /// Opens `chunk`, one more of its macro's (`c->inside++`).
+    /// Opens `chunk`, one more of its macro's (`cnst->inside++`).
     pub(crate) fn open_chunk(&mut self, chunk: ChunkReader) {
         if let Guard::Chunks { open, inside } = &mut self.guard {
             let count = inside.entry(chunk.name.clone()).or_default();
@@ -1142,7 +1142,7 @@ impl Run {
         }
     }
 
-    /// Counts a chunk of the macro `name` closed (`c->inside--`).
+    /// Counts a chunk of the macro `name` closed (`currentchunk->cnst->inside--`).
     pub(crate) fn closed_chunk(&mut self, name: &str) {
         if let Guard::Chunks { inside, .. } = &mut self.guard
             && let Some(count) = inside.get_mut(name)

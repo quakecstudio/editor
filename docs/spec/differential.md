@@ -757,7 +757,7 @@ up. Implemented by `qs-differential` (`calls` module, `compiler-diff` binary) an
   replaced by DIFF-12.11. When the first progs is the pinned FTEQCC's (DIFF-12.8), its definitions are
   compared with ours by these rules, which replace DIFF-12.3's same names in the same order.
   FTEQCC names fewer globals: `QCC_WriteData` writes no definition nothing uses (`if (def->strip
-  || !def->symbolheader->used) continue;`), no vector component, and no local of a function
+  || !def->symbolheader->used) { ... continue; }`), no vector component, and no local of a function
   whose locals it overlaps (`if (def->scope && !def->isstatic && !def->scope->privatelocals)
   continue;`), and `QCC_FinaliseDef` gives a symbol nothing uses no slot (`if
   (!def->symbolheader->used) { ... return; }`), so a definition it writes for one is at slot 0. So:
@@ -787,7 +787,7 @@ up. Implemented by `qs-differential` (`calls` module, `compiler-diff` binary) an
 - **DIFF-12.11** When the first progs is the pinned FTEQCC's (DIFF-12.30), its definitions are
   compared with ours by these rules, which replace DIFF-12.3's same names in the same order.
   FTEQCC names fewer globals: `QCC_WriteData` writes no definition nothing uses (`if (def->strip
-  || !def->symbolheader->used) continue;`), no vector component, and no local of a function
+  || !def->symbolheader->used) { ... continue; }`), no vector component, and no local of a function
   whose locals it overlaps (`if (def->scope && !def->isstatic && !def->scope->privatelocals)
   continue;`), and `QCC_FinaliseDef` gives a symbol nothing uses no slot (`if
   (!def->symbolheader->used) { ... return; }`), so a definition it writes for one is at slot 0. So:
