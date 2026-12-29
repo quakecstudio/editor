@@ -15,13 +15,14 @@ use qs_sim::protocol::hexen2::{
 };
 use qs_units::{Axis, Vec3};
 
-use super::super::{
-    BYTE_BITS, CLIENT_SIGNONS, Client, ParseError, SYNC_RANGE, U_ANGLE1, U_ANGLE2, U_ANGLE3,
-    U_FRAME, U_LONGENTITY, U_MODEL, U_MOREBITS, U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_STEP,
-};
+use super::super::{CLIENT_SIGNONS, Client, ParseError};
 use super::{BE_ON, H2_MAX_MODELS, Hexen2, Hexen2Entity, Looks};
+use crate::client::quake::SYNC_RANGE;
 use crate::entity::{Baseline, Entity};
-use crate::message::Reader;
+use crate::message::{
+    BYTE_BITS, Reader, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_FRAME, U_LONGENTITY, U_MODEL, U_MOREBITS,
+    U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_STEP,
+};
 use crate::models::Random;
 use crate::view::AXES;
 

@@ -10,18 +10,18 @@
 //! models the client loads by name, and each type's frame by frame work, its particles, its
 //! animation and its end.
 
+use crate::scene::{DrawLooks, EntitySlot, PoseBlend, SceneEntity};
 use qc_builtins::hexen2_effects::EffectParams;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 use qs_bsp::BSP_CONTENTS_SOLID;
 use qs_sim::angle_vectors;
 use qs_units::{Axis, Vec3};
 
-use super::super::{Client, EntitySlot, GameState, ModelIndex, ParseError};
+use super::super::{Client, GameState, ModelIndex, ParseError};
 use super::Hexen2;
 use crate::entity::Entity;
 use crate::models::{ModelKind, Models, Random};
 use crate::particles::hexen2::{Hexen2Trail, SnowFlags, normalize_fast, sin_cos};
-use crate::scene::{DrawLooks, PoseBlend, SceneEntity};
 use crate::view::AXES;
 
 #[cfg(test)]

@@ -16,7 +16,8 @@ use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::super::Hexen2;
 use super::{EffectRun, FlashWay, H2_CLIENT_MODELS, H2_MAX_EFFECT_ENTITIES};
-use crate::client::{Client, ModelIndex, ParseError, SVC_SERVERINFO, SVC_TIME};
+use crate::client::{Client, ModelIndex, ParseError};
+use crate::message::{SVC_SERVERINFO, SVC_TIME};
 use crate::models::{ModelInfo, ModelKind, Models, Random};
 use crate::particles::hexen2::sin_cos;
 use core::f32::consts::FRAC_PI_4;

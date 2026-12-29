@@ -8,10 +8,9 @@
 //! serverinfo's `teamplay`, `cl_sbar` and `cl_hudswap`, and which of `SCR_UpdateScreen`'s
 //! branches the keys and the intermission take.
 
-use super::QuakeWorld;
-use super::Role;
-use crate::client::GameState;
-use crate::client::{Client, INTERMISSION_FINALE, INTERMISSION_LEVEL_END, Score};
+use super::{QuakeWorld, Role};
+use crate::client::intermission::{INTERMISSION_FINALE, INTERMISSION_LEVEL_END};
+use crate::client::{Client, GameState, Score};
 use crate::console::KeyDest;
 use crate::hud::{BarPlayer, HudSwap, Placed, QuakeWorldBar, Sbar};
 use crate::view::ViewSize;

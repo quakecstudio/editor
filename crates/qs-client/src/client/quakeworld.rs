@@ -20,7 +20,6 @@
 use qc_builtins::info::{HighChars, InfoString, MAX_INFO_STRING, MAX_SERVERINFO_STRING};
 use qc_edict::SoundEntity;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int};
-use qs_sim::angle_vectors;
 use qs_sim::protocol::quakeworld::{
     CM_ANGLES, CM_BUTTONS, CM_IMPULSE, CM_MOVES, DEFAULT_SOUND_PACKET_ATTENUATION,
     DEFAULT_SOUND_PACKET_VOLUME, MAX_CL_STATS, MAX_CLIENTS, MAX_PACKET_ENTITIES, PF_COMMAND,
@@ -41,18 +40,21 @@ use qs_sim::protocol::quakeworld::{
 use qs_sim::quakeworld_client::{
     Collision, MoveCmd, MoveVars, NetAdr, Netchan, PhysEnt, PmoveGlobals, Side,
 };
-use qs_sim::{ParseRules, next_line, tokenize};
+use qs_sim::{ParseRules, angle_vectors, next_line, tokenize};
 use qs_units::{Axis, Vec3};
 
 use super::{
-    BaselineForm, CLIENT_BEAM_MODELS, CONSOLE_MARK, Client, DIVIDER_LENGTH, DIVIDER_MIDDLE, Event,
-    GameState, INTERMISSION_FINALE, INTERMISSION_LEVEL_END, ModelIndex, ParseError, SHORT_BITS,
-    SOUND_ATTENUATION_STEP, SOUND_CHANNEL_MASK, SOUND_CHANNEL_SHIFT, SOUND_VOLUME_FULL, Score,
-    SentEntity, SoundRef, SoundStart, stat,
+    CLIENT_BEAM_MODELS, Client, Event, GameState, ModelIndex, ParseError, Score, SentEntity,
+    SoundRef, SoundStart, stat,
 };
+use crate::client::intermission::{INTERMISSION_FINALE, INTERMISSION_LEVEL_END};
+use crate::client::quake::{BaselineForm, CONSOLE_MARK, DIVIDER_LENGTH, DIVIDER_MIDDLE};
 use crate::entity::Baseline;
 use crate::hud::{Board, NET_GRAPH_SIZE};
-use crate::message::Reader;
+use crate::message::{
+    Reader, SHORT_BITS, SOUND_ATTENUATION_STEP, SOUND_CHANNEL_MASK, SOUND_CHANNEL_SHIFT,
+    SOUND_VOLUME_FULL,
+};
 use crate::models::{ModelInfo, ModelKind, Models, Random};
 use crate::scene::{EntitySlot, PlayerTexture, PoseBlend, SceneEntity};
 use crate::view::{AXES, Body, Dialect, Footing, Hit, QuakeWorldView};

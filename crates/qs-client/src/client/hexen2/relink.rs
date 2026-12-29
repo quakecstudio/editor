@@ -9,15 +9,17 @@
 //! What Hexen II's `CL_RelinkEntities` does beyond Quake's (H2-20): its effects' lights and
 //! particles, its models' trails and the lights some of them carry.
 
+use crate::client::lights::DLight;
 use qc_vm::convert::{double_to_float, int_to_float};
 use qs_sim::angle_vectors;
 use qs_units::{Axis, Vec3};
 
-use super::super::{
-    BRIGHT_RADIUS, BRIGHT_UP, Client, DIM_RADIUS, DLight, FLASH_AHEAD, FLASH_MINLIGHT,
-    FLASH_RADIUS, FLASH_UP, LIGHT_JITTER,
-};
+use super::super::Client;
 use crate::client::GameState;
+use crate::client::relink::{
+    BRIGHT_RADIUS, BRIGHT_UP, DIM_RADIUS, FLASH_AHEAD, FLASH_MINLIGHT, FLASH_RADIUS, FLASH_UP,
+    LIGHT_JITTER,
+};
 use crate::entity::Entity;
 use crate::models::Random;
 use crate::particles::hexen2::Hexen2Trail;

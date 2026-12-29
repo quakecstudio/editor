@@ -10,6 +10,7 @@
     reason = "test code: a failed unwrap or index is a failed test; the numbers are exact"
 )]
 
+use crate::client::lights::DLight;
 use qc_builtins::math::anglemod;
 use qs_units::Vec3;
 use qs_vfs::{Hexen2Edition, MissionPack};
@@ -19,8 +20,8 @@ use super::{
     EF_GIB, EF_ICE, EF_LIGHT, EF_MAGICMISSILE, EF_MUZZLEFLASH, EF_SCARAB, EF_SPIT, ExtraLights,
     H2_EF_NODRAW, LightColors,
 };
+use crate::client::Client;
 use crate::client::hexen2::BE_ON;
-use crate::client::{Client, DLight};
 use crate::models::{ModelInfo, Random};
 use crate::scene::{LightKind, WHITE_LIGHT};
 

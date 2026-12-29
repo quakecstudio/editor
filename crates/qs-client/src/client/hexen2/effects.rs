@@ -14,14 +14,14 @@ use qc_vm::convert::double_to_float;
 use qs_sim::protocol::hexen2::PROTOCOL_RAVEN_111;
 use qs_units::Vec3;
 
-use super::super::{
-    Client, EXPLOSION_SOUND, Event, GUNSHOT_EFFECT, KNIGHTSPIKE_EFFECT, ModelIndex, ParseError,
-    SPIKE_EFFECT, TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE, TE_LAVASPLASH, TE_LIGHTNING1,
-    TE_LIGHTNING2, TE_LIGHTNING3, TE_SPIKE, TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE,
-    WIZSPIKE_EFFECT,
-};
+use super::super::{Client, Event, ModelIndex, ParseError};
 use super::Hexen2;
 use super::effect_run::{EffectRun, EffectSlot};
+use crate::client::temp_entities::{
+    EXPLOSION_SOUND, GUNSHOT_EFFECT, KNIGHTSPIKE_EFFECT, SPIKE_EFFECT, TE_EXPLOSION, TE_GUNSHOT,
+    TE_KNIGHTSPIKE, TE_LAVASPLASH, TE_LIGHTNING1, TE_LIGHTNING2, TE_LIGHTNING3, TE_SPIKE,
+    TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE, WIZSPIKE_EFFECT,
+};
 use crate::message::Reader;
 use crate::models::Random;
 use crate::view::AXES;

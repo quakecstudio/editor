@@ -11,6 +11,30 @@
     reason = "test code: a failed unwrap or index is a failed test; the numbers are exact"
 )]
 
+use super::{BE_ON, Hexen2, Intro, StreamKind, StringLine};
+use crate::client::demo::{DemoHold, DemoPace, Playback};
+use crate::client::lights::DLight;
+use crate::client::scene::IT_INVISIBILITY;
+use crate::client::temp_entities::{
+    TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE, TE_LAVASPLASH, TE_LIGHTNING1, TE_SPIKE,
+    TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE,
+};
+use crate::client::{
+    BarTexts, Client, Event, MissionPacks, ModelIndex, ParseError, SoundRef, stat,
+};
+use crate::console::KeyDest;
+use crate::hud::{Anchor, Hexen2Screen, HudItem, Placed, Showing};
+use crate::light::tests::{MapSpec, UNSET, bsp, samples};
+use crate::message::{
+    SVC_CENTERPRINT, SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT, SVC_SERVERINFO,
+    SVC_SETANGLE, SVC_SETPAUSE, SVC_SIGNONNUM, SVC_SOUND, SVC_SPAWNBASELINE, SVC_SPAWNSTATIC,
+    SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_STUFFTEXT, SVC_TEMP_ENTITY, SVC_UPDATENAME,
+    SVC_UPDATESTAT, SVC_VERSION,
+};
+use crate::models::{ModelInfo, Models, Random};
+use crate::particles::hexen2::{Hexen2ParticleError, Hexen2ParticleType};
+use crate::scene::{ParticleShade, ParticleSprite, SceneParticle};
+use crate::view::{Dialect, Footing};
 use qc_builtins::hexen2_effects::EffectParams;
 use qc_edict::SoundEntity;
 use qs_sim::keys::K_ESCAPE;
@@ -24,26 +48,6 @@ use qs_sim::protocol::hexen2::{
 use qs_sim::{BarCommand, Message, Overflow};
 use qs_units::{Axis, Vec3};
 use qs_vfs::{Hexen2Edition, MissionPack};
-
-use super::super::{
-    DLight, Footing, SVC_CENTERPRINT, SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT,
-    SVC_SERVERINFO, SVC_SETANGLE, SVC_SETPAUSE, SVC_SIGNONNUM, SVC_SOUND, SVC_SPAWNBASELINE,
-    SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_STUFFTEXT, SVC_TEMP_ENTITY,
-    SVC_UPDATENAME, SVC_UPDATESTAT, SVC_VERSION, TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE,
-    TE_LAVASPLASH, TE_LIGHTNING1, TE_SPIKE, TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE,
-};
-use super::{BE_ON, Hexen2, Intro, StreamKind, StringLine};
-use crate::client::demo::{DemoHold, DemoPace, Playback};
-use crate::client::{
-    BarTexts, Client, Event, IT_INVISIBILITY, MissionPacks, ModelIndex, ParseError, SoundRef, stat,
-};
-use crate::console::KeyDest;
-use crate::hud::{Anchor, Hexen2Screen, HudItem, Placed, Showing};
-use crate::light::tests::{MapSpec, UNSET, bsp, samples};
-use crate::models::{ModelInfo, Models, Random};
-use crate::particles::hexen2::{Hexen2ParticleError, Hexen2ParticleType};
-use crate::scene::{ParticleShade, ParticleSprite, SceneParticle};
-use crate::view::Dialect;
 
 /// Every model is there, a brush model.
 struct AnyModel;

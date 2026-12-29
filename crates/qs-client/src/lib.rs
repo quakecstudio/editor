@@ -32,21 +32,21 @@ mod word_wrap;
 pub use class_colors::ClassColors;
 pub use client::{
     BE_ON, BarLayout, BarSettings, BarTexts, CLIENT_BEAM_MODELS, CLIENT_BEAM_STEP,
-    CLIENT_BEAM_TIME, CLIENT_DEFAULT_VIEWHEIGHT, CLIENT_LERP_MAX_GAP, CLIENT_LERP_MOVE_TIME,
-    CLIENT_LERP_RESET_GAP, CLIENT_LERP_SINGLE_POSE, CLIENT_MAX_BEAMS, CLIENT_MAX_DLIGHTS,
-    CLIENT_MAX_EDICTS, CLIENT_MAX_LIGHTSTYLES, CLIENT_MAX_MODELS, CLIENT_MAX_SCOREBOARD,
-    CLIENT_MAX_SOUNDS, CLIENT_MAX_STATIC_ENTITIES, CLIENT_MAX_STATS, CLIENT_MAX_TEMP_ENTITIES,
-    CLIENT_MAX_VISEDICTS, CLIENT_ROTATE_SPEED, CLIENT_SIGNONS, CLIENT_TELEPORT_DISTANCE,
-    CLIENT_TENT_SOUNDS, Chunks, Client, ClientEffect, ClientLimits, DEMO_MAX_MESSAGE,
-    DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError, DemoMessage,
-    DemoPace, DemoRecorder, DemoState, DemoTrack, DynamicLightSettings, EffectEntity,
-    EffectEntityId, EffectRun, Event, ExtraLights, FlashWay, GameState, GameStateError,
-    GameStateMut, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_MAX_STATIC_ENTITIES, HEARD_KEPT, HeardLine,
-    HeardSound, Hexen2, Hexen2Entity, Hud, IntermissionKind, IntermissionScreen, Intro,
-    LerpSettings, LightColors, Looks, MissionPack, MissionPacks, ModelIndex, ParseError, PlayerNum,
-    QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH,
-    SOUNDS_KEPT, Score, Scores, SentEntity, Shown, SkinFault, SkinPic, SoundRef, SoundStart, Stage,
-    Standing, Stream, StreamKind, StreamOwner, StringLine, Whose, stat,
+    CLIENT_BEAM_TIME, CLIENT_DEFAULT_VIEWHEIGHT, CLIENT_LERP_MAX_GAP, CLIENT_LERP_RESET_GAP,
+    CLIENT_MAX_BEAMS, CLIENT_MAX_DLIGHTS, CLIENT_MAX_EDICTS, CLIENT_MAX_LIGHTSTYLES,
+    CLIENT_MAX_MODELS, CLIENT_MAX_SCOREBOARD, CLIENT_MAX_SOUNDS, CLIENT_MAX_STATIC_ENTITIES,
+    CLIENT_MAX_STATS, CLIENT_MAX_TEMP_ENTITIES, CLIENT_MAX_VISEDICTS, CLIENT_ROTATE_SPEED,
+    CLIENT_SIGNONS, CLIENT_TELEPORT_DISTANCE, CLIENT_TENT_SOUNDS, Chunks, Client, ClientEffect,
+    ClientLimits, DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame,
+    DemoFrameError, DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack,
+    DynamicLightSettings, EffectEntity, EffectEntityId, EffectRun, Event, ExtraLights, FlashWay,
+    GameState, GameStateError, GameStateMut, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_MAX_STATIC_ENTITIES,
+    HEARD_KEPT, HeardLine, HeardSound, Hexen2, Hexen2Entity, Hud, IntermissionKind,
+    IntermissionScreen, Intro, LightColors, Looks, MissionPack, MissionPacks, ModelIndex,
+    ParseError, PlayerNum, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role,
+    SKIN_HEIGHT, SKIN_WIDTH, SOUNDS_KEPT, Score, Scores, SentEntity, Shown, SkinFault, SkinPic,
+    SoundRef, SoundStart, Stage, Standing, Stream, StreamKind, StreamOwner, StringLine, Whose,
+    stat,
 };
 pub use console::{
     CON_CURSOR_SPEED, CON_HISTORY, CON_MAX_LINE, CON_NUM_TIMES, CON_TEXTSIZE,
@@ -54,7 +54,9 @@ pub use console::{
     ConsoleSpeed, InputLine, KeyDest, Typed,
 };
 pub use devstats::{DevCounts, DevStat, DevStats};
-pub use entity::{Baseline, Entity, Lerp, LerpFlags};
+pub use entity::{
+    Baseline, CLIENT_LERP_MOVE_TIME, CLIENT_LERP_SINGLE_POSE, Entity, Lerp, LerpFlags, LerpSettings,
+};
 pub use hud::{
     Anchor, Armor, Autocam, BAR_BUMP_HEIGHT, BAR_TOP_HEIGHT, BAR_TOTAL_HEIGHT, BarOutcome,
     BarPlayer, BarReading, BarState, BarValues, Board, CenterMode, CenterPrint, CenterWrap, Fade,

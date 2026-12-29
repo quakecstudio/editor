@@ -11,7 +11,7 @@ use qs_sim::protocol::{EntAlpha, EntScale, Protocol, ProtocolFlags, ProtocolVers
 use qs_sim::{Message, Overflow};
 use qs_units::Vec3;
 
-use crate::client::finished_blend;
+use crate::entity::finished_blend;
 use crate::{
     Client, ClientLimits, Event, FrameInfo, MissionPacks, ModelInfo, ModelKind, Models, ParseError,
     Random, Reader, SoundEntity, SoundRef, stat,

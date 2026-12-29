@@ -18,6 +18,7 @@
 //! frames an entity update is read against, each entity's scale, draw flags, absolute light and
 //! colour shade, the inventory, the effects, the streams and the particles.
 
+use crate::view::{AXES, Dialect, FULL_TURN, Footing, HALF_TURN, Hit};
 use qc_builtins::hexen2_effects::H2_MAX_EFFECTS;
 use qc_edict::SoundEntity;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
@@ -36,33 +37,30 @@ use qs_units::{Axis, Vec3};
 use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::{
-    CLIENT_MAX_BEAMS, CLIENT_MAX_DLIGHTS, CLIENT_MAX_TEMP_ENTITIES, GameState,
-    PARTICLE_DIRECTION_STEP, PARTICLE_EXPLOSION_MARKER, SVC_CDTRACK, SVC_CENTERPRINT,
-    SVC_CLIENTDATA, SVC_DAMAGE, SVC_DISCONNECT, SVC_FOUNDSECRET, SVC_INTERMISSION,
-    SVC_KILLEDMONSTER, SVC_LIGHTSTYLE, SVC_NOP, SVC_PARTICLE, SVC_PRINT, SVC_SERVERINFO,
-    SVC_SETANGLE, SVC_SETPAUSE, SVC_SETVIEW, SVC_SIGNONNUM, SVC_SOUND, SVC_SPAWNBASELINE,
-    SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_STUFFTEXT, SVC_TEMP_ENTITY, SVC_TIME,
-    SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME, SVC_UPDATESTAT, SVC_VERSION,
-};
-use super::{
-    CLIENT_MAX_EDICTS, Client, ClientLimits, Event, Footing, Hit, MissionPacks, ParseError,
-    SND_ATTENUATION, SND_PACKET_ATTENUATION, SND_PACKET_VOLUME, SND_VOLUME, SOUND_ATTENUATION_STEP,
-    SOUND_CHANNEL_MASK, SOUND_CHANNEL_SHIFT, SOUND_VOLUME_FULL, SU_ARMOR, SU_IDEALPITCH,
-    SU_INWATER, SU_ONGROUND, SU_PUNCH1, SU_VELOCITY1, SU_VIEWHEIGHT, SU_WEAPON, SU_WEAPONFRAME,
-    Score, SoundRef, SoundStart, U_SIGNAL, U_SIGNAL_BITS, VELOCITY_STEP, stat,
+    CLIENT_MAX_BEAMS, CLIENT_MAX_DLIGHTS, CLIENT_MAX_EDICTS, CLIENT_MAX_TEMP_ENTITIES, Client,
+    ClientLimits, Event, GameState, MissionPacks, ParseError, Score, SoundRef, SoundStart, stat,
 };
 use crate::client::GameStateMut;
 use crate::console::KeyDest;
 use crate::entity::Entity;
 use crate::hud::{BarOutcome, BarState};
 use crate::light::{StyleScale, light_point};
-use crate::message::{Reader, StringEnd};
+use crate::message::{
+    PARTICLE_DIRECTION_STEP, PARTICLE_EXPLOSION_MARKER, Reader, SND_ATTENUATION,
+    SND_PACKET_ATTENUATION, SND_PACKET_VOLUME, SND_VOLUME, SOUND_ATTENUATION_STEP,
+    SOUND_CHANNEL_MASK, SOUND_CHANNEL_SHIFT, SOUND_VOLUME_FULL, SU_ARMOR, SU_IDEALPITCH,
+    SU_INWATER, SU_ONGROUND, SU_PUNCH1, SU_VELOCITY1, SU_VIEWHEIGHT, SU_WEAPON, SU_WEAPONFRAME,
+    SVC_CDTRACK, SVC_CENTERPRINT, SVC_CLIENTDATA, SVC_DAMAGE, SVC_DISCONNECT, SVC_FOUNDSECRET,
+    SVC_INTERMISSION, SVC_KILLEDMONSTER, SVC_LIGHTSTYLE, SVC_NOP, SVC_PARTICLE, SVC_PRINT,
+    SVC_SERVERINFO, SVC_SETANGLE, SVC_SETPAUSE, SVC_SETVIEW, SVC_SIGNONNUM, SVC_SOUND,
+    SVC_SPAWNBASELINE, SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_STUFFTEXT,
+    SVC_TEMP_ENTITY, SVC_TIME, SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME, SVC_UPDATESTAT,
+    SVC_VERSION, StringEnd, U_SIGNAL, U_SIGNAL_BITS, VELOCITY_STEP,
+};
 use crate::models::{Models, Random};
 use crate::particles::EXPLOSION_PARTICLES;
-use crate::particles::hexen2::q_sqrt;
-use crate::particles::hexen2::{H2_TRANSLUCENT, Hexen2ParticleType, Hexen2Particles};
+use crate::particles::hexen2::{H2_TRANSLUCENT, Hexen2ParticleType, Hexen2Particles, q_sqrt};
 use crate::scene::{ClassSkin, DrawLooks, ParticleShade, ParticleSprite, SceneParticle, Wearing};
-use crate::view::{AXES, Dialect, FULL_TURN, HALF_TURN};
 
 /// `((int)p->color) & 0x01ff`: a particle's colour as GL draws it (H2-19.12).
 const H2_PARTICLE_COLOR_MASK: i32 = 0x01ff;

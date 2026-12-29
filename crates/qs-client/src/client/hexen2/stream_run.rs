@@ -8,14 +8,14 @@
 //! Hexen II's streams as they are drawn (H2-21.7): a beam of entities every 30 units from
 //! the source to the destination, each frame.
 
+use crate::scene::{DrawLooks, EntitySlot, SceneEntity};
 use qc_vm::convert::{double_to_int, int_to_float};
 use qs_units::Vec3;
 
-use super::super::{Client, EntitySlot, GameState, ModelIndex};
+use super::super::{Client, GameState, ModelIndex};
 use super::{Hexen2, StreamKind};
 use crate::models::Random;
 use crate::particles::hexen2::{normalize_fast, q_sqrt};
-use crate::scene::{DrawLooks, SceneEntity};
 use crate::view::{AXES, FULL_TURN, HALF_TURN};
 
 #[cfg(test)]

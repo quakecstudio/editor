@@ -21,12 +21,13 @@ use qs_sim::{Message, Overflow};
 use qs_sim::protocol::ProtocolVersion;
 
 use super::{
-    CLIENT_MAX_LIGHTSTYLES, CLIENT_SIGNONS, Client, Event, Models, ParseError, Random,
-    SVC_DISCONNECT, SVC_LIGHTSTYLE, SVC_NOP, SVC_PRINT, SVC_SERVERINFO, SVC_SETVIEW, SVC_SIGNONNUM,
-    SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME, SVC_UPDATESTAT, stat,
+    CLIENT_MAX_LIGHTSTYLES, CLIENT_SIGNONS, Client, Event, Models, ParseError, Random, stat,
 };
 use crate::client::GameState;
-use crate::message::Reader;
+use crate::message::{
+    Reader, SVC_DISCONNECT, SVC_LIGHTSTYLE, SVC_NOP, SVC_PRINT, SVC_SERVERINFO, SVC_SETVIEW,
+    SVC_SIGNONNUM, SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME, SVC_UPDATESTAT,
+};
 
 /// `MAX_MSGLEN` of `quakedef.h`, the longest message a demo may hold (CLIENT-10.4).
 pub const DEMO_MAX_MESSAGE: usize = 64000;
