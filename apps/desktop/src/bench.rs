@@ -15,8 +15,8 @@ use serde_json::json;
 use qs_render::Look;
 
 use crate::entities::Outliner;
-use crate::map_scene::Scene;
-use crate::map_shading::missing;
+use crate::map::scene::Scene;
+use crate::map::shading::missing;
 use crate::theme::{Mode, Theme};
 
 /// The project's files of QuakeC, and each one's lines.

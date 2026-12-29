@@ -48,8 +48,8 @@ use crate::help::Topic;
 use crate::icons::{ICON_BUTTON, Icon, ROW};
 use crate::keymap::{self, Platform};
 use crate::launch::{Launch, forward_paths};
-use crate::map_editor::MIN_VIEW_HEIGHT;
-use crate::map_tools::{MapTool, Readout};
+use crate::map::editor::MIN_VIEW_HEIGHT;
+use crate::map::tools::{MapTool, Readout};
 use crate::menu::{self, Item, MenuChoice};
 use crate::palette::highlighted;
 use crate::play_installed::PlayInstalled;
@@ -355,12 +355,12 @@ fn the_ui_code_has_no_string_literals() {
         ("editors.rs", include_str!("editors.rs")),
         ("code_style.rs", include_str!("code_style.rs")),
         ("menu.rs", include_str!("menu.rs")),
-        ("map_editor.rs", include_str!("map_editor.rs")),
-        ("map_feature.rs", include_str!("map_feature.rs")),
-        ("map_browser.rs", include_str!("map_browser.rs")),
-        ("map_fields.rs", include_str!("map_fields.rs")),
-        ("map_groups.rs", include_str!("map_groups.rs")),
-        ("map_outline.rs", include_str!("map_outline.rs")),
+        ("map/editor.rs", include_str!("map/editor.rs")),
+        ("map/feature.rs", include_str!("map/feature.rs")),
+        ("map/browser.rs", include_str!("map/browser.rs")),
+        ("map/fields.rs", include_str!("map/fields.rs")),
+        ("map/groups.rs", include_str!("map/groups.rs")),
+        ("map/outline.rs", include_str!("map/outline.rs")),
         ("lib.rs", include_str!("lib.rs")),
         ("main.rs", include_str!("main.rs")),
     ] {
@@ -463,13 +463,28 @@ fn the_window_paints_every_region() {
 // moves without it, by less than half a point, or on the first frame is not.
 #[test]
 fn only_a_drag_resizes_a_panel() {
-    assert_eq!(dragged_size(Some(240.0), Some(260.0), true), Some(260.0));
-    assert_eq!(dragged_size(Some(240.0), Some(220.0), true), Some(220.0));
-    assert_eq!(dragged_size(Some(240.0), Some(240.5), true), Some(240.5));
-    assert_eq!(dragged_size(Some(240.0), Some(240.4), true), None);
-    assert_eq!(dragged_size(Some(240.0), Some(260.0), false), None);
-    assert_eq!(dragged_size(None, Some(260.0), true), None);
-    assert_eq!(dragged_size(Some(240.0), None, true), None);
+    assert_eq!(
+        dragged_size(Some(240.0), Some(260.0), PointerHeld::Down),
+        Some(260.0)
+    );
+    assert_eq!(
+        dragged_size(Some(240.0), Some(220.0), PointerHeld::Down),
+        Some(220.0)
+    );
+    assert_eq!(
+        dragged_size(Some(240.0), Some(240.5), PointerHeld::Down),
+        Some(240.5)
+    );
+    assert_eq!(
+        dragged_size(Some(240.0), Some(240.4), PointerHeld::Down),
+        None
+    );
+    assert_eq!(
+        dragged_size(Some(240.0), Some(260.0), PointerHeld::Up),
+        None
+    );
+    assert_eq!(dragged_size(None, Some(260.0), PointerHeld::Down), None);
+    assert_eq!(dragged_size(Some(240.0), None, PointerHeld::Down), None);
 }
 
 // UI-2: the layout is written once a change is made and no drag is under way, and only once.
@@ -1056,20 +1071,23 @@ fn the_footer_and_the_first_field() {
 // a pointer button is held, as one is while the user drags the panel's edge.
 #[test]
 fn a_size_set_by_command_is_told_from_a_drag() {
-    assert!(commanded_size(Some(240.0), 300.0, false));
-    assert!(commanded_size(Some(300.0), 240.0, false), "smaller too");
-    assert!(commanded_size(Some(240.0), 240.5, false));
+    assert!(commanded_size(Some(240.0), 300.0, PointerHeld::Up));
     assert!(
-        !commanded_size(Some(240.0), 240.4, false),
+        commanded_size(Some(300.0), 240.0, PointerHeld::Up),
+        "smaller too"
+    );
+    assert!(commanded_size(Some(240.0), 240.5, PointerHeld::Up));
+    assert!(
+        !commanded_size(Some(240.0), 240.4, PointerHeld::Up),
         "under half a point"
     );
-    assert!(!commanded_size(Some(240.0), 240.0, false));
+    assert!(!commanded_size(Some(240.0), 240.0, PointerHeld::Up));
     assert!(
-        !commanded_size(Some(240.0), 300.0, true),
+        !commanded_size(Some(240.0), 300.0, PointerHeld::Down),
         "a drag is under way"
     );
     assert!(
-        !commanded_size(None, 300.0, false),
+        !commanded_size(None, 300.0, PointerHeld::Up),
         "never drawn: default_size applies"
     );
 }
@@ -3239,7 +3257,7 @@ fn entities_are_placed_and_linked_without_typing() {
 // edited, and one that could not be found shows every entity
 #[test]
 fn the_map_filter_is_found_again_after_an_edit() {
-    use crate::map_editor::{MapEditor, ShowFilter};
+    use crate::map::editor::{MapEditor, ShowFilter};
     use qs_map_edit::MapRevision;
     use qs_sim::Skill;
     use qs_workbench::GameMode;
@@ -3276,7 +3294,7 @@ fn the_map_filter_is_found_again_after_an_edit() {
 // game preview.set_game chose; with every entity shown it plays the chosen game as it is
 #[test]
 fn play_starts_at_the_skill_the_map_filter_shows() {
-    use crate::map_editor::{MapEditor, ShowFilter};
+    use crate::map::editor::{MapEditor, ShowFilter};
     use qs_map_edit::MapRevision;
     use qs_sim::Skill;
     use qs_workbench::{GameMode, GameOptions};

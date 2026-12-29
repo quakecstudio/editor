@@ -35,8 +35,8 @@ use serde_json::{Value, json};
 
 use crate::App;
 use crate::display::Display;
-use crate::map_view::DEPTH_FORMAT;
-use crate::map_view::tests::DepthRenderer;
+use crate::map::view::DEPTH_FORMAT;
+use crate::map::view::tests::DepthRenderer;
 use crate::strings::Text;
 use crate::tests::{APP_STEPS, settle_playability};
 use crate::theme::{Contrast, Mode, Motion};

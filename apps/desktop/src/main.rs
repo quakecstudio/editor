@@ -84,7 +84,7 @@ fn main() -> ExitCode {
             .with_icon(icon)
             .with_inner_size([1440.0, 900.0])
             .with_min_inner_size([960.0, 600.0]),
-        // The map view tests depth inside egui's render pass (`map_view::DEPTH_FORMAT`).
+        // The map view tests depth inside egui's render pass (`map::view::DEPTH_FORMAT`).
         depth_buffer: 32,
         ..Default::default()
     };

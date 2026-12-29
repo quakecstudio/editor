@@ -54,7 +54,7 @@ use qs_workbench::engine::ENGINE_SCREENSHOT;
 use qs_workbench::{BREAKPOINT, PLAY, PlayState, STEP_BY, STOP, WATCH};
 use quakec_studio::App;
 use quakec_studio::agent::{AgentPanel, ThreadIndex};
-use quakec_studio::map_view::DEPTH_FORMAT;
+use quakec_studio::map::view::DEPTH_FORMAT;
 use quakec_studio::strings::Text;
 use quakec_studio::theme::{Mode, Theme};
 use serde_json::{Value, json};
