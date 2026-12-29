@@ -3,7 +3,7 @@
 //! The moves that failed a player, and what stopped the player (NAV-4.3). Quake III keeps a bot off
 //! a move that failed for a while too (`BotAddToAvoidReach`).
 //!
-//! Implements NAV-4.3, NAV-4.9, NAV-4.10 and NAV-4.14.
+//! Implements NAV-4.3, NAV-4.9, NAV-4.10, NAV-4.14, NAV-4.22 and NAV-6.26.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -61,6 +61,8 @@ pub(crate) struct Stopped {
     pub(crate) position: Vec3,
     /// The entities that stopped the player, and how.
     pub(crate) obstructions: Vec<(EdictNumber, Obstruction)>,
+    /// Whether someone who is alive stood there (NAV-4.22).
+    pub(crate) is_by_someone: bool,
 }
 
 impl AvoidedReachability {
@@ -131,6 +133,7 @@ impl AvoidedReachabilities {
         };
         let from = Some(reach.from);
         let by = scene.obstructions(at, reach.to);
+        let is_by_someone = scene.has_someone_near(at, None);
         let waited = self
             .avoided
             .get(&id)
@@ -144,6 +147,7 @@ impl AvoidedReachabilities {
                     from,
                     position: at,
                     obstructions: by,
+                    is_by_someone,
                 },
             );
             return;
@@ -167,6 +171,7 @@ impl AvoidedReachabilities {
                             from,
                             position: at,
                             obstructions: by,
+                            is_by_someone: false,
                         },
                     );
                 }
@@ -180,8 +185,18 @@ impl AvoidedReachabilities {
                 from,
                 position: at,
                 obstructions: by,
+                is_by_someone,
             },
         );
+    }
+
+    /// Lets the moves into routes again that someone stopped who is there no more, as `is_there` says
+    /// of the point where the player was stopped (NAV-4.22). Those that are given up stay out.
+    pub(crate) fn note_someone_left(&mut self, now: f64, is_there: impl Fn(Vec3) -> bool) {
+        self.avoided.retain(|_, failed| {
+            let is_kept_out = failed.avoid_until > now && !failed.is_given_up();
+            !is_kept_out || !failed.stopped.is_by_someone || is_there(failed.stopped.position)
+        });
     }
 
     /// Whether a moving entity stopped the player the last time it tried the move `id`.
@@ -368,6 +383,7 @@ impl AvoidedReachabilities {
                     from,
                     position: at,
                     obstructions: by,
+                    ..
                 } = &failed.stopped;
                 by.iter().map(|&(entity, how)| {
                     let stop = Blockage {
@@ -395,6 +411,13 @@ impl AvoidedReachabilities {
             Some(_) | None => 0,
         };
         failed.saturating_mul(FAILURE_COST).saturating_add(given_up)
+    }
+
+    /// Whether so many moves to `place` have failed since the player was last there that it gives up
+    /// each other move there too (NAV-4.3).
+    pub(crate) fn has_given_up_on(&self, place: PlaceId) -> bool {
+        let failed = self.failures_by_place.get(&place);
+        failed.is_some_and(|&times| times >= MAX_TRIES)
     }
 
     /// Whether the move `id` is kept out of routes at `now`.

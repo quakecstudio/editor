@@ -333,17 +333,24 @@ impl<'a> Scene<'a> {
     /// Whether what stops a player at `at` will go away without help (NAV-4.14). It will when an
     /// entity moves near there, or when someone else who is alive is close by.
     pub(crate) fn is_temporary_obstruction(&self, at: Vec3) -> bool {
+        self.has_motion_near(at) || self.has_someone_near(at, None)
+    }
+
+    /// Whether someone who is alive stands in the way close by `at`, other than the edict `except` and
+    /// one that is right there (NAV-4.14, NAV-4.22).
+    pub(crate) fn has_someone_near(&self, at: Vec3, except: Option<EdictNumber>) -> bool {
         let is_someone = |body: &Body| {
             let nearest = at.max(body.abs.mins()).min(body.abs.maxs());
             let away = nearest - at;
             let [x, y, _] = away.get().map(f32::abs);
             body.is_alive_in_the_way()
+                && except.is_none_or(|edict| body.number != edict.index())
                 && body.origin != at
                 && x < ACTOR_DISTANCE
                 && y < ACTOR_DISTANCE
                 && away.length() < NEARBY_DISTANCE
         };
-        self.has_motion_near(at) || self.world.bodies(self.progs).iter().any(is_someone)
+        self.world.bodies(self.progs).iter().any(is_someone)
     }
 
     /// Whether an entity moves so near to `at` that it may be about to let a player by (NAV-5.6).

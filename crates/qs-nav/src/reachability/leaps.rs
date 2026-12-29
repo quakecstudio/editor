@@ -2,7 +2,7 @@
 
 //! The leaps from an edge to the floors that they may land on (NAV-2.4). A leap is a running jump.
 //!
-//! Implements NAV-2.4.
+//! Implements NAV-2.4 and NAV-2.10.
 
 use std::collections::BTreeSet;
 
@@ -29,6 +29,9 @@ const MIN_LEAP: f64 = 24.0;
 const MAX_LEAPS: usize = 14;
 /// A leap goes at least this share of its length straight out from the edge.
 const MAX_LEAP_SLOPE: f64 = 0.5;
+/// How much sooner than at the edge a player may leave the ground, in seconds. It jumps in the last
+/// frame before the edge (NAV-3.4).
+const EARLY_TAKEOFF: f64 = 1.0 / 72.0;
 /// How many points of a leap's flight are looked at, to see whether the player fits.
 const FLIGHT_POINTS: u16 = 10;
 /// How many points of it are looked at, to see where the player falls into a liquid.
@@ -79,7 +82,7 @@ impl Ground<'_> {
                 .find_map(|&run| Some((run, self.stand_point_near_edge(floor, edge, run, way)?)));
             let Some((run, start)) = run else { continue };
             // A player that has less room to run is slower as it jumps.
-            if length > flight.duration * speed_after(run, motion) {
+            if length > flight.reach(speed_after(run, motion)) {
                 continue;
             }
             let Some(landing) = flight.landing(self, to) else {
@@ -135,14 +138,20 @@ impl Flight {
         let turns = (up - (up * up - 2.0 * gravity * highest).max(0.0).sqrt()) / gravity;
         let time = turns + (2.0 * (highest - rise) / gravity).sqrt();
         let across = (to - from).with(Axis::Z, 0.0).length();
-        (across <= f64::from(motion.max_speed) * time).then_some(Self {
+        let flight = Self {
             from,
             to,
             duration: time,
             gravity,
             max_height: highest,
             max_height_time: turns,
-        })
+        };
+        (across <= flight.reach(f64::from(motion.max_speed))).then_some(flight)
+    }
+
+    /// How far past the edge a player that runs at `speed` surely gets.
+    fn reach(&self, speed: f64) -> f64 {
+        speed * (self.duration - EARLY_TAKEOFF)
     }
 
     /// How high the player is over the start after `time`.

@@ -333,8 +333,12 @@ impl Navigator {
 
     /// A player that has tried everything waits here while a way may open (NAV-6.25).
     fn wait_for_motion(&mut self, frame: &Frame<'_>) -> Option<Step> {
-        self.route_may_open(frame.level.world.time())
-            .then(|| Step::Move(frame.me.brake_command(&frame.level.map.areas)))
+        let now = frame.level.world.time();
+        let activations = &self.memory.activations;
+        let may_open = self.journey.planner.avoided.has_temporarily_avoided(now)
+            || (activations.any_started_once_since(now - OPENING_WAIT)
+                && !self.memory.retries.is_out_of_time(now));
+        may_open.then(|| Step::Move(frame.me.brake_command(&frame.level.map.areas)))
     }
 
     /// Goes through lava when that is the only way, or tries everything once more (NAV-4.7,

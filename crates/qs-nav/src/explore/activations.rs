@@ -67,6 +67,12 @@ struct MotionTimes {
 }
 
 impl MotionTimes {
+    /// Whether the entity set off again so soon that it goes to and fro by itself.
+    fn goes_to_and_fro(&self) -> bool {
+        self.previous_start
+            .is_some_and(|before| self.last_start - before < OPENING_WAIT)
+    }
+
     /// Notes that the entity begins to move at `now`. True when it had hardly stopped, so it has
     /// not set off anew.
     fn continues_motion(&mut self, now: f64) -> bool {
@@ -231,6 +237,12 @@ impl Activations {
     /// Whether any entity has set off since `when`.
     pub(crate) fn any_started_since(&self, when: f64) -> bool {
         self.motion_times.values().any(|at| at.last_start >= when)
+    }
+
+    /// Whether any entity has set off since `when` that does not go to and fro.
+    pub(crate) fn any_started_once_since(&self, when: f64) -> bool {
+        let mut starts = self.motion_times.values();
+        starts.any(|at| at.last_start >= when && !at.goes_to_and_fro())
     }
 
     /// Looks which entities have set off, and notes what moved them. When an entity has come back

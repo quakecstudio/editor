@@ -733,6 +733,22 @@ fn a_leap_needs_room_to_run() {
     }
 }
 
+// spec NAV-2.10: a pit is proposed a leap over when a player that jumps a frame early still gets across,
+// though not when only one that jumps at the very edge does
+#[test]
+fn a_leap_leaves_room_for_an_early_jump() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    // A level leap takes 0.675 seconds, 216 units at 320 a second, and a frame less is 211.6. It goes
+    // from 16 units past the rim to 16 units in from the far edge.
+    for (far, is_leapt) in [(226.0, true), (230.0, false)] {
+        let (_, _, moves) = played(&progs, &room(&[([far, 512.0], 0.0)]));
+        let mut leaps = over(&moves, TravelType::Leap);
+        leaps.retain(|leap| leap.end.z() > 0.0);
+        assert_eq!(!leaps.is_empty(), is_leapt, "{far}: {leaps:?}");
+    }
+}
+
 // spec NAV-2.9: a leap into deep water ends where the player begins to swim, not on the floor under
 // the water, and none is proposed into slime or lava
 #[test]
@@ -1248,6 +1264,12 @@ fn a_player_keeps_out_from_under_a_block_that_would_kill_it() {
             ..deadly
         },
         // The goal is up a step before the block, and the player slides on past it.
+        UnderBlock {
+            floors: &[([0.0, 60.0], 0.0), ([60.0, 512.0], 16.0)],
+            goal: Goal::Place(Vec3::new(44.0, 0.0, 40.0)),
+            east: 68.0,
+            ..deadly
+        },
         UnderBlock {
             floors: &[([0.0, 60.0], 0.0), ([60.0, 512.0], 16.0)],
             goal: Goal::Place(Vec3::new(70.0, 0.0, 40.0)),
@@ -1914,10 +1936,18 @@ impl PoolLedge {
             );
             put(&mut map, b"trigger_changelevel", min, max);
         }
-        let explored = explored(&progs, &map, 2880, Goal::Exit);
+        let explored = explored(&progs, &map, 14_400, Goal::Exit);
         assert_eq!(explored.left, self.has_exit, "{self:?}");
         let ledge = explored.path.iter().position(|at| at.x() > 50.0).unwrap();
         let shore = explored.path.iter().position(|at| at.x() < -430.0);
+        // It uses each thing again for two minutes before it goes to a dead end.
+        let two_minutes = 8640;
+        let is_dead_end =
+            !self.has_exit && self.height < -45.0 && self.liquids[0] == self.liquids[1];
+        assert_eq!(
+            ledge > two_minutes,
+            is_dead_end && self.liquids[0].is_some()
+        );
         shore.is_some_and(|shore| shore < ledge)
     }
 }
@@ -1954,6 +1984,36 @@ fn a_player_goes_to_look_at_a_ledge_in_lava_last() {
     ] {
         assert_eq!(ledge.is_shore_first(), is_shore_first, "{ledge:?}");
     }
+}
+
+// spec NAV-6.26: a thing stands on a step, and the player does not come up there. It gives that up for
+// the door in the far wall, which never opens
+#[test]
+fn a_player_puts_off_a_place_that_it_fails_to_come_to() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let floors = [
+        ([0.0, 200.0], 0.0),
+        ([200.0, 260.0], 8.0),
+        ([260.0, 512.0], 200.0),
+    ];
+    let mut map = room_map(&floors, None);
+    put(
+        &mut map,
+        b"func_wall",
+        [200.0, -128.0, 8.0],
+        [260.0, 128.0, 90.0],
+    );
+    put(
+        &mut map,
+        b"func_door",
+        [-512.0, -40.0, 0.0],
+        [-500.0, 40.0, 100.0],
+    );
+    map.entities[1].set(b"origin", b"-40 0 32").unwrap();
+    let explored = explored(&progs, &map, 18_000, Goal::Exit);
+    let by_the_step = explored.path.iter().filter(|at| at.x() > 150.0).count();
+    assert!(by_the_step < 1800, "{by_the_step}");
 }
 
 // spec NAV-4.3: a player that has tried three times to come to a floor that a thing lies over gives
@@ -2018,10 +2078,9 @@ fn an_explorer_takes_up_a_way_that_it_gave_up() {
     assert!(explored.left && explored.frame > 4320, "{}", explored.frame);
 }
 
-// spec NAV-4.14: a monster stands on a ledge for 50 seconds. The player has not given up the jumps
-// up there when it is gone
-#[test]
-fn a_player_waits_for_a_monster_to_go() {
+/// The frame in which a player comes up on a ledge, when a monster that stands there dies after
+/// `seconds` or leaves after 50.
+fn ledge_climbed_after(seconds: u32) -> Option<u32> {
     let id = ClientId::FIRST;
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
@@ -2033,8 +2092,19 @@ fn a_player_waits_for_a_monster_to_go() {
     map.push_entity(guard);
     let (mut world, nav, moves) = played(&progs, &compiled(&map));
     let mut journey = Journey::new(moves.into());
-    let mut came_at = None;
     for frame in 0..8640 {
+        if Some(frame) == seconds.checked_mul(72) {
+            let bodies = world.bodies(&progs);
+            let guard = bodies
+                .iter()
+                .find(|body| body.classname == b"monster_guard");
+            if let Some(guard) = guard {
+                let none = QcValue::Float(0.0);
+                world
+                    .set_field_value(&progs, guard.number, "solid", &none)
+                    .unwrap();
+            }
+        }
         let level = Level {
             map: &nav,
             world: &world,
@@ -2044,16 +2114,31 @@ fn a_player_waits_for_a_monster_to_go() {
         let command = match journey.step(level, to) {
             Step::Move(command) => command,
             Step::NoRoute => UserCmd::default(),
-            Step::Arrived => {
-                came_at = Some(frame);
-                break;
-            }
+            Step::Arrived => return Some(frame),
         };
         world.set_command(id, command);
         world.frame(&progs, FRAME).unwrap();
         drop(world.take_messages(id));
     }
-    assert!(came_at.is_some(), "{came_at:?}");
+    None
+}
+
+// spec NAV-4.14: a monster stands on a ledge for 50 seconds. The player has not given up the jumps
+// up there when it is gone
+#[test]
+fn a_player_waits_for_a_monster_to_go() {
+    assert!(ledge_climbed_after(60).is_some());
+}
+
+// spec NAV-4.22: a player goes up on a ledge as soon as the monster that stood there is dead
+#[test]
+fn a_player_goes_on_once_nobody_stands_in_its_way() {
+    let dead_at = 20;
+    let climbed = ledge_climbed_after(dead_at).unwrap();
+    assert!(
+        (dead_at * 72..(dead_at + 5) * 72).contains(&climbed),
+        "{climbed}"
+    );
 }
 
 // spec NAV-4.3, NAV-6.5: a player that uses each thing once has given up the way past a door, and
@@ -3126,7 +3211,7 @@ fn an_explorer_goes_by_a_teleporter_for_what_lies_before_it() {
     to.set(b"classname", b"info_teleport_destination").unwrap();
     to.set(b"origin", b"200 0 48").unwrap();
     map.push_entity(to);
-    assert!(explored(&progs, &map, 8640, Goal::Exit).left);
+    assert!(explored(&progs, &map, 14_400, Goal::Exit).left);
 }
 
 /// A pool 240 units deep with a lift in it whose top is at `top` at rest, and a ledge by it over

@@ -177,10 +177,15 @@ impl Journey {
     /// to (NAV-5.2).
     pub(crate) fn look(&mut self, level: &Level<'_>, me: &Player) {
         self.prediction_frames_left = PREDICTION_FRAMES;
-        if level.world.time() >= self.next_look_time {
+        let now = level.world.time();
+        if now >= self.next_look_time {
+            let scene = level.scene(&self.entities);
+            let is_there =
+                |at| scene.has_someone_near(at, Some(EdictNumber::new(level.id.edict())));
+            self.planner.avoided.note_someone_left(now, is_there);
             // While there is something new, the player looks again in the next frame.
             if !self.note_new_rests(level, &me.motion) {
-                self.next_look_time = level.world.time() + LOOK_INTERVAL;
+                self.next_look_time = now + LOOK_INTERVAL;
             }
         }
     }

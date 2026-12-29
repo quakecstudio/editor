@@ -607,8 +607,8 @@ fn a_pit_with_a_lift_is_no_trap() {
     assert_eq!(found.traps, []);
 }
 
-// spec BOT-12.8: a pit that a lift leads out of has a deeper one in it, which nothing leads out of: the
-// deeper one is a trap, though the player gets out of the first
+// spec BOT-12.8, NAV-6.25: a pit that a lift leads out of has a deeper one in it, which nothing leads out
+// of: the deeper one is a trap, though the player gets out of the first and sees the lift go round
 #[test]
 fn a_deeper_pit_in_one_with_a_lift_is_a_trap() {
     let mut map = room_map(&[([0.0, 320.0], -100.0), ([320.0, 512.0], -250.0)], None);

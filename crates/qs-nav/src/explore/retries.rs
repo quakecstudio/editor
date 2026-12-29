@@ -167,6 +167,12 @@ impl Retries {
         now - *self.stuck_since.get_or_insert(now) > STUCK_TIMEOUT
     }
 
+    /// Whether the player has tried everything again, and learnt nothing new from that for too long.
+    pub(crate) fn has_run_out_of_time(&self, now: f64) -> bool {
+        self.stuck_since
+            .is_some_and(|since| now - since > STUCK_TIMEOUT)
+    }
+
     /// Whether the player has been in one spot for long, and the floor that has these `points` is
     /// no larger than that spot. Then it can try nothing that is elsewhere (NAV-6.7).
     pub(crate) fn is_confined(&self, points: &[Vec3], now: f64) -> bool {

@@ -104,6 +104,9 @@ first.
   water. No leap is proposed into slime or lava. Quake III's `AAS_Reachability_Jump` stops its
   prediction at `SE_ENTERWATER` too, and refuses one that enters the others: "don't enter slime or
   lava and don't fall from too high".
+- **NAV-2.10** A leap is proposed only when the player gets across though it leaves the ground a frame of
+  a 72nd of a second before the edge (NAV-3.4). At 320 units a second that is up to 4.4 units of its
+  way. In id's `e3m7` a leap over lava had 2 units to spare, and the player fell short.
 
 ## NAV-3 Moves made
 
@@ -360,13 +363,18 @@ first.
   sinks at 10 units a second on a player that swims under it, and takes 9 seconds to come down.
 - **NAV-4.20** A dead end is a place that only lava leads on from, with no way back that the player knows
   (NAV-4.12). Up to 32 such places that lead to each other are one dead end. A player does not go to one
-  only to look about, as in NAV-6.2, items 3, 4 and 6, while anything else on that list is left. It goes
-  there at once for either of these:
+  only to look about, as in NAV-6.2, items 3, 4 and 6, until it has used each thing again for two
+  minutes and learnt nothing (NAV-6.7). A move that is kept out of its routes may come back in that
+  time, or a lift may come down. It goes there at once for either of these:
   - its goal, or what comes first (NAV-6.14);
   - a thing that it can use from there.
 
   id's `e3m7` has a pool of lava with low ledges in it. The way on is a teleporter on a higher ledge. A
   player that leaps down to a low one can only burn.
+- **NAV-4.22** A move that someone who is alive stopped (NAV-4.14, the second case) comes back into the
+  player's routes once nobody stands there any more, before its time is over. It then counts as a move
+  that has not failed. A move that is given up stays out (NAV-4.3). In id's `e3m7` one doorway leads on,
+  and zombies that follow the player stand in it in turn.
 - **NAV-4.21** The route is the quickest over the moves proposed, tried or not. Two runs count besides the
   moves, as they do for Quake III's `AAS_AreaTravelTime`:
   - the run from where the player comes to a floor to where the next move starts;
@@ -716,7 +724,10 @@ What each statement is about:
   2. A player on its way to a point stands still while a move is only kept out of its routes for a
      time (NAV-4.3), and for 10 seconds after a thing set off, as a lift comes back by itself.
 - **NAV-6.25** A player that looks for the way out or for all there is waits as in NAV-6.18, item 2,
-  once it has also used each thing again (NAV-6.7). Quake III's bots do not give up on a thing that is
+  once it has also used each thing again (NAV-6.7). It does not wait for a thing that went off twice
+  within 10 seconds, as that goes to and fro by itself. Its moves are in the routes already, or are kept
+  out for a time. Else a lift that goes round would keep a player in a pit from ever saying that it has
+  no way out. Quake III's bots do not give up on a thing that is
   on its way either: "`this isn't a failure... just wait till the elevator comes down`"
   (`BotTravel_Elevator`, `code/botlib/be_ai_move.c`).
 - **NAV-6.19** A point that a player is to go to is at a place of the world, or at one of any rest
@@ -754,6 +765,11 @@ What each statement is about:
   new places. The first air tube of id's `e3m5` has a lid over it, and a player that comes to it
   before the lid opens goes nowhere. This rule is ours. A Quake III bot has its moves from a file that
   is worked out before the level is played.
+- **NAV-6.26** A place is put off when three moves to it have failed since the player was last there
+  (NAV-4.3). The player does not go there only to look about, as in NAV-6.2, items 3, 4 and 6, while
+  anything else on that list is left. It goes there as before when a thing that was in the way sets off
+  (NAV-4.3), and when it comes there by another way. In id's `e3m7` a floor under a lift's rim took up
+  400 seconds.
 
 ## Constants
 
@@ -803,6 +819,7 @@ of these:
 | `leaps::MIN_LEAP` | `24.0` | chosen | The shortest leap: a shorter one is a step or a fall |
 | `leaps::MAX_LEAPS` | `14` | chosen | The most leaps proposed from one point of an edge, the shortest first |
 | `leaps::MAX_LEAP_SLOPE` | `0.5` | chosen | How far to a side of straight out from an edge a leap may go: half its length |
+| `leaps::EARLY_TAKEOFF` | `1/72` | worked out from: a frame of a 72nd of a second | How much sooner than at the edge a player may leave the ground (NAV-2.10, NAV-3.4) |
 | `leaps::FLIGHT_POINTS` | `10` | chosen | The points of a leap's flight at which it is looked whether the player fits there |
 | `leaps::SWIM_POINTS` | `60` | chosen | How many points of a leap's flight are looked at, to see where the player falls into a liquid |
 | `floor::CORNER_INSET` | `0.3` | chosen | How far a corner of a floor is drawn in toward its middle, for a leap to land beside the corner |
