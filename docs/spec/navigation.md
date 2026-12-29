@@ -565,7 +565,7 @@ What each statement is about:
 | The things that it uses, and how | NAV-6.3, NAV-6.4, NAV-6.20, NAV-6.27, NAV-6.28, NAV-6.30 |
 | What sends it elsewhere | NAV-6.10, NAV-6.16 |
 | What moved what | NAV-6.13, NAV-6.17 |
-| When it tries again, waits or gives up | NAV-6.5, NAV-6.7, NAV-6.18, NAV-6.25 |
+| When it tries again, waits or gives up | NAV-6.5, NAV-6.7, NAV-6.18, NAV-6.25, NAV-6.32 |
 
 ### Behaviour
 
@@ -847,6 +847,10 @@ What each statement is about:
   - a thing to use again (NAV-6.2, item 5);
   - a part of a floor where it has not been (NAV-6.2, item 6), or where it was when something opened
     (NAV-6.13).
+- **NAV-6.32** A thing that the player stands on has worked once the player has seen it at a second rest.
+  Until then it counts as one that did nothing, and the player goes back to it as in NAV-6.5. Something
+  may stop a lift on its way up, and id's `plat_crush` (`plats.qc`) then sends it down again. A demon
+  that stands at the lift of id's `e3m7` does so.
 
 ## Constants
 

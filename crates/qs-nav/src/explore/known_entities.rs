@@ -3,7 +3,7 @@
 //! The entities that a player has seen and may use, and the items that it carries (NAV-6.3 to
 //! NAV-6.5, NAV-6.14).
 //!
-//! Implements NAV-6.3, NAV-6.5, NAV-6.14, NAV-6.27 and NAV-6.28.
+//! Implements NAV-6.3, NAV-6.5, NAV-6.14, NAV-6.27, NAV-6.28 and NAV-6.32.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -167,13 +167,14 @@ impl KnownEntities {
 
     /// Finds the places on moving entities from which the player may use the entities that it
     /// knows. Each moving entity that the player has `seen` a place on also becomes one to stand on
-    /// (NAV-6.3).
+    /// (NAV-6.3). Says whether one that the player stood on has come to a second rest, and so has
+    /// worked (NAV-6.32).
     pub(crate) fn note_points_on_rests(
         &mut self,
         level: &Level<'_>,
         entities: &MovingEntities,
         seen: &BTreeSet<PlaceId>,
-    ) {
+    ) -> bool {
         let scene = level.scene(entities);
         for (&edict, entity) in &mut self.by_edict {
             if matches!(
@@ -201,13 +202,22 @@ impl KnownEntities {
                 } else {
                     UseState::Untried
                 },
-                has_worked: is_ridden,
+                has_worked: is_ridden && entities.has_moved_to_rest(edict),
                 ..KnownEntity::new(Action::StandOn, bounds)
             });
             if entity.action == Action::StandOn {
                 entity.touch_points.insert(place, middle);
             }
         }
+        let mut any_worked = false;
+        for (&edict, entity) in &mut self.by_edict {
+            let is_ride = entity.action == Action::StandOn && entity.use_state == UseState::Tried;
+            if is_ride && !entity.has_worked && entities.has_moved_to_rest(edict) {
+                entity.has_worked = true;
+                any_worked = true;
+            }
+        }
+        any_worked
     }
 
     /// Looks at `body`, which may be an entity to use (NAV-6.3).

@@ -159,8 +159,12 @@ impl Memory {
                 .note_seen(&body, &scene, me.position, &mut looking);
         }
         self.seen.exclude_exit_points(&self.entities, &me.motion);
-        self.entities
-            .note_points_on_rests(level, entities, self.seen.places());
+        if self
+            .entities
+            .note_points_on_rests(level, entities, self.seen.places())
+        {
+            self.retries.note_news();
+        }
         let known_entities = self.entities.by_edict.iter();
         let new = known_entities.filter(|(edict, _)| !known.contains(edict));
         new.flat_map(|(_, entity)| {

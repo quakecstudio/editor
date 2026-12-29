@@ -317,13 +317,16 @@ impl Navigator {
     fn note_tried(&mut self, frame: &Frame<'_>, edict: EdictNumber, outcome: ActivateResult) {
         let &Frame { level, me, .. } = frame;
         let range = self.memory.entities.weapon_range;
+        let leads_nowhere = !self.journey.entities().has_moved_to_rest(edict);
         let Some(entity) = self.memory.entities.by_edict.get_mut(&edict) else {
             return;
         };
         entity.use_state = UseState::Tried;
         entity.last_used_time = level.world.time();
+        // A lift that has only set off may be stopped on its way (NAV-6.32).
+        let is_unfinished_ride = entity.action == Action::StandOn && leads_nowhere;
         // A door that opens every time is news only the first time.
-        let works = !entity.has_worked && outcome != ActivateResult::Nothing;
+        let works = !entity.has_worked && outcome != ActivateResult::Nothing && !is_unfinished_ride;
         entity.has_worked |= works;
         if entity.action == Action::Push && outcome != ActivateResult::Moved {
             entity.keys = level.edicts().items(edict);

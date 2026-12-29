@@ -238,6 +238,12 @@ impl MovingEntities {
         Some(first.origin)
     }
 
+    /// Whether the player has seen the entity `edict` at more than one rest, so that it knows where
+    /// a ride on it leads (NAV-6.32).
+    pub(crate) fn has_moved_to_rest(&self, edict: EdictNumber) -> bool {
+        self.rest_count(edict) > 1
+    }
+
     /// How many rests of the entity `edict` are known.
     fn rest_count(&self, edict: EdictNumber) -> usize {
         self.rests

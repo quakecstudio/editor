@@ -422,6 +422,11 @@ void() plat_rises = {
         self.nextthink = self.ltime + 1;
     }
 };
+void() plat_turns_back = {
+    self.velocity = '0 0 -160';
+    self.think = door_stops;
+    self.nextthink = self.ltime + 0.1;
+};
 void() is_at_middle = {
     local entity plat;
     plat = find(world, classname, \"func_slab\");
@@ -432,6 +437,18 @@ void() is_at_middle = {
     }
 };
 void() trigger_middle = { becomes_trigger(is_at_middle); };
+void() is_at_held_middle = {
+    local entity plat;
+    plat = find(world, classname, \"func_slab\");
+    if (plat.velocity_z != 0 || plat.origin_z > 1)
+        return;
+    is_at_middle();
+    if (plat.velocity_z != 0 && !other.has_key) {
+        plat.think = plat_turns_back;
+        plat.nextthink = plat.ltime + 0.1;
+    }
+};
+void() trigger_held_middle = { becomes_trigger(is_at_held_middle); };
 void() func_slab = { func_wall(); };
 void() knocks = {
     if (time < self.shut_until)
@@ -3518,6 +3535,37 @@ fn an_explorer_finds_where_a_lift_goes() {
         [510.0, 120.0, 250.0],
     );
     assert!(explored(&progs, &map, 2880, Goal::Exit).left);
+}
+
+// spec NAV-6.32: a lift that turns back on its way up has done nothing yet, so a player that has
+// taken an item since goes back to it, and is taken up to the way out
+#[test]
+fn an_explorer_goes_back_to_a_lift_that_was_stopped() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 128.0], 0.0), ([128.0, 512.0], 160.0)], None);
+    // Small, so that the player does not come over it again as it looks at every part of the floor.
+    for (class, min, max) in [
+        (
+            b"func_slab".as_slice(),
+            [66.0, -30.0, 0.0],
+            [126.0, 30.0, 8.0],
+        ),
+        (
+            b"trigger_held_middle",
+            [91.0, -5.0, 8.0],
+            [101.0, 5.0, 48.0],
+        ),
+        (
+            b"trigger_changelevel",
+            [400.0, -120.0, 160.0],
+            [510.0, 120.0, 250.0],
+        ),
+    ] {
+        put(&mut map, class, min, max);
+    }
+    put_item(&mut map, "-480 -100 32", "40");
+    assert!(explored(&progs, &map, 5760, Goal::Exit).left);
 }
 
 // spec NAV-6.4: a player that stands on a lift goes to the middle of it, as a lift of the game's
