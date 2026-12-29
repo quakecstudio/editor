@@ -239,6 +239,12 @@ fn a_source_is_fetched_once_and_a_failed_fetch_leaves_none() {
     assert!(!folder.exists());
 
     let git = Fake::new(|command: &Command| {
+        // A pre-push hook has GIT_DIR set, which would send these to the repository pushed.
+        assert!(
+            command
+                .get_envs()
+                .any(|(name, value)| name == "GIT_DIR" && value.is_none())
+        );
         let into = command.get_args().nth(1).unwrap();
         let file = std::path::Path::new(into).join("WinQuake/pr_edict.c");
         Reply {

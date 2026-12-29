@@ -24,7 +24,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{PoisonError, RwLock};
 use std::thread;
 
@@ -207,8 +206,8 @@ fn fetch_one(pin: &Pin, folder: &Path, exec: &dyn Exec) -> Result<(), String> {
         ],
     ];
     for step in steps {
-        let mut command = Command::new("git");
-        command.arg("-C").arg(&partial).args(step);
+        let mut command = repo::git_in(&partial);
+        command.args(step);
         let output = exec
             .output(&mut command)
             .map_err(|e| format!("cannot run git: {e}"))?;
