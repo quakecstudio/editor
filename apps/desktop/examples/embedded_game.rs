@@ -24,7 +24,7 @@ use egui_kittest::{Harness, TestRenderer};
 use qs_render::Offscreen;
 use qs_workbench::{PLAY, PlayState, STOP};
 use quakec_studio::App;
-use quakec_studio::map_view::DEPTH_FORMAT;
+use quakec_studio::map::view::DEPTH_FORMAT;
 use quakec_studio::shell::{CentreTab, Shell};
 use serde_json::json;
 

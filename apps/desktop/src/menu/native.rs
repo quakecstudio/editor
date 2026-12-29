@@ -2,6 +2,7 @@
 
 //! The menu bar on macOS, drawn from [`super::MENUS`] through `muda`.
 
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui::{Key, KeyboardShortcut};
@@ -80,12 +81,12 @@ impl MenuBar {
         }
         let (sender, chosen) = channel();
         bar.chosen = chosen;
-        MenuEvent::set_event_handler(Some(move |event| {
+        MenuEvent::set_event_handler(Some(Arc::new(move |event| {
             // The receiver lives as long as the app; a send after it is gone has no one to
             // tell.
             let _gone = sender.send(event);
             wake();
-        }));
+        })));
         menu.init_for_nsapp();
         // muda finds a menu to give AppKit one of these roles in the app's installed menu
         // bar, so before the bar is installed either call does nothing, with no error: the

@@ -360,13 +360,10 @@ impl Store {
         let packed = fs::read(&path).map_err(|e| CheckpointError::Io(path, e))?;
         let object = miniz_oxide::inflate::decompress_to_vec_zlib(&packed)
             .map_err(|_| CheckpointError::Corrupt(format!("object {name} does not inflate")))?;
-        let header_end = object
-            .iter()
-            .position(|b| *b == 0)
+        let (header, body) = object
+            .split_once(|b| *b == 0)
             .ok_or_else(|| CheckpointError::Corrupt(format!("object {name} has no header")))?;
-        let (header, rest) = object.split_at(header_end);
         let header = String::from_utf8_lossy(header);
-        let body = rest.get(1..).unwrap_or_default();
         let wanted = format!("{kind} {}", body.len());
         if header != wanted {
             return Err(CheckpointError::Corrupt(format!(
@@ -412,15 +409,9 @@ impl Store {
         let mut rest = body.as_slice();
         let corrupt = || CheckpointError::Corrupt(format!("tree {} is cut short", hex(id)));
         while !rest.is_empty() {
-            let space = rest.iter().position(|b| *b == b' ').ok_or_else(corrupt)?;
-            let (mode, after) = rest.split_at(space);
-            let after = after.get(1..).ok_or_else(corrupt)?;
-            let nul = after.iter().position(|b| *b == 0).ok_or_else(corrupt)?;
-            let (name, after) = after.split_at(nul);
-            let (entry, after) = after
-                .get(1..)
-                .and_then(|after| after.split_first_chunk::<ID_BYTES>())
-                .ok_or_else(corrupt)?;
+            let (mode, after) = rest.split_once(|b| *b == b' ').ok_or_else(corrupt)?;
+            let (name, after) = after.split_once(|b| *b == 0).ok_or_else(corrupt)?;
+            let (entry, after) = after.split_first_chunk::<ID_BYTES>().ok_or_else(corrupt)?;
             let child = *entry;
             rest = after;
             let name = String::from_utf8_lossy(name).into_owned();

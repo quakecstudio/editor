@@ -4,8 +4,6 @@
 # reviewed exception, such as listed code moved or renamed; say why in a comment above it.
 # moved unchanged: L-105 made field_ui a method, Theme::field_ui
 bool-argument	apps/desktop/src/palette.rs	Theme::field_ui
-bool-argument	apps/desktop/src/shell.rs	commanded_size
-bool-argument	apps/desktop/src/shell.rs	dragged_size
 # moved unchanged: L-105 made modifiers a method, ModuleData::modifiers
 bool-argument	crates/qc-ide/src/highlight.rs	ModuleData::modifiers
 bool-argument	crates/qc-ide/src/navigation.rs	AnalysisHost::references
@@ -79,8 +77,6 @@ bool-argument	crates/qs-sim/src/collision/area.rs	Area::listed
 bool-argument	crates/qs-sim/src/collision/area.rs	link_edict
 string-error	crates/qs-commands/src/session.rs	guard
 free-fn-on-type	apps/desktop/src/project.rs	problem_label
-free-fn-on-type	apps/desktop/src/shell.rs	count
-free-fn-on-type	apps/desktop/src/shell.rs	labelled
 free-fn-on-type	apps/desktop/src/theme.rs	parse_color
 free-fn-on-type	crates/qc-codegen/src/ops.rs	row
 free-fn-on-type	crates/qc-codegen/src/ops.rs	select
@@ -242,12 +238,6 @@ magic-number	apps/desktop/src/palette.rs	Palette::list_ui:200.0
 magic-number	apps/desktop/src/palette.rs	Theme::field_ui:32.0
 # moved unchanged: L-105 made row a method, Theme::row
 magic-number	apps/desktop/src/palette.rs	Theme::row:48.0
-magic-number	apps/desktop/src/shell.rs	Shell::centre:8
-magic-number	apps/desktop/src/shell.rs	Shell::new:3
-magic-number	apps/desktop/src/shell.rs	Shell::resize:0.5
-magic-number	apps/desktop/src/shell.rs	Shell::status_bar:8
-magic-number	apps/desktop/src/shell.rs	commanded_size:0.5
-magic-number	apps/desktop/src/shell.rs	dragged_size:0.5
 magic-number	apps/desktop/src/theme.rs	parse_color:16
 magic-number	apps/desktop/src/theme.rs	parse_color:6
 magic-number	apps/lsp/src/server.rs	ErrorCode::code:32002

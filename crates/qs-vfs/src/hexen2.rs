@@ -533,9 +533,8 @@ fn maplist_progs(bytes: &[u8], map: &str) -> Option<String> {
     for _ in 0..usize::try_from(entries).ok()? {
         let line = lines.next()?;
         let line = line
-            .iter()
-            .position(|&b| b == b'\r' || b == b'\n')
-            .map_or(line, |end| line.get(..end).unwrap_or(line));
+            .split_once(|&b| b == b'\r' || b == b'\n')
+            .map_or(line, |(line, _)| line);
         let line: Vec<u8> = line
             .iter()
             .map(|&b| if b == b'\t' { b' ' } else { b })
@@ -547,10 +546,9 @@ fn maplist_progs(bytes: &[u8], map: &str) -> Option<String> {
             .map_or(1, |last| last.saturating_add(1))
             .min(line.len());
         let line = line.get(..keep).unwrap_or_default();
-        let Some(space) = line.iter().position(|&b| b == b' ') else {
+        let Some((name, progs)) = line.split_once(|&b| b == b' ') else {
             continue;
         };
-        let (name, progs) = line.split_at(space);
         if !name.eq_ignore_ascii_case(map.as_bytes()) {
             continue;
         }

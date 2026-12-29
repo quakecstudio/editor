@@ -601,7 +601,7 @@ impl Metric {
             Self::NormalMonsters => entities.map(|e| e.monsters.normal),
             Self::HardMonsters => entities.map(|e| e.monsters.hard),
             Self::EasyAgainstHard => entities
-                .and_then(|e| (e.monsters.hard > 0.0).then(|| e.monsters.easy / e.monsters.hard)),
+                .and_then(|e| (e.monsters.hard > 0.0).then_some(e.monsters.easy / e.monsters.hard)),
             Self::Ambush => entities.map(|e| e.ambush),
             Self::ItemsPerMonster => entities.map(|e| e.items_per_monster * TENTHS),
             Self::Secrets => entities.map(|e| e.secrets),

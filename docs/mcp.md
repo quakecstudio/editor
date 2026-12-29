@@ -322,7 +322,7 @@ root. A call outside the roots is refused as a tool error before the command run
 Three other tests cover the rest:
 
 - `crates/qs-commands/src/tests/remote.rs` tests the socket's host and client.
-- `apps/desktop/src/tests.rs` tests a command sent to the window over the socket.
+- `apps/desktop/src/tests/window.rs` tests a command sent to the window over the socket.
 - `apps/cli/src/tests.rs` runs `quakec-ide mcp` on a project end to end, and `--connect` with no app.
 
 ### A recorded session

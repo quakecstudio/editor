@@ -445,7 +445,7 @@ impl Tally {
 
 /// `damage` over `health`, `None` when there is no health to take.
 fn ratio(damage: f32, health: f32) -> Option<f32> {
-    (health > 0.0).then(|| damage / health)
+    (health > 0.0).then_some(damage / health)
 }
 
 /// The tally of one layer or group: the entities in it, however deep (BALANCE-2.4).

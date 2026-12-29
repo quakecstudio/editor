@@ -7,8 +7,7 @@
 )]
 
 use std::path::PathBuf;
-use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 use eframe::egui::{self, RawInput, Rect, Vec2};
 use qs_agent::{Message, Model, ModelError, Outcome, Reply, ToolCall, ToolSpec, history};
