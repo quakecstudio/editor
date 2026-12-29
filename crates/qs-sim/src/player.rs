@@ -45,10 +45,10 @@ const TURN: f64 = 360.0;
 /// A leaning player's model leans this much more than its view, `V_CalcRoll (...)*4` (PHYS-9.1).
 const MODEL_ROLL: f32 = 4.0;
 /// A player's model pitches a third as far as its view, `-v_angle[PITCH]/3` (PHYS-9.1).
-const MODEL_PITCH: f32 = 3.0;
+pub(crate) const MODEL_PITCH: f32 = 3.0;
 /// `waterlevel`: how deep a player stands in a liquid (PHYS-8.4).
 const WATER_TO_FEET: f32 = 1.0;
-const WATER_TO_WAIST: f32 = 2.0;
+pub(crate) const WATER_TO_WAIST: f32 = 2.0;
 const WATER_TO_EYES: f32 = 3.0;
 /// How many units up `SV_CheckStuck` looks for room, `z<18` (PHYS-8.7).
 const STUCK_SEARCH: u8 = 18;

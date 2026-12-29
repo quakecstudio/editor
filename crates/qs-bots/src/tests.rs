@@ -367,8 +367,9 @@ fn foes_in_each_kind_of_game() {
     assert!(!Mode::Coop.is_foe(&me, &hardy));
 }
 
-// spec BOT-3.2: a foe is in sight within 2048 and 90 degrees of the view; the bot fights the
-// nearest it sees, and keeps fighting the one it fights while it sees it
+// spec BOT-3.4, BOT-3.5: a foe is in sight within 2048 and 90 degrees of the view. The bot fights the
+// nearest that it sees. It fires at once at one that comes nearer than the one it fights, and reacts
+// first to one that it sees after none
 #[test]
 fn a_bot_sees_ahead_and_fights_the_nearest() {
     use crate::view::in_sight;
@@ -393,19 +394,10 @@ fn a_bot_sees_ahead_and_fights_the_nearest() {
     let aim_at = |mind: &mut Mind, seen: &[usize], time: f64| {
         mind.decide(&view(&bodies[0], &bodies, seen, time), &Weapons::id(), None)
     };
-    aim_at(&mut mind, &[4], 0.0);
-    // The far foe is fought until it is out of sight, though the near one comes into it.
-    aim_at(&mut mind, &[3, 4], 0.1);
-    assert_eq!(
-        aim_at(&mut mind, &[3, 4], 0.2).buttons & 1,
-        1,
-        "still the first, seen 0.2 s"
-    );
-    assert_eq!(
-        aim_at(&mut mind, &[3], 0.21).buttons & 1,
-        0,
-        "the near one, just seen"
-    );
+    assert_eq!(aim_at(&mut mind, &[4], 0.0).buttons & 1, 0, "just seen");
+    assert_eq!(aim_at(&mut mind, &[3, 4], 0.01).buttons & 1, 1, "nearer");
+    aim_at(&mut mind, &[], 0.02);
+    assert_eq!(aim_at(&mut mind, &[3], 0.03).buttons & 1, 0, "seen anew");
 }
 
 // spec BOT-7.3: a bot shown a menu sends one of its numbers at its next impulse, ahead of a
@@ -618,7 +610,7 @@ fn the_angles_and_turns_of_the_aim() {
     assert_eq!(turned([0.0, 0.0], [5.0, -5.0], 10.0), [5.0, -5.0]);
 }
 
-// spec BOT-3.2, BOT-5.1: a bot aims from its eye at the middle of its foe's box, off by an error
+// spec BOT-3.4, BOT-5.1: a bot aims from its eye at the middle of its foe's box, off by an error
 // within its bound, the same error for half a second and a fresh one after
 #[test]
 fn a_bot_aims_at_its_foes_middle() {
@@ -689,10 +681,11 @@ fn a_bot_runs_on_as_it_looks_at_its_foe() {
         (yaw - 12.5).abs() < 0.1,
         "900 degrees a second to the foe: {yaw}"
     );
-    let (sin, cos) = yaw.to_radians().sin_cos();
-    assert!((cmd.forward - 400.0 * cos).abs() < 0.1, "{cmd:?}");
+    // The server reads the yaw as 11.25 degrees, 8 of its steps.
+    let (sin, cos) = 11.25_f32.to_radians().sin_cos();
+    assert!((cmd.forward - 400.0 * cos).abs() < 0.6, "{cmd:?}");
     assert!(
-        (cmd.side - 400.0 * sin).abs() < 0.1,
+        (cmd.side - 400.0 * sin).abs() < 0.6,
         "to its right: {cmd:?}"
     );
 }
@@ -789,8 +782,8 @@ fn a_bot_that_leaves_keeps_its_last_shots() {
     assert_eq!(acts(AmmoReserve::Nothing, 1.0, None), (0, 1));
 }
 
-// spec BOT-6.7: a bot waist deep in water does not fire the lightning gun that it has in hand, at a
-// foe or at a thing, while it waits to change it
+// spec BOT-6.7, BOT-6.9: a bot with its feet in water does not fire the lightning gun that it has in
+// hand, at a foe or at a thing, while it waits to change it
 #[test]
 fn a_bot_in_water_does_not_fire_the_lightning_gun() {
     const LIGHTNING: f32 = 64.0;
@@ -814,7 +807,8 @@ fn a_bot_in_water_does_not_fire_the_lightning_gun() {
         at(5.0).buttons & 1 != 0
     };
     for target in [None, Some(&panel)] {
-        assert!(fires(1.0, target));
+        assert!(fires(0.0, target));
+        assert!(!fires(1.0, target));
         assert!(!fires(2.0, target));
     }
 }
@@ -844,6 +838,44 @@ fn a_bot_does_not_blow_itself_off_a_ledge() {
     assert_eq!(acts(100.0, 10.0), (2, 0));
     assert_eq!(acts(300.0, 10.0), (0, 1));
     assert_eq!(acts(100.0, 0.0), (0, 1));
+}
+
+// spec BOT-7.4: wherever a bot looks at a foe, its move takes it the way that it walks, on land and in
+// the water
+#[test]
+fn a_bot_that_looks_at_its_foe_keeps_to_its_way() {
+    let mut turned = 0;
+    for (waterlevel, step) in [0.0, 2.0].into_iter().zip([0_u16, 1]) {
+        for n in 0..72_u16 {
+            let (sin, cos) = f32::from(5 * n).to_radians().sin_cos();
+            let foe = Vec3::new(300.0 * cos, 300.0 * sin, f32::from(n % 7) * 60.0 - 180.0);
+            let me = Body {
+                waterlevel,
+                v_angle: [0.0, f32::from(5 * n), 0.0],
+                ..body(2, Vec3::ZERO)
+            };
+            let bodies = [me, body(3, foe)];
+            let walk = UserCmd {
+                angles: [0.0, f32::from(37 * (n + step) % 360), 0.0],
+                forward: 400.0,
+                ..UserCmd::default()
+            };
+            let cmd = Fight::new(Skill::Nightmare).fight(
+                &view(&bodies[0], &bodies, &[3], 0.0),
+                &Weapons::id(),
+                &mut BotRng::new(1, bot()),
+                walk,
+                None,
+            );
+            let way = |cmd: UserCmd| {
+                let (forward, right) = bodies[0].move_vectors(cmd.angles);
+                forward * cmd.forward + right * cmd.side + Vec3::new(0.0, 0.0, cmd.up)
+            };
+            assert!((way(cmd) - way(walk)).length() < 1.5, "{walk:?} {cmd:?}");
+            turned += usize::from(cmd.side.abs() > 1.0);
+        }
+    }
+    assert!(turned > 100, "{turned}");
 }
 
 // spec BOT-7.2: a bot in no level that it can go about in stands, though there is something it
@@ -947,6 +979,91 @@ fn a_bot_that_leaves_takes_only_what_it_is_short_of() {
     assert_eq!(goes_to(Purpose::Play, "item_health", 100.0), Goal::Explore);
 }
 
+// spec BOT-4.31: a bot on its way through a level goes for an item that is near, and for no far one, with
+// or without something to shoot with; one that plays goes for either
+#[test]
+fn a_bot_that_leaves_goes_out_of_its_way_only_a_little() {
+    let goes = |purpose, shells, length| {
+        let me = Body {
+            health: 40.0,
+            ammo: [shells, 0.0, 0.0, 0.0],
+            ..body(2, Vec3::ZERO)
+        };
+        let bodies = [me, item(9, "item_health")];
+        let mut mind = Mind::new(bot(), Skill::Normal, 1).with_purpose(purpose);
+        let view = view(&bodies[0], &bodies, &[], 0.0);
+        mind.test_destination(&view, &Weapons::id(), &|_| Some(length));
+        mind.item_goal() == Some(9)
+    };
+    for purpose in [Purpose::Leave, Purpose::SeeAll] {
+        assert!(goes(purpose, 25.0, 480.0), "{purpose:?}");
+        assert!(!goes(purpose, 25.0, 481.0), "{purpose:?}");
+        assert!(!goes(purpose, 0.0, 481.0), "{purpose:?}");
+    }
+    assert!(goes(Purpose::Play, 25.0, 481.0));
+}
+
+// spec BOT-4.32: a bot that has no way on fetches an item from afar when it has nothing to shoot with, and
+// keeps to it when it chooses again, until it has the item; then a far item is no goal again
+#[test]
+fn a_bot_with_no_way_on_and_no_shots_fetches_an_item() {
+    let far = |_: Vec3| Some(5000.0);
+    let me = |shells, health| Body {
+        health,
+        ammo: [shells, 0.0, 0.0, 0.0],
+        ..body(2, Vec3::ZERO)
+    };
+    let fetches = |shells, health, length: &dyn Fn(Vec3) -> Option<f32>| {
+        let bodies = [me(shells, health), item(9, "item_health")];
+        let mut mind = Mind::new(bot(), Skill::Normal, 1).with_purpose(Purpose::Leave);
+        let view = view(&bodies[0], &bodies, &[], 0.0);
+        let does = mind.test_fetch_item(&view, &Weapons::id(), length);
+        assert_eq!(does, mind.item_goal() == Some(9));
+        does.then_some(mind)
+    };
+    assert!(fetches(25.0, 40.0, &far).is_none(), "it has shells");
+    assert!(fetches(0.0, 100.0, &far).is_none(), "it needs none");
+    assert!(fetches(0.0, 40.0, &|_| None).is_none(), "no way there");
+    let mut mind = fetches(0.0, 40.0, &far).unwrap();
+    let mut goal_at = |time, health| {
+        let bodies = [me(0.0, health), item(9, "item_health")];
+        let view = view(&bodies[0], &bodies, &[], time);
+        mind.test_destination(&view, &Weapons::id(), &far);
+        mind.item_goal()
+    };
+    assert_eq!(goal_at(5.0, 40.0), Some(9), "still on its way");
+    assert_eq!(goal_at(6.0, 100.0), None);
+    assert_eq!(goal_at(60.0, 40.0), None, "a far one is no goal again");
+}
+
+// spec BOT-4.31: a bot on its way through a level that turns from an item, because there is no way to
+// it now, does not go back for it for 30 seconds, and the next time for 60; one that plays may at once
+#[test]
+fn a_bot_that_leaves_does_not_go_back_and_forth_between_items() {
+    let times = |purpose| {
+        let bodies = [body(2, Vec3::ZERO), item(9, "weapon_rocketlauncher")];
+        let mut mind = Mind::new(bot(), Skill::Normal, 1).with_purpose(purpose);
+        let mut set_out = Vec::new();
+        for time in 0..100_u8 {
+            // The way there is lost as soon as the bot has gone for it.
+            let is_lost = mind.item_goal().is_some();
+            let last = mind.item_goal();
+            let time = f64::from(time) * 5.0;
+            mind.test_destination(
+                &view(&bodies[0], &bodies, &[], time),
+                &Weapons::id(),
+                &|_| (!is_lost).then_some(100.0),
+            );
+            if last.is_none() && mind.item_goal().is_some() {
+                set_out.push(time);
+            }
+        }
+        set_out
+    };
+    assert_eq!(times(Purpose::Leave), [0.0, 35.0, 100.0, 225.0, 470.0]);
+    assert_eq!(times(Purpose::Play)[..3], [0.0, 10.0, 20.0]);
+}
+
 // spec BOT-6.4: a bot with a blade chases a foe when it is there to play, and goes on when it is
 // there to leave
 #[test]
@@ -969,6 +1086,85 @@ fn a_bot_that_leaves_chases_no_foe() {
     assert_eq!(goes_to(Purpose::SeeAll), Goal::ExploreEverything);
 }
 
+// spec BOT-6.8: a bot stays to shoot at a foe that it sees for as long as its shots do something, and
+// for four seconds more; not without ammunition to spare, and not at a foe out of sight
+#[test]
+fn a_bot_stays_to_shoot_at_a_foe_that_it_hurts() {
+    let stays = |fight: &mut Fight, shells, health, seen: &[usize], frames: u16| {
+        let me = Body {
+            ammo: [shells, 0.0, 0.0, 0.0],
+            ..body(2, Vec3::ZERO)
+        };
+        let foe = Body {
+            health,
+            ..body(3, Vec3::new(200.0, 0.0, 0.0))
+        };
+        let bodies = [me, foe];
+        let mut stayed = true;
+        for _ in 0..frames {
+            let view = view(&bodies[0], &bodies, seen, 0.0);
+            fight.pick_foe(&view);
+            stayed = fight.is_worth_a_stay(&view, &Weapons::id());
+        }
+        stayed
+    };
+    let new = || {
+        let mut fight = Fight::new(Skill::Hard);
+        fight.reserve = AmmoReserve::LastShots;
+        fight
+    };
+    // Four seconds are 288 frames.
+    let mut fight = new();
+    assert!(stays(&mut fight, 25.0, 60.0, &[3], 280));
+    assert!(!stays(&mut fight, 25.0, 60.0, &[3], 20), "in vain");
+    assert!(stays(&mut fight, 25.0, 40.0, &[3], 280), "it hurt the foe");
+    assert!(!stays(&mut fight, 25.0, 40.0, &[3], 20), "in vain again");
+    fight.forget_stays();
+    assert!(
+        stays(&mut fight, 25.0, 40.0, &[3], 1),
+        "the level began again"
+    );
+    assert!(!stays(&mut new(), 5.0, 60.0, &[3], 1), "its last shots");
+    assert!(!stays(&mut new(), 25.0, 60.0, &[], 1), "out of sight");
+}
+
+// spec BOT-4.33: a bot that strikes a foe with its axe for four seconds and does nothing to it does so in
+// vain, until the foe is hurt or the bot has another weapon; one that is too far to strike does not
+#[test]
+fn a_bot_knows_that_its_axe_does_nothing() {
+    let strikes = |fight: &mut Fight, health, away, frames: u16| {
+        let me = Body {
+            weapon: AXE,
+            items: AXE,
+            ..body(2, Vec3::ZERO)
+        };
+        let foe = Body {
+            health,
+            // As high as the bot's eye, so that it need not turn.
+            ..body(3, Vec3::new(away, 0.0, 20.0))
+        };
+        let bodies = [me, foe];
+        let mut rng = BotRng::new(1, bot());
+        for frame in 0..frames {
+            let view = view(&bodies[0], &bodies, &[3], f64::from(frame) / 72.0);
+            let still = view.stand_still();
+            fight.fight(&view, &Weapons::id(), &mut rng, still, None);
+        }
+        let armed = Body {
+            weapon: SHOTGUN,
+            ..bodies[0].clone()
+        };
+        let in_vain = |me| fight.attacks_in_vain(&view(me, &bodies, &[3], 0.0), 3);
+        [in_vain(&bodies[0]), in_vain(&armed)]
+    };
+    let mut fight = Fight::new(Skill::Hard);
+    assert_eq!(strikes(&mut fight, 60.0, 40.0, 280), [false, false]);
+    assert_eq!(strikes(&mut fight, 60.0, 40.0, 100), [true, false]);
+    assert_eq!(strikes(&mut fight, 40.0, 40.0, 60), [false, false], "hurt");
+    let mut fight = Fight::new(Skill::Hard);
+    assert_eq!(strikes(&mut fight, 60.0, 200.0, 400), [false, false], "far");
+}
+
 // spec BOT-3.3: a dead bot keeps looking where it looked
 #[test]
 fn a_dead_bot_keeps_its_view() {
@@ -986,7 +1182,7 @@ fn a_dead_bot_keeps_its_view() {
     assert_eq!(cmd.angles, [10.0, 45.0, 0.0]);
 }
 
-// spec BOT-3.1, BOT-3.2: health 0 is dead; a foe 2048 away is in range
+// spec BOT-3.1, BOT-3.4: health 0 is dead; a foe 2048 away is in range
 #[test]
 fn the_sight_bounds_are_exact() {
     use crate::view::in_sight;
@@ -1103,8 +1299,8 @@ fn the_bots_take_a_table_and_a_seed() {
     assert!(own.skill(bot()).is_none());
 }
 
-// spec BOT-6.3: waist deep in water a bot does not hold the lightning gun, which discharges
-// there, but the next weapon it has; at the surface it does
+// spec BOT-6.3, BOT-6.9: in water a bot does not hold the lightning gun, which discharges there, but
+// the next weapon it has; on land it does
 #[test]
 fn a_bot_in_water_does_not_hold_the_lightning_gun() {
     use crate::Water;
@@ -1116,7 +1312,8 @@ fn a_bot_in_water_does_not_hold_the_lightning_gun() {
         waterlevel,
         ..body(2, Vec3::ZERO)
     };
-    assert_eq!(weapons.best(&armed(1.0)).unwrap().impulse, 8);
+    assert_eq!(weapons.best(&armed(0.0)).unwrap().impulse, 8);
+    assert_eq!(weapons.best(&armed(1.0)).unwrap().impulse, 2);
     assert_eq!(weapons.best(&armed(2.0)).unwrap().impulse, 2);
     assert_eq!(weapons.best(&armed(3.0)).unwrap().impulse, 2);
     let (lightning, _) = weapons.by_pickup(&armed(1.0), b"weapon_lightning").unwrap();

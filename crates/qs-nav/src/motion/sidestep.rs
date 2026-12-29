@@ -7,11 +7,11 @@
 //!
 //! Implements NAV-3.
 
-use qs_sim::UserCmd;
+use qs_sim::{STEP_HEIGHT, UserCmd};
 use qs_units::Vec3;
 
 use crate::motion::player::Player;
-use crate::motion::travel::{DEEP_EDGE, RUN_COMMAND_SPEED};
+use crate::motion::travel::RUN_COMMAND_SPEED;
 use crate::moving::scene::Scene;
 
 /// A player slower than this in the direction it runs is blocked.
@@ -85,7 +85,7 @@ impl Sidestep {
             me,
             way,
             || scene.has_motion_near(me.position),
-            |at| scene.is_over_a_drop(me.position, at, DEEP_EDGE),
+            |at| scene.is_over_a_drop(me.position, at, STEP_HEIGHT),
         )
     }
 
@@ -130,7 +130,7 @@ impl Sidestep {
     }
 
     /// Has a player that goes to a side with a drop go to the other side. At a second drop, or with
-    /// one on both sides, it goes straight on again (NAV-3.11).
+    /// one on both sides, it goes straight on again (NAV-3.12).
     fn keep_off_drops(&mut self, me: &Player, way: Vec3, is_drop: impl Fn(Vec3) -> bool) {
         let has_drop = |side: Side| {
             let (aside, _) = side.of(way).normalize();
@@ -155,6 +155,7 @@ mod tests {
 
     use super::*;
     use crate::motion::player::EACH_FRAME;
+    use crate::moving::vitals::Vitals;
 
     /// The ways that a player on the ground at each of `speeds` along east is turned to, in
     /// degrees.
@@ -177,6 +178,7 @@ mod tests {
             is_swimming: false,
             motion: Motion::DECLARED,
             command: EACH_FRAME,
+            vitals: Vitals::UNHURT,
         };
         let east = Vec3::new(64.0, 0.0, 0.0);
         let ways = speeds
@@ -198,7 +200,7 @@ mod tests {
         assert_eq!(turned([0.0; 20]), held);
     }
 
-    // spec NAV-3.11: a player that is held up on a ledge goes to the side that has floor, and with
+    // spec NAV-3.12: a player that is held up on a ledge goes to the side that has floor, and with
     // none on either side goes on straight
     #[test]
     fn a_player_does_not_go_round_over_a_drop() {
@@ -214,7 +216,7 @@ mod tests {
         assert_eq!(held, [ahead, [90.0; 9], ahead].concat());
     }
 
-    // spec NAV-3.11: on a beam with a drop on either side the player does not run to and fro, but
+    // spec NAV-3.12: on a beam with a drop on either side the player does not run to and fro, but
     // goes straight on at the second drop
     #[test]
     fn a_player_on_a_beam_tries_the_way_ahead_again() {
@@ -230,6 +232,7 @@ mod tests {
             is_swimming: false,
             motion: Motion::DECLARED,
             command: EACH_FRAME,
+            vitals: Vitals::UNHURT,
         };
         let east = Vec3::new(64.0, 0.0, 0.0);
         let mut turns = Vec::new();

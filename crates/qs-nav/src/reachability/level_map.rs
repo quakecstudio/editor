@@ -71,6 +71,7 @@ impl Areas {
                 ground.leaps(self.landings(), id, &edge, motion, &mut found);
             }
         }
+        ground.propose_over_shared_edges(&mut found);
         self.propose_swims(&mut found);
         found.into_reachabilities()
     }

@@ -7,7 +7,7 @@
 //! what a door or a lift does at that moment, and no move is tried that the player does not come
 //! to.
 //!
-//! Implements NAV-4.
+//! Implements NAV-4 and NAV-5.16.
 
 use std::sync::Arc;
 
@@ -16,9 +16,9 @@ use qs_units::Vec3;
 
 use crate::areas::{Location, PlaceId};
 use crate::motion::level::Level;
-use crate::motion::player::{AirSteering, Player};
+use crate::motion::player::{AirSteering, MAX_FALL_TIME, Player};
 use crate::motion::prediction::{MovePrediction, PredictionResult};
-use crate::motion::travel::TravelState;
+use crate::motion::travel::{TravelState, jumping};
 use crate::moving::rests::MovingEntities;
 use crate::moving::scene::Scene;
 use crate::reachability::Reachability;
@@ -26,7 +26,7 @@ use crate::route::Step;
 use crate::route::floor_run::FloorRun;
 use crate::route::goals::Pursuit;
 use crate::route::known_reachabilities::ReachabilityId;
-use crate::route::planner::{Choice, Planner, Risk};
+use crate::route::planner::{Choice, Lead, Planner, Risk};
 use crate::route::platform::{Platform, RideDecision};
 use crate::route::recent::RecentTravels;
 
@@ -53,6 +53,24 @@ struct CurrentTravel {
     predicted_world: Option<Box<World>>,
 }
 
+impl CurrentTravel {
+    /// Whether the move has taken `me` too long at the time of `scene`. A player in the air, or one
+    /// that can no longer stop before lava, has longer, as it can do nothing better than go on
+    /// (NAV-4.29).
+    fn is_late(&self, scene: &Scene<'_>, me: &Player) -> bool {
+        let now = scene.world.time();
+        if now <= self.deadline {
+            return false;
+        }
+        let extra = if me.is_in_the_air() || me.slides_into_lava(scene) {
+            MAX_FALL_TIME
+        } else {
+            0.0
+        };
+        now > self.deadline + extra
+    }
+}
+
 /// The move that the player will make next, while it is tried in a copy of the game.
 #[derive(Clone)]
 struct NextTravel {
@@ -76,6 +94,8 @@ pub(crate) enum ExitPolicy {
 #[derive(Clone)]
 pub struct Journey {
     pub(crate) planner: Planner,
+    /// What the player went to when it last chose.
+    lead: Lead,
     recent: RecentTravels,
     current: Option<CurrentTravel>,
     next: Option<NextTravel>,
@@ -101,6 +121,7 @@ impl Journey {
     pub fn new(reachabilities: Arc<[Reachability]>) -> Self {
         Self {
             planner: Planner::new(reachabilities),
+            lead: Lead::New,
             recent: RecentTravels::default(),
             current: None,
             next: None,
@@ -118,6 +139,7 @@ impl Journey {
     /// Notes that the player has died and will be somewhere else. It forgets what it was doing.
     pub(crate) fn note_death(&mut self) {
         self.planner.goals.note_death();
+        self.lead = Lead::New;
         self.current = None;
         self.recent.last = None;
         self.next = None;
@@ -125,6 +147,17 @@ impl Journey {
         self.platform.note_left();
         self.air_steering = AirSteering::NEW;
         self.floor_run = FloorRun::default();
+    }
+
+    /// Whether the player goes to what it has seen already, as nothing new is left.
+    pub(crate) fn only_goes_to_seen(&self) -> bool {
+        self.lead == Lead::Seen
+    }
+
+    /// Drops the move that the player is making. It has not failed (NAV-4.15).
+    pub(crate) fn stop(&mut self) {
+        self.current = None;
+        self.next = None;
     }
 
     /// Looks where the entities of `level` are. When one is at a rest that is new to the player,
@@ -157,7 +190,7 @@ impl Journey {
                 return Choice::Arrived;
             }
             let is_goal = |there: Location| Some(there.place) == goal;
-            Choice::of(planner.route(scene, here, Risk::NoReturn, is_goal, |_| true))
+            Choice::of(planner.route(scene, here, Risk::Slime, is_goal, |_| true))
         };
         match self.advance(&level, &me, &choose) {
             Some(command) => Step::Move(command),
@@ -171,10 +204,15 @@ impl Journey {
     /// to (NAV-5.2).
     pub(crate) fn look(&mut self, level: &Level<'_>, me: &Player) {
         self.prediction_frames_left = PREDICTION_FRAMES;
-        if level.world.time() >= self.next_look_time {
+        let now = level.world.time();
+        if now >= self.next_look_time {
+            let scene = level.scene(&self.entities);
+            let is_there =
+                |at| scene.has_someone_near(at, Some(EdictNumber::new(level.id.edict())));
+            self.planner.avoided.note_someone_left(now, is_there);
             // While there is something new, the player looks again in the next frame.
             if !self.note_new_rests(level, &me.motion) {
-                self.next_look_time = level.world.time() + LOOK_INTERVAL;
+                self.next_look_time = now + LOOK_INTERVAL;
             }
         }
     }
@@ -230,6 +268,12 @@ impl Journey {
             }
             return Some(command);
         }
+        // What the player tried as it swam does not take it off the thing that has picked it up
+        // (NAV-5.16). A move without a number was tried to get off that thing (NAV-5.8).
+        if me.platform.is_some() {
+            self.next
+                .take_if(|next| next.id.is_some() && next.prediction.began_in_water());
+        }
         let ride = self.platform.note(me, level.world.time());
         if ride == RideDecision::GiveUp {
             return None;
@@ -256,7 +300,11 @@ impl Journey {
             self.next.take_if(|next| !next.prediction.began_in_water());
             self.continue_prediction(level);
             self.note_failed_prediction(level);
-            return Some(self.brake_or_ride(level, me));
+            let command = self.brake_or_ride(level, me);
+            return Some(match ride {
+                RideDecision::Jump => jumping(command),
+                RideDecision::Stay | RideDecision::GetOff | RideDecision::GiveUp => command,
+            });
         }
         // A player that is at the top of a jump hardly moves either, but is still in the air.
         if me.on_ground || me.is_swimming {
@@ -346,7 +394,7 @@ impl Journey {
                 .avoided
                 .failures_by_place
                 .remove(&current.travel.planned().to);
-        } else if now > current.deadline {
+        } else if current.is_late(&scene, me) || current.travel.has_left_floor(&scene, me) {
             match current.id {
                 Some(id) => self.planner.avoided.note_stopped(
                     &self.planner.reachabilities,
@@ -398,12 +446,14 @@ impl Journey {
             point: me.position,
         };
         self.planner.note_return_places(place);
+        self.planner.vitals = Some(me.vitals);
         let route = loop {
             match choose(&self.planner, &level.scene(&self.entities), here) {
                 Choice::Follow(route) => {
                     self.failed_recoveries = 0;
                     let now = level.world.time();
                     if self.planner.goals.pursue(route.goal_place, now) == Pursuit::Continue {
+                        self.lead = route.lead;
                         break route;
                     }
                     // The player has gone for that goal for too long. It leaves the goal alone now,
@@ -412,7 +462,7 @@ impl Journey {
                 Choice::NoRoute if self.planner.reachabilities.from(place).next().is_none() => {
                     return self.begin_recovery(level, &me, Some(place));
                 }
-                Choice::Arrived | Choice::NoRoute => {
+                Choice::Wait | Choice::Arrived | Choice::NoRoute => {
                     self.failed_recoveries = 0;
                     return false;
                 }

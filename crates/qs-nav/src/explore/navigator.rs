@@ -6,11 +6,13 @@
 //!
 //! Implements NAV-6.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use qs_sim::UserCmd;
 use qs_units::{Bounds, Vec3};
 
+use crate::areas::water::Harm;
 use crate::areas::{Location, PlaceId};
 use crate::explore::Goal;
 use crate::explore::activations::OPENING_WAIT;
@@ -19,12 +21,14 @@ use crate::explore::memory::Memory;
 use crate::explore::navigator::activity::Activity;
 use crate::motion::level::Level;
 use crate::motion::player::Player;
+use crate::motion::travel::DEEP_EDGE;
 use crate::moving::ground::TOUCH_BELOW;
-use crate::moving::scene::Scene;
+use crate::moving::rests::LEAVE_DELAY;
+use crate::moving::scene::{Scene, points_along};
 use crate::reachability::level_map::LevelMap;
 use crate::route::Step;
 use crate::route::journey::{ExitPolicy, Journey};
-use crate::route::planner::{Choice, Planner, Risk};
+use crate::route::planner::{Choice, Planner, Risk, TravelFlags};
 
 mod activity;
 
@@ -82,12 +86,43 @@ impl Navigator {
         self.memory.note_death(&mut self.journey.planner);
     }
 
+    /// Notes that the level has begun again after the player died, with each entity where it was at
+    /// first. The player uses again what moved something (NAV-6.36).
+    pub fn note_restart(&mut self) {
+        self.memory.note_restart();
+    }
+
+    /// Has the player stop where it stands, so that it can fight there. It drops the move that it was
+    /// making, which has not failed. Gives the command that brakes, or `None` when the player cannot
+    /// stop (NAV-4.15, NAV-4.26).
+    pub fn stop(&mut self, level: Level<'_>) -> Option<UserCmd> {
+        let me = level.player()?;
+        let areas = &level.map.areas;
+        let can_stop = me.on_ground
+            && !me.is_swimming
+            && me.platform.is_none()
+            && areas.harm_at(me.position) == Harm::None
+            && !me.slides_off(&level.scene(self.journey.entities()), DEEP_EDGE)
+            && self.activity.is_none();
+        can_stop.then(|| {
+            self.journey.stop();
+            me.brake_command(areas)
+        })
+    }
+
     /// Has the player look round without going anywhere (NAV-6.1). [`Navigator::step`] does this
     /// too.
     pub fn look(&mut self, level: Level<'_>) {
         if let Some(me) = level.player() {
             self.look_about(&level, &me);
         }
+    }
+
+    /// Whether nothing new is left that the player knows a way to, so that it goes to what it has seen
+    /// already (NAV-6.31).
+    #[must_use]
+    pub fn only_goes_to_seen(&self) -> bool {
+        self.journey.only_goes_to_seen()
     }
 
     /// Has the player try again what did nothing before, as if it had just found out that something
@@ -152,8 +187,13 @@ impl Navigator {
 
     /// How far the player has to go to each of `points`, by the routes that it knows (NAV-6.9).
     /// This is the distance that it would run in the time. `None` for a point that it knows no way
-    /// to. The player looks round first.
-    pub fn route_lengths(&mut self, level: Level<'_>, points: &[Vec3]) -> Vec<Option<f32>> {
+    /// to that `flags` allow. The player looks round first.
+    pub fn route_lengths(
+        &mut self,
+        level: Level<'_>,
+        points: &[Vec3],
+        flags: TravelFlags,
+    ) -> Vec<Option<f32>> {
         let Some(me) = level.player() else {
             return vec![None; points.len()];
         };
@@ -166,10 +206,9 @@ impl Navigator {
             place,
             point: me.position,
         };
-        let lengths = self
-            .journey
-            .planner
-            .lengths(&scene, here, |place| self.memory.seen.has_seen(place));
+        let lengths = self.journey.planner.lengths(&scene, here, flags, |place| {
+            self.memory.seen.has_seen(place)
+        });
         let to = |&point: &Vec3| {
             let &(length, at) = lengths.get(&scene.place_at_any_rest(point)?)?;
             Some(length + (point - at).with_z(0.0).length())
@@ -195,6 +234,9 @@ impl Navigator {
             elapsed: level.world.time() - last,
         };
         self.begin(&frame);
+        if let Some(command) = self.get_out_from_under(&frame) {
+            return Step::Move(command);
+        }
         let command = self.continue_activity(&frame);
         // What the player has just set off counts when it chooses where to go (NAV-6.13).
         self.memory.note_activations(&level, &mut self.journey, &me);
@@ -220,8 +262,10 @@ impl Navigator {
             .or_else(|| self.begin_exploring_floor(&frame, here))
             // The player may stand where the lift that it needs has to come down.
             .or_else(|| self.move_out_of_the_way(&frame).map(Step::Move))
+            .or_else(|| self.wait_for_crusher(&frame, here))
             .or_else(|| self.wait_for_route(&frame))
             .or_else(|| self.retry_everything(&frame, here))
+            .or_else(|| self.wait_for_motion(&frame))
             .unwrap_or_else(|| self.give_up(&frame, here))
     }
 
@@ -256,9 +300,16 @@ impl Navigator {
         }: &Frame<'_>,
     ) -> Option<UserCmd> {
         let memory = &self.memory;
-        let choose =
-            |planner: &Planner, scene: &Scene<'_>, here| memory.choose(planner, scene, here, goal);
-        let command = self.journey.advance(level, me, &choose)?;
+        let last_choice = Cell::new(None);
+        let choose = |planner: &Planner, scene: &Scene<'_>, here| {
+            let choice = memory.choose(planner, scene, here, goal);
+            last_choice.set(Some(choice));
+            choice
+        };
+        let command = self.journey.advance(level, me, &choose).or_else(|| {
+            let waits = last_choice.get() == Some(Choice::Wait);
+            waits.then(|| me.brake_command(&level.map.areas))
+        })?;
         if let Some(reach) = self.journey.teleporting_reachability() {
             self.memory.entities.note_entered(reach);
         }
@@ -296,6 +347,15 @@ impl Navigator {
         any.then(|| Step::Move(UserCmd::default()))
     }
 
+    /// A player that could go on but for a crusher waits here until the crusher is past (NAV-6.37).
+    fn wait_for_crusher(&mut self, frame: &Frame<'_>, here: Location) -> Option<Step> {
+        let scene = frame.level.scene(self.journey.entities());
+        let planner = &self.journey.planner;
+        planner
+            .is_held_up_by_crusher(&scene, here)
+            .then(|| Step::Move(frame.me.brake_command(&frame.level.map.areas)))
+    }
+
     /// A player that was sent to a place waits here while a way may open. When none may, it gives
     /// up, and so does a player that only explores.
     fn wait_for_route(&mut self, frame: &Frame<'_>) -> Option<Step> {
@@ -309,6 +369,16 @@ impl Navigator {
         }
     }
 
+    /// A player that has tried everything waits here while a way may open (NAV-6.25).
+    fn wait_for_motion(&mut self, frame: &Frame<'_>) -> Option<Step> {
+        let now = frame.level.world.time();
+        let activations = &self.memory.activations;
+        let may_open = self.journey.planner.avoided.has_temporarily_avoided(now)
+            || (activations.any_started_once_since(now - OPENING_WAIT)
+                && !self.memory.retries.is_out_of_time(now));
+        may_open.then(|| Step::Move(frame.me.brake_command(&frame.level.map.areas)))
+    }
+
     /// Goes through lava when that is the only way, or tries everything once more (NAV-4.7,
     /// NAV-6.7).
     fn retry_everything(
@@ -320,36 +390,94 @@ impl Navigator {
         let now = level.world.time();
         let is_hemmed_in = !me.is_swimming && self.memory.retries.is_confined(&points, now);
         if let Some(command) = self.journey.cross_lava(level, me) {
+            // It may die there, and is not to come back here soon after that
+            // (NAV-6.29).
+            if level.scene(self.journey.entities()).harm(here.place) != Harm::Kills {
+                self.note_trapped(level, here);
+            }
             return Some(Step::Move(command));
         }
         let any = !is_hemmed_in && self.memory.retry_everything(level, &mut self.journey);
         any.then(|| Step::Move(UserCmd::default()))
     }
 
-    /// Gives up, and notes where the player could still get to (NAV-6.12).
+    /// Gives up, and notes where the player was trapped (NAV-6.12).
     fn give_up(&mut self, &Frame { level, .. }: &Frame<'_>, here: Location) -> Step {
-        let scene = level.scene(self.journey.entities());
-        let seen = |place| self.memory.seen.has_seen(place);
-        let left = self.journey.planner.lengths(&scene, here, seen);
-        self.memory.note_trapped_in(left.into_keys());
+        self.note_trapped(level, here);
         Step::NoRoute
     }
 
-    /// The command of a player that stands where a moving entity passes, as under a lift that
-    /// cannot come down on it (NAV-6.18). The player goes to where none passes, on the same floor
-    /// or else on another. `None` when it is there, or knows no way.
-    fn move_out_of_the_way(&mut self, Frame { level, me, .. }: &Frame<'_>) -> Option<UserCmd> {
+    /// Notes that the player has no way on from the places that it can still get to from `here`
+    /// (NAV-6.35).
+    fn note_trapped(&mut self, level: &Level<'_>, here: Location) {
         let scene = level.scene(self.journey.entities());
-        let is_clear = |at: Vec3| !scene.is_in_entity_path(at);
-        let far = |at: &Vec3| (*at - me.position).length();
+        let seen = |place| self.memory.seen.has_seen(place);
+        let left = self
+            .journey
+            .planner
+            .lengths(&scene, here, TravelFlags::Slime, seen);
+        self.memory.note_trapped_in(left.into_keys());
+    }
+
+    /// The command of a player that stands where a moving entity passes, as under a lift that
+    /// cannot come down on it (NAV-6.18).
+    fn move_out_of_the_way(&mut self, frame: &Frame<'_>) -> Option<UserCmd> {
+        let from = frame.me.position;
+        self.go_to_clear_point(frame, from, Risk::Return, |_, scene, at| {
+            !scene.is_in_entity_path(at)
+        })
+    }
+
+    /// The command of a player that has to get out of the way of an entity that moves now (NAV-4.19,
+    /// NAV-4.30). The player leaves off what it does.
+    fn get_out_from_under(&mut self, frame: &Frame<'_>) -> Option<UserCmd> {
+        let me = frame.me;
+        let is_clear = |planner: &Planner, scene: &Scene<'_>, at| {
+            !planner.is_about_to_be_crushed(scene, at)
+                && !planner.is_behind_crusher(scene, me.position, at)
+        };
+        let scene = frame.level.scene(self.journey.entities());
+        if !self.journey.planner.has_to_leave(&scene, me.position) {
+            return None;
+        }
+        // Turning round takes time too. So a player that is near the far side goes on.
+        let run_on = me.velocity.with_z(0.0) * LEAVE_DELAY;
+        let from = points_along(run_on)
+            .map(|gone| me.position + gone)
+            .take_while(|&at| !is_clear(&self.journey.planner, &scene, at))
+            .last()
+            .unwrap_or(me.position);
+        let command = self.go_to_clear_point(frame, from, Risk::Slime, is_clear)?;
+        self.activity = None;
+        Some(command)
+    }
+
+    /// The command that takes the player to the point nearest `from` for which `is_clear` is true, on
+    /// the same floor or on the next. `None` when it is at one, or knows no way.
+    fn go_to_clear_point(
+        &mut self,
+        Frame { level, me, .. }: &Frame<'_>,
+        from: Vec3,
+        risk: Risk,
+        is_clear_in: impl Fn(&Planner, &Scene<'_>, Vec3) -> bool,
+    ) -> Option<UserCmd> {
+        let scene = level.scene(self.journey.entities());
+        let is_clear = |at: Vec3| is_clear_in(&self.journey.planner, &scene, at);
+        let far = |at: &Vec3| (*at - from).length();
         let here = scene
             .place_at(me.position)
             .filter(|_| !is_clear(me.position));
         let clear = here.and_then(|here| {
             let points = scene.points_over(here).into_iter();
-            points
+            let nearest = points
                 .filter(|&at| is_clear(at))
-                .min_by(|a, b| far(a).total_cmp(&far(b)))
+                .min_by(|a, b| far(a).total_cmp(&far(b)))?;
+            let known = &self.journey.planner.reachabilities;
+            let mut moves = known.from(here).filter_map(|id| known.get(id));
+            let is_nearer_off = moves.any(|reach| {
+                reach.to != here && far(&reach.end) < far(&nearest) && is_clear(reach.end)
+            });
+            (!is_nearer_off).then_some(nearest)
         });
         if let Some(Step::Move(command)) =
             clear.map(|at| self.journey.run_over_floor(level, me, at))
@@ -357,14 +485,19 @@ impl Navigator {
             return Some(command);
         }
         let choose = |planner: &Planner, scene: &Scene<'_>, here: Location| {
-            if !scene.is_in_entity_path(here.point) {
+            if is_clear_in(planner, scene, here.point) {
                 return Choice::Arrived;
             }
             let is_clear = |there: Location| {
                 let middle = scene.middle_of(there.place);
-                there.place != here.place && middle.is_some_and(|at| !scene.is_in_entity_path(at))
+                there.place != here.place
+                    && middle.is_some_and(|at| is_clear_in(planner, scene, at))
             };
-            Choice::of(planner.route(scene, here, Risk::Return, is_clear, |_| true))
+            let start = Location {
+                point: here.point + (from - me.position),
+                ..here
+            };
+            Choice::of(planner.route(scene, start, risk, is_clear, |_| true))
         };
         self.journey.advance(level, me, &choose)
     }

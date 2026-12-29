@@ -17,6 +17,7 @@ use qs_units::Vec3;
 use super::{Footing, JUMP_BUTTON, Player, TravelState};
 use crate::areas::tests::{areas, cuboid, slab};
 use crate::motion::player::EACH_FRAME;
+use crate::moving::vitals::Vitals;
 use crate::reachability::{Reachability, TravelType};
 
 /// A move of `travel` east from the start, up by `rise`, in a level that has such floors.
@@ -42,6 +43,7 @@ fn mover(at: [f32; 3], velocity: [f32; 3], on_ground: bool) -> Player {
         is_swimming: false,
         motion: Motion::DECLARED,
         command: EACH_FRAME,
+        vitals: Vitals::UNHURT,
     }
 }
 

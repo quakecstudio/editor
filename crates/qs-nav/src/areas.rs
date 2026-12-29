@@ -17,7 +17,7 @@ pub(crate) mod water;
 
 use qs_bsp::{Bsp, ClipNode, Plane};
 use qs_sim::STEP_HEIGHT;
-use qs_units::{Bounds, DVec3, Vec3};
+use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use crate::areas::floor::Floor;
 use crate::areas::landings::Landings;
@@ -89,6 +89,30 @@ pub(crate) struct Location {
     pub(crate) point: Vec3,
 }
 
+/// Whether the straight line from `from` to `to` goes through `bounds`.
+pub(crate) fn goes_through(from: Vec3, to: Vec3, bounds: Bounds) -> bool {
+    let low = (bounds.mins() - from).get();
+    let high = (bounds.maxs() - from).get();
+    let way = (to - from).get();
+    // The part of the way, from 0 to 1, that is between the sides of `bounds`.
+    let mut part = [0.0_f32, 1.0];
+    for ((low, high), way) in low.into_iter().zip(high).zip(way) {
+        if way.abs() < f32::EPSILON {
+            if low >= 0.0 || high <= 0.0 {
+                return false;
+            }
+            continue;
+        }
+        let [one, other] = [low / way, high / way];
+        part = [part[0].max(one.min(other)), part[1].min(one.max(other))];
+    }
+    part[0] < part[1]
+}
+
+/// The origin of a player that touches a box is at most this far outside it along each axis: half the
+/// player's width, and its height over and under the origin, whichever is more, with a unit to spare.
+const PLAYER_REACH: Vec3 = Vec3::new(17.0, 17.0, 33.0);
+
 /// A brush model of the level other than the world, at the position the map gives it (NAV-5.1).
 #[derive(Clone, Debug)]
 pub(crate) struct BrushModel {
@@ -96,6 +120,25 @@ pub(crate) struct BrushModel {
     root: i32,
     /// The floors of the model.
     pub(crate) floors: Vec<Floor>,
+    /// A box round all the points where the origin of a player inside the model can be.
+    pub(crate) reach: Bounds,
+}
+
+impl BrushModel {
+    /// How far a player at `point`, from the model's origin, is across from the nearest side of the
+    /// model. 0 when the player is beside it, or when the model has no floor.
+    pub(crate) fn distance_out(&self, point: Vec3) -> f32 {
+        let floors = self.floors.iter();
+        let corners: Vec<DVec3> = floors.flat_map(|floor| floor.corners.clone()).collect();
+        let Some(bounds) = DBounds::around(&corners) else {
+            return 0.0;
+        };
+        let (low, high) = (bounds.mins().to_f32(), bounds.maxs().to_f32());
+        let sides = [Axis::X, Axis::Y]
+            .into_iter()
+            .flat_map(|axis| [point[axis] - low[axis], high[axis] - point[axis]]);
+        sides.fold(f32::INFINITY, f32::min).max(0.0)
+    }
 }
 
 /// Why a level has no areas.
@@ -234,11 +277,16 @@ impl Areas {
                 floors.push(id);
             }
         }
-        areas.landings = Landings::of(&areas, areas.named_floors());
+        areas.landings = Landings::of(areas.named_floors());
         for model in bsp.models.iter().skip(1) {
             let head = *model.headnode.get(PLAYER_HULL).ok_or(NavError::NoHull)?;
             let floors = areas.cut_hull(head)?;
-            areas.models.push(BrushModel { root: head, floors });
+            let bounds = Bounds::new(Vec3::from(model.mins), Vec3::from(model.maxs));
+            areas.models.push(BrushModel {
+                root: head,
+                floors,
+                reach: bounds.grown(PLAYER_REACH),
+            });
         }
         areas.flood(bsp)?;
         let floors = areas.floors.iter().map(|floor| floor.middle().to_f32());

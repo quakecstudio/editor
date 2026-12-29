@@ -10,6 +10,7 @@
 //!
 //! Implements NAV-5.
 
+use std::cell::LazyCell;
 use std::collections::BTreeSet;
 
 use qc_progs::Progs;
@@ -20,6 +21,7 @@ use crate::areas::floor::Floor;
 use crate::areas::{Areas, BrushModel, Location, PlaceId};
 use crate::moving::edicts::Edicts;
 use crate::moving::ground::{Ground, TOUCH_MARGIN};
+use crate::moving::vitals::Vitals;
 
 /// Moves on to an entity start at most this far from it, across: the length of a running jump.
 pub(crate) const LANDING_DISTANCE: f64 = 300.0;
@@ -27,6 +29,16 @@ pub(crate) const LANDING_DISTANCE: f64 = 300.0;
 pub(crate) const SOLID_BSP: f32 = 4.0;
 /// An entity is at a rest when its origin is nearer than this to the rest, in units.
 pub(crate) const REST_TOLERANCE: f32 = 1.0;
+/// How long a player takes to turn round and leave when an entity comes at it, in seconds.
+pub(crate) const LEAVE_DELAY: f32 = 0.5;
+/// How fast a player gets out of the way, in units a second. It swims a little faster.
+const LEAVE_SPEED: f32 = 200.0;
+/// An entity that has less far to go than it moves in this time stands still for as long, and is then
+/// there, in seconds (NAV-6.32).
+const SHORTEST_TRIP: f32 = 0.1;
+/// The classes of a thing that goes from one `path_corner` to the next. Nothing in its way turns it
+/// back. id's `func_train` (`plats.qc`) names itself `train`, and in some mods it keeps its name.
+const TRAIN_CLASSES: [&[u8]; 2] = [b"train", b"func_train"];
 /// The most rests of one entity that are kept.
 const MAX_RESTS: usize = 8;
 
@@ -50,6 +62,15 @@ pub(crate) struct Rest {
     water_points: Vec<(PlaceId, Vec3)>,
     bounds: DBounds,
     pub(crate) history: RestHistory,
+    /// A box round all the points where the entity meets a player on its way between the rests that are
+    /// known. A quick look at it tells that a player elsewhere is out of the way.
+    pub(crate) sweep: Bounds,
+    /// The entity's `dmg`, by which it hurts what is in its way.
+    damage: f32,
+    /// The entity's `speed`, in units a second. 0 when it has none.
+    speed: f32,
+    /// Whether nothing was left to set the entity off when the player last looked (NAV-4.23).
+    is_spent: bool,
     /// Whether the entity was there, and did not move, when the player last looked.
     was_occupied: bool,
 }
@@ -89,6 +110,18 @@ impl Rest {
             && !edicts.is_moving(self.entity)
     }
 
+    /// Whether the entity may come at a player with `vitals` again, and would kill it (NAV-4.16,
+    /// NAV-4.23).
+    pub(crate) fn is_deadly(&self, vitals: Vitals) -> bool {
+        !self.is_spent && self.damage > 0.0 && vitals.are_ended_by(self.damage)
+    }
+
+    /// Whether a player that is `out` units from the nearest side of this entity can get out from
+    /// under it before the entity has gone `distance` from this rest (NAV-4.16).
+    pub(crate) fn leaves_time(&self, out: f32, distance: f32) -> bool {
+        self.speed > 0.0 && distance / self.speed > time_to_leave(out)
+    }
+
     /// Whether a player on this entity may touch `bounds`. Only the distance across counts.
     fn is_beside(&self, bounds: Bounds) -> bool {
         let (low, high) = (self.bounds.mins().to_f32(), self.bounds.maxs().to_f32());
@@ -105,6 +138,55 @@ impl Rest {
             && at.x() < high.x() + near
             && at.y() > low.y() - near
             && at.y() < high.y() + near
+    }
+}
+
+/// How long a player takes to get out from under an entity whose nearest side is `out` units away, in
+/// seconds (NAV-4.16).
+pub(crate) fn time_to_leave(out: f32) -> f32 {
+    LEAVE_DELAY + out / LEAVE_SPEED
+}
+
+/// A moving entity that hurts what is in its way (NAV-4.19).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Crusher {
+    pub(crate) entity: EdictNumber,
+    pub(crate) model: usize,
+    damage: f32,
+    when_blocked: WhenBlocked,
+}
+
+/// What a moving entity does when something is in its way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WhenBlocked {
+    TurnsBack,
+    /// It hurts what is in its way until that is dead, as an id door with a `wait` below 0 and each id
+    /// train.
+    GoesOn,
+}
+
+impl Crusher {
+    /// The entity `entity` with the brush model `model`. `None` when it hurts nobody.
+    fn of(edicts: Edicts<'_>, entity: EdictNumber, model: usize) -> Option<Self> {
+        let damage = edicts.float(entity, "dmg").filter(|&damage| damage > 0.0)?;
+        let class = edicts.name(entity, "classname");
+        let goes_on = edicts.float(entity, "wait").is_some_and(|wait| wait < 0.0)
+            || class.is_some_and(|class| TRAIN_CLASSES.contains(&class.as_slice()));
+        Some(Self {
+            entity,
+            model,
+            damage,
+            when_blocked: if goes_on {
+                WhenBlocked::GoesOn
+            } else {
+                WhenBlocked::TurnsBack
+            },
+        })
+    }
+
+    /// Whether a player with `vitals` that the entity moves against dies.
+    pub(crate) fn kills(&self, vitals: Vitals) -> bool {
+        self.when_blocked == WhenBlocked::GoesOn || vitals.are_ended_by(self.damage)
     }
 }
 
@@ -136,6 +218,8 @@ pub struct MovingEntities {
     pub(crate) rests: Vec<Rest>,
     /// The edicts of the level's brush models that stop a player.
     pub(crate) edicts: Vec<EdictNumber>,
+    /// Those that moved when the player last looked, and hurt what is in their way.
+    pub(crate) crushers: Vec<Crusher>,
     /// The pairs of rests that two entities were seen at together (NAV-5.4). Each rest is named by
     /// its first place, the lower one first.
     seen_together: BTreeSet<(usize, usize)>,
@@ -167,6 +251,16 @@ impl MovingEntities {
     pub(crate) fn initial_origin(&self, edict: EdictNumber) -> Option<Vec3> {
         let first = self.rests.iter().find(|rest| rest.entity == edict)?;
         Some(first.origin)
+    }
+
+    /// Whether the player has seen the entity `edict` at a second rest, so that it knows where a ride
+    /// on it leads (NAV-6.32).
+    pub(crate) fn has_moved_to_rest(&self, edict: EdictNumber) -> bool {
+        let mut rests = self.rests.iter().filter(|rest| rest.entity == edict);
+        let Some(first) = rests.next() else {
+            return false;
+        };
+        rests.any(|rest| (rest.origin - first.origin).length() > first.speed * SHORTEST_TRIP)
     }
 
     /// How many rests of the entity `edict` are known.
@@ -228,8 +322,11 @@ impl MovingEntities {
     ) -> Option<NewRests> {
         let edicts = Edicts::of(world, progs);
         self.edicts.clear();
+        self.crushers.clear();
         // Finding the moves of a rest takes a while, so each look adds at most one new rest.
         let mut new = None;
+        // Few entities hurt anyone, so this is worked out only when there is one.
+        let triggerable = LazyCell::new(|| edicts.triggerable());
         // The rests that an entity has come to since the last look.
         let mut come = Vec::new();
         for entity in world.entities() {
@@ -245,10 +342,13 @@ impl MovingEntities {
                 continue;
             }
             self.edicts.push(edict);
+            let is_moving = edicts.is_moving(edict);
+            if is_moving {
+                self.crushers.extend(Crusher::of(edicts, edict, model));
+            }
             let Some(shape) = areas.model(model).filter(|shape| !shape.floors.is_empty()) else {
                 continue;
             };
-            let is_moving = edicts.is_moving(edict);
             let mut is_known = false;
             for rest in self.rests.iter_mut().filter(|rest| rest.entity == edict) {
                 let is_there = rest.note_origin(entity.origin);
@@ -258,11 +358,24 @@ impl MovingEntities {
                     come.push(rest.first_place);
                 }
                 rest.was_occupied = is_at_rest;
+                rest.is_spent = rest.damage > 0.0 && edicts.is_spent(edict, &triggerable);
             }
             if new.is_some() || is_known || self.rest_count(edict) >= MAX_RESTS || is_moving {
                 continue;
             }
-            let rest = self.new_rest(areas, shape, edict, model, entity.origin);
+            let mut sweep = shape.reach.moved(entity.origin);
+            for other in self.rests.iter().filter(|other| other.entity == edict) {
+                sweep = sweep.joined(other.sweep);
+            }
+            for other in self.rests.iter_mut().filter(|other| other.entity == edict) {
+                other.sweep = sweep;
+            }
+            let rest = Rest {
+                sweep,
+                damage: edicts.float(edict, "dmg").unwrap_or(0.0),
+                speed: edicts.float(edict, "speed").unwrap_or(0.0),
+                ..self.new_rest(areas, shape, edict, model, entity.origin)
+            };
             new = Some(self.rests.len());
             come.push(rest.first_place);
             self.rests.push(rest);
@@ -352,6 +465,10 @@ impl MovingEntities {
             stand_points: stands,
             floor_numbers: numbers,
             water_points: wet,
+            sweep: Bounds::at(origin),
+            damage: 0.0,
+            speed: 0.0,
+            is_spent: false,
             was_occupied: true,
         }
     }
@@ -380,6 +497,10 @@ mod tests {
             water_points: Vec::new(),
             bounds: DBounds::at(DVec3::ZERO),
             history: RestHistory::Returned,
+            sweep: Bounds::at(Vec3::ZERO),
+            damage: 0.0,
+            speed: 0.0,
+            is_spent: false,
             was_occupied: true,
         }
     }

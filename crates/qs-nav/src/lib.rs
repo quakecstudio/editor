@@ -37,3 +37,4 @@ pub use reachability::links::Links;
 pub use reachability::{Landing, Reachability, TravelType};
 pub use route::Step;
 pub use route::journey::Journey;
+pub use route::planner::TravelFlags;

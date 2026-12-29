@@ -144,7 +144,7 @@ void() stops = {{ objerror(\"nowhere\"); }};
 void() trigger_stops = {{ becomes_trigger(stops); }};
 void() kills_early = {{ if (time < 2) harms(other, 1000); }};
 void() trigger_early = {{ becomes_trigger(kills_early); }};
-void() robs_early = {{ if (time < 8) if (other.has_key) harms(other, 1000); }};
+void() robs_early = {{ if (time < 6) if (other.has_key) harms(other, 1000); }};
 void() trigger_robber = {{ becomes_trigger(robs_early); }};
 void() hisses = {{ harms(find(world, classname, \"player\"), 1000); self.nextthink = time + 0.1; }};
 void() still_grenade = {{
@@ -607,8 +607,8 @@ fn a_pit_with_a_lift_is_no_trap() {
     assert_eq!(found.traps, []);
 }
 
-// spec BOT-12.8: a pit that a lift leads out of has a deeper one in it, which nothing leads out of: the
-// deeper one is a trap, though the player gets out of the first
+// spec BOT-12.8, NAV-6.25: a pit that a lift leads out of has a deeper one in it, which nothing leads out
+// of: the deeper one is a trap, though the player gets out of the first and sees the lift go round
 #[test]
 fn a_deeper_pit_in_one_with_a_lift_is_a_trap() {
     let mut map = room_map(&[([0.0, 320.0], -100.0), ([320.0, 512.0], -250.0)], None);
@@ -884,6 +884,74 @@ fn a_player_goes_back_to_a_foe_that_it_left() {
     assert_eq!(found.traps, []);
 }
 
+/// Puts blocks to stand on all over the west half of `map`.
+fn put_blocks(map: &mut MapFile) {
+    for x in [-420.0, -350.0, -280.0, -210.0, -140.0, -70.0] {
+        for y in [-120.0, -60.0, 0.0, 60.0] {
+            let block = cuboid([x, y, 0.0], [x + 34.0, y + 30.0, 16.0], "rock");
+            put_in_world(map, block);
+        }
+    }
+}
+
+// spec NAV-6.31, BOT-4.33: the same in a room with many blocks to stand on. The player goes back to the
+// foe before it goes up on each of them
+#[test]
+fn a_player_goes_back_to_a_foe_before_it_walks_over_the_level() {
+    let game = GAME.replace("if (time > 150)", "if (time > 15)");
+    assert_ne!(game, GAME);
+    let mut map = shut_room();
+    put_blocks(&mut map);
+    put_at(&mut map, b"monster_shy", b"-470 90 24");
+    let (found, _) = played_in(&game, &map, MOST, 0);
+    assert_eq!(found.ending, Ending::Left, "{found:?}");
+    assert!(found.seconds < 30.0, "{}", found.seconds);
+}
+
+// spec NAV-4.17, BOT-4.33: with a pool of slime between them, the player looks at the rest of the dry floor
+// before it goes back to the foe. So it comes on the trigger that opens the way out, and is gone before
+// the foe would have opened it
+#[test]
+fn a_player_goes_through_slime_to_a_foe_last() {
+    let game = GAME.replace("if (time > 150)", "if (time > 15)").replace(
+        "if (player.origin_x < self.origin_x + 60)",
+        "if (player.origin_x > self.origin_x - 60)",
+    );
+    let mut map = room_map(
+        &[
+            ([0.0, 120.0], 0.0),
+            ([120.0, 400.0], -64.0),
+            ([400.0, 512.0], 0.0),
+        ],
+        None,
+    );
+    put_blocks(&mut map);
+    let pool = cuboid([120.0, -128.0, -256.0], [400.0, 128.0, -8.0], "*slime1");
+    put_in_world(&mut map, pool);
+    put_at(&mut map, b"monster_shy", b"480 0 24");
+    put(
+        &mut map,
+        b"trigger_once",
+        [-220.0, 100.0, 0.0],
+        [-180.0, 127.0, 60.0],
+    );
+    put(
+        &mut map,
+        b"func_door",
+        [-470.0, -127.0, 0.0],
+        [-460.0, 127.0, 200.0],
+    );
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [-510.0, -120.0, 0.0],
+        [-490.0, 120.0, 100.0],
+    );
+    let (found, _) = played_in(&game, &map, MOST, 0);
+    assert_eq!(found.ending, Ending::Left, "{found:?}");
+    assert!(found.seconds < 15.0, "{}", found.seconds);
+}
+
 // spec BOT-12.6: a game that asks for its level again, as id's does in single player when the player
 // dies, does not end the playthrough: the server's time goes on, and the player leaves by the exit
 // behind the trigger that asks, once that asks no more
@@ -955,7 +1023,7 @@ fn a_pool_with_one_low_rim_is_a_trap_at_the_other() {
     }
 }
 
-// spec NAV-6.23: a player sees a key for the door in a pit, and is trapped there. The next time it
+// spec NAV-6.35: a player sees a key for the door in a pit, and is trapped there. The next time it
 // looks round the rest of the level first, finds another key behind a wall, and leaves by the door
 #[test]
 fn a_player_trapped_in_a_pit_takes_the_longer_way_the_next_time() {
@@ -988,4 +1056,26 @@ fn a_player_trapped_in_a_pit_takes_the_longer_way_the_next_time() {
     let (found, _) = played(&map, MOST, 0);
     assert_eq!(found.ending, Ending::Left, "{found:?}");
     assert!(found.traps.iter().any(|at| at.z() < 0.0), "{found:?}");
+}
+
+// spec NAV-6.36: a button opens a hatch over the shaft that the way out is in, and the player dies before
+// it comes there. The level begins again with the hatch shut, and the player uses the button again
+// before it goes all over the level
+#[test]
+fn a_player_opens_a_hatch_again_when_the_level_begins_again() {
+    let mut map = room_map(&[([0.0, 100.0], -240.0), ([100.0, 512.0], 0.0)], None);
+    begin_at(&mut map, b"400 0 32");
+    put_key(&mut map, b"400 -60 25");
+    let button = ([440.0, 110.0, 0.0], [480.0, 127.0, 60.0]);
+    put(&mut map, b"func_pressed", button.0, button.1);
+    let hatch = ([0.0, -127.0, -16.0], [100.0, 127.0, 0.0]);
+    put(&mut map, b"func_door", hatch.0, hatch.1);
+    let robber = ([120.0, -127.0, 0.0], [160.0, 127.0, 100.0]);
+    put(&mut map, b"trigger_robber", robber.0, robber.1);
+    let exit = ([1.0, -120.0, -238.0], [99.0, 120.0, -150.0]);
+    put(&mut map, b"trigger_changelevel", exit.0, exit.1);
+    let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+    assert_eq!(found.ending, Ending::Left, "{found:?}");
+    assert_eq!(found.traps.len(), 1, "it dies once: {found:?}");
+    assert!(found.seconds < 12.0, "{found:?}");
 }

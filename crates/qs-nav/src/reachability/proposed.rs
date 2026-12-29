@@ -4,7 +4,7 @@
 //!
 //! Implements NAV-2.5.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::areas::PlaceId;
 use crate::reachability::{Reachability, TravelType};
@@ -68,6 +68,15 @@ impl Proposed {
         kept.push(proposed);
         kept.sort_by(|a, b| a.across().total_cmp(&b.across()));
         kept.truncate(MAX_PER_HEADING);
+    }
+
+    /// The pairs of places that a walk leads from the first of to the second of.
+    pub(crate) fn places_joined_by_walks(&self) -> BTreeSet<(PlaceId, PlaceId)> {
+        let kinds = self.0.keys();
+        kinds
+            .filter(|(_, _, travel_type, _)| *travel_type == TravelType::Walk)
+            .map(|&(from, to, ..)| (from, to))
+            .collect()
     }
 
     pub(crate) fn into_reachabilities(self) -> Vec<Reachability> {

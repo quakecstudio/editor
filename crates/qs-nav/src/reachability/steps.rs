@@ -20,7 +20,7 @@ const LANDING_MARGIN: f64 = 8.0;
 /// How far down the floor beside an edge is looked for.
 const FLOOR_SEARCH_DEPTH: f32 = 60.0;
 /// The furthest that a player may fall: the height of a map.
-const MAX_FALL: f32 = 8192.0;
+pub(crate) const MAX_FALL: f32 = 8192.0;
 /// How far over a swimming player the top of an entity may be for the player to climb out on to it.
 /// The rim of a pool may be as far over a player at the surface (NAV-2.6).
 const MAX_CLIMB_OUT: f32 = 64.0;
