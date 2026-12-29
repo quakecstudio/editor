@@ -96,7 +96,9 @@ impl AboutWindow {
         if self.shown == About::Hidden {
             return;
         }
-        let icon = self.icon(ctx).map(|icon| (icon.id(), icon.size_vec2()));
+        let icon = self
+            .icon(ctx)
+            .map(|icon| (icon.id(), icon.resolution_vec2()));
         let mut close = ctx.input(|input| input.key_pressed(egui::Key::Escape));
         egui::Window::new(Text::AboutTitle.get())
             .collapsible(false)

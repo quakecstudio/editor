@@ -188,9 +188,10 @@ semantics require exact IEEE comparison. There the lint is expected per site wit
   (`version = "=x.y.z"`) and `default-features = false`.
 - Crates use `dep = { workspace = true, features = [...] }` and enable only the features they need.
 - Add dependencies sparingly. Preferences, from vouch where they apply:
-  `rustls` over OpenSSL, `jiff` over `chrono`, `clap` for CLIs, `thiserror` for library
-  errors, `anyhow` only in binaries, `tracing` for diagnostics, `secrecy` and `zeroize`
-  for model-provider API keys, the `keyring` crates for OS keychains.
+  `rustls` over OpenSSL, `aws-lc-rs` over `ring` and OpenSSL for cryptography, with the crate's
+  feature for it turned on where it has one, `jiff` over `chrono`, `clap` for CLIs, `thiserror`
+  for library errors, `anyhow` only in binaries, `tracing` for diagnostics, `secrecy` and
+  `zeroize` for model-provider API keys, the `keyring` crates for OS keychains.
 
 `.cargo/config.toml` sets `registry.global-min-publish-age = "7 days"` (Cargo 1.100): a version
 of a registry package is resolved only once it has been published for a week, beside

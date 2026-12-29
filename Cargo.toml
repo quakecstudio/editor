@@ -139,40 +139,40 @@ module_name_repetitions = "allow"
 similar_names = "allow"
 
 [workspace.dependencies]
-cc = { version = "=1.11.3", default-features = false }
+cc = { version = "=1.16.0", default-features = false }
 # The preview host's sound output: one cross-platform audio device API (Core Audio, WASAPI,
 # ALSA); the mixer itself is the qs-sound port.
 cpal = { version = "=0.18.2", default-features = false }
-clap = { version = "=4.6.8", default-features = false }
+clap = { version = "=4.6.10", default-features = false }
 criterion = { version = "=0.8.2", default-features = false }
 # The heap counted by qs-bench's memory benchmarks (TEST-13); no shipped program links it.
 peak_alloc = { version = "=0.3.0", default-features = false }
-eframe = { version = "=0.37.0", default-features = false }
+eframe = { version = "=0.38.1", default-features = false }
 # The Markdown an agent's reply is written in, read as CommonMark for the agent panel (L-43):
 # the parser alone, with no HTML output and no command-line program.
 pulldown-cmark = { version = "=0.13.6", default-features = false }
-egui = { version = "=0.37.0", default-features = false }
-egui-wgpu = { version = "=0.37.0", default-features = false }
-egui_kittest = { version = "=0.37.0", default-features = false }
-epaint = { version = "=0.37.0", default-features = false }
+egui = { version = "=0.38.1", default-features = false }
+egui-wgpu = { version = "=0.38.1", default-features = false }
+egui_kittest = { version = "=0.38.1", default-features = false }
+epaint = { version = "=0.38.1", default-features = false }
 image = { version = "=0.25.10", default-features = false }
 # JSON Schema 2020-12 validation of the bridge protocol schemas in qs-tests (P3-01, #89).
 # The bridge's transport (BRIDGE-1.1): a Unix domain socket or a Windows named pipe behind one
 # safe API; the workspace denies the unsafe code a named pipe needs through the system API.
-interprocess = { version = "=2.4.8", default-features = false }
+interprocess = { version = "=2.4.11", default-features = false }
 # The local date QuakeWorld's remote screenshot is stamped with, `ctime` (QW-18.4, QW-18.7):
 # the time zone the system is set to, read the way each system keeps it.
-jiff = { version = "=1.0.3", default-features = false }
-jsonschema = { version = "=0.61.2", default-features = false }
+jiff = { version = "=1.1.1", default-features = false }
+jsonschema = { version = "=0.68.0", default-features = false }
 junction = { version = "=2.1.0", default-features = false }
 # qs-models: API keys in the OS keychain (AGT-6): macOS Keychain, Windows Credential Manager
 # and the Secret Service over zbus, pure Rust. MIT OR Apache-2.0.
 keyring = { version = "=4.2.0", default-features = false }
 # The global allocator of quakec-ide and quakec-lsp (P4-18), which ship as static musl
 # binaries on Linux, where musl's own allocator is slow under heavy allocation.
-mimalloc = { version = "=0.1.52", default-features = false }
+mimalloc = { version = "=3.7.3", default-features = false }
 miniz_oxide = { version = "=0.9.1", default-features = false }
-muda = { version = "=0.21.2", default-features = false }
+muda = { version = "=0.22.3", default-features = false }
 # The desktop app on macOS receives the files Finder opens with it (open_documents.rs), which
 # winit 0.30 does not pass on: objc2 adds the app delegate method winit's delegate lacks. All
 # three are already in the tree through eframe, winit and muda.
@@ -261,7 +261,7 @@ quakec-studio = { path = "apps/desktop" }
 quakec-lsp = { path = "apps/lsp" }
 # qs-mcp: the Model Context Protocol, both eras (2026-07-28 and the initialize-based ones),
 # maintained by the protocol's own project. Apache-2.0.
-rmcp = { version = "=3.11.0", default-features = false }
+rmcp = { version = "=3.17.1", default-features = false }
 schemars = { version = "=1.2.3", default-features = false }
 serde = { version = "=1.0.230", default-features = false }
 serde_json = { version = "=1.0.157", default-features = false }
@@ -271,7 +271,7 @@ serde_json = { version = "=1.0.157", default-features = false }
 self_cell = { version = "=1.3.0", default-features = false }
 # qs-templates: the starters' files are checked against their pinned SHA-256. MIT OR
 # Apache-2.0, already in the tree under rustls.
-sha2 = { version = "=0.11.1", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
 # qs-checkpoint: git object ids. BSD-3-Clause, no dependencies.
 sha1_smol = { version = "=1.0.1", default-features = false }
 # Hexen II's MIDI music, `midi/<name>.mid` (L-125): a SoundFont synthesizer that reads
@@ -281,17 +281,17 @@ rustysynth = { version = "=1.3.8", default-features = false }
 # Chosen over `lewton`, whose decoder the qs-ogg fuzz target made allocate 32 GB from a
 # crafted header.
 symphonia = { version = "=0.6.1", default-features = false }
-syn = { version = "=3.0.10", default-features = false }
-skrifa = { version = "=0.44.0", default-features = false }
+syn = { version = "=3.0.12", default-features = false }
+skrifa = { version = "=0.50.0", default-features = false }
 # qs-mcp: the async runtime rmcp's server runs on. MIT.
-tokio = { version = "=1.54.1", default-features = false }
-toml = { version = "=1.1.6", default-features = false }
-toml_edit = { version = "=0.25.17", default-features = false }
-tracing = { version = "=0.1.44", default-features = false }
-tracing-subscriber = { version = "=0.3.23", default-features = false }
+tokio = { version = "=1.55.1", default-features = false }
+toml = { version = "=1.2.3", default-features = false }
+toml_edit = { version = "=0.25.22", default-features = false }
+tracing = { version = "=0.1.45", default-features = false }
+tracing-subscriber = { version = "=0.3.24", default-features = false }
 # qs-models: the model providers' HTTP, blocking, over rustls with the webpki roots. MIT OR
 # Apache-2.0.
-ureq = { version = "=3.5.2", default-features = false }
+ureq = { version = "=3.6.1", default-features = false }
 
 [profile.release]
 strip = true
