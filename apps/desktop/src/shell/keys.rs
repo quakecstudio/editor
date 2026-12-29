@@ -39,8 +39,7 @@ impl Shell {
         if self.palette.is_open() || self.finder.is_open() {
             return;
         }
-        // The editor, with its own undo history, takes its keys itself.
-        // The editor takes its keys itself, and so does a field being typed in: there Cmd+Z
+        // The editor, with its own undo history, takes its keys itself, and so does a field being typed in: there Cmd+Z
         // takes back the typing, not the project's last edit.
         let editing =
             ui.memory(|m| m.has_focus(Id::unique(EDITOR_AREA))) || ui.ctx().text_edit_focused();

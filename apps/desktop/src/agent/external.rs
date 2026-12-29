@@ -5,6 +5,10 @@
 //! shows what it says and does. The IDE's own tools reach it over MCP, and its file reads and
 //! writes come through the IDE: a read gets the editor's text, unsaved changes included, and a
 //! write is staged as hunks to accept or reject, as the built-in agent's are (AGT-3).
+//!
+//! An agent need not use the IDE's file methods. Claude Code's adapter (0.109.0) reads and writes
+//! the disk itself. So every external thread records a checkpoint before its agent starts, and
+//! Restore checkpoint puts the project back.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};

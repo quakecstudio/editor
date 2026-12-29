@@ -4,6 +4,9 @@
 //! (Properties, agent) and bottom (Problems, Console, Debugger) panels, and the status bar,
 //! laid out as the approved play-loop mockup (`docs/design/mockups/01-play-loop.png`).
 //!
+//! [`Shell::ui`] is one frame, as a list of steps, and each part of the window has a file under
+//! `shell/`.
+//!
 //! The left panel lists the open project's files and symbols and the bottom panel its problems
 //! (`qs-workbench`, [`crate::project`]); choosing one opens its file in the editor at that place.
 //! Showing, hiding and resizing a panel and opening a project or a file run a
