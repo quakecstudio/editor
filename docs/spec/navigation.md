@@ -219,6 +219,15 @@ first.
   there at full speed went over the side. In the trial it came down on the walkway's rim and got back on.
   In the game, two hundredths of a second later, it fell into the lava.
 
+- **NAV-3.16** A player that is about to leap does not when all of these hold:
+  - At the speed that it has it would come down more than 32 units short of the move's end.
+  - It would come down there in lava, or on no floor that it can fall to (NAV-2.7).
+  - It can still stop before it slides into lava.
+
+  It stops, goes back to the start of the leap and runs again. In id's `e3m7` a foe stood on the start
+  of a leap. The player leapt from beside the foe at 173 units a second, which is half its speed, and fell
+  into the lava.
+
 ## NAV-4 The way from one floor to another
 
 **Source:** this design, after `code/botlib/be_ai_move.c` (`BotMoveToGoal`, `BotAddToAvoidReach`).
@@ -454,6 +463,13 @@ first.
   that is still in the way. So a player that has nearly run through does not turn back. Behind a gate of
   id's `e2m7` a block with a `dmg` of 1000 goes up and down without a stop, 224 units in 0.9 seconds.
 
+  A place that the thing stands before is not out of its way: the player would run into the thing to get
+  there. The crusher of id's `e1m6` is a `func_train` that fills a corridor and goes from one end to the
+  other. The nearest place out of its way may be the end that it comes from.
+
+  A player that has been within 32 units of one spot for 30 seconds in such a way cannot get out of it. It
+  goes on as if the thing were not there, until it has no way on (NAV-6.7).
+
   A thing that rises lifts the player, and is not kept away from by this rule. The bridge of id's `e2m2`
   sinks at 10 units a second on a player that swims under it, and takes 9 seconds to come down.
 - **NAV-4.20** A dead end is a place that only lava leads on from, with no way back that the player knows
@@ -627,7 +643,7 @@ What each statement is about:
 | What it goes to next, and in which order | NAV-6.2, NAV-6.6, NAV-6.14, NAV-6.15, NAV-6.21, NAV-6.22, NAV-6.26, NAV-6.29, NAV-6.31, NAV-6.33, NAV-6.35 |
 | The things that it uses, and how | NAV-6.3, NAV-6.4, NAV-6.20, NAV-6.27, NAV-6.28, NAV-6.30 |
 | What sends it elsewhere | NAV-6.10, NAV-6.16 |
-| What moved what | NAV-6.13, NAV-6.17 |
+| What moved what | NAV-6.13, NAV-6.17, NAV-6.36 |
 | When it tries again, waits or gives up | NAV-6.5, NAV-6.7, NAV-6.18, NAV-6.25, NAV-6.32 |
 
 ### Behaviour
@@ -931,6 +947,14 @@ What each statement is about:
   places that it could still go to when it had no way on (NAV-6.12). A move into one of them from outside
   costs 60 seconds more. A key that lies there does not come before all else (NAV-6.14). None of this
   holds for the player's goal, nor for anything else that comes first.
+- **NAV-6.36** When a player dies in single player, the level begins again (PHYS-10.6), and all that the
+  player did in it is undone. The player then uses again each thing that it pushed or shot and that moved
+  another thing (NAV-6.13), as if it had not used it. It leaves alone a thing that it can use only from
+  places that it was trapped in (NAV-6.35). In a game that goes on after a death, as in coop, it does
+  not do this.
+
+  In id's `e3m7` a target that is shot opens a hatch over a shaft. A shut hatch is a floor to walk on, so
+  it never stops the player, and NAV-6.13 has the player shoot the target again only for what stops it.
 
 ## Constants
 
@@ -1029,6 +1053,7 @@ of these:
 | `player::MAX_FALL_TIME` | `3.0` | worked out from: under id's gravity, 800, a fall comes to the game's highest speed, 2000, in 2.5 seconds | How long a player is in the air before something holds it up there, and how long it then steers one way, in seconds (NAV-4.11) |
 | `player::AIR_STEER_TIME` | `4.0` | chosen | as the one above |
 | `player::AIR_STEER_TURN` | `135.0` | chosen | How far round the next way is, in degrees: the eight of the compass in turn, each far from the last |
+| `travel::SHORT_LEAP_DISTANCE` | `32.0` | the game | A player's width. A leap that comes down further than this before its end is too slow (NAV-3.16) |
 | `travel::RUN_UP_DISTANCE` | `24.0` | chosen | How far a player at rest runs until it is about as fast as it goes, under id's `sv_accelerate` of 10 (NAV-3.7) |
 | `travel::DEEP_EDGE` | `36.0` | chosen | How deep the floor drops at an edge that a player does not slide over: two steps (NAV-3.7, NAV-4.26) |
 | `travel::START_AREA` | `32.0` | worked out from: a player's width, 32 | How near the start of its move a player makes the move from where it is, when something keeps it from the start: a player's width |

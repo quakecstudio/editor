@@ -215,6 +215,18 @@ impl Activations {
         self.origins.clear();
     }
 
+    /// The entities that the player pushed or shot, and that moved another entity.
+    pub(crate) fn openers(&self) -> BTreeSet<EdictNumber> {
+        let by_moved = self.activators.iter();
+        by_moved
+            .flat_map(|(moved, by)| by.0.values().map(move |by| (moved, by.last_use)))
+            .filter(|(moved, used)| {
+                used.entity != **moved && matches!(used.action, Action::Push | Action::Shoot)
+            })
+            .map(|(_, used)| used.entity)
+            .collect()
+    }
+
     /// Where the player goes to set off again something that is back in its way.
     pub(crate) const fn return_point(&self) -> Option<(PlaceId, Vec3)> {
         self.return_to

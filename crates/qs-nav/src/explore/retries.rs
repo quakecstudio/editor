@@ -181,6 +181,12 @@ impl Retries {
             now - since > CONFINED_TIMEOUT && points.iter().all(is_by)
         })
     }
+
+    /// Whether the player has been in one spot for long (NAV-4.19).
+    pub(crate) fn is_stationary(&self, now: f64) -> bool {
+        self.stationary_since
+            .is_some_and(|(_, since)| now - since > CONFINED_TIMEOUT)
+    }
 }
 
 #[cfg(test)]

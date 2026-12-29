@@ -8,7 +8,7 @@
 #[cfg(test)]
 mod tests;
 
-use qs_sim::{ClientId, STEP_HEIGHT, UserCmd};
+use qs_sim::{ClientId, JUMP_SPEED, STEP_HEIGHT, UserCmd};
 use qs_units::Vec3;
 
 use crate::areas::PlaceId;
@@ -17,6 +17,7 @@ use crate::motion::prediction::{MovePrediction, PredictionResult};
 use crate::motion::sidestep::Sidestep;
 use crate::moving::scene::Scene;
 use crate::reachability::leaps::MIN_LEAP_DROP;
+use crate::reachability::steps::MAX_FALL;
 use crate::reachability::{Landing, Reachability, TravelType};
 
 /// The speed that a player asks for, which is more than any game lets it run at.
@@ -53,6 +54,9 @@ const START_AREA: f32 = 32.0;
 
 /// A player at rest is at about full speed after this distance, under id's `sv_accelerate`.
 const RUN_UP_DISTANCE: f32 = 24.0;
+
+/// A leap that would come down further than this before its end is too slow: a player's width.
+const SHORT_LEAP_DISTANCE: f32 = 32.0;
 
 /// A player does not slide over an edge where the floor drops by more than this: two steps.
 pub(crate) const DEEP_EDGE: f32 = 2.0 * STEP_HEIGHT;
@@ -248,6 +252,10 @@ impl TravelState {
             })
             .unwrap_or_else(|| {
                 let footing = self.footing(scene, me);
+                if self.should_jump(me, footing) && self.falls_short(scene, me) {
+                    self.stage = Stage::GoingToStart;
+                    return me.brake_command(scene.areas);
+                }
                 self.steer(me, footing)
             })
     }
@@ -442,6 +450,27 @@ impl TravelState {
                 !self.has_left_ground && (is_at_takeoff || footing == Footing::DepartureEdge)
             }
         }
+    }
+
+    /// Whether a leap from here and now would come down over lava, short of its end, and the player
+    /// can still stop before the edge (NAV-3.16).
+    fn falls_short(&self, scene: &Scene<'_>, me: &Player) -> bool {
+        if self.reachability.travel_type != TravelType::Leap
+            || self.jump_held
+            || me.platform.is_some()
+        {
+            return false;
+        }
+        let end = self.reachability.end;
+        let jumper = Player {
+            velocity: me.velocity.with_z(JUMP_SPEED),
+            ..*me
+        };
+        let flight = me.velocity.with_z(0.0) * jumper.fall_time_to(end.z());
+        let (way, distance) = (end - me.position).with_z(0.0).normalize();
+        distance - flight.dot(way) > SHORT_LEAP_DISTANCE
+            && scene.is_over_a_drop(me.position, me.position + flight, MAX_FALL)
+            && !me.slides_into_lava(scene)
     }
 
     /// The speed up that the player asks for. In a liquid it swims to the height of the move's end.

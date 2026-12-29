@@ -121,6 +121,23 @@ impl KnownEntities {
         }
     }
 
+    /// Has the player use each of `openers` once more. It leaves those alone that it can use only
+    /// from places it was `trapped_in`.
+    pub(crate) fn use_again(
+        &mut self,
+        openers: &BTreeSet<EdictNumber>,
+        trapped_in: &BTreeSet<PlaceId>,
+    ) {
+        for (edict, entity) in &mut self.by_edict {
+            let mut points = entity.touch_points.keys();
+            let is_in_trap =
+                !entity.touch_points.is_empty() && points.all(|place| trapped_in.contains(place));
+            if openers.contains(edict) && !is_in_trap {
+                entity.use_state = UseState::Untried;
+            }
+        }
+    }
+
     /// Notes that the player has died and has lost its items, so it wants them again where they
     /// still are. It leaves those alone that it can take only from places it was `trapped_in`,
     /// except for keys (NAV-6.12).
@@ -331,6 +348,28 @@ mod tests {
     use qs_units::Bounds;
 
     use super::*;
+
+    // spec NAV-6.36: a player whose level has begun again uses again what moved something, but not
+    // from where it was trapped alone
+    #[test]
+    fn a_player_uses_its_buttons_again_when_the_level_begins_again() {
+        let [pit, hall] = [0, 1].map(|n| PlaceId::numbered(n).unwrap());
+        let edict = EdictNumber::new(7);
+        let is_wanted_again = |from: &[PlaceId], openers: BTreeSet<EdictNumber>| {
+            let mut button = KnownEntity::new(Action::Shoot, Bounds::at(Vec3::ZERO));
+            (button.use_state, button.has_worked) = (UseState::Tried, true);
+            button.touch_points = from.iter().map(|&place| (place, Vec3::ZERO)).collect();
+            let mut known_entities = KnownEntities::seen([(edict, button)]);
+            known_entities.use_again(&openers, &BTreeSet::from([pit]));
+            known_entities.by_edict[&edict].use_state == UseState::Untried
+        };
+        let button = BTreeSet::from([edict]);
+        assert!(is_wanted_again(&[hall], button.clone()));
+        assert!(is_wanted_again(&[pit, hall], button.clone()));
+        assert!(is_wanted_again(&[], button.clone()), "it was shot away");
+        assert!(!is_wanted_again(&[pit], button));
+        assert!(!is_wanted_again(&[hall], BTreeSet::new()));
+    }
 
     // spec NAV-6.12: a player that has died goes for its items again, but not for one where it was
     // trapped unless that gave it a key

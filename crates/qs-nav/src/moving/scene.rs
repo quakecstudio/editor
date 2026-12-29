@@ -9,7 +9,7 @@ use qs_sim::{Body, EdictNumber, STEP_HEIGHT, World};
 use qs_units::{Bounds, DVec3, Vec3};
 
 use crate::areas::water::Harm;
-use crate::areas::{Areas, BrushModel, EDGE_TOLERANCE, Location, PlaceId};
+use crate::areas::{Areas, BrushModel, EDGE_TOLERANCE, Location, PlaceId, goes_through};
 use crate::moving::edicts::Edicts;
 use crate::moving::ground::{Ground, TOUCH_ABOVE};
 use crate::moving::rests::{MovingEntities, Rest, RestHistory};
@@ -159,6 +159,17 @@ impl<'a> Scene<'a> {
                     .place_at(at)
                     .and_then(|place| self.entities.entity_of(place))
                     != Some(crusher.entity)
+        })
+    }
+
+    /// Whether an entity that moves now, and would kill a player with `vitals`, stands between `from`
+    /// and `at` (NAV-4.19).
+    pub(crate) fn is_behind_crusher(&self, from: Vec3, at: Vec3, vitals: Vitals) -> bool {
+        let crushers = self.entities.crushers.iter();
+        let mut deadly = crushers.filter(|crusher| crusher.kills(vitals));
+        deadly.any(|crusher| {
+            self.bounds_of(crusher.entity)
+                .is_some_and(|bounds| goes_through(from, at, bounds))
         })
     }
 

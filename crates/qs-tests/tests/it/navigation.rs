@@ -1561,6 +1561,8 @@ struct SaggingBlock {
     way: &'static [u8],
     /// When it sets off, in seconds.
     starts_at: &'static [u8],
+    /// How long it moves, in seconds.
+    lasts: &'static [u8],
     goal: Goal,
 }
 
@@ -1574,14 +1576,14 @@ impl Default for SaggingBlock {
             bottom: 90.0,
             way: b"0 0 -2",
             starts_at: b"0.6",
+            lasts: b"40",
             goal: Goal::Place(Vec3::new(400.0, 0.0, 40.0)),
         }
     }
 }
 
 impl SaggingBlock {
-    /// How far east the player, which starts at -400, is in each frame of its first 40 seconds. The
-    /// block goes to 150, and takes 40 seconds to come down. The way out is at 480.
+    /// How far east the player, which starts at -400, is in each frame of its first 40 seconds. The way out is at 480.
     fn path(self) -> Vec<f32> {
         let progs_bytes = progs_of(GAME);
         let progs = Progs::read(&progs_bytes).unwrap();
@@ -1599,7 +1601,7 @@ impl SaggingBlock {
             (b"wait", self.wait),
             (b"rises", self.way),
             (b"starts_at", self.starts_at),
-            (b"rises_for", b"40"),
+            (b"rises_for", self.lasts),
         ] {
             block.set(name, value).unwrap();
         }
@@ -1690,6 +1692,23 @@ fn a_player_runs_on_out_from_under_a_block_that_comes_down() {
     let path = block.path();
     let is_past = path.iter().take(100).any(|&east| east > -34.0);
     assert!(is_past, "{path:?}");
+}
+
+// spec NAV-4.19: a player that a wall comes at does not run into the wall, though the only place out of
+// its way is behind it
+#[test]
+fn a_player_does_not_run_into_a_wall_that_comes_at_it() {
+    let wall = SaggingBlock {
+        west: -250.0,
+        east: -242.0,
+        bottom: 1.0,
+        way: b"-60 0 0",
+        starts_at: b"1.5",
+        lasts: b"5",
+        ..SaggingBlock::default()
+    };
+    let path = wall.path();
+    assert!(path.iter().all(|&east| east < -350.0), "{path:?}");
 }
 
 // spec NAV-6.25: a player that looks for the way out, and has tried all there is, waits while a step to
@@ -4403,6 +4422,51 @@ fn a_player_that_stops_brakes_and_does_not_stop_in_lava() {
             assert_eq!(command.angles[1], -90.0);
             assert!(command.forward > 100.0, "{command:?}");
         }
+    }
+}
+
+// spec NAV-3.16: a player at the edge of a pool of lava does not leap over it when it is too slow to
+// come over. It leaps at full speed, over water, and where the far side is near
+#[test]
+fn a_player_does_not_leap_over_lava_too_slowly() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    for (liquid, speed, end, leaps) in [
+        ("*lava1", 320.0, 200.0, true),
+        ("*lava1", 100.0, 200.0, false),
+        ("*water1", 100.0, 200.0, true),
+        ("*lava1", 100.0, 80.0, true),
+    ] {
+        let mut map = room_map(&[], None);
+        let pool = cuboid([0.0, -128.0, -256.0], [512.0, 128.0, -16.0], liquid);
+        map.entities[0].items.push(Item::Brush(pool));
+        let (mut world, nav, moves) = played(&progs, &compiled(&map));
+        for (field, value) in [
+            ("origin", [10.0, 0.0, 24.0]),
+            ("velocity", [speed, 0.0, 0.0]),
+        ] {
+            let value = QcValue::Vector(value);
+            world
+                .set_field_value(&progs, id.edict(), field, &value)
+                .unwrap();
+        }
+        let leap = Reachability {
+            travel_type: TravelType::Leap,
+            start: Vec3::new(-30.0, 0.0, 24.0),
+            end: Vec3::new(end, 0.0, 24.0),
+            takeoff: 40.0,
+            ..moves[0]
+        };
+        let things = MovingEntities::default();
+        let scene = scene(&nav.areas, &things, &world, &progs);
+        let me = Player::of(&world, &progs, id).unwrap();
+        let command = TravelState::new(leap).command(&scene, &me);
+        assert_eq!(
+            command.buttons != 0,
+            leaps,
+            "{liquid} {speed} {end} {command:?}"
+        );
     }
 }
 

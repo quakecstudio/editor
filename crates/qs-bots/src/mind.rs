@@ -152,6 +152,9 @@ impl Mind {
         self.hunt.restart_level();
         self.fight.forget_stays();
         self.note_death();
+        if let Some(navigator) = &mut self.navigator {
+            navigator.note_restart();
+        }
     }
 
     /// The bot's move in this frame (BOT-3 to BOT-7). With no `level` to walk about in, it stands

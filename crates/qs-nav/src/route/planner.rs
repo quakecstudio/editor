@@ -295,6 +295,13 @@ impl Planner {
             .is_some_and(|vitals| scene.is_about_to_be_crushed(at, vitals))
     }
 
+    /// Whether an entity that moves now, and would kill the player, stands between `from` and `at`
+    /// (NAV-4.19).
+    pub(crate) fn is_behind_crusher(&self, scene: &Scene<'_>, from: Vec3, at: Vec3) -> bool {
+        self.vitals
+            .is_some_and(|vitals| scene.is_behind_crusher(from, at, vitals))
+    }
+
     /// Whether the move `reach` ends in the way of a moving entity that would kill the player, and
     /// does not begin there (NAV-4.16).
     fn goes_into_a_deadly_path(&self, scene: &Scene<'_>, reach: &Reachability) -> bool {

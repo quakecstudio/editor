@@ -11,6 +11,26 @@
 
 pub(crate) mod floor;
 pub(crate) mod landings;
+/// Whether the straight line from `from` to `to` goes through `bounds`.
+pub(crate) fn goes_through(from: Vec3, to: Vec3, bounds: Bounds) -> bool {
+    let low = (bounds.mins() - from).get();
+    let high = (bounds.maxs() - from).get();
+    let way = (to - from).get();
+    // The part of the way, from 0 to 1, that is between the sides of `bounds`.
+    let mut part = [0.0_f32, 1.0];
+    for ((low, high), way) in low.into_iter().zip(high).zip(way) {
+        if way.abs() < f32::EPSILON {
+            if low >= 0.0 || high <= 0.0 {
+                return false;
+            }
+            continue;
+        }
+        let [one, other] = [low / way, high / way];
+        part = [part[0].max(one.min(other)), part[1].min(one.max(other))];
+    }
+    part[0] < part[1]
+}
+
 #[cfg(test)]
 pub(crate) mod tests;
 pub(crate) mod water;

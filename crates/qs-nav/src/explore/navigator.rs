@@ -86,6 +86,12 @@ impl Navigator {
         self.memory.note_death(&mut self.journey.planner);
     }
 
+    /// Notes that the level has begun again after the player died, with each entity where it was at
+    /// first. The player uses again what moved something (NAV-6.36).
+    pub fn note_restart(&mut self) {
+        self.memory.note_restart();
+    }
+
     /// Has the player stop where it stands, so that it can fight there. It drops the move that it was
     /// making, which has not failed. Gives the command that brakes, or `None` when the player cannot
     /// stop (NAV-4.15, NAV-4.26).
@@ -413,16 +419,21 @@ impl Navigator {
     }
 
     /// The command of a player that an entity which moves now is about to crush (NAV-4.19). The
-    /// player leaves off what it does.
+    /// player leaves off what it does. One that the entity has held in one spot for long cannot get
+    /// out.
     fn get_out_from_under(&mut self, frame: &Frame<'_>) -> Option<UserCmd> {
-        let is_clear =
-            |planner: &Planner, scene: &Scene<'_>, at| !planner.is_about_to_be_crushed(scene, at);
+        let me = frame.me;
+        let is_clear = |planner: &Planner, scene: &Scene<'_>, at| {
+            !planner.is_about_to_be_crushed(scene, at)
+                && !planner.is_behind_crusher(scene, me.position, at)
+        };
         let scene = frame.level.scene(self.journey.entities());
-        if is_clear(&self.journey.planner, &scene, frame.me.position) {
+        if is_clear(&self.journey.planner, &scene, me.position)
+            || self.memory.retries.is_stationary(frame.level.world.time())
+        {
             return None;
         }
         // Turning round takes time too. So a player that is near the far side goes on.
-        let me = frame.me;
         let run_on = me.velocity.with_z(0.0) * LEAVE_DELAY;
         let from = points_along(run_on)
             .map(|gone| me.position + gone)

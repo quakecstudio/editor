@@ -45,6 +45,12 @@ impl Memory {
         self.activations.note_death();
     }
 
+    /// Notes that the level has begun again, which has undone what the player did in it (NAV-6.36).
+    pub(crate) fn note_restart(&mut self) {
+        self.entities
+            .use_again(&self.activations.openers(), &self.trapped_in);
+    }
+
     /// Notes that the player has given up, and could still get to `places`.
     pub(crate) fn note_trapped_in(&mut self, places: impl IntoIterator<Item = PlaceId>) {
         self.trapped_in.extend(places);
