@@ -39,9 +39,15 @@ case is a `Divergence`, and the spec says why.
 | Place | What is there |
 | --- | --- |
 | `machine.rs` | `Machine` |
-| `exec.rs` | The loop, calls and returns, and the two traits |
-| `ops.rs` | What each instruction does |
+| `exec.rs` | Starting a run, and the loop that carries out one instruction after another |
+| `exec/frame.rs` | Going into a function and coming back from it |
+| `exec/host.rs` | The two traits, `Builtins` and `Observer` |
+| `exec/context.rs` | `Context` |
+| `exec/fault.rs` | Making a `RunError` that says where the program was |
+| `ops.rs` | Which function carries out each instruction |
+| `ops/` | Those functions: `arithmetic`, `compare`, `logic`, `memory` and `flow`. `operand` reads and writes the numbers they work on |
 | `hexen2.rs` | What Hexen II's VM does differently |
+| `hexen2/instruction.rs` | Turning an instruction's number into the instruction, for either VM |
 | `convert.rs` | Turning a float into a whole number as id's build does. Other crates use it too |
 | `error.rs` | `RunError`, and the stack trace |
 | `trace.rs` | An observer that records a run as a [`qc-trace`](../qc-trace/README.md) |

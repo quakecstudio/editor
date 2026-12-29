@@ -14,11 +14,15 @@ string or an entity.
 - **Ported from:** id's `pr_comp.h`, `pr_edict.c` and `progs.h`, at the commit in
   [`porting.md`](../../docs/porting.md).
 
-Everything is in `src/lib.rs`:
+## Where things are
 
-- the types, and how many slots each one takes;
-- a slot, and a typed value, with the conversions between them;
-- the slots that every program keeps for a call's parameters and its return value.
+| Place | What is there |
+| --- | --- |
+| `etype.rs` | The types, and how many slots each one takes |
+| `slot.rs` | A slot, and reading it as a float or a whole number |
+| `reference.rs` | What a slot holds that names a string, an entity, a field, a function or a place in memory |
+| `value.rs` | A value with its type, read from slots and written to them |
+| `lib.rs` | The slots that every program keeps for a call's parameters and its return value |
 
 ## Tests
 
