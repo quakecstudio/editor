@@ -121,9 +121,8 @@ impl<'a> Scene<'a> {
     /// Whether a moving entity that passes through a player at `at` would kill one with `vitals`
     /// (NAV-4.16). id's doors hurt what is in their way by their `dmg`.
     pub(crate) fn is_in_deadly_path(&self, at: Vec3, vitals: Vitals) -> bool {
-        self.is_in_path_of(at, |entity| {
-            let damage = self.edicts().float(entity, "dmg");
-            damage.is_some_and(|damage| damage > 0.0 && vitals.are_ended_by(damage))
+        self.is_in_path_of(at, |rest| {
+            rest.damage > 0.0 && vitals.are_ended_by(rest.damage)
         })
     }
 
@@ -141,10 +140,10 @@ impl<'a> Scene<'a> {
     }
 
     /// Whether a moving entity for which `counts` is true passes through a player at `at`.
-    fn is_in_path_of(&self, at: Vec3, counts: impl Fn(EdictNumber) -> bool) -> bool {
+    fn is_in_path_of(&self, at: Vec3, counts: impl Fn(&Rest) -> bool) -> bool {
         let mut rests = self.entities.rests.iter();
-        let counted = rests.clone().filter(|rest| counts(rest.entity));
-        if !rests.any(|rest| counts(rest.entity)) {
+        let counted = rests.clone().filter(|rest| counts(rest));
+        if !rests.any(&counts) {
             return false;
         }
         let under = self

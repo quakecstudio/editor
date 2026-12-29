@@ -50,6 +50,8 @@ pub(crate) struct Rest {
     water_points: Vec<(PlaceId, Vec3)>,
     bounds: DBounds,
     pub(crate) history: RestHistory,
+    /// The entity's `dmg`, by which it hurts what is in its way.
+    pub(crate) damage: f32,
     /// Whether the entity was there, and did not move, when the player last looked.
     was_occupied: bool,
 }
@@ -262,7 +264,10 @@ impl MovingEntities {
             if new.is_some() || is_known || self.rest_count(edict) >= MAX_RESTS || is_moving {
                 continue;
             }
-            let rest = self.new_rest(areas, shape, edict, model, entity.origin);
+            let rest = Rest {
+                damage: edicts.float(edict, "dmg").unwrap_or(0.0),
+                ..self.new_rest(areas, shape, edict, model, entity.origin)
+            };
             new = Some(self.rests.len());
             come.push(rest.first_place);
             self.rests.push(rest);
@@ -352,6 +357,7 @@ impl MovingEntities {
             stand_points: stands,
             floor_numbers: numbers,
             water_points: wet,
+            damage: 0.0,
             was_occupied: true,
         }
     }
@@ -380,6 +386,7 @@ mod tests {
             water_points: Vec::new(),
             bounds: DBounds::at(DVec3::ZERO),
             history: RestHistory::Returned,
+            damage: 0.0,
             was_occupied: true,
         }
     }
