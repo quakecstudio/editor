@@ -322,13 +322,17 @@ first.
   thing would kill the player when its `dmg` is as much as the player lives through with the health and
   the armour that it has: `T_Damage` (`combat.qc`) has "`save = ceil(targ.armortype*damage);`", at most
   `armorvalue`, and "`take = ceil(damage-save);`", and `door_blocked` (`doors.qc`) calls it with
-  "`self.dmg`". Two things are allowed:
+  "`self.dmg`". It counts only when it would come to the player before the player is out from under it.
+  The player takes 0.5 seconds to turn round and then goes 200 units a second to the nearest side, and
+  the thing comes at its `speed`. A thing that has no `speed` always counts. One that rises lifts the
+  player, and never does. Two things are allowed:
   - to stand on such a thing, as on top of a crusher that has come down;
   - to go on from such a place, and to go into one when a player would go through lava (NAV-4.7).
 
   The crusher of id's `e4m2` comes down on whoever steps on the plate before it, 0.12 seconds later,
   with a `dmg` of 100. No player gets past under it in that time. It rests for two seconds, and the way
-  is over it then.
+  is over it then. The bridge of id's `e2m2` has a `dmg` of 100 too. It takes 4 seconds to come down on
+  a player that swims under it, and the only way out of the water is there.
 - **NAV-4.17** A player goes into slime only when nothing is left that it can come to dry. It looks for
   these by ways that keep out of slime, in order: its goal, what has priority, what is new, and a place
   that it has seen and not been to (NAV-6.2). Only then does it look for all that NAV-6.2 lists by ways
@@ -828,6 +832,8 @@ of these:
 | `sidestep::SIDE_CLEARANCE` | `8.0` | worked out from: two frames at 320 units a second, rounded down | How much floor there must be to the side, past where the player would come to a stop |
 | `rests::SOLID_BSP` | `4.0` | the game: `server.h` | `SOLID_BSP` |
 | `rests::REST_TOLERANCE` | `1.0` | chosen | How near a rest a thing's origin is for it to be there, in units |
+| `rests::LEAVE_DELAY` | `0.5` | chosen | How long a player takes to turn round and leave when a thing comes at it, in seconds (NAV-4.16) |
+| `rests::LEAVE_SPEED` | `200.0` | worked out from: the speed of a player that swims, 224 | How fast a player gets out of the way, in units a second (NAV-4.16) |
 | `rests::MAX_RESTS` | `8` | chosen | The most rests of one thing that are kept |
 | `rests::LANDING_DISTANCE` | `300.0` | worked out from: a running jump under id's gravity | How far across from a thing the floors lie that moves lead on to it from: a running jump's length |
 | `rides::MAX_EDGE_DISTANCE` | `1500.0` | chosen | How far across from a thing a floor has a corner that may have an edge as near as that |

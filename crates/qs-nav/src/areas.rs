@@ -17,7 +17,7 @@ pub(crate) mod water;
 
 use qs_bsp::{Bsp, ClipNode, Plane};
 use qs_sim::STEP_HEIGHT;
-use qs_units::{Bounds, DVec3, Vec3};
+use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use crate::areas::floor::Floor;
 use crate::areas::landings::Landings;
@@ -96,6 +96,23 @@ pub(crate) struct BrushModel {
     root: i32,
     /// The floors of the model.
     pub(crate) floors: Vec<Floor>,
+}
+
+impl BrushModel {
+    /// How far a player at `point`, from the model's origin, is across from the nearest side of the
+    /// model. 0 when the player is beside it, or when the model has no floor.
+    pub(crate) fn distance_out(&self, point: Vec3) -> f32 {
+        let floors = self.floors.iter();
+        let corners: Vec<DVec3> = floors.flat_map(|floor| floor.corners.clone()).collect();
+        let Some(bounds) = DBounds::around(&corners) else {
+            return 0.0;
+        };
+        let (low, high) = (bounds.mins().to_f32(), bounds.maxs().to_f32());
+        let sides = [Axis::X, Axis::Y]
+            .into_iter()
+            .flat_map(|axis| [point[axis] - low[axis], high[axis] - point[axis]]);
+        sides.fold(f32::INFINITY, f32::min).max(0.0)
+    }
 }
 
 /// Why a level has no areas.

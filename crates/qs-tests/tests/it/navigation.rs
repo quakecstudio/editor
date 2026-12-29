@@ -52,6 +52,7 @@ void() func_wall = { self.solid = 4; self.movetype = 7; setmodel(self, self.mode
 .float rises_for;
 .float starts_at;
 .float dmg;
+.float speed;
 .float armortype;
 .float armorvalue;
 .vector rises;
@@ -1123,6 +1124,10 @@ struct UnderBlock {
     floors: &'static [([f64; 2], f64)],
     /// The block's `dmg`.
     damage: f32,
+    /// The block's `speed`, by which the player judges it. 0 is none.
+    speed: f32,
+    /// How high the block's bottom is at its lower rest.
+    bottom: f64,
     armor_share: f32,
     armor: f32,
     goal: Goal,
@@ -1137,6 +1142,8 @@ impl Default for UnderBlock {
         Self {
             floors: &[([0.0, 512.0], 0.0)],
             damage: 100.0,
+            speed: 0.0,
+            bottom: 17.0,
             armor_share: 0.0,
             armor: 0.0,
             goal: Goal::Place(Vec3::new(400.0, 0.0, 40.0)),
@@ -1159,7 +1166,10 @@ impl UnderBlock {
         let progs = Progs::read(&progs_bytes).unwrap();
         let id = ClientId::FIRST;
         let mut map = room_map(self.floors, None);
-        let (min, max) = ([self.east, -128.0, 17.0], [self.east + 100.0, 128.0, 121.0]);
+        let (min, max) = (
+            [self.east, -128.0, self.bottom],
+            [self.east + 100.0, 128.0, self.bottom + 104.0],
+        );
         put(&mut map, b"func_lift", min, max);
         let block = map.entities.last_mut().unwrap();
         block.set(b"rises", b"0 0 129").unwrap();
@@ -1176,6 +1186,7 @@ impl UnderBlock {
         let block = block.unwrap().number;
         for (edict, field, value) in [
             (block, "dmg", self.damage),
+            (block, "speed", self.speed),
             (id.edict(), "armortype", self.armor_share),
             (id.edict(), "armorvalue", self.armor),
         ] {
@@ -1264,6 +1275,37 @@ fn a_player_keeps_out_from_under_a_block_that_would_kill_it() {
             ..deadly
         };
         assert_eq!(armored.is_gone_under(), expected, "{armored:?}");
+    }
+}
+
+// spec NAV-4.16: a player goes under a block that would kill it when the block is so slow that the
+// player gets out of its way in time, and over one that comes up from below
+#[test]
+fn a_player_goes_under_a_block_that_it_can_get_away_from() {
+    let fast = UnderBlock {
+        speed: 200.0,
+        ..UnderBlock::default()
+    };
+    let slow = UnderBlock {
+        speed: 50.0,
+        ..fast
+    };
+    // Time enough to get out from under its edge, and not from its middle.
+    let neither = UnderBlock {
+        speed: 130.0,
+        ..fast
+    };
+    let from_below = UnderBlock {
+        bottom: -120.0,
+        ..fast
+    };
+    for (block, expected) in [
+        (fast, false),
+        (neither, false),
+        (slow, true),
+        (from_below, true),
+    ] {
+        assert_eq!(block.is_gone_under(), expected, "{block:?}");
     }
 }
 

@@ -9,7 +9,7 @@ use qs_sim::{Body, EdictNumber, STEP_HEIGHT, World};
 use qs_units::{Bounds, DVec3, Vec3};
 
 use crate::areas::water::Harm;
-use crate::areas::{Areas, EDGE_TOLERANCE, PlaceId};
+use crate::areas::{Areas, BrushModel, EDGE_TOLERANCE, PlaceId};
 use crate::moving::edicts::Edicts;
 use crate::moving::ground::{Ground, TOUCH_ABOVE};
 use crate::moving::rests::{MovingEntities, Rest, RestHistory};
@@ -115,15 +115,23 @@ impl<'a> Scene<'a> {
     /// Whether a moving entity passes through a player at `at` on its way from one rest to another
     /// (NAV-6.18). The entity that the player stands on does not count.
     pub(crate) fn is_in_entity_path(&self, at: Vec3) -> bool {
-        self.is_in_path_of(at, |_| true)
+        self.is_in_path_of(at, |_| true, |_, _, _| true)
     }
 
     /// Whether a moving entity that passes through a player at `at` would kill one with `vitals`
-    /// (NAV-4.16). id's doors hurt what is in their way by their `dmg`.
+    /// before the player can get out of its way (NAV-4.16). id's doors hurt what is in their way by
+    /// their `dmg`.
     pub(crate) fn is_in_deadly_path(&self, at: Vec3, vitals: Vitals) -> bool {
-        self.is_in_path_of(at, |rest| {
-            rest.damage > 0.0 && vitals.are_ended_by(rest.damage)
-        }) || self.is_about_to_be_crushed(at, vitals)
+        self.is_in_path_of(
+            at,
+            |rest| rest.damage > 0.0 && vitals.are_ended_by(rest.damage),
+            // Where the entity is at its rest no player is in its way. One that rises lifts the
+            // player.
+            |rest, shape, gone| {
+                let out = shape.distance_out(at - rest.origin - gone);
+                gone.z() <= 0.0 && !gone.is_zero() && !rest.leaves_time(out, gone.length())
+            },
+        ) || self.is_about_to_be_crushed(at, vitals)
     }
 
     /// Whether an entity that moves now is about to crush a player with `vitals` at `at`
@@ -159,8 +167,15 @@ impl<'a> Scene<'a> {
         !is_deadly(from) && points.any(is_deadly)
     }
 
-    /// Whether a moving entity for which `counts` is true passes through a player at `at`.
-    fn is_in_path_of(&self, at: Vec3, counts: impl Fn(&Rest) -> bool) -> bool {
+    /// Whether a moving entity for which `counts` is true comes to a player at `at`, on its way from
+    /// one rest to another. `is_hit` is asked with the rest that it comes from, its model and how far
+    /// it has gone from there.
+    fn is_in_path_of(
+        &self,
+        at: Vec3,
+        counts: impl Fn(&Rest) -> bool,
+        is_hit: impl Fn(&Rest, &BrushModel, Vec3) -> bool,
+    ) -> bool {
         let mut rests = self.entities.rests.iter();
         let counted = rests.clone().filter(|rest| counts(rest));
         if !rests.any(&counts) {
@@ -178,7 +193,9 @@ impl<'a> Scene<'a> {
                 .filter(|other| other.entity == rest.entity)
                 .map(|other| other.origin - rest.origin);
             ways.any(|way| {
-                points_along(way).any(|gone| self.areas.is_in(shape, rest.origin + gone, at))
+                points_along(way)
+                    .find(|&gone| self.areas.is_in(shape, rest.origin + gone, at))
+                    .is_some_and(|gone| is_hit(rest, shape, gone))
             })
         })
     }

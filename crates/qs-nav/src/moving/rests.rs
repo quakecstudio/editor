@@ -28,6 +28,10 @@ pub(crate) const LANDING_DISTANCE: f64 = 300.0;
 pub(crate) const SOLID_BSP: f32 = 4.0;
 /// An entity is at a rest when its origin is nearer than this to the rest, in units.
 pub(crate) const REST_TOLERANCE: f32 = 1.0;
+/// How long a player takes to turn round and leave when an entity comes at it, in seconds.
+const LEAVE_DELAY: f32 = 0.5;
+/// How fast a player gets out of the way, in units a second. It swims a little faster.
+const LEAVE_SPEED: f32 = 200.0;
 /// The most rests of one entity that are kept.
 const MAX_RESTS: usize = 8;
 
@@ -53,6 +57,8 @@ pub(crate) struct Rest {
     pub(crate) history: RestHistory,
     /// The entity's `dmg`, by which it hurts what is in its way.
     pub(crate) damage: f32,
+    /// The entity's `speed`, in units a second. 0 when it has none.
+    speed: f32,
     /// Whether the entity was there, and did not move, when the player last looked.
     was_occupied: bool,
 }
@@ -90,6 +96,12 @@ impl Rest {
             .vector(self.entity, "origin")
             .is_some_and(|origin| (origin - self.origin).length() < REST_TOLERANCE)
             && !edicts.is_moving(self.entity)
+    }
+
+    /// Whether a player that is `out` units from the nearest side of this entity can get out from
+    /// under it before the entity has gone `distance` from this rest (NAV-4.16).
+    pub(crate) fn leaves_time(&self, out: f32, distance: f32) -> bool {
+        self.speed > 0.0 && distance / self.speed > LEAVE_DELAY + out / LEAVE_SPEED
     }
 
     /// Whether a player on this entity may touch `bounds`. Only the distance across counts.
@@ -313,6 +325,7 @@ impl MovingEntities {
             }
             let rest = Rest {
                 damage: edicts.float(edict, "dmg").unwrap_or(0.0),
+                speed: edicts.float(edict, "speed").unwrap_or(0.0),
                 ..self.new_rest(areas, shape, edict, model, entity.origin)
             };
             new = Some(self.rests.len());
@@ -405,6 +418,7 @@ impl MovingEntities {
             floor_numbers: numbers,
             water_points: wet,
             damage: 0.0,
+            speed: 0.0,
             was_occupied: true,
         }
     }
@@ -434,6 +448,7 @@ mod tests {
             bounds: DBounds::at(DVec3::ZERO),
             history: RestHistory::Returned,
             damage: 0.0,
+            speed: 0.0,
             was_occupied: true,
         }
     }
