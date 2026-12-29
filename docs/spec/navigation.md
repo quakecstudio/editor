@@ -315,7 +315,9 @@ first.
   - in lava or slime, however shallow;
   - while it uses something.
 - **NAV-4.16** No route goes into the way of a moving thing that would kill the player there. That
-  holds for where a move ends, for the run to its start and for a run over one floor. The way
+  holds for where a move ends, for the run to its start and for a run over one floor. A thing that the
+  player can only use by such a run counts as tried (NAV-6.5). A player that would slide into such a
+  way brakes in time. The way
   of a thing is all that it passes through between the rests that the player knows of (NAV-6.18). The
   thing would kill the player when its `dmg` is as much as the player lives through with the health and
   the armour that it has: `T_Damage` (`combat.qc`) has "`save = ceil(targ.armortype*damage);`", at most

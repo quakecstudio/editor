@@ -11,6 +11,7 @@ use qs_units::Vec3;
 use crate::areas::Areas;
 use crate::motion::travel::{HOVER_SPEED, MIDDLE_TOLERANCE, RUN_COMMAND_SPEED, START_TOLERANCE};
 use crate::moving::edicts::Edicts;
+use crate::moving::scene::Scene;
 use crate::moving::vitals::Vitals;
 
 /// The bit of `flags` for a player on the ground.
@@ -179,6 +180,13 @@ impl Player {
             + way
                 * (speed * speed
                     / (2.0 * self.motion.braking(RUN_COMMAND_SPEED).max(MIN_RUN_SPEED)))
+    }
+
+    /// Whether the player, when it brakes now, still slides into the way of a moving entity that
+    /// would kill it (NAV-4.16).
+    pub(crate) fn slides_into_deadly_path(&self, scene: &Scene<'_>) -> bool {
+        let is_deadly = |at: Vec3| scene.is_in_deadly_path(at, self.vitals);
+        self.on_ground && is_deadly(self.stopping_position()) && !is_deadly(self.position)
     }
 
     /// Whether a player on the ground passes near `start` before its next command. A player whose

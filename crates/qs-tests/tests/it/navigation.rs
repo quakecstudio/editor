@@ -1105,86 +1105,165 @@ fn an_explorer_crosses_between_things_that_meet_later() {
     assert!(explored.left, "{}", explored.frame);
 }
 
-// spec NAV-4.16: a player does not go under a block that it has seen come down when a blow of the block
-// would kill it, and does when it would live, for its health or for its armour. The block is in the
-// middle of a floor, before the start of a move, or at the end of one.
-#[test]
-fn a_player_keeps_out_from_under_a_block_that_would_kill_it() {
-    let one_floor: &[_] = &[([0.0, 512.0], 0.0)];
-    let step_behind: &[_] = &[([0.0, 232.0], 0.0), ([232.0, 512.0], 16.0)];
-    let step_under: &[_] = &[([0.0, 100.0], 0.0), ([100.0, 512.0], 16.0)];
-    let cases = [
-        (one_floor, 100.0, 0.0, 0.0, false),
-        (step_behind, 100.0, 0.0, 0.0, false),
-        (step_under, 100.0, 0.0, 0.0, false),
-        (one_floor, 99.0, 0.0, 0.0, true),
-        (step_behind, 99.0, 0.0, 0.0, true),
-        (step_under, 99.0, 0.0, 0.0, true),
-        (one_floor, 100.0, 0.3, 1.0, true),
-        (one_floor, 130.0, 0.3, 200.0, true),
-        (one_floor, 143.0, 0.3, 200.0, false),
-    ];
-    for (floors, damage, armor_share, armor, expected) in cases {
-        let arrives = crosses_under_a_block(floors, damage, armor_share, armor);
-        assert_eq!(
-            arrives, expected,
-            "{floors:?} {damage} {armor_share} {armor}"
-        );
-    }
-}
-
-/// Whether a player with 100 health crosses `floors` within 15 seconds. A block with a `dmg` of
-/// `damage` goes up and down there.
-fn crosses_under_a_block(
-    floors: &[([f64; 2], f64)],
+/// A room with a block that goes up and down between a player and what it is there for.
+#[derive(Clone, Copy, Debug)]
+struct UnderBlock {
+    floors: &'static [([f64; 2], f64)],
+    /// The block's `dmg`.
     damage: f32,
     armor_share: f32,
     armor: f32,
-) -> bool {
-    let progs_bytes = progs_of(GAME);
-    let progs = Progs::read(&progs_bytes).unwrap();
-    let id = ClientId::FIRST;
-    let mut map = room_map(floors, None);
-    let (min, max) = ([100.0, -128.0, 17.0], [200.0, 128.0, 121.0]);
-    put(&mut map, b"func_lift", min, max);
-    let block = map.entities.last_mut().unwrap();
-    block.set(b"rises", b"0 0 129").unwrap();
-    block.set(b"rises_for", b"4").unwrap();
-    let (mut world, nav, _) = played(&progs, &compiled(&map));
-    let crusher = world.bodies(&progs);
-    let crusher = crusher.iter().find(|body| body.classname == b"func_lift");
-    let crusher = crusher.unwrap().number;
-    for (edict, field, value) in [
-        (crusher, "dmg", damage),
-        (id.edict(), "armortype", armor_share),
-        (id.edict(), "armorvalue", armor),
+    goal: Goal,
+    /// Where a key lies, if there is one.
+    key: Option<&'static [u8]>,
+    /// How far east the block begins, which is 100 units long.
+    east: f64,
+}
+
+impl Default for UnderBlock {
+    fn default() -> Self {
+        Self {
+            floors: &[([0.0, 512.0], 0.0)],
+            damage: 100.0,
+            armor_share: 0.0,
+            armor: 0.0,
+            goal: Goal::Place(Vec3::new(400.0, 0.0, 40.0)),
+            key: None,
+            east: 0.0,
+        }
+    }
+}
+
+impl UnderBlock {
+    /// Whether the player goes under the block within 15 seconds.
+    fn is_gone_under(self) -> bool {
+        let edge = self.east - 16.0;
+        self.path().iter().any(|at| f64::from(at.x()) > edge)
+    }
+
+    /// Where the player, which has 100 health, is in each frame of those 15 seconds.
+    fn path(self) -> Vec<Vec3> {
+        let progs_bytes = progs_of(GAME);
+        let progs = Progs::read(&progs_bytes).unwrap();
+        let id = ClientId::FIRST;
+        let mut map = room_map(self.floors, None);
+        let (min, max) = ([self.east, -128.0, 17.0], [self.east + 100.0, 128.0, 121.0]);
+        put(&mut map, b"func_lift", min, max);
+        let block = map.entities.last_mut().unwrap();
+        block.set(b"rises", b"0 0 129").unwrap();
+        block.set(b"rises_for", b"4").unwrap();
+        if let Some(origin) = self.key {
+            let mut key = Entity::new();
+            key.set(b"classname", b"item_key").unwrap();
+            key.set(b"origin", origin).unwrap();
+            map.push_entity(key);
+        }
+        let (mut world, nav, _) = played(&progs, &compiled(&map));
+        let bodies = world.bodies(&progs);
+        let block = bodies.iter().find(|body| body.classname == b"func_lift");
+        let block = block.unwrap().number;
+        for (edict, field, value) in [
+            (block, "dmg", self.damage),
+            (id.edict(), "armortype", self.armor_share),
+            (id.edict(), "armorvalue", self.armor),
+        ] {
+            let value = QcValue::Float(value);
+            world.set_field_value(&progs, edict, field, &value).unwrap();
+        }
+        let mut navigator = Navigator::new(&nav, &Player::of(&world, &progs, id).unwrap());
+        let walk = (0..1800).map(|frame| {
+            let level = Level {
+                map: &nav,
+                world: &world,
+                progs: &progs,
+                id,
+            };
+            let at = Player::of(&world, &progs, id).unwrap().position;
+            // It sees the block come down and go up before it sets out.
+            let command = if frame < 720 {
+                navigator.look(level);
+                UserCmd::default()
+            } else {
+                match navigator.step(level, self.goal) {
+                    Step::Move(command) => command,
+                    Step::Arrived | Step::NoRoute => navigator.stop(level).unwrap_or_default(),
+                }
+            };
+            world.set_command(id, command);
+            world.frame(&progs, FRAME).unwrap();
+            drop(world.take_messages(id));
+            at
+        });
+        walk.collect()
+    }
+}
+
+// spec NAV-4.16: a player does not go under a block that it has seen come down when a blow of the block
+// would kill it, and does when it would live, for its health or for its armour. The block is in the
+// middle of a floor, before the start of a move or at the end of one, and the player is to go to a
+// point, to take a key or to see the floor.
+#[test]
+fn a_player_keeps_out_from_under_a_block_that_would_kill_it() {
+    let deadly = UnderBlock::default();
+    let ways = [
+        deadly,
+        UnderBlock {
+            floors: &[([0.0, 132.0], 0.0), ([132.0, 512.0], 16.0)],
+            ..deadly
+        },
+        UnderBlock {
+            floors: &[([0.0, 512.0], 16.0)],
+            ..deadly
+        },
+        UnderBlock {
+            goal: Goal::Explore,
+            key: Some(b"480 0 32"),
+            ..deadly
+        },
+        UnderBlock {
+            goal: Goal::ExploreEverything,
+            ..deadly
+        },
+        // The goal is up a step before the block, and the player slides on past it.
+        UnderBlock {
+            floors: &[([0.0, 60.0], 0.0), ([60.0, 512.0], 16.0)],
+            goal: Goal::Place(Vec3::new(70.0, 0.0, 40.0)),
+            east: 93.0,
+            ..deadly
+        },
+    ];
+    for way in ways {
+        assert!(!way.is_gone_under(), "{way:?}");
+        let harmless = UnderBlock {
+            damage: 99.0,
+            ..way
+        };
+        assert!(harmless.is_gone_under(), "{harmless:?}");
+    }
+    for (damage, armor, expected) in [
+        (100.0, 1.0, true),
+        (130.0, 200.0, true),
+        (143.0, 200.0, false),
     ] {
-        let value = QcValue::Float(value);
-        world.set_field_value(&progs, edict, field, &value).unwrap();
+        let armored = UnderBlock {
+            damage,
+            armor_share: 0.3,
+            armor,
+            ..deadly
+        };
+        assert_eq!(armored.is_gone_under(), expected, "{armored:?}");
     }
-    let mut navigator = Navigator::new(&nav, &Player::of(&world, &progs, id).unwrap());
-    for frame in 0..1800 {
-        let level = Level {
-            map: &nav,
-            world: &world,
-            progs: &progs,
-            id,
-        };
-        // It sees the block come down and go up before it sets out.
-        let step = if frame < 720 {
-            navigator.look(level);
-            Step::Move(UserCmd::default())
-        } else {
-            navigator.step(level, Goal::Place(Vec3::new(400.0, 0.0, 40.0)))
-        };
-        let Step::Move(command) = step else {
-            return step == Step::Arrived;
-        };
-        world.set_command(id, command);
-        world.frame(&progs, FRAME).unwrap();
-        drop(world.take_messages(id));
-    }
-    false
+}
+
+// spec NAV-4.16: a player whose goal lies behind such a block looks for what may open another way
+#[test]
+fn a_player_kept_out_by_a_block_tries_what_else_there_is() {
+    let kept_out = UnderBlock {
+        key: Some(b"-480 0 32"),
+        ..UnderBlock::default()
+    };
+    let path = kept_out.path();
+    assert!(path.iter().any(|at| at.x() < -440.0));
 }
 
 // spec NAV-5.5: a step that has sunk for good is not waited for, as the player has not seen it come

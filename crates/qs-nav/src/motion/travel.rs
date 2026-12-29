@@ -177,6 +177,10 @@ impl TravelState {
 
     /// The command for the next frame. `me` is how the player moves now (NAV-3.2 to NAV-3.4).
     pub fn command(&mut self, scene: &Scene<'_>, me: &Player) -> UserCmd {
+        let is_kept_out = !scene.is_in_deadly_path(self.reachability.end, me.vitals);
+        if is_kept_out && me.slides_into_deadly_path(scene) {
+            return me.brake_command(scene.areas);
+        }
         if self.reachability.travel_type == TravelType::Elevator && me.is_swimming {
             return self.board_command(me);
         }

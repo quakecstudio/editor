@@ -301,7 +301,7 @@ impl Planner {
 
     /// Whether a player that runs straight from `from` to `to` comes into the way of a moving entity
     /// that would kill it (NAV-4.16).
-    fn runs_into_deadly_path(&self, scene: &Scene<'_>, from: Vec3, to: Vec3) -> bool {
+    pub(crate) fn runs_into_deadly_path(&self, scene: &Scene<'_>, from: Vec3, to: Vec3) -> bool {
         self.vitals
             .is_some_and(|vitals| scene.runs_into_deadly_path(from, to, vitals))
     }

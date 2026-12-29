@@ -272,7 +272,14 @@ impl Navigator {
                 end_time: now,
             });
         }
-        let is_over = is_done || activity.phase.is_over(now);
+        // What lies behind a crusher is left for another time (NAV-4.16).
+        let is_out_of_reach = matches!(activity.phase, ActivatePhase::Approaching)
+            && self.journey.planner.runs_into_deadly_path(
+                &level.scene(self.journey.entities()),
+                me.position,
+                activity.origin,
+            );
+        let is_over = is_done || is_out_of_reach || activity.phase.is_over(now);
         if is_over || is_touched || (has_moved && action != Action::Exit) {
             let outcome = if has_moved {
                 ActivateResult::Moved

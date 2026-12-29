@@ -61,6 +61,10 @@ impl FloorRun {
         me: &Player,
         to: Vec3,
     ) -> Step {
+        let scene = level.scene(entities);
+        if me.slides_into_deadly_path(&scene) {
+            return Step::Move(me.brake_command(&level.map.areas));
+        }
         let way = (to - me.position).with_z(0.0);
         // A swimmer must come to the height of its goal too.
         let up = to.z() - me.position.z();
@@ -70,13 +74,15 @@ impl FloorRun {
             self.current = None;
             return Step::Arrived;
         }
-        if self.is_blocked(planner, entities, level, me, to) {
+        if planner.runs_into_deadly_path(&scene, me.position, to)
+            || self.is_blocked(planner, entities, level, me, to)
+        {
+            self.current = None;
             return Step::NoRoute;
         }
         let mut sidestep = self.current.map_or(Sidestep::NEW, |run| run.sidestep);
         // The player stops first when it slides away from its goal, as after a jump, or would slide
         // over an edge. A player that goes round something may move away from its goal for that.
-        let scene = level.scene(entities);
         let slides_off =
             me.on_ground && scene.is_over_a_drop(me.position, me.stopping_position(), DEEP_EDGE);
         let slides_back = me.velocity.dot(way) < 0.0 && !sidestep.is_held_up();
