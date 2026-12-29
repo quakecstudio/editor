@@ -26,5 +26,5 @@ The crate holds only the vocabulary. The rules that find a problem are in the cr
 
 1. Add it to [`language-diagnostics.md`](../../docs/spec/language-diagnostics.md). A code is never used again for
    another problem.
-2. Add it to `Code` in `code.rs`.
+2. Add it to the list in `code.rs`, in the order of the numbers. The rest of `Code` is made from that list.
 3. Report it from the stage that finds the problem, with a test there that cites the statement.
