@@ -194,13 +194,8 @@ first.
   it or ended the level. So the trial has in it what a door or a lift does at
   that moment, and no move is tried that no one is about to make. In the air it waits to land. On the
   floor of the place it goes to it runs straight there, and has arrived within 24 units.
-- **NAV-4.2** The route is the quickest over the moves proposed, tried or not. Running from where the
-  player comes to a floor to where the next move starts counts, and so does running from there to the
-  point that the player goes to on the last floor, as it does for Quake III's `AAS_AreaTravelTime`. A
-  move takes the time to run its length at 320 units a second, and besides 0.02 seconds for a walk or a
-  fall, 0.3 for a jump and 0.9 for a leap, as each is more likely to fail. A run that a thing stands
-  across costs 3 seconds more while that thing stands elsewhere than it did first. So once the stairs of
-  id's `e2m6` have risen the player goes round to their foot, and not through the pit that they fill.
+- **NAV-4.2** **Withdrawn** 2026-12-29: a leap cost 0.9 seconds and a jump 0.3 besides its length, so a
+  player leapt over lava with a bridge beside it; replaced by NAV-4.21.
 - **NAV-4.3** A move whose trial fails, or that takes the player a second longer than its trial, is kept
   out of its routes for 6 seconds, and for 12 when it fails again. When it fails a third time the player
   gives it up, as what is in the way, a shut door or a stair that has risen, does not go by itself. Once
@@ -372,6 +367,32 @@ first.
 
   id's `e3m7` has a pool of lava with low ledges in it. The way on is a teleporter on a higher ledge. A
   player that leaps down to a low one can only burn.
+- **NAV-4.21** The route is the quickest over the moves proposed, tried or not. Two runs count besides the
+  moves, as they do for Quake III's `AAS_AreaTravelTime`:
+  - the run from where the player comes to a floor to where the next move starts;
+  - the run over the last floor to the point that the player goes to.
+
+  A move takes the time to run its length at 320 units a second, and more by its kind:
+
+  | Move | Seconds more | Quake III's setting |
+  | --- | --- | --- |
+  | a walk, a stroke | 0.02 | |
+  | a walk off a ledge | 0.7 | `rs_startwalkoffledge` |
+  | a jump up a step | 1 | `rs_barrierjump` |
+  | a leap | 3 | `rs_startjump` |
+  | a jump out of water | 0.3 | not `rs_waterjump`, 4 seconds |
+
+  Quake III's settings are in hundredths of a second (`AAS_InitSettings`, `code/botlib/be_aas_move.c`).
+  A jump out of water costs less here. At 4 seconds a player that explores a pool would swim to all of it
+  before it tries the far shore (NAV-6.6).
+
+  So a player walks over a bridge beside a pit, and leaps over the pit only when the way round is long.
+  The leap over the lava of id's `e3m7` is 302 units long and fails about as often as not, and there is
+  a walk beside it.
+
+  A run that a thing stands across costs 3 seconds more while that thing stands elsewhere than it did
+  first. So once the stairs of id's `e2m6` have risen the player goes round to their foot, and not through
+  the pit that they fill.
 
 ## NAV-5 Things that move
 
@@ -594,7 +615,7 @@ What each statement is about:
 - **NAV-6.9** A player that has several points to choose from asks how long the way to each is. It first
   looks about, so that one that has just come into a level knows where it stands. A way's
   length is what the player runs, at 320 units a second, in the time that its moves are taken to take
-  (NAV-4.2). A point that it knows no way to has none.
+  (NAV-4.21). A point that it knows no way to has none.
 - **NAV-6.10** A player that comes to a `trigger_teleport` or a `trigger_push` that it knows tries going
   into it in a copy of the game. When it hangs over the floor by up to 40 units more than the player's
   height, the player jumps up into it. Once over its top the player lets itself be sent. When the player
@@ -871,14 +892,16 @@ of these:
 | `ways_back::RECOVERY_DISTANCE` | `256.0` | chosen | How far a player at no place looks for one, and the most points that it tries in turn |
 | `ways_back::MAX_RECOVERY_POINTS` | `64` | chosen | as the one above |
 | `cost::RUN_SPEED` | `320.0` | worked out from: `sv_maxspeed` | The speed a move's length is turned into a time by |
-| `cost::STEP_COST` | `20` | chosen | What a move is taken to cost, in milliseconds besides its length, by how likely it is to fail |
-| `cost::JUMP_COST` | `300` | chosen | as the one above |
-| `cost::LEAP_COST` | `900` | chosen | as the one above |
+| `cost::STEP_COST` | `20` | chosen | What a walk or a stroke is taken to cost, in milliseconds besides its length (NAV-4.21) |
+| `cost::LEDGE_COST` | `700` | Quake III: `rs_startwalkoffledge` | The same for a walk off a ledge |
+| `cost::BARRIER_JUMP_COST` | `1000` | Quake III: `rs_barrierjump` | The same for a jump up a step |
+| `cost::WATER_JUMP_COST` | `300` | chosen | The same for a jump out of water |
+| `cost::LEAP_COST` | `3000` | Quake III: `rs_startjump` | The same for a leap |
 | `cost::RIDE_COST` | `3000` | chosen | The same for a ride, and for a thing that is to come first |
 | `avoided::FAILURE_COST` | `3000` | chosen | The same for each move to a place that has failed since the player was there |
 | `avoided::GIVEN_UP_COST` | `60000` | chosen | The same for a move that was given up before (NAV-4.3) |
 | `planner::SLIME_COST` | `60000` | chosen | The same for going into slime, so much that a player does it when it has nowhere else to go |
-| `planner::DETOUR_COST` | `3000` | chosen | The same for a run that something which has moved there stands across: the way round it, or a try in vain (NAV-4.2) |
+| `planner::DETOUR_COST` | `3000` | chosen | The same for a run that something which has moved there stands across: the way round it, or a try in vain (NAV-4.21) |
 | `planner::TRAP_COST` | `60000` | chosen | The same for going where the player knows no way back from (NAV-4.12), and into a place that it was trapped in before (NAV-6.23) |
 | `platform::JUMP_TIMEOUT` | `0.1` | chosen | How long the thing that carries a player is stuck before the player jumps, in seconds (NAV-5.15) |
 | `platform::GET_OFF_TIMEOUT` | `2.0` | chosen | How long the thing that carries a player is stuck before the player gets off it, and before that has no way on from there, in seconds (NAV-5.9) |

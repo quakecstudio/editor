@@ -312,7 +312,7 @@ impl<'a> Scene<'a> {
     }
 
     /// The boxes of the entities that are at rest somewhere else than at first, as stairs that have
-    /// risen (NAV-4.2).
+    /// risen (NAV-4.21).
     pub(crate) fn displaced_bounds(&self) -> Vec<Bounds> {
         let rests = self.entities.rests.iter();
         rests

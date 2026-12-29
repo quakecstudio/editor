@@ -939,7 +939,7 @@ fn travelled(progs: &Progs<'_>, bsp: &[u8], to: Vec3, frames: u16) -> (Option<St
     (None, at(&world))
 }
 
-// spec NAV-3.7, NAV-4.1, NAV-4.2: a player goes up a step, over a pit by a running jump and up a
+// spec NAV-3.7, NAV-4.1, NAV-4.21: a player goes up a step, over a pit by a running jump and up a
 // ledge to the far end of the room, each move tried from where it is and then made
 #[test]
 fn a_player_travels_over_a_step_a_pit_and_a_ledge() {
@@ -2564,7 +2564,53 @@ fn an_explorer_knows_what_it_used_last() {
     assert!(explored.left && explored.frame < 1440, "{}", explored.frame);
 }
 
-// spec NAV-4.2: a slab that the player sets off as it comes by stands across the short way for a
+// spec NAV-4.21: a player goes round over the bridge at the side of a pit of lava, and does not leap
+// over the pit, though that is shorter; without the bridge it leaps
+#[test]
+fn a_player_goes_over_a_bridge_and_does_not_leap_beside_it() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    for has_bridge in [true, false] {
+        let mut map = room_map(&[([0.0, 100.0], -200.0), ([100.0, 512.0], 0.0)], None);
+        let mut brushes = vec![([0.0, -128.0, -200.0], [100.0, 128.0, -100.0], "*lava1")];
+        if has_bridge {
+            // The wall makes the way to the bridge longer.
+            brushes.push(([-150.0, 30.0, 0.0], [0.0, 40.0, 200.0], "rock"));
+            brushes.push(([0.0, 90.0, -300.0], [100.0, 128.0, 0.0], "rock"));
+        }
+        for (min, max, texture) in brushes {
+            let brush = Item::Brush(cuboid(min, max, texture));
+            map.entities[0].items.push(brush);
+        }
+        map.entities[1].set(b"origin", b"-30 -110 32").unwrap();
+        let (mut world, nav, moves) = played(&progs, &compiled(&map));
+        let (id, to) = (ClientId::FIRST, Vec3::new(130.0, -110.0, 24.0));
+        let mut journey = Journey::new(moves.into());
+        let mut crosses_at = None;
+        for _ in 0..1440 {
+            let at = Player::of(&world, &progs, id).unwrap().position;
+            if at.x() > 50.0 {
+                crosses_at = crosses_at.or(Some(at));
+            }
+            let level = Level {
+                map: &nav,
+                world: &world,
+                progs: &progs,
+                id,
+            };
+            let Step::Move(command) = journey.step(level, to) else {
+                break;
+            };
+            world.set_command(id, command);
+            world.frame(&progs, FRAME).unwrap();
+            drop(world.take_messages(id));
+        }
+        let crosses_at = crosses_at.unwrap();
+        assert_eq!(crosses_at.y() > 40.0, has_bridge, "{crosses_at:?}");
+    }
+}
+
+// spec NAV-4.21: a slab that the player sets off as it comes by stands across the short way for a
 // while; the player goes by the other at once
 #[test]
 fn a_player_goes_round_what_has_risen() {
@@ -4313,7 +4359,7 @@ fn a_player_thinks_on_as_the_water_throws_it_up() {
     assert_eq!(end, Some(Step::Arrived), "{at:?}");
 }
 
-// spec NAV-4.2, NAV-6.9: the way over two floors is as long as the run over both of them
+// spec NAV-4.21, NAV-6.9: the way over two floors is as long as the run over both of them
 #[test]
 fn a_way_is_as_long_as_the_run_over_its_floors() {
     let progs_bytes = progs_of(GAME);

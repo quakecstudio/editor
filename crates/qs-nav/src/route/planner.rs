@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The search for the cheapest route to a place (NAV-4.2). Only the first move of a route is kept,
+//! The search for the cheapest route to a place (NAV-4.21). Only the first move of a route is kept,
 //! because the player plans again after each move.
 //!
-//! Implements NAV-4.2, NAV-4.7, NAV-4.12, NAV-4.17, NAV-4.20, NAV-6.9, NAV-6.21 and NAV-6.23.
+//! Implements NAV-4.21, NAV-4.7, NAV-4.12, NAV-4.17, NAV-4.20, NAV-6.9, NAV-6.21 and NAV-6.23.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -144,7 +144,7 @@ impl Planner {
         self.trapped_in.clone_from(trapped_in);
     }
 
-    /// The cheapest route from `here` to a place for which `is_goal` is true (NAV-4.2). `None` when
+    /// The cheapest route from `here` to a place for which `is_goal` is true (NAV-4.21). `None` when
     /// there is none. The route goes only through places for which `knows` is true.
     ///
     /// The player may be on its way to one such place already. Then it goes on to that place, and
@@ -220,7 +220,7 @@ impl Planner {
     /// `goes_on` gets each place with the point at which the player comes to it, the cost, and the
     /// first move of the way. The search stops when it returns false. The run over the last floor
     /// to `target` counts too. So where a doorway has the same floor on both sides, the player
-    /// leaves it on the side of the target (NAV-4.2).
+    /// leaves it on the side of the target (NAV-4.21).
     fn search(
         &self,
         scene: &Scene<'_>,
@@ -327,7 +327,7 @@ impl Planner {
     }
 
     /// What it costs a player at `at` to run to the start of the move `reach` and make it, in
-    /// milliseconds (NAV-4.2). `id` is the move's number. `displaced` has the boxes of the entities
+    /// milliseconds (NAV-4.21). `id` is the move's number. `displaced` has the boxes of the entities
     /// that have moved somewhere else.
     fn cost_from(
         &self,
