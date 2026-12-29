@@ -17,10 +17,11 @@ mod run;
 
 use qc_progs::Progs;
 use qs_bsp::Bsp;
+use qs_sim::collision::Solid;
 use qs_sim::{Body, ClientId, EdictNumber, EditError, World, WorldError};
 use qs_units::Vec3;
 
-use crate::view::has_flag;
+use crate::view::{FL_MONSTER, has_flag};
 use crate::{BotError, Bots};
 use pits::Pits;
 use run::Run;
@@ -238,19 +239,27 @@ impl Setup<'_> {
         world
     }
 
-    /// Runs one frame of `world`, a copy of the game, to see what it does to the player.
-    fn fate_in(&self, mut world: World) -> Result<Fate, PlayError> {
+    /// The game `world` with no monster or missile in it.
+    fn without_foes(&self, mut world: World) -> Result<World, PlayError> {
+        for body in world.bodies(self.progs) {
+            // A grenade that lies still is no less a missile. What else has a box does no harm.
+            let has_box = match Solid::from_float(body.solid) {
+                Solid::BBox | Solid::SlideBox => true,
+                Solid::Not | Solid::Trigger | Solid::Bsp | Solid::Other(_) => false,
+            };
+            if body.number != self.id.edict() && (has_box || has_flag(&body, FL_MONSTER)) {
+                world
+                    .remove_entity(self.progs, body.number)
+                    .map_err(PlayError::Edit)?;
+            }
+        }
+        Ok(world)
+    }
+
+    /// The player after one more frame of `world`, a copy of the game. `None` when it is dead then.
+    fn player_after_frame(&self, mut world: World) -> Result<Option<Body>, PlayError> {
         world.frame(self.progs, FRAME).map_err(PlayError::World)?;
         let me = self.player(&world);
-        let alive = me.filter(|me| me.health > 0.0 && me.deadflag <= 0.0);
-        Ok(alive.map_or(Fate::Dead, |me| Fate::Alive(me.health)))
+        Ok(me.filter(|me| me.health > 0.0 && me.deadflag <= 0.0))
     }
-}
-
-/// What a frame does to a player.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Fate {
-    /// It is alive, with this health.
-    Alive(f32),
-    Dead,
 }

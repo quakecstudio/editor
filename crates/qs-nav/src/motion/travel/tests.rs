@@ -187,10 +187,10 @@ fn a_move_is_made_on_the_floor_it_goes_to() {
     let mut attempt = TravelState::from_floor(step);
     let [x, y, z] = step.start.get();
     let short = mover([x, y - 50.0, z], [0.0; 3], true);
-    let command = attempt.run_to_start_command(&short, || false).unwrap();
-    assert!((command.angles[1] - 90.0).abs() < 0.01, "to the start");
+    let way = attempt.way_to_start(&short).unwrap();
+    assert!((way - Vec3::new(0.0, 50.0, 0.0)).length() < 0.01, "{way:?}");
     let there = mover([x, y, z], [0.0; 3], true);
-    assert_eq!(attempt.run_to_start_command(&there, || false), None);
+    assert_eq!(attempt.way_to_start(&there), None);
     let command = attempt.steer(&there, Footing::Elsewhere);
     assert!(command.angles[1].abs() < 0.01 && command.forward > 0.0);
     let end = step.end;
@@ -271,9 +271,8 @@ fn a_player_stops_on_the_floor_it_goes_to_and_not_short_of_it() {
 #[test]
 fn a_player_does_not_turn_back_for_a_start_that_it_has_passed() {
     let goes_there = |travel, at: [f32; 3]| {
-        let mut attempt = TravelState::from_floor(east(travel, 0.0));
-        let me = mover(at, [0.0; 3], true);
-        attempt.run_to_start_command(&me, || false).is_some()
+        let attempt = TravelState::from_floor(east(travel, 0.0));
+        attempt.way_to_start(&mover(at, [0.0; 3], true)).is_some()
     };
     assert!(!goes_there(TravelType::Walk, [20.0, 10.0, 0.0]));
     assert!(!goes_there(TravelType::WalkOffLedge, [20.0, 10.0, 0.0]));

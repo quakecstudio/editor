@@ -83,11 +83,10 @@ impl FloorRun {
         if (slides_back || slides_off) && !me.is_at_rest() {
             return Step::Move(me.brake_command(&level.map.areas));
         }
-        let is_let_by = || scene.has_motion_near(me.position);
         let across = if is_over {
             UserCmd::default()
         } else {
-            sidestep.command(me, way, is_let_by)
+            sidestep.command(&scene, me, way)
         };
         if let Some(run) = &mut self.current {
             run.sidestep = sidestep;

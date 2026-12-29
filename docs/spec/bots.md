@@ -593,9 +593,11 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
   apart from another that is a trap. That a player gets out of one part does not say that it gets out of
   another. The places of the way itself are not looked at. A point on the way where the level killed the
   player does not stand for the pits beside it. When something stands at the middle of the place, the
-  player is put at another point of it. A game that asks for its level again while the player is in the
+  player is put at another point of it. When no point of it has room, the place is looked at in a copy
+  of the game with no monster or missile in it (BOT-12.11), as a monster that stands there says nothing
+  of the level. A game that asks for its level again while the player is in the
   place has trapped it. The time that each such player plays counts toward the time to play. The place
-  has not been settled when no point of it has room for a player, or when the player still looks after
+  has not been settled when no point of it has room for a player even so, or when the player still looks after
   60 seconds.
 - **BOT-12.9** The playthrough says which of the edicts it was asked for a player cannot come to. An edict
   that the player has come to is not such a one. Nor is one that it would touch from a place to which moves
@@ -636,6 +638,23 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
   The playthrough does not look for such places. The player tries a move in a copy of the game first
   (NAV-3.6), and does not make one that stops the copy. When the game stops before the player has left the
   level, there is no answer but that error.
+- **BOT-12.13** Nothing that hits the player pushes it, with one exception: a trigger that hurts it.
+  `god` keeps a blow from hurting the player, but not from pushing it: id's `T_Damage` (`combat.qc`)
+  adds to `velocity` before it looks at `FL_GODMODE`. So each frame is also played in a copy of the
+  game in which the player's `takedamage` is 0. `T_Damage` begins with "`if (!targ.takedamage)`",
+  "`return;`". After the frame the player has the velocity that it has in that copy. When a trigger
+  hurt the player in the frame, it has its velocity in the copy with `god` of BOT-12.11 instead, which
+  has the trigger's push. That is so only where the player is at the same point in both.
+
+  Nothing else is taken from the copy. The game itself goes on with a player that can be hit, as the
+  game may count on that:
+  - id's `hurt_touch` (`triggers.qc`) hurts once a second, as it rests after a hit;
+  - a hit wears armour down;
+  - a game may set `takedamage` itself.
+
+  So the playthrough does not find these:
+  - a ledge from which monsters keep knocking players into lava;
+  - a trap whose missiles do so.
 
 ### Constants
 

@@ -172,8 +172,7 @@ impl TravelState {
         if away.length() <= START_TOLERANCE {
             return me.brake_command(scene.areas);
         }
-        self.sidestep
-            .command(me, away, || scene.has_motion_near(me.position))
+        self.sidestep.command(scene, me, away)
     }
 
     /// The command for the next frame. `me` is how the player moves now (NAV-3.2 to NAV-3.4).
@@ -207,7 +206,7 @@ impl TravelState {
         {
             return command;
         }
-        self.run_to_start_command(me, || scene.has_motion_near(me.position))
+        self.run_to_start_command(scene, me)
             .or_else(|| {
                 let slides_off = me.platform.is_none()
                     && scene.is_over_a_drop(me.position, me.stopping_position(), DEEP_EDGE);
@@ -238,25 +237,25 @@ impl TravelState {
     }
 
     /// The command of a player that runs to the move's start, `None` once it is there (NAV-3.7).
-    fn run_to_start_command(
-        &mut self,
-        me: &Player,
-        is_let_by: impl FnOnce() -> bool,
-    ) -> Option<UserCmd> {
-        let way = (self.reachability.start - me.position).with_z(0.0);
-        if self.stage == Stage::Travelling
-            || me.is_swimming
-            || way.length() <= START_TOLERANCE
-            || me.passes_start(self.reachability.start)
-            || self.is_past_start(me)
-        {
-            return None;
-        }
+    fn run_to_start_command(&mut self, scene: &Scene<'_>, me: &Player) -> Option<UserCmd> {
+        let way = self.way_to_start(me)?;
         self.jump_held = false;
-        let command = self.sidestep.command(me, way, is_let_by);
+        let command = self.sidestep.command(scene, me, way);
         // The start may be inside a door that is shut now, over the same floor.
         let is_kept_off = self.sidestep.is_held_up() && way.length() <= START_AREA;
         (!is_kept_off).then_some(command)
+    }
+
+    /// The way over the floor to the move's start, `None` for a player that has no need to go there
+    /// any more.
+    fn way_to_start(&self, me: &Player) -> Option<Vec3> {
+        let way = (self.reachability.start - me.position).with_z(0.0);
+        let is_there = self.stage == Stage::Travelling
+            || me.is_swimming
+            || way.length() <= START_TOLERANCE
+            || me.passes_start(self.reachability.start)
+            || self.is_past_start(me);
+        (!is_there).then_some(way)
     }
 
     /// Whether a player at the start of a leap must stop before it runs (NAV-3.7). It must when
