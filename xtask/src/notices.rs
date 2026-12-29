@@ -129,9 +129,13 @@ impl Package {
         self.license.is_some() || self.license_file.is_some()
     }
 
-    /// The license files the package ships: those its manifest names, and each file at the top
-    /// of its directory, or in a directory there, whose name starts with one of
-    /// [`LICENSE_FILES`], in path order.
+    /// The license files the package ships, in path order:
+    ///
+    /// - the one its manifest names;
+    /// - each file at the top of its directory whose name starts with one of [`LICENSE_FILES`];
+    /// - every file of a directory there with such a name;
+    /// - each file with such a name in any other directory there, where a crate that builds C
+    ///   keeps the license of that C, Rust source such as `src/copying.rs` left out.
     fn license_files(&self) -> Vec<PathBuf> {
         let Some(dir) = self.manifest_path.parent() else {
             return Vec::new();
@@ -146,12 +150,15 @@ impl Package {
         if let Some(named) = &self.license_file {
             files.insert(dir.join(named));
         }
-        for path in read_dir(dir).into_iter().filter(|p| licensed(p)) {
-            if path.is_file() {
+        for path in read_dir(dir) {
+            if path.is_dir() {
+                // A REUSE `LICENSES/` directory: its files are the texts, whatever their names.
+                let texts = licensed(&path);
+                files.extend(read_dir(&path).into_iter().filter(|p| {
+                    p.is_file() && (texts || licensed(p) && p.extension().is_none_or(|e| e != "rs"))
+                }));
+            } else if licensed(&path) {
                 files.insert(path);
-            } else if path.is_dir() {
-                // A REUSE `LICENSES/` directory: its files are the texts.
-                files.extend(read_dir(&path).into_iter().filter(|p| p.is_file()));
             }
         }
         files.into_iter().collect()
@@ -578,6 +585,26 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("Authors: y's author"), "{text}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_license_of_bundled_c_is_found_and_a_source_file_is_not() {
+        let dir = scratch("bundled");
+        for (path, text) in [
+            ("c/LICENSE", "Copyright of the C"),
+            ("c/deep/LICENSE", "too deep"),
+            ("c/alloc.c", "int x;"),
+            ("src/copying.rs", "pub trait Copying {}"),
+            ("LICENSES/MIT.txt", "a REUSE text"),
+        ] {
+            let path = dir.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let manifest = dir.join("Cargo.toml");
+        let found = package("z", manifest.to_str().unwrap(), Some("MIT")).license_files();
+        assert_eq!(found, [dir.join("LICENSES/MIT.txt"), dir.join("c/LICENSE")]);
         fs::remove_dir_all(&dir).unwrap();
     }
 
