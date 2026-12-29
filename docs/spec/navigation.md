@@ -329,6 +329,22 @@ first.
   The crusher of id's `e4m2` comes down on whoever steps on the plate before it, 0.12 seconds later,
   with a `dmg` of 100. No player gets past under it in that time. It rests for two seconds, and the way
   is over it then.
+- **NAV-4.17** A player goes into slime only when nothing is left that it can come to dry. It looks for
+  these by ways that keep out of slime, in order: its goal, what has priority, what is new, and a place
+  that it has seen and not been to (NAV-6.2). Only then does it look for all that NAV-6.2 lists by ways
+  through slime too, at the cost of NAV-4.7. Two rules go with this:
+  - A player that is in slime already may go on through it.
+  - A player that was sent to a place goes through slime for that place alone. One that only explores
+    does not go into slime.
+
+  Quake III's bots keep out of slime in the same way, unless they are in it: its AI nodes
+  (`code/game/ai_dmnet.c`) set "`bs->tfl = TFL_DEFAULT;`", and then "`if (BotInLavaOrSlime(bs)) bs->tfl
+  |= TFL_LAVA|TFL_SLIME;`".
+- **NAV-4.18** A player runs over a floor to the start of its move. When it stands or swims at another
+  place than the one that the move starts from, as when it was pushed off a ledge, the move has failed
+  as in NAV-4.3, and the player chooses anew from where it is. A player in the air, or on a thing that
+  carries it, goes on with its move. Quake III's bots drop a move then too: `BotMoveToGoal`
+  (`code/botlib/be_ai_move.c`) asks for a new one when "`ms->lastareanum != ms->areanum`".
 
 ## NAV-5 Things that move
 
@@ -383,6 +399,11 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   by a block over the player's head. The game leaves the thing its velocity, so it looks as if it moves.
   When it has been at one point for 2 seconds, the player gets off it as in NAV-5.8. When it has been
   there for 20 seconds, the player has no way on from there.
+- **NAV-5.15** A player on a thing that has been at one point for 0.1 seconds, as in NAV-5.9, jumps.
+  The player itself may be what the thing is stuck on. On a slow lift that goes down for long, each
+  frame rounds the height of the player and that of the lift on its own. So the player sinks into the
+  lift by less than a thousandth of a unit, `SV_PushMove` (`WinQuake/sv_phys.c`) finds it in solid, and
+  the lift stops and hurts it in each frame. The lift of id's `e2m6` does so.
 - **NAV-5.10** At a rest a thing may be where no player stands on it. Two examples:
   - the lifts of id's `e2m6`, which rest under water;
   - the lift of id's `e4m1`, which comes up out of the floor of a pool.
@@ -821,6 +842,7 @@ of these:
 | `planner::SLIME_COST` | `60000` | chosen | The same for going into slime, so much that a player does it when it has nowhere else to go |
 | `planner::DETOUR_COST` | `3000` | chosen | The same for a run that something which has moved there stands across: the way round it, or a try in vain (NAV-4.2) |
 | `planner::TRAP_COST` | `60000` | chosen | The same for going where the player knows no way back from (NAV-4.12), and into a place that it was trapped in before (NAV-6.23) |
+| `platform::JUMP_TIMEOUT` | `0.1` | chosen | How long the thing that carries a player is stuck before the player jumps, in seconds (NAV-5.15) |
 | `platform::GET_OFF_TIMEOUT` | `2.0` | chosen | How long the thing that carries a player is stuck before the player gets off it, and before that has no way on from there, in seconds (NAV-5.9) |
 | `platform::GIVE_UP_TIMEOUT` | `20.0` | chosen | as the one above |
 | `journey::LOOK_INTERVAL` | `0.1` | chosen | How often, in seconds, a player looks about, and where the things that move are |

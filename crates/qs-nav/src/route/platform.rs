@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! A player on an entity that carries it, as a lift does. This decides when the player gets off
-//! although the entity moves or is stuck (NAV-5.8, NAV-5.9).
+//! although the entity moves or is stuck (NAV-5.8, NAV-5.9, NAV-5.15).
 //!
-//! Implements NAV-5.8 and NAV-5.9.
+//! Implements NAV-5.8, NAV-5.9 and NAV-5.15.
 
 use qs_units::Vec3;
 
 use crate::motion::player::Player;
 use crate::moving::rests::REST_TOLERANCE;
+
+/// When the entity has been stuck for this long, the player jumps, in seconds (NAV-5.15).
+const JUMP_TIMEOUT: f64 = 0.1;
 
 /// When the entity has been stuck for the first of these times, the player tries to get off. After
 /// the second, nothing leads on from there (NAV-5.9). Both are in seconds.
@@ -20,6 +23,8 @@ const GIVE_UP_TIMEOUT: f64 = 20.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RideDecision {
     Stay,
+    /// The player jumps, as it may itself be what the entity is stuck on.
+    Jump,
     /// The player gets off, although the entity moves.
     GetOff,
     /// Nothing leads on from there.
@@ -50,6 +55,8 @@ impl Platform {
             RideDecision::GiveUp
         } else if self.departures > 1 || stuck > GET_OFF_TIMEOUT {
             RideDecision::GetOff
+        } else if stuck > JUMP_TIMEOUT {
+            RideDecision::Jump
         } else {
             RideDecision::Stay
         }
@@ -79,5 +86,45 @@ impl Platform {
             .unwrap_or((at, now));
         self.stopped_at = Some((at, since));
         now - since
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use qs_sim::{EdictNumber, Motion};
+
+    use super::*;
+    use crate::motion::player::EACH_FRAME;
+    use crate::moving::vitals::Vitals;
+
+    // spec NAV-5.9, NAV-5.15: a player on a thing that is stuck jumps, then gets off and then gives
+    // up; on one that moves it stays
+    #[test]
+    fn a_player_jumps_on_what_is_stuck_under_it() {
+        let ride = |speed: f32, now: f32| {
+            let me = |height: f32| Player {
+                position: Vec3::ZERO,
+                velocity: Vec3::ZERO,
+                on_ground: true,
+                platform: Some(EdictNumber::new(5)),
+                platform_position: Some(Vec3::new(0.0, 0.0, height)),
+                is_swimming: false,
+                motion: Motion::DECLARED,
+                command: EACH_FRAME,
+                vitals: Vitals::UNHURT,
+            };
+            let mut platform = Platform::default();
+            platform.note(&me(0.0), 0.0);
+            platform.note(&me(speed * now), f64::from(now))
+        };
+        for (now, decision) in [
+            (0.05, RideDecision::Stay),
+            (0.2, RideDecision::Jump),
+            (2.5, RideDecision::GetOff),
+            (21.0, RideDecision::GiveUp),
+        ] {
+            assert_eq!(ride(0.0, now), decision, "after {now}");
+        }
+        assert_eq!(ride(-10.0, 0.2), RideDecision::Stay, "it moves");
     }
 }

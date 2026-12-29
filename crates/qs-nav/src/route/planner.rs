@@ -3,7 +3,7 @@
 //! The search for the cheapest route to a place (NAV-4.2). Only the first move of a route is kept,
 //! because the player plans again after each move.
 //!
-//! Implements NAV-4.2, NAV-4.7, NAV-4.12, NAV-6.9, NAV-6.21 and NAV-6.23.
+//! Implements NAV-4.2, NAV-4.7, NAV-4.12, NAV-4.17, NAV-6.9, NAV-6.21 and NAV-6.23.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -72,13 +72,15 @@ impl Choice {
     }
 }
 
-/// What a player is ready to go into (NAV-4.7, NAV-4.12). Each allows all that is before it.
+/// What a player is ready to go into (NAV-4.7, NAV-4.12, NAV-4.17). Each allows all that is before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Risk {
     /// Only places that the player can come back from.
     Return,
     /// Also places that the player knows no way back from, as the bottom of a pit.
     NoReturn,
+    /// Also slime.
+    Slime,
     /// Also lava.
     Lava,
 }
@@ -199,20 +201,13 @@ impl Planner {
         knows: impl Fn(PlaceId) -> bool,
     ) -> BTreeMap<PlaceId, (f32, Vec3)> {
         let mut lengths = BTreeMap::new();
-        self.search(
-            scene,
-            here,
-            Risk::NoReturn,
-            None,
-            &knows,
-            |there, cost, _| {
-                if knows(there.place) || there.place == here.place {
-                    let seconds = Duration::from_millis(cost.into()).as_secs_f32();
-                    lengths.insert(there.place, (seconds * RUN_SPEED, there.point));
-                }
-                true
-            },
-        );
+        self.search(scene, here, Risk::Slime, None, &knows, |there, cost, _| {
+            if knows(there.place) || there.place == here.place {
+                let seconds = Duration::from_millis(cost.into()).as_secs_f32();
+                lengths.insert(there.place, (seconds * RUN_SPEED, there.point));
+            }
+            true
+        });
         lengths
     }
 
@@ -282,8 +277,8 @@ impl Planner {
     ///
     /// - It failed the player lately.
     /// - It goes on to an entity that is away and was never seen to come back.
-    /// - It goes into lava, into the way of what would kill the player, or where the player knows no
-    ///   way back from, and `risk` does not allow that.
+    /// - It goes into slime, into lava, into the way of what would kill the player, or where the
+    ///   player knows no way back from, and `risk` does not allow that.
     fn is_usable(
         &self,
         scene: &Scene<'_>,
@@ -291,11 +286,13 @@ impl Planner {
         reach: &Reachability,
         risk: Risk,
     ) -> bool {
-        let into_lava =
-            scene.harm(reach.to) == Harm::Kills && scene.harm(reach.from) != Harm::Kills;
+        let harms = (scene.harm(reach.from), scene.harm(reach.to));
+        let into_lava = harms.1 == Harm::Kills && harms.0 != Harm::Kills;
+        let into_slime = harms == (Harm::None, Harm::Hurts);
         !self.avoided.is_avoided(id, scene.world.time())
             && (scene.is_destination_ready(reach) || scene.may_return(reach.to))
             && (risk == Risk::Lava || !(into_lava || self.goes_into_a_deadly_path(scene, reach)))
+            && (risk >= Risk::Slime || !into_slime)
             && (risk != Risk::Return || !self.is_one_way(reach.from, reach.to))
     }
 
@@ -382,7 +379,7 @@ impl Planner {
             found
         };
         // The moves without lava have had their turn already.
-        if route(Risk::NoReturn, &to_any).is_some() {
+        if route(Risk::Slime, &to_any).is_some() {
             return Choice::Arrived;
         }
         let route = route(Risk::Lava, &to_dry).or_else(|| route(Risk::Lava, &to_any));

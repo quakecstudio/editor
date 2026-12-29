@@ -18,7 +18,7 @@ use crate::areas::{Location, PlaceId};
 use crate::motion::level::Level;
 use crate::motion::player::{AirSteering, Player};
 use crate::motion::prediction::{MovePrediction, PredictionResult};
-use crate::motion::travel::TravelState;
+use crate::motion::travel::{TravelState, jumping};
 use crate::moving::rests::MovingEntities;
 use crate::moving::scene::Scene;
 use crate::reachability::Reachability;
@@ -163,7 +163,7 @@ impl Journey {
                 return Choice::Arrived;
             }
             let is_goal = |there: Location| Some(there.place) == goal;
-            Choice::of(planner.route(scene, here, Risk::NoReturn, is_goal, |_| true))
+            Choice::of(planner.route(scene, here, Risk::Slime, is_goal, |_| true))
         };
         match self.advance(&level, &me, &choose) {
             Some(command) => Step::Move(command),
@@ -262,7 +262,11 @@ impl Journey {
             self.next.take_if(|next| !next.prediction.began_in_water());
             self.continue_prediction(level);
             self.note_failed_prediction(level);
-            return Some(self.brake_or_ride(level, me));
+            let command = self.brake_or_ride(level, me);
+            return Some(match ride {
+                RideDecision::Jump => jumping(command),
+                RideDecision::Stay | RideDecision::GetOff | RideDecision::GiveUp => command,
+            });
         }
         // A player that is at the top of a jump hardly moves either, but is still in the air.
         if me.on_ground || me.is_swimming {
@@ -352,7 +356,7 @@ impl Journey {
                 .avoided
                 .failures_by_place
                 .remove(&current.travel.planned().to);
-        } else if now > current.deadline {
+        } else if now > current.deadline || current.travel.has_left_floor(&scene, me) {
             match current.id {
                 Some(id) => self.planner.avoided.note_stopped(
                     &self.planner.reachabilities,

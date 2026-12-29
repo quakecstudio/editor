@@ -1534,6 +1534,70 @@ fn a_player_keeps_out_of_lava() {
     }
 }
 
+// spec NAV-4.17: a player whose way out lies behind a pool of slime presses the button on its own
+// side first, and then goes through the slime; with water in the pool it leaves at once
+#[test]
+fn a_player_goes_through_slime_last() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    for (liquid, is_dry_first) in [("*slime0", true), ("*water1", false)] {
+        let mut map = room_map(&[([448.0, 512.0], 0.0)], None);
+        let (min, max) = ([-500.0, 110.0, 0.0], [-480.0, 127.0, 60.0]);
+        put(&mut map, b"func_dull", min, max);
+        let pool = cuboid([0.0, -128.0, -256.0], [448.0, 128.0, -16.0], liquid);
+        map.entities[0].items.push(Item::Brush(pool));
+        map.entities[1].set(b"origin", b"-40 0 32").unwrap();
+        put(
+            &mut map,
+            b"trigger_changelevel",
+            [460.0, -120.0, 0.0],
+            [500.0, 120.0, 100.0],
+        );
+        let explored = explored(&progs, &map, 4320, Goal::Exit);
+        assert!(explored.left, "{liquid}");
+        let mut before_pool = explored.path.iter().take_while(|at| at.x() < 16.0);
+        let is_dry = before_pool.any(|at| at.x() < -430.0);
+        assert_eq!(is_dry, is_dry_first, "{liquid}");
+    }
+}
+
+// spec NAV-4.18: a player that is thrown down from the floor that its move starts on goes on from
+// where it is, and does not run back to under the start
+#[test]
+fn a_player_off_the_floor_of_its_move_chooses_anew() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let (mut world, nav, moves) = played(&progs, &room(&[([0.0, 512.0], -100.0)]));
+    let id = ClientId::FIRST;
+    let mut journey = Journey::new(moves.into());
+    let position = |world: &World| Player::of(world, &progs, id).unwrap().position;
+    let thrown = Vec3::new(200.0, 0.0, -75.0);
+    for frame in 0..108 {
+        if frame == 36 {
+            assert!(position(&world).x() < -100.0, "on its way to the ledge");
+            let at = QcValue::Vector(thrown.get());
+            world
+                .set_field_value(&progs, id.edict(), "origin", &at)
+                .unwrap();
+        }
+        let level = Level {
+            map: &nav,
+            world: &world,
+            progs: &progs,
+            id,
+        };
+        let step = journey.step(level, Vec3::new(400.0, 0.0, -76.0));
+        let Step::Move(command) = step else {
+            break;
+        };
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    let at = position(&world);
+    assert!(at.x() > thrown.x() + 100.0, "{at:?}");
+}
+
 // spec NAV-4.7: a thing under 8 units of lava is as much in it as the floor of the pool is
 #[test]
 fn a_player_keeps_off_a_thing_that_lava_covers() {
