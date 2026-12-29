@@ -29,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use qs_sim::EdictNumber;
 use qs_units::Vec3;
 
+use crate::areas::water::Harm;
 use crate::areas::{Location, PlaceId};
 use crate::explore::Goal;
 use crate::explore::activations::OPENING_WAIT;
@@ -126,6 +127,7 @@ impl Memory {
             .or_else(|| keeps_dry.nearest_unvisited())
             .or_else(|| search.goal_route())
             .or_else(|| search.priority_entity())
+            .or_else(|| search.way_out_of_liquid())
             .or_else(|| without_avoided.exploration_choice())
             .or_else(|| search.exploration_choice())
             .or_else(|| with_failed_places.exploration_choice())
@@ -160,7 +162,7 @@ impl Memory {
             .by_edict
             .iter()
             .filter(|(_, entity)| {
-                entity.is_wanted(goal)
+                known_entities.is_wanted(entity, goal)
                     && entity
                         .use_points(known_entities.weapon_range)
                         .contains_key(&here)
@@ -240,14 +242,15 @@ impl Search<'_, '_> {
     fn priority_entity(&self) -> Option<Choice> {
         let known_entities = &self.memory.entities;
         let mut first = known_entities.places_to_use(|entity| {
-            entity.is_wanted(self.goal) && known_entities.has_priority(entity)
+            known_entities.is_wanted(entity, self.goal) && known_entities.has_priority(entity)
         });
         // A key in a pit that the player was trapped in waits until the rest is tried (NAV-6.23).
         first.retain(|&place| !self.planner.leads_into_a_trap(self.here.place, place));
         if first.contains(&self.here.place) {
             return Some(Choice::Arrived);
         }
-        let raised = self.memory.raised_platforms(self.scene);
+        let mut raised = self.memory.raised_platforms(self.scene);
+        raised.retain(|&place| !self.is_last_resort(place));
         if first.is_empty() && raised.is_empty() {
             return None;
         }
@@ -280,7 +283,8 @@ impl Search<'_, '_> {
     /// 3. The nearest place that the player has not seen, or entity that it has not tried.
     fn nearest_unknown(&self) -> Option<Choice> {
         let known_entities = &self.memory.entities;
-        let is_new = |entity: &KnownEntity| entity.is_wanted(self.goal) && entity.is_new();
+        let is_new =
+            |entity: &KnownEntity| known_entities.is_wanted(entity, self.goal) && entity.is_new();
         if known_entities
             .places_to_use(is_new)
             .contains(&self.here.place)
@@ -313,8 +317,9 @@ impl Search<'_, '_> {
     ///    (NAV-6.15).
     fn entity_to_retry(&self) -> Option<Choice> {
         let known_entities = &self.memory.entities;
-        let is_again =
-            |entity: &KnownEntity| entity.is_wanted(self.goal) && !self.is_excluded(entity);
+        let is_again = |entity: &KnownEntity| {
+            known_entities.is_wanted(entity, self.goal) && !self.is_excluded(entity)
+        };
         let again = known_entities
             .by_edict
             .values()
@@ -368,10 +373,34 @@ impl Search<'_, '_> {
                 && self.planner.is_dead_end(self.scene, self.here.place, place))
     }
 
+    /// Whether the player is in slime or in lava.
+    fn is_in_harm(&self) -> bool {
+        self.scene.harm(self.here.place) != Harm::None
+    }
+
+    /// Whether the player goes to look at `place` from where it is. One that is in slime or lava
+    /// goes only to what is dry, and to the place that it went in for (NAV-4.24).
+    fn may_look_at(&self, place: PlaceId) -> bool {
+        !self.is_in_harm()
+            || self.scene.harm(place) == Harm::None
+            || self.planner.goals.place() == Some(place)
+    }
+
+    /// The quickest way out of the slime or the lava that the player is in (NAV-4.24).
+    fn way_out_of_liquid(&self) -> Option<Choice> {
+        if !self.is_in_harm() {
+            return None;
+        }
+        self.priority_route_to(self.risk, |there| {
+            self.scene.harm(there.place) == Harm::None
+        })
+    }
+
     /// The route to a place for which `is_wanted` is true, and that this search does not leave out.
     fn route_to(&self, is_wanted: impl Fn(PlaceId) -> bool) -> Option<Choice> {
         let is_goal = |there: Location| {
             is_wanted(there.place)
+                && self.may_look_at(there.place)
                 && (self.exclude != Exclude::AvoidedGoals
                     || !self.planner.goals.avoids(there.place, self.now()))
         };

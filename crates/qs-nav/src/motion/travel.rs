@@ -159,17 +159,18 @@ impl TravelState {
             && !scene.is_descending_to(self.reachability.to)
     }
 
-    /// Whether a player on its way to the move's start stands or swims at another place than the one
-    /// that the move starts from (NAV-4.18), as when it was pushed off a ledge. Quake III's bots
-    /// drop a move then too (`BotMoveToGoal`).
+    /// Whether a player on its way to the move's start can no longer run there (NAV-4.18), as when it
+    /// was pushed off a ledge. It is at another place than the one that the move starts from, and
+    /// more than a step below the start. Quake III's bots drop a move then too (`BotMoveToGoal`).
     pub(crate) fn has_left_floor(&self, scene: &Scene<'_>, me: &Player) -> bool {
-        let from = self.reachability.from;
+        let Reachability { from, start, .. } = self.reachability;
+        let is_below = start.z() - me.position.z() > STEP_HEIGHT;
         self.stage == Stage::GoingToStart
             && (me.on_ground || me.is_swimming)
             && me.platform.is_none()
             && scene
                 .place_at(me.position)
-                .map_or_else(|| !scene.is_there(from), |place| place != from)
+                .map_or_else(|| !scene.is_there(from), |place| place != from && is_below)
     }
 
     /// Whether the entity that the player waits for is at rest elsewhere, and nothing is about to
@@ -198,8 +199,13 @@ impl TravelState {
 
     /// The command for the next frame. `me` is how the player moves now (NAV-3.2 to NAV-3.4).
     pub fn command(&mut self, scene: &Scene<'_>, me: &Player) -> UserCmd {
-        let is_kept_out = !scene.is_in_deadly_path(self.reachability.end, me.vitals);
-        if is_kept_out && me.slides_into_deadly_path(scene) {
+        // A move may end in such a way when nothing passes there now. The player waits out what is on
+        // its way there already (NAV-4.19).
+        let is_under = |at| scene.is_about_to_be_crushed(at, me.vitals);
+        let end = self.reachability.end;
+        let is_blocked = is_under(end);
+        let may_go_in = !is_blocked && scene.is_in_deadly_path(end, me.vitals);
+        if !may_go_in && me.slides_into_deadly_path(scene) {
             return me.brake_command(scene.areas);
         }
         if self.reachability.travel_type == TravelType::Elevator && me.is_swimming {
@@ -209,7 +215,7 @@ impl TravelState {
         if self.stage == Stage::GoingToStart
             && self.reachability.travel_type != TravelType::Elevator
             && is_from_there
-            && self.is_destination_away(scene)
+            && (self.is_destination_away(scene) || (is_blocked && !is_under(me.position)))
         {
             return self.stand_back_command(scene, me);
         }

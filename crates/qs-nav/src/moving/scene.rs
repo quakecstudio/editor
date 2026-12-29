@@ -14,6 +14,7 @@ use crate::moving::edicts::Edicts;
 use crate::moving::ground::{Ground, TOUCH_ABOVE};
 use crate::moving::rests::{MovingEntities, Rest, RestHistory};
 use crate::moving::vitals::Vitals;
+use crate::reachability::Reachability;
 
 /// A player explores a level in squares with sides of this many units.
 pub(crate) const EXPLORE_CELL_SIZE: f32 = 64.0;
@@ -40,6 +41,14 @@ pub(crate) enum Obstruction {
     InTheWay,
     /// The move leads on to the entity, at this place, and the entity was not there.
     Away(PlaceId),
+}
+
+/// An entity that is at rest somewhere else than at first (NAV-4.21).
+pub(crate) struct Displaced<'a> {
+    entity: EdictNumber,
+    pub(crate) bounds: Bounds,
+    shape: &'a BrushModel,
+    origin: Vec3,
 }
 
 /// The game as it is at one moment, with what a player knows of the level (NAV-5.3).
@@ -318,17 +327,38 @@ impl<'a> Scene<'a> {
         ))
     }
 
-    /// The boxes of the entities that are at rest somewhere else than at first, as stairs that have
-    /// risen (NAV-4.21).
-    pub(crate) fn displaced_bounds(&self) -> Vec<Bounds> {
+    /// The entities that are at rest somewhere else than at first, as stairs that have risen
+    /// (NAV-4.21, NAV-4.25).
+    pub(crate) fn displaced_entities(&self) -> Vec<Displaced<'a>> {
         let rests = self.entities.rests.iter();
         rests
             .filter(|rest| {
                 let is_first_rest = self.entities.initial_origin(rest.entity) == Some(rest.origin);
                 !is_first_rest && rest.is_occupied(self.edicts())
             })
-            .filter_map(|rest| self.bounds_of(rest.entity))
+            .filter_map(|rest| {
+                Some(Displaced {
+                    entity: rest.entity,
+                    bounds: self.bounds_of(rest.entity)?,
+                    shape: self.areas.model(rest.model)?,
+                    origin: rest.origin,
+                })
+            })
             .collect()
+    }
+
+    /// Whether a player that makes the move `reach` would end up inside one of the entities
+    /// `displaced` (NAV-4.25). One that is about to move by itself does not count, as a gate that
+    /// opens again.
+    pub(crate) fn ends_inside(&self, reach: &Reachability, displaced: &[Displaced<'_>]) -> bool {
+        // A player's origin is at most this far from what its box is in.
+        let most = Vec3::splat(CONTACT_ABOVE);
+        displaced.iter().any(|there| {
+            there.bounds.grown(most).holds(reach.end)
+                && self.areas.is_in(there.shape, there.origin, reach.end)
+                && self.entities.entity_of(reach.to) != Some(there.entity)
+                && !self.edicts().is_active(there.entity)
+        })
     }
 
     /// The entities that move now.
@@ -404,7 +434,7 @@ impl<'a> Scene<'a> {
 }
 
 /// Points along `way` from its start, [`PATH_POINT_SPACING`] apart.
-fn points_along(way: Vec3) -> impl Iterator<Item = Vec3> {
+pub(crate) fn points_along(way: Vec3) -> impl Iterator<Item = Vec3> {
     let step = way * (PATH_POINT_SPACING / way.length().max(PATH_POINT_SPACING));
     std::iter::successors(Some(Vec3::ZERO), move |&gone| Some(gone + step))
         .take_while(move |gone| gone.length() <= way.length())

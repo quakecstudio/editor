@@ -11,11 +11,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use qs_units::{Bounds, Vec3};
+use qs_units::Vec3;
 
 use crate::areas::water::Harm;
 use crate::areas::{Location, PlaceId};
-use crate::moving::scene::Scene;
+use crate::moving::scene::{Displaced, Scene};
 use crate::moving::vitals::Vitals;
 use crate::reachability::cost::{RIDE_COST, RUN_SPEED, running};
 use crate::reachability::{Landing, Reachability, TravelType};
@@ -106,6 +106,11 @@ impl Scene<'_> {
         reach.travel_type == TravelType::Elevator
             || reach.landing == Landing::Elsewhere
             || self.is_there(reach.to)
+    }
+
+    /// Whether the entity at the end of `reach` is there, or may come back while the player waits.
+    fn may_arrive(&self, reach: &Reachability) -> bool {
+        self.is_destination_ready(reach) || self.may_return(reach.to)
     }
 }
 
@@ -229,7 +234,7 @@ impl Planner {
         let into_lava = harms.1 == Harm::Kills && harms.0 != Harm::Kills;
         let into_slime = harms == (Harm::None, Harm::Hurts);
         !self.avoided.is_avoided(id, scene.world.time())
-            && (scene.is_destination_ready(reach) || scene.may_return(reach.to))
+            && scene.may_arrive(reach)
             && (risk == Risk::Lava || !(into_lava || self.goes_into_a_deadly_path(scene, reach)))
             && (risk >= Risk::Slime || !into_slime)
             && (risk != Risk::Return || !self.is_one_way(reach.from, reach.to))
@@ -258,15 +263,15 @@ impl Planner {
     }
 
     /// What it costs a player at `at` to run to the start of the move `reach` and make it, in
-    /// milliseconds (NAV-4.21). `id` is the move's number. `displaced` has the boxes of the entities
-    /// that have moved somewhere else.
+    /// milliseconds (NAV-4.21). `id` is the move's number. `displaced` has the entities that have
+    /// moved somewhere else.
     fn cost_from(
         &self,
         scene: &Scene<'_>,
         at: Location,
         id: ReachabilityId,
         reach: &Reachability,
-        displaced: &[Bounds],
+        displaced: &[Displaced<'_>],
     ) -> u32 {
         let run = Reachability {
             start: at.point,
@@ -281,7 +286,7 @@ impl Planner {
         };
         let is_blocked = displaced
             .iter()
-            .any(|&bounds| run.passes_through(bounds) || reach.passes_through(bounds));
+            .any(|there| run.passes_through(there.bounds) || reach.passes_through(there.bounds));
         let detour = if is_blocked { DETOUR_COST } else { 0 };
         let slime = match (scene.harm(reach.from), scene.harm(reach.to)) {
             (Harm::None, Harm::Hurts) => SLIME_COST,
@@ -347,15 +352,19 @@ impl Planner {
     /// Whether only lava leads on from `place`, and the player knows no way back from there to
     /// `here` (NAV-4.20).
     pub(crate) fn is_dead_end(&self, scene: &Scene<'_>, here: PlaceId, place: PlaceId) -> bool {
-        if !self.is_one_way(here, place) {
-            return false;
-        }
         let mut found = BTreeSet::from([place]);
         let mut left = vec![place];
         let mut is_by_lava = false;
         while let Some(at) = left.pop() {
             let moves = self.reachabilities.from(at);
-            for to in moves.filter_map(|id| Some(self.reachabilities.get(id)?.to)) {
+            let moves = moves.filter_map(|id| self.reachabilities.get(id));
+            for to in moves
+                .filter(|reach| scene.may_arrive(reach))
+                .map(|reach| reach.to)
+            {
+                if to == here {
+                    return false;
+                }
                 if scene.harm(to) == Harm::Kills {
                     is_by_lava = true;
                 } else if found.insert(to) {

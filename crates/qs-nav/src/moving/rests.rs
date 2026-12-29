@@ -30,7 +30,7 @@ pub(crate) const SOLID_BSP: f32 = 4.0;
 /// An entity is at a rest when its origin is nearer than this to the rest, in units.
 pub(crate) const REST_TOLERANCE: f32 = 1.0;
 /// How long a player takes to turn round and leave when an entity comes at it, in seconds.
-const LEAVE_DELAY: f32 = 0.5;
+pub(crate) const LEAVE_DELAY: f32 = 0.5;
 /// How fast a player gets out of the way, in units a second. It swims a little faster.
 const LEAVE_SPEED: f32 = 200.0;
 /// The most rests of one entity that are kept.

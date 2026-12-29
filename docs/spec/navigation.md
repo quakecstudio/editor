@@ -342,11 +342,35 @@ first.
   Quake III's bots keep out of slime in the same way, unless they are in it: its AI nodes
   (`code/game/ai_dmnet.c`) set "`bs->tfl = TFL_DEFAULT;`", and then "`if (BotInLavaOrSlime(bs)) bs->tfl
   |= TFL_LAVA|TFL_SLIME;`".
-- **NAV-4.18** A player runs over a floor to the start of its move. When it stands or swims at another
-  place than the one that the move starts from, as when it was pushed off a ledge, the move has failed
-  as in NAV-4.3, and the player chooses anew from where it is. A player in the air, or on a thing that
-  carries it, goes on with its move. Quake III's bots drop a move then too: `BotMoveToGoal`
-  (`code/botlib/be_ai_move.c`) asks for a new one when "`ms->lastareanum != ms->areanum`".
+- **NAV-4.24** A player in slime or in lava gets out before it looks about. While it is in there it goes
+  only to these, in order:
+  1. its goal, and then what comes first (NAV-6.14);
+  2. what it looks for that is dry, or the place that it went in for;
+  3. the nearest place that is dry.
+
+  In the pool of id's `e1m6` a player that went on from one place in the slime to the next died there.
+- **NAV-4.25** No route makes a move that ends inside a thing which has come to rest away from its first
+  rest. There are two exceptions:
+  - The move is to a place on that thing.
+  - The thing moves again by itself, which is when its `nextthink` is above 0. A gate of id's `e1m3`
+    shuts a player in and opens after 20 seconds. The player waits for that (NAV-6.25).
+
+  The steps of id's `e1m6` sink into a pit and become
+  stairs. They then stand on most of the pit's floor, and the way on is over the part that is left. A
+  player that leapt at the rest of that floor failed each time, and so gave up the whole floor
+  (NAV-6.26).
+- **NAV-4.18** A player runs over a floor to the start of its move. The move has failed as in NAV-4.3
+  when both of these hold, as when the player was pushed off a ledge:
+  - The player stands or swims at another place than the one that the move starts from.
+  - The start is more than a step, 18 units, above the player. So the player cannot run there.
+
+  The player then chooses anew from where it is. A player in the air, or on a thing that carries it, goes
+  on with its move. So does one that only runs over another floor on its way. The way out of id's `e1m7`
+  begins behind a door that has sunk into the floor, and the top of that door is a step.
+
+  Quake III's bots drop a move then too: `BotMoveToGoal` (`code/botlib/be_ai_move.c`) asks for a new one
+  when "`ms->lastareanum != ms->areanum`". It does so for any other area, and does not count the move as
+  failed.
 - **NAV-4.19** While a thing moves, its way is also all that it has left to go. `SUB_CalcMove`
   (`subs.qc`) has "`self.nextthink = self.ltime + traveltime;`", so that is its `velocity` for the time
   from its `ltime` to its `nextthink`. A player keeps out of that way as in NAV-4.16 when one of these
@@ -358,16 +382,26 @@ first.
   Unlike in NAV-4.16, it does not go into such a way even when it would go through lava (NAV-4.7). The
   thing is past in a while, and the player waits for that (NAV-6.18, NAV-6.25).
 
-  A player that is in such a way when the thing sets off first goes to the nearest place out of it. A
-  thing that rises lifts the player, and is not kept away from by this rule. The bridge of id's `e2m2`
+  A player at the start of a move into such a way stands back until the thing is past. One that is in
+  such a way when the thing sets off first goes to the nearest place out of it. That is the place nearest
+  to where the player would run on to in the 0.5 seconds that turning round takes (NAV-4.16), as far as
+  that is still in the way. So a player that has nearly run through does not turn back. Behind a gate of
+  id's `e2m7` a block with a `dmg` of 1000 goes up and down without a stop, 224 units in 0.9 seconds.
+
+  A thing that rises lifts the player, and is not kept away from by this rule. The bridge of id's `e2m2`
   sinks at 10 units a second on a player that swims under it, and takes 9 seconds to come down.
 - **NAV-4.20** A dead end is a place that only lava leads on from, with no way back that the player knows
   (NAV-4.12). Up to 32 such places that lead to each other are one dead end. A player does not go to one
   only to look about, as in NAV-6.2, items 3, 4 and 6, until it has used each thing again for two
   minutes and learnt nothing (NAV-6.7). A move that is kept out of its routes may come back in that
-  time, or a lift may come down. It goes there at once for either of these:
-  - its goal, or what comes first (NAV-6.14);
+  time, or a lift may come down. It goes there at once for any of these:
+  - its goal;
+  - a door or a key that comes first (NAV-6.14);
   - a thing that it can use from there.
+
+  The top of a thing that the player has raised (NAV-6.14) may be a dead end too. It then waits as the
+  others do. An electrode of id's `e1m7` that has come down is one: a player that leaps on it can only
+  burn.
 
   id's `e3m7` has a pool of lava with low ledges in it. The way on is a teleporter on a higher ledge. A
   player that leaps down to a low one can only burn.
@@ -785,6 +819,15 @@ What each statement is about:
   anything else on that list is left. It goes there as before when a thing that was in the way sets off
   (NAV-4.3), and when it comes there by another way. In id's `e3m7` a floor under a lift's rim took up
   400 seconds.
+- **NAV-6.27** A player leaves alone a door that has said which key it wants (NAV-6.14) for as long as it
+  does not have that key. This holds against NAV-6.5 and NAV-6.7 too. The door cannot open for it.
+- **NAV-6.28** A player may have seen a thing for the first time when that was away from its first rest,
+  as a door that stood open. When the player begins the level again, the thing is back at its first rest.
+  The player then learns anew, once it sees the thing, from where it can use it. What it knows of what
+  the thing did stays.
+- **NAV-6.29** A player that goes through lava because nothing else is left (NAV-4.7) may die there. So it
+  first notes the places that it can still go to, as one that has no way on does (NAV-6.12), and leaves
+  those for last when it begins again (NAV-6.23). It does not note them when it is in lava already.
 
 ## Constants
 

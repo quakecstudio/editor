@@ -7,10 +7,8 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap};
 
-use qs_units::Bounds;
-
 use crate::areas::{Location, PlaceId};
-use crate::moving::scene::Scene;
+use crate::moving::scene::{Displaced, Scene};
 use crate::reachability::Landing;
 use crate::reachability::cost::running;
 use crate::route::known_reachabilities::ReachabilityId;
@@ -48,8 +46,8 @@ pub(crate) struct Visits<'a> {
     target: Option<Location>,
     /// The search goes on only from places for which this is true.
     knows: &'a dyn Fn(PlaceId) -> bool,
-    /// The boxes of the entities that have moved somewhere else.
-    displaced: Vec<Bounds>,
+    /// The entities that have moved somewhere else.
+    displaced: Vec<Displaced<'a>>,
     done: BTreeSet<PlaceId>,
     left: BinaryHeap<Unvisited>,
     visited: Vec<Visit>,
@@ -73,7 +71,7 @@ impl Planner {
             risk,
             target,
             knows,
-            displaced: scene.displaced_bounds(),
+            displaced: scene.displaced_entities(),
             done: BTreeSet::new(),
             left: BinaryHeap::from([(Reverse(0), here.place, None, None)]),
             visited: Vec::new(),
@@ -104,6 +102,9 @@ impl Visits<'_> {
                 continue;
             };
             if self.done.contains(&reach.to) || !planner.is_usable(scene, id, reach, self.risk) {
+                continue;
+            }
+            if scene.ends_inside(reach, &self.displaced) {
                 continue;
             }
             let goes_under = || is_soon_crushed(reach.start) || is_soon_crushed(reach.end);

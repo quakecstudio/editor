@@ -11,6 +11,7 @@ use qs_sim::{Body, EdictNumber};
 use qs_units::Vec3;
 
 use crate::areas::PlaceId;
+use crate::explore::Goal;
 use crate::explore::explored::SightLine;
 use crate::explore::known_entity::{Action, KnownEntity, UseState, WeaponRange};
 use crate::motion::level::Level;
@@ -60,6 +61,14 @@ impl KnownEntities {
         entities
             .flat_map(|entity| entity.use_points(self.weapon_range).keys().copied())
             .collect()
+    }
+
+    /// Whether a player with the goal `goal` wants to use `entity` now. A door that has said which key
+    /// it wants stays shut to a player without that key (NAV-6.27).
+    pub(crate) fn is_wanted(&self, entity: &KnownEntity, goal: Goal) -> bool {
+        let lacks_key =
+            entity.action == Action::Push && entity.keys & !self.items.unwrap_or(0) != 0;
+        entity.is_wanted(goal) && !lacks_key
     }
 
     /// Whether `entity` comes before everything else that the player looks for (NAV-6.14). It does
@@ -231,8 +240,15 @@ impl KnownEntities {
             && entity.action == what
         {
             entity.has_moved = has_moved(entity);
+            // The player first saw the entity away from its first rest, and the entity is back there.
+            // So the player must see it there before it knows where to use it from.
+            let is_known_elsewhere = !entity.has_moved
+                && (body.abs.mins() - entity.bounds.mins()).length() > MOVED_DISTANCE;
             if what != Action::Shoot {
-                return;
+                if !is_known_elsewhere {
+                    return;
+                }
+                entity.touch_points.clear();
             }
         }
         let middle = body.abs.mins().midpoint(body.abs.maxs());

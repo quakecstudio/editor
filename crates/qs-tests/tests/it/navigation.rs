@@ -1566,6 +1566,20 @@ fn a_player_gets_out_from_under_a_block_that_comes_down() {
     assert!(path.last().is_some_and(|&east| east < -110.0), "{path:?}");
 }
 
+// spec NAV-4.19: a player that has run through most of the block's way when that sets off runs on, and
+// does not turn round to the side that it came from
+#[test]
+fn a_player_runs_on_out_from_under_a_block_that_comes_down() {
+    let block = SaggingBlock {
+        starts_at: b"1.95",
+        ..SaggingBlock::default()
+    };
+    let path = block.path();
+    let mut way = path.windows(2).take_while(|at| at[1] < 300.0);
+    assert!(way.all(|at| at[1] >= at[0]), "{path:?}");
+    assert!(path.iter().any(|&east| east > 300.0), "{path:?}");
+}
+
 // spec NAV-6.25: a player that looks for the way out, and has tried all there is, waits while a step to
 // the ledge where the way out is comes down
 #[test]
@@ -1914,6 +1928,55 @@ fn a_player_goes_through_slime_last() {
     }
 }
 
+// spec NAV-4.24: a player that begins under slime comes out on the shore beside it, and does not first
+// look at what else there is in the slime; one that begins under water does
+#[test]
+fn a_player_gets_out_of_slime_before_it_looks_about() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    for (liquid, is_out_first) in [("*slime0", true), ("*water1", false)] {
+        let mut map = room_map(&[], None);
+        let pool = cuboid([0.0, -128.0, -256.0], [512.0, 128.0, -16.0], liquid);
+        map.entities[0].items.push(Item::Brush(pool));
+        map.entities[1].set(b"origin", b"250 0 -60").unwrap();
+        let explored = explored(&progs, &map, 2160, Goal::Exit);
+        let shore = explored.path.iter().position(|at| at.z() > 20.0).unwrap();
+        let mut before = explored.path.iter().take(shore);
+        let is_further_in = before.any(|at| at.x() > 270.0);
+        assert_eq!(!is_further_in, is_out_first, "{liquid}");
+    }
+}
+
+// spec NAV-4.25: four steps sink into a pit and stand on most of its floor. A player goes down them to
+// the part that is left, and not first at what is under them
+#[test]
+fn a_player_goes_down_stairs_that_have_sunk() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], -120.0)], None);
+    for (west, way) in [
+        (0.0, b"0 0 -16".as_slice()),
+        (90.0, b"0 0 -32"),
+        (180.0, b"0 0 -48"),
+        (270.0, b"0 0 -64"),
+    ] {
+        let (min, max) = ([west, -128.0, -118.0], [west + 90.0, 128.0, 0.0]);
+        put(&mut map, b"func_sags", min, max);
+        let step = map.entities.last_mut().unwrap();
+        for (name, value) in [
+            (b"rises".as_slice(), way),
+            (b"starts_at", b"2"),
+            (b"rises_for", b"1"),
+        ] {
+            step.set(name, value).unwrap();
+        }
+    }
+    let (min, max) = ([450.0, -120.0, -120.0], [510.0, 120.0, -20.0]);
+    put(&mut map, b"trigger_changelevel", min, max);
+    let explored = explored(&progs, &map, 2880, Goal::Exit);
+    assert!(explored.left && explored.frame < 720, "{}", explored.frame);
+}
+
 // spec NAV-4.18: a player that is thrown down from the floor that its move starts on goes on from
 // where it is, and does not run back to under the start
 #[test]
@@ -1949,6 +2012,45 @@ fn a_player_off_the_floor_of_its_move_chooses_anew() {
     }
     let at = position(&world);
     assert!(at.x() > thrown.x() + 100.0, "{at:?}");
+}
+
+// spec NAV-4.18: a player on its way to the ledge that its move starts from runs over the top of a
+// thing in the floor, one step high, and goes on with its move
+#[test]
+fn a_player_runs_over_a_step_to_the_start_of_its_move() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], -100.0)], None);
+    let (min, max) = ([-160.0, -60.0, 0.0], [-110.0, 60.0, 8.0]);
+    put(&mut map, b"func_wall", min, max);
+    let (mut world, nav, moves) = played(&progs, &compiled(&map));
+    let id = ClientId::FIRST;
+    let mut journey = Journey::new(moves.into());
+    let position = |world: &World| Player::of(world, &progs, id).unwrap().position;
+    let mut furthest = position(&world).x();
+    let mut highest = f32::NEG_INFINITY;
+    for _ in 0..360 {
+        let at = position(&world);
+        assert!(
+            at.x() > 0.0 || at.x() > furthest - 1.0,
+            "it turns back at {at:?}"
+        );
+        furthest = furthest.max(at.x());
+        highest = highest.max(at.z());
+        let level = Level {
+            map: &nav,
+            world: &world,
+            progs: &progs,
+            id,
+        };
+        let Step::Move(command) = journey.step(level, Vec3::new(400.0, 0.0, -76.0)) else {
+            break;
+        };
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    assert!(furthest > 300.0 && highest > 30.0, "{furthest} {highest}");
 }
 
 // spec NAV-4.7: a thing under 8 units of lava is as much in it as the floor of the pool is
@@ -2595,6 +2697,28 @@ fn an_explorer_takes_a_key_straight_to_its_door() {
     map.push_entity(key);
     let explored = explored(&progs, &map, 7200, Goal::Exit);
     assert!(explored.left && explored.frame < 864, "{}", explored.frame);
+}
+
+// spec NAV-6.27: a player runs once at a door that wants a key, and does not come back to it while it
+// has no key, though it tries each other thing again
+#[test]
+fn an_explorer_leaves_a_locked_door_alone_without_its_key() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    for (class, comes_back) in [(b"func_locked".as_slice(), false), (b"func_dull", true)] {
+        let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+        put(&mut map, class, [-511.0, -20.0, 0.0], [-504.0, 20.0, 100.0]);
+        // The other things are at the far end, so it goes to the near end for the door alone.
+        for y in [-110.0, 70.0] {
+            let (min, max) = ([504.0, y, 0.0], [511.0, y + 40.0, 100.0]);
+            put(&mut map, b"func_dull", min, max);
+        }
+        let path = explored(&progs, &map, 8640, Goal::Exit).path;
+        let is_at_door = |at: &Vec3| at.x() < -480.0;
+        let stays = path.chunk_by(|a, b| is_at_door(a) == is_at_door(b));
+        let visits = stays.filter(|stay| is_at_door(&stay[0])).count();
+        assert_eq!(visits > 2, comes_back, "{visits}");
+    }
 }
 
 // spec NAV-6.3: a player that has an axe alone goes up to such a button and strikes it
