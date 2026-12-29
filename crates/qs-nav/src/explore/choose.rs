@@ -23,7 +23,8 @@
 //!
 //! Implements NAV-4.17, NAV-4.20, NAV-6.2, NAV-6.14, NAV-6.15, NAV-6.22, NAV-6.23 and NAV-6.26.
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use qs_sim::EdictNumber;
 use qs_units::Vec3;
@@ -35,7 +36,8 @@ use crate::explore::known_entity::{Action, KnownEntity, UseState};
 use crate::explore::memory::Memory;
 use crate::moving::rests::RestHistory;
 use crate::moving::scene::Scene;
-use crate::route::planner::{Choice, Planner, Risk};
+use crate::route::planner::visits::Visits;
+use crate::route::planner::{Choice, Planner, Risk, Route};
 
 /// What a search leaves out. Each leaves out all that is after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -50,11 +52,16 @@ enum Exclude {
 }
 
 /// A search for what a player goes to next, from where it is.
+///
+/// All the searches of one choice look at the same places from the same spot. So they share them.
 #[derive(Clone, Copy)]
-struct Search<'a> {
+struct Search<'a, 'v> {
     memory: &'a Memory,
-    planner: &'a Planner,
-    scene: &'a Scene<'a>,
+    /// The places round the player for each risk that a search has taken.
+    visits: &'a RefCell<BTreeMap<Risk, Visits<'v>>>,
+    knows: &'v dyn Fn(PlaceId) -> bool,
+    planner: &'v Planner,
+    scene: &'a Scene<'v>,
     here: Location,
     goal: Goal,
     /// What the player is ready to go into on the way to its goal.
@@ -80,8 +87,12 @@ impl Memory {
             Goal::Exit | Goal::ExploreEverything => (Risk::NoReturn, Risk::Slime),
             Goal::Place(_) | Goal::Explore => (Risk::Return, Risk::Return),
         };
+        let knows = |place| self.seen.has_seen(place);
+        let visits = RefCell::default();
         let search = Search {
             memory: self,
+            visits: &visits,
+            knows: &knows,
             planner,
             scene,
             here,
@@ -199,7 +210,7 @@ impl Memory {
     }
 }
 
-impl Search<'_> {
+impl Search<'_, '_> {
     /// 1. The goal itself.
     fn goal_route(&self) -> Option<Choice> {
         let ends = match self.goal {
@@ -364,11 +375,7 @@ impl Search<'_> {
                 && (self.exclude != Exclude::AvoidedGoals
                     || !self.planner.goals.avoids(there.place, self.now()))
         };
-        self.planner
-            .route(self.scene, self.here, self.risk, is_goal, |place| {
-                self.memory.seen.has_seen(place)
-            })
-            .map(Choice::Follow)
+        self.route(self.risk, is_goal).map(Choice::Follow)
     }
 
     /// The route to a place for which `is_wanted` is true. It has priority, so the player keeps the
@@ -378,11 +385,19 @@ impl Search<'_> {
         risk: Risk,
         is_wanted: impl Fn(Location) -> bool,
     ) -> Option<Choice> {
-        self.planner
-            .route(self.scene, self.here, risk, is_wanted, |place| {
-                self.memory.seen.has_seen(place)
-            })
+        self.route(risk, is_wanted)
             .map(|route| Choice::Follow(route.without_goal_place()))
+    }
+
+    /// The cheapest route to a place for which `is_goal` is true.
+    fn route(&self, risk: Risk, is_goal: impl Fn(Location) -> bool) -> Option<Route> {
+        let mut by_risk = self.visits.borrow_mut();
+        let visits = by_risk.entry(risk).or_insert_with(|| {
+            let target = self.planner.target;
+            self.planner
+                .visits(self.scene, self.here, risk, target, self.knows)
+        });
+        self.planner.route_by(visits, is_goal)
     }
 }
 

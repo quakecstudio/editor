@@ -3,10 +3,11 @@
 //! The search for the cheapest route to a place (NAV-4.21). Only the first move of a route is kept,
 //! because the player plans again after each move.
 //!
-//! Implements NAV-4.21, NAV-4.7, NAV-4.12, NAV-4.17, NAV-4.20, NAV-6.9, NAV-6.21 and NAV-6.23.
+//! Implements NAV-4.7, NAV-4.12, NAV-4.17, NAV-4.20, NAV-6.9, NAV-6.21 and NAV-6.23.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+pub(crate) mod visits;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,6 +22,7 @@ use crate::reachability::{Landing, Reachability, TravelType};
 use crate::route::avoided::AvoidedReachabilities;
 use crate::route::goals::GoalHistory;
 use crate::route::known_reachabilities::{KnownReachabilities, ReachabilityId};
+use crate::route::planner::visits::Visits;
 
 /// What an entity that has moved into the way adds to the cost, in milliseconds: the way round it,
 /// or a try that fails.
@@ -157,39 +159,36 @@ impl Planner {
         is_goal: impl Fn(Location) -> bool,
         knows: impl Fn(PlaceId) -> bool,
     ) -> Option<Route> {
-        let quickest = |from, is_end: &dyn Fn(Location) -> bool| {
-            let mut found = None;
-            self.search(
-                scene,
-                from,
-                risk,
-                self.target,
-                &knows,
-                |there, cost, first| {
-                    found = first
-                        .filter(|_| is_end(there))
-                        .map(|first| (first, there, cost));
-                    found.is_none()
-                },
-            );
-            found
-        };
-        let (first, end, _) = quickest(here, &is_goal)?;
-        let nearest = Route {
-            first,
+        let mut visits = self.visits(scene, here, risk, self.target, &knows);
+        self.route_by(&mut visits, is_goal)
+    }
+
+    /// The same as [`Planner::route`], from the `visits` of a player.
+    pub(crate) fn route_by(
+        &self,
+        visits: &mut Visits<'_>,
+        is_goal: impl Fn(Location) -> bool,
+    ) -> Option<Route> {
+        let nearest = visits.nearest(&is_goal)?;
+        let end = nearest.at;
+        let to_nearest = Route {
+            first: nearest.first?,
             goal_place: Some(end.place),
         };
         let Some(kept) = self.goals.place().filter(|&kept| kept != end.place) else {
-            return Some(nearest);
+            return Some(to_nearest);
         };
-        let Some((first, _, left)) = quickest(here, &|there| there.place == kept && is_goal(there))
-        else {
-            return Some(nearest);
+        let Some(to_kept) = visits.nearest(|there| there.place == kept && is_goal(there)) else {
+            return Some(to_nearest);
         };
-        let on_from_there = quickest(end, &|there| there.place == kept);
-        let is_on_the_way = on_from_there.is_some_and(|(_, _, cost)| cost <= left);
+        let on_from_there = visits.from(end).nearest(|there| there.place == kept);
+        let is_on_the_way = on_from_there.is_some_and(|visit| visit.cost <= to_kept.cost);
         Some(Route {
-            first: if is_on_the_way { nearest.first } else { first },
+            first: if is_on_the_way {
+                to_nearest.first
+            } else {
+                to_kept.first?
+            },
             goal_place: Some(kept),
         })
     }
@@ -203,81 +202,13 @@ impl Planner {
         here: Location,
         knows: impl Fn(PlaceId) -> bool,
     ) -> BTreeMap<PlaceId, (f32, Vec3)> {
-        let mut lengths = BTreeMap::new();
-        self.search(scene, here, Risk::Slime, None, &knows, |there, cost, _| {
-            if knows(there.place) || there.place == here.place {
-                let seconds = Duration::from_millis(cost.into()).as_secs_f32();
-                lengths.insert(there.place, (seconds * RUN_SPEED, there.point));
-            }
-            true
-        });
-        lengths
-    }
-
-    /// Visits the places round `here`, the cheapest to get to first, through places for which
-    /// `knows` is true. This is Dijkstra's algorithm.
-    ///
-    /// `goes_on` gets each place with the point at which the player comes to it, the cost, and the
-    /// first move of the way. The search stops when it returns false. The run over the last floor
-    /// to `target` counts too. So where a doorway has the same floor on both sides, the player
-    /// leaves it on the side of the target (NAV-4.21).
-    fn search(
-        &self,
-        scene: &Scene<'_>,
-        here: Location,
-        risk: Risk,
-        target: Option<Location>,
-        knows: impl Fn(PlaceId) -> bool,
-        mut goes_on: impl FnMut(Location, u32, Option<ReachabilityId>) -> bool,
-    ) {
-        let displaced = scene.displaced_bounds();
-        let mut done = BTreeSet::new();
-        // The places still to visit: the cost, the place, the last move of the way there, and the
-        // first.
-        let mut left =
-            BinaryHeap::from([(Reverse(0_u32), here.place, None::<ReachabilityId>, None)]);
-        while let Some((Reverse(cost), place, last, first)) = left.pop() {
-            if !done.insert(place) {
-                continue;
-            }
-            let last = last.and_then(|id| self.reachabilities.get(id));
-            let at = last.map_or(here.point, |reach| match reach.landing {
-                Landing::Destination => reach.end,
-                Landing::Elsewhere => scene.middle_of(place).unwrap_or(reach.end),
-            });
-            let at = Location { place, point: at };
-            if !goes_on(at, cost, first) {
-                return;
-            }
-            if !knows(place) && place != here.place {
-                continue;
-            }
-            for id in self.reachabilities.from(place) {
-                let Some(reach) = self.reachabilities.get(id) else {
-                    continue;
-                };
-                if done.contains(&reach.to) || !self.is_usable(scene, id, reach, risk) {
-                    continue;
-                }
-                let is_soon_crushed = |at| self.is_about_to_be_crushed(scene, at);
-                let goes_under = || is_soon_crushed(reach.start) || is_soon_crushed(reach.end);
-                if goes_under() && !is_soon_crushed(at.point) {
-                    continue;
-                }
-                if risk != Risk::Lava && self.runs_into_deadly_path(scene, at.point, reach.start) {
-                    continue;
-                }
-                let run_to_target = target
-                    .filter(|target| target.place == reach.to)
-                    .map_or(0, |target| {
-                        running((target.point - reach.end).with_z(0.0).length())
-                    });
-                let cost = cost
-                    .saturating_add(self.cost_from(scene, at, id, reach, &displaced))
-                    .saturating_add(run_to_target);
-                left.push((Reverse(cost), reach.to, Some(id), first.or(Some(id))));
-            }
-        }
+        self.visits(scene, here, Risk::Slime, None, &knows)
+            .filter(|visit| knows(visit.at.place) || visit.at.place == here.place)
+            .map(|visit| {
+                let seconds = Duration::from_millis(visit.cost.into()).as_secs_f32();
+                (visit.at.place, (seconds * RUN_SPEED, visit.at.point))
+            })
+            .collect()
     }
 
     /// Whether a player that takes `risk` may make the move `reach` now. `id` is its number. The
@@ -375,22 +306,12 @@ impl Planner {
         let to_dry = |place| place != here.place && scene.harm(place) != Harm::Kills;
         let to_any = |place| place != here.place;
         let route = |risk, is_goal: &dyn Fn(PlaceId) -> bool| {
-            let mut found = None;
-            self.search(
-                scene,
-                here,
-                risk,
-                None,
-                |_| true,
-                |there, _, first| {
-                    found = first.filter(|_| is_goal(there.place)).map(|first| Route {
-                        first,
-                        goal_place: None,
-                    });
-                    found.is_none()
-                },
-            );
-            found
+            let mut visits = self.visits(scene, here, risk, None, &|_| true);
+            let first = visits.nearest(|there| is_goal(there.place))?.first?;
+            Some(Route {
+                first,
+                goal_place: None,
+            })
         };
         // The moves without lava have had their turn already.
         if route(Risk::Slime, &to_any).is_some() {
