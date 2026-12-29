@@ -122,7 +122,7 @@ impl<'a> Edicts<'a> {
     }
 
     /// The string field `name` of `edict`, `None` when it is empty.
-    fn name(self, edict: EdictNumber, name: &str) -> Option<Vec<u8>> {
+    pub(crate) fn name(self, edict: EdictNumber, name: &str) -> Option<Vec<u8>> {
         match self.field(edict, name) {
             Some(QcValue::String(value)) if !value.is_empty() => Some(value),
             Some(_) | None => None,

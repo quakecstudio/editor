@@ -12,7 +12,7 @@ use crate::areas::water::Harm;
 use crate::areas::{Areas, BrushModel, EDGE_TOLERANCE, Location, PlaceId, goes_through};
 use crate::moving::edicts::Edicts;
 use crate::moving::ground::{Ground, TOUCH_ABOVE};
-use crate::moving::rests::{MovingEntities, Rest, RestHistory};
+use crate::moving::rests::{Crusher, MovingEntities, Rest, RestHistory};
 use crate::moving::vitals::Vitals;
 
 /// A player explores a level in squares with sides of this many units.
@@ -167,10 +167,15 @@ impl<'a> Scene<'a> {
     pub(crate) fn is_behind_crusher(&self, from: Vec3, at: Vec3, vitals: Vitals) -> bool {
         let crushers = self.entities.crushers.iter();
         let mut deadly = crushers.filter(|crusher| crusher.kills(vitals));
-        deadly.any(|crusher| {
-            self.bounds_of(crusher.entity)
-                .is_some_and(|bounds| goes_through(from, at, bounds))
-        })
+        // The bounds of an arch hold what is under it too, so the shape itself counts.
+        let is_struck_by = |crusher: &Crusher| {
+            let bounds = self.bounds_of(crusher.entity)?;
+            let origin = self.edicts().vector(crusher.entity, "origin")?;
+            let shape = self.areas.model(crusher.model)?;
+            let is_struck = |point| self.areas.is_in(shape, origin, point);
+            Some(goes_through(from, at, bounds) && runs_into(from, at, is_struck))
+        };
+        deadly.any(|crusher| is_struck_by(crusher) == Some(true))
     }
 
     /// Whether a player with `vitals` that runs straight from `from` to `to` comes into the way of a

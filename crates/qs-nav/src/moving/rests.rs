@@ -36,6 +36,8 @@ const LEAVE_SPEED: f32 = 200.0;
 /// An entity that has less far to go than it moves in this time stands still for as long, and is then
 /// there, in seconds (NAV-6.32).
 const SHORTEST_TRIP: f32 = 0.1;
+/// The class of a thing that goes from one `path_corner` to the next. Nothing in its way turns it back.
+const TRAIN_CLASS: &[u8] = b"func_train";
 /// The most rests of one entity that are kept.
 const MAX_RESTS: usize = 8;
 
@@ -151,7 +153,8 @@ pub(crate) struct Crusher {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WhenBlocked {
     TurnsBack,
-    /// It hurts what is in its way until that is dead, as an id door with a `wait` below 0.
+    /// It hurts what is in its way until that is dead, as an id door with a `wait` below 0 and each id
+    /// train.
     GoesOn,
 }
 
@@ -159,7 +162,8 @@ impl Crusher {
     /// The entity `entity` with the brush model `model`. `None` when it hurts nobody.
     fn of(edicts: Edicts<'_>, entity: EdictNumber, model: usize) -> Option<Self> {
         let damage = edicts.float(entity, "dmg").filter(|&damage| damage > 0.0)?;
-        let goes_on = edicts.float(entity, "wait").is_some_and(|wait| wait < 0.0);
+        let goes_on = edicts.float(entity, "wait").is_some_and(|wait| wait < 0.0)
+            || edicts.name(entity, "classname").as_deref() == Some(TRAIN_CLASS);
         Some(Self {
             entity,
             model,

@@ -463,7 +463,11 @@ first.
   is true, whatever rests it knows of:
   - the thing would kill it by one blow, as in NAV-4.16;
   - the thing has a `dmg` and a `wait` below 0. It never turns back: `door_blocked` (`doors.qc`) says
-    "`so let it just squash the object to death real fast`".
+    "`so let it just squash the object to death real fast`";
+  - the thing has a `dmg` and is a `func_train`. It never turns back either: all that `train_blocked`
+    (`plats.qc`) does, twice a second, is "`T_Damage (other, self, self, self.dmg);`". In id's `e3m3` a
+    train with a `dmg` of 30 goes up and down over a button without a stop. There is a hollow in its
+    underside that comes down round the player's head and holds the player fast.
 
   Unlike in NAV-4.16, it does not go into such a way even when it would go through lava (NAV-4.7). The
   thing is past in a while, and the player waits for that (NAV-6.18, NAV-6.25).
@@ -481,7 +485,9 @@ first.
 
   A place that the thing stands before is not out of its way: the player would run into the thing to get
   there. The crusher of id's `e1m6` is a `func_train` that fills a corridor and goes from one end to the
-  other. The nearest place out of its way may be the end that it comes from.
+  other. The nearest place out of its way may be the end that it comes from. The shape of the thing
+  counts for this and not the box round it. The box round the bridge of id's `e2m2` holds a player that swims
+  under the bridge, and no place at all would be out of its way.
 
   A thing that rises lifts the player, and is not kept away from by this rule. The bridge of id's `e2m2`
   sinks at 10 units a second on a player that swims under it, and takes 9 seconds to come down.

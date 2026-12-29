@@ -101,6 +101,7 @@ void() func_sags = {
     self.think = sags;
     self.nextthink = self.ltime + self.starts_at;
 };
+void() func_train = { func_sags(); };
 void() hops = { setorigin(self, self.rises); };
 void() func_hops = { func_wall(); self.think = hops; self.nextthink = self.ltime + self.starts_at; };
 void() func_opens = { func_wall(); self.touch = door_opens; };
@@ -1550,6 +1551,9 @@ fn a_player_goes_through_the_way_of_a_trap_that_is_spent() {
 /// half of the room is a step up.
 #[derive(Clone, Copy, Debug)]
 struct SaggingBlock {
+    class: &'static [u8],
+    /// How low a leg goes that hangs from the block's north side, if it has one.
+    leg: Option<f64>,
     damage: &'static [u8],
     /// The block's `wait`. One below 0 has it go on against what is in its way.
     wait: &'static [u8],
@@ -1569,8 +1573,10 @@ struct SaggingBlock {
 impl Default for SaggingBlock {
     fn default() -> Self {
         Self {
+            class: b"func_sags",
             damage: b"100",
             wait: b"3",
+            leg: None,
             west: -100.0,
             east: 150.0,
             bottom: 90.0,
@@ -1594,8 +1600,12 @@ impl SaggingBlock {
         );
         let exit = b"trigger_changelevel";
         put(&mut map, exit, [480.0, -120.0, 16.0], [510.0, 120.0, 116.0]);
-        put(&mut map, b"func_sags", min, max);
+        put(&mut map, self.class, min, max);
         let block = map.entities.last_mut().unwrap();
+        if let Some(low) = self.leg {
+            let (min, max) = ([self.west, 100.0, low], [self.east, 128.0, self.bottom]);
+            block.items.push(Item::Brush(cuboid(min, max, "rock")));
+        }
         for (name, value) in [
             (b"dmg".as_slice(), self.damage),
             (b"wait", self.wait),
@@ -1623,6 +1633,10 @@ fn a_player_keeps_out_from_under_a_block_that_comes_down() {
     let turns_back = SaggingBlock {
         wait: b"3",
         ..squashes
+    };
+    let train = SaggingBlock {
+        class: b"func_train",
+        ..turns_back
     };
     let harmless = SaggingBlock {
         damage: b"0",
@@ -1653,6 +1667,7 @@ fn a_player_keeps_out_from_under_a_block_that_comes_down() {
         (over_step, false),
         (squashes, false),
         (turns_back, true),
+        (train, false),
         (harmless, true),
         (rises, true),
     ] {
@@ -1675,6 +1690,24 @@ fn a_player_gets_out_from_under_a_block_that_comes_down() {
     assert!(
         path.iter().any(|&east| east > -90.0),
         "it is under the block"
+    );
+    assert!(path.last().is_some_and(|&east| east < -110.0), "{path:?}");
+}
+
+// spec NAV-4.19: a player under an arch that comes down goes out to a side that is open, though the arch
+// has a leg that reaches as low as the player
+#[test]
+fn a_player_gets_out_from_under_an_arch_that_comes_down() {
+    let arch = SaggingBlock {
+        leg: Some(10.0),
+        starts_at: b"3",
+        goal: Goal::Place(Vec3::new(-60.0, 0.0, 24.0)),
+        ..SaggingBlock::default()
+    };
+    let path = arch.path();
+    assert!(
+        path.iter().any(|&east| east > -90.0),
+        "it is under the arch"
     );
     assert!(path.last().is_some_and(|&east| east < -110.0), "{path:?}");
 }
@@ -1716,6 +1749,8 @@ fn a_player_does_not_run_into_a_wall_that_comes_at_it() {
 #[test]
 fn a_player_waits_before_the_way_out_for_a_door_that_slides_away() {
     let door = SaggingBlock {
+        class: b"func_sags",
+        leg: None,
         damage: b"2",
         wait: b"-1",
         west: 464.0,
