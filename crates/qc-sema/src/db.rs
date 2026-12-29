@@ -523,12 +523,16 @@ impl Db {
                 paths: HashMap::new(),
             };
             // The preprocessor names a file by its normalized path (QC-9.2), so the files are
-            // looked up by theirs.
+            // looked up by theirs. A file included more than once has an id for each: its
+            // lowest names it here, as it does to the editor, which keeps that id's text.
             for (&id, path) in &self.paths {
                 let path = qc_project::normalize(path);
-                files.texts.insert(path.clone(), self.file_text(id));
-                files.ids.insert(path.clone(), id);
+                let named = files.ids.entry(path.clone()).or_insert(id);
+                *named = id.min(*named);
                 files.paths.insert(id, path);
+            }
+            for (path, &id) in &files.ids {
+                files.texts.insert(path.clone(), self.file_text(id));
             }
             preprocess(&files, input, self.dialect, self.autoproto)
         };

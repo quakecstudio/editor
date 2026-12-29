@@ -271,6 +271,43 @@ fn seeded() -> (Db, ModuleInput) {
     (db, input)
 }
 
+// spec QC-9.2: a file included more than once has an id for each, and its definitions are in the
+// file with the lowest, whose text is the one read
+#[test]
+fn a_file_with_several_ids_is_read_as_the_lowest() {
+    let mut db = Db::new();
+    let main = "#include \"list.inc\"\nvoid() f = { edited = 1; };\n";
+    db.set_file(FileId::new(0), PathBuf::from("main.qc"), main.into());
+    db.set_file(
+        FileId::new(1),
+        PathBuf::from("list.inc"),
+        "float edited;\n".into(),
+    );
+    for id in 2..16 {
+        db.set_file(
+            FileId::new(id),
+            PathBuf::from("list.inc"),
+            "float old;\n".into(),
+        );
+    }
+    let input = ModuleInput {
+        compiled: vec![FileId::new(0)],
+        ..ModuleInput::default()
+    };
+    let analysis = db.analyze_module(&input);
+    assert!(
+        analysis_codes(&analysis).is_empty(),
+        "{:?}",
+        analysis_codes(&analysis)
+    );
+    let (_, edited) = analysis
+        .index
+        .definitions()
+        .find(|(_, def)| def.name == "edited")
+        .unwrap();
+    assert_eq!(edited.location.file, FileId::new(1));
+}
+
 // spec QC-9.7: editing a macro's definition re-parses and re-lowers the file that uses it
 // and no other: the defining file's expansion and the other file's are unchanged.
 #[test]

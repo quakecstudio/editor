@@ -8767,7 +8767,9 @@ groups:
 
       The cause: `Db::analyze` in `crates/qc-sema/src/db.rs` goes through its files, a `HashMap`, to fill a second map from each path to its id. The last id of a path stays, and the order of a `HashMap` changes from run to run.
 
-      The compiled `progs.dat` was the same in every run. Not checked: what the editor shows for the id that is not chosen.
+      The compiled `progs.dat` was the same in every run.
+
+      The editor is worse off. It finds a file by its first id, and gives an edit to that id alone. When the analysis chose the other id, it read the file as it was before the edit, and go to definition went to the wrong place. A test of `qc-ide` shows it.
     environment: |
       macOS (Darwin 27.3), Apple silicon; main at 8aefc9dd9; Xonotic's menu program at the corpus's commit
     depends:
@@ -8776,5 +8778,6 @@ groups:
     - 'crates/qc-sema/src/db.rs: one id for each path, the lowest'
     acceptance:
     - 'A test with a file listed twice finds each definition in the file with the lower id'
+    - 'A test edits a file that is included twice, and go to definition finds the place in the edited text'
     verify:
     - cargo nextest run -p qc-sema
