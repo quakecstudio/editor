@@ -308,8 +308,12 @@ first.
   the lava of id's `e1m7` a player that no jump takes out of the pool is thrown out of it by what the
   boss throws.
 - **NAV-4.15** A player may stop where it stands, to fight there (BOT-6.8). It drops the move that it
-  was making, and the move has not failed. It does not stop in the air, in a liquid, on a moving thing,
-  or while it uses something.
+  was making, and the move has not failed. It runs against the way that it still slides, as in NAV-4.4,
+  so that it does not slide off a ledge. It does not stop in any of these cases:
+  - in the air, or on a moving thing;
+  - where it swims;
+  - in lava or slime, however shallow;
+  - while it uses something.
 
 ## NAV-5 Things that move
 

@@ -689,10 +689,11 @@ fn a_bot_runs_on_as_it_looks_at_its_foe() {
         (yaw - 12.5).abs() < 0.1,
         "900 degrees a second to the foe: {yaw}"
     );
-    let (sin, cos) = yaw.to_radians().sin_cos();
-    assert!((cmd.forward - 400.0 * cos).abs() < 0.1, "{cmd:?}");
+    // The server reads the yaw as 11.25 degrees, 8 of its steps.
+    let (sin, cos) = 11.25_f32.to_radians().sin_cos();
+    assert!((cmd.forward - 400.0 * cos).abs() < 0.6, "{cmd:?}");
     assert!(
-        (cmd.side - 400.0 * sin).abs() < 0.1,
+        (cmd.side - 400.0 * sin).abs() < 0.6,
         "to its right: {cmd:?}"
     );
 }
@@ -844,6 +845,44 @@ fn a_bot_does_not_blow_itself_off_a_ledge() {
     assert_eq!(acts(100.0, 10.0), (2, 0));
     assert_eq!(acts(300.0, 10.0), (0, 1));
     assert_eq!(acts(100.0, 0.0), (0, 1));
+}
+
+// spec BOT-7.4: wherever a bot looks at a foe, its move takes it the way that it walks, on land and in
+// the water
+#[test]
+fn a_bot_that_looks_at_its_foe_keeps_to_its_way() {
+    let mut turned = 0;
+    for (waterlevel, step) in [0.0, 2.0].into_iter().zip([0_u16, 1]) {
+        for n in 0..72_u16 {
+            let (sin, cos) = f32::from(5 * n).to_radians().sin_cos();
+            let foe = Vec3::new(300.0 * cos, 300.0 * sin, f32::from(n % 7) * 60.0 - 180.0);
+            let me = Body {
+                waterlevel,
+                v_angle: [0.0, f32::from(5 * n), 0.0],
+                ..body(2, Vec3::ZERO)
+            };
+            let bodies = [me, body(3, foe)];
+            let walk = UserCmd {
+                angles: [0.0, f32::from(37 * (n + step) % 360), 0.0],
+                forward: 400.0,
+                ..UserCmd::default()
+            };
+            let cmd = Fight::new(Skill::Nightmare).fight(
+                &view(&bodies[0], &bodies, &[3], 0.0),
+                &Weapons::id(),
+                &mut BotRng::new(1, bot()),
+                walk,
+                None,
+            );
+            let way = |cmd: UserCmd| {
+                let (forward, right) = bodies[0].move_vectors(cmd.angles);
+                forward * cmd.forward + right * cmd.side + Vec3::new(0.0, 0.0, cmd.up)
+            };
+            assert!((way(cmd) - way(walk)).length() < 1.5, "{walk:?} {cmd:?}");
+            turned += usize::from(cmd.side.abs() > 1.0);
+        }
+    }
+    assert!(turned > 100, "{turned}");
 }
 
 // spec BOT-7.2: a bot in no level that it can go about in stands, though there is something it

@@ -451,6 +451,11 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
   a space, `.`, `:`, `)` or `-`, and followed by words: Team Fortress's `Menu_Team` (`MENU.QC`)
   lists "Team One", "Team Two" and "Auto Team" so, and a player who takes none stays an observer. A
   menu shown again is chosen from again.
+- **BOT-7.4** A bot that looks at a foe or at a thing to shoot at moves the same way as it would with its
+  view where it walks. The server reads the view's angles in steps (PHYS-9.6), and it moves a player on
+  land by the pitch of its model, a third of the view's (PHYS-9.1). So the forward and side speeds are
+  worked out from the angles that the server reads, and are whole numbers. A leap that was tried with
+  the view along the way (NAV-3.6) would otherwise go up to two degrees beside its line.
 
 ## BOT-8 Random numbers
 

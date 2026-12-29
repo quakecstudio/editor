@@ -13,6 +13,7 @@ use crate::clients::ClientId;
 use crate::collision::{Collision, FL_MONSTER, Solid};
 use crate::offsets::FieldOffset;
 use crate::player::motion::{Motion, PLAYER_FEET, PLAYER_HALF_WIDTH, PLAYER_HEAD, STEP_HEIGHT};
+use crate::player::{MODEL_PITCH, WATER_TO_WAIST, angle_vectors, move_angle};
 
 /// `FL_CLIENT` (`defs.qc`).
 const FL_CLIENT: i32 = 8;
@@ -81,6 +82,30 @@ pub struct Body {
 }
 
 impl Body {
+    /// The ways, forward and to the right, that a move sent with the view at `angles` takes this
+    /// player. The server reads the angles in steps (PHYS-9.6, H2-17.9, QW-11.5). A swimmer moves where
+    /// its view points. On land Quake and Hexen II move a player by the pitch of its model, which
+    /// shortens the way forward, and QuakeWorld by the yaw alone (PHYS-9.1, PHYS-9.2, QW-10.8).
+    #[must_use]
+    pub fn move_vectors(&self, angles: [f32; 3]) -> (Vec3, Vec3) {
+        let game = match self.game {
+            GameBody::Quake => Game::Quake,
+            GameBody::QuakeWorld => Game::QuakeWorld,
+            GameBody::Hexen2(_) => Game::Hexen2,
+        };
+        let [pitch, yaw, _] = angles.map(|angle| move_angle(game, angle));
+        if self.waterlevel >= WATER_TO_WAIST {
+            let (forward, right, _) = angle_vectors([pitch, yaw, 0.0]);
+            return (forward, right);
+        }
+        let pitch = match game {
+            Game::Quake | Game::Hexen2 => -pitch / MODEL_PITCH,
+            Game::QuakeWorld => 0.0,
+        };
+        let (forward, right, _) = angle_vectors([pitch, yaw, 0.0]);
+        (forward.with_z(0.0), right)
+    }
+
     /// What `SV_LinkEdict` takes off each side of the box of an edict that is not an item.
     pub const LINK_MARGIN: f32 = 1.0;
 

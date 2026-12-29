@@ -179,9 +179,10 @@ impl Mind {
                 ..UserCmd::default()
             };
             self.fight.fight(view, weapons, &mut self.rng, charge, None)
-        } else if self.stays_to_fight(view, weapons) && navigator.stop(level) {
-            let still = view.stand_still();
-            self.fight.fight(view, weapons, &mut self.rng, still, None)
+        } else if self.stays_to_fight(view, weapons)
+            && let Some(brake) = navigator.stop(level)
+        {
+            self.fight.fight(view, weapons, &mut self.rng, brake, None)
         } else {
             self.walk_to(view, weapons, &mut navigator, to, level)
         };

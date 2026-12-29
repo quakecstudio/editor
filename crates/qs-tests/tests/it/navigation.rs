@@ -2914,6 +2914,85 @@ fn a_bot_stops_on_its_way_for_a_foe() {
     assert!(shots > 100, "{shots}");
 }
 
+// spec NAV-4.15: a player that stops runs against the way it slides, and it does not stop in lava or
+// slime that only covers its feet
+#[test]
+fn a_player_that_stops_brakes_and_does_not_stop_in_lava() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    for (liquid, can_stop) in [
+        (None, true),
+        (Some("*slime0"), false),
+        (Some("*lava1"), false),
+    ] {
+        let mut map = room_map(&[([0.0, 512.0], -16.0)], None);
+        if let Some(liquid) = liquid {
+            let pool = cuboid([0.0, -128.0, -16.0], [512.0, 128.0, -2.0], liquid);
+            map.entities[0].items.push(Item::Brush(pool));
+        }
+        let (mut world, nav, _) = played(&progs, &compiled(&map));
+        let values = [
+            ("origin", [40.0, 0.0, 8.0]),
+            ("velocity", [0.0, 200.0, 0.0]),
+        ];
+        for (field, value) in values {
+            let value = QcValue::Vector(value);
+            world
+                .set_field_value(&progs, id.edict(), field, &value)
+                .unwrap();
+        }
+        let mut navigator = Navigator::new(&nav, &Player::of(&world, &progs, id).unwrap());
+        let level = Level {
+            map: &nav,
+            world: &world,
+            progs: &progs,
+            id,
+        };
+        let command = navigator.stop(level);
+        assert_eq!(command.is_some(), can_stop, "{liquid:?}");
+        if let Some(command) = command {
+            assert_eq!(command.angles[1], -90.0);
+            assert!(command.forward > 100.0, "{command:?}");
+        }
+    }
+}
+
+// spec BOT-7.4, PHYS-9.2, PHYS-9.6: the ways that a body gives for the angles of a move are those in
+// which the server sets the player off
+#[test]
+fn a_move_goes_the_ways_that_a_body_gives() {
+    // The server drops what is under 0.1 of a speed along an axis (PHYS-6.2).
+    const SLACK: f32 = 0.005;
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    let map = room_map(&[([0.0, 512.0], 0.0)], None);
+    let (world, ..) = played(&progs, &compiled(&map));
+    for n in 0..40_u16 {
+        let command = UserCmd {
+            angles: [f32::from(4 * n) - 80.0, f32::from(9 * n) + 0.9, 0.0],
+            forward: 200.0,
+            side: f32::from(10 * n) - 200.0,
+            ..UserCmd::default()
+        };
+        let mut world = world.copy_to_try();
+        let me = |world: &World| {
+            let bodies = world.bodies(&progs);
+            bodies.into_iter().find(|b| b.number == 1).unwrap()
+        };
+        let (forward, right) = me(&world).move_vectors(command.angles);
+        let way = (forward * command.forward + right * command.side).normalize();
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        let gone = me(&world).velocity.with_z(0.0).normalize();
+        assert!(
+            (way.0 - gone.0).length() < SLACK,
+            "{command:?} {way:?} {gone:?}"
+        );
+    }
+}
+
 // spec NAV-6.7, BOT-4.28: a bot shut in with a door that never opens tries it again for two minutes
 // and is trapped then; it tries for two minutes more once it has asked for a `kill`, which shows it
 // no death

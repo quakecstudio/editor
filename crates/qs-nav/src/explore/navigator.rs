@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use qs_sim::UserCmd;
 use qs_units::{Bounds, Vec3};
 
+use crate::areas::water::Harm;
 use crate::areas::{Location, PlaceId};
 use crate::explore::Goal;
 use crate::explore::activations::OPENING_WAIT;
@@ -83,18 +84,20 @@ impl Navigator {
     }
 
     /// Has the player stop where it stands, so that it can fight there. It drops the move that it was
-    /// making, which has not failed. False when it cannot stop (NAV-4.15): in the air, in a liquid, on
-    /// a moving entity, or while it uses something.
-    pub fn stop(&mut self, level: Level<'_>) -> bool {
-        let Some(me) = level.player() else {
-            return false;
-        };
-        let can_stop =
-            me.on_ground && !me.is_swimming && me.platform.is_none() && self.activity.is_none();
-        if can_stop {
+    /// making, which has not failed. Gives the command that brakes, or `None` when the player cannot
+    /// stop (NAV-4.15).
+    pub fn stop(&mut self, level: Level<'_>) -> Option<UserCmd> {
+        let me = level.player()?;
+        let areas = &level.map.areas;
+        let can_stop = me.on_ground
+            && !me.is_swimming
+            && me.platform.is_none()
+            && areas.harm_at(me.position) == Harm::None
+            && self.activity.is_none();
+        can_stop.then(|| {
             self.journey.stop();
-        }
-        can_stop
+            me.brake_command(areas)
+        })
     }
 
     /// Has the player look round without going anywhere (NAV-6.1). [`Navigator::step`] does this

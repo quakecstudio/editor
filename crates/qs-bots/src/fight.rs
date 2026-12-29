@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use qc_vm::convert::float_to_int;
 use qs_nav::WeaponRange;
-use qs_sim::{Body, GameBody, Skill, UserCmd, angle_vectors};
+use qs_sim::{Body, GameBody, Skill, UserCmd};
 use qs_units::Vec3;
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
@@ -35,6 +35,9 @@ const ON_TARGET: f32 = 1.0;
 const INSIDE: f32 = 2.0;
 /// How long, in seconds, a bot stays to shoot at a foe that its shots do nothing to (BOT-6.8).
 const MOST_IN_VAIN: f64 = 4.0;
+/// The least that the view's way forward counts over the ground, squared. A swimmer that looks straight
+/// down does not get on by it.
+const LEAST_LEVEL: f32 = 0.01;
 /// No aim error.
 const NO_ERROR: [f32; 2] = [0.0, 0.0];
 /// Hexen II's impulse that uses the health flask, `Inventory_Quick(self.impulse - 99)` of
@@ -248,7 +251,7 @@ impl Fight {
         };
         let want = angles_to(gun, point).map(to_sent_angle);
         let [pitch, yaw] = self.turn_toward(view, want);
-        let mut cmd = with_view(walk, [pitch, yaw, 0.0]);
+        let mut cmd = with_view(view.me, walk, [pitch, yaw, 0.0]);
         let far = (point - gun).length();
         let wanted = weapons.against_thing(view.me, far);
         self.press_buttons(view, weapons, wanted, None, &mut cmd);
@@ -288,7 +291,7 @@ impl Fight {
         let mut cmd = match aim {
             Some(aim) if walk.up <= 0.0 => {
                 let [pitch, yaw] = self.turn_toward(view, aim);
-                with_view(walk, [pitch, yaw, 0.0])
+                with_view(view.me, walk, [pitch, yaw, 0.0])
             }
             Some(_) | None => walk,
         };
@@ -322,21 +325,19 @@ fn needs_flask(me: &Body) -> bool {
     })
 }
 
-/// `cmd` with the view at `angles`, and its speeds changed so that it still moves the player the same way.
-fn with_view(cmd: UserCmd, angles: [f32; 3]) -> UserCmd {
-    let (forward, right, _) = angle_vectors(cmd.angles);
+/// `cmd` with the view at `angles`, and its speeds changed so that it still moves the player `me` the
+/// same way (BOT-7.4).
+fn with_view(me: &Body, cmd: UserCmd, angles: [f32; 3]) -> UserCmd {
+    let (forward, right) = me.move_vectors(cmd.angles);
     let way = forward * cmd.forward + right * cmd.side + Vec3::new(0.0, 0.0, cmd.up);
-    // On the ground a view's pitch slows a player little, and the speed asked for is over what it
-    // runs at.
-    let [pitch, yaw, _] = angles;
-    let (level, right, _) = angle_vectors([0.0, yaw, 0.0]);
-    let ahead = way.dot(level);
-    let (sin, _) = pitch.to_radians().sin_cos();
+    let (forward, right) = me.move_vectors(angles);
+    let level = forward.with_z(0.0);
+    let ahead = (way.dot(level) / level.dot(level).max(LEAST_LEVEL)).round();
     UserCmd {
         angles,
         forward: ahead,
-        side: way.dot(right),
-        up: way.z() + ahead * sin,
+        side: way.dot(right).round(),
+        up: way.z() - ahead * forward.z(),
         ..cmd
     }
 }
