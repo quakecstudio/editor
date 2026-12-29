@@ -1704,9 +1704,9 @@ fn frame_names_and_slashes() {
 // spec FTEF-14.55: C's `atoi` reads white space, a sign and decimal digits
 #[test]
 fn c_atoi_reads_white_space_a_sign_and_digits() {
-    assert_eq!(super::c_atoi(b" \t+12x"), 12);
-    assert_eq!(super::c_atoi(b"\n-7"), -7);
-    assert_eq!(super::c_atoi(b"+-1"), 0);
+    assert_eq!(super::convert::c_atoi(b" \t+12x"), 12);
+    assert_eq!(super::convert::c_atoi(b"\n-7"), -7);
+    assert_eq!(super::convert::c_atoi(b"+-1"), 0);
 }
 
 // spec FTEF-14.66: `QCC_PR_LexMacroName` stops the compile at a name's 1024th byte, so a frame
