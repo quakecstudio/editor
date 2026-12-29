@@ -1,32 +1,32 @@
 # qc-trace
 
-The shared VM trace format: one record per QuakeC statement executed, with the function,
-statement index, opcode, the globals and entity fields it changed and the builtin it called,
-plus records for runs, returns to the host, runtime errors and engine strings. It has a
-compact binary form and a JSON Lines debug form, with an encoder and a strict decoder for
-each, and the rules for reading entity, pointer and string values across VMs whose memory
-layouts differ.
+A record of a QuakeC program's run: for each instruction, the function it is in, and the globals, fields and engine
+calls that it changed or made.
 
-`qc-vm`'s trace hook (P1-10) writes traces through this crate; the id VM oracle (P1-11)
-writes the same bytes with its own C encoder, from the spec alone; the differential runner
-(P1-13) decodes both and compares them. The format is a design of this project, not a port
-of id's code.
+It is how we prove that our VM is right. Our VM and id's both record the same program, and the two records are
+compared.
 
-- **Layer:** L1 VM. It depends on no other workspace crate; `serde_json` parses the JSON
-  form.
-- **Spec sections:** [TRACE-1 to TRACE-7](../../docs/spec/trace.md), with the vectors in
-  [`docs/spec/vectors/trace/`](../../docs/spec/vectors/trace/README.md).
-- **Not this crate's:** the statements about what an emitter records and when, TRACE-1.3,
-  TRACE-3.1, TRACE-3.4, TRACE-3.5, TRACE-4.1 to TRACE-4.7 and TRACE-4.9, which `qc-vm`'s trace
-  hook tests cite.
-- **Shipped:** yes.
+- **Layer:** L1 VM. It depends on no other crate here.
+- **Spec sections:** [`trace.md`](../../docs/spec/trace.md), with examples in
+  [`docs/spec/vectors/trace/`](../../docs/spec/vectors/trace/README.md). The format is our own.
 
-## Invariants
+A `Trace` has a header and a list of `Record`s. A record is most often a `Step`, which is one instruction. The others
+say that a run began or ended, or that it failed.
 
-Each has a property test in `src/tests.rs` (TEST-4 in [`docs/testing.md`](../../docs/testing.md)):
+The same trace can be written in two ways:
 
-- Decoding the binary form of any trace gives the trace back (TRACE-1.2, TRACE-5.7).
-- Decoding the JSON form of any trace gives the trace back (TRACE-1.2, TRACE-6.6).
-- Converting binary to JSON and back gives the same bytes (TRACE-1.2).
-- Any byte stream the binary decoder accepts re-encodes to exactly the same bytes, so every
-  trace has one binary encoding (TRACE-5.7).
+| Form | File | For |
+| --- | --- | --- |
+| Binary | `binary.rs`: `encode` and `decode` | The comparison. It is small, and there is only one way to write each trace |
+| JSON, one record to a line | `json.rs`: `to_json` and `from_json` | A person to read |
+
+The two VMs keep entities and strings at different places in memory. So the format says how to write such a value for
+both to agree.
+
+[`qc-vm`](../qc-vm/README.md) records our VM. The program in [`oracles/`](../../oracles/README.md) records id's, in C.
+`cargo xtask differential` compares them.
+
+## Tests
+
+For random traces, reading what was written gives the trace back in both forms. Any bytes that `decode` accepts are
+the bytes that `encode` gives.

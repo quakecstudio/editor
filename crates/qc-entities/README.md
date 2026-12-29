@@ -1,30 +1,36 @@
 # qc-entities
 
-What a map's entities mean to a QuakeC module, read through `qc-sema`'s semantic model and the
-code `qc-codegen` generates for it:
+What a map's entities mean to a mod's code. In a map, an entity has a class name, such as `monster_ogre`, and some
+keys, such as `angle`. The engine starts an entity by calling the QuakeC function with the class's name. So the code
+itself says which classes there are and which keys each one reads.
 
-- `ModuleCode` (`entities`): a module resolved and its functions lowered once, which the
-  readers below share.
-- `EntityClass::of_module`, `EntityClass` and `Fgd` (`entities`, P5-03, MAP-1): the entity
-  classes a module's spawn functions define (EDICT-8.5, EDICT-8.6), each with the keys it
-  reads from `self`, their defaults, what its comment says of each and the values it numbers
-  for each, its spawnflags, its `/*QUAKED*/` comment, model and size (BUILTIN-9.2,
-  BUILTIN-9.4); and their export as an FGD file. `cargo xtask entity-corpus` holds id 1.01's
-  and the rerelease's to golden files.
-- `Key::targeting` and `Key::files` (`entities`, MAP-8.8, MAP-8.11): the keys a module fires
-  entities by, and the keys whose value it passes to `changelevel`, `precache_model` or
-  `precache_sound`, directly or through a global, so the key editor offers the files of that
-  kind.
-- `EntitySchema::of_module`, `EntitySchema::check` and `MapDiagnostic` (`map_check`, P5-04,
-  MAP-8): a map's entities checked against the progs as the engine reads them (EDICT-8.2,
-  EDICT-8.5): classnames naming no function and keys naming no field, each with the closest
-  name, values their field cannot read, and dangling targets and targetnames.
+The map editor uses this crate to list the classes, to offer the right keys, and to check a map.
 
-- **Layer:** L4 bridges. It depends on `qc-sema` for the module it reads, on `qc-codegen` for
-  each function's lowered code (`Code`, ADR-0032), on `qc-progs` for the opcodes of the
-  intermediate layer and on `qs-map` for the map. A body with an error keeps the statements
-  its lowering can lower and leaves out the rest (FTEF-23.6), so a class reads as it would
-  when the error is fixed, short of what the broken statement does.
-- **Spec sections:** MAP-8 in [`map.md`](../../docs/spec/map.md), read with EDICT-8 in
+- **Layer:** L4 bridges. It reads the code that [`qc-codegen`](../qc-codegen/README.md) makes for each function.
+- **Spec sections:** MAP-8 of [`map.md`](../../docs/spec/map.md), and EDICT-8 of
   [`edicts.md`](../../docs/spec/edicts.md).
-- **Shipped:** yes.
+
+## The classes a mod defines: `entities.rs`
+
+1. `ModuleCode` works out the code of a module's functions once. Everything below reads it.
+2. `EntityClass::of_module` finds the functions that start an entity, and gives a class for each. A class has its
+   keys, their first values, its flags, its model and its size. The text comes from the comments in the code.
+3. `Fgd` writes the classes as an FGD file, which other map editors read.
+
+A `Key` also knows some of what its value is for. It can name other entities to set off, or a map, a model or a sound.
+So the editor can offer a list to choose from.
+
+A function with an error in it still gives a class. Only what the broken statement does is missing.
+
+## Checking a map: `map_check.rs`
+
+`EntitySchema::of_module` holds what the engine will look for, and `EntitySchema::check` compares a map with it. It
+reports these:
+
+- a class name that no function has, or a key that no field has, with the closest name that there is;
+- a value that its field cannot hold;
+- a target that nothing has, or a target name that nothing uses.
+
+## Tests
+
+`cargo xtask entity-corpus` compares the classes of id's code and the rerelease's with recorded lists.

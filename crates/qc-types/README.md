@@ -1,29 +1,30 @@
 # qc-types
 
-The eight QuakeC types and the slots their values occupy: the type enum (id's `etype_t`), slot
-counts (id's `type_size`), the raw 4-byte slot (id's `eval_t`), typed values and their
-conversion to and from slots, and the reserved global slots for a call's return value and
-parameters (`OFS_NULL` to `RESERVED_OFS`). Ported from `WinQuake/pr_comp.h`, `pr_edict.c` and
-`progs.h` at the commit pinned in [`docs/porting.md`](../../docs/porting.md).
+The eight types that a QuakeC value can have when the game runs, and how each one is stored. QuakeC has more types
+in its source code, but the engine knows only these: void, string, float, vector, entity, field, function and
+pointer.
 
-- **Layer:** L0 formats. It depends on no other crate; the progs.dat loader (`qc-progs`) and
-  the VM build on it.
-- **Spec sections:** [PROGS-16](../../docs/spec/progs.md#progs-16-the-eight-qc-types),
-  [PROGS-17](../../docs/spec/progs.md#progs-17-values-in-slots) and
-  [PROGS-18](../../docs/spec/progs.md#progs-18-reserved-global-slots).
-- **Spec statements:** the parameter limit LIMIT-1.4 in
-  [`limits.md`](../../docs/spec/limits.md#limit-1-progsdat-format-limits).
-- **Shipped:** yes.
+The engine keeps values in **slots** of 4 bytes. A vector takes three slots and every other type takes one. A slot
+does not say what type it holds, so the same 4 bytes can be read as a number or as a whole number that names a
+string or an entity.
 
-## Invariants
+- **Layer:** L0 formats. It depends on no other crate.
+- **Spec sections:** PROGS-16 to PROGS-18 of [`progs.md`](../../docs/spec/progs.md), and LIMIT-1.4 of
+  [`limits.md`](../../docs/spec/limits.md).
+- **Ported from:** id's `pr_comp.h`, `pr_edict.c` and `progs.h`, at the commit in
+  [`porting.md`](../../docs/porting.md).
 
-Each has a property test in `src/tests.rs` (TEST-4 in [`docs/testing.md`](../../docs/testing.md)):
+Everything is in `src/lib.rs`:
 
-- Reading a slot as `f32` or `i32` and storing it back keeps every bit (PROGS-17.1).
-- Writing any value to slots and reading it back gives the same slot bits, NaN payloads
-  included (PROGS-17.1).
-- Reading any slots as any type and writing the value back reproduces the slots (PROGS-17.1).
-- A definition's type number survives classification unchanged, and only 0 to 7 are known
-  types (PROGS-16.3).
-- An entity number converts to its byte offset and back for any positive edict size
-  (PROGS-17.4).
+- the types, and how many slots each one takes;
+- a slot, and a typed value, with the conversions between them;
+- the slots that every program keeps for a call's parameters and its return value.
+
+## Tests
+
+These hold for random values, and are tested so:
+
+- Reading a slot and storing it again keeps every bit, even for a float that is not a number.
+- Reading slots as any type, and writing the value back, gives the same slots.
+- A definition's type number is kept, and only 0 to 7 are known types.
+- An entity's number turns into its place in memory and back.
