@@ -7,7 +7,7 @@
 //! what a door or a lift does at that moment, and no move is tried that the player does not come
 //! to.
 //!
-//! Implements NAV-4.
+//! Implements NAV-4 and NAV-5.16.
 
 use std::sync::Arc;
 
@@ -249,6 +249,12 @@ impl Journey {
                 }
             }
             return Some(command);
+        }
+        // What the player tried as it swam does not take it off the thing that has picked it up
+        // (NAV-5.16). A move without a number was tried to get off that thing (NAV-5.8).
+        if me.platform.is_some() {
+            self.next
+                .take_if(|next| next.id.is_some() && next.prediction.began_in_water());
         }
         let ride = self.platform.note(me, level.world.time());
         if ride == RideDecision::GiveUp {

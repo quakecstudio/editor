@@ -200,9 +200,6 @@ pub enum Water {
     Discharges,
 }
 
-/// The `waterlevel` from which a weapon that discharges does (`if (self.waterlevel > 1)`).
-const WAIST_DEEP: f32 = 1.0;
-
 /// Hexen II's weapon bits in `items` (`constant.hc`).
 const H2_WEAPON1: u32 = 4096;
 const H2_WEAPON2: u32 = 1;
@@ -366,9 +363,10 @@ impl Weapon {
         self.held(body) && self.ammo.of(body) >= self.least && !self.discharges(body)
     }
 
-    /// Whether it would discharge if `body` fired it where that is (BOT-6.3).
+    /// Whether it may discharge if `body` fires it where that is (BOT-6.3). The game fires it above a
+    /// `waterlevel` of 1, but looks at that only once `body` has moved. So any water counts (BOT-6.9).
     pub(crate) fn discharges(&self, body: &Body) -> bool {
-        self.water == Water::Discharges && body.waterlevel > WAIST_DEEP
+        self.water == Water::Discharges && body.waterlevel > 0.0
     }
 
     /// Whether `body` may fire it at a foe and still has its `reserve` (BOT-6.5).

@@ -208,6 +208,9 @@ impl TravelState {
         if !may_go_in && me.slides_into_deadly_path(scene) {
             return me.brake_command(scene.areas);
         }
+        if self.slides_on_into_lava(scene, me) {
+            return me.brake_command(scene.areas);
+        }
         if self.reachability.travel_type == TravelType::Elevator && me.is_swimming {
             return self.board_command(me);
         }
@@ -239,8 +242,7 @@ impl TravelState {
         }
         self.run_to_start_command(scene, me)
             .or_else(|| {
-                let slides_off = me.platform.is_none()
-                    && scene.is_over_a_drop(me.position, me.stopping_position(), DEEP_EDGE);
+                let slides_off = me.platform.is_none() && me.slides_off(scene, DEEP_EDGE);
                 let stops = self.is_sliding_aside(me) && !slides_off;
                 stops.then(|| me.brake_command(scene.areas))
             })
@@ -458,9 +460,23 @@ impl TravelState {
     /// (NAV-3.5).
     #[must_use]
     pub fn is_made(&self, scene: &Scene<'_>, me: &Player) -> bool {
+        self.has_come_to_end(scene, me) && !self.slides_on_into_lava(scene, me)
+    }
+
+    /// Whether the player stands or swims at the place that the move leads to.
+    fn has_come_to_end(&self, scene: &Scene<'_>, me: &Player) -> bool {
         (me.on_ground || me.is_swimming)
             && self.ends_at(self.reaches(scene, me.position))
             && !self.is_still_on(scene, me)
+    }
+
+    /// Whether the player has come to the place that the move leads to, but slides on into lava from
+    /// there even when it brakes (NAV-3.14).
+    fn slides_on_into_lava(&self, scene: &Scene<'_>, me: &Player) -> bool {
+        self.has_come_to_end(scene, me)
+            && me.on_ground
+            && me.platform.is_none()
+            && me.slides_into_lava(scene)
     }
 
     /// The place at `at`. On a ride, every floor on top of the entity at its end counts as the end

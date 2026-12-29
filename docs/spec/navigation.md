@@ -200,6 +200,16 @@ first.
   "`//check for a liquid at the feet of the bot`" "`if (frame_test_vel[2] <= 10)`", and ends the
   prediction for `SE_ENTERLAVA` and `SE_ENTERSLIME`.
 
+- **NAV-3.14** A move is not made yet when the player has come to the floor that it goes to, but would
+  slide on into lava even if it ran against its speed. The player then brakes. The move is made once the
+  player can stop before the lava. In a trial the player may come into the lava first, and the trial has
+  then failed (NAV-3.13). On a slope the player brakes less, and gravity pulls it down: the plane of the
+  slope takes its share from both, as `ClipVelocity` does (`WinQuake/sv_phys.c`).
+
+  A steep slope throws back a player that falls on it. The foot of one in id's `e4m5` is over lava. A
+  player that fell on it at 241 units a second slid off it at 110, and the trial of that leap had said
+  that it works.
+
 ## NAV-4 The way from one floor to another
 
 **Source:** this design, after `code/botlib/be_ai_move.c` (`BotMoveToGoal`, `BotAddToAvoidReach`).
@@ -326,6 +336,10 @@ first.
   - where it swims;
   - in lava or slime, however shallow;
   - while it uses something.
+- **NAV-4.26** Nor does a player stop to fight (NAV-4.15) when it would slide over an edge as it brakes.
+  Such an edge has lava past it, or a drop of more than two steps, 36 units. The player goes on with its
+  move, and fights on the way. In id's `e4m5` a player saw a foe 4 units before it was to leap over lava.
+  It stopped, and slid into the lava.
 - **NAV-4.16** No route goes into the way of a moving thing that would kill the player there. That
   holds for where a move ends, for the run to its start and for a run over one floor. A thing that the
   player can only use by such a run counts as tried (NAV-6.5). A player that would slide into such a
@@ -345,10 +359,17 @@ first.
   with a `dmg` of 100. No player gets past under it in that time. It rests for two seconds, and the way
   is over it then. The bridge of id's `e2m2` has a `dmg` of 100 too. It takes 4 seconds to come down on
   a player that swims under it, and the only way out of the water is there.
-- **NAV-4.17** A player goes into slime only when nothing is left that it can come to dry. It looks for
-  these by ways that keep out of slime, in order: its goal, what has priority, what is new, and a place
-  that it has seen and not been to (NAV-6.2). Only then does it look for all that NAV-6.2 lists by ways
-  through slime too, at the cost of NAV-4.7. Two rules go with this:
+- **NAV-4.17** A player that looks about goes into slime only when nothing is left that it can come to
+  dry. It goes to the first of these that it knows a way to:
+  1. its goal, by a way that keeps out of slime, or else through slime;
+  2. what has priority (NAV-6.14), by such a way, or else through slime;
+  3. what is new, or a place that it has seen and not been to (NAV-6.2), by a way that keeps out of
+     slime;
+  4. all that NAV-6.2 lists, by ways through slime too, at the cost of NAV-4.7.
+
+  In id's `e4m5` a pool of slime 16 units deep lies before the door of the silver key. A player that
+  went into slime last of all had the key, and later knew the exit, and went to all the rest of the level
+  first, for 13 minutes. Two rules go with this:
   - A player that is in slime already may go on through it.
   - A player that was sent to a place goes through slime for that place alone. One that only explores
     does not go into slime.
@@ -366,6 +387,10 @@ first.
 
   In the pool of id's `e1m6` a player that went on from one place in the slime to the next died there.
   A platform of id's `e2m4` goes down into a moat of slime and is away for half a minute.
+- **NAV-4.27** A player in slime or in lava may know no way out, when every way to a dry place has
+  failed. Then it goes to the nearest place there that it has not seen, as the way out may be in sight
+  from there. In the pool of id's `e2m5` a player tried the same walls again and again until it died. A
+  lift further on leads out.
 - **NAV-4.25** No route makes a move that ends inside a thing which has come to rest away from its first
   rest. There are two exceptions:
   - The move is to a place on that thing.
@@ -555,6 +580,10 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   where the floor goes on there. At the edge it may touch what sends the thing off, and so hold it
   away. When the thing is on its way down to that rest already, the player does not wait: it drops
   after the thing and stands in its middle.
+- **NAV-5.16** A lift may pick up a player that swims over it (NAV-5.10). What the player tried as it
+  swam then no longer holds, and the player rides. In the pool of slime of id's `e2m5` a player swam on
+  to the lift that leads out. Its next move, tried before the lift set off, took it back off into the
+  slime.
 - **NAV-5.14** A thing may set off under a player that has come to it, as a button sinks that is
   stood on. While it is no more than a step, 18, from its rest and on its way out, the player that
   it carries is still at the place there.
@@ -965,7 +994,7 @@ of these:
 | `player::AIR_STEER_TIME` | `4.0` | chosen | as the one above |
 | `player::AIR_STEER_TURN` | `135.0` | chosen | How far round the next way is, in degrees: the eight of the compass in turn, each far from the last |
 | `travel::RUN_UP_DISTANCE` | `24.0` | chosen | How far a player at rest runs until it is about as fast as it goes, under id's `sv_accelerate` of 10 (NAV-3.7) |
-| `travel::DEEP_EDGE` | `36.0` | chosen | How deep the floor drops at an edge that a player does not slide over: two steps (NAV-3.7) |
+| `travel::DEEP_EDGE` | `36.0` | chosen | How deep the floor drops at an edge that a player does not slide over: two steps (NAV-3.7, NAV-4.26) |
 | `travel::START_AREA` | `32.0` | worked out from: a player's width, 32 | How near the start of its move a player makes the move from where it is, when something keeps it from the start: a player's width |
 | `player::CLEAR_AHEAD` | `9.0` | the game: `CheckWaterJump`, `client.qc` | How far ahead of its middle a player's box is clear when no wall is within the 24 units that the game looks for one to throw it up at: its half width less, and a little |
 | `player::SWIM_YAWS` | `[0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]` | chosen | Where a player in water may face, in degrees |

@@ -15,7 +15,7 @@ pub(crate) mod level_map;
 pub(crate) mod links;
 pub(crate) mod proposed;
 mod rides;
-mod steps;
+pub(crate) mod steps;
 mod swims;
 mod ways_back;
 

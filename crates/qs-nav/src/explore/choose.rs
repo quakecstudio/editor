@@ -15,13 +15,14 @@
 //! with that (NAV-6.22). Before 6 it tries again what did nothing the first time, which needs no
 //! route (NAV-6.5).
 //!
-//! The player goes through 1 to 4 once before all that, by ways that keep out of slime (NAV-4.17).
+//! The player goes through 1 to 4 once before all that, by ways that keep out of slime. It goes to
+//! 1 and 2 through slime too, before it goes to 3 (NAV-4.17).
 //! After all that it goes to look at a place that it has failed to come to (NAV-6.26). Once it has
 //! tried everything again too, it goes to one that only lava leads on from (NAV-4.20).
 //!
 //! A new kind of thing to go to is a new method of [`Search`], at its place in this list.
 //!
-//! Implements NAV-4.17, NAV-4.20, NAV-4.24, NAV-6.2, NAV-6.14, NAV-6.15, NAV-6.22, NAV-6.23 and NAV-6.26.
+//! Implements NAV-4.17, NAV-4.20, NAV-4.24, NAV-4.27, NAV-6.2, NAV-6.14, NAV-6.15, NAV-6.22, NAV-6.23 and NAV-6.26.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -122,14 +123,15 @@ impl Memory {
         };
         keeps_dry
             .goal_route()
+            .or_else(|| search.goal_route())
             .or_else(|| keeps_dry.priority_entity())
+            .or_else(|| search.priority_entity())
             .or_else(|| keeps_dry.nearest_unknown())
             .or_else(|| keeps_dry.nearest_unvisited())
-            .or_else(|| search.goal_route())
-            .or_else(|| search.priority_entity())
             .or_else(|| search.on_through_liquid())
             .or_else(|| keeps_dry.way_out_of_liquid())
             .or_else(|| search.way_out_of_liquid())
+            .or_else(|| search.unseen_in_liquid())
             .or_else(|| without_avoided.exploration_choice())
             .or_else(|| search.exploration_choice())
             .or_else(|| with_failed_places.exploration_choice())
@@ -408,6 +410,19 @@ impl Search<'_, '_> {
         self.priority_route_to(self.risk, |there| {
             self.scene.harm(there.place) == Harm::None
         })
+    }
+
+    /// The way to the nearest place that the player has not seen, for one that is in slime or in lava
+    /// and knows no way out (NAV-4.27). What it sees from there may be the way out.
+    fn unseen_in_liquid(&self) -> Option<Choice> {
+        if !self.is_in_harm() {
+            return None;
+        }
+        let seen = &self.memory.seen;
+        self.route(self.risk, |there| {
+            !seen.has_seen(there.place) && !self.is_last_resort(there.place)
+        })
+        .map(Choice::Follow)
     }
 
     /// The route to a place for which `is_wanted` is true, and that this search does not leave out.

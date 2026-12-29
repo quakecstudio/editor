@@ -20,6 +20,7 @@ use crate::explore::memory::Memory;
 use crate::explore::navigator::activity::Activity;
 use crate::motion::level::Level;
 use crate::motion::player::Player;
+use crate::motion::travel::DEEP_EDGE;
 use crate::moving::ground::TOUCH_BELOW;
 use crate::moving::rests::LEAVE_DELAY;
 use crate::moving::scene::{Scene, points_along};
@@ -86,7 +87,7 @@ impl Navigator {
 
     /// Has the player stop where it stands, so that it can fight there. It drops the move that it was
     /// making, which has not failed. Gives the command that brakes, or `None` when the player cannot
-    /// stop (NAV-4.15).
+    /// stop (NAV-4.15, NAV-4.26).
     pub fn stop(&mut self, level: Level<'_>) -> Option<UserCmd> {
         let me = level.player()?;
         let areas = &level.map.areas;
@@ -94,6 +95,7 @@ impl Navigator {
             && !me.is_swimming
             && me.platform.is_none()
             && areas.harm_at(me.position) == Harm::None
+            && !me.slides_off(&level.scene(self.journey.entities()), DEEP_EDGE)
             && self.activity.is_none();
         can_stop.then(|| {
             self.journey.stop();

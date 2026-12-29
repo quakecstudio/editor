@@ -782,8 +782,8 @@ fn a_bot_that_leaves_keeps_its_last_shots() {
     assert_eq!(acts(AmmoReserve::Nothing, 1.0, None), (0, 1));
 }
 
-// spec BOT-6.7: a bot waist deep in water does not fire the lightning gun that it has in hand, at a
-// foe or at a thing, while it waits to change it
+// spec BOT-6.7, BOT-6.9: a bot with its feet in water does not fire the lightning gun that it has in
+// hand, at a foe or at a thing, while it waits to change it
 #[test]
 fn a_bot_in_water_does_not_fire_the_lightning_gun() {
     const LIGHTNING: f32 = 64.0;
@@ -807,7 +807,8 @@ fn a_bot_in_water_does_not_fire_the_lightning_gun() {
         at(5.0).buttons & 1 != 0
     };
     for target in [None, Some(&panel)] {
-        assert!(fires(1.0, target));
+        assert!(fires(0.0, target));
+        assert!(!fires(1.0, target));
         assert!(!fires(2.0, target));
     }
 }
@@ -1298,8 +1299,8 @@ fn the_bots_take_a_table_and_a_seed() {
     assert!(own.skill(bot()).is_none());
 }
 
-// spec BOT-6.3: waist deep in water a bot does not hold the lightning gun, which discharges
-// there, but the next weapon it has; at the surface it does
+// spec BOT-6.3, BOT-6.9: in water a bot does not hold the lightning gun, which discharges there, but
+// the next weapon it has; on land it does
 #[test]
 fn a_bot_in_water_does_not_hold_the_lightning_gun() {
     use crate::Water;
@@ -1311,7 +1312,8 @@ fn a_bot_in_water_does_not_hold_the_lightning_gun() {
         waterlevel,
         ..body(2, Vec3::ZERO)
     };
-    assert_eq!(weapons.best(&armed(1.0)).unwrap().impulse, 8);
+    assert_eq!(weapons.best(&armed(0.0)).unwrap().impulse, 8);
+    assert_eq!(weapons.best(&armed(1.0)).unwrap().impulse, 2);
     assert_eq!(weapons.best(&armed(2.0)).unwrap().impulse, 2);
     assert_eq!(weapons.best(&armed(3.0)).unwrap().impulse, 2);
     let (lightning, _) = weapons.by_pickup(&armed(1.0), b"weapon_lightning").unwrap();

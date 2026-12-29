@@ -83,8 +83,7 @@ impl FloorRun {
         let mut sidestep = self.current.map_or(Sidestep::NEW, |run| run.sidestep);
         // The player stops first when it slides away from its goal, as after a jump, or would slide
         // over an edge. A player that goes round something may move away from its goal for that.
-        let slides_off =
-            me.on_ground && scene.is_over_a_drop(me.position, me.stopping_position(), DEEP_EDGE);
+        let slides_off = me.on_ground && me.slides_off(&scene, DEEP_EDGE);
         let slides_back = me.velocity.dot(way) < 0.0 && !sidestep.is_held_up();
         if (slides_back || slides_off) && !me.is_at_rest() {
             return Step::Move(me.brake_command(&level.map.areas));

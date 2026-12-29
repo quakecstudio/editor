@@ -414,6 +414,10 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
   discharges: `W_FireLightning` (`weapons.qc`) has "`// explode if under water`" and "`if
   (self.waterlevel > 1) { T_RadiusDamage (self, self, 35*self.ammo_cells, world);`", so a bot
   with a `waterlevel` above 1 does not hold one that discharges.
+- **BOT-6.9** A bot holds and fires no weapon that discharges once its feet are in water, at a
+  `waterlevel` above 0. The game moves the bot after the bot has chosen, and fires the weapon after that.
+  So a bot at a `waterlevel` of 1 may be deeper by then. In id's `e4m5` a bot that bobbed at the surface
+  of a pool shot at a foe, and its lightning gun killed it.
 - **BOT-6.4** A weapon of the table says how far it strikes: from afar, or only within reach of its
   holder. id's axe strikes within reach: `W_FireAxe` traces "`traceline (source, source +
   v_forward*64, FALSE, self);`", and so do Hexen II's first weapon of each class and the Paladin's

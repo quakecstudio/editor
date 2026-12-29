@@ -2,7 +2,7 @@
 
 //! How a player moves now (NAV-3.1), and the commands of a player that waits, stops or falls.
 //!
-//! Implements NAV-3.1, NAV-3.9 and NAV-4.11.
+//! Implements NAV-3.1, NAV-3.9, NAV-3.14, NAV-4.11 and NAV-4.26.
 
 use qc_progs::Progs;
 use qs_sim::{ClientId, CommandTimes, EdictNumber, Motion, PLAYER_FEET, QcValue, UserCmd, World};
@@ -11,8 +11,9 @@ use qs_units::Vec3;
 use crate::areas::Areas;
 use crate::motion::travel::{HOVER_SPEED, MIDDLE_TOLERANCE, RUN_COMMAND_SPEED, START_TOLERANCE};
 use crate::moving::edicts::Edicts;
-use crate::moving::scene::Scene;
+use crate::moving::scene::{Scene, points_along};
 use crate::moving::vitals::Vitals;
+use crate::reachability::steps::MAX_FALL;
 
 /// The bit of `flags` for a player on the ground.
 const FL_ONGROUND: f32 = 512.0;
@@ -177,9 +178,34 @@ impl Player {
     pub(crate) fn stopping_position(&self) -> Vec3 {
         let (way, speed) = self.velocity.with_z(0.0).normalize();
         self.next_command_position()
-            + way
-                * (speed * speed
-                    / (2.0 * self.motion.braking(RUN_COMMAND_SPEED).max(MIN_RUN_SPEED)))
+            + way * (speed * speed / (2.0 * self.slowing(speed).max(MIN_RUN_SPEED)))
+    }
+
+    /// What the player takes off its speed over the floor in a second, when it runs against that. A
+    /// player that goes down a slope takes off less, and gravity adds to its speed (NAV-3.14).
+    fn slowing(&self, speed: f32) -> f32 {
+        let braking = self.motion.braking(RUN_COMMAND_SPEED);
+        let falls = (-self.velocity.z()).max(0.0);
+        if !self.on_ground || falls <= 0.0 {
+            return braking;
+        }
+        let along = speed.hypot(falls);
+        let (level, down) = (speed / along, falls / along);
+        level * (braking * level - self.motion.gravity * down)
+    }
+
+    /// Whether the player, when it brakes now, still slides over lava, or over a drop of more than
+    /// `most` (NAV-3.14, NAV-4.26).
+    pub(crate) fn slides_off(&self, scene: &Scene<'_>, most: f32) -> bool {
+        let slide = self.stopping_position() - self.position;
+        points_along(slide)
+            .chain([slide])
+            .any(|gone| scene.is_over_a_drop(self.position, self.position + gone, most))
+    }
+
+    /// Whether the player, when it brakes now, still slides over lava, which may be under a drop.
+    pub(crate) fn slides_into_lava(&self, scene: &Scene<'_>) -> bool {
+        self.slides_off(scene, MAX_FALL)
     }
 
     /// Whether the player, when it brakes now, still slides into the way of a moving entity that
