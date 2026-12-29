@@ -109,11 +109,11 @@ impl<'a> Ground<'a> {
         }
     }
 
-    /// Whether a player that goes from `from` to `at` has no floor under it within `most`. `at` is
-    /// in the open. Lava counts as no floor, unless the player is in lava already (NAV-2.7).
+    /// Whether a player that goes from `from` to `at` has no floor under it within `most`. It does
+    /// not come to a point in the world or in an entity, so there is no drop there. Lava counts as no floor, unless the player is in lava already (NAV-2.7).
     pub(crate) fn is_over_a_drop(&self, from: Vec3, at: Vec3, most: f32) -> bool {
         let kills = |at| self.areas.harm_at(at) == Harm::Kills;
-        self.areas.at(at).is_some()
+        self.fits(at)
             && self
                 .floor_under(at, most)
                 .is_none_or(|floor| kills(at.with_z(floor)) && !kills(from))

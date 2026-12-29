@@ -8191,6 +8191,8 @@ groups:
     deliverable:
     - 'crates/qs-nav/src: a player that has begun a level again leaves a place that it was trapped in for last, after all else that it has not tried'
     - 'docs/spec/navigation.md: the rule, as a statement of NAV-6'
+    - 'crates/qs-bots/src/playthrough: monsters and missiles do not push the player that checks a level, as off a ledge into lava (Justin, 2026-12-28)'
+    - 'crates/qs-nav/src/motion/sidestep.rs: a player that goes round something does not go over a drop or into lava for it'
     acceptance:
     - 'A test: a player that was trapped in a pit beside a longer way to the exit takes the longer way the next time'
     - 'map.playability on id''s e3m6 and end ends at the exit with three seeds each, recorded in the PR'
@@ -8523,6 +8525,35 @@ groups:
     verify:
     - cargo nextest run -p qc-builtins -p qs-sim -p qs-differential -p qs-workbench -p qs-tests
     - cargo xtask differential --fast
+    - cargo xtask ci
+  - key: L-277
+    title: The bot finds the way out of id's e2m2, e4m2 and e4m7
+    labels:
+    - L4-bridges
+    - area:map
+    - type:bug
+    size: M
+    reqs:
+    - MAP-36
+    summary: |
+      `map.playability` never finds that id's `e2m2`, `e4m2` and `e4m7` can be finished. The bot is still looking for the way out after the 30 minutes of the game that the check gives it.
+
+      Measured on 2026-12-28 with id 1.01, three seeds a level, in a release build: none of the nine plays reached the exit, neither on `main` at 119894eb1 nor on the branch of L-268. The other 29 levels each reached it with at least one seed of three on that branch. Not checked: what the bot does in those 30 minutes, and whether more time would do.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; branch fix/1499-end-exit, release build; id 1.01 built with our compiler
+    depends:
+    - L-268
+    deliverable:
+    - 'The cause for each of the three levels, in the PR'
+    - 'crates/qs-nav/src or crates/qs-bots/src: the fix for each cause, in the rule that it breaks'
+    - 'docs/spec/navigation.md or docs/spec/bots.md: that rule'
+    acceptance:
+    - 'A test for each cause, in a small map that shows it'
+    - 'map.playability on id''s e2m2, e4m2 and e4m7 ends at the exit with three seeds each, recorded in the PR'
+    - 'The other levels of id reach the exit in no fewer plays in all than before, with three seeds each, recorded in the PR'
+    verify:
+    - cargo nextest run -p qs-nav -p qs-bots
+    - cargo nextest run -p qs-tests playthrough
     - cargo xtask ci
   - key: L-278
     title: Make qs-client readable to a newcomer

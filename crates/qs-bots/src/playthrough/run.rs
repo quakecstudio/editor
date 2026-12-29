@@ -6,6 +6,10 @@
 //! traps must still kill it. So near anything that may harm the player, [`Run::play_frame`] first plays
 //! the frame in a copy of the game with no monsters in it and `god` off, and does to the player what
 //! that did.
+//!
+//! `god` keeps a blow from hurting the player, but not from pushing it, as off a ledge into lava. So
+//! the frame is also played in a copy in which nothing can hit the player, which says how fast it moves
+//! after the frame (BOT-12.13).
 
 use std::collections::BTreeSet;
 
@@ -15,10 +19,8 @@ use qs_sim::{Body, EdictNumber, EditError, HostCommand, QcValue, Skill, World, W
 use qs_units::Vec3;
 
 use super::pits::Pits;
-use super::{
-    Coverage, Dangers, Ending, FL_GODMODE, FRAME, Fate, GameStop, PlayError, SAME_TRAP, Setup,
-};
-use crate::view::{FL_MONSTER, has_flag, standing};
+use super::{Coverage, Dangers, Ending, FL_GODMODE, FRAME, GameStop, PlayError, SAME_TRAP, Setup};
+use crate::view::{has_flag, standing};
 use crate::{DEFAULT_SEED, Mind, Purpose};
 
 /// How long, in seconds, after the player asked for `god` it asks again when it is not in it.
@@ -219,11 +221,12 @@ impl Run {
         let tried = match surroundings {
             Surroundings::MayHarm => {
                 let copy = self.without_foes(setup)?;
-                let fate = setup.fate_in(setup.without_god(copy.clone()))?;
-                Some((copy, fate))
+                let harmed = setup.player_after_frame(setup.without_god(copy.clone()))?;
+                Some((copy, harmed))
             }
             Surroundings::Safe => None,
         };
+        let not_hit = self.not_hit(setup)?;
         self.world.frame(progs, FRAME).map_err(PlayError::World)?;
         // No one reads what the game sends or sounds.
         drop(self.world.take_messages(id));
@@ -235,24 +238,60 @@ impl Run {
         if has_left_level(&self.world, progs, id, asked.as_ref()) {
             return Ok(FrameResult::Left);
         }
+        let mut without_push = setup.player_after_frame(not_hit)?;
         match tried {
-            Some((_, Fate::Dead)) => return Ok(FrameResult::Died),
-            Some((copy, Fate::Alive(health))) => {
+            Some((_, None)) => return Ok(FrameResult::Died),
+            Some((copy, Some(harmed))) => {
                 // What `god` kept from the player is what the level takes. The rest of what happened to
                 // it, as what heals it, holds.
                 if let Some(me) = setup.player(&self.world)
-                    && health < me.health
-                    && let Fate::Alive(with_god) = setup.fate_in(copy)?
+                    && harmed.health < me.health
+                    && let Some(with_god) = setup.player_after_frame(copy)?
                 {
-                    let health = QcValue::Float((me.health - (with_god - health)).max(health));
-                    self.world
-                        .set_field_value(progs, me.number, "health", &health)
-                        .map_err(PlayError::Edit)?;
+                    let health = me.health - (with_god.health - harmed.health);
+                    self.set_player(setup, "health", &QcValue::Float(health.max(harmed.health)))?;
+                    // A trigger that hurts pushes too. Where a foe stood in the player's way, the
+                    // player of the copy without foes is not where this one is.
+                    if me.origin == with_god.origin {
+                        without_push = Some(with_god);
+                    }
                 }
             }
             None => {}
         }
+        if let Some(without_push) = without_push {
+            let velocity = QcValue::Vector(without_push.velocity.get());
+            self.set_player(setup, "velocity", &velocity)?;
+        }
         Ok(FrameResult::InLevel)
+    }
+
+    /// A copy of the game in which nothing can hit the player, so that nothing pushes it (BOT-12.13).
+    /// The game itself goes on with a player that can be hit: a trigger that hurts rests after a hit,
+    /// and a hit wears armour down.
+    fn not_hit(&self, setup: &Setup<'_>) -> Result<World, PlayError> {
+        let mut world = self.world.copy_to_try();
+        world
+            .set_field_value(
+                setup.progs,
+                setup.id.edict(),
+                "takedamage",
+                &QcValue::Float(0.0),
+            )
+            .map_err(PlayError::Edit)?;
+        Ok(world)
+    }
+
+    /// Sets a field of the player's edict.
+    fn set_player(
+        &mut self,
+        setup: &Setup<'_>,
+        field: &str,
+        value: &QcValue,
+    ) -> Result<(), PlayError> {
+        self.world
+            .set_field_value(setup.progs, setup.id.edict(), field, value)
+            .map_err(PlayError::Edit)
     }
 
     /// Notes where the player is and what it touches, and has it ask for `god` when it is not in it.
@@ -283,21 +322,9 @@ impl Run {
         surroundings
     }
 
-    /// A copy of the game with no monster or missile in it (BOT-12.11).
+    /// A copy of the game with no monster or missile in it (BOT-12.11), and a player with air.
     fn without_foes(&self, setup: &Setup<'_>) -> Result<World, PlayError> {
-        let mut world = self.world.copy_to_try();
-        for body in world.bodies(setup.progs) {
-            // A grenade that lies still is no less a missile. What else has a box does no harm.
-            let has_box = match Solid::from_float(body.solid) {
-                Solid::BBox | Solid::SlideBox => true,
-                Solid::Not | Solid::Trigger | Solid::Bsp | Solid::Other(_) => false,
-            };
-            if body.number != setup.id.edict() && (has_box || has_flag(&body, FL_MONSTER)) {
-                world
-                    .remove_entity(setup.progs, body.number)
-                    .map_err(PlayError::Edit)?;
-            }
-        }
+        let mut world = setup.without_foes(self.world.copy_to_try())?;
         // The player does not come up for air as a person does, so that it drowns says nothing of the
         // level. A game that has no such field keeps no such time.
         #[expect(
