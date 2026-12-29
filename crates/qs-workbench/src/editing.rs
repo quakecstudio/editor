@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Editing the open project: an editor's text, saving it, renaming a name across files, and
-//! the language features asked at a place: definition, references, hover and completion.
+//! Editing the open project's files: the text the editor gives, and saving, reverting and
+//! formatting it.
 
 use std::path::{Path, PathBuf};
 
-use qc_ide::{Caution, CodeAction, Completion, FileRange, Hover, Span};
 use qc_project::{Loader, normalize};
-
+use qs_commands::params::ValueSource;
 use qs_commands::{BoxError, UndoStep};
+use qs_commands::{Command, Outcome};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
+use crate::open_files::CloseFileParams;
+use crate::open_files::FileFacts;
 use crate::staged::StagedFile;
 use crate::{HasWorkbench, Workbench, WorkbenchError};
 
@@ -97,15 +101,6 @@ impl<C: HasWorkbench + 'static> UndoStep<C> for TextStep {
     }
 }
 
-/// What a rename did: each file it changed, and what it could not check.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Renamed {
-    /// The files changed, in path order.
-    pub changes: Vec<Change>,
-    /// What a map may still name by the old name, if anything.
-    pub caution: Option<Caution>,
-}
-
 /// What `file.revert` threw away (L-170): a file's unsaved text and the hunks staged in it.
 #[derive(Clone, Debug)]
 pub struct Reverted {
@@ -130,7 +125,7 @@ impl<L: Loader> Workbench<L> {
         self.set_text(&path, text, Source::Editor)?;
         // With a background check the name's places are asked for when the edit's check is
         // back (`Workbench::apply`), so no key waits for them.
-        if self.checker.is_none() {
+        if self.background.checker.is_none() {
             self.settle_next_edit();
         }
         Ok(())
@@ -154,50 +149,51 @@ impl<L: Loader> Workbench<L> {
         self.host
             .set_overlay(&path, &text)
             .map_err(WorkbenchError::Project)?;
-        self.unsaved.insert(path.clone());
+        self.open_files.unsaved.insert(path.clone());
         self.refresh_tree();
+        self.check_in_background(&path, &text);
         // P3-35: the editor's edit is checked on the background thread; the frame keeps the
         // last results until `take_checked` finds the new ones.
-        if source == Source::Editor
-            && let Some(checker) = &self.checker
-        {
-            self.generation = self.generation.wrapping_add(1);
-            self.sent = self.generation;
-            let open = self.open.as_ref().map(|open| open.path.clone());
-            checker.text(&path, text.clone(), self.sent, open.as_deref());
-            if let Some(open) = self.open.as_mut()
-                && open.path == path
-            {
-                open.offset = open.offset.min(text.len());
-                open.text = text;
-                open.revision = self.generation;
-            }
+        if source == Source::Editor && self.background.checker.is_some() {
+            self.open_files.set_text(&path, text);
             return Ok(());
         }
-        if let Some(checker) = &self.checker {
-            self.generation = self.generation.wrapping_add(1);
-            self.sent = self.generation;
-            let open = self.open.as_ref().map(|open| open.path.clone());
-            checker.text(&path, text.clone(), self.sent, open.as_deref());
-        }
-        self.problems = self.all_problems();
-        self.symbols = self.host.workspace_symbols();
-        if let Some(open) = self.open.as_mut()
-            && open.path == path
-        {
-            open.offset = open.offset.min(text.len());
-            open.text = text;
-            open.outline = self.host.document_symbols(&path);
-            open.highlights = self.host.highlights(&path);
-            open.classes = self.host.syntax_classes(&path);
-            open.folds = self.host.folding_ranges(&path);
-            self.generation = self.generation.wrapping_add(1);
-            open.revision = self.generation;
+        self.list_problems_and_symbols();
+        if self.open_files.shows(&path) {
+            let facts = FileFacts::of(&mut self.host, &path);
+            self.open_files.set_facts(&path, facts);
+            self.open_files.set_text(&path, text);
             if source == Source::Elsewhere {
-                open.version = self.generation;
+                self.open_files.replace_editor_text();
             }
         }
         Ok(())
+    }
+
+    /// Drops the editor's text of `path`: the project reads the file on disk again, and nothing
+    /// of it is unsaved.
+    pub(crate) fn drop_text(&mut self, path: &Path) -> Result<(), WorkbenchError> {
+        self.host
+            .remove_overlay(path)
+            .map_err(WorkbenchError::Project)?;
+        self.open_files.unsaved.remove(path);
+        Ok(())
+    }
+
+    /// Works out the problems and the symbols again, from the texts as they are now.
+    fn list_problems_and_symbols(&mut self) {
+        self.problems = self.all_problems();
+        self.symbols = self.host.workspace_symbols();
+    }
+
+    /// Lists the project again, its files, its problems and its symbols, after files came, went
+    /// or changed on disk: a project opened, a branch switched, a checkpoint restored.
+    pub(crate) fn list_project_again(&mut self) {
+        // The files are not the ones the suggestions were made from.
+        self.next_edits.forget();
+        self.find_project_files();
+        self.refresh_tree();
+        self.list_problems_and_symbols();
     }
 
     /// The current text of `path`: an editor's, else what is on disk.
@@ -238,9 +234,9 @@ impl<L: Loader> Workbench<L> {
             std::fs::create_dir_all(folder).map_err(unwritten)?;
         }
         std::fs::write(&path, text).map_err(unwritten)?;
-        self.saved_at = Some(std::time::Instant::now());
+        self.open_files.saved_at = Some(std::time::Instant::now());
         if !waiting {
-            self.unsaved.remove(&path);
+            self.open_files.unsaved.remove(&path);
         }
         Ok(())
     }
@@ -257,7 +253,7 @@ impl<L: Loader> Workbench<L> {
         let path = normalize(path);
         let saved =
             std::fs::read(&path).map_err(|_| WorkbenchError::NoFile { path: path.clone() })?;
-        if !self.unsaved.contains(&path) && self.reviewed_text(&path).is_none() {
+        if !self.open_files.unsaved.contains(&path) && self.reviewed_text(&path).is_none() {
             return Ok(None);
         }
         let thrown = self.host.text(&path).map(|text| Reverted {
@@ -266,10 +262,7 @@ impl<L: Loader> Workbench<L> {
         });
         // The editor's text becomes the disk's, so the editor shows it, then is dropped.
         self.set_text(&path, saved, Source::Elsewhere)?;
-        self.host
-            .remove_overlay(&path)
-            .map_err(WorkbenchError::Project)?;
-        self.unsaved.remove(&path);
+        self.drop_text(&path)?;
         Ok(thrown)
     }
 
@@ -290,154 +283,222 @@ impl<L: Loader> Workbench<L> {
 
     /// When a file was last saved, once: the save a reload that follows measures from (L-147).
     pub(crate) const fn take_saved_at(&mut self) -> Option<std::time::Instant> {
-        self.saved_at.take()
-    }
-
-    /// Where the name at byte `offset` of `path` is defined.
-    pub fn definition(&mut self, path: &Path, offset: usize) -> Option<FileRange> {
-        self.host.definition(path, offset)
-    }
-
-    /// Every declaration and use of the definition of the name at byte `offset` of `path`, by
-    /// path and position.
-    pub fn references(&mut self, path: &Path, offset: usize) -> Vec<FileRange> {
-        self.host.references(path, offset, true)
-    }
-
-    /// What the name at byte `offset` of `path` is.
-    pub fn hover(&mut self, path: &Path, offset: usize) -> Option<Hover> {
-        self.host.hover(path, offset)
-    }
-
-    /// The names that may be written at byte `offset` of `path`.
-    pub fn completions(&mut self, path: &Path, offset: usize) -> Vec<Completion> {
-        self.host.completions(path, offset)
-    }
-
-    /// Renames the definition of the name at byte `offset` of `path` to `name`, in every file
-    /// that writes it, as editors' texts; nothing is written to disk.
-    ///
-    /// # Errors
-    ///
-    /// [`WorkbenchError::Rename`] when the rename is refused. A rename edits only QuakeC
-    /// files, never a project file, so giving them their new text cannot fail.
-    pub fn rename(
-        &mut self,
-        path: &Path,
-        offset: usize,
-        name: &str,
-    ) -> Result<Renamed, WorkbenchError> {
-        let rename = self
-            .host
-            .rename(path, offset, name)
-            .map_err(WorkbenchError::Rename)?;
-        let mut changes = Vec::new();
-        for file in rename.edits {
-            let before = self
-                .host
-                .text(&file.path)
-                .ok_or_else(|| WorkbenchError::NoFile {
-                    path: file.path.clone(),
-                })?;
-            let after = apply(&before, &file.edits);
-            self.set_text(&file.path, after.clone(), Source::Elsewhere)?;
-            changes.push(Change {
-                path: file.path,
-                before,
-                after,
-            });
-        }
-        Ok(Renamed {
-            changes,
-            caution: rename.caution,
-        })
-    }
-
-    /// Whether a map can name what `caution`, from a rename to `new_name`, is about: a function
-    /// that is a spawn function now named `new_name` or that the open map or a project map
-    /// names as a classname or a key's value; a field a spawn function reads as a key, or that
-    /// the open map or a project map sets as one.
-    pub(crate) fn map_may_name(&mut self, caution: &Caution, new_name: &str) -> bool {
-        let classes = self.entity_classes().unwrap_or_default();
-        let old = caution.name().as_bytes();
-        let maps = self.project_maps();
-        // The open map as it is now, edits not yet saved included; the others from their files.
-        let open = self.maps_mut().map();
-        let names = |map: &qs_map::MapFile, named: &dyn Fn(&qs_map::Pair) -> bool| {
-            map.entities.iter().any(|entity| entity.pairs().any(named))
-        };
-        let in_maps = |named: &dyn Fn(&qs_map::Pair) -> bool| {
-            open.is_some_and(|document| names(document.file(), named))
-                || maps
-                    .iter()
-                    .filter(|path| open.is_none_or(|document| document.path() != path.as_path()))
-                    .any(|path| {
-                        std::fs::read(path)
-                            .ok()
-                            .and_then(|text| qs_map::MapFile::parse(&text).ok())
-                            .is_some_and(|map| names(&map, named))
-                    })
-        };
-        match caution {
-            Caution::MapFunction(_) => {
-                classes.iter().any(|class| class.name == new_name)
-                    || in_maps(&|pair| pair.value() == old)
-            }
-            Caution::MapField(_) => {
-                classes
-                    .iter()
-                    .any(|class| class.keys.iter().any(|key| key.name == new_name))
-                    || in_maps(&|pair| pair.key() == old)
-            }
-        }
-    }
-
-    /// The quick fixes for the diagnostics of `path` between bytes `start` and `end` (P4-34).
-    pub fn code_actions(&mut self, path: &Path, start: usize, end: usize) -> Vec<CodeAction> {
-        self.host
-            .code_actions(path, Span::new(start, end.max(start)))
-    }
-
-    /// Applies `action`'s edit to its file, as the editor's text; nothing is saved.
-    ///
-    /// # Errors
-    ///
-    /// [`WorkbenchError::NoFile`] when the file has no text.
-    pub(crate) fn apply_action(&mut self, action: &CodeAction) -> Result<Change, WorkbenchError> {
-        let path = action.edit.path.clone();
-        let before = self
-            .host
-            .text(&path)
-            .ok_or_else(|| WorkbenchError::NoFile { path: path.clone() })?;
-        let after = apply(&before, &action.edit.edits);
-        self.set_text(&path, after.clone(), Source::Elsewhere)?;
-        Ok(Change {
-            path,
-            before,
-            after,
-        })
-    }
-
-    /// The parameter names shown before the arguments of the calls of `path` (inlay hints).
-    pub fn inlay_hints(&mut self, path: &Path) -> Vec<qc_ide::ParameterHint> {
-        self.host.parameter_hints(path, Span::new(0, usize::MAX))
+        self.open_files.saved_at.take()
     }
 }
 
-/// `text` with each `(span, replacement)` of `edits` made; the spans do not overlap.
-fn apply(text: &[u8], edits: &[(Span, String)]) -> Vec<u8> {
-    let mut sorted: Vec<&(Span, String)> = edits.iter().collect();
-    sorted.sort_by_key(|(span, _)| span.start);
-    let mut out = Vec::with_capacity(text.len());
-    let mut at = 0;
-    for (span, replacement) in sorted {
-        let start = span.start.clamp(at, text.len());
-        out.extend_from_slice(text.get(at..start).unwrap_or_default());
-        out.extend_from_slice(replacement.as_bytes());
-        at = span.end.clamp(start, text.len());
+/// The id of the command that takes an editor's text of a file.
+pub const UPDATE_FILE: &str = "file.update";
+
+/// The id of the command that writes a file to disk.
+pub const SAVE_FILE: &str = "file.save";
+
+/// The id of the command that formats a file (P4-34).
+pub const FORMAT_FILE: &str = "file.format";
+
+/// The id of the command that reads a file's current text.
+pub const READ_FILE: &str = "file.read";
+
+/// The id of `file.revert` (L-170).
+pub const REVERT_FILE: &str = "file.revert";
+
+/// The parameters of `file.update`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateFileParams {
+    /// The file.
+    pub path: PathBuf,
+    /// Its whole new text.
+    pub text: String,
+}
+
+/// `file.update`: takes an editor's text of a file, unsaved.
+pub(crate) struct UpdateFile;
+
+impl<C: HasWorkbench + 'static> Command<C> for UpdateFile {
+    const ID: &'static str = UPDATE_FILE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
+    const SUMMARY: &'static str = "Takes the whole text of a file as an editor has it, unsaved, \
+        and checks the project again.";
+    type Params = UpdateFileParams;
+    type Output = ();
+    type Error = WorkbenchError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: UpdateFileParams,
+    ) -> Result<Outcome<(), C>, WorkbenchError> {
+        context
+            .workbench()
+            .update(&params.path, params.text.into_bytes())?;
+        Ok(Outcome::outside_history(()))
     }
-    out.extend_from_slice(text.get(at..).unwrap_or_default());
-    out
+}
+
+/// `file.revert`: throws away a file's unsaved text (L-170).
+pub(crate) struct RevertFile;
+
+impl<C: HasWorkbench + 'static> Command<C> for RevertFile {
+    const ID: &'static str = REVERT_FILE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
+    const SUMMARY: &'static str = "Throws away a file's unsaved changes and any changes staged \
+        in it: the file has its saved text again. Undo brings the changes back.";
+    type Params = CloseFileParams;
+    type Output = ();
+    type Error = WorkbenchError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: CloseFileParams,
+    ) -> Result<Outcome<(), C>, WorkbenchError> {
+        let path = normalize(&params.path);
+        Ok(match context.workbench().revert(&path)? {
+            Some(thrown) => Outcome::undoable(
+                (),
+                RevertStep {
+                    path,
+                    thrown: Some(thrown),
+                },
+            ),
+            None => Outcome::outside_history(()),
+        })
+    }
+}
+
+/// The undo step of `file.revert`: the text thrown away, given back unsaved, with the hunks
+/// that were staged in it.
+struct RevertStep {
+    path: PathBuf,
+    thrown: Option<Reverted>,
+}
+
+impl<C: HasWorkbench + 'static> UndoStep<C> for RevertStep {
+    fn undo(&mut self, context: &mut C) -> Result<(), BoxError> {
+        if let Some(thrown) = self.thrown.take() {
+            context.workbench().unrevert(&self.path, thrown)?;
+        }
+        Ok(())
+    }
+
+    fn redo(&mut self, context: &mut C) -> Result<(), BoxError> {
+        self.thrown = context.workbench().revert(&self.path)?;
+        Ok(())
+    }
+}
+
+/// What `file.read` answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FileText {
+    /// The file.
+    pub path: PathBuf,
+    /// Its current text: the editor's when it has one, else what is on disk; bytes that are
+    /// not UTF-8 are replaced.
+    pub text: String,
+    /// Whether the text is the editor's, not yet saved.
+    pub unsaved: bool,
+}
+
+/// `file.read`: a file's current text, for the agent and other tools that do not show it.
+pub(crate) struct ReadFile;
+
+impl<C: HasWorkbench + 'static> Command<C> for ReadFile {
+    const ID: &'static str = READ_FILE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
+    const ACCESS: qs_commands::Access = qs_commands::Access::Read;
+    const SUMMARY: &'static str = "Reads a file's current text: the editor's when it has \
+        unsaved changes, else what is on disk.";
+    type Params = SaveFileParams;
+    type Output = FileText;
+    type Error = WorkbenchError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: SaveFileParams,
+    ) -> Result<Outcome<FileText, C>, WorkbenchError> {
+        let workbench = context.workbench();
+        let path = normalize(&params.path);
+        let text = workbench
+            .text(&path)
+            .ok_or_else(|| WorkbenchError::NoFile { path: path.clone() })?;
+        let unsaved = workbench.is_unsaved(&path);
+        Ok(Outcome::unchanged(FileText {
+            path,
+            text: String::from_utf8_lossy(&text).into_owned(),
+            unsaved,
+        }))
+    }
+}
+
+/// The parameters of `file.save` and `file.read`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveFileParams {
+    /// The file.
+    pub path: PathBuf,
+}
+
+/// `file.save`: writes a file's current text to disk.
+pub(crate) struct SaveFile;
+
+impl<C: HasWorkbench + 'static> Command<C> for SaveFile {
+    const ID: &'static str = SAVE_FILE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
+    const SUMMARY: &'static str = "Writes a file's current text, as the editor has it, to disk.";
+    type Params = SaveFileParams;
+    type Output = ();
+    type Error = WorkbenchError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: SaveFileParams,
+    ) -> Result<Outcome<(), C>, WorkbenchError> {
+        context.workbench().save(&params.path)?;
+        Ok(Outcome::outside_history(()))
+    }
+}
+
+/// What `file.format` answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Formatted {
+    /// Whether formatting changed the text.
+    pub changed: bool,
+}
+
+/// `file.format`: formats a file's current text, which the editor takes; it is not saved.
+pub(crate) struct FormatFile;
+
+impl<C: HasWorkbench + 'static> Command<C> for FormatFile {
+    const ID: &'static str = FORMAT_FILE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
+    const SUMMARY: &'static str = "Formats a QuakeC file: each line indented with tabs to its \
+        depth, trailing white space removed. Only white space at the ends of lines changes, so \
+        it compiles to the same progs.dat; the file is not saved.";
+    type Params = SaveFileParams;
+    type Output = Formatted;
+    type Error = WorkbenchError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: SaveFileParams,
+    ) -> Result<Outcome<Formatted, C>, WorkbenchError> {
+        let workbench = context.workbench();
+        let before = workbench.text(&params.path);
+        let after = workbench
+            .formatted(&params.path)
+            .ok_or_else(|| WorkbenchError::NoFile {
+                path: params.path.clone(),
+            })?;
+        let changed = before.as_deref() != Some(after.as_slice());
+        if changed {
+            workbench.set_text(&params.path, after, Source::Elsewhere)?;
+        }
+        Ok(Outcome::outside_history(Formatted { changed }))
+    }
 }
 
 #[cfg(test)]

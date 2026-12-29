@@ -298,7 +298,7 @@ impl<L: Loader> Workbench<L> {
                 Some(file) => (file.before, file.had_text),
                 None => (
                     lines(&self.host.text(&path).unwrap_or_default()),
-                    self.unsaved.contains(&path),
+                    self.open_files.unsaved.contains(&path),
                 ),
             };
             let proposed = lines(&text);
@@ -449,10 +449,7 @@ impl<L: Loader> Workbench<L> {
     fn finish(&mut self, path: &Path, file: &StagedFile) -> Result<(), WorkbenchError> {
         self.set_text(path, file.text(), Source::Elsewhere)?;
         if !file.had_text && !file.any_accepted() {
-            self.host
-                .remove_overlay(path)
-                .map_err(WorkbenchError::Project)?;
-            self.unsaved.remove(path);
+            self.drop_text(path)?;
         }
         Ok(())
     }

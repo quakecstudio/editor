@@ -14,7 +14,7 @@ use qs_mdl::mdl::{IdLimits, Mdl, MdlFrameEntry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::map_budget::{LineBound, Ranked, Standing};
+use crate::map::budget::{LineBound, Ranked, Standing};
 use crate::models::ModelError;
 use crate::{HasWorkbench, Loader, Workbench};
 

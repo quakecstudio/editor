@@ -6,7 +6,7 @@
 
 use eframe::egui::{Painter, RichText, Ui};
 use qs_map_edit::MapRevision;
-use qs_workbench::map_playable::{ExitReach, Playability};
+use qs_workbench::map::playable::{ExitReach, Playability};
 
 use crate::map_panes::Projection;
 use crate::strings::{Text, not_played, stop_count, trap_count, unreached_count};
@@ -111,7 +111,7 @@ mod tests {
 
     use egui_kittest::kittest::Queryable;
     use qs_units::Vec3;
-    use qs_workbench::map_playable::{ExitReach, Playability, SeenLevel, Stop};
+    use qs_workbench::map::playable::{ExitReach, Playability, SeenLevel, Stop};
 
     use super::{MapRevision, PlayView};
     use crate::strings::{Text, stop_count, trap_count};

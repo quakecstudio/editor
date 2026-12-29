@@ -11,7 +11,7 @@ use egui_kittest::kittest::Queryable;
 use qs_map_edit::{EntityIndex, MapRevision};
 use qs_sim::Callback;
 use qs_sim::scenario::Seconds;
-use qs_workbench::map_logic::{
+use qs_workbench::map::logic::{
     Edict, FireEnd, Fired, FiredEvent, LogicIssue, LogicIssues, LogicKind, MapFired,
 };
 

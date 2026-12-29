@@ -13,7 +13,7 @@ use qc_project::{FsLoader, MemoryLoader, normalize};
 use qs_commands::{CommandError, Registry, Session};
 use serde_json::{Value, json};
 
-use super::apply;
+use crate::language::apply;
 use crate::{
     APPLY_EDIT, COMPLETE, Config, DEFINITION, HOVER, HighlightKind, OPEN_FILE, OPEN_PROJECT,
     REFERENCES, RENAME, REVERT_FILE, SAVE_FILE, Span, SyntaxClass, UPDATE_FILE, Workbench,

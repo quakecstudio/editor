@@ -111,7 +111,7 @@ impl<L: Loader> Workbench<L> {
             .store()?
             .restore(number)
             .map_err(WorkbenchError::Checkpoint)?;
-        let discarded: Vec<PathBuf> = self.unsaved.iter().cloned().collect();
+        let discarded: Vec<PathBuf> = self.open_files.unsaved.iter().cloned().collect();
         let mut touched: Vec<PathBuf> = written
             .iter()
             .chain(&removed)
@@ -126,17 +126,9 @@ impl<L: Loader> Workbench<L> {
                 // The editor's text of the file becomes the disk's, then is dropped.
                 self.set_text(path, text, Source::Elsewhere)?;
             }
-            self.host
-                .remove_overlay(path)
-                .map_err(WorkbenchError::Project)?;
-            self.unsaved.remove(path);
+            self.drop_text(path)?;
         }
-        // The files are not the ones the suggestions were made from.
-        self.next_edits.forget();
-        self.find_project_files();
-        self.refresh_tree();
-        self.problems = self.all_problems();
-        self.symbols = self.host.workspace_symbols();
+        self.list_project_again();
         Ok(CheckpointRestored {
             written,
             removed,

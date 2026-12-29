@@ -11,6 +11,30 @@
     reason = "test code: a failed unwrap or index is a failed test; the numbers are exact"
 )]
 
+use super::{BE_ON, Hexen2, Intro, StreamKind, StringLine};
+use crate::client::demo::{DemoHold, DemoPace, Playback};
+use crate::client::lights::DLight;
+use crate::client::scene::IT_INVISIBILITY;
+use crate::client::temp_entities::{
+    TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE, TE_LAVASPLASH, TE_LIGHTNING1, TE_SPIKE,
+    TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE,
+};
+use crate::client::{
+    BarTexts, Client, Event, MissionPacks, ModelIndex, ParseError, SoundRef, stat,
+};
+use crate::console::KeyDest;
+use crate::hud::{Anchor, Hexen2Screen, HudItem, Placed, Showing};
+use crate::light::tests::{MapSpec, UNSET, bsp, samples};
+use crate::message::{
+    SVC_CENTERPRINT, SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT, SVC_SERVERINFO,
+    SVC_SETANGLE, SVC_SETPAUSE, SVC_SIGNONNUM, SVC_SOUND, SVC_SPAWNBASELINE, SVC_SPAWNSTATIC,
+    SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_STUFFTEXT, SVC_TEMP_ENTITY, SVC_UPDATENAME,
+    SVC_UPDATESTAT, SVC_VERSION,
+};
+use crate::models::{ModelInfo, Models, Random};
+use crate::particles::hexen2::{Hexen2ParticleError, Hexen2ParticleType};
+use crate::scene::{ParticleShade, ParticleSprite, SceneParticle};
+use crate::view::{Dialect, Footing};
 use qc_builtins::hexen2_effects::EffectParams;
 use qc_edict::SoundEntity;
 use qs_sim::keys::K_ESCAPE;
@@ -24,26 +48,6 @@ use qs_sim::protocol::hexen2::{
 use qs_sim::{BarCommand, Message, Overflow};
 use qs_units::{Axis, Vec3};
 use qs_vfs::{Hexen2Edition, MissionPack};
-
-use super::super::{
-    DLight, Footing, SVC_CENTERPRINT, SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT,
-    SVC_SERVERINFO, SVC_SETANGLE, SVC_SETPAUSE, SVC_SIGNONNUM, SVC_SOUND, SVC_SPAWNBASELINE,
-    SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_STUFFTEXT, SVC_TEMP_ENTITY,
-    SVC_UPDATENAME, SVC_UPDATESTAT, SVC_VERSION, TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE,
-    TE_LAVASPLASH, TE_LIGHTNING1, TE_SPIKE, TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE,
-};
-use super::{BE_ON, Hexen2, Intro, StreamKind, StringLine};
-use crate::client::demo::{DemoHold, DemoPace, Playback};
-use crate::client::{
-    BarTexts, Client, Event, IT_INVISIBILITY, MissionPacks, ModelIndex, ParseError, SoundRef, stat,
-};
-use crate::console::KeyDest;
-use crate::hud::{Anchor, Hexen2Screen, HudItem, Placed, Showing};
-use crate::light::tests::{MapSpec, UNSET, bsp, samples};
-use crate::models::{ModelInfo, Models, Random};
-use crate::particles::hexen2::{Hexen2ParticleError, Hexen2ParticleType};
-use crate::scene::{ParticleShade, ParticleSprite, SceneParticle};
-use crate::view::Dialect;
 
 /// Every model is there, a brush model.
 struct AnyModel;
@@ -240,12 +244,12 @@ fn hexen2_serverinfo_reads_the_king_of_the_hill() {
     let events = read(&mut c, serverinfo(19, 2, 1, Some(5))).unwrap();
     assert!(events.iter().any(|e| matches!(e, Event::NewMap { .. })));
     assert_eq!(h2(&c).king_of_hill(), 5);
-    assert_eq!(c.maxclients, 2);
+    assert_eq!(c.level.maxclients, 2);
     assert_eq!(h2(&c).class(1), Some(0));
-    assert_eq!(c.levelname, b"Blackmarsh");
+    assert_eq!(c.level.name, b"Blackmarsh");
     let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);
     read(&mut c, serverinfo(18, 1, 1, None)).unwrap();
-    assert_eq!(c.levelname, b"Blackmarsh", "protocol 18 sends no king");
+    assert_eq!(c.level.name, b"Blackmarsh", "protocol 18 sends no king");
     assert_eq!(h2(&c).king_of_hill(), 0);
 }
 
@@ -491,12 +495,12 @@ fn hexen2_clientdata_keeps_what_is_not_sent() {
         }),
     )
     .unwrap();
-    assert_eq!(c.viewheight, 30.0);
+    assert_eq!(c.player.viewheight, 30.0);
     assert_eq!(h2(&c).idealroll(), -5.0);
-    assert_eq!(c.stats[stat::WEAPON], 300);
-    assert_eq!(c.stats[stat::ARMOR], 77);
-    assert_eq!(c.items, 3);
-    let flashed = c.item_gettime;
+    assert_eq!(c.player.stats[stat::WEAPON], 300);
+    assert_eq!(c.player.stats[stat::ARMOR], 77);
+    assert_eq!(c.player.items, 3);
+    let flashed = c.player.item_gettime;
     assert_eq!(&flashed[..3], [FRAME, FRAME, 0.0]);
     read(
         &mut c,
@@ -506,11 +510,11 @@ fn hexen2_clientdata_keeps_what_is_not_sent() {
         }),
     )
     .unwrap();
-    assert_eq!(c.viewheight, 30.0, "not sent, kept");
-    assert_eq!(c.stats[stat::WEAPON], 300);
-    assert_eq!(c.item_gettime, flashed, "the items flash once");
-    assert_eq!(c.onground, Footing::InAir);
-    assert!(!c.inwater);
+    assert_eq!(c.player.viewheight, 30.0, "not sent, kept");
+    assert_eq!(c.player.stats[stat::WEAPON], 300);
+    assert_eq!(c.player.item_gettime, flashed, "the items flash once");
+    assert_eq!(c.player.onground, Footing::InAir);
+    assert!(!c.player.inwater);
     // SU_PUNCH2, SU_VELOCITY3, SU_ONGROUND and SU_INWATER.
     read(
         &mut c,
@@ -522,10 +526,10 @@ fn hexen2_clientdata_keeps_what_is_not_sent() {
         }),
     )
     .unwrap();
-    assert_eq!(c.punchangle, [0.0, -2.0, 0.0]);
-    assert_eq!(c.mvelocity[0], Vec3::new(0.0, 0.0, 48.0));
-    assert_eq!(c.onground, Footing::OnGround);
-    assert!(c.inwater);
+    assert_eq!(c.player.punchangle, [0.0, -2.0, 0.0]);
+    assert_eq!(c.player.mvelocity[0], Vec3::new(0.0, 0.0, 48.0));
+    assert_eq!(c.player.onground, Footing::OnGround);
+    assert!(c.player.inwater);
     // SU_VELOCITY2 alone.
     read(
         &mut c,
@@ -536,7 +540,7 @@ fn hexen2_clientdata_keeps_what_is_not_sent() {
         }),
     )
     .unwrap();
-    assert_eq!(c.mvelocity[0], Vec3::new(0.0, 32.0, 48.0));
+    assert_eq!(c.player.mvelocity[0], Vec3::new(0.0, 32.0, 48.0));
 }
 
 // spec H2-18.5: a static entity reads the baseline's fields and draws as them; the 257th is
@@ -783,7 +787,11 @@ fn hexen2_frames_hold_150_states() {
         read(&mut c, update(1 << 14, n, |_| {})).unwrap();
     }
     assert_eq!(c.signon, 4);
-    assert_eq!(h2(&c).frames[1].count, 150, "the 151st is not counted");
+    assert_eq!(
+        h2(&c).deltas.frames[1].count,
+        150,
+        "the 151st is not counted"
+    );
     read(&mut c, reference(2, 2)).unwrap();
     let base = h2(&c).base_entities();
     assert_eq!(base.len(), 150);
@@ -836,9 +844,9 @@ fn hexen2_scores_and_styles() {
         }),
     )
     .unwrap();
-    assert_eq!(c.scores[1].name, [b'n'; 31]);
+    assert_eq!(c.level.scores[1].name, [b'n'; 31]);
     assert_eq!(h2(&c).class(1), Some(4));
-    assert_eq!(c.lightstyles[3], [b'm'; 63]);
+    assert_eq!(c.level.lightstyles[3], [b'm'; 63]);
     assert_eq!(h2(&c).king_of_hill(), 3);
     let slot = one(|m| {
         m.write_byte(SVC_UPDATECLASS);
@@ -854,7 +862,7 @@ fn hexen2_scores_and_styles() {
         })
     };
     read(&mut c, stat(31)).unwrap();
-    assert_eq!(c.stats[31], 9);
+    assert_eq!(c.player.stats[31], 9);
     assert_eq!(read(&mut c, stat(32)), Err(ParseError::Stat(32)));
 }
 
@@ -901,7 +909,7 @@ fn hexen2_pauses_signs_on_and_stops_sounds() {
 fn hexen2_interpolates_the_view_angles() {
     let interpolate = |from: [f32; 3], to: [f32; 3]| {
         let mut c = connected();
-        c.viewangles = from;
+        c.player.viewangles = from;
         read(
             &mut c,
             one(|m| {
@@ -912,7 +920,7 @@ fn hexen2_interpolates_the_view_angles() {
             }),
         )
         .unwrap();
-        c.viewangles
+        c.player.viewangles
     };
     assert_eq!(
         interpolate([0.0, -90.0, 200.0], [90.0, 0.0, 0.0]),
@@ -945,7 +953,7 @@ fn hexen2_interpolates_the_view_angles() {
     )
     .unwrap();
     assert!(
-        (c.viewangles[0] - 9.843_75).abs() < 1e-4,
+        (c.player.viewangles[0] - 9.843_75).abs() < 1e-4,
         "Quake's setangle"
     );
 }
@@ -990,8 +998,8 @@ fn hexen2_view_plaque_music_and_intermission() {
         (screen.message_index.index(), screen.pic),
         (396, "gfx/egypt.lmp")
     );
-    assert_eq!(c.intermission, 2);
-    assert_eq!(c.completed_time, FRAME);
+    assert_eq!(c.level.intermission, 2);
+    assert_eq!(c.level.completed_time, FRAME);
     read(
         &mut c,
         one(|m| {
@@ -1028,7 +1036,7 @@ fn hexen2_view_plaque_music_and_intermission() {
     let mut oem = Client::hexen2(Hexen2Edition::Oem, MissionPack::Absent);
     read(&mut oem, serverinfo(19, 1, 0, None)).unwrap();
     read(&mut oem, finale(1)).unwrap();
-    assert_eq!(oem.intermission, 9);
+    assert_eq!(oem.level.intermission, 9);
     assert_eq!(h2(&oem).intermission().unwrap().message_index.index(), 391);
     // H2-18.2: a client for the same server is Hexen II's of the same edition.
     let again = oem.for_same_server();
@@ -1438,7 +1446,12 @@ fn hexen2_temporary_entities_run_hexen2_particles() {
         .unwrap();
         let particles = h2(&c).particles().active();
         let colors = particles.iter().map(|p| p.color).fold(0.0_f32, f32::max);
-        (particles.len(), colors, events.len(), c.dlights[0].radius)
+        (
+            particles.len(),
+            colors,
+            events.len(),
+            c.lights.slots[0].radius,
+        )
     };
     assert_eq!(count(TE_SPIKE), (10, 284.0, 1, 0.0));
     assert_eq!(count(TE_SUPERSPIKE), (20, 284.0, 1, 0.0));
@@ -1534,7 +1547,7 @@ fn hexen2_streams_reuse_ended_ones() {
         [b"stream list overflow\n".to_vec()],
         "each ends at this frame's time"
     );
-    c.time = 5.0;
+    c.clock.time = 5.0;
     read(&mut c, stream(28, 40, 0, [0.0; 3])).unwrap();
     let streams = h2(&c).streams();
     assert_eq!(streams[0].kind, Some(StreamKind::Lightning));
@@ -1636,9 +1649,9 @@ fn hexen2_inventory_counts_choose_the_selection() {
 fn measured(c: &mut Client, sample: u8) -> u8 {
     let lighting = samples(&[sample]);
     let map = bsp(&MapSpec::default(), &lighting);
-    c.view_model_origin = Some(Vec3::from(VIEW_MODEL));
+    c.drawn.view_model_origin = Some(Vec3::from(VIEW_MODEL));
     c.measure_light_level(&map, UNSET);
-    c.light_level
+    c.drawn.light_level
 }
 
 /// Where [`measured`] places the view model.
@@ -1666,39 +1679,39 @@ fn hexen2_the_move_carries_the_light_at_the_view_model() {
     assert_eq!(cmd.light_level, 24);
 
     // A light 10 units away reaches radius - 10; one beyond its radius adds nothing.
-    c.dlights[0] = dlight([40.0, 20.0, 0.0], 15.5);
-    c.dlights[1] = dlight([400.0, 20.0, 10.0], 15.5);
+    c.lights.slots[0] = dlight([40.0, 20.0, 0.0], 15.5);
+    c.lights.slots[1] = dlight([400.0, 20.0, 10.0], 15.5);
     assert_eq!(measured(&mut c, 100), 105);
     // The length is Q_sqrt's: 10.25 for 100, so 11.1 reaches 0.85 and 100.85 is 100, where
     // the exact root's 101.1 would be 101.
-    c.dlights[0] = dlight([40.0, 20.0, 0.0], 11.1);
-    c.dlights[1] = DLight::default();
+    c.lights.slots[0] = dlight([40.0, 20.0, 0.0], 11.1);
+    c.lights.slots[1] = DLight::default();
     assert_eq!(measured(&mut c, 100), 100);
     // Each addition is truncated: 100 + 0.6 is 100, twice.
-    c.dlights[0] = dlight(VIEW_MODEL, 0.6);
-    c.dlights[1] = dlight(VIEW_MODEL, 0.6);
+    c.lights.slots[0] = dlight(VIEW_MODEL, 0.6);
+    c.lights.slots[1] = dlight(VIEW_MODEL, 0.6);
     assert_eq!(measured(&mut c, 100), 100);
     // A dark light takes away length + radius when that is negative, down to 0.
-    c.dlights[0] = dlight([40.0, 20.0, 0.0], -50.0);
-    c.dlights[1] = DLight::default();
+    c.lights.slots[0] = dlight([40.0, 20.0, 0.0], -50.0);
+    c.lights.slots[1] = DLight::default();
     assert_eq!(measured(&mut c, 100), 60);
-    c.dlights[0] = dlight(VIEW_MODEL, -500.0);
+    c.lights.slots[0] = dlight(VIEW_MODEL, -500.0);
     assert_eq!(measured(&mut c, 100), 0);
     // A bright one stops at 128.
-    c.dlights[0] = dlight(VIEW_MODEL, 500.0);
+    c.lights.slots[0] = dlight(VIEW_MODEL, 500.0);
     assert_eq!(measured(&mut c, 100), 128);
     // A dead light, die < cl.time, and a light of no radius are skipped.
-    c.time = 2.0;
+    c.clock.time = 2.0;
     assert_eq!(measured(&mut c, 100), 100);
-    c.time = 0.0;
-    c.dlights[0] = dlight(VIEW_MODEL, 0.0);
+    c.clock.time = 0.0;
+    c.lights.slots[0] = dlight(VIEW_MODEL, 0.0);
     assert_eq!(measured(&mut c, 100), 100);
 
     // With no view model the level stays as it was.
-    c.view_model_origin = None;
+    c.drawn.view_model_origin = None;
     let lighting = samples(&[50]);
     c.measure_light_level(&bsp(&MapSpec::default(), &lighting), UNSET);
-    assert_eq!(c.light_level, 100);
+    assert_eq!(c.drawn.light_level, 100);
 }
 
 // spec H2-17.8: Quake's client sends no light level
@@ -1744,7 +1757,7 @@ fn hexen2_intermission_draws_its_screen_and_chains_the_next() {
         })
     );
     assert_eq!(hud.overlay.len(), 1, "the story waits 2.5 seconds");
-    c.time = c.completed_time + 3.0;
+    c.clock.time = c.level.completed_time + 3.0;
     let hud = c.hud([320, 200], KeyDest::Game);
     assert!(hud.overlay.contains(&Placed {
         anchor: Anchor::Centered,
@@ -1754,11 +1767,11 @@ fn hexen2_intermission_draws_its_screen_and_chains_the_next() {
             ch: b'a'
         },
     }));
-    assert_eq!(c.intermission, 6);
-    c.time = c.completed_time + 18.0;
+    assert_eq!(c.level.intermission, 6);
+    c.clock.time = c.level.completed_time + 18.0;
     assert!(c.hud([320, 200], KeyDest::Game).bar.is_empty());
-    assert_eq!(c.intermission, 7);
-    assert_eq!(c.completed_time, c.time);
+    assert_eq!(c.level.intermission, 7);
+    assert_eq!(c.level.completed_time, c.clock.time);
     assert_eq!(h2(&c).intermission().unwrap().pic, "gfx/end-2.lmp");
 }
 
@@ -1777,7 +1790,7 @@ fn the_menus_intermission_story_counts_realtime() {
     c.set_realtime(100.0);
     assert!(c.start_menu_intermission());
     assert_eq!(story(&mut c), 0, "no time has passed");
-    c.time = c.completed_time + 30.0;
+    c.clock.time = c.level.completed_time + 30.0;
     assert_eq!(story(&mut c), 0, "the client's clock is not read");
     c.set_realtime(100.25);
     assert_eq!(story(&mut c), 5, "20 characters a second");
@@ -1864,7 +1877,7 @@ fn hexen2_recorded_and_demo_frames_read_protocol_19() {
             &mut NoRand,
         )
         .unwrap();
-    assert_eq!(recorded.levelname, b"Blackmarsh");
+    assert_eq!(recorded.level.name, b"Blackmarsh");
     let message = serverinfo(19, 1, 0, None);
     let mut bytes = b"-1\n".to_vec();
     bytes.extend_from_slice(&i32::try_from(message.len()).unwrap().to_le_bytes());
@@ -1883,7 +1896,7 @@ fn hexen2_recorded_and_demo_frames_read_protocol_19() {
             &mut NoRand,
         )
         .unwrap();
-    assert_eq!(playing.levelname, b"Blackmarsh");
+    assert_eq!(playing.level.name, b"Blackmarsh");
 }
 
 /// `svc_update_inv` with the first byte of sc1 `low` and its fourth `high`, each field's value
@@ -1919,22 +1932,25 @@ fn view_roll_and_weapon(c: &mut Client) -> (f32, ModelIndex) {
 #[test]
 fn hexen2_health_decides_the_dead_view() {
     let mut c = connected();
-    c.stats[stat::WEAPON] = 1;
-    c.stats[stat::HEALTH] = 0;
+    c.player.stats[stat::WEAPON] = 1;
+    c.player.stats[stat::HEALTH] = 0;
     read(&mut c, health(100)).unwrap();
     assert_eq!(view_roll_and_weapon(&mut c), (0.0, ModelIndex::new(1)));
-    c.items = IT_INVISIBILITY;
+    c.player.items = IT_INVISIBILITY;
     assert_eq!(
         view_roll_and_weapon(&mut c).1,
         ModelIndex::new(1),
         "invisible"
     );
     read(&mut c, health(0)).unwrap();
-    c.stats[stat::HEALTH] = 100;
-    c.view_model_origin = None;
+    c.player.stats[stat::HEALTH] = 100;
+    c.drawn.view_model_origin = None;
     assert_eq!(view_roll_and_weapon(&mut c), (80.0, ModelIndex::NONE));
     // spec H2-17.8: the light is measured at the view model a dead player does not see
-    assert!(c.view_model_origin.is_some(), "lit before it is hidden");
+    assert!(
+        c.drawn.view_model_origin.is_some(),
+        "lit before it is hidden"
+    );
 }
 
 // spec H2-25.4: the roll drifts toward the ideal roll on the player's own camera, and not on
@@ -1958,7 +1974,7 @@ fn hexen2_the_roll_drifts_but_for_a_camera_or_noclip() {
         for _ in 0..3 {
             let _frame = c.scene();
         }
-        c.viewangles[2]
+        c.player.viewangles[2]
     };
     assert!(rolled(0, |_| {}) > 0.0, "drifts");
     // Bit 28, cameramode, an entity byte.
@@ -1986,13 +2002,13 @@ fn hexen2_the_drifts_hold_for_a_camera_a_demo_and_an_intermission() {
         });
         idealroll.extend(health(100));
         read(&mut c, idealroll).unwrap();
-        c.onground = Footing::OnGround;
-        c.idealpitch = 20.0;
+        c.player.onground = Footing::OnGround;
+        c.player.idealpitch = 20.0;
         set(&mut c);
         for _ in 0..3 {
             let _frame = c.scene();
         }
-        (c.viewangles[0], c.viewangles[2])
+        (c.player.viewangles[0], c.player.viewangles[2])
     };
     let (pitch, roll) = drifted(None, |_| {});
     assert!(pitch > 0.0 && roll > 0.0, "both drift: {pitch} {roll}");
@@ -2011,7 +2027,7 @@ fn hexen2_the_drifts_hold_for_a_camera_a_demo_and_an_intermission() {
     });
     assert_eq!(demo.1, 0.0, "no roll drift while a demo plays");
     assert_eq!(
-        drifted(None, |c| c.intermission = 1),
+        drifted(None, |c| c.level.intermission = 1),
         (0.0, 0.0),
         "an intermission"
     );
@@ -2024,11 +2040,11 @@ fn hexen2_a_paused_view_stands() {
     let mut c = connected();
     read(&mut c, health(100)).unwrap();
     let before = c.scene().view;
-    c.paused = true;
-    let viewentity = c.viewentity;
+    c.level.paused = true;
+    let viewentity = c.level.viewentity;
     c.entities[viewentity].origin = Vec3::new(64.0, 0.0, 0.0);
     assert_eq!(c.scene().view, before, "paused");
-    c.paused = false;
+    c.level.paused = false;
     assert_eq!(
         c.scene().view.origin[Axis::X],
         64.0 + 1.0 / 32.0,
@@ -2063,7 +2079,7 @@ fn hexen2_df_and_wf_flash_the_view() {
 fn hexen2_no_crosshair_in_a_demo() {
     let mut c = connected();
     read(&mut c, health(100)).unwrap();
-    let mut settings = c.view_settings;
+    let mut settings = c.settings.view;
     settings.crosshair.crosshair = 1.0;
     let _bounded = c.set_view_settings(settings);
     let shown = c.hud([640, 480], KeyDest::Game).crosshair;
@@ -2081,7 +2097,7 @@ fn hexen2_no_crosshair_in_a_demo() {
 fn hexen2_has_no_second_view() {
     let mut c = connected();
     read(&mut c, health(100)).unwrap();
-    let mut settings = c.view_settings;
+    let mut settings = c.settings.view;
     settings.lcd.x = 4.0;
     let _bounded = c.set_view_settings(settings);
     assert_eq!(c.scene().stereo, None);
@@ -2101,7 +2117,7 @@ fn hexen2_the_weapon_takes_the_power_mode() {
         }),
     )
     .unwrap();
-    c.viewentity = 1;
+    c.level.viewentity = 1;
     let drawn = |c: &mut Client| c.scene().weapon_looks.unwrap().drawflags;
     assert_eq!(drawn(&mut c), 128, "no style");
     // U_SKIN's draw flags: MLS_POWERMODE on the player.

@@ -63,7 +63,7 @@ fn printed(events: &[Event]) -> String {
 /// A client that has connected to nothing yet, disconnected.
 fn disconnected() -> Client {
     let mut client = Client::quake_world(MissionPacks::Standard, 0, 1000);
-    client.qw_mut().unwrap().stage = Stage::Disconnected;
+    client.qw_mut().unwrap().connection.stage = Stage::Disconnected;
     client
 }
 
@@ -87,7 +87,7 @@ fn connected() -> Client {
 
 /// One frame of `seconds` on the client's clock reading `packets`.
 fn frame(client: &mut Client, seconds: f64, packets: &[Vec<u8>]) -> Vec<Event> {
-    client.qw_mut().unwrap().realtime += seconds;
+    client.qw_mut().unwrap().connection.realtime += seconds;
     client
         .frame(0.0, packets, &mut NoModels, &mut NoRand)
         .unwrap()
@@ -153,7 +153,7 @@ fn a_connection_writes_new_on_the_link() {
         printed(&events),
         "127.0.0.1:27500: connection\nConnected.\n"
     );
-    assert_eq!(client.qw_mut().unwrap().stage, Stage::Connected);
+    assert_eq!(client.qw_mut().unwrap().connection.stage, Stage::Connected);
     drop(frame(&mut client, 10.0, &[]));
     assert!(client.take_sent_out_of_band().is_empty());
     let sent = client.take_sent_packets();
@@ -285,7 +285,10 @@ fn a_silent_server_times_the_client_out() {
     let events = frame(&mut client, 0.5, &[]);
     assert_eq!(printed(&events), "\nServer connection timed out.\n");
     assert!(events.contains(&Event::StopAllSounds));
-    assert_eq!(client.qw_mut().unwrap().stage, Stage::Disconnected);
+    assert_eq!(
+        client.qw_mut().unwrap().connection.stage,
+        Stage::Disconnected
+    );
     let mut drop_cmd = vec![CLC_STRINGCMD];
     drop_cmd.extend_from_slice(b"drop\0");
     let sent = client.take_sent_packets();
@@ -314,18 +317,21 @@ fn the_timeout_is_cl_timeout() {
 #[test]
 fn reconnect_connects_again_unless_connected() {
     let mut client = connected();
-    client.qw_mut().unwrap().stage = Stage::Connected;
+    client.qw_mut().unwrap().connection.stage = Stage::Connected;
     let mut events = Vec::new();
     client.reconnect_quake_world(&mut events);
     assert_eq!(events[0], Event::StopAllSounds);
     assert_eq!(printed(&events), "reconnecting...\n");
     assert!(client.take_sent_out_of_band().is_empty());
-    client.qw_mut().unwrap().stage = Stage::Active;
+    client.qw_mut().unwrap().connection.stage = Stage::Active;
     drop(client.take_sent_packets());
     let mut events = Vec::new();
     client.reconnect_quake_world(&mut events);
     assert_eq!(printed(&events), "Connecting to 127.0.0.1:27500...\n");
-    assert_eq!(client.qw_mut().unwrap().stage, Stage::Disconnected);
+    assert_eq!(
+        client.qw_mut().unwrap().connection.stage,
+        Stage::Disconnected
+    );
     assert_eq!(client.take_sent_packets().len(), 3, "drop, three times");
     assert_eq!(
         client.take_sent_out_of_band(),

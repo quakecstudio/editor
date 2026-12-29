@@ -213,7 +213,7 @@ one console line fire nothing, and held while the game runs it fires again and a
 ## What a unit of ammo can do
 
 `map.balance` counts the damage a map's ammunition can do with this table (`ID_WEAPONS` in
-`crates/qs-workbench/src/map_balance.rs`, which a test checks against these rows). It is the most
+`crates/qs-workbench/src/map/balance.rs`, which a test checks against these rows). It is the most
 one shot does to one target, with every pellet or nail hitting and a random part at its least. The
 numbers are quoted from two `weapons.qc` files, which give each weapon the same numbers:
 

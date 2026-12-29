@@ -8,10 +8,9 @@
 //! serverinfo's `teamplay`, `cl_sbar` and `cl_hudswap`, and which of `SCR_UpdateScreen`'s
 //! branches the keys and the intermission take.
 
-use super::QuakeWorld;
-use super::Role;
-use crate::client::GameState;
-use crate::client::{Client, INTERMISSION_FINALE, INTERMISSION_LEVEL_END, Score};
+use super::{QuakeWorld, Role};
+use crate::client::intermission::{INTERMISSION_FINALE, INTERMISSION_LEVEL_END};
+use crate::client::{Client, GameState, Score};
 use crate::console::KeyDest;
 use crate::hud::{BarPlayer, HudSwap, Placed, QuakeWorldBar, Sbar};
 use crate::view::ViewSize;
@@ -68,37 +67,37 @@ impl Client {
             GameState::QuakeWorld(state) => Some(&mut **state),
             GameState::Quake | GameState::Hexen2(_) => None,
         }?;
-        let viewsize = self.view_settings.viewsize;
+        let viewsize = self.settings.view.viewsize;
         let sbar = Sbar::of(qw.settings.sbar, viewsize);
-        let players = qw.bar_players(&self.scores);
-        let lines = if self.intermission == 0 {
+        let players = qw.bar_players(&self.level.scores);
+        let lines = if self.level.intermission == 0 {
             ViewSize::Playing(viewsize)
         } else {
             ViewSize::Intermission(viewsize)
         }
         .bar_lines();
         let bar = QuakeWorldBar {
-            time: self.time,
-            realtime: qw.realtime,
-            stats: &self.stats,
-            item_gettime: &self.item_gettime,
+            time: self.clock.time,
+            realtime: qw.connection.realtime,
+            stats: &self.player.stats,
+            item_gettime: &self.player.item_gettime,
             faceanimtime: self.view.faceanimtime,
             players: &players,
             playernum: qw.playernum,
             role: qw.role,
             autocam: qw.cam.bar(),
             teamplay: qs_sim::atoi(&qw.serverinfo.value_for_key(b"teamplay")),
-            intermission: self.intermission,
+            intermission: self.level.intermission,
             completed_time: qw.completed_time,
-            showscores: self.showscores,
-            showteamscores: self.showteamscores,
+            showscores: self.screen.showscores,
+            showteamscores: self.screen.showteamscores,
             lines,
             sbar,
             hudswap: HudSwap::of(qw.settings.hudswap),
             screen,
         };
         let mut board = qw.board;
-        let (items, overlay) = match (dest, self.intermission) {
+        let (items, overlay) = match (dest, self.level.intermission) {
             (KeyDest::Game, INTERMISSION_LEVEL_END) => {
                 (Vec::new(), bar.intermission_overlay(&mut board))
             }

@@ -28,7 +28,7 @@ use qs_map_edit::{MAP_OPEN, MapReport};
 use qs_models::{MemoryKeys, ProviderConfig, ProviderKind, ProviderModel, Secret, Usage};
 use qs_templates::{Folder, Template};
 use qs_workbench::games::GameName;
-use qs_workbench::map_compile::MAP_COMPILE;
+use qs_workbench::map::compile::MAP_COMPILE;
 use qs_workbench::{
     Config, HasPreview, HasWorkbench, OPEN_PROJECT, Preview, PreviewConfig, Workbench,
 };

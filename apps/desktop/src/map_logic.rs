@@ -8,7 +8,7 @@
 
 use eframe::egui::{self, RichText, Ui};
 use qs_map_edit::{EntityIndex, MapRevision};
-use qs_workbench::map_logic::{FiredEvent, LogicIssue, LogicIssues, MapFired};
+use qs_workbench::map::logic::{FiredEvent, LogicIssue, LogicIssues, MapFired};
 
 use crate::map_editor::MapAction;
 use crate::strings::{Text, fire_summary, fired_line, logic_issue_count};

@@ -19,8 +19,7 @@ use qs_sim::protocol::quakeworld::MAX_CLIENTS;
 
 use super::download::{DownloadType, Fetch, strip_extension};
 use super::{PLAYER_MODEL, Stage};
-use crate::client::GameState;
-use crate::client::{Client, Event, ModelIndex};
+use crate::client::{Client, Event, GameState, ModelIndex};
 use crate::models::Models;
 use crate::scene::{PlayerTexture, SkinSource, TextureUpload, Wearing};
 
@@ -162,11 +161,32 @@ struct Skin {
     cached: Cached,
 }
 
-/// `skin.c`'s statics (QW-25.1): `skins` and `numskins`, the cache, and `allskins`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// The players' skins: `skin.c`'s statics (QW-25.1), and the textures made from them. All of it
+/// outlasts a level.
+#[derive(Clone, Debug)]
 pub(super) struct Skins {
+    /// `skins` and `numskins`.
     cache: Vec<Skin>,
     allskins: Vec<u8>,
+    /// Each player's texture, `playertextures + i`, as `R_TranslatePlayerSkin` last made it
+    /// (QW-25.6).
+    pub(super) textures: Vec<Option<PlayerTexture>>,
+    /// The client's settings that are text: `baseskin` (QW-25.2).
+    pub(super) baseskin: Vec<u8>,
+    /// The textures made so far, which numbers the next (QW-25.6).
+    pub(super) uploads: u32,
+}
+
+impl Default for Skins {
+    fn default() -> Self {
+        Self {
+            cache: Vec::new(),
+            allskins: Vec::new(),
+            textures: vec![None; MAX_CLIENTS],
+            baseskin: BASESKIN.to_vec(),
+            uploads: 0,
+        }
+    }
 }
 
 impl Skins {
@@ -184,7 +204,7 @@ impl Skins {
 impl super::QuakeWorld {
     /// How the scene's players wear their colours: each player's texture (QW-25.7).
     pub(in crate::client) fn wearing(&self) -> Wearing {
-        Wearing::Textures(self.textures.clone())
+        Wearing::Textures(self.skins.textures.clone())
     }
 }
 
@@ -205,7 +225,7 @@ impl Client {
             GameState::QuakeWorld(state) => Some(&mut **state),
             GameState::Quake | GameState::Hexen2(_) => None,
         } {
-            baseskin.clone_into(&mut qw.baseskin);
+            baseskin.clone_into(&mut qw.skins.baseskin);
         }
     }
 
@@ -339,7 +359,7 @@ impl Client {
         let Some(qw) = self.qw_mut() else {
             return;
         };
-        if qw.stage != Stage::Active {
+        if qw.connection.stage != Stage::Active {
             // "get next signon phase"
             events.push(Event::ServerCommand(
                 format!("begin {}", qw.servercount).into_bytes(),
@@ -349,7 +369,8 @@ impl Client {
 
     /// Whether player `i` has a name, `if (!sc->name[0])`.
     fn has_name(&self, i: usize) -> bool {
-        self.scores
+        self.level
+            .scores
             .get(i)
             .is_some_and(|score| !score.name.is_empty())
     }
@@ -374,7 +395,7 @@ impl Client {
         let mut name = if qw.skins.allskins.is_empty() {
             let skin = player.userinfo.value_for_key(b"skin");
             if skin.is_empty() {
-                qw.baseskin.clone()
+                qw.skins.baseskin.clone()
             } else {
                 skin
             }
@@ -444,7 +465,7 @@ impl Client {
                 events.push(Event::Print(
                     format!("Couldn't load skin {name}\n").into_bytes(),
                 ));
-                name = format!("skins/{}.pcx", String::from_utf8_lossy(&qw.baseskin));
+                name = format!("skins/{}.pcx", String::from_utf8_lossy(&qw.skins.baseskin));
                 let Some(raw) = models.load(&name) else {
                     skin.cached = Cached::Failed;
                     return None;
@@ -523,15 +544,15 @@ impl Client {
         let Some(qw) = self.qw_mut() else {
             return;
         };
-        qw.uploads = qw.uploads.wrapping_add(1);
+        qw.skins.uploads = qw.skins.uploads.wrapping_add(1);
         let texture = PlayerTexture {
             source: pic.map_or(SkinSource::Base, SkinSource::Pic),
             colors: (top << COLOR_SHIFT) | bottom,
             // `scaled_width >>= (int)gl_playermip.value;`
             mip: float_to_int(qw.settings.playermip),
-            upload: TextureUpload::new(qw.uploads),
+            upload: TextureUpload::new(qw.skins.uploads),
         };
-        if let Some(slot) = qw.textures.get_mut(i) {
+        if let Some(slot) = qw.skins.textures.get_mut(i) {
             *slot = Some(texture);
         }
     }
@@ -556,7 +577,7 @@ impl Client {
 
     /// Whether model `index` is `progs/player.mdl`, `cl_playerindex`.
     pub(super) fn is_player_model(&self, index: ModelIndex) -> bool {
-        self.model_names.get(index.get()).map(String::as_str) == Some(PLAYER_MODEL)
+        self.level.model_names.get(index.get()).map(String::as_str) == Some(PLAYER_MODEL)
     }
 }
 

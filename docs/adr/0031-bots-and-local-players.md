@@ -22,7 +22,7 @@ The preview host's server, `qs-sim`, takes one client. `MAXCLIENTS` is 1
 Some parts already handle coop and deathmatch:
 
 - The map editor's entity filter and `map.balance` spawn a map as coop or deathmatch
-  (`crates/qs-workbench/src/map_filter.rs`).
+  (`crates/qs-workbench/src/map/filter.rs`).
 - `qs-client` has id's scoreboards and the deathmatch overlay (`crates/qs-client/src/hud.rs`).
 - `qc-builtins` has `clienttype` (BUILTIN-18.20).
 - `qs-map-gen`'s playability check models how a player gets around a compiled map

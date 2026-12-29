@@ -59,10 +59,10 @@ use qs_pak::Pak;
 use qs_sim::Skill;
 use qs_workbench::GameMode;
 use qs_workbench::entity_classes::PROJECT_ENTITIES;
-use qs_workbench::map_balance::{MAP_BALANCE, MapBalance};
-use qs_workbench::map_budget::{MAP_BUDGET, MapBudget, MapLimit, Used};
-use qs_workbench::map_logic::MAP_LOGIC_ISSUES;
-use qs_workbench::map_playable::{ExitReach, MAP_PLAYABILITY, Playability, SeenLevel, Sought};
+use qs_workbench::map::balance::{MAP_BALANCE, MapBalance};
+use qs_workbench::map::budget::{MAP_BUDGET, MapBudget, MapLimit, Used};
+use qs_workbench::map::logic::MAP_LOGIC_ISSUES;
+use qs_workbench::map::playable::{ExitReach, MAP_PLAYABILITY, Playability, SeenLevel, Sought};
 use qs_workbench::{
     Config, Dialect, FsLoader, OPEN_PROJECT, RELEASE_CHECKLIST, Workbench, register,
 };

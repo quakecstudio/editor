@@ -9,13 +9,15 @@ use std::rc::Rc;
 use qc_lno::LnoFile;
 use qc_progs::Progs;
 use qs_bsp::{
-    BSP_ENT_EXTENSION, ConsolePrint, PathId, VisFile, VisMiss, companion_name, ent_file_names,
+    BSP_ENT_EXTENSION, Bsp, BspFormat, BspLoader, ConsolePrint, PathId, VisFile, VisMiss,
+    companion_name, ent_file_names,
 };
 use qs_bytes::crc::crc_block;
 use qs_client::{ModelInfo, Models};
 use qs_mdl::mdl::{IdLimits, Mdl, MdlRules};
 use qs_mdl::spr::Sprite;
 use qs_render::Liquids;
+use qs_sim::collision::LeafTree;
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::localization::{Localization, RRE_LOC_FILE};
 use qs_vfs::zip::Zip;
@@ -70,6 +72,8 @@ pub(crate) struct GameFiles {
     pub(super) path_ids: Vec<PathId>,
     /// Whose loader reads the alias models: Hexen II's reads Raven's format too (H2-10.6).
     pub(super) rules: MdlRules,
+    /// How the game's maps are laid out: Hexen II's have eight hulls in each model (H2-10.1).
+    pub(super) format: BspFormat,
     /// Which liquids the game blends at `r_wateralpha` (REND-9.1, H2-22.14).
     pub(super) liquids: Liquids,
 }
@@ -109,6 +113,7 @@ impl GameFiles {
             rank: Rc::new(move |name: &str| rank.find(name.as_bytes()).map(|file| file.element())),
             path_ids: search_path.path_ids(),
             rules: MdlRules::from(game),
+            format: BspFormat::from(game),
             liquids: Liquids::from(game),
         }
     }
@@ -231,8 +236,15 @@ impl Models for GameFiles {
         info.crc = crc_block(&bytes);
         Some(info)
     }
+
     fn load(&mut self, name: &str) -> Option<Vec<u8>> {
         (self.read)(name)
+    }
+
+    fn leafs(&mut self, world: &str) -> Option<LeafTree> {
+        let bytes = (self.read)(world)?;
+        let bsp = Bsp::read_format(&bytes, BspLoader::default(), self.format, &[]).ok()?;
+        Some(LeafTree::new(&bsp))
     }
 }
 

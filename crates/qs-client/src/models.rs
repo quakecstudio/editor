@@ -15,6 +15,7 @@ use qc_vm::convert::int_to_float;
 
 use qs_mdl::mdl::{Mdl, MdlFrameEntry};
 use qs_mdl::spr::Sprite;
+use qs_sim::collision::LeafTree;
 use qs_units::{Axis, Bounds, Vec3};
 
 /// `ST_RAND`: a model whose animation starts at a random time (CLIENT-2.4).
@@ -222,6 +223,13 @@ pub trait Models {
     /// on it: what a QuakeWorld client reads to know a file is there before it downloads one
     /// (QW-24.2), and its players' skins (QW-25.3).
     fn load(&mut self, name: &str) -> Option<Vec<u8>>;
+
+    /// The leaves of the map `world` (`maps/demo1.bsp`), which a Hexen II client asks for as it
+    /// reads the serverinfo (H2-19.6). `None`, which every point is solid in, for a map that
+    /// cannot be read, and here for a host that has no maps.
+    fn leafs(&mut self, _world: &str) -> Option<LeafTree> {
+        None
+    }
 }
 
 /// `RAND_MAX` of the C library whose `rand ()` the client's [`Random`] stands for, glibc's,

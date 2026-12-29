@@ -219,7 +219,7 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
                     }) => WorkbenchError::UnknownModule { name, modules },
                     qc_ide::StateGamesError::Games(error) => WorkbenchError::Stating(error),
                 })?;
-        if self.unsaved.contains(&path) {
+        if self.open_files.unsaved.contains(&path) {
             return Err(WorkbenchError::UnsavedChanges { paths: vec![path] });
         }
         std::fs::write(&path, text).map_err(|error| WorkbenchError::Save {

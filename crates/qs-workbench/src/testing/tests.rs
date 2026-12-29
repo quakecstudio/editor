@@ -17,7 +17,7 @@ use super::{
     RUN_TESTS, RunTestsParams, TestKind, TestResult, TestRun, TestRunError, Verdict,
     scenario_verdict,
 };
-use crate::map_compile::tests::Context;
+use crate::map::compile::tests::Context;
 use crate::preview::{Preview, PreviewConfig};
 use crate::vm_run::tests::system_defs;
 use crate::{Config, OPEN_PROJECT, Workbench, register, register_preview};

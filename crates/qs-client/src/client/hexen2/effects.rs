@@ -9,19 +9,19 @@
 //! Hexen II's effects, streams and temporary entities as its client reads them (H2-18.10,
 //! H2-18.12).
 
-use qc_builtins::hexen2_effects::{EffectParams, EffectShape};
+use super::effect_run::{EffectEntity, EffectRun, EffectSlot, H2_MAX_EFFECT_ENTITIES};
+use super::{Hexen2, MAX_STREAMS};
+use qc_builtins::hexen2_effects::{EffectParams, EffectShape, H2_MAX_EFFECTS};
 use qc_vm::convert::double_to_float;
 use qs_sim::protocol::hexen2::PROTOCOL_RAVEN_111;
 use qs_units::Vec3;
 
-use super::super::{
-    Client, EXPLOSION_SOUND, Event, GUNSHOT_EFFECT, KNIGHTSPIKE_EFFECT, ModelIndex, ParseError,
-    SPIKE_EFFECT, TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE, TE_LAVASPLASH, TE_LIGHTNING1,
-    TE_LIGHTNING2, TE_LIGHTNING3, TE_SPIKE, TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE,
-    WIZSPIKE_EFFECT,
+use super::super::{Client, Event, ModelIndex, ParseError};
+use crate::client::temp_entities::{
+    EXPLOSION_SOUND, GUNSHOT_EFFECT, KNIGHTSPIKE_EFFECT, SPIKE_EFFECT, TE_EXPLOSION, TE_GUNSHOT,
+    TE_KNIGHTSPIKE, TE_LAVASPLASH, TE_LIGHTNING1, TE_LIGHTNING2, TE_LIGHTNING3, TE_SPIKE,
+    TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE, WIZSPIKE_EFFECT,
 };
-use super::Hexen2;
-use super::effect_run::{EffectRun, EffectSlot};
 use crate::message::Reader;
 use crate::models::Random;
 use crate::view::AXES;
@@ -43,6 +43,30 @@ const TE_STREAM_COLORBEAM: i32 = 29;
 const TE_STREAM_ICECHUNKS: i32 = 30;
 const TE_STREAM_GAZE: i32 = 31;
 const TE_STREAM_FAMINE: i32 = 32;
+
+/// The effects and streams alive, and the entities they draw.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Effects {
+    /// `cl.Effects`.
+    pub(super) slots: Vec<ClientEffect>,
+    /// `cl_Streams`.
+    pub(super) streams: [Stream; MAX_STREAMS],
+    /// `EffectEntities` and `EntityUsed`: the entities the effects draw (H2-21.2).
+    pub(super) entities: Vec<Option<EffectEntity>>,
+    /// `r_origin`, the last frame's view origin, which the snow reads (H2-21.4).
+    pub(super) view_origin: Vec3,
+}
+
+impl Default for Effects {
+    fn default() -> Self {
+        Self {
+            slots: vec![ClientEffect::default(); H2_MAX_EFFECTS],
+            streams: [Stream::default(); MAX_STREAMS],
+            entities: vec![None; H2_MAX_EFFECT_ENTITIES],
+            view_origin: Vec3::from([0.0; AXES]),
+        }
+    }
+}
 
 /// The model of a `TE_STREAM_*`, which `ParseStream` loads (H2-18.12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,13 +198,13 @@ impl Hexen2 {
     ) -> Result<Option<EffectSlot>, ParseError> {
         let index = usize::try_from(r.byte()).unwrap_or(usize::MAX);
         // H2-21.6: "`if (cl.Effects[idx].type) CL_FreeEffect(idx);`"
-        if self.effects.get(index).is_some_and(|e| e.kind != 0) {
+        if self.effects.slots.get(index).is_some_and(|e| e.kind != 0) {
             self.free_effect(EffectSlot::new(index));
         }
         let kind = r.byte_u8();
         let shape = EffectShape::of(kind).ok_or_else(|| ParseError::Effect(i32::from(kind)))?;
         let params = r.effect_params(shape, self.protocol);
-        let Some(slot) = self.effects.get_mut(index) else {
+        let Some(slot) = self.effects.slots.get_mut(index) else {
             return Ok(None);
         };
         *slot = ClientEffect {
@@ -199,15 +223,17 @@ impl Hexen2 {
         time: f32,
     ) -> Option<&mut Stream> {
         let at = self
+            .effects
             .streams
             .iter()
             .position(|s| s.entity == entity && s.tag == tag)
             .or_else(|| {
-                self.streams
+                self.effects
+                    .streams
                     .iter()
                     .position(|s| s.kind.is_none() || s.end_time < time)
             })?;
-        self.streams.get_mut(at)
+        self.effects.streams.get_mut(at)
     }
 }
 
@@ -298,7 +324,7 @@ impl Client {
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
         let kind = r.byte();
-        let time = self.time;
+        let time = self.clock.time;
         match kind {
             TE_WIZSPIKE | TE_KNIGHTSPIKE | TE_SPIKE | TE_SUPERSPIKE | TE_GUNSHOT => {
                 let pos = r.coords();
@@ -375,7 +401,7 @@ impl Client {
                 *model = self.effect_model(name)?.0;
             }
         }
-        let time = self.time;
+        let time = self.clock.time;
         let Some(slot) = h2.new_stream(entity, tag, time) else {
             events.push(Event::Print(b"stream list overflow\n".to_vec()));
             return Ok(());

@@ -13,7 +13,8 @@ use qs_map_edit::MapProject;
 use qs_map_edit::backup::BACKUP_FOLDER;
 use qs_map_edit::textures::TextureSources;
 
-use crate::{HasWorkbench, NameOrder, Workbench, tree};
+use crate::tree::{NameOrder, tree};
+use crate::{HasWorkbench, Workbench};
 
 /// The ending of a map's file.
 const MAP_ENDING: &str = "map";
@@ -78,7 +79,7 @@ impl<L: crate::Loader> Workbench<L> {
     /// Reads again which of the project's files it does not compile are listed (L-160): its
     /// maps, tests, project files and other text files, under its root.
     pub(crate) fn find_project_files(&mut self) {
-        self.uncompiled = self.files_under_root(&PROJECT_ENDINGS);
+        self.files.uncompiled = self.files_under_root(&PROJECT_ENDINGS);
     }
 
     /// Every file of the open project, by name without regard to case, as the tree lists them
@@ -94,7 +95,7 @@ impl<L: crate::Loader> Workbench<L> {
     /// The files [`Self::listed_files`] lists, in path order.
     fn files_in_path_order(&self) -> Vec<PathBuf> {
         let mut files = self.host.files();
-        files.extend(self.uncompiled.iter().cloned());
+        files.extend(self.files.uncompiled.iter().cloned());
         files.sort();
         files.dedup();
         files
@@ -107,11 +108,11 @@ impl<L: crate::Loader> Workbench<L> {
             return;
         };
         let files = self.files_in_path_order();
-        if files != self.tree_files {
+        if files != self.files.listed {
             let mut listed = files.clone();
             listed.sort_by_cached_key(|path| NameOrder::of_path(path));
-            self.tree = tree(&listed, root);
-            self.tree_files = files;
+            self.files.tree = tree(&listed, root);
+            self.files.listed = files;
         }
     }
 }

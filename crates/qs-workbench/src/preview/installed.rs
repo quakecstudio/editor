@@ -22,9 +22,8 @@ use qs_vfs::{H2_HEXENWORLD, H2_MISSION_PACK};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{
-    GameStart, HasPreview, Installs, Played, Preview, PreviewError, PreviewStatus, level_name,
-};
+use super::run_files::level_name;
+use super::{GameStart, HasPreview, Installs, Played, Preview, PreviewError, PreviewStatus};
 use crate::GameOptions;
 
 #[cfg(doc)]

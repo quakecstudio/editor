@@ -159,7 +159,7 @@ mod tests {
     use serde_json::json;
 
     use super::{REFERENCE, Reference, Topic, register_reference};
-    use crate::map_compile::tests::Context;
+    use crate::map::compile::tests::Context;
     use crate::testing::tests::{ProjectSpec, project};
     use crate::testing::{RunTestsParams, Verdict};
     use crate::{register, register_preview};

@@ -15,8 +15,7 @@
 use qs_sim::Files;
 
 use super::{CHECKED_MODELS, QuakeWorld, Stage};
-use crate::client::GameState;
-use crate::client::{Client, Event, ParseError};
+use crate::client::{Client, Event, GameState, ParseError};
 use crate::message::Reader;
 use crate::models::Models;
 
@@ -425,7 +424,7 @@ impl Client {
             DownloadType::Model => self.model_next_download(models, events)?,
             DownloadType::Sound => self.sound_next_download(models, events),
             DownloadType::None => {
-                if self.screen_settings.developer != 0.0 {
+                if self.settings.screen.developer != 0.0 {
                     events.push(Event::Print(b"Unknown download type.\n".to_vec()));
                 }
             }
@@ -516,7 +515,7 @@ impl Client {
         }) else {
             return Vec::new();
         };
-        if qw.stage == Stage::Disconnected {
+        if qw.connection.stage == Stage::Disconnected {
             return vec![Event::Print(b"Must be connected.\n".to_vec())];
         }
         let [_, file] = words else {

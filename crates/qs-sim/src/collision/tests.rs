@@ -15,8 +15,8 @@ use crate::fixtures::{MapSpec, bsp, node, plane};
 
 use super::{
     Body, BoxHull, CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision, CollisionError,
-    FL_ITEM, FL_MONSTER, Host, MoveKind, Mover, Solid, Trace, box_on_plane_side, hull_for_entity,
-    link_edict, recursive_hull_check, sv_move, test_entity_position,
+    FL_ITEM, FL_MONSTER, Host, LeafTree, MoveKind, Mover, Solid, Trace, box_on_plane_side,
+    hull_for_entity, link_edict, recursive_hull_check, sv_move, test_entity_position,
 };
 
 fn body() -> Body {
@@ -829,6 +829,33 @@ fn efrags_are_every_open_leaf_with_no_limit() {
         1,
         "the solid side adds none"
     );
+}
+
+// spec BSP-21.1: a point on a plane is in the leaf at its back, where the hull's walk
+// (WORLD-2.1) is at its front
+#[test]
+fn a_point_on_a_plane_is_in_the_leaf_behind_it() {
+    let floor = bsp(&MapSpec::default());
+    let leafs = LeafTree::new(&floor);
+    let at = |z| Vec3::new(0.0, 0.0, z);
+    assert_eq!(leafs.contents(at(1.0)), Some(CONTENTS_EMPTY));
+    assert_eq!(leafs.contents(at(0.0)), Some(CONTENTS_SOLID));
+    assert_eq!(leafs.contents(at(-1.0)), Some(CONTENTS_SOLID));
+    let hull = Collision::new(&floor).true_point_contents(at(0.0));
+    assert_eq!(hull.unwrap(), CONTENTS_EMPTY);
+}
+
+// spec BSP-21.2: a tree that reaches no leaf gives none
+#[test]
+fn a_tree_that_reaches_no_leaf_has_no_contents() {
+    let contents = |spec: &MapSpec| LeafTree::new(&bsp(spec)).contents(Vec3::ZERO);
+    let nodes = |nodes| MapSpec {
+        nodes,
+        ..MapSpec::default()
+    };
+    assert_eq!(contents(&nodes(Vec::new())), None, "no nodes");
+    assert_eq!(contents(&nodes(vec![node(0, [0, 0])])), None, "a cycle");
+    assert_eq!(contents(&nodes(vec![node(0, [-9, -9])])), None, "no leaf 8");
 }
 
 // spec WORLD-6.4: an axial plane compares the distance with the box; a general plane the

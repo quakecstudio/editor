@@ -17,8 +17,9 @@ use qs_sim::quakeworld_client::{CollisionError, MoveCmd, PlayerMove, Trace};
 use qs_units::Vec3;
 
 use super::predict::WORLD_MODEL;
-use super::{Event, PlayerState, QuakeWorld, Role, Stage};
+use super::{Event, QuakeWorld, Role, Stage};
 use crate::client::Score;
+use crate::client::quakeworld::entities::PlayerState;
 use crate::hud::Autocam;
 use crate::view::AXES;
 
@@ -290,7 +291,7 @@ impl QuakeWorld {
             let [low, high, ..] = float_to_int(coord * COORD_SCALE).to_le_bytes();
             msg.extend([low, high]);
         }
-        self.netchan.write_reliable(&msg);
+        self.connection.netchan.write_reliable(&msg);
     }
 
     /// `Cam_Track` (QW-19.2): for a spectator, `cl_hightrack`'s player looked for while the
@@ -314,7 +315,7 @@ impl QuakeWorld {
         if self.settings.hightrack != 0.0 && self.cam.locked == Lock::Free {
             self.check_high_target(scores);
         }
-        if self.cam.autocam == CamMode::None || self.stage != Stage::Active {
+        if self.cam.autocam == CamMode::None || self.connection.stage != Stage::Active {
             return Ok(Moves::Kept);
         }
         let spec_track = self.cam.spec_track;
@@ -327,7 +328,7 @@ impl QuakeWorld {
             }
             return Ok(Moves::Kept);
         }
-        let incoming = self.netchan.incoming();
+        let incoming = self.connection.netchan.incoming();
         let state = |i: usize| {
             self.frame(incoming)
                 .and_then(|f| f.playerstate.get(i))
@@ -335,17 +336,17 @@ impl QuakeWorld {
                 .unwrap_or_default()
         };
         let (player, me) = (state(spec_track), state(self.playernum.index()));
-        let Some(collision) = self.collision.as_ref() else {
+        let Some(collision) = self.prediction.collision.as_ref() else {
             return Ok(Moves::Kept);
         };
         let Some(world) = collision.model(WORLD_MODEL).copied() else {
             return Ok(Moves::Kept);
         };
-        let mut pmove = PlayerMove::new(collision, world, &self.pmove);
-        pmove.physents.clone_from(&self.physents);
+        let mut pmove = PlayerMove::new(collision, world, &self.prediction.pmove);
+        pmove.physents.clone_from(&self.prediction.physents);
         let tracer = Tracer(pmove);
         let mut cam = self.cam;
-        let realtime = self.realtime;
+        let realtime = self.connection.realtime;
         if cam.locked == Lock::Free || !tracer.is_visible(&player, cam.desired_position)? {
             if cam.locked == Lock::Free || realtime - cam.lastviewtime > LOOK_AGAIN {
                 if !cam.init_flyby(&tracer, (&me, &player), Sight::Checked)? {
@@ -403,7 +404,7 @@ impl QuakeWorld {
         viewangles: [f32; AXES],
         scores: &[Score],
     ) -> Option<Event> {
-        if self.stage != Stage::Active || self.role != Role::Spectator {
+        if self.connection.stage != Stage::Active || self.role != Role::Spectator {
             return None;
         }
         if cmd.buttons & BUTTON_ATTACK == 0 {

@@ -9,6 +9,9 @@
 //! entities of the frame read last, each with the lights its effects make, the trail its model
 //! leaves and a carried flag.
 
+use super::{Client, MAX_EXPLOSIONS, PITCH_SCALE, ParseError, PlayerNum, ROLL_SCALE, Stage};
+use crate::client::quakeworld::entities::{EntityState, Projectile, scene_entity};
+use crate::client::quakeworld::temp_entities::Explosion;
 use qc_builtins::math::anglemod;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_sim::angle_vectors;
@@ -16,11 +19,7 @@ use qs_sim::protocol::quakeworld::MAX_CLIENTS;
 use qs_sim::quakeworld_client::Role;
 use qs_units::{Axis, Vec3};
 
-use super::{
-    Client, EntityState, PITCH_SCALE, ParseError, PlayerNum, ROLL_SCALE, Stage, scene_entity,
-};
-use crate::client::GameState;
-use crate::client::{Event, ModelIndex};
+use crate::client::{Event, GameState, ModelIndex};
 use crate::models::{Models, Random, flags};
 use crate::particles::{Trail, TrailSpacing};
 use crate::scene::SceneEntity;
@@ -56,6 +55,32 @@ const FLAG_RIGHT: f32 = 22.0;
 const FLAG_DOWN: f32 = 16.0;
 const FLAG_TILT: f32 = 45.0;
 
+/// What a frame placed in the world beside the players.
+#[derive(Clone, Debug)]
+pub(super) struct Placed {
+    /// The entity slots this frame links, `cl_visedicts`: `CL_EmitEntities` starts the list
+    /// empty, so a slot not linked again is not drawn.
+    pub(super) slots: Vec<usize>,
+    /// Where each packet entity was drawn last frame, `cl_oldvisedicts`' keys and origins.
+    pub(super) old_origins: Vec<(usize, Vec3)>,
+    /// The flags the players carry this frame, `CL_AddFlagModels`' entities.
+    pub(super) flags: Vec<SceneEntity>,
+    pub(super) projectiles: Vec<Projectile>,
+    pub(super) explosions: Vec<Option<Explosion>>,
+}
+
+impl Default for Placed {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            old_origins: Vec::new(),
+            flags: Vec::new(),
+            projectiles: Vec::new(),
+            explosions: vec![None; MAX_EXPLOSIONS],
+        }
+    }
+}
+
 impl Client {
     /// `CL_EmitEntities` (QW-14.16): for an active client with a valid frame, the players,
     /// then the packet entities; the projectiles and the temporary entities follow after the
@@ -76,12 +101,12 @@ impl Client {
         }) else {
             return Ok(());
         };
-        qw.flags.clear();
-        if qw.stage != Stage::Active || qw.validsequence == 0 {
+        qw.placed.flags.clear();
+        if qw.connection.stage != Stage::Active || qw.packets.validsequence == 0 {
             return Ok(());
         }
-        qw.linked.clear();
-        self.mtime = [self.time, self.mtime[0]];
+        qw.placed.slots.clear();
+        self.clock.messages = [self.clock.time, self.clock.messages[0]];
         self.link_players(rand)?;
         self.link_packet_entities(rand);
         self.unlink_the_rest();
@@ -101,7 +126,8 @@ impl Client {
         };
         let own = qw.playernum.entity();
         let wearers: Vec<usize> = qw
-            .linked
+            .placed
+            .slots
             .iter()
             .filter(|&&n| n != own)
             .filter_map(|&n| self.entities.get(n))
@@ -123,7 +149,7 @@ impl Client {
             return;
         };
         let mut linked = vec![false; self.entities.len()];
-        for &n in &qw.linked {
+        for &n in &qw.placed.slots {
             if let Some(slot) = linked.get_mut(n) {
                 *slot = true;
             }
@@ -143,8 +169,8 @@ impl Client {
     /// `cl_predict_players`, with the flag it carries.
     fn link_players(&mut self, rand: &mut dyn Random) -> Result<(), ParseError> {
         let life = self.life();
-        let intermission = self.intermission;
-        let view_settings = self.view_settings;
+        let intermission = self.level.intermission;
+        let view_settings = self.settings.view;
         let Some(qw) = (match &mut self.state {
             GameState::QuakeWorld(state) => Some(&mut **state),
             GameState::Quake | GameState::Hexen2(_) => None,
@@ -152,17 +178,17 @@ impl Client {
             return Ok(());
         };
         let playertime = qw.player_time();
-        let parsecount = qw.parsecount;
+        let parsecount = qw.packets.parsecount;
         let playernum = qw.playernum.index();
         let states = qw
             .frame(parsecount)
             .map_or_default(|f| f.playerstate.clone());
         let view_message = qw
-            .frame(qw.netchan.incoming())
+            .frame(qw.connection.netchan.incoming())
             .and_then(|f| f.playerstate.get(playernum))
             .copied()
             .unwrap_or_default();
-        let simorg = qw.simorg;
+        let simorg = qw.prediction.simorg;
         let mut placed = Vec::new();
         for (j, state) in states.iter().enumerate().take(MAX_CLIENTS) {
             // "not present this frame"
@@ -241,7 +267,7 @@ impl Client {
         if intermission == 0 {
             let n = playernum.saturating_add(1);
             let own = states.get(playernum).copied().unwrap_or_default();
-            let angles = self.viewangles;
+            let angles = self.player.viewangles;
             self.place_entity(
                 n,
                 &EntityState {
@@ -272,11 +298,11 @@ impl Client {
             return;
         };
         let pack = qw
-            .frame(qw.netchan.incoming())
+            .frame(qw.connection.netchan.incoming())
             .map_or_default(|f| f.packet_entities.clone());
-        let old = core::mem::take(&mut qw.old_origins);
+        let old = core::mem::take(&mut qw.placed.old_origins);
         let mut drawn = Vec::new();
-        let time = self.time;
+        let time = self.clock.time;
         for s1 in &pack {
             let key = i32::try_from(s1.number).unwrap_or(0);
             self.effect_light(key, s1.origin, s1.effects, rand);
@@ -286,10 +312,15 @@ impl Client {
             }
             let wears_colours = usize::try_from(s1.colormap)
                 .is_ok_and(|c| (1..MAX_CLIENTS).contains(&c))
-                && self.model_names.get(s1.modelindex).map(String::as_str)
+                && self
+                    .level
+                    .model_names
+                    .get(s1.modelindex)
+                    .map(String::as_str)
                     == Some(super::PLAYER_MODEL);
             let colormap = if wears_colours { s1.colormap } else { 0 };
             let model_flags = self
+                .level
                 .models
                 .get(s1.modelindex)
                 .and_then(Option::as_ref)
@@ -347,7 +378,7 @@ impl Client {
                     TrailSpacing::Normal,
                 );
                 if trail == Trail::Rocket {
-                    let dl = self.alloc_dlight(key);
+                    let dl = self.lights.alloc(key, self.clock.time);
                     dl.origin = s1.origin;
                     dl.radius = ROCKET_LIGHT.0;
                     dl.die = time + ROCKET_LIGHT.1;
@@ -355,7 +386,7 @@ impl Client {
             }
         }
         if let Some(qw) = self.qw_mut() {
-            qw.old_origins = drawn;
+            qw.placed.old_origins = drawn;
         }
     }
 
@@ -374,8 +405,8 @@ impl Client {
         } else {
             (LIGHT_RADIUS, 0.0)
         };
-        let time = self.time;
-        let dl = self.alloc_dlight(key);
+        let time = self.clock.time;
+        let dl = self.lights.alloc(key, self.clock.time);
         dl.origin = origin.with_z(origin.z() + up);
         dl.radius = radius + jitter;
         dl.die = time + EFFECT_LIGHT_TIME;
@@ -404,7 +435,7 @@ impl Client {
             scene_entity(flag, at, [angles[0], angles[1], angles[2] - FLAG_TILT], 0);
         entity.skin = team;
         if let Some(qw) = self.qw_mut() {
-            qw.flags.push(entity);
+            qw.placed.flags.push(entity);
         }
     }
 }

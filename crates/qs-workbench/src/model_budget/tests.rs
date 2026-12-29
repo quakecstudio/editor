@@ -13,7 +13,7 @@ use qc_project::FsLoader;
 use qs_mdl::mdl::{IdLimits, Mdl};
 
 use super::{EngineModelBudget, ModelBudget, ModelBudgetLine};
-use crate::map_budget::{LineBound, Standing};
+use crate::map::budget::{LineBound, Standing};
 use crate::models::ModelError;
 use crate::{Config, Workbench};
 

@@ -8557,3 +8557,117 @@ groups:
     - cargo nextest run -p qs-nav -p qs-bots
     - cargo nextest run -p qs-tests playthrough
     - cargo xtask ci
+  - key: L-278
+    title: Make qs-client readable to a newcomer
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:chore
+    size: M
+    reqs:
+    - CONV-17
+    - ENG-18
+    summary: |
+      Justin, 2026-12-28, after qs-game (L-272), qs-bots (L-273), qs-sim (L-274) and qs-nav (L-275): "should we focus more on L4 first?". `qs-client` is what is left of the path that a played game takes: `qs-sim` sends messages, `qs-client` reads them, and `qs-game` shows the result.
+
+      What was checked on `main` at 119894eb1, and how:
+
+      - `client.rs` has 4,308 lines (`wc -l`). It reads messages, moves entities, places lights and beams, works out the view, builds the scene and fills in the status bar.
+      - `Client` has 65 fields, `QuakeWorld` 51 and `Hexen2` 37 (counted by a script). A new level clears some of them and keeps others, and `clear_state` saves each kept field by hand.
+      - `client.rs` asks which game is played at 47 places with a `match` written in the middle of other code (a script's count).
+      - The field `sound_count` is written and never read (`rg`).
+      - The README lists spec numbers and never says how a frame runs. It says the players' colours are still to come, and `crates/qs-render/src/alias.rs` has them.
+      - The client repeats itself. 42 recorded games of Quake, both mission packs, QuakeWorld and Hexen II, demos among them, were played twice with the same code. Every frame's events, scene, status bar and state were the same, and so were 66 pictures and 11 sound files from 11 maps. So they prove that a change of structure changes nothing. The games run 83% of the lines of `client.rs` and 89% of `quakeworld.rs`. They run almost none of the menus and the console, so the code of those stays as it is.
+      - The hardest step, the split of the fields of `Client`, was tried first. All 501 tests of the crate passed and the recorded games were the same.
+
+      What the client does does not change. The spec codes in the comments stay. The functions that follow id's C line by line stay whole, so that they can be read beside it.
+    depends:
+    - L-276
+    deliverable:
+    - 'crates/qs-client/src/client.rs: `Client` and one frame as a short list of steps'
+    - 'crates/qs-client/src/client/: a file for each part, such as Quake''s messages, the relink, the temporary entities, the view and the scene'
+    - 'crates/qs-client/src/client/game_state.rs: each question whose answer depends on the game, as a named method'
+    - 'crates/qs-client/src/client/quakeworld/ and hexen2/: those games'' messages and state, split the same way'
+    - 'crates/qs-client/README.md: what the crate is, its parts, one frame from packet to scene, and where to add things'
+    acceptance:
+    - 'The 42 recorded games and the 77 picture and sound files are the same as before, recorded in the PR'
+    - 'No test''s expectations change'
+    verify:
+    - cargo nextest run -p qs-client -p qs-game -p qs-render -p qs-workbench -p qs-tests
+    - cargo xtask ci
+  - key: L-279
+    title: Hexen II's client knows its map before the first effect runs
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-18
+    summary: |
+      The Portal of Praevus map `tibet1` never starts. The client stops while it loads with "Snow entity top plane is not in an empty area (sorry!)", every time. Found on 2026-12-28 while recording games for L-278.
+
+      The cause, found by printing the snow's box and what is around its top:
+
+      - `R_SnowEffect` starts each flake at the top of the snow's box, and asks the map whether that point is empty.
+      - The client read the serverinfo and ran its first effects before the host gave it the map. With no map, every point is solid. So the first flake stopped the client.
+      - uHexen2 at cdf67886 has the map by then. `CL_ParseServerInfo` (`engine/hexen2/cl_parse.c`) sets "`cl_entities[0].model = cl.worldmodel = cl.model_precache[1];`".
+      - The clients of other local players were never given a map at all (`rg set_collision crates`: one caller, for the first player's client).
+
+      A second difference is in the same place. `Mod_PointInLeaf` (`engine/h2shared/gl_model.c`) goes to a plane's front only "`if (d > 0)`", so a point on a plane is in the leaf at its back (BSP-21.1). Our client walked the server's hull, which sends such a point to the front (WORLD-2.1).
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; main at 119894eb1, release build; Hexen II with Portal of Praevus from GOG
+    depends:
+    - L-278
+    deliverable:
+    - 'crates/qs-client/src/models.rs: `Models::leafs`, which a Hexen II client asks for the map''s leaves as it reads the serverinfo'
+    - 'crates/qs-sim/src/collision/area.rs: `LeafTree::contents`, the contents of the leaf that `Mod_PointInLeaf` finds'
+    acceptance:
+    - 'A test: snow that starts right after the serverinfo falls'
+    - 'A test: a point on a plane is in the leaf at the plane''s back'
+    - 'tibet1 starts and plays, recorded in the PR'
+    verify:
+    - cargo nextest run -p qs-sim -p qs-client -p qs-game
+    - cargo xtask hexen2-play <install>
+    - cargo xtask ci
+  - key: L-280
+    title: Make qs-workbench readable to a newcomer
+    labels:
+    - L5-commands
+    - area:editor
+    - type:chore
+    size: M
+    reqs:
+    - CONV-17
+    - UI-2
+    summary: |
+      Justin, 2026-12-28, after qs-client (L-278): "ok, start on qs-workbench". The window, the command line, the built-in agent and MCP all open, build, check and play a project through this crate.
+
+      What was checked on `main` at c9e499757, and how:
+
+      - `preview.rs` has 3,496 lines (`wc -l`). One `impl Preview` in it has 1,356 of them. The same file holds about 25 commands and the code that puts a run's files in place.
+      - `Workbench` has 35 fields in one list (read in `lib.rs`). They belong to six topics, such as the open files, the check after typing and what was last found about the open map.
+      - `lib.rs` holds the workbench, the project's tree, the open file, the problems and a 214-line error type.
+      - Opening a project, a switched git branch and a restored checkpoint each spell out the same four steps that read the project's state again (`lib.rs`, `git.rs`, `checkpoints.rs`).
+      - `build_module` in `build.rs` has 237 lines and an exception to the line limit.
+      - About 40 files stand side by side with no grouping. Ten of them are about the open map.
+      - The README lists features by plan number. It never says how the parts fit together or how Play runs.
+      - The crate's own 465 tests run 90.2% of its lines (`cargo llvm-cov nextest`).
+      - The hardest step, the split of `preview.rs`, was tried first. A script moved whole items, and a comparison of the code lines before and after shows that they only moved. All 465 tests passed.
+
+      What the crate does does not change. The spec codes in the comments stay.
+    depends:
+    - L-278
+    deliverable:
+    - 'crates/qs-workbench/src/preview.rs and preview/: a file for each part of the play loop, each command beside the code it runs'
+    - 'crates/qs-workbench/src/lib.rs: `Workbench`, its fields grouped by topic; the error, the tree, the open file and the problems in files of their own'
+    - 'crates/qs-workbench/src/map/: the files about the open map'
+    - 'crates/qs-workbench/src/build.rs: the build of a module as named steps'
+    - 'crates/qs-workbench/README.md: what the crate is, its parts, one Play from the click to the running game, and where to add things'
+    acceptance:
+    - 'No test''s expectations change; tests change only in the paths they import'
+    - 'docs/commands.md and docs/keymap.md, which are generated from the commands, are the same as before'
+    verify:
+    - cargo nextest run -p qs-workbench -p qs-mcp -p qs-tests
+    - cargo xtask bridge-client <game root>
+    - cargo xtask ci

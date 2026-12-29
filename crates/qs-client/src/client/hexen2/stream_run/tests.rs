@@ -14,8 +14,9 @@ use qs_units::{Axis, Vec3};
 use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::MAX_STREAM_ENTITIES;
-use crate::client::{Client, ModelIndex, ParseError, SVC_SERVERINFO, SVC_TEMP_ENTITY, SVC_TIME};
+use crate::client::{Client, ModelIndex, ParseError};
 use crate::entity::Entity;
+use crate::message::{SVC_SERVERINFO, SVC_TEMP_ENTITY, SVC_TIME};
 use crate::models::{ModelInfo, Models, Random};
 use crate::particles::hexen2::normalize_fast;
 use crate::scene::{DrawLooks, SceneEntity};
@@ -123,8 +124,9 @@ fn stream(
 
 /// The visible entities drawing `name`.
 fn drawn<'c>(c: &'c Client, name: &str) -> Vec<&'c SceneEntity> {
-    let index = c.model_names.iter().position(|n| n == name).unwrap();
-    c.visedicts
+    let index = c.level.model_names.iter().position(|n| n == name).unwrap();
+    c.drawn
+        .entities
         .iter()
         .filter(|e| e.model == ModelIndex::new(index))
         .collect()

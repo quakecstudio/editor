@@ -20,7 +20,7 @@ use qc_codegen::{Compiled, Precache};
 use qc_preproc::{CommandLine, FTEQCC_HELP, FlagSettings, FteFlag};
 use qs_bytes::crc::crc_block;
 
-use crate::build::{Gravity, PlaceForm, Reported};
+use crate::reported::{Gravity, Reported};
 
 /// `qcc -help`'s text, printed instead of compiling.
 pub(crate) const ID_HELP: &str = "qcc looks for progs.src in the current directory.\n\
@@ -138,13 +138,8 @@ pub(crate) struct Done {
 impl Done {
     /// `Error (message)`: the run ends.
     fn error(&mut self, message: String) {
-        self.problems.push(Reported {
-            form: PlaceForm::Gnu,
-            place: None,
-            gravity: Gravity::Error,
-            code: "qcc".to_owned(),
-            message,
-        });
+        self.problems
+            .push(Reported::of_module(Gravity::Error, "qcc", message));
     }
 }
 
@@ -194,16 +189,14 @@ impl Around<'_> {
             .preceded_by(&leading)
             .messages()
             .into_iter()
-            .map(|message| Reported {
-                form: PlaceForm::Gnu,
-                place: None,
-                gravity: if message.code.is_error() {
+            .map(|message| {
+                let gravity = if message.code.is_error() {
                     Gravity::Error
                 } else {
                     Gravity::Warning
-                },
-                code: message.code.as_str().to_owned(),
-                message: format!("cmdline: {}", message.message),
+                };
+                let text = format!("cmdline: {}", message.message);
+                Reported::of_module(gravity, message.code.as_str(), text)
             })
             .collect()
     }

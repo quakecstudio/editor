@@ -13,7 +13,7 @@ use qs_map_edit::{HunkSide, MapHunk};
 use qs_sim::Callback;
 use qs_templates::Template;
 use qs_units::{DVec3, Vec3};
-use qs_workbench::map_logic::{FireEnd, Fired, FiredEvent, MapFired};
+use qs_workbench::map::logic::{FireEnd, Fired, FiredEvent, MapFired};
 use qs_workbench::{GameMode, GameOptions, Severity};
 
 /// One string the app shows.

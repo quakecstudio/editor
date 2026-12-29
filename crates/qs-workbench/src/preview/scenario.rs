@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use qc_progs::{Game, Progs, ReadOptions};
+use qc_project::Loader;
 use qs_bots::{Bots, Weapons};
 use qs_bsp::{Bsp, BspFormat, BspLoader};
+use qs_commands::{Command, Outcome};
 use qs_engine::{
     Client, ClientError, LaunchError, LaunchSpec, RunRoot, RunRootError, StepKind, locate_host,
     prepare_run_root,
@@ -19,11 +21,13 @@ use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::scenario::{HostWords, Report, Scenario, ScenarioError, Shot};
 use qs_sim::{LoadOptions, World};
 use qs_vfs::{LoadedFile, StdFs, Vfs};
-use serde::Serialize;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
-use super::{Preview, PreviewError, game_base, place_played, refuse_another_game, socket_path};
+use super::HasPreview;
+use super::start::socket_path;
+use super::{Preview, PreviewError, game_base, place_played, refuse_another_game};
 use crate::Workbench;
-use qc_project::Loader;
 
 /// What `scenario.run` answers: the run's report, and the screenshots written.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -334,6 +338,39 @@ fn shoot(
         images.push(file);
     }
     Ok(())
+}
+
+/// The id of the command that plays a scenario file (SCN-2.6).
+pub(crate) const SCENARIO_RUN: &str = "scenario.run";
+/// The parameters of `scenario.run`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScenarioRunParams {
+    /// The scenario file (`docs/spec/scenario.md`).
+    pub path: PathBuf,
+}
+
+/// `scenario.run`: builds the open project and plays a scenario on its program (SCN-2.6).
+pub(super) struct ScenarioRunCommand;
+
+impl<C: HasPreview + 'static> Command<C> for ScenarioRunCommand {
+    const ID: &'static str = SCENARIO_RUN;
+    const SUMMARY: &'static str = "Builds the open project and plays a scenario file on it in \
+        the server simulation, answering whether each assertion held, with the values read, and \
+        writing its screenshots beside it.";
+    type Params = ScenarioRunParams;
+    type Output = ScenarioRun;
+    type Error = ScenarioRunError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        ScenarioRunParams { path }: ScenarioRunParams,
+    ) -> Result<Outcome<ScenarioRun, C>, ScenarioRunError> {
+        let (workbench, preview) = context.workbench_and_preview();
+        let ran = preview.run_scenario(workbench, &path)?;
+        Ok(Outcome::outside_history(ran))
+    }
 }
 
 #[cfg(test)]

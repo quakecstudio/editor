@@ -9,6 +9,7 @@
     reason = "test code: a failed unwrap or index is a failed test; the numbers are exact"
 )]
 
+use qs_sim::collision::LeafTree;
 use qs_sim::protocol::hexen2::{SVC_END_EFFECT, SVC_START_EFFECT};
 use qs_sim::{Message, Overflow};
 use qs_units::{Axis, Vec3};
@@ -16,9 +17,11 @@ use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::super::Hexen2;
 use super::{EffectRun, FlashWay, H2_CLIENT_MODELS, H2_MAX_EFFECT_ENTITIES};
-use crate::client::{Client, ModelIndex, ParseError, SVC_SERVERINFO, SVC_TIME};
+use crate::client::{Client, ModelIndex, ParseError};
+use crate::message::{SVC_SERVERINFO, SVC_TIME};
 use crate::models::{ModelInfo, ModelKind, Models, Random};
 use crate::particles::hexen2::sin_cos;
+use crate::tests::devstats::halves;
 use core::f32::consts::FRAC_PI_4;
 
 /// Every model is there: a sprite of [`SPRITE_FRAMES`] frames, the rest brush models.
@@ -79,6 +82,7 @@ const CE_WHITE_FLASH: i32 = 10;
 const CE_SM_EXPLOSION: i32 = 15;
 const CE_RIDER_DEATH: i32 = 18;
 const CE_TELEPORTERPUFFS: i32 = 38;
+const CE_SNOW: i32 = 43;
 const CE_GRAVITYWELL: i32 = 44;
 const CE_CHUNK: i32 = 55;
 const CE_LSHOCK: i32 = 58;
@@ -152,13 +156,14 @@ fn h2(c: &Client) -> &Hexen2 {
 
 /// The effect entities in use.
 fn used(c: &Client) -> usize {
-    h2(c).effect_entities.iter().flatten().count()
+    h2(c).effects.entities.iter().flatten().count()
 }
 
 /// The visible entities drawing model `name`.
 fn drawn(c: &Client, name: &str) -> usize {
-    let index = c.model_names.iter().position(|n| n == name).unwrap();
-    c.visedicts
+    let index = c.level.model_names.iter().position(|n| n == name).unwrap();
+    c.drawn
+        .entities
         .iter()
         .filter(|e| e.model == ModelIndex::new(index))
         .count()
@@ -179,21 +184,22 @@ fn smoke(slot: i32, kind: i32, velocity: [f32; 3], framelength: f32) -> impl FnO
 #[test]
 fn hexen2_effects_load_their_models_after_the_servers() {
     let c = connected(&mut Sprites);
-    assert_eq!(&c.model_names[1..=SERVER_MODELS.len()], SERVER_MODELS);
+    assert_eq!(&c.level.model_names[1..=SERVER_MODELS.len()], SERVER_MODELS);
     assert_eq!(
-        c.model_names.len(),
+        c.level.model_names.len(),
         1 + SERVER_MODELS.len() + H2_CLIENT_MODELS.len() - 1
     );
     assert_eq!(
-        c.model_names
+        c.level
+            .model_names
             .iter()
             .filter(|n| n.as_str() == "models/whtsmk1.spr")
             .count(),
         1
     );
-    assert_eq!(c.models.len(), c.model_names.len());
+    assert_eq!(c.level.models.len(), c.level.model_names.len());
     let mut c = connected(&mut ServerOnly);
-    assert_eq!(c.model_names.len(), 1 + SERVER_MODELS.len());
+    assert_eq!(c.level.model_names.len(), 1 + SERVER_MODELS.len());
     let bytes = one(|m| start(0, CE_BG_CIRCLE_EXP, |m| coords(m, [0.0; 3]))(m));
     assert_eq!(
         c.frame(0.0, &[bytes], &mut ServerOnly, &mut NoRand),
@@ -407,7 +413,7 @@ fn hexen2_chunks_fly_fall_and_shrink() {
     // 30 + 100 * (40 / 40.0)
     assert_eq!(ent.scale, 130);
     assert_eq!((ent.skin, ent.drawflags), (0, 0));
-    assert_eq!(c.model_names[ent.model.get()], "models/shard1.mdl");
+    assert_eq!(c.level.model_names[ent.model.get()], "models/shard1.mdl");
     tick(&mut c, 0.0, 0.0, chunks(WEBS, 1));
     let EffectRun::Chunk(webs) = h2(&c).effect(1).unwrap().run else {
         panic!("not chunks");
@@ -588,5 +594,47 @@ fn hexen2_bone_shard_flies() {
     let ent = *h2(&c).effect_entity(entity).unwrap();
     assert_eq!(ent.origin, Vec3::new(25.0, 0.0, 0.0));
     assert_eq!(ent.angles, [0.0, 90.0, 0.0]);
-    assert_eq!(c.model_names[ent.model.get()], "models/boneshot.mdl");
+    assert_eq!(c.level.model_names[ent.model.get()], "models/boneshot.mdl");
+}
+
+/// The map of [`halves`], open above z = 0.
+struct OpenMap;
+
+impl Models for OpenMap {
+    fn describe(&mut self, name: &str) -> Option<ModelInfo> {
+        Sprites.describe(name)
+    }
+
+    fn load(&mut self, name: &str) -> Option<Vec<u8>> {
+        Sprites.load(name)
+    }
+
+    fn leafs(&mut self, world: &str) -> Option<LeafTree> {
+        assert_eq!(world, SERVER_MODELS[0]);
+        Some(LeafTree::new(&halves()))
+    }
+}
+
+// spec H2-19.6: the client knows the world from the serverinfo on, so snow that starts before
+// the host has loaded anything falls, and snow whose top is in the floor stops the client
+#[test]
+fn snow_falls_as_soon_as_the_serverinfo_is_read() {
+    let snowed = |top: f32| {
+        let mut c = connected(&mut OpenMap);
+        let bytes = one(|m| {
+            m.write_byte(SVC_TIME);
+            m.write_float(1.0);
+            start(0, CE_SNOW, |m| {
+                coords(m, [-8.0, -8.0, -64.0]);
+                coords(m, [8.0, 8.0, top]);
+                m.write_byte(0);
+                coords(m, [0.0, 0.0, -10.0]);
+                m.write_byte(5);
+            })(m);
+        });
+        c.frame(1.0, &[bytes], &mut OpenMap, &mut NoRand)
+            .map(|_| h2(&c).scene_particles().len())
+    };
+    assert_eq!(snowed(32.0), Ok(5));
+    assert!(matches!(snowed(-32.0), Err(ParseError::Particle(_))));
 }
