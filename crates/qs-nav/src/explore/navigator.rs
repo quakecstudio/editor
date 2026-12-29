@@ -262,6 +262,7 @@ impl Navigator {
             .or_else(|| self.begin_exploring_floor(&frame, here))
             // The player may stand where the lift that it needs has to come down.
             .or_else(|| self.move_out_of_the_way(&frame).map(Step::Move))
+            .or_else(|| self.wait_for_crusher(&frame, here))
             .or_else(|| self.wait_for_route(&frame))
             .or_else(|| self.retry_everything(&frame, here))
             .or_else(|| self.wait_for_motion(&frame))
@@ -344,6 +345,15 @@ impl Navigator {
     fn retry_after_news(&mut self, frame: &Frame<'_>) -> Option<Step> {
         let any = self.memory.retry_after_news(&mut self.journey, frame.goal);
         any.then(|| Step::Move(UserCmd::default()))
+    }
+
+    /// A player that could go on but for a crusher waits here until the crusher is past (NAV-6.37).
+    fn wait_for_crusher(&mut self, frame: &Frame<'_>, here: Location) -> Option<Step> {
+        let scene = frame.level.scene(self.journey.entities());
+        let planner = &self.journey.planner;
+        planner
+            .is_held_up_by_crusher(&scene, here)
+            .then(|| Step::Move(frame.me.brake_command(&frame.level.map.areas)))
     }
 
     /// A player that was sent to a place waits here while a way may open. When none may, it gives

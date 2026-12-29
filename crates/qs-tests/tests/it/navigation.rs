@@ -1730,6 +1730,50 @@ fn a_player_waits_before_the_way_out_for_a_door_that_slides_away() {
     assert!(path.last().is_some_and(|&east| east > 460.0), "{path:?}");
 }
 
+// spec NAV-6.37: a player that explores does not say that it has no way on while the only way is before a
+// door that never turns back and still slides out of the way. It goes through once the door lets it by.
+#[test]
+fn an_explorer_waits_for_a_crusher_that_its_only_way_on_is_behind() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 16.0)], None);
+    let (min, max) = ([-300.0, -128.0, 1.0], [-286.0, 128.0, 180.0]);
+    put(&mut map, b"func_sags", min, max);
+    let door = map.entities.last_mut().unwrap();
+    for (name, value) in [
+        (b"dmg".as_slice(), b"2".as_slice()),
+        (b"wait", b"-1"),
+        (b"rises", b"0 20 0"),
+        (b"starts_at", b"0.6"),
+        (b"rises_for", b"15"),
+    ] {
+        door.set(name, value).unwrap();
+    }
+    let (mut world, nav, _) = played(&progs, &compiled(&map));
+    let id = ClientId::FIRST;
+    let mut navigator = Navigator::new(&nav, &Player::of(&world, &progs, id).unwrap());
+    let position = |world: &World| Player::of(world, &progs, id).unwrap().position;
+    for frame in 0..1800 {
+        let level = Level {
+            map: &nav,
+            world: &world,
+            progs: &progs,
+            id,
+        };
+        let step = navigator.step(level, Goal::Explore);
+        if position(&world).x() > -200.0 {
+            return;
+        }
+        let Step::Move(command) = step else {
+            panic!("{step:?} in frame {frame}");
+        };
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    panic!("it still waits at {:?}", position(&world));
+}
+
 // spec NAV-6.25: a player that looks for the way out, and has tried all there is, waits while a step to
 // the ledge where the way out is comes down
 #[test]

@@ -25,7 +25,7 @@ pub(crate) const EDGE_SETBACKS: [f64; 3] = [12.0, 4.0, 1.0];
 /// The middle of a part of an edge.
 const HALF: f64 = 0.5;
 /// No move is proposed over an edge shorter than this.
-const MIN_EDGE: f64 = 1.0;
+pub(crate) const MIN_EDGE: f64 = 1.0;
 /// A leap to a corner of a floor lands this share of the way from the corner to the middle.
 const CORNER_INSET: f64 = 0.3;
 /// How far in from an edge a leap over that edge lands, toward the middle of the floor.
@@ -75,6 +75,31 @@ impl Floor {
         }
     }
 
+    /// The edges of the floor, without those too short to go over.
+    pub(crate) fn sides(&self) -> Vec<Side> {
+        let middle = self.middle();
+        let next = self.corners.iter().cycle().skip(1);
+        let mut sides = Vec::new();
+        for (&start, &end) in self.corners.iter().zip(next) {
+            let (way, length) = (end - start).with(Axis::Z, 0.0).normalize();
+            if length < MIN_EDGE {
+                continue;
+            }
+            let right = DVec3::new(way.y(), -way.x(), 0.0);
+            let outward = if right.dot(middle - start) > 0.0 {
+                -right
+            } else {
+                right
+            };
+            sides.push(Side {
+                start,
+                end,
+                outward,
+            });
+        }
+        sides
+    }
+
     /// The points along the edges of the floor.
     pub(crate) fn edges(&self) -> Vec<Edge> {
         self.edges_along(|_, _| vec![(0.0, 1.0)])
@@ -84,27 +109,17 @@ impl Floor {
     /// `parts` takes the two corners of an edge, and each part it gives is a start and an end from
     /// 0 to 1.
     pub(crate) fn edges_along(&self, parts: impl Fn(DVec3, DVec3) -> Vec<(f64, f64)>) -> Vec<Edge> {
-        let middle = self.middle();
         let mut edges = Vec::new();
-        for (&a, &b) in self.corners.iter().zip(self.corners.iter().cycle().skip(1)) {
-            let along = (b - a).with(Axis::Z, 0.0);
-            let (way, length) = along.normalize();
-            if length < MIN_EDGE {
-                continue;
-            }
-            let side = DVec3::new(way.y(), -way.x(), 0.0);
-            let out = if side.dot(middle - a) > 0.0 {
-                -side
-            } else {
-                side
-            };
+        for side in self.sides() {
+            let (a, b) = (side.start, side.end);
+            let length = (b - a).with(Axis::Z, 0.0).length();
             for (from, to) in parts(a, b) {
                 let points = point_count(length * (to - from));
                 for n in 0..points {
                     let share = from + (to - from) * (f64::from(n) + HALF) / f64::from(points);
                     edges.push(Edge {
                         point: a + (b - a) * share,
-                        outward: out,
+                        outward: side.outward,
                     });
                 }
             }
@@ -148,6 +163,13 @@ impl Floor {
             sum
         }
     }
+}
+
+/// An edge of a floor, from corner to corner, and the direction straight out over it.
+pub(crate) struct Side {
+    pub(crate) start: DVec3,
+    pub(crate) end: DVec3,
+    pub(crate) outward: DVec3,
 }
 
 /// A point on a floor's edge, and the direction straight out over the edge.

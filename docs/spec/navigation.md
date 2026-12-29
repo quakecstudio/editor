@@ -107,6 +107,17 @@ first.
 - **NAV-2.10** A leap is proposed only when the player gets across though it leaves the ground a frame of
   a 72nd of a second before the edge (NAV-3.4). At 320 units a second that is up to 4.4 units of its
   way. In id's `e3m7` a leap over lava had 2 units to spare, and the player fell short.
+- **NAV-2.11** Two floors share a part of an edge when all of these hold:
+  - an edge of the one runs along an edge of the other, from the other side;
+  - they do so for 1 unit or more;
+  - the floors are at most a step apart in height there.
+
+  When no walk is proposed from the one to the other, or back, one is proposed each way over the middle
+  of each such part. The points of NAV-2.2 may all lie beside a short part. Quake III's
+  `AAS_Reachability_EqualFloorHeight` (`code/botlib/be_aas_reach.c`) looks for areas that "`have ground
+  faces with a common edge`", and its walk goes over the middle of that edge. A gate of id's `e2m7`
+  stands where two floors share 40 units of edges 88 long. A player that ran at the gate had no move
+  back.
 
 ## NAV-3 Moves made
 
@@ -646,7 +657,7 @@ What each statement is about:
 | The things that it uses, and how | NAV-6.3, NAV-6.4, NAV-6.20, NAV-6.27, NAV-6.28, NAV-6.30 |
 | What sends it elsewhere | NAV-6.10, NAV-6.16 |
 | What moved what | NAV-6.13, NAV-6.17, NAV-6.36 |
-| When it tries again, waits or gives up | NAV-6.5, NAV-6.7, NAV-6.18, NAV-6.25, NAV-6.32 |
+| When it tries again, waits or gives up | NAV-6.5, NAV-6.7, NAV-6.18, NAV-6.25, NAV-6.32, NAV-6.37 |
 
 ### Behaviour
 
@@ -957,6 +968,13 @@ What each statement is about:
 
   In id's `e3m7` a target that is shot opens a hatch over a shaft. A shut hatch is a floor to walk on, so
   it never stops the player, and NAV-6.13 has the player shoot the target again only for what stops it.
+- **NAV-6.37** A player that has nowhere to go may be held up only by a thing that moves now and would
+  crush it (NAV-4.19). That is so when a place that it cannot come to is at the end of a move that is
+  not kept out for another reason, and the thing is in the way of that move or of the run to its start.
+  The player then stands still. In a while the thing is past, or it goes up, and the move is in the
+  routes again. This holds for a player that only explores too. Without it the player takes the moment for a
+  dead end (NAV-6.12). Behind the gate of id's `e2m7` that NAV-4.19 tells of, the only way back is under
+  the block.
 
 ## Constants
 
@@ -979,7 +997,7 @@ of these:
 | `areas::PLANE_TOLERANCE` | `0.02` | chosen | How near a plane a corner is taken to be on it, in units |
 | `areas::MIN_CORNERS` | `3` | worked out from: a triangle | The corners of the least piece of a plane that has an area |
 | `areas::FLOOR_DEPTH` | `20.0` | worked out from: a step, 18, and a little | How far down a player that stands on a floor may be above it, as on a step's edge |
-| `areas::EDGE_TOLERANCE` | `1.0` | chosen | How far outside a floor's edge a point is still taken to be over it, in units |
+| `areas::EDGE_TOLERANCE` | `1.0` | chosen | How far outside a floor's edge a point is still taken to be over it, in units, and how far apart two edges are that run along each other (NAV-2.11) |
 | `areas::CONTACT_INSET` | `14.0` | worked out from: half a player's box, 16, less 2 | How far to the side of a thing's box a player's origin is once the player has run into the thing by a unit or two (NAV-6.4) |
 | `areas::MAX_FLOOR_SQUARES` | `128` | chosen | The most squares along a floor |
 | `areas::MAX_PIECES` | `4000000` | chosen | The most pieces the floors are cut into before the map is refused |

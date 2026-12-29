@@ -3,7 +3,8 @@
 //! The search for the cheapest route to a place (NAV-4.21). Only the first move of a route is kept,
 //! because the player plans again after each move.
 //!
-//! Implements NAV-4.7, NAV-4.12, NAV-4.17, NAV-4.20, NAV-4.24, NAV-6.9, NAV-6.21 and NAV-6.35.
+//! Implements NAV-4.7, NAV-4.12, NAV-4.17, NAV-4.20, NAV-4.24, NAV-6.9, NAV-6.21, NAV-6.35 and
+//! NAV-6.37.
 
 pub(crate) mod visits;
 
@@ -22,7 +23,7 @@ use crate::reachability::{Landing, Reachability, TravelType};
 use crate::route::avoided::AvoidedReachabilities;
 use crate::route::goals::GoalHistory;
 use crate::route::known_reachabilities::{KnownReachabilities, ReachabilityId};
-use crate::route::planner::visits::Visits;
+use crate::route::planner::visits::{Visit, Visits};
 
 /// What an entity that has moved into the way adds to the cost, in milliseconds: the way round it,
 /// or a try that fails.
@@ -300,6 +301,28 @@ impl Planner {
     pub(crate) fn is_about_to_be_crushed(&self, scene: &Scene<'_>, at: Vec3) -> bool {
         self.vitals
             .is_some_and(|vitals| scene.is_about_to_be_crushed(at, vitals))
+    }
+
+    /// Whether a place that the player cannot come to from `here` now is only behind an entity that
+    /// moves and would crush it (NAV-6.37).
+    pub(crate) fn is_held_up_by_crusher(&self, scene: &Scene<'_>, here: Location) -> bool {
+        let visits: Vec<Visit> = self
+            .visits(scene, here, Risk::Slime, None, &|_| true)
+            .collect();
+        let reached: BTreeSet<PlaceId> = visits.iter().map(|visit| visit.at.place).collect();
+        let now = scene.world.time();
+        visits.iter().any(|visit| {
+            let mut moves = self.reachabilities.from(visit.at.place);
+            moves.any(|id| {
+                self.reachabilities.get(id).is_some_and(|reach| {
+                    !reached.contains(&reach.to)
+                        && !self.avoided.is_avoided(id, now)
+                        && scene.may_arrive(reach)
+                        && (self.runs_before_crusher(scene, visit.at.point, reach.start)
+                            || self.runs_before_crusher(scene, reach.start, reach.end))
+                })
+            })
+        })
     }
 
     /// Whether an entity that moves now, and would kill the player, stands between `from` and `at`
