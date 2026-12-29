@@ -30,7 +30,7 @@ pub(crate) const RUN: f32 = 400.0;
 /// not sink. While it swims up, its view stays where it looks ([`Fight::fight`]).
 const STAY_AFLOAT: f32 = 1.0;
 /// How near a foe is, across, that a bot with a blade in hand runs straight at it, twice the
-/// blade's reach of 64 (BOT-6.9).
+/// blade's reach of 64 (BOT-6.4).
 const CHARGE_RANGE: f32 = 128.0;
 
 /// One bot, or the player that an agent moves (BOT-3 to BOT-8).
@@ -48,8 +48,8 @@ pub struct Mind {
     chosen_at: f64,
     /// Whether it has come to its goal, or found no way there.
     is_goal_done: bool,
-    /// The foe it was to kill when it chose its goal, whether or not it knew a way to it (BOT-6.9).
-    chased: Option<Goal>,
+    /// The foe it was chasing when it chose its goal, whether or not it knew a way to it (BOT-6.4).
+    chased: Option<EdictNumber>,
     /// The items and foes that it has tried to get (BOT-4.26).
     attempts: Vec<Attempt>,
     /// The foes that it has met, when it is there to leave the level or to see all of it.
@@ -202,7 +202,7 @@ impl Mind {
             return;
         }
         let has_one_died = self.hunt.note_foes(view);
-        if let Goal::Hunted(_) = self.goal {
+        if let Goal::Foe(_) = self.goal {
             self.hunt.add_time(view.frametime);
             if has_one_died {
                 self.hunt.note_kill();
@@ -211,12 +211,12 @@ impl Mind {
     }
 
     /// The foe to run straight at, with a blade in hand: the bot's goal, once that is close and level
-    /// (BOT-6.9).
+    /// (BOT-6.4).
     fn foe_to_charge<'a>(&self, view: &View<'a>, weapons: &Weapons) -> Option<&'a Body> {
         let foe = self.fight.melee_foe(view, weapons)?;
         let (across, up) = apart(view.me.origin, foe.origin);
         let is_close = across <= CHARGE_RANGE && up.abs() <= STEP_HEIGHT;
-        (is_close && self.goal.foe() == Some(EdictNumber::new(foe.number))).then_some(foe)
+        (is_close && self.goal == Goal::Foe(EdictNumber::new(foe.number))).then_some(foe)
     }
 
     /// The bot's move as it walks to `to` in `level` by the route `navigator` finds, fighting the foes
@@ -269,11 +269,10 @@ impl Mind {
     /// The bot has come to its goal, or found no way there, as `step` says. A bot that came back for a
     /// foe and does not see it turns all round first: the answer is where it looks as it turns.
     fn stop_walking(&mut self, view: &View<'_>, step: &Step) -> Option<[f32; 3]> {
-        let hunted = match self.goal {
-            Goal::Hunted(n) => Some(n),
-            Goal::Item(_) | Goal::Friend(_) | Goal::Foe(_) | Goal::Explore | Goal::Wander(_) => {
-                None
-            }
+        let hunted = match (self.purpose, self.goal) {
+            (Purpose::Leave | Purpose::SeeAll, Goal::Foe(n)) => Some(n),
+            (Purpose::Play, _)
+            | (_, Goal::Item(_) | Goal::Friend(_) | Goal::Explore | Goal::Wander(_)) => None,
         };
         // It sees the foe, and fights it from where it is until the time for that is over.
         if hunted.is_some_and(|n| view.seen.contains(&n.index())) {
@@ -327,8 +326,8 @@ impl Mind {
         let nearest = self.hunt.pick_nearest(foes);
         self.is_goal_done = false;
         if let Some((foe, length)) = nearest {
-            self.goal = Goal::Hunted(foe);
-            self.chased = Some(self.goal);
+            self.goal = Goal::Foe(foe);
+            self.chased = Some(foe);
             self.chosen_at = view.time;
             let walking = walking_time(length).min(LONGEST_ATTEMPT);
             self.try_for(foe, LONGEST_ATTEMPT + walking);

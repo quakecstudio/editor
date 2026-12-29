@@ -177,7 +177,7 @@ impl Fight {
     }
 
     /// The foe that it fights, when the weapon in hand strikes only close by: a bot chases that one
-    /// (BOT-6.9).
+    /// (BOT-6.4).
     pub(crate) fn melee_foe<'a>(&self, view: &View<'a>, weapons: &Weapons) -> Option<&'a Body> {
         let (foe, _) = self.foe?;
         weapons

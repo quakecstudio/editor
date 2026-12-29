@@ -97,10 +97,9 @@ pub(super) enum Goal {
     Item(EdictNumber),
     /// To be near this friend.
     Friend(EdictNumber),
-    /// To kill this foe, which the bot chases with a blade in hand (BOT-6.9).
+    /// To kill this foe, which the bot chases with a blade in hand (BOT-6.4), or goes back to when it
+    /// knows no way on (BOT-4.30).
     Foe(EdictNumber),
-    /// To kill this foe, which the bot goes back to when it knows no way on (BOT-4.30).
-    Hunted(EdictNumber),
     /// To what the bot has not seen of the level.
     Explore,
     /// To a place that the bot has seen, as it has nothing else to do.
@@ -111,16 +110,8 @@ impl Goal {
     /// The item or foe that the bot tries to get, `None` for a goal that it cannot fail to get.
     pub(super) const fn edict_to_get(self) -> Option<EdictNumber> {
         match self {
-            Self::Item(n) | Self::Foe(n) | Self::Hunted(n) => Some(n),
+            Self::Item(n) | Self::Foe(n) => Some(n),
             Self::Friend(_) | Self::Explore | Self::Wander(_) => None,
-        }
-    }
-
-    /// The foe that the bot is to kill, if any.
-    pub(super) const fn foe(self) -> Option<EdictNumber> {
-        match self {
-            Self::Foe(n) | Self::Hunted(n) => Some(n),
-            Self::Item(_) | Self::Friend(_) | Self::Explore | Self::Wander(_) => None,
         }
     }
 }
@@ -184,43 +175,52 @@ impl Mind {
         let place = match self.goal {
             Goal::Item(n) => view.body(n.index()).map(pickup_place),
             Goal::Friend(n) => view.body(n.index()).map(standing),
-            Goal::Foe(_) | Goal::Hunted(_) => self.foe_place(view, self.goal),
+            Goal::Foe(n) => view.body(n.index()).map(|foe| self.foe_place(foe)),
             Goal::Explore => return self.purpose.default_destination(),
             Goal::Wander(at) => Some(at),
         };
         place.map_or(Destination::Explore, Destination::Place)
     }
 
-    /// The goal of killing the foe that the bot should be after now, if any: the one that it went back
-    /// to (BOT-4.30), else the one that it fights with a blade in hand (BOT-6.9).
-    fn chased_foe(&self, view: &View<'_>, weapons: &Weapons) -> Option<Goal> {
-        if let Goal::Hunted(n) = self.goal
-            && self.hunt.destination(n).is_some()
-        {
-            return Some(self.goal);
+    /// The foe that the bot should be after now, if any. One that plays chases a foe with a blade in
+    /// hand (BOT-6.4). One that is to leave the level goes only for a foe that it went back to
+    /// (BOT-4.30).
+    fn chased_foe(&self, view: &View<'_>, weapons: &Weapons) -> Option<EdictNumber> {
+        match self.purpose {
+            Purpose::Play => {
+                let foe = self.fight.melee_foe(view, weapons)?;
+                let foe = EdictNumber::new(foe.number);
+                (!self.is_avoided(foe, view.time)).then_some(foe)
+            }
+            Purpose::Leave | Purpose::SeeAll => match self.goal {
+                Goal::Foe(n) => self.hunt.destination(n).map(|_| n),
+                Goal::Item(_) | Goal::Friend(_) | Goal::Explore | Goal::Wander(_) => None,
+            },
         }
-        let foe = self.fight.melee_foe(view, weapons)?;
-        let foe = EdictNumber::new(foe.number);
-        (!self.is_avoided(foe, view.time)).then_some(Goal::Foe(foe))
     }
 
     /// Whether the bot has what it was after: the item is taken, or the foe is dead.
     fn has_got_goal(&self, view: &View<'_>, weapons: &Weapons) -> bool {
         match self.goal {
             Goal::Item(n) => !view.needs_item(n, weapons),
-            Goal::Foe(n) | Goal::Hunted(n) => view.body(n.index()).is_none_or(|foe| !alive(foe)),
+            Goal::Foe(n) => view.body(n.index()).is_none_or(|foe| !alive(foe)),
             Goal::Friend(_) | Goal::Explore | Goal::Wander(_) => false,
         }
     }
 
     /// Whether there is no more reason to go on to the goal.
-    fn is_goal_over(&self, view: &View<'_>, weapons: &Weapons, chased: Option<Goal>) -> bool {
+    fn is_goal_over(
+        &self,
+        view: &View<'_>,
+        weapons: &Weapons,
+        chased: Option<EdictNumber>,
+    ) -> bool {
         match self.goal {
             Goal::Item(n) => !view.needs_item(n, weapons),
             Goal::Friend(n) => view.body(n.index()).is_none_or(|friend| {
                 !alive(friend) || follow_need(distance(view.me.origin, friend.origin)) <= 0.0
             }),
-            Goal::Foe(_) | Goal::Hunted(_) => chased != Some(self.goal),
+            Goal::Foe(n) => chased != Some(n),
             Goal::Explore | Goal::Wander(_) => false,
         }
     }
@@ -230,7 +230,7 @@ impl Mind {
         &mut self,
         view: &View<'_>,
         weapons: &Weapons,
-        chased: Option<Goal>,
+        chased: Option<EdictNumber>,
         routes: &mut Routes<'_>,
     ) -> Goal {
         let candidates = self.candidates(view, weapons, chased);
@@ -293,17 +293,15 @@ impl Mind {
         &self,
         view: &View<'_>,
         weapons: &Weapons,
-        chased: Option<Goal>,
+        chased: Option<EdictNumber>,
     ) -> Vec<Candidate> {
         let mut candidates = Vec::new();
-        if let Some(goal) = chased
-            && let Some(at) = self.foe_place(view, goal)
-        {
+        if let Some(foe) = chased.and_then(|foe| view.body(foe.index())) {
             candidates.push(Candidate {
-                goal,
+                goal: Goal::Foe(EdictNumber::new(foe.number)),
                 // More than anything else.
                 need: f32::INFINITY,
-                at,
+                at: self.foe_place(foe),
             });
         }
         let least_need = match self.purpose {
@@ -334,14 +332,10 @@ impl Mind {
         candidates
     }
 
-    /// Where the bot goes for `goal`, a foe to kill: where that is, or where the bot remembers it when
-    /// it went back to it (BOT-4.30).
-    fn foe_place(&self, view: &View<'_>, goal: Goal) -> Option<Vec3> {
-        match goal {
-            Goal::Foe(n) => view.body(n.index()).map(standing),
-            Goal::Hunted(n) => self.hunt.destination(n),
-            Goal::Item(_) | Goal::Friend(_) | Goal::Explore | Goal::Wander(_) => None,
-        }
+    /// Where the bot goes to get at `foe`: when it went back to it, where it remembers it (BOT-4.30).
+    fn foe_place(&self, foe: &Body) -> Vec3 {
+        let remembered = self.hunt.destination(EdictNumber::new(foe.number));
+        remembered.unwrap_or_else(|| standing(foe))
     }
 
     /// Has the bot without a goal, so that it chooses one at its next move.
@@ -379,9 +373,7 @@ impl Mind {
     /// The bot did not get `edict`, and avoids it from now on, for twice as long as the last time
     /// (BOT-4.26).
     pub(super) fn avoid(&mut self, edict: EdictNumber, now: f64) {
-        if self.goal == Goal::Hunted(edict) {
-            self.hunt.give_up(edict);
-        }
+        self.hunt.give_up(edict);
         let known = self.attempts.iter_mut().find(|known| known.edict == edict);
         if let Some(attempt) = known {
             attempt.spent = 0.0;
@@ -421,16 +413,17 @@ impl Mind {
     pub(crate) const fn friend_goal(&self) -> Option<usize> {
         match self.goal {
             Goal::Friend(n) => Some(n.index()),
-            Goal::Item(_) | Goal::Foe(_) | Goal::Hunted(_) | Goal::Explore | Goal::Wander(_) => {
-                None
-            }
+            Goal::Item(_) | Goal::Foe(_) | Goal::Explore | Goal::Wander(_) => None,
         }
     }
 
     /// The foe it chases, if any.
     #[cfg(test)]
-    pub(crate) fn foe_goal(&self) -> Option<usize> {
-        self.goal.foe().map(EdictNumber::index)
+    pub(crate) const fn foe_goal(&self) -> Option<usize> {
+        match self.goal {
+            Goal::Foe(n) => Some(n.index()),
+            Goal::Item(_) | Goal::Friend(_) | Goal::Explore | Goal::Wander(_) => None,
+        }
     }
 
     /// The item it goes for, if any.
@@ -438,9 +431,7 @@ impl Mind {
     pub(crate) const fn item_goal(&self) -> Option<usize> {
         match self.goal {
             Goal::Item(n) => Some(n.index()),
-            Goal::Friend(_) | Goal::Foe(_) | Goal::Hunted(_) | Goal::Explore | Goal::Wander(_) => {
-                None
-            }
+            Goal::Friend(_) | Goal::Foe(_) | Goal::Explore | Goal::Wander(_) => None,
         }
     }
 }

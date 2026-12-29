@@ -283,7 +283,7 @@ opens them.
 - **BOT-4.25** A bot knows of a level only what it has seen there ([NAV-6](navigation.md)), and goes
   about in it as NAV-4 has it. It chooses where to go again when any of these holds:
   - its goal is over: the item is taken or needed no more, or the friend is dead or near enough;
-  - the foe that it chases (BOT-6.9) is another than when it last chose, or none;
+  - the foe that it chases (BOT-6.4) is another than when it last chose, or none;
   - it has had a goal for four seconds;
   - it has only looked about, or has come to its goal or found no way there, for half a second.
 
@@ -393,8 +393,27 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
   discharges: `W_FireLightning` (`weapons.qc`) has "`// explode if under water`" and "`if
   (self.waterlevel > 1) { T_RadiusDamage (self, self, 35*self.ammo_cells, world);`", so a bot
   with a `waterlevel` above 1 does not hold one that discharges.
-- **BOT-6.4** **Withdrawn** 2026-12-28: it had a bot that is to leave the level chase no foe on its
-  way; replaced by BOT-6.9.
+- **BOT-6.4** A weapon of the table says how far it strikes: from afar, or only within reach of its
+  holder. id's axe strikes within reach: `W_FireAxe` traces "`traceline (source, source +
+  v_forward*64, FALSE, self);`", and so do Hexen II's first weapon of each class and the Paladin's
+  second (BOT-10.3): `gauntlet_fire`, `vorpal_melee`, `sickle_fire` and `fire_punchdagger` each
+  trace "`source + v_forward*64`", and the Crusader's warhammer strikes with `warhammer_fire`'s
+  "`v_forward*64*self.scale`". A bot whose weapon in hand strikes only within reach chases the foe
+  it fights:
+  - Its goal is the foe, before all others, when it knows a way to where the foe is.
+  - With no way to the foe it chooses as BOT-4.25 says.
+  - Once the foe is within 128 units across, twice the reach, and a step, 18, up or down, it runs
+    straight at it from where it looks in place of walking its route.
+
+  A bot that is in a level to leave it, or to see all of it, chases no foe but one that it goes back to
+  (BOT-4.30). It strikes at those in its reach as it goes.
+  Quake III's bots do the same. One with only a gauntlet and no quad damage has a `BotAggression` of 0
+  (`code/game/ai_dmq3.c`). So `BotWantsToRetreat` holds, and the bot goes on to its goal and strikes as
+  it goes (`AINode_Battle_Retreat`, `code/game/ai_dmnet.c`). id's zombie, which no axe kills, would hold
+  up a bot that chased it.
+
+  With a weapon that strikes from afar, or with no foe, it chooses its goals as BOT-4.25 says; with
+  no level to go about in it stands (BOT-7.2).
 - **BOT-6.5** A bot that is in a level to leave it, or to see all of it, keeps its last shots for the
   things that it is to shoot at (NAV-6.4). Some of id's levels have no way out for a player with only an
   axe: a door of `e4m8` opens when a panel behind bars is shot. Such a bot does two things:
@@ -426,25 +445,6 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
   walks by them has to come back later (BOT-4.30). Quake III's bots leave their goal for a fight as well:
   "if there is an enemy", `AINode_Seek_LTG` calls `trap_BotEmptyGoalStack` and `AIEnter_Battle_Fight`
   (`code/game/ai_dmnet.c`).
-- **BOT-6.9** A weapon of the table says how far it strikes: from afar, or only within reach of its
-  holder. id's axe strikes within reach: `W_FireAxe` traces "`traceline (source, source +
-  v_forward*64, FALSE, self);`", and so do Hexen II's first weapon of each class and the Paladin's
-  second (BOT-10.3): `gauntlet_fire`, `vorpal_melee`, `sickle_fire` and `fire_punchdagger` each
-  trace "`source + v_forward*64`", and the Crusader's warhammer strikes with `warhammer_fire`'s
-  "`v_forward*64*self.scale`". A bot whose weapon in hand strikes only within reach chases the foe
-  it fights:
-  - Its goal is the foe, before all others, when it knows a way to where the foe is.
-  - With no way to the foe it chooses as BOT-4.25 says.
-  - Once the foe is within 128 units across, twice the reach, and a step, 18, up or down, it runs
-    straight at it from where it looks in place of walking its route.
-
-  A bot that is in a level to leave it, or to see all of it, does so too. One that goes back to a foe
-  (BOT-4.30) goes on to that one, and strikes at others in its reach as it goes. Quake III's bots come
-  as near as they can to an enemy with a gauntlet in hand: "`attack_dist = 0;`" (`BotAttackMove`,
-  `code/game/ai_dmq3.c`).
-
-  With a weapon that strikes from afar, or with no foe, it chooses its goals as BOT-4.25 says; with
-  no level to go about in it stands (BOT-7.2).
 
 ## BOT-7 How a bot moves
 

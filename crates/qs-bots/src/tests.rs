@@ -513,7 +513,7 @@ fn each_bot_draws_its_own_numbers() {
     assert_eq!(rng.below(0), 0);
 }
 
-// spec BOT-6.9: a bot whose weapon in hand strikes only within reach, id's axe, chases the foe it
+// spec BOT-6.4: a bot whose weapon in hand strikes only within reach, id's axe, chases the foe it
 // fights before all else, when it knows a way to it; with a weapon that strikes from afar it does
 // not
 #[test]
@@ -1038,20 +1038,26 @@ fn a_bot_that_leaves_does_not_go_back_and_forth_between_items() {
     assert_eq!(times(Purpose::Play)[..3], [0.0, 10.0, 20.0]);
 }
 
-// spec BOT-6.9: a bot with a blade chases a foe that it sees, whatever it is there for
+// spec BOT-6.4: a bot with a blade chases a foe when it is there to play, and goes on when it is
+// there to leave
 #[test]
-fn a_bot_with_a_blade_chases_whatever_it_is_there_for() {
-    for purpose in [Purpose::Play, Purpose::Leave, Purpose::SeeAll] {
+fn a_bot_that_leaves_chases_no_foe() {
+    let goes_to = |purpose| {
         let me = Body {
             weapon: AXE,
             ..body(2, Vec3::ZERO)
         };
         let bodies = [me, body(3, Vec3::new(100.0, 0.0, 0.0))];
         let mut mind = Mind::new(bot(), Skill::Normal, 1).with_purpose(purpose);
-        let view = view(&bodies[0], &bodies, &[3], 0.0);
-        mind.test_destination(&view, &Weapons::id(), &ALONG);
-        assert_eq!(mind.foe_goal(), Some(3), "{purpose:?}");
-    }
+        mind.test_destination(
+            &view(&bodies[0], &bodies, &[3], 0.0),
+            &Weapons::id(),
+            &ALONG,
+        )
+    };
+    assert!(matches!(goes_to(Purpose::Play), Goal::Place(_)));
+    assert_eq!(goes_to(Purpose::Leave), Goal::Exit);
+    assert_eq!(goes_to(Purpose::SeeAll), Goal::ExploreEverything);
 }
 
 // spec BOT-6.8: a bot stays to shoot at a foe that it sees for as long as its shots do something, and
