@@ -577,7 +577,6 @@ impl Hexen2 {
         &self.particles
     }
 
-    /// Entity `n`'s slot, made as the client's entities grow.
     /// The particles as GL's `R_DrawParticles` draws them, newest first (H2-19.12): the
     /// colour's int to 511, below 256 the palette's and above the translucent table's, a
     /// snowflake sized by a tenth of its count.
@@ -610,6 +609,7 @@ impl Hexen2 {
             .collect()
     }
 
+    /// Entity `n`'s slot, made as the client's entities grow.
     fn slot_mut(&mut self, n: usize) -> Option<&mut Hexen2Entity> {
         while self.entities.len() <= n {
             self.entities.push(Hexen2Entity::default());

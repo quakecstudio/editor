@@ -23,7 +23,6 @@ const LONG_BYTES: usize = 4;
 const READ_STRING_LIMIT: usize = 2047;
 /// A coordinate's steps per unit, `MSG_ReadShort() * (1.0/8)`.
 const COORD_STEPS: f64 = 8.0;
-/// A turn in degrees.
 /// An angle byte's steps per turn, `MSG_ReadChar() * (360.0/256)`.
 const ANGLE_STEPS: f64 = 256.0;
 /// A short angle's steps, `MSG_ReadShort () * (360.0 / 65536)` (CLIENT-9.1).

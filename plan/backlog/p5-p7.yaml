@@ -8524,3 +8524,41 @@ groups:
     - cargo nextest run -p qc-builtins -p qs-sim -p qs-differential -p qs-workbench -p qs-tests
     - cargo xtask differential --fast
     - cargo xtask ci
+  - key: L-278
+    title: Make qs-client readable to a newcomer
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:chore
+    size: M
+    reqs:
+    - CONV-17
+    - ENG-18
+    summary: |
+      Justin, 2026-12-28, after qs-game (L-272), qs-bots (L-273), qs-sim (L-274) and qs-nav (L-275): "should we focus more on L4 first?". `qs-client` is what is left of the path that a played game takes: `qs-sim` sends messages, `qs-client` reads them, and `qs-game` shows the result.
+
+      What was checked on `main` at 119894eb1, and how:
+
+      - `client.rs` has 4,308 lines (`wc -l`). It reads messages, moves entities, places lights and beams, works out the view, builds the scene and fills in the status bar.
+      - `Client` has 65 fields, `QuakeWorld` 51 and `Hexen2` 37 (counted by a script). A new level clears some of them and keeps others, and `clear_state` saves each kept field by hand.
+      - `client.rs` asks which game is played at 47 places with a `match` written in the middle of other code (a script's count).
+      - The field `sound_count` is written and never read (`rg`).
+      - The README lists spec numbers and never says how a frame runs. It says the players' colours are still to come, and `crates/qs-render/src/alias.rs` has them.
+      - The client repeats itself. 42 recorded games of Quake, both mission packs, QuakeWorld and Hexen II, demos among them, were played twice with the same code. Every frame's events, scene, status bar and state were the same, and so were 66 pictures and 11 sound files from 11 maps. So they prove that a change of structure changes nothing. The games run 83% of the lines of `client.rs` and 89% of `quakeworld.rs`. They run almost none of the menus and the console, so the code of those stays as it is.
+      - The hardest step, the split of the fields of `Client`, was tried first. All 501 tests of the crate passed and the recorded games were the same.
+
+      What the client does does not change. The spec codes in the comments stay. The functions that follow id's C line by line stay whole, so that they can be read beside it.
+    depends:
+    - L-276
+    deliverable:
+    - 'crates/qs-client/src/client.rs: `Client` and one frame as a short list of steps'
+    - 'crates/qs-client/src/client/: a file for each part, such as Quake''s messages, the relink, the temporary entities, the view and the scene'
+    - 'crates/qs-client/src/client/game_state.rs: each question whose answer depends on the game, as a named method'
+    - 'crates/qs-client/src/client/quakeworld/ and hexen2/: those games'' messages and state, split the same way'
+    - 'crates/qs-client/README.md: what the crate is, its parts, one frame from packet to scene, and where to add things'
+    acceptance:
+    - 'The 42 recorded games and the 77 picture and sound files are the same as before, recorded in the PR'
+    - 'No test''s expectations change'
+    verify:
+    - cargo nextest run -p qs-client -p qs-game -p qs-render -p qs-workbench -p qs-tests
+    - cargo xtask ci

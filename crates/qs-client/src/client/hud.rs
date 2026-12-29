@@ -252,6 +252,25 @@ impl Client {
             None if self.level.gametype == HUD_GAME_DEATHMATCH => BarLayout::Across,
             None => BarLayout::Centred,
         };
+        // VIEW-7.7: "`else if (scr_drawloading) { SCR_DrawLoading (); Sbar_Draw (); }`", a
+        // screen drawn within the command, before the host's frame counts.
+        if plaque == Plaque::Shown {
+            return Hud {
+                bar: match hexen2_hud {
+                    Some(hud) => hud.bar,
+                    None => self.bar_input(view_size.bar_lines()).status_bar(height),
+                },
+                overlay: Vec::new(),
+                center: Vec::new(),
+                bar_layout,
+                console: Vec::new(),
+                menu: Vec::new(),
+                crosshair: None,
+                view_size,
+                screen: vec![ScreenPic::Loading],
+                net_graph,
+            };
+        }
         let input = self.bar_input(view_size.bar_lines());
         let center = || {
             self.screen.center.place(
@@ -262,12 +281,11 @@ impl Client {
                 self.settings.view.crosshair.crosshair,
             )
         };
-        let dialect = self.dialect();
         // `SCR_UpdateScreen`: the crosshair in the branch after the intermission's and the
         // finale's, each only while the keys are the game's.
         // H2-24: Hexen II's crosshair and screen pictures are its ordinary branch's, in no
         // intermission.
-        let ordinary = match (dest, self.level.intermission, &hexen2_hud) {
+        let branch = match (dest, self.level.intermission, &hexen2_hud) {
             (_, 0, Some(_)) => Branch::Ordinary,
             (_, _, Some(_))
             | (KeyDest::Game, INTERMISSION_LEVEL_END | INTERMISSION_FINALE, None) => {
@@ -275,20 +293,7 @@ impl Client {
             }
             _ => Branch::Ordinary,
         };
-        // H2-25.14: "`if (crosshair.integer && !cls.demoplayback)`".
-        let playback_hides_crosshair = match dialect {
-            Dialect::Hexen2 => self.playback.is_some(),
-            Dialect::Quake | Dialect::QuakeWorld => false,
-        };
-        let crosshair = match ordinary {
-            Branch::Intermission => None,
-            Branch::Ordinary if playback_hides_crosshair => None,
-            Branch::Ordinary => Some((self.settings.view.crosshair, dialect)),
-        };
-        let quake_bar = |input: &HudInput<'_>| match &hexen2_hud {
-            Some(hud) => hud.bar.clone(),
-            None => input.status_bar(height),
-        };
+        let crosshair = self.crosshair(branch);
         let (bar, overlay, center) = match (dest, self.level.intermission, quake_world) {
             (_, _, None) if hexen2_hud.is_some() => hexen2_hud
                 .clone()
@@ -313,47 +318,11 @@ impl Client {
                 (input.status_bar(height), Vec::new(), Vec::new())
             }
         };
-        // VIEW-7.7: "`else if (scr_drawloading) { SCR_DrawLoading (); Sbar_Draw (); }`", a
-        // screen drawn within the command, before the host's frame counts.
-        if plaque == Plaque::Shown {
-            return Hud {
-                bar: quake_bar(&input),
-                overlay: Vec::new(),
-                center: Vec::new(),
-                bar_layout,
-                console: Vec::new(),
-                menu: Vec::new(),
-                crosshair: None,
-                view_size,
-                screen: vec![ScreenPic::Loading],
-                net_graph,
-            };
-        }
         // VIEW-7: the ordinary branch's pictures, then QuakeWorld's `fps_count++` after the
         // screen.
-        let pics = match ordinary {
+        let pics = match branch {
             Branch::Intermission => Vec::new(),
-            Branch::Ordinary => {
-                let frame = ScreenFrame {
-                    frametime: self.clock.frametime,
-                    link: self.state.link(),
-                    // QW-26.5: QuakeWorld's "`if (cls.demoplayback) return;`".
-                    source: if self.playback.is_some() || self.quakeworld_demo_playing() {
-                        Source::Demo
-                    } else {
-                        Source::Server
-                    },
-                    pause: if self.level.paused {
-                        Pause::Paused
-                    } else {
-                        Pause::Running
-                    },
-                    layout: self.settings.layout,
-                    time: f64::from(self.clock.time),
-                    dev: self.counts.stats,
-                };
-                self.screen.state.pics(&self.settings.screen, frame)
-            }
+            Branch::Ordinary => self.pictures(),
         };
         self.screen.state.count_frame();
         Hud {
@@ -368,6 +337,44 @@ impl Client {
             screen: pics,
             net_graph,
         }
+    }
+
+    /// The crosshair of a frame that takes `branch`, `None` for none.
+    fn crosshair(&self, branch: Branch) -> Option<(CrosshairSettings, Dialect)> {
+        let dialect = self.dialect();
+        // H2-25.14: "`if (crosshair.integer && !cls.demoplayback)`".
+        let playback_hides_crosshair = match dialect {
+            Dialect::Hexen2 => self.playback.is_some(),
+            Dialect::Quake | Dialect::QuakeWorld => false,
+        };
+        match branch {
+            Branch::Intermission => None,
+            Branch::Ordinary if playback_hides_crosshair => None,
+            Branch::Ordinary => Some((self.settings.view.crosshair, dialect)),
+        }
+    }
+
+    /// The pictures over the view (VIEW-7): a slow frame, a silent server, the pause and the counts.
+    fn pictures(&mut self) -> Vec<ScreenPic> {
+        let frame = ScreenFrame {
+            frametime: self.clock.frametime,
+            link: self.state.link(),
+            // QW-26.5: QuakeWorld's "`if (cls.demoplayback) return;`".
+            source: if self.playback.is_some() || self.quakeworld_demo_playing() {
+                Source::Demo
+            } else {
+                Source::Server
+            },
+            pause: if self.level.paused {
+                Pause::Paused
+            } else {
+                Pause::Running
+            },
+            layout: self.settings.layout,
+            time: f64::from(self.clock.time),
+            dev: self.counts.stats,
+        };
+        self.screen.state.pics(&self.settings.screen, frame)
     }
 
     /// `SCR_BeginLoadingPlaque` (VIEW-7.7): with the client connected and signed on, the
