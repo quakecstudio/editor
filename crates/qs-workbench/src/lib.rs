@@ -81,6 +81,7 @@ use qs_map_edit::{
 pub use crate::build::{Gravity, ModuleBuilt, PlaceForm, Reported};
 pub use crate::commands::*;
 pub use crate::editing::{Change, Renamed, Reverted};
+pub use crate::precaches::{CHECK_FILES, MissingFileFound};
 pub use crate::preview::game_options::{
     GameMode, GameOptions, GameOptionsError, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD, SET_GAME,
     SetGameParams,
@@ -88,17 +89,18 @@ pub use crate::preview::game_options::{
 pub use crate::preview::installed::{
     INSTALLED_GAMES, InstalledGame, InstalledPlay, PLAY_INSTALLED, PlayInstalledParams,
 };
+pub use crate::preview::scenario::ScenarioRunParams;
 pub use crate::preview::{
-    BREAKPOINT, BreakpointParams, CONSOLE, ConsoleParams, DOCK, STEP_BY, ScenarioRunParams, StepBy,
-    StepByParams, UNWATCH, UnwatchParams, WATCH, WATCH_NAMES, WatchName, WatchParams, debug, dock,
-    engine, game_files, installed, scenario,
+    BREAKPOINT, BreakpointParams, CONSOLE, ConsoleParams, DOCK, STEP_BY, StepBy, StepByParams,
+    UNWATCH, UnwatchParams, WATCH, WATCH_NAMES, WatchName, WatchParams, debug, dock, engine,
+    game_files, installed, scenario,
 };
 pub use crate::preview::{
-    CHECK_FILES, CHOOSE_GAME, ChooseGameParams, ConsoleLine, FieldSet, GAME, GameStart, HasPreview,
-    HeldEdit, Installs, MissingFileFound, OnLoss, PAUSE, PLAY, POLL, PickParams, PlayParams,
-    PlayState, Preview, PreviewConfig, PreviewError, PreviewStatus, RELOAD, RESTART, RESUME,
-    ReloadParams, SELECT, SET_FIELD, STEP, STOP, SelectParams, SelectedEntity, SendLive,
-    SetFieldParams, Stopped, entities, register_preview,
+    CHOOSE_GAME, ChooseGameParams, ConsoleLine, FieldSet, GAME, GameStart, HasPreview, HeldEdit,
+    Installs, OnLoss, PAUSE, PLAY, POLL, PickParams, PlayParams, PlayState, Preview, PreviewConfig,
+    PreviewError, PreviewStatus, RELOAD, RESTART, RESUME, ReloadParams, SELECT, SET_FIELD, STEP,
+    STOP, SelectParams, SelectedEntity, SendLive, SetFieldParams, Stopped, entities,
+    register_preview,
 };
 pub use crate::recent::{RecentProjects, recent_path};
 #[cfg(test)]

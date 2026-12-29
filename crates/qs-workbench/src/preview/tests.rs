@@ -14,10 +14,8 @@ use serde_json::json;
 use qs_engine::Flavour;
 
 use super::debug::StopReason;
-use super::{
-    PlayState, Preview, PreviewConfig, PreviewError, PreviewStatus, SelectedEntity, level_name,
-    place_project_assets, place_project_map,
-};
+use super::run_files::{level_name, place_project_assets, place_project_map};
+use super::{PlayState, Preview, PreviewConfig, PreviewError, PreviewStatus, SelectedEntity};
 use crate::games::GameName;
 use crate::ids::{Edict, WatchIndex};
 use crate::vm_run::tests::system_defs;
@@ -84,7 +82,8 @@ fn the_install_with_the_add_on_is_played_over() {
         install("/other", &["mg3"]),
     ];
     let found: Vec<&qs_install::GameBase> = bases.iter().collect();
-    let over = |built_on| super::base_with(&found, built_on).map(|base| base.path.clone());
+    let over =
+        |built_on| super::game_folders::base_with(&found, built_on).map(|base| base.path.clone());
     assert_eq!(over(None), Some(PathBuf::from("/steam")));
     assert_eq!(over(Some("hipnotic")), Some(PathBuf::from("/steam")));
     assert_eq!(over(Some("mg3")), Some(PathBuf::from("/gog")));
@@ -93,10 +92,10 @@ fn the_install_with_the_add_on_is_played_over() {
         Some(PathBuf::from("/steam")),
         "refused there"
     );
-    assert_eq!(super::base_with(&[], Some("mg3")), None);
+    assert_eq!(super::game_folders::base_with(&[], Some("mg3")), None);
     let mut leftovers = install("/steam", &["mg3"]);
     leftovers.game_dirs[0].pak0 = None;
-    let chosen = super::base_with(&[&leftovers, &bases[2]], Some("mg3")).unwrap();
+    let chosen = super::game_folders::base_with(&[&leftovers, &bases[2]], Some("mg3")).unwrap();
     assert_eq!(chosen.path, PathBuf::from("/other"), "the one with its pak");
 }
 
@@ -375,14 +374,14 @@ fn a_dry_runs_losses_are_what_would_reset() {
         "time": 1.0,
     });
     assert_eq!(
-        super::would_reset(&report),
+        super::controls::would_reset(&report),
         [
             "function dog_think: removed, and edict 2 .think named it: now 0",
             "field count: removed",
         ]
     );
-    assert!(super::would_reset(&json!({ "migrated": 3, "lost": [] })).is_empty());
-    assert!(super::would_reset(&json!({})).is_empty());
+    assert!(super::controls::would_reset(&json!({ "migrated": 3, "lost": [] })).is_empty());
+    assert!(super::controls::would_reset(&json!({})).is_empty());
     let asked: super::ReloadParams = serde_json::from_value(json!({ "on_loss": "ask" })).unwrap();
     assert_eq!(asked.on_loss, super::OnLoss::Ask);
     let plain: super::ReloadParams = serde_json::from_value(json!({})).unwrap();
@@ -992,7 +991,9 @@ fn watch_names(world: &str, stopped: Option<serde_json::Value>) -> Vec<String> {
         );
     }
     let mut registry = qs_commands::Registry::new();
-    registry.register(super::WatchNamesCommand).unwrap();
+    registry
+        .register(super::debugging::WatchNamesCommand)
+        .unwrap();
     let mut session = qs_commands::Session::new(both, registry);
     let names: Vec<super::WatchName> =
         serde_json::from_value(session.execute(super::WATCH_NAMES, json!({})).unwrap()).unwrap();
@@ -1031,12 +1032,12 @@ fn a_watch_is_offered_the_names_where_the_game_stopped() {
 #[test]
 fn a_lines_start_is_found_by_its_number() {
     let text = b"a\nbc\n\nd";
-    assert_eq!(super::line_start(text, 1), Some(0));
-    assert_eq!(super::line_start(text, 2), Some(2));
-    assert_eq!(super::line_start(text, 3), Some(5));
-    assert_eq!(super::line_start(text, 4), Some(6));
-    assert_eq!(super::line_start(text, 5), None);
-    assert_eq!(super::line_start(text, 0), None);
+    assert_eq!(super::debugging::line_start(text, 1), Some(0));
+    assert_eq!(super::debugging::line_start(text, 2), Some(2));
+    assert_eq!(super::debugging::line_start(text, 3), Some(5));
+    assert_eq!(super::debugging::line_start(text, 4), Some(6));
+    assert_eq!(super::debugging::line_start(text, 5), None);
+    assert_eq!(super::debugging::line_start(text, 0), None);
 }
 
 // No spec statement: L-150: a Play that fails says why on the toolbar and in the console,

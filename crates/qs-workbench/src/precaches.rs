@@ -5,6 +5,10 @@
 //! of the game Play plays. id's engine stops at a missing model and plays on without a missing
 //! sound, so Play refuses the first and the Problems panel warns of both, at the call.
 
+use crate::preview::{HasPreview, PreviewError};
+use qs_commands::{Command, Outcome, Precondition};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 use qc_ide::{Code, Diagnostic, Precache, Precached};
@@ -130,5 +134,51 @@ impl MissingFile {
             .strip_prefix(root)
             .unwrap_or(&self.problem.path);
         format!("{}:{}", path.display(), self.problem.location.line())
+    }
+}
+
+/// The id of the command that lists the files the project precaches that the game would not
+/// find.
+pub const CHECK_FILES: &str = "project.check_files";
+
+/// A precached file the game would not find, as `project.check_files` lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MissingFileFound {
+    /// The file: a model's path, or a sound's under `sound/`.
+    pub file: String,
+    /// Where the call that precaches it is, `defs.qc:12` from the project's folder.
+    pub at: String,
+}
+
+/// `project.check_files`: the precached files in neither the project nor the game (L-151).
+pub(crate) struct CheckFilesCommand;
+
+impl<C: HasPreview + 'static> Command<C> for CheckFilesCommand {
+    const ID: &'static str = CHECK_FILES;
+    const SUMMARY: &'static str = "Checks that each model and sound the open project precaches \
+        exists, in the project or in the game's files. The Problems \
+        panel shows the missing ones where they are precached.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
+    type Params = qs_commands::NoParams;
+    type Output = Vec<MissingFileFound>;
+    type Error = PreviewError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        _params: qs_commands::NoParams,
+    ) -> Result<Outcome<Vec<MissingFileFound>, C>, PreviewError> {
+        let (workbench, preview) = context.workbench_and_preview();
+        workbench.set_game_base(preview.game_base_path(workbench.played_game()));
+        let root = workbench.root().map_or_default(Path::to_path_buf);
+        let found = workbench
+            .missing_files()
+            .iter()
+            .map(|missing| MissingFileFound {
+                file: missing.file.clone(),
+                at: missing.at(&root),
+            })
+            .collect();
+        Ok(Outcome::outside_history(found))
     }
 }
