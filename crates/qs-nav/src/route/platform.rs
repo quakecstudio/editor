@@ -5,6 +5,7 @@
 //!
 //! Implements NAV-5.8, NAV-5.9 and NAV-5.15.
 
+use qs_sim::EdictNumber;
 use qs_units::Vec3;
 
 use crate::motion::player::Player;
@@ -38,8 +39,8 @@ pub(crate) struct Platform {
     /// player since the player last made a move.
     is_riding: bool,
     departures: u8,
-    /// The entity's position when it last moved, and when that was.
-    stopped_at: Option<(Vec3, f64)>,
+    /// The entity and its position when it last moved, and when that was.
+    stopped_at: Option<(EdictNumber, Vec3, f64)>,
 }
 
 impl Platform {
@@ -53,10 +54,12 @@ impl Platform {
         let stuck = self.stopped_duration(me, now);
         if stuck > GIVE_UP_TIMEOUT {
             RideDecision::GiveUp
-        } else if self.departures > 1 || stuck > GET_OFF_TIMEOUT {
+        } else if stuck > GET_OFF_TIMEOUT {
             RideDecision::GetOff
         } else if stuck > JUMP_TIMEOUT {
             RideDecision::Jump
+        } else if self.departures > 1 {
+            RideDecision::GetOff
         } else {
             RideDecision::Stay
         }
@@ -74,57 +77,69 @@ impl Platform {
     }
 
     /// How long the entity that carries the player has not moved, in seconds, because something is
-    /// in its way (NAV-5.9). 0 when no entity carries the player.
+    /// in its way (NAV-5.9). 0 when no entity carries the player. The time goes on while the player
+    /// is in the air, as it jumps on the entity.
     fn stopped_duration(&mut self, me: &Player, now: f64) -> f64 {
-        let Some(at) = me.platform_position else {
-            self.stopped_at = None;
+        let Some((edict, at)) = me.platform.zip(me.platform_position) else {
+            self.stopped_at.take_if(|_| me.on_ground || me.is_swimming);
             return 0.0;
         };
-        let (_, since) = self
+        let (.., since) = self
             .stopped_at
-            .filter(|(was, _)| (*was - at).length() < REST_TOLERANCE)
-            .unwrap_or((at, now));
-        self.stopped_at = Some((at, since));
+            .filter(|&(on, was, _)| on == edict && (was - at).length() < REST_TOLERANCE)
+            .unwrap_or((edict, at, now));
+        self.stopped_at = Some((edict, at, since));
         now - since
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use qs_sim::{EdictNumber, Motion};
+    use qs_sim::Motion;
 
     use super::*;
     use crate::motion::player::EACH_FRAME;
     use crate::moving::vitals::Vitals;
 
     // spec NAV-5.9, NAV-5.15: a player on a thing that is stuck jumps, then gets off and then gives
-    // up; on one that moves it stays
+    // up, also when the thing has set off with it twice; on one that moves it stays
     #[test]
     fn a_player_jumps_on_what_is_stuck_under_it() {
-        let ride = |speed: f32, now: f32| {
-            let me = |height: f32| Player {
+        let ride_to = |entity: usize, departures: u8, speed: f32, now: f32| {
+            let me = |entity: usize, height: f32| Player {
                 position: Vec3::ZERO,
                 velocity: Vec3::ZERO,
                 on_ground: true,
-                platform: Some(EdictNumber::new(5)),
+                platform: Some(EdictNumber::new(entity)),
                 platform_position: Some(Vec3::new(0.0, 0.0, height)),
                 is_swimming: false,
                 motion: Motion::DECLARED,
                 command: EACH_FRAME,
                 vitals: Vitals::UNHURT,
             };
-            let mut platform = Platform::default();
-            platform.note(&me(0.0), 0.0);
-            platform.note(&me(speed * now), f64::from(now))
+            let mut platform = Platform {
+                departures,
+                ..Platform::default()
+            };
+            platform.note(&me(5, 0.0), 0.0);
+            platform.note(&me(entity, speed * now), f64::from(now))
         };
+        let ride = |departures, speed, now| ride_to(5, departures, speed, now);
         for (now, decision) in [
             (0.05, RideDecision::Stay),
             (0.2, RideDecision::Jump),
             (2.5, RideDecision::GetOff),
             (21.0, RideDecision::GiveUp),
         ] {
-            assert_eq!(ride(0.0, now), decision, "after {now}");
+            assert_eq!(ride(0, 0.0, now), decision, "after {now}");
         }
-        assert_eq!(ride(-10.0, 0.2), RideDecision::Stay, "it moves");
+        assert_eq!(
+            ride(1, 0.0, 0.2),
+            RideDecision::Jump,
+            "it has set off twice"
+        );
+        assert_eq!(ride(0, -10.0, 0.2), RideDecision::Stay, "it moves");
+        assert_eq!(ride_to(6, 0, 0.0, 0.2), RideDecision::Stay, "it is another");
+        assert_eq!(ride(1, -10.0, 0.2), RideDecision::GetOff, "it moves");
     }
 }

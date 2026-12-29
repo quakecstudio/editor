@@ -50,6 +50,7 @@ void() does_nothing = {};
 void() func_wall = { self.solid = 4; self.movetype = 7; setmodel(self, self.model); };
 .float ltime;
 .float rises_for;
+.float starts_at;
 .float dmg;
 .float armortype;
 .float armorvalue;
@@ -88,6 +89,17 @@ void() rises_on = {
     self.nextthink = self.ltime + 600;
 };
 void() func_rises = { func_wall(); self.touch = rises_on; };
+.float wait;
+void() sags = {
+    self.velocity = self.rises;
+    self.think = door_stops;
+    self.nextthink = self.ltime + self.rises_for;
+};
+void() func_sags = {
+    func_wall();
+    self.think = sags;
+    self.nextthink = self.ltime + self.starts_at;
+};
 void() func_opens = { func_wall(); self.touch = door_opens; };
 void() func_lift = { func_wall(); lift_rests(); };
 .float has_key;
@@ -1264,6 +1276,188 @@ fn a_player_kept_out_by_a_block_tries_what_else_there_is() {
     };
     let path = kept_out.path();
     assert!(path.iter().any(|at| at.x() < -440.0));
+}
+
+/// A block that sets off over the middle of a room without the player having seen it move. The east
+/// half of the room is a step up.
+#[derive(Clone, Copy, Debug)]
+struct SaggingBlock {
+    damage: &'static [u8],
+    /// The block's `wait`. One below 0 has it go on against what is in its way.
+    wait: &'static [u8],
+    /// How far west it begins.
+    west: f64,
+    /// How high its bottom is at first, and its velocity.
+    bottom: f64,
+    way: &'static [u8],
+    /// When it sets off, in seconds.
+    starts_at: &'static [u8],
+    goal: Goal,
+}
+
+impl Default for SaggingBlock {
+    fn default() -> Self {
+        Self {
+            damage: b"100",
+            wait: b"3",
+            west: -100.0,
+            bottom: 90.0,
+            way: b"0 0 -2",
+            starts_at: b"0.6",
+            goal: Goal::Place(Vec3::new(400.0, 0.0, 40.0)),
+        }
+    }
+}
+
+impl SaggingBlock {
+    /// How far east the player, which starts at -400, is in each frame of its first 40 seconds. The
+    /// block goes to 150, and takes 40 seconds to come down. The way out is at 480.
+    fn path(self) -> Vec<f32> {
+        let progs_bytes = progs_of(GAME);
+        let progs = Progs::read(&progs_bytes).unwrap();
+        let mut map = room_map(&[([0.0, 512.0], 16.0)], None);
+        let (min, max) = (
+            [self.west, -128.0, self.bottom],
+            [150.0, 128.0, self.bottom + 50.0],
+        );
+        let exit = b"trigger_changelevel";
+        put(&mut map, exit, [480.0, -120.0, 16.0], [510.0, 120.0, 116.0]);
+        put(&mut map, b"func_sags", min, max);
+        let block = map.entities.last_mut().unwrap();
+        for (name, value) in [
+            (b"dmg".as_slice(), self.damage),
+            (b"wait", self.wait),
+            (b"rises", self.way),
+            (b"starts_at", self.starts_at),
+            (b"rises_for", b"40"),
+        ] {
+            block.set(name, value).unwrap();
+        }
+        let path = explored(&progs, &map, 2880, self.goal).path;
+        path.iter().map(|at| at.x()).collect()
+    }
+}
+
+// spec NAV-4.19: a player keeps out of the way of a block that comes down, though it has not seen the
+// block move before, when the block would kill it by one blow or never turns back
+#[test]
+fn a_player_keeps_out_from_under_a_block_that_comes_down() {
+    let deadly = SaggingBlock::default();
+    let squashes = SaggingBlock {
+        damage: b"2",
+        wait: b"-1",
+        ..deadly
+    };
+    let turns_back = SaggingBlock {
+        wait: b"3",
+        ..squashes
+    };
+    let harmless = SaggingBlock {
+        damage: b"0",
+        ..squashes
+    };
+    let rises = SaggingBlock {
+        bottom: -60.0,
+        way: b"0 0 2",
+        ..deadly
+    };
+    let under = SaggingBlock {
+        goal: Goal::Place(Vec3::new(-60.0, 0.0, 24.0)),
+        ..deadly
+    };
+    let before_exit = SaggingBlock {
+        goal: Goal::Exit,
+        ..deadly
+    };
+    // The step up is a move that begins before the block and ends under it.
+    let over_step = SaggingBlock {
+        west: 20.0,
+        ..before_exit
+    };
+    for (block, goes_under) in [
+        (deadly, false),
+        (under, false),
+        (before_exit, false),
+        (over_step, false),
+        (squashes, false),
+        (turns_back, true),
+        (harmless, true),
+        (rises, true),
+    ] {
+        let edge = block.west - 16.0;
+        let is_under = block.path().iter().any(|&east| f64::from(east) > edge);
+        assert_eq!(is_under, goes_under, "{block:?}");
+    }
+}
+
+// spec NAV-4.19: a player that is under such a block when it sets off goes to the nearest place out of
+// its way
+#[test]
+fn a_player_gets_out_from_under_a_block_that_comes_down() {
+    let block = SaggingBlock {
+        starts_at: b"3",
+        goal: Goal::Place(Vec3::new(-60.0, 0.0, 24.0)),
+        ..SaggingBlock::default()
+    };
+    let path = block.path();
+    assert!(
+        path.iter().any(|&east| east > -90.0),
+        "it is under the block"
+    );
+    assert!(path.last().is_some_and(|&east| east < -110.0), "{path:?}");
+}
+
+// spec NAV-6.25: a player that looks for the way out, and has tried all there is, waits while a step to
+// the ledge where the way out is comes down
+#[test]
+fn a_player_on_its_way_out_waits_for_a_step_that_comes_down() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 100.0], 0.0), ([100.0, 512.0], 80.0)], None);
+    map.entities[1].set(b"origin", b"-40 0 32").unwrap();
+    for (min, max) in [
+        ([-100.0, -128.0, 0.0], [-84.0, 128.0, 256.0]),
+        ([-84.0, -60.0, 0.0], [100.0, -44.0, 256.0]),
+        ([-84.0, 44.0, 0.0], [100.0, 60.0, 256.0]),
+    ] {
+        let wall = Item::Brush(cuboid(min, max, "rock"));
+        map.entities[0].items.push(wall);
+    }
+    let (min, max) = ([480.0, -120.0, 80.0], [510.0, 120.0, 180.0]);
+    put(&mut map, b"trigger_changelevel", min, max);
+    let (min, max) = ([36.0, -43.0, 184.0], [99.0, 43.0, 224.0]);
+    put(&mut map, b"func_sags", min, max);
+    let door = map.entities.last_mut().unwrap();
+    for (name, value) in [
+        (b"rises".as_slice(), b"0 0 -23".as_slice()),
+        (b"starts_at", b"0.6"),
+        (b"rises_for", b"8"),
+    ] {
+        door.set(name, value).unwrap();
+    }
+    let (mut world, nav, _) = played(&progs, &compiled(&map));
+    let id = ClientId::FIRST;
+    let mut navigator = Navigator::new(&nav, &Player::of(&world, &progs, id).unwrap());
+    let position = |world: &World| Player::of(world, &progs, id).unwrap().position;
+    for frame in 0..1440 {
+        let level = Level {
+            map: &nav,
+            world: &world,
+            progs: &progs,
+            id,
+        };
+        let step = navigator.step(level, Goal::Exit);
+        if position(&world).x() > 200.0 {
+            return;
+        }
+        let Step::Move(command) = step else {
+            panic!("{step:?} in frame {frame}");
+        };
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    panic!("the player never got up");
 }
 
 // spec NAV-5.5: a step that has sunk for good is not waited for, as the player has not seen it come

@@ -20,6 +20,7 @@ use crate::areas::floor::Floor;
 use crate::areas::{Areas, BrushModel, Location, PlaceId};
 use crate::moving::edicts::Edicts;
 use crate::moving::ground::{Ground, TOUCH_MARGIN};
+use crate::moving::vitals::Vitals;
 
 /// Moves on to an entity start at most this far from it, across: the length of a running jump.
 pub(crate) const LANDING_DISTANCE: f64 = 300.0;
@@ -110,6 +111,46 @@ impl Rest {
     }
 }
 
+/// A moving entity that hurts what is in its way (NAV-4.19).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Crusher {
+    pub(crate) entity: EdictNumber,
+    pub(crate) model: usize,
+    damage: f32,
+    when_blocked: WhenBlocked,
+}
+
+/// What a moving entity does when something is in its way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WhenBlocked {
+    TurnsBack,
+    /// It hurts what is in its way until that is dead, as an id door with a `wait` below 0.
+    GoesOn,
+}
+
+impl Crusher {
+    /// The entity `entity` with the brush model `model`. `None` when it hurts nobody.
+    fn of(edicts: Edicts<'_>, entity: EdictNumber, model: usize) -> Option<Self> {
+        let damage = edicts.float(entity, "dmg").filter(|&damage| damage > 0.0)?;
+        let goes_on = edicts.float(entity, "wait").is_some_and(|wait| wait < 0.0);
+        Some(Self {
+            entity,
+            model,
+            damage,
+            when_blocked: if goes_on {
+                WhenBlocked::GoesOn
+            } else {
+                WhenBlocked::TurnsBack
+            },
+        })
+    }
+
+    /// Whether a player with `vitals` that the entity moves against dies.
+    pub(crate) fn kills(&self, vitals: Vitals) -> bool {
+        self.when_blocked == WhenBlocked::GoesOn || vitals.are_ended_by(self.damage)
+    }
+}
+
 /// Whether an entity comes back to one of its rests, as far as the player has seen (NAV-5.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RestHistory {
@@ -138,6 +179,8 @@ pub struct MovingEntities {
     pub(crate) rests: Vec<Rest>,
     /// The edicts of the level's brush models that stop a player.
     pub(crate) edicts: Vec<EdictNumber>,
+    /// Those that moved when the player last looked, and hurt what is in their way.
+    pub(crate) crushers: Vec<Crusher>,
     /// The pairs of rests that two entities were seen at together (NAV-5.4). Each rest is named by
     /// its first place, the lower one first.
     seen_together: BTreeSet<(usize, usize)>,
@@ -230,6 +273,7 @@ impl MovingEntities {
     ) -> Option<NewRests> {
         let edicts = Edicts::of(world, progs);
         self.edicts.clear();
+        self.crushers.clear();
         // Finding the moves of a rest takes a while, so each look adds at most one new rest.
         let mut new = None;
         // The rests that an entity has come to since the last look.
@@ -247,10 +291,13 @@ impl MovingEntities {
                 continue;
             }
             self.edicts.push(edict);
+            let is_moving = edicts.is_moving(edict);
+            if is_moving {
+                self.crushers.extend(Crusher::of(edicts, edict, model));
+            }
             let Some(shape) = areas.model(model).filter(|shape| !shape.floors.is_empty()) else {
                 continue;
             };
-            let is_moving = edicts.is_moving(edict);
             let mut is_known = false;
             for rest in self.rests.iter_mut().filter(|rest| rest.entity == edict) {
                 let is_there = rest.note_origin(entity.origin);

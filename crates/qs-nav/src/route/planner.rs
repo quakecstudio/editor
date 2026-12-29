@@ -256,6 +256,11 @@ impl Planner {
                 if done.contains(&reach.to) || !self.is_usable(scene, id, reach, risk) {
                     continue;
                 }
+                let is_soon_crushed = |at| self.is_about_to_be_crushed(scene, at);
+                let goes_under = || is_soon_crushed(reach.start) || is_soon_crushed(reach.end);
+                if goes_under() && !is_soon_crushed(at.point) {
+                    continue;
+                }
                 if risk != Risk::Lava && self.runs_into_deadly_path(scene, at.point, reach.start) {
                     continue;
                 }
@@ -301,6 +306,12 @@ impl Planner {
     pub(crate) fn runs_into_deadly_path(&self, scene: &Scene<'_>, from: Vec3, to: Vec3) -> bool {
         self.vitals
             .is_some_and(|vitals| scene.runs_into_deadly_path(from, to, vitals))
+    }
+
+    /// Whether an entity that moves now is about to crush the player at `at` (NAV-4.19).
+    pub(crate) fn is_about_to_be_crushed(&self, scene: &Scene<'_>, at: Vec3) -> bool {
+        self.vitals
+            .is_some_and(|vitals| scene.is_about_to_be_crushed(at, vitals))
     }
 
     /// Whether the move `reach` ends in the way of a moving entity that would kill the player, and

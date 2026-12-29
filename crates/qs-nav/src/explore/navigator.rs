@@ -213,6 +213,9 @@ impl Navigator {
             elapsed: level.world.time() - last,
         };
         self.begin(&frame);
+        if let Some(command) = self.get_out_from_under(&frame) {
+            return Step::Move(command);
+        }
         let command = self.continue_activity(&frame);
         // What the player has just set off counts when it chooses where to go (NAV-6.13).
         self.memory.note_activations(&level, &mut self.journey, &me);
@@ -240,6 +243,7 @@ impl Navigator {
             .or_else(|| self.move_out_of_the_way(&frame).map(Step::Move))
             .or_else(|| self.wait_for_route(&frame))
             .or_else(|| self.retry_everything(&frame, here))
+            .or_else(|| self.wait_for_motion(&frame))
             .unwrap_or_else(|| self.give_up(&frame, here))
     }
 
@@ -327,6 +331,12 @@ impl Navigator {
         }
     }
 
+    /// A player that has tried everything waits here while a way may open (NAV-6.25).
+    fn wait_for_motion(&mut self, frame: &Frame<'_>) -> Option<Step> {
+        self.route_may_open(frame.level.world.time())
+            .then(|| Step::Move(frame.me.brake_command(&frame.level.map.areas)))
+    }
+
     /// Goes through lava when that is the only way, or tries everything once more (NAV-4.7,
     /// NAV-6.7).
     fn retry_everything(
@@ -354,11 +364,37 @@ impl Navigator {
     }
 
     /// The command of a player that stands where a moving entity passes, as under a lift that
-    /// cannot come down on it (NAV-6.18). The player goes to where none passes, on the same floor
-    /// or else on another. `None` when it is there, or knows no way.
-    fn move_out_of_the_way(&mut self, Frame { level, me, .. }: &Frame<'_>) -> Option<UserCmd> {
+    /// cannot come down on it (NAV-6.18).
+    fn move_out_of_the_way(&mut self, frame: &Frame<'_>) -> Option<UserCmd> {
+        self.go_to_clear_point(frame, Risk::Return, |_, scene, at| {
+            !scene.is_in_entity_path(at)
+        })
+    }
+
+    /// The command of a player that an entity which moves now is about to crush (NAV-4.19). The
+    /// player leaves off what it does.
+    fn get_out_from_under(&mut self, frame: &Frame<'_>) -> Option<UserCmd> {
+        let is_clear =
+            |planner: &Planner, scene: &Scene<'_>, at| !planner.is_about_to_be_crushed(scene, at);
+        let scene = frame.level.scene(self.journey.entities());
+        if is_clear(&self.journey.planner, &scene, frame.me.position) {
+            return None;
+        }
+        let command = self.go_to_clear_point(frame, Risk::Slime, is_clear)?;
+        self.activity = None;
+        Some(command)
+    }
+
+    /// The command that takes the player to the nearest point for which `is_clear` is true, on the
+    /// same floor or else on another. `None` when it is at one, or knows no way.
+    fn go_to_clear_point(
+        &mut self,
+        Frame { level, me, .. }: &Frame<'_>,
+        risk: Risk,
+        is_clear_in: impl Fn(&Planner, &Scene<'_>, Vec3) -> bool,
+    ) -> Option<UserCmd> {
         let scene = level.scene(self.journey.entities());
-        let is_clear = |at: Vec3| !scene.is_in_entity_path(at);
+        let is_clear = |at: Vec3| is_clear_in(&self.journey.planner, &scene, at);
         let far = |at: &Vec3| (*at - me.position).length();
         let here = scene
             .place_at(me.position)
@@ -375,14 +411,15 @@ impl Navigator {
             return Some(command);
         }
         let choose = |planner: &Planner, scene: &Scene<'_>, here: Location| {
-            if !scene.is_in_entity_path(here.point) {
+            if is_clear_in(planner, scene, here.point) {
                 return Choice::Arrived;
             }
             let is_clear = |there: Location| {
                 let middle = scene.middle_of(there.place);
-                there.place != here.place && middle.is_some_and(|at| !scene.is_in_entity_path(at))
+                there.place != here.place
+                    && middle.is_some_and(|at| is_clear_in(planner, scene, at))
             };
-            Choice::of(planner.route(scene, here, Risk::Return, is_clear, |_| true))
+            Choice::of(planner.route(scene, here, risk, is_clear, |_| true))
         };
         self.journey.advance(level, me, &choose)
     }

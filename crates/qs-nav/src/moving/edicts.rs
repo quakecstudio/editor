@@ -58,6 +58,14 @@ impl<'a> Edicts<'a> {
             .is_some_and(|velocity| !velocity.is_zero())
     }
 
+    /// The way that the moving `edict` still has to go. `SUB_CalcMove` of `subs.qc` has a thing stop
+    /// at its `nextthink`.
+    pub(crate) fn remaining_way(self, edict: EdictNumber) -> Option<Vec3> {
+        let velocity = self.vector(edict, "velocity")?;
+        let left = self.float(edict, "nextthink")? - self.float(edict, "ltime")?;
+        (left > 0.0).then(|| velocity * left)
+    }
+
     /// Whether `edict` moves now, or the game will call its `think` later.
     pub(crate) fn is_active(self, edict: EdictNumber) -> bool {
         let thinks = self.float(edict, "nextthink");

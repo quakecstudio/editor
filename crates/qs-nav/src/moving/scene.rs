@@ -123,6 +123,26 @@ impl<'a> Scene<'a> {
     pub(crate) fn is_in_deadly_path(&self, at: Vec3, vitals: Vitals) -> bool {
         self.is_in_path_of(at, |rest| {
             rest.damage > 0.0 && vitals.are_ended_by(rest.damage)
+        }) || self.is_about_to_be_crushed(at, vitals)
+    }
+
+    /// Whether an entity that moves now is about to crush a player with `vitals` at `at`
+    /// (NAV-4.19). One that rises lifts the player, and does not count.
+    pub(crate) fn is_about_to_be_crushed(&self, at: Vec3, vitals: Vitals) -> bool {
+        let comes_to = |entity, model| {
+            let way = self.edicts().remaining_way(entity)?;
+            let origin = self.edicts().vector(entity, "origin")?;
+            let shape = self.areas.model(model).filter(|_| way.z() <= 0.0)?;
+            Some(points_along(way).any(|gone| self.areas.is_in(shape, origin + gone, at)))
+        };
+        let crushers = self.entities.crushers.iter();
+        let mut deadly = crushers.filter(|crusher| crusher.kills(vitals));
+        deadly.any(|crusher| {
+            comes_to(crusher.entity, crusher.model) == Some(true)
+                && self
+                    .place_at(at)
+                    .and_then(|place| self.entities.entity_of(place))
+                    != Some(crusher.entity)
         })
     }
 
@@ -158,11 +178,7 @@ impl<'a> Scene<'a> {
                 .filter(|other| other.entity == rest.entity)
                 .map(|other| other.origin - rest.origin);
             ways.any(|way| {
-                let step = way * (PATH_POINT_SPACING / way.length().max(PATH_POINT_SPACING));
-                std::iter::successors(Some(Vec3::ZERO), |&gone| Some(gone + step))
-                    .take_while(|gone| gone.length() <= way.length())
-                    .take(MAX_PATH_POINTS)
-                    .any(|gone| self.areas.is_in(shape, rest.origin + gone, at))
+                points_along(way).any(|gone| self.areas.is_in(shape, rest.origin + gone, at))
             })
         })
     }
@@ -354,4 +370,12 @@ impl<'a> Scene<'a> {
             .chain(self.areas.points_over(place, EXPLORE_CELL_SIZE))
             .collect()
     }
+}
+
+/// Points along `way` from its start, [`PATH_POINT_SPACING`] apart.
+fn points_along(way: Vec3) -> impl Iterator<Item = Vec3> {
+    let step = way * (PATH_POINT_SPACING / way.length().max(PATH_POINT_SPACING));
+    std::iter::successors(Some(Vec3::ZERO), move |&gone| Some(gone + step))
+        .take_while(move |gone| gone.length() <= way.length())
+        .take(MAX_PATH_POINTS)
 }

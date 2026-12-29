@@ -345,6 +345,20 @@ first.
   as in NAV-4.3, and the player chooses anew from where it is. A player in the air, or on a thing that
   carries it, goes on with its move. Quake III's bots drop a move then too: `BotMoveToGoal`
   (`code/botlib/be_ai_move.c`) asks for a new one when "`ms->lastareanum != ms->areanum`".
+- **NAV-4.19** While a thing moves, its way is also all that it has left to go. `SUB_CalcMove`
+  (`subs.qc`) has "`self.nextthink = self.ltime + traveltime;`", so that is its `velocity` for the time
+  from its `ltime` to its `nextthink`. A player keeps out of that way as in NAV-4.16 when one of these
+  is true, whatever rests it knows of:
+  - the thing would kill it by one blow, as in NAV-4.16;
+  - the thing has a `dmg` and a `wait` below 0. It never turns back: `door_blocked` (`doors.qc`) says
+    "`so let it just squash the object to death real fast`".
+
+  Unlike in NAV-4.16, it does not go into such a way even when it would go through lava (NAV-4.7). The
+  thing is past in a while, and the player waits for that (NAV-6.18, NAV-6.25).
+
+  A player that is in such a way when the thing sets off first goes to the nearest place out of it. A
+  thing that rises lifts the player, and is not kept away from by this rule. The bridge of id's `e2m2`
+  sinks at 10 units a second on a player that swims under it, and takes 9 seconds to come down.
 
 ## NAV-5 Things that move
 
@@ -400,10 +414,14 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   When it has been at one point for 2 seconds, the player gets off it as in NAV-5.8. When it has been
   there for 20 seconds, the player has no way on from there.
 - **NAV-5.15** A player on a thing that has been at one point for 0.1 seconds, as in NAV-5.9, jumps.
+  It does so also on a thing that has carried it off again (NAV-5.8). While the player is in the air
+  the time goes on that the thing has been at one point.
+
   The player itself may be what the thing is stuck on. On a slow lift that goes down for long, each
   frame rounds the height of the player and that of the lift on its own. So the player sinks into the
   lift by less than a thousandth of a unit, `SV_PushMove` (`WinQuake/sv_phys.c`) finds it in solid, and
-  the lift stops and hurts it in each frame. The lift of id's `e2m6` does so.
+  the lift stops and hurts it in each frame. The lift of id's `e2m6` does so to a player that stands
+  still on it for 16 seconds.
 - **NAV-5.10** At a rest a thing may be where no player stands on it. Two examples:
   - the lifts of id's `e2m6`, which rest under water;
   - the lift of id's `e4m1`, which comes up out of the floor of a pool.
@@ -447,7 +465,7 @@ What each statement is about:
 | The things that it uses, and how | NAV-6.3, NAV-6.4, NAV-6.20 |
 | What sends it elsewhere | NAV-6.10, NAV-6.16 |
 | What moved what | NAV-6.13, NAV-6.17 |
-| When it tries again, waits or gives up | NAV-6.5, NAV-6.7, NAV-6.18 |
+| When it tries again, waits or gives up | NAV-6.5, NAV-6.7, NAV-6.18, NAV-6.25 |
 
 ### Behaviour
 
@@ -663,6 +681,10 @@ What each statement is about:
      floor, whatever its goal is.
   2. A player on its way to a point stands still while a move is only kept out of its routes for a
      time (NAV-4.3), and for 10 seconds after a thing set off, as a lift comes back by itself.
+- **NAV-6.25** A player that looks for the way out or for all there is waits as in NAV-6.18, item 2,
+  once it has also used each thing again (NAV-6.7). Quake III's bots do not give up on a thing that is
+  on its way either: "`this isn't a failure... just wait till the elevator comes down`"
+  (`BotTravel_Elevator`, `code/botlib/be_ai_move.c`).
 - **NAV-6.19** A point that a player is to go to is at a place of the world, or at one of any rest
   of a thing that the player has seen, though the thing is away. It is no place when no player fits
   there.
