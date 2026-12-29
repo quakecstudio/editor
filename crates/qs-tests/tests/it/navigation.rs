@@ -1694,6 +1694,26 @@ fn a_player_gets_out_from_under_a_block_that_comes_down() {
     assert!(path.last().is_some_and(|&east| east < -110.0), "{path:?}");
 }
 
+// spec NAV-4.30: a player that a slow block comes down on goes on with what it does while there is time
+// to leave, and then goes out from under the block
+#[test]
+fn a_player_under_a_slow_block_goes_on_until_it_has_to_leave() {
+    let block = SaggingBlock {
+        west: -250.0,
+        starts_at: b"1.9",
+        goal: Goal::Place(Vec3::new(-30.0, 0.0, 24.0)),
+        ..SaggingBlock::default()
+    };
+    let path = block.path();
+    // The block sets off in the second second and takes 17 more to come down to the player.
+    assert!(path.get(600).is_some_and(|&east| east > -60.0), "{path:?}");
+    assert!(
+        path.last()
+            .is_some_and(|&east| !(-260.0..160.0).contains(&east)),
+        "{path:?}"
+    );
+}
+
 // spec NAV-4.19: a player under an arch that comes down goes out to a side that is open, though the arch
 // has a leg that reaches as low as the player
 #[test]

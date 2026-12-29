@@ -303,6 +303,13 @@ impl Planner {
             .is_some_and(|vitals| scene.is_about_to_be_crushed(at, vitals))
     }
 
+    /// Whether the player has to get out of the way of an entity that moves now, or be crushed at `at`
+    /// (NAV-4.30).
+    pub(crate) fn has_to_leave(&self, scene: &Scene<'_>, at: Vec3) -> bool {
+        self.vitals
+            .is_some_and(|vitals| scene.has_to_leave(at, vitals))
+    }
+
     /// Whether a place that the player cannot come to from `here` now is only behind an entity that
     /// moves and would crush it (NAV-6.37).
     pub(crate) fn is_held_up_by_crusher(&self, scene: &Scene<'_>, here: Location) -> bool {

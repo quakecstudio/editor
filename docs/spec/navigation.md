@@ -478,7 +478,8 @@ first.
   `e4m5` have a `wait` of -1 and open as the player comes. A player that took the exit for tried went to
   all the rest of the level first.
 
-  A player that is in such a way when the thing sets off first goes to the nearest place out of it.
+  A player that is in such a way when the thing sets off first goes to the nearest place out of it. NAV-4.30
+  says when.
   That is the place nearest to where the player would run on to in the 0.5 seconds that turning round
   takes (NAV-4.16), as far as that is still in the way. So a player that has nearly run through does
   not turn back. Behind a gate of id's `e2m7` a block with a `dmg` of 1000 goes up and down without a
@@ -554,6 +555,17 @@ first.
   A run that a thing stands across costs 3 seconds more while that thing stands elsewhere than it did
   first. So once the stairs of id's `e2m6` have risen the player goes round to their foot, and not through
   the pit that they fill.
+- **NAV-4.30** A player under a thing that comes straight down leaves only when it has to, as in NAV-4.16.
+  The player takes 0.5 seconds to turn round and then goes 200 units a second to the nearest side. While
+  the thing takes longer than that to come to the player, the player goes on with what it does. It takes
+  no move to another place under the thing (NAV-4.19). The place where the thing meets the player is
+  found to 16 units, and the player counts with the sooner end.
+
+  From a thing that comes from the side a player goes away at once, because the nearest side of the thing
+  says nothing about the way out of its path.
+
+  A bar shuts the player in a room of id's `e1m3`, and the ceiling comes down 444 units at 35 units a
+  second. The player has 12 seconds to shoot the button that lets it out.
 
 ## NAV-5 Things that move
 

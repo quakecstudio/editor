@@ -12,7 +12,7 @@ use crate::areas::water::Harm;
 use crate::areas::{Areas, BrushModel, EDGE_TOLERANCE, Location, PlaceId, goes_through};
 use crate::moving::edicts::Edicts;
 use crate::moving::ground::{Ground, TOUCH_ABOVE};
-use crate::moving::rests::{Crusher, MovingEntities, Rest, RestHistory};
+use crate::moving::rests::{Crusher, MovingEntities, Rest, RestHistory, time_to_leave};
 use crate::moving::vitals::Vitals;
 
 /// A player explores a level in squares with sides of this many units.
@@ -145,16 +145,49 @@ impl<'a> Scene<'a> {
     /// Whether an entity that moves now is about to crush a player with `vitals` at `at`
     /// (NAV-4.19). One that rises lifts the player, and does not count.
     pub(crate) fn is_about_to_be_crushed(&self, at: Vec3, vitals: Vitals) -> bool {
-        let comes_to = |entity, model| {
-            let way = self.edicts().remaining_way(entity)?;
-            let origin = self.edicts().vector(entity, "origin")?;
-            let shape = self.areas.model(model).filter(|_| way.z() <= 0.0)?;
-            Some(points_along(way).any(|gone| self.areas.is_in(shape, origin + gone, at)))
+        self.is_in_way_of_crusher(at, vitals, |_, _| true)
+    }
+
+    /// Whether a player with `vitals` at `at` has to get out of the way of an entity that moves now, or
+    /// be crushed. Under one that comes straight down it may stay while there is time to leave
+    /// (NAV-4.30).
+    pub(crate) fn has_to_leave(&self, at: Vec3, vitals: Vitals) -> bool {
+        self.is_in_way_of_crusher(at, vitals, |crusher, gone| {
+            let edicts = self.edicts();
+            let origin = edicts.vector(crusher.entity, "origin");
+            let velocity = edicts.vector(crusher.entity, "velocity");
+            let (Some(origin), Some(velocity)) = (origin, velocity) else {
+                return true;
+            };
+            let comes_down = velocity.with_z(0.0).is_zero();
+            let shape = self.areas.model(crusher.model).filter(|_| comes_down);
+            shape.is_none_or(|shape| {
+                let out = shape.distance_out(at - origin - gone);
+                // It comes to the player somewhere between the point before and this one.
+                let clear = (gone.length() - PATH_POINT_SPACING).max(0.0);
+                clear / velocity.length() <= time_to_leave(out)
+            })
+        })
+    }
+
+    /// Whether an entity that moves now comes to a player with `vitals` at `at`, and would kill it.
+    /// `counts` is asked with the entity and how far it goes before that.
+    fn is_in_way_of_crusher(
+        &self,
+        at: Vec3,
+        vitals: Vitals,
+        counts: impl Fn(&Crusher, Vec3) -> bool,
+    ) -> bool {
+        let gone_before = |crusher: &Crusher| {
+            let way = self.edicts().remaining_way(crusher.entity)?;
+            let origin = self.edicts().vector(crusher.entity, "origin")?;
+            let shape = self.areas.model(crusher.model).filter(|_| way.z() <= 0.0)?;
+            points_along(way).find(|&gone| self.areas.is_in(shape, origin + gone, at))
         };
         let crushers = self.entities.crushers.iter();
         let mut deadly = crushers.filter(|crusher| crusher.kills(vitals));
         deadly.any(|crusher| {
-            comes_to(crusher.entity, crusher.model) == Some(true)
+            gone_before(crusher).is_some_and(|gone| counts(crusher, gone))
                 && self
                     .place_at(at)
                     .and_then(|place| self.entities.entity_of(place))

@@ -119,7 +119,7 @@ impl Rest {
     /// Whether a player that is `out` units from the nearest side of this entity can get out from
     /// under it before the entity has gone `distance` from this rest (NAV-4.16).
     pub(crate) fn leaves_time(&self, out: f32, distance: f32) -> bool {
-        self.speed > 0.0 && distance / self.speed > LEAVE_DELAY + out / LEAVE_SPEED
+        self.speed > 0.0 && distance / self.speed > time_to_leave(out)
     }
 
     /// Whether a player on this entity may touch `bounds`. Only the distance across counts.
@@ -139,6 +139,12 @@ impl Rest {
             && at.y() > low.y() - near
             && at.y() < high.y() + near
     }
+}
+
+/// How long a player takes to get out from under an entity whose nearest side is `out` units away, in
+/// seconds (NAV-4.16).
+pub(crate) fn time_to_leave(out: f32) -> f32 {
+    LEAVE_DELAY + out / LEAVE_SPEED
 }
 
 /// A moving entity that hurts what is in its way (NAV-4.19).
