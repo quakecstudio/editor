@@ -17,6 +17,30 @@
 //! them.
 
 use super::*;
+use crate::dispatch::engine_vars::checked_self;
+use crate::dispatch::engine_vars::read_field_float;
+use crate::dispatch::engine_vars::read_field_vector;
+use crate::dispatch::engine_vars::read_system_vector;
+use crate::dispatch::engine_vars::write_field_float;
+use crate::dispatch::engine_vars::write_field_int;
+use crate::dispatch::engine_vars::write_field_vector;
+use crate::dispatch::engine_vars::write_system_global;
+use crate::dispatch::engine_vars::write_system_global_float;
+use crate::dispatch::engine_vars::write_system_vector;
+use crate::dispatch::parms::PARM1;
+use crate::dispatch::parms::PARM2;
+use crate::dispatch::parms::PARM3;
+use crate::dispatch::parms::PARM4;
+use crate::dispatch::parms::PARM5;
+use crate::dispatch::parms::invalid_entity;
+use crate::dispatch::parms::read_parm_edict;
+use crate::dispatch::parms::read_parm_float;
+use crate::dispatch::parms::read_parm_vector;
+use crate::dispatch::parms::write_parm_vector;
+use crate::dispatch::parms::write_return_edict;
+use crate::dispatch::parms::write_return_float;
+use crate::dispatch::parms::write_return_int;
+use crate::dispatch::parms::write_return_string;
 
 /// `movetogoal` steps when `self` is turned from `ideal_yaw` by at most this many degrees, or by at
 /// least [`FACING_ABOVE`] (DIFF-7.8).

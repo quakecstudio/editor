@@ -22,6 +22,16 @@ So the editor can offer a list to choose from.
 
 A function with an error in it still gives a class. Only what the broken statement does is missing.
 
+The parts are in `entities/`:
+
+| Place | What is there |
+| --- | --- |
+| `class.rs` | Finding the classes, and which fields each one's code reads and writes |
+| `comment.rs` | The `/*QUAKED*/` comments that describe a class in id's code |
+| `call.rs` | The calls that a function makes, and what it passes |
+| `key.rs` | What a key's value is for |
+| `fgd.rs` | `Fgd` |
+
 ## Checking a map: `map_check.rs`
 
 `EntitySchema::of_module` holds what the engine will look for, and `EntitySchema::check` compares a map with it. It

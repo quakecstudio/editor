@@ -69,6 +69,119 @@ fn com_hash_string(key: &[u8]) -> u32 {
     hash
 }
 
+/// One line of the file, as offsets of the text.
+#[derive(Clone, Copy, Debug)]
+struct Line {
+    /// The first byte that is no blank.
+    start: usize,
+    /// The first `=`.
+    equals: Option<usize>,
+    /// The newline, or the text's end.
+    end: usize,
+}
+
+impl Line {
+    /// The line at `cursor`.
+    fn at(text: &[u8], mut cursor: usize) -> Self {
+        while is_blank(byte_at(text, cursor)) {
+            cursor = cursor.saturating_add(1);
+        }
+        let start = cursor;
+        let mut equals = None;
+        while byte_at(text, cursor) != 0 && byte_at(text, cursor) != b'\n' {
+            if byte_at(text, cursor) == b'=' && equals.is_none() {
+                equals = Some(cursor);
+            }
+            cursor = cursor.saturating_add(1);
+        }
+        Self {
+            start,
+            equals,
+            end: cursor,
+        }
+    }
+
+    /// The line's key and value, each ended in `text` with a zero. `None` for a line with no `=`
+    /// and for a comment; a lone `/` is reported ("malformed comment") and passed over alike.
+    fn entry(self, text: &mut [u8]) -> Option<Entry> {
+        let equals = self.equals.filter(|_| byte_at(text, self.start) != b'/')?;
+        let mut key_end = equals;
+        while key_end != self.start
+            && qs_bytes::is_c_space(byte_at(text, key_end.saturating_sub(1)))
+        {
+            key_end = key_end.saturating_sub(1);
+        }
+        set(text, key_end, 0);
+        let mut value = equals.saturating_add(1);
+        while value != self.end && qs_bytes::is_c_space(byte_at(text, value)) {
+            value = value.saturating_add(1);
+        }
+        if byte_at(text, value) == b'"' {
+            value = value.saturating_add(1);
+        }
+        self.unescape(text, value);
+        Some(Entry {
+            key: self.start,
+            value,
+        })
+    }
+
+    /// Writes the value that starts at `value` over itself without its escapes, up to its closing
+    /// quote or the line's end.
+    fn unescape(self, text: &mut [u8], value: usize) {
+        let mut src = value;
+        let mut dst = value;
+        while src != self.end {
+            let mut byte = byte_at(text, src);
+            src = src.saturating_add(1);
+            if byte == b'\\' && src != self.end {
+                byte = match byte_at(text, src) {
+                    b'n' => b'\n',
+                    b't' => b'\t',
+                    b'v' => b'\x0b',
+                    b'b' => b'\x08',
+                    b'f' => b'\x0c',
+                    // `\"`, `\'` and, with "unrecognized escape sequence", any other.
+                    other => other,
+                };
+                src = src.saturating_add(1);
+            } else if byte == b'"' {
+                set(text, dst, 0);
+                return;
+            }
+            set(text, dst, byte);
+            dst = dst.saturating_add(1);
+        }
+        // RRE-1.7: the trim zeroes the byte at `dst` before it steps back, so the last blank it
+        // passes stays; nothing ends a shortened value but the line's end.
+        while dst != value && is_blank(byte_at(text, dst.saturating_sub(1))) {
+            set(text, dst, 0);
+            dst = dst.saturating_sub(1);
+        }
+    }
+}
+
+/// The table of `entries` by their keys' hashes: each entry's index plus one, 0 for a free slot.
+fn table_of(text: &[u8], entries: &[Entry]) -> Vec<u32> {
+    let size = entries.len().saturating_mul(2);
+    let mut indices = vec![0_u32; size];
+    for (i, entry) in entries.iter().enumerate() {
+        let key = c_string(text, entry.key);
+        let mut pos = hash_slot(com_hash_string(key), size);
+        // The table is twice the entries, so a free slot is always found.
+        while indices.get(pos).is_some_and(|&index| index != 0) {
+            pos = pos.saturating_add(1);
+            if pos == size {
+                pos = 0;
+            }
+        }
+        if let Some(index) = indices.get_mut(pos) {
+            *index = u32::try_from(i.saturating_add(1)).unwrap_or(u32::MAX);
+        }
+    }
+    indices
+}
+
 impl Localization {
     /// `LOC_LoadFile` of the file's bytes: each line parsed in place in a copy of the text, as
     /// QuakeSpasm parses it, and every entry put in the table. A file with no entry loads
@@ -78,106 +191,24 @@ impl Localization {
         // `COM_LoadMallocFile` ends the text with a zero; the text ends at its first one.
         let mut text = c_string(file, 0).to_vec();
         text.push(0);
-        let at = |text: &[u8], i: usize| text.get(i).copied().unwrap_or(0);
         let mut cursor = 0;
         if text.starts_with(&UTF8_BOM) {
             cursor = UTF8_BOM.len();
         }
         let mut entries = Vec::new();
-        while at(&text, cursor) != 0 {
-            while is_blank(at(&text, cursor)) {
-                cursor = cursor.saturating_add(1);
-            }
-            let line = cursor;
-            let mut equals = None;
-            while at(&text, cursor) != 0 && at(&text, cursor) != b'\n' {
-                if at(&text, cursor) == b'=' && equals.is_none() {
-                    equals = Some(cursor);
-                }
-                cursor = cursor.saturating_add(1);
-            }
-            if at(&text, line) == b'/' {
-                // A comment; a lone `/` is reported ("malformed comment") and skipped alike.
-            } else if let Some(equals) = equals {
-                let mut key_end = equals;
-                while key_end != line && qs_bytes::is_c_space(at(&text, key_end.saturating_sub(1)))
-                {
-                    key_end = key_end.saturating_sub(1);
-                }
-                set(&mut text, key_end, 0);
-                let mut value = equals.saturating_add(1);
-                while value != cursor && qs_bytes::is_c_space(at(&text, value)) {
-                    value = value.saturating_add(1);
-                }
-                let leading_quote = at(&text, value) == b'"';
-                if leading_quote {
-                    value = value.saturating_add(1);
-                }
-                let mut trailing_quote = false;
-                let mut src = value;
-                let mut dst = value;
-                while src != cursor {
-                    if at(&text, src) == b'\\' && src.saturating_add(1) != cursor {
-                        let c = at(&text, src.saturating_add(1));
-                        src = src.saturating_add(2);
-                        let unescaped = match c {
-                            b'n' => b'\n',
-                            b't' => b'\t',
-                            b'v' => b'\x0b',
-                            b'b' => b'\x08',
-                            b'f' => b'\x0c',
-                            // `\"`, `\'` and, with "unrecognized escape sequence", any other.
-                            other => other,
-                        };
-                        set(&mut text, dst, unescaped);
-                        dst = dst.saturating_add(1);
-                        continue;
-                    }
-                    if at(&text, src) == b'"' {
-                        trailing_quote = true;
-                        set(&mut text, dst, 0);
-                        break;
-                    }
-                    let byte = at(&text, src);
-                    set(&mut text, dst, byte);
-                    dst = dst.saturating_add(1);
-                    src = src.saturating_add(1);
-                }
-                // RRE-1.7: the trim zeroes the byte at `dst` before it steps back, so the last
-                // blank it passes stays; nothing ends a shortened value but the line's end.
-                if !trailing_quote {
-                    while dst != value && is_blank(at(&text, dst.saturating_sub(1))) {
-                        set(&mut text, dst, 0);
-                        dst = dst.saturating_sub(1);
-                    }
-                }
-                entries.push(Entry { key: line, value });
-            }
-            if at(&text, cursor) != 0 {
+        while byte_at(&text, cursor) != 0 {
+            let line = Line::at(&text, cursor);
+            entries.extend(line.entry(&mut text));
+            cursor = line.end;
+            if byte_at(&text, cursor) != 0 {
                 set(&mut text, cursor, 0);
                 cursor = cursor.saturating_add(1);
             }
         }
-        let size = entries.len().saturating_mul(2);
-        if size == 0 {
+        if entries.is_empty() {
             return Self::default();
         }
-        let mut indices = vec![0_u32; size];
-        for (i, entry) in entries.iter().enumerate() {
-            let key = c_string(&text, entry.key);
-            let start = hash_slot(com_hash_string(key), size);
-            let mut pos = start;
-            // The table is twice the entries, so a free slot is always found.
-            while indices.get(pos).is_some_and(|&index| index != 0) {
-                pos = pos.saturating_add(1);
-                if pos == size {
-                    pos = 0;
-                }
-            }
-            if let Some(index) = indices.get_mut(pos) {
-                *index = u32::try_from(i.saturating_add(1)).unwrap_or(u32::MAX);
-            }
-        }
+        let indices = table_of(&text, &entries);
         Self {
             text,
             entries,
@@ -369,6 +400,11 @@ fn hash_slot(hash: u32, size: usize) -> usize {
     hash.checked_rem(size32)
         .and_then(|pos| usize::try_from(pos).ok())
         .unwrap_or(0)
+}
+
+/// The byte at `at` of `text`, 0 past its end.
+fn byte_at(text: &[u8], at: usize) -> u8 {
+    text.get(at).copied().unwrap_or(0)
 }
 
 /// Writes `byte` at `at` of `text`, as the in-place parse writes.

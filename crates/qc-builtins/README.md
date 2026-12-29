@@ -36,19 +36,24 @@ and the game does not use those rules.
 | --- | --- |
 | `table.rs` | Quake's builtins 1 to 78: the number, name and parameters of each |
 | `dispatch.rs` | `BaseBuiltins`: from a number to the function that does the work |
-| `dispatch/hexen2.rs`, `dispatch/mock.rs` | Hexen II's table, and `MockBuiltins` |
-| `engine_state.rs` | `EngineState` |
-| `math.rs`, `hexen2_math.rs` | Builtins that only compute, such as `normalize` |
+| `dispatch/` | Those functions for Quake: `numbers`, `entity`, `placing`, `precache`, `console`, `effects`, `message` and `debug` |
+| `dispatch/parms.rs`, `dispatch/engine_vars.rs` | Reading a builtin's arguments and writing its result, and the variables that the engine itself uses |
+| `dispatch/quakeworld.rs`, `dispatch/hexen2.rs`, `dispatch/vkquake.rs` | The table of each of these engines, with a folder for its functions where there are many |
+| `dispatch/mock.rs` | `MockBuiltins` |
+| `engine_state.rs` | `EngineState`. Its folder has the parts: `cvars`, `message`, `precache`, `profile`, `rng` and `strings` |
+| `math.rs`, `hexen2_math.rs` | The sums behind the builtins that only compute, such as `normalize` |
 | `error.rs` | The errors, each with id's message |
 | `localization.rs` | The rerelease's texts, which a program names by a key |
 | `info.rs`, `userinfo.rs` | The settings that a player sends, such as a name and colours, in QuakeWorld and in vkQuake |
-| `hexen2_effects.rs`, `hexen2_frames.rs`, `hexen2_objectives.rs`, `hexen2_strings.rs` | The rest of Hexen II's |
-| `printf.rs`, `tokenize.rs`, `strbuf.rs`, `vkstrings.rs`, `strconv.rs`, `cstring.rs`, `strftime.rs`, `files.rs` | vkQuake's, mostly for text |
+| `hexen2_effects.rs` | Hexen II's effects, such as rain: the ones that are running, what each sends, and saving them |
+| `hexen2_frames.rs`, `hexen2_objectives.rs`, `hexen2_strings.rs` | The rest of Hexen II's |
+| `printf.rs` | vkQuake's `sprintf`: reading the format, then writing each part |
+| `tokenize.rs`, `strbuf.rs`, `vkstrings.rs`, `strconv.rs`, `cstring.rs`, `strftime.rs`, `files.rs` | The rest of vkQuake's, mostly for text |
 
 ## Adding a builtin
 
 1. Write its statement in [`builtins.md`](../../docs/spec/builtins.md), with the engine's C open.
-2. Put the work in the file for its kind, and its number in `dispatch.rs`.
+2. Put the work in the file for its kind, and its number in the engine's table.
 3. If it needs the map, the real answer goes in `qs-sim`, and a made-up one in `dispatch/mock.rs`.
 
 ## Tests
