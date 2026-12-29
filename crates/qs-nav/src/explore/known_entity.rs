@@ -4,7 +4,7 @@
 //!
 //! Implements NAV-6.3.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use qs_sim::{Body, EdictNumber, QcValue};
 use qs_units::{Bounds, Vec3};
@@ -426,8 +426,21 @@ impl KnownEntity {
         {
             self.rests_checked = self.rests_checked.saturating_add(1);
             if let Some(ground) = ground {
+                let known: BTreeSet<PlaceId> = self.touch_points.keys().copied().collect();
                 self.add_use_points(&ground);
+                self.retry_from_new_points(&known);
             }
+        }
+    }
+
+    /// Has the player try again an entity that sent it nowhere, now that something has moved and it
+    /// can enter from a place that is not among `known` (NAV-6.24). It tries only from there.
+    fn retry_from_new_points(&mut self, known: &BTreeSet<PlaceId>) {
+        let is_vain = self.use_state == UseState::Tried && !self.has_worked;
+        let any_new = self.touch_points.keys().any(|place| !known.contains(place));
+        if self.action == Action::Enter && is_vain && any_new {
+            self.touch_points.retain(|place, _| !known.contains(place));
+            self.use_state = UseState::Untried;
         }
     }
 }
@@ -562,6 +575,38 @@ mod tests {
         assert_eq!(shot_from(Some(below)), BTreeMap::from([(below, fallen)]));
         let mut unseen = KnownEntity::new(Action::Shoot, Bounds::at(Vec3::ZERO));
         assert!(!unseen.aim_from_reachability(Some(ledge), None));
+    }
+
+    // spec NAV-6.24: a stream of air that led nowhere is tried again, from the new place alone, once
+    // the player can enter it from one; not without a new place, not once it has worked, and a thing
+    // to push is not
+    #[test]
+    fn a_stream_that_led_nowhere_is_tried_again_from_a_new_place() {
+        let [old, new] = [2, 3].map(|n| PlaceId::numbered(n).unwrap());
+        let entered_from = |action, has_worked, places: &[PlaceId]| {
+            let mut stream = KnownEntity::new(action, Bounds::at(Vec3::ZERO));
+            (stream.use_state, stream.has_worked) = (UseState::Tried, has_worked);
+            stream.touch_points = places.iter().map(|&place| (place, Vec3::ZERO)).collect();
+            stream.retry_from_new_points(&BTreeSet::from([old]));
+            let places: Vec<PlaceId> = stream.touch_points.into_keys().collect();
+            (stream.use_state, places)
+        };
+        let both = vec![old, new];
+        assert_eq!(
+            entered_from(Action::Enter, false, &both),
+            (UseState::Untried, vec![new])
+        );
+        assert_eq!(
+            entered_from(Action::Enter, false, &[old]),
+            (UseState::Tried, vec![old])
+        );
+        for (action, has_worked) in [(Action::Enter, true), (Action::Push, false)] {
+            assert_eq!(
+                entered_from(action, has_worked, &both),
+                (UseState::Tried, both.clone()),
+                "{action:?}"
+            );
+        }
     }
 
     // spec NAV-6.16: a teleporter that has led out of the level stays one to try until the player

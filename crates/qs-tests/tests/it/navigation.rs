@@ -693,6 +693,55 @@ fn a_pit_is_leapt_when_a_running_jump_clears_it() {
     assert_eq!(far, [], "one into the pit is no way over it");
 }
 
+// spec NAV-2.8: a pit that a player leaps at a run from a wide ledge is proposed no leap over from a
+// ledge with a wall close behind it, where the player has no room to run
+#[test]
+fn a_leap_needs_room_to_run() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let (edge, far) = (140.0, 340.0);
+    for (behind, is_leapt) in [(200.0, false), (0.0, true)] {
+        let east = [
+            ([40.0, 124.0], behind),
+            ([124.0, edge], 0.0),
+            ([far, 512.0], 0.0),
+        ];
+        let (_, _, moves) = played(&progs, &room(&east));
+        let is_over = |made: &Reachability| {
+            made.travel_type == TravelType::Leap
+                && f64::from(made.start.x()) < edge + 16.0
+                && f64::from(made.end.x()) > far - 16.0
+                && made.end.z() > 0.0
+        };
+        assert_eq!(moves.iter().any(is_over), is_leapt, "{behind}: {moves:?}");
+    }
+}
+
+// spec NAV-2.9: a leap into deep water ends where the player begins to swim, not on the floor under
+// the water, and none is proposed into slime or lava
+#[test]
+fn a_leap_ends_where_it_enters_water() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    for (liquid, is_leapt) in [("*water1", true), ("*slime0", false), ("*lava1", false)] {
+        let mut map = room_map(&[([400.0, 512.0], 0.0)], None);
+        let pool = cuboid([0.0, -128.0, -256.0], [400.0, 128.0, -64.0], liquid);
+        map.entities[0].items.push(Item::Brush(pool));
+        let (world, nav, moves) = played(&progs, &compiled(&map));
+        let mut leaps = over(&moves, TravelType::Leap);
+        leaps.retain(|leap| leap.start.z() > 0.0 && leap.end.z() < 0.0);
+        assert_eq!(!leaps.is_empty(), is_leapt, "{liquid}: {leaps:?}");
+        for leap in leaps {
+            assert!(leap.end.z() > -128.0, "at the top of the water: {leap:?}");
+            let trial = tried(&leap, &nav.areas, &world, &progs);
+            assert!(
+                matches!(trial, PredictionResult::Reached(_)),
+                "{trial:?} {leap:?}"
+            );
+        }
+    }
+}
+
 // spec NAV-2.7: a step down is no drop to leap over, unless lava stands on it
 #[test]
 fn shallow_lava_is_leapt_over() {

@@ -95,6 +95,15 @@ first.
   (NAV-2.4), and a player that runs at the edge jumps before it (NAV-3.4). For a player that stands in
   lava already it is a floor like any other. The red armour of id's
   `e3m6` lies on an island in lava 16 deep, and leaps are the way off it.
+- **NAV-2.8** A leap is proposed only where the player has room to run fast enough for it. The run
+  starts 40, 24, 10 or 3 units back from the edge, the first of these where the player stands on the
+  floor. From rest it gains `sv_accelerate * sv_maxspeed` units a second in each second, up to
+  `sv_maxspeed`. This rule is ours. Quake III's `AAS_Reachability_Jump` starts its jump at the speed
+  that the jump needs.
+- **NAV-2.9** A leap that enters water ends where the player first swims, not on the floor under the
+  water. No leap is proposed into slime or lava. Quake III's `AAS_Reachability_Jump` stops its
+  prediction at `SE_ENTERWATER` too, and refuses one that enters the others: "don't enter slime or
+  lava and don't fall from too high".
 
 ## NAV-3 Moves made
 
@@ -641,6 +650,12 @@ What each statement is about:
   `code/game/ai_dmnet.c`). "Add the chosen goal to the goals to avoid for a while" is a comment of
   `BotChooseLTGItem` (`code/botlib/be_ai_goal.c`).
 
+- **NAV-6.24** A `trigger_teleport` or a `trigger_push` that sent the player nowhere is tried again
+  once something has moved and gives a new place to enter it from. The player tries it only from the
+  new places. The first air tube of id's `e3m5` has a lid over it, and a player that comes to it
+  before the lid opens goes nowhere. This rule is ours. A Quake III bot has its moves from a file that
+  is worked out before the level is played.
+
 ## Constants
 
 Each is named by its module of `crates/qs-nav/src/` and its name there. Where a value comes from is one
@@ -690,6 +705,7 @@ of these:
 | `leaps::MAX_LEAPS` | `14` | chosen | The most leaps proposed from one point of an edge, the shortest first |
 | `leaps::MAX_LEAP_SLOPE` | `0.5` | chosen | How far to a side of straight out from an edge a leap may go: half its length |
 | `leaps::FLIGHT_POINTS` | `10` | chosen | The points of a leap's flight at which it is looked whether the player fits there |
+| `leaps::SWIM_POINTS` | `60` | chosen | How many points of a leap's flight are looked at, to see where the player falls into a liquid |
 | `floor::CORNER_INSET` | `0.3` | chosen | How far a corner of a floor is drawn in toward its middle, for a leap to land beside the corner |
 | `floor::LANDING_INSET` | `16.0` | worked out from: half a player's width, 16 | How far in from an edge of a floor, toward its middle, a leap over that edge lands |
 | `water::LIQUIDS` | `CONTENTS_LAVA..=-3` | the game: `bspfile.h` | `CONTENTS_LAVA`, `CONTENTS_SLIME` and `CONTENTS_WATER` |

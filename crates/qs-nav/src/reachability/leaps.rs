@@ -7,10 +7,11 @@
 use std::collections::BTreeSet;
 
 use qs_sim::{JUMP_SPEED, Motion, STEP_HEIGHT};
-use qs_units::{Axis, DVec3};
+use qs_units::{Axis, DVec3, Vec3};
 
 use crate::areas::floor::Edge;
 use crate::areas::landings::{LandingPoint, Landings};
+use crate::areas::water::Harm;
 use crate::areas::{ABOVE_FLOOR, Location, PlaceId};
 use crate::moving::ground::Ground;
 use crate::reachability::proposed::Proposed;
@@ -30,6 +31,8 @@ const MAX_LEAPS: usize = 14;
 const MAX_LEAP_SLOPE: f64 = 0.5;
 /// How many points of a leap's flight are looked at, to see whether the player fits.
 const FLIGHT_POINTS: u16 = 10;
+/// How many points of it are looked at, to see where the player falls into a liquid.
+const SWIM_POINTS: u16 = 60;
 
 impl Ground<'_> {
     /// Proposes the leaps from `edge` to `landings`, when there is a drop past the edge (NAV-2.4).
@@ -75,20 +78,31 @@ impl Ground<'_> {
                 .iter()
                 .find_map(|&run| Some((run, self.stand_point_near_edge(floor, edge, run, way)?)));
             let Some((run, start)) = run else { continue };
+            // A player that has less room to run is slower as it jumps.
+            if length > flight.duration * speed_after(run, motion) {
+                continue;
+            }
+            let Some(landing) = flight.landing(self, to) else {
+                continue;
+            };
             let from = Location {
                 place: floor,
                 point: start,
             };
-            let to = Location {
-                place: to,
-                point: flight.to.to_f32(),
-            };
             found.add(Reachability {
                 takeoff: DVec3::splat(run).to_f32().x(),
-                ..Reachability::new(TravelType::Leap, from, to)
+                ..Reachability::new(TravelType::Leap, from, landing)
             });
         }
     }
+}
+
+/// The speed of a player that has run `distance` units from rest, in units a second.
+fn speed_after(distance: f64, motion: &Motion) -> f64 {
+    let top = f64::from(motion.max_speed);
+    (2.0 * f64::from(motion.accelerate) * top * distance)
+        .sqrt()
+        .min(top)
 }
 
 /// The path through the air of a running jump from one point to another.
@@ -141,14 +155,39 @@ impl Flight {
         }
     }
 
+    /// Where a player that leaps to the floor `floor` comes to. One that falls into water on the way
+    /// swims from where it enters. `None` when that is slime or lava, which no leap goes into: Quake
+    /// III's `AAS_Reachability_Jump` keeps out of both too.
+    fn landing(&self, ground: &Ground<'_>, floor: PlaceId) -> Option<Location> {
+        let entry = (1..=SWIM_POINTS)
+            .map(|n| self.at(f64::from(n) / f64::from(SWIM_POINTS)))
+            .find(|&at| ground.areas.swims(at));
+        let Some(entry) = entry else {
+            return Some(Location {
+                place: floor,
+                point: self.to.to_f32(),
+            });
+        };
+        if ground.areas.harm_at(entry) != Harm::None {
+            return None;
+        }
+        Some(Location {
+            place: ground.place_at(entry)?,
+            point: entry,
+        })
+    }
+
+    /// Where the player is after `share` of the flight's time.
+    fn at(&self, share: f64) -> Vec3 {
+        let up = self.height(self.duration * share);
+        let along = self.from + (self.to - self.from) * share;
+        along
+            .with(Axis::Z, self.from.z() + up + f64::from(ABOVE_FLOOR))
+            .to_f32()
+    }
+
     /// Whether the player fits all along the flight.
     fn is_clear(&self, ground: &Ground<'_>) -> bool {
-        (1..FLIGHT_POINTS).all(|n| {
-            let share = f64::from(n) / f64::from(FLIGHT_POINTS);
-            let up = self.height(self.duration * share);
-            let along = self.from + (self.to - self.from) * share;
-            let at = along.with(Axis::Z, self.from.z() + up + f64::from(ABOVE_FLOOR));
-            ground.fits(at.to_f32())
-        })
+        (1..FLIGHT_POINTS).all(|n| ground.fits(self.at(f64::from(n) / f64::from(FLIGHT_POINTS))))
     }
 }
