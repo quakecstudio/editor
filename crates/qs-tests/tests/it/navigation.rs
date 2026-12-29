@@ -101,7 +101,7 @@ void() func_sags = {
     self.think = sags;
     self.nextthink = self.ltime + self.starts_at;
 };
-void() func_train = { func_sags(); };
+void() func_train = { func_sags(); self.classname = \"train\"; };
 void() hops = { setorigin(self, self.rises); };
 void() func_hops = { func_wall(); self.think = hops; self.nextthink = self.ltime + self.starts_at; };
 void() func_opens = { func_wall(); self.touch = door_opens; };

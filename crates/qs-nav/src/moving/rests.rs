@@ -36,8 +36,9 @@ const LEAVE_SPEED: f32 = 200.0;
 /// An entity that has less far to go than it moves in this time stands still for as long, and is then
 /// there, in seconds (NAV-6.32).
 const SHORTEST_TRIP: f32 = 0.1;
-/// The class of a thing that goes from one `path_corner` to the next. Nothing in its way turns it back.
-const TRAIN_CLASS: &[u8] = b"func_train";
+/// The classes of a thing that goes from one `path_corner` to the next. Nothing in its way turns it
+/// back. id's `func_train` (`plats.qc`) names itself `train`, and in some mods it keeps its name.
+const TRAIN_CLASSES: [&[u8]; 2] = [b"train", b"func_train"];
 /// The most rests of one entity that are kept.
 const MAX_RESTS: usize = 8;
 
@@ -162,8 +163,9 @@ impl Crusher {
     /// The entity `entity` with the brush model `model`. `None` when it hurts nobody.
     fn of(edicts: Edicts<'_>, entity: EdictNumber, model: usize) -> Option<Self> {
         let damage = edicts.float(entity, "dmg").filter(|&damage| damage > 0.0)?;
+        let class = edicts.name(entity, "classname");
         let goes_on = edicts.float(entity, "wait").is_some_and(|wait| wait < 0.0)
-            || edicts.name(entity, "classname").as_deref() == Some(TRAIN_CLASS);
+            || class.is_some_and(|class| TRAIN_CLASSES.contains(&class.as_slice()));
         Some(Self {
             entity,
             model,

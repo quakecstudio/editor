@@ -464,8 +464,9 @@ first.
   - the thing would kill it by one blow, as in NAV-4.16;
   - the thing has a `dmg` and a `wait` below 0. It never turns back: `door_blocked` (`doors.qc`) says
     "`so let it just squash the object to death real fast`";
-  - the thing has a `dmg` and is a `func_train`. It never turns back either: all that `train_blocked`
-    (`plats.qc`) does, twice a second, is "`T_Damage (other, self, self, self.dmg);`". In id's `e3m3` a
+  - the thing has a `dmg` and its `classname` is `train` or `func_train`. id's `func_train` (`plats.qc`)
+    names itself "`train`", and in some mods it keeps its name. It never turns back either: all that
+    `train_blocked` does, twice a second, is "`T_Damage (other, self, self, self.dmg);`". In id's `e3m3` a
     train with a `dmg` of 30 goes up and down over a button without a stop. There is a hollow in its
     underside that comes down round the player's head and holds the player fast.
 
