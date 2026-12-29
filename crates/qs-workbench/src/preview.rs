@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use qs_commands::{Precondition, Preconditions};
 use schemars::JsonSchema;
 
-use crate::full_build::{FullBuild, Start};
+use crate::map::full_build::{FullBuild, Start};
 use crate::{HasWorkbench, Workbench};
 use qs_install::Title;
 

@@ -18,7 +18,7 @@ use super::{
     Variable, VisSpeed,
 };
 use crate::OPEN_PROJECT;
-use crate::map_compile::tests::{Context, open};
+use crate::map::compile::tests::{Context, open};
 use qs_commands::Session;
 use qs_map_edit::MAP_OPEN;
 use qs_map_edit::Seal;

@@ -2,7 +2,7 @@
 
 //! `map.balance` (L-78, MAP-37): a balance sheet of the open map on each skill and in each kind
 //! of game, read from the game's own code: the map spawned in `qs-sim` with the project's server
-//! program as `map.entities_removed_by_skill` spawns it (`crate::map_filter`), each monster and
+//! program as `map.entities_removed_by_skill` spawns it (`crate::map::filter`), each monster and
 //! secret the change its spawn function made to the program's counters, each pickup what its
 //! `touch` gives a player brought into the game, and the damage of id's four kinds of ammo from
 //! id's weapons (`docs/agent-reference/weapons.md`). Nothing here reads a classname, so a mod's
@@ -27,7 +27,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::GameMode;
-use crate::map_filter::MapSpawn;
+use crate::map::filter::MapSpawn;
 use crate::{HasWorkbench, Workbench, WorkbenchError};
 
 /// The id of `map.balance`.

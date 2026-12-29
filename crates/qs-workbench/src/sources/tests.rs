@@ -14,7 +14,7 @@ use serde_json::json;
 
 use super::WorkspaceSources;
 use crate::OPEN_PROJECT;
-use crate::map_compile::tests::{Context, open};
+use crate::map::compile::tests::{Context, open};
 
 impl SourceValues for Context {
     fn values(&mut self, source: ValueSource) -> Vec<Offer> {

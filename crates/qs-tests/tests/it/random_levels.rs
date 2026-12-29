@@ -391,7 +391,7 @@ fn seeds() -> u64 {
 #[test]
 fn nothing_a_level_places_stands_in_the_dark() {
     use qs_map_light::{Light, Sampling};
-    use qs_workbench::map_compile::PlaceLight;
+    use qs_workbench::map::compile::PlaceLight;
 
     let placed = |name: &str| {
         ["item_", "weapon_", "monster_", "wp_", "art_"]

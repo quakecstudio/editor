@@ -15,7 +15,7 @@ use qs_map::RoomKind;
 use qs_map_edit::{EntityIndex, MapFound, MapRevision};
 use qs_sim::Skill;
 use qs_workbench::GameMode;
-use qs_workbench::map_balance::{AmountLine, BalanceSheet, Entry, MapBalance, RoomTally, Tally};
+use qs_workbench::map::balance::{AmountLine, BalanceSheet, Entry, MapBalance, RoomTally, Tally};
 
 use crate::map_editor::{MapAction, ShowFilter};
 use crate::strings::{Text, balance_unentered};

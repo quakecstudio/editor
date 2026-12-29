@@ -19,7 +19,7 @@ use qs_map_edit::{EntityIndex, EntityProblem, MAP_FIX, MAP_ISSUES, MapIssue, Map
 use serde_json::json;
 
 use super::{CHECKLIST, Lump, Pointfile, Release, Shipped, Sky, Title};
-use crate::map_compile::tests::{Context, open};
+use crate::map::compile::tests::{Context, open};
 
 /// A level, as its text gives it: the ordinary case passes every check of RELEASE-2.
 struct Level {

@@ -18,7 +18,7 @@ use super::{
     Stop,
 };
 use crate::OPEN_PROJECT;
-use crate::map_compile::tests::{Context, open};
+use crate::map::compile::tests::{Context, open};
 use crate::vm_run::tests::system_defs;
 use qs_commands::Session;
 

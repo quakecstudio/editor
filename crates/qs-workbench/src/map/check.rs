@@ -19,8 +19,8 @@ use crate::editing::{Change, Source};
 use crate::editing::{Saved, TextStep};
 use crate::entity_classes::class_info;
 use crate::games::GameName;
-use crate::map_budget::BudgetKey;
-use crate::map_starts::ClassBoxes;
+use crate::map::budget::BudgetKey;
+use crate::map::starts::ClassBoxes;
 use crate::{EntityCheck, EntityProblem, HasWorkbench, MapProject, Workbench, WorkbenchError};
 use qs_map_edit::{ADD_A_WAD, ClassInfo, EntityIndex, QuickFix};
 

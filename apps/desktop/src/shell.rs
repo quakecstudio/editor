@@ -41,8 +41,8 @@ use qs_workbench::dock::DockFrame;
 use qs_workbench::export::PROJECT_EXPORT;
 use qs_workbench::game_files::GameFiles;
 use qs_workbench::ids::ActionIndex;
-use qs_workbench::map_compile::{MAP_PLAY_FROM_HERE, PlayFromHereParams};
-use qs_workbench::map_profile::MAP_RUN_PROFILE;
+use qs_workbench::map::compile::{MAP_PLAY_FROM_HERE, PlayFromHereParams};
+use qs_workbench::map::profile::MAP_RUN_PROFILE;
 use qs_workbench::next_edit::{ACCEPT_NEXT_EDIT, DISMISS_NEXT_EDIT, NextEdit, NextEditDone};
 use qs_workbench::open_paths::{OPEN_PATHS, OpenPathsParams, PathsOpened, TAKE_OPENED_PATHS};
 use qs_workbench::search::{

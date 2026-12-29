@@ -10,7 +10,7 @@ use qs_map::RoomKind;
 use qs_map_edit::EntityIndex;
 use qs_sim::Skill;
 use qs_workbench::GameMode;
-use qs_workbench::map_balance::{
+use qs_workbench::map::balance::{
     AmmoLine, AmountLine, BalanceSheet, Entry, Inventory, MonsterLine, RoomTally, Tally,
 };
 

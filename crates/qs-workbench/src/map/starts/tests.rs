@@ -17,7 +17,7 @@ use qs_map_edit::{EntityIndex, EntityProblem, MAP_FIX, MAP_ISSUES, MapIssue, Map
 use serde_json::json;
 
 use super::DEATHMATCH_PLAYERS;
-use crate::map_compile::tests::{Context, open};
+use crate::map::compile::tests::{Context, open};
 use crate::{GameMode, GameOptions, SET_GAME};
 
 /// A room 512 units square: a floor whose top is at z = 0, a pool of water in one corner and a

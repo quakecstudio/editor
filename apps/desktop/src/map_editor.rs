@@ -34,10 +34,10 @@ use qs_sim::Skill;
 use qs_wad::texture::Dither;
 use qs_workbench::GameMode;
 use qs_workbench::GameOptions;
-use qs_workbench::map_balance::MapBalance;
-use qs_workbench::map_budget::MapBudget;
-use qs_workbench::map_logic::{LogicIssues, MapFired};
-use qs_workbench::map_playable::Playability;
+use qs_workbench::map::balance::MapBalance;
+use qs_workbench::map::budget::MapBudget;
+use qs_workbench::map::logic::{LogicIssues, MapFired};
+use qs_workbench::map::playable::Playability;
 
 use crate::help::Topic;
 use crate::icons::{self, Icon, Toggled};

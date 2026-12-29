@@ -20,8 +20,8 @@ use qs_layout::{DEFAULT_KEYS, KeyContext, Panel};
 use qs_map_edit::backup::MAP_BACKUP;
 use qs_workbench::checkpoints::CREATE_CHECKPOINT;
 use qs_workbench::export::PROJECT_EXPORT;
-use qs_workbench::map_compile::MAP_LEAKS;
-use qs_workbench::map_profile::{MAP_CHOOSE_PROFILE, MAP_RUN_PROFILE};
+use qs_workbench::map::compile::MAP_LEAKS;
+use qs_workbench::map::profile::{MAP_CHOOSE_PROFILE, MAP_RUN_PROFILE};
 use qs_workbench::tools::{COMPILE, PROJECT_FILES};
 
 use crate::keymap;

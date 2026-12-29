@@ -24,8 +24,8 @@ use super::{
     MAP_BUDGET_FOUND, MapBudget, Measured, Ranked, SpawnUse, Spawned, Standing, Styles, Unmeasured,
     Used, room,
 };
-use crate::map_compile::MAP_COMPILE;
-use crate::map_compile::tests::Context;
+use crate::map::compile::MAP_COMPILE;
+use crate::map::compile::tests::Context;
 use crate::preview::{Preview, PreviewConfig};
 use crate::vm_run::tests::system_defs;
 use crate::{Config, OPEN_PROJECT, Workbench, register, register_preview};

@@ -26,7 +26,7 @@ use qs_wad::write::WadBuilder;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::map_playable::LastCompile;
+use crate::map::playable::LastCompile;
 use crate::preview::game_options::GameOptions;
 use crate::preview::{GameStart, HasPreview, PreviewError};
 use crate::{Workbench, WorkbenchError};

@@ -22,21 +22,10 @@ mod editing;
 pub mod entity_classes;
 pub mod export;
 pub mod files_changed;
-pub mod full_build;
 pub mod games;
 pub mod git;
 pub mod ids;
-pub mod map_balance;
-pub mod map_budget;
-pub mod map_check;
-pub mod map_compile;
-pub mod map_filter;
-pub mod map_logic;
-pub mod map_playable;
-pub mod map_profile;
-mod map_release;
-pub use map_release::CHECKLIST as RELEASE_CHECKLIST;
-pub mod map_starts;
+pub mod map;
 mod mod_files;
 pub mod model_budget;
 pub mod models;
@@ -81,6 +70,7 @@ use qs_map_edit::{
 pub use crate::build::{Gravity, ModuleBuilt, PlaceForm, Reported};
 pub use crate::commands::*;
 pub use crate::editing::{Change, Renamed, Reverted};
+pub use crate::map::release::CHECKLIST as RELEASE_CHECKLIST;
 pub use crate::precaches::{CHECK_FILES, MissingFileFound};
 pub use crate::preview::game_options::{
     GameMode, GameOptions, GameOptionsError, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD, SET_GAME,
@@ -516,21 +506,21 @@ pub struct Workbench<L> {
     /// What the last `paths.open` opened, until the window takes it.
     opened_paths: Option<open_paths::PathsOpened>,
     /// The issues `map.logic_issues` last found, which `map.issues` lists (FIRE-5.3).
-    logic: map_logic::LogicFound,
+    logic: map::logic::LogicFound,
     /// What `map.playability` last found, for `map.issues` (L-77).
-    playable: map_playable::PlayFound,
+    playable: map::playable::PlayFound,
     /// The issues `map.budget` last found, which `map.issues` lists (BUDGET-3.3).
-    budget: map_budget::BudgetFound,
+    budget: map::budget::BudgetFound,
     /// A budget being made on its own thread (BUDGET-1).
-    budget_run: Option<map_budget::BudgetRun>,
+    budget_run: Option<map::budget::BudgetRun>,
     /// What the release checklist last read of the open map's released BSP (RELEASE-1.1).
-    released: map_release::ReleasedRead,
+    released: map::release::ReleasedRead,
     /// A `map.playability` search running on its own thread (L-77).
-    play_run: Option<map_playable::PlayRun>,
+    play_run: Option<map::playable::PlayRun>,
     /// The whole open map as it was last compiled, which `map.playability` reads again.
-    last_compile: Option<map_playable::LastCompile>,
+    last_compile: Option<map::playable::LastCompile>,
     /// The world the open `.map` was last compiled to for spawning (FIRE-5.4).
-    spawn_world: map_filter::SpawnWorld,
+    spawn_world: map::filter::SpawnWorld,
     /// The game Play plays and the open map is checked for (L-86, L-88): single player, coop or
     /// deathmatch, the players and the bots, as `preview.set_game` chose them.
     game: GameOptions,
@@ -578,14 +568,14 @@ impl<L: Loader> Workbench<L> {
             game_base: None,
             search_path: None,
             opened_paths: None,
-            logic: map_logic::LogicFound::default(),
-            playable: map_playable::PlayFound::default(),
-            budget: map_budget::BudgetFound::default(),
+            logic: map::logic::LogicFound::default(),
+            playable: map::playable::PlayFound::default(),
+            budget: map::budget::BudgetFound::default(),
             budget_run: None,
-            released: map_release::ReleasedRead::default(),
+            released: map::release::ReleasedRead::default(),
             play_run: None,
             last_compile: None,
-            spawn_world: map_filter::SpawnWorld::default(),
+            spawn_world: map::filter::SpawnWorld::default(),
             game: GameOptions::default(),
         }
     }

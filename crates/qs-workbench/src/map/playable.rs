@@ -21,8 +21,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::GameMode;
-use crate::map_compile::COMPILE_DIALECT;
-use crate::map_filter::MapSpawn;
+use crate::map::compile::COMPILE_DIALECT;
+use crate::map::filter::MapSpawn;
 use crate::preview::HasPreview;
 use crate::{Workbench, WorkbenchError};
 

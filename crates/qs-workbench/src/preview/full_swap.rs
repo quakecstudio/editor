@@ -7,7 +7,7 @@ use qs_map_light::Sidecars;
 use std::path::PathBuf;
 
 use super::Preview;
-use crate::full_build::{FullBuild, Start};
+use crate::map::full_build::{FullBuild, Start};
 
 /// What a full compile's swap refused while the game is stopped at a statement says, so it is
 /// tried again (BRIDGE-4.14).

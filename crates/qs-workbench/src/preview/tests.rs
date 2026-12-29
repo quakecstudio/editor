@@ -1080,7 +1080,7 @@ fn each_title_keeps_its_own_install() {
     use qs_commands::{Registry, Session};
     use qs_install::Title;
 
-    use crate::map_compile::tests::Context;
+    use crate::map::compile::tests::Context;
 
     let dir = root("title-folders");
     let install = |name: &str, base: &str| {

@@ -5,8 +5,8 @@
 //! its time, the last compile's portals drawn in every pane, and the newest backup restored.
 
 use eframe::egui::{self, Painter, RichText, Stroke, Ui};
-use qs_workbench::map_compile::PortalOutline;
-use qs_workbench::map_profile::{ProfileRun, TaskResult};
+use qs_workbench::map::compile::PortalOutline;
+use qs_workbench::map::profile::{ProfileRun, TaskResult};
 
 use crate::icons::Icon;
 use crate::keymap::RUN_PROFILE;

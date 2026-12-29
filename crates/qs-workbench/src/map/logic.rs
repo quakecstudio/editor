@@ -3,7 +3,7 @@
 //! `map.fire` and `map.logic_issues` (L-76, MAP-35): an entity of the open map fired in `qs-sim`
 //! with the project's server program, with the trace of what the program did about it, and the
 //! issues only running shows. The map is spawned as `map.entities_removed_by_skill` spawns it
-//! (`crate::map_filter`), the player brought into the game, and the entity's `use` or `touch`
+//! (`crate::map::filter`), the player brought into the game, and the entity's `use` or `touch`
 //! run; nothing here reads a classname, so a mod's triggers are traced as id's are.
 //!
 //! Implements `docs/spec/fire.md` FIRE-4 and FIRE-5.
@@ -22,7 +22,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::GameMode;
-use crate::map_filter::MapSpawn;
+use crate::map::filter::MapSpawn;
 use crate::{EntityProblem, HasWorkbench, Workbench, WorkbenchError};
 use qs_map_edit::EntityIndex;
 

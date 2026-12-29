@@ -17,7 +17,7 @@ use qs_mdl::mdl::{MDL_DT_FACES_FRONT, MDL_ST_RAND, StVert, Triangle};
 use serde_json::json;
 
 use super::*;
-use crate::map_compile::tests::Context;
+use crate::map::compile::tests::Context;
 use crate::preview::{Preview, PreviewConfig};
 use crate::{Config, Workbench, register, register_preview};
 

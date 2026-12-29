@@ -34,7 +34,7 @@ use qs_sim::Skill;
 use qs_wad::write::WadBuilder;
 use qs_workbench::debug::Location;
 use qs_workbench::game_files::{GameFiles, GameState};
-use qs_workbench::map_budget::{Engine, MapLimit, Used};
+use qs_workbench::map::budget::{Engine, MapLimit, Used};
 use qs_workbench::terminal::RunTaskParams;
 use qs_workbench::{GameMode, PlayState};
 use serde_json::json;

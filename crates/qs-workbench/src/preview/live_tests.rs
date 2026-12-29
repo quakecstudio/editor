@@ -25,8 +25,8 @@ use qs_engine::{Client, Running};
 use qs_map_light::Sidecars;
 use serde_json::{Value, json};
 
-use crate::full_build::tests::{Scratch, compiled_room};
-use crate::map_compile::tests::Context as MapContext;
+use crate::map::compile::tests::Context as MapContext;
+use crate::map::full_build::tests::{Scratch, compiled_room};
 use crate::preview::engine::{
     GAME_ACT, GAME_CHECKPOINT, GAME_FIND_EXIT, GAME_GOTO, GAME_RESTORE, GAME_STATE, register_engine,
 };
@@ -811,7 +811,7 @@ fn map_session(name: &str) -> (Session<MapContext>, Launches) {
 #[test]
 fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
     use crate::SET_GAME;
-    use crate::map_compile::MAP_PLAY_FROM_HERE;
+    use crate::map::compile::MAP_PLAY_FROM_HERE;
     let (mut session, (counts, seen)) = map_session("dm-bots");
     session
         .execute(
@@ -841,7 +841,7 @@ fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
 // `play_skill`); with none the host starts at the game's own
 #[test]
 fn a_play_starts_the_host_at_the_skill_given() {
-    use crate::map_compile::MAP_PLAY_FROM_HERE;
+    use crate::map::compile::MAP_PLAY_FROM_HERE;
     use crate::preview::PLAY;
     let (mut session, (counts, _)) = map_session("skill");
     session

@@ -24,9 +24,9 @@ use super::start::PlayCommand;
 use super::{HasPreview, PlayState, Preview, engine, game_options, installed};
 use crate::export::ExportProject;
 use crate::ids::Edict;
-use crate::map_compile::{MapCompile, MapLeaks, MapPlayFromHere, MapPortalsCommand};
-use crate::map_playable::register_map_playable;
-use crate::map_profile::{MapChooseProfile, MapProfiles, MapRunProfile};
+use crate::map::compile::{MapCompile, MapLeaks, MapPlayFromHere, MapPortalsCommand};
+use crate::map::playable::register_map_playable;
+use crate::map::profile::{MapChooseProfile, MapProfiles, MapRunProfile};
 use crate::testing::register_tests;
 
 /// What a `preview.*` command leaves: the play state and the last thing the loop did.

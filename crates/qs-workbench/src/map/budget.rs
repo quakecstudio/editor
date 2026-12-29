@@ -28,9 +28,9 @@ use serde::{Deserialize, Serialize};
 pub use qc_engines::{Bsp2, Engine, MapLimit, Past};
 
 use crate::GameMode;
-use crate::map_filter::MapSpawn;
-use crate::map_logic::SourceKey;
-use crate::map_playable::Answer;
+use crate::map::filter::MapSpawn;
+use crate::map::logic::SourceKey;
+use crate::map::playable::Answer;
 use crate::{HasWorkbench, Workbench, WorkbenchError};
 
 /// The id of `map.budget`.

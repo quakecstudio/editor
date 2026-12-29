@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use qs_map::MapFile;
 
 use super::{MAP_CHECK, MAP_RENAME_KEY};
-use crate::map_compile::tests::{Context, open};
+use crate::map::compile::tests::{Context, open};
 use crate::{Config, MapProject, OPEN_FILE, OPEN_PROJECT, READ_FILE, RENAME, Workbench, register};
 use qs_map_edit::{EntityIndex, QuickFix};
 
