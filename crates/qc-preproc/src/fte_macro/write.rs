@@ -173,10 +173,10 @@ fn option_parens(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
 }
 
 impl Writer<'_> {
-    /// GMQ-21.6: the argument `index` as it expands alone, when the C preprocessor's rule
+    /// GMQ-21.6: the argument numbered `argument` as it expands alone, when the C preprocessor's rule
     /// holds.
-    pub(super) fn expanded(&self, index: usize) -> Option<&Text> {
-        self.expanded.get(index)
+    pub(super) fn expanded(&self, argument: usize) -> Option<&Text> {
+        self.expanded.get(argument)
     }
 
     /// The variadic argument, when one was given: `if (param-1 == c->numparams)`.

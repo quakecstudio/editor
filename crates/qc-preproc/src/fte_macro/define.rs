@@ -358,20 +358,23 @@ fn read_body(
     (value, at, evil, unclosed)
 }
 
-/// FTEQCC's warning for an `#append` to `old` with the parameters `params`: FTEF-14.58: it keeps
-/// the old body only when the counts and the names of the parameters are the same, else it warns
-/// and defines the macro anew.
-fn append_mismatch(
-    old: &Macro,
-    params: Option<&[Vec<u8>]>,
-    variadic: Variadic,
-) -> Option<&'static str> {
-    if old.params.as_ref().map(Vec::len) != params.map(<[_]>::len) || old.variadic != variadic {
-        Some("different number of macro arguments in macro append")
-    } else if old.params.as_deref() != params {
-        Some("arguments differ in macro append")
-    } else {
-        None
+impl Macro {
+    /// FTEQCC's warning for an `#append` to `old` with the parameters `params`: FTEF-14.58: it keeps
+    /// the old body only when the counts and the names of the parameters are the same, else it warns
+    /// and defines the macro anew.
+    fn append_mismatch(
+        &self,
+        params: Option<&[Vec<u8>]>,
+        variadic: Variadic,
+    ) -> Option<&'static str> {
+        if self.params.as_ref().map(Vec::len) != params.map(<[_]>::len) || self.variadic != variadic
+        {
+            Some("different number of macro arguments in macro append")
+        } else if self.params.as_deref() != params {
+            Some("arguments differ in macro append")
+        } else {
+            None
+        }
     }
 }
 
@@ -439,7 +442,7 @@ impl<L: Loader> Preprocessor<L> {
         let mismatch = old
             .as_deref()
             .filter(|_| definer == Definer::Append)
-            .and_then(|old| append_mismatch(old, params.as_deref(), variadic));
+            .and_then(|old| old.append_mismatch(params.as_deref(), variadic));
         if let Some(message) = mismatch {
             run.report(Code::W0115, message, at_name);
         }

@@ -214,7 +214,12 @@ impl Parser<'_> {
             self.start_node(operator.node);
             self.bump();
             self.operand(operator.priority, operator.unary_not);
-            return Some(self.finish_term(start, operator.node, operator.assignable, Tail::Plain));
+            return Some(Expr {
+                kind: operator.node,
+                assignable: operator.assignable,
+                span: self.finish_term(start),
+                tail: Tail::Plain,
+            });
         }
         let mut tail = Tail::Plain;
         // Each arm starts the node, reads the term into it, and gives the node's kind and whether the
@@ -302,18 +307,18 @@ impl Parser<'_> {
                 return None;
             }
         };
-        Some(self.finish_term(start, node, assignable, tail))
+        Some(Expr {
+            kind: node,
+            assignable,
+            span: self.finish_term(start),
+            tail,
+        })
     }
 
-    /// Closes a term's node, which began at `start`.
-    fn finish_term(&mut self, start: usize, kind: K, assignable: bool, tail: Tail) -> Expr {
+    /// Ends the term that started at `start`, and gives what it covers.
+    fn finish_term(&mut self, start: usize) -> Span {
         self.finish_node();
-        Expr {
-            kind,
-            assignable,
-            span: Span::new(start, self.last_end),
-            tail,
-        }
+        Span::new(start, self.last_end)
     }
 
     /// Reports a token no term starts with, and takes it unless what is around the term may

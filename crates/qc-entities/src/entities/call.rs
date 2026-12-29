@@ -51,9 +51,9 @@ impl Call {
         calls
     }
 
-    /// What the slot `slot` holds.
-    pub(super) fn argument(&self, slot: usize) -> Option<Name> {
-        self.arguments.get(slot).copied().flatten()
+    /// What argument `number` is, the first 0.
+    pub(super) fn argument(&self, number: usize) -> Option<Name> {
+        self.arguments.get(number).copied().flatten()
     }
 }
 

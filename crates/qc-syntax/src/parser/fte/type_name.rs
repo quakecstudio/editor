@@ -11,6 +11,9 @@ use crate::parser::Parser;
 use crate::parser::types::TypeShape;
 use crate::tree::Checkpoint;
 
+/// How many levels of field `...` is (FTEF-18.44).
+const ELLIPSIS_FIELDS: usize = 3;
+
 /// Where `QCC_PR_ParseType` reads a type, which decides its `ignoreptr` (FTEF-21.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
@@ -59,7 +62,7 @@ impl Parser<'_> {
         if self.at_field_ellipsis(0) {
             // FTEF-18.44: `...T`, a field of a field of a field: `QCC_PR_ParseType` takes `...`
             // as three levels ("this is getting stupid"), unless a `(` follows it.
-            return self.nested_field_type(3, place);
+            return self.nested_field_type(ELLIPSIS_FIELDS, place);
         }
         if self.at(K::DotDot) {
             // `..T`, a field of a field: `QCC_PR_ParseType` takes `..` as two levels ("so we

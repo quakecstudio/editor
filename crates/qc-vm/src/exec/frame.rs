@@ -144,17 +144,17 @@ pub(crate) fn leave_function(machine: &mut Machine, progs: &Progs<'_>) {
     }
 }
 
-/// Function `index`, or `None` for an index of 0, negative, or >= numfunctions (VM-2.1).
-pub(crate) fn function_at(progs: &Progs<'_>, index: i32) -> Option<Function> {
-    if index <= 0 {
+/// Function `function`, or `None` for an index of 0, negative, or >= numfunctions (VM-2.1).
+pub(crate) fn function_at(progs: &Progs<'_>, function: i32) -> Option<Function> {
+    if function <= 0 {
         return None;
     }
-    function_record(progs, index)
+    function_record(progs, function)
 }
 
-/// The functions-table record at `index`, function 0 included; `None` outside the table.
-pub(super) fn function_record(progs: &Progs<'_>, index: i32) -> Option<Function> {
-    let i = usize::try_from(index).ok()?;
+/// The functions-table record at `function`, function 0 included; `None` outside the table.
+pub(super) fn function_record(progs: &Progs<'_>, function: i32) -> Option<Function> {
+    let i = usize::try_from(function).ok()?;
     if i >= progs.functions().len() {
         return None;
     }
