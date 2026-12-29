@@ -21,7 +21,7 @@ use crate::console::KeyDest;
 use crate::hud::{
     CenterMode, HUD_GAME_DEATHMATCH, Hexen2Screen, HudInput, HudItem, Placed, PlayerReading, Sbar,
 };
-use crate::screen::{Link, Pause, Plaque, ScreenFrame, ScreenPic, Source};
+use crate::screen::{Pause, Plaque, ScreenFrame, ScreenPic, Source};
 use crate::view::{CrosshairSettings, Dialect, ViewSize};
 
 /// Hexen II's screen past the view for a frame (H2-23, H2-24).
@@ -336,12 +336,7 @@ impl Client {
             Branch::Ordinary => {
                 let frame = ScreenFrame {
                     frametime: self.clock.frametime,
-                    link: match &self.state {
-                        GameState::QuakeWorld(qw) => Link::QuakeWorld {
-                            unacknowledged: qw.unacknowledged(),
-                        },
-                        GameState::Quake | GameState::Hexen2(_) => Link::Quake,
-                    },
+                    link: self.state.link(),
                     // QW-26.5: QuakeWorld's "`if (cls.demoplayback) return;`".
                     source: if self.playback.is_some() || self.quakeworld_demo_playing() {
                         Source::Demo

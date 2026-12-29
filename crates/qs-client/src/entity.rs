@@ -6,6 +6,7 @@
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_parse.c, CL_EntityNum, CL_ParseBaseline, CL_ParseUpdate
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_parse.c, CL_ParseUpdate
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_alias.c, R_SetupAliasFrame, R_SetupEntityTransform
 
 //! An entity slot, `entity_t` (CLIENT-1.2, CLIENT-2): its baseline, the two latest
 //! positions from the server, where it is drawn, and the interpolation flags of CLIENT-7.

@@ -578,10 +578,7 @@ impl Client {
         rand: &mut dyn Random,
     ) -> Result<Vec<Event>, ParseError> {
         // QW-14.9: a QuakeWorld client records no Quake demo.
-        if match &self.state {
-            GameState::QuakeWorld(_) => true,
-            GameState::Quake | GameState::Hexen2(_) => false,
-        } {
+        if !self.state.records_quake_demos() {
             return self.frame(frametime, packets, models, rand);
         }
         self.screen_error()?;

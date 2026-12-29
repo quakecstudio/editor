@@ -11,7 +11,7 @@
 use crate::client::Client;
 use crate::client::game_state::GameState;
 use crate::client::player::stat;
-use crate::client::quakeworld::{SimulatedView, Stage};
+use crate::client::quakeworld::SimulatedView;
 use crate::entity::Entity;
 use crate::scene::Scene;
 use crate::view::{
@@ -69,11 +69,7 @@ impl Client {
 
     /// Whose view this is: Quake's, QuakeWorld's (VIEW-5) or Hexen II's (H2-25).
     pub(super) const fn dialect(&self) -> Dialect {
-        match self.state {
-            GameState::QuakeWorld(_) => Dialect::QuakeWorld,
-            GameState::Hexen2(_) => Dialect::Hexen2,
-            GameState::Quake => Dialect::Quake,
-        }
+        self.state.dialect()
     }
 
     /// `R_SetupFrame`'s "`V_SetContentsColor (r_viewleaf->contents);`" and "`V_CalcBlend ();`"
@@ -93,27 +89,16 @@ impl Client {
     /// Whether a view is rendered this frame (VIEW-3.9): the view entity has arrived, and a
     /// QuakeWorld client is active, "`if (cls.state != ca_active) return;`".
     fn renders_view(&self) -> bool {
-        self.entities.get(self.level.viewentity).is_some()
-            && match &self.state {
-                GameState::QuakeWorld(state) => Some(&**state),
-                GameState::Quake | GameState::Hexen2(_) => None,
-            }
-            .is_none_or(|qw| qw.stage() == Stage::Active)
+        self.entities.get(self.level.viewentity).is_some() && self.state.renders_view()
     }
 
     /// Whose view the frame is: QuakeWorld's from its simulated player, Hexen II's from
     /// `cl.v`, else Quake's.
     fn view_game(&self, quake_world: Option<SimulatedView>) -> ViewGame {
-        match (
-            quake_world,
-            match &self.state {
-                GameState::Hexen2(state) => Some(&**state),
-                GameState::Quake | GameState::QuakeWorld(_) => None,
-            },
-        ) {
+        match (quake_world, self.state.edict_field("movetype")) {
             (Some(sim), _) => ViewGame::QuakeWorld(sim.view),
-            (None, Some(h2)) => ViewGame::Hexen2(Hexen2View {
-                motion: Motion::of(h2.inventory("movetype").unwrap_or(0.0)),
+            (None, Some(movetype)) => ViewGame::Hexen2(Hexen2View {
+                motion: Motion::of(movetype),
             }),
             (None, None) => ViewGame::Quake,
         }
@@ -122,11 +107,8 @@ impl Client {
     /// Whether the player is dead: Quake's "`cl.stats[STAT_HEALTH] <= 0`" (VIEW-3.2,
     /// REND-4.11), Hexen II's "`cl.v.health <= 0`", the float `svc_update_inv` sent (H2-25.1).
     pub(super) fn body(&self) -> Body {
-        let dead = match match &self.state {
-            GameState::Hexen2(state) => Some(&**state),
-            GameState::Quake | GameState::QuakeWorld(_) => None,
-        } {
-            Some(h2) => h2.inventory("health").unwrap_or(0.0) <= 0.0,
+        let dead = match self.state.edict_field("health") {
+            Some(health) => health <= 0.0,
             None => self.player.stats[stat::HEALTH] <= 0,
         };
         if dead { Body::Dead } else { Body::Alive }
@@ -141,13 +123,7 @@ impl Client {
             return Refdef::default();
         };
         let intermission = self.level.intermission != 0;
-        if !intermission
-            && self.level.paused
-            && match &self.state {
-                GameState::QuakeWorld(_) => false,
-                GameState::Quake | GameState::Hexen2(_) => true,
-            }
-        {
+        if !intermission && self.level.paused && self.state.holds_paused_view() {
             return self.drawn.view;
         }
         let refdef = self.calc_view(&entity);
@@ -200,13 +176,10 @@ impl Client {
             },
         };
         // H2-25.4: "`if (!cl.v.cameramode) { V_DriftPitch (); V_DriftRoll (); }`".
-        let camera = match &self.state {
-            GameState::Hexen2(state) => Some(&**state),
-            GameState::Quake | GameState::QuakeWorld(_) => None,
-        }
-        .map_or(Camera::Own, |h2| {
-            Camera::of(h2.inventory("cameramode").unwrap_or(0.0))
-        });
+        let camera = self
+            .state
+            .edict_field("cameramode")
+            .map_or(Camera::Own, Camera::of);
         if !intermission && camera == Camera::Own {
             self.view
                 .drift_pitch(&drift, &mut self.player.viewangles, &self.settings.view);
@@ -220,14 +193,11 @@ impl Client {
         if let (Some(view), Camera::Own, None) = (hexen2_view, camera, &self.playback)
             && !intermission
             && view.motion != Motion::Noclip
-            && let Some(h2) = match &self.state {
-                GameState::Hexen2(state) => Some(&**state),
-                GameState::Quake | GameState::QuakeWorld(_) => None,
-            }
+            && let Some(idealroll) = self.state.idealroll()
         {
             self.view.drift_roll(
                 self.clock.frametime,
-                h2.idealroll(),
+                idealroll,
                 &mut self.player.viewangles,
                 &self.settings.view,
             );
@@ -266,13 +236,8 @@ impl Client {
     /// from `cl.v.artifact_active` (H2-25.10), its `cls.state == ca_active` always so for a
     /// client that is connected, as `ca_active` is `ca_connected` there.
     pub(super) fn update_palette(&mut self) {
-        match match &self.state {
-            GameState::Hexen2(state) => Some(&**state),
-            GameState::Quake | GameState::QuakeWorld(_) => None,
-        } {
-            Some(h2) => self
-                .view
-                .powerup_shift_hexen2(h2.inventory("artifact_active").unwrap_or(0.0)),
+        match self.state.edict_field("artifact_active") {
+            Some(artifacts) => self.view.powerup_shift_hexen2(artifacts),
             None => self.view.powerup_shift(self.player.items),
         }
         self.view.fade(self.clock.frametime);

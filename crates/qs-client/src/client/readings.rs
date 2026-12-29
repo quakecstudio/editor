@@ -34,10 +34,6 @@ impl Client {
     /// world left out, and QuakeWorld's players and packet entities of the packet last read.
     #[must_use]
     pub fn sent_entities(&self) -> Vec<SentEntity> {
-        let kept = |i: usize| match &self.state {
-            GameState::Hexen2(hexen2) => hexen2.kept(i),
-            GameState::Quake | GameState::QuakeWorld(_) => false,
-        };
         match &self.state {
             GameState::QuakeWorld(quake_world) => quake_world.sent_entities(),
             GameState::Quake | GameState::Hexen2(_) => (0..)
@@ -46,7 +42,7 @@ impl Client {
                 .filter(|(number, entity)| {
                     entity.model != 0
                         && (entity.msgtime.to_bits() == self.clock.messages[0].to_bits()
-                            || kept(*number))
+                            || self.state.keeps(*number))
                 })
                 .map(|(number, entity)| SentEntity {
                     number,

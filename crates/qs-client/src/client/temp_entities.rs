@@ -13,7 +13,6 @@ use qs_units::Vec3;
 
 use crate::client::error::ParseError;
 use crate::client::event::{Event, SoundRef, SoundStart};
-use crate::client::game_state::GameState;
 use crate::client::{Client, ModelIndex};
 use crate::message::Reader;
 use crate::models::Random;
@@ -269,16 +268,11 @@ impl Client {
         let time = self.clock.time;
         let mut count = 0;
         // QW-14.17: QuakeWorld's own beams start at `cl.simorg`.
-        let viewentity_origin = match match &self.state {
-            GameState::QuakeWorld(state) => Some(&**state),
-            GameState::Quake | GameState::Hexen2(_) => None,
-        } {
-            Some(qw) => qw.simorg(),
-            None => self
-                .entities
+        let viewentity_origin = self.state.simulated_origin().unwrap_or_else(|| {
+            self.entities
                 .get(self.level.viewentity)
-                .map_or_default(|e| e.origin),
-        };
+                .map_or_default(|e| e.origin)
+        });
         let viewentity = i32::try_from(self.level.viewentity).unwrap_or(-1);
         let beam_models: Vec<usize> = (1..=CLIENT_BEAM_MODELS.len())
             .map(|m| self.beam_model_index(m))

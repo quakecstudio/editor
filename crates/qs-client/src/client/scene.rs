@@ -10,12 +10,8 @@
 use qs_sound::Listener;
 
 use crate::client::game_state::GameState;
-use crate::client::hexen2::{Hexen2, Looks};
 use crate::client::{Client, ModelIndex};
-use crate::scene::{
-    DrawLooks, DynamicLight, EntitySlot, ParticleTexture, Scene, SceneEntity, SceneParticle,
-    StyleRates, Wearing,
-};
+use crate::scene::{DynamicLight, EntitySlot, Scene, SceneEntity, SceneParticle};
 use crate::view::Body;
 
 /// `IT_INVISIBILITY`, which hides the view model (REND-4.11).
@@ -35,26 +31,15 @@ impl Client {
             (refdef.weapon.model != ModelIndex::NONE).then_some(refdef.weapon.origin);
         // `R_DrawViewModel`: no weapon while invisible or dead (REND-4.11), nor for a
         // QuakeWorld spectator but from a player's eyes, `!Cam_DrawViewModel()` (QW-19.8).
-        let watching = match &self.state {
-            GameState::QuakeWorld(state) => Some(&**state),
-            GameState::Quake | GameState::Hexen2(_) => None,
-        }
-        .is_some_and(|qw| !qw.cam_draw_view_model());
+        let watching = self.state.watches_without_weapon();
         // H2-25.2: Hexen II's "`//rjr (cl.items & IT_INVISIBILITY) ||`" draws it while invisible.
-        let unseen = match &self.state {
-            GameState::Hexen2(_) => false,
-            GameState::Quake | GameState::QuakeWorld(_) => true,
-        } && self.player.items & IT_INVISIBILITY != 0;
+        let unseen =
+            self.state.hides_invisible_weapon() && self.player.items & IT_INVISIBILITY != 0;
         if watching || unseen || self.body() != Body::Alive {
             refdef.weapon.model = ModelIndex::NONE;
         }
-        if let Some(h2) = match &mut self.state {
-            GameState::Hexen2(state) => Some(&mut **state),
-            GameState::Quake | GameState::QuakeWorld(_) => None,
-        } {
-            // H2-21.4: `r_origin`, which the next frame's snow reads.
-            h2.set_view_origin(refdef.origin);
-        }
+        // H2-21.4: `r_origin`, which the next frame's snow reads.
+        self.state.set_view_origin(refdef.origin);
         let weapon_poses = if refdef.weapon.model == ModelIndex::NONE {
             None
         } else {
@@ -67,10 +52,7 @@ impl Client {
                 .and_then(|e| e.lerpflags.finish);
             self.alias_poses_for_weapon()
         };
-        let h2 = match &self.state {
-            GameState::Hexen2(state) => Some(&**state),
-            GameState::Quake | GameState::QuakeWorld(_) => None,
-        };
+
         let statics = self
             .statics
             .iter()
@@ -87,7 +69,7 @@ impl Client {
                 poses: None,
                 alpha: e.alpha,
                 scale: e.scale,
-                looks: h2.and_then(|h| h.static_looks(j)).map(Looks::draw),
+                looks: self.state.static_looks(j),
             })
             .collect();
         let blend = self.blend();
@@ -98,25 +80,15 @@ impl Client {
             statics,
             // VIEW-6.8: QuakeWorld's `V_RenderView` has no second view, nor Hexen II's
             // (H2-25.8).
-            stereo: match self.state {
-                GameState::Quake => self.view.stereo(&refdef, self.settings.view.lcd),
-                GameState::QuakeWorld(_) | GameState::Hexen2(_) => None,
-            },
+            stereo: self
+                .state
+                .has_second_view()
+                .then(|| self.view.stereo(&refdef, self.settings.view.lcd))
+                .flatten(),
             view: refdef,
             weapon_poses,
             weapon_alpha: self.drawn.weapon.alpha,
-            weapon_looks: match &self.state {
-                GameState::Hexen2(state) => Some(&**state),
-                GameState::Quake | GameState::QuakeWorld(_) => None,
-            }
-            .map(|h2| {
-                let (_, colorshade) = h2.view_looks();
-                DrawLooks {
-                    drawflags: i32::from(h2.weapon_drawflags(self.level.viewentity)),
-                    colorshade,
-                    ..DrawLooks::default()
-                }
-            }),
+            weapon_looks: self.state.weapon_looks(self.level.viewentity),
             blend,
             lights: self
                 .lights
@@ -131,39 +103,29 @@ impl Client {
                     kind: l.kind,
                 })
                 .collect(),
-            particles: match &self.state {
-                GameState::Hexen2(state) => Some(&**state),
-                GameState::Quake | GameState::QuakeWorld(_) => None,
-            }
-            .map_or_else(
-                || {
-                    self.particles
-                        .active()
-                        .iter()
-                        .map(|p| SceneParticle {
-                            origin: p.origin,
-                            color: u8::try_from(p.color & PALETTE_MASK).unwrap_or(0),
-                            ..SceneParticle::default()
-                        })
-                        .collect()
-                },
-                Hexen2::scene_particles,
-            ),
-            particle_texture: match self.state {
-                GameState::Hexen2(_) => ParticleTexture::Hexen2,
-                GameState::Quake | GameState::QuakeWorld(_) => ParticleTexture::Quake,
-            },
+            particles: self.scene_particles(),
+            particle_texture: self.state.particle_texture(),
             lightstyles: self.level.lightstyles.clone(),
-            style_rates: match self.state {
-                GameState::Hexen2(_) => StyleRates::Hexen2,
-                GameState::Quake | GameState::QuakeWorld(_) => StyleRates::Quake,
-            },
+            style_rates: self.state.style_rates(),
             colors: self.level.scores.iter().map(|score| score.colors).collect(),
-            wearing: match &self.state {
-                GameState::QuakeWorld(qw) => qw.wearing(),
-                GameState::Hexen2(h2) => h2.wearing(),
-                GameState::Quake => Wearing::Colors,
-            },
+            wearing: self.state.wearing(),
+        }
+    }
+
+    /// The particles alive: Hexen II keeps its own.
+    fn scene_particles(&self) -> Vec<SceneParticle> {
+        match &self.state {
+            GameState::Hexen2(h2) => h2.scene_particles(),
+            GameState::Quake | GameState::QuakeWorld(_) => self
+                .particles
+                .active()
+                .iter()
+                .map(|p| SceneParticle {
+                    origin: p.origin,
+                    color: u8::try_from(p.color & PALETTE_MASK).unwrap_or(0),
+                    ..SceneParticle::default()
+                })
+                .collect(),
         }
     }
 }

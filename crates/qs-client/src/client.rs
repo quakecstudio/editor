@@ -1,29 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
-// Copyright (C) 1996-2001 Id Software, Inc.
-// Copyright (C) 2002-2009 John Fitzgibbons and others
-// Copyright (C) 2007-2008 Kristian Duske
-// Copyright (C) 2010-2014 QuakeSpasm developers
-// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_main.c, CL_ClearState, CL_AllocDlight, CL_DecayLights, CL_LerpPoint, CL_RelinkEntities, CL_ReadFromServer
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_parse.c, CL_EntityNum, CL_ParseStartSoundPacket, CL_ParseServerInfo, CL_ParseUpdate, CL_ParseBaseline, CL_ParseClientdata, CL_NewTranslation, CL_ParseStatic, CL_ParseStaticSound, CL_ParseServerMessage
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_tent.c, CL_InitTEnts, CL_ParseBeam, CL_ParseTEnt, CL_NewTempEntity, CL_UpdateTEnts
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/screen.c, SCR_UpdateScreen
-// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/view.c, V_UpdatePalette, V_CalcRefdef, V_RenderView, V_Init
-// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/gl_rmain.c, R_DrawViewModel
-// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_screen.c, SCR_UpdateScreen
-// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_parse.c, CL_ParseUpdate, CL_ParseLocalSound, CL_ParseServerMessage
-// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_alias.c, R_SetupAliasFrame, R_SetupEntityTransform
-// Ported from andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd: Quake/common.c, COM_AddGameDirectory
-// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_main.c, CL_ReadFromServer, CL_AllocDlight, CL_RelinkEntities
-// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_refrag.c, R_AddEfrags
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_main.c, CL_ClearState, CL_ReadFromServer
 
-//! The client's state and frame (`docs/spec/engine/client.md`, CLIENT-1 to CLIENT-7): the
-//! server's messages read into the entity slots, the client data and the sounds; the
-//! entities relinked and interpolated each frame; the dynamic lights, temporary entities
-//! and beams; and the scene handed to the renderer.
+//! The client: what one player's side of the game knows, and what one frame does with it
+//! (`docs/spec/engine/client.md`).
+//!
+//! [`Client::frame`] is the way in. It reads the server's messages, moves the entities to where
+//! they stand now, and moves the lights, beams and particles. [`Client::scene`] and
+//! [`Client::hud`] then give the renderer what to draw.
+//!
+//! Each file under `client/` holds one part of that. The parts Quake and its two sister games
+//! share are here, and a question whose answer depends on the game is a method of [`GameState`].
 //!
 //! Implements CLIENT-1 to CLIENT-7, with PART and VIEW through their modules.
 
@@ -92,16 +81,16 @@ pub use demo::{
     DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack,
 };
 
-use crate::client::clock::Clock;
-use crate::client::counts::Counts;
-use crate::client::drawn::Drawn;
-use crate::client::heard::Heard;
-use crate::client::level::Level;
-use crate::client::lights::Lights;
-use crate::client::player::Player;
-use crate::client::screen::Screen;
-use crate::client::settings::Settings;
-use crate::client::temp_entities::Beam;
+use self::clock::Clock;
+use self::counts::Counts;
+use self::drawn::Drawn;
+use self::heard::Heard;
+use self::level::Level;
+use self::lights::Lights;
+use self::player::Player;
+use self::screen::Screen;
+use self::settings::Settings;
+use self::temp_entities::Beam;
 use qs_bsp::BSP_CONTENTS_SOLID;
 use qs_sim::protocol::Protocol;
 use qs_units::Vec3;
@@ -272,12 +261,22 @@ impl Client {
         models: &mut dyn Models,
         rand: &mut dyn Random,
     ) -> Result<Vec<Event>, ParseError> {
-        if match &self.state {
-            GameState::QuakeWorld(_) => true,
-            GameState::Quake | GameState::Hexen2(_) => false,
-        } {
-            return self.frame_quakeworld(frametime, packets, models, rand);
+        match &self.state {
+            GameState::QuakeWorld(_) => self.frame_quakeworld(frametime, packets, models, rand),
+            GameState::Quake | GameState::Hexen2(_) => {
+                self.frame_quake(frametime, packets, models, rand)
+            }
         }
+    }
+
+    /// Quake's frame, which is Hexen II's too.
+    fn frame_quake(
+        &mut self,
+        frametime: f32,
+        packets: &[Vec<u8>],
+        models: &mut dyn Models,
+        rand: &mut dyn Random,
+    ) -> Result<Vec<Event>, ParseError> {
         self.screen_error()?;
         self.advance(frametime);
         let mut events = Vec::new();
@@ -293,15 +292,7 @@ impl Client {
     /// H2-24.5: a `Host_Error` the last screen raised, which stops the next frame, recorded or
     /// not.
     fn screen_error(&mut self) -> Result<(), ParseError> {
-        match match &mut self.state {
-            GameState::Hexen2(state) => Some(&mut **state),
-            GameState::Quake | GameState::QuakeWorld(_) => None,
-        }
-        .and_then(Hexen2::take_screen_error)
-        {
-            Some(error) => Err(error),
-            None => Ok(()),
-        }
+        self.state.take_screen_error().map_or(Ok(()), Err)
     }
 
     /// The start of a frame: the clock advances by `frametime`.
@@ -328,40 +319,53 @@ impl Client {
         let mut tempents = self.update_temp_entities(rand);
         // H2-21.7: `CL_UpdateTEnts`, Hexen II's streams.
         tempents = tempents.saturating_add(self.update_streams_hexen2(rand));
-        if match &self.state {
-            GameState::QuakeWorld(_) => false,
-            GameState::Quake | GameState::Hexen2(_) => true,
-        } {
+        if self.state.counts_devstats() {
             self.count_frame(tempents);
         }
         self.finish_quakeworld();
         self.lights.decay(&self.clock);
-        let frametime = self.clock.time - self.clock.old_time;
-        if let Some(h2) = match &mut self.state {
-            GameState::Hexen2(state) => Some(&mut **state),
-            GameState::Quake | GameState::QuakeWorld(_) => None,
-        } {
-            // H2-19.6: `Mod_PointInLeaf (p->org, cl.worldmodel)->contents`; a point the walk
-            // cannot place is not empty.
-            let world = self.level.world.as_ref();
-            let contents = |p: Vec3| {
-                world
-                    .and_then(|w| w.point_contents(p).ok())
-                    .unwrap_or(BSP_CONTENTS_SOLID)
-            };
-            h2.particles.update(
-                rand,
-                (self.clock.time, frametime, self.settings.gravity),
-                &contents,
-            );
-            // H2-21.4: `CL_UpdateEffects` after `R_UpdateParticles`.
-            self.update_effects_hexen2(rand)?;
-        } else {
-            self.particles
-                .update(self.clock.time, frametime, self.settings.gravity);
-        }
+        self.update_particles(rand)?;
         self.update_palette();
-        for event in events.iter() {
+        self.note(events);
+        // `SCR_CheckDrawCenterString`: "`scr_centertime_off -= host_frametime;`" (HUD-3.2).
+        self.screen.center.advance(self.clock.frametime);
+        // VIEW-7.13: `Con_DWarning`, "`if (!developer.value) return;`".
+        let warnings = core::mem::take(&mut self.counts.warnings);
+        if self.settings.screen.developer != 0.0 {
+            events.extend(warnings.into_iter().map(Event::Print));
+        }
+        Ok(())
+    }
+
+    /// The particles moved (PART-3.1), and Hexen II's client effects after its own.
+    fn update_particles(&mut self, rand: &mut dyn Random) -> Result<(), ParseError> {
+        let frametime = self.clock.time - self.clock.old_time;
+        let step = (self.clock.time, frametime, self.settings.gravity);
+        match &mut self.state {
+            GameState::Hexen2(h2) => {
+                // H2-19.6: `Mod_PointInLeaf (p->org, cl.worldmodel)->contents`; a point the walk
+                // cannot place is not empty.
+                let world = self.level.world.as_ref();
+                let contents = |p: Vec3| {
+                    world
+                        .and_then(|w| w.point_contents(p).ok())
+                        .unwrap_or(BSP_CONTENTS_SOLID)
+                };
+                h2.particles.update(rand, step, &contents);
+                // H2-21.4: `CL_UpdateEffects` after `R_UpdateParticles`.
+                self.update_effects_hexen2(rand)
+            }
+            GameState::Quake | GameState::QuakeWorld(_) => {
+                let (time, frametime, gravity) = step;
+                self.particles.update(time, frametime, gravity);
+                Ok(())
+            }
+        }
+    }
+
+    /// Keeps what `events` showed the player and played to them.
+    fn note(&mut self, events: &[Event]) {
+        for event in events {
             match event {
                 Event::CenterPrint(text) => {
                     self.screen
@@ -375,14 +379,6 @@ impl Client {
                 _ => {}
             }
         }
-        // `SCR_CheckDrawCenterString`: "`scr_centertime_off -= host_frametime;`" (HUD-3.2).
-        self.screen.center.advance(self.clock.frametime);
-        // VIEW-7.13: `Con_DWarning`, "`if (!developer.value) return;`".
-        let warnings = core::mem::take(&mut self.counts.warnings);
-        if self.settings.screen.developer != 0.0 {
-            events.extend(warnings.into_iter().map(Event::Print));
-        }
-        Ok(())
     }
 
     /// `CL_ParseServerMessage`: one packet's commands, by Hexen II's reader for its client
@@ -395,13 +391,11 @@ impl Client {
         rand: &mut dyn Random,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
-        if match &self.state {
-            GameState::Hexen2(_) => true,
-            GameState::Quake | GameState::QuakeWorld(_) => false,
-        } {
-            self.read_message_hexen2(bytes, models, rand, events)
-        } else {
-            self.read_message_quake(bytes, models, rand, events)
+        match &self.state {
+            GameState::Hexen2(_) => self.read_message_hexen2(bytes, models, rand, events),
+            GameState::Quake | GameState::QuakeWorld(_) => {
+                self.read_message_quake(bytes, models, rand, events)
+            }
         }
     }
 }

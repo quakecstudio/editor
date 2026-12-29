@@ -19,7 +19,7 @@ use qs_units::{Axis, Vec3};
 
 use crate::client::demo::DemoPace;
 use crate::client::game_state::GameState;
-use crate::client::hexen2::{H2_EF_NODRAW, H2_ROTATE_PHASE, H2_ROTATE_SPEED};
+use crate::client::hexen2::{H2_ROTATE_PHASE, H2_ROTATE_SPEED};
 use crate::client::{Client, ModelIndex};
 use crate::entity::Entity;
 use crate::models::{ModelKind, Random, flags};
@@ -89,10 +89,7 @@ impl Client {
         // interpolation right now", and its clock (QW-14.14) is the host's, `cl.time = realtime - cls.latency -
         // cl_pushlatency.value*0.001; if (cl.time > realtime) cl.time = realtime;` with
         // `pushlatency` -999, never held to the messages' times.
-        if match &self.state {
-            GameState::QuakeWorld(_) => true,
-            GameState::Quake | GameState::Hexen2(_) => false,
-        } {
+        if !self.state.interpolates() {
             return 1.0;
         }
         let mut f = self.clock.messages[0] - self.clock.messages[1];
@@ -156,11 +153,7 @@ impl Client {
         for i in 1..self.entities.len() {
             // H2-20.1: a Hexen II entity the frames have, `BE_ON`, stays when the latest
             // message leaves it out.
-            let kept = match &self.state {
-                GameState::Hexen2(state) => Some(&**state),
-                GameState::Quake | GameState::QuakeWorld(_) => None,
-            }
-            .is_some_and(|h2| h2.kept(i));
+            let kept = self.state.keeps(i);
             let Some(ent) = self.entities.get_mut(i) else {
                 break;
             };
@@ -239,23 +232,17 @@ impl Client {
             ent.forcelink = false;
             let effects = ent.effects;
             let moved = (oldorg, ent.origin);
-            if match &self.state {
-                GameState::Hexen2(_) => true,
-                GameState::Quake | GameState::QuakeWorld(_) => false,
-            } {
-                self.relink_effects_hexen2(rand, i, moved, model_flags);
-            } else {
-                self.relink_effects(rand, i, moved, model_flags);
+            match &self.state {
+                GameState::Hexen2(_) => self.relink_effects_hexen2(rand, i, moved, model_flags),
+                GameState::Quake | GameState::QuakeWorld(_) => {
+                    self.relink_effects(rand, i, moved, model_flags)
+                }
             }
             if i == viewentity {
                 continue;
             }
             // H2-20.5: "`if (ent->effects & EF_NODRAW) continue;`".
-            if match &self.state {
-                GameState::Hexen2(_) => true,
-                GameState::Quake | GameState::QuakeWorld(_) => false,
-            } && effects & H2_EF_NODRAW != 0
-            {
+            if self.state.hides(effects) {
                 continue;
             }
             if self.drawn.entities.len() < self.limits.visedicts {
@@ -339,10 +326,7 @@ impl Client {
             (flags::TRACER3, Trail::Voor),
         ]
         .into_iter()
-        .filter(|_| match &self.state {
-            GameState::QuakeWorld(_) => false,
-            GameState::Quake | GameState::Hexen2(_) => true,
-        })
+        .filter(|_| self.state.trails_when_relinked())
         .find(|&(flag, _)| model_flags & flag != 0);
         if let Some((_, trail)) = trail {
             self.particles
@@ -387,12 +371,7 @@ impl Client {
             poses,
             alpha: ent.alpha,
             scale: ent.scale,
-            looks: match &self.state {
-                GameState::Hexen2(state) => Some(&**state),
-                GameState::Quake | GameState::QuakeWorld(_) => None,
-            }
-            .and_then(|h| h.entity(i))
-            .map(|h| h.looks.draw()),
+            looks: self.state.entity_looks(i),
         }
     }
 

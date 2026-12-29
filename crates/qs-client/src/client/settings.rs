@@ -4,13 +4,12 @@
 //! What the host sets the client to, which a new level keeps.
 
 use crate::client::Client;
-use crate::client::game_state::GameState;
 use crate::client::hud::Scores;
 use crate::entity::LerpSettings;
 use crate::hud::{CenterWrap, Layout};
 use crate::particles::PART_GRAVITY;
 use crate::screen::ScreenSettings;
-use crate::view::{RefdefBounds, ViewSettings};
+use crate::view::ViewSettings;
 
 /// The client's settings.
 #[derive(Clone, Copy, Debug)]
@@ -60,21 +59,8 @@ impl Client {
     /// set as `Cvar_Set` does.
     #[must_use]
     pub fn set_view_settings(&mut self, mut settings: ViewSettings) -> Vec<(&'static str, f32)> {
-        let mut moved = settings.bound(
-            if match &self.state {
-                GameState::Hexen2(_) => true,
-                GameState::Quake | GameState::QuakeWorld(_) => false,
-            } {
-                RefdefBounds::Hexen2
-            } else {
-                RefdefBounds::Quake
-            },
-        );
-        if match &self.state {
-            GameState::QuakeWorld(_) => false,
-            GameState::Quake | GameState::Hexen2(_) => true,
-        } && self.level.maxclients > 1
-        {
+        let mut moved = settings.bound(self.state.refdef_bounds());
+        if self.state.holds_eye_offsets() && self.level.maxclients > 1 {
             for (name, offset) in OFFSET_SETTINGS.into_iter().zip(&mut settings.offsets) {
                 if *offset != 0.0 {
                     *offset = 0.0;

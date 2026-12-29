@@ -8,7 +8,6 @@ use qc_vm::convert::double_to_float;
 use qs_sim::keys::K_ESCAPE;
 
 use crate::client::game_state::GameState;
-use crate::client::hexen2::Hexen2;
 
 /// Which intermission `cl.intermission` shows (AGPLAY-2.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,10 +79,7 @@ impl Client {
     #[must_use]
     pub fn key_starts_mission(&self, key: u8) -> bool {
         key != K_ESCAPE
-            && match &self.state {
-                GameState::Hexen2(_) => true,
-                GameState::Quake | GameState::QuakeWorld(_) => false,
-            }
+            && self.state.has_menu_intermission()
             && self.level.intermission == hexen2::MENU_INTERMISSION
     }
 
@@ -91,12 +87,6 @@ impl Client {
     /// "`if (!(cl.intermission_flags & INTERMISSION_NO_MENUS))`" (H2-27.6).
     #[must_use]
     pub fn menus_hidden(&self) -> bool {
-        self.level.intermission != 0
-            && match &self.state {
-                GameState::Hexen2(state) => Some(&**state),
-                GameState::Quake | GameState::QuakeWorld(_) => None,
-            }
-            .and_then(Hexen2::intermission)
-            .is_some_and(|screen| screen.flags & hexen2::NO_MENUS != 0)
+        self.level.intermission != 0 && self.state.intermission_hides_menus()
     }
 }
