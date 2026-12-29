@@ -1,121 +1,86 @@
 # qc-codegen
 
-The QuakeC compiler's code generator: a module the semantic model resolved, lowered to a
-version 6 `progs.dat`, the progs id's `qcc` writes for the same program, byte for byte, but
-where [`docs/spec/language.md`](../../docs/spec/language.md) QC-27 says otherwise (GOAL-2,
-COMP-1).
+The part of the QuakeC compiler that writes the program. [`qc-sema`](../qc-sema/README.md) reads a module and finds
+its errors. This crate takes a module with none, and writes the `progs.dat` that the engine runs.
 
-The semantic model gives each function body a typed tree (`qc_sema::TypedBody`), and this
-crate lowers it into its intermediate layer (`ir`, `lower/`,
-[`docs/design/back-end.md`](../../docs/design/back-end.md)): the statements `qcc` or FTEQCC
-emits for it, in order, emulations included, with operands that name values. It reads each
-compiled file's declarations, the expansion `qc_sema::Db::analyze_module` read (QC-9.16), in
-the order `qcc`'s parser meets them, as the semantic model gives them (`qc_sema::order`,
-`Db::declarations`), and takes the definition each name is from the model (QC-12); it reads no
-syntax (ADR-0032). It builds what `qcc` builds, in
-the same order: the definition list and the global area, each definition placed when first met
-(QC-21), literals shared by value (QC-20), each body written from the layer by the passes its
-dialect's profile chooses (`back_end.rs`: allocation by creation order, QC-21.5, or FTEQCC's
-overlapping temporaries, FTE-21.8, and the layout of locals and temporaries, QC-21.4 or
-FTE-21.9), the functions in the order their definitions
-end (QC-25.2) and the string table (QC-25.4); then `progdefs.h`, whose CRC the header carries,
-and the progs tables (QC-25). The type rules of expressions and their errors are the semantic
-model's (QC-16 to QC-19, QCD-4). The precache lists `qcc -copy` reads are kept beside the
-progs (QC-26).
+It writes what the original compilers write. For code written for id's `qcc`, the file is the same byte for byte,
+except where QC-27 of [`language.md`](../../docs/spec/language.md) gives a reason. For code written for FTEQCC or
+GMQCC, the functions do the same thing in the engine.
 
-- **Layer:** L4 bridges. It depends on `qc-sema` (L3), `qc-preproc` (L2) for the compiler
-  flags, and `qc-progs`, `qc-lno`, `qc-types`, `qc-diag`, `qs-bytes` and `qs-vfs` (L0).
-- **Spec sections:** QC-13 to QC-22, QC-25, QC-26 and the code-generation divergences of QC-27
-  (QC-27.11 to QC-27.13, QC-27.17 to QC-27.19) of
-  [`language.md`](../../docs/spec/language.md); QCD-4.2 to QCD-4.7 of
-  [`language-diagnostics.md`](../../docs/spec/language-diagnostics.md); under the FTEQCC
-  profile the rerelease subset of
-  [`dialect-fteqcc-rerelease.md`](../../docs/spec/dialect-fteqcc-rerelease.md) (FTE-2, FTE-3,
-  FTE-5, FTE-8, FTE-9, FTE-13 to FTE-15, FTE-17, FTE-19 and FTE-22) on the vanilla opcodes;
-  a `#merge`'s tables and the zip of `#datafile`s FTEQCC writes after the progs, FTEF-14.93 to
-  FTEF-14.95 of [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md) (`program/merge.rs`,
-  `embed.rs`); reacc's definitions and function records, FTEF-35.4, FTEF-35.5 and FTEF-35.7
-  (`compile/reacc.rs`); and the CRC `#forcecrc` and `CodeSys` force, FTEF-12.5 and FTEF-35.3.
-  Under the GMQCC profile, the code GMQCC writes where it differs from FTEQCC's, of
-  [`dialect-gmqcc.md`](../../docs/spec/dialect-gmqcc.md): GMQ-13, GMQ-15, GMQ-16, GMQ-19,
-  GMQ-22, GMQ-23 and GMQ-25 to GMQ-28, the values of GMQ-31's enums, and GMQ-33's
-  intrinsics, folded or made as functions from the files the semantic model writes.
-- **Ported from:** id-Software/Quake-Tools@`c0d1b91c74eb654365ac7755bc837e497caaca73`,
-  `qcc/pr_comp.c` (`PR_CompileFile`, `PR_ParseDefs`, `PR_ParseImmediateStatements`,
-  `PR_ParseState`, `PR_ParseStatement`, `PR_Expression`, `PR_Term`, `PR_ParseValue`,
-  `PR_ParseFunctionCall`, `PR_ParseImmediate`, `PR_GetDef`'s allocation, `PR_Statement`,
-  `pr_opcodes`, `PrecacheSound`, `PrecacheModel`, `PrecacheFile`) and `qcc/qcc.c` (`InitData`,
-  `PR_BeginCompilation`, `CopyString`, `PR_WriteProgdefs`, `WriteData`), function by function
-  as [`docs/spec/inventory-l4.md`](../../docs/spec/inventory-l4.md) lists; and
-  fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`, `engine/qclib/qcc_pr_comp.c`
-  (`QCC_LoadFromArray`, `QCC_PR_ParseRefArrayPointer`, `QCC_PR_EmitArrayGetFunction`,
-  `QCC_PR_ArrayRecurseDivideRegular`), behaviour only, under ADR-0017; and
-  graphitemaster/gmqcc@`888ad563c7ff825ef049105adc9142e46a7cfb83`, behaviour only, under
-  ADR-0017, its MIT notice kept in [`LICENSE-gmqcc.txt`](LICENSE-gmqcc.txt).
-- **Shipped:** yes.
+- **Layer:** L4 bridges.
+- **Spec sections:** QC-13 to QC-22 and QC-25 to QC-27 of [`language.md`](../../docs/spec/language.md), and the
+  FTEQCC and GMQCC forms of them in the [`dialect-*.md`](../../docs/spec/README.md) files.
+  [`inventory-l4.md`](../../docs/spec/inventory-l4.md) lists each C function and the file here that does its work.
+- **Design:** [`back-end.md`](../../docs/design/back-end.md) says why the work is split this way.
 
-## Input
+## Four words to know
 
-A module of a `qc_sema::Db` with no errors: its `ModuleIndex`, each function's `TypedBody`,
-each compiled file's declarations in compilation order (`qc_sema::order::FileOrder`), and the
-dialect it compiles under, which chooses the lowering (`lower/vanilla.rs`, or `lower/fteqcc.rs`
-for FTEQCC and GMQCC) and the passes (`back_end.rs`).
+- A **statement** is one instruction of the engine: what to do (its opcode), and up to three places to read and write.
+- A **global** is one of the program's numbered places in memory. QuakeC has no stack, so locals are globals too.
+- A **`Body`** is one function's statements before their places are chosen. A statement in it names a value, such as
+  "what statement 3 made", not a number. This is the intermediate layer, in `ir.rs`.
+- The **`Program`** is the file as it is built: the definitions, globals, strings, functions and statements so far.
 
-## Output
+## From a module to a progs.dat
 
-- The progs (`qc_progs::ProgsFile`), its `.lno` line map, `progdefs.h` and its CRC, and the
-  precache lists, in `Compiled`.
-- The one diagnostic only code generation raises: E0512, a progs that does not fit its format
-  (too many globals, fields, functions or statements, QCD-6.12). Every other diagnostic is the
-  semantic model's.
-- `ir`, the intermediate layer each body is lowered to, which `qc-entities` reads.
+1. `compile_module` in `lib.rs` asks `qc-sema` about the module, and stops if it has errors.
+2. `Module::compile` in `module.rs` does the rest in order. It goes through each file's declarations in the order that
+   they are written, because that order decides the numbers in the file.
+3. `Compiler::item` in `compile.rs` adds a variable to the `Program`, or compiles a function.
+4. For a function, `lower/` turns the body that `qc-sema` checked into a `Body`. `lower/vanilla.rs` chooses the
+   statements that `qcc` would, and `lower/fteqcc.rs` the ones that FTEQCC would.
+5. `compile/allocate.rs` gives each value in the `Body` a place. Vanilla code takes a new place for each one. FTEQCC
+   uses a place again when nothing needs its value any more.
+6. `compile/body.rs` writes the statements into the `Program`, with a number for each name.
+7. `Compiler::finish` writes the functions that the compiler makes itself, and fills in the numbers that were not
+   known until every file was read.
+8. `write.rs` makes the tables of the `progs.dat` and the text of `progdefs.h`. `Compiled` holds them, with the
+   warnings and the map from statements to lines that the debugger reads.
 
-## Public shape
+## Where things are
 
-- `compile_module(db, input, name_of)`: compiles a module of a `qc_sema::Db` under its
-  dialect, vanilla, FTEQCC or GMQCC, each file named in the progs as `name_of` says (the name `progs.src` lists it by,
-  QC-27.17); a preprocessor, parser, semantic or compiler error stops it, with every
-  diagnostic at a span of its source file.
-- `Compiled`: the `qc_progs::ProgsFile`, the text of `progdefs.h`, its CRC, the precache lists,
-  the `.lno` line map (`qc_lno::LnoFile`, QC-27.19) and the warnings. `qc_progs::write` writes
-  the progs and `LnoFile::write` the line map.
-- `Code::of(index, dialect)`: every function's body lowered to `ir`, for reading, as
-  `qc-entities` does. A body with an error keeps the statements it can lower: one that cannot
-  be lowered, as one naming an unknown name, is left out with what it made, as the semantic
-  model checks on at the next statement (FTEF-23.6; FTEQCC itself stops the function).
-- `CompileError`: the diagnostics, or an `Internal` construct the semantic model should have
-  refused or the compiler does not lower; `Internal::uncompiled` names a construct it does not
-  compile yet, which the build reports as such.
+| Place | What is there |
+| --- | --- |
+| `lib.rs`, `module.rs` | `compile_module`, and the order that the work is done in |
+| `compile.rs`, `compile/` | Declarations and functions, one file for each kind of thing |
+| `compile/body.rs`, `compile/allocate.rs` | Writing a function's statements, and choosing its places |
+| `lower/vanilla.rs` | The statements that `qcc` chooses |
+| `lower/fteqcc.rs`, `lower/fteqcc/` | The statements that FTEQCC chooses, one file for each kind of expression |
+| `ir.rs` | `BodyStatement` and `Name`, what a `Body` is made of |
+| `back_end.rs` | Which way of choosing places each compiler uses |
+| `program.rs`, `program/` | `Program`: definitions, literals, locals and strings |
+| `ops.rs` | The opcode for each operator and pair of types |
+| `write.rs` | The tables of the file, and `progdefs.h` |
+| `compiled.rs`, `error.rs` | What a build gives, and why one stopped |
+| `asm.rs`, `dump.rs`, `annotate.rs`, `report.rs`, `embed.rs`, `precache.rs` | What the compilers print or write beside the progs when a flag asks for it |
 
-## What it is not, yet
+## Where to add things
 
-Under FTEQCC it writes the bodies the semantic model follows, on the vanilla opcodes (FTE-1.1):
-every body of the rerelease codebases, the corpus mods that compile and the generated programs.
-FTE's extended opcodes and the rest of FTEQCC are not lowered: among them a read through a
-pointer, a compound assignment to an element its setter stores, a builtin local, and casts
-that convert between basic types.
-`cargo xtask codegen-corpus <dir>...` compiles codebases under the profile each declares, and
-`cargo xtask oracles gmqcc` runs GMQCC's own test programs compiled by GMQCC and by this crate.
+| To add | Go to |
+| --- | --- |
+| The statements of a kind of expression | Its file in `lower/fteqcc/`, and `lower/vanilla.rs` if `qcc` has it |
+| A kind of declaration | `Compiler::item` in `compile.rs`, and a file in `compile/` |
+| A function that the compiler writes itself | `Compiler::finish` in `compile.rs` |
+| A flag that makes another file | `dump.rs` |
+
+An error that a modder can see belongs in `qc-sema`, so that the editor shows it too. This crate raises only one,
+E0512: the program is too big for the format.
+
+## What it does not do
+
+- It reads no source text, only what `qc-sema` says of it.
+- It does not improve the code beyond what the original compiler does.
+- FTEQCC has forms that `lower/fteqcc.rs` does not cover. `Gap` in `lower/fteqcc/gap.rs` lists them, and a build that
+  meets one says which.
 
 ## Tests
 
-- The unit tests in `src/tests/` cite the statement each pins (`// spec <ID>`), a module per
-  spec section under a directory per spec file; their expected
-  statements were read from id's `qcc` built by `cargo xtask oracles build` (`qcc -asm`). The
-  property tests in `src/tests/api.rs` put token soup through the compiler: every program the
-  semantic model accepts is lowered.
-- `cargo xtask oracles id101 <dir>` compiles id's QuakeC 1.01 with this crate: the progs.dat is
-  id's `qcc`'s, byte for byte (410,616 bytes), and the scenarios the VM oracle runs on it leave
-  the records `qcc`'s does.
-- `cargo xtask compiler-diff` (P2-09, `docs/spec/differential.md` DIFF-12) compiles id 1.01
-  with id's `qcc` and with this crate, and calls every function of
-  each progs in `qc-vm` from the differential scenarios' worlds: no divergence, and at least
-  90% of `qcc`'s statements executed. `--full` also compiles the rerelease with the pinned
-  FTEQCC and with this crate in the FTEQCC dialect, held to the same bar (DIFF-12.30, DIFF-12.11);
-  the mission packs and CTF are compared when named, until they pass (P2-150).
-- `cargo xtask oracles codegen` compiles the hand-written programs of
-  `xtask/src/oracles/codegen/cases.rs` and 300 generated ones with both compilers: the two
-  progs must be the same bytes, or both refused with `qcc`'s message among ours, but for the
-  five that QC-27 says diverge. The outcomes are recorded in
-  `xtask/fixtures/oracles/codegen-outcomes.json`, so `cargo test -p xtask` checks this crate
-  against them on every host.
+- The unit tests are in `src/tests/`, with a folder for each spec file. The statements they expect were read from the
+  real compilers.
+- `cargo xtask oracles id101 <dir>` compiles id's QuakeC 1.01 and compares the whole file with `qcc`'s.
+- `cargo xtask compiler-diff` runs every function of both compilers' programs in our VM and compares what they do.
+- `cargo xtask oracles codegen` and `cargo xtask oracles gmqcc` compare small programs, written by hand, generated, or
+  from GMQCC's own tests.
+- `cargo xtask codegen-corpus <dir>...` compiles whole mods.
+
+GMQCC's MIT notice is in [`LICENSE-gmqcc.txt`](LICENSE-gmqcc.txt).
