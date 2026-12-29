@@ -5,6 +5,10 @@
 //! shows what it says and does. The IDE's own tools reach it over MCP, and its file reads and
 //! writes come through the IDE: a read gets the editor's text, unsaved changes included, and a
 //! write is staged as hunks to accept or reject, as the built-in agent's are (AGT-3).
+//!
+//! An agent need not use the IDE's file methods. Claude Code's adapter (0.109.0) reads and writes
+//! the disk itself. So every external thread records a checkpoint before its agent starts, and
+//! Restore checkpoint puts the project back.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -23,7 +27,7 @@ use qs_settings::ExternalAgent;
 use qs_workbench::{APPLY_EDIT, READ_FILE};
 use serde_json::json;
 
-use super::{CALL, FAILED, RAN, THREAD_MAX_HEIGHT};
+use super::thread_view::{CALL, FAILED, RAN, THREAD_MAX_HEIGHT};
 use crate::markdown::Part;
 use crate::strings::Text;
 use crate::theme::{Theme, Token};

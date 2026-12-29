@@ -8669,3 +8669,41 @@ groups:
     - cargo nextest run -p qs-workbench -p qs-mcp -p qs-tests
     - cargo xtask bridge-client <game root>
     - cargo xtask ci
+  - key: L-281
+    title: Make the desktop app readable to a newcomer
+    labels:
+    - apps
+    - area:editor
+    - type:chore
+    size: L
+    reqs:
+    - CONV-17
+    - UI-2
+    summary: |
+      Justin, 2026-12-29, after qs-workbench (L-280): "yea start on apps/desktop". This is the window: its panels, the code editor's tab, the map editor and the agent's panel.
+
+      What was checked on `main` at 135d228a7, and how:
+
+      - `shell.rs` has 4,219 lines, `map_editor.rs` 2,836, `map_tools.rs` 2,270, `agent.rs` 1,466 and `map_feature.rs` 1,417 (`wc -l`). `tests.rs` has 8,195 lines and 199 functions.
+      - `MapEditor` has 62 fields in one list and `Shell` has 33 (counted in the source).
+      - `MapEditor::pane` has 533 lines, `MapEditor::properties` 262 and `Shell::centre` 243. Five functions of these files carry an exception to the line limit.
+      - 69 files stand side by side in `src/`. 22 of them are about the map editor and start with `map_`.
+      - The README says that the game and the agent are placeholders, which is no longer so. It lists features by plan number and never says how a frame of the window runs.
+      - The hardest step, the split of `MapEditor::pane` and of the 62 fields, was tried first. The app's 383 tests passed. The 35 pictures its scripts draw were the same byte for byte as before.
+
+      What the app does does not change. The spec codes in the comments stay.
+    depends:
+    - L-280
+    deliverable:
+    - 'apps/desktop/src/map/: the files about the map editor; map/editor/ holds `MapEditor`, its fields grouped by topic and one frame of a pane as named steps'
+    - 'apps/desktop/src/shell.rs and shell/: `Shell`, its fields grouped by topic, one frame of the window as named steps, and a file for each part of the window'
+    - 'apps/desktop/src/agent/: the agent panel, a file for each of its parts'
+    - 'apps/desktop/src/tests/: the window''s tests by topic, with the helpers they share in one place'
+    - 'apps/desktop/README.md: what the app is, its parts, one frame from the input to the picture, and where to add things'
+    acceptance:
+    - 'No test''s expectations change; tests change only in the paths they import and in the type of an argument that was a `bool`'
+    - 'The pictures that the snapshot scripts draw are the same byte for byte'
+    - 'docs/commands.md and docs/keymap.md, which are generated from the commands, are the same as before'
+    verify:
+    - cargo nextest run -p quakec-studio
+    - cargo xtask ci

@@ -529,6 +529,11 @@ impl Icon {
         format!("{}  {label}", self.char())
     }
 
+    /// This icon and `label` one space apart, as the toolbar and the status bar write them.
+    pub(crate) fn beside(self, label: &str) -> String {
+        format!("{} {label}", self.char())
+    }
+
     /// A button of this icon alone, framed when `state` is on, as Zed's `IconButton` with its
     /// toggle state: named `name` for VoiceOver, and on hover its name and `detail`, what it
     /// does (P7-15).

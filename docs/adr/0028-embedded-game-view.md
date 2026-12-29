@@ -36,7 +36,7 @@ What exists on 2026-11-16, read from the code:
   `qs-render`; the host's sources are about 5,400 lines.
 - `qs_render::Play::frame` returns a `MapCallback`, an `egui_wgpu` paint callback, and the IDE's
   map editor already draws `qs-render`'s output inside its window the same way
-  (`apps/desktop/src/map_view.rs`, `egui_wgpu::Callback::new_paint_callback`).
+  (`apps/desktop/src/map/view.rs`, `egui_wgpu::Callback::new_paint_callback`).
 - The bridge's `screenshot` returns "the frame the host last drew ... as a PNG in base64"
   (`docs/spec/bridge-protocol.md`), the only way frames cross the process boundary today.
 - Shipped code may not use `unsafe` except one sanctioned module (CLAUDE.md; Justin's decision of
@@ -84,5 +84,5 @@ available, out of process, for a mod a modder does not trust.
   [ADR-0005](0005-default-preview-target.md).
 - `docs/design/design-doc.md`, Docking and the Phase 3 summary of the preview host.
 - `docs/spec/bridge-protocol.md`, the `screenshot` method.
-- `apps/quakec-engine/src/window.rs` and `game.rs`; `apps/desktop/src/map_view.rs`;
+- `apps/quakec-engine/src/window.rs` and `game.rs`; `apps/desktop/src/map/view.rs`;
   `crates/qs-render`, `Play::frame`.
