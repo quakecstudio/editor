@@ -45,13 +45,17 @@ FTEQCC works on text and not on tokens. This matters in three places, and the co
 
 | Place | What is there |
 | --- | --- |
-| `lib.rs` | `Preprocessor`, and the directives and macros of a vanilla file |
+| `lib.rs`, `run.rs` | `Preprocessor`, and how it reads a file and a module |
+| `output.rs`, `macros.rs` | What one file gives, and the macros known so far |
+| `walk.rs`, `token_stream.rs` | Going over the tokens of a file |
+| `vanilla_directive.rs`, `vanilla_macro.rs` | The directives and macros of a vanilla file |
+| `frames.rs` | Frame names, such as `$run1`, and their numbers |
 | `source.rs` | Opening files, and naming a place in one of them |
 | `cond.rs` | Working out an `#if` |
-| `fte_directive.rs` | FTEQCC's directives |
+| `fte_directive.rs` | FTEQCC's directives, with a file under `fte_directive/` for each kind |
 | `fte_directive/load.rs` | Turning a file's bytes into the text that FTEQCC reads |
 | `fte_directive/graph.rs` | The same reader for [`qc-project`](../qc-project/README.md), which asks only what files are included |
-| `fte_macro.rs` | FTEQCC's macros |
+| `fte_macro.rs` | FTEQCC's macros. `fte_macro/` has a file for each step: the definition, the arguments of a use, and the writing |
 | `fte_pragma.rs`, `fte_warning.rs` | What a `#pragma` sets |
 | `fte_options.rs`, `fte_cmdline.rs` | FTEQCC's command line, and what it says about a wrong one |
 | `compiler_flags.rs`, `fte_keywords.rs` | The flags and keywords in force at each token |

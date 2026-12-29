@@ -29,11 +29,15 @@ and more kinds of string. Its longer operators are tried first, so `+=` is one t
 
 | Place | What is there |
 | --- | --- |
-| `lib.rs` | `Dialect`, `Token`, `Punct`, and the lexer itself |
+| `lib.rs` | The functions above, and the `Lexer` that goes over the text |
+| `dialect.rs` | `Dialect`: which compiler the code is written for |
+| `token.rs`, `punct.rs` | What a token is, and the punctuation marks |
+| `name.rs`, `literal.rs`, `frame.rs` | Reading a name, a string, vector or character, and a `$` command |
+| `number.rs`, `convert.rs`, `atof.rs` | Reading a number, and working out its value as C does |
+| `trivia.rs` | Stepping over spaces and comments |
 | `fte_string.rs` | FTEQCC's strings: their prefixes, their escapes and the bytes they make |
 | `flags.rs` | The FTEQCC compiler flags that change how text is read |
 | `ngraph.rs` | GMQCC's digraphs and trigraphs, such as `??(` for `[` |
-| `atof.rs` | Reading a number as C does |
 | `directive.rs` | The names of the preprocessor's directives and pragmas, which three crates need |
 
 The diagnostics are in [`qc-diag`](../qc-diag/README.md). This crate gives them out again under its own name.

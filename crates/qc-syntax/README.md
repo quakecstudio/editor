@@ -52,12 +52,18 @@ the files before it.
 
 | Place | What is there |
 | --- | --- |
-| `parser/mod.rs` | The parser: a function for each construct |
-| `parser/fte.rs` | The declarations, types and terms that FTEQCC adds |
-| `parser/reacc.rs` | The older syntax that FTEQCC reads under `-Facc` |
+| `lib.rs` | The functions above, and `Parse` |
 | `input.rs` | The tokens as the parser sees them, with comments and directives set aside |
+| `parser/mod.rs` | The `Parser` and what it remembers |
+| `parser/file.rs`, `declaration.rs`, `structure.rs`, `types.rs`, `initializer.rs` | A file and its declarations: their types, structs and enums, and what each name is given |
+| `parser/statement.rs`, `loops.rs` | Statements |
+| `parser/expression.rs`, `term.rs`, `precedence.rs` | Expressions: the operators, their operands, and how tightly each operator binds |
+| `parser/tokens.rs`, `words.rs` | Looking at the tokens ahead, and what a word means where it stands |
+| `parser/report.rs`, `recover.rs` | Reporting an error, and going on after it |
+| `parser/fte/` | What FTEQCC adds: its types, classes, accessors and statements |
+| `parser/reacc.rs` | The older syntax that FTEQCC reads under `-Facc` |
 | `kind.rs` | Every kind of node and token |
-| `tree.rs`, `ast.rs` | The tree, and the typed view of it |
+| `tree.rs`, `ast.rs` | The tree, and the typed view of it. `ast/` has a file for each group of nodes |
 | `flags.rs` | The compiler flags in force at each token |
 | `c_scalar.rs` | C's type words, such as `unsigned long` |
 | `binum.rs` | The number of a builtin function, as `#1` gives it |
