@@ -8191,6 +8191,8 @@ groups:
     deliverable:
     - 'crates/qs-nav/src: a player that has begun a level again leaves a place that it was trapped in for last, after all else that it has not tried'
     - 'docs/spec/navigation.md: the rule, as a statement of NAV-6'
+    - 'crates/qs-bots/src/playthrough: monsters and missiles do not push the player that checks a level, as off a ledge into lava (Justin, 2026-12-28)'
+    - 'crates/qs-nav/src/motion/sidestep.rs: a player that goes round something does not go over a drop or into lava for it'
     acceptance:
     - 'A test: a player that was trapped in a pit beside a longer way to the exit takes the longer way the next time'
     - 'map.playability on id''s e3m6 and end ends at the exit with three seeds each, recorded in the PR'

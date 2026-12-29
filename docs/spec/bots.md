@@ -636,6 +636,16 @@ QuakeC opens the doors, moves the lifts and gives the items. So the check knows 
   The playthrough does not look for such places. The player tries a move in a copy of the game first
   (NAV-3.6), and does not make one that stops the copy. When the game stops before the player has left the
   level, there is no answer but that error.
+- **BOT-12.13** Nothing that hits the player pushes it, with one exception: a trigger that hurts it.
+  `god` keeps a blow from hurting the player, but not from pushing it: id's `T_Damage` (`combat.qc`)
+  adds to `velocity` before it looks at `FL_GODMODE`. So the player's `takedamage` is 0 while the game
+  runs a frame, and has its value back after. `T_Damage` begins with "`if (!targ.takedamage)`",
+  "`return;`". The push of a trigger that hurts comes from the copies of BOT-12.11, where
+  `takedamage` has its value.
+
+  So the playthrough does not find these:
+  - a ledge from which monsters keep knocking players into lava;
+  - a trap whose missiles do so.
 
 ### Constants
 

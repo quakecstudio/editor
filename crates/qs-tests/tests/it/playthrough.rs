@@ -116,6 +116,7 @@ fn game_that_harms() -> String {
     assert!(GAME.contains(idle) && GAME.contains(moves));
     let burns = ".float burns_at;
 void(entity who, float much) harms = {
+    if (!who.takedamage) return;
     if (who.flags & 64) return;
     who.health = who.health - much;
 };
@@ -172,6 +173,20 @@ void() healer = {{
 }};
 void() stops_later = {{ self.think = stops; self.nextthink = time + 3; }};
 void() trigger_quiet = {{ becomes_trigger(does_nothing); }};
+void() pushes_west = {{
+    local entity who;
+    who = find(world, classname, \"player\");
+    if (who.takedamage) who.velocity = '-300 0 0';
+    self.nextthink = time + 0.1;
+}};
+void() monster_pusher = {{ self.flags = 32; self.think = pushes_west; self.nextthink = time + 1; }};
+void() burns_and_throws = {{
+    self.touch = does_nothing;
+    if (!other.takedamage) return;
+    other.velocity = '0 0 500';
+    harms(other, 30);
+}};
+void() trigger_thrower = {{ becomes_trigger(burns_and_throws); }};
 void() monster_killer = {{ self.flags = 32; self.think = kills_all; self.nextthink = time + 1; }};",
         GAME.replace(idle, burns)
             .replace(moves, "void() swims_or_jumps = {")
@@ -216,6 +231,40 @@ fn a_foe_does_not_kill_the_player() {
         );
         assert_eq!(found.traps, []);
     }
+}
+
+// spec BOT-12.13: a monster whose blows push the player back from the way out does not keep it in the
+// level
+#[test]
+fn a_foe_does_not_push_the_player() {
+    let mut map = long_room(&[([0.0, 512.0], 0.0)]);
+    put_at(&mut map, b"monster_pusher", b"300 100 24");
+    let (found, _) = played_in(&game_that_harms(), &map, 60.0, 0);
+    assert_eq!(found.ending, Ending::Left, "{found:?}");
+}
+
+// spec BOT-12.13: a trigger that hurts the player pushes it as well, here up into the exit
+#[test]
+fn a_trigger_that_hurts_pushes_the_player() {
+    let ending = |thrower: &[u8]| {
+        let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+        put(
+            &mut map,
+            b"trigger_changelevel",
+            [-300.0, -127.0, 150.0],
+            [0.0, 127.0, 250.0],
+        );
+        put(
+            &mut map,
+            thrower,
+            [-120.0, -127.0, 0.0],
+            [-100.0, 127.0, 60.0],
+        );
+        let (found, _) = played_in(&game_that_harms(), &map, MOST, 0);
+        found.ending
+    };
+    assert_eq!(ending(b"trigger_thrower"), Ending::Left);
+    assert_eq!(ending(b"trigger_quiet"), Ending::NoWayOut);
 }
 
 // spec BOT-12.11: that a player drowns is not counted, as it does not come up for air

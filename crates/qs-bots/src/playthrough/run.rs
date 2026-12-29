@@ -6,6 +6,9 @@
 //! traps must still kill it. So near anything that may harm the player, [`Run::play_frame`] first plays
 //! the frame in a copy of the game with no monsters in it and `god` off, and does to the player what
 //! that did.
+//!
+//! `god` keeps a blow from hurting the player, but not from pushing it, as off a ledge into lava. So in
+//! the game itself nothing can hit the player at all (BOT-12.13).
 
 use std::collections::BTreeSet;
 
@@ -15,9 +18,7 @@ use qs_sim::{Body, EdictNumber, EditError, HostCommand, QcValue, Skill, World, W
 use qs_units::Vec3;
 
 use super::pits::Pits;
-use super::{
-    Coverage, Dangers, Ending, FL_GODMODE, FRAME, Fate, GameStop, PlayError, SAME_TRAP, Setup,
-};
+use super::{Coverage, Dangers, Ending, FL_GODMODE, FRAME, GameStop, PlayError, SAME_TRAP, Setup};
 use crate::view::{FL_MONSTER, has_flag, standing};
 use crate::{DEFAULT_SEED, Mind, Purpose};
 
@@ -219,11 +220,13 @@ impl Run {
         let tried = match surroundings {
             Surroundings::MayHarm => {
                 let copy = self.without_foes(setup)?;
-                let fate = setup.fate_in(setup.without_god(copy.clone()))?;
-                Some((copy, fate))
+                let harmed = setup.player_after_frame(setup.without_god(copy.clone()))?;
+                Some((copy, harmed))
             }
             Surroundings::Safe => None,
         };
+        let takes_damage = self.takedamage(setup);
+        self.set_player(setup, "takedamage", &QcValue::Float(0.0))?;
         self.world.frame(progs, FRAME).map_err(PlayError::World)?;
         // No one reads what the game sends or sounds.
         drop(self.world.take_messages(id));
@@ -235,24 +238,49 @@ impl Run {
         if has_left_level(&self.world, progs, id, asked.as_ref()) {
             return Ok(FrameResult::Left);
         }
+        // A game that has put the player back in the level has set this anew.
+        if self.takedamage(setup) <= 0.0 {
+            self.set_player(setup, "takedamage", &QcValue::Float(takes_damage))?;
+        }
         match tried {
-            Some((_, Fate::Dead)) => return Ok(FrameResult::Died),
-            Some((copy, Fate::Alive(health))) => {
+            Some((_, None)) => return Ok(FrameResult::Died),
+            Some((copy, Some(harmed))) => {
                 // What `god` kept from the player is what the level takes. The rest of what happened to
                 // it, as what heals it, holds.
                 if let Some(me) = setup.player(&self.world)
-                    && health < me.health
-                    && let Fate::Alive(with_god) = setup.fate_in(copy)?
+                    && harmed.health < me.health
+                    && let Some(with_god) = setup.player_after_frame(copy)?
                 {
-                    let health = QcValue::Float((me.health - (with_god - health)).max(health));
-                    self.world
-                        .set_field_value(progs, me.number, "health", &health)
-                        .map_err(PlayError::Edit)?;
+                    let health = me.health - (with_god.health - harmed.health);
+                    self.set_player(setup, "health", &QcValue::Float(health.max(harmed.health)))?;
+                    // A trigger that hurts pushes too.
+                    if me.origin == with_god.origin {
+                        let velocity = QcValue::Vector(with_god.velocity.get());
+                        self.set_player(setup, "velocity", &velocity)?;
+                    }
                 }
             }
             None => {}
         }
         Ok(FrameResult::InLevel)
+    }
+
+    /// The player's `takedamage`: 0 when nothing can hit it.
+    fn takedamage(&self, setup: &Setup<'_>) -> f32 {
+        let me = setup.player(&self.world);
+        me.map_or(0.0, |me| me.takedamage)
+    }
+
+    /// Sets a field of the player's edict.
+    fn set_player(
+        &mut self,
+        setup: &Setup<'_>,
+        field: &str,
+        value: &QcValue,
+    ) -> Result<(), PlayError> {
+        self.world
+            .set_field_value(setup.progs, setup.id.edict(), field, value)
+            .map_err(PlayError::Edit)
     }
 
     /// Notes where the player is and what it touches, and has it ask for `god` when it is not in it.

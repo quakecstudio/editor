@@ -238,19 +238,10 @@ impl Setup<'_> {
         world
     }
 
-    /// Runs one frame of `world`, a copy of the game, to see what it does to the player.
-    fn fate_in(&self, mut world: World) -> Result<Fate, PlayError> {
+    /// The player after one more frame of `world`, a copy of the game. `None` when it is dead then.
+    fn player_after_frame(&self, mut world: World) -> Result<Option<Body>, PlayError> {
         world.frame(self.progs, FRAME).map_err(PlayError::World)?;
         let me = self.player(&world);
-        let alive = me.filter(|me| me.health > 0.0 && me.deadflag <= 0.0);
-        Ok(alive.map_or(Fate::Dead, |me| Fate::Alive(me.health)))
+        Ok(me.filter(|me| me.health > 0.0 && me.deadflag <= 0.0))
     }
-}
-
-/// What a frame does to a player.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Fate {
-    /// It is alive, with this health.
-    Alive(f32),
-    Dead,
 }

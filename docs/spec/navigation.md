@@ -162,6 +162,12 @@ first.
   goes to the side it does not brake, though that may take it away from where it is to go. When it is
   to go somewhere else that lies ahead too, as to another player who walks on, it goes on round the
   thing. When that lies behind it, it begins with none of this.
+- **NAV-3.11** A player that goes to a side (NAV-3.10) keeps off drops there. A side has a drop when
+  the player, 8 units past where it would come to a stop, is over lava or over a drop of more than 36.
+  The player then goes to the other side for 20 frames. With a drop on both sides it goes to neither,
+  and runs straight on. Quake III's bots do the same. "don't enter slime or lava and don't fall from too
+  high" is a comment of `BotWalkInDirection` (`code/botlib/be_ai_move.c`), and `BotAIBlocked`
+  (`code/game/ai_dmq3.c`) then tries the other side.
 
 ## NAV-4 The way from one floor to another
 
@@ -733,6 +739,7 @@ of these:
 | `sidestep::SPEED_GAIN` | `1.0` | chosen | How much faster than in the last frame it is when it gains speed |
 | `sidestep::BLOCKED_FRAMES` | `8` | chosen | How many frames in a row it is held up for before it goes to the side |
 | `sidestep::SIDESTEP_FRAMES` | `20` | chosen | How many frames it then goes to the side for: about 90 units at Quake's 320 a second |
+| `sidestep::SIDE_CLEARANCE` | `8.0` | worked out from: two frames at 320 units a second, rounded down | How much floor there must be to the side, past where the player would come to a stop |
 | `rests::SOLID_BSP` | `4.0` | the game: `server.h` | `SOLID_BSP` |
 | `rests::REST_TOLERANCE` | `1.0` | chosen | How near a rest a thing's origin is for it to be there, in units |
 | `rests::MAX_RESTS` | `8` | chosen | The most rests of one thing that are kept |
