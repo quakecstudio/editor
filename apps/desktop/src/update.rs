@@ -208,6 +208,9 @@ impl UpdateNotice {
                 .recv()
                 .map_err(|error| error.to_string())
                 .and_then(|result| result.map_err(|error| error.to_string()));
+            // The check's thread asks for a repaint after it answers. The channel closes when the
+            // thread ends, so that repaint does not come in the middle of a test's frames.
+            let _closed = answered.recv();
             self.answered(result);
         }
     }
