@@ -33,13 +33,35 @@ use qs_sim::angle_vectors;
 use qs_units::{Axis, Bounds, Vec3};
 
 use qc_edict::SoundEntity;
-use qs_sim::plain_text;
-use qs_sound::{Listener, Volumes};
+use qs_sound::Listener;
 
+mod clock;
+mod counts;
 mod demo;
+mod drawn;
 mod game_state;
+mod heard;
 mod hexen2;
+mod level;
+mod lights;
+mod player;
 mod quakeworld;
+mod screen;
+mod settings;
+
+#[cfg(test)]
+pub(crate) use self::heard::HeardLines;
+pub use self::heard::{HEARD_KEPT, HeardLine, HeardSound, SOUNDS_KEPT, Shown};
+
+use self::clock::Clock;
+use self::counts::Counts;
+use self::drawn::Drawn;
+use self::heard::Heard;
+use self::level::Level;
+use self::lights::{DLight, Lights};
+use self::player::Player;
+use self::screen::Screen;
+use self::settings::Settings;
 
 pub use self::game_state::{GameState, GameStateError, GameStateMut};
 pub use self::quakeworld::{
@@ -66,27 +88,24 @@ use crate::console::KeyDest;
 use crate::devstats::{DevStat, DevStats, PrecacheWarning};
 use crate::entity::{Baseline, Entity};
 use crate::hud::{
-    CenterMode, CenterPrint, CenterWrap, HUD_GAME_DEATHMATCH, HudInput, HudItem, Layout, Placed,
-    PlayerReading, Sbar,
+    CenterMode, CenterWrap, HUD_GAME_DEATHMATCH, HudInput, HudItem, Layout, Placed, PlayerReading,
+    Sbar,
 };
 use crate::message::Reader;
 use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
 use crate::particles::hexen2::Hexen2ParticleError;
-use crate::particles::{EXPLOSION_PARTICLES, PART_GRAVITY, Particles, Trail, TrailSpacing};
+use crate::particles::{EXPLOSION_PARTICLES, Particles, Trail, TrailSpacing};
 use crate::scene::{
-    DrawLooks, DynamicLight, EntitySlot, LightKind, ParticleTexture, PoseBlend, Scene, SceneEntity,
+    DrawLooks, DynamicLight, EntitySlot, ParticleTexture, PoseBlend, Scene, SceneEntity,
     SceneParticle, StyleRates, WHITE_LIGHT, Wearing,
 };
-use crate::screen::{
-    Link, Pause, Plaque, ScreenFrame, ScreenPic, ScreenSettings, ScreenState, Source,
-};
+use crate::screen::{Link, Pause, Plaque, ScreenFrame, ScreenPic, ScreenSettings, Source};
 use crate::view::{
     AXES, Contents, CrosshairSettings, Dialect, Drift, DriftRules, FULL_TURN, Footing, HALF_TURN,
     Hit, Refdef, ViewInput, ViewSettings, ViewSize, ViewState,
 };
 use crate::view::{Body, Camera, Hexen2View, Motion, RefdefBounds, ViewGame};
 use qs_bsp::BSP_CONTENTS_SOLID;
-use qs_sim::collision::Collision;
 use qs_sim::keys::K_ESCAPE;
 use qs_sim::protocol::{
     B_ALPHA, B_LARGEFRAME, B_LARGEMODEL, B_SCALE, EntAlpha, EntScale, FOURTH_SHIFT, HIGH_SHIFT,
@@ -688,162 +707,6 @@ pub enum SoundRef {
     Name(&'static str),
 }
 
-/// How many of the last lines the player read [`Client::heard_since`] keeps (AGPLAY-2.12).
-pub const HEARD_KEPT: usize = 32;
-
-/// Where a line the player read was shown (AGPLAY-2.12).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shown {
-    /// Printed to the console and its notify lines (`svc_print`).
-    Console,
-    /// Centred on the screen (`svc_centerprint`, the finale's text).
-    Centre,
-}
-
-impl Shown {
-    /// Its name, as the digest gives it.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Console => "console",
-            Self::Centre => "centre",
-        }
-    }
-}
-
-/// A line the player read: where it was shown and its text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HeardLine {
-    /// Where it was shown.
-    pub shown: Shown,
-    /// Its text as the message held it.
-    pub text: Vec<u8>,
-}
-
-/// The first bytes of a console print that colour the rest and are not printed (CON-1.2).
-const COLOUR_MARKS: [u8; 2] = [1, 2];
-
-impl HeardLine {
-    /// Its text as a player reads it (AGPLAY-2.12): a console print's first byte of 1 or 2
-    /// dropped (CON-1.2) and the rest [`plain_text`]'s.
-    #[must_use]
-    pub fn plain(&self) -> String {
-        let text = match (self.shown, self.text.split_first()) {
-            (Shown::Console, Some((first, rest))) if COLOUR_MARKS.contains(first) => rest,
-            _ => self.text.as_slice(),
-        };
-        plain_text(text)
-    }
-}
-
-/// How many of the last sounds the player heard [`Client::sounds_since`] keeps (AGPLAY-2.16).
-pub const SOUNDS_KEPT: usize = 32;
-
-/// A sound the client started that the player heard (AGPLAY-2.16).
-#[derive(Clone, Debug, PartialEq)]
-pub struct HeardSound {
-    /// The entity it came from, [`SoundEntity::TEMPORARY`] for a temporary entity's.
-    pub entity: SoundEntity,
-    /// The sound's name, as the server precached it.
-    pub name: String,
-    /// Where it started.
-    pub origin: Vec3,
-    /// The volume the player heard it start at on each side.
-    pub volumes: Volumes,
-}
-
-/// The last `KEPT` things the player heard or read, and how many there were in all.
-#[derive(Clone, Debug)]
-pub(crate) struct Recent<T, const KEPT: usize> {
-    kept: std::collections::VecDeque<T>,
-    count: u64,
-}
-
-impl<T, const KEPT: usize> Default for Recent<T, KEPT> {
-    fn default() -> Self {
-        Self {
-            kept: std::collections::VecDeque::new(),
-            count: 0,
-        }
-    }
-}
-
-impl<T, const KEPT: usize> Recent<T, KEPT> {
-    /// Keeps `new`, the oldest let go when `KEPT` are kept.
-    pub(crate) fn keep(&mut self, new: T) {
-        if self.kept.len() >= KEPT {
-            self.kept.pop_front();
-        }
-        self.kept.push_back(new);
-        self.count = self.count.saturating_add(1);
-    }
-
-    /// Those kept after the first `since`, oldest first, and how many there were in all.
-    pub(crate) fn since(&self, since: u64) -> (Vec<&T>, u64) {
-        let new = usize::try_from(self.count.saturating_sub(since)).unwrap_or(usize::MAX);
-        let skip = self.kept.len().saturating_sub(new);
-        (self.kept.iter().skip(skip).collect(), self.count)
-    }
-}
-
-/// The last [`HEARD_KEPT`] lines the player read (AGPLAY-2.12).
-pub(crate) type Heard = Recent<HeardLine, HEARD_KEPT>;
-
-impl Heard {
-    pub(crate) fn read(&mut self, shown: Shown, text: &[u8]) {
-        if text.is_empty() {
-            return;
-        }
-        self.keep(HeardLine {
-            shown,
-            text: text.to_vec(),
-        });
-    }
-}
-
-/// The sounds the player heard (AGPLAY-2.16), the names the server precached and the listener
-/// the last frame drawn left (`S_Update`).
-#[derive(Clone, Debug, Default)]
-struct Sounds {
-    heard: Recent<HeardSound, SOUNDS_KEPT>,
-    /// How many were heard before the level.
-    before_level: u64,
-    names: Vec<String>,
-    listener: Listener,
-}
-
-impl Sounds {
-    /// Keeps the sound `start` starts when the player at `viewentity` hears it, its volumes
-    /// those `S_StartSound` gives it (SND-2.3).
-    fn start(&mut self, viewentity: usize, start: &SoundStart) {
-        let name = match start.sound {
-            // `cl.sound_precache` begins with an empty sound 0 (CLIENT-1.5).
-            SoundRef::Index(index) => index
-                .checked_sub(1)
-                .and_then(|at| self.names.get(at))
-                .cloned(),
-            SoundRef::Name(name) => Some(name.to_owned()),
-        };
-        let Some(name) = name else {
-            return;
-        };
-        let view = SoundEntity::new(i32::try_from(viewentity).unwrap_or(i32::MAX));
-        let volumes = self.listener.hears(
-            view,
-            (start.entity, start.origin),
-            (start.volume, start.attenuation),
-        );
-        if volumes != Volumes::SILENT {
-            self.heard.keep(HeardSound {
-                entity: start.entity,
-                name,
-                origin: start.origin,
-                volumes,
-            });
-        }
-    }
-}
-
 /// What a message told the client that someone else acts on.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -1037,19 +900,6 @@ pub enum Whose {
     Another,
 }
 
-/// A dynamic light, `dlight_t` (CLIENT-5.7).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct DLight {
-    origin: Vec3,
-    radius: f32,
-    die: f32,
-    decay: f32,
-    minlight: f32,
-    key: i32,
-    color: [f32; 3],
-    kind: LightKind,
-}
-
 /// A beam, `beam_t` (CLIENT-6.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Beam {
@@ -1172,108 +1022,31 @@ impl Default for LerpSettings {
 #[derive(Clone, Debug)]
 pub struct Client {
     game: MissionPacks,
-    lerp: LerpSettings,
-    /// `cl.time` and `cl.oldtime` (CLIENT-5.1).
-    time: f32,
-    oldtime: f32,
-    /// `host_frametime`, the host's frame, which the view's kicks, drift, lag and fades
-    /// count (VIEW-3.2, VIEW-2.2, VIEW-3.5, VIEW-4.5).
-    host_frametime: f32,
-    /// `realtime`, the host's clock, which an intermission with no server counts (H2-27.6).
-    realtime: f64,
-    /// `cl.viewent`'s origin as the last scene placed it, before the dead, invisible or
-    /// spectating view hid its model; `None` with no view model (H2-17.8).
-    view_model_origin: Option<Vec3>,
-    /// Hexen II's `cl.light_level`: the light at the view model, which each move sends
-    /// (H2-17.6, H2-17.8).
-    light_level: u8,
-    /// `cl.mtime` (CLIENT-1.4).
-    mtime: [f32; 2],
-    /// `cl.mvelocity` and `cl.velocity` (CLIENT-3.1, CLIENT-5.3).
-    mvelocity: [Vec3; 2],
-    velocity: Vec3,
-    /// `cl.viewangles`.
-    viewangles: [f32; 3],
-    viewheight: f32,
-    idealpitch: f32,
-    punchangle: [f32; 3],
-    items: i32,
-    item_gettime: [f32; 32],
-    onground: Footing,
-    inwater: bool,
-    stats: [i32; CLIENT_MAX_STATS],
-    maxclients: usize,
-    gametype: i32,
-    levelname: Vec<u8>,
-    models: Vec<Option<ModelInfo>>,
-    model_names: Vec<String>,
-    sound_count: usize,
-    viewentity: usize,
-    lightstyles: Vec<Vec<u8>>,
-    scores: Vec<Score>,
-    entities: Vec<Entity>,
-    statics: Vec<Entity>,
     /// The limits it keeps to (CLIENT-8).
     limits: ClientLimits,
-    dlights: Vec<DLight>,
-    /// Where an impossible light index would land, never read.
-    spare_light: DLight,
-    beams: Vec<Beam>,
-    particles: Particles,
-    view: ViewState,
-    view_settings: ViewSettings,
-    /// The `screen.c` and `console.c` settings (VIEW-7.1).
-    screen_settings: ScreenSettings,
-    /// The screen's clock and counts (VIEW-7).
-    screen: ScreenState,
-    /// `scr_drawloading` (VIEW-7.7).
-    plaque: Plaque,
-    signon: i32,
-    /// A playing demo's view angles and pace (CLIENT-10.6), none while none plays.
-    playback: Option<demo::Playback>,
-    intermission: i32,
-    completed_time: f32,
-    paused: bool,
-    /// `r_refdef` as the view last built it, which stands while paused (VIEW-3.9).
-    held_view: Refdef,
-    cdtrack: (i32, i32),
-    /// The frame's visible entities and the temporary entities (CLIENT-5.6, CLIENT-6.4).
-    visedicts: Vec<SceneEntity>,
-    /// The weapon's lerp state (CLIENT-7.3).
-    weapon: Entity,
-    /// `sv_gravity` for the particles (PART-3.1).
-    gravity: f32,
-    /// The command's `forwardmove`, for the pitch drift (VIEW-2.2).
-    forwardmove: f32,
-    /// The centre print (HUD-3).
-    center: CenterPrint,
-    /// The last lines printed to the console or centred on the screen (AGPLAY-2.12).
-    heard: Heard,
-    /// The sounds the player heard, and what they are heard by (AGPLAY-2.16).
-    sounds: Sounds,
-    /// The 2D layout the host draws in (REND-13.10).
-    layout: Layout,
-    /// `+showscores` (HUD-1.1).
-    showscores: Scores,
-    /// QuakeWorld's `+showteamscores` (QW-16.8).
-    showteamscores: Scores,
-    /// The server's `teamplay`, which Rogue's face reads (HUD-5.4).
-    teamplay: f32,
     /// `cl.protocol` and `cl.protocolflags`, from the serverinfo (CLIENT-9.1).
     protocol: Protocol,
     /// Its game's own state, fixed when it is made: QuakeWorld's (QW-14), Hexen II's (H2-18),
     /// or none for Quake's.
     state: GameState,
-    /// QuakeSpasm's `dev_stats` and `dev_peakstats` (VIEW-7.10).
-    dev: DevStats,
-    /// The warnings the counts gave since the last frame's events (VIEW-7.13).
-    dev_warnings: Vec<Vec<u8>>,
-    /// The world's tree and brush models, which a Quake client's static entities take their
-    /// efrags in (VIEW-7.12); a QuakeWorld client's are its own.
-    world: Option<Collision>,
-    /// The efrags the static entities take, `cl.num_efrags`, found again once a static entity
-    /// or the world changes (VIEW-7.12).
-    efrags: Option<i32>,
+    /// `cls.signon`.
+    signon: i32,
+    /// A playing demo's view angles and pace (CLIENT-10.6), none while none plays.
+    playback: Option<demo::Playback>,
+    clock: Clock,
+    settings: Settings,
+    player: Player,
+    level: Level,
+    entities: Vec<Entity>,
+    statics: Vec<Entity>,
+    lights: Lights,
+    beams: Vec<Beam>,
+    particles: Particles,
+    view: ViewState,
+    drawn: Drawn,
+    screen: Screen,
+    heard: Heard,
+    counts: Counts,
 }
 
 impl Default for Client {
@@ -1295,117 +1068,46 @@ impl Client {
         Self {
             game,
             limits,
-            lerp: LerpSettings::default(),
-            time: 0.0,
-            oldtime: 0.0,
-            host_frametime: 0.0,
-            realtime: 0.0,
-            view_model_origin: None,
-            light_level: 0,
-            mtime: [0.0; 2],
-            mvelocity: [Vec3::from([0.0; AXES]); 2],
-            velocity: Vec3::from([0.0; AXES]),
-            viewangles: [0.0; AXES],
-            viewheight: CLIENT_DEFAULT_VIEWHEIGHT,
-            idealpitch: 0.0,
-            punchangle: [0.0; AXES],
-            items: 0,
-            item_gettime: [0.0; ITEM_TIMES],
-            onground: Footing::InAir,
-            inwater: false,
-            stats: [0; CLIENT_MAX_STATS],
-            maxclients: 0,
-            gametype: 0,
-            levelname: Vec::new(),
-            models: Vec::new(),
-            model_names: vec![String::new()],
-            sound_count: 0,
-            viewentity: 0,
-            lightstyles: vec![Vec::new(); CLIENT_MAX_LIGHTSTYLES],
-            scores: Vec::new(),
+            protocol: Protocol::NETQUAKE,
+            state: GameState::Quake,
+            signon: 0,
+            playback: None,
+            clock: Clock::default(),
+            settings: Settings::default(),
+            player: Player::default(),
+            level: Level::default(),
             entities: Vec::new(),
             statics: Vec::new(),
-            dlights: vec![DLight::default(); limits.dlights.max(1)],
-            spare_light: DLight::default(),
+            lights: Lights::new(limits.dlights),
             beams: vec![Beam::default(); limits.beams],
             particles: Particles::default(),
             view: ViewState::default(),
-            view_settings: ViewSettings::default(),
-            screen_settings: ScreenSettings::default(),
-            screen: ScreenState::default(),
-            plaque: Plaque::Hidden,
-            signon: 0,
-            playback: None,
-            intermission: 0,
-            completed_time: 0.0,
-            paused: false,
-            held_view: Refdef::default(),
-            cdtrack: (0, 0),
-            visedicts: Vec::new(),
-            weapon: Entity::new(),
-            protocol: Protocol::NETQUAKE,
-            gravity: PART_GRAVITY,
-            forwardmove: 0.0,
-            center: CenterPrint::default(),
+            drawn: Drawn::default(),
+            screen: Screen::default(),
             heard: Heard::default(),
-            sounds: Sounds::default(),
-            layout: Layout::GlQuake,
-            showscores: Scores::Hidden,
-            showteamscores: Scores::Hidden,
-            teamplay: 0.0,
-            state: GameState::Quake,
-            dev: DevStats::default(),
-            dev_warnings: Vec::new(),
-            world: None,
-            efrags: None,
+            counts: Counts::default(),
         }
     }
 
     /// `CL_ClearState`: every slot, light, style, temporary entity and beam zeroed
     /// (CLIENT-1.1); the particles cleared as a new map does (PART-1.1).
     fn clear_state(&mut self) {
-        let game = self.game;
-        let lerp = self.lerp;
-        let view_settings = self.view_settings;
-        let screen_settings = self.screen_settings;
-        let layout = self.layout;
-        let screen = self.screen;
-        let view = self.view.cleared();
-        let host_frametime = self.host_frametime;
-        let realtime = self.realtime;
-        let gravity = self.gravity;
-        let teamplay = self.teamplay;
-        // `sb_showscores` and `sb_showteamscores` are `sbar.c`'s, not `cl`'s.
-        let scores = (self.showscores, self.showteamscores);
-        let dev_warnings = core::mem::take(&mut self.dev_warnings);
-        // AGPLAY-2.12: the lines read are the client's run's, which an agent reads across levels.
-        let heard = core::mem::take(&mut self.heard);
-        // AGPLAY-2.16: so are the sounds heard; the listener is `S_Update`'s, not `cl`'s.
-        let mut sounds = core::mem::take(&mut self.sounds);
-        sounds.before_level = sounds.heard.count;
-        // CLIENT-10.6: that a demo plays is the client's whole run's, `cls.demoplayback`; the
-        // angles of its messages are the cleared state's, `cl.mviewangles`.
-        let playback = self.playback.map(|playback| demo::Playback {
-            mviewangles: [demo::DEMO_NO_ANGLES; 2],
-            pace: playback.pace,
-            hold: playback.hold,
-        });
-        *self = Self::with_limits(game, self.limits);
-        self.playback = playback;
-        self.lerp = lerp;
-        self.view_settings = view_settings;
-        self.screen_settings = screen_settings;
-        self.layout = layout;
-        self.screen = screen;
-        self.view = view;
-        self.host_frametime = host_frametime;
-        self.realtime = realtime;
-        self.gravity = gravity;
-        self.teamplay = teamplay;
-        (self.showscores, self.showteamscores) = scores;
-        self.dev_warnings = dev_warnings;
-        self.heard = heard;
-        self.sounds = sounds;
+        *self = Self {
+            // CLIENT-10.6: that a demo plays is the client's whole run's, `cls.demoplayback`; the
+            // angles of its messages are the cleared state's, `cl.mviewangles`.
+            playback: self.playback.map(|playback| demo::Playback {
+                mviewangles: [demo::DEMO_NO_ANGLES; 2],
+                pace: playback.pace,
+                hold: playback.hold,
+            }),
+            clock: self.clock.cleared(),
+            settings: self.settings,
+            view: self.view.cleared(),
+            screen: self.screen.cleared(),
+            heard: core::mem::take(&mut self.heard).before_next_level(),
+            counts: core::mem::take(&mut self.counts).cleared(),
+            ..Self::with_limits(self.game, self.limits)
+        };
         self.particles.clear();
     }
 
@@ -1437,12 +1139,12 @@ impl Client {
 
     /// Changes the interpolation settings.
     pub const fn set_lerp(&mut self, lerp: LerpSettings) {
-        self.lerp = lerp;
+        self.settings.lerp = lerp;
     }
 
     /// Changes how the next centre print is kept, as `scr_usekfont` says (RRE-5.2).
     pub const fn set_center_wrap(&mut self, wrap: CenterWrap) {
-        self.center.set_wrap(wrap);
+        self.screen.center.set_wrap(wrap);
     }
 
     /// Changes the view settings (VIEW-6.2): bounded as `SCR_CalcRefdef` bounds them, and in
@@ -1464,7 +1166,7 @@ impl Client {
         if match &self.state {
             GameState::QuakeWorld(_) => false,
             GameState::Quake | GameState::Hexen2(_) => true,
-        } && self.maxclients > 1
+        } && self.level.maxclients > 1
         {
             for (name, offset) in OFFSET_SETTINGS.into_iter().zip(&mut settings.offsets) {
                 if *offset != 0.0 {
@@ -1473,41 +1175,41 @@ impl Client {
                 }
             }
         }
-        self.view_settings = settings;
+        self.settings.view = settings;
         moved
     }
 
     /// The view settings.
     #[must_use]
     pub const fn view_settings(&self) -> &ViewSettings {
-        &self.view_settings
+        &self.settings.view
     }
 
     /// `sv_gravity`, which the particles fall by (PART-3.1).
     pub const fn set_gravity(&mut self, gravity: f32) {
-        self.gravity = gravity;
+        self.settings.gravity = gravity;
     }
 
     /// The command's forward move, for the pitch drift (VIEW-2.2).
     pub const fn set_forwardmove(&mut self, forwardmove: f32) {
-        self.forwardmove = forwardmove;
+        self.player.forwardmove = forwardmove;
     }
 
     /// `+showscores` and `-showscores` (HUD-1.1).
     pub const fn set_showscores(&mut self, scores: Scores) {
-        self.showscores = scores;
+        self.screen.showscores = scores;
     }
 
     /// QuakeWorld's `+showteamscores` and `-showteamscores`, `Sbar_ShowTeamScores` and
     /// `Sbar_DontShowTeamScores` (QW-16.8).
     pub const fn set_showteamscores(&mut self, scores: Scores) {
-        self.showteamscores = scores;
+        self.screen.showteamscores = scores;
     }
 
     /// The server's `teamplay` setting, which id's status bar reads from the server's
     /// variable: Rogue draws its team colours in teams 4 to 6 (HUD-5.4).
     pub const fn set_teamplay(&mut self, teamplay: f32) {
-        self.teamplay = teamplay;
+        self.settings.teamplay = teamplay;
     }
 
     /// Hexen II's `SCR_UpdateScreen` past the view (H2-23, H2-24), for keys going to `dest`;
@@ -1515,7 +1217,7 @@ impl Client {
     /// the next intermission once a screen has lasted; else the centre print while the keys
     /// are the game's, `Sbar_Draw`, the plaque and the objectives.
     fn hexen2_hud(&mut self, screen: [i32; 2], dest: KeyDest) -> Option<Hexen2Hud> {
-        let viewsize = float_to_int(self.view_settings.viewsize);
+        let viewsize = float_to_int(self.settings.view.viewsize);
         let hexen2 = match &mut self.state {
             GameState::Hexen2(state) => Some(&mut **state),
             GameState::Quake | GameState::QuakeWorld(_) => None,
@@ -1525,12 +1227,12 @@ impl Client {
         // (H2-27.6).
         let since = match hexen2.intermission() {
             Some(screen) if screen.flags & hexen2::NOT_CONNECTED != 0 => {
-                double_to_float(self.realtime - f64::from(self.completed_time))
+                double_to_float(self.clock.realtime - f64::from(self.level.completed_time))
             }
-            _ => self.time - self.completed_time,
+            _ => self.clock.time - self.level.completed_time,
         };
         // H2-24.6: the intro's centre print is a plaque at the bottom.
-        let center = match (dest, self.center.showing(), hexen2.intro()) {
+        let center = match (dest, self.screen.center.showing(), hexen2.intro()) {
             (KeyDest::Game, Some(text), Intro::Absent) => {
                 Hexen2Screen { screen }.center_string(text)
             }
@@ -1541,20 +1243,24 @@ impl Client {
         };
         let frame = BarFrame {
             screen,
-            time: self.time,
-            frametime: self.host_frametime,
-            gametype: self.gametype,
-            scores: self.scores.get(..self.maxclients).unwrap_or(&self.scores),
-            viewentity: self.viewentity,
+            time: self.clock.time,
+            frametime: self.clock.frametime,
+            gametype: self.level.gametype,
+            scores: self
+                .level
+                .scores
+                .get(..self.level.maxclients)
+                .unwrap_or(&self.level.scores),
+            viewentity: self.level.viewentity,
             viewsize,
-            intermission: self.intermission,
+            intermission: self.level.intermission,
         };
-        if self.intermission != 0 {
-            hexen2.resize_bar(viewsize, self.intermission);
+        if self.level.intermission != 0 {
+            hexen2.resize_bar(viewsize, self.level.intermission);
             let (overlay, next) = hexen2.intermission_overlay(&frame, since);
             if let Some(number) = next.and_then(|next| hexen2.next_intermission(next)) {
-                self.intermission = number;
-                self.completed_time = self.time;
+                self.level.intermission = number;
+                self.level.completed_time = self.clock.time;
             }
             return Some(Hexen2Hud {
                 bar: Vec::new(),
@@ -1587,7 +1293,8 @@ impl Client {
                 .skip(1)
                 .filter(|(number, entity)| {
                     entity.model != 0
-                        && (entity.msgtime.to_bits() == self.mtime[0].to_bits() || kept(*number))
+                        && (entity.msgtime.to_bits() == self.clock.messages[0].to_bits()
+                            || kept(*number))
                 })
                 .map(|(number, entity)| SentEntity {
                     number,
@@ -1602,22 +1309,22 @@ impl Client {
     /// What Quake's status bar reads, with `lines` of it shown.
     fn bar_input(&self, lines: i32) -> HudInput<'_> {
         HudInput {
-            time: self.time,
-            items: self.items,
-            item_gettime: &self.item_gettime,
-            stats: &self.stats,
+            time: self.clock.time,
+            items: self.player.items,
+            item_gettime: &self.player.item_gettime,
+            stats: &self.player.stats,
             faceanimtime: self.view.faceanimtime,
-            maxclients: self.maxclients,
-            gametype: self.gametype,
-            scores: &self.scores,
-            viewentity: self.viewentity,
-            levelname: &self.levelname,
-            intermission: self.intermission,
-            completed_time: self.completed_time,
-            showscores: self.showscores,
+            maxclients: self.level.maxclients,
+            gametype: self.level.gametype,
+            scores: &self.level.scores,
+            viewentity: self.level.viewentity,
+            levelname: &self.level.name,
+            intermission: self.level.intermission,
+            completed_time: self.level.completed_time,
+            showscores: self.screen.showscores,
             lines,
             game: self.game,
-            teamplay: self.teamplay,
+            teamplay: self.settings.teamplay,
         }
     }
 
@@ -1640,14 +1347,14 @@ impl Client {
     #[must_use]
     pub fn hud(&mut self, screen: [i32; 2], dest: KeyDest) -> Hud {
         let [_, height] = screen;
-        let plaque = core::mem::take(&mut self.plaque);
+        let plaque = core::mem::take(&mut self.screen.plaque);
         // VIEW-7.8: the view is drawn before every branch of the screen.
-        self.screen.render();
+        self.screen.state.render();
         // VIEW-6.4: `SCR_CalcRefdef`'s view size, which the bar's rows follow.
-        let view_size = if self.intermission == 0 {
-            ViewSize::Playing(self.view_settings.viewsize)
+        let view_size = if self.level.intermission == 0 {
+            ViewSize::Playing(self.settings.view.viewsize)
         } else {
-            ViewSize::Intermission(self.view_settings.viewsize)
+            ViewSize::Intermission(self.settings.view.viewsize)
         };
         // QW-16: QuakeWorld's `sbar.c` in place of Quake's, for the branch of `SCR_UpdateScreen`
         // the keys and the intermission take.
@@ -1658,17 +1365,17 @@ impl Client {
         let bar_layout = match &quake_world {
             Some((sbar, _, _)) => BarLayout::QuakeWorld(*sbar),
             None if hexen2_hud.is_some() => BarLayout::Hexen2,
-            None if self.gametype == HUD_GAME_DEATHMATCH => BarLayout::Across,
+            None if self.level.gametype == HUD_GAME_DEATHMATCH => BarLayout::Across,
             None => BarLayout::Centred,
         };
         let input = self.bar_input(view_size.bar_lines());
         let center = || {
-            self.center.place(
-                (self.time, self.center_mode()),
-                self.layout,
+            self.screen.center.place(
+                (self.clock.time, self.center_mode()),
+                self.settings.layout,
                 screen,
-                self.screen_settings.printspeed,
-                self.view_settings.crosshair.crosshair,
+                self.settings.screen.printspeed,
+                self.settings.view.crosshair.crosshair,
             )
         };
         let dialect = self.dialect();
@@ -1676,7 +1383,7 @@ impl Client {
         // finale's, each only while the keys are the game's.
         // H2-24: Hexen II's crosshair and screen pictures are its ordinary branch's, in no
         // intermission.
-        let ordinary = match (dest, self.intermission, &hexen2_hud) {
+        let ordinary = match (dest, self.level.intermission, &hexen2_hud) {
             (_, 0, Some(_)) => Branch::Ordinary,
             (_, _, Some(_))
             | (KeyDest::Game, INTERMISSION_LEVEL_END | INTERMISSION_FINALE, None) => {
@@ -1692,13 +1399,13 @@ impl Client {
         let crosshair = match ordinary {
             Branch::Intermission => None,
             Branch::Ordinary if playback_hides_crosshair => None,
-            Branch::Ordinary => Some((self.view_settings.crosshair, dialect)),
+            Branch::Ordinary => Some((self.settings.view.crosshair, dialect)),
         };
         let quake_bar = |input: &HudInput<'_>| match &hexen2_hud {
             Some(hud) => hud.bar.clone(),
             None => input.status_bar(height),
         };
-        let (bar, overlay, center) = match (dest, self.intermission, quake_world) {
+        let (bar, overlay, center) = match (dest, self.level.intermission, quake_world) {
             (_, _, None) if hexen2_hud.is_some() => hexen2_hud
                 .clone()
                 .map_or_default(|hud| (hud.bar, hud.overlay, hud.center)),
@@ -1744,7 +1451,7 @@ impl Client {
             Branch::Intermission => Vec::new(),
             Branch::Ordinary => {
                 let frame = ScreenFrame {
-                    frametime: self.host_frametime,
+                    frametime: self.clock.frametime,
                     link: match &self.state {
                         GameState::QuakeWorld(qw) => Link::QuakeWorld {
                             unacknowledged: qw.unacknowledged(),
@@ -1757,19 +1464,19 @@ impl Client {
                     } else {
                         Source::Server
                     },
-                    pause: if self.paused {
+                    pause: if self.level.paused {
                         Pause::Paused
                     } else {
                         Pause::Running
                     },
-                    layout: self.layout,
-                    time: f64::from(self.time),
-                    dev: self.dev,
+                    layout: self.settings.layout,
+                    time: f64::from(self.clock.time),
+                    dev: self.counts.stats,
                 };
-                self.screen.pics(&self.screen_settings, frame)
+                self.screen.state.pics(&self.settings.screen, frame)
             }
         };
-        self.screen.count_frame();
+        self.screen.state.count_frame();
         Hud {
             bar,
             overlay,
@@ -1794,36 +1501,36 @@ impl Client {
         if self.signon != CLIENT_SIGNONS {
             return false;
         }
-        self.center.time_up();
-        self.plaque = Plaque::Shown;
+        self.screen.center.time_up();
+        self.screen.plaque = Plaque::Shown;
         true
     }
 
     /// The 2D layout the host draws the screen in, its look's (REND-13.10).
     pub const fn set_layout(&mut self, layout: Layout) {
-        self.layout = layout;
+        self.settings.layout = layout;
     }
 
     /// The `screen.c` and `console.c` settings as the host reads them each frame (VIEW-7.1).
     pub const fn set_screen_settings(&mut self, settings: ScreenSettings) {
-        self.screen_settings = settings;
+        self.settings.screen = settings;
     }
 
     /// The `screen.c` and `console.c` settings the client last read (VIEW-7.1).
     #[must_use]
     pub const fn screen_settings(&self) -> ScreenSettings {
-        self.screen_settings
+        self.settings.screen
     }
 
     /// `cl.viewangles`.
     #[must_use]
     pub const fn viewangles(&self) -> [f32; 3] {
-        self.viewangles
+        self.player.viewangles
     }
 
     /// Sets `cl.viewangles`, as the host's input does.
     pub const fn set_viewangles(&mut self, angles: [f32; 3]) {
-        self.viewangles = angles;
+        self.player.viewangles = angles;
     }
 
     /// `V_cshift_f` (VIEW-4.9), the `v_cshift` command of `words`: "`cshift_empty.destcolor[0]
@@ -1842,24 +1549,25 @@ impl Client {
 
     /// `V_StartPitchDrift` (VIEW-2.1), the `centerview` command.
     pub fn start_pitch_drift(&mut self) {
-        self.view.start_pitch_drift(self.time, &self.view_settings);
+        self.view
+            .start_pitch_drift(self.clock.time, &self.settings.view);
     }
 
     /// `V_StopPitchDrift` (VIEW-2.1): the player looked for themselves.
     pub fn stop_pitch_drift(&mut self) {
-        self.view.stop_pitch_drift(self.time);
+        self.view.stop_pitch_drift(self.clock.time);
     }
 
     /// `cl.time`.
     #[must_use]
     pub const fn time(&self) -> f32 {
-        self.time
+        self.clock.time
     }
 
     /// `cl.mtime[0]`, the time of the latest server message.
     #[must_use]
     pub const fn message_time(&self) -> f32 {
-        self.mtime[0]
+        self.clock.messages[0]
     }
 
     /// `cls.signon`, 0 to `CLIENT_SIGNONS` (CLIENT-1.5).
@@ -1909,63 +1617,63 @@ impl Client {
     /// (AGPLAY-2.12).
     #[must_use]
     pub fn heard_since(&self, since: u64) -> (Vec<&HeardLine>, u64) {
-        self.heard.since(since)
+        self.heard.lines.since(since)
     }
 
     /// The sounds the player heard start after the first `since`, of the last
     /// [`SOUNDS_KEPT`], oldest first, and how many it has heard in all (AGPLAY-2.16).
     #[must_use]
     pub fn sounds_since(&self, since: u64) -> (Vec<&HeardSound>, u64) {
-        self.sounds.heard.since(since)
+        self.heard.sounds.heard.since(since)
     }
 
     /// How many sounds the player had heard when the level began (AGPLAY-4.20): those after it
     /// are the level's.
     #[must_use]
     pub const fn sounds_before_level(&self) -> u64 {
-        self.sounds.before_level
+        self.heard.sounds.before_level
     }
 
     /// `cl.stats`.
     #[must_use]
     pub const fn stats(&self) -> &[i32; CLIENT_MAX_STATS] {
-        &self.stats
+        &self.player.stats
     }
 
     /// `cl.items`.
     #[must_use]
     pub const fn items(&self) -> i32 {
-        self.items
+        self.player.items
     }
 
     /// `cl.item_gettime`: when each item bit was last set (CLIENT-3.2).
     #[must_use]
     pub const fn item_gettime(&self) -> &[f32; 32] {
-        &self.item_gettime
+        &self.player.item_gettime
     }
 
     /// `cl.maxclients`.
     #[must_use]
     pub const fn maxclients(&self) -> usize {
-        self.maxclients
+        self.level.maxclients
     }
 
     /// `cl.gametype`.
     #[must_use]
     pub const fn gametype(&self) -> i32 {
-        self.gametype
+        self.level.gametype
     }
 
     /// The level name (CLIENT-1.1).
     #[must_use]
     pub fn levelname(&self) -> &[u8] {
-        &self.levelname
+        &self.level.name
     }
 
     /// The scoreboard.
     #[must_use]
     pub fn scores(&self) -> &[Score] {
-        &self.scores
+        &self.level.scores
     }
 
     /// The frags list the player's screen shows (AGPLAY-2.18): each player with a name, most
@@ -1974,10 +1682,13 @@ impl Client {
     #[must_use]
     pub fn standings(&self) -> Vec<Standing> {
         let (own, scores) = match &self.state {
-            GameState::QuakeWorld(qw) => (Some(qw.playernum().index()), qw.playing(&self.scores)),
-            GameState::Quake | GameState::Hexen2(_) if self.maxclients > 1 => {
-                (self.viewentity.checked_sub(1), self.scores.clone())
+            GameState::QuakeWorld(qw) => {
+                (Some(qw.playernum().index()), qw.playing(&self.level.scores))
             }
+            GameState::Quake | GameState::Hexen2(_) if self.level.maxclients > 1 => (
+                self.level.viewentity.checked_sub(1),
+                self.level.scores.clone(),
+            ),
             GameState::Quake | GameState::Hexen2(_) => (None, Vec::new()),
         };
         crate::sort_frags(&scores)
@@ -2000,19 +1711,19 @@ impl Client {
     /// `cl.viewentity`.
     #[must_use]
     pub const fn viewentity(&self) -> usize {
-        self.viewentity
+        self.level.viewentity
     }
 
     /// `cl.intermission`: 0, or 1 to 3 (CLIENT-1.4).
     #[must_use]
     pub const fn intermission(&self) -> i32 {
-        self.intermission
+        self.level.intermission
     }
 
     /// Which intermission shows, `None` while the level plays (AGPLAY-2.3).
     #[must_use]
     pub fn intermission_kind(&self) -> Option<IntermissionKind> {
-        match (&self.state, self.intermission) {
+        match (&self.state, self.level.intermission) {
             (_, 0) => None,
             (GameState::Hexen2(_), number) if hexen2::FINALES.contains(&number) => {
                 Some(IntermissionKind::Finale)
@@ -2027,12 +1738,12 @@ impl Client {
     /// `cl.completed_time`.
     #[must_use]
     pub const fn completed_time(&self) -> f32 {
-        self.completed_time
+        self.level.completed_time
     }
 
     /// The host's clock, `realtime`, for this frame.
     pub const fn set_realtime(&mut self, realtime: f64) {
-        self.realtime = realtime;
+        self.clock.realtime = realtime;
     }
 
     /// Hexen II's `M_NewMissionPackGame`'s `CL_SetupIntermission (12)` (H2-27.6): the
@@ -2048,8 +1759,8 @@ impl Client {
         let Ok(number) = hexen2.setup_intermission(hexen2::MENU_INTERMISSION) else {
             return false;
         };
-        self.intermission = number;
-        self.completed_time = double_to_float(self.realtime);
+        self.level.intermission = number;
+        self.level.completed_time = double_to_float(self.clock.realtime);
         true
     }
 
@@ -2063,14 +1774,14 @@ impl Client {
                 GameState::Hexen2(_) => true,
                 GameState::Quake | GameState::QuakeWorld(_) => false,
             }
-            && self.intermission == hexen2::MENU_INTERMISSION
+            && self.level.intermission == hexen2::MENU_INTERMISSION
     }
 
     /// Whether the intermission hides the console and the menus,
     /// "`if (!(cl.intermission_flags & INTERMISSION_NO_MENUS))`" (H2-27.6).
     #[must_use]
     pub fn menus_hidden(&self) -> bool {
-        self.intermission != 0
+        self.level.intermission != 0
             && match &self.state {
                 GameState::Hexen2(state) => Some(&**state),
                 GameState::Quake | GameState::QuakeWorld(_) => None,
@@ -2082,31 +1793,31 @@ impl Client {
     /// `cl.cdtrack`, the track `svc_cdtrack` named (RRE-3).
     #[must_use]
     pub const fn cdtrack(&self) -> i32 {
-        self.cdtrack.0
+        self.level.cdtrack.0
     }
 
     /// `cl.paused`.
     #[must_use]
     pub const fn paused(&self) -> bool {
-        self.paused
+        self.level.paused
     }
 
     /// `cl.onground`.
     #[must_use]
     pub const fn onground(&self) -> Footing {
-        self.onground
+        self.player.onground
     }
 
     /// `cl.inwater`.
     #[must_use]
     pub const fn inwater(&self) -> bool {
-        self.inwater
+        self.player.inwater
     }
 
     /// `cl.idealpitch`.
     #[must_use]
     pub const fn idealpitch(&self) -> f32 {
-        self.idealpitch
+        self.player.idealpitch
     }
 
     /// The entity slots, `cl_entities` up to `num_entities`.
@@ -2124,25 +1835,25 @@ impl Client {
     /// The models the server named, by precache index; `None` for index 0 and past the list.
     #[must_use]
     pub fn model(&self, index: ModelIndex) -> Option<&ModelInfo> {
-        self.models.get(index.0).and_then(Option::as_ref)
+        self.level.models.get(index.0).and_then(Option::as_ref)
     }
 
     /// The name of precached model `index`, such as `progs/soldier.mdl` (CLIENT-1.5).
     #[must_use]
     pub fn model_name(&self, index: ModelIndex) -> Option<&str> {
-        self.model_names.get(index.0).map(String::as_str)
+        self.level.model_names.get(index.0).map(String::as_str)
     }
 
     /// Every precached model's name, index 0 empty (CLIENT-1.5).
     #[must_use]
     pub fn model_names(&self) -> &[String] {
-        &self.model_names
+        &self.level.model_names
     }
 
     /// The light styles' strings (CLIENT-1.4).
     #[must_use]
     pub fn lightstyles(&self) -> &[Vec<u8>] {
-        &self.lightstyles
+        &self.level.lightstyles
     }
 
     /// The view state (VIEW).
@@ -2199,7 +1910,7 @@ impl Client {
         let mut events = Vec::new();
         for packet in packets {
             // VIEW-7.4: "`cl.last_received_message = realtime;`" for each message read.
-            self.screen.received();
+            self.screen.state.received();
             self.read_message(packet, models, rand, &mut events)?;
         }
         self.finish_frame(rand, &mut events)?;
@@ -2222,10 +1933,10 @@ impl Client {
 
     /// The start of a frame: the clock advances by `frametime`.
     fn advance(&mut self, frametime: f32) {
-        self.oldtime = self.time;
-        self.time += frametime;
-        self.host_frametime = frametime;
-        self.screen.advance(frametime);
+        self.clock.old_time = self.clock.time;
+        self.clock.time += frametime;
+        self.clock.frametime = frametime;
+        self.screen.state.advance(frametime);
     }
 
     /// The frame's work once its messages are read: the relink, the temporary entities, the
@@ -2251,46 +1962,51 @@ impl Client {
             self.count_frame(tempents);
         }
         self.finish_quakeworld();
-        self.decay_lights();
-        let frametime = self.time - self.oldtime;
+        self.lights.decay(&self.clock);
+        let frametime = self.clock.time - self.clock.old_time;
         if let Some(h2) = match &mut self.state {
             GameState::Hexen2(state) => Some(&mut **state),
             GameState::Quake | GameState::QuakeWorld(_) => None,
         } {
             // H2-19.6: `Mod_PointInLeaf (p->org, cl.worldmodel)->contents`; a point the walk
             // cannot place is not empty.
-            let world = self.world.as_ref();
+            let world = self.level.world.as_ref();
             let contents = |p: Vec3| {
                 world
                     .and_then(|w| w.point_contents(p).ok())
                     .unwrap_or(BSP_CONTENTS_SOLID)
             };
-            h2.particles
-                .update(rand, (self.time, frametime, self.gravity), &contents);
+            h2.particles.update(
+                rand,
+                (self.clock.time, frametime, self.settings.gravity),
+                &contents,
+            );
             // H2-21.4: `CL_UpdateEffects` after `R_UpdateParticles`.
             self.update_effects_hexen2(rand)?;
         } else {
-            self.particles.update(self.time, frametime, self.gravity);
+            self.particles
+                .update(self.clock.time, frametime, self.settings.gravity);
         }
         self.update_palette();
         for event in events.iter() {
             match event {
                 Event::CenterPrint(text) => {
-                    self.center
-                        .set(text, self.time, self.screen_settings.centertime);
-                    self.heard.read(Shown::Centre, text);
+                    self.screen
+                        .center
+                        .set(text, self.clock.time, self.settings.screen.centertime);
+                    self.heard.lines.read(Shown::Centre, text);
                 }
-                Event::Print(text) => self.heard.read(Shown::Console, text),
-                Event::NewMap { sounds, .. } => self.sounds.names.clone_from(sounds),
-                Event::Sound(start) => self.sounds.start(self.viewentity, start),
+                Event::Print(text) => self.heard.lines.read(Shown::Console, text),
+                Event::NewMap { sounds, .. } => self.heard.sounds.names.clone_from(sounds),
+                Event::Sound(start) => self.heard.sounds.start(self.level.viewentity, start),
                 _ => {}
             }
         }
         // `SCR_CheckDrawCenterString`: "`scr_centertime_off -= host_frametime;`" (HUD-3.2).
-        self.center.advance(self.host_frametime);
+        self.screen.center.advance(self.clock.frametime);
         // VIEW-7.13: `Con_DWarning`, "`if (!developer.value) return;`".
-        let warnings = core::mem::take(&mut self.dev_warnings);
-        if self.screen_settings.developer != 0.0 {
+        let warnings = core::mem::take(&mut self.counts.warnings);
+        if self.settings.screen.developer != 0.0 {
             events.extend(warnings.into_iter().map(Event::Print));
         }
         Ok(())
@@ -2301,20 +2017,25 @@ impl Client {
     /// in its order; then, once the signon has reached 2, the static entities' efrags, as
     /// `R_CheckEfrags` takes them (VIEW-7.12).
     fn count_frame(&mut self, tempents: usize) {
-        let time = self.time;
+        let time = self.clock.time;
         let beams = self
             .beams
             .iter()
             .filter(|b| b.model != 0 && b.endtime >= time)
             .count();
         let dlights = self
-            .dlights
+            .lights
+            .slots
             .iter()
             .filter(|l| l.die >= time && l.radius != 0.0)
             .count();
         let limits = self.limits;
         for (stat, value, max) in [
-            (DevStat::Visedicts, self.visedicts.len(), limits.visedicts),
+            (
+                DevStat::Visedicts,
+                self.drawn.entities.len(),
+                limits.visedicts,
+            ),
             (DevStat::Tempents, tempents, limits.temp_entities),
             (DevStat::Beams, beams, limits.beams),
             (DevStat::Dlights, dlights, limits.dlights),
@@ -2329,21 +2050,23 @@ impl Client {
 
     /// Takes count `stat`, keeping the warning it gives (VIEW-7.10, VIEW-7.13).
     fn record(&mut self, stat: DevStat, value: i32, max: i32) {
-        self.dev_warnings.extend(self.dev.record(stat, value, max));
+        self.counts
+            .warnings
+            .extend(self.counts.stats.record(stat, value, max));
     }
 
     /// The efrags the static entities take, found when not yet known (VIEW-7.12).
     fn efrags(&mut self) -> i32 {
-        if let Some(efrags) = self.efrags {
+        if let Some(efrags) = self.level.efrags {
             return efrags;
         }
-        let Some(world) = self.world.as_ref() else {
+        let Some(world) = self.level.world.as_ref() else {
             return 0;
         };
         let mut total: usize = 0;
         for ent in &self.statics {
             // `R_AddEfrags`: "`if (!ent->model) return;`".
-            let Some(info) = self.models.get(ent.model).and_then(Option::as_ref) else {
+            let Some(info) = self.level.models.get(ent.model).and_then(Option::as_ref) else {
                 continue;
             };
             let bounds = match info.kind {
@@ -2366,7 +2089,7 @@ impl Client {
             total = total.saturating_add(world.efrags(Bounds::new(corner(mins), corner(maxs))));
         }
         let efrags = count_of(total);
-        self.efrags = Some(efrags);
+        self.level.efrags = Some(efrags);
         efrags
     }
 
@@ -2386,13 +2109,13 @@ impl Client {
     /// QuakeSpasm's `dev_stats` and `dev_peakstats` (VIEW-7.10).
     #[must_use]
     pub const fn dev_stats(&self) -> DevStats {
-        self.dev
+        self.counts.stats
     }
 
     /// How the centre print is shown: typed out through an intermission (HUD-3.3), else for
     /// its time (HUD-3.2).
     const fn center_mode(&self) -> CenterMode {
-        if self.intermission == 0 {
+        if self.level.intermission == 0 {
             CenterMode::Timed
         } else {
             CenterMode::Intermission
@@ -2404,9 +2127,9 @@ impl Client {
     pub fn scene(&mut self) -> Scene {
         let mut refdef = self.render_view();
         // `S_Update (r_origin, vpn, vright, vup)`: what the next frame's sounds are heard by.
-        self.sounds.listener = Listener::looking(refdef.origin, refdef.angles);
+        self.heard.sounds.listener = Listener::looking(refdef.origin, refdef.angles);
         // H2-17.8: `R_DrawViewModel` lights the view model before it decides not to draw it.
-        self.view_model_origin =
+        self.drawn.view_model_origin =
             (refdef.weapon.model != ModelIndex::NONE).then_some(refdef.weapon.origin);
         // `R_DrawViewModel`: no weapon while invisible or dead (REND-4.11), nor for a
         // QuakeWorld spectator but from a player's eyes, `!Cam_DrawViewModel()` (QW-19.8).
@@ -2419,7 +2142,7 @@ impl Client {
         let unseen = match &self.state {
             GameState::Hexen2(_) => false,
             GameState::Quake | GameState::QuakeWorld(_) => true,
-        } && self.items & IT_INVISIBILITY != 0;
+        } && self.player.items & IT_INVISIBILITY != 0;
         if watching || unseen || self.body() != Body::Alive {
             refdef.weapon.model = ModelIndex::NONE;
         }
@@ -2433,12 +2156,12 @@ impl Client {
         let weapon_poses = if refdef.weapon.model == ModelIndex::NONE {
             None
         } else {
-            self.weapon.model = refdef.weapon.model.get();
-            self.weapon.frame = refdef.weapon.frame;
+            self.drawn.weapon.model = refdef.weapon.model.get();
+            self.drawn.weapon.frame = refdef.weapon.frame;
             // CLIENT-9.8: the weapon takes the view entity's LERP_FINISH.
-            self.weapon.lerpflags.finish = self
+            self.drawn.weapon.lerpflags.finish = self
                 .entities
-                .get(self.viewentity)
+                .get(self.level.viewentity)
                 .and_then(|e| e.lerpflags.finish);
             self.alias_poses_for_weapon()
         };
@@ -2467,19 +2190,19 @@ impl Client {
             .collect();
         let blend = self.blend();
         Scene {
-            time: self.time,
-            maxclients: self.maxclients,
-            entities: self.visedicts.clone(),
+            time: self.clock.time,
+            maxclients: self.level.maxclients,
+            entities: self.drawn.entities.clone(),
             statics,
             // VIEW-6.8: QuakeWorld's `V_RenderView` has no second view, nor Hexen II's
             // (H2-25.8).
             stereo: match self.state {
-                GameState::Quake => self.view.stereo(&refdef, self.view_settings.lcd),
+                GameState::Quake => self.view.stereo(&refdef, self.settings.view.lcd),
                 GameState::QuakeWorld(_) | GameState::Hexen2(_) => None,
             },
             view: refdef,
             weapon_poses,
-            weapon_alpha: self.weapon.alpha,
+            weapon_alpha: self.drawn.weapon.alpha,
             weapon_looks: match &self.state {
                 GameState::Hexen2(state) => Some(&**state),
                 GameState::Quake | GameState::QuakeWorld(_) => None,
@@ -2487,16 +2210,17 @@ impl Client {
             .map(|h2| {
                 let (_, colorshade) = h2.view_looks();
                 DrawLooks {
-                    drawflags: i32::from(h2.weapon_drawflags(self.viewentity)),
+                    drawflags: i32::from(h2.weapon_drawflags(self.level.viewentity)),
                     colorshade,
                     ..DrawLooks::default()
                 }
             }),
             blend,
             lights: self
-                .dlights
+                .lights
+                .slots
                 .iter()
-                .filter(|l| l.die >= self.time && l.radius != 0.0)
+                .filter(|l| l.die >= self.clock.time && l.radius != 0.0)
                 .map(|l| DynamicLight {
                     origin: l.origin,
                     radius: l.radius,
@@ -2527,12 +2251,12 @@ impl Client {
                 GameState::Hexen2(_) => ParticleTexture::Hexen2,
                 GameState::Quake | GameState::QuakeWorld(_) => ParticleTexture::Quake,
             },
-            lightstyles: self.lightstyles.clone(),
+            lightstyles: self.level.lightstyles.clone(),
             style_rates: match self.state {
                 GameState::Hexen2(_) => StyleRates::Hexen2,
                 GameState::Quake | GameState::QuakeWorld(_) => StyleRates::Quake,
             },
-            colors: self.scores.iter().map(|score| score.colors).collect(),
+            colors: self.level.scores.iter().map(|score| score.colors).collect(),
             wearing: match &self.state {
                 GameState::QuakeWorld(qw) => qw.wearing(),
                 GameState::Hexen2(h2) => h2.wearing(),
@@ -2560,14 +2284,14 @@ impl Client {
         }
         let dialect = self.dialect();
         self.view
-            .set_contents(contents, dialect, &self.view_settings);
+            .set_contents(contents, dialect, &self.settings.view);
         scene.blend = self.blend();
     }
 
     /// Whether a view is rendered this frame (VIEW-3.9): the view entity has arrived, and a
     /// QuakeWorld client is active, "`if (cls.state != ca_active) return;`".
     fn renders_view(&self) -> bool {
-        self.entities.get(self.viewentity).is_some()
+        self.entities.get(self.level.viewentity).is_some()
             && match &self.state {
                 GameState::QuakeWorld(state) => Some(&**state),
                 GameState::Quake | GameState::Hexen2(_) => None,
@@ -2601,7 +2325,7 @@ impl Client {
             GameState::Quake | GameState::QuakeWorld(_) => None,
         } {
             Some(h2) => h2.inventory("health").unwrap_or(0.0) <= 0.0,
-            None => self.stats[stat::HEALTH] <= 0,
+            None => self.player.stats[stat::HEALTH] <= 0,
         };
         if dead { Body::Dead } else { Body::Alive }
     }
@@ -2611,56 +2335,56 @@ impl Client {
     /// QuakeWorld's has no such test. The drifts are `V_CalcRefdef`'s, so none runs in an
     /// intermission or while that view stands (VIEW-2.2, H2-25.4).
     fn render_view(&mut self) -> Refdef {
-        let Some(entity) = self.entities.get(self.viewentity).copied() else {
+        let Some(entity) = self.entities.get(self.level.viewentity).copied() else {
             return Refdef::default();
         };
-        let intermission = self.intermission != 0;
+        let intermission = self.level.intermission != 0;
         if !intermission
-            && self.paused
+            && self.level.paused
             && match &self.state {
                 GameState::QuakeWorld(_) => false,
                 GameState::Quake | GameState::Hexen2(_) => true,
             }
         {
-            return self.held_view;
+            return self.drawn.view;
         }
         let refdef = self.calc_view(&entity);
-        self.held_view = refdef;
+        self.drawn.view = refdef;
         refdef
     }
 
     /// `V_CalcIntermissionRefdef`, or the drifts and `V_CalcRefdef`, for the view `entity`.
     fn calc_view(&mut self, entity: &Entity) -> Refdef {
-        let intermission = self.intermission != 0;
+        let intermission = self.level.intermission != 0;
         // CLIENT-10.7: "`if (noclip_anglehack || !cl.onground || cls.demoplayback )`": while a
         // demo plays the pitch drifts no more than in the air, and the drift is forgotten.
         // QW-26.5: QuakeWorld's "`if (view_message->onground == -1 || cls.demoplayback )`".
         let footing = if self.playback.is_some() || self.quakeworld_demo_playing() {
             Footing::InAir
         } else {
-            self.onground
+            self.player.onground
         };
         let quake_world = self.quakeworld_view();
         let game = self.view_game(quake_world);
         let drift = match quake_world {
             // VIEW-5.3: toward 0, by the last command sent's `forwardmove`.
             Some(SimulatedView { forwardmove, .. }) => Drift {
-                time: self.time,
-                frametime: self.host_frametime,
+                time: self.clock.time,
+                frametime: self.clock.frametime,
                 footing,
                 forwardmove,
                 rules: DriftRules::QuakeWorld,
             },
             None => Drift {
-                time: self.time,
-                frametime: self.host_frametime,
+                time: self.clock.time,
+                frametime: self.clock.frametime,
                 footing,
-                forwardmove: self.forwardmove,
+                forwardmove: self.player.forwardmove,
                 rules: match (game, &self.state) {
                     // H2-25.3: held while flying or passing through walls, a move counted
                     // from the haste.
                     (ViewGame::Hexen2(view), GameState::Hexen2(h2)) => DriftRules::Hexen2 {
-                        idealpitch: self.idealpitch,
+                        idealpitch: self.player.idealpitch,
                         motion: view.motion,
                         hasted: h2.inventory("hasted").unwrap_or(0.0),
                     },
@@ -2668,7 +2392,7 @@ impl Client {
                         ViewGame::Quake | ViewGame::QuakeWorld(_) | ViewGame::Hexen2(_),
                         GameState::Quake | GameState::QuakeWorld(_) | GameState::Hexen2(_),
                     ) => DriftRules::Quake {
-                        idealpitch: self.idealpitch,
+                        idealpitch: self.player.idealpitch,
                     },
                 },
             },
@@ -2683,7 +2407,7 @@ impl Client {
         });
         if !intermission && camera == Camera::Own {
             self.view
-                .drift_pitch(&drift, &mut self.viewangles, &self.view_settings);
+                .drift_pitch(&drift, &mut self.player.viewangles, &self.settings.view);
         }
         // H2-25.4: `V_DriftRoll` returns "`if (cl.v.movetype == MOVETYPE_NOCLIP ||
         // cls.demoplayback)`".
@@ -2700,37 +2424,37 @@ impl Client {
             }
         {
             self.view.drift_roll(
-                self.host_frametime,
+                self.clock.frametime,
                 h2.idealroll(),
-                &mut self.viewangles,
-                &self.view_settings,
+                &mut self.player.viewangles,
+                &self.settings.view,
             );
         }
         let input = ViewInput {
-            time: self.time,
-            frametime: self.host_frametime,
-            steptime: self.time - self.oldtime,
+            time: self.clock.time,
+            frametime: self.clock.frametime,
+            steptime: self.clock.time - self.clock.old_time,
             // VIEW-5.1: QuakeWorld's eye is `cl.simorg`, not the view entity, which a mod may
             // leave without a model and so never relinked.
             origin: quake_world.map_or(entity.origin, |sim| sim.origin),
             entity_angles: entity.angles,
             // VIEW-5.1: QuakeWorld's view turns by `cl.simangles`, which the prediction copied
             // from `cl.viewangles` before the drift.
-            viewangles: quake_world.map_or(self.viewangles, |sim| sim.angles),
-            velocity: quake_world.map_or(self.velocity, |sim| sim.velocity),
-            viewheight: self.viewheight,
-            punchangle: self.punchangle,
-            onground: self.onground,
+            viewangles: quake_world.map_or(self.player.viewangles, |sim| sim.angles),
+            velocity: quake_world.map_or(self.player.velocity, |sim| sim.velocity),
+            viewheight: self.player.viewheight,
+            punchangle: self.player.punchangle,
+            onground: self.player.onground,
             body: self.body(),
             intermission,
             weapon: (
-                usize::try_from(self.stats[stat::WEAPON]).unwrap_or(0),
-                self.stats[stat::WEAPONFRAME],
+                usize::try_from(self.player.stats[stat::WEAPON]).unwrap_or(0),
+                self.player.stats[stat::WEAPONFRAME],
             ),
             game,
         };
-        let refdef = self.view.render(&input, &self.view_settings);
-        if let Some(entity) = self.entities.get_mut(self.viewentity) {
+        let refdef = self.view.render(&input, &self.settings.view);
+        if let Some(entity) = self.entities.get_mut(self.level.viewentity) {
             entity.angles = refdef.entity_angles;
         }
         refdef
@@ -2747,9 +2471,9 @@ impl Client {
             Some(h2) => self
                 .view
                 .powerup_shift_hexen2(h2.inventory("artifact_active").unwrap_or(0.0)),
-            None => self.view.powerup_shift(self.items),
+            None => self.view.powerup_shift(self.player.items),
         }
-        self.view.fade(self.host_frametime);
+        self.view.fade(self.clock.frametime);
     }
 
     /// `V_CalcBlend` (VIEW-4.6): Quake's by `gl_cshiftpercent`, or Hexen II's (H2-25.11).
@@ -2757,7 +2481,7 @@ impl Client {
         match self.state {
             GameState::Hexen2(_) => self.view.blend_hexen2(),
             GameState::Quake | GameState::QuakeWorld(_) => {
-                self.view.blend(self.view_settings.cshiftpercent)
+                self.view.blend(self.settings.view.cshiftpercent)
             }
         }
     }
@@ -2796,7 +2520,7 @@ impl Client {
         rand: &mut dyn Random,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
-        self.onground = Footing::InAir;
+        self.player.onground = Footing::InAir;
         let mut r = Reader::new(bytes).with_protocol(self.protocol);
         let mut stuffed = Vec::new();
         loop {
@@ -2815,8 +2539,8 @@ impl Client {
             match cmd {
                 SVC_NOP => {}
                 SVC_TIME => {
-                    self.mtime[1] = self.mtime[0];
-                    self.mtime[0] = r.float();
+                    self.clock.messages[1] = self.clock.messages[0];
+                    self.clock.messages[0] = r.float();
                 }
                 SVC_CLIENTDATA => {
                     let mut bits = r.short() & SHORT_BITS;
@@ -2853,7 +2577,7 @@ impl Client {
                     let from = r.coords();
                     let entity = self
                         .entities
-                        .get(self.viewentity)
+                        .get(self.level.viewentity)
                         .copied()
                         .unwrap_or_default();
                     let hit = Hit {
@@ -2865,23 +2589,23 @@ impl Client {
                     };
                     let dialect = self.dialect();
                     self.view
-                        .damage(self.time, &hit, dialect, &self.view_settings);
+                        .damage(self.clock.time, &hit, dialect, &self.settings.view);
                 }
                 SVC_SERVERINFO => {
                     self.parse_serverinfo(&mut r, models, events)?;
                     r.set_protocol(self.protocol);
                 }
                 SVC_SETANGLE => {
-                    self.viewangles = [r.angle(), r.angle(), r.angle()];
+                    self.player.viewangles = [r.angle(), r.angle(), r.angle()];
                 }
                 SVC_SETVIEW => {
-                    self.viewentity = usize::try_from(r.short()).unwrap_or(0);
+                    self.level.viewentity = usize::try_from(r.short()).unwrap_or(0);
                 }
                 SVC_LIGHTSTYLE => {
                     let i = r.byte();
                     let slot = usize::try_from(i)
                         .ok()
-                        .and_then(|i| self.lightstyles.get_mut(i))
+                        .and_then(|i| self.level.lightstyles.get_mut(i))
                         .ok_or(ParseError::LightStyle(i))?;
                     *slot = r.string();
                 }
@@ -2922,8 +2646,14 @@ impl Client {
                     } else {
                         msgcount
                     };
-                    self.particles
-                        .run_effect(rand, self.time, org, Vec3::from(dir), color, count);
+                    self.particles.run_effect(
+                        rand,
+                        self.clock.time,
+                        org,
+                        Vec3::from(dir),
+                        color,
+                        count,
+                    );
                 }
                 SVC_SPAWNBASELINE | SVC_SPAWNBASELINE2 => {
                     let i = r.short();
@@ -2938,8 +2668,8 @@ impl Client {
                 }
                 SVC_TEMP_ENTITY => self.parse_temp_entity(&mut r, rand, events)?,
                 SVC_SETPAUSE => {
-                    self.paused = r.byte() != 0;
-                    events.push(Event::Pause(self.paused));
+                    self.level.paused = r.byte() != 0;
+                    events.push(Event::Pause(self.level.paused));
                 }
                 SVC_SIGNONNUM => {
                     let i = r.byte();
@@ -2950,17 +2680,19 @@ impl Client {
                     events.push(Event::Signon(i));
                 }
                 SVC_KILLEDMONSTER => {
-                    self.stats[stat::MONSTERS] = self.stats[stat::MONSTERS].wrapping_add(1);
+                    self.player.stats[stat::MONSTERS] =
+                        self.player.stats[stat::MONSTERS].wrapping_add(1);
                 }
                 SVC_FOUNDSECRET => {
-                    self.stats[stat::SECRETS] = self.stats[stat::SECRETS].wrapping_add(1);
+                    self.player.stats[stat::SECRETS] =
+                        self.player.stats[stat::SECRETS].wrapping_add(1);
                 }
                 SVC_UPDATESTAT => {
                     let i = r.byte();
                     let value = r.long();
                     let slot = usize::try_from(i)
                         .ok()
-                        .and_then(|i| self.stats.get_mut(i))
+                        .and_then(|i| self.player.stats.get_mut(i))
                         .ok_or(ParseError::Stat(i))?;
                     *slot = value;
                 }
@@ -2983,23 +2715,23 @@ impl Client {
                     });
                 }
                 SVC_CDTRACK => {
-                    self.cdtrack = (r.byte(), r.byte());
+                    self.level.cdtrack = (r.byte(), r.byte());
                     events.push(Event::CdTrack {
-                        track: self.cdtrack.0,
-                        loop_track: self.cdtrack.1,
+                        track: self.level.cdtrack.0,
+                        loop_track: self.level.cdtrack.1,
                     });
                 }
                 SVC_INTERMISSION => {
-                    self.intermission = INTERMISSION_LEVEL_END;
-                    self.completed_time = self.time;
+                    self.level.intermission = INTERMISSION_LEVEL_END;
+                    self.level.completed_time = self.clock.time;
                 }
                 SVC_FINALE | SVC_CUTSCENE => {
-                    self.intermission = if cmd == SVC_FINALE {
+                    self.level.intermission = if cmd == SVC_FINALE {
                         INTERMISSION_FINALE
                     } else {
                         INTERMISSION_CUTSCENE
                     };
-                    self.completed_time = self.time;
+                    self.level.completed_time = self.clock.time;
                     events.push(Event::CenterPrint(r.string()));
                 }
                 SVC_SELLSCREEN => events.push(Event::SellScreen),
@@ -3070,8 +2802,8 @@ impl Client {
     fn score_mut(&mut self, i: i32) -> Result<&mut Score, ParseError> {
         usize::try_from(i)
             .ok()
-            .filter(|&i| i < self.maxclients)
-            .and_then(|i| self.scores.get_mut(i))
+            .filter(|&i| i < self.level.maxclients)
+            .and_then(|i| self.level.scores.get_mut(i))
             .ok_or(ParseError::Scoreboard(i))
     }
 
@@ -3094,13 +2826,13 @@ impl Client {
         self.protocol = Protocol::new(version, flags);
         r.set_protocol(self.protocol);
         let maxclients = r.byte();
-        self.maxclients = usize::try_from(maxclients)
+        self.level.maxclients = usize::try_from(maxclients)
             .ok()
             .filter(|&n| (1..=CLIENT_MAX_SCOREBOARD).contains(&n))
             .ok_or(ParseError::MaxClients(maxclients))?;
-        self.scores = vec![Score::default(); self.maxclients];
-        self.gametype = r.byte();
-        self.levelname = r.string();
+        self.level.scores = vec![Score::default(); self.level.maxclients];
+        self.level.gametype = r.byte();
+        self.level.name = r.string();
         self.print_level(events);
         let model_names = r
             .precache_names(self.limits.models)
@@ -3118,7 +2850,7 @@ impl Client {
         {
             match warning {
                 PrecacheWarning::Always(text) => events.push(Event::Print(text)),
-                PrecacheWarning::Developer(text) => self.dev_warnings.push(text),
+                PrecacheWarning::Developer(text) => self.counts.warnings.push(text),
             }
         }
         self.load_precaches(models, model_names, sound_names, events)
@@ -3132,7 +2864,7 @@ impl Client {
         divider.extend(b"\x1f\n\n");
         events.push(Event::Print(divider));
         let mut name = vec![CONSOLE_MARK];
-        name.extend_from_slice(&self.levelname);
+        name.extend_from_slice(&self.level.name);
         name.push(b'\n');
         events.push(Event::Print(name));
     }
@@ -3146,23 +2878,22 @@ impl Client {
         sound_names: Vec<String>,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
-        self.models = vec![None];
-        self.model_names = vec![String::new()];
-        self.model_names.extend(model_names.iter().cloned());
+        self.level.models = vec![None];
+        self.level.model_names = vec![String::new()];
+        self.level.model_names.extend(model_names.iter().cloned());
         for name in &model_names {
             let info = models
                 .describe(name)
                 .ok_or_else(|| ParseError::ModelNotFound(name.clone()))?;
-            self.models.push(Some(info));
+            self.level.models.push(Some(info));
         }
-        self.sound_count = sound_names.len().saturating_add(1);
         // The world is model 1; CL_EntityNum (0) holds it.
         self.entity_num(0)?;
         if let Some(world) = self.entities.first_mut() {
             world.model = 1;
         }
         events.push(Event::NewMap {
-            level: self.levelname.clone(),
+            level: self.level.name.clone(),
             models: model_names,
             sounds: sound_names,
         });
@@ -3204,8 +2935,8 @@ impl Client {
             r.byte()
         };
         let n = self.entity_num(num)?;
-        let maxclients = self.maxclients;
-        let mtime = self.mtime;
+        let maxclients = self.level.maxclients;
+        let mtime = self.clock.messages;
         let Some(ent) = self.entities.get_mut(n) else {
             return Err(ParseError::EntityNumber(num));
         };
@@ -3320,7 +3051,7 @@ impl Client {
             };
             ent.scale = ent.baseline.scale;
         }
-        let model = self.models.get(modnum).and_then(Option::as_ref);
+        let model = self.level.models.get(modnum).and_then(Option::as_ref);
         if modnum != ent.model {
             ent.model = modnum;
             ent.lerpflags.reset_anim = true;
@@ -3347,17 +3078,17 @@ impl Client {
 
     /// `CL_ParseClientdata (bits)` (CLIENT-3).
     fn parse_clientdata(&mut self, r: &mut Reader<'_>, bits: i32) {
-        self.viewheight = if bits & SU_VIEWHEIGHT != 0 {
+        self.player.viewheight = if bits & SU_VIEWHEIGHT != 0 {
             int_to_float(r.char())
         } else {
             CLIENT_DEFAULT_VIEWHEIGHT
         };
-        self.idealpitch = if bits & SU_IDEALPITCH != 0 {
+        self.player.idealpitch = if bits & SU_IDEALPITCH != 0 {
             int_to_float(r.char())
         } else {
             0.0
         };
-        self.mvelocity[1] = self.mvelocity[0];
+        self.player.mvelocity[1] = self.player.mvelocity[0];
         for (i, axis) in Axis::ALL.into_iter().enumerate() {
             let punch = if bits & (SU_PUNCH1 << i) != 0 {
                 int_to_float(r.char())
@@ -3369,44 +3100,44 @@ impl Client {
             } else {
                 0.0
             };
-            if let Some(p) = self.punchangle.get_mut(i) {
+            if let Some(p) = self.player.punchangle.get_mut(i) {
                 *p = punch;
             }
-            self.mvelocity[0][axis] = velocity;
+            self.player.mvelocity[0][axis] = velocity;
         }
         let items = r.long();
-        if self.items != items {
-            for (j, gettime) in self.item_gettime.iter_mut().enumerate() {
+        if self.player.items != items {
+            for (j, gettime) in self.player.item_gettime.iter_mut().enumerate() {
                 let bit = 1_i32.wrapping_shl(u32::try_from(j).unwrap_or(0));
-                if items & bit != 0 && self.items & bit == 0 {
-                    *gettime = self.time;
+                if items & bit != 0 && self.player.items & bit == 0 {
+                    *gettime = self.clock.time;
                 }
             }
-            self.items = items;
+            self.player.items = items;
         }
-        self.onground = if bits & SU_ONGROUND != 0 {
+        self.player.onground = if bits & SU_ONGROUND != 0 {
             Footing::OnGround
         } else {
             Footing::InAir
         };
-        self.inwater = bits & SU_INWATER != 0;
-        self.stats[stat::WEAPONFRAME] = if bits & SU_WEAPONFRAME != 0 {
+        self.player.inwater = bits & SU_INWATER != 0;
+        self.player.stats[stat::WEAPONFRAME] = if bits & SU_WEAPONFRAME != 0 {
             r.byte()
         } else {
             0
         };
-        self.stats[stat::ARMOR] = if bits & SU_ARMOR != 0 { r.byte() } else { 0 };
-        self.stats[stat::WEAPON] = if bits & SU_WEAPON != 0 { r.byte() } else { 0 };
-        self.stats[stat::HEALTH] = r.short();
-        self.stats[stat::AMMO] = r.byte();
+        self.player.stats[stat::ARMOR] = if bits & SU_ARMOR != 0 { r.byte() } else { 0 };
+        self.player.stats[stat::WEAPON] = if bits & SU_WEAPON != 0 { r.byte() } else { 0 };
+        self.player.stats[stat::HEALTH] = r.short();
+        self.player.stats[stat::AMMO] = r.byte();
         for i in 0..AMMO_STATS {
             let value = r.byte();
-            if let Some(slot) = self.stats.get_mut(stat::SHELLS.saturating_add(i)) {
+            if let Some(slot) = self.player.stats.get_mut(stat::SHELLS.saturating_add(i)) {
                 *slot = value;
             }
         }
         let weapon = r.byte();
-        self.stats[stat::ACTIVEWEAPON] = match self.game.server() {
+        self.player.stats[stat::ACTIVEWEAPON] = match self.game.server() {
             GameKind::Standard => weapon,
             GameKind::MissionPack => 1_i32.wrapping_shl(u32::try_from(weapon).unwrap_or(0)),
         };
@@ -3423,12 +3154,12 @@ impl Client {
         ] {
             if bits & bit != 0 {
                 let high = r.byte() << HIGH_SHIFT;
-                if let Some(stat) = self.stats.get_mut(slot) {
+                if let Some(stat) = self.player.stats.get_mut(slot) {
                     *stat |= high;
                 }
             }
         }
-        self.weapon.alpha = if bits & SU_WEAPONALPHA != 0 {
+        self.drawn.weapon.alpha = if bits & SU_WEAPONALPHA != 0 {
             EntAlpha::from_byte(r.byte_u8())
         } else {
             EntAlpha::DEFAULT
@@ -3453,7 +3184,7 @@ impl Client {
         ent.alpha = baseline.alpha;
         ent.scale = baseline.scale;
         self.statics.push(ent);
-        self.efrags = None;
+        self.level.efrags = None;
         Ok(())
     }
 
@@ -3520,7 +3251,7 @@ impl Client {
         rand: &mut dyn Random,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
-        let time = self.time;
+        let time = self.clock.time;
         match kind {
             TE_WIZSPIKE | TE_KNIGHTSPIKE | TE_SPIKE | TE_SUPERSPIKE | TE_GUNSHOT => {
                 let pos = r.coords();
@@ -3609,8 +3340,8 @@ impl Client {
     /// An explosion's light at `pos` (CLIENT-6.1, H2-18.12): radius 350, half a second,
     /// fading 300 a second.
     fn explosion_light(&mut self, pos: Vec3) {
-        let die = self.time + EXPLOSION_LIGHT_TIME;
-        let dl = self.alloc_dlight(0);
+        let die = self.clock.time + EXPLOSION_LIGHT_TIME;
+        let dl = self.lights.alloc(0, self.clock.time);
         dl.origin = pos;
         dl.radius = EXPLOSION_LIGHT_RADIUS;
         dl.die = die;
@@ -3622,7 +3353,7 @@ impl Client {
         let ent = r.short();
         let start = r.coords();
         let end = r.coords();
-        let time = self.time;
+        let time = self.clock.time;
         let set = |b: &mut Beam| {
             b.entity = ent;
             b.model = model;
@@ -3644,42 +3375,6 @@ impl Client {
         // Else: `beam list overflow!`, a console message.
     }
 
-    // ---- lights (CLIENT-5.7) ----
-
-    /// `CL_AllocDlight (key)`.
-    fn alloc_dlight(&mut self, key: i32) -> &mut DLight {
-        let time = self.time;
-        let index = if key != 0 {
-            self.dlights.iter().position(|dl| dl.key == key)
-        } else {
-            None
-        };
-        let index = index
-            .or_else(|| self.dlights.iter().position(|dl| dl.die < time))
-            .unwrap_or(0)
-            .min(self.dlights.len().saturating_sub(1));
-        // The index is within the array; the fallback never runs.
-        let fallback = &mut self.spare_light;
-        let dl = self.dlights.get_mut(index).unwrap_or(fallback);
-        *dl = DLight {
-            key,
-            color: WHITE_LIGHT,
-            ..DLight::default()
-        };
-        dl
-    }
-
-    /// `CL_DecayLights`.
-    fn decay_lights(&mut self) {
-        let time = self.time - self.oldtime;
-        for dl in &mut self.dlights {
-            if dl.die < self.time || dl.radius == 0.0 {
-                continue;
-            }
-            dl.radius = (dl.radius - time * dl.decay).max(0.0);
-        }
-    }
-
     // ---- relinking (CLIENT-5) ----
 
     /// `CL_LerpPoint` (CLIENT-5.2): the client interpolates even with a local server, a
@@ -3695,28 +3390,28 @@ impl Client {
         } {
             return 1.0;
         }
-        let mut f = self.mtime[0] - self.mtime[1];
+        let mut f = self.clock.messages[0] - self.clock.messages[1];
         // CLIENT-10.7: "`if (!f || cls.timedemo || sv.active)`", but for the local server.
         let timedemo = self
             .playback
             .is_some_and(|playback| playback.pace == DemoPace::EveryFrame);
         if f == 0.0 || timedemo {
-            self.time = self.mtime[0];
+            self.clock.time = self.clock.messages[0];
             return 1.0;
         }
         if f > CLIENT_LERP_MAX_GAP {
-            self.mtime[1] = self.mtime[0] - CLIENT_LERP_MAX_GAP;
+            self.clock.messages[1] = self.clock.messages[0] - CLIENT_LERP_MAX_GAP;
             f = CLIENT_LERP_MAX_GAP;
         }
-        let mut frac = (self.time - self.mtime[1]) / f;
+        let mut frac = (self.clock.time - self.clock.messages[1]) / f;
         if frac < 0.0 {
             if frac < LERP_BEHIND {
-                self.time = self.mtime[1];
+                self.clock.time = self.clock.messages[1];
             }
             frac = 0.0;
         } else if frac > 1.0 {
             if frac > LERP_AHEAD {
-                self.time = self.mtime[0];
+                self.clock.time = self.clock.messages[0];
             }
             frac = 1.0;
         }
@@ -3727,14 +3422,19 @@ impl Client {
     /// CLIENT-7, and Hexen II's (H2-20).
     fn relink_entities(&mut self, rand: &mut dyn Random) {
         let frac = self.lerp_point();
-        self.visedicts.clear();
-        let [m0, m1] = self.mvelocity;
-        self.velocity = m1.scaled_add(frac, m0 - m1);
+        self.drawn.entities.clear();
+        let [m0, m1] = self.player.mvelocity;
+        self.player.velocity = m1.scaled_add(frac, m0 - m1);
         // CLIENT-10.7: a playing demo's view turns between its last two messages' angles,
         // the short way round.
         if let Some(playback) = self.playback {
             let [latest, before] = playback.mviewangles;
-            for (angle, (m0, m1)) in self.viewangles.iter_mut().zip(latest.iter().zip(before)) {
+            for (angle, (m0, m1)) in self
+                .player
+                .viewangles
+                .iter_mut()
+                .zip(latest.iter().zip(before))
+            {
                 let mut d = m0 - m1;
                 if d > HALF_TURN {
                     d -= FULL_TURN;
@@ -3744,10 +3444,10 @@ impl Client {
                 *angle = m1 + frac * d;
             }
         }
-        let bobjrotate = anglemod(CLIENT_ROTATE_SPEED * self.time);
-        let time = self.time;
-        let viewentity = self.viewentity;
-        let mtime0 = self.mtime[0];
+        let bobjrotate = anglemod(CLIENT_ROTATE_SPEED * self.clock.time);
+        let time = self.clock.time;
+        let viewentity = self.level.viewentity;
+        let mtime0 = self.clock.messages[0];
         for i in 1..self.entities.len() {
             // H2-20.1: a Hexen II entity the frames have, `BE_ON`, stays when the latest
             // message leaves it out.
@@ -3787,7 +3487,7 @@ impl Client {
                     f = 1.0;
                 }
                 // CLIENT-7.2: a stepping entity under r_lerpmove is moved by its own lerp.
-                if ent.lerpflags.movestep && self.lerp.moves {
+                if ent.lerpflags.movestep && self.settings.lerp.moves {
                     f = 1.0;
                 }
                 #[expect(
@@ -3819,7 +3519,7 @@ impl Client {
                     *a = old + f * d;
                 }
             }
-            let model = self.models.get(ent.model).and_then(Option::as_ref);
+            let model = self.level.models.get(ent.model).and_then(Option::as_ref);
             let model_flags = model.map_or(0, |m| m.flags);
             if model_flags & flags::ROTATE != 0 {
                 ent.angles[1] = match self.state {
@@ -3853,9 +3553,9 @@ impl Client {
             {
                 continue;
             }
-            if self.visedicts.len() < self.limits.visedicts {
+            if self.drawn.entities.len() < self.limits.visedicts {
                 let scene = self.scene_entity(i);
-                self.visedicts.push(scene);
+                self.drawn.entities.push(scene);
             }
         }
     }
@@ -3869,7 +3569,7 @@ impl Client {
         (oldorg, origin): (Vec3, Vec3),
         model_flags: i32,
     ) {
-        let time = self.time;
+        let time = self.clock.time;
         let Some(&Entity {
             angles, effects, ..
         }) = self.entities.get(i)
@@ -3883,7 +3583,7 @@ impl Client {
         if effects & EF_MUZZLEFLASH != 0 {
             let (forward, _, _) = angle_vectors(angles);
             let radius = FLASH_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
-            let dl = self.alloc_dlight(n);
+            let dl = self.lights.alloc(n, self.clock.time);
             let mut at = origin;
             at[Axis::Z] += FLASH_UP;
             dl.origin = at.scaled_add(FLASH_AHEAD, forward);
@@ -3894,14 +3594,14 @@ impl Client {
                 ent.lerpflags.reset_anim = true;
                 ent.lerpflags.reset_anim2 = true;
             }
-            if i == self.viewentity {
-                self.weapon.lerpflags.reset_anim = true;
-                self.weapon.lerpflags.reset_anim2 = true;
+            if i == self.level.viewentity {
+                self.drawn.weapon.lerpflags.reset_anim = true;
+                self.drawn.weapon.lerpflags.reset_anim2 = true;
             }
         }
         if effects & EF_BRIGHTLIGHT != 0 {
             let radius = BRIGHT_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
-            let dl = self.alloc_dlight(n);
+            let dl = self.lights.alloc(n, self.clock.time);
             dl.origin = origin;
             dl.origin[Axis::Z] += BRIGHT_UP;
             dl.radius = radius;
@@ -3915,7 +3615,7 @@ impl Client {
         ] {
             if effects & effect != 0 {
                 let radius = DIM_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
-                let dl = self.alloc_dlight(n);
+                let dl = self.lights.alloc(n, self.clock.time);
                 dl.origin = origin;
                 dl.radius = radius;
                 dl.die = time + ONE_FRAME;
@@ -3943,7 +3643,7 @@ impl Client {
             self.particles
                 .rocket_trail(rand, time, (oldorg, origin), trail, TrailSpacing::Normal);
             if trail == Trail::Rocket {
-                let dl = self.alloc_dlight(n);
+                let dl = self.lights.alloc(n, self.clock.time);
                 dl.origin = origin;
                 dl.radius = ROCKET_LIGHT_RADIUS;
                 dl.die = time + ROCKET_LIGHT_TIME;
@@ -3954,12 +3654,12 @@ impl Client {
     /// Entity slot `i` as the renderer draws it, with its lerps set up (CLIENT-7.3,
     /// CLIENT-7.4).
     fn scene_entity(&mut self, i: usize) -> SceneEntity {
-        let time = self.time;
-        let lerp = self.lerp;
+        let time = self.clock.time;
+        let lerp = self.settings.lerp;
         let info = self
             .entities
             .get(i)
-            .and_then(|e| self.models.get(e.model))
+            .and_then(|e| self.level.models.get(e.model))
             .and_then(Option::as_ref)
             .cloned();
         let Some(ent) = self.entities.get_mut(i) else {
@@ -3993,15 +3693,23 @@ impl Client {
 
     /// The weapon's poses (CLIENT-7.3), after `cl.viewent`'s model and frame are set.
     fn alias_poses_for_weapon(&mut self) -> Option<PoseBlend> {
-        let info = self.models.get(self.weapon.model)?.as_ref()?.clone();
-        matches!(info.kind, ModelKind::Alias { .. })
-            .then(|| self.weapon.setup_alias_frame(&info, self.time, self.lerp))
+        let info = self
+            .level
+            .models
+            .get(self.drawn.weapon.model)?
+            .as_ref()?
+            .clone();
+        matches!(info.kind, ModelKind::Alias { .. }).then(|| {
+            self.drawn
+                .weapon
+                .setup_alias_frame(&info, self.clock.time, self.settings.lerp)
+        })
     }
 
     /// `CL_UpdateTEnts` (CLIENT-6.4): a temporary entity every 30 units along each live
     /// beam, walked with its own index (a deliberate divergence from id's undefined read).
     fn update_temp_entities(&mut self, rand: &mut dyn Random) -> usize {
-        let time = self.time;
+        let time = self.clock.time;
         let mut count = 0;
         // QW-14.17: QuakeWorld's own beams start at `cl.simorg`.
         let viewentity_origin = match match &self.state {
@@ -4011,10 +3719,10 @@ impl Client {
             Some(qw) => qw.simorg(),
             None => self
                 .entities
-                .get(self.viewentity)
+                .get(self.level.viewentity)
                 .map_or_default(|e| e.origin),
         };
-        let viewentity = i32::try_from(self.viewentity).unwrap_or(-1);
+        let viewentity = i32::try_from(self.level.viewentity).unwrap_or(-1);
         let beam_models: Vec<usize> = (1..=CLIENT_BEAM_MODELS.len())
             .map(|m| self.beam_model_index(m))
             .collect();
@@ -4052,14 +3760,14 @@ impl Client {
                 .copied()
                 .unwrap_or(0);
             while d > 0.0 {
-                if self.visedicts.len() >= self.limits.visedicts
+                if self.drawn.entities.len() >= self.limits.visedicts
                     || count >= self.limits.temp_entities
                 {
                     return count;
                 }
                 count = count.saturating_add(1);
                 let roll = int_to_float(rand.rand().checked_rem(BEAM_ROLLS).unwrap_or(0));
-                self.visedicts.push(SceneEntity {
+                self.drawn.entities.push(SceneEntity {
                     entity: EntitySlot::NONE,
                     model: ModelIndex::new(model),
                     origin: org,
@@ -4091,7 +3799,11 @@ impl Client {
             .get(beam.wrapping_sub(1))
             .copied()
             .unwrap_or_default();
-        self.model_names.iter().position(|n| n == name).unwrap_or(0)
+        self.level
+            .model_names
+            .iter()
+            .position(|n| n == name)
+            .unwrap_or(0)
     }
 }
 

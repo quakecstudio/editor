@@ -116,7 +116,7 @@ impl Client {
 
     /// Each stream's entities (H2-21.7); the frame ends where the entities run out.
     fn run_streams(&mut self, h2: &mut Hexen2, rand: &mut dyn Random) -> usize {
-        let time = self.time;
+        let time = self.clock.time;
         let mut count = 0;
         for i in 0..h2.streams.len() {
             let Some(stream) = h2.streams.get_mut(i) else {
@@ -240,14 +240,14 @@ impl Client {
 
     /// `NewStreamEntity`'s test: room in the visible list and fewer than 128 drawn.
     fn stream_room(&self, count: usize) -> bool {
-        self.visedicts.len() < self.limits.visedicts && count < MAX_STREAM_ENTITIES
+        self.drawn.entities.len() < self.limits.visedicts && count < MAX_STREAM_ENTITIES
     }
 
     /// `NewStreamEntity`: `ent` joins the visible list.
     fn push_stream_entity(&mut self, count: &mut usize, ent: StreamEntity) {
         *count = count.saturating_add(1);
         let poses = self.effect_poses(ent.model, ent.frame);
-        self.visedicts.push(SceneEntity {
+        self.drawn.entities.push(SceneEntity {
             entity: EntitySlot::NONE,
             model: ent.model,
             origin: ent.origin,

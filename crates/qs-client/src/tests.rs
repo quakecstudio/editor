@@ -4522,9 +4522,9 @@ fn a_string_stops_at_a_nul_a_255_the_end_or_2047_bytes() {
 // HEARD_KEPT, an empty one not kept; a count past what was read gives none, and the oldest go once more are read
 #[test]
 fn the_lines_heard_since_a_count() {
-    use crate::client::Heard;
+    use crate::client::HeardLines;
     use crate::{HEARD_KEPT, Shown};
-    let mut heard = Heard::default();
+    let mut heard = HeardLines::default();
     assert_eq!(heard.since(0), (Vec::new(), 0));
     heard.read(Shown::Console, b"");
     assert_eq!(heard.since(0), (Vec::new(), 0), "an empty line is no line");

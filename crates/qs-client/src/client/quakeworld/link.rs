@@ -81,7 +81,7 @@ impl Client {
             return Ok(());
         }
         qw.linked.clear();
-        self.mtime = [self.time, self.mtime[0]];
+        self.clock.messages = [self.clock.time, self.clock.messages[0]];
         self.link_players(rand)?;
         self.link_packet_entities(rand);
         self.unlink_the_rest();
@@ -143,8 +143,8 @@ impl Client {
     /// `cl_predict_players`, with the flag it carries.
     fn link_players(&mut self, rand: &mut dyn Random) -> Result<(), ParseError> {
         let life = self.life();
-        let intermission = self.intermission;
-        let view_settings = self.view_settings;
+        let intermission = self.level.intermission;
+        let view_settings = self.settings.view;
         let Some(qw) = (match &mut self.state {
             GameState::QuakeWorld(state) => Some(&mut **state),
             GameState::Quake | GameState::Hexen2(_) => None,
@@ -241,7 +241,7 @@ impl Client {
         if intermission == 0 {
             let n = playernum.saturating_add(1);
             let own = states.get(playernum).copied().unwrap_or_default();
-            let angles = self.viewangles;
+            let angles = self.player.viewangles;
             self.place_entity(
                 n,
                 &EntityState {
@@ -276,7 +276,7 @@ impl Client {
             .map_or_default(|f| f.packet_entities.clone());
         let old = core::mem::take(&mut qw.old_origins);
         let mut drawn = Vec::new();
-        let time = self.time;
+        let time = self.clock.time;
         for s1 in &pack {
             let key = i32::try_from(s1.number).unwrap_or(0);
             self.effect_light(key, s1.origin, s1.effects, rand);
@@ -286,10 +286,15 @@ impl Client {
             }
             let wears_colours = usize::try_from(s1.colormap)
                 .is_ok_and(|c| (1..MAX_CLIENTS).contains(&c))
-                && self.model_names.get(s1.modelindex).map(String::as_str)
+                && self
+                    .level
+                    .model_names
+                    .get(s1.modelindex)
+                    .map(String::as_str)
                     == Some(super::PLAYER_MODEL);
             let colormap = if wears_colours { s1.colormap } else { 0 };
             let model_flags = self
+                .level
                 .models
                 .get(s1.modelindex)
                 .and_then(Option::as_ref)
@@ -347,7 +352,7 @@ impl Client {
                     TrailSpacing::Normal,
                 );
                 if trail == Trail::Rocket {
-                    let dl = self.alloc_dlight(key);
+                    let dl = self.lights.alloc(key, self.clock.time);
                     dl.origin = s1.origin;
                     dl.radius = ROCKET_LIGHT.0;
                     dl.die = time + ROCKET_LIGHT.1;
@@ -374,8 +379,8 @@ impl Client {
         } else {
             (LIGHT_RADIUS, 0.0)
         };
-        let time = self.time;
-        let dl = self.alloc_dlight(key);
+        let time = self.clock.time;
+        let dl = self.lights.alloc(key, self.clock.time);
         dl.origin = origin.with_z(origin.z() + up);
         dl.radius = radius + jitter;
         dl.die = time + EFFECT_LIGHT_TIME;

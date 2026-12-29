@@ -799,7 +799,7 @@ impl Client {
         }
         let mut events = self.stop_quakeworld_recording_if_any();
         let path = self.demo_path(name);
-        let frags = self.scores.iter().map(|score| score.frags).collect();
+        let frags = self.level.scores.iter().map(|score| score.frags).collect();
         let qw = self.qw_mut().ok_or(GameStateError::NotQuakeWorld)?;
         if !qw.demos.open(&qw.gamedir.files, &path) {
             events.extend(print("ERROR: couldn't open.\n"));
@@ -807,12 +807,12 @@ impl Client {
         }
         events.extend(print(&format!("recording to {path}.\n")));
         let state = RecordedState {
-            levelname: &self.levelname,
-            models: &self.model_names,
+            levelname: &self.level.name,
+            models: &self.level.model_names,
             statics: &self.statics,
             frags,
-            lightstyles: &self.lightstyles,
-            stats: &self.stats,
+            lightstyles: &self.level.lightstyles,
+            stats: &self.player.stats,
         };
         match &mut self.state {
             GameState::QuakeWorld(qw) => qw.write_start(&state),
@@ -930,7 +930,7 @@ impl Client {
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
         loop {
-            let clock = if self.paused {
+            let clock = if self.level.paused {
                 Clock::Paused
             } else {
                 Clock::Running
@@ -950,7 +950,7 @@ impl Client {
                     }
                     let incoming = qw.netchan.incoming();
                     qw.netchan.set_sequences(sequence.wrapping_add(1), incoming);
-                    self.viewangles = viewangles;
+                    self.player.viewangles = viewangles;
                 }
                 Record::Read(packet) => self.read_packet(&packet, models, rand, events)?,
                 Record::Set { outgoing, incoming } => {

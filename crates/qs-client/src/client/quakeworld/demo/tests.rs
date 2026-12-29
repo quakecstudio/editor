@@ -350,7 +350,7 @@ fn command_and_set_records_move_the_channel() {
     client.qw_mut().unwrap().stage = Stage::OnServer;
     client.qw_mut().unwrap().realtime = 4.0;
     frame(&mut client, 0.0).unwrap();
-    assert_eq!(client.viewangles, [10.0, 20.0, 30.0]);
+    assert_eq!(client.player.viewangles, [10.0, 20.0, 30.0]);
     assert_eq!(qw(&client).netchan.outgoing(), 41);
     assert_eq!(qw(&client).netchan.incoming(), 30);
     let sent = qw(&client).frame(40).unwrap();

@@ -855,8 +855,8 @@ impl Client {
     /// One of Hexen II's status bar commands (H2-23.8, H2-24.4) while the keys go to `dest`;
     /// nothing for another game's client, which does not register them.
     pub fn bar_command(&mut self, command: BarCommand, dest: KeyDest) -> BarOutcome {
-        let viewsize = float_to_int(self.view_settings.viewsize);
-        let (time, intermission) = (self.time, self.intermission);
+        let viewsize = float_to_int(self.settings.view.viewsize);
+        let (time, intermission) = (self.clock.time, self.level.intermission);
         match &mut self.state {
             GameState::Hexen2(state) => Some(&mut **state),
             GameState::Quake | GameState::QuakeWorld(_) => None,
@@ -875,7 +875,7 @@ impl Client {
     /// level stays; Quake's client has none.
     pub fn measure_light_level(&mut self, bsp: &Bsp<'_>, styles: StyleScale<'_>) {
         let (Some(origin), Some(_)) = (
-            self.view_model_origin,
+            self.drawn.view_model_origin,
             match &self.state {
                 GameState::Hexen2(state) => Some(&**state),
                 GameState::Quake | GameState::QuakeWorld(_) => None,
@@ -885,9 +885,10 @@ impl Client {
         };
         let mut ambient = light_point(bsp, styles, origin).max(VIEW_MODEL_LEAST_LIGHT);
         for light in self
-            .dlights
+            .lights
+            .slots
             .iter()
-            .filter(|l| l.radius != 0.0 && l.die >= self.time)
+            .filter(|l| l.radius != 0.0 && l.die >= self.clock.time)
         {
             let dist = origin - light.origin;
             let length = q_sqrt(dist.dot(dist));
@@ -908,14 +909,14 @@ impl Client {
             }
         }
         let clamped = ambient.clamp(0, VIEW_MODEL_MOST_LIGHT);
-        self.light_level = u8::try_from(clamped).unwrap_or(u8::MAX);
+        self.drawn.light_level = u8::try_from(clamped).unwrap_or(u8::MAX);
     }
 
     /// The move's Hexen II parts (H2-17.6): the light at the player, "`cmd->lightlevel =
     /// cl.light_level;`" (`CL_SendMove`), and `clc_inv_select`, the inventory slot the
     /// status bar sent since the last move, taken, into `cmd`.
     pub fn select_into(&mut self, cmd: &mut UserCmd) {
-        cmd.light_level = self.light_level;
+        cmd.light_level = self.drawn.light_level;
         if let Some(selection) = match &mut self.state {
             GameState::Hexen2(state) => Some(&mut **state),
             GameState::Quake | GameState::QuakeWorld(_) => None,
@@ -964,7 +965,7 @@ impl Client {
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
         // "`cl.onground = false;	// unless the server says otherwise`"
-        self.onground = Footing::InAir;
+        self.player.onground = Footing::InAir;
         let mut r = Reader::new(bytes).with_string_end(StringEnd::Nul);
         let mut stuffed = Vec::new();
         loop {
@@ -983,8 +984,8 @@ impl Client {
             match cmd {
                 SVC_NOP | SVC_TOGGLE_STATBAR => {}
                 SVC_TIME => {
-                    self.mtime[1] = self.mtime[0];
-                    self.mtime[0] = r.float();
+                    self.clock.messages[1] = self.clock.messages[0];
+                    self.clock.messages[0] = r.float();
                 }
                 SVC_CLIENTDATA => {
                     let bits = r.short();
@@ -1021,7 +1022,7 @@ impl Client {
                     let from = r.coords();
                     let entity = self
                         .entities
-                        .get(self.viewentity)
+                        .get(self.level.viewentity)
                         .copied()
                         .unwrap_or_default();
                     let hit = Hit {
@@ -1032,13 +1033,13 @@ impl Client {
                         angles: entity.angles,
                     };
                     self.view
-                        .damage(self.time, &hit, Dialect::Hexen2, &self.view_settings);
+                        .damage(self.clock.time, &hit, Dialect::Hexen2, &self.settings.view);
                 }
                 SVC_SERVERINFO => self.parse_serverinfo_hexen2(h2, &mut r, models, events)?,
-                SVC_SETANGLE => self.viewangles = [r.angle(), r.angle(), r.angle()],
+                SVC_SETANGLE => self.player.viewangles = [r.angle(), r.angle(), r.angle()],
                 SVC_SETANGLE_INTERPOLATE => {
                     let target = [r.angle(), r.angle(), r.angle()];
-                    for (view, new) in self.viewangles.iter_mut().zip(target) {
+                    for (view, new) in self.player.viewangles.iter_mut().zip(target) {
                         let mut delta = standardize(new) - standardize(*view);
                         if delta > HALF_TURN {
                             delta -= FULL_TURN;
@@ -1048,12 +1049,12 @@ impl Client {
                         *view = standardize(*view + delta / ANGLE_STEPS);
                     }
                 }
-                SVC_SETVIEW => self.viewentity = usize::try_from(r.short()).unwrap_or(0),
+                SVC_SETVIEW => self.level.viewentity = usize::try_from(r.short()).unwrap_or(0),
                 SVC_LIGHTSTYLE => {
                     let i = r.byte();
                     let slot = usize::try_from(i)
                         .ok()
-                        .and_then(|i| self.lightstyles.get_mut(i))
+                        .and_then(|i| self.level.lightstyles.get_mut(i))
                         .ok_or(ParseError::LightStyle(i))?;
                     let mut style = r.string();
                     style.truncate(STYLE_STRING.saturating_sub(1));
@@ -1123,7 +1124,7 @@ impl Client {
                         msgcount
                     };
                     h2.particles
-                        .run_effect(rand, self.time, org, Vec3::from(dir), count);
+                        .run_effect(rand, self.clock.time, org, Vec3::from(dir), count);
                 }
                 SVC_PARTICLE2 => {
                     let origin = r.coords();
@@ -1134,7 +1135,7 @@ impl Client {
                     let effect = r.byte();
                     h2.particles.run_effect2(
                         rand,
-                        (self.time, origin),
+                        (self.clock.time, origin),
                         (Vec3::from(min), Vec3::from(max)),
                         (color, effect, count),
                     );
@@ -1147,7 +1148,7 @@ impl Client {
                     let effect = r.byte();
                     h2.particles.run_effect3(
                         rand,
-                        (self.time, origin),
+                        (self.clock.time, origin),
                         Vec3::from(size),
                         (color, effect, count),
                     );
@@ -1160,7 +1161,7 @@ impl Client {
                     let effect = r.byte();
                     h2.particles.run_effect4(
                         rand,
-                        (self.time, origin),
+                        (self.clock.time, origin),
                         radius,
                         (color, effect, count),
                     );
@@ -1187,7 +1188,7 @@ impl Client {
                     h2.particles
                         .rain(
                             rand,
-                            (self.time, origin, size),
+                            (self.clock.time, origin, size),
                             (x_dir, y_dir),
                             color,
                             count,
@@ -1196,8 +1197,8 @@ impl Client {
                 }
                 SVC_TEMP_ENTITY => self.temp_entity_hexen2(h2, &mut r, rand, events)?,
                 SVC_SETPAUSE => {
-                    self.paused = r.byte() != 0;
-                    events.push(Event::Pause(self.paused));
+                    self.level.paused = r.byte() != 0;
+                    events.push(Event::Pause(self.level.paused));
                 }
                 SVC_SIGNONNUM => {
                     let i = r.byte();
@@ -1208,17 +1209,19 @@ impl Client {
                     events.push(Event::Signon(i));
                 }
                 SVC_KILLEDMONSTER => {
-                    self.stats[stat::MONSTERS] = self.stats[stat::MONSTERS].wrapping_add(1);
+                    self.player.stats[stat::MONSTERS] =
+                        self.player.stats[stat::MONSTERS].wrapping_add(1);
                 }
                 SVC_FOUNDSECRET => {
-                    self.stats[stat::SECRETS] = self.stats[stat::SECRETS].wrapping_add(1);
+                    self.player.stats[stat::SECRETS] =
+                        self.player.stats[stat::SECRETS].wrapping_add(1);
                 }
                 SVC_UPDATESTAT => {
                     let i = r.byte();
                     let value = r.long();
                     let slot = usize::try_from(i)
                         .ok()
-                        .and_then(|i| self.stats.get_mut(i))
+                        .and_then(|i| self.player.stats.get_mut(i))
                         .ok_or(ParseError::Stat(i))?;
                     *slot = value;
                 }
@@ -1239,10 +1242,10 @@ impl Client {
                     });
                 }
                 SVC_CDTRACK => {
-                    self.cdtrack = (r.byte(), r.byte());
+                    self.level.cdtrack = (r.byte(), r.byte());
                     events.push(Event::CdTrack {
-                        track: self.cdtrack.0,
-                        loop_track: self.cdtrack.1,
+                        track: self.level.cdtrack.0,
+                        loop_track: self.level.cdtrack.1,
                     });
                 }
                 SVC_MIDI_NAME => {
@@ -1252,8 +1255,8 @@ impl Client {
                     events.push(Event::Music(name));
                 }
                 SVC_INTERMISSION => {
-                    self.intermission = h2.setup_intermission(r.byte())?;
-                    self.completed_time = self.time;
+                    self.level.intermission = h2.setup_intermission(r.byte())?;
+                    self.level.completed_time = self.clock.time;
                 }
                 SVC_SET_VIEW_FLAGS => h2.view_drawflags |= r.byte_u8(),
                 SVC_CLEAR_VIEW_FLAGS => h2.view_drawflags &= !r.byte_u8(),
@@ -1280,7 +1283,7 @@ impl Client {
                     let radius = r.short();
                     let counter = r.short();
                     h2.particles
-                        .colored_explosion(rand, (self.time, origin), color, radius, counter)
+                        .colored_explosion(rand, (self.clock.time, origin), color, radius, counter)
                         .map_err(ParseError::Particle)?;
                 }
                 SVC_SET_VIEW_TINT => h2.view_colorshade = r.byte_u8(),
@@ -1351,14 +1354,14 @@ impl Client {
             ));
             return Ok(());
         };
-        self.maxclients = count;
-        self.scores = vec![Score::default(); count];
+        self.level.maxclients = count;
+        self.level.scores = vec![Score::default(); count];
         h2.classes = vec![0; count];
-        self.gametype = r.byte();
-        if self.gametype == GAME_DEATHMATCH && protocol > PROTOCOL_RAVEN_111 {
+        self.level.gametype = r.byte();
+        if self.level.gametype == GAME_DEATHMATCH && protocol > PROTOCOL_RAVEN_111 {
             h2.king_of_hill = r.short();
         }
-        self.levelname = r.string();
+        self.level.name = r.string();
         self.print_level(events);
         let Some(model_names) = r.precache_names(H2_MAX_MODELS) else {
             events.push(Event::Print(
@@ -1383,49 +1386,49 @@ impl Client {
     /// once; the weapon a short.
     fn parse_clientdata_hexen2(&mut self, h2: &mut Hexen2, r: &mut Reader<'_>, bits: i32) {
         if bits & SU_VIEWHEIGHT != 0 {
-            self.viewheight = int_to_float(r.char());
+            self.player.viewheight = int_to_float(r.char());
         }
         if bits & SU_IDEALPITCH != 0 {
-            self.idealpitch = int_to_float(r.char());
+            self.player.idealpitch = int_to_float(r.char());
         }
         if bits & SU_IDEALROLL != 0 {
             h2.idealroll = int_to_float(r.char());
         }
-        self.mvelocity[1] = self.mvelocity[0];
+        self.player.mvelocity[1] = self.player.mvelocity[0];
         for (i, axis) in Axis::ALL.into_iter().enumerate() {
             if bits & (SU_PUNCH1 << i) != 0
-                && let Some(p) = self.punchangle.get_mut(i)
+                && let Some(p) = self.player.punchangle.get_mut(i)
             {
                 *p = int_to_float(r.char());
             }
             if bits & (SU_VELOCITY1 << i) != 0 {
-                self.mvelocity[0][axis] = int_to_float(r.char().wrapping_mul(VELOCITY_STEP));
+                self.player.mvelocity[0][axis] = int_to_float(r.char().wrapping_mul(VELOCITY_STEP));
             }
         }
         let items = STALE_ITEMS;
-        if self.items != items {
-            for (j, gettime) in self.item_gettime.iter_mut().enumerate() {
+        if self.player.items != items {
+            for (j, gettime) in self.player.item_gettime.iter_mut().enumerate() {
                 let bit = 1_i32.wrapping_shl(u32::try_from(j).unwrap_or(0));
-                if items & bit != 0 && self.items & bit == 0 {
-                    *gettime = self.time;
+                if items & bit != 0 && self.player.items & bit == 0 {
+                    *gettime = self.clock.time;
                 }
             }
-            self.items = items;
+            self.player.items = items;
         }
-        self.onground = if bits & SU_ONGROUND != 0 {
+        self.player.onground = if bits & SU_ONGROUND != 0 {
             Footing::OnGround
         } else {
             Footing::InAir
         };
-        self.inwater = bits & SU_INWATER != 0;
+        self.player.inwater = bits & SU_INWATER != 0;
         if bits & SU_WEAPONFRAME != 0 {
-            self.stats[stat::WEAPONFRAME] = r.byte();
+            self.player.stats[stat::WEAPONFRAME] = r.byte();
         }
         if bits & SU_ARMOR != 0 {
-            self.stats[stat::ARMOR] = r.byte();
+            self.player.stats[stat::ARMOR] = r.byte();
         }
         if bits & SU_WEAPON != 0 {
-            self.stats[stat::WEAPON] = r.short();
+            self.player.stats[stat::WEAPON] = r.short();
         }
     }
 
@@ -1450,7 +1453,7 @@ impl Client {
         ent.angles = baseline.angles;
         self.statics.push(ent);
         h2.statics.push(looks);
-        self.efrags = None;
+        self.level.efrags = None;
         Ok(())
     }
 
@@ -1475,7 +1478,7 @@ impl Client {
         }
         if field_mask & SND_OVERFLOW2 != 0 {
             let sound_num = sound_num.wrapping_add(MAX_SOUNDS_H2MP);
-            self.dev_warnings.push(
+            self.counts.warnings.push(
                 format!("CL_ParseStartSoundPacket: field_mask & SND_OVERFLOW2 ({sound_num})\n")
                     .into_bytes(),
             );

@@ -43,7 +43,7 @@ impl Client {
     /// `CL_StartUpload` (QW-18.6): nothing before `ca_onserver`; else `data` replaces any
     /// upload in progress and its first chunk goes, `CL_NextUpload`.
     pub fn start_upload(&mut self, data: Vec<u8>) -> Vec<Event> {
-        let developer = self.screen_settings.developer != 0.0;
+        let developer = self.settings.screen.developer != 0.0;
         let Some(qw) = (match &mut self.state {
             GameState::QuakeWorld(state) => Some(&mut **state),
             GameState::Quake | GameState::Hexen2(_) => None,
@@ -69,7 +69,7 @@ impl Client {
     /// forgotten once all went; nothing with no upload. What it prints, `Con_DPrintf`'s only
     /// with `developer`.
     pub fn next_upload(&mut self) -> Vec<Event> {
-        let developer = self.screen_settings.developer != 0.0;
+        let developer = self.settings.screen.developer != 0.0;
         let Some(qw) = (match &mut self.state {
             GameState::QuakeWorld(state) => Some(&mut **state),
             GameState::Quake | GameState::Hexen2(_) => None,

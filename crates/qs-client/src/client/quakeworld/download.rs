@@ -425,7 +425,7 @@ impl Client {
             DownloadType::Model => self.model_next_download(models, events)?,
             DownloadType::Sound => self.sound_next_download(models, events),
             DownloadType::None => {
-                if self.screen_settings.developer != 0.0 {
+                if self.settings.screen.developer != 0.0 {
                     events.push(Event::Print(b"Unknown download type.\n".to_vec()));
                 }
             }

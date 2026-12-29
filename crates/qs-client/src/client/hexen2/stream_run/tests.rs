@@ -123,8 +123,9 @@ fn stream(
 
 /// The visible entities drawing `name`.
 fn drawn<'c>(c: &'c Client, name: &str) -> Vec<&'c SceneEntity> {
-    let index = c.model_names.iter().position(|n| n == name).unwrap();
-    c.visedicts
+    let index = c.level.model_names.iter().position(|n| n == name).unwrap();
+    c.drawn
+        .entities
         .iter()
         .filter(|e| e.model == ModelIndex::new(index))
         .collect()

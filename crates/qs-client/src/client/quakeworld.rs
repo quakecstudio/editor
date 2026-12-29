@@ -974,13 +974,13 @@ impl Client {
                 SVC_DAMAGE => self.parse_damage(&mut r),
                 SVC_SERVERDATA => self.parse_serverdata(&mut r, events, &mut stuffed)?,
                 SVC_SETANGLE => {
-                    self.viewangles = [r.angle(), r.angle(), r.angle()];
+                    self.player.viewangles = [r.angle(), r.angle(), r.angle()];
                 }
                 SVC_LIGHTSTYLE => {
                     let i = r.byte();
                     let slot = usize::try_from(i)
                         .ok()
-                        .and_then(|i| self.lightstyles.get_mut(i))
+                        .and_then(|i| self.level.lightstyles.get_mut(i))
                         .ok_or(ParseError::LightStyle(i))?;
                     *slot = r.string();
                 }
@@ -1014,7 +1014,7 @@ impl Client {
                     // "time is sent over as seconds ago"
                     let i = r.byte();
                     let ago = r.float();
-                    let time = self.time;
+                    let time = self.clock.time;
                     self.player_mut(i)?.entertime = time - ago;
                 }
                 SVC_SPAWNBASELINE => {
@@ -1029,10 +1029,12 @@ impl Client {
                 SVC_SPAWNSTATIC => self.parse_static(&mut r, BaselineForm::Id)?,
                 SVC_TEMP_ENTITY => self.parse_temp_entity_quakeworld(&mut r, rand, events)?,
                 SVC_KILLEDMONSTER => {
-                    self.stats[stat::MONSTERS] = self.stats[stat::MONSTERS].wrapping_add(1);
+                    self.player.stats[stat::MONSTERS] =
+                        self.player.stats[stat::MONSTERS].wrapping_add(1);
                 }
                 SVC_FOUNDSECRET => {
-                    self.stats[stat::SECRETS] = self.stats[stat::SECRETS].wrapping_add(1);
+                    self.player.stats[stat::SECRETS] =
+                        self.player.stats[stat::SECRETS].wrapping_add(1);
                 }
                 SVC_UPDATESTAT => {
                     let i = r.byte();
@@ -1059,14 +1061,14 @@ impl Client {
                 SVC_CDTRACK => {
                     // `CDAudio_Play ((byte)cl.cdtrack, true);`: the track, looped.
                     let track = r.byte();
-                    self.cdtrack = (track, track);
+                    self.level.cdtrack = (track, track);
                     events.push(Event::CdTrack {
                         track,
                         loop_track: track,
                     });
                 }
                 SVC_INTERMISSION => {
-                    self.intermission = INTERMISSION_LEVEL_END;
+                    self.level.intermission = INTERMISSION_LEVEL_END;
                     // "`cl.completed_time = realtime;`", stored in an int.
                     let qw = self.qw_reading()?;
                     qw.completed_time = double_to_int(qw.realtime);
@@ -1079,7 +1081,7 @@ impl Client {
                     qw.simvel = Vec3::from([0.0; AXES]);
                 }
                 SVC_FINALE => {
-                    self.intermission = INTERMISSION_FINALE;
+                    self.level.intermission = INTERMISSION_FINALE;
                     let qw = self.qw_reading()?;
                     qw.completed_time = double_to_int(qw.realtime);
                     events.push(Event::CenterPrint(r.string()));
@@ -1138,8 +1140,8 @@ impl Client {
                 SVC_MAXSPEED => self.qw_reading()?.movevars.maxspeed = r.float(),
                 SVC_ENTGRAVITY => self.qw_reading()?.movevars.entgravity = r.float(),
                 SVC_SETPAUSE => {
-                    self.paused = r.byte() != 0;
-                    events.push(Event::Pause(self.paused));
+                    self.level.paused = r.byte() != 0;
+                    events.push(Event::Pause(self.level.paused));
                 }
                 other => return Err(ParseError::Illegible(i32::from(other))),
             }
@@ -1182,7 +1184,7 @@ impl Client {
     fn score_quakeworld(&mut self, i: i32) -> Result<&mut Score, ParseError> {
         usize::try_from(i)
             .ok()
-            .and_then(|i| self.scores.get_mut(i))
+            .and_then(|i| self.level.scores.get_mut(i))
             .ok_or(ParseError::Scoreboard(i))
     }
 
@@ -1198,9 +1200,9 @@ impl Client {
         let kept = self.qw_reading()?.cleared();
         self.clear_state();
         self.state = GameState::QuakeWorld(Box::new(kept));
-        self.maxclients = MAX_CLIENTS;
-        self.scores = vec![Score::default(); MAX_CLIENTS];
-        self.gametype = GAME_DEATHMATCH;
+        self.level.maxclients = MAX_CLIENTS;
+        self.level.scores = vec![Score::default(); MAX_CLIENTS];
+        self.level.gametype = GAME_DEATHMATCH;
         let protover = r.long();
         if !self.protocol_allowed(protover) {
             return Err(ParseError::Version(protover));
@@ -1216,7 +1218,7 @@ impl Client {
             playernum &= !SPECTATOR_BIT;
             Role::Spectator
         };
-        self.levelname = r.string();
+        self.level.name = r.string();
         let movevars = MoveVars {
             gravity: r.float(),
             stopspeed: r.float(),
@@ -1230,7 +1232,7 @@ impl Client {
             entgravity: r.float(),
         };
         let playernum = PlayerNum(usize::try_from(playernum).unwrap_or(0));
-        self.viewentity = playernum.entity();
+        self.level.viewentity = playernum.entity();
         let qw = self.qw_reading()?;
         qw.servercount = servercount;
         qw.playernum = playernum;
@@ -1242,7 +1244,7 @@ impl Client {
         divider.extend(b"\x1f\n\n");
         events.push(Event::Print(divider));
         let mut name = vec![CONSOLE_MARK];
-        name.extend_from_slice(&self.levelname);
+        name.extend_from_slice(&self.level.name);
         name.push(b'\n');
         events.push(Event::Print(name));
         events.push(self.qw_reading()?.list_command("soundlist", 0));
@@ -1303,16 +1305,15 @@ impl Client {
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
         let sounds = self.qw_reading()?.sound_names.clone();
-        self.models = infos;
-        self.model_names = vec![String::new()];
-        self.model_names.extend(names.iter().cloned());
-        self.sound_count = sounds.len().saturating_add(1);
+        self.level.models = infos;
+        self.level.model_names = vec![String::new()];
+        self.level.model_names.extend(names.iter().cloned());
         self.entity_num(0)?;
         if let Some(world) = self.entities.first_mut() {
             world.model = 1;
         }
         events.push(Event::NewMap {
-            level: self.levelname.clone(),
+            level: self.level.name.clone(),
             models: names,
             sounds,
         });
@@ -1396,8 +1397,12 @@ impl Client {
             origin,
             angles,
         };
-        self.view
-            .damage(self.time, &hit, Dialect::QuakeWorld, &self.view_settings);
+        self.view.damage(
+            self.clock.time,
+            &hit,
+            Dialect::QuakeWorld,
+            &self.settings.view,
+        );
     }
 
     /// What QuakeWorld's `V_RenderView` reads (VIEW-5.1 to VIEW-5.3): the own player's body in
@@ -1452,17 +1457,17 @@ impl Client {
             .filter(|&i| i < MAX_CL_STATS)
             .ok_or(ParseError::Stat(i))?;
         if index == STAT_ITEMS {
-            for (j, gettime) in self.item_gettime.iter_mut().enumerate() {
+            for (j, gettime) in self.player.item_gettime.iter_mut().enumerate() {
                 let bit = 1_i32
                     .checked_shl(u32::try_from(j).unwrap_or(0))
                     .unwrap_or(0);
-                if value & bit != 0 && self.items & bit == 0 {
-                    *gettime = self.time;
+                if value & bit != 0 && self.player.items & bit == 0 {
+                    *gettime = self.clock.time;
                 }
             }
-            self.items = value;
+            self.player.items = value;
         }
-        if let Some(slot) = self.stats.get_mut(index) {
+        if let Some(slot) = self.player.stats.get_mut(index) {
             *slot = value;
         }
         Ok(())
@@ -1768,7 +1773,7 @@ impl Client {
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
         let kind = r.byte();
-        let time = self.time;
+        let time = self.clock.time;
         match u8::try_from(kind) {
             Ok(TE_GUNSHOT | TE_BLOOD) => {
                 let count = r.byte();
@@ -1807,7 +1812,7 @@ impl Client {
 
     /// `CL_AllocExplosion`: a free slot, else the one that started first.
     fn alloc_explosion(&mut self, origin: Vec3) {
-        let time = self.time;
+        let time = self.clock.time;
         let Some(qw) = self.qw_mut() else {
             return;
         };
@@ -1856,8 +1861,8 @@ impl Client {
         .unwrap_or_default();
         let (forward, _, _) = angle_vectors(state.viewangles);
         let jitter = rand.rand() & FLASH_JITTER;
-        let time = self.time;
-        let dl = self.alloc_dlight(i);
+        let time = self.clock.time;
+        let dl = self.lights.alloc(i, self.clock.time);
         dl.origin = state.origin.scaled_add(FLASH_AHEAD, forward);
         dl.radius = FLASH_RADIUS + f32::from(i16::try_from(jitter).unwrap_or(0));
         dl.minlight = FLASH_MINLIGHT;
@@ -1915,7 +1920,7 @@ impl Client {
                 b"changing" if self.qw_mut().is_some_and(|qw| qw.download.is_open()) => {}
                 b"changing" => {
                     events.push(Event::StopAllSounds);
-                    self.intermission = 0;
+                    self.level.intermission = 0;
                     if let Some(qw) = self.qw_mut() {
                         qw.stage = Stage::Connected;
                     }
@@ -1937,11 +1942,11 @@ impl Client {
             GameState::Quake | GameState::Hexen2(_) => None,
         }
         .map_or(Vec3::ZERO, |qw| qw.simvel);
-        if self.intermission == 0 {
-            self.mvelocity = [simvel; 2];
+        if self.level.intermission == 0 {
+            self.player.mvelocity = [simvel; 2];
         }
-        self.stats[stat::WEAPONFRAME] = state.weaponframe;
-        self.onground = match state.onground {
+        self.player.stats[stat::WEAPONFRAME] = state.weaponframe;
+        self.player.onground = match state.onground {
             Some(_) => Footing::OnGround,
             None => Footing::InAir,
         };
@@ -1952,7 +1957,7 @@ impl Client {
         let Ok(n) = self.entity_num(i32::try_from(n).unwrap_or(-1)) else {
             return;
         };
-        let time = self.mtime[0];
+        let time = self.clock.messages[0];
         if let Some(qw) = match &mut self.state {
             GameState::QuakeWorld(state) => Some(&mut **state),
             GameState::Quake | GameState::Hexen2(_) => None,
@@ -1985,22 +1990,24 @@ impl Client {
         } {
             return;
         }
-        let time = self.time;
-        let frametime = self.time - self.oldtime;
+        let time = self.clock.time;
+        let frametime = self.clock.time - self.clock.old_time;
         let spikeindex = self.model_index(SPIKE_MODEL);
         let explosion = self
+            .level
             .model_names
             .iter()
             .rposition(|name| name == EXPLOSION_SPRITE)
             .unwrap_or(0);
-        let frames =
-            self.models
-                .get(explosion)
-                .and_then(Option::as_ref)
-                .map_or(0, |info| match info.kind {
-                    ModelKind::Sprite { frames } => frames,
-                    ModelKind::Alias { .. } | ModelKind::Brush => 0,
-                });
+        let frames = self
+            .level
+            .models
+            .get(explosion)
+            .and_then(Option::as_ref)
+            .map_or(0, |info| match info.kind {
+                ModelKind::Sprite { frames } => frames,
+                ModelKind::Alias { .. } | ModelKind::Brush => 0,
+            });
         let Some(qw) = (match &mut self.state {
             GameState::QuakeWorld(state) => Some(&mut **state),
             GameState::Quake | GameState::Hexen2(_) => None,
@@ -2011,7 +2018,7 @@ impl Client {
         // `cl.punchangle -= 10*host_frametime; if (cl.punchangle < 0) cl.punchangle = 0;`, so
         // a kick, which is negative, is gone before it is drawn (QW-14.14).
         qw.punch = (qw.punch - PUNCH_RETURN * frametime).max(0.0);
-        self.punchangle = [qw.punch, 0.0, 0.0];
+        self.player.punchangle = [qw.punch, 0.0, 0.0];
         let mut drawn = core::mem::take(&mut qw.flags);
         if spikeindex != 0 {
             for pr in &qw.projectiles {
@@ -2031,10 +2038,10 @@ impl Client {
             drawn.push(scene_entity(explosion, ex.origin, [0.0; AXES], f));
         }
         for entity in drawn {
-            if self.visedicts.len() >= self.limits.visedicts {
+            if self.drawn.entities.len() >= self.limits.visedicts {
                 break;
             }
-            self.visedicts.push(entity);
+            self.drawn.entities.push(entity);
         }
     }
 }

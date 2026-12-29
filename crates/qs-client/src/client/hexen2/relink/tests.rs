@@ -40,9 +40,9 @@ const TIME: f32 = 2.0;
 /// `[10, 20, 30]` facing along +y, under `lights`.
 fn client(effects: i32, flags: i32, lights: DynamicLightSettings) -> Client {
     let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);
-    c.time = TIME;
-    c.view_settings.lights = lights;
-    c.models = vec![
+    c.clock.time = TIME;
+    c.settings.view.lights = lights;
+    c.level.models = vec![
         None,
         Some(ModelInfo {
             flags,
@@ -60,10 +60,10 @@ fn client(effects: i32, flags: i32, lights: DynamicLightSettings) -> Client {
 
 /// Slot 1's light after its effects with `rand` always `draw`, if it has one.
 fn light(c: &mut Client, draw: i32) -> Option<DLight> {
-    let flags = c.models[1].as_ref()?.flags;
+    let flags = c.level.models[1].as_ref()?.flags;
     let origin = c.entities[1].origin;
     c.relink_effects_hexen2(&mut Always(draw), 1, (origin, origin), flags);
-    c.dlights.iter().find(|dl| dl.key == 1).copied()
+    c.lights.slots.iter().find(|dl| dl.key == 1).copied()
 }
 
 fn particles(c: &Client) -> usize {
@@ -201,8 +201,8 @@ fn hexen2_light_settings_read_integers() {
 fn hexen2_kept_entities_snap() {
     let relink = |kept: bool| {
         let mut c = client(0, 0, WHITE);
-        c.mtime = [1.0, 0.9];
-        c.time = 1.0;
+        c.clock.messages = [1.0, 0.9];
+        c.clock.time = 1.0;
         let ent = &mut c.entities[1];
         ent.msgtime = 0.9;
         ent.msg_origins = [Vec3::new(1.0, 2.0, 3.0), Vec3::ZERO];
@@ -215,7 +215,7 @@ fn hexen2_kept_entities_snap() {
             c.entities[1].model,
             c.entities[1].origin,
             c.entities[1].angles,
-            c.visedicts.len(),
+            c.drawn.entities.len(),
         )
     };
     assert_eq!(
@@ -231,14 +231,14 @@ fn hexen2_kept_entities_snap() {
 fn hexen2_rotates_and_hides() {
     let relink = |effects: i32| {
         let mut c = client(effects, 1 << 3, WHITE);
-        c.mtime = [1.0, 0.9];
-        c.time = 1.0;
+        c.clock.messages = [1.0, 0.9];
+        c.clock.time = 1.0;
         let ent = &mut c.entities[1];
         ent.msgtime = 1.0;
         ent.forcelink = true;
         ent.msg_origins = [Vec3::new(100.0, 50.0, 0.0); 2];
         c.relink_entities(&mut Always(0));
-        (c.entities[1].angles[1], c.visedicts.len())
+        (c.entities[1].angles[1], c.drawn.entities.len())
     };
     assert_eq!(relink(0), (anglemod(150.0 * 0.8 + 108.0), 1));
     assert_eq!(relink(H2_EF_NODRAW).1, 0);

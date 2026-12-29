@@ -257,8 +257,8 @@ impl Client {
     /// A clipnode outside a hull, `Sys_Error`.
     pub(super) fn predict_move(&mut self) -> Result<(), ParseError> {
         let life = self.life();
-        let (paused, intermission) = (self.paused, self.intermission);
-        let viewangles = self.viewangles;
+        let (paused, intermission) = (self.level.paused, self.level.intermission);
+        let viewangles = self.player.viewangles;
         let Some(qw) = (match &mut self.state {
             GameState::QuakeWorld(state) => Some(&mut **state),
             GameState::Quake | GameState::Hexen2(_) => None,
@@ -271,7 +271,7 @@ impl Client {
         // `if (cl_pushlatency.value > 0) Cvar_Set ("pushlatency", "0");`
         let pushlatency = f64::from(qw.settings.pushlatency.min(0.0));
         let time = (qw.realtime - qw.latency - pushlatency * PUSHLATENCY_SCALE).min(qw.realtime);
-        self.time = double_to_float(time);
+        self.clock.time = double_to_float(time);
         if intermission != 0
             || qw.validsequence == 0
             || too_old(qw.netchan.outgoing(), qw.netchan.incoming())
@@ -359,7 +359,7 @@ impl Client {
 
     /// `pmove.dead = cl.stats[STAT_HEALTH] <= 0;`.
     pub(super) fn life(&self) -> Life {
-        if self.stats[stat::HEALTH] <= 0 {
+        if self.player.stats[stat::HEALTH] <= 0 {
             Life::Dead
         } else {
             Life::Alive

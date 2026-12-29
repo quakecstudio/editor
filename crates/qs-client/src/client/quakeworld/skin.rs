@@ -349,7 +349,8 @@ impl Client {
 
     /// Whether player `i` has a name, `if (!sc->name[0])`.
     fn has_name(&self, i: usize) -> bool {
-        self.scores
+        self.level
+            .scores
             .get(i)
             .is_some_and(|score| !score.name.is_empty())
     }
@@ -556,7 +557,7 @@ impl Client {
 
     /// Whether model `index` is `progs/player.mdl`, `cl_playerindex`.
     pub(super) fn is_player_model(&self, index: ModelIndex) -> bool {
-        self.model_names.get(index.get()).map(String::as_str) == Some(PLAYER_MODEL)
+        self.level.model_names.get(index.get()).map(String::as_str) == Some(PLAYER_MODEL)
     }
 }
 

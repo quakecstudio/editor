@@ -243,8 +243,8 @@ impl Client {
             qw.set_solid_entities();
         } else {
             // VIEW-7.12: a Quake client's static entities take their efrags in it.
-            self.world = Some(collision);
-            self.efrags = None;
+            self.level.world = Some(collision);
+            self.level.efrags = None;
         }
     }
 
@@ -287,7 +287,7 @@ impl Client {
         }
         self.check_timeout(&mut events);
         // `CL_BaseMove`'s `VectorCopy (cl.viewangles, cmd->angles);`, before `Cam_Track`.
-        let base = self.viewangles;
+        let base = self.player.viewangles;
         // QW-26.5: "`if (cls.demoplayback) return; // sendcmds come from the demo`".
         let playing = self.quakeworld_demo_playing();
         if !self.resend_if_disconnected(&mut events)
@@ -298,14 +298,14 @@ impl Client {
             }
         {
             let moves = qw
-                .cam_track(&self.scores, &mut self.viewangles)
+                .cam_track(&self.level.scores, &mut self.player.viewangles)
                 .map_err(|e| ParseError::Predict(e.to_string()))?;
             let view = ViewCmd {
                 base,
-                viewangles: self.viewangles,
+                viewangles: self.player.viewangles,
                 moves,
             };
-            events.extend(qw.send_cmd(view, frametime, &self.scores));
+            events.extend(qw.send_cmd(view, frametime, &self.level.scores));
             qw.print_netchan(&mut events);
         }
         let life = self.life();

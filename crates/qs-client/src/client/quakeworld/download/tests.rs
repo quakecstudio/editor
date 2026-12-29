@@ -380,7 +380,7 @@ fn a_stray_chunk_with_no_list_names_no_type() {
     )
     .unwrap();
     assert_eq!(printed(&events), ["File not found.\n"]);
-    client.screen_settings.developer = 1.0;
+    client.settings.screen.developer = 1.0;
     let events = read_with(
         &mut client,
         &mut disk,

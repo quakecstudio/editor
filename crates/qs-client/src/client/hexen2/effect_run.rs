@@ -752,11 +752,13 @@ impl Client {
     /// could not load is `Host_Error`'s "Mod_ForName: %s not found" (H2-21.1).
     pub(super) fn effect_model(&self, name: &str) -> Result<(ModelIndex, i32), ParseError> {
         let index = self
+            .level
             .model_names
             .iter()
             .position(|n| n == name)
             .ok_or_else(|| ParseError::ModelNotFound(name.to_owned()))?;
         let frames = match self
+            .level
             .models
             .get(index)
             .and_then(Option::as_ref)
@@ -776,12 +778,12 @@ impl Client {
     /// server's (H2-21.1).
     pub(super) fn load_client_models(&mut self, models: &mut dyn Models) {
         for name in H2_CLIENT_MODELS {
-            if self.model_names.iter().any(|n| n == name) {
+            if self.level.model_names.iter().any(|n| n == name) {
                 continue;
             }
             if let Some(info) = models.describe(name) {
-                self.model_names.push(name.to_owned());
-                self.models.push(Some(info));
+                self.level.model_names.push(name.to_owned());
+                self.level.models.push(Some(info));
             }
         }
     }
@@ -805,7 +807,7 @@ impl Client {
         let Some(params) = effect.params else {
             return Ok(());
         };
-        let full = if self.visedicts.len() >= self.limits.visedicts {
+        let full = if self.drawn.entities.len() >= self.limits.visedicts {
             Room::Full
         } else {
             Room::Free
@@ -1147,7 +1149,7 @@ impl Client {
         let Some(mut h2) = self.state.take_hexen2() else {
             return Ok(());
         };
-        let frametime = self.time - self.oldtime;
+        let frametime = self.clock.time - self.clock.old_time;
         // H2-21.4: "`if (!frametime) return;`"
         if frametime == 0.0 {
             self.state = GameState::Hexen2(h2);
@@ -1169,7 +1171,7 @@ impl Client {
         frametime: f32,
         rand: &mut dyn Random,
     ) -> Result<(), ParseError> {
-        let time = self.time;
+        let time = self.clock.time;
         for index in 0..h2.effects.len() {
             let Some(effect) = h2.effects.get(index).copied() else {
                 break;
@@ -1530,7 +1532,8 @@ impl Client {
     /// `Mod_PointInLeaf (p, cl.worldmodel)->contents`; a point the walk cannot place is not
     /// empty (H2-19.6).
     fn leaf_contents(&self, p: Vec3) -> i32 {
-        self.world
+        self.level
+            .world
             .as_ref()
             .and_then(|w| w.point_contents(p).ok())
             .unwrap_or(BSP_CONTENTS_SOLID)
@@ -1539,26 +1542,30 @@ impl Client {
     /// The poses of an effect's or a stream's entity drawing `model` at `frame`, its lerp
     /// reset: `None` for a model not an alias model.
     pub(super) fn effect_poses(&self, model: ModelIndex, frame: i32) -> Option<PoseBlend> {
-        let info = self.models.get(model.get()).and_then(Option::as_ref)?;
+        let info = self
+            .level
+            .models
+            .get(model.get())
+            .and_then(Option::as_ref)?;
         matches!(info.kind, ModelKind::Alias { .. }).then(|| {
             let mut entity = Entity::new();
             entity.model = model.get();
             entity.frame = frame;
             entity.lerpflags.reset_anim = true;
-            entity.setup_alias_frame(info, self.time, self.lerp)
+            entity.setup_alias_frame(info, self.clock.time, self.settings.lerp)
         })
     }
 
     /// `CL_LinkEntity`: effect entity `id` joins the visible list while it has room.
     fn link_effect_entity(&mut self, h2: &Hexen2, id: EffectEntityId) {
-        if self.visedicts.len() >= self.limits.visedicts {
+        if self.drawn.entities.len() >= self.limits.visedicts {
             return;
         }
         let Some(ent) = h2.effect_entity(id) else {
             return;
         };
         let poses = self.effect_poses(ent.model, ent.frame);
-        self.visedicts.push(SceneEntity {
+        self.drawn.entities.push(SceneEntity {
             entity: EntitySlot::NONE,
             model: ent.model,
             origin: ent.origin,

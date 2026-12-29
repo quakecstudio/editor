@@ -242,8 +242,8 @@ impl Client {
             r.byte()
         };
         let n = self.h2_entity_num(h2, num)?;
-        let maxclients = self.maxclients;
-        let mtime = self.mtime;
+        let maxclients = self.level.maxclients;
+        let mtime = self.clock.messages;
         let reference_at = h2.reference(num);
         let (Some(ent), Some(slot)) = (self.entities.get_mut(n), h2.entities.get_mut(n)) else {
             return Err(ParseError::EntityNumber(num));
@@ -304,8 +304,8 @@ impl Client {
             usize::try_from(reference.modelindex).unwrap_or(0)
         };
         kept.modelindex = i32::try_from(modnum).unwrap_or(0);
-        let model = self.models.get(modnum).and_then(Option::as_ref);
-        let current = self.models.get(ent.model).and_then(Option::as_ref);
+        let model = self.level.models.get(modnum).and_then(Option::as_ref);
+        let current = self.level.models.get(ent.model).and_then(Option::as_ref);
         // `if (model != ent->model)`: two slots without a model are the same null pointer.
         if modnum != ent.model && (model.is_some() || current.is_some()) {
             ent.model = modnum;

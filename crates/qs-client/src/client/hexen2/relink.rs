@@ -212,7 +212,7 @@ impl Client {
         (oldorg, origin): (Vec3, Vec3),
         model_flags: i32,
     ) {
-        let time = self.time;
+        let time = self.clock.time;
         let Some(&Entity {
             angles, effects, ..
         }) = self.entities.get(i)
@@ -273,7 +273,7 @@ impl Client {
         let (radius, life, color) = match light {
             MissileLight::Dark => return,
             MissileLight::Always(radius, life, color) => (radius, life, color),
-            MissileLight::Extra(color) => match self.view_settings.lights.extra {
+            MissileLight::Extra(color) => match self.settings.view.lights.extra {
                 ExtraLights::Off => return,
                 ExtraLights::On => (EXTRA_RADIUS, MISSILE_LIFE, color),
             },
@@ -292,9 +292,9 @@ impl Client {
         life: f64,
         color: Option<[f32; 3]>,
     ) -> &mut DLight {
-        let colors = self.view_settings.lights.colors;
-        let die = double_to_float(f64::from(self.time) + life);
-        let dl = self.alloc_dlight(key);
+        let colors = self.settings.view.lights.colors;
+        let die = double_to_float(f64::from(self.clock.time) + life);
+        let dl = self.lights.alloc(key, self.clock.time);
         dl.origin = origin;
         dl.radius = radius;
         dl.die = die;

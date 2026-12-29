@@ -512,12 +512,15 @@ fn a_frame_places_the_players_and_entities() {
     assert_eq!(qw(&client).stage(), Stage::Active);
     let me = &client.entities()[1];
     assert_eq!(me.msg_origins[0], Vec3::new(8.0, 16.0, 24.0));
-    assert_eq!(me.msg_angles[0], client.viewangles, "the view's own angles");
+    assert_eq!(
+        me.msg_angles[0], client.player.viewangles,
+        "the view's own angles"
+    );
     assert_eq!(me.model, 2, "player.mdl when the flags name none");
     assert_eq!(me.colormap, 1);
-    assert_eq!(client.viewheight, 22.0);
-    assert_eq!(client.mvelocity[0], Vec3::new(100.0, 0.0, 0.0));
-    assert_eq!(client.stats[stat::WEAPONFRAME], 5);
+    assert_eq!(client.player.viewheight, 22.0);
+    assert_eq!(client.player.mvelocity[0], Vec3::new(100.0, 0.0, 0.0));
+    assert_eq!(client.player.stats[stat::WEAPONFRAME], 5);
     let other = &client.entities()[2];
     assert_eq!(other.msg_origins[0], Vec3::new(-8.0, 0.0, 24.0));
     assert!(
@@ -656,7 +659,8 @@ fn delta_packets_change_the_frame_they_delta_from() {
     assert_eq!(frame.packet_entities[0].origin[Axis::X], 64.0);
     let drawn = |client: &Client, model: usize| {
         client
-            .visedicts
+            .drawn
+            .entities
             .iter()
             .filter(|e| e.model.0 == model)
             .count()
@@ -761,7 +765,7 @@ fn nails_are_unpacked_and_drawn_for_their_frame() {
     assert_eq!(nails.len(), 1);
     assert_eq!(nails[0].origin, Vec3::new(2.0, 4.0, 6.0));
     assert_eq!(nails[0].angles, [90.0, 90.0, 0.0]);
-    assert!(client.visedicts.iter().any(|e| e.model.0 == 3));
+    assert!(client.drawn.entities.iter().any(|e| e.model.0 == 3));
     read(&mut client, 0.0, Msg::default()).unwrap();
     assert!(
         qw(&client).projectiles.is_empty(),
@@ -790,7 +794,8 @@ fn temp_entities_read_as_quakeworld_writes_them() {
         .unwrap();
     let frames = |client: &Client| -> Vec<i32> {
         client
-            .visedicts
+            .drawn
+            .entities
             .iter()
             .filter(|e| e.model.0 == sprite)
             .map(|e| e.frame)
@@ -856,17 +861,17 @@ fn stats_time_new_items() {
         stat(u8::try_from(STAT_ITEMS).unwrap(), 0b10),
     )
     .unwrap();
-    assert_eq!(client.items, 0b10);
-    assert_eq!(client.item_gettime[1], 3.0);
-    assert_eq!(client.item_gettime[0], 0.0);
+    assert_eq!(client.player.items, 0b10);
+    assert_eq!(client.player.item_gettime[1], 3.0);
+    assert_eq!(client.player.item_gettime[0], 0.0);
     read(
         &mut client,
         1.0,
         stat(u8::try_from(STAT_ITEMS).unwrap(), 0b11),
     )
     .unwrap();
-    assert_eq!(client.item_gettime[1], 3.0, "already held");
-    assert_eq!(client.item_gettime[0], 4.0);
+    assert_eq!(client.player.item_gettime[1], 3.0, "already held");
+    assert_eq!(client.player.item_gettime[0], 4.0);
     assert!(matches!(
         read(&mut client, 0.0, stat(32, 1)),
         Err(ParseError::Stat(32))
@@ -879,7 +884,7 @@ fn stats_time_new_items() {
 fn a_kick_is_dropped_before_it_is_drawn() {
     let mut client = signed_on();
     read(&mut client, 0.01, Msg::default().byte(SVC_BIGKICK)).unwrap();
-    assert_eq!(client.punchangle, [0.0; 3]);
+    assert_eq!(client.player.punchangle, [0.0; 3]);
 }
 
 /// The command sent with sequence `sequence`.
@@ -912,7 +917,7 @@ fn the_first_two_moves_of_a_level_carry_no_time() {
     // The serverdata's frame sends the level's first move.
     let first = qw(&client).netchan.outgoing();
     read(&mut client, 0.05, serverdata(0)).unwrap();
-    client.viewangles = [10.0, 20.001, 0.0];
+    client.player.viewangles = [10.0, 20.001, 0.0];
     for _ in 0..3 {
         moved(&mut client, 0.05, cmd);
     }
@@ -1114,7 +1119,8 @@ fn the_own_beam_starts_at_the_predicted_origin() {
         .position(|n| n == "progs/bolt2.mdl")
         .unwrap();
     let first = client
-        .visedicts
+        .drawn
+        .entities
         .iter()
         .find(|e| e.model.0 == bolt)
         .map(|e| e.origin);
@@ -1224,7 +1230,7 @@ fn packet_entities_rotate_and_leave_trails() {
     let mut client = signed_on();
     read(&mut client, 1.0, one_entity(51, 5, 0.0, [45.0, 90.0, 45.0])).unwrap();
     let armor = &client.entities()[51];
-    let expected = anglemod(100.0 * client.time);
+    let expected = anglemod(100.0 * client.clock.time);
     assert_eq!(armor.msg_angles[0], [0.0, expected, 0.0]);
     read(&mut client, 1.0, one_entity(50, 4, 0.0, [0.0; 3])).unwrap();
     let before = client.particles.active().len();
@@ -1234,7 +1240,8 @@ fn packet_entities_rotate_and_leave_trails() {
     assert!(after > before, "{before} then {after}");
     assert!(
         client
-            .dlights
+            .lights
+            .slots
             .iter()
             .any(|d| d.key == 50 && (d.radius - 200.0).abs() < f32::EPSILON)
     );

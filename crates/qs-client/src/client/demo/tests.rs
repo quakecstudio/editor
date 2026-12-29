@@ -346,8 +346,8 @@ fn a_playing_demos_view_turns_between_its_messages() {
     assert!(near(turned, [3.4, 360.2, 0.0]), "{turned:?}");
     // Yaw 350 after 10 is 20 back, not 340 on: half way is 0.
     playing.playback.as_mut().unwrap().mviewangles = [[0.0, 350.0, 0.0], [0.0, 10.0, 0.0]];
-    playing.mtime = [2.0, 1.9];
-    playing.time = 1.95;
+    playing.clock.messages = [2.0, 1.9];
+    playing.clock.time = 1.95;
     playing.relink_entities(&mut NoRandom);
     assert!(
         near(playing.viewangles(), [0.0, 0.0, 0.0]),
@@ -356,7 +356,7 @@ fn a_playing_demos_view_turns_between_its_messages() {
     );
     // And 10 after 350 is 20 on: a quarter of the way is 355.
     playing.playback.as_mut().unwrap().mviewangles = [[0.0, 10.0, 0.0], [0.0, 350.0, 0.0]];
-    playing.time = 1.925;
+    playing.clock.time = 1.925;
     playing.relink_entities(&mut NoRandom);
     assert!(
         near(playing.viewangles(), [0.0, 355.0, 0.0]),
@@ -365,7 +365,7 @@ fn a_playing_demos_view_turns_between_its_messages() {
     );
     // A timedemo is always at the last message.
     playing.playback.as_mut().unwrap().pace = DemoPace::EveryFrame;
-    playing.time = 1.925;
+    playing.clock.time = 1.925;
     playing.relink_entities(&mut NoRandom);
     // 20 on from 350, which is 10 a turn round: the angle is not brought back under 360.
     assert_eq!(playing.viewangles(), [0.0, 370.0, 0.0]);
@@ -464,7 +464,7 @@ fn a_recorded_frame_hears_the_server() {
                 &mut NoRandom,
             )
             .unwrap();
-        assert_eq!(recorded.screen, ordinary.screen);
+        assert_eq!(recorded.screen.state, ordinary.screen.state);
     }
 }
 

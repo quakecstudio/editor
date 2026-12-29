@@ -298,7 +298,7 @@ impl Client {
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
         let kind = r.byte();
-        let time = self.time;
+        let time = self.clock.time;
         match kind {
             TE_WIZSPIKE | TE_KNIGHTSPIKE | TE_SPIKE | TE_SUPERSPIKE | TE_GUNSHOT => {
                 let pos = r.coords();
@@ -375,7 +375,7 @@ impl Client {
                 *model = self.effect_model(name)?.0;
             }
         }
-        let time = self.time;
+        let time = self.clock.time;
         let Some(slot) = h2.new_stream(entity, tag, time) else {
             events.push(Event::Print(b"stream list overflow\n".to_vec()));
             return Ok(());

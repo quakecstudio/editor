@@ -400,9 +400,9 @@ impl DemoRecorder {
         writeln!(out, "{track}")?;
         if let Some(client) = connected {
             for message in &self.head {
-                write_message(out.as_mut(), client.viewangles, message)?;
+                write_message(out.as_mut(), client.player.viewangles, message)?;
             }
-            write_message(out.as_mut(), client.viewangles, &client.demo_state())?;
+            write_message(out.as_mut(), client.player.viewangles, &client.demo_state())?;
         }
         self.out = Some(out);
         Ok(())
@@ -509,7 +509,7 @@ impl Client {
             DemoHold::Running => DemoHold::Held,
             DemoHold::Held => DemoHold::Running,
         };
-        self.paused = matches!(playback.hold, DemoHold::Held);
+        self.level.paused = matches!(playback.hold, DemoHold::Held);
     }
 
     /// The state a recording started while connected writes after the kept messages
@@ -519,7 +519,13 @@ impl Client {
     pub fn demo_state(&self) -> Vec<u8> {
         let mut message = Message::new(STATE_ROOM, Overflow::Fatal);
         let number = |n: usize| i32::try_from(n).unwrap_or(i32::MAX);
-        for (slot, score) in self.scores.iter().enumerate().take(self.maxclients) {
+        for (slot, score) in self
+            .level
+            .scores
+            .iter()
+            .enumerate()
+            .take(self.level.maxclients)
+        {
             message.write_byte(SVC_UPDATENAME);
             message.write_byte(number(slot));
             message.write_string(&score.name);
@@ -533,7 +539,7 @@ impl Client {
         for style in 0..CLIENT_MAX_LIGHTSTYLES {
             message.write_byte(SVC_LIGHTSTYLE);
             message.write_byte(number(style));
-            message.write_string(self.lightstyles.get(style).map_or(&[], Vec::as_slice));
+            message.write_string(self.level.lightstyles.get(style).map_or(&[], Vec::as_slice));
         }
         for counted in [
             stat::TOTALSECRETS,
@@ -543,10 +549,10 @@ impl Client {
         ] {
             message.write_byte(SVC_UPDATESTAT);
             message.write_byte(number(counted));
-            message.write_long(self.stats.get(counted).copied().unwrap_or(0));
+            message.write_long(self.player.stats.get(counted).copied().unwrap_or(0));
         }
         message.write_byte(SVC_SETVIEW);
-        message.write_short(number(self.viewentity));
+        message.write_short(number(self.level.viewentity));
         message.write_byte(SVC_SIGNONNUM);
         message.write_byte(RECORD_SIGNON);
         message.take()
@@ -584,12 +590,12 @@ impl Client {
         for packet in packets {
             // VIEW-7.4: "`cl.last_received_message = realtime;`" for each message read, a
             // keepalive among them, as `frame` does.
-            self.screen.received();
+            self.screen.state.received();
             if packet.as_slice() == [nop] {
                 events.push(Event::Print(b"<-- server to client keepalive\n".to_vec()));
                 continue;
             }
-            if let Err(error) = recorder.got(self.signon, self.viewangles, packet) {
+            if let Err(error) = recorder.got(self.signon, self.player.viewangles, packet) {
                 let said = format!("ERROR: the demo was not written: {error}\n");
                 events.push(Event::Print(said.into_bytes()));
             }
@@ -622,7 +628,7 @@ impl Client {
         rand: &mut dyn Random,
     ) -> Result<DemoFrame, DemoFrameError> {
         let mut playback = self.playback.unwrap_or(Playback {
-            mviewangles: [self.viewangles; 2],
+            mviewangles: [self.player.viewangles; 2],
             pace,
             hold: DemoHold::Running,
         });
@@ -642,7 +648,7 @@ impl Client {
             if self.signon == CLIENT_SIGNONS {
                 let enough = match pace {
                     DemoPace::EveryFrame => read > 0,
-                    DemoPace::Timed => self.time <= self.mtime[0],
+                    DemoPace::Timed => self.clock.time <= self.clock.messages[0],
                 };
                 if enough {
                     break;
