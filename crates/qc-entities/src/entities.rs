@@ -21,9 +21,11 @@
 //! - a spawnflag is a constant `self.spawnflags` is masked with, named by the constant's
 //!   definition or else by the comment's flag at that bit;
 //! - the model is the string the class passes to `setmodel`, and the size the vectors it passes
-//!   to `setsize`; a class that passes `self.model` to `setmodel` is a brush entity;
+//!   to `setsize`; a class that passes `self.model` to `setmodel` is a brush
+//!   entity, unless its comment gives a box;
 //! - the shift is the constant vector the class's own body adds to `self.origin`;
-//! - a class is static when its own body calls `makestatic`.
+//! - a class is static when its own body calls `makestatic`, and a point when it gives itself
+//!   Hexen II's point hull.
 
 mod call;
 mod class;
@@ -63,7 +65,7 @@ pub struct EntityClass {
     /// constant vector to `self.origin`, as id's `info_teleport_destination` raises itself
     /// with `self.origin = self.origin + '0 0 27'`.
     pub shift: Option<[f32; 3]>,
-    /// Whether its entity stays in the world or its spawn function makes it static.
+    /// What of its entity is in the world once spawned.
     pub placement: Placement,
     /// Its comment's text after the first line, each line trimmed.
     pub doc: Vec<String>,
@@ -94,7 +96,7 @@ pub enum Shape {
     Brush,
 }
 
-/// Whether a class's entity stays in the world once spawned.
+/// What of a class's entity is in the world once spawned.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Placement {
     /// It stays, and is moved, touched and collided with.
@@ -103,6 +105,9 @@ pub enum Placement {
     /// Its own spawn function passes it to `makestatic`, which sends it to the clients and frees
     /// it (BUILTIN-12.8), as id's torches are: nothing in the world is left to be stuck.
     Static,
+    /// A function that runs while it spawns gives it the point hull, as Hexen II's items have: only
+    /// its origin can be in solid.
+    Point,
 }
 
 /// A key a class reads: a field of `self`.

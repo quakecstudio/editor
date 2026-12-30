@@ -215,8 +215,11 @@ const PLAIN_THEME: &str = "plain";
 
 /// What the sky's name starts with (MAP-4.5).
 const SKY_MARK: &str = "sky";
-/// The starts of the liquids a pit may hold; a level's is drawn from those the game has.
-const LIQUIDS: &[&str] = &["*lava", "*slime", "*water"];
+/// What a name of water starts with: Quake's, then Hexen II's two, the liquids its engine draws
+/// translucent (H2-30.7).
+const WATERS: &[&str] = &["*water", "*rtex078", "*lowlight"];
+/// The starts of the liquids a pit may hold, by kind; a level's kind is drawn from those the game has.
+const LIQUIDS: &[&[&str]] = &[&["*lava"], &["*slime"], WATERS];
 /// The first bytes of names that are no wall: liquids, animations and fences.
 const SPECIAL_STARTS: &[char] = &['*', '+', '{'];
 /// Names that are tools' own, not surfaces.
@@ -339,6 +342,8 @@ pub(crate) struct Paints {
     pub(crate) door: Surface,
     /// What a pit holds; none when the game has no liquid.
     pub(crate) liquid: Option<Surface>,
+    /// What a lake holds, whatever a pit does; none when the game has no water.
+    pub(crate) water: Option<Surface>,
     /// The sky; none when the game has none.
     pub(crate) sky: Option<Surface>,
     /// The game's `trigger` texture, when it has one.
@@ -406,15 +411,22 @@ impl Names {
         rng.pick(&there).copied()
     }
 
-    /// A name that starts with one of `starts`: the start is drawn, then a name of that
-    /// start, and a start no name has is passed over.
-    fn starting(&self, starts: &[&str], rng: &mut Rng) -> Option<String> {
-        let mut order: Vec<&str> = starts.to_vec();
+    /// A name of one of `kinds`, each the starts of its names: the kind is drawn, then a name of
+    /// that kind, and a kind no name is of is passed over.
+    fn of_a_kind(&self, kinds: &[&[&str]], rng: &mut Rng) -> Option<String> {
+        let mut order: Vec<&[&str]> = kinds.to_vec();
         rng.shuffle(&mut order);
-        order.iter().find_map(|start| {
-            let there: Vec<&String> = self.0.iter().filter(|n| n.starts_with(start)).collect();
+        order.iter().find_map(|starts| {
+            let there: Vec<&String> = self.starting(starts).collect();
             rng.pick(&there).map(|name| (*name).clone())
         })
+    }
+
+    /// The names that start with one of `starts`, in name order.
+    fn starting(&self, starts: &[&str]) -> impl Iterator<Item = &String> {
+        self.0
+            .iter()
+            .filter(|name| starts.iter().any(|start| name.starts_with(start)))
     }
 
     /// The choice of every name of `wanted` that is there, `first` first.
@@ -512,6 +524,7 @@ impl Paints {
             ceiling,
             trim,
             door,
+            water: liquid.clone(),
             liquid,
             sky,
             trigger: None,
@@ -527,15 +540,15 @@ impl Paints {
     /// [`GenError::NoTextures`] when the game has no plain texture at all.
     pub(crate) fn choose(textures: &[String], rng: &mut Rng) -> Result<Self, GenError> {
         let names = Names(textures.iter().map(|name| name.to_lowercase()).collect());
-        let liquid = names.starting(LIQUIDS, rng).map(|name| surface(&name));
-        let sky = names.starting(&[SKY_MARK], rng).map(|name| surface(&name));
+        let liquid = names.of_a_kind(LIQUIDS, rng).map(|name| surface(&name));
+        let sky = names
+            .of_a_kind(&[&[SKY_MARK]], rng)
+            .map(|name| surface(&name));
         let trigger = names.0.contains(TRIGGER).then(|| surface(TRIGGER));
-        // Chosen in name order, not drawn, so a game's levels are the same with it as without.
-        let gate = names
-            .0
-            .iter()
-            .find(|name| name.starts_with(GATE))
-            .map(|name| surface(name));
+        // Chosen in name order, not drawn, so a game's levels are the same with them as without.
+        let first = |starts| names.starting(starts).next().map(|name| surface(name));
+        let gate = first(&[GATE]);
+        let water = first(WATERS);
         let mut themes: Vec<&Theme> = THEMES.iter().collect();
         rng.shuffle(&mut themes);
         for theme in themes {
@@ -583,6 +596,7 @@ impl Paints {
                 trim: surface(trim),
                 door: surface(door),
                 liquid,
+                water,
                 sky,
                 trigger,
                 gate,
@@ -611,6 +625,7 @@ impl Paints {
             ceiling,
             trim,
             liquid,
+            water,
             sky,
             trigger,
             gate,

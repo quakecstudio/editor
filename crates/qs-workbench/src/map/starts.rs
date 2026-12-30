@@ -6,7 +6,8 @@
 //!
 //! - too few `info_player_deathmatch`: `SelectSpawnPoint` takes them in turn, so players share
 //!   one;
-//! - no `info_player_coop` in coop: every player falls back to the `info_player_start`;
+//! - too few starts in coop: players share one, and with no `info_player_coop` all share the
+//!   `info_player_start`;
 //! - a start whose player box is in a solid brush: the player is stuck there;
 //! - two starts of one group close enough that `spawn_tdeath` reaches across: one telefrags
 //!   the other.
@@ -16,7 +17,7 @@
 use std::collections::HashMap;
 
 use qs_map::{Entity, MapFile};
-use qs_map_edit::solid::{ASIDE, BoxSize, ROOM_SEARCH, STEP_ASIDE, Solids};
+use qs_map_edit::solid::{ASIDE, ClassBox, PlayerBox, ROOM_SEARCH, STEP_ASIDE, Solids};
 use qs_map_edit::{EntityIndex, EntityProblem, QuickFix};
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
@@ -27,11 +28,6 @@ use crate::{GameMode, GameOptions};
 /// (START-3.1).
 pub(crate) const DEATHMATCH_PLAYERS: usize = 4;
 
-/// The player's box, `VEC_HULL_MIN` and `VEC_HULL_MAX` in id1's `defs.qc` (START-1.3).
-const HULL: DBounds = DBounds::new(
-    DVec3::new(-16.0, -16.0, -24.0),
-    DVec3::new(16.0, 16.0, 32.0),
-);
 /// How far above its spot `PutClientInServer` puts the player: `spot.origin + '0 0 1'`
 /// (START-1.3).
 const SPAWN_LIFT: f64 = 1.0;
@@ -117,24 +113,27 @@ impl Start {
     /// spawner's `spawn_tdeath` trigger and the other's box, each as `SV_LinkEdict` links it,
     /// touch (START-2.2).
     fn telefrags(self, other: DVec3) -> bool {
-        player_box(self.origin, TDEATH_GROW + LINK_GROW).touches(player_box(other, LINK_GROW))
+        // Each game's player is as big as the other's, so either box tells how far apart two are.
+        let reach = |origin, grow| player_at(PlayerBox::Quake, origin, grow);
+        reach(self.origin, TDEATH_GROW + LINK_GROW).touches(reach(other, LINK_GROW))
     }
 }
 
-/// The box of a player put at a start at `origin` (START-1.3), `grow` bigger each way.
+/// The box of `player` put at a start at `origin` (START-1.3, START-1.4), `grow` bigger each way.
 ///
 /// Two such boxes touch or share a volume as `SV_TouchLinks` tests them, when neither is wholly
 /// past the other (START-2.2): [`DBounds::touches`].
-fn player_box(origin: DVec3, grow: f64) -> DBounds {
+fn player_at(player: PlayerBox, origin: DVec3, grow: f64) -> DBounds {
     let lifted = origin.with(Axis::Z, origin.z() + SPAWN_LIFT);
-    HULL.moved(lifted).grown(DVec3::splat(grow))
+    player.bounds().moved(lifted).grown(DVec3::splat(grow))
 }
 
 /// The most two starts may be apart across, on x and on y, and up and down, and still
 /// telefrag (START-2.2).
 fn telefrag_reach() -> [f64; 2] {
-    let [lx, _, lz] = HULL.mins().get();
-    let [hx, _, hz] = HULL.maxs().get();
+    let player = PlayerBox::Quake.bounds();
+    let [lx, _, lz] = player.mins().get();
+    let [hx, _, hz] = player.maxs().get();
     let grown = TDEATH_GROW + LINK_GROW + LINK_GROW;
     [hx - lx + grown, hz - lz + grown]
 }
@@ -143,10 +142,12 @@ fn telefrag_reach() -> [f64; 2] {
 struct Starts {
     starts: Vec<Start>,
     solids: Solids,
+    /// The box of the game's player.
+    player: PlayerBox,
 }
 
 impl Starts {
-    fn of(map: &MapFile) -> Self {
+    fn of(map: &MapFile, player: PlayerBox) -> Self {
         let starts = map
             .entities
             .iter()
@@ -164,6 +165,7 @@ impl Starts {
         Self {
             starts,
             solids: Solids::of(map),
+            player,
         }
     }
 
@@ -194,14 +196,14 @@ impl Starts {
 
     /// Whether a player at `origin` would be in a solid brush (START-3.3).
     fn in_solid(&self, origin: DVec3) -> bool {
-        let area = player_box(origin, 0.0);
+        let area = player_at(self.player, origin, 0.0);
         self.solids.hold(area)
     }
 
     /// Whether a player at `origin` stands: a solid brush is within [`FLOOR_REACH`] below its
     /// feet (START-3.5).
     fn stands(&self, origin: DVec3) -> bool {
-        let area = player_box(origin, 0.0);
+        let area = player_at(self.player, origin, 0.0);
         let feet = area.mins().z();
         let below = DBounds::new(
             area.mins().with(Axis::Z, feet - FLOOR_REACH),
@@ -235,7 +237,7 @@ impl Starts {
     }
 
     /// The first of the eight places [`STEP_ASIDE`] from `start` that fits it among `others`
-    /// (START-3.2, START-3.4).
+    /// (START-3.6, START-3.4).
     fn aside(&self, start: Start, others: &[Start]) -> Option<DVec3> {
         let [x, y, z] = start.origin.get();
         ASIDE
@@ -254,10 +256,10 @@ impl Starts {
                 entity: Some(start.entity),
                 line: start.line,
                 message: format!(
-                    "this {} is in solid: id1's PutClientInServer puts the player at it \
-                     (`self.origin = spot.origin + '0 0 1'`) with the box '-16 -16 -24' to \
-                     '16 16 32', and a player there is stuck",
-                    start.class.classname()
+                    "this {} is in solid: PutClientInServer puts the player at it \
+                     (`spot.origin + '0 0 1'`) with the box {}, and a player there is stuck",
+                    start.class.classname(),
+                    self.player
                 ),
                 fix: self
                     .room_for(*start, &self.group_of(*start))
@@ -309,34 +311,33 @@ impl Starts {
     }
 }
 
-/// The boxes of the project's classes, by classname, as their `/*QUAKED*/` comments give them
-/// (START-4.1).
+/// The boxes of the project's classes, by classname (START-4.1).
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ClassBoxes(HashMap<String, BoxSize>);
+pub(crate) struct ClassBoxes(HashMap<String, ClassBox>);
 
 impl ClassBoxes {
-    /// The boxes of `classes`.
-    pub(crate) fn of<'a>(classes: impl IntoIterator<Item = &'a qc_entities::EntityClass>) -> Self {
+    /// The boxes of `classes`, in a game whose player's box is `player`.
+    pub(crate) fn of<'a>(
+        classes: impl IntoIterator<Item = &'a qc_entities::EntityClass>,
+        player: PlayerBox,
+    ) -> Self {
         Self(
             classes
                 .into_iter()
                 .filter_map(|class| {
-                    let placement = placement_of(class);
-                    let size = BoxSize::of_class(
-                        class
-                            .size
-                            .map(|[min, max]| Bounds::new(Vec3::from(min), Vec3::from(max)))?,
-                        class.shift.map(Vec3::from),
-                        placement,
-                    );
-                    Some((class.name.clone(), size))
+                    let size = class
+                        .size
+                        .map(|[min, max]| Bounds::new(Vec3::from(min), Vec3::from(max)));
+                    let shift = class.shift.map(Vec3::from);
+                    let area = ClassBox::new(size, shift, placement_of(class, player))?;
+                    Some((class.name.clone(), area))
                 })
                 .collect(),
         )
     }
 
     /// Each point entity of `map` but a start (START-3.3) whose class's box is in a solid brush
-    /// (START-4.1); the fix moves it to the nearest place out of solid (START-4.2).
+    /// (START-4.1); the fix moves it to the nearest place out of solid (START-4.6).
     pub(crate) fn problems(&self, map: &MapFile) -> Vec<EntityProblem> {
         let solids = Solids::of(map);
         let mut problems = Vec::new();
@@ -348,10 +349,10 @@ impl ClassBoxes {
                 continue;
             };
             let classname = String::from_utf8_lossy(classname);
-            let Some(&size) = self.0.get(classname.as_ref()) else {
+            let Some(&area) = self.0.get(classname.as_ref()) else {
                 continue;
             };
-            let Some(found) = solids.in_solid(&classname, size, entity.origin()) else {
+            let Some(found) = solids.in_solid(&classname, area, entity.origin()) else {
                 continue;
             };
             let index = EntityIndex::new(n);
@@ -371,14 +372,14 @@ impl ClassBoxes {
 }
 
 impl GameOptions {
-    /// What would spoil the open map for this game (START-3): too few deathmatch starts for
-    /// the players and bots, no coop start in coop, a start in solid, and two starts close
-    /// enough to telefrag; each with a quick fix where one puts it right.
+    /// What would spoil the open map for this game (START-3), whose player's box is `player`: too
+    /// few deathmatch or coop starts for the players and bots, a start in solid, and two starts
+    /// close enough to telefrag; each with a quick fix where one puts it right.
     #[must_use]
-    pub(crate) fn start_problems(self, map: &MapFile) -> Vec<EntityProblem> {
-        let found = Starts::of(map);
+    pub(crate) fn start_problems(self, map: &MapFile, player: PlayerBox) -> Vec<EntityProblem> {
+        let found = Starts::of(map, player);
         let mut problems: Vec<EntityProblem> = self.deathmatch_count(&found).into_iter().collect();
-        problems.extend(self.coop_start(&found));
+        problems.extend(self.coop_count(&found));
         problems.extend(found.starts_in_solid());
         problems.extend(found.telefrags());
         problems
@@ -431,37 +432,53 @@ impl GameOptions {
         })
     }
 
-    /// No `info_player_coop` when coop is the game chosen for more than one player and bot; the
-    /// fix places one beside the `info_player_start` (START-3.2).
-    fn coop_start(self, found: &Starts) -> Option<EntityProblem> {
-        if self.mode != GameMode::Coop
-            || self.clients() < 2
-            || found.of_class(StartClass::Coop).next().is_some()
-        {
+    /// Too few coop starts, the first `info_player_start` among them (START-1.1), for the players
+    /// and bots when coop is the game chosen for more than one. The fix places an
+    /// `info_player_coop` beside one of them (START-3.6).
+    fn coop_count(self, found: &Starts) -> Option<EntityProblem> {
+        let players = self.clients();
+        if self.mode != GameMode::Coop || players < 2 {
             return None;
         }
-        let start = found.of_class(StartClass::Start).next().copied();
-        let fix = start.and_then(|start| {
+        let starts = found.group(Group::Coop);
+        if starts.len() >= players {
+            return None;
+        }
+        let first = found.of_class(StartClass::Start).next();
+        let beside = first.into_iter().chain(&starts);
+        let fix = beside.into_iter().find_map(|start| {
             // A new entity, which is none of the map's.
             let coop = Start {
                 entity: EntityIndex::new(usize::MAX),
                 class: StartClass::Coop,
-                ..start
+                ..*start
             };
-            let origin = found.aside(coop, &[start])?;
             Some(QuickFix::AddCoopStart {
-                origin,
+                origin: found.aside(coop, &starts)?,
                 angle: start.angle,
             })
         });
+        let message = if found.of_class(StartClass::Coop).next().is_none() {
+            "no info_player_coop: in coop id1's SelectSpawnPoint falls back to the \
+             info_player_start (`if (lastspawn == world) lastspawn = find (lastspawn, classname, \
+             \"info_player_start\");`), so every player spawns on it and telefrags the one there \
+             (`spawn_tdeath`)"
+                .to_owned()
+        } else {
+            format!(
+                "{} coop starts for {players} players and bots: id1's SelectSpawnPoint takes the \
+                 info_player_coop and the first info_player_start in turn (`lastspawn = \
+                 find(lastspawn, classname, \"info_player_coop\");`), so players share a start \
+                 and one spawning telefrags whoever stands on it (`spawn_tdeath`); add {} more",
+                starts.len(),
+                players.saturating_sub(starts.len())
+            )
+        };
+        let about = first.or_else(|| starts.first());
         Some(EntityProblem {
-            entity: start.map(|start| start.entity),
-            line: start.map_or(0, |start| start.line),
-            message: "no info_player_coop: in coop id1's SelectSpawnPoint falls back to the \
-                      info_player_start (`if (lastspawn == world) lastspawn = find (lastspawn, \
-                      classname, \"info_player_start\");`), so every player spawns on it and \
-                      telefrags the one there (`spawn_tdeath`)"
-                .to_owned(),
+            entity: about.map(|start| start.entity),
+            line: about.map_or(0, |start| start.line),
+            message,
             fix,
             point: None,
         })

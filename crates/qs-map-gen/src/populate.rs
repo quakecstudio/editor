@@ -344,7 +344,32 @@ impl Reward {
     }
 }
 
+/// The first of id's music tracks on its CD, and how many there are.
+const FIRST_TRACK: usize = 2;
+const TRACKS: usize = 10;
+/// The songs every edition of Hexen II has (H2-30.8).
+const HEXEN2_SONGS: [&str; 3] = ["casa1", "casa2", "egyp3"];
+
 impl Roster {
+    /// The world's key the game reads a level's music from, and a value of it: Quake's `sounds`,
+    /// the CD track the server sends (`svc_cdtrack`); Hexen II's `MIDI`, a song (H2-30.8). Both
+    /// take one number from `rng`.
+    pub(crate) fn music(self, rng: &mut Rng) -> (&'static str, String) {
+        match self {
+            Self::Quake => (
+                "sounds",
+                FIRST_TRACK.saturating_add(rng.below(TRACKS)).to_string(),
+            ),
+            Self::Hexen2 => {
+                let song = HEXEN2_SONGS
+                    .get(rng.below(HEXEN2_SONGS.len()))
+                    .copied()
+                    .unwrap_or_default();
+                ("MIDI", song.to_owned())
+            }
+        }
+    }
+
     /// The world's key the game reads a level's title from: Quake's `message` (MAP-6.5);
     /// Hexen II's `netname`, as its `message` is a line of `strings.txt` by number (H2-13.5).
     pub const fn title_key(self) -> &'static str {

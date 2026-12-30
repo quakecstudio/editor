@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 
 use qs_commands::Session;
 use qs_map::{Brush, Entity, Face, Item, MapFile, Surface, TexDef};
+use qs_map_edit::solid::PlayerBox;
 use qs_map_edit::{EntityIndex, EntityProblem, MAP_FIX, MAP_ISSUES, MapIssue, MapIssues, QuickFix};
 use serde_json::json;
 
@@ -104,9 +105,9 @@ const TELEFRAG: &str = "to telefrag:";
 fn a_deathmatch_map_needs_four_starts_by_default() {
     let single = GameOptions::default();
     let enough = room(&deathmatch_starts(DEATHMATCH_PLAYERS));
-    assert!(single.start_problems(&enough).is_empty());
+    assert!(single.start_problems(&enough, PlayerBox::Quake).is_empty());
     let short = room(&deathmatch_starts(3));
-    let problems = single.start_problems(&short);
+    let problems = single.start_problems(&short, PlayerBox::Quake);
     let short_of = found(&problems, "3 info_player_deathmatch for 4 players and bots");
     assert_eq!(short_of.len(), 1, "{problems:?}");
     assert!(short_of[0].message.contains("add 1 more"));
@@ -118,7 +119,10 @@ fn a_deathmatch_map_needs_four_starts_by_default() {
         "the first start"
     );
     let none = room(&[("info_player_start", [0.0, 0.0, 24.0])]);
-    assert!(single.start_problems(&none).is_empty(), "no deathmatch map");
+    assert!(
+        single.start_problems(&none, PlayerBox::Quake).is_empty(),
+        "no deathmatch map"
+    );
 }
 
 // spec START-3.1: played as deathmatch, a map is checked for a start for each player and bot
@@ -126,32 +130,32 @@ fn a_deathmatch_map_needs_four_starts_by_default() {
 #[test]
 fn a_deathmatch_chosen_needs_a_start_for_each_player_and_bot() {
     let seven = game(GameMode::Deathmatch, 2, 5);
-    let problems = seven.start_problems(&room(&deathmatch_starts(4)));
+    let problems = seven.start_problems(&room(&deathmatch_starts(4)), PlayerBox::Quake);
     assert_eq!(
         found(&problems, "4 info_player_deathmatch for 7 players").len(),
         1
     );
     assert!(
         seven
-            .start_problems(&room(&deathmatch_starts(7)))
+            .start_problems(&room(&deathmatch_starts(7)), PlayerBox::Quake)
             .is_empty()
     );
     let none = room(&[("info_player_start", [0.0, 0.0, 24.0])]);
-    let problems = game(GameMode::Deathmatch, 1, 0).start_problems(&none);
+    let problems = game(GameMode::Deathmatch, 1, 0).start_problems(&none, PlayerBox::Quake);
     let missing = found(&problems, "no info_player_deathmatch");
     assert_eq!(missing.len(), 1, "{problems:?}");
     assert!(missing[0].message.contains("\"info_player_start\""));
     assert_eq!(missing[0].line, 0, "about the map, not an entity");
 }
 
-// spec START-3.2: coop chosen for two or more, a map with no info_player_coop is told every
+// spec START-3.6: coop chosen for two or more, a map with no info_player_coop is told every
 // player spawns on the info_player_start; the fix places one beside it, facing its way
 // spec START-1.1: with no coop start every coop player spawns at the info_player_start
 #[test]
 fn coop_needs_a_coop_start() {
     let map = room(&[("info_player_start", [0.0, 0.0, 24.0])]);
     let coop = game(GameMode::Coop, 1, 1);
-    let problems = coop.start_problems(&map);
+    let problems = coop.start_problems(&map, PlayerBox::Quake);
     let missing = found(&problems, "no info_player_coop");
     assert_eq!(missing.len(), 1, "{problems:?}");
     assert_eq!(missing[0].entity.map(|e| e.get()), Some(1), "the start");
@@ -162,18 +166,24 @@ fn coop_needs_a_coop_start() {
             angle: 90.0,
         })
     );
-    assert!(GameOptions::default().start_problems(&map).is_empty());
     assert!(
-        game(GameMode::Coop, 1, 0).start_problems(&map).is_empty(),
+        GameOptions::default()
+            .start_problems(&map, PlayerBox::Quake)
+            .is_empty()
+    );
+    assert!(
+        game(GameMode::Coop, 1, 0)
+            .start_problems(&map, PlayerBox::Quake)
+            .is_empty(),
         "one player alone telefrags no one"
     );
     let with_one = room(&[
         ("info_player_start", [0.0, 0.0, 24.0]),
         ("info_player_coop", [96.0, 0.0, 24.0]),
     ]);
-    assert!(coop.start_problems(&with_one).is_empty());
+    assert!(coop.start_problems(&with_one, PlayerBox::Quake).is_empty());
     let no_start = room(&[]);
-    let problems = coop.start_problems(&no_start);
+    let problems = coop.start_problems(&no_start, PlayerBox::Quake);
     assert_eq!(
         found(&problems, "no info_player_coop")[0].fix,
         None,
@@ -181,12 +191,56 @@ fn coop_needs_a_coop_start() {
     );
 }
 
+// spec START-3.6: coop needs a start for each player and bot, the first info_player_start among them;
+// each fix adds one beside a start, until there are enough
+// spec START-1.1: a second info_player_start is none that coop takes
+#[test]
+fn coop_needs_a_start_for_each_player_and_bot() {
+    let mut starts = vec![
+        ("info_player_start", [0.0, 0.0, 24.0]),
+        ("info_player_start", [0.0, 128.0, 24.0]),
+        ("info_player_coop", [64.0, 0.0, 24.0]),
+    ];
+    let four = game(GameMode::Coop, 2, 2);
+    for has in [2, 3] {
+        let problems = four.start_problems(&room(&starts), PlayerBox::Quake);
+        let few = found(&problems, "coop starts for 4 players and bots");
+        assert_eq!(few.len(), 1, "{problems:?}");
+        assert!(few[0].message.starts_with(&format!("{has} coop starts")));
+        assert!(few[0].message.ends_with(&format!("add {} more", 4 - has)));
+        let Some(QuickFix::AddCoopStart { origin, .. }) = few[0].fix else {
+            panic!("{few:?}");
+        };
+        starts.push(("info_player_coop", origin.get()));
+    }
+    assert!(
+        four.start_problems(&room(&starts), PlayerBox::Quake)
+            .is_empty(),
+        "four starts, none telefragging another: {starts:?}"
+    );
+    let no_first = room(&[("info_player_coop", [0.0, 0.0, 24.0])]);
+    let problems = game(GameMode::Coop, 1, 1).start_problems(&no_first, PlayerBox::Quake);
+    let few = found(&problems, "1 coop starts for 2 players");
+    assert!(few[0].fix.is_some(), "beside the coop start: {problems:?}");
+}
+
+// spec START-1.4: Hexen II's player stands on a start's origin, so one just above the floor is out of
+// solid, where Quake's player would be in it
+#[test]
+fn a_start_is_tested_with_the_games_own_player() {
+    let low = room(&[("info_player_start", [0.0, 0.0, 0.0])]);
+    let single = GameOptions::default();
+    assert!(single.start_problems(&low, PlayerBox::Hexen2).is_empty());
+    let problems = single.start_problems(&low, PlayerBox::Quake);
+    assert_eq!(found(&problems, "is in solid").len(), 1);
+}
+
 // spec START-3.5: a coop start is put where a player stands: not off the floor's edge, but in the
 // next place around
 #[test]
 fn a_new_coop_start_stands_on_the_floor() {
     let map = room(&[("info_player_start", [-224.0, -224.0, 24.0])]);
-    let problems = game(GameMode::Coop, 2, 0).start_problems(&map);
+    let problems = game(GameMode::Coop, 2, 0).start_problems(&map, PlayerBox::Quake);
     let fix = found(&problems, "no info_player_coop")[0].fix.clone();
     assert_eq!(
         fix,
@@ -204,7 +258,7 @@ fn a_new_coop_start_stands_on_the_floor() {
 #[test]
 fn a_start_in_solid_is_moved_out() {
     let sunk = room(&[("info_player_start", [0.0, 0.0, 10.0])]);
-    let problems = GameOptions::default().start_problems(&sunk);
+    let problems = GameOptions::default().start_problems(&sunk, PlayerBox::Quake);
     let stuck = found(&problems, "this info_player_start is in solid");
     assert_eq!(stuck.len(), 1, "{problems:?}");
     assert!(stuck[0].message.contains("spot.origin + '0 0 1'"));
@@ -219,27 +273,29 @@ fn a_start_in_solid_is_moved_out() {
     for z in [23.0, 24.0, 200.0] {
         let standing = room(&[("info_player_start", [0.0, 0.0, z])]);
         assert!(
-            GameOptions::default().start_problems(&standing).is_empty(),
+            GameOptions::default()
+                .start_problems(&standing, PlayerBox::Quake)
+                .is_empty(),
             "{z}"
         );
     }
     let swimming = room(&[("info_player_deathmatch", [192.0, 192.0, 24.0])]);
     assert!(
         found(
-            &GameOptions::default().start_problems(&swimming),
+            &GameOptions::default().start_problems(&swimming, PlayerBox::Quake),
             "in solid"
         )
         .is_empty(),
         "water is not solid"
     );
     let buried = room(&[("info_player_start", [0.0, 0.0, -200.0])]);
-    let problems = GameOptions::default().start_problems(&buried);
+    let problems = GameOptions::default().start_problems(&buried, PlayerBox::Quake);
     assert!(
         found(&problems, "in solid").is_empty(),
         "below the floor is not in it"
     );
     let deep = room(&[("info_player_coop", [-224.0, 224.0, 100.0])]);
-    let problems = GameOptions::default().start_problems(&deep);
+    let problems = GameOptions::default().start_problems(&deep, PlayerBox::Quake);
     assert_eq!(
         found(&problems, "in solid")[0].fix,
         None,
@@ -255,7 +311,7 @@ fn a_start_moved_out_of_solid_telefrags_no_one() {
         ("info_player_deathmatch", [0.0, 0.0, 70.0]),
         ("info_player_deathmatch", [0.0, 0.0, 10.0]),
     ]);
-    let problems = GameOptions::default().start_problems(&stacked);
+    let problems = GameOptions::default().start_problems(&stacked, PlayerBox::Quake);
     let stuck = found(&problems, "in solid");
     assert_eq!(stuck.len(), 1, "{problems:?}");
     // Up from 10 every height telefrags the start at 70 until it floats; down is solid floor.
@@ -264,7 +320,7 @@ fn a_start_moved_out_of_solid_telefrags_no_one() {
         ("info_player_deathmatch", [128.0, 0.0, 24.0]),
         ("info_player_deathmatch", [0.0, 0.0, 10.0]),
     ]);
-    let problems = GameOptions::default().start_problems(&beside);
+    let problems = GameOptions::default().start_problems(&beside, PlayerBox::Quake);
     assert_eq!(
         found(&problems, "in solid")[0].fix,
         Some(QuickFix::MoveTo {
@@ -310,7 +366,7 @@ fn brush_entities_are_solid_as_the_game_makes_them() {
     ] {
         let mut map = room(&[("info_player_start", [0.0, 0.0, 24.0])]);
         map.push_entity(brush_entity(classname, [-8.0, -8.0, 0.0], [8.0, 8.0, 32.0]));
-        let problems = GameOptions::default().start_problems(&map);
+        let problems = GameOptions::default().start_problems(&map, PlayerBox::Quake);
         assert_eq!(
             !found(&problems, "in solid").is_empty(),
             solid,
@@ -385,14 +441,14 @@ fn a_start_beside_a_slope_is_out_of_solid() {
     ramp.faces[0] = face([-1.0, 0.0, 1.0], [0.0, 0.0, 0.0]);
     let mut map = room(&[("info_player_start", [16.0, 0.0, 90.0])]);
     map.entities[0].items.push(Item::Brush(ramp.clone()));
-    let problems = GameOptions::default().start_problems(&map);
+    let problems = GameOptions::default().start_problems(&map, PlayerBox::Quake);
     assert!(
         found(&problems, "in solid").is_empty(),
         "above the slope, inside its bounds: {problems:?}"
     );
     let mut map = room(&[("info_player_start", [96.0, 0.0, 60.0])]);
     map.entities[0].items.push(Item::Brush(ramp));
-    let problems = GameOptions::default().start_problems(&map);
+    let problems = GameOptions::default().start_problems(&map, PlayerBox::Quake);
     assert_eq!(found(&problems, "in solid").len(), 1, "under the slope");
 }
 
@@ -406,7 +462,7 @@ fn starts_close_enough_to_telefrag_are_moved_apart() {
         ("info_player_deathmatch", [0.0, 0.0, 24.0]),
         ("info_player_deathmatch", [35.0, 0.0, 24.0]),
     ]);
-    let problems = GameOptions::default().start_problems(&close);
+    let problems = GameOptions::default().start_problems(&close, PlayerBox::Quake);
     let telefrag = found(&problems, TELEFRAG);
     assert_eq!(telefrag.len(), 1, "{problems:?}");
     assert_eq!(
@@ -438,7 +494,7 @@ fn starts_close_enough_to_telefrag_are_moved_apart() {
             ("info_player_deathmatch", [0.0, 0.0, 24.0]),
             ("info_player_deathmatch", at),
         ]);
-        let problems = GameOptions::default().start_problems(&pair);
+        let problems = GameOptions::default().start_problems(&pair, PlayerBox::Quake);
         assert_eq!(!found(&problems, TELEFRAG).is_empty(), telefrags, "{at:?}");
     }
     let apart = room(&[
@@ -446,7 +502,11 @@ fn starts_close_enough_to_telefrag_are_moved_apart() {
         ("info_player_coop", [0.0, 0.0, 24.0]),
     ]);
     assert!(
-        found(&GameOptions::default().start_problems(&apart), TELEFRAG).is_empty(),
+        found(
+            &GameOptions::default().start_problems(&apart, PlayerBox::Quake),
+            TELEFRAG
+        )
+        .is_empty(),
         "a coop start and a deathmatch start are of no group together"
     );
 }
@@ -460,7 +520,7 @@ fn coop_starts_telefrag_the_info_player_start() {
         ("info_player_start", [0.0, 0.0, 24.0]),
         ("info_player_coop", [20.0, 0.0, 24.0]),
     ]);
-    let problems = GameOptions::default().start_problems(&coop);
+    let problems = GameOptions::default().start_problems(&coop, PlayerBox::Quake);
     let telefrag = found(&problems, TELEFRAG);
     assert_eq!(telefrag.len(), 1, "{problems:?}");
     assert_eq!(
@@ -475,7 +535,11 @@ fn coop_starts_telefrag_the_info_player_start() {
         ("info_player_coop", [20.0, 0.0, 24.0]),
     ]);
     assert!(
-        found(&GameOptions::default().start_problems(&second), TELEFRAG).is_empty(),
+        found(
+            &GameOptions::default().start_problems(&second, PlayerBox::Quake),
+            TELEFRAG
+        )
+        .is_empty(),
         "only the first info_player_start is coop's"
     );
 }
@@ -502,7 +566,7 @@ fn issues(session: &mut Session<Context>) -> Vec<MapIssue> {
     found.issues
 }
 
-// spec START-3.1, START-3.2, START-3.3, START-3.4: through the workbench, map.issues checks the
+// spec START-3.1, START-3.6, START-3.3, START-3.4: through the workbench, map.issues checks the
 // starts for the game preview.set_game chose, and each fix map.issues gives puts its issue right
 #[test]
 fn map_issues_checks_the_starts_for_the_game_chosen_and_fixes_them() {
@@ -515,7 +579,7 @@ fn map_issues_checks_the_starts_for_the_game_chosen_and_fixes_them() {
             ("info_player_deathmatch", [128.0, -128.0, 24.0]),
             ("info_player_deathmatch", [-128.0, 0.0, 24.0]),
         ],
-        game(GameMode::Coop, 2, 1),
+        game(GameMode::Coop, 1, 1),
     );
     // The start comes out of the floor first, which leaves room beside it for a coop start.
     for name in ["in solid", "no info_player_coop", TELEFRAG] {

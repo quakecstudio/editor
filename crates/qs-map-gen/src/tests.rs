@@ -1779,6 +1779,21 @@ fn hexen2_monsters_get_harder_by_their_health() {
     );
 }
 
+// spec H2-30.8: a Hexen II level names one of the three songs that every edition has, and no CD track of
+// Quake's
+#[test]
+fn a_hexen2_level_has_a_song() {
+    let mut songs = std::collections::BTreeSet::new();
+    for level in hexen2_levels() {
+        let world = level.map.entities.first().unwrap();
+        assert_eq!(world.value(b"sounds"), None);
+        songs.insert(world.value(b"MIDI").unwrap().to_vec());
+    }
+    let known = [&b"casa1"[..], b"casa2", b"egyp3"].map(<[u8]>::to_vec);
+    assert!(songs.len() > 1, "{songs:?}");
+    assert!(songs.iter().all(|song| known.contains(song)), "{songs:?}");
+}
+
 // spec H2-30.3: a Hexen II level is filled with Hexen II's monsters, weapons and supplies, and
 // none of Quake's
 #[test]
@@ -2121,4 +2136,45 @@ fn size_names() {
         [Size::Small, Size::Medium, Size::Large].map(Size::name),
         ["small", "medium", "large"]
     );
+}
+
+// spec H2-30.7: a lake built by theme holds water whatever the theme's pits do, Quake's or Hexen II's,
+// and a game with no water gives it none
+#[test]
+fn a_lake_by_theme_holds_the_games_water() {
+    let hexen = |waters: &[&str]| -> Vec<String> {
+        [
+            &["rtex184", "rtex390", "sky001", "*lava000", "*skulls"],
+            waters,
+        ]
+        .concat()
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+    };
+    let lake = |names: &[String], seed| {
+        crate::Textures::themed(names, seed, Some(crate::RoomShape::Lake))
+            .unwrap()
+            .liquid
+    };
+    for seed in 0..12 {
+        assert_eq!(lake(&id_names(), seed).as_deref(), Some("*water1"));
+        assert_eq!(
+            lake(&hexen(&["*rtex078"]), seed).as_deref(),
+            Some("*rtex078")
+        );
+        assert_eq!(
+            lake(&hexen(&["*lowlight"]), seed).as_deref(),
+            Some("*lowlight")
+        );
+        assert_eq!(lake(&hexen(&[]), seed), None);
+    }
+    let pits: std::collections::BTreeSet<Option<String>> = (0..12)
+        .map(|seed| {
+            crate::Textures::themed(&hexen(&["*rtex078"]), seed, None)
+                .unwrap()
+                .liquid
+        })
+        .collect();
+    assert_eq!(pits.len(), 2, "a pit's liquid is drawn: {pits:?}");
 }

@@ -4,7 +4,6 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: qbsp/brush.cc, is_visible, CheckFace, CreateBrushWindings, LoadBrush, Brush_LoadEntity, update_bounds
-// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: qbsp/map.cc, IsWorldBrushEntity, IsNonRemoveWorldBrushEntity
 
 //! The brushes of an entity for one hull, ericw-tools' `bspbrush_t` (QBSP-15.22 to
 //! QBSP-15.24): each map brush's sides, grown for a clipping hull, with their polygons and
@@ -26,27 +25,6 @@ use crate::Hull;
 
 /// The fewest points a side's polygon has.
 const MIN_POINTS: usize = 3;
-/// The entities whose brushes the world takes, in any case, `IsWorldBrushEntity` and
-/// `IsNonRemoveWorldBrushEntity`.
-const WORLD_BRUSH_ENTITIES: [&[u8]; 7] = [
-    b"func_detail",
-    b"func_group",
-    b"func_detail_illusionary",
-    b"func_detail_wall",
-    b"func_detail_fence",
-    b"func_illusionary_visblocker",
-    b"func_areaportal",
-];
-
-/// Whether `entity`'s brushes belong to the world (QBSP-15.24).
-pub(crate) fn is_world_brush_entity(entity: &Entity) -> bool {
-    entity.classname().is_some_and(|c| {
-        WORLD_BRUSH_ENTITIES
-            .iter()
-            .any(|w| c.eq_ignore_ascii_case(w))
-    })
-}
-
 /// A face of the map: its entity, brush and place in the brush.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FaceRef {
@@ -575,7 +553,7 @@ impl Loader<'_> {
                     .file
                     .entities
                     .get(source)
-                    .is_some_and(is_world_brush_entity)
+                    .is_some_and(Entity::is_part_of_world)
                 {
                     self.load_from(EntityNum::WORLD, EntityNum::new(source), hull, &mut out);
                 }

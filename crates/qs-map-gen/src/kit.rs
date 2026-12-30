@@ -182,21 +182,27 @@ pub enum WallLights {
 
 impl Textures {
     /// The textures of a theme chosen by `seed` from the names in `names`, as a generated
-    /// level's are: one seed, one choice.
+    /// level's are: one seed, one choice. A room of `shape` that is a lake has a water for its
+    /// liquid, whatever the theme's pits hold.
     ///
     /// # Errors
     ///
     /// [`GenError::NoTextures`] when `names` holds no plain texture.
-    pub fn themed(names: &[String], seed: u64) -> Result<Self, GenError> {
+    pub fn themed(names: &[String], seed: u64, shape: Option<RoomShape>) -> Result<Self, GenError> {
         let paints = Paints::choose(names, &mut Rng::new(seed))?;
         let name = |surface: &Surface| String::from_utf8_lossy(&surface.texture).into_owned();
+        let liquid = if shape == Some(RoomShape::Lake) {
+            &paints.water
+        } else {
+            &paints.liquid
+        };
         Ok(Self {
             wall: name(&paints.wall),
             floor: name(&paints.floor),
             ceiling: name(&paints.ceiling),
             trim: name(&paints.trim),
             door: name(&paints.door),
-            liquid: paints.liquid.as_ref().map(name),
+            liquid: liquid.as_ref().map(name),
             sky: paints.sky.as_ref().map(name),
             wall_lights: match paints.world {
                 WorldType::Medieval | WorldType::Metal => WallLights::Torches,

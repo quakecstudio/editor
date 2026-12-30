@@ -112,9 +112,13 @@ impl BuildTextures {
     }
 
     /// The textures to build with: those named, and for the rest a theme's from the game's
-    /// levels. A game is looked for only when a wall, a floor, a ceiling or a trim is not
+    /// levels, for a room of `shape` when it is one. A game is looked for only when a wall, a floor, a ceiling or a trim is not
     /// named.
-    fn resolve<C: HasMap>(self, context: &mut C) -> Result<Textures, MapEditError> {
+    fn resolve<C: HasMap>(
+        self,
+        context: &mut C,
+        shape: Option<RoomShape>,
+    ) -> Result<Textures, MapEditError> {
         let Self {
             theme,
             wall,
@@ -141,8 +145,12 @@ impl BuildTextures {
         }
         let folders = context.game_folders();
         let base = folders.base.ok_or(MapEditError::NoGame)?;
-        let themed = Textures::themed(context.map_store().level_names(&base, folders.maps), theme)
-            .map_err(|error| MapEditError::Generate { error })?;
+        let themed = Textures::themed(
+            context.map_store().level_names(&base, folders.maps),
+            theme,
+            shape,
+        )
+        .map_err(|error| MapEditError::Generate { error })?;
         Ok(Textures {
             wall: wall.unwrap_or(themed.wall),
             floor: floor.unwrap_or(themed.floor),
@@ -322,7 +330,7 @@ impl<C: HasMap + 'static> Command<C> for MapBuildRoom {
         // Before a game's levels are read for textures: there must be a map to build in.
         context.map_store().map().ok_or(MapEditError::NoMap)?;
         let named = params.textures.named();
-        let textures = params.textures.resolve(context)?;
+        let textures = params.textures.resolve(context, Some(params.shape))?;
         let room = RoomKit {
             shape: params.shape,
             middle: params.middle,
@@ -434,7 +442,7 @@ impl<C: HasMap + 'static> Command<C> for MapBuildPassage {
             (Door::Plain | Door::None, _, None) => None,
         };
         let named = params.textures.named();
-        let textures = params.textures.resolve(context)?;
+        let textures = params.textures.resolve(context, None)?;
         let passage = PassageKit {
             from: params.from,
             to: params.to,

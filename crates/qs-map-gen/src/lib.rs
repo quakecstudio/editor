@@ -387,9 +387,6 @@ enum Wake {
 }
 /// The `spawnflags` of a monster in ambush.
 const AMBUSH: u32 = 1;
-/// The first of id's music tracks on its CD, and how many there are.
-const FIRST_TRACK: usize = 2;
-const TRACKS: usize = 10;
 /// The fewest units a room is high before its walls are banded: a lower band of another wall
 /// [`LOWER_BAND`] high, a strip of trim [`STRIP`] high, and its own wall above, as the rooms of
 /// id's levels are. With the rooms' own paints (`theme::Paints::for_room`), a level is painted
@@ -1299,9 +1296,7 @@ impl Request<'_> {
         let passages = assembly.passages(&plan, &unopened, &mut level, &mut rng)?;
         level.passages = passages;
         assembly.light_the_dark()?;
-        // The music: the server sends the world's `sounds` as the CD track (`svc_cdtrack`,
-        // NET spec); id's music is tracks 2 to 11, track 1 being the data.
-        let track = FIRST_TRACK.saturating_add(rng.below(TRACKS));
+        let (music_key, music) = self.roster.music(&mut rng);
         let mut world = entity(
             WORLDSPAWN,
             &[
@@ -1310,7 +1305,7 @@ impl Request<'_> {
                     &format!("Random level {}", self.seed),
                 ),
                 ("worldtype", assembly.paints.world.value()),
-                ("sounds", &track.to_string()),
+                (music_key, &music),
             ],
         )?;
         let rock = assembly.mass.into_brushes();

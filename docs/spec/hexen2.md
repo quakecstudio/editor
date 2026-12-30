@@ -3402,6 +3402,12 @@ classes it is filled with, and where the editor finds the game's textures, are H
 - **H2-30.6** A project whose classes cannot be read, as the command line's, is filled with the
   classes of the game it plays: Hexen II's (H2-30.2 to H2-30.5) for Hexen II, Quake's for the
   rest.
+- **H2-30.7** Hexen II's waters are the textures whose names start with `*rtex078` and `*lowlight`,
+  the two liquids its engine draws translucent (H2-22.14). They are to a level what Quake's `*water`
+  textures are: a pit may hold one, and a lake holds one.
+- **H2-30.8** A generated level's music is a `MIDI` key (H2-13.4), one of the three songs that every
+  edition has: `casa1`, `casa2` and `egyp3`, which `world.hc` lists as `demo1`'s, `demo2`'s and
+  `ravdm1`'s.
 
 ## H2-31 Compiling maps for Hexen II
 
