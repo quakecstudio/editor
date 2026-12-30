@@ -9,8 +9,8 @@
 
 use qc_vm::convert::float_to_int;
 
-use crate::cursor::Cursor;
 use crate::engine_state::EngineState;
+use qs_bytes::cursor::Cursor;
 
 /// `com_token`: the longest word, with its ending 0.
 const LONGEST_WORD: usize = 65536;
@@ -129,7 +129,16 @@ impl Words {
     }
 }
 
-impl Cursor<'_> {
+/// The strings that a text has in quotes, each read from after its first quote.
+trait QuotedText {
+    fn plain_string(&mut self) -> Vec<u8>;
+    fn dark_places_string(&mut self) -> Vec<u8>;
+    fn single_quoted(&mut self) -> Vec<u8>;
+    fn c_string(&mut self) -> Vec<u8>;
+    fn hexadecimal(&mut self) -> u8;
+}
+
+impl QuotedText for Cursor<'_> {
     /// The text up to the next `"` that is not two of them.
     fn plain_string(&mut self) -> Vec<u8> {
         let mut word = Vec::new();

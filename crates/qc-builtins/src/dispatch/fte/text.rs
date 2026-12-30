@@ -20,8 +20,8 @@ use crate::fte::info;
 use crate::fte::text::{
     Characters, LONGEST_RESULT, Matching, Pad, chr2str, compare_ignoring_case, replace,
 };
-use crate::fte::unicode::{Case, Encoding, change_case, unicode_decode};
 use crate::strconv::strconv;
+use qs_bytes::unicode::{Case, Encoding, change_case, unicode_decode};
 
 /// `conchar_t flagged[8192]`: the glyphs a text without its colours is read into.
 const GLYPHS: usize = 8192;

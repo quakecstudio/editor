@@ -11,8 +11,8 @@ use qc_vm::StringValue;
 
 use super::{Call, Outcome};
 use crate::fte::files::clean_path;
-use crate::fte::unicode::{unicode_decode, utf8_encode};
 use crate::fte::{FteError, Function};
+use qs_bytes::unicode::{unicode_decode, utf8_encode};
 
 /// `char dest[4096]` of `substr`, less its end.
 const LONGEST_PART: usize = 4095;

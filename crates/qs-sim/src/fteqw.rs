@@ -5,6 +5,7 @@
 //! `qc-builtins` answers the builtins that need no map. The ones that do are answered here, and
 //! the ones that are id's go to id's.
 
+mod animations;
 mod client_commands;
 mod client_slot;
 mod command;
@@ -29,6 +30,7 @@ mod pusher;
 mod routes;
 mod sending;
 mod serving;
+mod skeletons;
 mod slots;
 mod sounds;
 mod surfaces;
@@ -58,6 +60,7 @@ pub(crate) use physics::FteServer;
 pub(crate) use surfaces::{ModelIndex, Models};
 
 use map::MapCall;
+use skeletons::Skeletons;
 
 impl FteHost for Server {
     fn engine_mut(&mut self) -> &mut EngineState {
@@ -137,6 +140,7 @@ impl Server {
 
     /// The program ends: what FTEQW's builtins kept for it goes (FTEBI-11.7).
     pub(crate) fn end_fteqw(&mut self, machine: &Machine) {
+        self.fteqw.skeletons = Skeletons::default();
         self.builtins.engine_mut().end_fteqw(machine);
         self.print_ftes();
     }
@@ -191,6 +195,12 @@ impl Server {
             return done;
         }
         if let Some(done) = call.model(function) {
+            return done;
+        }
+        if let Some(done) = call.animation(function) {
+            return done;
+        }
+        if let Some(done) = call.skeleton(function) {
             return done;
         }
         if let Some(done) = call.precache(function) {

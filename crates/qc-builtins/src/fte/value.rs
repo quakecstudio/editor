@@ -16,10 +16,10 @@ use qs_bytes::atof::{atof, strtod};
 use qs_bytes::integer::{strtoll, strtoull};
 use qs_bytes::stdio::format_f;
 
-use crate::cursor::Cursor;
 use crate::engine_state::EngineState;
 use crate::printf::general;
 use crate::userinfo::atoi;
+use qs_bytes::cursor::Cursor;
 
 /// `sizeof(line)-2`, how long the text of a string may get.
 const LONGEST_TEXT: usize = 4096 - 2;
@@ -856,9 +856,17 @@ fn vector_text(vector: [f32; 3]) -> String {
     }
 }
 
-impl Cursor<'_> {
-    /// `QCC_COM_Parse`: the next word, `None` at the end of the self.
-    pub(crate) fn next_word(&mut self) -> Option<Vec<u8>> {
+/// The words of a text of entities.
+pub(crate) trait EntityWords {
+    /// `QCC_COM_Parse`: the next word, `None` at the end of the text.
+    fn next_word(&mut self) -> Option<Vec<u8>>;
+    /// A word between quotes, the first of which has been read. A new line ends it when the byte
+    /// before is a `"` that had a `\`.
+    fn quoted_word(&mut self, word: &mut Vec<u8>);
+}
+
+impl EntityWords for Cursor<'_> {
+    fn next_word(&mut self) -> Option<Vec<u8>> {
         loop {
             match (self.peek(0), self.peek(1)) {
                 (0, _) => return None,
@@ -899,8 +907,6 @@ impl Cursor<'_> {
         Some(word)
     }
 
-    /// A word between quotes, the first of which has been read. A new line ends it when the byte
-    /// before is a `"` that had a `\`.
     fn quoted_word(&mut self, word: &mut Vec<u8>) {
         loop {
             let byte = match (self.take(), self.peek(0)) {

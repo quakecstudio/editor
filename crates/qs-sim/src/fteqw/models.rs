@@ -19,6 +19,7 @@ use qs_units::{Bounds, Vec3};
 
 use std::collections::BTreeMap;
 
+use super::animations::ModelFile;
 use super::map::MapCall;
 use super::precaching::puzzle_model;
 use crate::fteqw::ModelIndex;
@@ -184,6 +185,19 @@ pub(super) struct ModelsGiven {
     names: BTreeMap<Vec<u8>, i32>,
     /// The boxes read from files: `None` for a file that is not there or not a model.
     boxes: BTreeMap<(String, Margin), Option<Bounds>>,
+    /// The models that the program has asked about: `None` for one that cannot be read.
+    files: BTreeMap<String, Option<ModelFile>>,
+}
+
+impl ModelsGiven {
+    /// The model of a name: `None` when no one has asked for it yet.
+    pub(super) fn file(&self, name: &str) -> Option<Option<ModelFile>> {
+        self.files.get(name).cloned()
+    }
+
+    pub(super) fn keep(&mut self, name: String, model: Option<ModelFile>) {
+        self.files.insert(name, model);
+    }
 }
 
 impl ServerCall<'_, '_, '_> {

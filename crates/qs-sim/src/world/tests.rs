@@ -3076,6 +3076,7 @@ mod fte_hexen2;
 mod fte_lists;
 mod fte_messages;
 mod fte_players;
+mod fte_skeletons;
 pub(crate) mod hexen2;
 mod host;
 mod hub;

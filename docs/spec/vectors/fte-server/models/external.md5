@@ -1,0 +1,5 @@
+EXTERNALANIM
+model models/doom.md5mesh
+group models/moves.md5anim
+clampgroup models/moves.md5anim
+frames models/moves.md5anim

@@ -4,12 +4,16 @@
 //! fixed-size reads from a file's bytes ([`read_array`]) and id's 16-bit CRC ([`crc`]); and C's
 //! reading of a number from text ([`atof`], [`integer`]), which both the engine's builtins and FTEQCC call,
 //! and of a saved game's text with `fscanf` and `printf`'s `%f` ([`stdio`]);
+//! and FTEQW's reading of a text's characters ([`unicode`]) and of JSON ([`json`]);
 //! and QuakeC's Latin-1 text, one character per byte ([`latin1`], [`latin1_encode`], QC-1.1).
 
 pub mod atof;
 pub mod crc;
+pub mod cursor;
 pub mod integer;
+pub mod json;
 pub mod stdio;
+pub mod unicode;
 
 /// The `N` bytes at `offset`, or `None` past the end of `bytes`.
 #[must_use]

@@ -58,7 +58,7 @@ fn main() -> ExitCode {
 
 fn run(args: &Args) -> Result<bool, Box<dyn Error>> {
     let bsp = map(&args.root)?;
-    let oracle = Oracle::new(&args.server, &args.work, &bsp)?;
+    let oracle = Oracle::new(&args.server, &args.work, &bsp, &args.root)?;
     let vectors = Vector::all(&args.root)?;
     let (mut lines, mut agreed) = (0_usize, true);
     let chosen = vectors.iter().filter(|v| v.name.starts_with(&args.only));
@@ -74,7 +74,11 @@ fn run(args: &Args) -> Result<bool, Box<dyn Error>> {
                 .collect();
             agreed &= same(&vector.name, ("recorded", &recorded), &theirs);
         }
-        agreed &= same(&vector.name, ("ours", &ours(vector, &bsp)?), &theirs);
+        agreed &= same(
+            &vector.name,
+            ("ours", &ours(vector, &bsp, &args.root)?),
+            &theirs,
+        );
         lines = lines.saturating_add(theirs.len());
     }
     println!("{lines} lines of FTE's server compared");

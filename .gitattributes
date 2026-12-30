@@ -11,6 +11,13 @@
 *.lno binary
 *.bsp binary
 *.mdl binary
+*.md2 binary
+*.md3 binary
+*.iqm binary
+*.zym binary
+*.dpm binary
+*.psk binary
+*.psa binary
 *.wad binary
 *.lmp binary
 *.wav binary

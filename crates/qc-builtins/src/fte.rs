@@ -16,7 +16,6 @@ pub mod files;
 pub mod funstring;
 pub mod hash;
 pub mod info;
-pub mod json;
 pub mod parse;
 pub mod search;
 pub(crate) mod settings;
@@ -27,7 +26,6 @@ mod table;
 mod tests;
 pub(crate) mod text;
 pub mod threads;
-pub mod unicode;
 pub mod value;
 pub mod vectors;
 

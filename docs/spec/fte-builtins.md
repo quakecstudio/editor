@@ -1305,3 +1305,83 @@ for more players on one connection, and for the files of recorded games. A progr
 
   Without a way there are only the first and the last of these, with the radius 0. The flags of the first waypoint are 0;
   FTE leaves what its memory held. Without a function nothing is called.
+
+## FTEBI-43 The animations of a model
+
+**Source:** `client/pr_skelobj.c`, `PF_frametoname`, `PF_frameforname`, `PF_frameforaction`, `PF_frameduration`,
+`PF_modelframecount`, `PF_processmodelevents`, `PF_getnextmodelevent`, `PF_getmodeleventidx`, `PF_skintoname`,
+`PF_skinforname`; `server/pr_cmds.c`, `SVPR_GetCModel`. What the models have is in [`fte-models.md`](fte-models.md).
+
+- **FTEBI-43.1** `frametoname`, `frameduration` and `modelframecount` give what an animation is named, how long it lasts and
+  how many there are. `frameforname` gives the number of an animation, and -1 without one of that name. An animation that
+  the model does not have has no name and lasts 0.
+- **FTEBI-43.2** `frameforname` gives 0 for a map, a sprite and the empty model 0, whatever the name is.
+- **FTEBI-43.3** `frameforaction` gives an animation with an action (FTEMDL-3.3), and -1 without one. Its second parameter is
+  an `int`.
+- **FTEBI-43.4** A server does not load skins, so `skintoname` gives no name and `skinforname` gives -1.
+- **FTEBI-43.5** A model is read when a program first asks for something in it, and the console then says what is wrong with
+  it. For a file that is missing or refused it says "Unable to load" and the name.
+- **FTEBI-43.6** `processmodelevents` calls a function for each event from a time on, up to but without another time. It
+  gives the function the event's time, code and text, then sets the program's first time to the second. When the two
+  times are the same it does nothing.
+- **FTEBI-43.7** `getnextmodelevent` gives 1 and the first event after a time, up to and with another time. Without one it
+  gives 0, the second time, the code 0 and no text.
+- **FTEBI-43.8** `getmodeleventidx` gives 1 and an event by its number (FTEMDL-3.7), or 0 with the time and code 0.
+
+The events of an animation that loops go on in the next round (FTEMDL-3.6). Rounds that take no time would never end, so
+ours stops there.
+
+## FTEBI-44 Skeletons and tags
+
+**Source:** `client/pr_skelobj.c`, `skel_get`, `skel_create`, `PF_skel_create`, `PF_skel_build`, `PF_skel_build_ptr`,
+`PF_skel_get_numbones`, `PF_skel_get_bonename`, `PF_skel_get_boneparent`, `PF_skel_find_bone`, `PF_skel_get_bonerel`,
+`PF_skel_get_boneabs`, `PF_skel_set_bone`, `PF_skel_set_bone_world`, `PF_skel_premul_bone`, `PF_skel_premul_bones`,
+`PF_skel_postmul_bone`, `PF_skel_copybones`, `PF_skel_delete`, `PF_skel_mmap`, `PF_skel_ragedit`, `PF_gettaginfo`,
+`PF_gettagindex`, `bonemat_fromentity`, `bonemat_fromqcvectors`; `server/pr_cmds.c`, `SVPR_Get_FrameState`;
+`common/pr_bgcmd.c`, `PF_setattachment`.
+
+A *skeleton* is a program's own pose of a model. Skeletons and bones are counted from 1.
+
+- **FTEBI-44.1** `skel_create` makes a skeleton for a model. Its bones are told from the bones that carry them, or all from
+  the model when the second parameter is not 0. It gives 0 for a model without bones. A skeleton of the second kind also
+  has the tags. Every number of a new skeleton is 0.
+- **FTEBI-44.2** `skel_delete` ends a skeleton. A later `skel_create` for as many bones takes its number and its memory, but
+  not in the same frame. FTE's server never moves the time that it compares, so there no number is taken again.
+- **FTEBI-44.3** `skel_build` blends what an entity shows into a skeleton. Each bone keeps the part of itself that the
+  fourth parameter says, and gets the part that the last one says. Without the last parameter the two parts are 1
+  together. The first and last bone may be given, and 0 is the end on that side.
+  - For skeleton 0 it makes a new one, which knows no model.
+  - Without the model or the skeleton it gives 0.
+  - A skeleton told from the model can only be built as a whole, and is told from the carriers from then on. For a part
+    of it the console says "skel_build on non-relative skeleton".
+- **FTEBI-44.4** An entity shows the animation `frame` at the time `frame1time`. Its bones up to `basebone` show
+  `baseframe` (FTEMDL-2.4). Its `skeletonindex` takes the place of both.
+- **FTEBI-44.5** `skel_build_ptr` does the same from a list of `skelblend_t` in the program's memory. Each has a model or
+  another skeleton's, a range of bones, the part that is kept, and four animations with a time and a weight.
+  - A record that keeps all and adds nothing is passed over. One that keeps nothing and adds nothing clears its first
+    bone alone.
+  - It gives 0 when a record's size is less than that of a `skelblend_t`.
+  - An address that is not the program's ends the game.
+  - FTE writes past a skeleton that has fewer bones than the record's model. Ours stops at the skeleton's last.
+- **FTEBI-44.6** `skel_get_bonerel` tells a bone from the one that carries it, and `skel_get_boneabs` from the model. Both
+  set `v_forward`, `v_right` and `v_up`. For a bone that is not there they give the map's own directions and the place 0.
+  When the skeleton is told from the model, FTE multiplies the two matrices of `skel_get_bonerel` in the wrong order, and
+  so does ours. For a bone without a carrier FTE then reads what is before the skeleton. Ours gives the bone as it is.
+- **FTEBI-44.7** `skel_set_bone` sets a bone. `skel_premul_bone` turns one before what it was, `skel_premul_bones` does so for
+  a range, and `skel_postmul_bone` turns one after. Each takes three directions, or uses `v_forward`, `v_right` and `v_up`
+  without them. A bone that is not there is left out.
+- **FTEBI-44.8** `skel_copybones` copies a range of bones between two skeletons. To one that is told from the model it copies
+  the bones as told from it. The other way round it copies nothing.
+- **FTEBI-44.9** `gettaginfo` gives where a bone or tag of an entity is in the map, and sets the three directions. Tag 0, or
+  one that is not there, is the entity's own place. When the entity is held by another (`tag_entity`), the place is told
+  through that one, and so on. The entity itself is held at the tag that was asked for, and each one after at its
+  `tag_index`. The pitch of a model that is not the map's or Half-Life's is turned by `r_meshpitch`.
+- **FTEBI-44.10** `skel_set_bone_world` puts a bone of an entity's skeleton at a place of the map. With four parameters the
+  last has angles. With more there are three directions, and with fewer the program's globals are used.
+- **FTEBI-44.11** `setattachment` has an entity held by another at a tag. Without a name, or when the tag is not there, the
+  entity is held at the other's own place. For a tag that is not there a developer's console says so.
+- **FTEBI-44.12** `skel_mmap` gives the address of a skeleton's matrices, each of 12 floats, and 0 without a skeleton. The
+  program may write there. `skel_ragupdate` gives 0, because ours, as an FTE server without that plugin, has no engine for
+  rigid bodies.
+- **FTEBI-44.13** `skel_get_bonename`, `skel_get_boneparent`, `skel_find_bone` and `gettagindex` give no name, or 0, for what
+  is not there. The first bone's carrier is 0.

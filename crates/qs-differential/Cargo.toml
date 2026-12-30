@@ -21,6 +21,7 @@ qc-vm.workspace = true
 qc-codegen.workspace = true
 qc-sema.workspace = true
 qs-bsp.workspace = true
+qs-bytes.workspace = true
 # Which lines of FTE's server ours did not print.
 qs-diff.workspace = true
 qs-map.workspace = true

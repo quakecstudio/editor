@@ -1,0 +1,1 @@
+{"framegroups":[{"name":"nod","firstpose":0,"numposes":3,"fps":4,"loop":true,"action":3,"actionweight":1,"events":[{"pose":1,"code":21,"value":"nodded"}]},{"poses":[2,0],"fps":0}]}

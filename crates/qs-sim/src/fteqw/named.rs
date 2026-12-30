@@ -16,16 +16,16 @@ use crate::server::ServerCall;
 /// The fields that FTEQW gives every entity, of those that it sets itself and the program does not
 /// have.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct OwnFields(HashMap<usize, Vec<(&'static str, f32)>>);
+pub(crate) struct OwnFields(HashMap<usize, Vec<(&'static str, Slot)>>);
 
 impl OwnFields {
-    fn get(&self, n: usize, name: &str) -> f32 {
+    fn get(&self, n: usize, name: &str) -> Slot {
         let fields = self.0.get(&n).map_or_default(Vec::as_slice);
         let found = fields.iter().find(|(field, _)| *field == name);
-        found.map_or(0.0, |(_, value)| *value)
+        found.map_or(Slot::ZERO, |(_, value)| *value)
     }
 
-    fn set(&mut self, n: usize, name: &'static str, value: f32) {
+    fn set(&mut self, n: usize, name: &'static str, value: Slot) {
         let fields = self.0.entry(n).or_default();
         fields.retain(|(field, _)| *field != name);
         fields.push((name, value));
@@ -51,13 +51,17 @@ impl GlobalSlot {
 impl ServerCall<'_, '_, '_> {
     /// A field of FTEQW's that a program may not have, as a float: 0 when it has none.
     pub(super) fn extra(&self, n: usize, name: &str) -> f32 {
+        self.extra_slot(n, name).as_f32()
+    }
+
+    fn extra_slot(&self, n: usize, name: &str) -> Slot {
         self.progs_field(n, name)
-            .map_or_else(|| self.server.fteqw.fields.get(n, name), Slot::as_f32)
+            .unwrap_or_else(|| self.server.fteqw.fields.get(n, name))
     }
 
     /// The same as an int: a function, an entity's value or an int.
     pub(super) fn extra_raw(&self, n: usize, name: &str) -> i32 {
-        self.progs_field(n, name).map_or(0, Slot::as_i32)
+        self.extra_slot(n, name).as_i32()
     }
 
     /// The same as a vector.
@@ -80,8 +84,13 @@ impl ServerCall<'_, '_, '_> {
 
     /// Sets a float field of FTEQW's, which FTEQW keeps itself when the program does not have it.
     pub(super) fn set_extra(&mut self, n: usize, name: &'static str, value: f32) {
+        self.set_extra_slot(n, name, Slot::from_f32(value));
+    }
+
+    /// The same for a field of any type of one slot.
+    pub(super) fn set_extra_slot(&mut self, n: usize, name: &'static str, value: Slot) {
         if self.field_named(name).is_some() {
-            self.set_extra_slots(n, name, [Slot::from_f32(value)]);
+            self.set_extra_slots(n, name, [value]);
         } else {
             self.server.fteqw.fields.set(n, name, value);
         }

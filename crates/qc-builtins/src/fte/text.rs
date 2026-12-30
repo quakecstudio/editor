@@ -12,7 +12,7 @@ use qc_types::PROGS_VECTOR_SLOTS;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qs_bytes::atof::atof;
 
-use super::unicode::{Encoding, Markup, unicode_encode};
+use qs_bytes::unicode::{Encoding, Markup, unicode_encode};
 
 /// `char result[8192]`: where most builtins make their text.
 pub(crate) const LONGEST_RESULT: usize = 8192;

@@ -17,9 +17,9 @@ use crate::error::BuiltinError;
 use crate::fte::Function;
 use crate::fte::parse::{Escapes, Quotes, Words, quoted};
 use crate::fte::text::LONGEST_RESULT;
-use crate::fte::unicode::{Encoding, Markup, unicode_encode};
 use crate::printf::{self, Aligned};
 use crate::tokenize::{MAX_SEPARATORS, TokenIndex};
+use qs_bytes::unicode::{Encoding, Markup, unicode_encode};
 
 /// `char outbuf[65536]` and `char quotedbuf[65536]` of `sprintf`.
 const LONGEST_PRINTED: usize = 65536;

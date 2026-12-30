@@ -8,8 +8,8 @@
 
 //! Text with colours and other marks in it, FTE's "fun strings" (FTEBI-3.4).
 
-use super::unicode::{
-    Encoding, LAST, Markup, QUAKE, REPLACEMENT, unicode_encode, utf8_decode, utf8_encode,
+use qs_bytes::unicode::{
+    Decoded, Encoding, LAST, Markup, QUAKE, REPLACEMENT, unicode_encode, utf8_decode, utf8_encode,
 };
 
 /// One character of a console line and how it is drawn, FTE's `conchar_t`.
@@ -347,7 +347,7 @@ impl Reader<'_> {
                 let (code, length, decoded) = utf8_decode(self.rest);
                 match self.encoding {
                     Encoding::Quake | Encoding::Latin => {}
-                    Encoding::Utf8 if decoded != super::unicode::Decoded::Good => {
+                    Encoding::Utf8 if decoded != Decoded::Good => {
                         self.encoding = Encoding::Quake;
                     }
                     Encoding::Utf8 | Encoding::Utf8Forced => {

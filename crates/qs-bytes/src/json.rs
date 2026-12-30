@@ -3,14 +3,14 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/json.c, JSON_Parse, JSON_ParseNode, JSON_ParseString, JSON_SkipWhite, JSON_ReadBody, JSON_ReadFloat
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/json.c, JSON_Parse, JSON_ParseNode, JSON_ParseString, JSON_SkipWhite, JSON_ReadBody, JSON_ReadFloat, JSON_FindChild, JSON_GetInteger, JSON_GetUInteger
 
 //! JSON as FTE reads it (FTEBI-17), which is more lenient than the standard.
 
-use qs_bytes::atof::atof;
-
-use super::unicode::utf8_encode;
+use crate::atof::atof;
 use crate::cursor::Cursor;
+use crate::integer::{strtoll, strtoull};
+use crate::unicode::utf8_encode;
 
 /// `MAX_QPATH-1`: how much of a number's text is read.
 const LONGEST_NUMBER: usize = 63;
@@ -99,10 +99,45 @@ impl Json {
             .fold(1, |sum, child| sum.saturating_add(child.count()))
     }
 
+    /// What a number is read from.
+    fn number_text(&self) -> &[u8] {
+        self.body.get(..LONGEST_NUMBER).unwrap_or(&self.body)
+    }
+
     /// `JSON_ReadFloat`.
     #[must_use]
     pub fn number(&self) -> f64 {
-        atof(self.body.get(..LONGEST_NUMBER).unwrap_or(&self.body))
+        atof(self.number_text())
+    }
+
+    /// `JSON_GetInteger`: a whole number, `true` as 1 and `false` as 0. `None` when more than a
+    /// number is written.
+    #[must_use]
+    pub fn integer(&self) -> Option<i64> {
+        self.whole(strtoll)
+    }
+
+    /// `JSON_GetUInteger`.
+    #[must_use]
+    pub fn unsigned(&self) -> Option<u64> {
+        self.whole(strtoull)
+    }
+
+    fn whole<T: From<bool>>(&self, read: fn(&[u8]) -> (T, usize)) -> Option<T> {
+        match self.number_text() {
+            b"false" => Some(T::from(false)),
+            b"true" => Some(T::from(true)),
+            text => {
+                let (number, length) = read(text);
+                (length == text.len()).then_some(number)
+            }
+        }
+    }
+
+    /// `JSON_FindChild`: the first value with a name.
+    #[must_use]
+    pub fn child(&self, name: &[u8]) -> Option<&Self> {
+        self.children.iter().find(|child| child.name == name)
     }
 
     /// `JSON_ReadBody`: a string's text.
@@ -356,6 +391,18 @@ mod tests {
     fn a_broken_value_in_a_list_is_not_in_it() {
         let json = Json::parse(b"[1,{]");
         assert_eq!(json.map(|json| json.children.len()), Some(1));
+    }
+
+    // spec FTEBI-17.2: a whole number is all of the text, and a truth is 1 or 0
+    #[test]
+    fn whole_numbers() {
+        let json = Json::parse(b"[-7,0x10,1.5,true,false,18446744073709551615,word]");
+        let children = json.map_or_default(|json| json.children);
+        let whole: Vec<_> = children.iter().map(Json::integer).collect();
+        let largest = Some(i64::MAX);
+        let wanted = [Some(-7), Some(16), None, Some(1), Some(0), largest, None];
+        assert_eq!(whole, wanted);
+        assert_eq!(children.get(5).and_then(Json::unsigned), Some(u64::MAX));
     }
 
     // spec FTEBI-17.3: the numbers of the types

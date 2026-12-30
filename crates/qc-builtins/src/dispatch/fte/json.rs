@@ -12,9 +12,9 @@ use qs_bytes::atof::atof;
 
 use super::{Call, Outcome};
 use crate::error::BuiltinError;
-use crate::fte::json::{Json, JsonType};
 use crate::fte::{FteError, Function};
 use crate::userinfo::atoi;
+use qs_bytes::json::{Json, JsonType};
 
 /// `sizeof(qcjson_t)`: the type, the name and eight bytes for the value.
 const NODE_SIZE: usize = 16;

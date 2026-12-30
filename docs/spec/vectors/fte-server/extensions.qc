@@ -27,12 +27,12 @@ void() test =
 	line(cvar_type("pr_ext_ext_bitshift")); ask("EXT_BITSHIFT"); quoted(cvar_string("pr_ext_ext_bitshift"));
 	line(cvar_type("pr_ext_ext_bitshift") & 7); line(cvar("pr_ext_ext_crc")); cvar("pr_ext_ext_csqc"); ask("EXT_CSQC");
 	cvar_set("pr_ext_ext_bitshift", "0"); ask("EXT_BITSHIFT"); cvar_set("pr_ext_ext_bitshift", "1"); ask("EXT_BITSHIFT");
-	// spec FTEBI-36.4: a builtin gets a number
+	// spec FTEBI-36.4: a builtin gets a number, one that FTE gives no builtin itself
 	line(builtin_find("no_such")); line(builtin_find("chat")); line(builtin_find("json_parse")); line(builtin_find("fabs"));
-	line(map_builtin("fabs", 700));
+	line(map_builtin("fabs", 990));
 	cvar_set("pr_overridebuiltins", "0");
-	line(map_builtin("fabs", 700)); line(map_builtin("floor", 700)); line(map_builtin("floor", 701));
-	cvar_set("pr_overridebuiltins", "1"); line(map_builtin("floor", 700));
+	line(map_builtin("fabs", 990)); line(map_builtin("floor", 990)); line(map_builtin("floor", 991));
+	cvar_set("pr_overridebuiltins", "1"); line(map_builtin("floor", 990));
 	// spec FTEBI-36.5: whether a function is a builtin the engine has
 	line(checkbuiltin(by_number)); line(checkbuiltin(no_builtin)); line(checkbuiltin(test)); line(checkbuiltin(json_parse));
 	// spec FTEBI-36.6: one that does nothing

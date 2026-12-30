@@ -4,6 +4,8 @@ Each `.qc` file here is a program for a server. It defines `test`, which prints 
 beside it is what FTEQW's own dedicated server printed while it ran `test`, so no expected result is written by hand.
 
 - `room.map` is the map every program runs on.
+- `models/` has the same small model in every format that FTEQW reads. `models/make.py` writes them all, so none of
+  them is from a game.
 - `builtins.qh` has the declarations, copied from the ones FTE's server writes for its builtins.
 
 `cargo test -p qs-differential` runs every program in our server and compares it with the recording.

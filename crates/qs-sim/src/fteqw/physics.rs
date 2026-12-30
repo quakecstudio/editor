@@ -27,6 +27,7 @@ use super::named::OwnFields;
 use super::pmove::Coordinates;
 use super::routes::Routes;
 use super::sending::Outbox;
+use super::skeletons::Skeletons;
 use super::slots::Watched;
 use super::tents::CustomEffect;
 use super::trace::Impact;
@@ -140,6 +141,7 @@ pub(crate) struct FteServer {
     pub(super) team_field: Option<usize>,
     pub(super) life: Life,
     pub(super) routes: Routes,
+    pub(super) skeletons: Skeletons,
 }
 
 /// Who an entity is moved for.

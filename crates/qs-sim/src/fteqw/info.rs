@@ -16,12 +16,12 @@ use qc_builtins::engine_state::StaticBuffer;
 use qc_builtins::fte::Function;
 use qc_builtins::fte::funstring::{Glyph, Marks, drawn, marked_text};
 use qc_builtins::fte::parse::{Escapes, Quotes, quoted};
-use qc_builtins::fte::unicode::Encoding;
 use qc_builtins::info::{InfoChange, InfoTable};
 use qc_builtins::userinfo::atoi;
 use qc_progs::Game;
 use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
+use qs_bytes::unicode::Encoding;
 
 use super::map::MapCall;
 use super::sending::Delivery;

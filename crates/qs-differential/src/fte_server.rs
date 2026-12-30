@@ -13,11 +13,11 @@ use std::rc::Rc;
 
 use qc_builtins::fte::funstring::{Glyph, Marks, shown_text};
 use qc_builtins::fte::system::{Host, MemorySystem};
-use qc_builtins::fte::unicode::Encoding;
 use qc_edict::system::SystemDefs;
 use qc_progs::{OpcodeSet, Progs, ReadOptions};
 use qc_sema::{Db, Dialect, FileId, ModuleInput};
 use qs_bsp::{Bsp, BspLoader};
+use qs_bytes::unicode::Encoding;
 use qs_sim::{EngineProfile, LoadOptions, MaxPlayers, World};
 
 /// The vectors' folder.
@@ -31,7 +31,10 @@ const GAME_FOLDER: &str = "vectors";
 /// Quake's own folder, which has the map.
 const BASE_FOLDER: &str = "id1";
 
-/// The files of the game folder that the vectors read.
+/// The folder of the vectors' models, and the folder of the game that they are in.
+const MODELS: &str = "models";
+
+/// The other files of the game folder that the vectors read.
 const GAME_FILES: [(&str, &[u8]); 9] = [
     ("lines.txt", b"one\r\ntwo\n\nfour\0five\rsix\nlast"),
     ("both.txt", b"outside\n"),
@@ -252,12 +255,13 @@ fn without_reports(mut lines: Vec<String>) -> Vec<String> {
     lines
 }
 
-/// What our server prints while `vector`'s `test` runs on the map `bsp`.
+/// What our server prints while `vector`'s `test` runs on the map `bsp`, with the models of the
+/// repository at `root`.
 ///
 /// # Errors
 ///
 /// When the map does not load.
-pub fn ours(vector: &Vector, bsp: &[u8]) -> Result<Vec<String>, Box<dyn Error>> {
+pub fn ours(vector: &Vector, bsp: &[u8], root: &Path) -> Result<Vec<String>, Box<dyn Error>> {
     let bsp = Bsp::read(bsp, BspLoader::default()).map_err(|error| format!("{error:?}"))?;
     let progs = Progs::read_with(&vector.progs, ReadOptions::UNCHECKED)
         .map_err(|error| format!("{error:?}"))?;
@@ -271,7 +275,12 @@ pub fn ours(vector: &Vector, bsp: &[u8]) -> Result<Vec<String>, Box<dyn Error>> 
         ))),
         ..LoadOptions::default()
     };
-    let mut world = World::load(&progs, MAP, &bsp, Rc::new(|_: &str| None), options)
+    let vectors = root.join(VECTORS);
+    let models = move |name: &str| {
+        let is_model = Path::new(name).starts_with(MODELS);
+        is_model.then(|| std::fs::read(vectors.join(name)).ok())?
+    };
+    let mut world = World::load(&progs, MAP, &bsp, Rc::new(models), options)
         .map_err(|error| error.to_string())?;
     let mut printed: Vec<Vec<u8>> = Vec::new();
     for frame in 0..MOST_FRAMES {
@@ -315,15 +324,27 @@ pub struct Oracle {
 }
 
 impl Oracle {
-    /// The server program `server`, given `bsp` in a game folder under `work`.
+    /// The server program `server`, given `bsp` and the models of the repository at `root` in the
+    /// folders of a game under `work`.
     ///
     /// # Errors
     ///
     /// When the folder cannot be written.
-    pub fn new(server: &Path, work: &Path, bsp: &[u8]) -> Result<Self, Box<dyn Error>> {
+    pub fn new(
+        server: &Path,
+        work: &Path,
+        bsp: &[u8],
+        root: &Path,
+    ) -> Result<Self, Box<dyn Error>> {
         let maps = work.join(BASE_FOLDER).join("maps");
         std::fs::create_dir_all(&maps)?;
         std::fs::write(maps.join(format!("{MAP}.bsp")), bsp)?;
+        let models = work.join(GAME_FOLDER).join(MODELS);
+        std::fs::create_dir_all(&models)?;
+        for file in std::fs::read_dir(root.join(VECTORS).join(MODELS))? {
+            let file = file?;
+            std::fs::copy(file.path(), models.join(file.file_name()))?;
+        }
         // FTE knows a folder is Quake's by `id1/pak0.pak` or this file, which it runs at the start.
         std::fs::write(work.join(BASE_FOLDER).join("quake.rc"), "")?;
         Ok(Self {
@@ -399,7 +420,12 @@ mod tests {
         for vector in Vector::all(&root).unwrap() {
             let recorded = std::fs::read_to_string(vector.recording(&root)).unwrap();
             let recorded: Vec<&str> = recorded.lines().collect();
-            assert_eq!(ours(&vector, &bsp).unwrap(), recorded, "{}", vector.name);
+            assert_eq!(
+                ours(&vector, &bsp, &root).unwrap(),
+                recorded,
+                "{}",
+                vector.name
+            );
         }
     }
 }

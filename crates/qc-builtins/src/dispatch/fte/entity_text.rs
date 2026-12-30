@@ -15,11 +15,11 @@ use qc_vm::ErrorKind;
 use qc_vm::convert::{float_to_uint, int_to_float};
 
 use super::{Call, Outcome};
-use crate::cursor::Cursor;
 use crate::error::BuiltinError;
 use crate::fte::Function;
 use crate::fte::files::clean_path;
-use crate::fte::value::{FteType, Pairs, Reading};
+use crate::fte::value::{EntityWords, FteType, Pairs, Reading};
+use qs_bytes::cursor::Cursor;
 
 /// `sizeof(buffer)` of `PF_generateentitydata` and `PF_writetofile`.
 const ENTITY_TEXT: usize = 65536;
