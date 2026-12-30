@@ -188,8 +188,8 @@ impl Args {
         let look = self.drawn_look();
 
         let search_path = Rc::new(self.search_path(&request.host)?);
-        let mut files = GameFiles::new(&search_path, self.definition, self.opcodes);
         let palette = self.palette(&search_path)?;
+        let mut files = GameFiles::new(&search_path, self.definition, self.opcodes, &palette);
         let bsp_name = format!("maps/{map}.bsp");
         let bsp_bytes = required(&search_path, &bsp_name)?;
         // H2-10.1: Hexen II's maps are BSP29 with eight hulls in each model.

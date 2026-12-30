@@ -11,7 +11,9 @@ use qc_lexer::{Code, Dialect, LexFlag, Punct, Span, Token, TokenKind};
 
 use super::compiler_flags::FlagEdit;
 use super::frames::{FrameFile, FrameMacros, FrameSource, LIMIT_QCC_MAX_FRAMES, frame_float};
-use super::fte_directive::{Bytes, FileStart, Position, Resume, TextStart, first_nul, qcc_load_as};
+use super::fte_directive::{
+    Bytes, FileStart, Lists, Position, Resume, TextStart, first_nul, qcc_load_as,
+};
 use super::fte_keywords::KeywordEdit;
 use super::fte_macro::ends_word;
 use super::output::{FileOutput, PpToken};
@@ -22,12 +24,12 @@ use super::{Preprocessor, cond, fte_directive, fte_macro, normalize};
 
 impl<L: Loader> Preprocessor<L> {
     /// [`Self::preprocess_file`] of the file at `path`, named `name`, that starts as `start`
-    /// says.
+    /// says, with the files of its lists read where `lists` says.
     pub(super) fn preprocess(
         &mut self,
         path: &Path,
         name: Vec<u8>,
-        start: FileStart,
+        (start, lists): (FileStart, Lists),
     ) -> io::Result<FileOutput> {
         let (path, bytes) = self.file_rules.open(&mut self.loader, &normalize(path))?;
         let warnings = self
@@ -36,6 +38,7 @@ impl<L: Loader> Preprocessor<L> {
             .then_some(self.fte.warnings);
         let mut run = Run {
             unit: name.clone(),
+            lists,
             warnings,
             frames: FrameMacros::for_dialect(self.dialect),
             guard: Guard::for_dialect(self.dialect),
@@ -212,6 +215,7 @@ impl<L: Loader> Preprocessor<L> {
             }
             let Some(token) = cursor.stream.tokens.get(cursor.stream.pos).cloned() else {
                 self.finish_cursor(run);
+                self.next_listed(run);
                 continue;
             };
             let file = cursor.file;

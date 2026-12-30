@@ -29,7 +29,7 @@ fn a_compiled_file_that_cannot_be_read_is_an_error() {
     );
     // File 2 has no path, so it cannot be read.
     let input = ModuleInput {
-        prelude: Vec::new(),
+        root: None,
         compiled: vec![FileId::new(0), FileId::new(2), FileId::new(1)],
         ..ModuleInput::default()
     };

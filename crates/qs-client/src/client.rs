@@ -47,7 +47,7 @@ mod view;
 
 pub use self::error::ParseError;
 pub use self::event::{Event, SoundRef, SoundStart};
-pub use self::fteqw::{FteqwSettings, LevelNames, ServerPicture, Shower};
+pub use self::fteqw::{DrawnParts, FteqwSettings, LevelNames, ServerPicture, Shower};
 pub use self::game_state::{GameState, GameStateError, GameStateMut};
 #[cfg(test)]
 pub(crate) use self::heard::HeardLines;

@@ -48,6 +48,7 @@ fn read_all(spec: &ReadSpec<'_>) -> (Vec<String>, ModuleState) {
 fn show(event: &FteEvent) -> String {
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     match event {
+        FteEvent::Code => "code".to_owned(),
         FteEvent::Include { name, line } => format!("include {} @{line}", text(name)),
         FteEvent::ListEntry { name, line } => format!("entry {} @{line}", text(name)),
         FteEvent::Output { name, line } => format!("output {} @{line}", text(name)),
@@ -113,6 +114,21 @@ fn the_reader_gives_what_the_graph_acts_on() {
     assert!(events("").is_empty());
 }
 
+// spec PRJ-6.9: the first token of code is told, and the first after each file brought in, but no
+// token of a directive, a comment or a list
+#[test]
+fn code_is_told_once_between_files() {
+    assert_eq!(
+        events("float a;\nfloat b;\n#include \"a.qh\"\nfloat c;\n"),
+        ["code", "include a.qh @3", "code"]
+    );
+    assert_eq!(
+        events("#includelist\na.qc // b\n#endlist\n/* c */\n#define X 1\nX;\n"),
+        ["entry a.qc @2", "code"]
+    );
+    assert!(events("// c\n#define X 1\n#ifdef Y\nfloat a;\n#endif\n").is_empty());
+}
+
 // spec PRJ-5.13: a directive is at a compiled file's start after spaces and tabs, at an included
 // file's first byte only, and at each line's start that the white space reaches
 #[test]
@@ -126,7 +142,7 @@ fn directives_stand_where_qcc_pr_newline_reaches() {
     };
     let indented = "  #include \"a.qh\"\n";
     assert_eq!(read(indented, FileStart::Compiled), ["include a.qh @1"]);
-    assert!(read(indented, FileStart::Included).is_empty());
+    assert_eq!(read(indented, FileStart::Included), ["code"]);
     assert_eq!(
         read("#include \"a.qh\"", FileStart::Included),
         ["include a.qh @1"]

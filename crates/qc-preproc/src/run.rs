@@ -3,14 +3,14 @@
 //! Preprocessing one file: the files and expansions being read, what was read so far, and the
 //! limits it is held to.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 use qc_lexer::{Code, Dialect, Span};
 
 use super::cond;
 use super::frames::FrameMacros;
-use super::fte_directive::TextStart;
+use super::fte_directive::{Lists, TextStart};
 use super::fte_macro::ChunkReader;
 use super::fte_warning::WarningSettings;
 use super::hide::{Hide, Live};
@@ -86,12 +86,26 @@ impl Cursor {
     }
 }
 
+/// An `#includelist` whose files are read where it stands (PRJ-6.9).
+pub(super) struct OpenList {
+    /// How many files are open around the list's own.
+    pub(super) depth: usize,
+    /// The names not read yet, and where the list has each.
+    pub(super) names: VecDeque<(Vec<u8>, FileSpan)>,
+    /// The name of the file being compiled around the list, `compilingfile` again after it.
+    pub(super) unit: Vec<u8>,
+}
+
 /// The state of preprocessing one source file of `progs.src`.
 #[derive(Default)]
 pub(super) struct Run {
     /// The name of the source file of `progs.src` being preprocessed, as the caller gave it:
     /// FTEQCC's `compilingfile`, which an `#include`d file's name is joined to (FTEF-14.74).
     pub(super) unit: Vec<u8>,
+    /// Where the files of an `#includelist` are read.
+    pub(super) lists: Lists,
+    /// The `#includelist`s whose files are being read in place, innermost last.
+    pub(super) open_lists: Vec<OpenList>,
     pub(super) cursors: Vec<Cursor>,
     pub(super) pending: Vec<Item>,
     /// The file's frame macros, as its dialect keeps them.

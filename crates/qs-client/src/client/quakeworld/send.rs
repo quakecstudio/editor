@@ -307,7 +307,12 @@ impl Client {
                 viewangles: self.player.viewangles,
                 moves,
             };
-            events.extend(qw.send_cmd(view, frametime, &self.level.scores));
+            let (mut cmd, printed) = qw.next_cmd(view, frametime, &self.level.scores);
+            events.extend(printed);
+            let sequence = qw.connection.netchan.outgoing();
+            self.program_changes_move(sequence, &mut cmd, models);
+            let qw = self.qw_reading()?;
+            qw.send_cmd(cmd, view.viewangles);
             qw.print_netchan(&mut events);
         }
         let life = self.life();
@@ -380,16 +385,26 @@ impl QuakeWorld {
         self.connection.netchan.write_reliable(&msg);
     }
 
-    /// `CL_SendCmd` (QW-14.10): the command of the next sequence made, `Cam_FinishMove`
-    /// (QW-19.6) after it, and kept with when it was sent and no reply yet, `clc_move` with it
-    /// and the two before it and the loss, a `validsequence` too old forgotten, `clc_delta`
-    /// from it for an active client under `cl_nodelta 0`, and the packet sent. What the
-    /// camera printed.
-    fn send_cmd(&mut self, view: ViewCmd, frametime: f32, scores: &[Score]) -> Option<Event> {
-        let sequence = self.connection.netchan.outgoing();
-        let realtime = self.connection.realtime;
+    /// `CL_SendCmd`'s command (QW-14.10), `Cam_FinishMove` (QW-19.6) after it, and what the camera
+    /// printed.
+    fn next_cmd(
+        &mut self,
+        view: ViewCmd,
+        frametime: f32,
+        scores: &[Score],
+    ) -> (MoveCmd, Option<Event>) {
         let mut cmd = self.finish_move(view, frametime);
         let printed = self.cam_finish_move(&mut cmd, view.viewangles, scores);
+        (cmd, printed)
+    }
+
+    /// The rest of `CL_SendCmd` (QW-14.10): `cmd` is the command of the next sequence, kept with
+    /// when it was sent and no reply yet, `clc_move` with it
+    /// and the two before it and the loss, a `validsequence` too old forgotten, `clc_delta`
+    /// from it for an active client under `cl_nodelta 0`, and the packet sent.
+    fn send_cmd(&mut self, cmd: MoveCmd, viewangles: [f32; 3]) {
+        let sequence = self.connection.netchan.outgoing();
+        let realtime = self.connection.realtime;
         if let Some(frame) = self.frame_mut(sequence) {
             frame.senttime = realtime;
             // "we haven't gotten a reply yet"
@@ -420,7 +435,7 @@ impl QuakeWorld {
         }
         // QW-26.2: "`if (cls.demorecording) CL_WriteDemoCmd(cmd);`".
         if self.demos.recording() {
-            self.demos.write_cmd(realtime, &cmd, view.viewangles);
+            self.demos.write_cmd(realtime, &cmd, viewangles);
         }
         if let Some(packet) =
             self.connection
@@ -429,7 +444,6 @@ impl QuakeWorld {
         {
             self.connection.sent.push(packet);
         }
-        printed
     }
 
     /// `CL_BaseMove` then `CL_FinishMove` (QW-14.10): the view's angles before `Cam_Track` and

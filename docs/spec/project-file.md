@@ -556,8 +556,7 @@ FTEQCC `QCC_main` (the `#!` and `*qcc_token == '#'` tests, after `QCC_LoadFile`)
   compiled. Under the vanilla dialect a list with no token is error `E0401` (QCD-5.1); under the
   FTEQCC and GMQCC dialects it is no error (PRJ-4.9).
 - **PRJ-4.13** Under the GMQCC dialect a module's source in source form is the file compiled,
-  with the files it brings in with `#include` read where they stand; it is not a prelude whose
-  own tokens are left out (QC-9.8). GMQCC has no source form: `main.cpp` compiles a file named on
+  with the files it brings in with `#include` read where they stand. GMQCC has no source form: `main.cpp` compiles a file named on
   its command line as QuakeC (`item.type = TYPE_QC;`, "it's a QC filename") and reads only a
   `progs.src` as a list (graphitemaster/gmqcc@`888ad563c7ff825ef049105adc9142e46a7cfb83`).
   Xonotic, the GMQCC corpus, builds this way: its `qcsrc/tools/qcc.sh` runs the C preprocessor
@@ -848,6 +847,17 @@ malformed directive without a diagnostic.
   directory's file is the word in the directory's path, the directory given relative in the
   graph's directory. The vanilla and GMQCC dialects find files as PRJ-5.2 and PRJ-5.12 say and
   mark the file itself.
+- **PRJ-6.9** Under the FTEQCC dialect a file of an `#includelist` is compiled where the list stands.
+  `QCC_Include` calls `QCC_PR_CompileFile(newfile, fname);` for it there (`qcc_pr_comp.c`), and the
+  file with the list goes on after it.
+  Ours compiles each file of a list on its own, after the file with the list. The two orders are the
+  same when no code follows the list. The files are read where the list stands when code follows it
+  in either of these:
+  - the file with the list;
+  - a file that brings it in with `#include`, or that it brings in after the list.
+
+  A list read this way passes over a file that cannot be opened (PRJ-5.3) and one marked by
+  `#pragma once` (PRJ-5.9).
 
 ### Constants
 

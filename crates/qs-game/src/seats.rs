@@ -11,7 +11,10 @@ use qc_builtins::math::q_atof;
 use qc_progs::Game as GameKind;
 use qc_progs::Progs;
 use qs_client::GameState;
-use qs_client::{Client, Event, Models, ParseError, QuakeWorld, QuakeWorldSettings, Random};
+use qs_client::{
+    Client, Event, ModelInfo, Models, ParseError, QuakeWorld, QuakeWorldSettings, Random,
+};
+use qs_sim::collision::LeafTree;
 use qs_sim::{ClientId, NetAdr, UserCmd, World, WorldError};
 
 use crate::Error;
@@ -125,7 +128,21 @@ impl Loopback {
         // QW-21.14: what came out of band is read before the link's packets.
         let mut events = self.read_out_of_band(world, client);
         let packets = self.receive(world);
-        events.extend(client.frame(frametime, &packets, models, rand)?);
+        events.extend(
+            client
+                .frame(frametime, &packets, models, rand)
+                .inspect_err(|e| eprintln!("DBG ERR {e} {e:?} {packets:?}"))?,
+        );
+        if std::env::var_os("DBGD").is_some() {
+            eprintln!(
+                "DBG ex {frametime} packets {:?} {events:?} {}",
+                packets.iter().map(Vec::len).collect::<Vec<_>>(),
+                match client.game_state() {
+                    qs_client::GameState::QuakeWorld(q) => format!("{:?}", q.stage()),
+                    _ => String::new(),
+                }
+            );
+        } // DBGTMP
         for packet in client.take_sent_packets() {
             world.send_packet(self.0, packet);
         }
@@ -250,6 +267,23 @@ impl core::fmt::Display for SeatError {
     }
 }
 
+/// The models of a local player after the first, whose client has no program.
+struct SeatModels<'m>(&'m mut dyn Models);
+
+impl Models for SeatModels<'_> {
+    fn describe(&mut self, name: &str) -> Option<ModelInfo> {
+        self.0.describe(name)
+    }
+
+    fn load(&mut self, name: &str) -> Option<Vec<u8>> {
+        self.0.load(name)
+    }
+
+    fn leafs(&mut self, world: &str) -> Option<LeafTree> {
+        self.0.leafs(world)
+    }
+}
+
 /// A local player after the first, and the client that reads its slot's messages: a new one on
 /// each level, which reads the serverinfo and the signon its slot was sent first.
 #[derive(Clone)]
@@ -292,6 +326,8 @@ impl Seat {
         (frametime, seconds): (f32, f64),
         (models, rand): (&mut dyn Models, &mut dyn Random),
     ) -> Result<Vec<Event>, qs_client::ParseError> {
+        // CSM-33.7: the program is the first player's.
+        let models: &mut dyn Models = &mut SeatModels(models);
         // RRE-5.2: a centre print among the messages is kept as `scr_usekfont` says now.
         let id = self.player.loopback.id();
         self.client

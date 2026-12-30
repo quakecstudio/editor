@@ -25,7 +25,7 @@ use crate::resolve::global::initialiser::Init;
 use crate::resolve::resolver::Resolver;
 use crate::resolve::types::{AccessorFacts, MAX_TYPEDEF_DEPTH};
 use crate::resolve::{FieldExpansion, InitialValue, Layout};
-use crate::symbol::{DefId, DefKind, Definition, FileId};
+use crate::symbol::{DefId, DefKind, Definition, FileId, Reference};
 use crate::tree::Context;
 use crate::ty::Type;
 
@@ -53,7 +53,7 @@ pub(in crate::resolve) struct BodyEnv<'r, 'a> {
     /// Whether the body is a member function's written in its class (FTEF-17.16).
     pub(in crate::resolve) inline_member: bool,
     /// The definition each name of the body resolved to, by where the name starts.
-    pub(in crate::resolve) uses: &'r HashMap<usize, DefId>,
+    pub(in crate::resolve) uses: &'r mut HashMap<usize, DefId>,
     /// The compiler flags in force in the body, from each offset on.
     pub(in crate::resolve) flags: &'r [(usize, CompilerFlags)],
     /// The lexer's flags in force in the body, from each offset on.
@@ -184,6 +184,24 @@ impl Env for BodyEnv<'_, '_> {
 
     fn reference(&self, at: usize) -> Option<DefId> {
         self.uses.get(&at).copied()
+    }
+
+    fn refer_to_member(&mut self, span: Span, member: DefId) {
+        if self.uses.insert(span.start, member) == Some(member) {
+            return;
+        }
+        if let Some(facts) = self.resolver.fact_mut(member) {
+            facts.referenced = true;
+        }
+        let location = self.resolver.at(self.file, span);
+        let refs = &mut self.resolver.index.refs;
+        match refs.iter_mut().rev().find(|r| r.location == location) {
+            Some(guessed) => guessed.def = member,
+            None => refs.push(Reference {
+                location,
+                def: member,
+            }),
+        }
     }
 
     fn field_expansion(&self, span: Span) -> Option<&FieldExpansion> {

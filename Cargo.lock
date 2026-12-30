@@ -4272,13 +4272,17 @@ dependencies = [
  "pollster",
  "qc-builtins",
  "qc-progs",
+ "qc-vm",
  "qs-bsp",
  "qs-bytes",
  "qs-client",
  "qs-mdl",
+ "qs-sim",
  "qs-units",
  "qs-wad",
+ "skrifa",
  "tracing",
+ "vello_cpu",
  "wgpu",
 ]
 

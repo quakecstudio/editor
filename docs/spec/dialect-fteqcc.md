@@ -4632,8 +4632,8 @@ pinned FTEQCC gives it with every warning on but those `QCC_SetDefaultProperties
   after `a`.
 - **FTEF-19.27** A module's source in source form, the `progs.src` FTEQCC compiles as code
   (PRJ-4.4), is read by `Db::parse` past a first line that starts with `#!` (PRJ-4.10), as
-  `qc_syntax::parse_module_source` reads it. The database takes a module's prelude
-  (`ModuleInput::prelude`) to be that file.
+  `qc_syntax::parse_module_source` reads it. That file is the module's
+  `ModuleInput::root`.
 - **FTEF-19.28** FTEQCC names its core types once, before the first pass, with the flags the
   command line set: `type_string = QCC_PR_NewType(flag_qcfuncs?"string":"__string", ev_string,
   true);`, and so `vector` and `entity`, then `__string`, `__vector` and `__entity` whatever the
@@ -6335,6 +6335,15 @@ statement's checks (FTEF-23.6).
   `LOAD_FLD e, fv, v`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ExpandField`; checked against the pinned FTEQCC's
   output with `-Tfte` (2026-12-07).
+- **FTEF-24.20** A member is of the class of the value before the `.`, however that value is written:
+  a field of an object, an array's element or an expression in parentheses. FTEQCC looks for
+  `CLASS::NAME` in the value's class, then in each parent (`for(type = assumeclass; type && !d.cast;
+  type = type->parentclass)`). A member of another class with the same name is never taken. This holds
+  for the code that is written and for navigation, so it replaces a guess by FTEF-17.3's last rule.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseField`, `QCC_PR_ParseRefValue`; checked against the pinned FTEQCC's output
+  (2026-12-30).
+
 ## FTEF-25 The opcodes the target has
 
 **Source:** `qcc_pr_comp.c`, `QCC_OPCodeValidForTarget`, `QCC_OPCodeSetTarget` and

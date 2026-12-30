@@ -49,7 +49,7 @@ pub struct PolygonStyle {
 }
 
 /// What each group of `indices` is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Shape {
     /// Each three are a triangle.
     #[default]

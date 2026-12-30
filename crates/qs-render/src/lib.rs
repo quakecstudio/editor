@@ -26,16 +26,21 @@ mod alias;
 mod anorm_dots;
 mod camera;
 mod flat;
+mod fonts;
 mod gpu;
 mod hexen2;
+mod images;
 pub use hexen2::{
     ClassKey, Facing, GlowSetting, GlowVertex, Glows, ModelGame, SkinBlend, SkinUpload, Stretch,
     Turn,
 };
+pub use images::{GameFiles, GameImages, Levels, PaintImage};
 mod look;
+mod material;
 mod md5;
 mod mesh;
 mod offscreen;
+mod painter;
 mod particles;
 mod pick;
 mod picture;
@@ -53,9 +58,14 @@ pub use gpu::{
     AliasDraw, Assets, EditorCallback, EditorRenderer, EntityPass, FlatBlend, FlatDraw, FlatFrame,
     FlatVertex, Fog, GameCallback, GameRenderer, MapCallback, MapRenderer, ModelDepth, ModelFrame,
     ModelPlacement, PlayerSkin, PlayerSlot, Rows, SecondView, SkinKey, SkinLevels, SpriteDraw,
-    SpriteFrame, SpritePass, View, ViewRect, ViewSetup,
+    SpriteFrame, SpritePass, View, ViewPlace, ViewRect, ViewSetup,
 };
 pub use look::{CONWIDTH, Canvases, FovAdapt, Look};
+pub use material::{
+    Alpha, AlphaFrom, AlphaTest, Blend, Channels, ColorFrom, Deform, DepthTest, DepthWrite,
+    Dialect, Factor, Filter, Hidden, ImageUse, Images, Kind, Made, Material, MaterialFiles, Moved,
+    Pass, PlaceFrom, ReadFile, Setting, Shape, Sort, Source, Usual, Wave, Wrap,
+};
 pub use md5::Md5Model;
 pub use mesh::{
     Animation, Batch, Extras, GAMMA, GlowingColours, Image, LightmapPatch, Lightmaps, Liquid,
@@ -63,6 +73,10 @@ pub use mesh::{
     TextureIndex, Vertex, frame,
 };
 pub use offscreen::{GpuHeld, Offscreen, OffscreenError, Pixels};
+pub use painter::{
+    DrawnView, Layer, Nearer, PaintDraw, PaintFrame, PaintRequest, PaintState, PaintVertex,
+    Painter, map_scene,
+};
 pub use particles::{ParticleFrame, ParticleVertex};
 pub use pick::Hit;
 pub use picture::PictureFormat;

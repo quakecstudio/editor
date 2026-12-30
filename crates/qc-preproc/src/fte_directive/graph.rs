@@ -129,6 +129,16 @@ pub enum FileStart {
     Included,
 }
 
+/// Where the files an `#includelist` names are read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lists {
+    /// Each is compiled on its own, so the file with the list passes over it (PRJ-5.3).
+    #[default]
+    Apart,
+    /// Where the list stands, as the file has code after it (PRJ-6.9).
+    InPlace,
+}
+
 impl FileStart {
     /// How the text of a file that starts so starts, for the directive reader.
     pub(crate) const fn text_start(self) -> TextStart {
@@ -142,6 +152,8 @@ impl FileStart {
 /// What the reader met that the graph acts on (PRJ-5.13), each with the 1-based line it is on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FteEvent {
+    /// The first token of code of the file, or the first after a file it brought in (PRJ-6.9).
+    Code,
     /// An `#include` of a file named by these bytes, which is read before the rest of this one
     /// (FTEF-14.40).
     Include { name: Vec<u8>, line: u32 },
@@ -229,6 +241,8 @@ pub struct FteFileReader {
     modes: Vec<Mode>,
     /// Whether the text has ended: at its end, or at a directive that ends it.
     ended: bool,
+    /// Whether [`FteEvent::Code`] was given since the last file brought in.
+    code_told: bool,
     lines: Lines,
 }
 
@@ -248,6 +262,7 @@ impl FteFileReader {
             start: start.text_start(),
             modes: Vec::new(),
             ended: false,
+            code_told: false,
             lines: Lines::default(),
         }
     }
@@ -340,7 +355,8 @@ impl FteFileReader {
         let Some(directive) = directive else {
             self.stream.pos = self.stream.pos.saturating_add(1);
             self.at = end;
-            return None;
+            let told = std::mem::replace(&mut self.code_told, true);
+            return (!told).then_some(FteEvent::Code);
         };
         let event = self.run(state, hash, directive);
         self.resume = Some(self.at);
@@ -390,6 +406,7 @@ impl FteFileReader {
                     self.at = stop.saturating_add(1);
                 }
                 let line = self.lines.line(&self.text, word.start);
+                self.code_told = false;
                 return Some(FteEvent::ListEntry { name, line });
             }
             Some(Mode::Progs { output_read }) => return self.progs_word(*output_read, at),
@@ -502,6 +519,7 @@ impl FteFileReader {
                     return None;
                 }
                 let name = name.ok().filter(|name| !name.is_empty())?;
+                self.code_told = false;
                 return Some(FteEvent::Include { name, line });
             }
             Directive::Pragma { pragma, end } => {

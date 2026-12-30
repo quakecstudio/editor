@@ -142,15 +142,26 @@ impl Palette {
         if bytes.len() != PALETTE_BYTES {
             return Err(MeshError::Palette(bytes.len()));
         }
+        Ok(Self::of(bytes))
+    }
+
+    /// The palette FTE has for a game with none: `default_quakepal` of `client/renderer.c`
+    /// (FTEMAT-7.9).
+    #[must_use]
+    pub fn built_in() -> Self {
+        Self::of(include_bytes!("../assets/palette.lmp"))
+    }
+
+    fn of(bytes: &[u8]) -> Self {
         let mut colours = [[0_u8; 3]; 256];
         let (triples, _) = bytes.as_chunks::<3>();
         for (colour, rgb) in colours.iter_mut().zip(triples) {
             *colour = *rgb;
         }
-        Ok(Self {
+        Self {
             colours,
             glowing: GlowingColours::Quake,
-        })
+        }
     }
 
     /// The palette with `glowing` the colours that glow (H2-22.13).
@@ -455,7 +466,7 @@ impl Palette {
 }
 
 /// An RGBA image, rows top to bottom.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Image {
     /// Its width in pixels.
     pub width: u32,
@@ -854,7 +865,7 @@ impl MapMesh {
             face.blit(&texels, &mut self.lightmap.rgba);
             changes.add(face.at, face.size);
         }
-        self.lightmaps.applied = *styles;
+        styles.clone_into(&mut self.lightmaps.applied);
         self.lightmaps.marks = marks;
         changes.patches(&self.lightmap)
     }
@@ -1754,7 +1765,7 @@ impl PlacedLight {
         match &self.light {
             FaceLight::Samples { styles: used, .. } => used
                 .iter()
-                .any(|&style| styles.value(style) != applied.value(style)),
+                .any(|&style| styles.scales(style) != applied.scales(style)),
             FaceLight::Full | FaceLight::Dark => false,
         }
     }
@@ -1898,9 +1909,9 @@ impl FaceLight {
             } => {
                 let mut sums = vec![[0_u32; 3]; size];
                 for (&style, map) in used.iter().zip(maps) {
-                    let scale = styles.scale(style);
+                    let scales = styles.scales(style);
                     for (sum, sample) in sums.iter_mut().zip(map) {
-                        for (channel, &value) in sum.iter_mut().zip(sample) {
+                        for ((channel, &value), scale) in sum.iter_mut().zip(sample).zip(scales) {
                             *channel = channel.wrapping_add(u32::from(value).wrapping_mul(scale));
                         }
                     }
@@ -2153,7 +2164,7 @@ const NOTEXTURE_BLACK: [u8; 4] = [0, 0, 0, 255];
 
 /// REND-1.14: `r_notexture_mip`'s image, the black and pink checker, pink at the top left and
 /// bottom right.
-fn notexture_image() -> Image {
+pub(crate) fn notexture_image() -> Image {
     let rgba = (0..NOTEXTURE_SIDE)
         .flat_map(|row| {
             (0..NOTEXTURE_SIDE).flat_map(move |column| {

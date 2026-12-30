@@ -787,8 +787,8 @@ fn a_build_reads_the_target_a_pragma_sets() {
             );
         }
         let input = ModuleInput {
-            prelude: vec![FileId::new(0)],
-            compiled: vec![FileId::new(1)],
+            root: Some(FileId::new(0)),
+            compiled: vec![FileId::new(0), FileId::new(1)],
             ..ModuleInput::default()
         };
         // Integer arithmetic is not lowered yet (L-08, #192), so only the target's refusal is read.

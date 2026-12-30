@@ -2,6 +2,7 @@
 
 //! Reading the pictures drawn over the game: the status bar, the console and the menus.
 
+use qc_progs::OpcodeSet;
 use qs_client::{
     BarTexts, BigFont, ClassColors, Client, GameState, GameStateMut, Hexen2, Hexen2Bar,
     InfoStrings, MENU_BIGFONT, MENU_BIGFONT_OLD, MENU_BIGFONT_SIZES, MENU_HEXEN2_HELP,
@@ -83,8 +84,12 @@ pub(super) fn load_pictures(
     client: &mut Client,
 ) -> Result<Pics, Error> {
     let mut pics = Pics::new();
-    pics.add_wad(&required(search_path, "gfx.wad")?, palette)
-        .map_err(|e| Error::Load(e.to_string()))?;
+    match (required(search_path, "gfx.wad"), client.fteqw_settings()) {
+        (Err(_), Some(_)) => pics.add_built_in(palette),
+        (wad, _) => pics
+            .add_wad(&wad?, palette)
+            .map_err(|e| Error::Load(e.to_string()))?,
+    }
     for lmp in LMPS {
         if let Ok(bytes) = required(search_path, lmp) {
             pics.add_lmp(lmp, &bytes, palette)
@@ -219,8 +224,11 @@ impl Args {
     /// The game's palette, at the brightness the command line or the look asks for.
     pub(super) fn palette(&self, search_path: &Vfs<StdFs>) -> Result<Palette, Error> {
         let gamma = self.gamma.unwrap_or_else(|| self.drawn_look().gamma());
-        Ok(Palette::read(&required(search_path, "gfx/palette.lmp")?)
-            .map_err(|e| Error::Load(e.to_string()))?
+        let palette = match (required(search_path, "gfx/palette.lmp"), self.opcodes) {
+            (Err(_), OpcodeSet::Fteqw) => Palette::built_in(),
+            (bytes, _) => Palette::read(&bytes?).map_err(|e| Error::Load(e.to_string()))?,
+        };
+        Ok(palette
             .with_gamma(gamma)
             .with_glowing(self.definition.into()))
     }

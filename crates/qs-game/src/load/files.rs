@@ -13,14 +13,17 @@ use qs_bsp::{
     companion_name, ent_file_names,
 };
 use qs_bytes::crc::crc_block;
-use qs_client::{ModelInfo, Models};
+use qs_client::{Client, ModelInfo, Models, ProgramStart};
 use qs_mdl::animated::AnimatedModel;
 use qs_mdl::mdl::{IdLimits, Mdl, MdlRules};
 use qs_mdl::spr::Sprite;
-use qs_render::{Liquids, Look};
+use qs_render::{Liquids, Look, Palette};
+use qs_sim::client_program::{Event as ProgramEvent, Move, Packet};
 use qs_sim::collision::LeafTree;
+use qs_sim::fteqw_network::ProgramRead;
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::localization::{Localization, RRE_LOC_FILE};
+use qs_sim::reading::Reader as MessageReader;
 use qs_sim::{FteqwGameStart, HostState};
 use qs_vfs::zip::Zip;
 use qs_vfs::{Element, LoadedFile, StdFs, Vfs};
@@ -28,6 +31,7 @@ use qs_vfs::{Element, LoadedFile, StdFs, Vfs};
 use super::LevelHost;
 use crate::Error;
 use crate::args::{Args, HostGame};
+use crate::client_program::LevelProgram;
 use crate::keys::{DefaultKeys, host_files};
 
 /// QuakeSpasm's `r_nolerp_list`: the models whose animation is not interpolated
@@ -80,6 +84,8 @@ pub(crate) struct GameFiles {
     pub(super) liquids: Liquids,
     /// Whether FTEQW's engine runs the game, whose models may be of any format it reads.
     pub(super) opcodes: OpcodeSet,
+    /// The program of the first player's client, in a game of FTEQW's engine.
+    pub(crate) program: Option<LevelProgram>,
 }
 
 /// Hexen II's `strings.txt`, which its server does not start without (H2-6.1).
@@ -103,25 +109,35 @@ pub(super) fn statement_lines(search_path: &Vfs<StdFs>, progs: &Progs<'_>) -> Ve
 }
 
 impl GameFiles {
-    /// The files `search_path` finds, for `game`.
+    /// The files `search_path` finds, for `game`, whose colours are those of `palette`.
     pub(super) fn new(
         search_path: &Rc<Vfs<StdFs>>,
         game: qc_progs::Game,
         opcodes: OpcodeSet,
+        palette: &Palette,
     ) -> Self {
         let read = Rc::clone(search_path);
         let rank = Rc::clone(search_path);
+        let read: Reader = Rc::new(move |name: &str| {
+            read.load(name.as_bytes())
+                .ok()
+                .flatten()
+                .map(LoadedFile::into_bytes)
+        });
+        let format = BspFormat::from(game);
         Self {
-            read: Rc::new(move |name: &str| {
-                read.load(name.as_bytes())
-                    .ok()
-                    .flatten()
-                    .map(LoadedFile::into_bytes)
-            }),
+            program: match opcodes {
+                OpcodeSet::Fteqw => {
+                    let files = Rc::clone(&read);
+                    Some(LevelProgram::new(search_path, files, format, palette))
+                }
+                OpcodeSet::Game => None,
+            },
+            read,
             rank: Rc::new(move |name: &str| rank.find(name.as_bytes()).map(|file| file.element())),
             path_ids: search_path.path_ids(),
             rules: MdlRules::from(game),
-            format: BspFormat::from(game),
+            format,
             liquids: Liquids::from(game),
             opcodes,
         }
@@ -270,6 +286,37 @@ impl Models for GameFiles {
         let bytes = (self.read)(world)?;
         let bsp = Bsp::read_format(&bytes, BspLoader::default(), self.format, &[]).ok()?;
         Some(LeafTree::new(&bsp))
+    }
+
+    fn start_program(&mut self, client: &Client) -> ProgramStart {
+        self.program
+            .as_mut()
+            .map_or(ProgramStart::Missing, |program| program.start(client))
+    }
+
+    fn program_reads(
+        &mut self,
+        client: &Client,
+        message: &mut MessageReader<'_>,
+        packet: Packet,
+    ) -> ProgramRead {
+        self.program
+            .as_mut()
+            .map_or(ProgramRead::NoProgram, |program| {
+                program.read(client, message, packet)
+            })
+    }
+
+    fn program_moves(&mut self, client: &Client, asked: Move) -> Move {
+        self.program
+            .as_mut()
+            .map_or(asked, |program| program.change_move(client, asked))
+    }
+
+    fn program_takes(&mut self, client: &Client, event: ProgramEvent<'_>) -> bool {
+        self.program
+            .as_mut()
+            .is_some_and(|program| program.tell(client, event))
     }
 }
 

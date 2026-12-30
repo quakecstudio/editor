@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use qs_client::{Client, DemoRecorder, Event, GameState, MissionPacks};
+use qs_sim::client_program::Playback;
 use qs_sim::{ClientId, World};
 use qs_vfs::{StdFs, Vfs};
 
@@ -99,8 +100,14 @@ impl StartedServer {
                 })
                 .map_err(|e| Error::Load(e.message))??;
         }
+        if let Some(program) = &mut files.program {
+            program.begin(self.game.world(), client, Playback::Live);
+        }
         let world = self.game.world_mut();
         let first = read_first_messages(client, link, world, recorder, (files, rand))?;
+        if let Some(program) = &mut files.program {
+            program.end(&mut self.game);
+        }
         events.extend(first);
         Loopback::FIRST.answer(self.game.world_mut(), &events);
         Ok(events)

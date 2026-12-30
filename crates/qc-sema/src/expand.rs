@@ -12,7 +12,7 @@
 //! origins, so every definition, reference and diagnostic is reported at a span of a source
 //! file, while the lossless tree of the file as written stays the editing view.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,9 +21,10 @@ use std::rc::Rc;
 use qc_diag::{Code, Span};
 use qc_lexer::TokenKind;
 use qc_preproc::{
-    CommandLine, FileRules, FileSpan, Loader, PpToken, Preprocessor, WarningSettings, stored_among,
+    CommandLine, FileRules, FileSpan, FileStart, Lists, Loader, PpToken, Preprocessor,
+    WarningSettings, stored_among,
 };
-use qc_project::{FileGraph, Form, Module, Via};
+use qc_project::{FileGraph, Form, GraphIndex, Module, Via};
 
 use crate::resolve::FileDiagnostic;
 use crate::symbol::{FileId, Location};
@@ -35,11 +36,14 @@ use crate::symbol::{FileId, Location};
 /// through its path when a listed file includes it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ModuleInput {
-    /// Files preprocessed only for the macros they define, before the compiled files: the
-    /// `progs.src` of FTEQCC's source form, whose own lines are the graph's (PRJ-4.4, PRJ-5).
-    pub prelude: Vec<FileId>,
+    /// The module's source in source form, a `progs.src` that is QuakeC, which is the first of
+    /// [`Self::compiled`] and may start with a `#!` line (PRJ-4.4, PRJ-4.10).
+    pub root: Option<FileId>,
     /// The files compiled, in compilation order (QC-23.3).
     pub compiled: Vec<FileId>,
+    /// The compiled files that have code after an `#includelist`, whose lists' files are read
+    /// where they stand (PRJ-6.9).
+    pub in_place: BTreeSet<FileId>,
     /// What a `#pragma autoproto` of a list-form `progs.src` asks for (FTEF-12.18), which the
     /// graph reads, since that file is not preprocessed here.
     pub autoproto: Option<bool>,
@@ -51,7 +55,7 @@ pub struct ModuleInput {
     /// FTEQCC's command line, whose `-W`, `-F` and `-K` options set the warnings and compiler
     /// flags the module is read with (FTEF-14.72); none by default.
     pub command_line: CommandLine,
-    /// The name the compiler is given each file of [`Self::prelude`] and [`Self::compiled`] by,
+    /// The name the compiler is given each file of [`Self::compiled`] by,
     /// the graph's under FTEQCC (PRJ-6.7), which `__FILE__` writes and an `#include` is joined
     /// to (FTEF-14.74, FTEF-14.75). A file with none is named by its path.
     pub names: BTreeMap<FileId, String>,
@@ -80,10 +84,8 @@ pub struct ModuleInput {
 
 impl ModuleInput {
     /// The input for a module's file graph, each file named by its index in
-    /// `graph.files` (as [`Location::file`] is): the root `progs.src` of the source form is
-    /// the prelude, and every file the graph lists but did not reach by an `#include` of
-    /// another file is compiled, in the graph's order, by the graph's name for it, in the graph's
-    /// directory (FTEF-14.75).
+    /// `graph.files` (as [`Location::file`] is): the files the graph compiles on their own, in its
+    /// order, by the graph's name for each, in the graph's directory (FTEF-14.75).
     #[must_use]
     pub fn from_graph(graph: &FileGraph) -> Self {
         let mut input = Self {
@@ -93,20 +95,21 @@ impl ModuleInput {
             source: graph.source.clone(),
             ..Self::default()
         };
-        for (index, file) in graph.files.iter().enumerate() {
-            let id = FileId::new(index);
-            match file.via {
-                // PRJ-5.2: a file included by a compiled file is read where that file includes
-                // it; one a list-form `progs.src` includes is compiled at that point.
-                Via::Include if file.parent.is_some() => continue,
-                Via::Include => input.compiled.push(id),
-                Via::Root if graph.form == Some(Form::Source) => input.prelude.push(id),
-                Via::Root | Via::Listed | Via::IncludeList => input.compiled.push(id),
+        let id_of = |index: GraphIndex| FileId::new(index.index());
+        for index in graph.units() {
+            let Some(file) = graph.files.get(index.index()) else {
+                continue;
+            };
+            let id = id_of(index);
+            if file.via == Via::Root && graph.form == Some(Form::Source) {
+                input.root = Some(id);
             }
+            input.compiled.push(id);
             if let Some(name) = &file.name {
                 input.names.insert(id, name.clone());
             }
         }
+        input.in_place = graph.in_place.iter().copied().map(id_of).collect();
         if !input.names.is_empty() {
             input.dir.clone_from(&graph.dir);
         }
@@ -126,14 +129,11 @@ impl ModuleInput {
                 .collect(),
             ..Self::from_graph(&module.graph)
         };
-        // PRJ-4.13: GMQCC has no source form; a source that is QuakeC is the file it compiles,
-        // its `#include`s read where they stand, as it compiles a file named on its command line.
+        // PRJ-4.13: GMQCC has no source form; a source that is QuakeC is a file as any it compiles.
         // PRJ-4.14: and the module is read as FTEQCC reads GMQCC's code, with `-std=gmqcc`.
         let mut args: Vec<String> = Vec::new();
         if module.dialect == qc_project::Dialect::Gmqcc {
-            let mut compiled = core::mem::take(&mut input.prelude);
-            compiled.append(&mut input.compiled);
-            input.compiled = compiled;
+            input.root = None;
             args.push("-std=gmqcc".to_owned());
         }
         // PRJ-2.17: a PreQCC module is read as FTEQCC reads it with `-std=preqcc`.
@@ -438,14 +438,14 @@ pub(crate) fn preprocess(
         .with_fixed(&input.fixed)
         .with_file_rules(input.file_rules)
         .with_working_dir(&input.dir);
-    let (mut pass, prelude) = files.run(&mut pp, input);
+    let mut pass = files.run(&mut pp, input);
     // FTEF-14.72: the command line's `-Fautoproto` sets `autoprototype` before the first pass.
     let flagged = dialect.has_fteqcc_extensions()
         && input
             .command_line
             .flags(qc_preproc::FlagSettings::default())
             .is_on(qc_preproc::FteFlag::Autoprototype);
-    let initial = prelude.or(input.autoproto).unwrap_or(autoproto || flagged);
+    let initial = input.autoproto.unwrap_or(autoproto || flagged);
     let plan = ProtoPlan::new(initial, &pass.files);
     if !plan.last {
         if plan.any_proto(&pass.files) {
@@ -455,7 +455,7 @@ pub(crate) fn preprocess(
         return pass;
     }
     pp.restart();
-    let (mut again, _) = files.run(&mut pp, input);
+    let mut again = files.run(&mut pp, input);
     again.autoproto = true;
     again.first = pass.files;
     again.first_diagnostics = pass.diagnostics;
@@ -465,32 +465,27 @@ pub(crate) fn preprocess(
 }
 
 impl Files<'_> {
-    /// One pass over the prelude and the compiled files, and the setting of the last `#pragma
-    /// autoproto` of the prelude, which holds before the first compiled file (FTEF-12.18).
-    fn run<L: Loader>(
-        &self,
-        pp: &mut Preprocessor<L>,
-        input: &ModuleInput,
-    ) -> (Preprocessed, Option<bool>) {
+    /// One pass over the compiled files.
+    fn run<L: Loader>(&self, pp: &mut Preprocessor<L>, input: &ModuleInput) -> Preprocessed {
         let mut out = Preprocessed::default();
-        let mut pragma = None;
-        let listed = input
-            .prelude
-            .iter()
-            .map(|id| (id, false))
-            .chain(input.compiled.iter().map(|id| (id, true)));
-        for (id, compiled) in listed {
+        for id in &input.compiled {
             let read = match self.paths.get(id) {
                 Some(path) => {
                     // FTEF-14.75: the preprocessor is given the file's name where the input has
                     // one.
-                    // PRJ-4.10: the prelude is the module's source, read as `QCC_main` reads it.
-                    let output = match (input.names.get(id), compiled) {
-                        (Some(name), true) => pp.preprocess_file_named(path, name.as_bytes()),
-                        (Some(name), false) => pp.preprocess_source_named(path, name.as_bytes()),
-                        (None, true) => pp.preprocess_file(path),
-                        (None, false) => pp.preprocess_source(path),
+                    let name = input.names.get(id).map(String::as_bytes);
+                    // PRJ-4.10: the module's source is read as `QCC_main` reads it.
+                    let start = if input.root == Some(*id) {
+                        FileStart::Source
+                    } else {
+                        FileStart::Compiled
                     };
+                    let lists = if input.in_place.contains(id) {
+                        Lists::InPlace
+                    } else {
+                        Lists::Apart
+                    };
+                    let output = pp.preprocess_unit(path, name, (start, lists));
                     output.map_err(|err| format!("{}: {err}", path.display()))
                 }
                 None => Err(format!("file {} has no path", id.index())),
@@ -508,18 +503,10 @@ impl Files<'_> {
                         location,
                         format!("Error opening {err}"),
                     ));
-                    if compiled {
-                        out.files.push(Rendered::default());
-                    }
+                    out.files.push(Rendered::default());
                     continue;
                 }
             };
-            if !compiled {
-                if let Some(&(_, on, _)) = output.autoproto.last() {
-                    pragma = Some(on);
-                }
-                continue;
-            }
             for d in output.diagnostics {
                 let Some(location) = self.source_location(pp, d.span) else {
                     continue;
@@ -599,7 +586,7 @@ impl Files<'_> {
             out.files.push(rendered);
         }
         out.target = pp.target();
-        (out, pragma)
+        out
     }
 
     /// The database location of a preprocessor span: the database file with the same path, and the

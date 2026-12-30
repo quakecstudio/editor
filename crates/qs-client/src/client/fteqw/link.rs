@@ -38,16 +38,13 @@ impl Client {
         fteqw.tracks.advance(packs, now, fteqw.settings.tracks);
         fteqw.flicker.at(now, &mut || rand.rand());
         self.keep_entities(&fteqw);
-        let linked = self.link(&mut fteqw);
-        fteqw.drawn.clear();
+        let (linked, still) = self.link(&mut fteqw);
+        let (parts, drawn) = self.level.parted(linked.entities);
+        self.drawn.entities.extend(parts);
+        fteqw.drawn = drawn;
         let program = fteqw.program_statics.iter();
-        let program: Vec<_> = program.map(|entity| entity.drawn.clone()).collect();
-        for drawn in linked.entities.into_iter().chain(program) {
-            match self.level.map_part(&drawn) {
-                Some(part) => self.drawn.entities.push(part),
-                None => fteqw.drawn.push(drawn),
-            }
-        }
+        let program = program.map(|entity| entity.drawn.clone());
+        (fteqw.still_parts, fteqw.still) = self.level.parted(still.into_iter().chain(program));
         self.fteqw = Some(fteqw);
         for light in linked.lights {
             let color = light.color * self.level.style_brightness(light.style, now);
@@ -115,8 +112,8 @@ impl Client {
         }
     }
 
-    /// The entities and the static ones, linked.
-    fn link(&self, fteqw: &mut Fteqw) -> Linked {
+    /// The entities, linked, and those that stay where they are.
+    fn link(&self, fteqw: &mut Fteqw) -> (Linked, Vec<DrawnEntity>) {
         let clothes = self.clothes();
         let names = &self.level.model_names;
         let player_model = names.iter().position(|name| name == PLAYER_MODEL);
@@ -132,12 +129,13 @@ impl Client {
             effects: fteqw.reader.effect_names(),
         };
         let mut linked = context.link(&fteqw.reader.entities, &mut fteqw.tracks, fteqw.flicker);
+        let mut still = Vec::new();
         for sent in &fteqw.statics {
-            let still = context.link_static(sent);
-            linked.entities.extend(still.entities);
-            linked.steady.extend(still.steady);
+            let one = context.link_static(sent);
+            still.extend(one.entities);
+            linked.steady.extend(one.steady);
         }
-        linked
+        (linked, still)
     }
 
     /// The shirt and the trousers of each player.
@@ -237,15 +235,24 @@ impl Client {
             self.show_flash(key, &light);
         }
     }
-
-    /// The things that are drawn beside the map's own parts.
-    pub(in crate::client) fn drawn_fteqw(&self) -> Vec<DrawnEntity> {
-        let fteqw = self.fteqw.as_ref();
-        fteqw.map_or_else(Vec::new, |fteqw| fteqw.drawn.clone())
-    }
 }
 
 impl Level {
+    /// The parts of the map among `entities`, and the rest.
+    pub(super) fn parted(
+        &self,
+        entities: impl IntoIterator<Item = DrawnEntity>,
+    ) -> (Vec<SceneEntity>, Vec<DrawnEntity>) {
+        let (mut parts, mut rest) = (Vec::new(), Vec::new());
+        for drawn in entities {
+            match self.map_part(&drawn) {
+                Some(part) => parts.push(part),
+                None => rest.push(drawn),
+            }
+        }
+        (parts, rest)
+    }
+
     /// The entity as a part of the map that the renderer draws, when that is what it is.
     fn map_part(&self, drawn: &DrawnEntity) -> Option<SceneEntity> {
         let at = usize::try_from(drawn.model).ok()?;
@@ -272,22 +279,28 @@ impl Level {
     }
 
     /// `d_lightstylevalue`: how bright a light of the style is at `time`, 1 for one of no style.
-    fn style_brightness(&self, style: u8, time: f32) -> f32 {
-        const CHANGES: f32 = 10.0;
-        const STEP: f32 = 22.0;
-        const WHOLE: f32 = 256.0;
+    pub(super) fn style_brightness(&self, style: u8, time: f32) -> f32 {
         let pattern = self.lightstyles.get(usize::from(style));
-        let Some(pattern) = pattern.filter(|pattern| style != 0 && !pattern.is_empty()) else {
-            return 1.0;
-        };
-        let at = usize::try_from(float_to_int(time * CHANGES)).unwrap_or(0);
-        let letter = at
-            .checked_rem(pattern.len())
-            .and_then(|at| pattern.get(at))
-            .copied()
-            .unwrap_or(b'm');
-        f32::from(letter.saturating_sub(b'a')) * STEP / WHOLE
+        let pattern = pattern.filter(|_| style != 0);
+        brightness(pattern.map_or(&[], Vec::as_slice), time)
     }
+}
+
+/// How bright a light is at `time` that follows `pattern`, 1 without one.
+pub(super) fn brightness(pattern: &[u8], time: f32) -> f32 {
+    const CHANGES: f32 = 10.0;
+    const STEP: f32 = 22.0;
+    const WHOLE: f32 = 256.0;
+    if pattern.is_empty() {
+        return 1.0;
+    }
+    let at = usize::try_from(float_to_int(time * CHANGES)).unwrap_or(0);
+    let letter = at
+        .checked_rem(pattern.len())
+        .and_then(|at| pattern.get(at))
+        .copied()
+        .unwrap_or(b'm');
+    f32::from(letter.saturating_sub(b'a')) * STEP / WHOLE
 }
 
 fn number_of(entity: EdictNumber) -> i32 {

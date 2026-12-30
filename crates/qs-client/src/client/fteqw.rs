@@ -13,7 +13,9 @@ mod effects;
 mod frame;
 mod link;
 mod models;
+mod program_scene;
 mod telling;
+mod weapon;
 
 use std::collections::BTreeMap;
 
@@ -31,12 +33,15 @@ use qs_units::Vec3;
 
 pub use self::effects::Shower;
 use self::effects::{LiveBeam, LiveModel};
+pub use self::program_scene::DrawnParts;
 pub use self::telling::LevelNames;
+use self::weapon::{GunSettings, HeldWeapon};
 use super::game_state::GameState;
 use super::player::CLIENT_MAX_STATS;
 use super::{CLIENT_SIGNONS, Client, Event, ModelIndex, ParseError, readings};
 use crate::message::SVC_SETVIEW;
 use crate::models::{Models, Random};
+use crate::scene::SceneEntity;
 
 /// Whether a message was one of those that FTEQW adds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +144,7 @@ pub struct FteqwSettings {
     pub effects: EffectSettings,
     pub links: LinkSettings,
     pub tracks: TrackSettings,
+    pub guns: GunSettings,
 }
 
 impl FteqwSettings {
@@ -149,6 +155,7 @@ impl FteqwSettings {
             effects: EffectSettings::of(cvars),
             links: LinkSettings::of(cvars),
             tracks: TrackSettings::of(cvars),
+            guns: GunSettings::of(cvars),
         }
     }
 }
@@ -183,7 +190,11 @@ pub(super) struct Fteqw {
     leftovers: BTreeMap<i32, f32>,
     /// The entities that the client's program draws itself.
     without: Vec<EdictNumber>,
-    drawn: Vec<DrawnEntity>,
+    pub(super) drawn: Vec<DrawnEntity>,
+    /// What stays where it is as long as the map does: the parts of the map, and the rest.
+    pub(super) still_parts: Vec<SceneEntity>,
+    pub(super) still: Vec<DrawnEntity>,
+    weapon: HeldWeapon,
 }
 
 impl Fteqw {

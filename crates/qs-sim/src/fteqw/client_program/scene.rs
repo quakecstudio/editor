@@ -128,7 +128,8 @@ impl DrawnAs {
         Self(self.0 | flag.0)
     }
 
-    const fn without(self, flag: Self) -> Self {
+    #[must_use]
+    pub const fn without(self, flag: Self) -> Self {
         Self(self.0 & !flag.0)
     }
 }

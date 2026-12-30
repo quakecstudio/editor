@@ -190,12 +190,8 @@ impl Client {
                     self.hear_angles([r.angle(), r.angle(), r.angle()], models);
                 }
                 SVC_LIGHTSTYLE => {
-                    let i = r.byte();
-                    let slot = usize::try_from(i)
-                        .ok()
-                        .and_then(|i| self.level.lightstyles.get_mut(i))
-                        .ok_or(ParseError::LightStyle(i))?;
-                    *slot = r.string();
+                    let style = r.byte();
+                    self.hear_light_style(style, r.string())?;
                 }
                 SVC_SOUND => {
                     let sound = Self::parse_sound_quakeworld(&mut r)?;

@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use super::{GraphSpec, brought, build, diags, names, source, vias};
+use super::{GraphSpec, brought, build, diags, names, slash, source, vias};
 use crate::Via;
 
 // spec PRJ-5.1: a directive is a # line, with blanks allowed before and after the #
@@ -904,4 +904,57 @@ fn a_define_of_fteqcc_s_own_macro_warns_nowhere() {
     });
     assert!(graph.diagnostics.is_empty(), "{:?}", graph.diagnostics);
     assert_eq!(names(&graph), ["progs.src", "a.qc"]);
+}
+
+// spec PRJ-6.9: a file whose code goes on after an `#includelist` reads the list's files where it
+// stands, so they are not compiled on their own; with no code after the list they are
+#[test]
+fn a_list_before_code_is_read_in_place() {
+    let read = |root: &str| {
+        let files = [
+            ("main.src", root),
+            ("a.qc", "float a;\n"),
+            ("nest.qc", "#includelist\na.qc\n#endlist\n"),
+            ("code.qh", "float c;\n"),
+            ("list.qh", "#includelist\na.qc\n#endlist\n"),
+        ];
+        let graph = build(&GraphSpec {
+            files: &files,
+            src: "main.src",
+            dialect: qc_lexer::Dialect::Fteqcc,
+            ..GraphSpec::default()
+        });
+        let units: Vec<String> = graph
+            .units()
+            .into_iter()
+            .map(|unit| slash(&graph.files[unit.index()].path))
+            .collect();
+        (units, graph.in_place.len())
+    };
+    let all = |units: &[&str]| units.iter().map(|&u| u.to_owned()).collect::<Vec<_>>();
+    let list = "#includelist\na.qc\n#endlist\n";
+    // Nothing follows the list, or only a directive or another list.
+    assert_eq!(
+        read(&format!("#define A\nfloat x;\n{list}#define X\n")),
+        (all(&["main.src", "a.qc"]), 0)
+    );
+    assert_eq!(
+        read("#includelist\nnest.qc\n#endlist\n"),
+        (all(&["main.src", "nest.qc", "a.qc"]), 0)
+    );
+    // Code follows: the file's own, an included file's, or the including file's.
+    assert_eq!(read(&format!("{list}float x;\n")), (all(&["main.src"]), 1));
+    assert_eq!(
+        read(&format!("{list}#include \"code.qh\"\n")),
+        (all(&["main.src"]), 1)
+    );
+    assert_eq!(
+        read("#include \"list.qh\"\nfloat x;\n"),
+        (all(&["main.src"]), 1)
+    );
+    // The files of a listed file's own list stand in the same place.
+    assert_eq!(
+        read("#includelist\nnest.qc\n#endlist\nfloat x;\n"),
+        (all(&["main.src"]), 1)
+    );
 }

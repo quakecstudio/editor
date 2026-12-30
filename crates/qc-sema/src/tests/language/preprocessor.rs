@@ -242,16 +242,16 @@ fn an_untaken_conditional_side_is_dropped() {
     assert_eq!(names, ["shown"]);
 }
 
-// spec QC-9.8: the macros of the prelude, the source-form `progs.src` (PRJ-4.4), are defined
-// for the compiled files, and the prelude's own tokens are not compiled.
+// spec PRJ-4.4: a source-form `progs.src` is the first file compiled: its own code is, and its
+// macros are defined for the files after it
 #[test]
-fn the_prelude_defines_macros_and_is_not_compiled() {
+fn a_source_form_progs_src_is_compiled_first() {
     let files = [
-        ("progs.src", "#define FLAG\nfloat not_compiled;\n"),
+        ("progs.src", "#define FLAG\nfloat own;\n"),
         ("a.qc", "#ifdef FLAG\nfloat seen;\n#endif\n"),
     ];
-    let (mut db, mut input) = expansion_module(&files, &["a.qc"], Dialect::Fteqcc);
-    input.prelude.push(FileId::new(0));
+    let (mut db, mut input) = expansion_module(&files, &["progs.src", "a.qc"], Dialect::Fteqcc);
+    input.root = Some(FileId::new(0));
     let analysis = db.analyze_module(&input);
     let names: Vec<_> = analysis
         .index
@@ -259,7 +259,7 @@ fn the_prelude_defines_macros_and_is_not_compiled() {
         .iter()
         .map(|d| d.name.as_str())
         .collect();
-    assert_eq!(names, ["seen"]);
+    assert_eq!(names, ["own", "seen"]);
 }
 
 /// The three-file module of the incremental tests, analysed once so every cache is full.
@@ -359,7 +359,7 @@ fn an_unchanged_module_is_served_from_cache() {
     db.analyze_module(&input);
     assert_eq!(db.counts(), before);
     let fewer = ModuleInput {
-        prelude: Vec::new(),
+        root: None,
         compiled: input.compiled[..2].to_vec(),
         ..ModuleInput::default()
     };

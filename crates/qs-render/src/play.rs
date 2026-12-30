@@ -36,10 +36,11 @@ use crate::alias::{
     AliasEntity, AliasError, AliasKind, AliasLight, AliasModel, SHADE_SCALE, Shading, entity_light,
 };
 use crate::camera::Camera;
+use crate::fonts::built_in_sheet;
 use crate::gpu::{
     AliasDraw, Assets, EntityPass, FlatBlend, FlatDraw, FlatFrame, FlatVertex, Fog, MapCallback,
     ModelDepth, ModelFrame, ModelPlacement, PLAYER_SKINS, PlayerSkin, PlayerSlot, Rows, SecondView,
-    SkinKey, SkinLevels, SpriteDraw, SpriteFrame, SpritePass, View, ViewRect, ViewSetup,
+    SkinKey, SkinLevels, SpriteDraw, SpriteFrame, SpritePass, View, ViewPlace, ViewRect, ViewSetup,
 };
 use crate::hexen2::{
     CONCHARS_SIZE, ClassKey, Facing, GlowAt, Glows, Glyphs, Looks, ModelGame, Rotates, SMALL_SIZE,
@@ -253,6 +254,18 @@ impl Pics {
                 self.add(&name, palette.pic_image(&pic));
             }
         }
+        self.add_engines_own(palette);
+        Ok(())
+    }
+
+    /// Adds what FTE has for a game with no `gfx.wad`: its own characters (FTEMAT-8.5).
+    pub fn add_built_in(&mut self, palette: &Palette) {
+        self.add(CONCHARS, built_in_sheet(palette).unwrap_or_default());
+        self.add_engines_own(palette);
+    }
+
+    /// Adds the pictures that no file holds.
+    fn add_engines_own(&mut self, palette: &Palette) {
         // QuakeWorld's `Draw_Init`: "`cs_texture = GL_LoadTexture ("crosshair", 8, 8,
         // cs_data, false, true);`" (VIEW-6.3).
         self.add(
@@ -272,7 +285,6 @@ impl Pics {
             NET_GRAPH,
             palette.net_graph_image(&[PIC_TRANSPARENT; NET_GRAPH_TEXELS]),
         );
-        Ok(())
     }
 
     /// Adds the picture file `path` (such as `gfx/ranking.lmp`), a `qpic_t`.
@@ -1238,6 +1250,7 @@ impl Play {
                 scene.blend,
             );
         }
+        flat.on_view = flat.draws.len();
         self.draw_hud(hud, &mut flat);
         // VIEW-6.4, VIEW-6.6: the 3D view in its rectangle, `MYgluPerspective (r_refdef.fov_y,
         // screenaspect, 4, 4096)` with "`screenaspect = (float)r_refdef.vrect.width /
@@ -1273,7 +1286,7 @@ impl Play {
             view.gamma = self.look.frame_gamma(self.gamma);
             view.contrast = self.look.frame_contrast(self.contrast);
             view.water = self.water;
-            view.rect = Some(ViewRect {
+            view.place = ViewPlace::Vrect(ViewRect {
                 vrect,
                 screen: self.screen,
                 // H2-28.4: uHexen2's `R_SetupGL` is GLQuake's.
@@ -1319,6 +1332,7 @@ impl Play {
             lightmap,
             player_skins,
             second,
+            painted: Arc::default(),
         }
     }
 

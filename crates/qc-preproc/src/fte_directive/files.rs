@@ -9,20 +9,21 @@
 use crate::fte_directive::scan::LineEnd;
 use crate::fte_directive::state::Position;
 use crate::fte_directive::word::Fault;
-use std::path::Path;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 
 use qc_lexer::{Code, Dialect};
 
-use super::graph::FileStart;
+use super::graph::{FileStart, Lists};
 use super::load::qcc_cached_text;
 use super::lossy;
 use super::paths::{include_candidates, join_paths, lexical_name};
-use super::scan::{EOF_IN_COMMENT, Junk, TextStart, WhiteStop, byte_at, skip_to_end_of_line};
+use super::scan::{EOF_IN_COMMENT, Junk, WhiteStop, byte_at, skip_to_end_of_line};
 use super::state::{Bytes, Resume};
 use super::word::{WORD_TOO_LONG, simple_get_token, too_long};
 use crate::fte_keywords::KeywordEdit;
 use crate::fte_tables::FteFlag;
-use crate::run::Run;
+use crate::run::{OpenList, Run};
 use crate::{BuildFile, FileKind, FileSpan, Loader, Preprocessor};
 
 /// PRJ-5.18: the C preprocessor's limit on nested `#include`s, GCC's: "We impose an arbitrary
@@ -35,17 +36,19 @@ impl<L: Loader> Preprocessor<L> {
     /// `QCC_PR_LexWhitespace(false)` reads it, which runs the directives at the starts of its
     /// lines, up to the word `#endlist`, whose line ends the list. The words name files the
     /// project graph compiles (PRJ-5.3). At the end of the text, reached or made by a directive
-    /// in the list, "#includelist without #endlist".
+    /// in the list, "#includelist without #endlist". With [`Lists::InPlace`] the files are read
+    /// next, in their order (PRJ-6.9).
     pub(super) fn fte_include_list(
         &mut self,
         run: &mut Run,
         bytes: &Bytes,
         hash: usize,
-        from: usize,
+        (from, position): (usize, Position),
     ) -> Resume {
         let text = bytes.bytes();
         let reading = bytes.reading();
         let mut at = from;
+        let mut names = VecDeque::new();
         loop {
             let next = match self.fte_whitespace(run, bytes, at) {
                 Ok(next) => Some(next),
@@ -61,14 +64,28 @@ impl<L: Loader> Preprocessor<L> {
             match word {
                 Some((next, (Some(word), stop))) if text.get(word.clone()) == Some(b"#endlist") => {
                     let end = skip_to_end_of_line(text, stop, Junk::Checked);
-                    return end.resume(run, &reading, next);
+                    let resume = end.resume(run, &reading, next);
+                    let read = run.lists == Lists::InPlace
+                        && position == Position::Line
+                        && matches!(bytes, Bytes::File(..));
+                    if read {
+                        run.open_lists.push(OpenList {
+                            depth: run.cursors.len(),
+                            names,
+                            unit: run.unit.clone(),
+                        });
+                        self.next_listed(run);
+                    }
+                    return resume;
                 }
                 Some((next, (Some(word), stop))) if too_long(Some(&word)) => {
                     let span = reading.place(next..stop);
                     run.report(Code::E0121, WORD_TOO_LONG, span);
                     return Resume::End;
                 }
-                Some((_, (Some(_), stop))) => {
+                Some((_, (Some(word), stop))) => {
+                    let name = text.get(word.clone()).unwrap_or_default().to_vec();
+                    names.push_back((name, reading.place(word)));
                     at = stop;
                     if text.get(at) == Some(&b'\r') {
                         at = at.saturating_add(1);
@@ -82,6 +99,31 @@ impl<L: Loader> Preprocessor<L> {
                     let span = reading.place(hash..from.max(hash.saturating_add(1)));
                     run.report(Code::E0406, "#includelist without #endlist", span);
                     return Resume::End;
+                }
+            }
+        }
+    }
+
+    /// Opens the next file of the innermost list read in place, when every file above the list's
+    /// own is read, as `QCC_Include` compiles it: it is `compilingfile` while it is read. One that
+    /// cannot be read is passed over, as the project graph reports it (PRJ-5.3).
+    pub(crate) fn next_listed(&mut self, run: &mut Run) {
+        while let Some(list) = run
+            .open_lists
+            .last_mut()
+            .filter(|list| list.depth == run.cursors.len())
+        {
+            let Some((name, at)) = list.names.pop_front() else {
+                run.unit = std::mem::take(&mut list.unit);
+                run.open_lists.pop();
+                return;
+            };
+            run.unit.clone_from(&list.unit);
+            if let Ok(found) = self.find_include(run, &name, at) {
+                let unit = found.0.clone();
+                if self.read_included(run, found, (at, FileStart::Compiled)) {
+                    run.unit = unit;
+                    return;
                 }
             }
         }
@@ -127,6 +169,22 @@ impl<L: Loader> Preprocessor<L> {
     /// the directive is in, as `ftepp_include_find` tries `ftepp->includename` before
     /// `ftepp->itemname` (PRJ-5.12).
     pub(super) fn fte_include(&mut self, run: &mut Run, name: &[u8], at: FileSpan) {
+        match self.find_include(run, name, at) {
+            Ok(found) => {
+                self.read_included(run, found, (at, FileStart::Included));
+            }
+            Err(message) => run.report(Code::E0111, message, at),
+        }
+    }
+
+    /// The first file that loads of those `name`, written at `at`, may name: its name, its path
+    /// and its bytes; or why there is none.
+    fn find_include(
+        &mut self,
+        run: &Run,
+        name: &[u8],
+        at: FileSpan,
+    ) -> Result<(Vec<u8>, PathBuf, Vec<u8>), String> {
         let mut names = include_candidates(name, &run.unit, &self.fte.include_dirs);
         if self.dialect == Dialect::Gmqcc
             && let Some(cursor) = run.cursors.iter().rev().find(|c| c.file == at.file)
@@ -154,16 +212,26 @@ impl<L: Loader> Preprocessor<L> {
                 }
             }
         }
-        let Some((full, path, text)) = found else {
+        found.ok_or_else(|| {
             let shown = lossy(names.first().map_or_default(Vec::as_slice));
             let reason = first_error.map_or_default(|e| e.to_string());
-            run.report(Code::E0111, format!("cannot include {shown}: {reason}"), at);
-            return;
-        };
+            format!("cannot include {shown}: {reason}")
+        })
+    }
+
+    /// Reads the file `full` at `path`, of the bytes `text`, next, brought in at `at` and starting
+    /// as `start` says. Returns whether it is read: a file marked by `#pragma once` is not, nor
+    /// one that is open.
+    fn read_included(
+        &mut self,
+        run: &mut Run,
+        (full, path, text): (Vec<u8>, PathBuf, Vec<u8>),
+        (at, start): (FileSpan, FileStart),
+    ) -> bool {
         // PRJ-5.9: `#pragma once` marks the file; PRJ-5.17: under GMQCC by the file a name
         // reaches, `"../teams.qh"` as Xonotic writes it among them.
         if self.fte.once.contains(&self.once_name(full.clone())) {
-            return;
+            return false;
         }
         // PRJ-5.18: under GMQCC a file already open is read again inside itself, as the C
         // preprocessor reads it, up to its nesting limit.
@@ -174,7 +242,7 @@ impl<L: Loader> Preprocessor<L> {
         if recursive {
             let message = format!("recursive #include of {}", path.display());
             run.report(Code::E0112, message, at);
-            return;
+            return false;
         }
         // FTEF-21.40: `QCC_LoadFile` keeps the file it reads for the zip after the progs.
         let cached = BuildFile {
@@ -182,9 +250,10 @@ impl<L: Loader> Preprocessor<L> {
             bytes: qcc_cached_text(text.clone()),
         };
         run.out.embedded.push((FileKind::Code, cached));
-        let included = self.add_source(run, path.clone(), text, FileStart::Included);
-        let cursor = self.cursor(included, path, full, TextStart::Included);
+        let included = self.add_source(run, path.clone(), text, start);
+        let cursor = self.cursor(included, path, full, start.text_start());
         run.cursors.push(cursor);
+        true
     }
 
     /// The bytes of the file `name` names, as `externs->ReadFile(filename, ...)` opens it from

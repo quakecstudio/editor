@@ -40,7 +40,7 @@ pub(crate) use state::{Bytes, FteState, Position, Resume};
 pub use word::com_parse;
 pub(crate) use word::{Fault, WORD_TOO_LONG, simple_get_token, too_long};
 
-pub use graph::{FileStart, FteEvent, FteFileReader, ModuleState};
+pub use graph::{FileStart, FteEvent, FteFileReader, Lists, ModuleState};
 pub(crate) use load::first_nul;
 #[cfg(test)]
 pub(crate) use load::qcc_load_file;
@@ -322,7 +322,7 @@ impl<L: Loader> Preprocessor<L> {
             }
             Directive::IncludeList { end } => {
                 end.report_junk(run, &reading, hash);
-                self.fte_include_list(run, bytes, hash, end.at)
+                self.fte_include_list(run, bytes, hash, (end.at, position))
             }
             Directive::Include { name, end } => {
                 self.fte_include_line(run, bytes, hash, (name, end), position)

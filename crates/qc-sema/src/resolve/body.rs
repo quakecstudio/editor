@@ -216,7 +216,7 @@ impl<'a> Resolver<'a> {
         // QC-12.5: resolve each name use against globals and this function's own locals.
         self.resolve_uses(file, Some(scope), &body.uses);
         if let Some(syntax) = &body.syntax {
-            let uses = std::mem::take(&mut self.use_defs);
+            let mut uses = std::mem::take(&mut self.use_defs);
             let mut env = BodyEnv {
                 resolver: self,
                 file,
@@ -224,7 +224,7 @@ impl<'a> Resolver<'a> {
                 reported,
                 in_class: class.is_some(),
                 inline_member: scope.inline_member,
-                uses: &uses,
+                uses: &mut uses,
                 flags: &body.flags,
                 lex: &body.lex_flags,
                 written: &body.written_types,

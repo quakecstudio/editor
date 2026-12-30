@@ -213,6 +213,8 @@ pub struct Scene {
     pub lightstyles: Vec<Vec<u8>>,
     /// How the light style strings animate.
     pub style_rates: StyleRates,
+    /// The colours of the styles that FTEQW's server has coloured, by their numbers.
+    pub style_colors: Vec<(usize, Vec3)>,
     /// Each client slot's colours, shirt high and trousers low, `cl.scores[i].colors`
     /// (CLIENT-1.6), which its player's skin is drawn in (REND-4.13).
     pub colors: Vec<i32>,
@@ -221,6 +223,20 @@ pub struct Scene {
     /// The models, sprites and beams of a game that FTEQW runs, which are drawn by their names
     /// (FTENET-10).
     pub drawn: Vec<DrawnEntity>,
+    /// Those that are where they are for as long as the map is, and so are a part of it.
+    pub still: Vec<DrawnEntity>,
+    /// How what is in the player's hand moves beside the view.
+    pub sway: Sway,
+}
+
+/// `r_refdef.weaponmatrix_bob`: how far what is in the player's hand is from its usual place.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sway {
+    /// To the left and up, as the view is turned, while the player walks.
+    pub left: f32,
+    pub up: f32,
+    /// Up in the map, for things that do not move as the player walks too.
+    pub lift: f32,
 }
 
 /// How a light style's string animates, by the game's `R_AnimateLight`.
@@ -232,6 +248,8 @@ pub enum StyleRates {
     /// Hexen II's (H2-4.18): a string starting `1`, `2` or `3` steps through the letters
     /// after it 10, 20 or 30 times a second, any other at 10.
     Hexen2,
+    /// FTEQW's (FTENET-8.4): as id's, and a string starting `=` is a brightness.
+    Fteqw,
 }
 
 /// How the drawn players wear their colours.

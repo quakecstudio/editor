@@ -12,7 +12,7 @@ use crate::symbol::FileId;
 use crate::tests::fixtures::expansion::{analysis_codes, expansion_module};
 
 // spec PRJ-5.3: a graph's files are compiled in order, except an include of another file, which
-// the preprocessor reads where it is included, and a source-form root, which is the prelude.
+// the preprocessor reads where it is included, and a source-form root, which is compiled first.
 // spec PRJ-5.2: an include of a list-form progs.src, which no file includes, is compiled there
 #[test]
 fn module_input_from_a_graph() {
@@ -37,12 +37,15 @@ fn module_input_from_a_graph() {
         ..FileGraph::default()
     };
     let input = ModuleInput::from_graph(&graph);
-    assert_eq!(input.prelude, [FileId::new(0)]);
-    assert_eq!(input.compiled, [FileId::new(1), FileId::new(3)]);
+    assert_eq!(input.root, Some(FileId::new(0)));
+    assert_eq!(
+        input.compiled,
+        [FileId::new(0), FileId::new(1), FileId::new(3)]
+    );
     graph.form = Some(Form::List);
     graph.files = vec![file("defs.qc", Via::Listed), file("world.qc", Via::Listed)];
     let input = ModuleInput::from_graph(&graph);
-    assert!(input.prelude.is_empty());
+    assert_eq!(input.root, None);
     assert_eq!(input.compiled, [FileId::new(0), FileId::new(1)]);
     graph.files = vec![
         file("defs.qc", Via::Listed),

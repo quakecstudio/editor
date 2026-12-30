@@ -17,7 +17,12 @@ use egui_wgpu::wgpu::{
 use std::sync::Arc;
 
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
+use qs_sim::client_program::Rect;
 use qs_units::Vec3;
+
+mod painted;
+
+use painted::{Making, Painted};
 
 use crate::alias::AliasVertex;
 use crate::hexen2::{ClassKey, GlowVertex, SkinBlend};
@@ -26,6 +31,7 @@ use crate::mesh::{
     Animation, Batch, Image, LightmapPatch, Liquid, LitWater, MapMesh, ModelIndex, Surface,
     TextureIndex, frame, mip_levels,
 };
+use crate::painter::{Layer, MapSeen, PaintFrame};
 use crate::particles::{ParticleFrame, ParticleVertex, particle_texture};
 use crate::skybox::Skybox;
 use crate::sprite::SpriteVertex;
@@ -169,6 +175,9 @@ pub struct MapRenderer {
     net_graph: Option<wgpu::Texture>,
     flat: Grown,
     flat_draws: Vec<FlatDraw>,
+    /// How many of them are on the view, under what the game's programs draw.
+    flat_on_view: usize,
+    painted: Painted,
     /// Each model's matrix, one every [`MODEL_STRIDE`] bytes, the world's first (REND-1.9).
     models: Buffer,
     model_group: BindGroup,
@@ -598,6 +607,8 @@ pub struct FlatFrame {
     pub vertices: Vec<FlatVertex>,
     /// The runs of `vertices`.
     pub draws: Vec<FlatDraw>,
+    /// How many of them, from the first, are on the view and under what the game's programs draw.
+    pub on_view: usize,
     /// The net graph's texels this frame, `glTexImage2D` of `ngraph_pixels` (QW-17.2), when
     /// it is drawn.
     pub net_graph: Option<Image>,
@@ -1169,6 +1180,14 @@ impl MapRenderer {
             net_graph,
             flat: Grown::new("qs-render 2D vertices", FLAT_VERTEX_BYTES),
             flat_draws: Vec::new(),
+            flat_on_view: 0,
+            painted: Painted::new(Making {
+                shader,
+                layout,
+                textures: texture_layout,
+                format,
+                depth,
+            }),
             models,
             model_group,
             model_count,
@@ -1267,6 +1286,7 @@ impl MapRenderer {
     pub(crate) fn set_flat(&mut self, device: &Device, queue: &Queue, flat: &FlatFrame) {
         self.flat.write(device, queue, &flat_bytes(&flat.vertices));
         self.flat_draws.clone_from(&flat.draws);
+        self.flat_on_view = flat.on_view;
         if let (Some(texture), Some(image)) = (&self.net_graph, &flat.net_graph) {
             image.write(queue, texture, [0, 0]);
         }
@@ -1331,36 +1351,67 @@ impl MapRenderer {
 
     /// Draws the frame into `pass` in `R_RenderView`'s order, each animated texture at its
     /// frame for `time` seconds (REND-2.1); `viewport` is the pass's viewport in pixels,
-    /// which the view model's depth range is set on, and `rect` the view rectangle the 3D
-    /// view is drawn in within it, the 2D layer over the whole of it (VIEW-6.6).
+    /// which the view model's depth range is set on, and `place` where in it the 3D view is
+    /// drawn, the 2D layer over the whole of it (VIEW-6.6).
     pub fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         time: f32,
         viewport: Option<[f32; 4]>,
-        rect: Option<ViewRect>,
+        place: ViewPlace,
     ) {
-        let world = viewport.map(|full| rect.map_or(full, |rect| rect.within(full)));
-        self.draw_view(pass, time, world, &self.first);
+        let world = viewport.map(|full| place.viewport(full));
+        let part = match place {
+            ViewPlace::Whole | ViewPlace::Vrect(_) => None,
+            ViewPlace::Part(part) => Some(part),
+        };
+        if let Some(full) = viewport {
+            pass.set_bind_group(0, &self.first.shared, &[]);
+            self.painted.draw(pass, full, (Layer::Behind, part));
+        }
+        self.draw_view(pass, time, (world, viewport, part), &self.first);
         // VIEW-6.8: the second view, on the rows the first left (VIEW-6.9).
         if self.views == Views::Two {
-            self.draw_view(pass, time, world, &self.second);
+            self.draw_view(pass, time, (world, viewport, part), &self.second);
         }
         // `GL_Set2D`: "`glViewport (glx, gly, glwidth, glheight);`".
-        if let Some([x, y, w, h]) = viewport {
+        if let Some(full) = viewport {
+            let [x, y, w, h] = full;
             pass.set_viewport(x, y, w, h, FULL_DEPTH.0, FULL_DEPTH.1);
+            if part.is_some() {
+                Painted::limit(pass, None, full);
+            }
         }
-        self.draw_flat(pass);
+        let (on_view, after) = self
+            .flat_draws
+            .split_at_checked(self.flat_on_view)
+            .unwrap_or((&self.flat_draws, &[]));
+        pass.set_bind_group(2, &self.model_group, &[0]);
+        self.draw_flat(pass, on_view);
+        if let Some(full) = viewport {
+            self.painted.draw(pass, full, (Layer::Screen, None));
+        }
+        self.draw_flat(pass, after);
     }
 
-    /// `R_RenderView`'s 3D part from `eye` in the `world` viewport.
+    /// `R_RenderView`'s 3D part from `eye` in the `world` viewport, and what the programs draw in
+    /// it, whose places are of the `whole` one, in `part` of that.
     fn draw_view(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         time: f32,
-        world: Option<[f32; 4]>,
+        (world, whole, part): (Option<[f32; 4]>, Option<[f32; 4]>, Option<Rect>),
         eye: &EyeBuffers,
     ) {
+        let painted = |pass: &mut wgpu::RenderPass<'_>, layer| {
+            let (Some(whole), Some([x, y, w, h])) = (whole, world) else {
+                return;
+            };
+            let [left, top, width, height] = whole;
+            pass.set_viewport(left, top, width, height, FULL_DEPTH.0, FULL_DEPTH.1);
+            self.painted.draw(pass, whole, (layer, part));
+            pass.set_viewport(x, y, w, h, FULL_DEPTH.0, FULL_DEPTH.1);
+        };
         if let Some([x, y, w, h]) = world {
             pass.set_viewport(x, y, w, h, FULL_DEPTH.0, FULL_DEPTH.1);
         }
@@ -1380,6 +1431,7 @@ impl MapRenderer {
             }
         };
         weapon(pass, EntityPass::Opaque);
+        painted(pass, Layer::Solid);
         // REND-9.1: the water after everything else, blended; H2-22.14: Hexen II's liquids
         // not blended in the same pass, at their full alpha.
         for liquid in [Liquid::Opaque, Liquid::Blended] {
@@ -1390,6 +1442,7 @@ impl MapRenderer {
         self.draw_alias(pass, (&self.alias, &self.alias_draws), EntityPass::Alpha);
         self.draw_sprites(pass, eye, EntityPass::Alpha);
         weapon(pass, EntityPass::Alpha);
+        painted(pass, Layer::Blended);
     }
 
     /// The batches of `kind` whose model `entity_pass` draws (REND-1.11, REND-14.1): a
@@ -1526,13 +1579,12 @@ impl MapRenderer {
         pass.draw(0..eye.particle_count, 0..1);
     }
 
-    fn draw_flat(&self, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw_flat(&self, pass: &mut wgpu::RenderPass<'_>, draws: &[FlatDraw]) {
         let Some(slice) = self.flat.slice() else {
             return;
         };
         pass.set_vertex_buffer(0, slice);
-        pass.set_bind_group(2, &self.model_group, &[0]);
-        for draw in &self.flat_draws {
+        for draw in draws {
             let pic = match draw.pic {
                 Some(index) => self.pics.get(index),
                 None => Some(&self.white),
@@ -1563,7 +1615,7 @@ impl MapRenderer {
         .map(|v| f32_of_i32(v.max(0)));
         let [_, _, width, height] = viewport;
         let viewport = (width > 0.0 && height > 0.0).then_some(viewport);
-        self.draw(pass, view.time, viewport, view.rect);
+        self.draw(pass, view.time, viewport, view.place);
     }
 }
 
@@ -1979,11 +2031,51 @@ pub struct View {
     pub contrast: f32,
     /// `r_litwater`: whether a liquid with a lightmap is drawn darkened by it (REND-2.7).
     pub water: LitWater,
-    /// The rectangle of the 2D layer the 3D view is drawn in (VIEW-6.4), `None` for the
-    /// whole viewport.
-    pub rect: Option<ViewRect>,
+    /// Where in the viewport the 3D view is drawn.
+    pub place: ViewPlace,
     /// The rows of the window it is drawn on (VIEW-6.9).
     pub rows: Rows,
+}
+
+/// Where in a viewport a 3D view is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ViewPlace {
+    #[default]
+    Whole,
+    /// In a rectangle of the 2D layer (VIEW-6.4), which becomes the viewport.
+    Vrect(ViewRect),
+    /// In these shares of the viewport. The view's matrix puts it there, and nothing is drawn
+    /// beside them (FTEMAT-11.3).
+    Part(Rect),
+}
+
+impl ViewPlace {
+    /// The viewport that the view is drawn with in `whole`.
+    fn viewport(self, whole: [f32; 4]) -> [f32; 4] {
+        match self {
+            Self::Whole | Self::Part(_) => whole,
+            Self::Vrect(rect) => rect.within(whole),
+        }
+    }
+
+    /// The part of the viewport that it is, in shares of it.
+    pub(crate) fn share(self) -> Rect {
+        match self {
+            Self::Whole => Rect {
+                corner: [0.0; 2],
+                size: [1.0; 2],
+            },
+            Self::Vrect(rect) => {
+                let [width, height] = rect.screen.map(f32_of_i32);
+                let [x, y, across, down] = rect.vrect.map(f32_of_i32);
+                Rect {
+                    corner: [x / width, y / height],
+                    size: [across / width, down / height],
+                }
+            }
+            Self::Part(rect) => rect,
+        }
+    }
 }
 
 /// `r_refdef.vrect` on its 2D layer, which `R_SetupGL` turns into the 3D view's viewport
@@ -2082,7 +2174,7 @@ impl View {
             gamma: 1.0,
             contrast: 1.0,
             water: LitWater::Lit,
-            rect: None,
+            place: ViewPlace::Whole,
             rows: Rows::All,
         }
     }
@@ -2120,6 +2212,8 @@ pub struct MapCallback {
     pub player_skins: Vec<PlayerSkin>,
     /// The second of `lcd_x`'s two views (VIEW-6.8), none for one view.
     pub second: Option<SecondView>,
+    /// What the game's programs draw over the view (FTEMAT-10).
+    pub painted: Arc<PaintFrame>,
 }
 
 /// The second of two views (VIEW-6.8, VIEW-6.9): what it is drawn with, and the sprites and
@@ -2132,6 +2226,27 @@ pub struct SecondView {
     pub sprites: SpriteFrame,
     /// The particles (PART-3.2).
     pub particles: Vec<ParticleVertex>,
+}
+
+impl MapCallback {
+    /// Has `painted` drawn with the map, which is seen as that says.
+    pub fn show(&mut self, painted: Arc<PaintFrame>) {
+        match &painted.seen {
+            MapSeen::ByClient => {}
+            MapSeen::Nothing => {
+                self.placements.fill(None);
+                self.models = ModelFrame::default();
+                self.weapon = ModelFrame::default();
+                self.sprites = SpriteFrame::default();
+                self.particles.vertices.clear();
+                self.second = None;
+                self.flat.draws.drain(..self.flat.on_view);
+                self.flat.on_view = 0;
+            }
+            MapSeen::From(view) => view.show(&mut self.view),
+        }
+        self.painted = painted;
+    }
 }
 
 impl CallbackTrait for MapCallback {
@@ -2185,6 +2300,7 @@ impl MapCallback {
             None => Views::One,
         };
         renderer.set_flat(device, queue, &self.flat);
+        renderer.painted.set(device, queue, &self.painted);
         if !self.placements.is_empty() {
             renderer.set_placements(queue, &self.placements);
         }
@@ -2307,6 +2423,8 @@ mod tests {
         reason = "test code: a failed unwrap or index is a failed test; the image's pixels are small, exact numbers"
     )]
 
+    use std::sync::Arc;
+
     use qs_units::Vec3;
 
     use egui_wgpu::wgpu;
@@ -2404,6 +2522,7 @@ mod tests {
             lightmap: Vec::new(),
             player_skins: Vec::new(),
             second: None,
+            painted: Arc::default(),
         }
     }
 
@@ -3383,6 +3502,7 @@ mod tests {
                     count: 6,
                 },
             ],
+            on_view: 0,
             net_graph: None,
         };
         let out = render(&state, renderer, &callback, BLACK);
@@ -3433,6 +3553,7 @@ mod tests {
                 first: 0,
                 count: 6,
             }],
+            on_view: 0,
             net_graph,
         };
         for (net_graph, expected) in [
@@ -3548,6 +3669,7 @@ mod tests {
             lightmap,
             player_skins: Vec::new(),
             second: None,
+            painted: Arc::default(),
         };
         let mut encoder = state.device.create_command_encoder(&Default::default());
         let screen = egui_wgpu::ScreenDescriptor {

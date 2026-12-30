@@ -4,20 +4,27 @@
 //! with. The window and the run with no window each hold one, and play it by the same methods:
 //! the player's move, the console's commands, the settings, and what the server sent.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use qc_edict::EdictNumber;
+use qc_vm::convert::double_to_float;
 use qs_bsp::Submodel;
 use qs_client::{
-    Client, DemoFrameError, Event, FteqwSettings, GameState, KeyDest, ModelIndex, QuakeWorld,
-    Scores, SoundEntity,
+    Client, DemoFrameError, Event, FteqwSettings, GameState, Hud, KeyDest, ModelIndex, QuakeWorld,
+    Scene, Scores, SoundEntity,
 };
-use qs_render::{Camera, MapMesh, Play, SurfaceSettings};
+use qs_render::{Camera, MapCallback, MapMesh, ModelFrame, Play, SurfaceSettings, View, map_scene};
 use qs_sim::ClientCommand;
+use qs_sim::client_program::{Drawing, DrawnAs, Playback};
 use qs_sim::fteqw_network::SolidSize;
 use qs_sim::input::{Input, MoveSettings};
 use qs_units::{Bounds, Vec3};
 
 use crate::args::Args;
 use crate::audio::{Audio, Hearing};
+use crate::client_program::ProgramDrawing;
+use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos, Started};
 use crate::game::{Game, PendingSwap};
 use crate::load::{ClientLink, GameFiles, WorldMesh};
@@ -62,6 +69,17 @@ pub(crate) struct PlayedLevel {
     pub(crate) remote_shot: RemoteShot,
 }
 
+/// From where a frame is seen.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FrameEye {
+    /// From where the player sees, or where the client's program looks from.
+    Players,
+    /// From where the scene says, though that is not the player's view.
+    Turned,
+    /// From the free camera, this long after the start.
+    Free(Duration),
+}
+
 impl PlayedLevel {
     /// QW-22.4: a level that kept the clients is played by the host's client, `client`, which
     /// goes on sending the new map's `checksum2`; the client made for the level takes its
@@ -81,6 +99,120 @@ impl PlayedLevel {
             {
                 self.client.set_map_check(check);
             }
+        }
+    }
+
+    /// Lends the client's program what it runs on, until [`Self::settle_program`].
+    fn lend_program(&mut self) {
+        let playback = if self.demos.playing() {
+            Playback::Demo
+        } else {
+            Playback::Live
+        };
+        if let Some(program) = &mut self.files.program {
+            program.begin(self.game.world(), &self.client, playback);
+        }
+    }
+
+    /// Does what the client's program asked for since [`Self::lend_program`].
+    fn settle_program(&mut self) {
+        if let Some(program) = &mut self.files.program {
+            program.end(&mut self.game);
+        }
+    }
+
+    /// Has the client's program draw a frame, on a screen of `pixels`, while the keys go to `dest`.
+    /// `None` without a program. The client's own scene comes before it.
+    pub(crate) fn draw_program(
+        &mut self,
+        pixels: [u32; 2],
+        dest: KeyDest,
+    ) -> Option<ProgramDrawing> {
+        let pixels = pixels.map(|size| double_to_float(f64::from(size)));
+        self.lend_program();
+        let drawing = self
+            .files
+            .program
+            .as_mut()
+            .and_then(|program| program.draw(&mut self.client, pixels, dest));
+        self.settle_program();
+        drawing
+    }
+
+    /// The frame of `scene` that `asked` asks for, with what `drawing` says that the client's
+    /// program draws.
+    pub(crate) fn frame(
+        &mut self,
+        mut scene: Scene,
+        mut hud: Hud,
+        drawing: Option<&ProgramDrawing>,
+        (aspect, eye): (f32, FrameEye),
+    ) -> MapCallback {
+        if let Some(drawing) = drawing {
+            drawing.take_from(&mut hud);
+        }
+        // The program's scenes are of the player's view: a camera that is elsewhere sees none.
+        let drawings = match (&eye, drawing) {
+            (FrameEye::Players, Some(drawing)) => &*drawing.asked.drawings,
+            (FrameEye::Turned | FrameEye::Free(..), _) | (FrameEye::Players, None) => &[],
+        };
+        let programs = drawings.iter().filter_map(|drawing| match drawing {
+            Drawing::Scene(scene) => Some(&**scene),
+            Drawing::Polygons(_)
+            | Drawing::Text(_)
+            | Drawing::Clip(_)
+            | Drawing::Image(..)
+            | Drawing::Texture(_)
+            | Drawing::Remap(..) => None,
+        });
+        let programs: Vec<_> = programs.collect();
+        let parts = programs.iter();
+        let parts: Vec<_> = parts
+            .map(|program| self.client.parts_of(&scene, program))
+            .collect();
+        let shown = map_scene(drawings);
+        let shown = shown.and_then(|shown| {
+            let mut scenes = programs.iter().zip(&parts);
+            scenes.find(|(program, _)| core::ptr::eq(**program, shown))
+        });
+        if let Some((program, parts)) = shown {
+            self.client
+                .show_program_scene(&mut scene, program, parts.clone());
+            let contents = contents_at(self.bsp.bsp(), scene.view.origin);
+            self.client.tint(&mut scene, contents);
+        }
+        let mut callback = self
+            .play
+            .frame(&scene, &hud, self.bsp.bsp(), &mut self.mesh, aspect);
+        if let FrameEye::Free(time) = eye {
+            let mut view = View::new(
+                self.camera.clip_from_world(aspect),
+                self.camera.origin,
+                time.as_secs_f32(),
+            );
+            view.fog = callback.view.fog;
+            view.screen = callback.view.screen;
+            callback.view = view;
+            callback.weapon = ModelFrame::default();
+            scene.view.angles = [self.camera.pitch.get(), self.camera.yaw.get(), 0.0];
+            scene
+                .drawn
+                .retain(|drawn| !drawn.drawn_as.has(DrawnAs::WEAPON));
+        }
+        if let Some(program) = &self.files.program {
+            let drawing = drawing.filter(|_| matches!(eye, FrameEye::Players));
+            let painted = program.paint(drawing, (&callback, &scene), &parts);
+            callback.show(Arc::new(painted));
+        }
+        callback
+    }
+
+    /// Ends the program of `old`, the level that this one follows (CSM-33.6).
+    pub(crate) fn end_program_of(&mut self, old: &mut Self) {
+        if let Some(program) = &mut old.files.program {
+            program.begin(self.game.world(), &old.client, Playback::Live);
+            program.shut_down();
+            program.end(&mut self.game);
         }
     }
 
@@ -106,6 +238,17 @@ impl PlayedLevel {
         }
         if drift.start {
             self.client.start_pitch_drift();
+        }
+        // QuakeWorld's client asks its program of each command as it sends it.
+        match self.client.game_state() {
+            GameState::QuakeWorld(_) => {}
+            GameState::Quake | GameState::Hexen2(_) => {
+                self.lend_program();
+                if let Some(program) = &mut self.files.program {
+                    program.change_input(&self.client, seconds, &mut cmd);
+                }
+                self.settle_program();
+            }
         }
         self.client.set_move(cmd);
         Loopback::FIRST.send(self.game.world_mut(), cmd);
@@ -343,6 +486,7 @@ impl PlayedLevel {
         client_seconds: f64,
         realtime: f64,
     ) -> Option<Vec<Event>> {
+        self.lend_program();
         let read = match self.client.game_state() {
             // QW-26: a demo being recorded by the client, or one played in its server's place.
             GameState::QuakeWorld(_) => self
@@ -366,6 +510,10 @@ impl PlayedLevel {
                 )
             }
         };
+        if let (Some(program), Ok(events)) = (&mut self.files.program, &read) {
+            program.learn(events);
+        }
+        self.settle_program();
         match read {
             Ok(events) => {
                 Loopback::FIRST.answer(self.game.world_mut(), &events);

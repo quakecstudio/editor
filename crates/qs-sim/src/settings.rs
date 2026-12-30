@@ -585,6 +585,12 @@ impl World {
         &self.server.builtins.engine().cvars
     }
 
+    /// The same, for a client's program to change: it shares them with the server.
+    #[must_use]
+    pub const fn settings_mut(&mut self) -> &mut Cvars {
+        &mut self.server.builtins.engine_mut().cvars
+    }
+
     /// A setting's value, `Cvar_VariableValue`: `None` for a name no one registered.
     #[must_use]
     pub fn setting(&self, name: &str) -> Option<f32> {

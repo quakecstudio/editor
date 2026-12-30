@@ -9,6 +9,7 @@ mod args;
 mod audio;
 mod bench;
 mod bridge;
+mod client_program;
 mod clock;
 mod contents;
 mod demos;

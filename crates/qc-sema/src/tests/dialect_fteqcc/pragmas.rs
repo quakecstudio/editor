@@ -40,7 +40,7 @@ fn noref_allows_reinitialisation() {
         );
     }
     let input = ModuleInput {
-        prelude: Vec::new(),
+        root: None,
         compiled: vec![FileId::new(0), FileId::new(1)],
         ..ModuleInput::default()
     };

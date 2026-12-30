@@ -6,6 +6,7 @@ use qc_diag::Code;
 
 use crate::tests::fixtures::classes::class_messages;
 use crate::tests::fixtures::definitions::fte_messages;
+use crate::tests::fixtures::dialect_full::{defs_named, targets};
 use crate::tests::fixtures::dialect_resolution::all_codes;
 use crate::tests::{d, diags, fte_index_of, one};
 
@@ -243,6 +244,31 @@ fn class_members_by_the_bases_class() {
                   void W::Draw(void) { W w = this; w = w.m_next; \
                   if (w && w.Visible() && w.m_next.Visible()) { } };\n";
     assert_eq!(diags(source), []);
+}
+
+// spec FTEF-24.20: a member selected from an object's field, an array's element or a value in
+// parentheses is its own class's, not the first class's that has the name
+#[test]
+fn a_member_is_of_the_class_of_the_value_before_it() {
+    let source = "entity self;\nclass A { float Count; nonvirtual void() Go; };\n\
+                  class B { float Count; nonvirtual void() Go; };\n\
+                  class C { B m_b; };\nvoid A::Go() {}\nvoid B::Go() {}\n\
+                  float out;\nvoid(C c) f = { local B many[2]; c.m_b.Go(); (c.m_b).Go(); \
+                  many[1].Go(); out = c.m_b.Count; };\n";
+    let index = fte_index_of(source);
+    let of_b = |name: &str| {
+        let class = defs_named(&index, "B")[0];
+        *defs_named(&index, name)
+            .iter()
+            .find(|def| index.defs[def.index()].member_of == Some(class))
+            .unwrap()
+    };
+    let used = |name: &str, times: usize| {
+        let all = targets(&index, source, name);
+        all[all.len() - times..].to_vec()
+    };
+    assert_eq!(used("Go", 3), [of_b("Go"); 3]);
+    assert_eq!(used("Count", 1), [of_b("Count")]);
 }
 
 // spec FTEF-24.8: an array's `length` is the array's, an int, whatever its elements are

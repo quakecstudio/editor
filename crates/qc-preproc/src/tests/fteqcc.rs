@@ -8,7 +8,9 @@ use std::path::Path;
 
 use super::{codes, fte_project, one, one_fte, tokens};
 use crate::fte_directive::join_paths;
-use crate::{Code, CompilerFlags, Dialect, MemoryLoader, PragmaDefault, Preprocessor};
+use crate::{
+    Code, CompilerFlags, Dialect, FileStart, Lists, MemoryLoader, PragmaDefault, Preprocessor,
+};
 use qc_lexer::TokenKind;
 
 /// The tokens of `text` preprocessed under the FTEQCC dialect, and its diagnostic codes.
@@ -972,7 +974,11 @@ fn names_are_opened_in_the_working_directory() {
         .with_dialect(qc_lexer::Dialect::Fteqcc)
         .with_working_dir(Path::new("/w"));
     let out = pp
-        .preprocess_file_named(Path::new("/w/src/a.qc"), b"src/a.qc")
+        .preprocess_unit(
+            Path::new("/w/src/a.qc"),
+            Some(b"src/a.qc"),
+            (FileStart::Compiled, Lists::Apart),
+        )
         .unwrap();
     let kinds: Vec<TokenKind> = out.tokens.iter().map(|t| t.kind.clone()).collect();
     assert_eq!(
@@ -985,7 +991,11 @@ fn names_are_opened_in_the_working_directory() {
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     assert!(pp.preprocess_file(Path::new("src/a.qc")).is_err());
     let out = pp
-        .preprocess_source_named(Path::new("/w/src/x/b.qh"), b"progs.src")
+        .preprocess_unit(
+            Path::new("/w/src/x/b.qh"),
+            Some(b"progs.src"),
+            (FileStart::Source, Lists::Apart),
+        )
         .unwrap();
     assert_eq!(out.tokens[0].kind, TokenKind::String(b"progs.src".to_vec()));
     let out = pp.preprocess_file(Path::new("/w/src/x/b.qh")).unwrap();

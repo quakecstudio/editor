@@ -18,10 +18,16 @@ impl<L: Loader> Builder<'_, L> {
             return;
         };
         match event {
+            FteEvent::Code => {
+                if let Some(unit) = self.unit().filter(|unit| self.listing.contains(unit)) {
+                    self.graph.in_place.insert(unit);
+                }
+            }
             FteEvent::Include { name, line } => {
                 self.bring_in(&lossy(Some(&name)), line, Via::Include)
             }
             FteEvent::ListEntry { name, line } => {
+                self.listing.extend(self.unit());
                 self.bring_in(&lossy(Some(&name)), line, Via::IncludeList);
             }
             FteEvent::Output { name, .. } => {

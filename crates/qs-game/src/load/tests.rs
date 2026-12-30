@@ -448,6 +448,7 @@ fn two_directories(files: Vec<(String, Vec<u8>, usize)>) -> GameFiles {
         }),
         path_ids: vec![PathId::FIRST.next(), PathId::FIRST],
         rules: MdlRules::Quake,
+        program: None,
         format: BspFormat::Quake,
         liquids: qs_render::Liquids::Quake,
         opcodes: OpcodeSet::Game,

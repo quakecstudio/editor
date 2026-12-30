@@ -3,6 +3,8 @@
 
 //! What the host sets the client to, which a new level keeps.
 
+use qs_sim::client_program::Scores as ProgramScores;
+
 use crate::client::Client;
 use crate::client::hud::Scores;
 use crate::entity::LerpSettings;
@@ -97,6 +99,17 @@ impl Client {
     /// `Sbar_DontShowTeamScores` (QW-16.8).
     pub const fn set_showteamscores(&mut self, scores: Scores) {
         self.screen.showteamscores = scores;
+    }
+
+    /// The scoreboards that the player asks for, as a client's program is told of them.
+    #[must_use]
+    pub const fn shown_scores(&self) -> ProgramScores {
+        match (self.screen.showscores, self.screen.showteamscores) {
+            (Scores::Hidden, Scores::Hidden) => ProgramScores::Hidden,
+            (Scores::Shown, Scores::Hidden) => ProgramScores::Players,
+            (Scores::Hidden, Scores::Shown) => ProgramScores::Teams,
+            (Scores::Shown, Scores::Shown) => ProgramScores::Both,
+        }
     }
 
     /// The server's `teamplay` setting, which id's status bar reads from the server's

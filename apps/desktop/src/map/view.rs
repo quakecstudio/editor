@@ -75,6 +75,7 @@ impl MapView {
                 lightmap: Vec::new(),
                 player_skins: Vec::new(),
                 second: None,
+                painted: std::sync::Arc::default(),
             },
         ));
     }

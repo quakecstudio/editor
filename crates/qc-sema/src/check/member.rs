@@ -332,9 +332,10 @@ impl Checker<'_> {
                 // A class's member is a field of its type (`QCC_PR_ParseEntClass`), looked up
                 // as `CLASS::NAME` in the base's class and its parents first (FTEF-24.6).
                 if let Some(member) = self.env.class_member(&base.ty, &name, at)
-                    && let Some(def) = self.env.definition(member)
+                    && let Some(ty) = self.env.definition(member).map(|def| def.ty.clone())
                 {
-                    return Ok(Value::field_of(base, name, def.ty.clone(), Some(member)));
+                    self.env.refer_to_member(token.span(), member);
+                    return Ok(Value::field_of(base, name, ty, Some(member)));
                 }
                 if let Some(accessor) = self.accessor_member(base, &name, token.span())? {
                     return Ok(accessor);

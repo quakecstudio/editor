@@ -156,7 +156,7 @@ fn clip_from_axes(o: Vec3, [f, r, u]: [Vec3; 3], fov_x: f32, aspect: f32) -> [[f
 }
 
 /// `a * b` of two column-major matrices.
-fn multiply(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
+pub(crate) fn multiply(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
     let mut out = [[0.0_f32; 4]; 4];
     for (column, b_column) in out.iter_mut().zip(b) {
         for (row, value) in column.iter_mut().enumerate() {

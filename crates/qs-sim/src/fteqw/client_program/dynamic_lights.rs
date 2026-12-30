@@ -80,6 +80,14 @@ pub struct DynamicLight {
     pub nearest: f32,
 }
 
+impl DynamicLight {
+    /// Whether it lights the map as the game is played, not only what is lit ahead of time.
+    #[must_use]
+    pub const fn lights_the_map(&self) -> bool {
+        self.radius > 0.0 && self.flags & (NORMAL | ON_MAP) != 0
+    }
+}
+
 /// `lightfield_e`: what a program may set or ask of a light.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LightField {

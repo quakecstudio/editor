@@ -11,7 +11,7 @@ use qc_lexer::{Dialect, Span};
 use super::{codes, tokens};
 use crate::fte_directive::{qcc_load_file, qcc_load_in_place, skip_script_line};
 use crate::{
-    Code, FileOutput, FileStart, FteFileReader, MemoryLoader, ModuleState, Preprocessor,
+    Code, FileOutput, FileStart, FteFileReader, Lists, MemoryLoader, ModuleState, Preprocessor,
     TextOrigin, fte_directive_end, qcc_load_as,
 };
 
@@ -470,18 +470,16 @@ fn a_script_line_is_passed_over_in_place() {
 }
 
 /// The tokens and codes of the module's source `progs.src` of `bytes`, beside `b.qh`, read with
-/// [`Preprocessor::preprocess_source`] (`source`) or as a listed file.
+/// [`Preprocessor::preprocess_unit`], starting as `start` says.
 fn fte_root(bytes: &[u8], start: FileStart) -> (String, Vec<Code>) {
     let mut loader = MemoryLoader::new();
     loader.insert("progs.src", bytes.to_vec());
     loader.insert("b.qh", b"float b;\n".to_vec());
     let mut pp = Preprocessor::new(loader).with_dialect(Dialect::Fteqcc);
     let path = Path::new("progs.src");
-    let out = match start {
-        FileStart::Source => pp.preprocess_source(path),
-        FileStart::Compiled | FileStart::Included => pp.preprocess_file(path),
-    };
-    let out = out.unwrap();
+    let out = pp
+        .preprocess_unit(path, None, (start, Lists::Apart))
+        .unwrap();
     (tokens(&out), codes(&out))
 }
 
@@ -521,7 +519,13 @@ fn the_preprocessor_passes_over_a_source_script_line() {
     let mut loader = MemoryLoader::new();
     loader.insert("progs.src", b"#!x /*\nfloat a;\n// */\n".to_vec());
     let mut pp = Preprocessor::new(loader);
-    let vanilla = pp.preprocess_source(Path::new("progs.src")).unwrap();
+    let vanilla = pp
+        .preprocess_unit(
+            Path::new("progs.src"),
+            None,
+            (FileStart::Source, Lists::Apart),
+        )
+        .unwrap();
     assert_eq!(tokens(&vanilla), "# ! x");
 }
 

@@ -556,3 +556,61 @@ fn blend_fragment(input: FlatOut) -> @location(0) vec4<f32> {
     let texel = textureSample(surface, surface_sampler, input.texture) * input.colour;
     return vec4<f32>(corrected(texel.rgb), texel.a);
 }
+
+// FTEMAT-10.6: what a game's programs draw: corners already in clip space, each with its place on
+// the image and its colour.
+struct PaintedIn {
+    @location(0) clip: vec4<f32>,
+    @location(1) texture: vec2<f32>,
+    @location(2) colour: vec4<f32>,
+};
+
+@vertex
+fn painted_vertex(input: PaintedIn) -> FlatOut {
+    var out: FlatOut;
+    out.clip = input.clip;
+    out.texture = input.texture;
+    out.colour = input.colour;
+    return out;
+}
+
+// FTEMAT-10.3: `glAlphaFunc` with 0 and with 0.5, as `BE_SendPassBlendDepthMask` calls it.
+const CLEAR: f32 = 0.0;
+const HALF_SOLID: f32 = 0.5;
+
+fn painted(input: FlatOut) -> vec4<f32> {
+    let texel = textureSample(surface, surface_sampler, input.texture) * input.colour;
+    return vec4<f32>(corrected(texel.rgb), texel.a);
+}
+
+@fragment
+fn painted_fragment(input: FlatOut) -> @location(0) vec4<f32> {
+    return painted(input);
+}
+
+@fragment
+fn painted_above_0_fragment(input: FlatOut) -> @location(0) vec4<f32> {
+    let texel = painted(input);
+    if texel.a <= CLEAR {
+        discard;
+    }
+    return texel;
+}
+
+@fragment
+fn painted_below_128_fragment(input: FlatOut) -> @location(0) vec4<f32> {
+    let texel = painted(input);
+    if texel.a >= HALF_SOLID {
+        discard;
+    }
+    return texel;
+}
+
+@fragment
+fn painted_from_128_fragment(input: FlatOut) -> @location(0) vec4<f32> {
+    let texel = painted(input);
+    if texel.a < HALF_SOLID {
+        discard;
+    }
+    return texel;
+}

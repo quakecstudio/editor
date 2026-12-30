@@ -504,9 +504,8 @@ impl Db {
 
     /// The module `input` analysed once, with its first file declaring the intrinsics or not.
     fn analyze(&mut self, input: &ModuleInput, intrinsics: Intrinsics) -> ModuleAnalysis {
-        // FTEF-19.27: the prelude's files are the source form's `progs.src`, parsed as a
-        // module's source; a file that is one no longer, or newly, is parsed again.
-        let sources: HashSet<FileId> = input.prelude.iter().copied().collect();
+        // FTEF-19.27: the source form's `progs.src` is parsed as a module's source; a file that is one no longer, or newly, is parsed again.
+        let sources: HashSet<FileId> = input.root.into_iter().collect();
         if sources != self.module_sources {
             for file in sources.symmetric_difference(&self.module_sources) {
                 self.parses.remove(file);

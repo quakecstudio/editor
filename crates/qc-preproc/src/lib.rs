@@ -65,8 +65,9 @@ pub use frame_rate::FrameRate;
 pub use fte_cmdline::{CommandLineMessage, FTEQCC_HELP, HELP_OPTIONS};
 pub use fte_comment::qcc_lex_comment;
 pub use fte_directive::{
-    FileStart, FteEvent, FteFileReader, ModuleState, com_parse, include_dir_name, join_paths,
-    pragma_include_dir, qcc_cached_text, qcc_load_as, qcc_load_in_place, skip_script_line,
+    FileStart, FteEvent, FteFileReader, Lists, ModuleState, com_parse, include_dir_name,
+    join_paths, pragma_include_dir, qcc_cached_text, qcc_load_as, qcc_load_in_place,
+    skip_script_line,
 };
 pub use fte_keywords::{Enabled, Keyword, KeywordEdit, Keywords};
 pub use fte_line::{fte_directive_end, relex_from};
@@ -441,38 +442,24 @@ impl<L: Loader> Preprocessor<L> {
     /// so a caller gives it as `progs.src` wrote it.
     pub fn preprocess_file(&mut self, path: &Path) -> io::Result<FileOutput> {
         let name = path.as_os_str().as_encoded_bytes().to_vec();
-        self.preprocess(path, name, FileStart::Compiled)
+        self.preprocess(path, name, (FileStart::Compiled, Lists::Apart))
     }
 
     /// [`Self::preprocess_file`] of the file at `path` named `name`, the name FTEQCC gives it,
-    /// which `__FILE__` writes and an `#include` is joined to (FTEF-14.74, FTEF-14.75).
+    /// which `__FILE__` writes and an `#include` is joined to (FTEF-14.74, FTEF-14.75), or
+    /// `path` with no name. It starts as `start` says, and the files of its `#includelist`s are
+    /// read where `lists` says.
     ///
     /// # Errors
     ///
     /// The loader's error when the file itself cannot be read, as [`Self::preprocess_file`].
-    pub fn preprocess_file_named(&mut self, path: &Path, name: &[u8]) -> io::Result<FileOutput> {
-        self.preprocess(path, name.to_vec(), FileStart::Compiled)
-    }
-
-    /// Preprocesses a module's source in source form, the `progs.src` that is itself QuakeC
-    /// (PRJ-4.4), as [`Self::preprocess_file`] does, but in an FTEQCC dialect with a first line
-    /// that starts with `#!` passed over, as FTEQCC's `QCC_main` passes over it (PRJ-4.10).
-    ///
-    /// # Errors
-    ///
-    /// The loader's error when the file itself cannot be read, as [`Self::preprocess_file`].
-    pub fn preprocess_source(&mut self, path: &Path) -> io::Result<FileOutput> {
-        let name = path.as_os_str().as_encoded_bytes().to_vec();
-        self.preprocess(path, name, FileStart::Source)
-    }
-
-    /// [`Self::preprocess_source`] of the source at `path` named `name`, as
-    /// [`Self::preprocess_file_named`] names a file.
-    ///
-    /// # Errors
-    ///
-    /// The loader's error when the file itself cannot be read, as [`Self::preprocess_file`].
-    pub fn preprocess_source_named(&mut self, path: &Path, name: &[u8]) -> io::Result<FileOutput> {
-        self.preprocess(path, name.to_vec(), FileStart::Source)
+    pub fn preprocess_unit(
+        &mut self,
+        path: &Path,
+        name: Option<&[u8]>,
+        (start, lists): (FileStart, Lists),
+    ) -> io::Result<FileOutput> {
+        let name = name.unwrap_or_else(|| path.as_os_str().as_encoded_bytes());
+        self.preprocess(path, name.to_vec(), (start, lists))
     }
 }

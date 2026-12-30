@@ -53,7 +53,7 @@ pub(in crate::tests) fn fte_binding(
     );
     let errors = db
         .analyze_module(&ModuleInput {
-            prelude: Vec::new(),
+            root: None,
             compiled: vec![FileId::new(0)],
             ..ModuleInput::default()
         })

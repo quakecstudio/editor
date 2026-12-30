@@ -38,7 +38,7 @@ pub use client::{
     CLIENT_MAX_STATS, CLIENT_MAX_TEMP_ENTITIES, CLIENT_MAX_VISEDICTS, CLIENT_ROTATE_SPEED,
     CLIENT_SIGNONS, CLIENT_TELEPORT_DISTANCE, CLIENT_TENT_SOUNDS, Chunks, Client, ClientEffect,
     ClientLimits, DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame,
-    DemoFrameError, DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack,
+    DemoFrameError, DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack, DrawnParts,
     DynamicLightSettings, EffectEntity, EffectEntityId, EffectRun, Event, ExtraLights, FlashWay,
     FteqwSettings, GameState, GameStateError, GameStateMut, H2_MAX_MODELS, H2_MAX_SOUNDS,
     H2_MAX_STATIC_ENTITIES, HEARD_KEPT, HeardLine, HeardSound, Hexen2, Hexen2Entity, Hud,
@@ -94,7 +94,7 @@ pub use qs_sim::protocol::{EntAlpha, EntScale};
 pub use scene::{
     ClassSkin, DrawLooks, DynamicLight, EntitySlot, LightKind, ParticleShade, ParticleSprite,
     ParticleTexture, PlayerTexture, PoseBlend, Scene, SceneEntity, SceneParticle, SkinSource,
-    StyleRates, TextureUpload, WHITE_LIGHT, Wearing,
+    StyleRates, Sway, TextureUpload, WHITE_LIGHT, Wearing,
 };
 pub use screen::{Row, ScreenPic, ScreenSettings};
 pub use view::{

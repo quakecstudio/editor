@@ -260,12 +260,8 @@ impl Client {
                     self.level.viewentity = usize::try_from(r.short()).unwrap_or(0);
                 }
                 SVC_LIGHTSTYLE => {
-                    let i = r.byte();
-                    let slot = usize::try_from(i)
-                        .ok()
-                        .and_then(|i| self.level.lightstyles.get_mut(i))
-                        .ok_or(ParseError::LightStyle(i))?;
-                    *slot = r.string();
+                    let style = r.byte();
+                    self.hear_light_style(style, r.string())?;
                 }
                 SVC_SOUND => {
                     let sound = self.parse_sound(&mut r)?;

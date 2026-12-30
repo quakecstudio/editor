@@ -38,6 +38,10 @@ impl Client {
         if watching || unseen || self.body() != Body::Alive {
             refdef.weapon.model = ModelIndex::NONE;
         }
+        let (held, sway) = self.link_weapon(&refdef);
+        if self.fteqw.is_some() {
+            refdef.weapon.model = ModelIndex::NONE;
+        }
         // H2-21.4: `r_origin`, which the next frame's snow reads.
         self.state.set_view_origin(refdef.origin);
         let weapon_poses = if refdef.weapon.model == ModelIndex::NONE {
@@ -53,6 +57,11 @@ impl Client {
             self.alias_poses_for_weapon()
         };
 
+        let blend = self.blend();
+        let fteqw = self.fteqw.as_deref();
+        let still_parts = fteqw
+            .into_iter()
+            .flat_map(|fteqw| fteqw.still_parts.iter().copied());
         let statics = self
             .statics
             .iter()
@@ -71,8 +80,11 @@ impl Client {
                 scale: e.scale,
                 looks: self.state.static_looks(j),
             })
+            .chain(still_parts)
             .collect();
-        let blend = self.blend();
+        let drawn = fteqw
+            .into_iter()
+            .flat_map(|fteqw| fteqw.drawn.iter().cloned());
         Scene {
             time: self.clock.time,
             maxclients: self.level.maxclients,
@@ -106,10 +118,13 @@ impl Client {
             particles: self.scene_particles(),
             particle_texture: self.state.particle_texture(),
             lightstyles: self.level.lightstyles.clone(),
-            style_rates: self.state.style_rates(),
+            style_rates: self.style_rates(),
+            style_colors: self.style_colors(),
             colors: self.level.scores.iter().map(|score| score.colors).collect(),
             wearing: self.state.wearing(),
-            drawn: self.drawn_fteqw(),
+            drawn: drawn.chain(held).collect(),
+            still: fteqw.map_or_else(Vec::new, |fteqw| fteqw.still.clone()),
+            sway,
         }
     }
 

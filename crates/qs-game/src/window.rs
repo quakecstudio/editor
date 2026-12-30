@@ -21,7 +21,7 @@ use qs_client::{
     ConsoleHold, ConsoleKey, ConsoleSpeed, Event, Grabbed, KeyDest, Menu, MenuEvent, MenuFrame,
     MenuGame, MenuKey, MenuSettings, Random as _, Typed,
 };
-use qs_render::{Degrees, GameCallback, GameRenderer, MapCallback, MapRenderer, Offscreen, View};
+use qs_render::{Degrees, GameCallback, GameRenderer, MapCallback, MapRenderer, Offscreen};
 use qs_sim::ClientCommand;
 use qs_sim::input::{Button, Input};
 use qs_sim::keys::{Bindings, K_ESCAPE, key_name};
@@ -40,7 +40,7 @@ use crate::keys::{
     wheel_key,
 };
 use crate::load::{ClientLink, Outcome, Startup};
-use crate::played_level::PlayedLevel;
+use crate::played_level::{FrameEye, PlayedLevel};
 use crate::rand::Rand;
 use crate::screenshot::{Drawer, Frame};
 use crate::seats::Seat;
@@ -391,7 +391,7 @@ impl Viewer {
             benchmark.count(frame, now, &mut self.started);
         }
         let time = now.duration_since(self.started);
-        let callback = self.draw(rect, seconds, host_frame, time);
+        let callback = self.draw((rect, pixel_size(ui, rect)), seconds, host_frame, time);
         self.set_title(ui, &callback, seconds);
         self.take_shots(ui, rect, &callback);
         if !self.paint_plaque(ui, rect) {
@@ -606,7 +606,7 @@ impl Viewer {
     /// player's eye, or the free camera's, under the status bar, the console and the menu.
     fn draw(
         &mut self,
-        rect: egui::Rect,
+        (rect, pixels): (egui::Rect, [u32; 2]),
         seconds: f32,
         host_frame: Option<f64>,
         time: Duration,
@@ -658,6 +658,7 @@ impl Viewer {
         let realtime = self.started.elapsed().as_secs_f64();
         self.level.client.set_realtime(realtime);
         let mut hud = self.level.client.hud(self.level.play.screen, self.dest);
+        let drawing = self.level.draw_program(pixels, self.dest);
         // VIEW-7.7: "`never a console with loading plaque`", nor a menu; H2-27.6: nor under
         // an intermission with `INTERMISSION_NO_MENUS`.
         let plaque = matches!(self.loading, Loading::Drawn { .. });
@@ -692,25 +693,13 @@ impl Viewer {
             hud.menu = menu;
         }
         self.menu_events(events);
-        let mut callback = self.level.play.frame(
-            &scene,
-            &hud,
-            self.level.bsp.bsp(),
-            &mut self.level.mesh,
-            aspect,
-        );
-        if self.fly {
-            let mut view = View::new(
-                self.level.camera.clip_from_world(aspect),
-                self.level.camera.origin,
-                time.as_secs_f32(),
-            );
-            view.fog = callback.view.fog;
-            view.screen = callback.view.screen;
-            callback.view = view;
-            callback.weapon = Default::default();
-        }
-        callback
+        let eye = if self.fly {
+            FrameEye::Free(time)
+        } else {
+            FrameEye::Players
+        };
+        self.level
+            .frame(scene, hud, drawing.as_ref(), (aspect, eye))
     }
 
     /// The figures asked for of the frame of `callback`, in the title bar: egui's fonts are not
@@ -815,7 +804,8 @@ impl Viewer {
         }
         self.eye = level.camera.origin;
         let link = level.client_link;
-        let old = core::mem::replace(&mut self.level, level);
+        let mut old = core::mem::replace(&mut self.level, level);
+        self.level.end_program_of(&mut old);
         self.level.game.carry_from(old.game);
         // A button held stays held into the next level, and so does a demo being recorded or played.
         self.level.input = old.input;

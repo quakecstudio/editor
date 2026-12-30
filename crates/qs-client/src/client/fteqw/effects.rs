@@ -5,6 +5,7 @@
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_tent.c, CL_NewBeam, CL_AddBeam, CL_UpdateBeams, CL_SpawnSpriteEffect, CL_UpdateExplosions
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/p_classic.c, PClassic_RunParticleEffectState
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/gl/gl_rlight.c, R_UpdateLightStyle
 
 //! The effects that the server, or a client's program, has a client show (FTENET-11).
 
@@ -19,9 +20,10 @@ use qs_sim::client_program::{
 use qs_sim::fteqw_network::TrailLook;
 use qs_units::Vec3;
 
-use crate::client::{Client, Event};
+use crate::client::{Client, Event, ParseError};
 use crate::models::{ModelKind, Random};
 use crate::particles::classic::Classic;
+use crate::scene::StyleRates;
 
 /// How long a beam stays, and how far apart the models are that it is made of.
 const BEAM_SECONDS: f32 = 0.2;
@@ -300,13 +302,65 @@ impl Client {
         }
     }
 
+    /// `R_UpdateLightStyle` (FTENET-8.4).
     fn change_style(&mut self, style: LightStyle) {
-        if let Some(fteqw) = &mut self.fteqw {
-            fteqw.style_colors.insert(style.number, style.color);
+        /// `INVALID_LIGHTSTYLE`.
+        const LAST_STYLE: usize = 0xffff;
+        let Some(fteqw) = &mut self.fteqw else {
+            return;
+        };
+        if style.number > LAST_STYLE {
+            return;
         }
-        if let Some(pattern) = self.level.lightstyles.get_mut(style.number) {
+        fteqw.style_colors.insert(style.number, style.color);
+        let styles = &mut self.level.lightstyles;
+        if style.number >= styles.len() {
+            styles.resize_with(style.number.saturating_add(1), Vec::new);
+        }
+        if let Some(pattern) = styles.get_mut(style.number) {
             *pattern = style.pattern;
         }
+    }
+
+    /// `svc_lightstyle`: the game's own server says that the light style `number` is `pattern`.
+    ///
+    /// # Errors
+    ///
+    /// [`ParseError::LightStyle`] for a style that the game does not have.
+    pub(in crate::client) fn hear_light_style(
+        &mut self,
+        number: i32,
+        pattern: Vec<u8>,
+    ) -> Result<(), ParseError> {
+        let style = usize::try_from(number).ok();
+        if let (Some(number), Some(_)) = (style, &self.fteqw) {
+            self.change_style(LightStyle {
+                number,
+                pattern,
+                color: Vec3::splat(1.0),
+            });
+            return Ok(());
+        }
+        let own = style.and_then(|style| self.level.lightstyles.get_mut(style));
+        *own.ok_or(ParseError::LightStyle(number))? = pattern;
+        Ok(())
+    }
+
+    /// How the light styles of the game change.
+    pub(in crate::client) fn style_rates(&self) -> StyleRates {
+        match self.fteqw {
+            Some(_) => StyleRates::Fteqw,
+            None => self.state.style_rates(),
+        }
+    }
+
+    /// The styles whose light is not white.
+    pub(in crate::client) fn style_colors(&self) -> Vec<(usize, Vec3)> {
+        let colors = self.fteqw.iter().flat_map(|fteqw| &fteqw.style_colors);
+        colors
+            .filter(|(_, color)| **color != Vec3::splat(1.0))
+            .map(|(style, color)| (*style, *color))
+            .collect()
     }
 
     /// `CL_UpdateBeams` and `CL_UpdateExplosions`: the models that the effects are made of now.

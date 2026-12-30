@@ -2507,15 +2507,15 @@ fn a_module_source_is_parsed_past_its_hash_bang() {
     );
     let before = db.parse(FileId::new(0));
     db.analyze_module(&ModuleInput {
-        prelude: vec![FileId::new(0)],
-        compiled: vec![FileId::new(1)],
+        root: Some(FileId::new(0)),
+        compiled: vec![FileId::new(0), FileId::new(1)],
         ..ModuleInput::default()
     });
     let after = db.parse(FileId::new(0));
     assert!(after.diagnostics().is_empty(), "{:?}", after.diagnostics());
     assert_ne!(before.diagnostics().len(), 0);
     assert_eq!(db.parse(FileId::new(1)).diagnostics().len(), 0);
-    // A file the prelude no longer names is a plain file again.
+    // A file that is the module's source no longer is a plain file again.
     db.analyze_module(&ModuleInput {
         compiled: vec![FileId::new(1)],
         ..ModuleInput::default()

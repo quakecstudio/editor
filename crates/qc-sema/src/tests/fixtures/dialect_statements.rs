@@ -40,7 +40,7 @@ pub(in crate::tests) fn listed_analysis(
         );
     }
     let input = ModuleInput {
-        prelude: Vec::new(),
+        root: None,
         compiled: (0..files.len()).map(FileId::new).collect(),
         autoproto: listed,
         ..ModuleInput::default()

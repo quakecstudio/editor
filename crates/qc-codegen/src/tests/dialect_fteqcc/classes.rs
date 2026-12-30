@@ -52,6 +52,30 @@ fn a_scoped_call_calls_the_virtual_members_function() {
     }
 }
 
+// spec FTEF-24.20: a member function called on an object's field is the field's class's, where a
+// class before it has a member function of the same name
+#[test]
+fn a_call_on_an_objects_field_is_of_the_fields_class() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte_5768\nentity self;\n\
+         class A { nonvirtual void() Go; virtual void() Now; float m_x; };\n\
+         class B { float m_y; virtual void() Other; nonvirtual void() Go; virtual void() Now; };\n\
+         class C { B m_b; };\nvoid A::Go() {}\nvoid A::Now() {}\nvoid B::Other() {}\n\
+         void B::Go() {}\nvoid B::Now() {}\n\
+         void(C c) f = { c.m_b.Go(); c.m_b.Now(); };\n",
+    )
+    .unwrap();
+    let progs = &compiled.progs;
+    let code = body(progs, "f");
+    let of = |op: Opcode| {
+        code.iter()
+            .find(|s| s.op == u32::from(op.number()))
+            .unwrap()
+    };
+    assert_eq!(of(Opcode::Call0).a, global(progs, "B::Go"));
+    assert_eq!(of(Opcode::LoadFnc).b, global(progs, "B::__mNow"));
+}
+
 // spec FTEF-9.18: `super::m()` calls the parent's function `CLASS::NAME`, not its field
 #[test]
 fn a_super_call_calls_the_parent_s_function() {

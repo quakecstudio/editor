@@ -14,7 +14,8 @@ use std::borrow::Cow;
 
 use qc_edict::EdictNumber;
 use qc_vm::convert::int_to_float;
-use qs_sim::client_program::{ClientSound, Effect, Event as Told, ServerSound, Turn};
+use qs_sim::client_program::{ClientSound, Effect, Event as Told, Move, ServerSound, Turn};
+use qs_sim::quakeworld_client::MoveCmd;
 use qs_units::Vec3;
 
 use super::Shower;
@@ -81,6 +82,23 @@ impl Client {
             ProgramStart::Missing => b"disablecsqc",
         };
         events.push(Event::ServerCommand(command.to_vec()));
+    }
+
+    /// Has the client's program change `cmd`, the move of number `sequence`.
+    pub(in crate::client) fn program_changes_move(
+        &self,
+        sequence: u32,
+        cmd: &mut MoveCmd,
+        models: &mut dyn Models,
+    ) {
+        if self.fteqw.is_none() {
+            return;
+        }
+        let asked = Move::of_sent(sequence.cast_signed(), cmd);
+        let changed = models.program_moves(self, asked);
+        if changed != asked {
+            changed.change_sent(cmd);
+        }
     }
 
     /// Tells the client's program of `event`: whether the program has seen to it.

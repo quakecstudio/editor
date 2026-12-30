@@ -892,6 +892,8 @@ pub struct Weapon {
     pub angles: [f32; 3],
     /// Its frame.
     pub frame: i32,
+    /// How far up the view is at this moment of the player's walk.
+    pub bob: f32,
 }
 
 /// `angledelta (a)`: `a` wrapped into -180 to 180 (VIEW-3.5).
@@ -1318,6 +1320,7 @@ impl ViewState {
                 origin: weapon_origin,
                 angles: weapon_angles,
                 frame: weapon_frame,
+                bob,
             },
             fov_x: settings.fov,
         }
@@ -1378,6 +1381,7 @@ impl ViewState {
                 origin: weapon_origin,
                 angles: weapon_angles,
                 frame: weapon_frame,
+                bob,
             },
             fov_x: settings.fov,
         }
@@ -1485,7 +1489,7 @@ impl ViewState {
     clippy::float_cmp,
     reason = "spec VIEW-3.6: the lift is chosen by the view size's exact value"
 )]
-fn viewsize_lift(viewsize: f32) -> f32 {
+pub(crate) fn viewsize_lift(viewsize: f32) -> f32 {
     VIEWSIZE_LIFTS
         .iter()
         .find(|&&(size, _)| size == viewsize)

@@ -22,11 +22,12 @@ use qs_sim::input::Input;
 use crate::Error;
 use crate::args::Args;
 use crate::bridge::Bridge;
+use crate::client_program::ProgramDrawing;
 use crate::contents::contents_at;
 use crate::demos::Demos;
 use crate::game::{AdvanceEnd, Eye, PlayerCopy, PlayerSide, Screen};
 use crate::load::{ClientLink, Outcome};
-use crate::played_level::PlayedLevel;
+use crate::played_level::{FrameEye, PlayedLevel};
 use crate::rand::Rand;
 use crate::screenshot::{Drawer, Frame};
 use crate::seats::Seat;
@@ -121,7 +122,8 @@ impl Args {
                 Outcome::Load(loaded) => {
                     let link = loaded.client_link;
                     let next = Headless::new(loaded, offscreen.as_ref());
-                    let old = core::mem::replace(world, next);
+                    let mut old = core::mem::replace(world, next);
+                    world.level.end_program_of(&mut old.level);
                     world.level.game.carry_from(old.level.game);
                     world.seat_players(old.seats, link);
                     // A button held stays held into the next level, as the window's, and so
@@ -267,6 +269,8 @@ pub(crate) struct Headless {
     /// The local players after the first (L-86), whose clients read their slots' messages
     /// each frame, with no window to draw them in.
     seats: Vec<Seat>,
+    /// What the client's program drew of the last frame.
+    drawing: Option<ProgramDrawing>,
 }
 
 /// The headless host's half of the game an agent plays (AGPLAY-3.5): its player's client, the
@@ -332,6 +336,7 @@ impl Headless {
         let headless = Self {
             level,
             seats: Vec::new(),
+            drawing: None,
         };
         if let Some(drawer) = drawer {
             headless.give_renderer(drawer);
@@ -472,13 +477,9 @@ impl Headless {
         self.level.play.screen = Look::GlQuake.layer([0; 2], ASPECT);
         // No console or menu is open over a headless frame: the keys are the game's.
         let hud = self.level.client.hud(self.level.play.screen, KeyDest::Game);
-        self.level.play.frame(
-            &scene,
-            &hud,
-            self.level.bsp.bsp(),
-            &mut self.level.mesh,
-            ASPECT,
-        )
+        let eye = eye.map_or(FrameEye::Players, |_| FrameEye::Turned);
+        self.level
+            .frame(scene, hud, self.drawing.as_ref(), (ASPECT, eye))
     }
 
     /// The client's frame: it reads what the server wrote, and the eye `pick` looks from is
@@ -518,6 +519,10 @@ impl Headless {
             }
         }
         let view = self.level.client.scene().view;
+        if let (Some(last), Some(program)) = (&self.drawing, &self.level.files.program) {
+            program.pass_over(last);
+        }
+        self.drawing = self.level.draw_program(SIZE, KeyDest::Game);
         // `S_Update (r_origin, vpn, vright, vup)`, once a host frame.
         if self.level.audio.captures() {
             self.level.mix(view.origin, view.angles, frametime);

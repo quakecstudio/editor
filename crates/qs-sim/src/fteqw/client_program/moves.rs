@@ -253,6 +253,21 @@ impl Move {
         }
     }
 
+    /// Has `sent` ask for what this move does. QuakeWorld's protocol has room for the first 8
+    /// buttons, for an impulse up to 255 and for a short of each way to move.
+    pub fn change_sent(&self, sent: &mut MoveCmd) {
+        let [buttons, ..] = self.buttons.to_le_bytes();
+        let [impulse, ..] = self.impulse.to_le_bytes();
+        sent.angles = self.angles.map(degrees);
+        sent.moves = [self.forward, self.side, self.up].map(|part| {
+            let [low, high, ..] = part.to_le_bytes();
+            i16::from_le_bytes([low, high])
+        });
+        sent.buttons = buttons;
+        sent.impulse = impulse;
+        sent.msec = u8::try_from(float_to_int(self.milliseconds)).unwrap_or(u8::MAX);
+    }
+
     /// Has `input` ask for what this move does. The game's own protocol has room for the first 8
     /// buttons, and for an impulse up to 255.
     pub fn change_input(&self, input: &mut UserCmd) {

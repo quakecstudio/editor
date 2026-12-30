@@ -63,6 +63,9 @@ pub(crate) trait Env {
     fn temps(&mut self) -> &mut Temps;
     /// The definition the name written at offset `at` of the body's text resolved to.
     fn reference(&self, at: usize) -> Option<DefId>;
+    /// Makes the member name written at `span` of the body's text name `member`, which the
+    /// type of what it is selected of gives it (FTEF-17.3).
+    fn refer_to_member(&mut self, span: Span, member: DefId);
     /// The fields made of the `.union { ... };` or `.struct { ... };` whose type is at `span`
     /// of the body's text (FTEF-6.40).
     fn field_expansion(&self, span: Span) -> Option<&FieldExpansion>;

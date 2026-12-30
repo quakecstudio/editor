@@ -288,6 +288,9 @@ symphonia = { version = "=0.6.1", default-features = false }
 syn = { version = "=3.0.12", default-features = false }
 # The version epaint uses, so one copy is linked.
 skrifa = { version = "=0.49.0", default-features = false }
+# qs-render: fills the outlines of a font's characters (FTEMAT-8). The version epaint uses, so one
+# copy is linked. Apache-2.0 OR MIT.
+vello_cpu = { version = "=0.4.0", default-features = false }
 # qs-mcp: the async runtime rmcp's server runs on. MIT.
 tokio = { version = "=1.55.1", default-features = false }
 toml = { version = "=1.2.3", default-features = false }

@@ -102,7 +102,7 @@ impl Resolver<'_> {
         read: &SizeRead<'_>,
     ) -> Option<u32> {
         self.resolve_uses(file, None, uses);
-        let uses = self.use_defs.clone();
+        let mut uses = self.use_defs.clone();
         let flags = [(0, read.flags)];
         let reported = self.index.diagnostics.len();
         let mut env = BodyEnv {
@@ -112,7 +112,7 @@ impl Resolver<'_> {
             reported,
             in_class: false,
             inline_member: false,
-            uses: &uses,
+            uses: &mut uses,
             flags: &flags,
             lex: &[],
             written: read.written,
@@ -193,7 +193,7 @@ impl Resolver<'_> {
         ty: &Type,
     ) -> Option<InitialValue> {
         let written = value.written_types.clone();
-        let uses = self.use_defs.clone();
+        let mut uses = self.use_defs.clone();
         let flags = [(0, CompilerFlags::default())];
         let reported = self.index.diagnostics.len();
         let mut env = BodyEnv {
@@ -203,7 +203,7 @@ impl Resolver<'_> {
             reported,
             in_class: false,
             inline_member: false,
-            uses: &uses,
+            uses: &mut uses,
             flags: &flags,
             lex: &[],
             written: &written,
@@ -223,7 +223,7 @@ impl Resolver<'_> {
     ) -> Option<InitialValue> {
         let written = value.written_types.clone();
         let name = self.index.def(owner)?.name.clone();
-        let uses = self.use_defs.clone();
+        let mut uses = self.use_defs.clone();
         let flags = [(0, flags)];
         let reported = self.index.diagnostics.len();
         let mut env = BodyEnv {
@@ -233,7 +233,7 @@ impl Resolver<'_> {
             reported,
             in_class: false,
             inline_member: false,
-            uses: &uses,
+            uses: &mut uses,
             flags: &flags,
             lex: &[],
             written: &written,

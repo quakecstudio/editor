@@ -292,7 +292,7 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
             path: db.file_path(file),
         })
         .collect();
-    let source_form = if input.prelude.is_empty() {
+    let source_form = if input.root.is_none() {
         SourceForm::List
     } else {
         SourceForm::Preprocessed
@@ -327,7 +327,7 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
         names.get(id.index()).cloned().unwrap_or_default()
     });
     // FTEF-21.44, FTEF-21.45: what the preprocessor printed as it read each file, in order.
-    for file in input.prelude.iter().chain(&input.compiled) {
+    for file in &input.compiled {
         for (_, text) in db.expanded_printed(*file) {
             done.printed.push_str(&String::from_utf8_lossy(text));
         }

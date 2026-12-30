@@ -3,11 +3,13 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_ents.c, CL_LinkPacketEntities, CL_LinkStaticEntities, CL_RotateAroundTag, CL_AddVWeapModel
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_ents.c, CL_LinkPacketEntities, CL_LinkStaticEntities, CL_RotateAroundTag, CL_AddVWeapModel, CLQ1_AddPowerupShell
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/r_part.c, P_DefaultTrail
 
 //! What a client draws for the server's entities, and the lights and trails that they give
 //! (FTENET-10).
+
+use std::rc::Rc;
 
 use qc_builtins::engine_state::Cvars;
 use qc_edict::EdictNumber;
@@ -15,7 +17,7 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qs_mdl::animated::{BoneMatrix, FrameState};
 use qs_units::{Axis, Vec3};
 
-use super::client_program::{ClothesColor, DrawnAs, DrawnEntity};
+use super::client_program::{ClothesColor, DrawnAs, DrawnEntity, Shader};
 use super::deltas::SentEntities;
 use super::sent::{ClothesUse, SentEntity};
 use super::setting_values::SettingValues;
@@ -126,6 +128,8 @@ pub struct LinkSettings {
     /// `r_meshpitch` and `r_meshroll`.
     pub mesh_pitch: f32,
     pub mesh_roll: f32,
+    /// `v_powerupshell`: how strongly the shell around a thing shines whose effects are coloured.
+    pub shell: f32,
 }
 
 impl Default for LinkSettings {
@@ -149,6 +153,7 @@ impl Default for LinkSettings {
             bobbing: 0.0,
             mesh_pitch: -1.0,
             mesh_roll: 1.0,
+            shell: 0.0,
         }
     }
 }
@@ -174,7 +179,59 @@ impl LinkSettings {
             bobbing: values.number("cl_model_bobbing", otherwise.bobbing),
             mesh_pitch: values.number("r_meshpitch", otherwise.mesh_pitch),
             mesh_roll: values.number("r_meshroll", otherwise.mesh_roll),
+            shell: values.number("v_powerupshell", otherwise.shell),
         }
+    }
+
+    /// The directions of a model that has these angles: forward, left and up.
+    #[must_use]
+    pub fn turned(&self, angles: [f32; 3], leaning: Leaning) -> [Vec3; 3] {
+        let [pitch, yaw, roll] = angles;
+        let (forward, right, up) = angle_vectors(match leaning {
+            Leaning::AsTheMap => angles,
+            Leaning::AsMeshes => [pitch * self.mesh_pitch, yaw, roll * self.mesh_roll],
+        });
+        [forward, -right, up]
+    }
+
+    /// `CLQ1_AddPowerupShell`: the shell around `drawn`, whose server's `effects` colour it.
+    #[must_use]
+    pub fn shell_of(&self, drawn: &DrawnEntity, effects: u32) -> Option<DrawnEntity> {
+        if effects & (BLUE | RED | GREEN) == 0 || self.shell == 0.0 {
+            return None;
+        }
+        // One around a weapon is so near that it may be only a little larger.
+        let (name, size) = if drawn.drawn_as.has(DrawnAs::WEAPON) {
+            ("powerups/shellweapon", "0.5")
+        } else {
+            ("powerups/shell", "3")
+        };
+        let script = format!(
+            "{{
+                program defaultpowerupshell
+                sort additive
+                deformVertexes wave 100 sin {size} 0 0 0
+                noshadows
+                surfaceparm nodlight
+                {{
+                    map $whiteimage
+                    rgbgen entity
+                    alphagen entity
+                    blendfunc src_alpha one
+                }}
+            }}"
+        );
+        let own = drawn.tint.unwrap_or(Vec3::splat(1.0));
+        let shines = |bit: u32| if effects & bit == 0 { 0.0 } else { 1.0 };
+        Some(DrawnEntity {
+            tint: Some(own.mul_each(Vec3::new(shines(RED), shines(GREEN), shines(BLUE)))),
+            alpha: drawn.alpha * self.shell,
+            shader: Some(Rc::new(Shader {
+                name: name.as_bytes().to_vec(),
+                script: Some(script.into_bytes()),
+            })),
+            ..drawn.clone()
+        })
     }
 }
 
@@ -318,7 +375,7 @@ impl LinkContext<'_> {
         let (Some(model), true) = (model, sent.model != 0) else {
             return linked;
         };
-        let turn = self.turned(sent.angles, model.leaning);
+        let turn = self.settings.turned(sent.angles, model.leaning);
         let named = self.effect(sent.steady_effect);
         if let Some(effect) = named.or_else(|| model.steady_effect.clone()) {
             linked.steady.push(SteadyEffect {
@@ -338,20 +395,6 @@ impl LinkContext<'_> {
     fn effect(&self, number: u16) -> Option<Vec<u8>> {
         let name = self.effects.get(usize::from(number))?;
         (number != 0 && !name.is_empty()).then(|| name.clone())
-    }
-
-    /// The directions of a model that has these angles: forward, left and up.
-    fn turned(&self, angles: [f32; 3], leaning: Leaning) -> [Vec3; 3] {
-        let [pitch, yaw, roll] = angles;
-        let (forward, right, up) = angle_vectors(match leaning {
-            Leaning::AsTheMap => angles,
-            Leaning::AsMeshes => [
-                pitch * self.settings.mesh_pitch,
-                yaw,
-                roll * self.settings.mesh_roll,
-            ],
-        });
-        [forward, -right, up]
     }
 
     /// An entity as it is drawn, but for the tag that it may be held at (FTENET-10.1).
@@ -382,7 +425,7 @@ impl LinkContext<'_> {
             origin,
             old_origin: origin,
             angles,
-            axes: self.turned(angles, model.leaning),
+            axes: self.settings.turned(angles, model.leaning),
             scale: f32::from(sent.scale) / WHOLE_SCALE,
             drawn_as,
             shown,
@@ -485,11 +528,14 @@ impl Link<'_> {
             linked.entities.push(DrawnEntity {
                 model: sent.second_model.into(),
                 model_name: weapon.name,
-                axes: context.turned(drawn.angles, Leaning::AsTheMap),
+                axes: settings.turned(drawn.angles, Leaning::AsTheMap),
                 scale: 1.0,
                 ..drawn.clone()
             });
         }
+        linked
+            .entities
+            .extend(settings.shell_of(&drawn, sent.effects));
         linked.entities.push(drawn);
 
         let steady = context.effect(sent.steady_effect);
@@ -626,7 +672,7 @@ impl Link<'_> {
             {
                 place = tag.times(&place);
             }
-            let axes = context.turned(track.shifted.angles, leaning);
+            let axes = context.settings.turned(track.shifted.angles, leaning);
             place = BoneMatrix::from_columns(axes, track.shifted.origin).times(&place);
             drawn.drawn_as = drawn.drawn_as.with(context.part_of_the_player(parent));
             if drawn.drawn_as.has(DrawnAs::WEAPON)

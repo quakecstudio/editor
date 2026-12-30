@@ -11,6 +11,7 @@ use qs_client::{
     MenuFrame, MenuGame, MenuKey, MenuSettings, Random, ScreenSettings,
 };
 use qs_render::{Canvases, Look, Offscreen};
+use qs_sim::client_program::DrawnAs;
 use qs_units::Vec3;
 
 use crate::Error;
@@ -20,7 +21,7 @@ use crate::game::Server;
 use crate::headless::{DEPTH, Headless};
 use crate::keys::focus;
 use crate::load::Outcome;
-use crate::played_level::PlayedLevel;
+use crate::played_level::{FrameEye, PlayedLevel};
 use crate::screenshot::{Drawer, Frame};
 use crate::settings::{DrawingSettings, HostSettings};
 use crate::window::{FRAME, frametime_f32};
@@ -218,7 +219,8 @@ impl PlayedLevel {
                                 Outcome::Load(loaded) => {
                                     sound.extend(world.level.audio.take_captured());
                                     let next = Headless::new(loaded, Some(&drawer));
-                                    let old = core::mem::replace(&mut world, next);
+                                    let mut old = core::mem::replace(&mut world, next);
+                                    world.level.end_program_of(&mut old.level);
                                     world.level.game.carry_from(old.level.game);
                                     world.set_script_view(view);
                                     continue;
@@ -307,7 +309,7 @@ impl PlayedLevel {
                             hud
                         }
                     };
-                    let callback = world.view_callback(aspect, &hud, view);
+                    let callback = world.view_callback((size, aspect), hud, (view, overlay.dest));
                     let frame = drawer.draw(callback, size)?;
                     std::fs::write(path, frame.ppm())
                         .map_err(|error| Error::Script(format!("{}: {error}", path.display())))?;
@@ -611,14 +613,15 @@ impl Headless {
         DrawingSettings::read(|name| world.setting(name)).apply(&mut self.level.play);
     }
 
-    /// The client's view on an image `aspect` wide per unit of height, under `hud`: with no
+    /// The client's view on an image of `size`, `aspect` wide per unit of height, under `hud`
+    /// and what the client's program draws while the keys go to `dest`: with no
     /// weapon unless `view` draws it, as the view oracle draws it with `r_drawviewmodel 0`
     /// (P3-28, VIEWDIFF-1.5).
     fn view_callback(
         &mut self,
-        aspect: f32,
-        hud: &Hud,
-        view: ScriptView,
+        (size, aspect): ([u32; 2], f32),
+        hud: Hud,
+        (view, dest): (ScriptView, KeyDest),
     ) -> qs_render::MapCallback {
         let mut scene = self.level.client.scene();
         // H2-17.8: a drawn frame measures Hexen II's light at the view model.
@@ -630,15 +633,17 @@ impl Headless {
         self.level.client.tint(&mut scene, contents);
         if view == ScriptView::Alone {
             scene.view.weapon.model = qs_client::ModelIndex::NONE;
+            scene
+                .drawn
+                .retain(|drawn| !drawn.drawn_as.has(DrawnAs::WEAPON));
         }
         self.apply_drawing_settings();
-        self.level.play.frame(
-            &scene,
-            hud,
-            self.level.bsp.bsp(),
-            &mut self.level.mesh,
-            aspect,
-        )
+        let drawing = match view {
+            ScriptView::Alone => None,
+            ScriptView::Hud => self.level.draw_program(size, dest),
+        };
+        self.level
+            .frame(scene, hud, drawing.as_ref(), (aspect, FrameEye::Players))
     }
 }
 

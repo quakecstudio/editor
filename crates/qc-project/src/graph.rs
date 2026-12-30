@@ -20,7 +20,7 @@ use form::{progs_text, source_form};
 use line::{code_line, com_parse_words, directive, list_words};
 pub use missing::MissingSource;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use qc_lexer::{Code, Dialect};
@@ -144,9 +144,48 @@ pub struct FileGraph {
     /// progs, by its name (FTEF-21.40); `None` under the other dialects, or when it could not
     /// be read.
     pub source: Option<BuildFile>,
+    /// The files that have code after an `#includelist`, their own or one of a file they
+    /// `#include`: the files of their lists are read where they stand (PRJ-6.9).
+    pub in_place: BTreeSet<GraphIndex>,
 }
 
 impl FileGraph {
+    /// The file that is compiled while the file `index` is read: the file itself, or the one an
+    /// `#include` brought it into (PRJ-5.2).
+    fn unit_of(&self, index: GraphIndex) -> GraphIndex {
+        let mut unit = index;
+        while let Some(parent) = self
+            .files
+            .get(unit.0)
+            .filter(|file| file.via == Via::Include)
+            .and_then(|file| file.parent)
+        {
+            unit = parent;
+        }
+        unit
+    }
+
+    /// The files compiled on their own, in order. Every other file is read where it stands in one
+    /// of them: an `#include`d one (PRJ-5.2) and one of a list read in place (PRJ-6.9).
+    #[must_use]
+    pub fn units(&self) -> Vec<GraphIndex> {
+        let mut units = BTreeSet::new();
+        for (index, file) in self.files.iter().enumerate() {
+            let inside = match (file.via, file.parent) {
+                (Via::Include, parent) => parent.is_some(),
+                (Via::IncludeList, Some(parent)) => {
+                    let unit = self.unit_of(parent);
+                    self.in_place.contains(&unit) || !units.contains(&unit)
+                }
+                (Via::Root | Via::Listed | Via::IncludeList, _) => false,
+            };
+            if !inside {
+                units.insert(GraphIndex(index));
+            }
+        }
+        units.into_iter().collect()
+    }
+
     /// Whether the graph is a list of programs rather than a module (PRJ-1.5): a source file
     /// alone, naming no output and registering other source files.
     #[must_use]
@@ -199,6 +238,8 @@ struct Builder<'l, L> {
     include_dirs: Vec<IncludeDir>,
     once: HashSet<Marked>,
     stack: Vec<Cursor>,
+    /// The compiled files a list of which was read (PRJ-6.9).
+    listing: BTreeSet<GraphIndex>,
     graph: FileGraph,
     /// The module's dialect, which decides how an `#if` reads (PRJ-5.5, FTEF-14.33).
     dialect: Dialect,
@@ -248,6 +289,7 @@ impl<'l, L: Loader> Builder<'l, L> {
                 .collect(),
             once: HashSet::new(),
             stack: Vec::new(),
+            listing: BTreeSet::new(),
             graph: FileGraph {
                 dir: root_dir.clone(),
                 ..FileGraph::default()
@@ -319,6 +361,12 @@ impl<'l, L: Loader> Builder<'l, L> {
             }
         };
         self.stack.push(cursor);
+    }
+
+    /// The compiled file being read; `None` in a list-form `progs.src`.
+    fn unit(&self) -> Option<GraphIndex> {
+        let entry = self.stack.last()?.entry?;
+        Some(self.graph.unit_of(GraphIndex(entry)))
     }
 
     fn report(&mut self, code: Code, message: String, file: &Path, line: u32) {
