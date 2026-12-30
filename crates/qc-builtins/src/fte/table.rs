@@ -2526,7 +2526,7 @@ pub(super) const MENU: &[Row] = &[
     Row::extension("isserver", Some(Function::Isserver), 60),
     Row::extension("clientcount", Some(Function::ClClientcount), 61),
     Row::extension("clientstate", Some(Function::Clientstate), 62),
-    Row::extension("clientcommand", Some(Function::ClClientcommand), 63),
+    Row::extension("clientcommand", None, 63),
     Row::extension("changelevel", Some(Function::ClChangelevel), 64),
     Row::extension("localsound", Some(Function::ClLocalsound), 65),
     Row::extension("getmousepos", Some(Function::ClGetmousepos), 66),
@@ -2558,7 +2558,7 @@ pub(super) const MENU: &[Row] = &[
     Row::extension("altstr_prepare", Some(Function::AltstrPrepare), 83),
     Row::extension("altstr_get", Some(Function::AltstrGet), 84),
     Row::extension("altstr_set", Some(Function::AltstrSet), 85),
-    Row::extension("altstr_ins", Some(Function::AltstrIns), 86),
+    Row::extension("altstr_ins", None, 86),
     Row::extension("findflags", Some(Function::FindFlags), 87),
     Row::extension("findchainflags", Some(Function::MenuFindchainflags), 88),
     Row::extension("cvar_defstring", Some(Function::CvarDefstring), 89),
@@ -4244,8 +4244,6 @@ pub enum Function {
     AltstrCount,
     /// `PF_altstr_get`.
     AltstrGet,
-    /// `PF_altstr_ins`.
-    AltstrIns,
     /// `PF_altstr_prepare`.
     AltstrPrepare,
     /// `PF_altstr_set`.
@@ -4422,8 +4420,6 @@ pub enum Function {
     ClBprint,
     /// `PF_cl_changelevel`.
     ClChangelevel,
-    /// `PF_cl_clientcommand`.
-    ClClientcommand,
     /// `PF_cl_clientcount`.
     ClClientcount,
     /// `PF_cl_clipboard_set`.

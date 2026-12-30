@@ -8,12 +8,13 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use qc_builtins::engine_state::Cvars;
+use qc_builtins::fte::ProgramKind;
 use qc_builtins::fte::system::{Host, MemorySystem};
 use qc_edict::FittedProgram;
 use qc_progs::Progs;
 use qc_vm::{ErrorKind, RunError};
 
-use super::{CRC_AT, read};
+use super::{CRC_AT, calls_of_all, each, read};
 use crate::fteqw::client_program::{
     Asked, ClientDevices, ClientFrame, Clipboard, ClothesColor, Connection, Cover, Devices,
     Drawing, Drawn, DrawnAs, DrawnEntity, Going, Hosting, Input, Lent, Letting, MenuProgram,
@@ -124,12 +125,19 @@ impl Menu {
         &mut self,
         act: impl FnOnce(&mut MenuProgram, &Progs<'_>, &mut Lent<'_>) -> Result<T, RunError>,
     ) -> T {
+        self.attempt(act).unwrap()
+    }
+
+    fn attempt<T>(
+        &mut self,
+        act: impl FnOnce(&mut MenuProgram, &Progs<'_>, &mut Lent<'_>) -> Result<T, RunError>,
+    ) -> Result<T, RunError> {
         let progs = read(&self.bytes);
         let mut lent = Lent {
             frame: &mut self.frame,
             settings: &mut self.settings,
         };
-        act(&mut self.program, &progs, &mut lent).unwrap()
+        act(&mut self.program, &progs, &mut lent)
     }
 
     fn printed(&mut self) -> String {
@@ -826,4 +834,23 @@ fn a_menus_entity_has_its_own_skin() {
     );
     // The number of a skin that is gone is free again.
     assert_eq!(skinned(&format!("{set}{away}{from_file}{show}")).1, "-1");
+}
+
+// spec CSM-31.18: every builtin that FTEQW has for a menu's program has an answer here
+#[test]
+fn every_builtin_of_a_menu_is_answered() {
+    let programs = calls_of_all(ProgramKind::Menu, DEFS);
+    for (source, name) in each(&programs) {
+        let mut menu = Spec {
+            source,
+            ..Spec::default()
+        }
+        .start();
+        let done = menu.attempt(|program, progs, lent| {
+            program.game_command(progs, lent, format!("t_{name}").as_bytes())
+        });
+        let error = done.err().map(|error| error.to_string());
+        let error = error.unwrap_or_default();
+        assert!(!error.contains("not implemented"), "{name}: {error}");
+    }
 }

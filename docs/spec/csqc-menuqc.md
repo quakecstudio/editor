@@ -277,6 +277,7 @@ A move is what the player asks for over a moment. The program has it in the glob
 - **CSM-10.7** `breakpoint` prints the warning `break statement` and the program goes on. `openportal` does nothing.
 - **CSM-10.8** `registercommand` adds a command to the console, unless there is one of that name. When the player types it,
   `CSQC_ConsoleCommand` gets the line.
+- **CSM-10.9** Every builtin that FTE has a function for in a client's program has an answer here.
 
 ## CSM-11 What the engine tells a client's program of
 
@@ -979,3 +980,4 @@ A menu has most of a client's builtins, but by numbers of its own. These are its
 - **CSM-31.16** `bprint` prints to all players of the server that runs here, and `msprint` to the one in a slot, counted from 0. `cprint` shows a text in the middle of the screen. `changelevel` gives the console the command
   `changelevel`, unless the client is on another server.
 - **CSM-31.17** `precache_sound` loads a sound and gives its name back, or no text for an empty name.
+- **CSM-31.18** Every builtin that FTE has a function for has an answer. `altstr_ins` and `clientcommand` have a number in a menu, and no function: a call is the error `not implemented`.

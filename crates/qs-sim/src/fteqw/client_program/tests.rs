@@ -8,9 +8,12 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::rc::Rc;
 
 use qc_builtins::engine_state::Cvars;
+use qc_builtins::fte::ProgramKind;
 use qc_builtins::fte::system::{Host, MemorySystem};
 use qc_edict::{EdictNumber, FittedProgram};
 use qc_progs::{Progs, ReadOptions};
@@ -134,6 +137,38 @@ struct Client {
 
 fn read(bytes: &[u8]) -> Progs<'_> {
     Progs::read_with(bytes, ReadOptions::UNCHECKED).unwrap()
+}
+
+/// Programs after `defs` with the function `t_<name>` for each builtin of a `kind` of program, which
+/// calls it without parameters, and the names. `GameCommand` runs the function that it is given.
+/// Each program has some of the builtins, since there are not enough free numbers for all.
+fn calls_of_all(kind: ProgramKind, defs: &str) -> Vec<(String, Vec<&'static str>)> {
+    const AT_ONCE: usize = 100;
+    let names: BTreeSet<_> = kind.builtins().collect();
+    let names: Vec<_> = names.into_iter().collect();
+    let some = names.chunks(AT_ONCE);
+    some.map(|names| (calls_of(names, defs), names.to_vec()))
+        .collect()
+}
+
+/// Each builtin with the program that calls it.
+fn each<'a>(
+    programs: &'a [(String, Vec<&'static str>)],
+) -> impl Iterator<Item = (&'a str, &'static str)> {
+    let programs = programs.iter();
+    programs.flat_map(|(source, names)| names.iter().map(|name| (source.as_str(), *name)))
+}
+
+fn calls_of(names: &[&str], defs: &str) -> String {
+    let mut source = "void(string name) callfunction = #605;\n".to_owned();
+    for name in names {
+        if !defs.contains(&format!(" {name} = ")) && *name != "callfunction" {
+            writeln!(source, "void(...) {name} = #0;").unwrap();
+        }
+        writeln!(source, "void() t_{name} = {{ {name}(); }};").unwrap();
+    }
+    source.push_str("void(string name) GameCommand = { callfunction(name); };");
+    source
 }
 
 fn fitted(compiled: &[u8]) -> Vec<u8> {
@@ -1541,4 +1576,24 @@ fn skins_go_when_nothing_uses_them() {
     assert_eq!(skins.of(EdictNumber::new(1)), None);
     let shown = skins.of(EdictNumber::new(2)).unwrap();
     assert_eq!(shown.parts[0].shader, b"from_file");
+}
+
+// spec CSM-10.9: every builtin that FTEQW has for a client's program has an answer here
+#[test]
+fn every_builtin_of_a_client_is_answered() {
+    let programs = calls_of_all(ProgramKind::Client, DEFS);
+    for (source, name) in each(&programs) {
+        let mut client = Spec {
+            source,
+            ..Spec::default()
+        }
+        .start();
+        let done = client.with(|program, progs, lent| {
+            let name = format!("t_{name}");
+            program.tell(progs, lent, Event::GameCommand(name.as_bytes()))
+        });
+        let error = done.err().map(|error| error.to_string());
+        let error = error.unwrap_or_default();
+        assert!(!error.contains("not implemented"), "{name}: {error}");
+    }
 }

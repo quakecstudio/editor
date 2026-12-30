@@ -162,6 +162,13 @@ impl ProgramKind {
         }
     }
 
+    /// The names of the builtins that the engine has a function for.
+    pub fn builtins(self) -> impl Iterator<Item = &'static str> {
+        let rows = self.rows().iter();
+        rows.filter(|row| row.function.is_some())
+            .map(|row| row.name)
+    }
+
     /// `PR_Configure`'s `max_progs`: how many programs its virtual machine runs at most.
     #[must_use]
     pub const fn most_programs(self) -> usize {
