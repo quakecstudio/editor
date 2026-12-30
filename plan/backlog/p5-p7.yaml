@@ -8898,8 +8898,11 @@ groups:
 
       A builtin counts as called when a call names it directly. All the modules of FreeCS use 102 of FTE's 216 opcodes, and all of FreeHL's use 107. The preview host runs every one of them. Only the server programs are this issue's: the preview host does not run a client program (CSQC) or a menu.
 
+      Every builtin of FTE's server is this issue's, not only the ones these two programs call (Justin, 2026-12-29: "why aren't you porting FTE's builtins as well").
+
       What was read in FTEQW's source at the pinned commit:
 
+      - `BuiltinList` in `engine/server/pr_cmds.c` has 886 rows, counted by a script. 335 of them are `PF_Fixme`, a builtin the server does not have. The others name 498 different functions.
       - A builtin with no number is found by its name when the program loads: `PR_SSQC_MapNamedBuiltin` in `engine/server/pr_cmds.c` looks for it in `BuiltinList` and gives it a free number.
       - `PF_ftos` in `engine/common/pr_bgcmd.c` returns a new temporary string each time, with `RETURN_TSTRING`. Ours has one buffer that each call writes over, as id's engine does.
 
@@ -8907,12 +8910,12 @@ groups:
     depends:
     - L-285
     deliverable:
-    - 'docs/spec/builtins.md: a section for each of FTE''s builtins that the server programs of FreeCS and FreeHL call, written from `engine/server/pr_cmds.c` and `engine/common/pr_bgcmd.c`, and how a builtin is found by its name'
+    - 'docs/spec/builtins.md: every builtin of `BuiltinList` that FTE''s server has, written from `engine/server/pr_cmds.c`, `engine/common/pr_bgcmd.c` and the files they call, and how a builtin is found by its name'
     - 'crates/qc-builtins/src/ and crates/qs-sim/src/: those builtins, FTE''s temporary strings, and FTE''s engine profile'
     - 'crates/qs-game/src/load/: a project whose engine is FTEQW runs with that profile; every other engine keeps its own'
     - 'docs/porting.md: the row for `engine/common/`, with the license read from its files'
     acceptance:
-    - 'Every builtin that a direct call of the two server programs names is answered, and each has a test that cites its spec statement'
+    - 'Every row of `BuiltinList` that is not `PF_Fixme` is answered, and each has a test that cites its spec statement'
     - 'A builtin declared with number 0 is found by its name, and one FTE does not have gives FTE''s message when it is called'
     - 'Two results of `ftos` kept by a program for FTEQW are two strings'
     - 'The server programs of FreeCS and FreeHL load in the preview host and run their `worldspawn` with no builtin missing'
