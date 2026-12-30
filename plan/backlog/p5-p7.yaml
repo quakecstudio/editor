@@ -8874,3 +8874,53 @@ groups:
     - cargo nextest run -p qc-vm
     - cargo xtask differential --fast
     - cargo xtask ci
+  - key: L-286
+    title: Check, generate and play Hexen II maps by Hexen II's rules
+    labels:
+    - L5-commands
+    - area:map
+    - type:bug
+    size: M
+    reqs:
+    - MAP-4
+    - MAP-7
+    - MAP-29
+    - MAP-39
+    summary: |
+      Two maps were built through the editor's commands, edited while they ran and played to their exits: one for Quake and one for Hexen II. Asked for by Justin on 2026-12-29, before the next release. These problems were found.
+
+      In both games:
+
+      - A teleport destination so near a wall that the player arrives inside the wall gets no warning.
+      - A `func_group` gets a false warning, as though its brushes were not the world's.
+      - A brush whose corners are off the whole units is reported once for each face.
+      - A co-op game for several players is checked for one `info_player_coop` alone.
+      - A bot that dies comes back at once. A person waits for the death to end.
+      - In 5 of the 12 themes a lake is made with no water.
+      - In a wide stair tower, a player on the upper landing steps round the end of the ring wall and falls into a closed corner.
+      - The description of `map.build_room` names 8 of its 15 shapes.
+
+      In Hexen II:
+
+      - No lake has water, as the generator knows only the names of Quake's waters.
+      - A player cannot climb out of a lake or a pit of water. The rim is 24 above the water, and Hexen II's player climbs 22 where Quake's climbs 28.
+      - A player, or a bot, that fails a move is stuck there for ever, as it takes itself for someone in its way.
+      - A monster is reported as a brush class, and an item near the floor as in solid.
+      - A player start is checked with the box of Quake's player, and the warnings about too few starts say what Quake's code does.
+      - The `MIDI` and `CD` keys are reported as ignored, a title in `netname` as a missing target, and a generated level has no music.
+      - The skill flags of an entity are shown and checked as Quake's.
+
+      Found in play testing before the next release, round 7.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at ad8b48ba2 (quakec-ide and quakec-engine, 2026.12.1); GOG installs of Quake and Hexen II
+    deliverable:
+    - 'Each problem above fixed in the crate that holds its rule: qc-entities, qs-map-edit, qs-map-gen, qs-nav, qs-bots and qs-workbench'
+    - 'Statements in docs/spec/ for what the editor does differently in Hexen II'
+    - 'Tests'
+    acceptance:
+    - A test reproduces each problem in the code and fails before the fix
+    - The tests pass after the fix
+    - 'The bot finishes every generated level of the smoke test, in both games, and each of id''s 32 levels with seeds 1, 2 and 3'
+    verify:
+    - The regression tests run in cargo xtask ci
+    - cargo xtask smoke --journey generated,id
