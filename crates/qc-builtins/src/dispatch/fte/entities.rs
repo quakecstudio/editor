@@ -96,7 +96,7 @@ impl Call<'_, '_, '_> {
                 .and_then(|entity| self.return_entity(entity)),
             Function::Respawnedict => self.respawnedict(),
             Function::Remove => {
-                let now = self.engine().clock;
+                let now = self.engine().entity_clock();
                 self.remove(now)
             }
             Function::RemoveInstant => self.remove(0.0),
@@ -130,7 +130,9 @@ impl Call<'_, '_, '_> {
         layout.entity_value(entity).map_or(0, EntityRef::bits)
     }
 
-    pub(super) fn is_free(&self, entity: EdictNumber) -> bool {
+    /// `ED_ISFREE`.
+    #[must_use]
+    pub fn is_free(&self, entity: EdictNumber) -> bool {
         self.context.machine_view().edicts().is_free(entity) != Some(false)
     }
 
@@ -443,7 +445,7 @@ impl Call<'_, '_, '_> {
     ///
     /// [`FteError::NoFreeEntity`] when there is no room for one.
     pub fn spawn_entity(&mut self) -> Result<EdictNumber, BuiltinError> {
-        let now = self.engine().clock;
+        let now = self.engine().entity_clock();
         let edicts = self.context.machine().edicts_mut();
         let most = edicts.capacity().get();
         let Some(entity) = edicts.alloc_fteqw(now) else {

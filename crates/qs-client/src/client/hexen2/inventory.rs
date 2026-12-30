@@ -39,9 +39,14 @@ const PUZZLE_NAME: usize = 9;
 /// Where each byte of an `svc_update_inv` mask goes: "`sc1 |= ((int)MSG_ReadByte())<<8;`".
 const MASK_SHIFTS: [u32; 4] = [0, 8, 16, 24];
 
-impl Reader<'_> {
+/// Reads what a player carries.
+trait ReadsInventory {
     /// One `svc_update_inv` field as `wire` carries it into `value`, a puzzle piece's name kept to
     /// `"%.9s"` in `piece`.
+    fn inventory_field(&mut self, wire: InvWire, value: &mut f32, piece: Option<&mut Vec<u8>>);
+}
+
+impl ReadsInventory for Reader<'_> {
     fn inventory_field(&mut self, wire: InvWire, value: &mut f32, piece: Option<&mut Vec<u8>>) {
         let r = self;
         match wire {

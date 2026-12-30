@@ -47,6 +47,9 @@ pub struct FteState {
     pub versions: Versions,
     /// The seconds the server has run, whatever the level.
     pub realtime: f64,
+    /// `gametime` of a client program: the clock that says when an entity's place may be used again.
+    /// A server's is the level's own.
+    pub entity_clock: Option<f64>,
     /// Whose map the level is.
     pub map: MapOrigin,
     /// Where the game's files are.
@@ -160,6 +163,11 @@ impl Versions {
 }
 
 impl EngineState {
+    /// The time that an entity is freed at, and that says whether its place may be used again.
+    pub(crate) fn entity_clock(&self) -> f64 {
+        self.fte.entity_clock.unwrap_or(self.clock)
+    }
+
     /// Gets the engine ready for a program of `kind` of `game`'s that runs under FTEQW: its builtin numbers
     /// (FTEBI-1) and the settings its builtins read (FTEBI-2.1).
     pub fn start_fteqw(&mut self, kind: ProgramKind, game: Game, logic: Logic) {

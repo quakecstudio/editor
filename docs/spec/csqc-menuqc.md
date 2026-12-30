@@ -22,9 +22,10 @@ The sources are the engines' own declarations, read on 2026-11-16:
   2024-12-28"), as the Nuclide SDK carries it in `common/fteextensions.qc`
   (VeraVisions/nuclide@`03ea0bdc43471a05032cb1bc35803c146e225df0`).
 
-These are descriptions of what each engine calls; nothing is ported. Implemented by the module
-kinds of L-09 (#193). No code implements a statement here yet, so every statement is listed in
-[`coverage-baseline.tsv`](coverage-baseline.tsv) until L-09's tests cite it.
+CSM-1 to CSM-5 describe what each engine calls. They are implemented by the module kinds of L-09
+(#193). CSM-6 to CSM-11 describe how FTE runs a client's program. They are ported from
+`fte-team/fteqw` at the commit in [`docs/porting.md`](../porting.md#upstreams), and implemented by
+`crates/qs-sim/src/fteqw/client_program.rs`.
 
 ## CSM-1 DarkPlaces' CSQC entry points
 
@@ -140,4 +141,164 @@ name an engine looks for, or one like it.
   which none of its code calls and which `fteextensions.qc` does not list; FTE's list has
   `CSQC_ReloadVideoResources(string rendererdescription)` for a restarted renderer. The sources
   above are silent on whether FTE calls the older name, so this file does not count it as an
-  entry point.
+  entry point. FTE's code does have the older name, in `common/pr_common.h`, and calls it (CSM-6.1).
+
+## CSM-6 How FTE runs a client's program
+
+**Source:** `client/pr_csqc.c`, `CSQC_Init`, `CSQC_CheckHeaderCrc`, `CSQC_FindGlobals`,
+`CSQC_RendererRestarted`, `CSQC_WorldLoaded`, `CSQC_ChangeLocalPlayer`, `CSQC_DrawView`,
+`CSQC_DrawHud`, `CSQC_DrawScores`; `client/sbar.c`, `Sbar_SortFrags`.
+
+A client's program runs in a world of its own. That world has the server's map, and only the entities that
+the program makes or that the server sends to it. [FTEVM-23](fte-vm.md) says how its fields and globals are found.
+
+- **CSM-6.1** The engine starts a program by calling these functions in order, each only when the program has it:
+  1. `init` and then `initents`, both with -1, because no program was loaded before it.
+  2. `CSQC_Init (1, "FTE QW", 10700)`.
+  3. `CSQC_RendererRestarted`, with a description of what draws the game.
+  4. `CSQC_WorldLoaded`.
+- **CSM-6.2** The world's `message` is the name of the level before `CSQC_Init` runs. Its `model`, `modelindex` (1),
+  `solid` (`SOLID_BSP`) and size are set after `CSQC_RendererRestarted`. A program for DarkPlaces has `CSQC_Init` called
+  a second time then. A program is for DarkPlaces when the checksum of its header is 52195 or 23147.
+- **CSM-6.3** A number of a player below 0 counts the players by their frags: -1 is the one with the most. A slot with no
+  name is not counted. A spectator counts as one with -999 frags.
+- **CSM-6.4** The server's own program may draw the status bar on a client that has no other. It must have `CSQC_DrawHud`
+  or `CSQC_DrawScores`, or it is not started.
+- **CSM-6.5** Such a program does not see where the player is, where the player looks or what the player asks for: the engine
+  does not set those globals. It also does not call these functions of the program: `CSQC_UpdateView`,
+  `CSQC_UpdateViewLoading`, `CSQC_Parse_StuffCmd`, `CSQC_Parse_SetAngles`, `CSQC_Input_Frame`, `CSQC_Event_Sound`,
+  `CSQC_ServerSound` and `CSQC_Parse_TempEntity`. In any other program, `CSQC_DrawHud` and `CSQC_DrawScores` are not
+  called when the program has `CSQC_UpdateView` or `CSQC_UpdateViewLoading`.
+- **CSM-6.6** Before the view is drawn, the program's own world catches up with the server's time. When the global
+  `physics_mode` is not 0, it does so in frames of 0.01 to 0.1 seconds, at most 9 of them, and whatever time is left after
+  those is skipped. When it is 0, or there is no such global, only `StartFrame`, the threads and `EndFrame` run. A program
+  for DarkPlaces without the global runs the frames. Then `CSQC_UpdateView` gets the size of the screen, and 1 when no
+  menu or console has the keys. `frametime` is then the time since the last view, at most 0.1, and 0 in a
+  game that stands still. `clframetime` is the time of the client's own frame.
+- **CSM-6.7** A client may have up to 4 players on one screen. `player_localnum`, `player_localentnum`, `view_angles`,
+  `pmove_org`, `pmove_vel`, `pmove_onground` and the globals of a move are those of the player that a call is for.
+  `player_localentnum` is the entity whose eyes the view is from, or the player's own when the server has named none.
+
+## CSM-7 What a client's program asks about the players and the server
+
+**Source:** `client/pr_csqc.c`, `PF_cs_getstat_int`, `PF_cs_getstat_float`, `PF_cs_getstat_string`,
+`PF_cs_getplayerstat`, `PF_cs_getplayerkey_internal`, `PF_cs_infokey`; `client/pr_clcmd.c`, `PF_cl_serverkey_internal`;
+`client/sbar.c`, `Sbar_ColorForMap`.
+
+- **CSM-7.1** A player has 256 stats. `getstati`, `getstatf` and `getstats` give one as a whole number, a float and a text.
+  A stat that the server sends as a float is that float cut to a whole number too, and the other way about. The number of a
+  stat that there is not gives 0 and a warning, such as `PF_cs_getstat_int: invalid stat index (256)`.
+- **CSM-7.2** `getstatf` with a second parameter gives bits of the whole number. The second parameter is the first bit, and
+  the third says how many bits, 1 when it is left out.
+- **CSM-7.3** `getplayerstat` gives a stat of any player. Its third parameter is the type: 2 a float, 3 a vector of three stats
+  in a row, 4 the program's own entity for the server's entity of that number, 5 to 9 a whole number, 10 and 11 two stats
+  as one number of 64 bits, 12 a double. Any other type, player or stat gives 0.
+- **CSM-7.4** `getplayerkeyvalue` and `getplayerkeyfloat` know these keys, and take any other from the player's info string:
+  - `viewentity`: the player's number and 1, also for a slot that no one has. Every other key of such a slot is empty.
+  - `ping`, `frags`, `userid`, `pl` (lost messages of a hundred), and `activetime` in seconds.
+  - `topcolor_rgb` and `bottomcolor_rgb`: a vector as a text, from 0 to 1. A row of the palette is shown by its ninth colour,
+    and a row past 13 is row 13.
+  - `ignored`: always 0, because no one's words are hidden in this preview host.
+  - `colors`, only in a program for DarkPlaces: both colours in one number.
+
+  An empty value is no text at all to `getplayerkeyvalue`, and the third parameter to `getplayerkeyfloat`. The keys of FTE's
+  voice chat are not here, because the preview host has none.
+- **CSM-7.5** `serverkey` and `serverkeyfloat` know the keys `ip`, `servername`, `constate` (`disconnected`, `connecting` or
+  `active`), `loadstate`, `transferring`, `maxplayers`, `dlstate`, `pausestate`, `protocol` and `challenge`. Any other is the
+  server's info string's, or the server's `localinfo`'s when that is empty. The preview host downloads nothing, so
+  `dlstate` and `transferring` are empty.
+
+## CSM-8 What the player asks for
+
+**Source:** `client/pr_csqc.c`, `cs_set_input_state`, `cs_get_input_state`, `CSQC_Input_Frame`, `PF_cs_getinputstate`,
+`PF_cl_RotateMoves`, `PF_cl_setpause`, `PF_cs_setsensitivityscaler`.
+
+A move is what the player asks for over a moment. The program has it in the globals whose names start with `input_`.
+
+- **CSM-8.1** `input_timelength` is in seconds, by the game's speed. Angles are sent in 65536 steps to a turn, so
+  `input_angles` has only those, from -180 up to 180. The globals `input_weapon` and the statuses and weapons of the player's
+  hands and head have 64 bits. One of them with another type is not used, and `csqc global %s wrongly defined as type %i`
+  is printed as the program starts.
+- **CSM-8.2** `CSQC_Input_Frame` runs for each move before it is sent. The move is then what the globals say. What the program
+  has no global for stays as it was.
+- **CSM-8.3** `getinputstate (n)` sets the globals to move `n` and gives 1. The last move of all is the one that is being made: it
+  lasts from when the move before it was sent until now. It gives 0, and sets nothing, for each of these:
+  - a move that the client no longer has, or does not have yet;
+  - in a game that stands still, the last move that the server has answered, and any later one.
+- **CSM-8.4** `CL_RotateMoves (angles)` turns every move that the server has not answered. The new angles are the old ones as the
+  axes of `angles` have them, so a move at 45 degrees turned by 90 is at -45.
+- **CSM-8.5** `setpause` has the client ask for the game to stand still, and `setsensitivityscaler` sets what the mouse's moves are
+  multiplied by. Both last until they are called again.
+
+## CSM-9 The messages between the server and a client's program
+
+**Source:** `client/pr_csqc.c`, `PF_ReadByte` and the rest, `PF_cs_sendevent`; `common/common.c`, `MSG_ReadBigEntity`,
+`MSG_ReadUInt64`, `MSG_ReadInt64`, `MSG_ReadDouble`, `MSG_ReadString`.
+
+- **CSM-9.1** A program may read the server's message only while the engine runs one of its functions for that. At any other
+  time `readbyte` ends the program with `PF_ReadByte is not valid at this time`, and the others do so with their own names.
+- **CSM-9.2** `readentitynum` reads two bytes. When the highest bit is set, the other 15 are followed by a byte, which has the
+  number's lowest 8 bits.
+- **CSM-9.3** `readstring` reads up to a byte 0. A text has at most 65535 bytes, and a byte 255 is part of it. A text that the
+  message ends in the middle of marks the message as read past its end.
+- **CSM-9.4** `readdouble` gives the next 8 bytes, but does not go past them: the next read gives them again. FTE does this
+  too, so a program that works around it still works.
+- **CSM-9.5** The first byte of a number of 64 bits starts with as many bits of 1 as there are bytes after it. The bits after
+  those are the number's highest. For `readint64` the lowest bit says that the rest are the bits of a number below 0,
+  inverted.
+- **CSM-9.6** `sendevent (name, types, ...)` sends a message to the server: the byte 81, then each parameter after a byte with its
+  type, then a byte 0 and the name. The letters of `types` are `s`, `f`, `F` (a double), `i`, `u`, `I`, `U`, `v`, `e` (the
+  server's number of an entity, from its `entnum`) and `p` (bytes, whose count is the parameter before). For a player
+  after the first on the same screen, a byte of 200 and the player's place comes before the byte 0.
+
+## CSM-10 Where a client's builtins differ from a server's
+
+**Source:** `client/pr_csqc.c`, `csqc_deprecated`, `PF_cvar`, `PF_NoCSQC`, `PF_Fixme`, `PF_cs_remove`,
+`PF_cs_getentitytoken`, `PF_checkextension`.
+
+- **CSM-10.1** Some calls print `csqc deprecation warning: ` and a reason. Only the first of a program is printed. As the program
+  ends, `total %u csqc deprecation warnings suppressed` counts the others. The setting `cl_csqc_nodeprecate` keeps both off
+  the console.
+- **CSM-10.2** `cvar ("vid_conwidth")` and `cvar ("vid_conheight")` give the size of the screen, whatever the console has. Both warn,
+  but not in a program for DarkPlaces.
+- **CSM-10.3** A builtin that makes sense only in a server's program ends the program with
+  `Builtin %i:%s does not make sense in csqc.`, and one that FTE's client does not have ends it with `Builtin %i:%s not implemented.`
+  The second line of each is `CSQC is not compatible.`
+- **CSM-10.4** `remove` of an entity that is free warns as CSM-10.1 says. `remove` of the world, or of an entity that may only be
+  read, prints a message and does nothing.
+- **CSM-10.5** `getentitytoken` with a text starts reading that text, or the map's entities when it is empty. Without one, it
+  gives the next word, and no text at the end.
+- **CSM-10.6** `checkextension` is 1 only for the exact name of an extension each of whose builtins the client has.
+
+## CSM-11 What the engine tells a client's program of
+
+**Source:** `client/pr_csqc.c`, `CSQC_KeyPress`, `CSQC_MousePosition`, `CSQC_MouseMove`, `CSQC_JoystickAxis`,
+`CSQC_ParsePrint`, `CSQC_StuffCmd`, `CSQC_CenterPrint`, `CSQC_StartSound`, `CSQC_ParseTempEntity`, `CSQC_ParseGamePacket`,
+`CSQC_ParseEntities`, `CSQC_EntRemove`.
+
+- **CSM-11.1** A function that answers with a number other than 0 has seen to the matter, and the engine then does not.
+  `CSQC_Parse_Damage`, `CSQC_Parse_CenterPrint`, `CSQC_Parse_SetAngles`, `CSQC_ConsoleLink` and `CSQC_ConsoleCommand` answer so.
+  A program for DarkPlaces that has `CSQC_Parse_CenterPrint` has always seen to it.
+- **CSM-11.2** `CSQC_InputEvent` gets the kind of input first: 0 a key that goes down, 1 one that comes up, 2 a move of the mouse,
+  3 its place, 4 an accelerometer, 6 an axis of a joystick, 7 a gyroscope. The mouse is in the units that pictures are drawn
+  in. A key that comes up is told only when the program was told that it went down on the same device. The setting
+  `dpcompat_csqcinputeventtypes` is the first kind that the program is not told of.
+- **CSM-11.3** `CSQC_Parse_StuffCmd` gets a command with a new line at its end. The engine never runs the command itself when the
+  program has this function.
+- **CSM-11.4** `CSQC_Parse_Print` gets whole lines. What is printed without a new line waits for the rest, up to 8191 bytes. When the
+  text that waits starts with the byte 1, which marks a chat, the same byte at the start of the next text is dropped.
+- **CSM-11.5** `CSQC_Event_Sound` gets each sound that the server starts, with the pitch in percent. A program without it may have
+  `CSQC_ServerSound`, which gets only the sounds of the entities that the program has from the server.
+- **CSM-11.6** A temporary entity goes to `CSQC_Parse_TempEntity`. When that answers 0, the engine reads the same bytes itself. An event
+  goes to `CSQC_Parse_Event`, or to `CSQC_Parse_TempEntity` in a program without it. When the message says how long the event is,
+  reading goes on after that many bytes, and a program that read another number of them is told on the console. When it does
+  not, a program that reads no events ends the game.
+- **CSM-11.7** The server's program sends an entity by a number of two bytes. Bit 15 says that the entity goes. Bit 14 says that a
+  byte follows with the bits of the number from bit 14 on. The number 0 ends the list. `CSQC_Ent_Update` reads the rest, with
+  `self` as the program's entity, and with 1 when the entity is new. `CSQC_Ent_Remove` is told that one goes, and removes it
+  itself. The engine removes it for a program without that function. A program without `CSQC_Ent_Update`, and a message that
+  removes entity 0, end the game.
+- **CSM-11.8** A message may give the length of each entity. When the program reads another number of bytes, a message such as
+  `CSQC underread entity 5. Size 3, read 1, first byte is 12(c)` is printed, and reading goes on after the length.
+- **CSM-11.9** A program with `CSQC_Ent_Spawn` makes each new entity itself, and leaves it in `self`. It may also put another entity in
+  `self` in `CSQC_Ent_Update`. Without that function the engine makes the entity and sets its `entnum`.

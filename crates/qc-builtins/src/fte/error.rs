@@ -12,6 +12,8 @@ use core::fmt;
 
 use qc_progs::Game;
 
+use super::ProgramKind;
+
 /// What an [`FteError`] ends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
@@ -73,9 +75,11 @@ pub enum FteError {
         number: u32,
         /// The function the program called it through.
         function: String,
-        /// The program's game.
-        game: Game,
+        /// What the program is.
+        kind: ProgramKind,
     },
+    /// `PF_NoCSQC`: a builtin that only a server can answer (CSM-10.3).
+    NoSense { number: u32, function: String },
 }
 
 /// C's `%#x`, which writes no `0x` before 0.
@@ -131,18 +135,27 @@ impl fmt::Display for FteError {
             Self::NotImplemented {
                 number,
                 function,
-                game,
+                kind,
             } => {
                 write!(f, "\nBuiltin {number}:{function} not implemented.\n")?;
-                match game {
-                    Game::QuakeWorld if MVDSV_NUMBERS.contains(number) => f.write_str(
-                        "Mods designed for mvdsv may need pr_imitatemvdsv to be enabled.",
-                    ),
-                    Game::Quake | Game::QuakeWorld | Game::Hexen2 => {
+                match kind {
+                    ProgramKind::Server(Game::QuakeWorld) if MVDSV_NUMBERS.contains(number) => f
+                        .write_str(
+                            "Mods designed for mvdsv may need pr_imitatemvdsv to be enabled.",
+                        ),
+                    ProgramKind::Server(Game::Quake | Game::QuakeWorld | Game::Hexen2) => {
                         f.write_str("Mod is not compatible.")
+                    }
+                    ProgramKind::Client | ProgramKind::Menu => {
+                        f.write_str("CSQC is not compatible.")
                     }
                 }
             }
+            Self::NoSense { number, function } => write!(
+                f,
+                "\nBuiltin {number}:{function} does not make sense in csqc.\n\
+                 CSQC is not compatible."
+            ),
         }
     }
 }

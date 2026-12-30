@@ -124,6 +124,14 @@ impl ServerCall<'_, '_, '_> {
         self.vm.machine_view().global(slot.part(0)).ok()
     }
 
+    /// The same for a global of two slots.
+    pub(super) fn named_global_wide(&self, name: &str) -> Option<[Slot; 2]> {
+        let first = self.global_slot(name)?;
+        let globals = self.vm.machine_view();
+        let half = |part| globals.global(first.part(part)).ok();
+        Some([half(0)?, half(1)?])
+    }
+
     /// The same as a vector.
     pub(super) fn named_global_vector(&self, name: &str) -> Option<Vec3> {
         let first = self.global_slot(name)?;

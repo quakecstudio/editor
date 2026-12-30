@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_parse.c, CL_SetStatNumeric, CL_SetStatString
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/sbar.c, Sbar_SortFrags
+
+//! What the client shows a client program of the game (CSM-6): the time, the players, the
+//! numbers of the status bar and the moves that the player has made.
+
+use qc_vm::convert::{float_to_int, int_to_float};
+use qs_units::Vec3;
+
+use crate::protocol::Protocol;
+
+/// `MAX_CL_STATS`: how many numbers of the status bar a player has.
+pub const MAX_STATS: usize = 256;
+/// `MAX_SPLITS`: how many players one client may have.
+pub const MAX_SEATS: usize = 4;
+/// The frags that a spectator is sorted by.
+const WATCHING: i32 = -999;
+/// `LEFT`, `RIGHT` and `HEAD` of `usercmd_t.vr`.
+pub const DEVICES: usize = 3;
+
+/// The numbers and texts that the server sends of one player, `stats`, `statsf` and `statsstr`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stats {
+    whole: Vec<i32>,
+    numbers: Vec<f32>,
+    texts: Vec<Vec<u8>>,
+}
+
+impl Default for Stats {
+    fn default() -> Self {
+        Self {
+            whole: vec![0; MAX_STATS],
+            numbers: vec![0.0; MAX_STATS],
+            texts: vec![Vec::new(); MAX_STATS],
+        }
+    }
+}
+
+impl Stats {
+    /// `CL_SetStatInt`: a stat that is sent as a whole number is a float too.
+    pub fn set_whole(&mut self, stat: usize, value: i32) {
+        self.set(stat, value, int_to_float(value));
+    }
+
+    /// `CL_SetStatFloat`: a stat that is sent as a float is a whole number too.
+    pub fn set_number(&mut self, stat: usize, value: f32) {
+        self.set(stat, float_to_int(value), value);
+    }
+
+    fn set(&mut self, stat: usize, whole: i32, number: f32) {
+        if let (Some(kept), Some(kept_number)) =
+            (self.whole.get_mut(stat), self.numbers.get_mut(stat))
+        {
+            *kept = whole;
+            *kept_number = number;
+        }
+    }
+
+    /// `CL_SetStatString`.
+    pub fn set_text(&mut self, stat: usize, value: &[u8]) {
+        if let Some(kept) = self.texts.get_mut(stat) {
+            *kept = value.to_vec();
+        }
+    }
+
+    /// Stat `stat` as a whole number, 0 for one that there is not.
+    #[must_use]
+    pub fn whole(&self, stat: usize) -> i32 {
+        self.whole.get(stat).copied().unwrap_or(0)
+    }
+
+    /// Stat `stat` as a float, 0 for one that there is not.
+    #[must_use]
+    pub fn number(&self, stat: usize) -> f32 {
+        self.numbers.get(stat).copied().unwrap_or(0.0)
+    }
+
+    /// Stat `stat` as a text.
+    #[must_use]
+    pub fn text(&self, stat: usize) -> &[u8] {
+        self.texts.get(stat).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// A colour of a player's clothes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClothesColor {
+    /// A row of the palette, from 0 to 15.
+    Row(u8),
+    /// Red, green and blue.
+    Mixed([u8; 3]),
+}
+
+impl ClothesColor {
+    /// The rows of the palette, which a program for DarkPlaces has both colours in one number by.
+    pub(super) const ROWS: u32 = 16;
+
+    /// `dtopcolor`: the number that FTE keeps it as.
+    pub(super) const fn number(self) -> u32 {
+        match self {
+            Self::Row(row) => u32::from_le_bytes([row, 0, 0, 0]),
+            Self::Mixed([red, green, blue]) => u32::from_be_bytes([u8::MAX, red, green, blue]),
+        }
+    }
+}
+
+impl Default for ClothesColor {
+    fn default() -> Self {
+        Self::Row(0)
+    }
+}
+
+/// Whether a player plays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Part {
+    #[default]
+    Playing,
+    /// `spectator` 1: watches only.
+    Watching,
+}
+
+/// One player of the game, `player_info_t`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Player {
+    /// Empty for a slot that no one has.
+    pub name: Vec<u8>,
+    pub userid: i32,
+    pub frags: i32,
+    /// How long a message takes to come back, in milliseconds.
+    pub ping: i32,
+    /// How many of a hundred messages are lost.
+    pub lost: i32,
+    /// When the player came in, by the client's own clock.
+    pub entered_at: f64,
+    pub shirt: ClothesColor,
+    pub trousers: ClothesColor,
+    pub part: Part,
+    pub stats: Stats,
+}
+
+/// Whether a player stands on something.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Footing {
+    #[default]
+    InAir,
+    OnGround,
+}
+
+impl Footing {
+    /// `onground`, as the program sees it.
+    pub(super) const fn to_float(self) -> f32 {
+        match self {
+            Self::InAir => 0.0,
+            Self::OnGround => 1.0,
+        }
+    }
+}
+
+/// One of the players that this client shows, `playerview_t`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seat {
+    /// `playernum`: the player's place in the list of players.
+    pub player: usize,
+    /// `viewentity`: the entity whose eyes the view is from.
+    pub view_entity: i32,
+    /// Where the player looks.
+    pub view_angles: [f32; 3],
+    /// `simorg` and `simvel`: where the client puts the player, and how it moves.
+    pub origin: Vec3,
+    pub velocity: Vec3,
+    /// How the server's last message said that it moves.
+    pub sent_velocity: Vec3,
+    pub footing: Footing,
+    /// `vrdev`: where the parts of the player's body are.
+    pub devices: [Device; DEVICES],
+    /// Where the engine itself would have the view (`V_CalcRefdef`).
+    pub eye: Vec3,
+    pub eye_angles: [f32; 3],
+    pub stats: Stats,
+}
+
+/// A part of the player's body that the engine knows the place of.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Device {
+    pub status: u32,
+    pub origin: Vec3,
+    pub angles: [i16; 3],
+    pub velocity: Vec3,
+    pub turning: [i16; 3],
+    pub weapon: u64,
+}
+
+/// What a player asked for over a moment, `usercmd_t`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Move {
+    pub sequence: i32,
+    /// How long it lasts.
+    pub milliseconds: f32,
+    /// 65536 is a whole turn.
+    pub angles: [i16; 3],
+    pub forward: i32,
+    pub side: i32,
+    pub up: i32,
+    pub buttons: u64,
+    pub impulse: u64,
+    pub light_level: u32,
+    pub weapon: u64,
+    pub server_time: f64,
+    pub client_time: f64,
+    pub cursor: [f32; 2],
+    pub cursor_start: Vec3,
+    pub cursor_end: Vec3,
+    pub cursor_entity: u32,
+    pub devices: [Device; DEVICES],
+}
+
+/// The moves that one message to the server had, `outframe_t`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SentMoves {
+    pub sequence: i32,
+    /// When it was sent, by the client's own clock.
+    pub sent_at: f64,
+    /// Each seat's.
+    pub moves: Vec<Move>,
+}
+
+/// How far the client is into a game, `cls.state`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Connection {
+    #[default]
+    None,
+    Connecting,
+    Active,
+}
+
+/// Whether the game goes on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pause {
+    #[default]
+    Running,
+    Paused,
+}
+
+/// Whether a menu or the console has the keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cover {
+    #[default]
+    Open,
+    Covered,
+}
+
+/// The size of the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Screen {
+    /// `vid.width` and `vid.height`: in the units that pictures are drawn in.
+    pub size: [f32; 2],
+    /// `vid.pixelwidth` and `vid.pixelheight`.
+    pub pixels: [f32; 2],
+}
+
+/// The game as the client has it in one frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClientFrame {
+    /// `realtime`: the client's own clock.
+    pub now: f64,
+    /// `cl.time`, now and in the frame before, and `cl.servertime`.
+    pub time: f64,
+    pub last_time: f64,
+    pub server_time: f64,
+    /// `host_frametime`.
+    pub frame_time: f64,
+    /// When the last two messages about the entities were for, the older first.
+    pub message_times: Option<[f64; 2]>,
+    /// `cl.gamespeed`: 1 for a game that runs as fast as the clock.
+    pub game_speed: f32,
+    pub pause: Pause,
+    pub connection: Connection,
+    pub cover: Cover,
+    pub screen: Screen,
+    /// `cl.intermissionmode` and `cl.completed_time`.
+    pub intermission: i32,
+    pub completed_at: f64,
+    pub seats: Vec<Seat>,
+    /// As many as the server has room for.
+    pub players: Vec<Player>,
+    /// `cl.deathmatch`.
+    pub deathmatch: i32,
+    /// The address of the server, and the name that it was asked for by.
+    pub address: Vec<u8>,
+    pub server_name: Vec<u8>,
+    /// What the client and the server speak.
+    pub protocol: Protocol,
+    /// The number that the server let the client in with.
+    pub challenge: u32,
+    /// `cl.movesequence`: the number of the move that is being made now.
+    pub sequence: i32,
+    /// `cl.ackedmovesequence`: the last move that the server has answered.
+    pub answered: i32,
+    /// The moves that have been sent, the older first.
+    pub sent: Vec<SentMoves>,
+    /// `cl_pendingcmd`: what each seat has asked for since.
+    pub pending: Vec<Move>,
+}
+
+impl ClientFrame {
+    /// `Sbar_SortFrags (true, false)`: the players, the one with the most frags first.
+    pub(super) fn by_frags(&self) -> Vec<usize> {
+        let named = self.players.iter().enumerate();
+        let mut sorted: Vec<_> = named
+            .filter(|(_, player)| !player.name.is_empty())
+            .map(|(place, player)| match player.part {
+                Part::Playing => (place, player.frags),
+                Part::Watching => (place, WATCHING),
+            })
+            .collect();
+        // Players of the same frags change places as the first is taken for each place in turn.
+        for first in 0..sorted.len() {
+            for other in first.saturating_add(1)..sorted.len() {
+                let frags = |place: usize| sorted.get(place).map(|(_, frags)| *frags);
+                if frags(first) < frags(other) {
+                    sorted.swap(first, other);
+                }
+            }
+        }
+        sorted.into_iter().map(|(place, _)| place).collect()
+    }
+
+    /// The moves that were sent as number `sequence`.
+    pub(super) fn sent_as(&self, sequence: i32) -> Option<&SentMoves> {
+        self.sent
+            .iter()
+            .rev()
+            .find(|sent| sent.sequence == sequence)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ClientFrame, Part, Player, Stats};
+
+    fn player(name: &str, frags: i32) -> Player {
+        Player {
+            name: name.into(),
+            frags,
+            ..Player::default()
+        }
+    }
+
+    // spec CSM-6.3: the players are sorted by their frags, a spectator is below them, and a slot
+    // that no one has is not there
+    #[test]
+    fn players_are_sorted_by_frags() {
+        let watcher = Player {
+            part: Part::Watching,
+            ..player("watcher", 100)
+        };
+        let frame = ClientFrame {
+            players: vec![
+                player("low", -3),
+                player("", 50),
+                watcher,
+                player("high", 9),
+                player("mid", 4),
+            ],
+            ..ClientFrame::default()
+        };
+        assert_eq!(frame.by_frags(), [3, 4, 0, 2]);
+        assert!(ClientFrame::default().by_frags().is_empty());
+    }
+
+    // spec CSM-7.1: a stat is a whole number and a float, whichever it is sent as
+    #[test]
+    fn a_stat_is_a_whole_number_and_a_float() {
+        let mut stats = Stats::default();
+        stats.set_whole(3, 7);
+        stats.set_number(4, 2.75);
+        stats.set_text(5, b"text");
+        // One past the last is not there.
+        stats.set_whole(256, 1);
+        stats.set_text(256, b"none");
+        assert_eq!(
+            (stats.whole(3), stats.whole(4), stats.whole(256)),
+            (7, 2, 0)
+        );
+        assert_eq!(
+            [3, 4, 256].map(|stat| stats.number(stat).to_bits()),
+            [7.0_f32, 2.75, 0.0].map(f32::to_bits)
+        );
+        assert_eq!((stats.text(5), stats.text(256)), (&b"text"[..], &b""[..]));
+    }
+}

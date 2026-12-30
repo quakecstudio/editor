@@ -237,9 +237,14 @@ impl Hexen2 {
     }
 }
 
-impl Reader<'_> {
+/// Reads an effect of the server's.
+trait ReadsEffect {
     /// What `CL_ParseEffect` reads for `shape`, as `SV_SendEffect` writes it (H2-7.3, H2-18.10).
-    pub(super) fn effect_params(&mut self, shape: EffectShape, protocol: i32) -> EffectParams {
+    fn effect_params(&mut self, shape: EffectShape, protocol: i32) -> EffectParams;
+}
+
+impl ReadsEffect for Reader<'_> {
+    fn effect_params(&mut self, shape: EffectShape, protocol: i32) -> EffectParams {
         let r = self;
         let coords = |r: &mut Reader<'_>| r.coords().get();
         let floats = |r: &mut Reader<'_>| [r.float(), r.float(), r.float()];

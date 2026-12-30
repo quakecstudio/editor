@@ -40,7 +40,7 @@ const NAMED_CLASSES: usize = 32;
 /// The model of an entity that says none.
 const NO_MODEL: &[u8] = b"*null";
 /// `SOLID_BSP`.
-const SOLID_BSP: f32 = 4.0;
+pub(super) const SOLID_BSP: f32 = 4.0;
 /// `360.0/RAND_MAX`, with the `rand` that id's builtins use.
 const DEGREES_OF_RAND: f64 = 360.0 / 32767.0;
 /// `ent->v->items` where MVDSV is imitated.

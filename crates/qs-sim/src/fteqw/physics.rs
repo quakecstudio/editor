@@ -13,13 +13,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use qc_builtins::fte::vectors::Axes;
 use qc_edict::EdictNumber;
 use qc_progs::Game;
-use qc_types::{PROGS_OFS_RETURN, Slot, ofs_parm};
+use qc_types::{PROGS_OFS_RETURN, PROGS_VECTOR_SLOTS, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{ErrorKind, LIMIT_RUNAWAY, RunError};
 use qs_units::{DVec3, Vec3};
 
 use super::ModelIndex;
 use super::brushes::{AddedBrushes, Told};
+use super::client_program::ClientSide;
 use super::command::Commanded;
 use super::commands::Waiting;
 use super::contents::{Contents, LeafContents};
@@ -148,6 +149,8 @@ pub(crate) struct FteServer {
     pub(super) skeletons: Skeletons,
     /// The brushes that the program has added to each map.
     pub(super) brushes: BTreeMap<ModelIndex, AddedBrushes>,
+    /// What a client's own program knows of the game and has asked for.
+    pub(super) client: Option<Box<ClientSide>>,
     /// How much of them each client that has come in still has to be told.
     pub(super) untold: BTreeMap<ClientId, Told>,
 }
@@ -715,6 +718,24 @@ impl ServerCall<'_, '_, '_> {
                 let _written = self.vm.machine().set_global(part, Slot::from_f32(value));
             }
         }
+    }
+
+    /// The same, of parameters of any type, as each one's slots.
+    pub(super) fn set_parm_slots(&mut self, parms: &[[Slot; PROGS_VECTOR_SLOTS]]) {
+        for (n, parm) in (0..).zip(parms) {
+            let Some(first) = ofs_parm(n) else { continue };
+            for (part, value) in (i32::from(first)..).zip(parm) {
+                // The parameters are always globals.
+                let _written = self.vm.machine().set_global(part, *value);
+            }
+        }
+    }
+
+    /// `G_INT(OFS_RETURN)` after a function the engine ran.
+    pub(super) fn returned(&self) -> Slot {
+        let first = i32::from(PROGS_OFS_RETURN);
+        let slot = self.vm.machine_view().global(first);
+        slot.unwrap_or(Slot::ZERO)
     }
 
     /// `G_VECTOR(OFS_RETURN)` after a function the engine ran.

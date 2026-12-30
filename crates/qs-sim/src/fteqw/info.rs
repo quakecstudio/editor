@@ -259,7 +259,7 @@ impl MapCall<'_, '_, '_> {
 
     /// The bytes of a value where the program wants them, and how many there are; only how many
     /// when it does not say where.
-    fn give_blob(
+    pub(super) fn give_blob(
         &mut self,
         value: &[u8],
         pointer: i32,
@@ -467,7 +467,7 @@ impl MapCall<'_, '_, '_> {
 }
 
 impl ServerCall<'_, '_, '_> {
-    fn blob(&self, table: InfoTable, key: &[u8]) -> Option<Vec<u8>> {
+    pub(super) fn blob(&self, table: InfoTable, key: &[u8]) -> Option<Vec<u8>> {
         let cvars = &self.server.builtins.engine().cvars;
         cvars.info().blob_for_key(table, key)
     }

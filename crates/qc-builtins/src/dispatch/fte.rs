@@ -46,7 +46,7 @@ use super::{BaseBuiltins, called_name, to_run_error};
 use crate::engine_state::EngineState;
 use crate::error::{BuiltinError, RuntimeError};
 use crate::fte::value::Values;
-use crate::fte::{Fault, FteError, Function};
+use crate::fte::{Fault, FteError, Function, ProgramKind};
 
 /// The most text `PF_VarString` joins.
 const VAR_STRING: usize = 65536 + 8 - 1;
@@ -461,6 +461,18 @@ impl Call<'_, '_, '_> {
     pub fn fixme(&mut self, number: u32) -> Outcome {
         let function = called_name(self.context);
         let numbers = &self.engine().fte.numbers;
+        let kind = numbers.kind();
+        match kind {
+            ProgramKind::Server(_) => {}
+            ProgramKind::Client | ProgramKind::Menu => {
+                self.print(b"\n");
+                return Err(BuiltinError::Fte(Fault::Run(FteError::NotImplemented {
+                    number,
+                    function,
+                    kind,
+                })));
+            }
+        }
         let listed = usize::try_from(number).map(|n| numbers.listed(n).collect::<Vec<_>>());
         let mut text = String::new();
         if let Ok([_, ..]) = listed.as_deref() {
@@ -475,11 +487,24 @@ impl Call<'_, '_, '_> {
         }
         text.push('\n');
         self.print(text.as_bytes());
-        let game = self.context.machine_view().edicts().layout().game();
         Err(BuiltinError::Fte(Fault::Run(FteError::NotImplemented {
             number,
             function,
-            game,
+            kind,
+        })))
+    }
+
+    /// `PF_NoCSQC`: the call of builtin `number`, which only a server answers (CSM-10.3).
+    ///
+    /// # Errors
+    ///
+    /// Always, with FTE's message.
+    pub fn makes_no_sense(&mut self, number: u32) -> Outcome {
+        let function = called_name(self.context);
+        self.print(b"\n");
+        Err(BuiltinError::Fte(Fault::Run(FteError::NoSense {
+            number,
+            function,
         })))
     }
 }

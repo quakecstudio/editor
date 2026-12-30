@@ -8,6 +8,7 @@
 mod animations;
 mod brushes;
 mod client_commands;
+pub mod client_program;
 mod client_slot;
 mod command;
 mod commands;
@@ -164,6 +165,15 @@ impl Server {
     ) -> Result<(), RunError> {
         if let Some(done) = self.hexen2s_own(function, context) {
             return done;
+        }
+        if self.fteqw.client.is_some() {
+            let mut call = MapCall {
+                server: self,
+                context,
+            };
+            if let Some(done) = call.client_answer(function, number) {
+                return done;
+            }
         }
         if let Some(done) = function.call(self, context) {
             return done;

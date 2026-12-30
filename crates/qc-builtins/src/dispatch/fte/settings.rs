@@ -14,7 +14,7 @@ use qc_vm::convert::{float_to_int, int_to_float};
 use super::{Call, Outcome};
 use crate::engine_state::{Asked, Maker, Registered, Setting};
 use crate::error::BuiltinError;
-use crate::fte::{Function, MapOrigin};
+use crate::fte::{Function, MapOrigin, ProgramKind};
 
 /// `CVAR_TYPEFLAG_*`, what `cvar_type` tells.
 const EXISTS: i32 = 1;
@@ -91,6 +91,10 @@ impl Call<'_, '_, '_> {
 
     fn cvar(&mut self) -> Outcome {
         let name = self.name(0)?;
+        match self.engine().fte.numbers.kind() {
+            ProgramKind::Server(_) => {}
+            ProgramKind::Client | ProgramKind::Menu => return self.cvar_value(&name),
+        }
         let builtin = match name.as_str() {
             "pr_checkextension" => Some("checkextension"),
             "pr_builtin_find" => Some("builtin_find"),
@@ -111,8 +115,12 @@ impl Call<'_, '_, '_> {
             };
             return self.return_float(is_one);
         }
+        self.cvar_value(&name)
+    }
+
+    fn cvar_value(&mut self, name: &str) -> Outcome {
         let setting = self
-            .found_or_made(&name)
+            .found_or_made(name)
             .filter(|setting| !setting.is_private());
         let value = setting.and_then(|setting| self.engine().cvars.value(setting.name()));
         self.return_float(value.unwrap_or(0.0))

@@ -26,7 +26,7 @@ use crate::math;
 impl BaseBuiltins {
     /// `spawn()` (BUILTIN-8.1): id's `ED_Alloc`, failing fatally when none is left (EDICT-6.2).
     pub(super) fn b_spawn(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let now = self.engine.clock;
+        let now = self.engine.entity_clock();
         let number = context
             .machine()
             .edicts_mut()
@@ -41,7 +41,7 @@ impl BaseBuiltins {
     /// with `G_EDICT` (BUILTIN-2.7), not `G_EDICTNUM`, so a free edict passes.
     pub(super) fn b_remove(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let number = read_parm_edict(context, PARM0)?;
-        let now = self.engine.clock;
+        let now = self.engine.entity_clock();
         context.machine().edicts_mut().free(number, now);
         Ok(())
     }

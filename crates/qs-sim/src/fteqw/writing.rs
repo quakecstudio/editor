@@ -180,7 +180,7 @@ impl MapCall<'_, '_, '_> {
     }
 
     /// A parameter of two slots.
-    fn wide(&mut self, n: u16) -> Result<u64, RunError> {
+    pub(super) fn wide(&mut self, n: u16) -> Result<u64, RunError> {
         self.read(|call| call.call().wide(n))
     }
 

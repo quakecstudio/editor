@@ -13,8 +13,8 @@ use qc_vm::convert::float_to_int;
 use super::{Call, Outcome};
 use crate::engine_state::{Asked, Maker, Registered};
 use crate::error::BuiltinError;
-use crate::fte::Function;
 use crate::fte::extensions::{Extension, Logic, Needs, Taken};
+use crate::fte::{Function, ProgramKind};
 
 const PARM0: u16 = 0;
 
@@ -42,8 +42,29 @@ impl Call<'_, '_, '_> {
 
     fn checkextension(&mut self) -> Outcome {
         let name = self.string(PARM0)?;
-        let has = self.has_extension(&name)?;
+        let has = match self.engine().fte.numbers.kind() {
+            ProgramKind::Server(_) => self.has_extension(&name)?,
+            ProgramKind::Client | ProgramKind::Menu => self.client_has(&name),
+        };
         self.return_float(f32::from(u8::from(has)))
+    }
+
+    /// Whether a client's program has the extension `name`, all of whose builtins the client must
+    /// have (CSM-10.6).
+    fn client_has(&mut self, name: &[u8]) -> bool {
+        // A client's engine compares the letters' case too.
+        let named = Extension::named(name);
+        let Some(extension) = named.filter(|named| named.name.as_bytes() == name) else {
+            return false;
+        };
+        match extension.needs {
+            Needs::Nothing => {
+                let numbers = &self.engine().fte.numbers;
+                !extension.builtins.iter().any(|name| numbers.lacks(name))
+            }
+            Needs::Original | Needs::Client => true,
+            Needs::Setting(setting) => float_to_int(self.setting(setting)) != 0,
+        }
     }
 
     /// Whether the client in parameter 1, if there is one, reads what the server sends.
@@ -123,7 +144,8 @@ impl Call<'_, '_, '_> {
         let answers = number
             .and_then(|number| usize::try_from(number).ok())
             .and_then(|number| self.engine().fte.numbers.function(number));
-        let has = answers.is_some_and(|function| function != Function::Ignore);
+        let has = answers
+            .is_some_and(|function| !matches!(function, Function::Ignore | Function::NoCSQC));
         self.return_float(f32::from(u8::from(has)))
     }
 

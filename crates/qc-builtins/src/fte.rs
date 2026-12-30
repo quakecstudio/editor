@@ -261,6 +261,18 @@ impl Numbers {
         }
     }
 
+    /// What the program is.
+    #[must_use]
+    pub const fn kind(&self) -> ProgramKind {
+        self.kind
+    }
+
+    /// Whether the engine names the builtin `name` and has no function for it.
+    pub(crate) fn lacks(&self, name: &str) -> bool {
+        let row = self.kind.rows().iter().find(|row| row.name == name);
+        row.is_some_and(|row| row.function.is_none())
+    }
+
     /// `PR_EnableEBFSBuiltin`: gives the builtin `name` the number `asked`, or its extension number
     /// (FTEBI-36.4). Returns the number, -1 for a builtin that has none, and `None` when the table
     /// does not have the builtin or another keeps the number.

@@ -562,6 +562,11 @@ impl Clients {
         }
     }
 
+    /// No slots: a client's own program has no clients.
+    pub(crate) const fn none() -> Self {
+        Self { slots: Vec::new() }
+    }
+
     /// Every slot as it stands, which `svs` keeps over a level change (QW-22.4).
     pub(crate) fn kept(&self) -> Vec<ClientSlot> {
         self.slots.clone()

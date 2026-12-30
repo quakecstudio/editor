@@ -214,17 +214,16 @@ impl Hexen2 {
     }
 }
 
-impl Reader<'_> {
+impl Baseline {
     /// `CL_ParseBaseline` (H2-18.5): the model a short, then the frame, colormap, skin, scale,
     /// draw flags and absolute light as bytes, then each axis's origin and angle.
-    pub(super) fn hexen2_baseline(&mut self) -> (Baseline, Looks) {
-        let r = self;
-        let mut baseline = Baseline {
+    pub(super) fn read_hexen2(r: &mut Reader<'_>) -> (Self, Looks) {
+        let mut baseline = Self {
             modelindex: usize::try_from(r.short()).unwrap_or(0),
             frame: r.byte(),
             colormap: r.byte(),
             skin: r.byte(),
-            ..Baseline::default()
+            ..Self::default()
         };
         let looks = Looks {
             scale: r.byte_u8(),

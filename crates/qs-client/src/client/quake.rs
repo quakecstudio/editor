@@ -91,42 +91,42 @@ impl BaselineForm {
     }
 }
 
-impl Reader<'_> {
+impl Baseline {
     /// `CL_ParseBaseline (ent, version)` (CLIENT-1.3, CLIENT-9.4): a baseline's model, frame,
     /// colormap, skin, origin and angles, with FitzQuake's bits first and its alpha and scale
     /// last in the second form. A model past a list of `models` entries is refused.
-    pub(super) fn baseline(
-        &mut self,
+    pub(super) fn read(
+        r: &mut Reader<'_>,
         form: BaselineForm,
         models: usize,
-    ) -> Result<Baseline, ParseError> {
+    ) -> Result<Self, ParseError> {
         let bits = match form {
-            BaselineForm::Fitz => self.byte(),
+            BaselineForm::Fitz => r.byte(),
             BaselineForm::Id => 0,
         };
         let model = if bits & B_LARGEMODEL != 0 {
-            self.short() & SHORT_BITS
+            r.short() & SHORT_BITS
         } else {
-            self.byte()
+            r.byte()
         };
         let modelindex = usize::try_from(model)
             .ok()
             .filter(|&m| m < models)
             .ok_or(ParseError::BadModel(model))?;
         let frame = if bits & B_LARGEFRAME != 0 {
-            self.short() & SHORT_BITS
+            r.short() & SHORT_BITS
         } else {
-            self.byte()
+            r.byte()
         };
-        let colormap = self.byte();
-        let skin = self.byte();
+        let colormap = r.byte();
+        let skin = r.byte();
         let mut origin = [0.0; AXES];
         let mut angles = [0.0; AXES];
         for (o, a) in origin.iter_mut().zip(angles.iter_mut()) {
-            *o = self.coord();
-            *a = self.angle();
+            *o = r.coord();
+            *a = r.angle();
         }
-        Ok(Baseline {
+        Ok(Self {
             origin: Vec3::from(origin),
             angles,
             modelindex,
@@ -135,12 +135,12 @@ impl Reader<'_> {
             skin,
             effects: 0,
             alpha: if bits & B_ALPHA != 0 {
-                EntAlpha::from_byte(self.byte_u8())
+                EntAlpha::from_byte(r.byte_u8())
             } else {
                 EntAlpha::DEFAULT
             },
             scale: if bits & B_SCALE != 0 {
-                EntScale::from_byte(self.byte_u8())
+                EntScale::from_byte(r.byte_u8())
             } else {
                 EntScale::DEFAULT
             },
@@ -311,7 +311,8 @@ impl Client {
                 SVC_SPAWNBASELINE | SVC_SPAWNBASELINE2 => {
                     let i = r.short();
                     let n = self.entity_num(i)?;
-                    let baseline = r.baseline(BaselineForm::of(cmd), self.limits.models)?;
+                    let baseline =
+                        Baseline::read(&mut r, BaselineForm::of(cmd), self.limits.models)?;
                     if let Some(entity) = self.entities.get_mut(n) {
                         entity.baseline = baseline;
                     }
@@ -776,7 +777,7 @@ impl Client {
         if self.statics.len() >= self.limits.statics {
             return Err(ParseError::TooManyStatics);
         }
-        let baseline = r.baseline(form, self.limits.models)?;
+        let baseline = Baseline::read(r, form, self.limits.models)?;
         let mut ent = Entity::new();
         ent.baseline = baseline;
         ent.model = baseline.modelindex;
