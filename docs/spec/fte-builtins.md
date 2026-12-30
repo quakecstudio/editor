@@ -184,3 +184,27 @@ as C's conversion to a `size_t` gives on id's machine.
 - **FTEBI-9.6** `memgetval` and `memsetval` count their offset in words. An address outside memory ends the program. Our
   heap has higher addresses than FTE's, so we add the offset as a whole number where FTE adds two floats.
 - **FTEBI-9.7** `memstrsize` counts bytes, whatever the text's encoding.
+
+## FTEBI-10 Words and formats
+
+**Source:** `common/pr_bgcmd.c`, `PF_ArgC`, `tokenizeqc`, `PF_Tokenize`, `PF_tokenize_console`,
+`PF_tokenizebyseparator`, `PF_argv_start_index`, `PF_argv_end_index`, `PF_ArgV`, `PF_argescape`,
+`PF_sprintf_internal`; `common/common.c`, `COM_StringParse`, `COM_ParseCString`, `COM_QuotedString`, `unicode_strpad`.
+
+- **FTEBI-10.1** `tokenize` cuts a text at its spaces, and any byte up to 32 is a space. Each of `{}()[]:,;` is a word
+  of its own. A text in `"` or in `'` is one word, and `""` between two `"` is one `"`. `//` starts a comment, and the
+  end of the comment's line is a word. A text may have any number of words.
+- **FTEBI-10.2** `tokenize_console` cuts as the console does. Only spaces part its words, `'` is a letter, and `/*`
+  starts a comment too. After `\"` the word has C's escapes. When the setting `dpcompat_console` is not 0, `\"` and `\\`
+  between quotes are one `"` and one `\`, and this holds for `tokenize` too.
+- **FTEBI-10.3** `tokenizebyseparator` cuts at any of up to 7 texts, and the first given that matches is the one used.
+  Two separators in a row have an empty word between them. An empty text has no words. An empty separator is never
+  found, where FTE would add words until its memory ends.
+- **FTEBI-10.4** A word below 0 counts from the last. A word that is not there is the null string for `argv`, and -1 for
+  `argv_start_index` and `argv_end_index`.
+- **FTEBI-10.5** `argescape` puts a text in quotes, so that `tokenize` makes one word of it. A text with a `"` or a line
+  end is written with C's escapes after `\"`. The result is at most 8191 bytes.
+- **FTEBI-10.6** `sprintf` reads a format as BUILTIN-18 says. Its result has up to 65535 bytes.
+- **FTEBI-10.7** A directive that is wrong ends the result, and the console gets the rest of the format from its `%`.
+- **FTEBI-10.8** When texts are in UTF-8, the width and the precision of `%s`, `%S` and `%c` count characters. With `#`
+  they count bytes, and `%c` writes one byte.

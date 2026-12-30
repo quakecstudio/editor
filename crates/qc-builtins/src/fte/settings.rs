@@ -22,6 +22,7 @@ pub(super) const fn text_encoding(game: Game) -> &'static str {
 /// Each setting's name and its value until something sets it.
 pub(super) const SETTINGS: &[(&str, &str)] = &[
     ("developer", "0"),
+    ("dpcompat_console", "0"),
     ("dpcompat_findradiusarealinks", "0"),
     ("dpcompat_strcat_limit", ""),
     ("pr_autocreatecvars", "1"),

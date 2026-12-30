@@ -24,6 +24,7 @@ fixture_dirs = [
   "apps/desktop/fixtures/",
   "corpus/projects/",
   "crates/qc-syntax/src/tests/",
+  "docs/spec/vectors/fte-server/",
   "evals/",
   "oracles/maps/",
 ]

@@ -16,6 +16,7 @@ mod numbers;
 mod settings;
 mod stores;
 mod text;
+mod words;
 
 use qc_edict::EdictNumber;
 use qc_types::{PROGS_OFS_RETURN, PROGS_VECTOR_SLOTS, Slot};
@@ -72,7 +73,8 @@ impl Function {
             .or_else(|| call.numbers(self))
             .or_else(|| call.stores(self))
             .or_else(|| call.settings(self))
-            .or_else(|| call.memory(self))?;
+            .or_else(|| call.memory(self))
+            .or_else(|| call.words(self))?;
         Some(done.map_err(|error| to_run_error(context, error)))
     }
 }

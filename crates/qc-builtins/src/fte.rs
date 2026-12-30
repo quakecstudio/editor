@@ -12,6 +12,7 @@ mod error;
 pub mod funstring;
 pub mod hash;
 pub mod info;
+pub mod parse;
 mod settings;
 mod state;
 mod table;

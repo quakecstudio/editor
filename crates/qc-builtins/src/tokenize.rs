@@ -113,6 +113,30 @@ impl Tokens {
         self.tokens.len()
     }
 
+    /// Empties the list.
+    pub(crate) fn clear(&mut self) {
+        self.tokens.clear();
+    }
+
+    /// Adds a word, which has the bytes `place` of its text.
+    pub(crate) fn push(&mut self, text: Vec<u8>, place: core::ops::Range<usize>) {
+        self.tokens.push(Token {
+            text,
+            start: place.start,
+            end: place.end,
+        });
+    }
+
+    /// How many words there are.
+    pub(crate) fn count(&self) -> usize {
+        self.tokens.len()
+    }
+
+    /// The whole text of word `index`; `None` outside the list.
+    pub(crate) fn text(&self, index: TokenIndex) -> Option<&[u8]> {
+        self.get(index).map(|token| token.text.as_slice())
+    }
+
     /// The token `PF_ArgV` and its index builtins name by `index`: a negative one counts from
     /// the end; `None` outside the list.
     fn get(&self, index: TokenIndex) -> Option<&Token> {

@@ -32,6 +32,7 @@ const DECIMAL: u8 = 10;
 /// A hexadecimal digit's bits.
 const NIBBLE_BITS: u32 = 4;
 mod cstring;
+mod cursor;
 mod dispatch;
 pub mod engine_state;
 mod error;

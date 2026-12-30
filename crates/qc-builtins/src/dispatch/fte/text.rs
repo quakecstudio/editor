@@ -28,7 +28,7 @@ const GLYPHS: usize = 8192;
 
 /// What a position in a text counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Unit {
+pub(super) enum Unit {
     /// `utf8_enable` 0: bytes.
     Bytes,
     /// `utf8_enable` 1: characters.
@@ -37,7 +37,7 @@ enum Unit {
 
 impl Unit {
     /// `unicode_charcount`, or `strlen`.
-    fn count(self, text: &[u8]) -> usize {
+    pub(super) fn count(self, text: &[u8]) -> usize {
         match self {
             Self::Bytes => text.len(),
             Self::Characters(encoding) => {
@@ -55,7 +55,7 @@ impl Unit {
 
     /// `unicode_byteofsfromcharofs`: the byte that character `at` starts at. A place before the
     /// text is an `unsigned` far past it.
-    fn byte(self, text: &[u8], at: i32) -> usize {
+    pub(super) fn byte(self, text: &[u8], at: i32) -> usize {
         let at = usize::try_from(at).unwrap_or(usize::MAX);
         let Self::Characters(encoding) = self else {
             return at.min(text.len());
@@ -120,7 +120,7 @@ impl Call<'_, '_, '_> {
     }
 
     /// `VMUTF8`: what the program's positions count.
-    fn unit(&mut self) -> Unit {
+    pub(super) fn unit(&mut self) -> Unit {
         if float_to_int(self.setting("utf8_enable")) == 0 {
             Unit::Bytes
         } else {
