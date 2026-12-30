@@ -170,13 +170,11 @@ impl MapCall<'_, '_, '_> {
         let id = world.client_of(n);
         let Some(parms) = id
             .and_then(|id| world.server.clients.get(id))
-            .map(|slot| slot.spawn_parms)
+            .map(|slot| slot.spawn_parms.clone())
         else {
             return self.refuse("Entity is not a client");
         };
-        for (part, parm) in (1..).zip(parms) {
-            world.set_named_global(&format!("parm{part}"), [parm]);
-        }
+        world.give_parms(&parms);
         Ok(())
     }
 

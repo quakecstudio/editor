@@ -46,6 +46,13 @@ impl SpawnHost for Spawner<'_, '_> {
             // EDICT-4.2: the map's first entity goes into edict 0 without clearing it.
             return Ok(EdictNumber::WORLD);
         }
+        match self.world.server.builtins.engine().profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                let mut call = self.world.call(self.progs);
+                return call.new_entity().map_err(|_| SpawnError::NoFreeEdicts);
+            }
+        }
         let clock = self.world.server.builtins.engine().clock;
         let allocation = self
             .world

@@ -10,6 +10,7 @@ use qc_builtins::engine_state::{ModelBounds, Overflow, Precache};
 use qc_builtins::fte::MapOrigin;
 use qc_builtins::{BaseBuiltins, EngineProfile, EngineState};
 use qc_progs::Game;
+use qc_vm::ServerState;
 use qs_bsp::{Bsp, BspVersion, Submodel};
 
 use crate::clients::Clients;
@@ -60,6 +61,9 @@ pub struct Server {
     /// The wall time the frames' runs of QuakeC have taken, for the QuakeC time benchmark
     /// (P3-29, ENG-17): measured, never read by the simulation.
     pub(crate) qc_time: std::time::Duration,
+    /// `sv.state` for the frame's runs of QuakeC: only FTEQW runs any that way while a level
+    /// loads (FTEBI-49.1).
+    pub(crate) run_state: ServerState,
     /// Whether the server is paused, `sv.paused` (PHYS-11.8).
     pub(crate) paused: bool,
     /// The PVS of the client `checkclient` chose last, id's `checkpvs`.
@@ -118,6 +122,7 @@ impl Server {
             tracer: None,
             profile: Vec::new(),
             qc_time: std::time::Duration::ZERO,
+            run_state: ServerState::Active,
             paused: false,
             checkpvs: Vec::new(),
             files,

@@ -1,0 +1,87 @@
+time 1 data \'// SPDX-License-Identifier: GPL-3.0-or-later\t{\t\"classname\" \"worldspawn\"\t\"message\" \"Other entities\"\t\"angles\" \"0 45 0\"\t\"_color\" \"1 1 1\"\t\"sky\" \"dusk\"\t}\'
+world worldspawn -1: number 0 count 0
+  origin 0 0 0 angles 0 45 0 light 0
+  target \'\' owner 0 think1 0 think2 0 flags 0
+before \'info_player_start\' 0
+before \'seen\' 1
+seen seen 1: number 7.5 count 31
+  origin 1 2 3 angles 0 90 0 light 200
+  target \'\' owner 0 think1 0 think2 0 flags 0
+data \'\t{\t// a comment\t\"classname\" \"seen\"\t\"origin\" \"1 2 3\"\t\"angle\" \"90\"\t\"light\" \"200\"\t\"number \" \"7.5\"\t/* and another */\t\"count\" \"0x1f\"\t}\'
+before \'seen\' 2
+seen seen 2: number 4 count 8
+  origin 5 6 0 angles 0 0 0 light 20
+  target \'a \"b\" \\ c\' owner 0 think1 0 think2 0 flags 0
+data \'\t{\t\"classname\" \"seen\"\t\"number\" \" 4 junk\"\t\"count\" \"010 junk\"\t\"origin\" \"5 6\"\t\"target\" \"a \\\"b\\\" \\\\ c\"\t\"light\" \"300\"\t\"light_lev\" \"20\"\t}\'
+Can\'t find function nowhere
+before \'seen\' 3
+seen seen 3: number 0 count 0
+  origin 1 0 0 angles 0 0 0 light 0
+  target \'\' owner 3 think1 1 think2 0 flags 0
+data \'\t{\t\"classname\" \"seen\"\t\"number\" \"none\"\t\"origin\" \"1 x 3\"\t\"think1\" \"helper\"\t\"think2\" \"nowhere\"\t\"place\" \"health\"\t\"owner\" \"3\"\t\"_hidden\" \"1\"\t{\t\"classname\" \"inner\"\t\"number\" \"9\"\t}\t\"unheard\" \"of\"\t}\'
+before \'both\' 4
+both: with the prefix
+before \'asking\' 5
+asking 2
+before \'seen\' 6
+seen seen 6: number 10 count 0
+  origin 0 0 0 angles 0 0 0 light 0
+  target \'\' owner 0 think1 0 think2 0 flags 256
+before \'seen\' 7
+seen seen 7: number 12 count 0
+  origin 0 0 0 angles 0 0 0 light 0
+  target \'\' owner 0 think1 0 think2 0 flags 1024
+before \'seen\' 8
+seen seen 8: number 13 count 0
+  origin 0 0 0 angles 0 0 0 light 0
+  target \'\' owner 0 think1 0 think2 0 flags 2048
+before \'nobody\' 9
+Couldn\'t find spawn function for nobody
+before \'nobody\' 9
+before \'\' 9
+No classname
+before \'func_detail\' 9
+before \'func_group\' 10
+before \'func_detail_fence\' 11
+before \'removed\' 12
+removed 12
+before \'seen\' 12
+seen seen 12: number 16 count 0
+  origin 0 0 0 angles 0 0 0 light 0
+  target \'\' owner 0 think1 0 think2 0 flags 0
+before \'\' 13
+before \'seen\' 13
+seen seen 13: number 17 count 0
+  origin 0 0 0 angles 0 0 0 light 0
+  target \'\' owner 0 think1 0 think2 0 flags 0
+@begin
+0 info_player_start \'\' index 0 solid 0 type 0
+  size 0 0 0 0 0 0
+1 seen \'\' index 0 solid 0 type 0
+  size 0 0 0 0 0 0
+2 seen \'\' index 0 solid 0 type 0
+  size 0 0 0 0 0 0
+3 seen \'\' index 0 solid 0 type 0
+  size 0 0 0 0 0 0
+4 both \'\' index 0 solid 0 type 0
+  size 0 0 0 0 0 0
+5 asking \'\' index 0 solid 0 type 0
+  size 0 0 0 0 0 0
+6 seen \'\' index 0 solid 0 type 0
+  size 0 0 0 0 0 0
+7 seen \'\' index 0 solid 0 type 0
+  size 0 0 0 0 0 0
+8 seen \'\' index 0 solid 0 type 0
+  size 0 0 0 0 0 0
+9 func_detail \'*1\' index 2 solid 4 type 7
+  size 256 256 32 288 320 96
+10 func_group \'*1\' index 2 solid 4 type 7
+  size 256 256 32 288 320 96
+11 func_detail_fence \'*null\' index 3 solid 4 type 7
+  size 0 0 0 0 0 0
+12 seen \'\' index 0 solid 0 type 0
+  size 0 0 0 0 0 0
+13 seen \'\' index 0 solid 0 type 0
+  size 0 0 0 0 0 0
+world angles 0 0 0 message \'Other entities\'
+entfile 64995 skill 1

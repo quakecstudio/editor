@@ -26,6 +26,9 @@ pub const VECTORS: &str = "docs/spec/vectors/fte-server";
 /// The name of the map every vector runs on.
 const MAP: &str = "room";
 
+/// The file that gives the map other entities.
+const ENTITIES: &str = "maps/room.ent";
+
 /// The folder of the game both servers run, a mod of Quake's.
 const GAME_FOLDER: &str = "vectors";
 /// Quake's own folder, which has the map.
@@ -117,6 +120,8 @@ pub struct Vector {
     pub name: String,
     /// The `progs.dat` both servers run.
     pub progs: Vec<u8>,
+    /// The entities that the map has in place of its own.
+    pub entities: Option<Vec<u8>>,
 }
 
 impl Vector {
@@ -143,6 +148,7 @@ impl Vector {
                     progs: compile(&builtins, &source)
                         .map_err(|error| format!("{}: {error}", path.display()))?,
                     name: name.into_owned(),
+                    entities: std::fs::read(path.with_extension("ent")).ok(),
                 })
             })
             .collect()
@@ -214,6 +220,10 @@ const STARTED: [&str; 3] = [
     "======== Quake Initialized ========",
 ];
 
+fn is_of_starting(line: &str) -> bool {
+    STARTED.iter().any(|said| line.starts_with(said))
+}
+
 /// What FTE prints for `break`.
 const BREAK: &str = "break statement";
 
@@ -238,7 +248,7 @@ fn without_reports(mut lines: Vec<String>) -> Vec<String> {
                 .split_once(" : ")
                 .is_some_and(|(_, name)| !name.contains(' '));
         !ran && !line.starts_with("COM_WriteFile: ")
-            && !STARTED.iter().any(|said| line.starts_with(said))
+            && !is_of_starting(line)
             && line != "<progs.dat>"
             && line != "<NO STACK>"
             && !line.starts_with("    ")
@@ -265,14 +275,13 @@ pub fn ours(vector: &Vector, bsp: &[u8], root: &Path) -> Result<Vec<String>, Box
     let bsp = Bsp::read(bsp, BspLoader::default()).map_err(|error| format!("{error:?}"))?;
     let progs = Progs::read_with(&vector.progs, ReadOptions::UNCHECKED)
         .map_err(|error| format!("{error:?}"))?;
+    let mut files = GAME_FILES.to_vec();
+    files.extend(vector.entities.as_deref().map(|text| (ENTITIES, text)));
     let options = LoadOptions {
         profile: EngineProfile::Fteqw,
         opcodes: OpcodeSet::Fteqw,
         maxplayers: MaxPlayers::new(MOST_CLIENTS),
-        system: Host::new(Rc::new(MemorySystem::new(
-            GAME_FOLDER.as_bytes(),
-            &GAME_FILES,
-        ))),
+        system: Host::new(Rc::new(MemorySystem::new(GAME_FOLDER.as_bytes(), &files))),
         ..LoadOptions::default()
     };
     let vectors = root.join(VECTORS);
@@ -306,7 +315,9 @@ pub fn ours(vector: &Vector, bsp: &[u8], root: &Path) -> Result<Vec<String>, Box
     for line in &mut printed {
         *line = without_colours(line);
     }
-    Ok(between(printed.iter().map(Vec::as_slice)))
+    let mut lines = between(printed.iter().map(Vec::as_slice));
+    lines.retain(|line| !is_of_starting(line));
+    Ok(lines)
 }
 
 /// `line` as FTE's server writes it to a terminal, without the marks that colour it.
@@ -364,18 +375,24 @@ impl Oracle {
     pub fn run(&self, vector: &Vector) -> Result<Vec<String>, Box<dyn Error>> {
         let folder = self.base.join(GAME_FOLDER);
         // What the last vector wrote is there.
-        for left in ["data", "configs", "words"] {
+        for left in ["data", "configs", "words", "maps"] {
             let left = folder.join(left);
             if left.is_dir() {
                 std::fs::remove_dir_all(left)?;
             }
         }
-        for (name, bytes) in GAME_FILES {
+        let entities = vector.entities.as_deref().map(|text| (ENTITIES, text));
+        for (name, bytes) in GAME_FILES.into_iter().chain(entities) {
             let path = folder.join(name);
             std::fs::create_dir_all(path.parent().unwrap_or(&folder))?;
             std::fs::write(path, bytes)?;
         }
         std::fs::write(folder.join("progs.dat"), &vector.progs)?;
+        // A dedicated server of FTE's starts in deathmatch, which leaves out most of what a map has.
+        let play: &[&str] = match vector.entities {
+            Some(_) => &["+set", "deathmatch", "0"],
+            None => &[],
+        };
         let done = Command::new(&self.server)
             .current_dir(&self.base)
             .arg("-basedir")
@@ -391,6 +408,7 @@ impl Oracle {
                 "net_enabled",
                 "0",
             ])
+            .args(play)
             .args(["+map", MAP])
             .stdin(Stdio::null())
             .output()?;

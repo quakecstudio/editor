@@ -23,7 +23,8 @@ use qs_vfs::MissionPack;
 
 use super::save::{MAX_LIGHTSTYLES, SAVEGAME_VERSION, SaveError, next_block};
 use super::{SpawnWatch, Spawner, World};
-use crate::clients::{ClientId, NUM_SPAWN_PARMS};
+use crate::clients::ClientId;
+use crate::parms::{ClientParms, NUM_SPAWN_PARMS};
 use crate::server::ServerCall;
 use crate::spawn::{ParseRules, Parser, Token};
 
@@ -560,12 +561,12 @@ impl World {
             .server
             .clients
             .get(ClientId::FIRST)
-            .map_or([Slot::ZERO; NUM_SPAWN_PARMS], |slot| slot.spawn_parms);
+            .map_or_default(|slot| slot.spawn_parms.floats());
         let cvars = &self.server.builtins.engine().cvars;
         let setting = |name: &str| format_f(f64::from(cvars.value(name).unwrap_or(0.0)));
         let mut lines: Vec<String> = parms
             .iter()
-            .map(|parm| format_f(f64::from(parm.as_f32())))
+            .map(|parm| format_f(f64::from(*parm)))
             .collect();
         lines.push(float_to_int(cvars.value("skill").unwrap_or(0.0)).to_string());
         lines.push(self.map.clone());
@@ -609,11 +610,11 @@ impl World {
             .clients
             .get(id)
             .filter(|slot| slot.is_active())
-            .map(|slot| (slot.name.clone(), slot.colors, slot.spawn_parms));
+            .map(|slot| (slot.name.clone(), slot.colors, slot.spawn_parms.clone()));
         if let Some((name, colors, parms)) = slot {
             let name = self.make_string(name);
             let mut call = self.call(progs);
-            call.hexen2_reenter(id, name, colors, parms, arriving.time_diff)
+            call.hexen2_reenter(id, name, colors, &parms, arriving.time_diff)
                 .map_err(|error| SaveError::Run(error.to_string()))?;
         }
         let text = self.save_gamestate(progs, GamestateScope::Clients)?;
@@ -766,14 +767,12 @@ impl ServerCall<'_, '_, '_> {
         id: ClientId,
         name: i32,
         colors: i32,
-        parms: [Slot; NUM_SPAWN_PARMS],
+        parms: &ClientParms,
         time_diff: f64,
     ) -> Result<(), RunError> {
         let ent = id.edict();
         self.name_client_edict(id, name, colors);
-        for (n, parm) in (1..=NUM_SPAWN_PARMS).zip(parms) {
-            self.set_global(&format!("parm{n}"), parm);
-        }
+        self.give_parms(parms);
         self.set_time(self.clock());
         let value = self.value_of(ent);
         self.set_global("self", Slot::from_i32(value));

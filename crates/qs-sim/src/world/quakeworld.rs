@@ -20,7 +20,7 @@ use qs_units::Vec3;
 use super::{World, WorldError};
 use crate::clients::connection::{Msg, NetAdr, Pace, Shown};
 use crate::clients::{
-    ClientId, ClientSlot, Driver, Lifecycle, Link, NO_PING, NUM_SPAWN_PARMS, Phase, Role, SlotKind,
+    ClientId, ClientSlot, Driver, Lifecycle, Link, NO_PING, Phase, Role, SlotKind,
 };
 use crate::fteqw::{Handler, Sender};
 use crate::messages::{PRINT_HIGH, PrecacheList};
@@ -1012,7 +1012,7 @@ impl World {
         if slot.is_spawned() {
             return Ok(());
         }
-        let parms = slot.spawn_parms;
+        let parms = slot.spawn_parms.clone();
         let Some(state) = (match slot.lifecycle_mut() {
             Lifecycle::QuakeWorld(client) => Some(&mut **client),
             Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
@@ -1056,9 +1056,7 @@ impl World {
             }
         };
         if !entries.is_empty() {
-            for (n, parm) in (1..=NUM_SPAWN_PARMS).zip(parms) {
-                call.set_global(&format!("parm{n}"), parm);
-            }
+            call.give_parms(&parms);
         }
         for function in entries {
             call.set_time(call.clock());

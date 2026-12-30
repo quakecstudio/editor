@@ -21,7 +21,7 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use crate::World;
 use crate::clients::connection::{Msg, NetAdr, Phase};
 use crate::clients::{
-    ClientId, ClientSlot, Connection, Lifecycle, NUM_SPAWN_PARMS, QuakeWorldClient, Role, SlotKind,
+    ClientId, ClientSlot, Connection, Lifecycle, QuakeWorldClient, Role, SlotKind,
 };
 use crate::fteqw::Tell;
 use crate::messages::PRINT_HIGH;
@@ -234,11 +234,8 @@ impl World {
         self.sync_client_name(id);
         self.extract_from_userinfo(progs, id)?;
         let mut call = self.call(progs);
-        let new_parms = call.global("SetNewParms").as_i32();
-        call.run(new_parms).map_err(WorldError::Frame)?;
         // `newcl->spawn_parms[i] = (&pr_global_struct->parm1)[i];`
-        let parms: [Slot; NUM_SPAWN_PARMS] =
-            core::array::from_fn(|n| call.global(&format!("parm{}", n.saturating_add(1))));
+        let parms = call.new_parms().map_err(WorldError::Frame)?;
         if let Some(client) = call.server.clients.get_mut(id) {
             client.spawn_parms = parms;
         }

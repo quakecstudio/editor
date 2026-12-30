@@ -44,7 +44,7 @@ const SOURCE_NAMES: [&str; 2] = ["Makefile", "postinstall"];
 // files of `cargo xtask entity-corpus`; `map` is a map's source, the map editor's fixtures.
 // `md5mesh`, `md5anim`, `md5` and `obj` are models that are text, and `framegroups` and `events`
 // the files beside a model that FTEQW reads (docs/spec/vectors/fte-server/models/).
-const TEXT_EXTENSIONS: [&str; 31] = [
+const TEXT_EXTENSIONS: [&str; 32] = [
     "md",
     "toml",
     "yaml",
@@ -70,6 +70,7 @@ const TEXT_EXTENSIONS: [&str; 31] = [
     "acf",
     "fgd",
     "map",
+    "ent",
     "md5mesh",
     "md5anim",
     "md5",

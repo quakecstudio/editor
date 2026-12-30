@@ -124,6 +124,8 @@ pub(crate) struct FteServer {
     pub(super) effects: Vec<CustomEffect>,
     /// The names of the effects that the clients know, from number 1 on.
     pub(super) particles: Vec<Vec<u8>>,
+    /// Where the camera of the sky stands, when the map has a room for it.
+    pub(crate) sky_room: Option<Vec3>,
     /// The models that clients show other players' weapons with.
     pub(super) vweps: Vec<Vec<u8>>,
     pub(super) models: ModelsGiven,

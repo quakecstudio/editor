@@ -76,6 +76,10 @@ fn ends_with(calls: &str, text: &str) {
     assert!(error.contains(text), "{error}");
 }
 
+/// The first entity of a level with one player.
+const AFTER_THE_PLAYER: usize = 2;
+
+// spec FTEBI-49.3: Hexen II's level has its first entity right after the players
 // spec FTEBI-40.1: a program of Hexen II's has its engine's AdvanceFrame, whose range does not go
 // down, where FTE's would step from 6 to 5
 #[test]
@@ -93,7 +97,7 @@ fn hexen2s_programs_have_their_own_builtins() {
     let progs = compile_hexen2(&source);
     let mut run = running_from(&hexen2_ledge(), progs, &entities, Vec::new(), options);
     run.frames(3, 0.1).unwrap();
-    assert_eq!(run.world.float(super::hexen2::FIRST, "frame"), 6.0);
+    assert_eq!(run.world.float(AFTER_THE_PLAYER, "frame"), 6.0);
 }
 
 // spec FTEBI-40.3: a client's class is in its field and its info string

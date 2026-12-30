@@ -36,6 +36,7 @@ mod skeletons;
 mod slots;
 mod solids;
 mod sounds;
+mod spawning;
 mod surfaces;
 mod telling;
 mod tents;
@@ -127,8 +128,9 @@ impl Server {
             Some(function) => self.answer(number, function, context),
             None => fte::fixme(number, self, context),
         };
+        let kept = ServerCall::in_builtin(context, self).take_map_keys();
         self.print_ftes();
-        done
+        done.and(kept)
     }
 
     /// The commands that wait until no function of the program runs.

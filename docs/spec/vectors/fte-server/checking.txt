@@ -1,0 +1,13 @@
+before the entities, at 1
+check \'worldspawn\' flags 0 function 1
+the world
+check \'known\' flags 1792 function 1
+known
+check \'nobody\' flags 0 function 1
+nothing for nobody
+check \'misc_model\' flags 0 function 1
+No classname
+@begin
+started 1
+known stayed
+nobody stayed

@@ -13,10 +13,11 @@ use qc_edict::EdictNumber;
 use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::RunError;
-use qc_vm::convert::int_to_float;
+use qc_vm::convert::{double_to_float, int_to_float};
 use qs_units::Vec3;
 
 use crate::clients::{ClientId, Lifecycle, Role};
+use crate::parms::{ClientParms, LeftPlayer};
 use crate::physics::MoveType;
 use crate::server::ServerCall;
 use crate::user_commands::atoi;
@@ -113,7 +114,11 @@ impl ServerCall<'_, '_, '_> {
 
     /// `SV_Begin_Core`: a client's player enters the game (FTEBI-21.58), with the parms it came
     /// with in `parm1` and on.
-    pub(crate) fn begin_fteqw(&mut self, id: ClientId, parms: &[Slot]) -> Result<(), RunError> {
+    pub(crate) fn begin_fteqw(
+        &mut self,
+        id: ClientId,
+        parms: &ClientParms,
+    ) -> Result<(), RunError> {
         let n = id.edict();
         self.server.fteqw.time = self.clock();
         let colors = self.colors_of(id);
@@ -134,9 +139,7 @@ impl ServerCall<'_, '_, '_> {
         if let Some(class) = self.class_of(id) {
             self.set_extra(n, "playerclass", class);
         }
-        for (part, value) in (1..).zip(parms) {
-            self.set_named_global(&format!("parm{part}"), [*value]);
-        }
+        self.give_parms(parms);
         match self.role_of(id) {
             Role::Spectator => {
                 self.set_vector(n, "origin", Vec3::ZERO);
@@ -145,7 +148,13 @@ impl ServerCall<'_, '_, '_> {
                 self.put_at_start(n);
                 self.enter_with("SpectatorConnect", n)?;
             }
-            Role::Player => self.enter_player(id)?,
+            Role::Player => {
+                match &parms.player {
+                    Some(player) => self.enter_again(id, player)?,
+                    None => self.enter_player(id)?,
+                }
+                self.command_at_rest(id)?;
+            }
         }
         Ok(())
     }
@@ -181,7 +190,50 @@ impl ServerCall<'_, '_, '_> {
         }
         let origin = self.vector(n, "origin");
         self.set_vector(n, "oldorigin", origin);
-        self.command_at_rest(id)
+        Ok(())
+    }
+
+    /// The program's `ClientReEnter`, when it has one. The player that left the last level comes
+    /// back with its fields, and the parameter is the time since then (FTEBI-50.4).
+    fn enter_again(&mut self, id: ClientId, player: &LeftPlayer) -> Result<(), RunError> {
+        let function = self.function_named(b"ClientReEnter");
+        if function == 0 {
+            return self.enter_player(id);
+        }
+        let n = id.edict();
+        self.server.collision.unlink(n);
+        self.as_builtin(|call| {
+            call.read(|call| {
+                call.call()
+                    .restore_entity(EdictNumber::new(n), &player.text)
+            })
+        })?;
+        self.server.print_ftes();
+        self.set_extra(n, "stats_restored", 1.0);
+        self.set_time(self.clock());
+        let since = f64::from(player.time);
+        let since = double_to_float(self.clock() - since);
+        self.set_parms(&[Vec3::new(since, 0.0, 0.0)]);
+        let value = self.value_of(n);
+        self.set_global("self", Slot::from_i32(value));
+        self.run(function)
+    }
+
+    /// `client->spawninfo`: the player that client `id` leaves the level with, for a program that
+    /// has `ClientReEnter` (FTEBI-50.4). The hub of a Hexen II game keeps its players itself.
+    pub(crate) fn leaving_player(&mut self, id: ClientId) -> Option<LeftPlayer> {
+        match self.game() {
+            Game::Quake | Game::QuakeWorld => {}
+            Game::Hexen2 => return None,
+        }
+        if self.function_named(b"ClientReEnter") == 0 {
+            return None;
+        }
+        let entity = EdictNumber::new(id.edict());
+        Some(LeftPlayer {
+            text: self.as_builtin(|call| call.call().entity_text(entity)),
+            time: double_to_float(self.clock()),
+        })
     }
 
     /// Runs a function of the program's that brings a client in. Its first parameter is whether

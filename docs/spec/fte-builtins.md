@@ -1527,3 +1527,74 @@ keeps those, and the triangles of the models of FTEBI-46.5, in a tree that stops
   - `*startspot` is the place that the last level named for the players to start at.
   - `*cheats` is `ON` when `sv_cheats` is set.
   - `map` is the level's name, from the end of its start on.
+
+## FTEBI-49 How a level starts
+
+**Source:** `server/sv_init.c`, `SV_SpawnServer`; `server/pr_cmds.c`, `PR_SpawnInitialEntities`,
+`PR_DoSpawnInitialEntity`, `PR_FallbackSpawn_Misc_Model`, `PR_FallbackSpawn_Func_Detail`, `SV_BadField`;
+`qclib/pr_edict.c`, `PR_LoadEnts`, `ED_ParseEdict`, `ED_ParseEpair`; `gl/gl_model.c`, `Mod_LoadEntitiesBlob`.
+
+- **FTEBI-49.1** A level's entities come from the first of these files that the game has, or else from the map.
+  - `maps/<sv_loadentfiles_dir>/<map>.ent`, when that setting has a value.
+  - `maps/<map>.ent`.
+  - `maps/<map>.edo`.
+
+  No file is looked for when `sv_loadentfiles` is 0. The server's info has the checksum of the file as `*entfile`.
+- **FTEBI-49.2** The globals `coop` and `deathmatch` take the settings of those names. `deathmatch` stays 0 when `coop` is
+  set. The settings themselves are left as they are. Then the program's `initents` runs, when it has one. A program for
+  QuakeWorld runs `StartFrame` after it. The world can be written until the entities have been spawned.
+- **FTEBI-49.3** The first entity of the text is the world, and each later one is a new entity. `Version` and the word after
+  it are passed over. Any other word where a `{` should be ends the level. A text that ends inside an entity still gives
+  that entity, with the pairs before the end.
+  The first new entity comes right after the players. FTE keeps no numbers back in a program of Hexen II's.
+- **FTEBI-49.4** Pairs are read as FTEBI-16.6 says, and a value that is not right does not end the level.
+  - A number with something after it is still stored. A vector keeps the parts before the wrong one.
+  - A function or a field that nothing has prints `Can't find function %s` or `Can't find field %s`.
+  - What stands between a `{` and its `}` inside an entity is passed over.
+  - Spaces at the end of a name are cut in every game.
+  - `light` is `light_lev` only when there is no field `light`.
+- **FTEBI-49.5** Some names mean something to the server where no field has them.
+  - `traileffect` and `emiteffect` name an effect. Its number goes into `traileffectnum` or `emiteffectnum`.
+  - `skyroom` is where the camera of the sky stands. `MIDI` and `CD` on the world are its music, in any case of letters.
+    These three may start with `_`.
+  - `sky` and `fog` are the client's. Any other name prints `'%s' is not a field` when `developer` is set.
+- **FTEBI-49.6** `spawnflags` leave an entity out by the settings, with the bits that id's server reads. The program's
+  function `CheckSpawn` turns that off. A `skill` below 0.5 is easy, one above 1.5 is hard, and any other is medium. A
+  program for QuakeWorld has skills too. An empty `skill` becomes 1 unless `deathmatch` is set.
+- **FTEBI-49.7** Then these things happen, in order. They end when the entity has been removed.
+  - `SV_OnEntityPreSpawnFunction` runs with `self` as the entity.
+  - An entity without a `classname` prints `No classname` and is removed.
+  - The global `__fullspawndata` gets the entity's text, with tabs for the ends of lines.
+  - The entity's function is the first of these that there is: `spawnfunc_` and its class, its class, and
+    `SV_OnEntityNoSpawnFunction`.
+  - `CheckSpawn` runs in its place, with the function as its parameter, or with none.
+  - `SV_OnEntityPostSpawnFunction` runs. FTE runs `SV_OnEntityPreSpawnFunction` a second time in its place, which is a
+    mistake that ours does not have.
+- **FTEBI-49.8** Some classes need no function. `misc_model` and `func_detail_illusionary` become static, and turn to any side
+  when their second angle is below 0. `func_detail`, `func_detail_wall`, `func_detail_fence` and `func_group` become solid
+  parts of the map. The model is `model`, or `mdl` when there is no `model`, or `*null`. Any other class prints `Couldn't
+  find spawn function for %s` once, for the first 32 classes, and the entity is removed.
+- **FTEBI-49.9** The world's `angles` are 0 once the entities have been spawned, and the world can no longer be written.
+  `sv_readonlyworld` set to 0 leaves it open. A world whose `origin` is not 0 prints a warning. The global `startspot` gets
+  its value after the level's first frames.
+- **FTEBI-49.10** With `pr_imitatemvdsv` set, a program for QuakeWorld finds `mvdsv` in the world's `targetname`, the server's
+  name in its `netname`, and 103 in its `items`.
+
+## FTEBI-50 What a client carries to the next level
+
+**Source:** `server/sv_init.c`, `SV_SpawnParmsToQC`, `SV_SpawnParmsToClient`, `SV_SaveSpawnparmsClient`,
+`SV_GetNewSpawnParms`; `server/sv_user.c`, `SV_Begin_Core`.
+
+- **FTEBI-50.1** A client carries the globals `parm1` to `parm64`, and the text of the global `parm_string`. A global that
+  the program does not have is 0 for the client. A program for any game may leave them out.
+- **FTEBI-50.2** `SetNewParms` gives a new client its parms. A program without that function gives it the parms as the
+  globals have them.
+- **FTEBI-50.3** When a level ends, the globals first take the values that the client came with. Then `SetChangeParms` runs
+  with `self` as the player, and the client takes the values that it leaves. A program without that function changes
+  nothing.
+- **FTEBI-50.4** A program with the function `ClientReEnter` keeps the player itself. The player's fields are kept when the
+  level ends. On the next level these things happen, in order, in place of `ClientConnect` and `PutClientInServer`:
+  - The player's fields take the kept values.
+  - The field `stats_restored` becomes 1.
+  - The `parm` globals take the client's values.
+  - `ClientReEnter` runs. Its parameter is the time of the new level less the time at which the last one ended.

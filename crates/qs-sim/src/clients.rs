@@ -26,6 +26,7 @@ pub(crate) use self::connection::{Connection, Driver, Link, NO_PING, Phase};
 use crate::builtins::PARM0;
 use crate::messages::hexen2::{ClientDatagram, EntityFrames, SentView};
 use crate::messages::{Message, NET_MAX_MSGLEN, Overflow};
+use crate::parms::ClientParms;
 use crate::player::UserCmd;
 use crate::pmove::MoveCmd;
 use crate::protocol::{SVC_DISCONNECT, SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME};
@@ -41,8 +42,6 @@ pub const ADDBOT_NO_ROOM: &str = "addbot: every client slot is taken";
 /// The most local players the preview host plays, the first and three more, each in a window
 /// of its own (ADR-0031, NET-7.13).
 pub const MAX_LOCAL_PLAYERS: u8 = 4;
-/// `NUM_SPAWN_PARMS` (`WinQuake/server.h`): `parm1` to `parm16`.
-pub(crate) const NUM_SPAWN_PARMS: usize = 16;
 /// The name `SV_ConnectClient` gives a slot, which a client's `name` then replaces.
 pub(crate) const UNCONNECTED: &[u8] = b"unconnected";
 /// `NUM_PING_TIMES` (`WinQuake/server.h`): the pings `ping` averages.
@@ -192,7 +191,7 @@ pub(crate) struct ClientSlot {
     pub(crate) connecting: bool,
     /// `host_client->spawn_parms`, which `spawn` and `setspawnparms` copy to `parm1` to
     /// `parm16` (PHYS-10.1, BUILTIN-8.7).
-    pub(crate) spawn_parms: [Slot; NUM_SPAWN_PARMS],
+    pub(crate) spawn_parms: ClientParms,
     /// `ping_times` and `num_pings`: each move's `sv.time` less the time of the last datagram
     /// its client had read, the last 16 kept (NET-7.6).
     pub(crate) ping_times: [f32; NUM_PING_TIMES],
@@ -360,7 +359,7 @@ impl Default for ClientSlot {
             cmd: UserCmd::default(),
             commands: Vec::new(),
             connecting: false,
-            spawn_parms: [Slot::ZERO; NUM_SPAWN_PARMS],
+            spawn_parms: ClientParms::default(),
             ping_times: [0.0; NUM_PING_TIMES],
             num_pings: 0,
             last_time: 0.0,
@@ -530,12 +529,12 @@ impl ClientSlot {
 }
 
 /// Where a connecting client's spawn parms come from (PHYS-10.4, PHYS-10.5).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ConnectParms {
     /// `SetNewParms`': a new game, or a client new to it.
     New,
     /// What the client carries from the level it left.
-    Carried([Slot; NUM_SPAWN_PARMS]),
+    Carried(ClientParms),
     /// What the slot holds, a saved game's (`sv.loadgame`).
     Saved,
 }
@@ -670,7 +669,7 @@ impl ServerCall<'_, '_, '_> {
         // `memset (client, 0, sizeof(*client))` and `strcpy (client->name, "unconnected")`:
         // the commands the new connection brought stay.
         let commands = core::mem::take(&mut slot.commands);
-        let saved = slot.spawn_parms;
+        let saved = core::mem::take(&mut slot.spawn_parms);
         let flags = QuakeFlags {
             active: true,
             spawned: false,
@@ -697,12 +696,12 @@ impl ServerCall<'_, '_, '_> {
             ConnectParms::Saved => saved,
             ConnectParms::Carried(carried) => carried,
             // H2-13.3: Hexen II's `SV_ConnectClient` leaves the parms the `memset` cleared.
-            ConnectParms::New => match self.game() {
-                Game::Hexen2 => [Slot::from_i32(0); NUM_SPAWN_PARMS],
-                Game::Quake | Game::QuakeWorld => {
-                    let new_parms = self.global("SetNewParms").as_i32();
-                    self.run(new_parms)?;
-                    core::array::from_fn(|n| self.global(&format!("parm{}", n.saturating_add(1))))
+            ConnectParms::New => match (self.game(), self.profile()) {
+                (Game::Hexen2, EngineProfile::Id | EngineProfile::VkQuake) => {
+                    ClientParms::default()
+                }
+                (Game::Quake | Game::QuakeWorld, _) | (Game::Hexen2, EngineProfile::Fteqw) => {
+                    self.new_parms()?
                 }
             },
         };
@@ -769,13 +768,11 @@ impl ServerCall<'_, '_, '_> {
         let n = self.edict_of(self.vm.parm_raw(PARM0));
         let Some(parms) = ClientId::of_edict(n)
             .and_then(|id| self.server.clients.get(id))
-            .map(|slot| slot.spawn_parms)
+            .map(|slot| slot.spawn_parms.clone())
         else {
             return;
         };
-        for (n, parm) in (1..=NUM_SPAWN_PARMS).zip(parms) {
-            self.set_global(&format!("parm{n}"), parm);
-        }
+        self.give_parms(&parms);
     }
     /// `SV_DropClient (false)` (NET-7.9): `svc_disconnect` sent to the client with what its
     /// message holds; `ClientDisconnect` run with `self` its edict when it has spawned, `self`

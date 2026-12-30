@@ -22,6 +22,7 @@ use super::search::Searches;
 use super::settings::{SETTINGS, of_game};
 use super::system::Host;
 use super::threads::Threads;
+use super::value::MapPair;
 use super::{Numbers, ProgramKind};
 use crate::engine_state::{EngineState, Letters};
 
@@ -52,6 +53,8 @@ pub struct FteState {
     pub host: Host,
     /// What the builtins printed, which the host takes to its console.
     pub console: Vec<u8>,
+    /// The keys of entities' texts that the host has still to read (FTEBI-49.3).
+    pub map_keys: Vec<MapPair>,
 }
 
 /// `fromgame`: the game whose maps are as the level's is (FTEBI-48).

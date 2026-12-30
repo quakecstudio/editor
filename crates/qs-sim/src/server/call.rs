@@ -15,7 +15,7 @@ use qc_edict::system::SystemDefs;
 use qc_progs::{Game, Progs};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
-use qc_vm::{Context, ErrorKind, Machine, RunError, ServerState, Thread};
+use qc_vm::{Context, ErrorKind, Machine, RunError, Thread};
 use qs_units::{Bounds, Vec3};
 
 use super::Server;
@@ -82,7 +82,7 @@ impl Vm<'_, '_, '_> {
         match self {
             Self::Builtin(context) => context.execute_program(server, function),
             Self::Frame { .. } => self.watched(server, |machine, progs, server, watch| {
-                machine.execute_program(progs, ServerState::Active, server, watch, function)
+                machine.execute_program(progs, server.run_state, server, watch, function)
             }),
         }
     }
@@ -90,7 +90,7 @@ impl Vm<'_, '_, '_> {
     /// `PR_ResumeThread`: goes on with `thread`, in the frame.
     pub(crate) fn resume(&mut self, server: &mut Server, thread: &Thread) -> Result<(), RunError> {
         self.watched(server, |machine, progs, server, watch| {
-            machine.resume(progs, ServerState::Active, server, watch, thread)
+            machine.resume(progs, server.run_state, server, watch, thread)
         })
     }
 

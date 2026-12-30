@@ -5,7 +5,6 @@
 
 use qc_builtins::engine_state::EngineProfile;
 use qc_progs::Progs;
-use qc_types::Slot;
 use qc_vm::convert::float_to_int;
 use qs_units::Vec3;
 
@@ -640,13 +639,13 @@ fn a_bot_in_a_loaded_game_keeps_the_saved_parms() {
     );
     let mut run = server(2, "", &more, EngineProfile::VkQuake);
     run.world.server.loaded = true;
-    let saved = Slot::from_f32(9.0);
-    run.world.server.clients.get_mut(id(1)).unwrap().spawn_parms[0] = saved;
+    let saved = [9.0; 16];
+    run.world.server.clients.get_mut(id(1)).unwrap().spawn_parms = saved.into();
     run.frames(1, FRAME).unwrap();
     assert_eq!(global_entity(&run, "bot"), 2);
     assert_eq!(global_float(&run, "fresh"), 0.0);
     let slot = run.world.server.clients.get(id(1)).unwrap();
-    assert_eq!(slot.spawn_parms[0], saved);
+    assert_eq!(slot.spawn_parms.floats(), saved);
 }
 
 /// What the console printed for `text`, run at once, a line each.

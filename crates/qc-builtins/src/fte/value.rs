@@ -776,7 +776,9 @@ impl<'r, 'p> Values<'r, 'p> {
 
     /// Sets the field that `key` names to the value `text`.
     fn read_pair(&mut self, number: EdictNumber, key: &[u8], mut text: Vec<u8>) {
+        let map_key = MapKey::named(number, key);
         if key.starts_with(b"_") {
+            self.keep(number, map_key, text);
             return;
         }
         let mut field = None;
@@ -792,22 +794,69 @@ impl<'r, 'p> Values<'r, 'p> {
                 .flatten()
         });
         let Some(field) = field else {
-            // FTE knows these without a field.
-            if !matches!(
-                key,
-                b"sky" | b"fog" | b"skyroom" | b"traileffect" | b"emiteffect"
-            ) && self.engine.cvars.value("developer").unwrap_or(0.0) != 0.0
-            {
+            // The client reads the sky and the fog.
+            if map_key.is_some() || matches!(key, b"sky" | b"fog") {
+                self.keep(number, map_key, text);
+            } else if self.engine.cvars.value("developer").unwrap_or(0.0) != 0.0 {
                 self.engine
                     .fte
                     .print(&[b"'", key, b"' is not a field\n"].concat());
             }
             return;
         };
-        if let Some(value) = self.read(FteType::of(field), &text, Reading::Strict).value {
+        let read = self.read(FteType::of(field), &text, Reading::Strict);
+        if let Some(value) = read.value {
             self.set_field(number, field, value);
         }
+        if !read.is_right {
+            self.keep(number, map_key, text);
+        }
     }
+
+    /// Keeps the text of a key that the server reads, until it does.
+    fn keep(&mut self, entity: EdictNumber, key: Option<MapKey>, text: Vec<u8>) {
+        if let Some(key) = key {
+            self.engine.fte.map_keys.push(MapPair { entity, key, text });
+        }
+    }
+}
+
+/// A key of an entity's text that the server reads itself where no field takes it (FTEBI-49.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapKey {
+    TrailEffect,
+    EmitEffect,
+    SkyRoom,
+    Midi,
+    CdTrack,
+}
+
+impl MapKey {
+    /// `SV_BadField`: what `key` is on `entity`.
+    fn named(entity: EdictNumber, key: &[u8]) -> Option<Self> {
+        match key {
+            b"traileffect" => return Some(Self::TrailEffect),
+            b"emiteffect" => return Some(Self::EmitEffect),
+            _ => {}
+        }
+        let key = key.strip_prefix(b"_").unwrap_or(key);
+        let is_world = entity == EdictNumber::WORLD;
+        if is_world && key.eq_ignore_ascii_case(b"MIDI") {
+            Some(Self::Midi)
+        } else if is_world && key.eq_ignore_ascii_case(b"CD") {
+            Some(Self::CdTrack)
+        } else {
+            (key == b"skyroom").then_some(Self::SkyRoom)
+        }
+    }
+}
+
+/// One of those keys as an entity has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MapPair {
+    pub entity: EdictNumber,
+    pub key: MapKey,
+    pub text: Vec<u8>,
 }
 
 /// What [`Values::read_pairs`] found.
@@ -857,7 +906,7 @@ fn vector_text(vector: [f32; 3]) -> String {
 }
 
 /// The words of a text of entities.
-pub(crate) trait EntityWords {
+pub trait EntityWords {
     /// `QCC_COM_Parse`: the next word, `None` at the end of the text.
     fn next_word(&mut self) -> Option<Vec<u8>>;
     /// A word between quotes, the first of which has been read. A new line ends it when the byte

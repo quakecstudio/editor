@@ -21,7 +21,22 @@ pub struct Context<'a, 'p> {
     pub(crate) observer: &'a mut dyn Observer,
 }
 
-impl Context<'_, '_> {
+impl<'a, 'p> Context<'a, 'p> {
+    /// The context of a builtin that the engine itself calls, between the runs of the program.
+    pub fn outside(
+        machine: &'a mut Machine,
+        progs: &'a Progs<'p>,
+        server: ServerState,
+        observer: &'a mut dyn Observer,
+    ) -> Self {
+        Self {
+            machine,
+            progs,
+            server,
+            observer,
+        }
+    }
+
     /// The machine, for reading parameter slots and writing `OFS_RETURN`.
     #[must_use]
     pub fn machine(&mut self) -> &mut Machine {

@@ -3,7 +3,8 @@
 Each `.qc` file here is a program for a server. It defines `test`, which prints what builtins do. The `.txt` file
 beside it is what FTEQW's own dedicated server printed while it ran `test`, so no expected result is written by hand.
 
-- `room.map` is the map every program runs on.
+- `room.map` is the map every program runs on. An `.ent` file beside a program has the entities that the map has for it,
+  in place of its own.
 - `models/` has the same small model in every format that FTEQW reads. `models/make.py` writes them all, so none of
   them is from a game.
 - `builtins.qh` has the declarations, copied from the ones FTE's server writes for its builtins.

@@ -119,7 +119,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// The global that the program names `name`, when it names one so.
-    pub(super) fn named_global(&self, name: &str) -> Option<Slot> {
+    pub(crate) fn named_global(&self, name: &str) -> Option<Slot> {
         let slot = self.global_slot(name)?;
         self.vm.machine_view().global(slot.part(0)).ok()
     }
@@ -135,7 +135,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Sets the global that the program names `name`, when it names one so.
-    pub(super) fn set_named_global<const N: usize>(&mut self, name: &str, values: [Slot; N]) {
+    pub(crate) fn set_named_global<const N: usize>(&mut self, name: &str, values: [Slot; N]) {
         let Some(first) = self.global_slot(name) else {
             return;
         };
@@ -147,13 +147,13 @@ impl ServerCall<'_, '_, '_> {
 
     /// The function of a global that id's programs have, or the program's function of that name
     /// when it has no such global: 0 for none.
-    pub(super) fn entry_point(&self, name: &str) -> i32 {
+    pub(crate) fn entry_point(&self, name: &str) -> i32 {
         self.named_global(name)
             .map_or_else(|| self.function_named(name.as_bytes()), Slot::as_i32)
     }
 
     /// Runs the function `name` of the program with `self` as entity `n`, when it has one.
-    pub(super) fn run_named(&mut self, name: &str, n: usize) -> Result<(), RunError> {
+    pub(crate) fn run_named(&mut self, name: &str, n: usize) -> Result<(), RunError> {
         let function = self.entry_point(name);
         if function == 0 {
             return Ok(());

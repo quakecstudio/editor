@@ -23,6 +23,8 @@ use qs_bytes::cursor::Cursor;
 
 /// `sizeof(buffer)` of `PF_generateentitydata` and `PF_writetofile`.
 const ENTITY_TEXT: usize = 65536;
+/// `sizeof(buffer)` of `SV_SaveSpawnparmsClient`.
+const KEPT_PLAYER: usize = 65536 * 4;
 /// `char *buffer = BZ_Malloc(max)` of `PF_eprint`.
 const PRINTED_ENTITY: usize = 1024 * 1024;
 /// `size` of `PF_coredump`.
@@ -175,15 +177,35 @@ impl Call<'_, '_, '_> {
         };
         let start = words.at;
         let rest = text.get(start..).unwrap_or_default();
-        Ok(match self.values().read_pairs(entity, rest) {
-            Pairs::Unfinished => Restored::Unfinished,
+        Ok(match self.read_entity(entity, rest) {
+            Some(length) => Restored::To(start.saturating_add(length)),
+            None => Restored::Unfinished,
+        })
+    }
+
+    /// `ED_ParseEdict`: sets `entity` from the text after its `{`, and gives the length up to the
+    /// `}` and with it, `None` when there is no `}`. An entity without a pair is a free one.
+    pub fn read_entity(&mut self, entity: EdictNumber, text: &[u8]) -> Option<usize> {
+        match self.values().read_pairs(entity, text) {
+            Pairs::Unfinished => None,
             Pairs::Read { length, has_pair } => {
                 if !has_pair {
                     self.context.machine().edicts_mut().mark_free(entity);
                 }
-                Restored::To(start.saturating_add(length))
+                Some(length)
             }
-        })
+        }
+    }
+
+    /// `PR_RestoreEnt` for an entity that the server keeps over a level change: sets `entity` from
+    /// `text`.
+    pub fn restore_entity(&mut self, entity: EdictNumber, text: &[u8]) -> Outcome {
+        self.restore(text, Some(entity)).map(|_end| ())
+    }
+
+    /// `PR_SaveEnt`: the text of `entity`, for the server to keep.
+    pub fn entity_text(&mut self, entity: EdictNumber) -> Vec<u8> {
+        self.saved(entity, KEPT_PLAYER)
     }
 
     /// Makes an entity of each one in `text`.

@@ -4,6 +4,7 @@
 //! a typed value, an entity spawned or edited as the map spawns them (EDICT-8), freed, or the
 //! player moved.
 
+use qc_builtins::engine_state::EngineProfile;
 use qc_edict::EdictNumber;
 use qc_progs::Progs;
 use qc_types::{DefType, Etype, Slot};
@@ -13,7 +14,7 @@ use qs_units::{Axis, Vec3};
 use super::{CLIENT_EDICT, SpawnWatch, Spawner, World};
 use crate::clients::ClientId;
 use crate::collision::MoveKind;
-use crate::spawn::{EdictPlace, SpawnHost, apply_key};
+use crate::spawn::{EdictPlace, LoadError, SpawnHost, apply_key};
 use crate::world::QcValue;
 
 use crate::POINT;
@@ -257,15 +258,9 @@ impl World {
             state: ServerState::Active,
             watch: SpawnWatch::Unwatched,
         };
-        for (key, value) in pairs {
-            apply_key(
-                &mut spawner,
-                EdictNumber::new(n),
-                key.as_bytes(),
-                value.as_bytes(),
-            )
+        spawner
+            .apply_pairs(EdictNumber::new(n), pairs)
             .map_err(|e| EditError::BadValue(e.to_string()))?;
-        }
         self.relink(progs, n)
     }
 
@@ -448,11 +443,49 @@ impl World {
 }
 
 impl Spawner<'_, '_> {
+    /// Applies `pairs` to edict `n`, as the engine of the program reads them at a level's load.
+    fn apply_pairs(&mut self, n: EdictNumber, pairs: &[(String, String)]) -> Result<(), LoadError> {
+        match self.world.server.builtins.engine().profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {
+                for (key, value) in pairs {
+                    apply_key(self, n, key.as_bytes(), value.as_bytes())
+                        .map_err(LoadError::Spawn)?;
+                }
+            }
+            EngineProfile::Fteqw => {
+                let mut call = self.world.call(self.progs);
+                call.read_entity(n, entity_text(pairs).as_bytes())
+                    .map_err(LoadError::Run)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Has the entity of `pairs`, which edict `n` holds, enter the level (FTEBI-49.6).
+    fn enter_pairs(&mut self, n: EdictNumber, pairs: &[(String, String)]) -> Result<(), EditError> {
+        let mut call = self.world.call(self.progs);
+        call.server.run_state = self.state;
+        let mut spawning = call.spawning();
+        let text = format!("{{\n{}", entity_text(pairs));
+        let entered = call.enter_level(&mut spawning, n, text.as_bytes());
+        call.server.run_state = ServerState::Active;
+        let entity = entered.map_err(|e| EditError::Spawn(e.to_string()))?;
+        if entity.edict.is_none() {
+            let class = String::from_utf8_lossy(&entity.classname).into_owned();
+            return Err(EditError::Spawn(format!(
+                "{class:?} did not stay in the level"
+            )));
+        }
+        Ok(())
+    }
+
     /// Applies `pairs` to edict `n` and runs the function its `classname` names (EDICT-8.6).
     fn spawn_pairs(&mut self, n: EdictNumber, pairs: &[(String, String)]) -> Result<(), EditError> {
-        for (key, value) in pairs {
-            apply_key(self, n, key.as_bytes(), value.as_bytes())
-                .map_err(|e| EditError::Spawn(e.to_string()))?;
+        self.apply_pairs(n, pairs)
+            .map_err(|e| EditError::Spawn(e.to_string()))?;
+        match self.world.server.builtins.engine().profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => return self.enter_pairs(n, pairs),
         }
         let classname = pairs
             .iter()
@@ -464,6 +497,17 @@ impl Spawner<'_, '_> {
         self.spawn(n, function)
             .map_err(|e| EditError::Spawn(e.to_string()))
     }
+}
+
+/// `pairs` as the lines of an entity in a map, up to its `}`.
+fn entity_text(pairs: &[(String, String)]) -> String {
+    let quoted = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
+    let lines = pairs
+        .iter()
+        .map(|(key, value)| ["\"", &quoted(key), "\" \"", &quoted(value), "\"\n"].concat());
+    let mut text: String = lines.collect();
+    text.push_str("}\n");
+    text
 }
 
 /// What a line traced through the world hits, for the bridge's `pick` (BRIDGE-4.9).

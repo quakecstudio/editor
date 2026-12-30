@@ -188,7 +188,7 @@ impl ServerCall<'_, '_, '_> {
 
     /// The number of an effect, which is added to the list when it is not there: 0 when that is
     /// full (FTEBI-30.7).
-    fn particle_number(&mut self, name: &[u8]) -> Result<usize, RunError> {
+    pub(super) fn particle_number(&mut self, name: &[u8]) -> Result<usize, RunError> {
         let particles = &mut self.server.fteqw.particles;
         if let Some(at) = particles.iter().position(|particle| particle == name) {
             return Ok(at.saturating_add(1));

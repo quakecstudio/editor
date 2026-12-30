@@ -438,7 +438,11 @@ impl Call<'_, '_, '_> {
     }
 
     /// `ED_Alloc` and `ED_Spawned`: a new entity (FTEBI-15.1).
-    pub(super) fn spawn_entity(&mut self) -> Result<EdictNumber, BuiltinError> {
+    ///
+    /// # Errors
+    ///
+    /// [`FteError::NoFreeEntity`] when there is no room for one.
+    pub fn spawn_entity(&mut self) -> Result<EdictNumber, BuiltinError> {
         let now = self.engine().clock;
         let edicts = self.context.machine().edicts_mut();
         let most = edicts.capacity().get();
@@ -453,7 +457,7 @@ impl Call<'_, '_, '_> {
     }
 
     /// `ED_Spawned`: what a new entity starts with (FTEBI-15.2).
-    pub(super) fn start_entity(&mut self, entity: EdictNumber) {
+    pub fn start_entity(&mut self, entity: EdictNumber) {
         let (machine, progs) = self.context.program();
         let versions = &self.host.engine_mut().fte.versions;
         versions.start(entity, machine, progs);
@@ -544,7 +548,7 @@ impl Call<'_, '_, '_> {
     }
 
     /// `ED_Free`.
-    pub(super) fn free_entity(&mut self, entity: EdictNumber, time: f64) {
+    pub fn free_entity(&mut self, entity: EdictNumber, time: f64) {
         let was_free = self.is_free(entity);
         let is_ready = self.can_free(entity);
         if was_free {

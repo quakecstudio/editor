@@ -18,6 +18,7 @@ pub mod keys;
 mod messages;
 mod monster_move;
 mod offsets;
+mod parms;
 mod physics;
 mod plain;
 mod player;
