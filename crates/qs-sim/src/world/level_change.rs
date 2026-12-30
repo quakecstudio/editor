@@ -219,6 +219,16 @@ impl World {
         }
     }
 
+    /// Puts in `host` what the functions that end the level changed since
+    /// [`World::host_state`] made it: the random state, the settings and the console's.
+    pub fn leave_in(&self, host: &mut HostState) {
+        let engine = self.server.builtins.engine();
+        host.rng = engine.rng;
+        host.cvars.clone_from(&engine.cvars);
+        host.buffer.clone_from(&engine.command_buffer);
+        host.aliases.clone_from(&self.server.aliases);
+    }
+
     /// The parms the clients entered this level with, `None` in a new game, which `restart`
     /// keeps (PHYS-10.6).
     #[must_use]

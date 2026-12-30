@@ -35,7 +35,7 @@ use qc_progs::Game;
 
 use extensions::{Logic, MVDSV, Mvdsv, Offered, RERELEASE, Rules, Taken};
 
-pub use crate::dispatch::fte::{Call, FteHost, Triggers, fixme};
+pub use crate::dispatch::fte::{Call, FteHost, Triggers, fixme, written};
 pub use crate::printf::general;
 pub use error::{Fault, FteError};
 pub use state::FteState;

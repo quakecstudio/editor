@@ -133,7 +133,7 @@ impl Tokens {
     }
 
     /// The whole text of word `index`; `None` outside the list.
-    pub(crate) fn text(&self, index: TokenIndex) -> Option<&[u8]> {
+    pub fn text(&self, index: TokenIndex) -> Option<&[u8]> {
         self.get(index).map(|token| token.text.as_slice())
     }
 

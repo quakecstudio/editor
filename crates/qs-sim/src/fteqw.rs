@@ -5,11 +5,14 @@
 //! `qc-builtins` answers the builtins that need no map. The ones that do are answered here, and
 //! the ones that are id's go to id's.
 
+mod client_commands;
 mod client_slot;
 mod command;
+mod commands;
 mod contents;
 mod effects;
 mod entering;
+mod hooks;
 mod info;
 mod lights;
 mod map;
@@ -45,6 +48,9 @@ use crate::clients::{ClientId, SlotKind};
 use crate::protocol::EntAlpha;
 use crate::server::{Server, ServerCall};
 
+pub(crate) use commands::Waiting;
+pub(crate) use hooks::{Handler, Sender};
+pub(crate) use info::Tell;
 pub(crate) use physics::FteServer;
 pub(crate) use surfaces::{ModelIndex, Models};
 
@@ -116,6 +122,16 @@ impl Server {
         done
     }
 
+    /// The commands that wait until no function of the program runs.
+    pub(crate) fn take_waiting(&mut self) -> Vec<Waiting> {
+        self.fteqw.take_waiting()
+    }
+
+    /// Whom the console prints for.
+    pub(crate) fn read_by(&mut self, reader: Option<ClientId>) {
+        self.fteqw.reader = reader;
+    }
+
     /// The program ends: what FTEQW's builtins kept for it goes (FTEBI-11.7).
     pub(crate) fn end_fteqw(&mut self, machine: &Machine) {
         self.builtins.engine_mut().end_fteqw(machine);
@@ -181,6 +197,9 @@ impl Server {
             return done;
         }
         if let Some(done) = call.serve(function) {
+            return done;
+        }
+        if let Some(done) = call.command(function) {
             return done;
         }
         match function.id_number() {

@@ -33,14 +33,15 @@ use self::spawner::{SpawnWatch, Spawner};
 use crate::clients::{ClientId, Driver, Lifecycle, MaxPlayers, SlotKind};
 use crate::console::{CommandLine, ConsoleKind, LocalConsole};
 use crate::debug::Debugger;
+use crate::fteqw::{Handler, Sender};
 #[cfg(test)]
 use crate::messages::ServerMessages;
 use crate::messages::{ClientMessages, GameKind, Listeners, ServerCounts};
 use crate::player::{UserCmd, move_angle};
 use crate::protocol::ProtocolVersion;
 use crate::server::{ModelFiles, Server, ServerCall, field_slot};
-use crate::spawn::LoadError;
-use crate::user_commands::{ClientStage, KickBy, SignonCommand, Words};
+use crate::spawn::{LoadError, ParseRules};
+use crate::user_commands::{ClientStage, KickBy, SignonCommand, Words, tokenize};
 
 mod bodies;
 mod bots;
@@ -49,6 +50,7 @@ mod commands;
 mod edit;
 mod evaluate;
 mod fire;
+mod fteqw;
 mod hub;
 mod inspect;
 mod level_change;
@@ -380,6 +382,7 @@ impl World {
             call.physics(frametime, &clients)
         }
         .map_err(WorldError::Frame)?;
+        self.do_waiting(progs)?;
         // VIEW-7.11: QuakeSpasm's devstats count the edicts in use before the messages.
         let edicts = self.machine.edicts();
         let active = (0..edicts.num_edicts())
@@ -423,21 +426,8 @@ impl World {
             if !self.server.clients.is_active(id) {
                 return Ok(());
             }
-            let stage = if self.is_spawned(id) {
-                ClientStage::Spawned
-            } else {
-                ClientStage::Connecting
-            };
-            let stage = self
-                .call(progs)
-                .client_command(id.edict(), &text, stage)
-                .map_err(WorldError::Frame)?;
-            match stage {
-                Some(SignonCommand::Prespawn) => self.signon(progs, id, Signon::Prespawn)?,
-                Some(SignonCommand::Spawn) => self.signon(progs, id, Signon::Spawn)?,
-                Some(SignonCommand::Begin) => self.signon(progs, id, Signon::Begin)?,
-                None => {}
-            }
+            self.do_client_command(progs, id, &text, Sender::Client)?;
+            self.do_waiting(progs)?;
         }
         let Some(slot) = self
             .server
@@ -497,6 +487,39 @@ impl World {
                 .map_err(WorldError::Frame)?;
         }
         Ok(())
+    }
+
+    /// The command `text` that client `id` sent, or the program in its name.
+    pub(super) fn do_client_command(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        text: &[u8],
+        sender: Sender,
+    ) -> Result<(), WorldError> {
+        let stage = if self.is_spawned(id) {
+            ClientStage::Spawned
+        } else {
+            ClientStage::Connecting
+        };
+        let mut call = self.call(progs);
+        let handler = call.handler_of(id, text, sender);
+        match handler.map_err(WorldError::Frame)? {
+            Handler::Engine => {}
+            Handler::Nobody => return Ok(()),
+        }
+        let words = tokenize(text, ParseRules::Quake);
+        let is_done = call.does_client_command(id, &words);
+        if is_done.map_err(WorldError::Frame)? {
+            return Ok(());
+        }
+        let stage = call.client_command(id.edict(), text, stage);
+        match stage.map_err(WorldError::Frame)? {
+            Some(SignonCommand::Prespawn) => self.signon(progs, id, Signon::Prespawn),
+            Some(SignonCommand::Spawn) => self.signon(progs, id, Signon::Spawn),
+            Some(SignonCommand::Begin) => self.signon(progs, id, Signon::Begin),
+            None => Ok(()),
+        }
     }
 
     /// The debugger the frames run with, `None` to run without one (WORLD-9.6).

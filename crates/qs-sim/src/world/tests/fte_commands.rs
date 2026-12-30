@@ -1,0 +1,448 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What a program under FTEQW is told of what its players and the console do (FTEBI-38), and the
+//! builtins that run commands (FTEBI-39).
+
+use qc_progs::{Progs, ReadOptions};
+
+use super::fte_players::Spec;
+use super::{P, Running, ledge};
+use crate::{ClientId, HostCommand, LoadOptions, MaxPlayers};
+
+const TIC: f64 = 0.05;
+
+/// The builtins that the programs here use.
+const BUILTINS: &str = "void(string s, ...) print = #339;\n\
+    void(string s, ...) localcmd = #46;\n\
+    void(entity e, string s) clientcommand = #440;\n\
+    void(entity e, string s) redirectcmd = #0;\n\
+    float(string s) tokenize_console = #0;\n\
+    string(float n) argv = #442;\n\
+    string(string name) cvar_string = #448;\n\
+    void(string name, optional string about) registercommand = #0;\n\
+    void() executecommand = #0;\n\
+    string(string text) readcmd = #0;\n\
+    entity(entity e) nextent = #47;\n\
+    void(.string field) teamfield = #0;\n\
+    void(entity e, float state) openportal = #0;\n";
+
+/// A game of a program with `more`, whose player has entered.
+fn game(more: &str) -> Running {
+    game_with(more, &[], LoadOptions::default())
+}
+
+fn game_with(more: &str, settings: &[(&str, &str)], options: LoadOptions) -> Running {
+    let more = format!("{BUILTINS}{more}");
+    let spec = Spec {
+        more: &more,
+        settings,
+        ..Spec::default()
+    };
+    let mut run = spec.with(&ledge(), options);
+    run.frames(1, TIC).unwrap();
+    printed(&mut run);
+    heard(&mut run);
+    run
+}
+
+/// What the server's console printed since the last call.
+fn printed(run: &mut Running) -> String {
+    let out = core::mem::take(&mut run.world.server.console_out);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// What the first client was sent since the last call.
+fn heard(run: &mut Running) -> String {
+    let packets = run.world.take_messages(ClientId::FIRST).packets.concat();
+    String::from_utf8_lossy(&packets).into_owned()
+}
+
+/// What the client reads and the server prints when the client gives the command `text`.
+fn says(run: &mut Running, text: &str) -> (String, String) {
+    run.world.client_command(ClientId::FIRST, text);
+    run.frames(1, TIC).unwrap();
+    (heard(run), printed(run))
+}
+
+/// What the server prints when its console is given `text`.
+fn console(run: &mut Running, text: &str) -> String {
+    let progs = Progs::read_with(&run.progs, ReadOptions::UNCHECKED).unwrap();
+    run.world.console(text);
+    run.world.execute_console(&progs);
+    printed(run)
+}
+
+// spec FTEBI-38.1, FTEBI-38.2: a program does a client's commands itself, but not those that
+// connect it, and hands the others back with `clientcommand`
+#[test]
+fn a_program_parses_its_clients_commands() {
+    let mut run = game(
+        "void(string text) SV_ParseClientCommand = { tokenize_console(text); \
+         print(\"asked \", argv(0), \" \", self.netname, \"\\n\"); \
+         if (argv(0) == \"god\") clientcommand(self, text); };",
+    );
+    let (sent, out) = says(&mut run, "say hello");
+    assert!(!sent.contains("hello"), "the program said nothing: {sent}");
+    assert_eq!(out, "asked say player\n");
+    let (sent, out) = says(&mut run, "god");
+    assert!(sent.contains("godmode ON\n"), "{sent}");
+    assert_eq!(out, "asked god player\n", "asked once");
+    let (_, out) = says(&mut run, "nothing_known 1");
+    assert_eq!(out, "asked nothing_known player\n");
+    let (_, out) = says(&mut run, "begin");
+    assert_eq!(out, "", "the engine's own");
+    assert_eq!(console(&mut run, "set pr_no_parsecommand 1\n"), "");
+    let (sent, _) = says(&mut run, "say hello");
+    assert!(sent.contains("hello"), "{sent}");
+}
+
+// spec FTEBI-38.1: without a function that knows it, a command is a bad one
+#[test]
+fn an_unknown_command_is_a_bad_one() {
+    let mut run = game("");
+    let (_, out) = says(&mut run, "nothing_known 1");
+    assert_eq!(out, "Bad user command: nothing_known\n");
+}
+
+// spec FTEBI-38.3: `GE_ClientCommand` is given the name of a command that the engine does not
+// know, and the rest, and says whether it does
+#[test]
+fn a_program_knows_commands_that_the_engine_does_not() {
+    let mut run = game(
+        "float(string name, string rest) GE_ClientCommand = { \
+         print(name, \"|\", rest, \"|\", argv(1), \"\\n\"); return name == \"mine\"; };",
+    );
+    assert_eq!(says(&mut run, "mine a b").1, "mine|a b|a\n");
+    let (_, out) = says(&mut run, "other a");
+    assert_eq!(out, "other|a|a\nBad user command: other\n");
+    let (sent, out) = says(&mut run, "say hello");
+    assert!(sent.contains("hello"), "{sent}");
+    assert_eq!(out, "", "the engine knows this one");
+}
+
+// spec FTEBI-38.4: `ChatMessage` is asked only while `pr_imitatemvdsv` is below 0
+#[test]
+fn a_program_says_what_its_clients_say() {
+    let chat = "float(string text, float team) ChatMessage = { \
+                print(\"[\", text, \"] \", ftos(team), \"\\n\"); return text == \"mine\"; };";
+    let more = format!("string(float value) ftos = #26;\n{chat}");
+    let mut run = game_with(&more, &[("pr_imitatemvdsv", "-1")], LoadOptions::default());
+    let (sent, out) = says(&mut run, "say \"mine\"");
+    assert_eq!(out, "[mine] 0\n");
+    assert!(!sent.contains("mine"), "{sent}");
+    let (sent, out) = says(&mut run, "say_team yours");
+    assert_eq!(out, "[yours] 1\n");
+    assert!(sent.contains("yours"), "{sent}");
+    let (_, out) = says(&mut game(&more), "say mine");
+    assert_eq!(out, "");
+}
+
+// spec FTEBI-38.5: the program knows what the console does not
+#[test]
+fn a_program_knows_console_commands() {
+    let mut run = game(
+        "float(string text) ConsoleCmd = { tokenize_console(text); \
+         print(\"asked \", text, \"\\n\"); return argv(0) == \"mine\"; };",
+    );
+    assert_eq!(console(&mut run, "mine 1 2\n"), "asked mine 1 2\n");
+    assert_eq!(
+        console(&mut run, "other\n"),
+        "asked other\nUnknown command \"other\"\n"
+    );
+    assert_eq!(console(&mut run, "echo hi\n"), "hi\n");
+    assert_eq!(console(&mut run, "set cmd_gamecodelevel 50\n"), "");
+    assert_eq!(console(&mut run, "mine 1\n"), "Unknown command \"mine\"\n");
+}
+
+// spec FTEBI-38.6: a program hears what changed, unless `pr_imitatemvdsv` is below 0
+#[test]
+fn a_program_hears_that_info_changed() {
+    let more = "void(string key, string old, string value) UserInfo_Changed = { \
+                print(self.netname, \" \", key, \" [\", old, \"] [\", value, \"]\\n\"); };\n\
+                void(string key, string old, string value) localinfoChanged = { \
+                print(key, \" [\", old, \"] [\", value, \"]\\n\"); };";
+    let mut run = game(more);
+    assert_eq!(says(&mut run, "setinfo hat red").1, "player hat [] [red]\n");
+    assert_eq!(says(&mut run, "setinfo hat red").1, "", "nothing changed");
+    assert_eq!(
+        says(&mut run, "setinfo hat blue").1,
+        "player hat [red] [blue]\n"
+    );
+    assert_eq!(
+        console(&mut run, "localinfo rules hard\n"),
+        "rules [] [hard]\n"
+    );
+    let settings = [("pr_imitatemvdsv", "-1")];
+    let mut run = game_with(more, &settings, LoadOptions::default());
+    assert_eq!(says(&mut run, "setinfo hat red").1, "");
+}
+
+// spec FTEBI-38.8: a client that the program refuses does not enter
+#[test]
+fn a_program_refuses_a_client() {
+    let more = "string(string from, string about, string features) SV_CheckRejectConnection = { \
+                print(from, \"\\n\"); if (cvar_string(\"shut\") == \"1\") \
+                return \"No room\"; return \"\"; };";
+    let more = format!("{BUILTINS}{more}");
+    let spec = Spec {
+        more: &more,
+        ..Spec::default()
+    };
+    for (shut, is_in) in [("0", true), ("1", false)] {
+        let mut run = spec.loaded(&ledge(), LoadOptions::default());
+        console(&mut run, &format!("set shut {shut}\n"));
+        run.connect();
+        assert_eq!(run.world.server.clients.is_active(ClientId::FIRST), is_in);
+        let out = printed(&mut run);
+        assert!(out.starts_with("QLoopBack\n"), "{out}");
+        assert_eq!(out.contains("No room\n"), !is_in, "{out}");
+    }
+}
+
+// spec FTEBI-38.9: the end of the level is told once
+#[test]
+fn a_program_is_told_once_that_its_level_ends() {
+    let mut run = game("void() SV_Shutdown = { print(\"bye\\n\"); };");
+    let bytes = run.progs.clone();
+    let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+    run.world.tell_level_ends(&progs);
+    run.world.tell_level_ends(&progs);
+    assert_eq!(printed(&mut run), "bye\n");
+    let mut run = game("void() SV_Shutdown = { print(\"bye\\n\"); };");
+    run.world.shut_down_server();
+    run.world.tell_level_ends(&progs);
+    assert_eq!(printed(&mut run), "", "no level runs");
+}
+
+// spec FTEBI-38.10: FTEQW's cheats, which need `sv_cheats` in a game for several
+#[test]
+fn a_clients_cheats() {
+    let mut run = game("");
+    let mut gives = |text: &str, line: &str| {
+        let (sent, _) = says(&mut run, text);
+        assert!(sent.contains(line), "{text}: {sent}");
+        let field = |name| run.world.float(P, name);
+        (field("movetype"), field("solid"))
+    };
+    assert_eq!(gives("noclip", "noclip ON\n"), (8.0, 1.0));
+    assert_eq!(gives("noclip", "noclip OFF\n"), (3.0, 3.0));
+    assert_eq!(gives("fly", "flymode ON\n").0, 5.0);
+    assert_eq!(gives("fly", "flymode OFF\n").0, 3.0);
+    gives("notarget", "notarget ON\n");
+    gives("give x 1", "give: unknown item\n");
+    gives("give h", "give: unknown item\n");
+    gives("setpos 1 2", "setpos ");
+    assert_eq!(gives("setpos 8 16 90", "noclip on\n").0, 8.0);
+    assert_eq!(run.world.vector(P, "origin"), [8.0, 16.0, 90.0]);
+    says(&mut run, "give h 250");
+    assert_eq!(run.world.float(P, "health"), 250.0);
+    says(&mut run, "setpos 8 16 90 10 20 0");
+    assert_eq!(run.world.vector(P, "angles"), [10.0, 20.0, 0.0]);
+
+    let several = LoadOptions {
+        maxplayers: MaxPlayers::new(2),
+        ..LoadOptions::default()
+    };
+    let mut run = game_with("", &[], several);
+    for cheat in ["god", "noclip", "give h 5", "setpos"] {
+        let (sent, _) = says(&mut run, cheat);
+        assert!(sent.contains("Cheats are not allowed on this server\n"));
+    }
+    console(&mut run, "set sv_cheats 1\n");
+    assert!(says(&mut run, "god").0.contains("godmode ON\n"));
+}
+
+// spec FTEBI-38.11: what a client says of itself, and what it may not say
+#[test]
+fn a_client_says_what_it_is() {
+    let mut run = game(".string playermodel, playerskin;");
+    let (sent, _) = says(&mut run, "setinfo *star 1");
+    assert!(sent.contains("setinfo: *star may not be changed mid-game\n"));
+    let (sent, _) = says(&mut run, "setinfo a b c");
+    assert!(sent.contains("usage: setinfo [ <key> <value> ]\n"));
+    let (sent, _) = says(&mut run, "setinfo hat red");
+    assert!(!sent.contains("setinfo"), "{sent}");
+    let (sent, _) = says(&mut run, "setinfo");
+    assert!(sent.contains("User info settings:\n"), "{sent}");
+    assert!(sent.contains("\that                 red\n"), "{sent}");
+    says(&mut run, "setinfo bottomcolor 4");
+    assert_eq!(run.world.float(P, "team"), 5.0);
+    let (sent, _) = says(&mut run, "rate 5000");
+    assert!(sent.contains("rate is changed to 5000\n"), "{sent}");
+    let (sent, _) = says(&mut run, "rate");
+    assert!(sent.contains("Effective rate is "), "{sent}");
+    let (sent, _) = says(&mut run, &format!("setinfo long {}", "x".repeat(8192)));
+    assert!(sent.contains("limited to 8192 bytes"), "{sent}");
+    for n in 0..130 {
+        says(&mut run, &format!("setinfo key{n} 1"));
+    }
+    let (sent, _) = says(&mut run, "setinfo more 1");
+    assert!(sent.contains("limited to 128 keys"), "{sent}");
+}
+
+// spec FTEBI-39.1: `clientcommand` is done after the function that gives it, and the program is
+// not asked about it
+#[test]
+fn a_program_gives_a_clients_command() {
+    let mut run = game(
+        "void(string text) SV_ParseClientCommand = { print(\"asked\\n\"); };\n\
+         void() PlayerPostThink = { if (self.frags) return; self.frags = 1; \
+         clientcommand(self, \"god\"); self.ammo_shells = self.flags & 64; };",
+    );
+    run.world.set_float_field(P, "frags", 0.0);
+    run.world.set_float_field(P, "flags", 0.0);
+    run.frames(1, TIC).unwrap();
+    assert_eq!(run.world.float(P, "ammo_shells"), 0.0, "not yet");
+    assert!(heard(&mut run).contains("godmode ON\n"));
+    assert_eq!(printed(&mut run), "");
+}
+
+// spec FTEBI-39.2: the client reads what the console prints, and the server's console does not
+// have it
+#[test]
+fn a_client_reads_what_the_console_prints() {
+    let mut run = game(
+        "void() PlayerPostThink = { if (self.frags) return; self.frags = 1; \
+         redirectcmd(self, \"echo hello there\"); redirectcmd(self, \"changelevel other\"); };",
+    );
+    // Entering gave the commands once.
+    assert!(run.world.take_host_command().is_some());
+    run.world.set_float_field(P, "frags", 0.0);
+    run.frames(1, TIC).unwrap();
+    assert!(heard(&mut run).contains("hello there\n"));
+    assert_eq!(printed(&mut run), "");
+    let left = run.world.take_host_command();
+    assert!(
+        matches!(left, Some(HostCommand::Changelevel { ref map, .. }) if map == "other"),
+        "{left:?}"
+    );
+}
+
+/// What the program prints when the console is given `go`, which does `body`.
+fn go(body: &str, more: &str) -> String {
+    let mut run = game(&format!(
+        "{more}float(string text) ConsoleCmd = {{ if (text != \"go\") return 0; {body} return 1; }};"
+    ));
+    console(&mut run, "go\n")
+}
+
+// spec FTEBI-39.3: the lines are done at once, up to the first that needs the whole server
+#[test]
+fn a_program_runs_the_console() {
+    let printed = go(
+        "localcmd(\"set mine 5\\necho one\\nmap nowhere\\necho two\\n\"); executecommand(); \
+         print(cvar_string(\"mine\"), \"\\n\");",
+        "",
+    );
+    assert_eq!(printed, "one\n5\n");
+}
+
+// spec FTEBI-39.4: `readcmd` gives what a command prints
+#[test]
+fn a_program_reads_what_a_command_prints() {
+    let body = "print(\"<\", readcmd(\"echo one\\n\"), \">\\n\");";
+    assert_eq!(go(body, ""), "<one\nPF_readcmd: echo one\n\n>\n");
+}
+
+// spec FTEBI-39.5: a command that the program registers is its own before an alias's
+#[test]
+fn a_program_registers_a_command() {
+    let mut run = game(
+        "void() worldspawn = { precache_model(\"progs/player.mdl\"); \
+         registercommand(\"mine\"); registercommand(\"echo\"); };\n\
+         float(string text) ConsoleCmd = { print(\"asked \", text, \"\\n\"); return 0; };",
+    );
+    console(&mut run, "alias mine echo no\n");
+    assert_eq!(console(&mut run, "mine\n"), "asked mine\n");
+    assert_eq!(console(&mut run, "echo hi\n"), "hi\n", "the engine's");
+}
+
+// spec FTEBI-39.6: the field has the name of the player's team
+#[test]
+fn a_field_has_the_name_of_the_team() {
+    let mut run = game(
+        ".string side;\nvoid() worldspawn = { precache_model(\"progs/player.mdl\"); \
+         teamfield(side); };\n\
+         float(string text) ConsoleCmd = { print(\"[\", (nextent(world)).side, \"]\\n\"); \
+         return 1; };",
+    );
+    says(&mut run, "setinfo bottomcolor 4");
+    assert_eq!(console(&mut run, "go\n"), "[t4]\n");
+}
+
+// spec FTEBI-39.7: a portal's state goes to every client, in bytes when its number fits
+#[test]
+fn a_portal_opens() {
+    let mut run = game(
+        ".float style;\nfloat(string s) stof = #81;\nfloat(string text) ConsoleCmd = { self = nextent(world); \
+         self.style = stof(text); openportal(self, 1); return 1; };",
+    );
+    let mut opened = |number: &str| {
+        assert_eq!(console(&mut run, number), "");
+        run.frames(1, TIC).unwrap();
+        run.world.take_messages(ClientId::FIRST).packets.concat()
+    };
+    let holds = |sent: &[u8], part: &[u8]| sent.windows(part.len()).any(|at| at == part);
+    assert!(holds(&opened("7\n"), &[62, 0xe1, 7, 0, 0]));
+    assert!(holds(&opened("300\n"), &[62, 0xe3, 44, 1, 0, 0, 0, 0]));
+}
+
+// spec FTEBI-39.8: the commands of FTEQW's console that id's has not
+#[test]
+fn the_console_has_ftes_commands() {
+    let mut run = game("");
+    let mut value_after = |text: &str| {
+        let out = console(&mut run, text);
+        assert_eq!(out, "", "{text}");
+        console(&mut run, "mine\n")
+    };
+    assert_eq!(value_after("set mine 5\n"), "\"mine\" is \"5\"\n");
+    assert_eq!(value_after("inc mine\n"), "\"mine\" is \"6\"\n");
+    assert_eq!(value_after("inc mine -2.5\n"), "\"mine\" is \"3.5\"\n");
+    assert_eq!(value_after("toggle mine\n"), "\"mine\" is \"0\"\n");
+    assert_eq!(value_after("toggle mine\n"), "\"mine\" is \"1\"\n");
+    assert_eq!(value_after("toggle mine a b\n"), "\"mine\" is \"a\"\n");
+    assert_eq!(value_after("toggle mine a b\n"), "\"mine\" is \"b\"\n");
+    assert_eq!(
+        value_after("seta mine two words // no\n"),
+        "\"mine\" is \"two words\"\n"
+    );
+    assert_eq!(
+        value_after("set mine \"set other 1\"\nvstr mine\n"),
+        "\"mine\" is \"set other 1\"\n"
+    );
+    assert_eq!(console(&mut run, "other\n"), "\"other\" is \"1\"\n");
+    assert_eq!(
+        console(&mut run, "inc nothing\n"),
+        "Unknown variable \"nothing\"\n"
+    );
+    assert_eq!(console(&mut run, "set mine\n"), "set mine <value>\n");
+    assert_eq!(
+        console(&mut run, "setfl mine\n"),
+        "setfl mine <value> <a|u|s>\n"
+    );
+    assert_eq!(console(&mut run, "toggle\n"), "missing cvar name\n");
+    assert_eq!(console(&mut run, "inc\n"), "inc <cvar> [value]\n");
+    assert_eq!(
+        console(&mut run, "localinfo a\n"),
+        "usage: localinfo [ <key> <value> ]\n"
+    );
+    assert_eq!(console(&mut run, "localinfo *a 1\n"), "Can't set * keys\n");
+    assert_eq!(console(&mut run, "localinfo a 1\n"), "");
+    let listed = console(&mut run, "localinfo\n");
+    assert_eq!(
+        listed,
+        "Local info settings:\n^2a                   ^71\n[4]\n"
+    );
+    console(&mut run, "localinfo * \"\"\n");
+    assert_eq!(
+        console(&mut run, "localinfo\n"),
+        "Local info settings:\n[0]\n"
+    );
+    assert_eq!(
+        console(&mut run, "serverinfo a\n"),
+        "usage: serverinfo [ <key> <value> ]\n"
+    );
+    console(&mut run, "serverinfo hat two words\n");
+    assert!(console(&mut run, "serverinfo\n").contains("two words\n"));
+}

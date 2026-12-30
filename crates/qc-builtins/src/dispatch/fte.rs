@@ -33,6 +33,7 @@ use qc_edict::system::SysGlobal;
 use qc_types::{EntityRef, PROGS_OFS_RETURN, PROGS_VECTOR_SLOTS, Slot};
 use qc_vm::convert::float_to_int;
 use qc_vm::{Builtins, Context, RunError};
+pub use settings::written;
 
 use super::engine_vars::read_system_global_entity;
 use super::parms::{

@@ -746,6 +746,13 @@ impl World {
                 .get(n)
                 .map_or_default(|w| String::from_utf8_lossy(w).into_owned())
         };
+        let is_done = match self.console_kind {
+            ConsoleKind::Host => self.does_console_command(progs, &words, line),
+            ConsoleKind::Client | ConsoleKind::Bot => false,
+        };
+        if is_done {
+            return Flow::Next;
+        }
         // QW-15.7: QuakeWorld's operator commands come before Quake's of the same name, on the
         // host's console only: a client has none of the server's, and forwards `serverinfo`,
         // `Cmd_AddCommand ("serverinfo", NULL);`.
@@ -928,7 +935,7 @@ impl World {
             "sizeup" => self.size_view(progs, VIEWSIZE_STEP),
             "sizedown" => self.size_view(progs, -VIEWSIZE_STEP),
             forwarded if FORWARDED.contains(&forwarded) => self.forward(&words, Forward::Named),
-            _ => self.alias_or_setting(progs, &words, &first),
+            _ => self.alias_or_setting(progs, &words, line, &first),
         }
         Flow::Next
     }
@@ -1050,7 +1057,7 @@ impl World {
 
     /// An alias (`Cbuf_InsertText` of its text), else a setting (`Cvar_Command`), else
     /// "Unknown command" (PHYS-13.3).
-    fn alias_or_setting(&mut self, progs: &Progs<'_>, words: &Words, first: &[u8]) {
+    fn alias_or_setting(&mut self, progs: &Progs<'_>, words: &Words, line: &[u8], first: &[u8]) {
         let name = String::from_utf8_lossy(first).into_owned();
         let find = |aliases: &[(String, String)]| {
             aliases
@@ -1067,7 +1074,11 @@ impl World {
         }
         let cvars = &self.server.builtins.engine().cvars;
         let Some(text) = own_text.or_else(|| cvars.text(&name).map(str::to_owned)) else {
-            if self.warns() {
+            let is_done = match self.console_kind {
+                ConsoleKind::Host => self.program_does(progs, line),
+                ConsoleKind::Client | ConsoleKind::Bot => false,
+            };
+            if !is_done && self.warns() {
                 self.print(format!("Unknown command \"{name}\"\n"));
             }
             return;

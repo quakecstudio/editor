@@ -221,6 +221,10 @@ impl World {
                 None => ConnectParms::New,
             }
         };
+        match kind {
+            SlotKind::Local if self.is_refused(progs, id)? => return Ok(()),
+            SlotKind::Local | SlotKind::Bot | SlotKind::HostBot => {}
+        }
         let mut call = self.call(progs);
         // NET-2.1: a host that did not settle the world has its baselines made now.
         if call.server.messages.baselines.is_empty() {

@@ -9,6 +9,7 @@
 //! from a connecting client's userinfo, `SV_ExtractFromUserinfo`, `setinfo`, `SV_DropClient`,
 //! and the frame's `SV_CheckTimeouts` and `SV_CheckVars`.
 
+use qc_builtins::EngineProfile;
 use qc_builtins::engine_state::{MessageDest, StaticBuffer};
 use qc_builtins::info::{
     HighChars, InfoString, InfoTable, InfoValue, MAX_INFO_STRING, QuakeWorldInfo,
@@ -22,6 +23,7 @@ use crate::clients::connection::{Msg, NetAdr, Phase};
 use crate::clients::{
     ClientId, ClientSlot, Connection, Lifecycle, NUM_SPAWN_PARMS, QuakeWorldClient, Role, SlotKind,
 };
+use crate::fteqw::Tell;
 use crate::messages::PRINT_HIGH;
 use crate::protocol::quakeworld::{SVC_DISCONNECT, SVC_SETINFO};
 use crate::server::ServerCall;
@@ -160,6 +162,16 @@ impl World {
         if self.server_full(role) {
             self.con_printf(progs, format!("{from}:full connect\n").as_bytes())?;
             self.print_back(from, b"\nserver is full\n\n");
+            return Ok(None);
+        }
+        let info = self.server.builtins.engine().cvars.info();
+        let userinfo = info.table(InfoTable::Connecting).as_bytes().to_vec();
+        let mut call = self.call(progs);
+        // The game says the protocol: a QuakeWorld server's is never NetQuake's.
+        let refusal = call.program_refuses(&from.to_string(), &userinfo, None);
+        if let Some(reason) = refusal.map_err(WorldError::Frame)? {
+            self.con_dprintf(progs, b"* Game rejected a connection.\n")?;
+            self.print_back(from, &[b"\n", reason.as_slice()].concat());
             return Ok(None);
         }
         let is_free = |id: &ClientId| {
@@ -351,6 +363,15 @@ impl World {
         progs: &Progs<'_>,
         id: ClientId,
     ) -> Result<(), WorldError> {
+        match self.server.builtins.engine().profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                let mut call = self.call(progs);
+                return call
+                    .read_userinfo(id, Tell::Everyone)
+                    .map_err(WorldError::Frame);
+            }
+        }
         let table = InfoTable::User(id.info_slot());
         let mut val = self.info_op(|info, _| info.value_for_key(table, b"name"));
         let newname = trimmed_name(val.text());

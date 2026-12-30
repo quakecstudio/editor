@@ -9,7 +9,7 @@
 //! The builtins that cut a text into words, and `sprintf` (FTEBI-10).
 
 use qc_types::{Slot, ofs_parm};
-use qc_vm::convert::{float_to_int, int_to_float};
+use qc_vm::convert::int_to_float;
 
 use super::text::Unit;
 use super::{Call, Outcome};
@@ -55,39 +55,13 @@ impl Call<'_, '_, '_> {
     }
 
     /// `dpcompat_console`.
-    pub fn escapes(&mut self) -> Escapes {
-        if float_to_int(self.setting("dpcompat_console")) == 0 {
-            Escapes::None
-        } else {
-            Escapes::DarkPlaces
-        }
-    }
-
-    /// The words of `text`, kept for `argv`; returns how many.
-    pub fn keep_words(&mut self, text: &[u8], words: Words) -> usize {
-        let escapes = self.escapes();
-        let tokens = &mut self.engine().tokens;
-        tokens.clear();
-        let mut at = 0_usize;
-        loop {
-            // A word starts after every space, line ends too.
-            let rest = text.get(at..).unwrap_or_default();
-            let spaces = rest
-                .iter()
-                .take_while(|byte| matches!(byte, 1..=b' '))
-                .count();
-            at = at.saturating_add(spaces);
-            let Some((word, end)) = words.next(text, at, escapes) else {
-                return tokens.count();
-            };
-            tokens.push(word, at..end);
-            at = end;
-        }
+    fn escapes(&mut self) -> Escapes {
+        self.engine().escapes()
     }
 
     fn tokenize(&mut self, words: Words) -> Outcome {
         let text = self.string(0)?;
-        let count = self.keep_words(&text, words);
+        let count = self.engine().keep_words(&text, words);
         self.return_count(count)
     }
 

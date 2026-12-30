@@ -7,7 +7,10 @@
 
 //! How FTE cuts a text into words, and puts a text in quotes so that it is one word (FTEBI-10).
 
+use qc_vm::convert::float_to_int;
+
 use crate::cursor::Cursor;
+use crate::engine_state::EngineState;
 
 /// `com_token`: the longest word, with its ending 0.
 const LONGEST_WORD: usize = 65536;
@@ -280,6 +283,40 @@ pub fn quoted(text: &[u8], size: usize, quotes: Quotes, escapes: Escapes) -> Vec
         out.push(b'"');
     }
     out
+}
+
+impl EngineState {
+    /// `dpcompat_console`.
+    pub fn escapes(&self) -> Escapes {
+        let value = self.cvars.value("dpcompat_console").unwrap_or(0.0);
+        if float_to_int(value) == 0 {
+            Escapes::None
+        } else {
+            Escapes::DarkPlaces
+        }
+    }
+
+    /// The words of `text`, kept for `argv`; returns how many.
+    pub fn keep_words(&mut self, text: &[u8], words: Words) -> usize {
+        let escapes = self.escapes();
+        let tokens = &mut self.tokens;
+        tokens.clear();
+        let mut at = 0_usize;
+        loop {
+            // A word starts after every space, line ends too.
+            let rest = text.get(at..).unwrap_or_default();
+            let spaces = rest
+                .iter()
+                .take_while(|byte| matches!(byte, 1..=b' '))
+                .count();
+            at = at.saturating_add(spaces);
+            let Some((word, end)) = words.next(text, at, escapes) else {
+                return tokens.count();
+            };
+            tokens.push(word, at..end);
+            at = end;
+        }
+    }
 }
 
 #[cfg(test)]

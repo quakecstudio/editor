@@ -49,6 +49,8 @@ pub enum Maker {
     Engine,
     /// The program, by `registercvar` or by its first use of the name (FTEBI-8.1).
     Program(Registered),
+    /// `set` at the console, of a name that no setting had.
+    Player,
 }
 
 /// How a program made a setting.
@@ -113,7 +115,7 @@ impl Setting {
     pub const fn is_private(&self) -> bool {
         match self.maker {
             Maker::Program(Registered::Asked(asked)) => asked.private,
-            Maker::Program(Registered::ByUse) | Maker::Engine => false,
+            Maker::Program(Registered::ByUse) | Maker::Engine | Maker::Player => false,
         }
     }
 

@@ -42,7 +42,8 @@ fn value_by_use(name: &str) -> &'static str {
 }
 
 /// `"%f"` without the zeros at its end.
-fn written(value: f32) -> String {
+#[must_use]
+pub fn written(value: f32) -> String {
     let text = format!("{value:.6}");
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
@@ -130,7 +131,7 @@ impl Call<'_, '_, '_> {
         let mut told = EXISTS;
         match setting.maker() {
             Maker::Engine => told |= ENGINE,
-            Maker::Program(Registered::ByUse) => {}
+            Maker::Program(Registered::ByUse) | Maker::Player => {}
             Maker::Program(Registered::Asked(asked)) => {
                 if asked.saved {
                     told |= SAVED;

@@ -191,7 +191,7 @@ impl MapCall<'_, '_, '_> {
         })
     }
 
-    fn give_text(&mut self, text: Vec<u8>) -> Result<(), RunError> {
+    pub(super) fn give_text(&mut self, text: Vec<u8>) -> Result<(), RunError> {
         self.read(|call| call.call().return_string(text))
     }
 
@@ -254,7 +254,7 @@ impl MapCall<'_, '_, '_> {
         self.give_blob(&value, pointer, size, message)
     }
 
-    fn whole(&mut self, n: u16) -> Result<i32, RunError> {
+    pub(super) fn whole(&mut self, n: u16) -> Result<i32, RunError> {
         self.read(|call| call.call().int(n))
     }
 
@@ -478,13 +478,13 @@ impl ServerCall<'_, '_, '_> {
         c_text(self.blob(table, key).unwrap_or_default())
     }
 
-    fn set_quietly(&mut self, table: InfoTable, key: &[u8], value: &[u8]) -> InfoChange {
+    pub(super) fn set_quietly(&mut self, table: InfoTable, key: &[u8], value: &[u8]) -> InfoChange {
         let cvars = &mut self.server.builtins.engine_mut().cvars;
         cvars.info_mut().set_blob_for_key(table, key, value)
     }
 
     /// Sets a key of the server's, and tells the clients when they may know it.
-    fn set_blob(
+    pub(super) fn set_blob(
         &mut self,
         table: InfoTable,
         key: &[u8],
@@ -714,6 +714,7 @@ impl ServerCall<'_, '_, '_> {
             Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => {}
         }
         self.set_extra(id.edict(), "clientcolors", int_to_float(colors));
+        self.give_team(id);
         Ok(())
     }
 
@@ -861,7 +862,7 @@ impl ServerCall<'_, '_, '_> {
 
     /// `SV_BroadcastUserinfoChange` (FTEBI-34.10): a key of client `about` as every client there
     /// is told of it.
-    fn tell_userinfo(&mut self, about: ClientId, key: &[u8]) -> Result<(), RunError> {
+    pub(super) fn tell_userinfo(&mut self, about: ClientId, key: &[u8]) -> Result<(), RunError> {
         let table = InfoTable::User(about.info_slot());
         let blob = self.blob(table, key).unwrap_or_default();
         // A key that starts so is between a client and its server.

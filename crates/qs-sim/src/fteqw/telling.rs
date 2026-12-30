@@ -127,7 +127,12 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `SV_PrintToClient`.
-    fn print_to(&mut self, id: ClientId, level: i32, text: &[u8]) -> Result<(), RunError> {
+    pub(super) fn print_to(
+        &mut self,
+        id: ClientId,
+        level: i32,
+        text: &[u8],
+    ) -> Result<(), RunError> {
         let is_quakeworld = match self.game() {
             Game::QuakeWorld => true,
             Game::Quake | Game::Hexen2 => false,

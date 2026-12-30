@@ -19,29 +19,29 @@ const TIC: f64 = 0.05;
 
 /// How the player of a test enters and what its program does.
 #[derive(Clone, Copy, Default)]
-struct Spec<'a> {
+pub(super) struct Spec<'a> {
     /// What `PutClientInServer` does after it has made an ordinary player.
-    put: &'a str,
+    pub(super) put: &'a str,
     /// What `PlayerPreThink` does.
-    pre: &'a str,
+    pub(super) pre: &'a str,
     /// The rest of the program.
-    more: &'a str,
-    settings: &'a [(&'a str, &'a str)],
+    pub(super) more: &'a str,
+    pub(super) settings: &'a [(&'a str, &'a str)],
 }
 
 impl Spec<'_> {
-    fn on(self, map: &MapSpec) -> Running {
+    pub(super) fn on(self, map: &MapSpec) -> Running {
         self.with(map, LoadOptions::default())
     }
 
-    fn with(self, map: &MapSpec, options: LoadOptions) -> Running {
+    pub(super) fn with(self, map: &MapSpec, options: LoadOptions) -> Running {
         let mut run = self.loaded(map, options);
         run.connect();
         run
     }
 
     /// The world of the program, with no player yet.
-    fn loaded(self, map: &MapSpec, options: LoadOptions) -> Running {
+    pub(super) fn loaded(self, map: &MapSpec, options: LoadOptions) -> Running {
         let Self {
             put,
             pre,

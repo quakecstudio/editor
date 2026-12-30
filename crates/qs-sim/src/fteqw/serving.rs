@@ -3,25 +3,21 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_logfrag, PF_SendPacket, PF_resourcestatus, PF_clusterevent, PF_setpause, PF_finaleFinished_qex, PF_walkpathtogoal_qex, PR_GameCodePausedTic, PR_ShouldTogglePause
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_logfrag, PF_SendPacket, PF_resourcestatus, PF_clusterevent, PF_setpause, PF_finaleFinished_qex, PF_walkpathtogoal_qex
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_main.c, SV_PauseChanged
 
 //! The builtins about the server's own work: its frag log, its pause and what it has loaded
 //! (FTEBI-35).
 
-use qc_builtins::engine_state::EngineProfile;
 use qc_builtins::fte::Function;
 use qc_builtins::moment::{Moment, Zone};
 use qc_builtins::printf::general;
-use qc_types::Slot;
 use qc_vm::RunError;
-use qc_vm::convert::{double_to_float, float_to_int};
-use qs_units::Vec3;
+use qc_vm::convert::float_to_int;
 
 use super::map::MapCall;
 use super::placing::Answer;
 use super::sending::Delivery;
-use crate::clients::ClientId;
 use crate::protocol::quakeworld::SVC_SETPAUSE;
 use crate::server::ServerCall;
 
@@ -175,46 +171,5 @@ impl ServerCall<'_, '_, '_> {
             self.send(id, Delivery::Reliable, &message)?;
         }
         Ok(())
-    }
-
-    /// `PR_GameCodePausedTic`: what a program under FTEQW does in a frame in which the game stands
-    /// still (FTEBI-35.6).
-    pub(crate) fn stand_still(&mut self, frametime: f64) -> Result<(), RunError> {
-        match self.profile() {
-            EngineProfile::Id | EngineProfile::VkQuake => return Ok(()),
-            EngineProfile::Fteqw => {}
-        }
-        self.server.fteqw.paused_for += frametime;
-        let function = self.function_named(b"SV_PausedTic");
-        if function == 0 {
-            return Ok(());
-        }
-        let paused_for = double_to_float(self.server.fteqw.paused_for);
-        self.set_parms(&[Vec3::new(paused_for, 0.0, 0.0)]);
-        self.run(function)
-    }
-
-    /// `PR_ShouldTogglePause`: whether a program under FTEQW lets `by` pause the game, or go on
-    /// with it; no client is the server itself (FTEBI-35.6).
-    pub(crate) fn may_pause(&mut self, by: Option<ClientId>) -> Result<bool, RunError> {
-        match self.profile() {
-            EngineProfile::Id | EngineProfile::VkQuake => return Ok(true),
-            EngineProfile::Fteqw => {}
-        }
-        let function = self.function_named(b"SV_ShouldPause");
-        if function == 0 {
-            self.server.fteqw.paused_for = 0.0;
-            return Ok(true);
-        }
-        let value = by.map_or(0, |id| self.value_of(id.edict()));
-        self.set_global("self", Slot::from_i32(value));
-        let paused = f32::from(u8::from(!self.server.paused));
-        self.set_parms(&[Vec3::new(paused, 0.0, 0.0)]);
-        self.run(function)?;
-        let is_allowed = self.returned_vector().x() != 0.0;
-        if is_allowed {
-            self.server.fteqw.paused_for = 0.0;
-        }
-        Ok(is_allowed)
     }
 }

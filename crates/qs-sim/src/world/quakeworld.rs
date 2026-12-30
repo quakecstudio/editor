@@ -22,6 +22,7 @@ use crate::clients::connection::{Msg, NetAdr, Pace, Shown};
 use crate::clients::{
     ClientId, ClientSlot, Driver, Lifecycle, Link, NO_PING, NUM_SPAWN_PARMS, Phase, Role, SlotKind,
 };
+use crate::fteqw::{Handler, Sender};
 use crate::messages::{PRINT_HIGH, PrecacheList};
 use crate::player::CommandTimes;
 use crate::pmove::MoveCmd;
@@ -31,10 +32,9 @@ use crate::protocol::quakeworld::{
 use crate::server::ServerCall;
 use crate::settings::Setting;
 use crate::spawn::ParseRules;
-use crate::user_commands::{atoi, tokenize};
+use crate::user_commands::{SayTo, atoi, tokenize};
 
 use self::move_message::{ClientMove, ClientReader, MoveMessage, NO_LOSS};
-use self::ucmds::SayTo;
 
 /// `prespawn`'s map checksum word, `check = atoi(Cmd_Argv(3))` (QW-13.8).
 const PRESPAWN_CHECK_ARG: usize = 3;
@@ -108,6 +108,7 @@ impl World {
             call.physics_quakeworld()
         }
         .map_err(WorldError::Frame)?;
+        self.do_waiting(progs)?;
         // SV_ReadPackets: the packets sent from outside the world's links, then each client's
         // packet, as the clients send in slot order (QW-21.2).
         self.read_connectionless(progs)?;
@@ -118,6 +119,7 @@ impl World {
         self.execute_consoles(progs);
         // QW-9.4: `SV_CheckVars ();`.
         self.check_vars();
+        self.do_waiting(progs)?;
         // QW-13.9: SV_SendClientMessages.
         self.send_client_messages(progs)?;
         // QW-23.2: "send a heartbeat to the master if needed".
@@ -743,7 +745,29 @@ impl World {
         id: ClientId,
         text: &[u8],
     ) -> Result<(), WorldError> {
+        self.do_user_command(progs, id, text, Sender::Client)?;
+        self.do_waiting(progs)
+    }
+
+    /// The command `text` of client `id`, that it sent or the program gave in its name.
+    pub(super) fn do_user_command(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        text: &[u8],
+        sender: Sender,
+    ) -> Result<(), WorldError> {
         let words = tokenize(text, ParseRules::QuakeWorld);
+        let mut call = self.call(progs);
+        let handler = call.handler_of(id, text, sender);
+        match handler.map_err(WorldError::Frame)? {
+            Handler::Engine => {}
+            Handler::Nobody => return Ok(()),
+        }
+        let is_done = call.does_client_command(id, &words);
+        if is_done.map_err(WorldError::Frame)? {
+            return Ok(());
+        }
         let first = words.argv.first().map_or(&b""[..], Vec::as_slice);
         self.call(progs).begin_redirect(id);
         match first {

@@ -83,11 +83,25 @@ impl ServerCall<'_, '_, '_> {
         }
         self.set_entity_raw(n, "netname", name);
         self.start_entity(n);
+        self.give_team(id);
         self.server.fteqw.time = self.clock();
         self.set_float(n, "colormap", i32::try_from(n).map_or(0.0, int_to_float));
         let colors = self.colors_of(id);
         self.set_extra(n, "clientcolors", int_to_float(colors));
         self.set_up_player(n);
+    }
+
+    /// The name of the client's team in the field that `teamfield` named (FTEBI-39.6).
+    pub(super) fn give_team(&mut self, id: ClientId) {
+        let Some(field) = self.server.fteqw.team_field else {
+            return;
+        };
+        let team = self.team_of(id);
+        let strings = &mut self.server.builtins.engine_mut().strings;
+        let text = Slot::from_i32(strings.make(team));
+        let edicts = self.vm.machine().edicts_mut();
+        // A slot past the edict's fields is not written.
+        let _written = edicts.set_field(EdictNumber::new(id.edict()), field, text);
     }
 
     /// `ED_Spawned`: what an entity starts with (FTEBI-15.2).

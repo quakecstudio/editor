@@ -175,7 +175,9 @@ impl<'m, 'p> MapCall<'_, 'm, 'p> {
         let name = self.call().string(0)?;
         let name = String::from_utf8_lossy(&name);
         let game = self.world().game();
-        let answer = if command_names(game).iter().any(|command| *command == name) {
+        let answer = if command_names(game).iter().any(|command| *command == name)
+            || self.server.fteqw.has_command(name.as_bytes())
+        {
             1.0
         } else if self.server.aliases.iter().any(|(alias, _)| *alias == name) {
             2.0

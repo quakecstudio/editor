@@ -20,7 +20,7 @@ use crate::clients::connection::Msg;
 use crate::clients::{ClientId, Download, Flood, Lifecycle, QuakeWorldClient, Role, WHENSAID};
 use crate::messages::PRINT_HIGH;
 use crate::protocol::quakeworld::{SVC_DOWNLOAD, SVC_UPDATEPING, SVC_UPDATEPL};
-use crate::user_commands::atoi;
+use crate::user_commands::{SayTo, atoi};
 use crate::world::WorldError;
 
 /// `PRINT_CHAT`, the print level of `say`.
@@ -304,6 +304,10 @@ impl World {
         if let Some(refusal) = self.flood_check(id) {
             return self.print_to(progs, id, PRINT_CHAT, &refusal);
         }
+        let is_said = self.call(progs).program_chats(args, team);
+        if is_said.map_err(WorldError::Frame)? {
+            return Ok(());
+        }
         // `if (*p == '"') { p++; p[Q_strlen(p)-1] = 0; }`
         let said = match args.strip_prefix(b"\"") {
             Some(quoted) => quoted.split_last().map_or(&[][..], |(_, rest)| rest),
@@ -531,15 +535,6 @@ impl World {
         self.call(progs).set_entity(id.edict(), "goalentity", goal);
         Ok(())
     }
-}
-
-/// Whom `say` speaks to, `SV_Say (team)`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SayTo {
-    /// `say`.
-    All,
-    /// `say_team`.
-    Team,
 }
 
 #[cfg(test)]

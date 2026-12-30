@@ -19,7 +19,9 @@ use qc_vm::{ErrorKind, LIMIT_RUNAWAY, RunError};
 use qs_units::{DVec3, Vec3};
 
 use super::command::Commanded;
+use super::commands::Waiting;
 use super::contents::{Contents, LeafContents};
+use super::hooks::Life;
 use super::models::ModelsGiven;
 use super::named::OwnFields;
 use super::pmove::Coordinates;
@@ -127,6 +129,15 @@ pub(crate) struct FteServer {
     pub(super) style_colors: BTreeMap<usize, Vec3>,
     /// How long the game has stood still, in seconds.
     pub(super) paused_for: f64,
+    /// Commands that wait until no function of the program runs.
+    pub(super) waiting: Vec<Waiting>,
+    /// The client that reads what the console prints: `host_client` of `RD_CLIENT`.
+    pub(super) reader: Option<ClientId>,
+    /// The console commands that the program has made.
+    pub(super) commands: Vec<Vec<u8>>,
+    /// `pr_teamfield`: the field that takes the name of a client's team as it enters.
+    pub(super) team_field: Option<usize>,
+    pub(super) life: Life,
 }
 
 /// Who an entity is moved for.

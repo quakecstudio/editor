@@ -461,6 +461,22 @@ impl QuakeWorldInfo {
             .or_else(|| self.table(table).scan(key).found.map(<[u8]>::to_vec))
     }
 
+    /// The keys of `table`, those that id's info string has no room for or cannot hold last.
+    #[must_use]
+    pub fn keys(&self, table: InfoTable) -> Vec<Vec<u8>> {
+        let mut parts = self.table(table).as_bytes().split(|&b| b == SEPARATOR);
+        // The text starts with a separator.
+        let _before = parts.next();
+        let mut keys = Vec::new();
+        while let Some(key) = parts.next() {
+            let _value = parts.next();
+            keys.push(key.to_vec());
+        }
+        let blobs = self.blobs.keys().filter(|(of, _)| *of == table);
+        keys.extend(blobs.map(|(_, key)| key.clone()));
+        keys
+    }
+
     /// `InfoBuf_SetStarBlobKey`: `key` set to `value`, which may be any bytes, and no value to
     /// take the key out (FTEBI-34.2).
     pub fn set_blob_for_key(&mut self, table: InfoTable, key: &[u8], value: &[u8]) -> InfoChange {
