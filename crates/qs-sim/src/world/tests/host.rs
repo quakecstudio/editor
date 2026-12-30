@@ -41,7 +41,7 @@ fn on_ftes_opcodes(source: &str) -> Running {
     run
 }
 
-// spec FTEVM-17.2: a warning is a line of the server's console, and the program carries on
+// spec FTEVM-17.2, FTEVM-18.7: a warning is a line of the server's console, and the program carries on
 #[test]
 fn a_warning_is_on_the_console() {
     let run = on_ftes_opcodes(
@@ -55,6 +55,7 @@ fn a_warning_is_on_the_console() {
         console.contains("invalid temp string 8000ffff\n"),
         "{console}"
     );
+    assert_eq!(console.matches("ticker").count(), 0, "no call stack");
 }
 
 // spec FTEVM-11.3, FTEVM-12.4: a pointer into a builtin's temporary string reads and writes its
