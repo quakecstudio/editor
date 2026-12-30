@@ -17,6 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use qc_builtins::EngineProfile;
 use qc_builtins::info::InfoString;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
@@ -450,30 +451,40 @@ impl World {
         // H2-17.6: `clc_inv_select` comes once, when the client selects.
         slot.cmd.inventory = None;
         let ent = id.edict();
+        let runs = !self.server.paused && held == ConsoleHold::Free;
         let mut call = self.call(progs);
-        let cmd = match kind {
-            SlotKind::Local => {
-                let now = call.clock();
-                if let Some(slot) = call.server.clients.get_mut(id) {
-                    slot.record_ping(now);
-                    // H2-13.13: `clc_frame`, which comes with each move.
-                    if let Some(hexen2) = match slot.lifecycle_mut() {
-                        Lifecycle::Hexen2(client) => Some(&mut **client),
-                        Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
-                    } {
-                        hexen2.entities.read_acknowledgement();
-                    }
-                }
-                call.read_move(ent, &cmd)
+        let now = call.clock();
+        if kind == SlotKind::Local
+            && let Some(slot) = call.server.clients.get_mut(id)
+        {
+            slot.record_ping(now);
+            // H2-13.13: `clc_frame`, which comes with each move.
+            if let Some(hexen2) = match slot.lifecycle_mut() {
+                Lifecycle::Hexen2(client) => Some(&mut **client),
+                Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
+            } {
+                hexen2.entities.read_acknowledgement();
             }
-            // BOT-1.1: the host's move, read as it would come over the connection.
-            SlotKind::HostBot => call.read_move(ent, &cmd),
+        }
+        match call.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                if runs && kind != SlotKind::Bot {
+                    call.move_fteqw(id, &cmd, now + frametime)
+                        .map_err(WorldError::Frame)?;
+                }
+                return Ok(());
+            }
+        }
+        let cmd = match kind {
+            // BOT-1.1: a host bot's move is read as it would come over the connection.
+            SlotKind::Local | SlotKind::HostBot => call.read_move(ent, &cmd),
             SlotKind::Bot => UserCmd {
                 angles: call.angles(ent, "v_angle"),
                 ..UserCmd::default()
             },
         };
-        if !call.server.paused && held == ConsoleHold::Free {
+        if runs {
             call.client_think(ent, &cmd, frametime)
                 .map_err(WorldError::Frame)?;
         }

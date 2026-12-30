@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pmovetst.c, PM_TransformedModelPointContents, PM_PointContents, PM_ExtraBoxContents, PM_TransformedHullCheck, PM_TestPlayerPosition, PM_PlayerTrace
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_user.c, AddEntityToPmove, AddLinksToPmove, AddPortalsToPmove, AddAllLinksToPmove
+
+//! What a player that a command moves can meet: the map and the entities near it (FTEBI-21.47
+//! and 21.48).
+
+use qc_edict::EdictNumber;
+use qc_vm::RunError;
+use qc_vm::convert::float_to_int;
+use qs_units::{Bounds, Vec3};
+
+use crate::POINT;
+use crate::fteqw::contents::{Contents, LeafContents};
+use crate::fteqw::trace::{Hole, Impact, Movement, Obstacle, Place};
+use crate::fteqw::world::Solidity;
+use crate::server::ServerCall;
+
+/// `MAX_PHYSENTS`.
+const MOST_BODIES: usize = 2048;
+/// How far from a player, each way, things may be that its move can meet.
+const REACH: f32 = 256.0;
+
+/// Whether a player is stopped by a thing, or is only in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Density {
+    Solid,
+    /// `nonsolid`.
+    Passable,
+}
+
+/// `physent_t`: a thing that a player can meet.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Body {
+    /// `info`: the entity it is.
+    pub(super) entity: EdictNumber,
+    /// Not `notouch`: whether the two touch when they meet.
+    pub(super) is_told: bool,
+    solid: Solidity,
+    place: Place,
+    /// Its brush model; `None` for one that is a box.
+    modelindex: Option<f32>,
+    bounds: Bounds,
+    density: Density,
+    /// `forcecontentsmask`: what it is filled with, whatever its model has.
+    filled: Contents,
+}
+
+impl Body {
+    /// Whether it can stop a player.
+    fn stops(&self) -> bool {
+        self.density == Density::Solid
+            && (self.filled == Contents::EMPTY || self.filled.meets(Contents::PLAYER_SOLID))
+    }
+
+    pub(super) fn is_portal(&self) -> bool {
+        self.solid == Solidity::Portal
+    }
+
+    /// A portal's hole in what stands behind it.
+    fn hole(&self) -> Hole {
+        Hole::for_players(self.place)
+    }
+}
+
+/// How a player's move ended.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Met {
+    pub(super) impact: Impact,
+    /// Which of the bodies stopped it.
+    pub(super) body: Option<usize>,
+}
+
+/// What a test of a place makes of the portals there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Portals {
+    Counted,
+    Ignored,
+}
+
+/// What a place is for a player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fit {
+    Free,
+    /// It is free because a portal has a hole there.
+    InPortal,
+    Blocked,
+}
+
+/// `pmove.physents`: the map, and after it the things near a player.
+#[derive(Clone, Debug)]
+pub(in crate::fteqw) struct Bodies(Vec<Body>);
+
+impl ServerCall<'_, '_, '_> {
+    /// `AddAllLinksToPmove`: what entity `n` can meet as it moves from `origin`.
+    pub(in crate::fteqw) fn bodies_near(&self, n: usize, origin: Vec3) -> Bodies {
+        let map = Body {
+            entity: EdictNumber::new(0),
+            is_told: true,
+            solid: Solidity::Bsp,
+            place: Place {
+                origin: Vec3::ZERO,
+                angles: Vec3::ZERO.get(),
+            },
+            modelindex: Some(1.0),
+            bounds: Bounds::at(Vec3::ZERO),
+            density: Density::Solid,
+            filled: Contents::EMPTY,
+        };
+        let space = Bounds::at(origin).grown(Vec3::splat(REACH));
+        let mut near = self.near(space);
+        near.retain(|&check| self.space(check).touches(space));
+        near.extend(self.portals());
+        let mut bodies = vec![map];
+        for check in near {
+            if bodies.len() == MOST_BODIES {
+                break;
+            }
+            if check != n && self.entity(check, "owner") != n {
+                bodies.extend(self.body(n, check));
+            }
+        }
+        Bodies(bodies)
+    }
+
+    /// `AddEntityToPmove`: entity `check` as player `n` meets it, when it does.
+    fn body(&self, n: usize, check: usize) -> Option<Body> {
+        let solid = self.solidity(check);
+        let skin = self.float(check, "skin");
+        let can_be_met = match solid {
+            Solidity::Trigger => skin < 0.0,
+            Solidity::Bsp
+            | Solidity::Portal
+            | Solidity::Box
+            | Solidity::SlideBox
+            | Solidity::Ladder => true,
+            Solidity::Not | Solidity::Corpse | Solidity::BspTrigger | Solidity::Other => false,
+        };
+        let meets = self.dimension(n, "dimension_hit") & self.dimension(check, "dimension_solid");
+        if !can_be_met || meets == 0 || self.vector(check, "size").x() == 0.0 {
+            return None;
+        }
+        let leaf = match solid {
+            Solidity::Ladder => LeafContents::Ladder,
+            _ => LeafContents::from(float_to_int(skin)),
+        };
+        let density = match leaf {
+            LeafContents::Stripped | LeafContents::Unknown if solid == Solidity::Trigger => {
+                Density::Passable
+            }
+            LeafContents::Stripped
+            | LeafContents::Unknown
+            | LeafContents::Solid
+            | LeafContents::Clip
+            | LeafContents::PlayerClip => Density::Solid,
+            _ => Density::Passable,
+        };
+        let has_model = matches!(solid, Solidity::Portal | Solidity::Bsp);
+        let modelindex = self.float(check, "modelindex");
+        let modelindex = (has_model && self.brushes(modelindex).is_some()).then_some(modelindex);
+        Some(Body {
+            entity: EdictNumber::new(check),
+            is_told: self.dimension(n, "dimension_solid") & self.dimension(check, "dimension_hit")
+                != 0,
+            solid,
+            place: Place {
+                origin: self.vector(check, "origin"),
+                angles: if has_model {
+                    self.angles(check, "angles")
+                } else {
+                    Vec3::ZERO.get()
+                },
+            },
+            modelindex,
+            bounds: self.size_of(check),
+            density,
+            filled: Contents::forced(leaf),
+        })
+    }
+}
+
+impl Bodies {
+    pub(super) fn get(&self, number: usize) -> Option<&Body> {
+        self.0.get(number)
+    }
+
+    /// `PM_TransformedHullCheck`: a move clipped to one body; `None` when it goes past a model's
+    /// box.
+    fn clip(
+        call: &ServerCall<'_, '_, '_>,
+        body: &Body,
+        line: (Vec3, Vec3),
+        size: Bounds,
+    ) -> Result<Option<Impact>, RunError> {
+        let (start, end) = line;
+        let model = body.modelindex.and_then(|index| call.brushes(index));
+        let obstacle = model.unwrap_or(Obstacle::Box(body.bounds));
+        if let Obstacle::Model(_, model) = &obstacle
+            && body.place.angles.iter().all(|angle| *angle == 0.0)
+        {
+            let at = |v: Vec3| size.moved(v - body.place.origin);
+            let (from, to) = (at(start), at(end));
+            let past = |from: Vec3, to: Vec3, side: Vec3, is_past: fn(f32, f32) -> bool| {
+                let ends = from.get().into_iter().zip(to.get());
+                ends.zip(side.get())
+                    .any(|((from, to), side)| is_past(from, side) && is_past(to, side))
+            };
+            if past(from.mins(), to.mins(), model.bounds.maxs(), |at, top| {
+                at > top
+            }) || past(from.maxs(), to.maxs(), model.bounds.mins(), |at, foot| {
+                at < foot
+            }) {
+                return Ok(None);
+            }
+        }
+        let movement = Movement {
+            start,
+            end,
+            size,
+            stops: Contents::PLAYER_SOLID,
+            hull: 0,
+        };
+        obstacle
+            .clip(body.place, &movement)
+            .map(Some)
+            .map_err(|error| call.error(error))
+    }
+
+    /// The portals after body `number` cut their holes in it, while the move is all in it.
+    fn cut(&self, number: usize, impact: &mut Impact, line: (Vec3, Vec3), size: Bounds) {
+        let behind = self.0.iter().skip(number.saturating_add(1));
+        for portal in behind.filter(|body| body.is_portal()) {
+            if !impact.trace.allsolid {
+                break;
+            }
+            portal.hole().lengthen(&mut impact.trace, line, size);
+        }
+    }
+
+    /// `PM_PlayerTrace`: a box of `size` moved past them all.
+    pub(super) fn trace(
+        &self,
+        call: &ServerCall<'_, '_, '_>,
+        line: (Vec3, Vec3),
+        size: Bounds,
+    ) -> Result<Met, RunError> {
+        let mut total = Met {
+            impact: Impact::clear(line.1),
+            body: None,
+        };
+        for (number, body) in self.0.iter().enumerate() {
+            if !body.stops() {
+                continue;
+            }
+            let has_model = body.modelindex.is_some();
+            let mut width = size;
+            if has_model && body.is_portal() {
+                let hole = body.hole();
+                if hole.lengthen(&mut total.impact.trace, line, size) {
+                    total.body = Some(number);
+                }
+                width = Bounds::at(POINT);
+            }
+            let Some(mut impact) = Self::clip(call, body, line, width)? else {
+                continue;
+            };
+            if has_model && !body.is_portal() {
+                self.cut(number, &mut impact, line, size);
+            }
+            let trace = &mut impact.trace;
+            trace.startsolid = (trace.startsolid || trace.allsolid) && !body.is_portal();
+            let before = total.impact.trace;
+            if trace.fraction < before.fraction || (trace.startsolid && !before.startsolid) {
+                total = Met {
+                    impact,
+                    body: Some(number),
+                };
+            }
+        }
+        if total.impact.trace.startsolid {
+            total.impact.trace.fraction = 0.0;
+        }
+        Ok(total)
+    }
+
+    /// `PM_TestPlayerPosition`: whether a player of `size` can be at `place`.
+    pub(super) fn fit(
+        &self,
+        call: &ServerCall<'_, '_, '_>,
+        place: Vec3,
+        size: Bounds,
+        portals: Portals,
+    ) -> Result<Fit, RunError> {
+        let line = (place, place);
+        let mut fit = Fit::Free;
+        for (number, body) in self.0.iter().enumerate() {
+            if !body.stops() || (body.is_portal() && portals == Portals::Ignored) {
+                continue;
+            }
+            let width = if body.is_portal() {
+                Bounds::at(POINT)
+            } else {
+                size
+            };
+            let Some(mut impact) = Self::clip(call, body, line, width)? else {
+                continue;
+            };
+            if !impact.trace.allsolid {
+                continue;
+            }
+            if body.is_portal() || body.modelindex.is_none() {
+                return Ok(Fit::Blocked);
+            }
+            self.cut(number, &mut impact, line, size);
+            if impact.trace.allsolid {
+                return Ok(Fit::Blocked);
+            }
+            fit = Fit::InPortal;
+        }
+        Ok(fit)
+    }
+
+    /// `PM_PointContents`: what is at `point`, in the map and in the things there.
+    pub(super) fn contents(
+        &self,
+        call: &ServerCall<'_, '_, '_>,
+        point: Vec3,
+    ) -> Result<Contents, RunError> {
+        let mut contents = call.map_contents(point)?;
+        for body in self.0.iter().skip(1) {
+            let Some(modelindex) = body.modelindex else {
+                if body.bounds.moved(body.place.origin).holds(point) {
+                    contents |= body.filled;
+                }
+                continue;
+            };
+            let Some(Obstacle::Model(_, model)) = call.brushes(modelindex) else {
+                continue;
+            };
+            let is_forced = body.filled != Contents::EMPTY;
+            if !model.bounds.moved(body.place.origin).holds(point)
+                || (!is_forced && body.density == Density::Passable)
+            {
+                continue;
+            }
+            let found = call.model_contents(modelindex, body.place, point)?;
+            contents |= if is_forced && found != Contents::EMPTY {
+                body.filled
+            } else {
+                found
+            };
+        }
+        Ok(contents)
+    }
+
+    /// `PM_ExtraBoxContents`: what the things have that a player of `size` at `origin` is in and
+    /// that do not stop it.
+    pub(super) fn contents_about(
+        &self,
+        call: &ServerCall<'_, '_, '_>,
+        origin: Vec3,
+        size: Bounds,
+    ) -> Result<Contents, RunError> {
+        let mut contents = Contents::EMPTY;
+        for body in self.0.iter().skip(1) {
+            if body.density == Density::Solid || body.filled == Contents::EMPTY {
+                continue;
+            }
+            let is_in = if body.modelindex.is_some() {
+                let impact = Self::clip(call, body, (origin, origin), size)?;
+                impact.is_some_and(|Impact { trace, .. }| trace.startsolid || trace.inwater)
+            } else {
+                size.moved(origin)
+                    .touches(body.bounds.moved(body.place.origin))
+            };
+            if is_in {
+                contents |= body.filled;
+            }
+        }
+        Ok(contents)
+    }
+}

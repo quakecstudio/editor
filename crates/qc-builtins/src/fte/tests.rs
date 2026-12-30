@@ -6,8 +6,9 @@ use qc_progs::Game;
 
 use super::buffers::{Buffers, Kept, number_of};
 use super::hash::{Tables, Value, ValueType};
+use super::settings::OTHER_NAMES;
 use super::{Function, Numbers, ProgramKind};
-use crate::engine_state::{EngineProfile, MessageDest, Precache};
+use crate::engine_state::{EngineProfile, EngineState, MessageDest, Precache};
 
 // spec FTEBI-1.1: the numbers each program has; a number past them is no builtin
 // spec FTEBI-1.2: a game's own numbers, and an extension number that two builtins ask for
@@ -110,4 +111,42 @@ fn the_lasting_table_stays() {
         table.and_then(|table| table.get(b"name", None, 0).cloned()),
         Some(text)
     );
+}
+
+// spec FTEBI-2.7: a setting of the game's own starts at FTE's value, unless something has set it
+// spec FTEBI-2.9: Quake's and Hexen II's own values
+#[test]
+fn a_game_has_settings_of_its_own() {
+    let started = |game: Game| {
+        let mut engine = EngineState::new("test", 0, 1);
+        engine.cvars.create("sv_friction", "6");
+        engine.cvars.set("sv_friction", "7");
+        engine.start_fteqw(ProgramKind::Server(game), game);
+        engine
+    };
+    let text = |engine: &EngineState, name: &str| engine.cvars.text(name).map(str::to_owned);
+    for (game, coordinates, speed, landing) in [
+        (Game::Quake, "", "320", "demon/dland2.wav"),
+        (Game::QuakeWorld, "", "320", "demon/dland2.wav"),
+        (Game::Hexen2, "1", "640", "fx/thngland.wav"),
+    ] {
+        let engine = started(game);
+        assert_eq!(text(&engine, "sv_bigcoords").as_deref(), Some(coordinates));
+        assert_eq!(text(&engine, "sv_maxspeed").as_deref(), Some(speed));
+        assert_eq!(text(&engine, "sv_sound_land").as_deref(), Some(landing));
+        assert_eq!(text(&engine, "sv_friction").as_deref(), Some("7"));
+    }
+}
+
+// spec FTEBI-2.8: the two names of a setting are one setting
+#[test]
+fn a_setting_has_two_names() {
+    let mut engine = EngineState::new("test", 0, 1);
+    engine.start_fteqw(ProgramKind::Server(Game::Quake), Game::Quake);
+    for (other, name) in OTHER_NAMES {
+        engine.cvars.set(other, "3");
+        assert_eq!(engine.cvars.text(name), Some("3"), "{other}");
+        engine.cvars.set(name, "4");
+        assert_eq!(engine.cvars.text(other), Some("4"), "{name}");
+    }
 }

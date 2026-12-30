@@ -1759,7 +1759,6 @@ fn an_entity_in_many_leaves_is_seen() {
             .collect(),
         ..MapSpec::default()
     };
-    let mut collision = Collision::new(&bsp(&spec));
     let across = |slabs: f32| {
         Bounds::new(
             Vec3::new(1.0, 0.0, 0.0),
@@ -1769,8 +1768,11 @@ fn an_entity_in_many_leaves_is_seen() {
     // The PVS of a leaf that sees only the first slab, which is found last, and of one that sees nothing.
     let first = [2_u8, 0, 0, 0, 0, 0];
     let nothing = [0_u8; 6];
-    let mut seen = |room, slabs, pvs: &[u8]| {
-        collision.set_leaf_room(room);
+    let seen = |room, slabs, pvs: &[u8]| {
+        let mut collision = Collision::new(&bsp(&spec));
+        if room == LeafRoom::Everywhere {
+            collision = collision.under_fteqw();
+        }
         let leafs = collision.leafs.touched(across(slabs));
         collision.set_leafs(1, leafs);
         collision.in_pvs(1, pvs)

@@ -205,7 +205,7 @@ pub fn play_on_game(
     game: Game,
     opcodes: OpcodeSet,
 ) -> Result<Report, ScenarioRunError> {
-    with_game(words, scenario, game, |world, progs, bots| {
+    with_game(words, scenario, game, opcodes, |world, progs, bots| {
         scenario.run(world, progs, bots)
     })
 }
@@ -220,6 +220,7 @@ pub fn with_game<T>(
     words: &[String],
     scenario: &Scenario,
     game: Game,
+    opcodes: OpcodeSet,
     play: impl FnOnce(&mut World, &Progs<'_>, &mut dyn Driver) -> T,
 ) -> Result<T, ScenarioRunError> {
     let game_error = |why: String| ScenarioRunError::Game(why);

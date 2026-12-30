@@ -16,6 +16,7 @@
 //! by the program's `PutClientInServer`, and its first move. QuakeWorld's clients enter by their
 //! own messages, in `quakeworld/userinfo.rs`.
 
+use qc_builtins::EngineProfile;
 use qc_progs::{Game, Progs};
 use qc_types::Slot;
 use qc_vm::convert::float_to_int;
@@ -249,6 +250,10 @@ impl World {
         }
         // PHYS-10.5: a saved game's world is "fully inited allready": no spawn functions.
         if loaded {
+            match call.profile() {
+                EngineProfile::Id | EngineProfile::VkQuake => {}
+                EngineProfile::Fteqw => call.restore_fteqw(id).map_err(WorldError::Frame)?,
+            }
             return call.spawn_message(id).map_err(WorldError::Frame);
         }
         let ent = id.edict();
@@ -270,6 +275,15 @@ impl World {
         };
         if restored {
             return call.spawn_message(id).map_err(WorldError::Frame);
+        }
+        match call.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                call.clear_client_message(id);
+                call.set_up_client_fteqw(id, name);
+                call.begin_fteqw(id, &parms).map_err(WorldError::Frame)?;
+                return call.spawn_message(id).map_err(WorldError::Frame);
+            }
         }
         call.clear_client_edict(id, name, colors);
         for (n, parm) in (1..).zip(parms) {

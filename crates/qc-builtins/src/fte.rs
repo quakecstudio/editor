@@ -18,7 +18,7 @@ pub mod info;
 pub mod json;
 pub mod parse;
 pub mod search;
-mod settings;
+pub(crate) mod settings;
 mod state;
 pub mod system;
 mod table;
@@ -50,18 +50,13 @@ const ID_NUMBERS: &[(Function, u32)] = &[
     (Function::Setsize, 4),
     (Function::Sound, 8),
     (Function::Objerror, 11),
-    (Function::Svtraceline, 16),
     (Function::Checkclient, 17),
     (Function::PrecacheSound, 19),
     (Function::PrecacheModel, 20),
     (Function::Stuffcmd, 21),
     (Function::Bprint, 23),
     (Function::Sprint, 24),
-    (Function::Walkmove, 32),
-    (Function::Droptofloor, 34),
     (Function::Lightstyle, 35),
-    (Function::Checkbottom, 40),
-    (Function::Pointcontents, 41),
     (Function::Aim, 44),
     (Function::Particle, 48),
     (Function::WriteByte, 52),
@@ -72,7 +67,6 @@ const ID_NUMBERS: &[(Function, u32)] = &[
     (Function::WriteAngle, 57),
     (Function::WriteString, 58),
     (Function::WriteEntity, 59),
-    (Function::SvMovetogoal, 67),
     (Function::PrecacheFile, 68),
     (Function::Makestatic, 69),
     (Function::Changelevel, 70),

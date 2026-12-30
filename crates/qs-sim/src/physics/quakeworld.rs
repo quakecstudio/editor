@@ -9,13 +9,14 @@
 //! instead. What QuakeWorld's movers share with Quake's is in the parent module, with each
 //! difference there.
 
+use qc_builtins::EngineProfile;
 use qc_progs::QW_LIMIT_MAX_CLIENTS;
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int};
 use qc_vm::{ErrorKind, RunError};
 use qs_units::{Axis, Vec3};
 
-use super::{MoveType, test_entity_position};
+use super::MoveType;
 use crate::server::{FL_ONGROUND, ServerCall};
 use qs_bytes::crc::crc_block;
 
@@ -160,6 +161,10 @@ impl ServerCall<'_, '_, '_> {
     /// QuakeWorld's `SV_Physics` (QW-5.2, QW-5.3): nothing until `sv_mintic` has passed since
     /// the last run, then `StartFrame` and every edict but the clients', in order.
     pub(crate) fn physics_quakeworld(&mut self) -> Result<(), RunError> {
+        match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => return self.catch_up(),
+        }
         let realtime = self.server.quakeworld.realtime;
         let mut frametime = realtime - self.server.quakeworld.old_time;
         if frametime < f64::from(self.setting(Setting::MinTic)) {
@@ -225,6 +230,10 @@ impl ServerCall<'_, '_, '_> {
                 self.physics_toss(ent, frametime)
             }
             other @ (MoveType::Walk
+            | MoveType::AngleNoclip
+            | MoveType::FlyWorldOnly
+            | MoveType::WallWalk
+            | MoveType::SixDegrees
             | MoveType::BounceMissile
             | MoveType::Follow
             | MoveType::PushPull
@@ -395,8 +404,8 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `SV_TestEntityPosition`: whether entity `n` is in a solid where it stands.
-    fn stuck(&self, n: usize) -> Result<bool, RunError> {
-        test_entity_position(self, n).map_err(|e| self.error(e))
+    fn stuck(&mut self, n: usize) -> Result<bool, RunError> {
+        self.is_stuck(n)
     }
 }
 

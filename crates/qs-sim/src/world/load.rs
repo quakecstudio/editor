@@ -605,9 +605,16 @@ impl World {
             match game {
                 Game::Quake | Game::Hexen2 => call.physics(SETTLE_FRAMETIME, &clients),
                 // QW-7.3: QuakeWorld's physics take their time from its clock.
-                Game::QuakeWorld => call.physics_quakeworld(),
+                Game::QuakeWorld => match call.profile() {
+                    EngineProfile::Id | EngineProfile::VkQuake => call.physics_quakeworld(),
+                    EngineProfile::Fteqw => call.settle_frame(SETTLE_FRAMETIME),
+                },
             }
             .map_err(WorldError::Frame)?;
+        }
+        match call.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => call.keep_level_moves(),
         }
         // QW-7.3: then the level's movement settings.
         match game {

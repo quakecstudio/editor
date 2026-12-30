@@ -24,10 +24,6 @@ use crate::fte::{Fault, FteError, Function};
 
 /// `FL_FINDABLE_NONSOLID`.
 const FL_FINDABLE_NONSOLID: i32 = 0x4000;
-/// `dimension_default`, when the program has no global of that name.
-const DIMENSION_DEFAULT: f32 = 255.0;
-/// `SCALE_ORIGIN_ORIGIN`: what `drawflags` starts at but in Hexen II.
-const SCALE_ORIGIN_ORIGIN: f32 = 96.0;
 /// What the engine puts in `nextthink` of an entity it frees.
 const FREED_NEXTTHINK: f32 = -1.0;
 const CHAIN_ERROR: FteError = FteError::Refused("PF_FindChain: bad field reference");
@@ -454,31 +450,9 @@ impl Call<'_, '_, '_> {
 
     /// `ED_Spawned`: what a new entity starts with (FTEBI-15.2).
     pub(super) fn start_entity(&mut self, entity: EdictNumber) {
-        let dimension = self
-            .context
-            .progs()
-            .ed_find_global(b"dimension_default")
-            .and_then(|def| i32::try_from(def.ofs).ok())
-            .and_then(|slot| self.context.machine_view().global(slot).ok())
-            .unwrap_or(Slot::from_f32(DIMENSION_DEFAULT));
-        for name in [
-            "dimension_see",
-            "dimension_seen",
-            "dimension_solid",
-            "dimension_hit",
-        ] {
-            self.set_named(entity, name, dimension);
-        }
-        match self.context.machine_view().edicts().layout().game() {
-            Game::Quake | Game::QuakeWorld => {
-                self.set_named(entity, "drawflags", Slot::from_f32(SCALE_ORIGIN_ORIGIN));
-            }
-            Game::Hexen2 => {}
-        }
-        let version = self.engine().fte.versions.of(entity);
-        for name in ["Version", "uniquespawnid"] {
-            self.set_named(entity, name, Slot::from_f32(int_to_float(version)));
-        }
+        let (machine, progs) = self.context.program();
+        let versions = &self.host.engine_mut().fte.versions;
+        versions.start(entity, machine, progs);
     }
 
     /// `respawn_edict` (FTEBI-15.7).

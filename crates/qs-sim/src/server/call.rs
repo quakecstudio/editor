@@ -9,6 +9,7 @@
 //! globals, a builtin's parameters and return value, and the moves through the world that both
 //! the frame and the builtins make.
 
+use qc_builtins::engine_state::EngineProfile;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
 use qc_progs::{Game, Progs};
@@ -20,6 +21,7 @@ use qs_units::{Bounds, Vec3};
 use super::Server;
 use crate::collision::{
     Body, Collision, CollisionError, Host, MoveKind, Outline, Solid, Trace, link_edict, sv_move,
+    test_entity_position,
 };
 use crate::debug::Watch;
 use crate::physics::MoveType;
@@ -53,6 +55,14 @@ impl Vm<'_, '_, '_> {
         match self {
             Self::Builtin(context) => context.machine(),
             Self::Frame { machine, .. } => machine,
+        }
+    }
+
+    /// Both, to write the one while the other is read.
+    pub(crate) fn program(&mut self) -> (&mut Machine, &Progs<'_>) {
+        match self {
+            Self::Builtin(context) => context.program(),
+            Self::Frame { machine, progs } => (machine, progs),
         }
     }
 
@@ -234,22 +244,62 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
 
     /// `SV_LinkEdict (ent, false)`: puts the edict in the area lists at its place.
     pub(crate) fn link(&mut self, ent: usize) -> Result<(), RunError> {
-        link_edict(self, ent, false).map_err(|e| self.error(e))
+        match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {
+                link_edict(self, ent, false).map_err(|e| self.error(e))
+            }
+            EngineProfile::Fteqw => {
+                self.link_fteqw(ent);
+                Ok(())
+            }
+        }
     }
 
     /// `SV_LinkEdict (ent, true)`: links the edict, then runs the triggers it is in.
     pub(crate) fn link_and_touch(&mut self, ent: usize) -> Result<(), RunError> {
-        link_edict(self, ent, true).map_err(|e| self.error(e))
+        match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {
+                link_edict(self, ent, true).map_err(|e| self.error(e))
+            }
+            EngineProfile::Fteqw => {
+                self.link_fteqw(ent);
+                let solid = self.float(ent, "solid");
+                if ent == 0 || self.is_free(ent) || solid == 0.0 {
+                    return Ok(());
+                }
+                self.touch_triggers(ent)
+            }
+        }
     }
 
     /// `SV_Move`, ignoring `pass`.
     pub(crate) fn trace(
-        &self,
+        &mut self,
         line: (Vec3, Vec3, Vec3, Vec3),
         kind: MoveKind,
         pass: usize,
     ) -> Result<Trace, RunError> {
-        sv_move(self, line, kind, Some(pass)).map_err(|e| self.error(e))
+        match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {
+                sv_move(self, line, kind, Some(pass)).map_err(|e| self.error(e))
+            }
+            EngineProfile::Fteqw => Ok(self.world_move(line, kind.into(), pass)?.trace),
+        }
+    }
+
+    /// `SV_TestEntityPosition`: whether the edict is in something solid where it is.
+    pub(crate) fn is_stuck(&mut self, ent: usize) -> Result<bool, RunError> {
+        match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {
+                test_entity_position(self, ent).map_err(|e| self.error(e))
+            }
+            EngineProfile::Fteqw => Ok(self.stuck_in(ent)?.is_some()),
+        }
+    }
+
+    /// The engine that the server is as.
+    pub(crate) fn profile(&self) -> EngineProfile {
+        self.server.builtins.engine().profile
     }
 
     // ---- fields and globals ----
@@ -296,6 +346,10 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
     /// `SV_PointContents`: the contents of `p` in the world's hull 0, a current read as water
     /// in Quake's (WORLD-2.2) and as itself in QuakeWorld's (QW-6.7).
     pub(crate) fn point_contents(&self, p: Vec3) -> Result<i32, RunError> {
+        match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => return Ok(self.map_contents(p)?.quake()),
+        }
         let contents = match self.game() {
             Game::Quake | Game::Hexen2 => self.server.collision.point_contents(p),
             Game::QuakeWorld => self.server.collision.true_point_contents(p),

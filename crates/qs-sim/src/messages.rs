@@ -29,7 +29,7 @@ use crate::clients::{ClientSlot, SlotKind};
 use crate::protocol::{EntAlpha, EntScale, Protocol, ProtocolVersion, SVC_UPDATEFRAGS};
 use crate::server::ServerCall;
 
-mod builtins;
+pub(crate) mod builtins;
 mod datagram;
 pub(crate) mod hexen2;
 mod message;

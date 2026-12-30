@@ -14,12 +14,15 @@
 //! Implements WORLD-1 to WORLD-7, H2-11.
 
 mod area;
+pub(crate) mod grid;
 mod hull;
 mod trace;
 
 use qc_vm::RunError;
 use qs_bsp::{BSP_HEADNODE_SLOTS, Bsp, Submodel};
 use qs_units::{Bounds, Vec3};
+
+use grid::Grid;
 
 pub use area::{
     AREA_DEPTH, Area, FL_ITEM, FL_MONSTER, LeafRoom, LeafTree, MAX_ENT_LEAFS, MoveKind,
@@ -217,6 +220,8 @@ pub struct Collision {
     leafs: LeafTree,
     /// Each entity's leaves (WORLD-6.3).
     entity_leafs: Vec<Vec<i32>>,
+    /// Where the entities are in an FTEQW world, which has no use for the area nodes.
+    pub(crate) grid: Option<Grid>,
 }
 
 impl Collision {
@@ -234,6 +239,7 @@ impl Collision {
             area: Area::new(Bounds::new(mins, maxs)),
             leafs: LeafTree::new(bsp),
             entity_leafs: Vec::new(),
+            grid: None,
         };
         for model in &bsp.models {
             collision.models.push(Some(brush(0, model)));
@@ -253,7 +259,9 @@ impl Collision {
     ) -> Self {
         let mut collision = Self::new(bsp);
         collision.models.truncate(2);
-        collision.set_leaf_room(old.leafs.room);
+        if old.grid.is_some() {
+            collision = collision.under_fteqw();
+        }
         let place = |collision: &mut Self, index: usize, model: BrushModel| {
             if collision.models.len() <= index {
                 collision.models.resize(index.saturating_add(1), None);
@@ -353,14 +361,28 @@ impl Collision {
         self.leafs.seen(self.leafs_of(n), pvs)
     }
 
-    /// Records the leaves of entities as `room` says from now on.
-    pub fn set_leaf_room(&mut self, room: LeafRoom) {
-        self.leafs.room = room;
+    /// The world as FTEQW keeps it: its grid over the map (FTEBI-21.5), and its leaves of an
+    /// entity (FTEBI-20.6).
+    #[must_use]
+    pub(crate) fn under_fteqw(mut self) -> Self {
+        self.leafs.room = LeafRoom::Everywhere;
+        let map = self.model(1.0).map(|map| map.bounds);
+        self.grid = Some(Grid::new(map.unwrap_or(Bounds::at(Vec3::ZERO))));
+        self
+    }
+
+    /// Finds the leaves of entity `n`, whose box in the world is `space` (WORLD-6.3).
+    pub(crate) fn find_leafs(&mut self, n: usize, space: Bounds) {
+        let leafs = self.leafs.touched(space);
+        self.set_leafs(n, leafs);
     }
 
     /// `SV_UnlinkEdict` (WORLD-6.8).
     pub fn unlink(&mut self, n: usize) {
         self.area.unlink(n);
+        if let Some(grid) = &mut self.grid {
+            grid.unlink(n);
+        }
     }
 
     /// `SV_PointContents`: the contents of `p` in the world's hull 0, a current read as water

@@ -15,7 +15,7 @@ use qc_vm::convert::double_to_float;
 use qs_units::{Axis, Vec3};
 
 use super::{MoveType, is_nan};
-use crate::collision::{FL_MONSTER, MoveKind, Solid, Trace, test_entity_position};
+use crate::collision::{FL_MONSTER, MoveKind, Solid, Trace};
 use crate::server::{FL_ONGROUND, ServerCall};
 use crate::settings::Setting;
 
@@ -212,7 +212,7 @@ impl ServerCall<'_, '_, '_> {
                 let (absmin, absmax) = (self.vector(n, "absmin"), self.vector(n, "absmax"));
                 let apart = Axis::ALL.iter().any(|&axis| absmin[axis] >= maxs[axis])
                     || Axis::ALL.iter().any(|&axis| absmax[axis] <= mins[axis]);
-                if apart || !test_entity_position(self, n).map_err(|e| self.error(e))? {
+                if apart || !self.is_stuck(n)? {
                     continue;
                 }
             }
@@ -303,7 +303,7 @@ impl ServerCall<'_, '_, '_> {
                 self.set_angles(n, "angles", angles);
                 self.set_float(pusher, "solid", solid);
             }
-            blocked = test_entity_position(self, n).map_err(|e| self.error(e))?;
+            blocked = self.is_stuck(n)?;
             if !blocked {
                 break;
             }

@@ -48,8 +48,9 @@ const BEGIN: &str = "@begin";
 const END: &str = "@end";
 
 /// How long our server may take to run `test`, in frames.
-const MOST_FRAMES: u32 = 100;
-const FRAME: f64 = 0.1;
+const MOST_FRAMES: u32 = 1000;
+/// 0.1 as a setting of the console has it, which the vectors that watch things move set FTE's frames to.
+const FRAME: f64 = 0.100_000_001_490_116_12;
 
 /// The entry points of every vector's program, which runs `test` once the map has loaded and then
 /// stops FTE's server.

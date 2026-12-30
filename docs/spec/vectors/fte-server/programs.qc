@@ -29,7 +29,8 @@ void() sleeper =
 {
 	local entity mine = self;
 	local float before = time;
-	sleep(0.25);
+	// The two sleep for different times, so the number of frames between does not matter.
+	sleep(0.25 + (self.t_mark - 5) * 0.15);
 	print("sleeper ", self == mine ? "self" : "other", other == mine ? " self" : " other");
 	print(time >= before + 0.2 ? " later" : " early", " ", ftos(self.t_mark), "\n");
 };
@@ -82,10 +83,10 @@ void() threads =
 	sleep(0.5);
 	if (fork()) { twice(); abort(); }
 	sleep(0.3);
-	// spec FTEBI-18.3: the last of the same time is the first
-	if (fork()) { ordered("a", 0.2); abort(); }
-	if (fork()) { ordered("b", 0.2); abort(); }
-	if (fork()) { ordered("c", 0.2); abort(); }
+	// spec FTEBI-18.3: the last of the same time is the first, and each frame turns the order round
+	if (fork()) { ordered("a", 0); abort(); }
+	if (fork()) { ordered("b", 0); abort(); }
+	if (fork()) { ordered("c", 0); abort(); }
 	sleep(0.6);
 	print(self == world ? "world" : "other", "\n");
 };

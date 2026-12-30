@@ -8,6 +8,7 @@
 //! [`ServerCall::physics`] goes through the entities in order. Each one thinks when its time has
 //! come, and moves by its `movetype`: a door pushes, a grenade bounces, an item falls.
 
+use qc_builtins::engine_state::EngineProfile;
 use qc_edict::EdictNumber;
 use qc_progs::Game;
 use qc_types::Slot;
@@ -15,11 +16,10 @@ use qc_vm::convert::{double_to_float, float_to_int};
 use qc_vm::{ErrorKind, LIMIT_RUNAWAY, RunError};
 use qs_units::{Axis, Vec3};
 
-use crate::collision::{
-    CONTENTS_EMPTY, CONTENTS_WATER, FL_MONSTER, MoveKind, Solid, Trace, test_entity_position,
-};
+use crate::collision::{CONTENTS_EMPTY, CONTENTS_WATER, FL_MONSTER, MoveKind, Solid, Trace};
+use crate::messages::builtins::SoundStart;
 use crate::messages::{LERP_FINISH_STEPS, TENTH_STEPS, ThinkInterval, ThinkMark};
-use crate::protocol::q_rint;
+use crate::protocol::{DEFAULT_SOUND_PACKET_VOLUME, q_rint};
 use crate::server::{FL_ONGROUND, ServerCall};
 use crate::settings::Setting;
 use crate::world::SOLID_BSP;
@@ -48,13 +48,20 @@ const H2_BOUNCE_MISSILE: f32 = 2.0;
 /// A bouncer lands below this upward speed (PHYS-4.3).
 const LAND_SPEED: f32 = 60.0;
 /// `sv_gravity*-0.1`: a fall faster than this lands with a sound (PHYS-5.1).
-const HARD_LANDING: f64 = -0.1;
+pub(crate) const HARD_LANDING: f64 = -0.1;
 
 /// An entity's `movetype` (PHYS-1.2).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum MoveType {
     /// `MOVETYPE_NONE`.
     None,
+    /// FTEQW's `MOVETYPE_ANGLENOCLIP`, which is `MOVETYPE_NOCLIP` to it (FTEBI-21.17).
+    AngleNoclip,
+    /// FTEQW's `MOVETYPE_FLY_WORLDONLY` (FTEBI-21.17).
+    FlyWorldOnly,
+    /// FTEQW's `MOVETYPE_WALLWALK` and `MOVETYPE_6DOF` (FTEBI-21.17).
+    WallWalk,
+    SixDegrees,
     /// `MOVETYPE_WALK`, the player's.
     Walk,
     /// `MOVETYPE_STEP`, a walking monster's.
@@ -99,12 +106,21 @@ const MOVETYPE_BOUNCEMISSILE: f32 = 11.0;
 const MOVETYPE_FOLLOW: f32 = 12.0;
 const MOVETYPE_PUSHPULL: f32 = 13.0;
 const MOVETYPE_SWIM: f32 = 14.0;
+/// FTEQW's `movetype` values (FTEBI-21.17).
+const MOVETYPE_ANGLENOCLIP: f32 = 1.0;
+const MOVETYPE_FLY_WORLDONLY: f32 = 33.0;
+const MOVETYPE_6DOF: f32 = 30.0;
+const MOVETYPE_WALLWALK: f32 = 31.0;
 
 impl MoveType {
     pub(crate) fn from_float(value: f32) -> Self {
         let whole = |n: f32| value.to_bits() == n.to_bits();
         match () {
             () if whole(MOVETYPE_NONE) || whole(-MOVETYPE_NONE) => Self::None,
+            () if whole(MOVETYPE_ANGLENOCLIP) => Self::AngleNoclip,
+            () if whole(MOVETYPE_FLY_WORLDONLY) => Self::FlyWorldOnly,
+            () if whole(MOVETYPE_WALLWALK) => Self::WallWalk,
+            () if whole(MOVETYPE_6DOF) => Self::SixDegrees,
             () if whole(MOVETYPE_WALK) => Self::Walk,
             () if whole(MOVETYPE_STEP) => Self::Step,
             () if whole(MOVETYPE_FLY) => Self::Fly,
@@ -125,6 +141,10 @@ impl MoveType {
     pub(crate) const fn to_float(self) -> f32 {
         match self {
             Self::None => MOVETYPE_NONE,
+            Self::AngleNoclip => MOVETYPE_ANGLENOCLIP,
+            Self::FlyWorldOnly => MOVETYPE_FLY_WORLDONLY,
+            Self::WallWalk => MOVETYPE_WALLWALK,
+            Self::SixDegrees => MOVETYPE_6DOF,
             Self::Walk => MOVETYPE_WALK,
             Self::Step => MOVETYPE_STEP,
             Self::Fly => MOVETYPE_FLY,
@@ -148,7 +168,7 @@ pub struct Sound {
     /// The entity it comes from.
     pub entity: usize,
     /// The sample, such as `misc/h2ohit1.wav`.
-    pub sample: &'static str,
+    pub sample: String,
 }
 
 impl ServerCall<'_, '_, '_> {
@@ -186,6 +206,10 @@ impl ServerCall<'_, '_, '_> {
 
     /// `SV_Physics` (PHYS-1).
     pub(crate) fn physics(&mut self, frametime: f64, clients: &[bool]) -> Result<(), RunError> {
+        match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => return self.physics_fteqw(frametime),
+        }
         let world = self.value_of(0);
         self.set_global("self", Slot::from_i32(world));
         self.set_global("other", Slot::from_i32(world));
@@ -236,6 +260,10 @@ impl ServerCall<'_, '_, '_> {
                     (
                         None,
                         other @ (MoveType::Walk
+                        | MoveType::AngleNoclip
+                        | MoveType::FlyWorldOnly
+                        | MoveType::WallWalk
+                        | MoveType::SixDegrees
                         | MoveType::BounceMissile
                         | MoveType::Follow
                         | MoveType::PushPull
@@ -440,7 +468,7 @@ impl ServerCall<'_, '_, '_> {
                 let (absmin, absmax) = (self.vector(n, "absmin"), self.vector(n, "absmax"));
                 let apart = Axis::ALL.iter().any(|&axis| absmin[axis] >= maxs[axis])
                     || Axis::ALL.iter().any(|&axis| absmax[axis] <= mins[axis]);
-                if apart || !test_entity_position(self, n).map_err(|e| self.error(e))? {
+                if apart || !self.is_stuck(n)? {
                     continue;
                 }
             }
@@ -454,7 +482,7 @@ impl ServerCall<'_, '_, '_> {
             self.set_float(pusher, "solid", 0.0);
             self.push_entity(n, step)?;
             self.set_float(pusher, "solid", solid);
-            if test_entity_position(self, n).map_err(|e| self.error(e))? {
+            if self.is_stuck(n)? {
                 let (mins_n, maxs_n) = (self.vector(n, "mins"), self.vector(n, "maxs"));
                 if mins_n.x().to_bits() == maxs_n.x().to_bits() {
                     continue;
@@ -631,13 +659,13 @@ impl ServerCall<'_, '_, '_> {
         };
         if cont <= CONTENTS_WATER {
             if was_empty {
-                self.sound(ent, splash);
+                self.sound(EdictNumber::new(ent), splash)?;
             }
             self.set_float(ent, "watertype", cont_f);
             self.set_float(ent, "waterlevel", 1.0);
         } else {
             if !was_empty {
-                self.sound(ent, splash);
+                self.sound(EdictNumber::new(ent), splash)?;
             }
             self.set_float(ent, "watertype", empty);
             self.set_float(ent, "waterlevel", cont_f);
@@ -645,8 +673,21 @@ impl ServerCall<'_, '_, '_> {
         Ok(())
     }
 
-    fn sound(&mut self, entity: usize, sample: &'static str) {
-        self.server.sounds.push(Sound { entity, sample });
+    /// A sound the server itself starts, `SV_StartSound (ent, 0, sample, 255, 1)`.
+    pub(crate) fn sound(&mut self, entity: EdictNumber, sample: &str) -> Result<(), RunError> {
+        self.start_sound(&SoundStart {
+            entity,
+            channel: 0,
+            sample: sample.as_bytes().to_vec(),
+            volume: DEFAULT_SOUND_PACKET_VOLUME,
+            attenuation: 1.0,
+        })?;
+        let sample = sample.to_owned();
+        self.server.sounds.push(Sound {
+            entity: entity.index(),
+            sample,
+        });
+        Ok(())
     }
 
     /// `SV_Physics_Step` (PHYS-5).
@@ -669,7 +710,7 @@ impl ServerCall<'_, '_, '_> {
                 && self.flags(ent) & FL_ONGROUND != 0
                 && hitsound
             {
-                self.sound(ent, landing);
+                self.sound(EdictNumber::new(ent), landing)?;
             }
         }
         self.run_think(ent, frametime)?;
@@ -872,7 +913,7 @@ fn turned(angles: [f32; 3], time: f32, avelocity: [f32; 3]) -> [f32; 3] {
 
 /// id's `IS_NAN(x)`, `((*(int *)&x) & nanmask) == nanmask` with `nanmask` `255<<23`: every
 /// exponent bit set, so an infinity is one too (PHYS-6.6).
-const fn is_nan(x: f32) -> bool {
+pub(crate) const fn is_nan(x: f32) -> bool {
     const NANMASK: u32 = 255 << 23;
     x.to_bits() & NANMASK == NANMASK
 }

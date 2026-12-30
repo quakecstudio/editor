@@ -847,17 +847,21 @@ impl ServerCall<'_, '_, '_> {
     /// of client `id`'s edict 0, then `colormap` its number, `team` its bottom colour + 1 and
     /// `netname` its name, `name` the string value made of it.
     pub(crate) fn clear_client_edict(&mut self, id: ClientId, name: i32, colors: i32) {
-        let ent = id.edict();
+        self.clear_entity(id.edict());
+        self.name_client_edict(id, name, colors);
+    }
+
+    /// `ED_ClearEdict`'s fields: every one of entity `n`'s is 0.
+    pub(crate) fn clear_entity(&mut self, n: usize) {
         let fields = self.vm.machine_view().edicts().layout().entityfields();
         for slot in 0..fields {
             // A slot past the edict's fields is not written.
             let _written = self.vm.machine().edicts_mut().set_field(
-                EdictNumber::new(ent),
+                EdictNumber::new(n),
                 slot,
                 Slot::from_i32(0),
             );
         }
-        self.name_client_edict(id, name, colors);
     }
 
     /// What `Host_Spawn_f` sets on client `id`'s edict after clearing it (PHYS-10.1), and

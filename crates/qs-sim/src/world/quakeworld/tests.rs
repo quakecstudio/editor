@@ -125,7 +125,7 @@ pub(super) fn connected(world: &World, id: ClientId) -> bool {
 
 /// Client `id` through `connect` with `userinfo`, then `spawn`, `soundlist` and `begin`, each
 /// given the frames its reply takes to be acknowledged before the next is sent.
-pub(super) fn sign_on(world: &mut World, progs: &Progs<'_>, id: ClientId, userinfo: &str) {
+pub(crate) fn sign_on(world: &mut World, progs: &Progs<'_>, id: ClientId, userinfo: &str) {
     connect(world, progs, id, userinfo);
     for text in ["spawn 1 0", "soundlist 1 0", "begin 1"] {
         world.client_command(id, text);

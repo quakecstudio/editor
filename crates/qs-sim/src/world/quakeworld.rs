@@ -9,7 +9,7 @@
 //! QW-8): the server runs its physics on its own clock, then reads each client's packet, its
 //! string commands first.
 
-use qc_builtins::engine_state::{SetString, StaticBuffer};
+use qc_builtins::engine_state::{EngineProfile, SetString, StaticBuffer};
 use qc_builtins::info::{InfoString, MAX_INFO_STRING};
 use qc_progs::{Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::Slot;
@@ -929,6 +929,13 @@ impl World {
             .strings
             .pr_set_string(SetString::Static(StaticBuffer::ClientName(id.info_slot())));
         let mut call = self.call(progs);
+        match call.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                call.set_up_client_fteqw(id, name);
+                return Ok(());
+            }
+        }
         call.clear_client_edict(id, name, 0);
         let ent = id.edict();
         // `val = GetEdictFieldValue(ent, "gravity"); if (val) val->_float = 1.0;`
@@ -984,6 +991,14 @@ impl World {
         }
         let ent = id.edict();
         let mut call = self.call(progs);
+        match call.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                call.begin_fteqw(id, &parms).map_err(WorldError::Frame)?;
+                let models = self.look_up_model_checks(id);
+                return self.signon_reply(progs, |call| call.begin_reply(id, models));
+            }
+        }
         let entries = match role {
             Role::Player => vec![
                 call.global("ClientConnect").as_i32(),

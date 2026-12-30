@@ -103,9 +103,10 @@ impl Axes {
         vector_angles(self.0[0], Some(self.0[2]))
     }
 
-    /// `World_changeyaw` for an entity that falls along these axes: its new angles.
+    /// `World_changeyaw` for an entity that falls along these axes: its new angles, and its new yaw
+    /// as it stands.
     #[must_use]
-    pub fn change_yaw(self, angles: Vector, ideal: f32, speed: f32) -> Vector {
+    pub fn change_yaw(self, angles: Vector, ideal: f32, speed: f32) -> (Vector, f32) {
         let seen = Self::of_mesh_angles(angles).seen_from(self).mesh_angles();
         let mut turned = ideal - anglemod(seen[1]);
         if turned > HALF_TURN {
@@ -121,10 +122,8 @@ impl Axes {
             turned
         };
         let yaw = anglemod(seen[1] + turned);
-        Self::of_angles([0.0, yaw, 0.0])
-            .within(self)
-            .mesh_angles()
-            .map(anglemod)
+        let turned = Self::of_angles([0.0, yaw, 0.0]).within(self);
+        (turned.mesh_angles().map(anglemod), yaw)
     }
 }
 
@@ -164,6 +163,25 @@ pub fn vector_vectors(forward: Vector) -> (Vector, Vector) {
 /// towards `up` (FTEBI-5.3).
 #[must_use]
 pub fn vector_angles(forward: Vector, up: Option<Vector>) -> Vector {
+    // `r_meshpitch` is -1 and `r_meshroll` 1.
+    let [pitch, yaw, roll] = direction_angles(forward, up);
+    [-pitch, yaw, roll].map(whole_turn)
+}
+
+/// `VectorAngles` without `meshpitch`: the angles of a view that faces `forward`, its top towards
+/// `up`.
+#[must_use]
+pub fn view_angles(forward: Vector, up: Option<Vector>) -> Vector {
+    direction_angles(forward, up).map(whole_turn)
+}
+
+/// A negative angle as the one a turn above it.
+fn whole_turn(angle: f32) -> f32 {
+    if angle < 0.0 { angle + TURN } else { angle }
+}
+
+/// The angles of a view that faces `forward`, each within half a turn of 0.
+fn direction_angles(forward: Vector, up: Option<Vector>) -> Vector {
     let atan2 = |y: f32, x: f32| double_to_float(f64::from(y).atan2(f64::from(x)));
     let (pitch, yaw, roll);
     if forward[0] == 0.0 && forward[1] == 0.0 {
@@ -190,9 +208,7 @@ pub fn vector_angles(forward: Vector, up: Option<Vector>) -> Vector {
         });
     }
     let degrees = |angle: f32| double_to_float(f64::from(angle) * (f64::from(HALF_TURN) / PI));
-    // `r_meshpitch` is -1 and `r_meshroll` 1.
-    [-degrees(pitch), degrees(yaw), degrees(roll)]
-        .map(|angle| if angle < 0.0 { angle + TURN } else { angle })
+    [pitch, yaw, roll].map(degrees)
 }
 
 /// How far `angle` turns towards `ideal` at `speed`, from `World_changeyaw` and `PF_changepitch`.

@@ -12,7 +12,7 @@ use qs_units::{Axis, Vec3};
 
 use super::{CLIENT_EDICT, SpawnWatch, Spawner, World};
 use crate::clients::ClientId;
-use crate::collision::{MoveKind, test_entity_position};
+use crate::collision::MoveKind;
 use crate::spawn::{EdictPlace, SpawnHost, apply_key};
 use crate::world::QcValue;
 
@@ -343,7 +343,7 @@ impl World {
             let mut at = origin;
             at[Axis::Z] += lift;
             call.set_vector(CLIENT_EDICT, "origin", at);
-            match test_entity_position(&call, CLIENT_EDICT) {
+            match call.is_stuck(CLIENT_EDICT) {
                 Ok(true) => {}
                 Ok(false) => {
                     found = Ok(Some(at));

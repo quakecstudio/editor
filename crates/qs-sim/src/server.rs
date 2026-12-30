@@ -12,9 +12,9 @@ use qc_progs::Game;
 use qs_bsp::{Bsp, Submodel};
 
 use crate::clients::Clients;
-use crate::collision::{Collision, LeafRoom};
+use crate::collision::Collision;
 use crate::debug::Debugger;
-use crate::fteqw::Models;
+use crate::fteqw::{FteServer, Models};
 use crate::messages::{ServerMessages, Vis};
 use crate::physics::Sound;
 use crate::physics::quakeworld::QuakeWorldServer;
@@ -73,6 +73,8 @@ pub struct Server {
     pub(crate) aliases: Vec<(String, String)>,
     /// The faces of the brush models, which FTEQW's builtins read (FTEBI-20).
     pub(crate) surfaces: Models,
+    /// What FTEQW's server keeps for its physics (FTEBI-21).
+    pub(crate) fteqw: FteServer,
     /// QuakeWorld's server clocks and movement settings (QW-5, QW-6), unread under Quake's.
     pub(crate) quakeworld: QuakeWorldServer,
 }
@@ -94,7 +96,7 @@ impl Server {
         match engine.profile {
             EngineProfile::Id | EngineProfile::VkQuake => {}
             EngineProfile::Fteqw => {
-                collision.set_leaf_room(LeafRoom::Everywhere);
+                collision = collision.under_fteqw();
                 surfaces.of_map(map, |model| model.get().checked_add(1));
             }
         }
@@ -121,6 +123,7 @@ impl Server {
             loaded: false,
             aliases: Vec::new(),
             surfaces,
+            fteqw: FteServer::default(),
             quakeworld: QuakeWorldServer::default(),
         }
     }

@@ -50,6 +50,12 @@ limits.
   is not 0 the message is a warning instead, the call gives 0, and the program goes on.
 - **FTEBI-2.5** `dprint` prints only when the setting `developer` is not 0.
 - **FTEBI-2.6** One print writes at most 4094 bytes. The rest of the text is lost, its line end included.
+- **FTEBI-2.7** A setting that the game's own server also has starts at FTE's value. One that something has set by then
+  keeps what it was set to.
+- **FTEBI-2.8** Seven settings have a second name, such as `sv_stepheight` for `pm_stepheight`. Both names are the same
+  setting.
+- **FTEBI-2.9** FTE sets some settings for the game it finds. For Quake `sv_bigcoords` is empty and not 1. For Hexen II
+  `sv_mintic` is 0.05, `sv_maxspeed` is 640, and the sounds of a splash and of a landing are Hexen II's.
 
 ## FTEBI-3 Text
 
@@ -509,3 +515,224 @@ game's own is 0. Number -1 is the program that runs, -2 the first program that h
 - **FTEBI-20.9** `getsurfacetexture` gives the name of a face's texture. A number below 0 is a texture of the file, where
   -1 is the first. A texture that the file does not have is `unnamed` and its number, and 16 by 16. A liquid with light on
   its faces has `#LIT` after its name. FTE's dedicated server loads no textures. So this is what its client does.
+
+## FTEBI-21 How things move
+
+**Source:** `server/world.c`, `World_LinkEdict`, `World_TouchAllLinks`, `World_ClipMoveToEntity`, `World_Move`,
+`World_PortalCSG`, `World_TestEntityPosition`; `common/q1bsp.c`, `Q1BSP_ChooseHull`, `Q1BSP_RecursiveHullCheck`,
+`Q1BSP_Trace`; `server/sv_phys.c`; `server/sv_user.c`, `SV_RunCmd`, `SV_ClientThink`, `SV_Begin_Core`;
+`common/pmove.c`; `server/sv_init.c`, `SV_SetupNetworkBuffers`; `server/pr_cmds.c`, `PF_runclientphys`.
+
+### The world
+
+- **FTEBI-21.1** What fills a place is a set of bits, and more than one can be set. Solid is 1, lava 8, slime 16, water
+  32, a ladder 0x4000, what stops only players 0x10000, what stops only monsters 0x20000, a body 0x2000000, a corpse
+  0x4000000 and the sky 0x80000000. The sky of a map also stops players and monsters.
+- **FTEBI-21.2** A box moves through a brush model as a point does through one of the model's hulls. The hull is chosen by
+  the box's size. The move ends 1/32 of a unit before what stops it.
+- **FTEBI-21.3** The move tells whether it passed through the open, and whether it passed through a liquid. It also
+  tells what stopped it, or what it ended in.
+- **FTEBI-21.4** A model or a box that is turned is met as it stands. The move is turned into the model's own place, and
+  what it met is turned back.
+- **FTEBI-21.5** The linked entities are in a grid over the map, by where their boxes are. An entity too large for its
+  squares, or past the edge of the map, is in a list of its own, and so is a portal. The large ones come first in a
+  search, and the portals last.
+- **FTEBI-21.6** Linking an entity sets `absmin` and `absmax`. They are 1 unit past its box, and 15 units past it to the
+  sides for an entity with the flag for items. A turned brush model has a cube that it fits in however it turns.
+- **FTEBI-21.7** When an entity that is solid in any way is linked after a move, it touches the triggers it is in. The
+  last one linked is touched first. Each one is looked at again just before its turn, since an earlier one may have
+  changed it. A trigger of `solid` 22 is touched only when the entity is in its model.
+- **FTEBI-21.8** An entity whose `skin` is below 0 is filled with the contents of that number. It stops only a move that
+  those contents stop. A corpse, `solid` 5, is filled with a corpse's contents in the same way.
+- **FTEBI-21.9** What stops an entity is its `hitcontentsmaski`, or else its `dphitcontentsmask`. When neither is set it
+  is the solid, windows and bodies, and with them one of these:
+
+  - what stops monsters, for a monster that slides;
+  - what stops players, for anything else that slides and has a width;
+  - corpses, for an entity that is not solid or is solid as a box or a model.
+- **FTEBI-21.10** A move is not stopped by the entity itself, by its owner, by what it owns, or by an entity whose
+  `dimension_solid` shares no bit with its `dimension_hit`. A move that asks for no monsters meets only brush models
+  and portals. One that asks for a missile's meets monsters with a box 15 units wider each way.
+- **FTEBI-21.11** Of the entities that a move meets, the nearest stops it. A later one that is just as near does not take
+  its place, unless the move began in both.
+- **FTEBI-21.12** A portal is an entity of `solid` 21. It makes a hole in what is behind it, as wide as its `impulse`. A
+  move into the hole ends at the portal, or at the edge of the hole.
+- **FTEBI-21.13** A move with the bit 32 looks at every entity there is, linked or not. One with the bit 16 is stopped
+  by triggers that have the flag for it.
+- **FTEBI-21.14** The contents at a point are the map's. For a player's depth and for a program that asks, they are the
+  brush models' too.
+- **FTEBI-21.15** FTE has fields and globals that a program need not have, such as `gravitydir` or `hull`. FTE finds each
+  by its name. One the program lacks reads as 0.
+
+### A frame
+
+- **FTEBI-21.16** When `sv_nqplayerphysics` is `auto`, the first of these that is true says what moves the players:
+
+  - With `SV_PlayerPhysics` in the program, the server's frames do.
+  - With `SV_RunClientCommand`, the clients' commands do.
+  - In a program for QuakeWorld, or in a game for more than one player, the commands do.
+  - In any other game the frames do.
+- **FTEBI-21.17** A frame moves each entity in order, by its `movetype` cut to a whole number:
+
+  - 0 only thinks.
+  - 1 and 8 go through everything.
+  - 3 walks, whether it is a player or not.
+  - 4 stands or falls.
+  - 5, 6, 9, 10, 11, 14 and 33 are thrown or fly.
+  - 7 pushes, and so does 13 outside Hexen II, where 13 stands or falls.
+  - 12 follows.
+
+  A `force_retouch` of 1 or more links every entity again first, and goes down by 1 each frame. A server does not read
+  the program's `physics_mode`, which is a client program's.
+- **FTEBI-21.18** An entity is moved once a frame. When it has `customphysics`, that function runs and the engine does not
+  move it.
+- **FTEBI-21.19** A part of a velocity or an origin that is no number becomes 0. A speed over `sv_maxvelocity` is brought
+  down to it along the same line. Where the frames move the players, each part is held to it by itself.
+- **FTEBI-21.20** An entity whose think sets a `nextthink` that is later but still in the frame thinks again in it. With
+  `sv_gameplayfix_multiplethinks` 0 it does not. A `nextthink` in the past thinks at the time the frame begins.
+- **FTEBI-21.21** An entity that moves into a portal comes out where the portal's `camera_transform` says. The function
+  runs twice. First it has the place as its parameter, the velocity in `v_forward`, the rest of the move in `v_right`
+  and the way down in `v_up`. Then it has the entity's axes in the three.
+- **FTEBI-21.22** An entity that slides goes on along what it meets, four times at most. It keeps the speed it has along
+  the planes, and stops when they leave no way on or when it would turn back.
+- **FTEBI-21.23** An entity that meets another touches it, and is touched by it. In Hexen II an entity of `solid` 5 goes
+  through a monster or a player, touches it, and goes on to meet what is behind.
+- **FTEBI-21.24** An entity that follows is where its `view_ofs` is on its `aiment`. It turns with it from the angles
+  in its `punchangle`, and its own angles are those of the `aiment` and its `v_angle` together.
+- **FTEBI-21.25** An entity that goes into a liquid or out of one makes the sound of `sv_sound_watersplash`. When it has
+  `contentstransition`, that function runs with the old and new contents in place of the sound.
+- **FTEBI-21.26** What is thrown lands on ground that faces up by more than 0.7. What bounces loses half its speed, or
+  keeps the share in `bouncefactor`, and lands when it goes slower than 60 or than `bouncestop` times its gravity.
+- **FTEBI-21.27** What stands falls when nothing holds it. When it lands after falling faster than a tenth of
+  `sv_gravity`, it makes the sound of `sv_sound_land`. It thinks after it has moved.
+- **FTEBI-21.28** The entities of a `movechain` move as far as the entity that they are chained to, 16 at most. One with
+  the flag 32768 turns with it. Each that moves runs its `chainmoved`.
+- **FTEBI-21.29** `tracetoss` throws the entity on in steps of 0.05 seconds until it meets something other than its second
+  parameter. The entity itself does not move.
+- **FTEBI-21.30** A door or a platform moves by its own clock, `ltime`, and stops at its `nextthink`. When its think moves
+  or turns it by more than 1/64, it goes there as a push.
+- **FTEBI-21.31** A push takes along what stands on the pusher and what the pusher would be stuck in. When one of them
+  cannot go, everything goes back and the pusher's `blocked` runs.
+- **FTEBI-21.32** A pusher that turns takes what is on it round its origin, and turns it as far. Each one that moved then
+  touches the triggers it is in.
+- **FTEBI-21.33** What a pusher leaves stuck does not stop it when any of these is so:
+
+  - It has no width.
+  - It is not solid, or is a trigger. It becomes a point at its feet.
+  - The pusher's `skin` is below 0.
+
+### A player that the frames move
+
+- **FTEBI-21.34** A player that is stuck goes back to its `oldorigin`. When it is stuck there too it goes to the first
+  free place near it, from low to high, up to the height of a step.
+- **FTEBI-21.35** A player on a ladder has the bit 2 of `pmove_flags`. It is on one when it stands in a ladder's contents
+  and has a wall within 24 units in front.
+- **FTEBI-21.36** A player that walks falls first, unless it is in water to its waist, on a ladder, or leaping out of
+  water.
+- **FTEBI-21.37** A player that walks into a wall goes up a step of `pm_stepheight`, and down to what is there. It does so
+  in the air only with `pm_airstep`. A player that looks at the wall it runs into is slowed, unless `sv_wallfriction`
+  is 0.
+- **FTEBI-21.38** Before it moves, a player has its velocity set by its last command: in water, on a ladder, or on the
+  ground. With `SV_PlayerPhysics`, the program does this itself.
+- **FTEBI-21.39** Friction on the ground is twice as strong for a player whose feet are over a drop.
+
+### A player that commands move
+
+- **FTEBI-21.40** A command lasts as long as it is since the client's last one, in whole milliseconds. A command of no time
+  does nothing.
+- **FTEBI-21.41** The command is in the program's `input_` globals: its length, angles, moves, buttons, impulse and number.
+- **FTEBI-21.42** Bits 0 and 1 of the buttons are `button0` and `button2`. Bit 2 is `button1`, only for a program for
+  QuakeWorld and when `pr_allowbutton1` is on. Bits 2 to 18 are `button3` and the others after it, `buttonuse` bit 8 and
+  `buttonchat` bit 9 among them.
+- **FTEBI-21.43** A program with `SV_RunClientCommand` moves the player itself. That function runs after `PlayerPreThink`
+  and the player's think.
+- **FTEBI-21.44** Otherwise the engine moves the player between `PlayerPreThink` and `PlayerPostThink`. A command longer
+  than 50 milliseconds is done in halves, and its impulse in the first alone. The engine jumps itself, so what a
+  program for NetQuake adds for a jump is taken off again.
+- **FTEBI-21.45** A client that sends no command has its last one go on in the frame, when it is more than 12
+  milliseconds old. Its impulse is not done again.
+- **FTEBI-21.46** `runstandardplayerphysics` moves any entity as a player, by the command in the `input_` globals. It does
+  so in parts of 50 milliseconds at most.
+- **FTEBI-21.47** A player's move has these parts, in order: it is brought out of what it is stuck in, it finds the ground,
+  it jumps, it is slowed, it goes, and it finds the ground again.
+- **FTEBI-21.48** A player that is stuck is moved an eighth of a unit about, then a quarter along each axis, then up to the
+  height of a step. When none is free it goes to the last place that was, for a program that is not for QuakeWorld.
+- **FTEBI-21.49** A `movetype` of 5 or 33 flies, and 8 goes through everything. One of 0 stands still. A player that goes
+  into a portal comes out at an eighth of a unit, and stays in front when it does not fit there.
+- **FTEBI-21.50** A player that runs into planes goes along them, and along the crease of two. With `pm_walljump` it jumps
+  off a wall that it meets at more than 200 while it holds jump, and with 2 it bounces off everything.
+- **FTEBI-21.51** A player on the ground goes over a step when that takes it further. In the air it needs `pm_airstep`, and
+  is slowed by how far it rose. With `pm_stepdown` it stays on the ground down a step.
+- **FTEBI-21.52** Friction slows a player on the ground, in water, on a ladder and in flight, each by its own setting. It is
+  stronger at an edge, by `pm_edgefriction` or twice.
+- **FTEBI-21.53** A jump is 270 upwards, once for each press of the button unless `pm_autobunny` is on. In water it swims
+  up. On a ladder it climbs. At an edge, a player in water to its waist leaps out.
+- **FTEBI-21.54** In the air a player speeds up by 30 at most along the way it wishes. `pm_bunnyspeedcap` holds the speed it
+  gains to that many times its top speed.
+- **FTEBI-21.55** The ground is what faces up by 0.7 within a unit below the player. A `movetype` of 31 stands on what is
+  nearest below it, in front of it, or round the edge, whichever way that faces.
+- **FTEBI-21.56** The model of a player that stands on a wall stands on the wall too, and leans towards where the player
+  looks.
+
+### Entering, and the level
+
+- **FTEBI-21.57** A client's entity starts empty, except for a program for NetQuake, which finds what it left there. The
+  engine sets its name, colours, `gravity` 1, `maxspeed` and a `movetype` of 8.
+- **FTEBI-21.58** `ClientConnect` and then `PutClientInServer` run when a client enters. A program without
+  `PutClientInServer` gets a player of its own size with 100 health. A spectator starts at the first
+  `info_player_start` and runs `SpectatorConnect`. A command of no time follows. A game that is loaded runs
+  `RestoreGame` in place of these.
+- **FTEBI-21.59** A server of a program for QuakeWorld runs as many frames as bring it up to its clock. Each is `sv_maxtic`
+  long at most, and there are `sv_limittics` of them at most. No frame is shorter than `sv_mintic`.
+- **FTEBI-21.60** A level reads these settings once, when it has settled, and keeps them: `sv_stopspeed`,
+  `sv_spectatormaxspeed`, `sv_accelerate`, `sv_wateraccelerate`, `sv_friction`, `sv_waterfriction` and
+  `pm_stepheight`. A change shows on the next level.
+- **FTEBI-21.61** With `sv_bigcoords` 0 a player moved by commands is put on a grid of eighths before each move. With 1 it
+  is not. When the setting is empty there is a grid, unless an entity starts further than 4096 from the middle of the
+  map.
+
+### Where ours differs
+
+- **FTEBI-21.62** Ours differs from FTE in these ways:
+
+  - While a level's first two frames run, FTE has a step height of 0 on the first level and of the last level's on the
+    others. Ours has the setting's.
+  - A frame of a Quake or Hexen II program is as long as the host makes it. FTE's is never shorter than `sv_mintic` or
+    0.013.
+  - A Hexen II program reads `light_level`, the crouch button and the chosen item from our client's command. FTE's
+    client sends none of them.
+  - Ours keeps no count of how much time a client's commands ask for, which FTE does to stop cheats. It does not move
+    other players back to where a client saw them either.
+
+## FTEBI-22 Moves that a program asks for
+
+**Source:** `server/pr_cmds.c`, `PF_svtraceline`, `PF_traceboxdp`, `PF_traceboxh2`, `PF_TraceToss`, `set_trace_globals`,
+`PF_pointcontents`, `PF_droptofloor`, `PF_checkbottom`, `PF_walkmove`, `PF_h2movestep`, `PF_sv_movetogoal`;
+`server/sv_move.c`, `World_CheckBottom`, `World_movestep`, `World_StepDirection`, `World_NewChaseDir`, `World_MoveToGoal`.
+
+- **FTEBI-22.1** `traceline`, `tracebox` and `tracetoss` move a point, a box or an entity (FTEBI-21.2 to 21.13). Nothing in
+  the map changes.
+- **FTEBI-22.2** What a move did is in the `trace_` globals that the program has. The ones that say what face it met are 0
+  for a Quake map. `trace_endcontentsf` and `trace_endcontentsi` are the contents as a float and as an int.
+- **FTEBI-22.3** `pointcontents` gives the number that Quake has for what fills a point.
+- **FTEBI-22.4** `droptofloor` puts `self` on what is below it, `pr_droptofloorunits` away at most, or 256 when that is 0.
+  When there is nothing, or `self` is stuck, `self` stays and the answer is 0. Below is the way of its `gravitydir`.
+- **FTEBI-22.5** `checkbottom` tells whether an entity stands on something. Either the map is solid under each corner of
+  its box, or there is ground under its middle and each corner is at most a step lower.
+- **FTEBI-22.6** A monster's step may go up or down by the height of a step. The step fails where there is no ground,
+  unless the monster has the flag 1024. A monster that flies or swims goes up or down by 8 towards its enemy, and one
+  that swims stays in the water.
+- **FTEBI-22.7** `walkmove` steps `self` one way, and fails when it is not on the ground, flying or swimming. With a third
+  parameter that is not 0, the step sets the `trace_` globals.
+- **FTEBI-22.8** A monster that chases turns to the way it goes by its `yaw_speed`. It steps only when it faces within an
+  eighth of a turn of that way.
+- **FTEBI-22.9** `movetogoal` steps `self` on the way it was going. When it cannot go on, or one time in four, it looks for
+  a new way to its `goalentity`: straight, along one axis, on as before, any other, and back last. It does nothing
+  when it has an enemy and is next to its goal.
+
+## FTEBI-23 Names added late
+
+**Source:** `server/sv_send.c`, `SV_StartSound`; `server/pr_cmds.c`, `PF_precache_sound_Internal`.
+
+- **FTEBI-23.1** A sound that starts and is not in the list is added to it, and the console says
+  `WARNING: SV_StartSound: sound` and the name, and `not precached`. The clients are told of it, so that they hear it.

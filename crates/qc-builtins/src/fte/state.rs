@@ -4,19 +4,21 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_fcloseall, PR_fclose_progs
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, ED_Spawned
 
 //! What FTEQW's builtins keep between calls.
 
 use qc_edict::{EdictNumber, EdictStore};
-use qc_progs::Game;
+use qc_progs::{Game, Progs};
+use qc_types::Slot;
 use qc_vm::Machine;
-use qc_vm::convert::float_to_int;
+use qc_vm::convert::{float_to_int, int_to_float};
 
 use super::buffers::Buffers;
 use super::files::Files;
 use super::hash::Tables;
 use super::search::Searches;
-use super::settings::{SETTINGS, text_encoding};
+use super::settings::{SETTINGS, of_game};
 use super::system::Host;
 use super::threads::Threads;
 use super::{Numbers, ProgramKind};
@@ -46,6 +48,12 @@ pub struct FteState {
     /// What the builtins printed, which the host takes to its console.
     pub console: Vec<u8>,
 }
+
+/// What the `dimension_` fields of an entity start at, where the program has no
+/// `dimension_default`.
+const DIMENSION_DEFAULT: f32 = 255.0;
+/// `SCALE_ORIGIN_ORIGIN`: what `drawflags` starts at but in Hexen II.
+const SCALE_ORIGIN_ORIGIN: f32 = 96.0;
 
 /// `MAXPRINTMSG`, less the 2 that `vsnprintf` keeps: the most text one `Con_Printf` prints.
 const PRINTED: usize = 4096 - 2;
@@ -85,6 +93,43 @@ impl Versions {
         }
     }
 
+    /// `ED_Spawned`: what `entity` starts with (FTEBI-15.2).
+    pub fn start(&self, entity: EdictNumber, machine: &mut Machine, progs: &Progs<'_>) {
+        let dimension = progs
+            .ed_find_global(b"dimension_default")
+            .and_then(|def| i32::try_from(def.ofs).ok())
+            .and_then(|slot| machine.global(slot).ok())
+            .unwrap_or(Slot::from_f32(DIMENSION_DEFAULT));
+        let game = machine.edicts().layout().game();
+        let mut set = |name: &str, value| {
+            let slot = progs
+                .ed_find_field(name.as_bytes())
+                .and_then(|def| usize::try_from(def.ofs).ok());
+            if let Some(slot) = slot {
+                // A slot past the entity's fields is not written.
+                let _written = machine.edicts_mut().set_field(entity, slot, value);
+            }
+        };
+        for name in [
+            "dimension_see",
+            "dimension_seen",
+            "dimension_solid",
+            "dimension_hit",
+        ] {
+            set(name, dimension);
+        }
+        let version = Slot::from_f32(int_to_float(self.of(entity)));
+        for name in ["Version", "uniquespawnid"] {
+            set(name, version);
+        }
+        match game {
+            Game::Quake | Game::QuakeWorld => {
+                set("drawflags", Slot::from_f32(SCALE_ORIGIN_ORIGIN));
+            }
+            Game::Hexen2 => {}
+        }
+    }
+
     /// `entity` is freed.
     pub fn next(&mut self, entity: EdictNumber) {
         let count = entity.index().saturating_add(1);
@@ -103,10 +148,10 @@ impl EngineState {
     pub fn start_fteqw(&mut self, kind: ProgramKind, game: Game) {
         self.fte.numbers = Numbers::new(kind);
         self.cvars.match_letters(Letters::AnyCase);
-        self.cvars.create("com_parseutf8", text_encoding(game));
-        for (name, value) in SETTINGS {
-            self.cvars.create(name, value);
+        for (name, value) in SETTINGS.iter().chain(of_game(game)) {
+            self.cvars.start(name, value);
         }
+        self.cvars.join_names();
     }
 
     /// The program that ran under FTEQW ends, its memory still in `machine`. The files it left open

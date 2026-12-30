@@ -8,6 +8,7 @@
 
 use qc_progs::Game;
 
+use crate::fte::settings::OTHER_NAMES;
 use crate::info::{HighChars, InfoTable, QuakeWorldInfo};
 use crate::math::q_atof;
 
@@ -173,10 +174,47 @@ impl Cvars {
 
     /// Where the setting `name` is, `Cvar_FindVar`.
     fn place(&self, name: &str) -> Option<usize> {
-        self.entries.iter().position(|entry| match self.letters {
-            Letters::Exact => entry.name == name,
-            Letters::AnyCase => entry.name.eq_ignore_ascii_case(name),
+        let place = |name: &str| {
+            self.entries.iter().position(|entry| match self.letters {
+                Letters::Exact => entry.name == name,
+                Letters::AnyCase => entry.name.eq_ignore_ascii_case(name),
+            })
+        };
+        place(name).or_else(|| match self.letters {
+            Letters::Exact => None,
+            Letters::AnyCase => {
+                let mut names = OTHER_NAMES.iter();
+                let (_, stands_for) = names.find(|(other, _)| other.eq_ignore_ascii_case(name))?;
+                place(stands_for)
+            }
         })
+    }
+
+    /// Makes FTEQW's setting `name`, which starts at `value`. One that the game's own server made
+    /// starts there too: it changes unless something has set it (FTEBI-2.7).
+    pub(crate) fn start(&mut self, name: &str, value: &str) {
+        self.create(name, value);
+        let place = self.place(name);
+        if let Some(setting) = place.and_then(|place| self.entries.get_mut(place)) {
+            if setting.text == setting.first {
+                value.clone_into(&mut setting.text);
+            }
+            value.clone_into(&mut setting.first);
+        }
+    }
+
+    /// Lets FTEQW's other names stand for their settings. A setting of id's that has one goes, and
+    /// what it was set to is the other's (FTEBI-2.8).
+    pub(crate) fn join_names(&mut self) {
+        for (other, name) in OTHER_NAMES {
+            let place = self.entries.iter().position(|entry| entry.name == other);
+            let Some(setting) = place.map(|place| self.entries.remove(place)) else {
+                continue;
+            };
+            if setting.text != setting.first {
+                let _existed = self.set(name, &setting.text);
+            }
+        }
     }
 
     /// Lets the names of settings match as `letters` says from now on.

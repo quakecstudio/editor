@@ -5,8 +5,21 @@
 //! `qc-builtins` answers the builtins that need no map. The ones that do are answered here, and
 //! the ones that are id's go to id's.
 
+mod command;
+mod contents;
+mod entering;
 mod map;
+mod named;
+mod physics;
+mod placing;
+mod player;
+mod pmove;
+mod precaching;
+mod pusher;
 mod surfaces;
+mod trace;
+mod walking;
+mod world;
 
 use qc_builtins::engine_state::EngineState;
 use qc_builtins::fte::{self, FteHost, Function, Triggers};
@@ -16,6 +29,7 @@ use qc_vm::{Context, Machine, RunError};
 use crate::protocol::EntAlpha;
 use crate::server::{Server, ServerCall};
 
+pub(crate) use physics::FteServer;
 pub(crate) use surfaces::{ModelIndex, Models};
 
 use map::MapCall;
@@ -41,6 +55,7 @@ impl FteHost for Server {
     fn unlink(&mut self, entity: EdictNumber) {
         self.collision.unlink(entity.index());
         self.messages.set_alpha(entity.index(), EntAlpha::DEFAULT);
+        self.fteqw.fields.forget(entity.index());
     }
 }
 
@@ -102,6 +117,9 @@ impl Server {
             context,
         };
         if let Some(done) = call.map(function) {
+            return done;
+        }
+        if let Some(done) = call.place(function) {
             return done;
         }
         match function.id_number() {

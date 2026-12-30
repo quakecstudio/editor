@@ -61,7 +61,6 @@ GAME_TYPES = {
     ("qs-sim", "Lifecycle"): "rule",
     ("qs-sim", "KeptLevel"): "rule",
     ("qs-sim", "GameBody"): "rule",
-    ("qs-sim", "SwimScale"): "rule",
     ("qs-sim", "ProtocolVersion"): "rule",
     ("qs-client", "RefdefBounds"): "look",
     ("qs-client", "Dialect"): "look",

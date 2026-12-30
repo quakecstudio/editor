@@ -27,7 +27,7 @@ use qc_vm::{ErrorKind, RunError};
 use qs_units::{Axis, Vec3};
 
 use self::motion::STEP_HEIGHT;
-use crate::collision::{CONTENTS_WATER, MoveKind, Solid, Trace, test_entity_position};
+use crate::collision::{CONTENTS_WATER, MoveKind, Solid, Trace};
 use crate::physics::{BLOCKED_STUCK, BLOCKED_WALL, FLOOR_NORMAL, MoveType};
 use crate::protocol::Protocol;
 use crate::server::{FL_ONGROUND, ServerCall};
@@ -39,11 +39,11 @@ pub(crate) mod motion;
 /// The air speed an airborne player may add toward, `wishspd > 30` (PHYS-9.4).
 const AIR_SPEED: f32 = 30.0;
 /// `FL_WATERJUMP` (PHYS-8.2).
-const FL_WATERJUMP: i32 = 2048;
+pub(crate) const FL_WATERJUMP: i32 = 2048;
 /// The turn of a circle in degrees, as `AngleVectors` divides by it (PHYS-9.2).
 const TURN: f64 = 360.0;
 /// A leaning player's model leans this much more than its view, `V_CalcRoll (...)*4` (PHYS-9.1).
-const MODEL_ROLL: f32 = 4.0;
+pub(crate) const MODEL_ROLL: f32 = 4.0;
 /// A player's model pitches a third as far as its view, `-v_angle[PITCH]/3` (PHYS-9.1).
 pub(crate) const MODEL_PITCH: f32 = 3.0;
 /// `waterlevel`: how deep a player stands in a liquid (PHYS-8.4).
@@ -53,21 +53,21 @@ const WATER_TO_EYES: f32 = 3.0;
 /// How many units up `SV_CheckStuck` looks for room, `z<18` (PHYS-8.7).
 const STUCK_SEARCH: u8 = 18;
 /// `SV_WallFriction` slows a player that looks at a wall closer than this, `d += 0.5` (PHYS-8.5).
-const WALL_FACING: f32 = 0.5;
+pub(crate) const WALL_FACING: f32 = 0.5;
 /// `SV_TryUnstick` tries each push for this many seconds (PHYS-8.6).
 const UNSTICK_TIME: f32 = 0.1;
 /// A push that takes the player farther than this has freed it (PHYS-8.6).
 const UNSTICK_DISTANCE: f32 = 4.0;
 /// How far `SV_UserFriction` looks ahead for an edge (PHYS-9.3).
-const EDGE_AHEAD: f32 = 16.0;
+pub(crate) const EDGE_AHEAD: f32 = 16.0;
 /// How far below the feet the edge is looked for (PHYS-9.3).
-const EDGE_DEPTH: f32 = 34.0;
+pub(crate) const EDGE_DEPTH: f32 = 34.0;
 /// A swimmer with no input sinks at this (PHYS-9.5).
-const SINK: f32 = 60.0;
+pub(crate) const SINK: f32 = 60.0;
 /// Swimming is this much of the wished speed (PHYS-9.5).
-const SWIM_SCALE: f32 = 0.7;
+pub(crate) const SWIM_SCALE: f32 = 0.7;
 /// A punch fades at 10 degrees a second (PHYS-9.1).
-const PUNCH_FADE: f32 = 10.0;
+pub(crate) const PUNCH_FADE: f32 = 10.0;
 /// Hexen II's `FL2_CROUCHED`, the `flags2` bit the move's third button sets (H2-17.6).
 const FL2_CROUCHED: i32 = 4096;
 /// The move's crouch button, `bits & 4` (H2-17.6, H2-17.7).
@@ -123,15 +123,11 @@ pub struct UserCmd {
     pub inventory: Option<u8>,
 }
 
-/// How much of the wished speed a swim or a flight keeps (PHYS-9.5, H2-17.3, H2-17.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SwimScale {
-    /// Hexen II's flight: all of it.
-    Full,
-    /// Quake's swim: `wishspeed *= 0.7`.
-    Quake,
-    /// Hexen II's swim: by the player's class and level.
-    Hexen2Class,
+impl UserCmd {
+    /// How it asks to move: forward, to the right and up.
+    pub(crate) const fn moves(&self) -> [f32; 3] {
+        [self.forward, self.side, self.up]
+    }
 }
 
 /// The angle `f` of a move as the server reads it in `game`: Quake's and Hexen II's
@@ -158,7 +154,7 @@ const DEGREES: f32 = 360.0;
 const ANGLE16_MASK: i32 = 65535;
 
 /// A move as `MSG_WriteShort` sends it: the float to an int, kept to 16 bits (PHYS-9.6).
-fn wire_short(f: f32) -> f32 {
+pub(crate) fn wire_short(f: f32) -> f32 {
     let bytes = float_to_int(f).to_le_bytes();
     f32::from(i16::from_le_bytes([bytes[0], bytes[1]]))
 }
@@ -202,7 +198,7 @@ fn calc_roll(angles: [f32; 3], velocity: Vec3, (rollangle, rollspeed): (f32, f32
 
 /// `SV_WalkMove`: less than this far along x and y after stepping up is no progress
 /// (PHYS-8.3).
-const STEP_PROGRESS: f32 = 0.031_25;
+pub(crate) const STEP_PROGRESS: f32 = 0.031_25;
 
 /// Whether the player is on the ground, `FL_ONGROUND`, which picks `SV_AirMove`'s friction
 /// and acceleration (PHYS-9.2).
@@ -243,7 +239,13 @@ impl ServerCall<'_, '_, '_> {
         if cmd.impulse != 0 {
             self.set_float(ent, "impulse", f32::from(cmd.impulse));
         }
-        // H2-17.6: the crouch bit, the light level and the inventory slot.
+        self.read_hexen2_move(ent, &cmd);
+        cmd
+    }
+
+    /// What only Hexen II's move has (H2-17.6): the crouch bit, the light level and the inventory
+    /// slot.
+    pub(crate) fn read_hexen2_move(&mut self, ent: usize, cmd: &UserCmd) {
         match self.game() {
             Game::Hexen2 => {
                 let flags2 = float_to_int(self.float(ent, "flags2"));
@@ -260,7 +262,6 @@ impl ServerCall<'_, '_, '_> {
             }
             Game::Quake | Game::QuakeWorld => {}
         }
-        cmd
     }
 
     /// `SV_ClientThink` (PHYS-9.1, PHYS-9.2).
@@ -297,7 +298,7 @@ impl ServerCall<'_, '_, '_> {
         }
         self.set_angles(ent, "angles", angles);
         if self.flags(ent) & FL_WATERJUMP != 0 {
-            self.water_jump(ent);
+            self.water_jump(ent, self.clock());
             return Ok(());
         }
         let hexen2 = match self.game() {
@@ -345,13 +346,19 @@ impl ServerCall<'_, '_, '_> {
     fn flight_move(&mut self, ent: usize, cmd: &UserCmd, frametime: f64) {
         let (forward, right, up) = angle_vectors(self.angles(ent, "v_angle"));
         let wishvel = forward * cmd.forward + (right * cmd.side + up * cmd.up);
-        self.swim(ent, wishvel, SwimScale::Full, frametime);
+        self.swim(
+            ent,
+            wishvel,
+            self.setting(Setting::MaxSpeed),
+            1.0,
+            frametime,
+        );
     }
 
-    /// `SV_WaterJump` (PHYS-9.5).
-    fn water_jump(&mut self, ent: usize) {
+    /// `SV_WaterJump` (PHYS-9.5), at `now`.
+    pub(crate) fn water_jump(&mut self, ent: usize, now: f64) {
         let teleport = self.float(ent, "teleport_time");
-        if self.clock() > f64::from(teleport) || self.float(ent, "waterlevel") == 0.0 {
+        if now > f64::from(teleport) || self.float(ent, "waterlevel") == 0.0 {
             let flags = self.flags(ent) & !FL_WATERJUMP;
             self.set_flags(ent, flags);
             self.set_float(ent, "teleport_time", 0.0);
@@ -444,6 +451,15 @@ impl ServerCall<'_, '_, '_> {
             }
             Game::Quake | Game::QuakeWorld => friction,
         };
+        self.slow_down(ent, friction, frametime);
+        Ok(())
+    }
+
+    /// The end of `SV_UserFriction` (PHYS-9.3): `friction` for `frametime`, of a player that
+    /// moves along the ground.
+    pub(crate) fn slow_down(&mut self, ent: usize, friction: f32, frametime: f64) {
+        let vel = self.vector(ent, "velocity");
+        let speed = double_to_float(f64::from(vel.x() * vel.x() + vel.y() * vel.y()).sqrt());
         let stop_speed = self.setting(Setting::StopSpeed);
         let control = if speed < stop_speed {
             stop_speed
@@ -457,11 +473,10 @@ impl ServerCall<'_, '_, '_> {
         .max(0.0)
             / speed;
         self.set_vector(ent, "velocity", vel * newspeed);
-        Ok(())
     }
 
     /// `SV_Accelerate` (PHYS-9.4).
-    fn accelerate(&mut self, ent: usize, wishdir: Vec3, wishspeed: f32, frametime: f64) {
+    pub(crate) fn accelerate(&mut self, ent: usize, wishdir: Vec3, wishspeed: f32, frametime: f64) {
         let velocity = self.vector(ent, "velocity");
         let addspeed = wishspeed - velocity.dot(wishdir);
         if addspeed <= 0.0 {
@@ -476,7 +491,13 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `SV_AirAccelerate` (PHYS-9.4).
-    fn air_accelerate(&mut self, ent: usize, wishvel: Vec3, wishspeed: f32, frametime: f64) {
+    pub(crate) fn air_accelerate(
+        &mut self,
+        ent: usize,
+        wishvel: Vec3,
+        wishspeed: f32,
+        frametime: f64,
+    ) {
         let velocity = self.vector(ent, "velocity");
         let (wishveloc, wishspd) = wishvel.normalize();
         let wishspd = wishspd.min(AIR_SPEED);
@@ -504,27 +525,30 @@ impl ServerCall<'_, '_, '_> {
             wishvel[Axis::Z] += cmd.up;
         }
         let scale = match self.game() {
-            Game::Hexen2 => SwimScale::Hexen2Class,
-            Game::Quake | Game::QuakeWorld => SwimScale::Quake,
+            Game::Hexen2 => self.hexen2_swim_scale(ent),
+            Game::Quake | Game::QuakeWorld => SWIM_SCALE,
         };
-        self.swim(ent, wishvel, scale, frametime);
+        let max_speed = self.setting(Setting::MaxSpeed);
+        self.swim(ent, wishvel, max_speed, scale, frametime);
     }
 
     /// `SV_WaterMove`'s and Hexen II's `SV_FlightMove`'s tail (PHYS-9.5, H2-17.3): the wish
-    /// held to `sv_maxspeed` and scaled, the velocity slowed by `sv_friction`, then sped
+    /// held to `max_speed` and scaled by `scale`, the velocity slowed by `sv_friction`, then sped
     /// toward the wish by `sv_accelerate`.
-    fn swim(&mut self, ent: usize, mut wishvel: Vec3, scale: SwimScale, frametime: f64) {
+    pub(crate) fn swim(
+        &mut self,
+        ent: usize,
+        mut wishvel: Vec3,
+        max_speed: f32,
+        scale: f32,
+        frametime: f64,
+    ) {
         let mut wishspeed = wishvel.length();
-        let max_speed = self.setting(Setting::MaxSpeed);
         if wishspeed > max_speed {
             wishvel = wishvel * (max_speed / wishspeed);
             wishspeed = max_speed;
         }
-        wishspeed *= match scale {
-            SwimScale::Full => 1.0,
-            SwimScale::Quake => SWIM_SCALE,
-            SwimScale::Hexen2Class => self.hexen2_swim_scale(ent),
-        };
+        wishspeed *= scale;
         let velocity = self.vector(ent, "velocity");
         let speed = velocity.length();
         let newspeed = if speed == 0.0 {
@@ -686,8 +710,7 @@ impl ServerCall<'_, '_, '_> {
 
     /// `SV_CheckStuck` (PHYS-8.7).
     fn check_stuck(&mut self, ent: usize) -> Result<(), RunError> {
-        let stuck = |call: &Self| test_entity_position(call, ent).map_err(|e| call.error(e));
-        if !stuck(self)? {
+        if !self.is_stuck(ent)? {
             let origin = self.vector(ent, "origin");
             self.set_vector(ent, "oldorigin", origin);
             return Ok(());
@@ -695,7 +718,7 @@ impl ServerCall<'_, '_, '_> {
         let org = self.vector(ent, "origin");
         let old = self.vector(ent, "oldorigin");
         self.set_vector(ent, "origin", old);
-        if !stuck(self)? {
+        if !self.is_stuck(ent)? {
             // "Unstuck."
             return self.link_and_touch(ent);
         }
@@ -703,7 +726,7 @@ impl ServerCall<'_, '_, '_> {
             for i in [-1.0, 0.0, 1.0] {
                 for j in [-1.0, 0.0, 1.0] {
                     self.set_vector(ent, "origin", org + Vec3::new(i, j, f32::from(z)));
-                    if !stuck(self)? {
+                    if !self.is_stuck(ent)? {
                         return self.link_and_touch(ent);
                     }
                 }

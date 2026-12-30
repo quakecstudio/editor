@@ -355,7 +355,7 @@ impl Call<'_, '_, '_> {
         let ideal = read_field_float(self.context, entity, SysField::IdealYaw)?;
         let speed = read_field_float(self.context, entity, SysField::YawSpeed)?;
         if let Some(axes) = self.gravity_axes(entity) {
-            angles = axes.change_yaw(angles, ideal, speed);
+            (angles, _) = axes.change_yaw(angles, ideal, speed);
         } else {
             let yaw = math::anglemod(angles[1]);
             #[expect(clippy::float_cmp, reason = "spec FTEBI-5.6: `if (current == ideal)`")]
