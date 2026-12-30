@@ -2,12 +2,12 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/execloop.h
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_exec.c, PR_HandleFault, PR_RunError, PR_EnterFunction
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_exec.c, PR_ExecuteCode16, PR_ExecuteCode32, PR_HandleFault, PR_RunError, PR_EnterFunction
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_edict.c, PR_GlobalStringNoContents
 
 //! The errors of FTE's virtual machine, each with FTE's own message (FTEVM-17).
 
+use super::operand::GlobalSlot;
 use core::fmt;
 
 use qc_edict::FTE_LOCALSTACK_SIZE;
@@ -78,7 +78,7 @@ pub enum FteFault {
         /// One more than the most it may be.
         end: u32,
     },
-    /// `Progs pushed too much (%i bytes, %i parents, max %i)` (FTEVM-13.10).
+    /// `Progs pushed too much (%i bytes, %i parents, max %i)` (FTEVM-13.9).
     Pushed {
         /// Words the function has pushed.
         pushed: i32,
@@ -249,8 +249,9 @@ impl fmt::Display for Hex {
     }
 }
 
-/// `PR_GlobalStringNoContents`: global slot `slot` and its name, padded (FTEVM-17.4).
-pub(super) fn global_name(progs: &Progs<'_>, slot: i32) -> String {
+/// `PR_GlobalStringNoContents`: global slot `slot` and its name, padded (FTEVM-17.3).
+pub(super) fn global_name(progs: &Progs<'_>, slot: GlobalSlot) -> String {
+    let slot = slot.number();
     const AXES: [char; 3] = ['x', 'y', 'z'];
     let axis = |within: i32| {
         usize::try_from(within.checked_rem(i32::from(PROGS_PARM_SLOTS)).unwrap_or(0))

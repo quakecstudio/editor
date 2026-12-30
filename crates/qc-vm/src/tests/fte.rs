@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 QuakeC Studio contributors
+
+//! FTE's virtual machine where a recorded vector cannot show it: which opcodes a program gets, the
+//! runaway count, Hexen II's frames, and a machine's snapshots. The vectors of
+//! `docs/spec/vectors/fte-vm/` run in `qs-differential`, which has their builtins.
+
+#![expect(
+    clippy::unwrap_used,
+    clippy::unwrap_in_result,
+    reason = "test code: a failed unwrap is a failed test"
+)]
+
+use qc_edict::system::{SysField, SysGlobal, SystemDefs};
+use qc_edict::{EdictCapacity, EdictNumber};
+use qc_progs::limits::LIMIT_MAX_EDICTS;
+use qc_progs::{H2_PROGS_V111_CRC, Op, OpcodeSet, Progs, ReadOptions};
+use qc_types::Slot;
+
+use super::harness::{Func, ProgsBuilder, Stmt};
+use crate::exec::{NoBuiltins, NoObserver, ServerState};
+use crate::fte::FTE_RUNAWAY;
+use crate::{ErrorKind, Machine, RunError};
+
+/// A statement of one of FTE's opcodes.
+fn fte(op: Op, a: i16, b: i16, c: i16) -> Stmt {
+    Stmt::raw(op.statement_number(), a, b, c)
+}
+
+/// The machine of `progs` on the opcodes of `opcodes`.
+fn machine(progs: &Progs<'_>, opcodes: OpcodeSet) -> Machine {
+    let capacity = EdictCapacity::at_least_ids(LIMIT_MAX_EDICTS);
+    Machine::with_opcodes(progs, 1, capacity, opcodes).unwrap()
+}
+
+/// Runs function 1.
+fn run(machine: &mut Machine, progs: &Progs<'_>) -> Result<(), RunError> {
+    let active = ServerState::Active;
+    machine.execute_program(progs, active, &mut NoBuiltins, &mut NoObserver, 1)
+}
+
+/// The progs.dat of `statements` with `globals` set.
+fn build(statements: &[Stmt], globals: &[(usize, u32)]) -> Vec<u8> {
+    ProgsBuilder::default()
+        .statements(statements)
+        .globals_init(globals)
+        .build()
+}
+
+// spec FTEVM-1.1: one program runs on FTE's opcodes, and stops at the first of them on its
+// game's own
+#[test]
+fn the_host_chooses_the_opcodes() {
+    let bytes = build(
+        &[fte(Op::AddI, 100, 100, 101), fte(Op::Done, 0, 0, 0)],
+        &[(100, 21)],
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+
+    let mut ftes = machine(&progs, OpcodeSet::Fteqw);
+    run(&mut ftes, &progs).unwrap();
+    assert_eq!(ftes.global(101).unwrap().as_i32(), 42);
+
+    let mut ids = machine(&progs, OpcodeSet::Game);
+    let error = run(&mut ids, &progs).unwrap_err();
+    assert_eq!(error.message(), "Bad opcode 116");
+}
+
+/// The error of a run whose count starts from `count`.
+fn count_from(count: u32, statements: &[Stmt]) -> Result<(), RunError> {
+    let bytes = build(statements, &[(100, 0x3F80_0000)]);
+    let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+    let mut machine = machine(&progs, OpcodeSet::Fteqw);
+    machine.set_runaway(count);
+    run(&mut machine, &progs)
+}
+
+// spec FTEVM-15.7: a jump, an IF that does not jump, a switch, a case that jumps and the return
+// count; a store and a case that does not jump do not. The last of the count is the error
+#[test]
+fn only_jumps_calls_and_returns_count() {
+    assert_eq!(FTE_RUNAWAY, 100_000_000);
+    let done = fte(Op::Done, 0, 0, 0);
+    let programs: [(&str, &[Stmt], u32); 7] = [
+        ("return", &[done], 1),
+        ("store", &[fte(Op::StoreF, 100, 101, 0), done], 1),
+        ("goto", &[fte(Op::Goto, 1, 0, 0), done], 2),
+        ("if", &[fte(Op::IfI, 101, 1, 0), done], 2),
+        ("switch", &[fte(Op::SwitchF, 100, 1, 0), done], 2),
+        ("no case", &[fte(Op::Case, 100, 1, 0), done], 1),
+        ("case", &[fte(Op::Case, 101, 1, 0), done], 2),
+    ];
+    for (name, statements, counted) in programs {
+        assert!(
+            count_from(counted.saturating_add(1), statements).is_ok(),
+            "{name}"
+        );
+        let error = count_from(counted, statements).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Runaway, "{name}");
+    }
+}
+
+// spec FTEVM-16.1: a frame of Hexen II is half as long as one of Quake
+#[test]
+fn a_frame_lasts_as_long_as_the_game_s() {
+    for (crc, defs, nextthink) in [
+        (qc_progs::PROGS_HEADER_CRC, SystemDefs::QUAKE, 10.1_f32),
+        (H2_PROGS_V111_CRC, SystemDefs::HEXEN2_V111, 10.05),
+    ] {
+        let time = defs.global_slot(SysGlobal::Time).unwrap();
+        let this = defs.global_slot(SysGlobal::SelfEntity).unwrap();
+        let bytes = ProgsBuilder::default()
+            .crc(crc)
+            .entityfields(170)
+            .numglobals(200)
+            .statements(&[fte(Op::State, 190, 191, 0), fte(Op::Done, 0, 0, 0)])
+            .globals_init(&[(time, 10.0_f32.to_bits()), (this, 1), (191, 1)])
+            .build();
+        let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+        let mut machine = machine(&progs, OpcodeSet::Fteqw);
+        run(&mut machine, &progs).unwrap();
+        let field = |field| {
+            let slot = defs.field_slot(field).unwrap();
+            machine.edicts().field(EdictNumber::new(1), slot).unwrap()
+        };
+        assert_eq!(field(SysField::Nextthink).bits(), nextthink.to_bits());
+        assert_eq!(field(SysField::Think).as_i32(), 1);
+    }
+}
+
+// spec FTEVM-2.1, FTEVM-5.1: a string is the text at its address, as the program left it; one
+// past the memory in use is none
+#[test]
+fn a_string_is_text_in_memory() {
+    let bytes = ProgsBuilder::default()
+        .strings(b"\0abc\0".to_vec())
+        .statements(&[fte(Op::StorepI8, 100, 101, 0), fte(Op::Done, 0, 0, 0)])
+        .globals_init(&[(100, u32::from(b'x')), (101, 1), (102, 0x0079_7978)])
+        .build();
+    let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+    let mut machine = machine(&progs, OpcodeSet::Fteqw);
+    assert_eq!(machine.string(&progs, 1).as_deref(), Some(&b"abc"[..]));
+    run(&mut machine, &progs).unwrap();
+    assert_eq!(machine.string(&progs, 1).as_deref(), Some(&b"xbc"[..]));
+
+    let memory = *machine.edicts().layout().fte_memory().unwrap();
+    let global = i32::try_from(memory.globals()).unwrap() + 4 * 102;
+    assert_eq!(machine.string(&progs, global).as_deref(), Some(&b"xyy"[..]));
+    let end = i32::try_from(memory.used(2)).unwrap();
+    assert_eq!(machine.string(&progs, end), None);
+    assert_eq!(machine.string(&progs, end - 1).as_deref(), Some(&b""[..]));
+    assert_eq!(machine.string(&progs, i32::MIN), None);
+
+    // id's opcodes read the program's own table.
+    let ids = self::machine(&progs, OpcodeSet::Game);
+    assert_eq!(ids.string(&progs, 1).as_deref(), Some(&b"abc"[..]));
+    assert_eq!(ids.string(&progs, global), None);
+}
+
+// spec FTEVM-15.6, FTEVM-17.1: after an error no function is active and nothing is pushed, so
+// the next run pushes from the start of what its functions use
+#[test]
+fn an_error_frees_what_was_pushed() {
+    let bytes = build(
+        &[
+            fte(Op::Push, 100, 0, 101),
+            fte(Op::IfI, 102, 2, 0),
+            fte(Op::Pop, 0, 0, 0),
+            fte(Op::Done, 0, 0, 0),
+        ],
+        &[(100, 5)],
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+    let mut machine = machine(&progs, OpcodeSet::Fteqw);
+    run(&mut machine, &progs).unwrap_err();
+    assert_eq!(machine.depth(), 0);
+    let first = machine.global(101).unwrap();
+    machine.set_global(102, Slot::from_i32(1)).unwrap();
+    run(&mut machine, &progs).unwrap();
+    assert_eq!(machine.global(101).unwrap(), first);
+}
+
+// No spec statement: a machine copied or restored from a snapshot (DIFF-12.2) is the snapshot,
+// the strings a program wrote and what it pushed included.
+#[test]
+fn a_snapshot_has_fte_s_state() {
+    let bytes = ProgsBuilder::default()
+        .strings(b"\0abc\0".to_vec())
+        .functions(vec![Func {
+            first_statement: 1,
+            locals: 2,
+            parm_start: 110,
+            ..Func::default()
+        }])
+        .statements(&[
+            fte(Op::StorepI8, 100, 101, 0),
+            fte(Op::Push, 101, 0, 103),
+            fte(Op::Pop, 0, 0, 0),
+        ])
+        .globals_init(&[(100, u32::from(b'x')), (101, 1)])
+        .build();
+    let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+    let snapshot = machine(&progs, OpcodeSet::Fteqw);
+    let mut changed = snapshot.clone();
+    run(&mut changed, &progs).unwrap_err();
+    assert_ne!(format!("{changed:?}"), format!("{snapshot:?}"));
+    let copy = changed.clone();
+    assert_eq!(format!("{copy:?}"), format!("{changed:?}"));
+    changed.clone_from(&snapshot);
+    assert_eq!(changed.string(&progs, 1), snapshot.string(&progs, 1));
+    let mut restored = copy;
+    restored.restore_from(&snapshot);
+    assert_eq!(format!("{restored:?}"), format!("{snapshot:?}"));
+}

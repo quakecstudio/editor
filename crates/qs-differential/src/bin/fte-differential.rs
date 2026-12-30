@@ -88,7 +88,10 @@ fn same(name: &str, ours: &[String], theirs: &[String]) -> bool {
         println!("        {line}");
     }
     for (who, lines) in [("FTE", theirs), ("ours", ours)] {
-        println!("  {who:>4}: {}", lines.get(at).map_or("(ended)", String::as_str));
+        println!(
+            "  {who:>4}: {}",
+            lines.get(at).map_or("(ended)", String::as_str)
+        );
     }
     false
 }
@@ -105,7 +108,9 @@ fn check_vectors(oracle: &Oracle, dir: &Path, record: bool) -> Result<bool, Box<
     for path in &files {
         let text = std::fs::read_to_string(path)?;
         let mut recorded = Vec::new();
-        for vector in vectors::parse(&text).map_err(|error| format!("{}: {error}", path.display()))? {
+        for vector in
+            vectors::parse(&text).map_err(|error| format!("{}: {error}", path.display()))?
+        {
             let name = &vector.name;
             let mut expect = vector.expect;
             for (index, program) in vector.programs.iter().enumerate() {
@@ -132,14 +137,18 @@ fn check_vectors(oracle: &Oracle, dir: &Path, record: bool) -> Result<bool, Box<
 
 /// The opcodes a run executed.
 fn executed(outcome: &Outcome) -> impl Iterator<Item = Op> {
-    outcome.trace.records.iter().filter_map(|record| match record {
-        Record::Step(step) => Op::from_number(step.opcode.into()),
-        Record::Run { .. }
-        | Record::Exit { .. }
-        | Record::Error { .. }
-        | Record::String { .. }
-        | Record::Frame { .. } => None,
-    })
+    outcome
+        .trace
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            Record::Step(step) => Op::from_number(step.opcode.into()),
+            Record::Run { .. }
+            | Record::Exit { .. }
+            | Record::Error { .. }
+            | Record::String { .. }
+            | Record::Frame { .. } => None,
+        })
 }
 
 /// Runs the random programs. A wild one may crash FTE, which reads through pointers it does not

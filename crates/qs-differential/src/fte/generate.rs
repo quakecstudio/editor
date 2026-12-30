@@ -113,6 +113,9 @@ const FIRST_FREE: i32 = 92;
 /// The result of a call and the first parameters.
 const RETURN: i32 = 1;
 const PARM0: i32 = 4;
+/// The slots of a parameter, and how many parameters there are.
+const PARM_SLOTS: usize = 3;
+const PARMS: usize = 8;
 /// Entities of a program.
 const EDICTS: u32 = 5;
 /// The values of each kind a program has.
@@ -128,7 +131,7 @@ const SAFE_FLOAT: u32 = 1 << 20;
 
 /// The first of the values [`Maker::spoil`] makes, which are far from 0. As a field or an index of
 /// a pointer, FTE multiplies them by 4 before it looks at them, and so takes them for good ones and
-/// reads or writes memory of its own (FTEVM-18.2, FTEVM-18.3).
+/// reads or writes memory of its own (FTEVM-18.1, FTEVM-18.2).
 const HUGE: usize = 5;
 
 /// The functions of a program.
@@ -247,12 +250,24 @@ impl Rng {
 const fn operands(op: Op) -> Option<[Kind; 3]> {
     use Kind::{
         Any, Array, Bitfield, CountDouble, CountFloat, Divisor, Double, Entity, Field, Float,
-        Frame, Function, Global, Index, IndexFloat, Long, None as No, Offset, OwnPointer, Pointer, Pushed, SafeDouble,
-        SafeFloat, SafePointer, Shift, String, Vector, VectorArray, Whole, WideField, Writable,
+        Frame, Function, Global, Index, IndexFloat, Long, None as No, Offset, OwnPointer, Pointer,
+        Pushed, SafeDouble, SafeFloat, SafePointer, Shift, String, Vector, VectorArray, Whole,
+        WideField, Writable,
     };
     Some(match op {
-        Op::MulF | Op::DivF | Op::AddF | Op::SubF | Op::EqF | Op::NeF | Op::LeF | Op::GeF
-        | Op::LtF | Op::GtF | Op::AndF | Op::OrF | Op::Rand2 => [Float, Float, Float],
+        Op::MulF
+        | Op::DivF
+        | Op::AddF
+        | Op::SubF
+        | Op::EqF
+        | Op::NeF
+        | Op::LeF
+        | Op::GeF
+        | Op::LtF
+        | Op::GtF
+        | Op::AndF
+        | Op::OrF
+        | Op::Rand2 => [Float, Float, Float],
         Op::MulV | Op::EqV | Op::NeV => [Vector, Vector, Float],
         Op::AddV | Op::SubV | Op::Randv2 => [Vector, Vector, Vector],
         Op::MulFv => [Float, Vector, Vector],
@@ -269,14 +284,27 @@ const fn operands(op: Op) -> Option<[Kind; 3]> {
         Op::Address => [Writable, Field, Any],
         Op::StorefF | Op::StorefS | Op::StorefI => [Writable, Field, Any],
         Op::StorefV | Op::StorefI64 => [Writable, WideField, Any],
-        Op::StoreF | Op::StoreS | Op::StoreEnt | Op::StoreFld | Op::StoreFnc | Op::StoreI
+        Op::StoreF
+        | Op::StoreS
+        | Op::StoreEnt
+        | Op::StoreFld
+        | Op::StoreFnc
+        | Op::StoreI
         | Op::StoreP => [Any, Any, No],
         Op::StoreV => [Vector, Vector, No],
         Op::StoreI64 => [Long, Long, No],
         Op::StoreIf => [Whole, Float, No],
         Op::StoreFi => [SafeFloat, Whole, No],
-        Op::StorepF | Op::StorepS | Op::StorepEnt | Op::StorepFld | Op::StorepFnc | Op::StorepI
-        | Op::StorepI8 | Op::StorepI16 | Op::StorepV | Op::StorepI64 => [Any, Pointer, Index],
+        Op::StorepF
+        | Op::StorepS
+        | Op::StorepEnt
+        | Op::StorepFld
+        | Op::StorepFnc
+        | Op::StorepI
+        | Op::StorepI8
+        | Op::StorepI16
+        | Op::StorepV
+        | Op::StorepI64 => [Any, Pointer, Index],
         Op::StorepC | Op::StorepFi => [SafeFloat, Pointer, Index],
         Op::StorepIf => [Whole, Pointer, Index],
         Op::NotF => [Float, No, Float],
@@ -295,9 +323,7 @@ const fn operands(op: Op) -> Option<[Kind; 3]> {
         Op::MulstorepVf => [Float, OwnPointer, Vector],
         Op::AddstorepV | Op::SubstorepV => [Vector, OwnPointer, Vector],
         Op::BitsetstorepF | Op::BitclrstorepF => [SafeFloat, SafePointer, No],
-        Op::FetchGblF | Op::FetchGblS | Op::FetchGblE | Op::FetchGblFnc => {
-            [Array, IndexFloat, Any]
-        }
+        Op::FetchGblF | Op::FetchGblS | Op::FetchGblE | Op::FetchGblFnc => [Array, IndexFloat, Any],
         Op::FetchGblV => [VectorArray, IndexFloat, Any],
         Op::State => [Float, Function, No],
         Op::Cstate | Op::Cwstate => [Frame, Frame, No],
@@ -306,9 +332,25 @@ const fn operands(op: Op) -> Option<[Kind; 3]> {
         Op::Rand1 => [Float, No, Float],
         Op::Randv0 => [No, No, Vector],
         Op::Randv1 => [Vector, No, Vector],
-        Op::AddI | Op::SubI | Op::MulI | Op::DivI | Op::SubS | Op::DivU | Op::BitandI
-        | Op::BitorI | Op::BitxorI | Op::EqI | Op::NeI | Op::LeI | Op::GeI | Op::LtI | Op::GtI
-        | Op::LeU | Op::LtU | Op::AndI | Op::OrI => [Whole, Whole, Whole],
+        Op::AddI
+        | Op::SubI
+        | Op::MulI
+        | Op::DivI
+        | Op::SubS
+        | Op::DivU
+        | Op::BitandI
+        | Op::BitorI
+        | Op::BitxorI
+        | Op::EqI
+        | Op::NeI
+        | Op::LeI
+        | Op::GeI
+        | Op::LtI
+        | Op::GtI
+        | Op::LeU
+        | Op::LtU
+        | Op::AndI
+        | Op::OrI => [Whole, Whole, Whole],
         Op::AddPiw => [Whole, Whole, Whole],
         Op::LshiftI | Op::RshiftI | Op::RshiftU => [Whole, Shift, Whole],
         Op::BitextendI | Op::BitextendU | Op::BitcopyI => [Whole, Bitfield, Whole],
@@ -339,16 +381,40 @@ const fn operands(op: Op) -> Option<[Kind; 3]> {
         Op::LoadpItof => [OwnPointer, No, Float],
         Op::LoadpFtoi => [SafePointer, No, Whole],
         Op::Globaladdress => [Any, Offset, Any],
-        Op::LoadaF | Op::LoadaV | Op::LoadaS | Op::LoadaEnt | Op::LoadaFld | Op::LoadaFnc
-        | Op::LoadaI | Op::LoadaI64 => [Any, Offset, Any],
-        Op::LoadpF | Op::LoadpV | Op::LoadpS | Op::LoadpEnt | Op::LoadpFld | Op::LoadpFnc
-        | Op::LoadpI | Op::LoadpI64 | Op::LoadpU8 | Op::LoadpI8 | Op::LoadpU16 | Op::LoadpI16 => {
-            [Pointer, Index, Any]
-        }
+        Op::LoadaF
+        | Op::LoadaV
+        | Op::LoadaS
+        | Op::LoadaEnt
+        | Op::LoadaFld
+        | Op::LoadaFnc
+        | Op::LoadaI
+        | Op::LoadaI64 => [Any, Offset, Any],
+        Op::LoadpF
+        | Op::LoadpV
+        | Op::LoadpS
+        | Op::LoadpEnt
+        | Op::LoadpFld
+        | Op::LoadpFnc
+        | Op::LoadpI
+        | Op::LoadpI64
+        | Op::LoadpU8
+        | Op::LoadpI8
+        | Op::LoadpU16
+        | Op::LoadpI16 => [Pointer, Index, Any],
         Op::LoadpC => [Pointer, IndexFloat, Float],
-        Op::GstorepI | Op::GstorepF | Op::GstorepEnt | Op::GstorepFld | Op::GstorepS
-        | Op::GstorepFnc | Op::GstorepV => [Any, Global, No],
-        Op::GloadI | Op::GloadF | Op::GloadFld | Op::GloadEnt | Op::GloadS | Op::GloadFnc
+        Op::GstorepI
+        | Op::GstorepF
+        | Op::GstorepEnt
+        | Op::GstorepFld
+        | Op::GstorepS
+        | Op::GstorepFnc
+        | Op::GstorepV => [Any, Global, No],
+        Op::GloadI
+        | Op::GloadF
+        | Op::GloadFld
+        | Op::GloadEnt
+        | Op::GloadS
+        | Op::GloadFnc
         | Op::GloadV => [Global, No, Any],
         Op::Push => [Index, No, Pushed],
         Op::AddI64 | Op::SubI64 | Op::MulI64 | Op::BitandI64 | Op::BitorI64 | Op::BitxorI64 => {
@@ -368,11 +434,7 @@ const fn operands(op: Op) -> Option<[Kind; 3]> {
 /// How many slots a value of `kind` takes, room after it included.
 const fn width(kind: Kind) -> i32 {
     match kind {
-        Kind::Long
-        | Kind::Divisor
-        | Kind::Double
-        | Kind::SafeDouble
-        | Kind::CountDouble => 2,
+        Kind::Long | Kind::Divisor | Kind::Double | Kind::SafeDouble | Kind::CountDouble => 2,
         Kind::Vector | Kind::Any => 3,
         _ => 1,
     }
@@ -436,7 +498,7 @@ impl Maker {
         {
             return self.rng.pick(wild).unwrap_or(0);
         }
-        let pool = self.pools.get(&kind).map(Vec::as_slice).unwrap_or_default();
+        let pool = self.pools.get(&kind).map_or_default(Vec::as_slice);
         self.rng.pick(pool).unwrap_or(0)
     }
 
@@ -455,7 +517,10 @@ impl Maker {
             self.value(Kind::Shift, &[shift]);
             // The first bit in the low byte and the length in the next, inside 32 together.
             let first = self.rng.below(31);
-            let length = self.rng.below(31_u32.saturating_sub(first)).saturating_add(1);
+            let length = self
+                .rng
+                .below(31_u32.saturating_sub(first))
+                .saturating_add(1);
             self.value(Kind::Bitfield, &[first | (length << 8)]);
             let vector = [(); 3].map(|()| self.rng.float().to_bits());
             self.value(Kind::Vector, &vector);
@@ -654,9 +719,9 @@ impl Maker {
         };
         let carries = Op::CALLS_BY_OPERANDS.contains(&op) || self.calls_carry;
         let mut code = Vec::new();
-        for parm in 1..8 {
+        for parm in (PARM0..).step_by(PARM_SLOTS).take(PARMS).skip(1) {
             let value = self.operand(Kind::Any);
-            code.push(statement(Op::StoreV, value, PARM0 + parm * 3, 0));
+            code.push(statement(Op::StoreV, value, parm, 0));
         }
         if carries {
             code.push(statement(op, function, first, self.operand(Kind::Any)));
@@ -685,12 +750,9 @@ impl Maker {
             Op::IfI | Op::IfnotI | Op::IfF | Op::IfnotF | Op::IfS | Op::IfnotS | Op::Goto => {
                 self.branch(op)
             }
-            Op::SwitchF
-            | Op::SwitchV
-            | Op::SwitchS
-            | Op::SwitchE
-            | Op::SwitchFnc
-            | Op::SwitchI => self.switch(op),
+            Op::SwitchF | Op::SwitchV | Op::SwitchS | Op::SwitchE | Op::SwitchFnc | Op::SwitchI => {
+                self.switch(op)
+            }
             Op::Boundcheck => {
                 let value = self.operand(Kind::Index);
                 vec![statement(op, value, 4, 0)]

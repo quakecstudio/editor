@@ -44,7 +44,7 @@ expect:
   exit
 
 == changing_a_global_in_place
-spec: FTEVM-9.4
+spec: FTEVM-9.3
 globals: 100=3 101=12 102=12 103=12 104=12 105=5 106=6
 code:
   MULSTORE_F 100 101
@@ -66,7 +66,7 @@ expect:
   exit
 
 == changing_a_vector_in_place
-spec: FTEVM-9.4
+spec: FTEVM-9.3
 globals: 100=1 101=2 102=3 103=10 104=20 105=30
 code:
   ADDSTORE_V 100 103

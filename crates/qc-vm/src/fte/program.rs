@@ -10,6 +10,7 @@ use qc_edict::FteMemory;
 use qc_progs::{Format, Op, Progs, Statement};
 use qc_types::{Etype, PROGS_OFS_RETURN, Slot};
 
+use super::operand::GlobalSlot;
 use super::{FTE_GLOBAL_SLACK, FteState};
 use crate::ops::ONE;
 
@@ -30,9 +31,9 @@ pub(crate) struct FteStatement {
     pub(super) op: Option<Op>,
     /// The opcode's number as `Bad opcode %i` prints it.
     pub(super) stored: i32,
-    pub(super) a: i32,
-    pub(super) b: i32,
-    pub(super) c: i32,
+    pub(super) a: GlobalSlot,
+    pub(super) b: GlobalSlot,
+    pub(super) c: GlobalSlot,
 }
 
 /// What an operand of a statement is.
@@ -105,17 +106,17 @@ impl Width {
 }
 
 impl FteStatement {
-    /// One statement through `PR_CleanUpStatements` (FTEVM-3.2 to FTEVM-3.6): `slots` is
-    /// `numglobals+3`.
+    /// One statement through `PR_CleanUpStatements16` or `PR_CleanUpStatements32` (FTEVM-3.2 to
+    /// FTEVM-3.6): `slots` is `numglobals+3`.
     fn clean(st: Statement, width: Width, slots: u32, calls: CallStyle) -> Self {
         let op = Op::from_number(st.op).map(|op| calls.apply(op));
-        let kinds = op.map_or([Operand::Slot; 3], operands);
+        let kinds = op.map_or([Operand::Slot, Operand::Slot, Operand::Slot], operands);
         let [a, b, mut c] = [
             width.read(st.a, kinds[0]),
             width.read(st.b, kinds[1]),
             width.read(st.c, kinds[2]),
         ];
-        if calls == CallStyle::Hexen2
+        if calls == CallStyle::Operands
             && c == 0
             && let Some(Op::Rand0 | Op::Rand1 | Op::Rand2 | Op::Randv0 | Op::Randv1 | Op::Randv2) =
                 op
@@ -146,9 +147,9 @@ impl FteStatement {
         Self {
             op: op.filter(|_| !bad),
             stored,
-            a,
-            b,
-            c,
+            a: GlobalSlot::new(a),
+            b: GlobalSlot::new(b),
+            c: GlobalSlot::new(c),
         }
     }
 }
@@ -157,9 +158,9 @@ impl FteStatement {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CallStyle {
     /// In the parameter slots, as qcc's do.
-    Quake,
+    Parms,
     /// As operands of the call, as HexenC's do (FTEVM-3.5).
-    Hexen2,
+    Operands,
 }
 
 impl CallStyle {
@@ -172,20 +173,24 @@ impl CallStyle {
                     (Op::Call1.number()..=Op::Call8.number()).contains(&op.number())
                 })
         };
-        if progs.format() == Format::Uhexen2 || progs.statements().iter().any(carries) {
-            Self::Hexen2
+        let hexenc = match progs.format() {
+            Format::Uhexen2 => true,
+            Format::V6 | Format::Fte16 | Format::Fte32 => false,
+        };
+        if hexenc || progs.statements().iter().any(carries) {
+            Self::Operands
         } else {
-            Self::Quake
+            Self::Parms
         }
     }
 
     /// `op`, or for a call that carries its arguments the opcode that says so.
     fn apply(self, op: Op) -> Op {
         match (self, op.call()) {
-            (Self::Hexen2, Some((arguments, _))) => {
+            (Self::Operands, Some((arguments, _))) => {
                 Op::CALLS_BY_OPERANDS.get(arguments).copied().unwrap_or(op)
             }
-            (Self::Hexen2, None) | (Self::Quake, _) => op,
+            (Self::Operands, None) | (Self::Parms, _) => op,
         }
     }
 }

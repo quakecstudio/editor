@@ -2,7 +2,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/execloop.h
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_exec.c, PR_ExecuteCode16, PR_ExecuteCode32
 
 //! The one block of memory a pointer reaches: the strings, the globals, the local stack and the
 //! entities' fields, each kept where the machine keeps it (FTEVM-2).
@@ -107,18 +107,18 @@ impl FteRun<'_, '_> {
                 // `place` names only the slots an entity has.
                 let _written = self.machine.edicts.set_field(number, field, value);
             }
-            // FTEVM-18.2: nothing the program can see is there.
+            // FTEVM-18.1: nothing the program can see is there.
             FtePlace::Between => {}
         }
     }
 
     /// Stores `value` in slot `slot` of the local stack, which grows to hold it.
-    pub(super) fn set_local(&mut self, slot: usize, value: Slot) {
+    pub(super) fn set_local(&mut self, offset: usize, value: Slot) {
         let stack = &mut self.machine.localstack;
-        if slot >= stack.len() {
-            stack.resize(slot.saturating_add(1), Slot::ZERO);
+        if offset >= stack.len() {
+            stack.resize(offset.saturating_add(1), Slot::ZERO);
         }
-        if let Some(cell) = stack.get_mut(slot) {
+        if let Some(cell) = stack.get_mut(offset) {
             *cell = value;
         }
     }

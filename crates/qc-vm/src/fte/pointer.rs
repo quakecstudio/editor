@@ -2,7 +2,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/execloop.h
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_exec.c, PR_ExecuteCode16, PR_ExecuteCode32
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/initlib.c, PR_GetReadTempStringPtr, PR_GetWriteTempStringPtr
 
 //! Reading and writing through a pointer, with FTE's bounds checks (FTEVM-11, FTEVM-12).
@@ -15,6 +15,9 @@ use crate::error::RunError;
 /// The address that says a store is to be dropped: what `OP_ADDRESS` gives for an entity the
 /// program may not write to (FTEVM-10.5).
 const DROPPED: i32 = -1;
+
+/// Bytes in a slot.
+const SLOT_BYTES: u32 = 4;
 
 /// The most bytes a store may make a temporary string, `1u<<20u` (FTEVM-12.4).
 const TEMP_STRING_MOST: usize = 1 << 20;
@@ -134,7 +137,7 @@ impl FteRun<'_, '_> {
     /// The address in `pointer` when `slots` slots can be written there, for the opcodes that
     /// change a value in place: they write no temporary string and drop nothing (FTEVM-12.7).
     pub(super) fn writable(&self, pointer: i32, slots: u32) -> Result<u32, RunError> {
-        if self.write_fails(pointer, slots.saturating_mul(4)) {
+        if self.write_fails(pointer, slots.saturating_mul(SLOT_BYTES)) {
             return Err(self.pointer_fault(PointerFault::Write {
                 address: pointer,
                 used: self.used(),

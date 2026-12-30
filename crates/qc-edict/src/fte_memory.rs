@@ -22,8 +22,8 @@ const SLOT_BYTES: u32 = 4;
 /// adds (FTEVM-2.2).
 const GLOBALS_PAD: u32 = 12;
 
-/// The bytes `PRAddressableExtend` adds to a size that is already a multiple of 4, `(srcsize+pad
-/// + 4)&~3` (FTEVM-2.1).
+/// The bytes `PRAddressableExtend` adds to a size that is already a multiple of 4,
+/// `(srcsize+pad + 4)&~3` (FTEVM-2.1).
 const EXTEND_PAD: u32 = 4;
 
 /// `sizeof(qcmemusedblock_t)`, the marker and the size before the fields of each entity but the

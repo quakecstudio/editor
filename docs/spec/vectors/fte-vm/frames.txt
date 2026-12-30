@@ -83,7 +83,7 @@ expect:
   exit
 
 == random_numbers
-spec: FTEVM-16.6
+spec: FTEVM-16.5
 globals: 100=10 101=20
 code:
   RAND0 0 0 110
@@ -101,7 +101,7 @@ expect:
   exit
 
 == random_vectors
-spec: FTEVM-16.7
+spec: FTEVM-16.6
 globals: 100=10 101=20 102=30 103=20 104=30 105=40
 code:
   RANDV0 0 0 110

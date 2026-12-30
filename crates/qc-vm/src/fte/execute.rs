@@ -2,18 +2,19 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/execloop.h
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_exec.c, PR_ExecuteCode16, PR_ExecuteCode32
 
 //! One statement: what each of FTE's opcodes does (FTEVM-6 to FTEVM-16).
 
 use qc_edict::system::SysField;
 use qc_progs::Op;
+use qc_types::PROGS_VECTOR_SLOTS;
 
 use super::FteRun;
 use super::arithmetic::{Bitfield, divide, is_true};
 use super::arrays::Element;
 use super::fault::{FteFault, PointerFault};
-use super::operand::{COMPONENTS, Value};
+use super::operand::{COMPONENTS, GlobalSlot, Value};
 use super::program::FteStatement;
 use super::switch::{Comparison, Switch};
 use crate::convert::{
@@ -27,6 +28,9 @@ const FUNCTION_BITS: u32 = 0x00FF_FFFF;
 
 /// Bytes in a slot.
 const SLOT_BYTES: i32 = 4;
+
+/// Slots in a vector.
+const VECTOR_SLOTS: u32 = 3;
 
 /// Bytes in a short, `sizeof(short)`.
 const SHORT_BYTES: i32 = 2;
@@ -74,7 +78,7 @@ impl FteRun<'_, '_> {
         self.binary(st, |a, b| i32::from(f(a, b)))
     }
 
-    /// `b = f (b, a)` (FTEVM-9.4).
+    /// `b = f (b, a)` (FTEVM-9.3).
     fn change(
         &mut self,
         st: &FteStatement,
@@ -85,7 +89,7 @@ impl FteRun<'_, '_> {
         Ok(NEXT)
     }
 
-    /// `b[i] = f (b[i], a[i])` (FTEVM-9.4).
+    /// `b[i] = f (b[i], a[i])` (FTEVM-9.3).
     fn change_vector(
         &mut self,
         st: &FteStatement,
@@ -109,22 +113,22 @@ impl FteRun<'_, '_> {
         Ok(value)
     }
 
-    /// `c[i] = b->_vector[i] = f (b->_vector[i], operand (i))`, through a pointer
-    /// (FTEVM-12.7).
+    /// Sets each component of the vector b points to, to `f` of it and of `operand` for that
+    /// component, and c to the same (FTEVM-12.7).
     fn change_pointed_vector(
         &mut self,
         st: &FteStatement,
         operand: impl Fn(&Self, i32) -> Result<f32, RunError>,
         f: impl Fn(f32, f32) -> f32,
     ) -> Result<Control, RunError> {
-        let start = self.writable(self.read(st.b)?, 3)?;
+        let start = self.writable(self.read(st.b)?, VECTOR_SLOTS)?;
         for (i, address) in COMPONENTS
             .into_iter()
             .zip((start..).step_by(size_of::<f32>()))
         {
             let value = f(f32::from_le_bytes(self.bytes(address)), operand(self, i)?);
             self.set_bytes(address, &value.to_le_bytes());
-            self.write(st.c.wrapping_add(i), value)?;
+            self.write(st.c.past(i), value)?;
         }
         Ok(NEXT)
     }
@@ -151,8 +155,8 @@ impl FteRun<'_, '_> {
             PointerFault::Read { address }
         })?;
         let (slots, _) = bytes.as_chunks();
-        for (slot, to) in slots.iter().zip(st.c..) {
-            self.write(to, i32::from_le_bytes(*slot))?;
+        for (slot, i) in slots.iter().zip(0..) {
+            self.write(st.c.past(i), i32::from_le_bytes(*slot))?;
         }
         Ok(NEXT)
     }
@@ -170,13 +174,9 @@ impl FteRun<'_, '_> {
         Ok(NEXT)
     }
 
-    /// A jump of `offset` statements when `taken` (FTEVM-14.1).
-    const fn jump_if(&self, taken: bool, offset: i32) -> Control {
-        if taken {
-            Control::Jump(self.machine.xstatement.wrapping_add(offset))
-        } else {
-            NEXT
-        }
+    /// A jump of as many statements as the operand `by` says (FTEVM-14.1).
+    const fn jump(&self, by: GlobalSlot) -> Control {
+        Control::Jump(self.machine.xstatement.wrapping_add(by.number()))
     }
 
     /// `OP_IF_*` and `OP_IFNOT_*` on the bits of a (FTEVM-14.2), which count whether they jump
@@ -188,7 +188,7 @@ impl FteRun<'_, '_> {
     ) -> Result<Control, RunError> {
         self.count_runaway()?;
         let taken = taken(self.slot(st.a)?.bits());
-        Ok(self.jump_if(taken, st.b))
+        Ok(if taken { self.jump(st.b) } else { NEXT })
     }
 
     /// Whether a is a string at all, which `OP_IF_S` and `OP_IFNOT_S` jump on (FTEVM-14.3): an
@@ -210,11 +210,11 @@ impl FteRun<'_, '_> {
             comparison,
         };
         self.count_runaway()?;
-        Ok(self.jump_if(true, st.b))
+        Ok(self.jump(st.b))
     }
 
     /// A 64-bit division, and this specification's error for one that stops the C program
-    /// (FTEVM-18.4).
+    /// (FTEVM-18.3).
     fn divide_long<V: Value>(
         &mut self,
         st: &FteStatement,
@@ -401,7 +401,7 @@ impl FteRun<'_, '_> {
                 Ok(NEXT)
             }
             Op::NotV => {
-                let value = self.read_vector(st.a)? == [0.0; 3];
+                let value = self.read_vector(st.a)? == [0.0; PROGS_VECTOR_SLOTS];
                 self.set_slot(st.c, bool_slot(value))?;
                 Ok(NEXT)
             }
@@ -724,17 +724,17 @@ impl FteRun<'_, '_> {
             // FTEVM-14: jumps and switches.
             Op::Goto => {
                 self.count_runaway()?;
-                Ok(self.jump_if(true, st.a))
+                Ok(self.jump(st.a))
             }
             Op::IfI => self.branch(st, |bits| bits != 0),
             Op::IfnotI => self.branch(st, |bits| bits == 0),
             Op::IfS => {
                 let given = self.has_string(st)?;
-                Ok(self.jump_if(given, st.b))
+                Ok(if given { self.jump(st.b) } else { NEXT })
             }
             Op::IfnotS => {
                 let given = self.has_string(st)?;
-                Ok(self.jump_if(!given, st.b))
+                Ok(if !given { self.jump(st.b) } else { NEXT })
             }
             Op::IfF => self.branch(st, is_true),
             Op::IfnotF => self.branch(st, |bits| !is_true(bits)),
@@ -747,14 +747,14 @@ impl FteRun<'_, '_> {
                 if taken {
                     self.count_runaway()?;
                 }
-                Ok(self.jump_if(taken, st.b))
+                Ok(if taken { self.jump(st.b) } else { NEXT })
             }
             Op::Caserange => {
                 let taken = self.case_range_matches(st)?;
                 if taken {
                     self.count_runaway()?;
                 }
-                Ok(self.jump_if(taken, st.c))
+                Ok(if taken { self.jump(st.c) } else { NEXT })
             }
 
             // FTEVM-15: calls and returns.

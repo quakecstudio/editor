@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, StateOp, CStateOp, CWStateOp, ThinkTimeOp
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/initlib.c, ProgsToEdict
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/execloop.h
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_exec.c, PR_ExecuteCode16, PR_ExecuteCode32
 
 //! What the server does for an opcode: animation frames, think times and random numbers
 //! (FTEVM-16).
@@ -15,6 +16,7 @@ use qc_progs::Game;
 use qc_types::Slot;
 
 use super::FteRun;
+use super::operand::GlobalSlot;
 use super::program::FteStatement;
 use crate::convert::{double_to_float, int_to_float};
 use crate::error::{Divergence, RunError};
@@ -26,13 +28,13 @@ const FRAME_TIME: f64 = 0.1;
 /// How long a frame of Hexen II lasts, `pr_global_struct->time+0.05` (FTEVM-16.1).
 const HEXEN2_FRAME_TIME: f64 = 0.05;
 
-/// The bits of `rand ()` that are used, `rand ()&0x7fff` (FTEVM-16.6).
+/// The bits of `rand ()` that are used, `rand ()&0x7fff` (FTEVM-16.5).
 const RAND_BITS: u32 = 0x7FFF;
 
-/// `(float)0x8000`: what a random number is divided by, so that it is never 1 (FTEVM-16.6).
+/// `(float)0x8000`: what a random number is divided by, so that it is never 1 (FTEVM-16.5).
 const RAND_SCALE: f32 = 32_768.0;
 
-/// `(float)0x7fff`: what each component of a random vector is divided by (FTEVM-16.7).
+/// `(float)0x7fff`: what each component of a random vector is divided by (FTEVM-16.6).
 const RAND_VECTOR_SCALE: f32 = 32_767.0;
 
 impl FteRun<'_, '_> {
@@ -121,7 +123,7 @@ impl FteRun<'_, '_> {
             next
         };
         if let Some(slot) = self.machine.fte.as_ref().and_then(|fte| fte.cycle_wrapped) {
-            self.set_slot(slot, bool_slot(wrapped))?;
+            self.set_slot(GlobalSlot::new(slot), bool_slot(wrapped))?;
         }
         self.set_system_field(number, cycled, Slot::from_f32(next));
         Ok(())
@@ -139,7 +141,7 @@ impl FteRun<'_, '_> {
         Ok(())
     }
 
-    /// `rand ()&0x7fff` as a float (FTEVM-16.6).
+    /// `rand ()&0x7fff` as a float (FTEVM-16.5).
     fn draw(&mut self) -> Result<f32, RunError> {
         let Some(value) = self.builtins.rand() else {
             return Err(self.divergence(Divergence::NoRand));
@@ -147,11 +149,11 @@ impl FteRun<'_, '_> {
         Ok(int_to_float((value & RAND_BITS).cast_signed()))
     }
 
-    /// `OP_RAND0`, `OP_RAND1` and `OP_RAND2` (FTEVM-16.6): `scale` makes the result of a number
+    /// `OP_RAND0`, `OP_RAND1` and `OP_RAND2` (FTEVM-16.5): `scale` makes the result of a number
     /// from 0 up to but not 1.
     pub(super) fn random(
         &mut self,
-        to: i32,
+        to: GlobalSlot,
         scale: impl Fn(&Self, f32) -> Result<f32, RunError>,
     ) -> Result<(), RunError> {
         let value = self.draw()? / RAND_SCALE;
@@ -159,17 +161,17 @@ impl FteRun<'_, '_> {
         self.write(to, value)
     }
 
-    /// `OP_RANDV0`, `OP_RANDV1` and `OP_RANDV2` (FTEVM-16.7): `scale` makes component `i` of a
+    /// `OP_RANDV0`, `OP_RANDV1` and `OP_RANDV2` (FTEVM-16.6): `scale` makes component `i` of a
     /// number from 0 to 1, a new one for each.
     pub(super) fn random_vector(
         &mut self,
-        to: i32,
+        to: GlobalSlot,
         scale: impl Fn(&Self, i32, f32) -> Result<f32, RunError>,
     ) -> Result<(), RunError> {
         for i in super::operand::COMPONENTS {
             let value = self.draw()? / RAND_VECTOR_SCALE;
             let value = scale(self, i, value)?;
-            self.write(to.wrapping_add(i), value)?;
+            self.write(to.past(i), value)?;
         }
         Ok(())
     }

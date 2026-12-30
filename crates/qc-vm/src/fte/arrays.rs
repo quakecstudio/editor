@@ -2,7 +2,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/execloop.h
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_exec.c, PR_ExecuteCode16, PR_ExecuteCode32
 
 //! Arrays of globals, and the memory a function pushes (FTEVM-13).
 
@@ -11,6 +11,7 @@ use qc_types::PROGS_VECTOR_SLOTS;
 
 use super::FteRun;
 use super::fault::{Access, FteFault, global_name};
+use super::operand::GlobalSlot;
 use super::program::FteStatement;
 use crate::convert::float_to_int;
 use crate::error::RunError;
@@ -44,22 +45,22 @@ impl Element {
 }
 
 impl FteRun<'_, '_> {
-    /// `pointer + index*4`, which `OP_ADD_PIW` gives and `OP_GLOBALADDRESS` for a global
+    /// `pointer + slots*4`, which `OP_ADD_PIW` gives and `OP_GLOBALADDRESS` for a global
     /// (FTEVM-13.1, FTEVM-13.2).
-    pub(super) const fn slots_past(pointer: i32, index: i32) -> i32 {
-        pointer.wrapping_add(index.wrapping_mul(SLOT_BYTES))
+    pub(super) const fn slots_past(pointer: i32, slots: i32) -> i32 {
+        pointer.wrapping_add(slots.wrapping_mul(SLOT_BYTES))
     }
 
-    /// `OP_GLOBALADDRESS` (FTEVM-13.1): the address of the global `index` slots past `slot`.
-    pub(super) const fn global_address(&self, slot: i32, index: i32) -> i32 {
+    /// `OP_GLOBALADDRESS` (FTEVM-13.1): the address of the global `slots` slots past `slot`.
+    pub(super) const fn global_address(&self, slot: GlobalSlot, slots: i32) -> i32 {
         Self::slots_past(
             self.memory.globals().cast_signed(),
-            slot.wrapping_add(index),
+            slot.past(slots).number(),
         )
     }
 
     /// Whether an element at global `slot` is one of the program's globals.
-    fn holds(&self, slot: i32, element: Element) -> bool {
+    fn holds(&self, slot: GlobalSlot, element: Element) -> bool {
         // `(globals_bytes>>2)-1u` for two slots and `-2u` for three.
         let end = self
             .machine
@@ -67,12 +68,17 @@ impl FteRun<'_, '_> {
             .len()
             .saturating_add(1)
             .saturating_sub(element.slots());
-        usize::try_from(slot).is_ok_and(|slot| slot < end)
+        usize::try_from(slot.number()).is_ok_and(|slot| slot < end)
     }
 
     /// Copies the element at global `from` to `to`: 64 bits read whole, a vector one component
     /// at a time.
-    fn copy_element(&mut self, from: i32, to: i32, element: Element) -> Result<(), RunError> {
+    fn copy_element(
+        &mut self,
+        from: GlobalSlot,
+        to: GlobalSlot,
+        element: Element,
+    ) -> Result<(), RunError> {
         match element {
             Element::Slot => {
                 let value = self.slot(from)?;
@@ -93,7 +99,7 @@ impl FteRun<'_, '_> {
         element: Element,
     ) -> Result<(), RunError> {
         let index: i32 = self.read(st.b)?;
-        let from = st.a.wrapping_add(index);
+        let from = st.a.past(index);
         if !self.holds(from, element) {
             return Err(self.fault(FteFault::ArrayRead {
                 function: self.function_name(),
@@ -105,15 +111,20 @@ impl FteRun<'_, '_> {
 
     /// The global that the whole number in operand `operand` names, for `OP_GLOAD_*` and
     /// `OP_GSTOREP_*`.
-    fn indexed(&self, operand: i32, element: Element, access: Access) -> Result<i32, RunError> {
-        let slot: i32 = self.read(operand)?;
+    fn indexed(
+        &self,
+        operand: GlobalSlot,
+        element: Element,
+        access: Access,
+    ) -> Result<GlobalSlot, RunError> {
+        let slot = GlobalSlot::new(self.read(operand)?);
         if self.holds(slot, element) {
             Ok(slot)
         } else {
             Err(self.fault(FteFault::IndexedGlobal {
                 access,
                 function: self.function_name(),
-                slot,
+                slot: slot.number(),
                 numglobals: self.machine.globals().len(),
             }))
         }
@@ -147,7 +158,7 @@ impl FteRun<'_, '_> {
         element: Element,
     ) -> Result<(), RunError> {
         let index = float_to_int(self.read(st.b)?);
-        let last: i32 = self.read(st.a.wrapping_sub(1))?;
+        let last: i32 = self.read(st.a.past(-1))?;
         if index.cast_unsigned() > last.cast_unsigned() {
             return Err(self.fault(FteFault::ArrayIndex {
                 array: global_name(self.progs, st.a),
@@ -160,7 +171,7 @@ impl FteRun<'_, '_> {
         } else {
             1
         };
-        let from = st.a.wrapping_add(index.wrapping_mul(stride));
+        let from = st.a.past(index.wrapping_mul(stride));
         self.copy_element(from, st.c, element)
     }
 
@@ -168,7 +179,7 @@ impl FteRun<'_, '_> {
     /// to b, the operands themselves.
     pub(super) fn bound_check(&mut self, st: &FteStatement) -> Result<(), RunError> {
         let value: i32 = self.read(st.a)?;
-        let (least, end) = (st.c.cast_unsigned(), st.b.cast_unsigned());
+        let (least, end) = (st.c.number().cast_unsigned(), st.b.number().cast_unsigned());
         if (least..end).contains(&value.cast_unsigned()) {
             Ok(())
         } else {
@@ -176,7 +187,7 @@ impl FteRun<'_, '_> {
         }
     }
 
-    /// `OP_PUSH` (FTEVM-13.10): the address of the next free words of the local stack, and a
+    /// `OP_PUSH` (FTEVM-13.9): the address of the next free words of the local stack, and a
     /// more of them taken until the function returns.
     pub(super) fn push(&mut self, st: &FteStatement) -> Result<(), RunError> {
         let parents = i32::try_from(self.machine.localstack_used).unwrap_or(i32::MAX);

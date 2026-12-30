@@ -2,7 +2,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/execloop.h
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_exec.c, PR_ExecuteCode16, PR_ExecuteCode32
 
 //! Entity fields: `OP_LOAD_*`, `OP_STOREF_*` and `OP_ADDRESS` (FTEVM-10).
 
@@ -20,8 +20,7 @@ use crate::exec::ServerState;
 const NO_POINTER: i32 = -1;
 
 impl FteRun<'_, '_> {
-    /// The entity whose number is `value`, when there is one: `(unsigned)OPA->edict <
-    /// (unsigned)num_edicts` (FTEVM-10.1).
+    /// The entity whose number is `value`, when it is less than `num_edicts` (FTEVM-10.1).
     fn entity(&self, value: i32) -> Option<EdictNumber> {
         EdictNumber::from_i32(value)
             .filter(|number| number.index() < self.machine.edicts.num_edicts())
@@ -49,7 +48,7 @@ impl FteRun<'_, '_> {
         }
         let field: i32 = self.read(st.b)?;
         let named = |s_name: Option<i32>| s_name.map_or_else(|| "??".to_owned(), |s| self.name(s));
-        let entity = u32::try_from(st.a)
+        let entity = u32::try_from(st.a.number())
             .ok()
             .and_then(|ofs| self.progs.ed_global_at_ofs(ofs))
             .map(|def| def.s_name);
@@ -105,7 +104,7 @@ impl FteRun<'_, '_> {
                     .into_iter()
                     .zip((address..).step_by(size_of::<Slot>()))
                 {
-                    let value = self.slot(st.c.wrapping_add(i))?;
+                    let value = self.slot(st.c.past(i))?;
                     self.set_word(at, value);
                 }
             }
@@ -149,7 +148,7 @@ impl FteRun<'_, '_> {
             );
             self.warn(&warning);
             for i in cleared {
-                self.set_slot(st.c.wrapping_add(*i), Slot::ZERO)?;
+                self.set_slot(st.c.past(*i), Slot::ZERO)?;
             }
             return Ok(());
         };
@@ -167,9 +166,9 @@ impl FteRun<'_, '_> {
         match element {
             Element::Slot => self.set_slot(st.c, at(self, 0)),
             Element::Long | Element::Vector => {
-                for (i, to) in (0..element.slots()).zip(st.c..) {
+                for (i, offset) in (0..element.slots()).zip(0..) {
                     let value = at(self, i);
-                    self.set_slot(to, value)?;
+                    self.set_slot(st.c.past(offset), value)?;
                 }
                 Ok(())
             }

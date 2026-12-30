@@ -184,7 +184,7 @@ expect:
   exit
 
 == a_hexen2_index_past_the_last
-spec: FTEVM-13.6, FTEVM-17.4
+spec: FTEVM-13.6, FTEVM-17.3
 defs: 101=float:list
 globals: 99=3 100=i2
 code:
@@ -195,7 +195,7 @@ expect:
   error 1 "array index out of bounds: 101(list)            [3] (max 2)"
 
 == a_hexen2_index_of_no_name_below_0
-spec: FTEVM-13.6, FTEVM-17.4
+spec: FTEVM-13.6, FTEVM-17.3
 globals: 99=-1 100=i2
 code:
   FETCH_GBL_V 101 99 120
@@ -240,7 +240,7 @@ expect:
   error 2 "Progs boundcheck failed. Value is 999. Must be 0<=value<999"
 
 == pushed_words_last_until_the_function_returns
-spec: FTEVM-13.10
+spec: FTEVM-13.9
 globals: 100=i2 101=i3 102=i1 103=1.5
 functions:
   1: first=1
@@ -267,7 +267,7 @@ expect:
   exit
 
 == a_function_can_push_too_much
-spec: FTEVM-13.10
+spec: FTEVM-13.9
 globals: 100=i1048575 101=i1
 code:
   PUSH 100 0 110

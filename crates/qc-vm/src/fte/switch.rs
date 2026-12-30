@@ -8,6 +8,7 @@
 
 use super::FteRun;
 use super::fault::FteFault;
+use super::operand::GlobalSlot;
 use super::program::FteStatement;
 use crate::error::RunError;
 
@@ -29,7 +30,7 @@ pub(super) enum Comparison {
 /// `switch`, and after each call and return, it is global 0 as a float (FTEVM-14.4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Switch {
-    pub(super) slot: i32,
+    pub(super) slot: GlobalSlot,
     pub(super) comparison: Comparison,
 }
 

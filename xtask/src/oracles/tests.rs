@@ -143,7 +143,7 @@ fn the_oracles_are_built_once_from_the_files_fetched() {
     assert!(dir.join(OUT).join("bin/stamp").is_file());
     let compiles = fake.seen.lock().unwrap().len();
     // qcc, FTEQCC, the VM oracle, the engine oracle, the QuakeWorld server oracle, the view
-    // oracle, the Hexen II server oracle and the fixed FTEQCC (DIFF-14.12): each source, then
+    // oracle, the Hexen II oracles, the FTE oracle and the fixed FTEQCC (DIFF-14.12): each source, then
     // each link.
     let sources = QCC_FILES.len()
         + 2 * FTEQCC_FILES.len()
@@ -164,6 +164,9 @@ fn the_oracles_are_built_once_from_the_files_fetched() {
                 + 1
                 + HEXEN2_VIEW_FILES.len()
                 + HEXEN2_VIEW_HARNESS.len()
+                + 1
+                + FTE_FILES.len()
+                + FTE_HARNESS.len()
                 + 1
         };
     assert_eq!(compiles, sources + 6);

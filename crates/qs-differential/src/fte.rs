@@ -14,21 +14,23 @@
 
 pub mod generate;
 pub mod oracle;
+#[cfg(test)]
+mod tests;
 pub mod vectors;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use qc_edict::{EdictCapacity, EdictNumber};
+use crate::scenario::DIFF_DEFAULT_SEED;
 use qc_builtins::engine_state::Rng;
+use qc_edict::{EdictCapacity, EdictNumber};
 use qc_progs::{
     Def, Format, Function, Game, Op, OpcodeSet, Progs, ProgsFile, ReadError, ReadOptions,
     Statement, write,
 };
 use qc_trace::{Changes, Record, Trace as TraceData};
 use qc_types::{Etype, Slot};
-use crate::scenario::DIFF_DEFAULT_SEED;
 use qc_vm::trace::{Detail, Trace};
 use qc_vm::{Builtins, Context, LIMIT_NUM_BUILTINS, Machine, MachineError, RunError, ServerState};
 
@@ -290,21 +292,15 @@ impl Program {
             self.place(&mut machine, *place, *value)
                 .ok_or(Refused::Initial(*place))?;
         }
-        let mut trace =
-            Trace::new(&machine, &progs, Detail::Changes).map_err(Refused::Trace)?;
+        let mut trace = Trace::new(&machine, &progs, Detail::Changes).map_err(Refused::Trace)?;
         let mut builtins = Stubs {
             temps: Vec::new(),
             rng: Rng::new(DIFF_DEFAULT_SEED),
             warnings: Vec::new(),
         };
         // The trace has the error.
-        let _ended = machine.execute_program(
-            &progs,
-            self.server,
-            &mut builtins,
-            &mut trace,
-            self.entry,
-        );
+        let _ended =
+            machine.execute_program(&progs, self.server, &mut builtins, &mut trace, self.entry);
         Ok(Outcome {
             trace: trace.finish(),
             warnings: builtins.warnings,
@@ -375,7 +371,10 @@ impl Stubs {
 
     /// `PR_TempString`: a new temporary string.
     fn make(&mut self, mut text: Vec<u8>) -> Option<i32> {
-        let size = text.len().checked_add(1)?.checked_next_multiple_of(TEMP_ALIGN)?;
+        let size = text
+            .len()
+            .checked_add(1)?
+            .checked_next_multiple_of(TEMP_ALIGN)?;
         text.resize(size, 0);
         let number = i32::try_from(self.temps.len()).ok()?;
         self.temps.push(text);
@@ -407,7 +406,10 @@ impl Builtins for Stubs {
     }
 
     fn engine_string(&self, value: i32) -> Option<&[u8]> {
-        self.temps.get(Self::temp(value)?)?.split(|byte| *byte == 0).next()
+        self.temps
+            .get(Self::temp(value)?)?
+            .split(|byte| *byte == 0)
+            .next()
     }
 
     fn limit(&self, _game: Game) -> Option<u32> {
@@ -423,8 +425,7 @@ impl Builtins for Stubs {
     }
 
     fn warn(&mut self, message: &str) {
-        self.warnings
-            .extend(message.lines().map(ToOwned::to_owned));
+        self.warnings.extend(message.lines().map(ToOwned::to_owned));
     }
 }
 
@@ -557,7 +558,14 @@ fn event(record: &Record) -> (u8, i32, i32, u16, Option<u32>, Cow<'_, str>) {
             statement,
             message,
             ..
-        } => (4, *function, *statement, 0, None, String::from_utf8_lossy(message.as_bytes())),
+        } => (
+            4,
+            *function,
+            *statement,
+            0,
+            None,
+            String::from_utf8_lossy(message.as_bytes()),
+        ),
         Record::String { .. } | Record::Frame { .. } => (5, 0, 0, 0, None, Cow::Borrowed("")),
     }
 }
@@ -661,9 +669,8 @@ impl Outcome {
                     }
                     Same::No => {
                         let (entity, slot) = place;
-                        let place = entity.map_or(Place::Global(slot), |entity| {
-                            Place::Field(entity, slot)
-                        });
+                        let place =
+                            entity.map_or(Place::Global(slot), |entity| Place::Field(entity, slot));
                         return Some(Difference::Value(index, place, a.copied(), b.copied()));
                     }
                 }

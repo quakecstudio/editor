@@ -2,8 +2,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_exec.c, PR_EnterFunction, PR_LeaveFunction, PR_ExecuteProgram, RUNAWAYCHECK
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/execloop.h
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_exec.c, PR_ExecuteCode16, PR_ExecuteCode32, PR_EnterFunction, PR_LeaveFunction, PR_ExecuteProgram, RUNAWAYCHECK
 
 //! Starting a run, calling and returning (FTEVM-15).
 
@@ -12,6 +11,7 @@ use qc_progs::{CallPassing, Function, Op};
 use qc_types::{PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, Slot};
 
 use super::fault::FteFault;
+use super::operand::GlobalSlot;
 use super::program::FteStatement;
 use super::switch::Switch;
 use super::{FteRun, FteState};
@@ -92,10 +92,10 @@ impl FteRun<'_, '_> {
     /// `OP_CALL0` to `OP_CALL8` and `OP_CALL1H` to `OP_CALL8H` (FTEVM-15.2 to FTEVM-15.4).
     pub(super) fn call(&mut self, op: Op, st: &FteStatement) -> Result<Control, RunError> {
         let (arguments, passing) = op.call().unwrap_or((0, CallPassing::Slots));
-        let parm0 = i32::from(PROGS_OFS_PARM0);
+        let parm0 = GlobalSlot::new(i32::from(PROGS_OFS_PARM0));
         if arguments != 0 && passing == CallPassing::Operands {
             if arguments >= 2 {
-                self.copy_vector(st.c, parm0.wrapping_add(i32::from(PROGS_PARM_SLOTS)))?;
+                self.copy_vector(st.c, parm0.past(i32::from(PROGS_PARM_SLOTS)))?;
             }
             self.copy_vector(st.b, parm0)?;
         }
@@ -135,7 +135,7 @@ impl FteRun<'_, '_> {
     /// `OP_DONE` and `OP_RETURN` (FTEVM-15.6): the three slots of a are the result.
     pub(super) fn done(&mut self, st: &FteStatement) -> Result<Control, RunError> {
         self.count_runaway()?;
-        self.copy_vector(st.a, i32::from(PROGS_OFS_RETURN))?;
+        self.copy_vector(st.a, GlobalSlot::new(i32::from(PROGS_OFS_RETURN)))?;
         self.switch = Switch::default();
         Ok(Control::Return)
     }
@@ -165,7 +165,7 @@ impl FteRun<'_, '_> {
             return Err(self.error(ErrorKind::LocalsStackOverflow));
         };
         for (slot, from) in (start..end).zip(callee.parm_start..) {
-            let value = self.slot(from)?;
+            let value = self.slot(GlobalSlot::new(from))?;
             self.set_local(slot, value);
         }
 
@@ -187,12 +187,12 @@ impl FteRun<'_, '_> {
         // The parameters, packed as the function declares them.
         let numparms = usize::try_from(callee.numparms).unwrap_or(0);
         let parms = (i32::from(PROGS_OFS_PARM0)..).step_by(usize::from(PROGS_PARM_SLOTS));
-        let mut to = callee.parm_start;
+        let mut to = GlobalSlot::new(callee.parm_start);
         for (size, from) in callee.parm_size.into_iter().zip(parms).take(numparms) {
             for j in 0..i32::from(size) {
-                let value = self.slot(from.wrapping_add(j))?;
+                let value = self.slot(GlobalSlot::new(from).past(j))?;
                 self.set_slot(to, value)?;
-                to = to.wrapping_add(1);
+                to = to.past(1);
             }
         }
         self.machine.xfunction = function;
@@ -214,7 +214,7 @@ impl FteRun<'_, '_> {
                 .copied()
                 .unwrap_or(Slot::ZERO);
             // Entering the function read this global, so there is one.
-            let _written = self.set_slot(to, value);
+            let _written = self.set_slot(GlobalSlot::new(to), value);
         }
         let pushed = self.machine.fte.as_deref_mut().map_or(0, |fte| {
             fte.spushed = fte.pushed.pop().unwrap_or(0);

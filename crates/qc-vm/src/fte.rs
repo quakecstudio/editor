@@ -53,14 +53,14 @@ pub(crate) const FTE_GLOBAL_SLACK: usize = 3;
 /// What FTE's virtual machine keeps between runs besides what id's does.
 #[derive(Debug)]
 pub(crate) struct FteState {
-    /// The program's statements as `PR_CleanUpStatements` leaves them (FTEVM-3), shared by the
-    /// copies of a machine.
+    /// The program's statements as `PR_CleanUpStatements16` or `PR_CleanUpStatements32` leaves
+    /// them (FTEVM-3), shared by the copies of a machine.
     statements: Arc<[FteStatement]>,
     /// Where the program's memory is (FTEVM-2).
     memory: FteMemory,
     /// The string table, which a pointer may write to, with the zeros after it (FTEVM-2.1).
     strings: Vec<u8>,
-    /// Words `OP_PUSH` has taken in the current function, `prinst.spushed` (FTEVM-13.10).
+    /// Words `OP_PUSH` has taken in the current function, `prinst.spushed` (FTEVM-13.9).
     spushed: i32,
     /// `prstack_t.pushed` of each frame of the call stack: what the caller had pushed.
     pushed: Vec<i32>,

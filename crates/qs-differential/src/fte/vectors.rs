@@ -108,7 +108,10 @@ impl Draft {
             .map(|format| Program {
                 file: self.tables.clone().program(
                     *format,
-                    self.code.iter().map(|st| operands_in(*format, *st)).collect(),
+                    self.code
+                        .iter()
+                        .map(|st| operands_in(*format, *st))
+                        .collect(),
                     self.functions.clone(),
                     self.globals.clone(),
                 ),
@@ -249,7 +252,11 @@ impl Draft {
         let name = words.next()?;
         let op = match name.parse() {
             Ok(number) => number,
-            Err(_) => Op::ALL.into_iter().find(|op| op.name() == name)?.statement_number().into(),
+            Err(_) => Op::ALL
+                .into_iter()
+                .find(|op| op.name() == name)?
+                .statement_number()
+                .into(),
         };
         let mut operands = [0; 3];
         for (operand, word) in operands.iter_mut().zip(words.by_ref()) {
@@ -267,9 +274,7 @@ impl Draft {
 /// The statement as `format` has it: a file of 16-bit operands has a jump back, -2, as 65534.
 fn operands_in(format: Format, statement: Statement) -> Statement {
     let word = |operand: i32| match (format, i16::try_from(operand)) {
-        (Format::V6 | Format::Fte16 | Format::Uhexen2, Ok(short)) => {
-            short.cast_unsigned().into()
-        }
+        (Format::V6 | Format::Fte16 | Format::Uhexen2, Ok(short)) => short.cast_unsigned().into(),
         (Format::Fte32, _) | (_, Err(_)) => operand,
     };
     Statement {
@@ -403,7 +408,13 @@ pub fn record(text: &str, expect: &[Vec<String>]) -> String {
         replaced = line == "expect:";
         lines.push(line.to_owned());
         if replaced {
-            lines.extend(expect.next().into_iter().flatten().map(|line| format!("  {line}")));
+            lines.extend(
+                expect
+                    .next()
+                    .into_iter()
+                    .flatten()
+                    .map(|line| format!("  {line}")),
+            );
         }
     }
     lines.push(String::new());

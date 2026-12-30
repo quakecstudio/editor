@@ -329,7 +329,7 @@ pub enum Divergence {
     ThinktimeEntity,
     /// H2-3.7: a `RAND` opcode ran on a host with no `rand()`.
     NoRand,
-    /// FTEVM-18.4: a 64-bit division by zero, or of the least number by -1, which stops the C
+    /// FTEVM-18.3: a 64-bit division by zero, or of the least number by -1, which stops the C
     /// program.
     LongDivision,
 }
@@ -353,7 +353,7 @@ impl Divergence {
             Self::CycleSelf => "H2-3.5",
             Self::ThinktimeEntity => "H2-3.6",
             Self::NoRand => "H2-3.7",
-            Self::LongDivision => "FTEVM-18.4",
+            Self::LongDivision => "FTEVM-18.3",
         }
     }
 }

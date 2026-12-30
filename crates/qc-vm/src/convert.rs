@@ -111,6 +111,11 @@ pub fn float_to_uint(value: f32) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::lossy_float_literal,
+        reason = "test code: the literals are the numbers at the edges, some of which round"
+    )]
+
     use super::{
         VM_FLOAT_TO_INT_INVALID, double_to_float, double_to_int, double_to_long, double_to_ulong,
         float_to_int, float_to_uint, int_to_float,
