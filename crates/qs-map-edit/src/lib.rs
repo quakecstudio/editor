@@ -1156,13 +1156,8 @@ impl<C: HasMap + 'static> Command<C> for MapPlace {
     ) -> Result<Outcome<Placed, C>, MapEditError> {
         let class = context.map_project().entity_class(&params.classname);
         let no_brush = class.as_ref().and_then(ClassInfo::no_brush);
-        let size = class.and_then(|class| {
-            Some(solid::BoxSize::of_class(
-                class.size?,
-                class.shift,
-                class.placement,
-            ))
-        });
+        let size =
+            class.and_then(|class| solid::ClassBox::new(class.size, class.shift, class.placement));
         let mut in_solid = None;
         let (entity, step) = edit_map(context, |document| {
             if let Some(size) = size {

@@ -207,8 +207,7 @@ impl Journey {
         let now = level.world.time();
         if now >= self.next_look_time {
             let scene = level.scene(&self.entities);
-            let is_there =
-                |at| scene.has_someone_near(at, Some(EdictNumber::new(level.id.edict())));
+            let is_there = |at| scene.has_someone_near(at);
             self.planner.avoided.note_someone_left(now, is_there);
             // While there is something new, the player looks again in the next frame.
             if !self.note_new_rests(level, &me.motion) {
@@ -385,7 +384,6 @@ impl Journey {
     /// The command that goes on with the move that the player is making. `None` when there is none,
     /// or when it has just been made or has failed.
     fn continue_travel(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
-        let now = level.world.time();
         let current = self.current.as_mut()?;
         let scene = level.scene(&self.entities);
         if current.travel.is_made(&scene, me) {
@@ -401,7 +399,7 @@ impl Journey {
                     &scene,
                     id,
                     me.position,
-                    now,
+                    &scene,
                 ),
                 None => self.failed_recoveries = self.failed_recoveries.saturating_add(1),
             }
@@ -539,7 +537,7 @@ impl Journey {
             &scene,
             id,
             at,
-            level.world.time(),
+            &level.scene(&self.entities),
         );
         self.note_destination(level, id, &prediction, |_| false);
         Some(id)

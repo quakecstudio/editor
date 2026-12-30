@@ -37,7 +37,8 @@ it too.
 - **The fields (P5-13, UI-24):** the fields are drawn by kind:
   - Spawnflags are checkboxes named as the QuakeC names them. The engine's own come after them on
     every class but `worldspawn` (Not in easy, Not in normal, Not in hard or nightmare, Not in
-    deathmatch, EDICT-8.4).
+    deathmatch, EDICT-8.4). A Hexen II project has Hexen II's, which also leave an entity out
+    for a player's class, in coop or in single player (MAP-8.14).
   - `angle` has Up and Down.
   - A key ending in `color` has a colour picker that keeps the key's scale (0 to 1 or 0 to 255).
   - A float the map gives several values offers those values.
@@ -158,9 +159,10 @@ it too.
     deathmatch starts than its players and bots, 4 when deathmatch is not the game chosen:
     `SelectSpawnPoint` takes them in turn, so players share one and telefrag each other, and
     with none every player spawns at the `info_player_start`;
-  - coop chosen for two or more and no `info_player_coop`: every player falls back to the
-    `info_player_start` and telefrags the one there. Add coop start places one 64 units beside
-    it, facing its way, where a player stands on a floor, out of solid and away from the starts;
+  - coop chosen for more players and bots than there are coop starts, the first `info_player_start`
+    among them: players share a start and telefrag the one there. Add coop start places one 64 units
+    beside a start, facing its way, where a player stands on a floor, out of solid and away from the
+    starts. Each use adds one;
   - a start whose player box (`'-16 -16 -24'` to `'16 16 32'`, 1 unit above its origin) is in a
     solid brush: the world's, `func_group`'s, `func_detail`'s and any other `func_` entity's but
     the illusionary ones, liquids aside. The player is stuck. Move to puts it at the nearest

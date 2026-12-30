@@ -18,7 +18,7 @@ use qs_units::{DBounds, DVec3};
 use qs_wad::Wad;
 use std::fmt::Write as _;
 
-use super::brush::{HullBrushes, Loader, VisibleFaces, is_world_brush_entity};
+use super::brush::{HullBrushes, Loader, VisibleFaces};
 use super::faces::FaceMaker;
 use super::game::Game;
 use super::map::{EntityNum, LoadedMap, Rotation, load};
@@ -302,7 +302,7 @@ impl Compile<'_> {
     fn entity_lump(&self, model_of: &[Option<usize>]) -> Vec<u8> {
         let mut out = Vec::new();
         for (index, source) in self.file.entities.iter().enumerate() {
-            if source.pairs().next().is_none() || is_world_brush_entity(source) {
+            if source.pairs().next().is_none() || source.is_part_of_world() {
                 continue;
             }
             let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = source
@@ -474,8 +474,7 @@ fn compile_in_pool(
     let mut model_of: Vec<Option<usize>> = Vec::with_capacity(map.entities.len());
     let mut count = 0_usize;
     for (index, (entity, source)) in map.entities.iter().zip(&file.entities).enumerate() {
-        let has_model =
-            index == 0 || (!entity.brushes.is_empty() && !is_world_brush_entity(source));
+        let has_model = index == 0 || (!entity.brushes.is_empty() && !source.is_part_of_world());
         model_of.push(has_model.then_some(count));
         if has_model {
             count = count.saturating_add(1);

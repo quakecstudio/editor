@@ -39,7 +39,8 @@ Sources: id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73 `qcc/v
   solid 24 ahead at `origin + 8` and open space at `origin + 8 + self.maxs_z - 8`, then sets
   `self.velocity_z = 225` (`client.qc`). Run in `qs-sim`, a swimmer climbs out over 28 and
   not over 30, in water and in lava alike (`crates/qs-tests/tests/it/water_escape.rs`;
-  `qs_map_gen::CLIMB_OUT`). A pit of liquid whose rim is higher, or a dry pit deeper than a
+  `qs_map_gen::CLIMB_OUT`). In Hexen II the edge may be at most 22 above the surface
+  (H2-30.9, `qs_map_gen::HEXEN2_CLIMB_OUT`). A pit of liquid whose rim is higher, or a dry pit deeper than a
   step with no stairs, is a trap: give it a way out.
 - Lava does `10*self.waterlevel` every 0.2 s, up to 150 a second, and slime
   `4*self.waterlevel` every second (`WaterMove`), so a player who falls into lava dies

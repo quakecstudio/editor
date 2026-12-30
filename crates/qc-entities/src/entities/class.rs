@@ -44,6 +44,12 @@ const SETMODEL: &str = "setmodel";
 /// The field an entity's place is in.
 const ORIGIN: &str = "origin";
 
+/// Hexen II's field for the hull an entity moves with, whatever its box (H2-11.2).
+const HULL: &str = "hull";
+
+/// The value of [`HULL`] that makes the entity a point, `HULL_POINT` in Hexen II's `constant.hc`.
+const HULL_POINT: f32 = 1.0;
+
 /// The builtin that sets a size.
 const SETSIZE: &str = "setsize";
 
@@ -123,7 +129,9 @@ impl Classes<'_> {
                     *entry = constant;
                 }
             }
-            brush |= self.sets_model_from_self(code.statements());
+            // A comment that gives a box says that the class is a point, whatever its code does with
+            // `self.model`: Hexen II's monsters set it again when they turn from stone.
+            brush |= comment.size.is_none() && self.sets_model_from_self(code.statements());
         }
         let mut defaults: HashMap<String, String> = HashMap::new();
         for (field, value) in self.defaults(body) {
@@ -161,6 +169,12 @@ impl Classes<'_> {
             shift: self.shift(body),
             placement: if self.always_calls(body, MAKESTATIC) {
                 Placement::Static
+            } else if spawning.iter().any(|&f| {
+                self.code
+                    .body(f)
+                    .is_some_and(|body| self.takes_point_hull(body))
+            }) {
+                Placement::Point
             } else {
                 Placement::Live
             },
@@ -438,6 +452,16 @@ impl Classes<'_> {
             }
         }
         false
+    }
+
+    /// Whether a body stores [`HULL_POINT`] into `self.hull`.
+    fn takes_point_hull(&self, body: &Body) -> bool {
+        body.statements().iter().any(|statement| {
+            statement.op == Op::StorepF
+                && matches!(statement.b, Some(Name::Made(at))
+                    if self.field_at(body.statements(), at).as_deref() == Some(HULL))
+                && self.value(statement.a, body) == Some(Arg::Float(HULL_POINT))
+        })
     }
 
     /// Each call a body makes to a function by name, with the constants it passes.

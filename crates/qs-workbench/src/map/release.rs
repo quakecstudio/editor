@@ -16,15 +16,28 @@ use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Entity, MapFile};
 use qs_map_edit::MapGame as _;
 use qs_map_edit::{BSP_EXTENSION, EntityIndex, EntityProblem, MapDocument, MapSource, QuickFix};
-use qs_sim::spawn::c_atof;
+use qs_sim::spawn::{
+    EDICT_SPAWNFLAG_NOT_EASY, EDICT_SPAWNFLAG_NOT_HARD, EDICT_SPAWNFLAG_NOT_MEDIUM,
+    H2_SPAWNFLAG_NOT_EASY, H2_SPAWNFLAG_NOT_HARD, H2_SPAWNFLAG_NOT_MEDIUM, c_atof,
+};
 
 use crate::Workbench;
 
 /// The extension of the pointfile qbsp writes beside a map that leaks.
 const POINTFILE_EXTENSION: &str = "pts";
-/// `SPAWNFLAG_NOT_EASY`, `SPAWNFLAG_NOT_MEDIUM` and `SPAWNFLAG_NOT_HARD`, id's `server.h`, in
-/// the order of the skills they leave an entity out of (RELEASE-2.2).
-const NOT_ON_SKILL: [i32; 3] = [256, 512, 1024];
+/// The flags that leave an entity out of easy, medium and hard, in that order, in Quake
+/// (RELEASE-2.2).
+const NOT_ON_SKILL: [i32; 3] = [
+    EDICT_SPAWNFLAG_NOT_EASY,
+    EDICT_SPAWNFLAG_NOT_MEDIUM,
+    EDICT_SPAWNFLAG_NOT_HARD,
+];
+/// The same in Hexen II (RELEASE-2.7).
+const HEXEN2_NOT_ON_SKILL: [i32; 3] = [
+    H2_SPAWNFLAG_NOT_EASY,
+    H2_SPAWNFLAG_NOT_MEDIUM,
+    H2_SPAWNFLAG_NOT_HARD,
+];
 /// The classnames Ironwail's `ED_IsSkillSelector` takes for setting the skill (RELEASE-2.2).
 const SKILL_SETTERS: [&[u8]; 2] = [b"trigger_setskill", b"target_setskill"];
 /// The classname whose `message` sets the skill when it is a `skill` command (RELEASE-2.2).
@@ -35,6 +48,8 @@ const SKILL_COMMAND: &[u8] = b"skill";
 const INTERMISSION: &[u8] = b"info_intermission";
 /// The classname Ironwail counts only among the skills (RELEASE-2.2).
 const CHANGELEVEL: &[u8] = b"trigger_changelevel";
+/// The song a Hexen II level is given (RELEASE-2.6): `demo1`'s, which every edition of the game has.
+const HEXEN2_SONG: &str = "casa1";
 /// The first music track, `track < 2` in `SV_PrintMapChecklist` (RELEASE-2.3).
 const RELEASE_FIRST_TRACK: i32 = 2;
 /// The last track the byte `SV_SendServerinfo` sends holds, `track > 255` (RELEASE-2.3).
@@ -410,6 +425,29 @@ impl Release {
         })
     }
 
+    /// The problem of a Hexen II level whose world names neither a song nor a CD track, the keys its
+    /// engine reads (RELEASE-2.6).
+    fn no_song(world: Option<&Entity>, line: u32) -> Option<EntityProblem> {
+        let is_named = world.into_iter().flat_map(Entity::pairs).any(|pair| {
+            let key = pair.key();
+            (key.eq_ignore_ascii_case(b"MIDI") && !pair.value().is_empty())
+                || (key.eq_ignore_ascii_case(b"CD") && c_atof(pair.value()) != 0.0)
+        });
+        (!is_named).then(|| EntityProblem {
+            entity: Some(WORLD),
+            line,
+            message: "the world has no music: set its `MIDI` to the name of a song in the game's \
+                      `midi` folder, as Hexen II's own levels do, or its `CD` to a track"
+                .to_owned(),
+            fix: Some(QuickFix::SetKey {
+                entity: WORLD,
+                key: "MIDI".to_owned(),
+                value: HEXEN2_SONG.to_owned(),
+            }),
+            point: None,
+        })
+    }
+
     /// The release checklist's issues of `map` (RELEASE-1, RELEASE-2), each with a quick fix
     /// where one puts it right.
     pub(crate) fn problems(&self, map: &MapFile) -> Vec<EntityProblem> {
@@ -430,28 +468,37 @@ impl Release {
                  the level from the player's start. {CHECKLIST} marks it (`info_intermission`)"
             )));
         }
-        if Self::same_on_every_skill(map) {
+        let not_on_skill = match self.played {
+            BspFormat::Quake => NOT_ON_SKILL,
+            BspFormat::Hexen2 => HEXEN2_NOT_ON_SKILL,
+        };
+        if Self::same_on_every_skill(map, not_on_skill) {
+            let [easy, medium, hard] = not_on_skill;
             out.push(Self::whole_map(&format!(
-                "every skill spawns the same entities: no entity has a spawnflag 256, 512 or \
-                 1024 (not on easy, medium or hard) and nothing sets the skill. {CHECKLIST} marks \
+                "every skill spawns the same entities: no entity has a spawnflag {easy}, \
+                 {medium} or {hard} (not on easy, medium or hard) and nothing sets the skill. {CHECKLIST} marks \
                  it (`skill spawnflags/triggers`)"
             )));
         }
-        out.extend(Track::of(world).problem(world_line));
+        out.extend(match self.played {
+            BspFormat::Quake => Track::of(world).problem(world_line),
+            BspFormat::Hexen2 => Self::no_song(world, world_line),
+        });
         out.extend(self.title_problem(world, world_line));
         out
     }
 
     /// Whether every skill spawns as many entities as the others and no entity sets the skill
-    /// (RELEASE-2.2), counted as Ironwail's `ED_LoadFromFile` does.
-    fn same_on_every_skill(map: &MapFile) -> bool {
+    /// (RELEASE-2.2), counted as Ironwail's `ED_LoadFromFile` does. `not_on_skill` has the flags
+    /// that leave an entity out of easy, medium and hard.
+    fn same_on_every_skill(map: &MapFile, not_on_skill: [i32; 3]) -> bool {
         let mut counts = [0_usize; NOT_ON_SKILL.len()];
         for entity in &map.entities {
             let Some(classname) = entity.classname() else {
                 continue;
             };
             let flags = float_to_int(c_atof(entity.value(b"spawnflags").unwrap_or_default()));
-            for (count, not_on) in counts.iter_mut().zip(NOT_ON_SKILL) {
+            for (count, not_on) in counts.iter_mut().zip(not_on_skill) {
                 if flags & not_on == 0 {
                     *count = count.saturating_add(1);
                 }

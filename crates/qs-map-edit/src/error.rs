@@ -7,6 +7,7 @@ use std::error::Error;
 use std::path::PathBuf;
 
 use qs_map::shapes::ShapeError;
+use qs_map_gen::GenError;
 use qs_wad::texture::TextureError;
 use qs_wad::write::WadWriteError;
 
@@ -279,7 +280,7 @@ pub enum MapEditError {
     /// A level could not be generated (`map.generate`).
     Generate {
         /// Why.
-        error: qs_map_gen::GenError,
+        error: GenError,
     },
     /// A generated level did not compile, to be checked (`map.generate`).
     LevelCompile {
@@ -405,6 +406,9 @@ impl fmt::Display for MapEditError {
             Self::NoGame => f.write_str(
                 "no game was found to take textures from: choose the folder of the game's files",
             ),
+            Self::Generate {
+                error: GenError::Kit(error),
+            } => error.fmt(f),
             Self::Generate { error } => write!(f, "no level was made: {error}"),
             Self::LevelCompile { error } => {
                 write!(f, "the level made does not compile, to be checked: {error}")

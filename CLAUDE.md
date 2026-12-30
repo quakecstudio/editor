@@ -134,6 +134,7 @@ cargo xtask hexen2-play <install> [--progs <progs.dat>]  # Hexen II in the previ
 cargo run --release -p xtask -- level-study [--quake <dir>]... [--hexen2 <dir>]... [--packs <id>,...] [--seeds <n>] [--write]  # measure real levels and the generator's into docs/level-study.md (L-241; game data, local)
 cargo xtask smoke [--journey <j>,...] [--game quake|hexen2=<dir>]... [--on-screen] [--live-agent]  # the pre-tag smoke test: generated and real levels played, every id level to its exit, a mod, a map, an ACP agent, every command (docs/releasing.md; game data, local)
 cargo xtask scenario <file> [--repeat n] [-- <engine words>]  # a scenario in qs-sim, n times, each result the same (SCN-2.5)
+cargo xtask bot-match <file> [--repeat n] [-- <engine words>]  # bots in deathmatch until each has moved, one has killed another and one that died has brought itself back; each match the same (L-87)
 cargo xtask offline <id 1.01 codebase> [--game <dir>]  # the app makes no network request with no provider (Linux: unshare, strace; P4-16)
 cargo xtask hexen2 <data dir>             # each Hexen II progs*.dat loads, is refused as Quake's, and lays out its system definitions (L-91)
 cargo xtask sim-diff [--game quakeworld|hexen2] <route> [--map <name>]... [-- <engine words>]  # qs-sim against id's server, qwsv or uHexen2's, frame by frame (DIFF-16, QW-8.5)

@@ -18,7 +18,7 @@ use qs_engine::{
     prepare_run_root,
 };
 use qs_sim::hexen2_strings::HostStrings;
-use qs_sim::scenario::{HostWords, Report, Scenario, ScenarioError, Shot};
+use qs_sim::scenario::{Driver, HostWords, Report, Scenario, ScenarioError, Shot};
 use qs_sim::{LoadOptions, World};
 use qs_vfs::{LoadedFile, StdFs, Vfs};
 use schemars::JsonSchema;
@@ -205,6 +205,23 @@ pub fn play_on_game(
     game: Game,
     opcodes: OpcodeSet,
 ) -> Result<Report, ScenarioRunError> {
+    with_game(words, scenario, game, |world, progs, bots| {
+        scenario.run(world, progs, bots)
+    })
+}
+
+/// What `play` makes of the game [`play_on_game`] plays `scenario` on: its world, loaded and
+/// settled, its progs, and the bots to drive before each frame.
+///
+/// # Errors
+///
+/// As [`play_on_game`].
+pub fn with_game<T>(
+    words: &[String],
+    scenario: &Scenario,
+    game: Game,
+    play: impl FnOnce(&mut World, &Progs<'_>, &mut dyn Driver) -> T,
+) -> Result<T, ScenarioRunError> {
     let game_error = |why: String| ScenarioRunError::Game(why);
     let host_words = GameWords::of(words, game);
     let gamedir = host_words.gamedir;
@@ -279,7 +296,7 @@ pub fn play_on_game(
         bots.enter_level(&bsp)
             .map_err(|e| game_error(e.to_string()))?;
     }
-    Ok(scenario.run(&mut world, &progs, &mut bots))
+    Ok(play(&mut world, &progs, &mut bots))
 }
 
 /// What a scenario's host reads from its engine command line besides the search path's own

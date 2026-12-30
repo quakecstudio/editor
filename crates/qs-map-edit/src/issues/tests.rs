@@ -562,7 +562,7 @@ fn pairs_after_brushes_and_empty_brushes() {
     assert!(start.fix.is_some(), "the empty brush holds no point");
 }
 
-// spec START-4.1, START-4.2: map.place_entity says when the class's box is in a solid brush,
+// spec START-4.1, START-4.6: map.place_entity says when the class's box is in a solid brush,
 // with the nearest place out of it, and says nothing of one placed clear
 #[test]
 fn placing_an_entity_in_solid_says_so() {

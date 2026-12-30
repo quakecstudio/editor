@@ -8,16 +8,21 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use qc_entities::{EntityClass, Fgd, FileUse, Found, Key, KeyType, ModuleCode, Shape};
+use qc_progs::Game;
 use qc_project::ModuleKind;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{HasWorkbench, Workbench, WorkbenchError};
-use qs_map_edit::{ClassInfo, FlagInfo, GameFileKind, KeyChoice, KeyInfo};
+use qs_map_edit::solid::PlayerBox;
+use qs_map_edit::{ClassInfo, FlagInfo, GameFileKind, KeyChoice, KeyInfo, Placement};
 use qs_sim::spawn::{
     EDICT_SPAWNFLAG_NOT_DEATHMATCH, EDICT_SPAWNFLAG_NOT_EASY, EDICT_SPAWNFLAG_NOT_HARD,
-    EDICT_SPAWNFLAG_NOT_MEDIUM,
+    EDICT_SPAWNFLAG_NOT_MEDIUM, H2_SPAWNFLAG_NOT_CLERIC, H2_SPAWNFLAG_NOT_COOP,
+    H2_SPAWNFLAG_NOT_DEATHMATCH, H2_SPAWNFLAG_NOT_EASY, H2_SPAWNFLAG_NOT_HARD,
+    H2_SPAWNFLAG_NOT_MEDIUM, H2_SPAWNFLAG_NOT_NECROMANCER, H2_SPAWNFLAG_NOT_PALADIN,
+    H2_SPAWNFLAG_NOT_SINGLE, H2_SPAWNFLAG_NOT_THEIF,
 };
 use qs_units::{Bounds, Vec3};
 
@@ -44,17 +49,37 @@ pub struct EntitiesFound {
     pub targeting: Vec<String>,
 }
 
-/// Whether `class` stays in the world or is static, as the map editor reads it (START-4.4).
-pub(crate) const fn placement_of(class: &EntityClass) -> qs_map_edit::Placement {
+/// The box of `game`'s player (START-1.3, START-1.4).
+pub(crate) const fn player_box(game: Game) -> PlayerBox {
+    match game {
+        Game::Quake | Game::QuakeWorld => PlayerBox::Quake,
+        Game::Hexen2 => PlayerBox::Hexen2,
+    }
+}
+
+/// The class of the place a teleporter puts a player at, in Quake and in Hexen II (START-4.5).
+const TELEPORT_DESTINATION: &str = "info_teleport_destination";
+
+/// What of `class`'s entity is in the world, as the map editor reads it (START-4.4, START-4.5), in a
+/// game whose player's box is `player`.
+pub(crate) fn placement_of(class: &EntityClass, player: PlayerBox) -> Placement {
+    if class.name == TELEPORT_DESTINATION {
+        return Placement::Arrival(player);
+    }
     match class.placement {
-        qc_entities::Placement::Live => qs_map_edit::Placement::Live,
-        qc_entities::Placement::Static => qs_map_edit::Placement::Static,
+        qc_entities::Placement::Live => Placement::Live,
+        qc_entities::Placement::Static => Placement::Static,
+        qc_entities::Placement::Point => Placement::Point,
     }
 }
 
 /// `class` as the map editor and `project.entities` give it, `files` the kind of file each key
-/// that names one names (MAP-8.11).
-pub(crate) fn class_info(class: &EntityClass, files: &BTreeMap<String, GameFileKind>) -> ClassInfo {
+/// that names one names (MAP-8.11), in `game`.
+pub(crate) fn class_info(
+    class: &EntityClass,
+    files: &BTreeMap<String, GameFileKind>,
+    game: Game,
+) -> ClassInfo {
     ClassInfo {
         name: class.name.clone(),
         found: match class.found {
@@ -73,7 +98,7 @@ pub(crate) fn class_info(class: &EntityClass, files: &BTreeMap<String, GameFileK
             .map(|[min, max]| Bounds::new(Vec3::from(min), Vec3::from(max))),
         model: class.model.clone(),
         shift: class.shift.map(Vec3::from),
-        placement: placement_of(class),
+        placement: placement_of(class, player_box(game)),
         doc: class.doc.clone(),
         keys: class
             .keys
@@ -102,27 +127,45 @@ pub(crate) fn class_info(class: &EntityClass, files: &BTreeMap<String, GameFileK
                 file: files.get(&key.name).copied(),
             })
             .collect(),
-        spawnflags: spawnflags(class),
+        spawnflags: spawnflags(class, game),
     }
 }
 
-/// The flags the engine itself tests on every entity (EDICT-8.4), each named as the modder
+/// The flags Quake's engine itself tests on every entity (EDICT-8.4), each named as the modder
 /// reads it: freed on a skill, or in deathmatch. `SPAWNFLAG_NOT_HARD` frees it on skill "2 or
 /// more", so on nightmare too.
-const ENGINE_FLAGS: [(i32, &str); 4] = [
+const ENGINE_FLAGS: &[(i32, &str)] = &[
     (EDICT_SPAWNFLAG_NOT_EASY, "Not in easy"),
     (EDICT_SPAWNFLAG_NOT_MEDIUM, "Not in normal"),
     (EDICT_SPAWNFLAG_NOT_HARD, "Not in hard or nightmare"),
     (EDICT_SPAWNFLAG_NOT_DEATHMATCH, "Not in deathmatch"),
 ];
 
+/// Hexen II's (H2-13.8): in single player it frees an entity for a class too, each named as the
+/// game's menu names it.
+const HEXEN2_ENGINE_FLAGS: &[(i32, &str)] = &[
+    (H2_SPAWNFLAG_NOT_PALADIN, "Not for the Paladin"),
+    (H2_SPAWNFLAG_NOT_CLERIC, "Not for the Crusader"),
+    (
+        H2_SPAWNFLAG_NOT_NECROMANCER,
+        "Not for the Necromancer or the Demoness",
+    ),
+    (H2_SPAWNFLAG_NOT_THEIF, "Not for the Assassin"),
+    (H2_SPAWNFLAG_NOT_EASY, "Not in easy"),
+    (H2_SPAWNFLAG_NOT_MEDIUM, "Not in medium"),
+    (H2_SPAWNFLAG_NOT_HARD, "Not in hard or nightmare"),
+    (H2_SPAWNFLAG_NOT_DEATHMATCH, "Not in deathmatch"),
+    (H2_SPAWNFLAG_NOT_COOP, "Not in coop"),
+    (H2_SPAWNFLAG_NOT_SINGLE, "Not in single player"),
+];
+
 /// The world's class, which is the level itself: no skill or game mode leaves it out.
 const WORLDSPAWN: &str = "worldspawn";
 
-/// `class`'s spawnflags by value, then the engine's (EDICT-8.4) where the class uses none of
+/// `class`'s spawnflags by value, then those of `game`'s engine (EDICT-8.4, H2-13.8) where the class uses none of
 /// their bits, so a monster is kept off a skill by a tick rather than a number typed; the
 /// world's class has its own alone.
-fn spawnflags(class: &EntityClass) -> Vec<FlagInfo> {
+fn spawnflags(class: &EntityClass, game: Game) -> Vec<FlagInfo> {
     let mut flags: Vec<FlagInfo> = class
         .spawnflags
         .iter()
@@ -134,7 +177,11 @@ fn spawnflags(class: &EntityClass) -> Vec<FlagInfo> {
     if class.name == WORLDSPAWN {
         return flags;
     }
-    for (value, name) in ENGINE_FLAGS {
+    let engine_flags = match game {
+        Game::Quake | Game::QuakeWorld => ENGINE_FLAGS,
+        Game::Hexen2 => HEXEN2_ENGINE_FLAGS,
+    };
+    for &(value, name) in engine_flags {
         let value = value.unsigned_abs();
         if !flags.iter().any(|flag| flag.value == value) {
             flags.push(FlagInfo {
@@ -233,6 +280,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectEntities {
         context: &mut C,
         params: EntitiesParams,
     ) -> Result<Outcome<EntitiesFound, C>, WorkbenchError> {
+        let game = context.workbench().project_game();
         let ServerEntities {
             classes,
             files,
@@ -249,7 +297,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectEntities {
         Ok(Outcome::outside_history(EntitiesFound {
             classes: classes
                 .iter()
-                .map(|class| class_info(class, &files))
+                .map(|class| class_info(class, &files, game))
                 .collect(),
             fgd: params.fgd,
             targeting,

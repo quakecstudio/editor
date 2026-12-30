@@ -32,6 +32,8 @@ const STAY_AFLOAT: f32 = 1.0;
 /// How near a foe is, across, that a bot with a blade in hand runs straight at it, twice the
 /// blade's reach of 64 (BOT-6.4).
 const CHARGE_RANGE: f32 = 128.0;
+/// How long, in seconds, a bot that plays stays dead at the least (BOT-3.6).
+const RESPAWN_WAIT: f64 = 1.0;
 
 /// One bot, or the player that an agent moves (BOT-3 to BOT-8).
 #[derive(Clone, Debug)]
@@ -60,6 +62,8 @@ pub struct Mind {
     is_stuck: bool,
     /// Whether it pressed fire last frame while dead (BOT-3.3).
     pressed_fire: bool,
+    /// When a bot that plays may first press fire since it died (BOT-3.6). `None` while it is alive.
+    respawns_at: Option<f64>,
 }
 
 impl Mind {
@@ -82,6 +86,7 @@ impl Mind {
             hunt: Hunt::default(),
             is_stuck: false,
             pressed_fire: false,
+            respawns_at: None,
         }
     }
 
@@ -144,6 +149,7 @@ impl Mind {
         self.hunt = Hunt::default();
         self.fight.forget_stays();
         self.clear_goal();
+        self.respawns_at = None;
     }
 
     /// The game has loaded the same level again, as id's does in single player when the player dies.
@@ -152,6 +158,7 @@ impl Mind {
         self.hunt.restart_level();
         self.fight.forget_stays();
         self.note_death();
+        self.respawns_at = None;
         if let Some(navigator) = &mut self.navigator {
             navigator.note_restart();
         }
@@ -168,9 +175,9 @@ impl Mind {
         if view.me.deadflag != 0.0 {
             return self.respawn(view);
         }
+        self.note_alive();
         let known = level.and_then(|level| Some((level, self.take_navigator(level)?)));
         let Some((level, mut navigator)) = known else {
-            self.pressed_fire = false;
             let still = view.stand_still();
             return self.fight.fight(view, weapons, &mut self.rng, still, None);
         };
@@ -243,7 +250,7 @@ impl Mind {
             navigator.note_death();
             return self.respawn(view);
         }
-        self.pressed_fire = false;
+        self.note_alive();
         let step = view.next_step(weapons, navigator, to, level);
         let has_no_way_on = self.purpose != Purpose::Play
             && to == self.purpose.default_destination()
@@ -375,14 +382,28 @@ impl Mind {
         has_killed
     }
 
-    /// A dead bot's move (BOT-3.3): fire released, then pressed, in turn.
+    /// A dead bot's move: fire released, then pressed, in turn (BOT-3.3). A bot that plays keeps it
+    /// released at first (BOT-3.6).
     fn respawn(&mut self, view: &View<'_>) -> UserCmd {
-        self.pressed_fire = !self.pressed_fire;
+        let is_waiting = self.purpose == Purpose::Play && {
+            let rng = &mut self.rng;
+            let respawns_at = *self
+                .respawns_at
+                .get_or_insert_with(|| view.time + RESPAWN_WAIT + f64::from(rng.unit()));
+            view.time < respawns_at
+        };
+        self.pressed_fire = !is_waiting && !self.pressed_fire;
         self.note_death();
         UserCmd {
             buttons: if self.pressed_fire { ATTACK } else { 0 },
             ..view.stand_still()
         }
+    }
+
+    /// The bot is alive, and presses fire only to shoot.
+    const fn note_alive(&mut self) {
+        self.pressed_fire = false;
+        self.respawns_at = None;
     }
 
     /// The bot is dead, and begins again somewhere else.

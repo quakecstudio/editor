@@ -6,7 +6,9 @@
 )]
 
 use super::{EntitySchema, FieldValue, MapDiagnosticKind, distance};
+use qc_progs::Game;
 use qc_sema::{Db, FileId, ModuleInput};
+use qs_map::MapFile;
 
 /// A module as id's `defs.qc` declares its fields, with spawn functions that read them.
 const SOURCE: &str = "entity self; entity world; float time;\n\
@@ -91,6 +93,47 @@ fn an_unknown_class_is_reported_with_the_closest_function() {
             ),
         ]
     );
+}
+
+// spec MAP-8.12: a class whose brushes the compiler puts in the world is not reported, in any case,
+// though no function has its name; another unknown brush class still is
+#[test]
+fn a_class_the_compiler_puts_in_the_world_is_not_reported() {
+    for classname in ["func_group", "func_detail", "FUNC_Detail_Wall"] {
+        let map = format!("{WORLD}{{\n\"classname\" \"{classname}\"\n}}\n");
+        assert_eq!(check(&map), [], "{classname}");
+    }
+    let map = format!("{WORLD}{{\n\"classname\" \"func_groups\"\n}}\n");
+    assert_eq!(check(&map).len(), 1);
+}
+
+// spec MAP-8.13: Hexen II's engine reads a level's song and CD track itself, in any case, so neither is
+// reported for a map that it plays; Quake's ignores both
+#[test]
+fn the_keys_an_engine_reads_itself_are_not_reported() {
+    let map = "{\n\"classname\" \"worldspawn\"\n\"MIDI\" \"casa1\"\n\"cd\" \"2\"\n}\n";
+    let file = MapFile::parse(map.as_bytes()).unwrap();
+    let found = |game| schema().played_by(game).check(&file).len();
+    assert_eq!(found(Game::Hexen2), 0);
+    assert_eq!(found(Game::Quake), 2);
+}
+
+// spec MAP-8.15: the world's `netname` is a Hexen II level's title, not the name of an entity to fire,
+// though the code finds entities by the `netname` of others; another entity's still is one
+#[test]
+fn a_hexen2_levels_title_names_no_target() {
+    let missing = |game, map: &str| {
+        let file = MapFile::parse(map.as_bytes()).unwrap();
+        let found = schema().played_by(game).check(&file).into_iter();
+        found
+            .filter(|found| matches!(found.kind, MapDiagnosticKind::NoTarget { .. }))
+            .count()
+    };
+    let world = "{\n\"classname\" \"worldspawn\"\n\"netname\" \"The Crypt\"\n}\n";
+    assert_eq!(missing(Game::Hexen2, world), 0);
+    assert_eq!(missing(Game::Quake, world), 1);
+    let train = "{\n\"classname\" \"func_train\"\n\"netname\" \"stop\"\n}\n";
+    assert_eq!(missing(Game::Hexen2, &[world, train].concat()), 1);
 }
 
 // spec MAP-8.2: a misspelled key is reported with the closest field, one the class reads

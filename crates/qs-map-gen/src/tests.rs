@@ -612,15 +612,14 @@ fn a_towers_head_is_over_its_upper_doorway() {
     assert_eq!(rises, [layout::STOREY, layout::STOREY + layout::STOREY]);
 }
 
-// No spec statement: L-244, a stair tower's sill under its upper doorway is walked over, so
-// every face of the tower that looks up below its top is floor, none of it wall
-#[test]
-fn a_towers_sill_is_floor_on_top() {
-    let plan = layout::RoomPlan {
+/// A stair tower `half` in each half-width, its lower doorway south and its upper one a storey up
+/// in the north.
+fn tower_plan(half: f64) -> layout::RoomPlan {
+    layout::RoomPlan {
         middle: [0.0, 0.0],
         shape: RoomShape::Tower,
         floor: 0.0,
-        half: [192.0, 192.0],
+        half: [half, half],
         height: layout::STOREY + 192.0,
         turned: Side::North,
         depth: 0,
@@ -629,8 +628,11 @@ fn a_towers_sill_is_floor_on_top() {
             foot: Side::South,
             rise: layout::STOREY,
         }),
-    };
-    let wall = theme::surface("wall");
+    }
+}
+
+/// What the stair tower of `plan` is built of, standing in rock painted `wall`.
+fn built_tower(plan: &layout::RoomPlan, wall: &qs_map::Surface) -> rooms::Built {
     let paints = theme::Paints::named(
         wall.clone(),
         theme::surface("floor"),
@@ -642,15 +644,63 @@ fn a_towers_sill_is_floor_on_top() {
     );
     let mut mass = mass::Mass::of_blocks(
         &[DBounds::new(
-            DVec3::new(-384.0, -384.0, -64.0),
-            DVec3::new(384.0, 384.0, 640.0),
+            DVec3::new(-1152.0, -1152.0, -64.0),
+            DVec3::new(1152.0, 1152.0, 640.0),
         )],
-        &wall,
+        wall,
     )
     .unwrap();
-    let built = rooms::Room::new(&plan, rooms::Part::Way)
+    rooms::Room::new(plan, rooms::Part::Way)
         .build(&mut mass, &paints)
-        .unwrap();
+        .unwrap()
+}
+
+/// Whether `at` is inside `brush`.
+fn holds(brush: &qs_map::Brush, at: DVec3) -> bool {
+    brush.faces.iter().all(|face| {
+        let plane = face.plane().unwrap();
+        plane.normal.dot(at) < plane.dist
+    })
+}
+
+// No spec statement: L-286, a player on the landing or in a doorway of a stair tower cannot fall
+// behind its ring wall: along the box's wall there is floor under all of the upper doorway, and past
+// both doorways the corners are closed off, however wide the tower
+#[test]
+fn a_towers_ring_has_no_way_behind_it() {
+    let wall = theme::surface("wall");
+    for half in [192.0, 256.0, 320.0, 512.0, 1024.0] {
+        let plan = tower_plan(half);
+        let built = built_tower(&plan, &wall);
+        let is_solid = |at| built.solids.iter().any(|brush| holds(brush, at));
+        let mut across = 6.0 - half;
+        while across < half {
+            let floor = DVec3::new(across, half - 4.0, layout::STOREY - 4.0);
+            assert!(
+                is_solid(floor),
+                "a tower {half} wide has no floor at {floor:?}"
+            );
+            if across.abs() > half / 2.0 {
+                for at in [
+                    [across, 4.0 - half, 32.0],
+                    [across, half - 4.0, layout::STOREY + 32.0],
+                ] {
+                    let at = DVec3::from_array(at);
+                    assert!(is_solid(at), "a tower {half} wide is open at {at:?}");
+                }
+            }
+            across += 16.0;
+        }
+    }
+}
+
+// No spec statement: L-244, a stair tower's sill under its upper doorway is walked over, so
+// every face of the tower that looks up below its top is floor, none of it wall
+#[test]
+fn a_towers_sill_is_floor_on_top() {
+    let wall = theme::surface("wall");
+    let plan = tower_plan(192.0);
+    let built = built_tower(&plan, &wall);
     let mut tops = 0;
     for brush in &built.solids {
         for face in &brush.faces {
@@ -1779,6 +1829,21 @@ fn hexen2_monsters_get_harder_by_their_health() {
     );
 }
 
+// spec H2-30.8: a Hexen II level names one of the three songs that every edition has, and no CD track of
+// Quake's
+#[test]
+fn a_hexen2_level_has_a_song() {
+    let mut songs = std::collections::BTreeSet::new();
+    for level in hexen2_levels() {
+        let world = level.map.entities.first().unwrap();
+        assert_eq!(world.value(b"sounds"), None);
+        songs.insert(world.value(b"MIDI").unwrap().to_vec());
+    }
+    let known = [&b"casa1"[..], b"casa2", b"egyp3"].map(<[u8]>::to_vec);
+    assert!(songs.len() > 1, "{songs:?}");
+    assert!(songs.iter().all(|song| known.contains(song)), "{songs:?}");
+}
+
 // spec H2-30.3: a Hexen II level is filled with Hexen II's monsters, weapons and supplies, and
 // none of Quake's
 #[test]
@@ -2121,4 +2186,45 @@ fn size_names() {
         [Size::Small, Size::Medium, Size::Large].map(Size::name),
         ["small", "medium", "large"]
     );
+}
+
+// spec H2-30.7: a lake built by theme holds water whatever the theme's pits do, Quake's or Hexen II's,
+// and a game with no water gives it none
+#[test]
+fn a_lake_by_theme_holds_the_games_water() {
+    let hexen = |waters: &[&str]| -> Vec<String> {
+        [
+            &["rtex184", "rtex390", "sky001", "*lava000", "*skulls"],
+            waters,
+        ]
+        .concat()
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+    };
+    let lake = |names: &[String], seed| {
+        crate::Textures::themed(names, seed, Some(crate::RoomShape::Lake))
+            .unwrap()
+            .liquid
+    };
+    for seed in 0..12 {
+        assert_eq!(lake(&id_names(), seed).as_deref(), Some("*water1"));
+        assert_eq!(
+            lake(&hexen(&["*rtex078"]), seed).as_deref(),
+            Some("*rtex078")
+        );
+        assert_eq!(
+            lake(&hexen(&["*lowlight"]), seed).as_deref(),
+            Some("*lowlight")
+        );
+        assert_eq!(lake(&hexen(&[]), seed), None);
+    }
+    let pits: std::collections::BTreeSet<Option<String>> = (0..12)
+        .map(|seed| {
+            crate::Textures::themed(&hexen(&["*rtex078"]), seed, None)
+                .unwrap()
+                .liquid
+        })
+        .collect();
+    assert_eq!(pits.len(), 2, "a pit's liquid is drawn: {pits:?}");
 }

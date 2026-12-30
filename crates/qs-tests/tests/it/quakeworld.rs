@@ -32,7 +32,7 @@ fn defs_progs(definitions: Definitions) -> Vec<u8> {
 
 /// The progs our compiler writes for system definitions `definitions` and `source`, each entry
 /// point `source` does not define an empty function.
-fn progs_with(definitions: Definitions, source: &str) -> Vec<u8> {
+pub(crate) fn progs_with(definitions: Definitions, source: &str) -> Vec<u8> {
     let defs = SystemDefs::of(definitions);
     let mut bodies = String::new();
     for var in defs.globals() {

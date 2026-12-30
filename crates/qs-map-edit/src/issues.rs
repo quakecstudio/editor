@@ -76,6 +76,10 @@ pub enum QuickFix {
         origin: DVec3,
         /// Its `angle`, the way it faces, in degrees.
         angle: f64,
+        /// Its `targetname`, the entrance of a Hexen II level that it is at; none for the one a
+        /// game begins at, and in Quake.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entrance: Option<String>,
     },
     /// Move an entity to `origin`, such as a player start that is inside a wall.
     MoveTo {
@@ -393,13 +397,19 @@ impl MapDocument {
                     self.file.entities.len().saturating_sub(1),
                 )))
             }
-            QuickFix::AddCoopStart { origin, angle } => {
+            QuickFix::AddCoopStart {
+                origin,
+                angle,
+                entrance,
+            } => {
                 let mut entity = Entity::new();
-                for (key, value) in [
+                let named = entrance.as_ref().map(|name| ("targetname", name.clone()));
+                let keys = [
                     ("classname", COOP_START.to_owned()),
                     ("origin", origin_text(*origin)),
                     ("angle", format!("{angle}")),
-                ] {
+                ];
+                for (key, value) in keys.into_iter().chain(named) {
                     entity
                         .set(key.as_bytes(), value.as_bytes())
                         .map_err(|error| self.map_error(error))?;
