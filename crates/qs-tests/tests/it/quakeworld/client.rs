@@ -644,6 +644,7 @@ fn a_bot_leaps_over_a_pit() {
         entities: &things,
         world: &world,
         progs: &progs,
+        id: bot,
     };
     let mut leaps = over(&areas.reachabilities(&world.motion()), TravelType::Leap);
     leaps.retain(|leap| leap.end.z() > 0.0);

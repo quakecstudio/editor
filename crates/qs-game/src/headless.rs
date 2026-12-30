@@ -44,7 +44,11 @@ pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 impl Args {
     /// Runs the game of `loaded` until the bridge's client stops the host or goes away.
-    pub(crate) fn run_headless(&self, level: PlayedLevel, mut bridge: Bridge) -> Result<(), Error> {
+    pub(crate) fn run_headless(
+        &self,
+        level: Box<PlayedLevel>,
+        mut bridge: Bridge,
+    ) -> Result<(), Error> {
         let mut offscreen = match Offscreen::new(DEPTH) {
             Ok(offscreen) => Some(Drawer::new(offscreen)),
             Err(error) => {
@@ -116,7 +120,7 @@ impl Args {
             match self.act(&mut world.level.game, action, demos) {
                 Outcome::Load(loaded) => {
                     let link = loaded.client_link;
-                    let next = Headless::new(*loaded, offscreen.as_ref());
+                    let next = Headless::new(loaded, offscreen.as_ref());
                     let old = core::mem::replace(world, next);
                     world.level.game.carry_from(old.level.game);
                     world.seat_players(old.seats, link);
@@ -192,7 +196,11 @@ impl PlayedLevel {
     /// Why the GPU device or a frame failed, or that the map asked the host to change level, start
     /// a game or quit in its first second, which would leave the frames measured on a server the
     /// host would not have kept.
-    pub(crate) fn timerefresh(self, load: std::time::Duration, eye: Vec3) -> Result<String, Error> {
+    pub(crate) fn timerefresh(
+        self: Box<Self>,
+        load: std::time::Duration,
+        eye: Vec3,
+    ) -> Result<String, Error> {
         let offscreen = Offscreen::new(DEPTH).map_err(|error| Error::Draw(error.to_string()))?;
         let mut drawer = Drawer::new(offscreen);
         let mut world = Headless::new(self, Some(&drawer));
@@ -255,7 +263,7 @@ pub(crate) struct Headless {
     /// The level being played. With no window there is no key and no mouse, so `+forward`,
     /// `+attack` and `impulse` typed at the console, or sent over the bridge, are all that moves
     /// the player.
-    pub(crate) level: PlayedLevel,
+    pub(crate) level: Box<PlayedLevel>,
     /// The local players after the first (L-86), whose clients read their slots' messages
     /// each frame, with no window to draw them in.
     seats: Vec<Seat>,
@@ -316,7 +324,7 @@ impl Headless {
     }
 
     /// The game of `loaded`, its map's renderer given to `drawer`'s device when there is one.
-    pub(crate) fn new(mut level: PlayedLevel, drawer: Option<&Drawer>) -> Self {
+    pub(crate) fn new(mut level: Box<PlayedLevel>, drawer: Option<&Drawer>) -> Self {
         level.game.set_screen(match drawer {
             Some(_) => Screen::Offscreen,
             None => Screen::Headless,

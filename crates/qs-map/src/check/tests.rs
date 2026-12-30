@@ -210,6 +210,27 @@ fn faces() {
     );
 }
 
+// spec MAP-7.5: fractions in several faces of a brush are one diagnostic, at the first of them; the
+// next brush has its own, and the faces' other faults are still found
+#[test]
+fn fractions_are_reported_once_a_brush() {
+    let brush = |shift: &str| {
+        format!(
+            "{{\n{FACE} w 0 0 0 1 1\n( 0 0 1 ) ( 0 1 1 ) ( 1 0 1 ) w {shift} 0 0 1 1\n\
+             ( 0 0 2 ) ( 0 0 2 ) ( 1 0 2 ) w {shift} 0 0 1 1\n}}\n"
+        )
+    };
+    assert_eq!(
+        check(&format!("{}{}}}\n", brush("0.5"), brush("0.25"))),
+        [
+            (6, DiagnosticKind::QbspNumber),
+            (7, DiagnosticKind::NoNormal),
+            (11, DiagnosticKind::QbspNumber),
+            (12, DiagnosticKind::NoNormal),
+        ]
+    );
+}
+
 // spec MAP-4.7: more than 4096 texture names.
 #[test]
 fn texture_count() {

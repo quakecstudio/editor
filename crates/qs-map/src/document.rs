@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997       Greg Lewis
+// Copyright (C) 1999-2005  Id Software, Inc.
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: qbsp/map.cc, IsWorldBrushEntity, IsNonRemoveWorldBrushEntity
 
 //! The lossless `.map` document: every byte of the file is kept, so a file read and written
 //! unchanged comes back byte for byte, and an edit changes only the text it touches.
@@ -20,6 +26,18 @@ use crate::cnum::{c_atof, c_atoi, c_strtod, scan_vector};
 use crate::geometry::{Plane, TexVecs, plane, solid_polygons, texvecs, valve_texvecs};
 use crate::lexer::{Gap, LexError, Lexer, Token, TokenLimit, is_map_space};
 use crate::qbsp::MAP_WAD_KEYS;
+
+/// The classes whose brushes the world takes and that the BSP has no entity of, in any case:
+/// ericw-tools' `IsWorldBrushEntity` and `IsNonRemoveWorldBrushEntity` (QBSP-15.24).
+const WORLD_BRUSH_CLASSES: [&[u8]; 7] = [
+    b"func_detail",
+    b"func_group",
+    b"func_detail_illusionary",
+    b"func_detail_wall",
+    b"func_detail_fence",
+    b"func_illusionary_visblocker",
+    b"func_areaportal",
+];
 
 /// Why a map cannot be read, or an edit cannot be written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -568,6 +586,17 @@ impl Entity {
     #[must_use]
     pub fn has_brushes(&self) -> bool {
         self.brushes().next().is_some()
+    }
+
+    /// Whether the compiler puts the entity's brushes in the world and leaves the entity out of the
+    /// BSP, as ericw-tools does with the map editors' groups and details (QBSP-15.24).
+    #[must_use]
+    pub fn is_part_of_world(&self) -> bool {
+        self.classname().is_some_and(|classname| {
+            WORLD_BRUSH_CLASSES
+                .iter()
+                .any(|known| classname.eq_ignore_ascii_case(known))
+        })
     }
 
     /// The BSP submodel its `model` names, `N` of `*N`: the engine names a map's submodels `*1`,

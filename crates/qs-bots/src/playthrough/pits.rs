@@ -330,6 +330,7 @@ impl<'a> Pits<'a> {
             entities: &entities,
             world,
             progs: setup.progs,
+            id: setup.id,
         };
         let leads_in = |mv: &&Reachability| {
             self.is_reachable(mv.from)

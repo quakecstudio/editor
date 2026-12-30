@@ -206,6 +206,38 @@ fn setmodel_and_setsize_give_the_model_and_size() {
     assert_eq!(wall.size, None);
 }
 
+// spec START-4.7: a class whose comment gives a box is a point though a function it calls passes
+// self.model to setmodel, as Hexen II's monsters do; one with `?` for a box is a brush class
+#[test]
+fn a_class_with_a_box_is_a_point_whatever_sets_its_model() {
+    let code = "void() start = { setmodel(self, self.model); };\n";
+    let found = classes_of(&format!(
+        "{code}/*QUAKED monster_archer (1 0.3 0) (-16 -16 0) (16 16 50)\n*/\n\
+         void() monster_archer = {{ start(); }};\n\
+         /*QUAKED func_wall2 (1 0.3 0) ?\n*/\n\
+         void() func_wall2 = {{ start(); }};\n"
+    ));
+    let archer = class(&found, "monster_archer");
+    assert_eq!(archer.shape, Shape::Point);
+    assert_eq!(archer.size, Some([[-16.0, -16.0, 0.0], [16.0, 16.0, 50.0]]));
+    assert_eq!(class(&found, "func_wall2").shape, Shape::Brush);
+}
+
+// spec START-4.8: a class that gives itself Hexen II's point hull while it spawns is a point in the
+// world; one that does so only later, or takes another hull, is live
+#[test]
+fn a_class_with_the_point_hull_is_a_point_in_the_world() {
+    let found = classes_of(
+        ".float hull;\nfloat HULL_POINT = 1;\n\
+         void() spawn_health = { self.hull = HULL_POINT; };\n\
+         void() item_health = { self.wait = 1; spawn_health(); };\n\
+         void() dies = { self.hull = 1; };\n\
+         void() monster_imp = { self.hull = 3; self.think = dies; };\n",
+    );
+    assert_eq!(class(&found, "item_health").placement, Placement::Point);
+    assert_eq!(class(&found, "monster_imp").placement, Placement::Live);
+}
+
 // No spec statement: L-163: the constant vector a class's spawn function adds to, or takes
 // from, self.origin is how far it moves itself, as id's info_teleport_destination is raised
 // 27 units; a class that does not move its origin, or moves it by no constant, has none

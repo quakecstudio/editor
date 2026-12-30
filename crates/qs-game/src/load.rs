@@ -177,7 +177,10 @@ impl Args {
     /// Loads the level `request` asks for, ready to play its first frame. In order: read the
     /// files, start the server, connect the player's client, open the sound, read the pictures,
     /// and build what is drawn.
-    pub(crate) fn load_map(&self, mut request: LevelRequest<'_>) -> Result<PlayedLevel, Error> {
+    pub(crate) fn load_map(
+        &self,
+        mut request: LevelRequest<'_>,
+    ) -> Result<Box<PlayedLevel>, Error> {
         let map = request.map;
         let recorder = request.recorder.take();
         let look = self.drawn_look();
@@ -230,7 +233,7 @@ impl Args {
             game.console_print(line);
         }
 
-        Ok(PlayedLevel {
+        Ok(Box::new(PlayedLevel {
             map: map.to_owned(),
             camera: self.first_camera(&mesh, game.world().map_text()),
             bsp: MapBsp::read(bsp_bytes.clone(), vis.file, format)
@@ -248,7 +251,7 @@ impl Args {
             input: Input::new(),
             surfaces: SurfaceSettings::new(look),
             remote_shot: RemoteShot::Idle,
-        })
+        }))
     }
 
     /// The level the host opens on (H2-27.15): the map named, else Hexen II's menu over
@@ -269,7 +272,7 @@ impl Args {
     /// The map the host starts on, loaded as [`Args::load_map`] loads it with `startup`,
     /// and paused when [`Args::starts_paused`]. A map loaded later, by a level change or a
     /// `map` command, is paused when the game was (`Game::carry_from`).
-    pub(crate) fn first_map(&self, startup: Startup) -> Result<PlayedLevel, Error> {
+    pub(crate) fn first_map(&self, startup: Startup) -> Result<Box<PlayedLevel>, Error> {
         let (map, opening) = self.first_level();
         let mut demos = Demos::new();
         let mut loaded = self.load_map(LevelRequest {
@@ -389,7 +392,7 @@ impl Args {
             ..LevelRequest::new(&next.map, LevelHost::Kept(Box::new(next.host)))
         };
         match self.load_map(request) {
-            Ok(loaded) => Outcome::Load(Box::new(loaded)),
+            Ok(loaded) => Outcome::Load(loaded),
             Err(error) => {
                 game.console_line(&format!("Couldn't spawn server maps/{}.bsp\n", next.map));
                 game.console_line(&format!("{error}\n"));

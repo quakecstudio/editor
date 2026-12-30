@@ -487,6 +487,68 @@ fn map_issues_fixes_the_track_and_the_title() {
     assert_eq!(world.value(b"sounds"), Some(&b"2"[..]));
 }
 
+// spec RELEASE-2.7: under Hexen II an entity left out of a skill by Hexen II's flags tells the skills
+// apart; Quake's flags are its classes', and tell nothing
+#[test]
+fn a_hexen2_level_is_counted_with_hexen2s_skill_flags() {
+    let release = Release {
+        shipped: None,
+        pointfile: Pointfile::Absent,
+        name: "h2test".to_owned(),
+        played: BspFormat::Hexen2,
+    };
+    let problems = |flags: &'static str| {
+        let mut level = Level::default();
+        level.entities[2] = vec![("classname", "monster_archer"), ("spawnflags", flags)];
+        let map = MapFile::parse(level.text().as_bytes()).unwrap();
+        let problems = release.problems(&map).into_iter();
+        problems.map(|problem| problem.message).collect::<Vec<_>>()
+    };
+    for flags in ["4096", "8192", "16384", "12288"] {
+        assert!(!has(&problems(flags), SKILLS), "{flags}");
+    }
+    for flags in ["0", "256", "512", "1024", "28672"] {
+        assert!(has(&problems(flags), SKILLS), "{flags}");
+    }
+    assert!(has(&problems("0"), "4096, 8192 or 16384"));
+}
+
+// spec RELEASE-2.6: under Hexen II a world that names a song by `MIDI`, or a track by `CD`, in any case,
+// has music; `sounds` gives it none, and the fix names a song
+#[test]
+fn a_hexen2_level_has_the_music_its_engine_reads() {
+    let music = |world: &[(&'static str, &'static str)]| {
+        let release = Release {
+            shipped: None,
+            pointfile: Pointfile::Absent,
+            name: "h2test".to_owned(),
+            played: BspFormat::Hexen2,
+        };
+        let mut level = Level::default();
+        level.world.retain(|(key, _)| *key != "sounds");
+        level.world.extend_from_slice(world);
+        let map = MapFile::parse(level.text().as_bytes()).unwrap();
+        (release.problems(&map).into_iter())
+            .filter(|problem| problem.message.contains("music"))
+            .collect::<Vec<_>>()
+    };
+    for world in [("MIDI", "casa1"), ("midi", "egyp3"), ("CD", "2")] {
+        assert!(music(&[world]).is_empty(), "{world:?}");
+    }
+    for world in [&[][..], &[("sounds", "4")], &[("CD", "0")], &[("MIDI", "")]] {
+        let found = music(world);
+        assert_eq!(found.len(), 1, "{world:?}: {found:?}");
+        assert_eq!(
+            found[0].fix,
+            Some(QuickFix::SetKey {
+                entity: EntityIndex::new(0),
+                key: "MIDI".to_owned(),
+                value: "casa1".to_owned(),
+            })
+        );
+    }
+}
+
 // spec RELEASE-2.5: under Hexen II a world with a `netname`, or a `message` that is a line of
 // strings.txt by number, has a title; one with neither is an issue whose fix sets `netname`
 #[test]

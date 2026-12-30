@@ -61,23 +61,26 @@ const DAIS_HALVES: [f64; 2] = [72.0, 48.0];
 const DAIS_CUTS: [f64; 2] = [24.0, 16.0];
 const DAIS_STEP: f64 = 16.0;
 
+/// How high above a liquid a rim may be for a swimmer of either game to climb out over it.
+const CLIMB_OUT: f64 = crate::CLIMB_OUT.min(crate::HEXEN2_CLIMB_OUT);
+
 /// How wide the walk around a pit is, and how deep the pit and its liquid are: the liquid's
-/// surface is [`PIT_DEPTH`] less [`LIQUID_DEPTH`] under the rim, which a swimmer climbs out
-/// over ([`crate::CLIMB_OUT`]).
+/// surface is [`PIT_DEPTH`] less [`LIQUID_DEPTH`] under the rim, which a swimmer of either game
+/// climbs out over ([`CLIMB_OUT`]).
 const PIT_RIM: f64 = 96.0;
 const PIT_DEPTH: f64 = 96.0;
-const LIQUID_DEPTH: f64 = 72.0;
+const LIQUID_DEPTH: f64 = 80.0;
 const _: () = assert!(
-    PIT_DEPTH > LIQUID_DEPTH && PIT_DEPTH - LIQUID_DEPTH <= crate::CLIMB_OUT,
+    PIT_DEPTH > LIQUID_DEPTH && PIT_DEPTH - LIQUID_DEPTH <= CLIMB_OUT,
     "a pit's liquid is under its rim, near enough to climb out"
 );
 /// How wide a lake's walk is, how deep its water's bed, and how far under the walk its water
 /// comes, which a swimmer climbs out over.
 const LAKE_RIM: f64 = 96.0;
 const LAKE_DEPTH: f64 = 96.0;
-const LAKE_RIM_DROP: f64 = 24.0;
+const LAKE_RIM_DROP: f64 = 16.0;
 const _: () = assert!(
-    LAKE_RIM_DROP <= crate::CLIMB_OUT,
+    LAKE_RIM_DROP <= CLIMB_OUT,
     "a lake's water near enough its walk to climb out"
 );
 /// A rail along the edge of a pit of lava and along its bridges: higher than a walking
@@ -913,7 +916,7 @@ impl<'a> Room<'a> {
 
     /// A lake: a courtyard under the sky, a lake of water in its middle and a walk around it.
     /// The water comes to within [`LAKE_RIM_DROP`] of the walk, which a swimmer climbs out over
-    /// ([`crate::CLIMB_OUT`]); a level is given a lake only where its liquid is water, and with
+    /// ([`CLIMB_OUT`]); a level is given a lake only where its liquid is water, and with
     /// any other the room is a courtyard with no water.
     fn lake(&self, mass: &mut Mass, paints: &Paints) -> Result<Built, BrushError> {
         let floor = self.plan.floor;

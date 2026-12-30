@@ -9,7 +9,7 @@
 use qs_map::MapFile;
 use qs_units::DVec3;
 
-use super::{HullBrushes, Loader, Side, VisibleFaces, is_world_brush_entity};
+use super::{HullBrushes, Loader, Side, VisibleFaces};
 use crate::Hull;
 use crate::extended::game::{Contents, Game};
 use crate::extended::map::{EntityNum, SideKind, load};
@@ -220,6 +220,6 @@ fn each_hull_sees_its_contents() {
     assert_eq!(hull(&spec, 0, Hull::Player).0.brushes.len(), 2);
 
     let file = MapFile::parse(map_text(&spec).as_bytes()).unwrap();
-    assert!(is_world_brush_entity(&file.entities[1]));
-    assert!(!is_world_brush_entity(&file.entities[3]));
+    assert!(file.entities[1].is_part_of_world());
+    assert!(!file.entities[3].is_part_of_world());
 }

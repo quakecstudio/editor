@@ -3,6 +3,8 @@
 //! The solid brushes of a map, as a box placed in it meets them (START-3.3, START-4): whether a
 //! player's or an entity's box is in solid, and the nearest place out of it.
 
+use std::fmt;
+
 use qs_map::{Brush, Entity, MapFile};
 use qs_units::{Bounds, DBounds, DVec3, Vec3};
 
@@ -23,13 +25,17 @@ const BOX_AXES: [DVec3; 3] = [
     DVec3::new(0.0, 0.0, 1.0),
 ];
 /// How far up a box in solid is looked for room, then down, a unit at a time (START-3.3,
-/// START-4.2).
+/// START-4.6).
 pub const ROOM_SEARCH: u8 = 64;
-/// How far from a place another is looked for, in each of eight directions (START-3.2,
-/// START-4.2).
+/// How far from a start another place is looked for, in each of eight directions (START-3.6).
 pub const STEP_ASIDE: f64 = 64.0;
+/// How far apart the places across are that an entity in solid is moved to, a grid of the map
+/// editor's (START-4.6).
+const ACROSS_STEP: f64 = 8.0;
+/// How many of them there are in each direction, which reach 64 units (START-4.6).
+const ACROSS_STEPS: u8 = 8;
 /// The eight directions a place beside another is looked for in: east, west, north, south,
-/// then the diagonals (START-3.2).
+/// then the diagonals (START-3.6).
 pub const ASIDE: [[f64; 2]; 8] = [
     [1.0, 0.0],
     [-1.0, 0.0],
@@ -130,43 +136,108 @@ fn solid_entity(entity: &Entity) -> bool {
         || (classname.starts_with(SOLID_PREFIX) && !NOT_SOLID.contains(&classname))
 }
 
-/// A box at a point: its least and greatest corner from the point, as a class's `/*QUAKED*/`
-/// size gives them.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BoxSize(DBounds);
+/// id1's `VEC_HULL_MIN` and `VEC_HULL_MAX` (`defs.qc`), a player of Quake's from its middle.
+const QUAKE_PLAYER: DBounds = DBounds::new(
+    DVec3::new(-16.0, -16.0, -24.0),
+    DVec3::new(16.0, 16.0, 32.0),
+);
+/// A player of Hexen II's, from its feet (START-1.4).
+const HEXEN2_PLAYER: DBounds =
+    DBounds::new(DVec3::new(-16.0, -16.0, 0.0), DVec3::new(16.0, 16.0, 56.0));
 
-impl BoxSize {
-    /// The box from `min` to `max` around a point.
+/// The box of a game's player, standing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerBox {
+    /// Quake's and QuakeWorld's, `VEC_HULL_MIN` and `VEC_HULL_MAX` in id1's `defs.qc`
+    /// (START-1.3).
+    #[default]
+    Quake,
+    /// Hexen II's, whose origin is at its feet (START-1.4).
+    Hexen2,
+}
+
+impl PlayerBox {
+    /// The box around the player's origin.
     #[must_use]
-    pub const fn new(min: DVec3, max: DVec3) -> Self {
-        Self(DBounds::new(min, max))
+    pub const fn bounds(self) -> DBounds {
+        match self {
+            Self::Quake => QUAKE_PLAYER,
+            Self::Hexen2 => HEXEN2_PLAYER,
+        }
     }
+}
 
-    /// The box of a class, `size` as its `/*QUAKED*/` comment gives it, around the origin a
-    /// map gives the entity: moved by `shift`, how far the class's spawn function moves its
-    /// origin (START-4.1), as id's `info_teleport_destination` is raised 27 units. A static
-    /// class's is its origin alone, as nothing of it stays in the world to be stuck (START-4.4).
+impl fmt::Display for PlayerBox {
+    /// The box as `setsize` takes it: `'-16 -16 -24' to '16 16 32'`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [lx, ly, lz] = self.bounds().mins().get();
+        let [hx, hy, hz] = self.bounds().maxs().get();
+        write!(f, "'{lx} {ly} {lz}' to '{hx} {hy} {hz}'")
+    }
+}
+
+/// The box that must be out of solid around the origin a map gives an entity of a class.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClassBox {
+    /// The box, from the origin.
+    bounds: DBounds,
+    /// Whose box it is.
+    placement: Placement,
+}
+
+impl ClassBox {
+    /// The box of a class whose `/*QUAKED*/` comment gives `size`: `None` with no size, unless the
+    /// class is where a player arrives.
+    ///
+    /// - A class that stays in the world has the box of its comment (START-4.1).
+    /// - A static class has its origin alone, as nothing of it stays to be stuck (START-4.4). So
+    ///   has one that moves as a point (START-4.8).
+    /// - A class where a player arrives has the player's box (START-4.5).
+    ///
+    /// It is moved by `shift`, how far the class's spawn function moves its origin (START-4.3).
     #[must_use]
-    pub fn of_class(size: Bounds, shift: Option<Vec3>, placement: Placement) -> Self {
-        let [min, max] = match placement {
-            Placement::Live => [size.mins(), size.maxs()],
-            Placement::Static => [Vec3::ZERO; 2],
+    pub fn new(size: Option<Bounds>, shift: Option<Vec3>, placement: Placement) -> Option<Self> {
+        let bounds = match (placement, size) {
+            (Placement::Arrival(player), _) => player.bounds(),
+            (Placement::Live, Some(size)) => {
+                DBounds::new(DVec3::from(size.mins()), DVec3::from(size.maxs()))
+            }
+            (Placement::Static | Placement::Point, Some(_)) => {
+                DBounds::new(DVec3::ZERO, DVec3::ZERO)
+            }
+            (Placement::Live | Placement::Static | Placement::Point, None) => return None,
         };
-        let shift = DVec3::from(shift.unwrap_or_default());
-        Self(DBounds::new(
-            DVec3::from(min) + shift,
-            DVec3::from(max) + shift,
-        ))
+        Some(Self {
+            bounds: bounds.moved(DVec3::from(shift.unwrap_or_default())),
+            placement,
+        })
     }
 
     /// The box at `origin`.
     #[must_use]
     pub fn at(self, origin: DVec3) -> DBounds {
-        DBounds::new(origin + self.0.mins(), origin + self.0.maxs())
+        self.bounds.moved(origin)
+    }
+
+    /// What the game does with an entity of `classname` whose box is in solid.
+    fn harm(self, classname: &str) -> String {
+        match self.placement {
+            Placement::Live | Placement::Static | Placement::Point => format!(
+                "this {classname}'s box is in a solid brush: the game spawns it where the map \
+                 puts it, so it is stuck there, and drawn dark, as the light inside a brush is \
+                 none"
+            ),
+            Placement::Arrival(player) => format!(
+                "a player arriving at this {classname} is in a solid brush: `teleport_touch` puts \
+                 the player there with the box {player}, and the engine's `SV_CheckStuck` puts a \
+                 player who is stuck back where they came from"
+            ),
+        }
     }
 }
 
-/// An entity whose box is in solid (START-4.1), and the nearest place out of it (START-4.2).
+/// An entity whose box is in solid (START-4.1), and the nearest place out of it (START-4.6).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct InSolid {
     /// What is wrong.
@@ -200,25 +271,25 @@ impl Solids {
     }
 
     /// The nearest place out of solid for a box of `size` at `origin`: the nearest height
-    /// within [`ROOM_SEARCH`] units, above first, then the first of the [`ASIDE`] places
-    /// [`STEP_ASIDE`] away (START-4.2).
+    /// within [`ROOM_SEARCH`] units, above first, then the nearest place across, in the directions
+    /// of [`ASIDE`] and [`ACROSS_STEP`] units at a time (START-4.6).
     #[must_use]
-    pub fn free_near(&self, size: BoxSize, origin: DVec3) -> Option<DVec3> {
+    pub fn free_near(&self, size: ClassBox, origin: DVec3) -> Option<DVec3> {
         let [x, y, z] = origin.get();
         let heights = (1..=ROOM_SEARCH)
             .map(|n| z + f64::from(n))
             .chain((1..=ROOM_SEARCH).map(|n| z - f64::from(n)))
             .map(|at| DVec3::new(x, y, at));
-        let aside = ASIDE
-            .iter()
-            .map(|[dx, dy]| DVec3::new(x + dx * STEP_ASIDE, y + dy * STEP_ASIDE, z));
-        heights.chain(aside).find(|&at| !self.hold(size.at(at)))
+        let across = (1..=ACROSS_STEPS)
+            .map(|n| f64::from(n) * ACROSS_STEP)
+            .flat_map(|by| ASIDE.map(|[dx, dy]| DVec3::new(x + dx * by, y + dy * by, z)));
+        heights.chain(across).find(|&at| !self.hold(size.at(at)))
     }
 
     /// Whether an entity of `classname`, whose class's box is `size`, is in solid at `origin`
-    /// (START-4.1), with the nearest place out of it (START-4.2).
+    /// (START-4.1), with the nearest place out of it (START-4.6).
     #[must_use]
-    pub fn in_solid(&self, classname: &str, size: BoxSize, origin: DVec3) -> Option<InSolid> {
+    pub fn in_solid(&self, classname: &str, size: ClassBox, origin: DVec3) -> Option<InSolid> {
         if !self.hold(size.at(origin)) {
             return None;
         }
@@ -231,11 +302,7 @@ impl Solids {
             },
         );
         Some(InSolid {
-            message: format!(
-                "this {classname}'s box is in a solid brush: the game spawns it where the map \
-                 puts it, so it is stuck there, and drawn dark, as the light inside a brush is \
-                 none; {way_out}"
-            ),
+            message: format!("{}; {way_out}", size.harm(classname)),
             free,
         })
     }

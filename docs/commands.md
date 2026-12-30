@@ -102,7 +102,7 @@ Every command of QuakeC Studio. The menus, keystrokes, command palette, command 
 | [`map.budget`](#mapbudget) | How much of the target engine's limits the open map uses, and of id's. It covers each BSP lump, the face extent, edicts, precached models and sounds and light styles. Each has what the map uses, the engine's limit with what the engine does past it, the share, and whether it is past, near or within. The worst come first. The lumps come from the last compile while the map is unchanged; the edicts, precaches and light styles from the map spawned by the project's program on each skill. Limits past and near the target's join map.issues while the map, the target and the sources are the same. With answer "later" it answers null at once and spawns on its own thread; map.budget_found gives the answer. |
 | [`map.budget_found`](#mapbudget_found) | Answers what map.budget found of the open map as it is now. That is the answer of a budget started with answer "later" once it is made, or the last answer while the map, the target and the sources have not changed since. It is null while one is being made, and when there is none. |
 | [`map.build_passage`](#mapbuild_passage) | Builds a passage between two doorways of the open map that face each other along x or along y, 112 wide and 128 high, with stairs where their floors differ, a light, and a door when one is asked for. |
-| [`map.build_room`](#mapbuild_room) | Builds one room of a shape of id's levels into the open map, sealed but for the doorways asked for, with its lights. The shape is a pillared hall, an eight-sided domed chamber, a hall around a pit crossed by bridges, a room on two levels, a courtyard, a cross of two aisles, a vaulted room, or an atrium with a balcony. Answers its doorways, for map.build_passage, and where things may stand. |
+| [`map.build_room`](#mapbuild_room) | Builds one room of a shape of id's levels into the open map, sealed but for the doorways asked for, with its lights. The shape is a pillared hall, an eight-sided domed chamber, a hall around a pit crossed by bridges, a room on two levels, a courtyard, a cross of two aisles, a vaulted room, an atrium with a balcony, a small junction, a lake under the sky, a corridor's turn, a round stair tower, a low arcade, a hall turned 45 degrees (diamond) or a long gallery. Answers its doorways, for map.build_passage, and where things may stand. |
 | [`map.check`](#mapcheck) | Checks a .map for what id's qbsp and ericw-tools read otherwise. It also checks its entities against the project's server QuakeC as the engine reads them. It finds unknown classnames and keys with the closest name, values their field cannot read, and targets and targetnames nothing matches. The open map is checked as the map view holds it, unsaved edits included. It says a world with brushes that names no WAD is one as id's qbsp does; map.issues and map.find_leaks say whether a texture of the open map is missing. |
 | [`map.choose_profile`](#mapchoose_profile) | Chooses the compile profile map.run_profile runs when given none; none given chooses Full again. |
 | [`map.compare_with_disk`](#mapcompare_with_disk) | How the open map's file, changed by another program, differs from the map being edited, entity by entity. |
@@ -3139,6 +3139,13 @@ Parameters:
               "format": "double",
               "type": "number"
             },
+            "entrance": {
+              "description": "Its `targetname`, the entrance of a Hexen II level that it is at; none for the one a\ngame begins at, and in Quake.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "const": "add_coop_start",
               "type": "string"
@@ -5721,7 +5728,7 @@ Parameters:
 
 ## `map.build_room`
 
-Builds one room of a shape of id's levels into the open map, sealed but for the doorways asked for, with its lights. The shape is a pillared hall, an eight-sided domed chamber, a hall around a pit crossed by bridges, a room on two levels, a courtyard, a cross of two aisles, a vaulted room, or an atrium with a balcony. Answers its doorways, for map.build_passage, and where things may stand.
+Builds one room of a shape of id's levels into the open map, sealed but for the doorways asked for, with its lights. The shape is a pillared hall, an eight-sided domed chamber, a hall around a pit crossed by bridges, a room on two levels, a courtyard, a cross of two aisles, a vaulted room, an atrium with a balcony, a small junction, a lake under the sky, a corridor's turn, a round stair tower, a low arcade, a hall turned 45 degrees (diamond) or a long gallery. Answers its doorways, for map.build_passage, and where things may stand.
 
 Needs an open map: open or create a map (map.open, map.new).
 

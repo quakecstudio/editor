@@ -324,8 +324,20 @@ fn the_entity_check_gives_problems_with_their_fixes() {
 /// The keep project open with a map of a floor, a player start and `entity`, through
 /// `map.open`; the map's issues as `map.issues` lists them, from the keep's real QuakeC.
 fn keep_issues(name: &str, entity: &str) -> (Session<Context>, Vec<qs_map_edit::MapIssue>) {
-    let keep =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/fixtures/keep");
+    issues_in(&keep(), name, entity)
+}
+
+/// The folder of the keep's QuakeC.
+fn keep() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/fixtures/keep")
+}
+
+/// The issues of a map with `entity` in it, checked against the project at `project`.
+fn issues_in(
+    project: &std::path::Path,
+    name: &str,
+    entity: &str,
+) -> (Session<Context>, Vec<qs_map_edit::MapIssue>) {
     let dir = std::env::temp_dir().join(format!("qs-wb-keep-issues-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("fixture.map");
@@ -344,7 +356,7 @@ fn keep_issues(name: &str, entity: &str) -> (Session<Context>, Vec<qs_map_edit::
     // which it leaves open.
     let mut session = open(&path);
     session
-        .execute(OPEN_PROJECT, json!({ "path": keep }))
+        .execute(OPEN_PROJECT, json!({ "path": project }))
         .unwrap();
     let issues = map_issues(&mut session);
     (session, issues)
@@ -468,7 +480,7 @@ fn no_wad_is_said_with_its_remedy_and_only_for_a_textured_map() {
     );
 }
 
-// spec START-4.1, START-4.2: through the workbench, map.issues finds a monster whose class's box,
+// spec START-4.1, START-4.6: through the workbench, map.issues finds a monster whose class's box,
 // from the project's QuakeC, is in the floor, and map.apply_fix moves it up out of it; a player
 // start is left to its own check
 #[test]
@@ -486,6 +498,50 @@ fn an_entity_in_solid_is_an_issue_with_a_way_out() {
         QuickFix::MoveTo {
             entity: EntityIndex::new(2),
             origin: DVec3::new(0.0, 64.0, 24.0),
+        }
+    );
+}
+
+// spec START-4.5: through the workbench, a teleporter's destination by a wall is an issue, though its
+// own box is clear, and the fix moves it to where a player has room
+// spec MAP-8.12: a group beside it is none
+#[test]
+fn a_destination_with_no_room_for_a_player_is_an_issue() {
+    let wall = "{\n( 10 0 0 ) ( 10 1 0 ) ( 10 0 1 ) wall 0 0 0 1 1\n\
+        ( 26 0 0 ) ( 26 0 1 ) ( 26 1 0 ) wall 0 0 0 1 1\n\
+        ( 0 -128 0 ) ( 0 -128 1 ) ( 1 -128 0 ) wall 0 0 0 1 1\n\
+        ( 0 128 0 ) ( 1 128 0 ) ( 0 128 1 ) wall 0 0 0 1 1\n\
+        ( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) wall 0 0 0 1 1\n\
+        ( 0 0 256 ) ( 0 1 256 ) ( 1 0 256 ) wall 0 0 0 1 1\n}\n";
+    let entities = format!(
+        "{{\n\"classname\" \"info_teleport_destination\"\n\"origin\" \"0 64 0\"\n\
+         \"targetname\" \"there\"\n}}\n{{\n\"classname\" \"func_group\"\n{wall}}}\n"
+    );
+    let project = std::env::temp_dir().join(format!("qs-wb-arrival-{}", std::process::id()));
+    std::fs::create_dir_all(&project).unwrap();
+    for file in ["progs.src", "defs.qc"] {
+        std::fs::copy(keep().join(file), project.join(file)).unwrap();
+    }
+    let world = std::fs::read_to_string(keep().join("world.qc")).unwrap();
+    let destination = "/*QUAKED info_teleport_destination (.5 .5 .5) (-8 -8 -8) (8 8 32)\n*/\n\
+        void() info_teleport_destination = { self.origin = self.origin + '0 0 27'; };\n";
+    std::fs::write(
+        project.join("world.qc"),
+        [world.as_str(), destination].concat(),
+    )
+    .unwrap();
+    let (mut session, issues) = issues_in(&project, "arrival", &entities);
+    assert!(
+        !issues
+            .iter()
+            .any(|issue| issue.message.contains("func_group")),
+        "{issues:?}"
+    );
+    assert_eq!(
+        fixed(&mut session, &issues, "a player arriving at this"),
+        QuickFix::MoveTo {
+            entity: EntityIndex::new(2),
+            origin: DVec3::new(-8.0, 64.0, 0.0),
         }
     );
 }

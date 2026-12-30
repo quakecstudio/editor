@@ -116,3 +116,40 @@ fn project_entities_errors() {
             .is_err()
     );
 }
+
+// spec MAP-8.14: a Hexen II project's classes list the ten flags that Hexen II's engine tests, not
+// Quake's, whose 256 leaves an entity out for the Paladin there
+#[test]
+fn a_hexen2_class_has_hexen2s_engine_flags() {
+    let (dir, mut session) = project(
+        "hexen2-flags",
+        "entity self;\nvoid() worldspawn = {};\n\
+         /*QUAKED item_thing (1 0 0) (-8 -8 -8) (8 8 8)\n*/\nvoid() item_thing = {};\n",
+    );
+    std::fs::write(
+        dir.join("quakec.toml"),
+        "[project]\ngame = \"hexen2\"\n\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+    )
+    .unwrap();
+    session
+        .execute(OPEN_PROJECT, json!({ "path": dir }))
+        .unwrap();
+    let found = session.execute(PROJECT_ENTITIES, json!({})).unwrap();
+    let class = &found["classes"][0];
+    assert_eq!(class["name"], "item_thing", "{found}");
+    assert_eq!(
+        class["spawnflags"],
+        json!([
+            { "value": 256, "name": "Not for the Paladin" },
+            { "value": 512, "name": "Not for the Crusader" },
+            { "value": 1024, "name": "Not for the Necromancer or the Demoness" },
+            { "value": 2048, "name": "Not for the Assassin" },
+            { "value": 4096, "name": "Not in easy" },
+            { "value": 8192, "name": "Not in medium" },
+            { "value": 16384, "name": "Not in hard or nightmare" },
+            { "value": 32768, "name": "Not in deathmatch" },
+            { "value": 65536, "name": "Not in coop" },
+            { "value": 131_072, "name": "Not in single player" },
+        ])
+    );
+}

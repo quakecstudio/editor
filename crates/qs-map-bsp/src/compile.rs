@@ -10,7 +10,6 @@ use qs_map::qbsp::{QbspMap, load_map_file};
 use qs_wad::Wad;
 
 use crate::brush::BrushSet;
-use crate::extended::brush::is_world_brush_entity;
 use crate::extended::process as extended;
 
 use crate::math::{Vec3, each};
@@ -297,7 +296,7 @@ impl Compiler {
             .filter(|(_, entity)| entity.pairs().next().is_some())
             .filter(|(_, entity)| match self.dialect {
                 Dialect::Id => true,
-                Dialect::Extended => !is_world_brush_entity(entity),
+                Dialect::Extended => !entity.is_part_of_world(),
             })
             .map(|(place, _)| place)
             .collect()

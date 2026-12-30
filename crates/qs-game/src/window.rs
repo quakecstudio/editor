@@ -141,7 +141,7 @@ impl Args {
     /// bridge's client stops it.
     pub(crate) fn run_window(
         &self,
-        level: PlayedLevel,
+        level: Box<PlayedLevel>,
         bridge: Option<Bridge>,
     ) -> Result<(), Error> {
         let args = self.clone();
@@ -225,7 +225,7 @@ impl Viewer {
     /// The game of `loaded` drawn on `state`'s device in `shell`, served to `bridge`'s client.
     fn new(
         args: Args,
-        mut level: PlayedLevel,
+        mut level: Box<PlayedLevel>,
         bridge: Option<Bridge>,
         state: &egui_wgpu::RenderState,
         shell: Shell,
@@ -537,7 +537,7 @@ impl Viewer {
                     (&mut self.level.demos, &mut self.level.client),
                 ) {
                     Outcome::Load(loaded) => {
-                        self.change_level(*loaded);
+                        self.change_level(loaded);
                         // AGPLAY-3.3: the frame that loaded a level is checked as it ends.
                         self.answer_play();
                         if to_game {
@@ -812,7 +812,7 @@ impl Viewer {
 
     /// Loads `map` in place of this one, the player carrying `carried`, and gives the
     /// renderer its world (PHYS-10.4); a map that does not load leaves this one running.
-    fn change_level(&mut self, level: PlayedLevel) {
+    fn change_level(&mut self, level: Box<PlayedLevel>) {
         let realtime = self.started.elapsed().as_secs_f64();
         for text in &level.printed {
             self.console.print(text, realtime);
@@ -1689,7 +1689,7 @@ struct Viewer {
     args: Args,
     /// The level being played. Its `camera` is where the player looks from here on, or the free
     /// camera with `--fly`.
-    level: PlayedLevel,
+    level: Box<PlayedLevel>,
     /// The IDE's connection, when the host was started with `-bridge`.
     bridge: Option<Bridge>,
     fly: bool,

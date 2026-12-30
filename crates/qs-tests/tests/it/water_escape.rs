@@ -7,12 +7,12 @@
 //! How high above a liquid's surface the edge of a pool may be for a swimming player to
 //! climb out (L-74): id's `CheckWaterJump` and the swimming half of `PlayerJump`, run in
 //! `qs-sim` on pools compiled by `qs-map-bsp` with their rims at each height. The generator
-//! keeps every rim at or under [`qs_map_gen::CLIMB_OUT`].
+//! keeps every rim at or under [`qs_map_gen::CLIMB_OUT`] and, for Hexen II's player,
+//! [`qs_map_gen::HEXEN2_CLIMB_OUT`].
 
 #![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,
-    clippy::float_cmp_const,
     reason = "test code: a failed unwrap or index is a failed test, and the rims are whole"
 )]
 
@@ -21,12 +21,13 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use qc_codegen::compile_module;
-use qc_progs::Progs;
+use qc_progs::{Definitions, Game, Progs, ReadOptions};
 use qc_sema::{Db, FileId, ModuleInput};
-use qs_bsp::{Bsp, BspLoader};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_sim::{LoadOptions, UserCmd, World};
 
+use crate::quakeworld::progs_with;
 use crate::shape_stairs::{EYE, FRAME, system_defs};
 
 /// How deep the pool is under its rim, and how far it reaches.
@@ -167,6 +168,51 @@ pub(crate) fn progs() -> Vec<u8> {
     qc_progs::write(&compiled.progs).unwrap()
 }
 
+/// A player who swims: whose game it is, its program, and how high its eye is over the ground
+/// once it stands there, less 1.
+struct Swimmer {
+    game: Game,
+    progs: Vec<u8>,
+    standing: f32,
+}
+
+impl Swimmer {
+    /// Quake's: on the ground the origin is 24 above it and the eye 22 above that.
+    fn quake() -> Self {
+        Self {
+            game: Game::Quake,
+            progs: progs(),
+            standing: 24.0 + EYE - 1.0,
+        }
+    }
+
+    /// Hexen II's of class `class`: its origin is at its feet and its eye 50 above. id's
+    /// `CheckWaterJump` looks where Hexen II's does (H2-30.9), 36 and 50 above the feet.
+    fn hexen2(class: u8) -> Self {
+        let mut source = [SWIMMER, JUMPS, THINK].concat();
+        for (quakes, hexen2s) in [
+            ("start_z = start_z + 8;", "start_z = start_z + 36;"),
+            (
+                "start_z = start_z + self.maxs_z - 8;",
+                "start_z = start_z + 14;",
+            ),
+            ("'-16 -16 -24', '16 16 32'", "'-16 -16 0', '16 16 56'"),
+            (
+                "self.view_ofs = '0 0 22';",
+                &format!("self.view_ofs = '0 0 50'; self.playerclass = {class};"),
+            ),
+        ] {
+            assert_eq!(source.matches(quakes).count(), 1, "{quakes}");
+            source = source.replace(quakes, hexen2s);
+        }
+        Self {
+            game: Game::Hexen2,
+            progs: progs_with(Definitions::Hexen2V111, &source),
+            standing: 50.0 - 1.0,
+        }
+    }
+}
+
 pub(crate) fn surface(texture: &str) -> Surface {
     Surface {
         texture: texture.as_bytes().to_vec(),
@@ -220,15 +266,18 @@ pub(crate) fn pool(liquid: &str, rim: f64) -> Vec<u8> {
 
 /// Whether a player on the bottom of a pool of `liquid` whose rim is `rim` above its surface,
 /// facing its west wall with forward and jump held, stands on the ground west of it within
-/// [`FRAMES`].
-fn climbs_out(liquid: &str, rim: f64) -> bool {
+/// [`FRAMES`]. The player is `swimmer`'s.
+fn climbs_out(swimmer: &Swimmer, liquid: &str, rim: f64) -> bool {
+    let format = match swimmer.game {
+        Game::Hexen2 => BspFormat::Hexen2,
+        Game::Quake | Game::QuakeWorld => BspFormat::Quake,
+    };
     let compiled = qs_map_bsp::Compiler::default()
+        .for_game(format)
         .compile(&pool(liquid, rim), None)
         .unwrap();
-    let bytes: &'static [u8] = Box::leak(compiled.bsp.into_boxed_slice());
-    let bsp = Bsp::read(bytes, BspLoader::default()).unwrap();
-    let progs_bytes = progs();
-    let progs = Progs::read(&progs_bytes).unwrap();
+    let bsp = Bsp::read_format(&compiled.bsp, BspLoader::default(), format, &[]).unwrap();
+    let progs = Progs::read_with(&swimmer.progs, ReadOptions::of(swimmer.game)).unwrap();
     let mut world = World::load(
         &progs,
         "pool",
@@ -248,53 +297,57 @@ fn climbs_out(liquid: &str, rim: f64) -> bool {
             ..UserCmd::default()
         },
     );
-    // On the ground the origin is 24 above it and the eye 22 above that.
-    let standing = 24.0 + EYE - 1.0;
     for _ in 0..FRAMES {
         world.frame(&progs, FRAME).unwrap();
         let (eye, _) = world.player_view(qs_sim::ClientId::FIRST).unwrap();
-        if eye.x() < -16.0 && eye.z() > standing {
+        if eye.x() < -16.0 && eye.z() > swimmer.standing {
             return true;
         }
     }
     false
 }
 
-/// The rims of [`RIMS`] a swimmer in `liquid` climbs out over.
-fn climbed(liquid: &str) -> Vec<f64> {
+/// The rims of [`RIMS`] `swimmer` in `liquid` climbs out over.
+fn climbed(swimmer: &Swimmer, liquid: &str) -> Vec<f64> {
     RIMS.map(|step| f64::from(step) * RIM_STEP)
-        .filter(|&rim| climbs_out(liquid, rim))
+        .filter(|&rim| climbs_out(swimmer, liquid, rim))
         .collect()
 }
 
-// spec PHYS-9.5: a water jump, begun by CheckWaterJump, lifts a swimmer out over a rim up to
-// CLIMB_OUT above the surface and not over one higher (PHYS-8.4's waterlevel 2): CheckWaterJump needs solid ahead at the waist (origin + 8) and open space at the eye
-// trace (origin + 32), while waterlevel is 2.
-#[test]
-fn a_swimmer_climbs_out_over_a_low_rim_and_not_a_high_one() {
-    let out = climbed("*water1");
-    let highest = out.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    assert_eq!(
-        highest,
-        qs_map_gen::CLIMB_OUT,
-        "rims climbed out over: {out:?}"
-    );
-    assert!(
-        out.iter().all(|&rim| rim <= highest),
-        "every lower rim is climbed too: {out:?}"
-    );
+/// Checks that `swimmer` climbs out of water over each rim up to `highest`, and over none higher.
+fn check_highest_rim(swimmer: &Swimmer, highest: f64) {
+    let out = climbed(swimmer, "*water1");
     let lowest = out.iter().copied().fold(f64::INFINITY, f64::min);
-    let below: Vec<f64> = RIMS
+    let expected: Vec<f64> = RIMS
         .map(|step| f64::from(step) * RIM_STEP)
         .filter(|&rim| rim >= lowest && rim <= highest)
         .collect();
-    assert_eq!(out, below, "no gap between the rims climbed");
+    assert_eq!(out, expected, "every rim up to {highest}, with no gap");
+    assert_eq!(out.last(), Some(&highest), "rims climbed out over: {out:?}");
+}
+
+// spec PHYS-9.5: a water jump, begun by CheckWaterJump, lifts a swimmer out over a rim up to
+// CLIMB_OUT above the surface and not over one higher (PHYS-8.4's waterlevel 2): CheckWaterJump
+// needs solid ahead at the waist (origin + 8) and open space at the eye trace (origin + 32),
+// while waterlevel is 2.
+#[test]
+fn a_swimmer_climbs_out_over_a_low_rim_and_not_a_high_one() {
+    check_highest_rim(&Swimmer::quake(), qs_map_gen::CLIMB_OUT);
+}
+
+// spec H2-30.9: a Hexen II player, the Paladin who swims fastest and the Demoness who swims
+// slowest, climbs out over an edge at most HEXEN2_CLIMB_OUT above the surface
+#[test]
+fn a_hexen2_swimmer_climbs_out_over_a_lower_rim_than_quakes() {
+    for class in [1, 5] {
+        check_highest_rim(&Swimmer::hexen2(class), qs_map_gen::HEXEN2_CLIMB_OUT);
+    }
 }
 
 // spec PHYS-9.5: lava, where PlayerJump swims up at 50 and not 100, is climbed out of over the
-// same rims:
-// CheckWaterJump does not read the liquid.
+// same rims: CheckWaterJump does not read the liquid.
 #[test]
 fn a_swimmer_climbs_out_of_lava_over_the_same_rims() {
-    assert_eq!(climbed("*lava1"), climbed("*water1"));
+    let swimmer = Swimmer::quake();
+    assert_eq!(climbed(&swimmer, "*lava1"), climbed(&swimmer, "*water1"));
 }

@@ -38,6 +38,7 @@ impl<'a> Level<'a> {
             entities,
             world: self.world,
             progs: self.progs,
+            id: self.id,
         }
     }
 
