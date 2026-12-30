@@ -15,6 +15,8 @@ use core::fmt;
 
 use qc_progs::hexen2_opcode::Hexen2Opcode;
 
+use crate::fte::FteFault;
+
 /// One frame of the QuakeC stack trace id's `PR_StackTrace` prints, innermost first.
 ///
 /// Implements VM-19.1: `PR_StackTrace` prints each active function as `<file> : <function>`,
@@ -122,6 +124,8 @@ pub enum ErrorKind {
     CaseRangeWithoutSwitch,
     /// `fucked case!` (H2-3.10): `OP_CASE` with no `OP_SWITCH_F` before it in the run.
     CaseWithoutSwitch,
+    /// An error of FTE's virtual machine (FTEVM-17.1).
+    Fte(FteFault),
     /// A divergence where id's C is undefined and this spec fixes an error (VM-19.7). The
     /// message is this VM's own.
     Divergence(Divergence),
@@ -201,6 +205,7 @@ impl ErrorKind {
             | Self::SwitchNotDone { .. }
             | Self::CaseRangeWithoutSwitch
             | Self::CaseWithoutSwitch
+            | Self::Fte(_)
             | Self::Divergence(_)
             | Self::Builtin { .. } => true,
         }
@@ -226,6 +231,7 @@ impl ErrorKind {
             | Self::SwitchNotDone { .. }
             | Self::CaseRangeWithoutSwitch
             | Self::CaseWithoutSwitch
+            | Self::Fte(_)
             | Self::Divergence(_)
             | Self::Builtin { .. }
             | Self::Host { .. }
@@ -255,6 +261,7 @@ impl fmt::Display for ErrorKind {
             Self::SwitchNotDone { opcode } => write!(f, "{} not done yet!", opcode.name()),
             Self::CaseRangeWithoutSwitch => f.write_str("caserange fucked!"),
             Self::CaseWithoutSwitch => f.write_str("fucked case!"),
+            Self::Fte(fault) => write!(f, "{fault}"),
             Self::Divergence(divergence) => write!(f, "{divergence}"),
             Self::Builtin { message } | Self::Host { message } | Self::Fatal { message } => {
                 f.write_str(message)
@@ -322,6 +329,9 @@ pub enum Divergence {
     ThinktimeEntity,
     /// H2-3.7: a `RAND` opcode ran on a host with no `rand()`.
     NoRand,
+    /// FTEVM-18.4: a 64-bit division by zero, or of the least number by -1, which stops the C
+    /// program.
+    LongDivision,
 }
 
 impl Divergence {
@@ -343,6 +353,7 @@ impl Divergence {
             Self::CycleSelf => "H2-3.5",
             Self::ThinktimeEntity => "H2-3.6",
             Self::NoRand => "H2-3.7",
+            Self::LongDivision => "FTEVM-18.4",
         }
     }
 }
@@ -369,6 +380,7 @@ impl fmt::Display for Divergence {
             Self::StateSelf | Self::CycleSelf => f.write_str("self does not name an edict"),
             Self::ThinktimeEntity => f.write_str("entity value does not name an edict"),
             Self::NoRand => f.write_str("the host has no rand()"),
+            Self::LongDivision => f.write_str("64-bit division has no result"),
         }
     }
 }

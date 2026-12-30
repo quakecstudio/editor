@@ -11,8 +11,10 @@
 //! opcode reaches a global slot, and the error on a slot outside the globals).
 
 use qc_edict::{EdictStore, LayoutError};
-use qc_progs::Progs;
+use qc_progs::{OpcodeSet, Progs};
 use qc_types::Slot;
+
+use crate::fte::{FTE_GLOBAL_SLACK, FTE_RUNAWAY, FteState};
 
 /// One frame of the call stack, id's `prstack_t`: the statement to return to and the function
 /// it belongs to (VM-1.1, VM-15.1).
@@ -70,6 +72,12 @@ pub struct Machine {
     /// The count each run's runaway counter starts from (LIMIT-4.1, LIMIT-4.3): id's
     /// [`LIMIT_RUNAWAY`](crate::LIMIT_RUNAWAY) unless the engine's is set.
     pub(crate) runaway: u32,
+    /// The slots after the last global that `globals` has besides: two under id's opcodes
+    /// (VM-1.5), three under FTE's (FTEVM-3.3).
+    slack: usize,
+    /// What FTE's virtual machine keeps besides, for a program FTEQW runs; `None` for one that
+    /// runs on its game's own opcodes (FTEVM-1.1).
+    pub(crate) fte: Option<Box<FteState>>,
 }
 
 // Written out so that `clone_from` copies into the machine's own allocations: the compiler
@@ -87,6 +95,8 @@ impl Clone for Machine {
             argc: 0,
             trace_flag: false,
             runaway: crate::LIMIT_RUNAWAY,
+            slack: GLOBAL_SLACK,
+            fte: None,
         };
         machine.clone_from(self);
         machine
@@ -120,6 +130,8 @@ impl Machine {
             argc,
             trace_flag,
             runaway,
+            slack,
+            fte,
         } = source;
         self.globals.clone_from(globals);
         self.stack.clone_from(stack);
@@ -130,6 +142,8 @@ impl Machine {
         self.argc = *argc;
         self.trace_flag = *trace_flag;
         self.runaway = *runaway;
+        self.slack = *slack;
+        self.fte.clone_from(fte);
     }
 
     /// A fresh machine for a loaded progs, id's `SV_SpawnServer` after `PR_LoadProgs`.
@@ -157,23 +171,53 @@ impl Machine {
         maxclients: usize,
         capacity: qc_edict::EdictCapacity,
     ) -> Result<Self, MachineError> {
-        let layout = qc_edict::EdictLayout::for_progs(progs)?;
+        Self::with_opcodes(progs, maxclients, capacity, OpcodeSet::Game)
+    }
+
+    /// [`Machine::with_capacity`] for a program that runs on the opcodes of `opcodes`: its
+    /// game's own, or FTE's with FTE's memory (FTEVM-1.1, FTEVM-2).
+    ///
+    /// # Errors
+    ///
+    /// As [`Machine::new`].
+    pub fn with_opcodes(
+        progs: &Progs<'_>,
+        maxclients: usize,
+        capacity: qc_edict::EdictCapacity,
+        opcodes: OpcodeSet,
+    ) -> Result<Self, MachineError> {
+        let layout = qc_edict::EdictLayout::for_opcodes(progs, opcodes)?;
         let edicts = EdictStore::with_capacity(layout, maxclients, capacity)?;
         let mut globals: Vec<Slot> = progs.globals().iter().collect();
-        globals.extend(std::iter::repeat_n(Slot::ZERO, GLOBAL_SLACK));
-        // LIMIT-4.1: id's count; one more for Hexen II (H2-3.2).
-        let runaway = edicts.layout().game().runaway();
+        let memory = edicts.layout().fte_memory().copied();
+        // LIMIT-4.1: id's count; one more for Hexen II (H2-3.2). FTE's counts jumps, calls and
+        // returns alone (FTEVM-15.7).
+        let (slack, runaway) = if memory.is_some() {
+            (FTE_GLOBAL_SLACK, FTE_RUNAWAY)
+        } else {
+            (GLOBAL_SLACK, edicts.layout().game().runaway())
+        };
+        globals.extend(std::iter::repeat_n(Slot::ZERO, slack));
+        let fte = memory.map(|memory| Box::new(FteState::load(progs, memory, &mut globals)));
+        // FTE's local stack is long, so it grows as it is written.
+        let localstack = if fte.is_some() {
+            Vec::new()
+        } else {
+            vec![Slot::ZERO; crate::LIMIT_LOCALSTACK_SIZE]
+        };
         Ok(Self {
             globals,
             edicts,
             stack: Vec::new(),
-            localstack: vec![Slot::ZERO; crate::LIMIT_LOCALSTACK_SIZE],
+            localstack,
             localstack_used: 0,
             xfunction: 0,
             xstatement: 0,
             argc: 0,
             trace_flag: false,
             runaway,
+            slack,
+            fte,
         })
     }
 
@@ -187,7 +231,7 @@ impl Machine {
     /// The globals, slots 0 to `numglobals - 1`, without the slack past them (VM-1.5).
     #[must_use]
     pub fn globals(&self) -> &[Slot] {
-        let end = self.globals.len().saturating_sub(GLOBAL_SLACK);
+        let end = self.globals.len().saturating_sub(self.slack);
         self.globals.get(..end).unwrap_or_default()
     }
 

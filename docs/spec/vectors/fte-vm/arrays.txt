@@ -1,0 +1,279 @@
+# Arrays of globals, FTEVM-13.
+# The expect: lines are recorded from FTEQW's virtual machine: cargo xtask oracles fte --record.
+
+== addresses
+spec: FTEVM-13.1, FTEVM-13.2
+globals: 100=i2 101=1.5 104=7 105=8 106=i-1
+code:
+  GLOBALADDRESS 104 0 110
+  GLOBALADDRESS 102 100 111
+  LOADP_F 111 0 112
+  ADD_PIW 111 100 113
+  ADD_PIW 111 106 114
+  DONE
+expect:
+  run 1
+  1 GLOBALADDRESS 110=i448
+  2 GLOBALADDRESS 111=i448
+  3 LOADP_F 112=7
+  4 ADD_PIW 113=i456
+  5 ADD_PIW 114=i444
+  6 DONE
+  exit
+
+== loads_from_an_array
+spec: FTEVM-13.3
+globals: 100=i1 101=i-1 104=7 105=8 106=9 107=10
+code:
+  LOADA_F 104 100 110
+  LOADA_S 104 101 111
+  LOADA_ENT 104 0 112
+  LOADA_FLD 104 0 113
+  LOADA_FNC 104 0 114
+  LOADA_I 104 0 115
+  LOADA_V 104 100 116
+  LOADA_I64 104 100 119
+  DONE
+expect:
+  run 1
+  1 LOADA_F 110=8
+  2 LOADA_S
+  3 LOADA_ENT 112=7
+  4 LOADA_FLD 113=7
+  5 LOADA_FNC 114=7
+  6 LOADA_I 115=7
+  7 LOADA_V 116=8 117=9 118=10
+  8 LOADA_I64 119=8 120=9
+  9 DONE
+  exit
+
+== a_load_past_the_globals
+spec: FTEVM-13.3
+globals: 100=i27 101=i28
+code:
+  LOADA_F 100 100 110
+  LOADA_F 100 101 110
+  DONE
+expect:
+  run 1
+  1 LOADA_F
+  error 2 "bad array read in f1 (index 28)"
+
+== a_vector_load_past_the_globals
+spec: FTEVM-13.3
+globals: 100=i25 101=i26
+code:
+  LOADA_V 100 100 110
+  LOADA_V 100 101 110
+  DONE
+expect:
+  run 1
+  1 LOADA_V
+  error 2 "bad array read in f1 (index 26)"
+
+== a_long_load_past_the_globals
+spec: FTEVM-13.3
+globals: 100=i26 101=i27
+code:
+  LOADA_I64 100 100 110
+  LOADA_I64 100 101 110
+  DONE
+expect:
+  run 1
+  1 LOADA_I64
+  error 2 "bad array read in f1 (index 27)"
+
+== globals_by_number
+spec: FTEVM-13.4, FTEVM-13.5
+globals: 100=i104 101=i120 104=7 105=8 106=9
+code:
+  GLOAD_I 100 0 110
+  GLOAD_F 100 0 111
+  GLOAD_FLD 100 0 112
+  GLOAD_ENT 100 0 113
+  GLOAD_S 100 0 114
+  GLOAD_FNC 100 0 115
+  GLOAD_V 100 0 116
+  GSTOREP_I 104 101
+  GSTOREP_F 105 101
+  GSTOREP_ENT 106 101
+  GSTOREP_FLD 104 101
+  GSTOREP_S 105 101
+  GSTOREP_FNC 106 101
+  GSTOREP_V 104 101
+  DONE
+expect:
+  run 1
+  1 GLOAD_I 110=7
+  2 GLOAD_F 111=7
+  3 GLOAD_FLD 112=7
+  4 GLOAD_ENT 113=7
+  5 GLOAD_S 114=7
+  6 GLOAD_FNC 115=7
+  7 GLOAD_V 116=7 117=8 118=9
+  8 GSTOREP_I 120=7
+  9 GSTOREP_F 120=8
+  10 GSTOREP_ENT 120=9
+  11 GSTOREP_FLD 120=7
+  12 GSTOREP_S 120=8
+  13 GSTOREP_FNC 120=9
+  14 GSTOREP_V 120=7 121=8 122=9
+  15 DONE
+  exit
+
+== a_global_number_past_the_last
+spec: FTEVM-13.4
+globals: 100=i128
+code:
+  GLOAD_F 100 0 110
+  DONE
+expect:
+  run 1
+  error 1 "bad indexed global read in f1 (80 >= 80)"
+
+== a_vector_number_past_the_last
+spec: FTEVM-13.4
+globals: 100=i125 101=i126
+code:
+  GLOAD_V 100 0 110
+  GLOAD_V 101 0 110
+  DONE
+expect:
+  run 1
+  1 GLOAD_V
+  error 2 "bad indexed global read in f1 (7e >= 80)"
+
+== a_store_to_a_global_number_below_0
+spec: FTEVM-13.5
+globals: 100=i-1
+code:
+  GSTOREP_F 101 100
+  DONE
+expect:
+  run 1
+  error 1 "bad indexed global write in f1 (ffffffff >= 80)"
+
+== a_vector_store_past_the_last
+spec: FTEVM-13.5
+globals: 100=i126
+code:
+  GSTOREP_V 101 100
+  DONE
+expect:
+  run 1
+  error 1 "bad indexed global write in f1 (7e >= 80)"
+
+== hexen2_arrays
+spec: FTEVM-13.6
+globals: 99=1.9 100=i2 101=7 102=8 103=9 104=i1 105=1 106=2 107=3 108=4 109=5 110=6
+code:
+  FETCH_GBL_F 101 99 120
+  FETCH_GBL_S 101 99 121
+  FETCH_GBL_E 101 0 122
+  FETCH_GBL_FNC 101 0 123
+  FETCH_GBL_V 105 99 124
+  DONE
+expect:
+  run 1
+  1 FETCH_GBL_F 120=8
+  2 FETCH_GBL_S 121=8
+  3 FETCH_GBL_E 122=7
+  4 FETCH_GBL_FNC 123=7
+  5 FETCH_GBL_V 124=4 125=5 126=6
+  6 DONE
+  exit
+
+== a_hexen2_index_past_the_last
+spec: FTEVM-13.6, FTEVM-17.4
+defs: 101=float:list
+globals: 99=3 100=i2
+code:
+  FETCH_GBL_F 101 99 120
+  DONE
+expect:
+  run 1
+  error 1 "array index out of bounds: 101(list)            [3] (max 2)"
+
+== a_hexen2_index_of_no_name_below_0
+spec: FTEVM-13.6, FTEVM-17.4
+globals: 99=-1 100=i2
+code:
+  FETCH_GBL_V 101 99 120
+  DONE
+expect:
+  run 1
+  error 1 "array index out of bounds: 101(???)             [-1]"
+
+== gaddress_is_an_error
+spec: FTEVM-13.7
+code:
+  GADDRESS 100 101 102
+  DONE
+expect:
+  run 1
+  error 1 "OP_GADDRESS not implemented (found in f1)"
+
+== bounds
+spec: FTEVM-13.8
+globals: 100=i2 101=i4
+code:
+  BOUNDCHECK 100 5 2
+  BOUNDCHECK 101 5 2
+  BOUNDCHECK 100 5 3
+  DONE
+expect:
+  run 1
+  1 BOUNDCHECK
+  2 BOUNDCHECK
+  error 3 "Progs boundcheck failed. Value is 2. Must be 3<=value<5"
+
+== a_bound_is_not_a_global
+spec: FTEVM-13.8, FTEVM-3.3
+globals: 100=i999
+code:
+  BOUNDCHECK 100 1000
+  BOUNDCHECK 100 999
+  DONE
+expect:
+  run 1
+  1 BOUNDCHECK
+  error 2 "Progs boundcheck failed. Value is 999. Must be 0<=value<999"
+
+== pushed_words_last_until_the_function_returns
+spec: FTEVM-13.10
+globals: 100=i2 101=i3 102=i1 103=1.5
+functions:
+  1: first=1
+  2: first=6 parm_start=106 locals=1
+code:
+  PUSH 101 0 110
+  PUSH 102 0 111
+  CALL0 100
+  PUSH 102 0 112
+  DONE
+  PUSH 101 0 113
+  STOREP_F 103 113
+  RETURN 113
+expect:
+  run 1
+  1 PUSH 110=i556
+  2 PUSH 111=i568
+  3 CALL0
+  6 PUSH 113=i576
+  7 STOREP_F
+  8 RETURN 1=i576
+  4 PUSH 112=i572
+  5 DONE 1=0
+  exit
+
+== a_function_can_push_too_much
+spec: FTEVM-13.10
+globals: 100=i1048575 101=i1
+code:
+  PUSH 100 0 110
+  PUSH 101 0 111
+  DONE
+expect:
+  run 1
+  1 PUSH 110=i556
+  error 2 "Progs pushed too much (1048576 bytes, 0 parents, max 1048576)" 111=0x00400228

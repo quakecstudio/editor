@@ -27,6 +27,7 @@ pub use host::{Builtins, NoObserver, Observer, ServerState};
 use qc_progs::{Game, Progs, Statement};
 
 use crate::error::{Divergence, ErrorKind, RunError};
+use crate::fte::FteState;
 use crate::hexen2::{Instruction, Switch};
 use crate::machine::Machine;
 use crate::ops::{self, Control};
@@ -74,6 +75,9 @@ impl Machine {
         observer.error(self, &error);
         if error.kind.resets_depth() {
             self.stack.clear();
+            if let Some(fte) = &mut self.fte {
+                fte.reset_depth();
+            }
         }
         Err(error)
     }
@@ -89,6 +93,17 @@ impl Machine {
         observer: &mut dyn Observer,
         function: i32,
     ) -> Result<(), RunError> {
+        // FTEVM-1.1: a program FTEQW runs has FTE's opcodes.
+        if let Some((statements, memory)) = self.fte.as_deref().map(FteState::program) {
+            return self.run_fte(
+                progs,
+                server,
+                builtins,
+                observer,
+                function,
+                (statements, memory),
+            );
+        }
         observer.run(self, function);
 
         // VM-2.3: the run's exit depth is the depth before entering, its own runaway counter and

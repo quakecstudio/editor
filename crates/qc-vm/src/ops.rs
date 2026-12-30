@@ -19,13 +19,14 @@ mod memory;
 mod operand;
 
 use arithmetic::{bitwise, float_binop, mul_fv, mul_v, mul_vf, vector_binop};
+pub(crate) use compare::strcmp;
 use compare::{Cmp, Equality, bits_cmp, float_cmp, string_cmp, vector_cmp};
 use flow::{JumpWhen, branch, done, goto, state};
 use logic::{Connective, logical, not_bits, not_float, not_string, not_vector};
 use memory::{
     address, load_scalar, load_vector, store_scalar, store_vector, storep_scalar, storep_vector,
 };
-pub(crate) use operand::{ONE, add_operand, read_slot, write_slot};
+pub(crate) use operand::{ONE, add_operand, bool_slot, read_slot, write_slot};
 
 use qc_progs::opcode::Opcode;
 use qc_progs::{Game, Progs, Statement};
