@@ -18,7 +18,7 @@ use crate::client::scoreboard::Score;
 use crate::client::{
     CLIENT_MAX_EDICTS, Client, Event, GameState, ParseError, SoundRef, SoundStart, stat,
 };
-use crate::entity::Entity;
+use crate::entity::{Baseline, Entity};
 use crate::message::{
     PARTICLE_DIRECTION_STEP, PARTICLE_EXPLOSION_MARKER, Reader, SND_ATTENUATION,
     SND_PACKET_ATTENUATION, SND_PACKET_VOLUME, SND_VOLUME, SOUND_ATTENUATION_STEP,
@@ -301,7 +301,7 @@ impl Client {
                 SVC_SPAWNBASELINE => {
                     let i = r.short();
                     let n = self.h2_entity_num(h2, i)?;
-                    let (baseline, looks) = r.hexen2_baseline();
+                    let (baseline, looks) = Baseline::read_hexen2(&mut r);
                     if let Some(entity) = self.entities.get_mut(n) {
                         entity.baseline = baseline;
                     }
@@ -579,7 +579,7 @@ impl Client {
         if self.statics.len() >= self.limits.statics {
             return Err(ParseError::TooManyStatics);
         }
-        let (baseline, looks) = r.hexen2_baseline();
+        let (baseline, looks) = Baseline::read_hexen2(r);
         let mut ent = Entity::new();
         ent.baseline = baseline;
         ent.model = baseline.modelindex;

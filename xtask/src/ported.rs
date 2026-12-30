@@ -452,6 +452,8 @@ mod tests {
                 "id-Software/Quake-Tools",
                 "fte-team/fteqw",
                 "fte-team/fteqw",
+                "fte-team/fteqw",
+                "fte-team/fteqw",
                 "sezero/quakespasm",
                 "andrei-drexler/ironwail",
                 "Novum/vkQuake",
@@ -469,6 +471,8 @@ mod tests {
                 "Copyright (C) 1996-1997 Id Software, Inc.",
                 "Copyright (C) 1996-1997 Id Software, Inc.",
                 "Copyright (c) 2004-2025 FTE's team and its contributors",
+                "Copyright (C) 1996-1997 Id Software, Inc.",
+                "Copyright (C) 1996-1997 Id Software, Inc.",
                 "Copyright (c) 2010-2016 Lee Salzman",
                 QS_ID,
                 QS_ID,
@@ -483,10 +487,11 @@ mod tests {
         let counts: Vec<usize> = upstreams.iter().map(|u| u.copyrights.len()).collect();
         // QuakeSpasm's row lists its three common lines and bgmusic.c's two, ericw-tools' its
         // two common lines and the two of its light's files (docs/porting.md).
-        // FTEQW's row for `iqm/` lists Lee Salzman's line and its own (ADR-0030); uHexen2's lists
-        // id's, Raven's and O.Sezer's, and the two of `snd_dma.c`.
-        assert_eq!(counts, [1, 1, 1, 2, 5, 5, 6, 1, 4, 5, 1, 1]);
-        assert!(upstreams[5].copyrights.contains(&SPIKE.to_owned()));
+        // FTEQW's rows for `engine/server/` and for its common, client and GL folders list id's line
+        // and its own, and its row for `iqm/` Lee Salzman's line and its own (ADR-0030). uHexen2's lists id's, Raven's and O.Sezer's, and
+        // the two of `snd_dma.c`.
+        assert_eq!(counts, [1, 1, 1, 2, 2, 2, 5, 5, 6, 1, 4, 5, 1, 1]);
+        assert!(upstreams[7].copyrights.contains(&SPIKE.to_owned()));
         assert!(super::upstreams("## Upstreams\n| `a/b` | `not a copyright` |\n").is_err());
         assert!(super::upstreams("# no table\n").is_err());
         let elsewhere = "## Other\n| `a/b` | `Copyright (C) x` |\n## Upstreams\n\
@@ -820,10 +825,7 @@ mod tests {
         assert!(rules(&of(&[FTE_COPYRIGHT, OUR_COPYRIGHT], qclib)).is_empty());
         assert_eq!(rules(&of(&[SALZMAN, OUR_COPYRIGHT], qclib)), ["H4"]);
         assert_eq!(
-            rules(&of(
-                &[FTE_COPYRIGHT, OUR_COPYRIGHT],
-                "engine/client/cl_main.c"
-            )),
+            rules(&of(&[FTE_COPYRIGHT, OUR_COPYRIGHT], "engine/vk/vk_init.c")),
             ["H5"]
         );
     }

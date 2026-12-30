@@ -249,6 +249,12 @@ commit = "f937b9d88f71fc4429db5fe56c6a98d922711b2e"
 "engine/qclib/pr_comp.h" = "490202c446ed8e31edda04f10bbff2aeb4f38e3c5258161943318466e0dd9b59"
 "engine/qclib/hash.h" = "3ad55ca4b4b07965bedf0afd000c42edbbc81e178945bf696a9f50b81e093d81"
 "engine/qclib/qcd.h" = "adaa6042d728d00f0983ac96e194fd530db6dfdf004f9dac43264172192ae90b"
+"engine/qclib/initlib.c" = "6ffb533e75bf1072c9f8095b172bcdf1fde0d9daee4575e84c44de33405d61db"
+"engine/qclib/pr_edict.c" = "d4f0b9b51439d5f9b95bfde9061822dea931794f3e0a372661b036b1b026af43"
+"engine/qclib/pr_exec.c" = "c22125d3683749c916d538b570a545d917dfc9acc8926650f6d57e3d2cc52fe6"
+"engine/qclib/pr_multi.c" = "f457771b878d9fc811efc5c796822c85642d98be169416414e06cb655bbdeee7"
+"engine/qclib/execloop.h" = "0c0ba603d3c6f1761cc4a83c377979c4553e38e64a822037b095516ca70f3e40"
+"engine/server/pr_cmds.c" = "2bd90c0efb94e35247cde061d8d1d2f06d9d2fea4370fb0b0aa499dac544ff59"
 
 # uHexen2, Hexen II's engine as Raven released it and later fixed, at the commit the Hexen II
 # ports cite (docs/porting.md): the Hexen II server oracle (L-91) compiles its server whole, as
@@ -496,3 +502,10 @@ functions = [
   "SV_ClientPrintf", "SV_BroadcastPrintf", "Host_ClientCommands", "SV_DropClient",
   "Host_ShutdownServer", "Host_ClearMemory",
 ]
+
+# The FTE oracle's functions of FTEQW's server, which the virtual machine calls for `OP_STATE` and
+# its kin (progexterns_t's stateop and the rest).
+[[extract]]
+oracle = "fte"
+file = "engine/server/pr_cmds.c"
+functions = ["StateOp", "CStateOp", "CWStateOp", "ThinkTimeOp"]

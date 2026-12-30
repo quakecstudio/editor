@@ -8924,3 +8924,54 @@ groups:
     verify:
     - The regression tests run in cargo xtask ci
     - cargo xtask smoke --journey generated,id
+  - key: L-287
+    title: Run FTE's builtins in the preview host
+    labels:
+    - L1-vm
+    - area:vm
+    - type:feature
+    size: L
+    reqs:
+    - ENG-2
+    - COMP-8
+    summary: |
+      A project for FTEQW plays in the preview host with FTE's opcodes (L-285), but still with id's builtins. A builtin is a function of the engine that a program calls, such as `traceline`. A program that calls one of FTE's own stops at the first of them.
+
+      FreeCS and FreeHL are the corpus's two programs of this kind. What they use was counted on 2026-12-29 from the programs our compiler writes for them in the `freecs-tree` corpus tree:
+
+      | Program | Statements | Opcodes past id's | Statements with them | Builtins called | Of those, past id's 78 | Of those, called by name |
+      | --- | --- | --- | --- | --- | --- | --- |
+      | FreeCS, server | 127235 | 94 | 33998 | 173 | 127 | 27 |
+      | FreeHL, server | 123929 | 94 | 33527 | 171 | 126 | 27 |
+      | FreeCS, client | 76949 | 101 | 21108 | 205 | 173 | 28 |
+      | FreeHL, client | 71677 | 101 | 19913 | 202 | 171 | 28 |
+
+      A builtin counts as called when a call names it directly. All the modules of FreeCS use 102 of FTE's 216 opcodes, and all of FreeHL's use 107. The preview host runs every one of them. The preview host does not run a client program (CSQC) or a menu yet, and FreeCS draws its HUD with one, so this issue does both.
+
+      Every builtin of FTE's is this issue's, not only the ones these two programs call. It lands in one PR with L-285. Justin, 2026-12-29: "pr1540 needs to do the opcodes and builtins. after pr1540 is merged we should be able to fully play like FTE. don't make separate PRs".
+
+      What was read in FTEQW's source at the pinned commit:
+
+      - `BuiltinList` in `engine/server/pr_cmds.c` has 886 rows, counted by a script. 335 of them are `PF_Fixme`, a builtin the server does not have. The others name 498 different functions.
+      - `BuiltinList` in `engine/client/pr_csqc.c` names 506 functions, 227 of them not the server's. The one in `engine/client/pr_menu.c` names 356, 51 of them in neither of the others.
+      - A builtin with no number is found by its name when the program loads: `PR_SSQC_MapNamedBuiltin` in `engine/server/pr_cmds.c` looks for it in `BuiltinList` and gives it a free number.
+      - `PF_ftos` in `engine/common/pr_bgcmd.c` returns a new temporary string each time, with `RETURN_TSTRING`. Ours has one buffer that each call writes over, as id's engine does.
+
+      In our code, `crates/qs-game/src/load/server.rs` sets `EngineProfile::Id` for every project.
+    depends:
+    - L-285
+    deliverable:
+    - 'docs/spec/builtins.md: every builtin of `BuiltinList` that FTE''s server has, written from `engine/server/pr_cmds.c`, `engine/common/pr_bgcmd.c` and the files they call, and how a builtin is found by its name'
+    - 'crates/qc-builtins/src/ and crates/qs-sim/src/: those builtins, FTE''s temporary strings, and FTE''s engine profile'
+    - 'crates/qs-game/src/load/: a project whose engine is FTEQW runs with that profile; every other engine keeps its own'
+    - 'crates/qs-client/, crates/qs-render/ and crates/qs-game/: a client program (CSQC) and a menu program (MenuQC) loaded, run and drawn as FTEQW does, with the builtins of `engine/client/pr_csqc.c`, `engine/client/pr_clcmd.c`, `engine/client/pr_menu.c` and `engine/client/pr_skelobj.c`'
+    - 'docs/porting.md: the rows for `engine/client/` and `engine/common/`, with the license read from their files'
+    acceptance:
+    - 'Every row of `BuiltinList` that is not `PF_Fixme` is answered, and each has a test that cites its spec statement'
+    - 'A builtin declared with number 0 is found by its name, and one FTE does not have gives FTE''s message when it is called'
+    - 'Two results of `ftos` kept by a program for FTEQW are two strings'
+    - 'FreeCS and FreeHL play in the preview host: their server, client and menu programs load and run with no builtin missing, and the client draws its HUD'
+    - 'A project for any other engine has the builtins it had before'
+    verify:
+    - cargo nextest run -p qc-builtins -p qs-sim -p qs-client -p qs-game
+    - cargo xtask ci

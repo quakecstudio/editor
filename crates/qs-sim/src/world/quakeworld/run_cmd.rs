@@ -11,6 +11,7 @@
 
 use std::collections::BTreeSet;
 
+use qc_builtins::EngineProfile;
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
@@ -121,6 +122,10 @@ impl ServerCall<'_, '_, '_> {
         let role = state.role;
         let lastcmd = state.lastcmd;
         let [oldest, oldcmd, newcmd] = cmds;
+        match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => return self.client_move_fteqw(id, cmds, net_drop),
+        }
         // SV_PreRunCmd: `memset(playertouch, 0, sizeof(playertouch));`.
         let mut touched = BTreeSet::new();
         if net_drop < MAX_CATCH_UP {
@@ -136,6 +141,41 @@ impl ServerCall<'_, '_, '_> {
         }
         self.run_cmd(id, role, newcmd, &mut touched)?;
         self.post_run_cmd(id, role)
+    }
+
+    /// The same under FTEQW, whose commands last as long as it is since the last (FTEBI-21.40). A
+    /// lost packet's impulse is not lost.
+    fn client_move_fteqw(
+        &mut self,
+        id: ClientId,
+        cmds: [MoveCmd; 3],
+        net_drop: u32,
+    ) -> Result<(), RunError> {
+        let [oldest, oldcmd, newcmd] = cmds;
+        // The first packets of a client have no command yet.
+        if newcmd == MoveCmd::default() {
+            return Ok(());
+        }
+        let lost = match net_drop {
+            0 => [0, 0],
+            1 => [0, oldcmd.impulse],
+            _ => [oldest.impulse, oldcmd.impulse],
+        };
+        let [forward, side, up] = newcmd.moves.map(f32::from);
+        let impulses = std::iter::once(newcmd.impulse).chain(lost);
+        let cmd = UserCmd {
+            angles: newcmd.angles,
+            forward,
+            side,
+            up,
+            buttons: newcmd.buttons,
+            impulse: impulses
+                .into_iter()
+                .find(|impulse| *impulse != 0)
+                .unwrap_or(0),
+            ..UserCmd::default()
+        };
+        self.command_fteqw(id, cmd, self.clock())
     }
 
     /// `SV_ExecuteClientMessage`'s check byte that differs (QW-11.5): `Con_DPrintf ("Failed

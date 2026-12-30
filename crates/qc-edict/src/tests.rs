@@ -1780,7 +1780,7 @@ fn hexen2_temporary_edicts_start_free() {
 #[test]
 fn hexen2_alloc_temp() {
     let layout = EdictLayout::new(166, 105, Definitions::Hexen2V111).unwrap();
-    let mut store = EdictStore::new(layout, 1).unwrap();
+    let mut store = EdictStore::new(layout.clone(), 1).unwrap();
     let taken: Vec<usize> = (0..30)
         .map(|n| store.alloc_temp(f64::from(n) + 5.0).unwrap().index())
         .collect();
@@ -1798,7 +1798,7 @@ fn hexen2_alloc_temp() {
     // Of two freed edicts, the first that may be reused is taken, not the first freed: one
     // freed before 2 seconds, or more than half a second ago.
     let reuse = |freed: [(usize, f64); 2], now: f64| {
-        let mut store = EdictStore::new(layout, 1).unwrap();
+        let mut store = EdictStore::new(layout.clone(), 1).unwrap();
         for n in 0..30 {
             _ = store.alloc_temp(f64::from(n)).unwrap();
         }
@@ -1812,7 +1812,7 @@ fn hexen2_alloc_temp() {
     assert_eq!(reuse([(8, 10.0), (10, 9.0)], 10.5), 10);
     assert_eq!(reuse([(8, 10.0), (10, 9.0)], 10.75), 8);
     // Equal alloctimes: the first is taken.
-    let mut even = EdictStore::new(layout, 1).unwrap();
+    let mut even = EdictStore::new(layout.clone(), 1).unwrap();
     for _ in 0..30 {
         _ = even.alloc_temp(5.0).unwrap();
     }
@@ -1824,4 +1824,53 @@ fn hexen2_alloc_temp() {
     assert_eq!(even.alloc_temp(7.0).unwrap().index(), 3);
     let mut quake = EdictStore::new(layout_105(), 1).unwrap();
     assert_eq!(quake.alloc_temp(5.0), None);
+}
+
+// ---- FTEVM: the layout FTE's virtual machine uses ----
+
+/// The layout FTE's opcodes use for a program whose entities have [`FIELDS_105`] fields.
+fn fte_layout() -> EdictLayout {
+    let bytes = qc_progs::write(&qc_progs::ProgsFile {
+        entityfields: i32::try_from(FIELDS_105).unwrap(),
+        global_defs: vec![qc_progs::Def::default()],
+        field_defs: vec![qc_progs::Def::default()],
+        functions: vec![qc_progs::Function::default()],
+        statements: vec![qc_progs::Statement::default()],
+        strings: vec![0],
+        globals: vec![Slot::ZERO; GLOBALS_128],
+        ..qc_progs::ProgsFile::default()
+    })
+    .unwrap();
+    let progs = qc_progs::Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    EdictLayout::for_opcodes(&progs, qc_progs::OpcodeSet::Fteqw).unwrap()
+}
+
+// spec FTEVM-2.7: an entity value is the entity's number
+// spec FTEVM-2.4: a pointer to a field is its address, and only a field's address is one
+#[test]
+fn fte_numbers_entities_and_addresses_fields() {
+    let layout = fte_layout();
+    assert_eq!(layout.opcodes(), qc_progs::OpcodeSet::Fteqw);
+    assert_eq!(layout_105().opcodes(), qc_progs::OpcodeSet::Game);
+    assert_eq!(layout_105().fte_memory(), None);
+    let three = EdictNumber::new(3);
+    assert_eq!(layout.entity_value(three), Some(EntityRef::from_bits(3)));
+    assert_eq!(layout.multiple_of_edict(EntityRef::from_bits(3)), Some(3));
+    assert_eq!(layout.multiple_of_edict(EntityRef::from_bits(-1)), None);
+
+    let memory = *layout.fte_memory().unwrap();
+    let address = i32::try_from(memory.fields(three).unwrap()).unwrap();
+    let pointer = layout.pointer_value(three, 46).unwrap();
+    assert_eq!(pointer, PointerRef::from_bits(address + 4 * 46));
+    assert_eq!(layout.pointer_slot(pointer), Some((three, 46)));
+    assert_eq!(layout.pointer_value(three, FIELDS_105), None);
+    assert_eq!(layout.pointer_value(EdictNumber::new(usize::MAX), 0), None);
+    let global = i32::try_from(memory.globals()).unwrap();
+    for other in [address + 1, address - 4, global, 0, -1] {
+        assert_eq!(
+            layout.pointer_slot(PointerRef::from_bits(other)),
+            None,
+            "{other}"
+        );
+    }
 }

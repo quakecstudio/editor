@@ -117,7 +117,7 @@ static H2_V112_GLOBAL_NAMES: NameIndex = NameIndex::of(H2_V112_SYSTEM_GLOBALS);
 
 /// A game's system globals and fields, the slots its engine and QuakeC share.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SystemDefs {
+pub struct SystemDefs<'a> {
     globals: &'static [SysVar],
     fields: &'static [SysVar],
     /// Where each of them is, by its name.
@@ -127,6 +127,9 @@ pub struct SystemDefs {
     global_slots: &'static [Option<usize>],
     /// Each Quake system field's slot in this game, indexed by its Quake slot (QW-1.5).
     field_slots: &'static [Option<usize>],
+    /// Where a client program has each Quake system global, indexed by its Quake slot: FTE finds
+    /// its globals by name (FTEVM-23.5).
+    named: Option<&'a [Option<usize>]>,
 }
 
 /// Global slots the Quake-named lookup covers: Quake's system globals end at slot 92 (EDICT-2).
@@ -152,7 +155,7 @@ const H2_V112_GLOBAL_SLOTS: [Option<usize>; QUAKE_GLOBALS_END] =
 const H2_FIELD_SLOTS: [Option<usize>; QUAKE_FIELDS_END] =
     slots_by_name(SYSTEM_FIELDS, H2_SYSTEM_FIELDS);
 
-impl SystemDefs {
+impl<'a> SystemDefs<'a> {
     /// Quake's, from `WinQuake/progdefs.q1` (EDICT-2.1, EDICT-3.1).
     pub const QUAKE: Self = Self {
         globals: SYSTEM_GLOBALS,
@@ -161,6 +164,7 @@ impl SystemDefs {
         field_names: &QUAKE_FIELD_NAMES,
         global_slots: &QUAKE_GLOBAL_SLOTS,
         field_slots: &QUAKE_FIELD_SLOTS,
+        named: None,
     };
 
     /// QuakeWorld's, from `QW/server/progdefs.h` (QW-1.3, QW-1.4).
@@ -171,6 +175,7 @@ impl SystemDefs {
         field_names: &QW_FIELD_NAMES,
         global_slots: &QW_GLOBAL_SLOTS,
         field_slots: &QW_FIELD_SLOTS,
+        named: None,
     };
 
     /// Hexen II 1.03's, from uHexen2's `globalvars_v103_t` and `entvars_t` (H2-1.3, H2-1.4).
@@ -181,6 +186,7 @@ impl SystemDefs {
         field_names: &H2_FIELD_NAMES,
         global_slots: &H2_V103_GLOBAL_SLOTS,
         field_slots: &H2_FIELD_SLOTS,
+        named: None,
     };
 
     /// Hexen II 1.11's, from uHexen2's `globalvars_v111_t` and `entvars_t` (H2-1.3, H2-1.4).
@@ -191,6 +197,7 @@ impl SystemDefs {
         field_names: &H2_FIELD_NAMES,
         global_slots: &H2_V111_GLOBAL_SLOTS,
         field_slots: &H2_FIELD_SLOTS,
+        named: None,
     };
 
     /// The mission pack's, from uHexen2's `globalvars_v112_t` and `entvars_t` (H2-1.3,
@@ -202,6 +209,7 @@ impl SystemDefs {
         field_names: &H2_FIELD_NAMES,
         global_slots: &H2_V112_GLOBAL_SLOTS,
         field_slots: &H2_FIELD_SLOTS,
+        named: None,
     };
 
     /// The system definitions `definitions` names, the set a header CRC stands for.
@@ -216,11 +224,32 @@ impl SystemDefs {
         }
     }
 
+    /// These definitions for a program that has each global where `named` says (FTEVM-23.5).
+    #[must_use]
+    pub(crate) const fn with_named(self, named: &'a [Option<usize>]) -> Self {
+        Self {
+            named: Some(named),
+            ..self
+        }
+    }
+
+    /// Where the program has the system global named `name`: a fixed slot for a server's program,
+    /// and wherever a client program declares it.
+    #[must_use]
+    pub fn global_slot_named(self, name: &str) -> Option<usize> {
+        let slot = self.global_by_name(name)?.slot;
+        match self.named {
+            Some(named) => named.get(slot).copied().flatten(),
+            None => Some(slot),
+        }
+    }
+
     /// The slot this game's system globals give `global`, the Quake global of that name, or
     /// `None` when this game has no such global (QW-1.5): Quake's own slot for Quake.
     #[must_use]
     pub fn global_slot(self, global: SysGlobal) -> Option<usize> {
-        self.global_slots.get(global.slot()).copied().flatten()
+        let slots = self.named.unwrap_or(self.global_slots);
+        slots.get(global.slot()).copied().flatten()
     }
 
     /// The slot this game's system fields give `field`, the Quake field of that name, or
@@ -234,7 +263,11 @@ impl SystemDefs {
     /// without it, Quake's and QuakeWorld's (H2-1.3).
     #[must_use]
     pub const fn hexen2_global_slot(self, global: Hexen2Global) -> Option<usize> {
-        slot_named(self.globals, global.name())
+        match self.named {
+            // A client program is not Hexen II's.
+            Some(_) => None,
+            None => slot_named(self.globals, global.name()),
+        }
     }
 
     /// The system globals in slot order.

@@ -14,6 +14,7 @@ exist (ARCH-2: the Rust side talks to them through files and their exit status).
 | qcc | id's QuakeC compiler, `qcc/` of Quake-Tools, built unchanged | `target/oracles/bin/qcc` |
 | View oracle | id's whole engine, `WinQuake/` with the software renderer, the client and the mixer, headless with our system, video and sound drivers (`engine/view_host.c`), playing a view script and writing its shots and sound (VIEWDIFF) | `target/oracles/bin/view-oracle` |
 | Hexen II view oracle | uHexen2's whole engine, its software renderer, client, server and mixer, headless with our system, video and sound drivers (`hexen2/view_host.c`), playing a view script and writing its shots and sound (VIEWDIFF-7) | `target/oracles/bin/hexen2-view-oracle` |
+| FTE oracle | FTEQW's virtual machine, the rest of `engine/qclib/` of fte-team/fteqw, unchanged, running one program and writing what each statement changed (FTEVM) | `target/oracles/bin/fte-oracle` |
 | FTEQCC | The command-line compiler in `engine/qclib/` of fte-team/fteqw, built unchanged without zlib | `target/oracles/bin/fteqcc` |
 
 The map tool oracles (below) are built apart from these, by `cargo xtask oracles maps`.
@@ -64,6 +65,7 @@ differ); `error` and `objerror` (the error record carries the joined text, DIFF-
 cargo xtask oracles                 # build all three, then run every VM vector, scenario number vector, probe and scenario test through the VM oracle, and the builtin differential
 cargo xtask oracles build           # build only; prints where the binaries are
 cargo xtask oracles builtins [--record] # build, then run only the builtin differential (FTEQCC and the rerelease, below); --record writes its fixture
+cargo xtask oracles fte [--record]  # build, then run FTE's opcodes in FTEQW's virtual machine and in ours (The FTE oracle, below); --record writes its vectors
 cargo xtask oracles scenarios [<name>...] # build, then run only the scenario tests, or the ones named
 cargo xtask oracles fuzz <target | all> [--time <s>] # build and run the libFuzzer targets (Fuzzing, below)
 cargo xtask oracles id101 <dir>     # also compile id's QuakeC 1.01 with qcc and trace it
@@ -422,6 +424,36 @@ that call it (`HEXEN2_VIEW_CLIENT_FILES`) draw from a generator of their own, so
 draws are the server oracle's (VIEWDIFF-2.3). `cargo xtask view-diff --game hexen2` runs it in
 the map's folder under `target/view-diff` with `-basedir` the copy of `data1` the server oracle
 reads under `target/oracles/work`, so nothing it writes reaches the install.
+
+## The FTE oracle
+
+```text
+fte-oracle [--console] <progs.dat> <values> <trace>
+cargo xtask oracles fte [--record] [--programs <n>] [--seed <n>]
+```
+
+FTEQW's own virtual machine: the files of `engine/qclib/` that `FTE_FILES` in
+`xtask/src/oracles.rs` lists, compiled unchanged. The compiler's files are among them because the
+virtual machine calls them. `NO_ZLIB` leaves out compressed files. `StateOp`, `CStateOp`,
+`CWStateOp` and `ThinkTimeOp` are copied unchanged from `engine/server/pr_cmds.c` by the
+`[[extract]]` entry for `fte`. It is not built on Windows.
+
+| File | What it does |
+| --- | --- |
+| [`fte/fte.c`](fte/fte.c) | The host: loads a program, sets the values it starts with, and runs one function |
+| [`fte/execloop16d.h`](fte/execloop16d.h), [`fte/execloop32d.h`](fte/execloop32d.h), [`fte/execloop32.h`](fte/execloop32.h) | The files `pr_exec.c` includes under `SEPARATEINCLUDES`. They call the host before each statement and then include FTE's `execloop.h` |
+| [`fte/compat.h`](fte/compat.h) | Included before each of FTE's files: `rand` is the VM oracle's generator |
+| [`fte/quakedef.h`](fte/quakedef.h) | What the four functions of `pr_cmds.c` read |
+| [`fte/oracle.h`](fte/oracle.h) | The names the trace writer uses |
+
+`cargo xtask oracles fte` runs the `fte-differential` program of `crates/qs-differential`. It
+compares what each statement changed in FTEQW's machine and in ours, on two kinds of program:
+
+- the vectors of [`docs/spec/vectors/fte-vm/`](../docs/spec/vectors/fte-vm/README.md);
+- random programs, some of which use pointers and indexes that are wrong. FTE itself crashes on a
+  few of those, and they are left out.
+
+`cargo xtask differential` runs it too.
 
 ## FTEQCC and the rerelease
 

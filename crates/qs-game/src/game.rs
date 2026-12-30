@@ -623,7 +623,7 @@ impl Game {
             GameKind::QuakeWorld => self.server == Server::Inactive,
             GameKind::Quake | GameKind::Hexen2 => true,
         };
-        let action = match command {
+        let mut action = match command {
             HostCommand::Restart(from) => HostAction::Level(NextLevel {
                 map: self.world.map().to_owned(),
                 carried: self.world.carried(),
@@ -664,7 +664,22 @@ impl Game {
             HostCommand::Load(name) => HostAction::Load(name),
             HostCommand::Quit => HostAction::Quit,
         };
+        match &mut action {
+            // The next level starts with what the program's last functions left the host with.
+            HostAction::Level(next) => {
+                self.tell_level_ends();
+                self.world.leave_in(&mut next.host);
+            }
+            HostAction::Load(_) | HostAction::Quit => self.tell_level_ends(),
+            HostAction::Save(_) | HostAction::Spawned(_) => {}
+        }
         Some(action)
+    }
+
+    /// Tells the program that its level ends (FTEBI-38.9).
+    fn tell_level_ends(&mut self) {
+        // Only a program that reads can be told, and one that ran did read.
+        let _told = self.with_progs(|game, progs| game.world.tell_level_ends(progs));
     }
 
     /// `changelevel` to `map` (PHYS-10.4): the next level with the parms `SV_SaveSpawnparms`
@@ -982,6 +997,7 @@ impl Game {
     pub(crate) fn stop_server(&mut self, progs: &Progs<'_>, error: &WorldError, message: &str) {
         self.console_line(&format!("Host_Error: {message}\n"));
         self.fail(Some(progs), error);
+        self.world.tell_level_ends(progs);
         self.shut_down_server();
     }
 
@@ -989,6 +1005,7 @@ impl Game {
     /// menu (H2-27.15): no level runs until a level command loads one.
     pub(crate) fn shut_down_server(&mut self) {
         self.server = Server::Inactive;
+        self.tell_level_ends();
         self.world.shut_down_server();
     }
 

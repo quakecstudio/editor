@@ -631,6 +631,7 @@ mod engine_state {
     };
     use crate::{BuiltinError, Class, FatalError, RuntimeError, table};
     use qc_edict::system::{SysField, SysGlobal};
+    use qc_progs::OpcodeSet;
 
     // spec DIFF-2.4: a known setting reads and sets its text; an unknown one reads None and
     // set leaves it unchanged, reporting whether it existed.
@@ -878,6 +879,42 @@ mod engine_state {
         assert_eq!(first, second);
         assert_eq!(first, -1);
         assert_eq!(strings.text(first), Some(b"2".as_slice()));
+    }
+
+    // spec FTEVM-5.1: with FTE's opcodes the engine's strings are temporary or its own, by the top
+    // two bits of the value, and each reads up to its first 0
+    // spec FTEVM-11.3, FTEVM-12.4: a temporary string's bytes are the text and zeros up to a
+    // multiple of 4, which a pointer may write to; no other string has any
+    #[test]
+    fn engine_strings_have_ftes_values() {
+        let mut strings = EngineStrings::for_opcodes(OpcodeSet::Fteqw);
+        let map = strings.make(b"start".to_vec());
+        let temp = strings.set_temp(b"1234".to_vec());
+        let zoned = strings.zone(b"abc".to_vec());
+        let values = [map, temp, zoned].map(i32::cast_unsigned);
+        assert_eq!(values, [0xC000_0000, 0x8000_0000, 0x8000_0001]);
+        assert_eq!(strings.text(map), Some(b"start".as_slice()));
+        assert_eq!(strings.text(temp), Some(b"1234".as_slice()));
+        assert_eq!(strings.text(zoned), Some(b"abc".as_slice()));
+        assert_eq!(strings.text(-1), None, "id's first value");
+        assert_eq!(strings.text(0), None);
+        assert_eq!(strings.buffer(map), None);
+        assert_eq!(strings.buffer(temp), Some(&mut b"1234\0\0\0\0".to_vec()));
+        strings.buffer(zoned).unwrap()[1] = 0;
+        assert_eq!(strings.text(zoned), Some(b"a".as_slice()));
+        // spec FTEVM-20.1: a second result is a string of its own
+        let second = strings.set_temp(b"5".to_vec());
+        assert_eq!(second.cast_unsigned(), 0x8000_0002);
+        assert_eq!(strings.text(second), Some(b"5".as_slice()));
+        assert_eq!(strings.text(temp), Some(b"1234".as_slice()));
+        assert!(!strings.unzone(zoned));
+        assert_eq!(strings.create_buffer(5).cast_unsigned(), 0x8000_0003);
+        assert_eq!(strings.buffer(i32::MIN + 3), Some(&mut vec![0; 8]));
+
+        let mut ids = EngineStrings::default();
+        let temp = ids.set_temp(b"1".to_vec());
+        assert_eq!(ids.buffer(temp), None);
+        assert_eq!(ids.buffer(i32::MIN), None);
     }
 
     // spec QW-4.2: `PR_SetString` finds a buffer's entry again, but misses the newest, which
@@ -2563,6 +2600,7 @@ mod bodies {
             let message = match profile {
                 EngineProfile::Id => "unimplemented bulitin".to_owned(),
                 EngineProfile::VkQuake => format!("unimplemented builtin #{number} - mocked"),
+                EngineProfile::Fteqw => format!("Builtin {number}:mocked not implemented."),
             };
             assert_eq!(error.message(), message, "{number}");
         }

@@ -5,8 +5,9 @@ debugger and the tests all run programs with it.
 
 - **Layer:** L1 VM.
 - **Spec sections:** [`vm.md`](../../docs/spec/vm.md), LIMIT-2 to LIMIT-5 of
-  [`limits.md`](../../docs/spec/limits.md), and H2-3 of [`hexen2.md`](../../docs/spec/hexen2.md).
-- **Ported from:** `pr_exec.c` of id's Quake, and uHexen2's for Hexen II.
+  [`limits.md`](../../docs/spec/limits.md), H2-3 of [`hexen2.md`](../../docs/spec/hexen2.md), and
+  [`fte-vm.md`](../../docs/spec/fte-vm.md).
+- **Ported from:** `pr_exec.c` of id's Quake, uHexen2's for Hexen II, and FTEQW's `engine/qclib/`.
 
 ## Four words to know
 
@@ -28,6 +29,16 @@ debugger and the tests all run programs with it.
 
 A mistake in the program gives a `RunError`. It says what went wrong and which functions were being called.
 
+## Two virtual machines
+
+Whoever makes a `Machine` says which instructions it runs, with an `OpcodeSet`:
+
+- `Game` is the game's own: id's for Quake and QuakeWorld, or Hexen II's.
+- `Fteqw` is FTEQW's. It has whole numbers, pointers, arrays and more, and it lays out memory in its own way. A
+  program compiled with `#pragma target fte` needs it.
+
+With `Fteqw`, a pointer to memory that is not the program's stops the program with FTE's message.
+
 ## Where id's engine has no answer
 
 A `progs.dat` can come from anywhere. id's engine does not check it, so a bad one makes the engine read or write
@@ -48,6 +59,9 @@ case is a `Divergence`, and the spec says why.
 | `ops/` | Those functions: `arithmetic`, `compare`, `logic`, `memory` and `flow`. `operand` reads and writes the numbers they work on |
 | `hexen2.rs` | What Hexen II's VM does differently |
 | `hexen2/instruction.rs` | Turning an instruction's number into the instruction, for either VM |
+| `fte.rs` | Running a program as FTEQW does: its memory, and its loop |
+| `fte/execute.rs` | Which function carries out each of FTE's instructions |
+| `fte/` | Those functions, one file for each kind of instruction. `program.rs` changes the statements when a program loads, `memory.rs` and `pointer.rs` say what an address reaches, and `text.rs` what a string value is |
 | `convert.rs` | Turning a float into a whole number as id's build does. Other crates use it too |
 | `error.rs` | `RunError`, and the stack trace |
 | `trace.rs` | An observer that records a run as a [`qc-trace`](../qc-trace/README.md) |
@@ -56,3 +70,5 @@ case is a `Divergence`, and the spec says why.
 
 The tests run the small programs of [`docs/spec/vectors/vm/`](../../docs/spec/vectors/vm/) and check what each
 instruction changed. `cargo xtask differential` runs programs in this VM and in id's, and compares every instruction.
+`cargo xtask oracles fte` does the same with FTE's instructions and FTEQW's own VM. Its recorded programs are in
+[`docs/spec/vectors/fte-vm/`](../../docs/spec/vectors/fte-vm/README.md), and `qs-differential`'s tests run them.

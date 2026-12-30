@@ -1,0 +1,86 @@
+# Stores to a global, and changing one in place, FTEVM-9.
+# The expect: lines are recorded from FTEQW's virtual machine: cargo xtask oracles fte --record.
+
+== stores
+spec: FTEVM-9.1
+globals: 100=1.5 101=2 102=3 103=l-2
+code:
+  STORE_F 100 110
+  STORE_ENT 100 111
+  STORE_FLD 100 112
+  STORE_S 100 113
+  STORE_FNC 100 114
+  STORE_I 100 115
+  STORE_P 100 116
+  STORE_V 100 117
+  STORE_I64 103 120
+  DONE
+expect:
+  run 1
+  1 STORE_F 110=1.5
+  2 STORE_ENT 111=1.5
+  3 STORE_FLD 112=1.5
+  4 STORE_S 113=1.5
+  5 STORE_FNC 114=1.5
+  6 STORE_I 115=1.5
+  7 STORE_P 116=1.5
+  8 STORE_V 117=1.5 118=2 119=3
+  9 STORE_I64 120=i-2 121=i-1
+  10 DONE
+  exit
+
+== stores_that_change_the_number
+spec: FTEVM-9.2
+globals: 100=i-3 101=-3.7
+code:
+  STORE_IF 100 110
+  STORE_FI 101 111
+  DONE
+expect:
+  run 1
+  1 STORE_IF 110=-3
+  2 STORE_FI 111=i-3
+  3 DONE
+  exit
+
+== changing_a_global_in_place
+spec: FTEVM-9.3
+globals: 100=3 101=12 102=12 103=12 104=12 105=5 106=6
+code:
+  MULSTORE_F 100 101
+  DIVSTORE_F 100 102
+  ADDSTORE_F 100 103
+  SUBSTORE_F 100 104
+  BITSETSTORE_F 100 105
+  BITCLRSTORE_F 100 106
+  DONE
+expect:
+  run 1
+  1 MULSTORE_F 101=36
+  2 DIVSTORE_F 102=4
+  3 ADDSTORE_F 103=15
+  4 SUBSTORE_F 104=9
+  5 BITSETSTORE_F 105=7
+  6 BITCLRSTORE_F 106=4
+  7 DONE
+  exit
+
+== changing_a_vector_in_place
+spec: FTEVM-9.3
+globals: 100=1 101=2 102=3 103=10 104=20 105=30
+code:
+  ADDSTORE_V 100 103
+  SUBSTORE_V 100 103
+  MULSTORE_VF 101 103
+  MULSTORE_VF 100 100
+  MULSTORE_VF 101 100
+  DONE
+expect:
+  run 1
+  1 ADDSTORE_V 103=11 104=22 105=33
+  2 SUBSTORE_V 103=10 104=20 105=30
+  3 MULSTORE_VF 103=20 104=40 105=60
+  4 MULSTORE_VF
+  5 MULSTORE_VF 100=2 101=4 102=6
+  6 DONE
+  exit

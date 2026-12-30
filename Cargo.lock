@@ -2566,6 +2566,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
+name = "md-5"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
+dependencies = [
+ "cfg-if",
+ "digest",
+]
+
+[[package]]
+name = "md4"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd76fb0fd6b2e4be62a73f8e0858ca97f81babcb1af322dcaca196f735f17f80"
+dependencies = [
+ "digest",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2852,7 +2871,7 @@ dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -3594,6 +3613,9 @@ checksum = "740e594f0899d249fa3a476bb2bdb6e1854ab64aa7729113a19b16db138a0a1c"
 name = "qc-builtins"
 version = "2026.12.1"
 dependencies = [
+ "jiff",
+ "md-5",
+ "md4",
  "proptest",
  "qc-edict",
  "qc-progs",
@@ -3601,6 +3623,8 @@ dependencies = [
  "qc-vm",
  "qs-bytes",
  "qs-units",
+ "sha1_smol",
+ "sha2",
 ]
 
 [[package]]
@@ -3958,7 +3982,11 @@ dependencies = [
  "qc-trace",
  "qc-types",
  "qc-vm",
+ "qs-bsp",
+ "qs-bytes",
+ "qs-diff",
  "qs-map",
+ "qs-map-bsp",
  "qs-sim",
 ]
 
@@ -4272,6 +4300,7 @@ name = "qs-sim"
 version = "2026.12.1"
 dependencies = [
  "clap",
+ "proptest",
  "qc-builtins",
  "qc-codegen",
  "qc-edict",

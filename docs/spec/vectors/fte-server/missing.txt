@@ -1,0 +1,6 @@
+before
+Mod forgot to ensure support for builtin 300:unheard_of
+Please consult the extensionlist_ssqc command.
+Possible builtins:
+clearscene
+@ended Builtin 300:unheard_of not implemented.\nMod is not compatible.

@@ -19,7 +19,7 @@ mod directive;
 use directive::Reader;
 
 use crate::BuiltinError;
-use crate::{STRINGTEMP_LENGTH, STRINGTEMP_TEXT};
+use crate::STRINGTEMP_LENGTH;
 
 /// The arguments `sprintf` reads, `OFS_PARM0 + 3 * n` and the slots after it.
 pub(crate) trait Args {
@@ -33,26 +33,81 @@ pub(crate) trait Args {
     ///
     /// The error for a value that is no string (BUILTIN-2.8).
     fn string(&mut self, arg: usize) -> Result<Vec<u8>, BuiltinError>;
+
+    /// The bytes of the buffer written to, its terminator included.
+    fn size(&self) -> usize {
+        STRINGTEMP_LENGTH
+    }
+
+    /// `%S`'s argument, quoted for tokenizing.
+    fn quoted(&mut self, text: &[u8]) -> Vec<u8> {
+        convert::quoted(text)
+    }
+
+    /// The text of the character `code`, `%c`'s.
+    fn character(&mut self, code: u32) -> Vec<u8> {
+        vec![code.to_le_bytes()[0]]
+    }
+
+    /// `text` where a width counts characters; `None` where it counts bytes.
+    fn aligned(&mut self, _text: &[u8], _how: Aligned) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Told that the format is wrong, from its directive `rest` on.
+    fn refuse(&mut self, _rest: &[u8]) {}
+}
+
+/// `%g` of `value`.
+#[must_use]
+pub fn general(value: f64) -> String {
+    convert::general(value)
+}
+
+/// How a text is made as wide as its directive says.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Aligned {
+    pub(crate) side: Side,
+    pub(crate) width: usize,
+    /// The most of the text that is written.
+    pub(crate) precision: Option<usize>,
+}
+
+/// Where a text stands in its width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    /// `text` with `spaces` on its other side.
+    pub(crate) fn pad(self, text: &[u8], spaces: usize) -> Vec<u8> {
+        let spaces = vec![b' '; spaces];
+        match self {
+            Self::Left => [text, &spaces].concat(),
+            Self::Right => [&spaces, text].concat(),
+        }
+    }
 }
 
 /// The output buffer, which keeps what fits before its terminator, as `q_snprintf` and the
 /// verbatim copy do.
 struct Out {
+    size: usize,
     bytes: Vec<u8>,
 }
 
 impl Out {
     /// Whether a directive is written: `if (o < end - 1)`.
     fn has_room(&self) -> bool {
-        self.bytes.len() < STRINGTEMP_TEXT
+        self.bytes.len() < self.size.saturating_sub(1)
     }
 
     /// Appends what `q_snprintf (o, end - o, ...)` then `o += strlen (o)` keep of `text`: as
     /// much as fits before the terminator, up to its first NUL.
     fn write(&mut self, text: &[u8]) {
-        let room = STRINGTEMP_LENGTH
-            .saturating_sub(1)
-            .saturating_sub(self.bytes.len());
+        let room = self.size.saturating_sub(1).saturating_sub(self.bytes.len());
         let kept = text.get(..room.min(text.len())).unwrap_or(text);
         let end = kept.iter().position(|&b| b == 0).unwrap_or(kept.len());
         self.bytes
@@ -70,7 +125,10 @@ pub(crate) fn sprintf(
     first: usize,
     args: &mut dyn Args,
 ) -> Result<Vec<u8>, BuiltinError> {
-    let mut out = Out { bytes: Vec::new() };
+    let mut out = Out {
+        size: args.size(),
+        bytes: Vec::new(),
+    };
     let mut reader = Reader {
         format,
         at: 0,
@@ -81,6 +139,7 @@ pub(crate) fn sprintf(
         match reader.peek() {
             0 => break,
             b'%' => {
+                let from = reader.at;
                 reader.at = reader.at.saturating_add(1);
                 if reader.peek() == b'%' {
                     if out.has_room() {
@@ -89,10 +148,15 @@ pub(crate) fn sprintf(
                     reader.at = reader.at.saturating_add(1);
                     continue;
                 }
-                let Some(directive) = reader.directive(args) else {
-                    break;
+                let is_written = match reader.directive(args) {
+                    Some(directive) if out.has_room() => {
+                        directive.convert(&reader, args, &mut out)?
+                    }
+                    Some(_) => true,
+                    None => false,
                 };
-                if out.has_room() && !directive.convert(&reader, args, &mut out)? {
+                if !is_written {
+                    args.refuse(format.get(from..).unwrap_or_default());
                     break;
                 }
                 reader.at = reader.at.saturating_add(1);

@@ -95,6 +95,13 @@ pub enum SpawnError {
         /// The number `atoi` gave.
         number: i32,
     },
+    /// FTEQW's error for a word that starts no entity (FTEBI-49.3).
+    BadLump {
+        /// The word.
+        token: Vec<u8>,
+        /// The number of the entity before it.
+        last: usize,
+    },
     /// QuakeWorld's `SV_FlushSignon` moved past its seventh signon buffer (QW-3.10).
     SignonBuffers,
 }
@@ -112,6 +119,11 @@ impl core::fmt::Display for SpawnError {
             Self::ParseError => f.write_str("ED_ParseEdict: parse error"),
             Self::NoFreeEdicts => f.write_str("ED_Alloc: no free edicts"),
             Self::BadEdictNumber { number } => write!(f, "EDICT_NUM: bad number {number}"),
+            Self::BadLump { token, last } => write!(
+                f,
+                "Bad entity lump: '{}' not recognised (last ent was {last})",
+                String::from_utf8_lossy(token)
+            ),
             Self::SignonBuffers => f.write_str("sv.num_signon_buffers == MAX_SIGNON_BUFFERS-1"),
         }
     }
@@ -397,7 +409,7 @@ pub trait SpawnHost {
     }
 
     /// The system definitions of the progs' game, where its system globals are (QW-1.5).
-    fn defs(&self) -> SystemDefs {
+    fn defs(&self) -> SystemDefs<'_> {
         SystemDefs::of(self.definitions())
     }
 
@@ -677,8 +689,8 @@ impl SpawnCounts {
     fn now<H: SpawnHost>(host: &H) -> Self {
         let read = |name: &str| {
             host.defs()
-                .global_by_name(name)
-                .and_then(|var| host.global(GlobalOffset::new(var.slot)))
+                .global_slot_named(name)
+                .and_then(|slot| host.global(GlobalOffset::new(slot)))
                 .map_or(0.0, Slot::as_f32)
         };
         Self {
@@ -688,7 +700,7 @@ impl SpawnCounts {
     }
 
     /// What was added from `before` to `self`.
-    fn since(self, before: Self) -> Self {
+    pub(crate) fn since(self, before: Self) -> Self {
         Self {
             monsters: self.monsters - before.monsters,
             secrets: self.secrets - before.secrets,
@@ -1015,6 +1027,15 @@ pub enum LoadError {
     Spawn(SpawnError),
     /// An error a spawn function raised (DIFF-8.1).
     Run(qc_vm::RunError),
+}
+
+impl core::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Spawn(error) => error.fmt(f),
+            Self::Run(error) => error.fmt(f),
+        }
+    }
 }
 
 /// C `atoi` of `text`: leading whitespace, an optional sign and a run of digits, stopping at

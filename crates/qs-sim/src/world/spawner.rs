@@ -7,6 +7,7 @@
 //! Spawning entities into a world: `spawn.rs` reads the entity text, and this makes the edicts,
 //! writes their fields and runs their spawn functions.
 
+use qc_builtins::engine_state::EngineProfile;
 use qc_edict::{Allocation, EdictNumber};
 use qc_progs::{Definitions, Game, Progs};
 use qc_types::{DefType, Etype, Slot};
@@ -45,6 +46,13 @@ impl SpawnHost for Spawner<'_, '_> {
             // EDICT-4.2: the map's first entity goes into edict 0 without clearing it.
             return Ok(EdictNumber::WORLD);
         }
+        match self.world.server.builtins.engine().profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                let mut call = self.world.call(self.progs);
+                return call.new_entity().map_err(|_| SpawnError::NoFreeEdicts);
+            }
+        }
         let clock = self.world.server.builtins.engine().clock;
         let allocation = self
             .world
@@ -69,7 +77,7 @@ impl SpawnHost for Spawner<'_, '_> {
     }
 
     fn find_field(&self, name: &[u8]) -> Option<FieldDef> {
-        let def = self.progs.ed_find_field(name)?;
+        let def = self.world.machine.find_field(self.progs, name)?;
         let slot = usize::try_from(def.ofs).ok()?;
         let etype = match def.def_type() {
             DefType::Known(etype) => etype,
@@ -79,12 +87,7 @@ impl SpawnHost for Spawner<'_, '_> {
     }
 
     fn find_function(&self, name: &[u8]) -> Option<i32> {
-        let target = self.progs.ed_find_function(name)?;
-        self.progs
-            .functions()
-            .iter()
-            .position(|f| f == target)
-            .and_then(|i| i32::try_from(i).ok())
+        self.world.function_index(self.progs, name)
     }
 
     fn global(&self, slot: GlobalOffset) -> Option<Slot> {
@@ -152,7 +155,15 @@ impl SpawnHost for Spawner<'_, '_> {
     }
 
     fn free(&mut self, edict: EdictNumber) {
-        let clock = self.world.server.builtins.engine().clock;
+        let engine = self.world.server.builtins.engine();
+        let clock = engine.clock;
+        if edict == EdictNumber::WORLD {
+            match engine.profile {
+                // FTEBI-15.9: the world is never freed.
+                EngineProfile::Fteqw => return,
+                EngineProfile::Id | EngineProfile::VkQuake => {}
+            }
+        }
         // WORLD-8.3: ED_Free unlinks; NET-6.8: "reset alpha for next entity".
         self.world.server.collision.unlink(edict.index());
         self.world

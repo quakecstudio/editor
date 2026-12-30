@@ -1,0 +1,41 @@
+set mine 5: [5]
+inc mine: [6]
+inc mine -2.5: [3.5]
+inc mine 0.125: [3.625]
+toggle mine: [0]
+toggle mine: [1]
+toggle mine a b: [a]
+toggle mine a b: [b]
+set mine two words: [two words]
+set mine two words // no comment: [two words]
+set mine \"in quotes\" and not: [\"in quotes\" and not]
+seta mine 7: [7]
+set mine \"set mine 9\": [set mine 9]
+vstr mine: [9]
+Unknown variable \"nothing_known\"
+inc <cvar> [value]
+missing cvar name
+set mine <value>
+setfl mine <value> <a|u|s>
+vstr <variablename> : execute a variable command
+asked [mine_only a \"b c\"] 3 mine_only
+asked [nobodys 1] 2 nobodys
+asked [nobodys 2] 2 nobodys
+<asked [nobodys 3] 2 nobodys
+Unknown command \"nobodys\"
+PF_readcmd: nobodys 3
+>
+4
+asked [own_command 1 2] 3 own_command
+5
+<one two
+PF_readcmd: echo one two
+>
+hard
+usage: localinfo [ <key> <value> ]
+Can\'t set * keys
+two words
+usage: serverinfo [ <key> <value> ]
+Can\'t set * keys
+asked [mine_only] 1 mine_only
+self

@@ -351,6 +351,13 @@ impl World {
             }
             b"rcon" => self.svc_remote_command(progs, from, &words, packet),
             _ => {
+                let sender = self.linked_client(from);
+                let rest = packet.get(OUT_OF_BAND.len()..).unwrap_or_default();
+                let mut call = self.call(progs);
+                let read = call.program_reads_packet(&from.to_string(), sender, rest);
+                if read.map_err(WorldError::Frame)? {
+                    return Ok(());
+                }
                 let mut text = format!("bad connectionless packet from {from}:\n").into_bytes();
                 text.extend_from_slice(line);
                 text.push(b'\n');

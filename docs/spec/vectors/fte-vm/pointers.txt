@@ -1,0 +1,480 @@
+# Loads and stores through a pointer, FTEVM-11 and FTEVM-12.
+# The expect: lines are recorded from FTEQW's virtual machine: cargo xtask oracles fte --record.
+
+== slots_through_a_pointer
+spec: FTEVM-11.1, FTEVM-11.2
+globals: 100=g104 101=i0 102=i1 104=1.5 105=2 106=3 107=4
+code:
+  LOADP_F 100 101 110
+  LOADP_S 100 102 111
+  LOADP_ENT 100 102 112
+  LOADP_FLD 100 102 113
+  LOADP_FNC 100 102 114
+  LOADP_I 100 102 115
+  LOADP_V 100 102 116
+  LOADP_I64 100 102 119
+  DONE
+expect:
+  run 1
+  1 LOADP_F 110=1.5
+  2 LOADP_S 111=2
+  3 LOADP_ENT 112=2
+  4 LOADP_FLD 113=2
+  5 LOADP_FNC 114=2
+  6 LOADP_I 115=2
+  7 LOADP_V 116=2 117=3 118=4
+  8 LOADP_I64 119=2 120=3
+  9 DONE
+  exit
+
+== bytes_through_a_pointer
+spec: FTEVM-11.2
+globals: 100=g104 101=i1 102=i3 103=3 104=0xfe80ff01
+code:
+  LOADP_U8 100 102 110
+  LOADP_I8 100 102 111
+  LOADP_U16 100 101 112
+  LOADP_I16 100 101 113
+  LOADP_C 100 103 114
+  DONE
+expect:
+  run 1
+  1 LOADP_U8 110=i254
+  2 LOADP_I8 111=i-2
+  3 LOADP_U16 112=i65152
+  4 LOADP_I16 113=i-384
+  5 LOADP_C 114=254
+  6 DONE
+  exit
+
+== a_load_that_changes_the_number
+spec: FTEVM-11.6
+globals: 100=g102 101=g103 102=i-3 103=-3.7
+code:
+  CONVP_IF 100 0 110
+  CONVP_FI 101 0 111
+  DONE
+expect:
+  run 1
+  1 CONVP_IF 110=-3
+  2 CONVP_FI 111=i-3
+  3 DONE
+  exit
+
+== every_part_of_memory_is_in_reach
+spec: FTEVM-2.1, FTEVM-2.2, FTEVM-2.3, FTEVM-2.4
+strings: "ABCDEFG"
+globals: 100=i24 101=g104 102=p0.60 103=p2.60 104=1.5 105=i2
+fields: e0.60=2.5 e2.60=3.5
+code:
+  LOADP_I 100 0 110
+  LOADP_I 101 0 111
+  LOADP_I 102 0 112
+  LOADP_I 103 0 113
+  PUSH 105 0 114
+  LOADP_I 114 0 115
+  STOREP_I 104 114
+  LOADP_I 114 0 116
+  DONE
+expect:
+  run 1
+  1 LOADP_I 110=12625.065
+  2 LOADP_I 111=1.5
+  3 LOADP_I 112=2.5
+  4 LOADP_I 113=3.5
+  5 PUSH 114=i564
+  6 LOADP_I
+  7 STOREP_I
+  8 LOADP_I 116=1.5
+  9 DONE
+  exit
+
+== the_strings_can_be_written
+spec: FTEVM-2.1
+strings: "abc" "xbc"
+globals: 100=i22 101=i26 102=i120
+code:
+  EQ_S 100 101 110
+  STOREP_I8 102 100
+  EQ_S 100 101 110
+  LOADP_U8 100 0 111
+  DONE
+expect:
+  run 1
+  1 EQ_S
+  2 STOREP_I8
+  3 EQ_S 110=1
+  4 LOADP_U8 111=i120
+  5 DONE
+  exit
+
+== a_null_pointer_reads_the_first_string
+spec: FTEVM-11.1
+globals: 100=i0
+code:
+  LOADP_I 100 0 110
+  DONE
+expect:
+  run 1
+  1 LOADP_I 110=0x6c657300
+  2 DONE
+  exit
+
+== a_read_past_the_end
+spec: FTEVM-11.4, FTEVM-2.5, FTEVM-17.1
+globals: 100=0x7ffffff0
+code:
+  LOADP_I 100 0 110
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer read in f1 (from 0x7ffffff0)"
+
+== a_vector_read_past_the_end
+spec: FTEVM-11.4
+globals: 100=0x7ffffff0
+code:
+  LOADP_V 100 0 110
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer read in f1 (from 0x7ffffff0)"
+
+== a_long_read_past_the_end
+spec: FTEVM-11.4
+globals: 100=0x7ffffff0
+code:
+  LOADP_I64 100 0 110
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer read in f1 (from 0x7ffffff0)"
+
+== a_byte_read_past_the_end
+spec: FTEVM-11.5
+globals: 100=0x7ffffff0
+code:
+  LOADP_U8 100 0 110
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer read in f1 (2147483632 bytes into (null))"
+
+== a_short_read_past_the_end
+spec: FTEVM-11.5
+globals: 100=0x7ffffff0
+code:
+  LOADP_I16 100 0 110
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer read in f1 (2147483632 bytes into (null))"
+
+== a_character_read_past_the_end
+spec: FTEVM-11.5
+globals: 100=0x7ffffff0
+code:
+  LOADP_C 100 0 110
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer read in f1 (2147483632 bytes into (null))"
+
+== a_changing_read_past_the_end
+spec: FTEVM-11.6
+globals: 100=0x7ffffff0
+code:
+  CONVP_IF 100 0 110
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer read in f1 (0x7ffffff0)"
+
+== another_changing_read_past_the_end
+spec: FTEVM-11.6
+globals: 100=0x7ffffff0
+code:
+  CONVP_FI 100 0 110
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer read in f1 (0x7ffffff0)"
+
+== address_minus_1_reads_as_0
+spec: FTEVM-11.7, FTEVM-12.3
+globals: 100=i-1 101=i5 110=5 111=5 112=5 113=5
+code:
+  LOADP_I 100 0 110
+  LOADP_V 100 0 111
+  STOREP_I 101 100
+  STOREP_V 101 100
+  STOREP_C 101 100
+  STOREP_IF 101 100
+  DONE
+expect:
+  run 1
+  1 LOADP_I 110=0
+  2 LOADP_V 111=0 112=0 113=0
+  3 STOREP_I
+  4 STOREP_V
+  5 STOREP_C
+  6 STOREP_IF
+  7 DONE
+  exit
+
+== a_temporary_string_through_a_pointer
+spec: FTEVM-11.3, FTEVM-12.4
+strings: "ABCDE"
+globals: 100=i2 101=i22 106=i1 102=i4 103=i5 104=i90 105=i9 110=5 111=5 112=5 113=5 114=5
+functions:
+  1: first=1
+  2: builtin=3
+code:
+  STORE_S 101 4
+  CALL1 100
+  LOADP_U8 1 102 110
+  LOADP_I 1 102 111
+  LOADP_I 1 106 112
+  LOADP_V 1 106 113
+  STOREP_I8 104 1 103
+  STOREP_I8 104 1 105
+  LOADP_U8 1 103 116
+  LOADP_U8 1 105 117
+  EQ_S 1 101 118
+  DONE
+expect:
+  run 1
+  1 STORE_S 4=i22
+  2 CALL1 builtin=3 1=0x80000000
+  3 LOADP_U8 110=i69
+  4 LOADP_I 111=0
+  5 LOADP_I 112=i69
+  6 LOADP_V 113=0 114=0
+  7 STOREP_I8
+  8 STOREP_I8
+  9 LOADP_U8 116=i90
+  10 LOADP_U8 117=i90
+  11 EQ_S
+  12 DONE 1=0
+  exit
+
+== a_temporary_string_grows_to_a_megabyte
+spec: FTEVM-12.4, FTEVM-12.5
+strings: "A"
+globals: 100=i2 101=i22 104=i1 102=i1048575 103=i1048576
+functions:
+  1: first=1
+  2: builtin=3
+code:
+  STORE_S 101 4
+  CALL1 100
+  STOREP_I8 104 1 102
+  LOADP_U8 1 102 110
+  STOREP_I8 104 1 103
+  DONE
+expect:
+  run 1
+  1 STORE_S 4=i22
+  2 CALL1 builtin=3 1=0x80000000
+  3 STOREP_I8
+  4 LOADP_U8 110=i1
+  error 5 "bad pointer write in f1 (80100000 >= 400778)"
+
+== stores_through_a_pointer
+spec: FTEVM-12.1, FTEVM-12.2
+globals: 100=g110 101=i1 102=1.5 103=2 104=3 105=i6 106=i4
+code:
+  STOREP_F 102 100
+  STOREP_S 102 100 101
+  STOREP_ENT 103 100 101
+  STOREP_FLD 104 100 101
+  STOREP_FNC 102 100 101
+  STOREP_I 103 100 101
+  STOREP_V 102 100 101
+  STOREP_I64 103 100 106
+  STOREP_I8 105 100 105
+  STOREP_I16 105 100 101
+  STOREP_C 103 100
+  DONE
+expect:
+  run 1
+  1 STOREP_F 110=1.5
+  2 STOREP_S 111=1.5
+  3 STOREP_ENT 111=2
+  4 STOREP_FLD 111=3
+  5 STOREP_FNC 111=1.5
+  6 STOREP_I 111=2
+  7 STOREP_V 111=1.5 112=2 113=3
+  8 STOREP_I64 114=2 115=3
+  9 STOREP_I8 111=0.5234375
+  10 STOREP_I16 110=0x00060000
+  11 STOREP_C 110=0x00060002
+  12 DONE
+  exit
+
+== stores_that_change_the_number
+spec: FTEVM-12.6
+globals: 100=g110 101=i1 102=i-3 103=-3.7
+code:
+  STOREP_IF 102 100
+  STOREP_FI 103 100 101
+  DONE
+expect:
+  run 1
+  1 STOREP_IF 110=-3
+  2 STOREP_FI 111=i-3
+  3 DONE
+  exit
+
+== a_null_pointer_cannot_be_written
+spec: FTEVM-12.1, FTEVM-12.5
+code:
+  STOREP_I 100 101
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer write in f1 (null pointer)"
+
+== a_long_through_a_null_pointer
+spec: FTEVM-12.5
+code:
+  STOREP_I64 100 102
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer write in f1 (null pointer)"
+
+== a_vector_through_a_null_pointer
+spec: FTEVM-12.5
+code:
+  STOREP_V 100 103
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer write in f1 (0 >= 400774)"
+
+== a_write_past_the_end
+spec: FTEVM-12.5
+globals: 101=0x7ffffff0
+code:
+  STOREP_I 100 101
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer write in f1 (7ffffff0 >= 400774)"
+
+== a_byte_written_past_the_end
+spec: FTEVM-12.5
+globals: 101=0x7ffffff0
+code:
+  STOREP_I8 100 101
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer write in f1 (7ffffff0 >= 400774)"
+
+== a_short_written_past_the_end
+spec: FTEVM-12.5
+globals: 101=0x7ffffff0
+code:
+  STOREP_I16 100 101
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer write in f1 (7ffffff0 >= 400774)"
+
+== a_character_written_past_the_end
+spec: FTEVM-12.5
+globals: 101=0x7ffffff0
+code:
+  STOREP_C 100 101
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer write in f1 (7ffffff0 >= 400774)"
+
+== a_changing_write_past_the_end
+spec: FTEVM-12.6
+globals: 101=0x7ffffff0
+code:
+  STOREP_IF 100 101
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer write in f1"
+
+== another_changing_write_past_the_end
+spec: FTEVM-12.6
+globals: 101=0x7ffffff0
+code:
+  STOREP_FI 100 101
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer write in f1"
+
+== changing_what_a_pointer_names
+spec: FTEVM-12.7
+globals: 100=g110 101=3 110=12
+code:
+  MULSTOREP_F 101 100 120
+  DIVSTOREP_F 101 100 121
+  ADDSTOREP_F 101 100 122
+  SUBSTOREP_F 101 100 123
+  BITSETSTOREP_F 101 100 124
+  BITCLRSTOREP_F 101 100 125
+  DONE
+expect:
+  run 1
+  1 MULSTOREP_F 110=36 120=36
+  2 DIVSTOREP_F 110=12 121=12
+  3 ADDSTOREP_F 110=15 122=15
+  4 SUBSTOREP_F 110=12 123=12
+  5 BITSETSTOREP_F 110=15
+  6 BITCLRSTOREP_F 110=12
+  7 DONE
+  exit
+
+== changing_a_vector_a_pointer_names
+spec: FTEVM-12.7
+globals: 100=g110 101=1 102=2 103=3 110=10 111=20 112=30
+code:
+  ADDSTOREP_V 101 100 120
+  SUBSTOREP_V 101 100 120
+  MULSTOREP_VF 102 100 123
+  DONE
+expect:
+  run 1
+  1 ADDSTOREP_V 110=11 111=22 112=33 120=11 121=22 122=33
+  2 SUBSTOREP_V 110=10 111=20 112=30 120=10 121=20 122=30
+  3 MULSTOREP_VF 110=20 111=40 112=60 123=20 124=40 125=60
+  4 DONE
+  exit
+
+== a_temporary_string_cannot_be_changed_in_place
+spec: FTEVM-12.7
+strings: "ABCDE"
+globals: 100=i2 101=i22 102=1
+functions:
+  1: first=1
+  2: builtin=3
+code:
+  STORE_S 101 4
+  CALL1 100
+  ADDSTOREP_F 102 1 110
+  DONE
+expect:
+  run 1
+  1 STORE_S 4=i22
+  2 CALL1 builtin=3 1=0x80000000
+  error 3 "bad pointer write in f1 (80000000 >= 40077c)"
+
+== address_minus_1_cannot_be_changed_in_place
+spec: FTEVM-12.7
+globals: 100=i-1
+code:
+  BITSETSTOREP_F 102 100
+  DONE
+expect:
+  run 1
+  error 1 "bad pointer write in f1 (ffffffff >= 400774)"

@@ -8,7 +8,7 @@ use qc_progs::Progs;
 use qc_vm::{ErrorKind, StackEntry};
 use qs_bridge::{BreakpointId, ErrorCode, RpcError};
 use qs_sim::debug::BreakpointEdit;
-use qs_sim::debug::{Debugger, StepKind, Stop, locate, resolve};
+use qs_sim::debug::{Debugger, StepKind, Stop, resolve};
 use qs_sim::spawn::LoadError;
 use qs_sim::{World, WorldError};
 use serde_json::{Map, Value, json};
@@ -66,7 +66,7 @@ impl Step {
 impl Game {
     /// The location of `statement` of `function` as the bridge writes it (BRIDGE-3.4).
     pub(super) fn location_json(&self, progs: &Progs<'_>, function: i32, statement: i32) -> Value {
-        let location = locate(progs, &self.lines, function, statement);
+        let location = self.world.locate(progs, &self.lines, function, statement);
         let mut out = Map::new();
         out.insert("function".to_owned(), json!(location.function));
         if let (Some((file, line)), Ok(statement)) =

@@ -61,7 +61,6 @@ GAME_TYPES = {
     ("qs-sim", "Lifecycle"): "rule",
     ("qs-sim", "KeptLevel"): "rule",
     ("qs-sim", "GameBody"): "rule",
-    ("qs-sim", "SwimScale"): "rule",
     ("qs-sim", "ProtocolVersion"): "rule",
     ("qs-client", "RefdefBounds"): "look",
     ("qs-client", "Dialect"): "look",
@@ -94,6 +93,8 @@ GAME_TYPES = {
 
 # Enums whose variants name a game but which choose no game's behaviour, and why.
 NOT_GAME_TYPES = {
+    ("qs-sim", "Margin"): "how much a model's box is widened; Hexen II's way is one",
+    ("qs-bytes", "Encoding"): "what the bytes of a text are; one is Quake's character set",
     ("quakec-ide", "TemplateArg"): "a starter project's name",
     ("qs-templates", "Template"): "a starter project's name",
     ("qc-vm", "Instruction"): "an opcode the program holds; Hexen II's are only in its programs",

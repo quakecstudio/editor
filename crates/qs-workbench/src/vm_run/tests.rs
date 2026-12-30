@@ -17,7 +17,7 @@ use serde_json::json;
 
 use super::{VmRunError, VmRunParams};
 use crate::{Config, Workbench};
-use qc_progs::Game;
+use qc_progs::{Game, OpcodeSet};
 
 /// id's system globals and fields (EDICT-2.1, EDICT-3.1), which the VM checks a program has,
 /// and an empty body for each function the engine calls.
@@ -104,7 +104,7 @@ fn a_weapon_function_runs_over_the_mock_engine() {
         &[],
         &[("ammo_shells", json!(5)), ("angles", json!([0, 90, 0]))],
     ))
-    .run(progs, &bytes, Game::Quake)
+    .run(progs, &bytes, Game::Quake, OpcodeSet::Game)
     .unwrap();
     assert!(started.elapsed().as_millis() < 50, "P4-02: under 50 ms");
     assert_eq!(ran.error, None);
@@ -128,7 +128,7 @@ fn a_weapon_function_runs_over_the_mock_engine() {
 fn globals_are_set_and_an_early_return_changes_nothing() {
     let (progs, bytes) = built("globals");
     let hurt = (params("Hurt", &[("time", json!(30))], &[("health", json!(100))]))
-        .run(progs.clone(), &bytes, Game::Quake)
+        .run(progs.clone(), &bytes, Game::Quake, OpcodeSet::Game)
         .unwrap();
     let health = hurt
         .changes
@@ -137,7 +137,7 @@ fn globals_are_set_and_an_early_return_changes_nothing() {
         .unwrap();
     assert_eq!(health.after, json!({ "type": "float", "value": 70.0 }));
     let empty = (params("W_FireShotgun", &[], &[("ammo_shells", json!(0))]))
-        .run(progs, &bytes, Game::Quake)
+        .run(progs, &bytes, Game::Quake, OpcodeSet::Game)
         .unwrap();
     assert!(empty.changes.is_empty(), "{:?}", empty.changes);
 }
@@ -148,23 +148,33 @@ fn globals_are_set_and_an_early_return_changes_nothing() {
 fn errors_are_answered() {
     let (progs, bytes) = built("errors");
     let broken = (params("Broken", &[], &[]))
-        .run(progs.clone(), &bytes, Game::Quake)
+        .run(progs.clone(), &bytes, Game::Quake, OpcodeSet::Game)
         .unwrap();
     assert!(broken.error.is_some());
     assert!(matches!(
-        (params("Nope", &[], &[])).run(progs.clone(), &bytes, Game::Quake),
+        (params("Nope", &[], &[])).run(progs.clone(), &bytes, Game::Quake, OpcodeSet::Game),
         Err(VmRunError::NoFunction(_))
     ));
     assert!(matches!(
-        (params("Hurt", &[("nope", json!(1))], &[])).run(progs.clone(), &bytes, Game::Quake),
+        (params("Hurt", &[("nope", json!(1))], &[])).run(
+            progs.clone(),
+            &bytes,
+            Game::Quake,
+            OpcodeSet::Game
+        ),
         Err(VmRunError::Bad(_))
     ));
     assert!(matches!(
-        (params("Hurt", &[], &[("angles", json!(1))])).run(progs.clone(), &bytes, Game::Quake),
+        (params("Hurt", &[], &[("angles", json!(1))])).run(
+            progs.clone(),
+            &bytes,
+            Game::Quake,
+            OpcodeSet::Game
+        ),
         Err(VmRunError::Bad(_))
     ));
     assert!(matches!(
-        (params("Hurt", &[], &[])).run(progs, b"not a progs", Game::Quake),
+        (params("Hurt", &[], &[])).run(progs, b"not a progs", Game::Quake, OpcodeSet::Game),
         Err(VmRunError::Progs(_))
     ));
 }

@@ -14,6 +14,7 @@
 //! Implements WORLD-1 to WORLD-7, H2-11.
 
 mod area;
+pub(crate) mod grid;
 mod hull;
 mod trace;
 
@@ -21,9 +22,13 @@ use qc_vm::RunError;
 use qs_bsp::{BSP_HEADNODE_SLOTS, Bsp, Submodel};
 use qs_units::{Bounds, Vec3};
 
+use grid::Grid;
+
+use crate::fteqw::ModelIndex;
+
 pub use area::{
-    AREA_DEPTH, Area, FL_ITEM, FL_MONSTER, LeafTree, MAX_ENT_LEAFS, MoveKind, box_on_plane_side,
-    link_edict, sv_move, test_entity_position,
+    AREA_DEPTH, Area, FL_ITEM, FL_MONSTER, LeafRoom, LeafTree, MAX_ENT_LEAFS, MoveKind,
+    box_on_plane_side, link_edict, sv_move, test_entity_position,
 };
 pub use hull::{
     BoxHull, BrushModel, CONTENTS_CURRENT_0, CONTENTS_CURRENT_DOWN, CONTENTS_EMPTY, CONTENTS_SOLID,
@@ -217,6 +222,8 @@ pub struct Collision {
     leafs: LeafTree,
     /// Each entity's leaves (WORLD-6.3).
     entity_leafs: Vec<Vec<i32>>,
+    /// Where the entities are in an FTEQW world, which has no use for the area nodes.
+    pub(crate) grid: Option<Grid>,
 }
 
 impl Collision {
@@ -234,6 +241,7 @@ impl Collision {
             area: Area::new(Bounds::new(mins, maxs)),
             leafs: LeafTree::new(bsp),
             entity_leafs: Vec::new(),
+            grid: None,
         };
         for model in &bsp.models {
             collision.models.push(Some(brush(0, model)));
@@ -253,6 +261,9 @@ impl Collision {
     ) -> Self {
         let mut collision = Self::new(bsp);
         collision.models.truncate(2);
+        if old.grid.is_some() {
+            collision = collision.under_fteqw();
+        }
         let place = |collision: &mut Self, index: usize, model: BrushModel| {
             if collision.models.len() <= index {
                 collision.models.resize(index.saturating_add(1), None);
@@ -282,12 +293,18 @@ impl Collision {
 
     /// Makes model index `index` model 0 of `bsp`, such as an item's `maps/b_bh25.bsp`.
     pub fn add_brush(&mut self, index: usize, bsp: &Bsp<'_>) {
+        self.add_part(ModelIndex::new(index), bsp, 0);
+    }
+
+    /// Makes the model at `place` model `part` of `bsp`.
+    pub(crate) fn add_part(&mut self, place: ModelIndex, bsp: &Bsp<'_>, part: usize) {
+        let index = place.index();
         let set = self.sets.len();
         self.sets.push(HullSet::new(bsp));
         if self.models.len() <= index {
             self.models.resize(index.saturating_add(1), None);
         }
-        if let (Some(slot), Some(model)) = (self.models.get_mut(index), bsp.models.first()) {
+        if let (Some(slot), Some(model)) = (self.models.get_mut(index), bsp.models.get(part)) {
             *slot = Some(brush(set, model));
         }
     }
@@ -295,8 +312,12 @@ impl Collision {
     /// The brush model of model index `modelindex`, id's `sv.models[(int)modelindex]`.
     #[must_use]
     pub fn model(&self, modelindex: f32) -> Option<&BrushModel> {
-        let index = whole(modelindex)?;
-        self.models.get(index)?.as_ref()
+        self.model_at(ModelIndex::new(whole(modelindex)?))
+    }
+
+    /// The brush model at `place` of the list.
+    pub(crate) fn model_at(&self, place: ModelIndex) -> Option<&BrushModel> {
+        self.models.get(place.index())?.as_ref()
     }
 
     /// Whether a player with its feet at `feet` is in the solid of `model`, an entity's whose
@@ -346,9 +367,43 @@ impl Collision {
         self.entity_leafs.get(n).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether entity `n` is in a leaf that `pvs` has, or in too many to say (FTEBI-20.6).
+    #[must_use]
+    pub fn in_pvs(&self, n: usize, pvs: &[u8]) -> bool {
+        self.leafs.seen(self.leafs_of(n), pvs)
+    }
+
+    /// The world as FTEQW keeps it: its grid over the map (FTEBI-21.5), and its leaves of an
+    /// entity (FTEBI-20.6).
+    #[must_use]
+    pub(crate) fn under_fteqw(mut self) -> Self {
+        self.leafs.room = LeafRoom::Everywhere;
+        let map = self.model(1.0).map(|map| map.bounds);
+        self.grid = Some(Grid::new(map.unwrap_or(Bounds::at(Vec3::ZERO))));
+        self
+    }
+
+    /// `World_ClearWorld` for another world: the leaves of `bsp`, and a grid over the box `space`
+    /// with nothing in it.
+    pub(crate) fn enter_world(&mut self, bsp: &Bsp<'_>, space: Bounds) {
+        self.leafs = LeafTree::new(bsp);
+        self.leafs.room = LeafRoom::Everywhere;
+        self.entity_leafs.clear();
+        self.grid = Some(Grid::new(space));
+    }
+
+    /// Finds the leaves of entity `n`, whose box in the world is `space` (WORLD-6.3).
+    pub(crate) fn find_leafs(&mut self, n: usize, space: Bounds) {
+        let leafs = self.leafs.touched(space);
+        self.set_leafs(n, leafs);
+    }
+
     /// `SV_UnlinkEdict` (WORLD-6.8).
     pub fn unlink(&mut self, n: usize) {
         self.area.unlink(n);
+        if let Some(grid) = &mut self.grid {
+            grid.unlink(n);
+        }
     }
 
     /// `SV_PointContents`: the contents of `p` in the world's hull 0, a current read as water
@@ -402,7 +457,7 @@ fn brush(set: usize, model: &qs_bsp::Model) -> BrushModel {
     clippy::cast_sign_loss,
     reason = "spec WORLD-1.4: id indexes sv.models by (int)modelindex, which truncates"
 )]
-fn whole(value: f32) -> Option<usize> {
+pub(crate) fn whole(value: f32) -> Option<usize> {
     (value >= 0.0).then_some(value as usize)
 }
 

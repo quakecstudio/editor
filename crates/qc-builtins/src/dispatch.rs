@@ -22,6 +22,7 @@ mod debug;
 mod effects;
 mod engine_vars;
 mod entity;
+pub(crate) mod fte;
 mod message;
 mod numbers;
 mod parms;
@@ -36,21 +37,23 @@ pub use quakeworld::INLINE_MODEL_PREFIX;
 
 use qc_edict::EdictNumber;
 use qc_edict::system::{SysField, SysGlobal};
-use qc_progs::Game;
+use qc_progs::{Game, Progs};
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
-use qc_vm::{Builtins, Context, ErrorKind, RunError};
+use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError, WatchChange};
 
 use crate::engine_state::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_FLY, BUILTIN_FL_NOTARGET, BUILTIN_FL_ONGROUND,
     BUILTIN_FL_SWIM, EngineProfile, EngineState, Precache, Unimplemented,
 };
 use crate::error::{BuiltinError, FatalError, RuntimeError};
+use crate::fte::Fault;
+use crate::fte::value::Values;
 use crate::math;
-use crate::strftime;
 
 mod hexen2;
 mod mock;
+pub use fte::Span;
 pub use mock::MockBuiltins;
 
 /// The builtins that need no map, and the engine state they read and write.
@@ -200,7 +203,7 @@ impl BaseBuiltins {
             (Unimplemented::ReturnsZero, _) => {
                 write_return_vector(context, [0.0; qc_types::PROGS_VECTOR_SLOTS])
             }
-            (Unimplemented::Error, EngineProfile::Id) => {
+            (Unimplemented::Error, EngineProfile::Id | EngineProfile::Fteqw) => {
                 Err(BuiltinError::from(RuntimeError::Unimplemented))
             }
             (Unimplemented::Error, EngineProfile::VkQuake) => {
@@ -215,10 +218,11 @@ impl BaseBuiltins {
 
 impl Builtins for BaseBuiltins {
     fn call(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
-        match self.dispatch(number, context) {
-            Ok(()) => Ok(()),
-            Err(error) => Err(to_run_error(context, error)),
+        if self.engine.profile == EngineProfile::Fteqw {
+            return self.fte_call(number, context);
         }
+        self.dispatch(number, context)
+            .map_err(|error| to_run_error(context, error))
     }
 
     /// The engine profile's builtin numbers (VM-14.7, BUILTIN-18.1).
@@ -239,6 +243,23 @@ impl Builtins for BaseBuiltins {
     fn rand(&mut self) -> Option<u32> {
         Some(self.engine.rng.next_rand())
     }
+
+    fn engine_buffer(&mut self, value: i32) -> Option<&mut Vec<u8>> {
+        self.engine.strings.buffer(value)
+    }
+
+    fn run_ended(&mut self, machine: &Machine) {
+        self.engine.strings.collect(machine);
+    }
+
+    fn watched(&mut self, machine: &mut Machine, progs: &Progs<'_>, change: &WatchChange) {
+        Values {
+            machine,
+            progs,
+            engine: &mut self.engine,
+        }
+        .print_change(change);
+    }
 }
 
 /// The name of the function the current `CALL` statement called, as vkQuake's `PF_Fixme` reads
@@ -247,14 +268,11 @@ impl Builtins for BaseBuiltins {
 fn called_name(context: &Context<'_, '_>) -> String {
     let machine = context.machine_view();
     let progs = context.progs();
-    let name = progs
-        .statements()
-        .get(usize::try_from(machine.current_statement()).unwrap_or(usize::MAX))
+    let name = machine
+        .statement(progs, machine.current_statement())
         .and_then(|statement| machine.global(statement.a).ok())
-        .and_then(|function| usize::try_from(function.as_i32()).ok())
-        .and_then(|index| progs.functions().get(index))
-        .and_then(|function| progs.string(function.s_name));
-    String::from_utf8_lossy(name.unwrap_or_default()).into_owned()
+        .and_then(|function| machine.function_name(progs, function.as_i32()));
+    String::from_utf8_lossy(&name.unwrap_or_default()).into_owned()
 }
 
 /// Turns a [`BuiltinError`] into the [`RunError`] the VM carries (BUILTIN-3, DIFF-8.2).
@@ -274,6 +292,12 @@ fn to_run_error(context: &Context<'_, '_>, error: BuiltinError) -> RunError {
             message: runtime.to_string(),
         },
         BuiltinError::Nested(error) => return error,
+        BuiltinError::Fte(Fault::Run(error)) => ErrorKind::Builtin {
+            message: error.to_string(),
+        },
+        BuiltinError::Fte(Fault::Abort(error)) => ErrorKind::Host {
+            message: error.to_string(),
+        },
     };
     context.run_error(kind)
 }

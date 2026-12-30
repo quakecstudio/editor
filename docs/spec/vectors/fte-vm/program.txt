@@ -1,0 +1,233 @@
+# What the loader does with a program: FTEVM-3 and FTEVM-4.
+# The expect: lines are recorded from FTEQW's virtual machine: cargo xtask oracles fte --record.
+
+== unused_opcodes_are_bad
+spec: FTEVM-3.1, FTEVM-3.2
+code:
+  UNUSED
+expect:
+  run 1
+  error 1 "Bad opcode 212"
+
+== pop_is_bad
+spec: FTEVM-3.2
+code:
+  POP
+expect:
+  run 1
+  error 1 "Bad opcode 214"
+
+== an_unknown_number_is_bad
+spec: FTEVM-3.2
+code:
+  9999
+expect:
+  run 1
+  error 1 "Bad opcode 9999"
+
+== an_operand_past_the_globals_is_bad_16
+spec: FTEVM-3.3
+format: 16
+code:
+  STORE_I 130 100
+  STORE_I 131 100
+expect:
+  run 1
+  1 STORE_I
+  error 2 "Bad opcode 65535"
+
+== an_operand_past_the_globals_is_bad_32
+spec: FTEVM-3.3
+format: 32
+code:
+  STORE_I 130 100
+  STORE_I 131 100
+expect:
+  run 1
+  1 STORE_I
+  error 2 "Bad opcode -1"
+
+== a_bad_statement_that_does_not_run_is_no_error
+spec: FTEVM-3.3
+code:
+  GOTO 2
+  STORE_I 5000 100
+  DONE
+expect:
+  run 1
+  1 GOTO
+  3 DONE
+  exit
+
+== a_switch_may_not_jump_back_16
+spec: FTEVM-3.4
+format: 16
+code:
+  SWITCH_I 100 -1
+expect:
+  run 1
+  error 1 "Bad opcode 65535"
+
+== a_switch_may_not_jump_back_32
+spec: FTEVM-3.4
+format: 32
+code:
+  SWITCH_I 100 -1
+expect:
+  run 1
+  error 1 "Bad opcode -1"
+
+== a_switch_may_not_jump_past_the_number_of_globals_16
+spec: FTEVM-3.4
+format: 16
+code:
+  SWITCH_I 100 131
+expect:
+  run 1
+  error 1 "Bad opcode 65535"
+
+== a_switch_may_not_jump_past_the_number_of_globals_32
+spec: FTEVM-3.4
+format: 32
+code:
+  SWITCH_I 100 131
+expect:
+  run 1
+  error 1 "Bad opcode -1"
+
+== a_call_with_an_operand_makes_every_call_carry_its_arguments
+spec: FTEVM-3.5, FTEVM-15.3
+globals: 100=i2 101=1 102=2 103=3 104=4 105=5 106=6
+functions:
+  1: first=1
+  2: builtin=7
+code:
+  CALL1 100 101
+  CALL2 100 101 104
+  DONE
+expect:
+  run 1
+  1 CALL1H builtin=7 1=1 2=1 4=1 5=2 6=3
+  2 CALL2H builtin=7 1=2 7=4 8=5 9=6
+  3 DONE 1=0 2=0
+  exit
+
+== a_random_number_with_no_result_goes_to_the_return_slot
+spec: FTEVM-3.6
+globals: 100=i2 101=1
+functions:
+  1: first=1
+  2: builtin=7
+code:
+  CALL1 100 101
+  RAND0
+  DONE
+expect:
+  run 1
+  1 CALL1H builtin=7 1=1 2=1 4=1
+  2 RAND0 1=0.513855
+  3 DONE 1=0 2=0
+  exit
+
+== a_quake_program_keeps_result_slot_0
+spec: FTEVM-3.6
+globals: 100=i2
+functions:
+  1: first=1
+  2: builtin=7
+code:
+  CALL1 100
+  RAND0
+  DONE
+expect:
+  run 1
+  1 CALL1 builtin=7 1=1
+  2 RAND0 0=0.513855
+  3 DONE 1=0.513855 2=0.513855 3=0.513855
+  exit
+
+== a_uhexen2_program_carries_its_arguments
+spec: FTEVM-3.5
+format: uhexen2
+globals: 100=i2 101=1 102=2 103=3
+functions:
+  1: first=1
+  2: builtin=7
+code:
+  CALL1 100 101
+  DONE
+expect:
+  run 1
+  1 CALL1H builtin=7 1=1 2=1 4=1 5=2 6=3
+  2 DONE 1=0 2=0
+  exit
+
+== a_number_is_two_slots
+spec: FTEVM-3.7
+globals: 100=l4294967298 102=d1.5
+code:
+  STORE_I64 100 104
+  STORE_I64 102 106
+  DONE
+expect:
+  run 1
+  1 STORE_I64 104=i2 105=i1
+  2 STORE_I64 107=1.9375
+  3 DONE
+  exit
+
+== the_slots_after_the_last_global_are_zeros
+spec: FTEVM-3.8, FTEVM-2.2
+globals: 127=5
+code:
+  STORE_I64 127 100
+  STORE_V 127 102
+  DONE
+expect:
+  run 1
+  1 STORE_I64 100=5
+  2 STORE_V 102=5
+  3 DONE
+  exit
+
+== a_vector_is_written_one_component_at_a_time
+spec: FTEVM-3.9
+globals: 100=1 101=2 102=3 103=4 110=10
+code:
+  STORE_V 100 101
+  MUL_VF 100 110 101
+  DONE
+expect:
+  run 1
+  1 STORE_V 101=1 102=1 103=1
+  2 MUL_VF 101=10 102=100 103=1000
+  3 DONE
+  exit
+
+== a_pointer_global_counts_from_the_globals
+spec: FTEVM-4.1
+defs: 100=pointer:p 101=float:f 102=pointer:q
+globals: 100=0x800001a0 101=0x800001a0 102=i416 104=7.5
+code:
+  LOADP_F 100 110 111
+  DONE
+expect:
+  run 1
+  1 LOADP_F 111=7.5
+  2 DONE
+  exit
+
+== a_program_can_tell_that_fte_runs_it
+spec: FTEVM-4.2
+defs: 100=float:thisprogs 101=float:__ext__fasttrackarrays
+globals: 100=5 101=5
+code:
+  STORE_F 100 110
+  STORE_F 101 111
+  DONE
+expect:
+  run 1
+  1 STORE_F
+  2 STORE_F 111=1
+  3 DONE
+  exit

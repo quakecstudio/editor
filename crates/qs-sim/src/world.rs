@@ -17,11 +17,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use qc_builtins::EngineProfile;
 use qc_builtins::info::InfoString;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
 use qc_progs::{Game, Progs};
-use qc_types::Slot;
+use qc_types::{EntityRef, Slot};
 use qc_vm::convert::double_to_float;
 use qc_vm::{Machine, RunError};
 use qs_bsp::Bsp;
@@ -32,14 +33,15 @@ use self::spawner::{SpawnWatch, Spawner};
 use crate::clients::{ClientId, Driver, Lifecycle, MaxPlayers, SlotKind};
 use crate::console::{CommandLine, ConsoleKind, LocalConsole};
 use crate::debug::Debugger;
+use crate::fteqw::{Handler, Sender};
 #[cfg(test)]
 use crate::messages::ServerMessages;
 use crate::messages::{ClientMessages, GameKind, Listeners, ServerCounts};
 use crate::player::{UserCmd, move_angle};
 use crate::protocol::ProtocolVersion;
 use crate::server::{ModelFiles, Server, ServerCall, field_slot};
-use crate::spawn::LoadError;
-use crate::user_commands::{ClientStage, KickBy, SignonCommand, Words};
+use crate::spawn::{LoadError, ParseRules};
+use crate::user_commands::{ClientStage, KickBy, SignonCommand, Words, tokenize};
 
 mod bodies;
 mod bots;
@@ -48,6 +50,7 @@ mod commands;
 mod edit;
 mod evaluate;
 mod fire;
+mod fteqw;
 mod hub;
 mod inspect;
 mod level_change;
@@ -167,8 +170,6 @@ pub struct World {
     pub(crate) pending_host: Option<HostCommand>,
     /// The client's commands the console met, in order, waiting for the host (CON-6.1).
     pub(crate) client_commands: Vec<ClientCommand>,
-    /// The console's aliases, newest first (PHYS-13.12).
-    pub(crate) aliases: Vec<(String, String)>,
     /// [`LoadOptions::command_line`].
     pub(crate) command_line: CommandLine,
     /// The search path the host gave, for `path` (PHYS-13.7).
@@ -242,6 +243,7 @@ impl World {
     /// and builtins that read `sv.active` act as with no server from now on.
     pub fn shut_down_server(&mut self) {
         self.server.builtins.engine_mut().server_active = false;
+        self.server.end_fteqw(&self.machine);
     }
 
     /// Which game the server runs, standard Quake or `-rogue` or `-hipnotic`, which changes how
@@ -311,6 +313,7 @@ impl World {
     ///
     /// [`WorldError::Frame`] when a function the frame runs fails, or the engine stops.
     pub fn frame(&mut self, progs: &Progs<'_>, frametime: f64) -> Result<(), WorldError> {
+        self.server.builtins.engine_mut().fte.realtime += frametime;
         match self.game() {
             Game::QuakeWorld => {
                 return self.frame_quakeworld(progs, frametime);
@@ -338,10 +341,10 @@ impl World {
             // Host_ServerFrame (NET-1.2): frametime, the datagram cleared, then the clients'
             // moves, then the physics, then the messages.
             call.set_global("frametime", Slot::from_f32(double_to_float(frametime)));
-            call.server.messages.datagram.clear();
-            // `qc-builtins` counts the datagram's bytes beside the sim's (NET-5.1): it
-            // empties with it.
-            call.server.builtins.engine_mut().buffers.unreliable = 0;
+            match call.profile() {
+                EngineProfile::Id | EngineProfile::VkQuake => call.server.empty_datagram(),
+                EngineProfile::Fteqw => {}
+            }
         }
         // PHYS-10.7: `SV_CheckForNewClients`, each client asking to connect in slot order.
         for id in self.maxplayers().ids() {
@@ -372,11 +375,14 @@ impl World {
         }
         let clients = self.server.clients.active();
         let paused = self.server.paused || held == ConsoleHold::Held;
-        if !paused {
-            self.call(progs)
-                .physics(frametime, &clients)
-                .map_err(WorldError::Frame)?;
+        let mut call = self.call(progs);
+        if paused {
+            call.stand_still(frametime)
+        } else {
+            call.physics(frametime, &clients)
         }
+        .map_err(WorldError::Frame)?;
+        self.do_waiting(progs)?;
         // VIEW-7.11: QuakeSpasm's devstats count the edicts in use before the messages.
         let edicts = self.machine.edicts();
         let active = (0..edicts.num_edicts())
@@ -386,7 +392,18 @@ impl World {
         self.server.messages.counts.max_edicts =
             i32::try_from(edicts.capacity().get()).unwrap_or(i32::MAX);
         let mut call = self.call(progs);
+        // FTEBI-33.4: the clients that the program has dropped.
+        for slot in core::mem::take(&mut call.server.builtins.engine_mut().drops) {
+            if let Some(id) = ClientId::of_edict(slot.saturating_add(1)) {
+                call.drop_client(id).map_err(WorldError::Frame)?;
+            }
+        }
         call.send_client_messages().map_err(WorldError::Frame)?;
+        // FTEBI-24.13: what is written between two frames is kept for the next.
+        match call.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => call.server.empty_datagram(),
+        }
         // The reliable datagram went out with the messages (NET-1.4).
         call.server.builtins.engine_mut().buffers.reliable = 0;
         Ok(())
@@ -414,21 +431,8 @@ impl World {
             if !self.server.clients.is_active(id) {
                 return Ok(());
             }
-            let stage = if self.is_spawned(id) {
-                ClientStage::Spawned
-            } else {
-                ClientStage::Connecting
-            };
-            let stage = self
-                .call(progs)
-                .client_command(id.edict(), &text, stage)
-                .map_err(WorldError::Frame)?;
-            match stage {
-                Some(SignonCommand::Prespawn) => self.signon(progs, id, Signon::Prespawn)?,
-                Some(SignonCommand::Spawn) => self.signon(progs, id, Signon::Spawn)?,
-                Some(SignonCommand::Begin) => self.signon(progs, id, Signon::Begin)?,
-                None => {}
-            }
+            self.do_client_command(progs, id, &text, Sender::Client)?;
+            self.do_waiting(progs)?;
         }
         let Some(slot) = self
             .server
@@ -450,34 +454,77 @@ impl World {
         // H2-17.6: `clc_inv_select` comes once, when the client selects.
         slot.cmd.inventory = None;
         let ent = id.edict();
+        let runs = !self.server.paused && held == ConsoleHold::Free;
         let mut call = self.call(progs);
-        let cmd = match kind {
-            SlotKind::Local => {
-                let now = call.clock();
-                if let Some(slot) = call.server.clients.get_mut(id) {
-                    slot.record_ping(now);
-                    // H2-13.13: `clc_frame`, which comes with each move.
-                    if let Some(hexen2) = match slot.lifecycle_mut() {
-                        Lifecycle::Hexen2(client) => Some(&mut **client),
-                        Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
-                    } {
-                        hexen2.entities.read_acknowledgement();
-                    }
-                }
-                call.read_move(ent, &cmd)
+        let now = call.clock();
+        if kind == SlotKind::Local
+            && let Some(slot) = call.server.clients.get_mut(id)
+        {
+            slot.record_ping(now);
+            // H2-13.13: `clc_frame`, which comes with each move.
+            if let Some(hexen2) = match slot.lifecycle_mut() {
+                Lifecycle::Hexen2(client) => Some(&mut **client),
+                Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
+            } {
+                hexen2.entities.read_acknowledgement();
             }
-            // BOT-1.1: the host's move, read as it would come over the connection.
-            SlotKind::HostBot => call.read_move(ent, &cmd),
+        }
+        match call.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                if runs && kind != SlotKind::Bot {
+                    call.move_fteqw(id, &cmd, now + frametime)
+                        .map_err(WorldError::Frame)?;
+                }
+                return Ok(());
+            }
+        }
+        let cmd = match kind {
+            // BOT-1.1: a host bot's move is read as it would come over the connection.
+            SlotKind::Local | SlotKind::HostBot => call.read_move(ent, &cmd),
             SlotKind::Bot => UserCmd {
                 angles: call.angles(ent, "v_angle"),
                 ..UserCmd::default()
             },
         };
-        if !call.server.paused && held == ConsoleHold::Free {
+        if runs {
             call.client_think(ent, &cmd, frametime)
                 .map_err(WorldError::Frame)?;
         }
         Ok(())
+    }
+
+    /// The command `text` that client `id` sent, or the program in its name.
+    pub(super) fn do_client_command(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        text: &[u8],
+        sender: Sender,
+    ) -> Result<(), WorldError> {
+        let stage = if self.is_spawned(id) {
+            ClientStage::Spawned
+        } else {
+            ClientStage::Connecting
+        };
+        let mut call = self.call(progs);
+        let handler = call.handler_of(id, text, sender);
+        match handler.map_err(WorldError::Frame)? {
+            Handler::Engine => {}
+            Handler::Nobody => return Ok(()),
+        }
+        let words = tokenize(text, ParseRules::Quake);
+        let is_done = call.does_client_command(id, &words);
+        if is_done.map_err(WorldError::Frame)? {
+            return Ok(());
+        }
+        let stage = call.client_command(id.edict(), text, stage);
+        match stage.map_err(WorldError::Frame)? {
+            Some(SignonCommand::Prespawn) => self.signon(progs, id, Signon::Prespawn),
+            Some(SignonCommand::Spawn) => self.signon(progs, id, Signon::Spawn),
+            Some(SignonCommand::Begin) => self.signon(progs, id, Signon::Begin),
+            None => Ok(()),
+        }
     }
 
     /// The debugger the frames run with, `None` to run without one (WORLD-9.6).
@@ -653,7 +700,7 @@ impl World {
     }
 
     /// The system definitions of the progs' game (QW-1.5).
-    pub(crate) fn defs(&self) -> SystemDefs {
+    pub(crate) fn defs(&self) -> SystemDefs<'_> {
         self.machine.edicts().layout().system_defs()
     }
 
@@ -677,8 +724,8 @@ impl World {
     pub(crate) fn set_global(&mut self, name: &str, value: Slot) {
         if let Some(slot) = self
             .defs()
-            .global_by_name(name)
-            .and_then(|v| i32::try_from(v.slot).ok())
+            .global_slot_named(name)
+            .and_then(|slot| i32::try_from(slot).ok())
             && self.machine.set_global(slot, value).is_err()
         {
             // A system global of a progs that loaded is always in range.
@@ -687,10 +734,10 @@ impl World {
 
     /// The entity value of edict `edict`, id's `EDICT_TO_PROG` (EDICT-1.5).
     fn entity_value(&self, edict: usize) -> i32 {
-        let size = self.machine.edicts().layout().edict_size();
-        i32::try_from(edict)
-            .ok()
-            .and_then(|n| n.checked_mul(size))
-            .unwrap_or(0)
+        self.machine
+            .edicts()
+            .layout()
+            .entity_value(EdictNumber::new(edict))
+            .map_or(0, EntityRef::bits)
     }
 }

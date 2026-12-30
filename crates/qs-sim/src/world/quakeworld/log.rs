@@ -220,8 +220,14 @@ impl ServerCall<'_, '_, '_> {
         s.push(b'\\');
         s.extend(name(e2));
         s.extend_from_slice(b"\\\n");
+        self.keep_frag(&s, &fprintf_format(&s));
+        Ok(())
+    }
+
+    /// Adds a line to the frag log's buffer, and `filed` to its file when there is one open.
+    pub(crate) fn keep_frag(&mut self, line: &[u8], filed: &[u8]) {
         let qw = &mut self.server.quakeworld;
-        if qw.log.sz_print(&s) == Space::Overflowed {
+        if qw.log.sz_print(line) == Space::Overflowed {
             // "`Sys_Printf ("SZ_GetSpace: overflow\n"); // because Con_Printf may be
             // redirected`"
             self.server
@@ -230,9 +236,8 @@ impl ServerCall<'_, '_, '_> {
         }
         let qw = &self.server.quakeworld;
         if let Some(path) = &qw.log.fraglogfile {
-            qw.files.0.append(path, &fprintf_format(&s));
+            qw.files.0.append(path, filed);
         }
-        Ok(())
     }
 }
 

@@ -4,15 +4,17 @@
 //! progs, the edicts kept, and every global and field carried over by name and type, each value
 //! translated into the new progs' numbering; what could not be carried is reported.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use qc_edict::EdictNumber;
+use qc_edict::{EdictNumber, FtePlace};
 use qc_progs::{Def, Progs};
 use qc_types::{EntityRef, Etype, Slot};
-use qc_vm::Machine;
+use qc_vm::{Machine, StringValue};
 
 use super::save::known;
 use super::{World, WorldError};
+use crate::debug::Profile;
 use crate::rerelease::BuiltinTable;
 
 /// What a reload carried over and what it could not (WORLD-10.5).
@@ -120,20 +122,27 @@ impl World {
         table: BuiltinTable,
     ) -> Result<Migration, WorldError> {
         let capacity = self.machine.edicts().capacity();
-        let mut machine = Machine::with_capacity(new, self.maxplayers().get(), capacity)
-            .map_err(|e| WorldError::Progs(e.to_string()))?;
+        let opcodes = self.machine.edicts().layout().opcodes();
+        let load = |progs: &Progs<'_>| {
+            Machine::with_opcodes(progs, self.maxplayers().get(), capacity, opcodes)
+                .map_err(|e| WorldError::Progs(e.to_string()))
+        };
+        let mut machine = load(new)?;
+        let start = load(old)?;
         let store = self
             .machine
             .edicts()
-            .with_layout(*machine.edicts().layout())
+            .with_layout(machine.edicts().layout().clone())
             .map_err(|e| WorldError::Progs(e.to_string()))?;
         *machine.edicts_mut() = store;
+        machine.keep_heap(&self.machine);
         let mut migration = Migration::default();
         let mut reload = Reload {
             old,
             new,
             old_defs: Defs::of(old),
             new_defs: Defs::of(new),
+            start: &start,
             from: &self.machine,
             to: &mut machine,
             strings: string_starts(new),
@@ -155,7 +164,7 @@ impl World {
         drop(machine.edicts_mut().take_events());
         self.machine = machine;
         self.server.table = table;
-        self.server.profile.clear();
+        self.server.profile = Profile::default();
         self.set_debugger(None);
         Ok(migration)
     }
@@ -188,6 +197,8 @@ impl Place {
 
 /// One progs' definitions as a reload pairs them, each looked up once (WORLD-10.2).
 struct Defs {
+    /// Every named global but a vector's components, a local and a repeated name included.
+    all: Vec<(String, Etype, usize)>,
     /// The named globals but the functions' locals, a vector's components and any name given
     /// to more than one, in definition order, with their types and first slots.
     globals: Vec<(String, Etype, usize)>,
@@ -251,6 +262,7 @@ impl Defs {
             })
             .collect();
         Self {
+            all,
             globals,
             repeated,
             fields,
@@ -258,6 +270,50 @@ impl Defs {
             field_slots,
         }
     }
+
+    /// The name of the global that `slot` is in, and the slot at the same place in the global of
+    /// that name in `new`; `None` for a function's local, and when either names it twice or `new`
+    /// not at all.
+    fn global_at(&self, slot: usize, new: &Self) -> (String, Option<usize>) {
+        let Some((name, within)) = last_before(&self.all, slot) else {
+            return (UNNAMED.to_owned(), None);
+        };
+        let first = slot.saturating_sub(within);
+        let paired = self
+            .globals
+            .iter()
+            .any(|(global, _, at)| global == name && *at == first);
+        let to = new.globals.iter().find(|(global, _, _)| global == name);
+        let moved = to
+            .filter(|_| paired)
+            .map(|(_, _, at)| at.saturating_add(within));
+        (name.to_owned(), moved)
+    }
+
+    /// [`Self::global_at`] for a field slot.
+    fn field_at(&self, slot: usize, new: &Self) -> (String, Option<usize>) {
+        let Some((name, within)) = last_before(&self.fields, slot) else {
+            return (UNNAMED.to_owned(), None);
+        };
+        let to = new.fields.iter().find(|(field, _, _)| field == name);
+        let moved = to.map(|(_, _, at)| at.saturating_add(within));
+        (name.to_owned(), moved)
+    }
+}
+
+/// What a pointer named, when it has no definition.
+const UNNAMED: &str = "(no name)";
+
+/// Bytes of a global or a field slot.
+const SLOT_BYTES: u32 = 4;
+
+/// The last of `defs` that starts at `slot` or before it, with the slots from its first to
+/// `slot`.
+fn last_before(defs: &[(String, Etype, usize)], slot: usize) -> Option<(&str, usize)> {
+    defs.iter()
+        .filter(|(_, _, first)| *first <= slot)
+        .max_by_key(|(_, _, first)| *first)
+        .map(|(name, _, first)| (name.as_str(), slot.saturating_sub(*first)))
 }
 
 /// The named definitions of `defs`, each with its type and first slot, but a vector's
@@ -298,6 +354,8 @@ struct Reload<'a, 'p> {
     new: &'a Progs<'p>,
     old_defs: Defs,
     new_defs: Defs,
+    /// The old progs just loaded, for the values its globals started with.
+    start: &'a Machine,
     from: &'a Machine,
     to: &'a mut Machine,
     /// Where each string of the new progs' table starts, by its text.
@@ -363,7 +421,7 @@ impl Reload<'_, '_> {
                 .map(|i| global(self.from, from.saturating_add(i)))
                 .collect();
             let initial: Vec<Slot> = (0..etype.slot_count())
-                .map(|i| initial(self.old, from.saturating_add(i)))
+                .map(|i| global(self.start, from.saturating_add(i)))
                 .collect();
             if running == initial {
                 continue;
@@ -434,7 +492,7 @@ impl Reload<'_, '_> {
                 Some(value)
             }
             Etype::String if first.as_i32() >= 0 => {
-                let text = self.old.string(first.as_i32()).unwrap_or_default().to_vec();
+                let text = self.old_text(first.as_i32());
                 if let Some(&ofs) = self.strings.get(&text) {
                     Some(Slot::from_i32(ofs))
                 } else {
@@ -457,7 +515,8 @@ impl Reload<'_, '_> {
                     .and_then(|f| self.old.string(f.s_name).map(<[u8]>::to_vec));
                 Some(self.reference(name, ChangeKind::Function, at))
             }
-            Etype::Void | Etype::Float | Etype::Vector | Etype::String | Etype::Pointer => None,
+            Etype::Pointer => self.pointer(first, at),
+            Etype::Void | Etype::Float | Etype::Vector | Etype::String => None,
         };
         match one {
             Some(value) => place(0).write(self.to, value),
@@ -467,6 +526,58 @@ impl Reload<'_, '_> {
                 }
             }
         }
+    }
+
+    /// The text of the string value `value` in the old program's memory.
+    fn old_text(&self, value: i32) -> Vec<u8> {
+        let text = self.from.string(self.old, value);
+        text.map_or_default(Cow::into_owned)
+    }
+
+    /// WORLD-10.6: the pointer of FTE's `value` to the same thing in the new progs' memory, 0 when
+    /// it is not there, which is a reference lost at `at`; `None` for a value to keep as it is,
+    /// every one with the game's own opcodes included.
+    fn pointer(&mut self, value: Slot, at: &str) -> Option<Slot> {
+        let from = *self.from.edicts().layout().fte_memory()?;
+        let to = *self.to.edicts().layout().fte_memory()?;
+        if value == Slot::ZERO || StringValue::of(value.as_i32()) != StringValue::Address {
+            return None;
+        }
+        let address = value.bits();
+        let moved = |base: Option<u32>, slot: usize| -> Option<Slot> {
+            let within = address.checked_rem(SLOT_BYTES)?;
+            let slot = u32::try_from(slot).ok()?.checked_mul(SLOT_BYTES)?;
+            Some(Slot::from_bits(
+                base?.checked_add(slot)?.checked_add(within)?,
+            ))
+        };
+        let (kind, name, found) = match from.place(address) {
+            FtePlace::Global(slot) => {
+                let (name, slot) = self.old_defs.global_at(slot, &self.new_defs);
+                let to = slot.and_then(|slot| moved(Some(to.globals()), slot));
+                (ChangeKind::Global, name, to)
+            }
+            FtePlace::Field(edict, slot) => {
+                let (name, slot) = self.old_defs.field_at(slot, &self.new_defs);
+                let to = slot.and_then(|slot| moved(to.fields(edict), slot));
+                (ChangeKind::Field, name, to)
+            }
+            FtePlace::Strings(_) => {
+                let text = self.old_text(value.as_i32());
+                let found = self.strings.get(&text).copied().map(Slot::from_i32);
+                (ChangeKind::Global, UNNAMED.to_owned(), found)
+            }
+            // The allocated memory is kept as it is, at the same addresses.
+            FtePlace::Heap(_) => return Some(value),
+            FtePlace::Local(_) | FtePlace::Added(_) | FtePlace::Between => {
+                (ChangeKind::Global, UNNAMED.to_owned(), None)
+            }
+        };
+        if found.is_none() {
+            self.lost
+                .push(Change::new(kind, &name, Reason::Referenced(at.to_owned())));
+        }
+        Some(found.unwrap_or(Slot::ZERO))
     }
 
     /// The value naming the function or field `name` in the new progs; 0 for no name, and for
@@ -548,10 +659,6 @@ fn global(machine: &Machine, slot: usize) -> Slot {
         .ok()
         .and_then(|slot| machine.global(slot).ok())
         .unwrap_or(Slot::ZERO)
-}
-
-fn initial(progs: &Progs<'_>, slot: usize) -> Slot {
-    progs.globals().get(slot).unwrap_or(Slot::ZERO)
 }
 
 /// Where each string of `progs`' table starts, by its text: offset 0 and each offset after a

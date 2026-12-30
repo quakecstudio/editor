@@ -37,6 +37,8 @@ use crate::oracles::sha256::hex_digest;
 pub(crate) const SOURCES: &str = "crates/qc-engines/sources.toml";
 /// The generated tables, relative to the workspace root.
 pub(crate) const TABLES: &str = "crates/qc-engines/src/tables.rs";
+/// FTEQW's run-time tables, relative to the workspace root.
+const RUN_TIME_TABLES: &str = "crates/qc-builtins/src/fte/table.rs";
 /// The corpus manifest whose rerelease pin the rerelease source must match.
 const MANIFEST: &str = "corpus/manifest.toml";
 /// The corpus source the rerelease pin must agree with.
@@ -57,6 +59,74 @@ pub(crate) struct Sources {
     /// The files of each engine's map limits (ENGT-5).
     #[serde(default)]
     pub(crate) limit_file: Vec<limits::LimitFile>,
+    /// FTEQW's builtin tables as its engine reads them (FTEBI-1).
+    pub(crate) run_time: RunTime,
+}
+
+/// The builtin tables that an engine reads when it runs a program.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RunTime {
+    /// The source whose repository, commit and license the files have.
+    source: String,
+    /// The macros the engine's standard build defines, of those the tables test.
+    defines: BTreeSet<String>,
+    tables: Vec<RunTimeTable>,
+    /// The extensions that a program can ask about.
+    #[serde(default)]
+    extensions: Option<Extensions>,
+}
+
+/// The file of FTE's extensions.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Extensions {
+    path: String,
+    sha256: String,
+    /// The macros that say what this engine has, of those the list tests.
+    defines: BTreeSet<String>,
+}
+
+/// One of the tables of a [`RunTime`].
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunTimeTable {
+    /// The constant it is written as.
+    name: String,
+    path: String,
+    sha256: String,
+    /// The columns of a row that are numbers.
+    numbers: usize,
+}
+
+impl RunTime {
+    /// The generated module of the tables, fetched at the pin of `pins` they belong to.
+    fn generate(&self, root: &Path, pins: &[Pin], net: &dyn Net) -> Result<String, String> {
+        let pin = pins
+            .iter()
+            .find(|p| p.id == self.source)
+            .ok_or_else(|| format!("{SOURCES}: no source {:?}", self.source))?;
+        let mut read = Vec::new();
+        for table in &self.tables {
+            let text = fetch(net, pin, &table.path, &table.sha256)?;
+            let rows = c::run_time::rows(&text, &self.defines, table.numbers)
+                .map_err(|e| format!("{}: {e}", table.path))?;
+            read.push((table.name.as_str(), table.path.as_str(), rows));
+        }
+        let extensions = match &self.extensions {
+            Some(list) => {
+                let text = fetch(net, pin, &list.path, &list.sha256)?;
+                let read = c::run_time::extensions(&text, &list.defines)
+                    .map_err(|e| format!("{}: {e}", list.path))?;
+                Some((list.path.as_str(), read))
+            }
+            None => None,
+        };
+        rustfmt(
+            root,
+            &c::run_time::render(&read, extensions.as_ref(), &pin.commit)?,
+        )
+    }
 }
 
 /// One pinned source file.
@@ -181,7 +251,11 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
 }
 
 fn run(root: &Path, check: bool, net: &dyn Net) -> Result<bool, String> {
-    let (pins, limit_files) = load(root)?;
+    let Sources {
+        source: pins,
+        limit_file: limit_files,
+        run_time,
+    } = load(root)?;
     agree_with_corpus(root, &pins)?;
     let mut all: Vec<(Pin, Vec<(String, Facts)>)> = Vec::new();
     for pin in &pins {
@@ -216,19 +290,31 @@ fn run(root: &Path, check: bool, net: &dyn Net) -> Result<bool, String> {
         let text = fetch(net, pin, &file.path, &file.sha256)?;
         read.push((file.clone(), limits::read(file, &text)?));
     }
-    let tables = rustfmt(root, &render(&all, &read))?;
-    let path = root.join(TABLES);
+    let files = [
+        (TABLES, rustfmt(root, &render(&all, &read))?),
+        (RUN_TIME_TABLES, run_time.generate(root, &pins, net)?),
+    ];
+    let mut ok = true;
+    for (name, tables) in files {
+        ok &= written(root, name, &tables, check)?;
+    }
+    Ok(ok)
+}
+
+/// Writes `tables` as the file `name`, or with `check` says whether it is what the file holds.
+fn written(root: &Path, name: &str, tables: &str, check: bool) -> Result<bool, String> {
+    let path = root.join(name);
     if check {
-        let current = fs::read_to_string(&path).map_err(|e| format!("{TABLES}: {e}"))?;
+        let current = fs::read_to_string(&path).map_err(|e| format!("{name}: {e}"))?;
         if current == tables {
-            eprintln!("engines: {TABLES} matches its sources");
+            eprintln!("engines: {name} matches its sources");
             return Ok(true);
         }
-        eprintln!("engines: {TABLES} differs from what its sources give; run cargo xtask engines");
+        eprintln!("engines: {name} differs from what its sources give; run cargo xtask engines");
         return Ok(false);
     }
-    fs::write(&path, tables).map_err(|e| format!("{TABLES}: {e}"))?;
-    eprintln!("engines: wrote {TABLES}");
+    fs::write(&path, tables).map_err(|e| format!("{name}: {e}"))?;
+    eprintln!("engines: wrote {name}");
     Ok(true)
 }
 
@@ -236,7 +322,7 @@ fn run(root: &Path, check: bool, net: &dyn Net) -> Result<bool, String> {
 /// [`KINDS`] and no kind twice (ENGT-2.10); a table of a QuakeC source gives its `defines` and
 /// no C column, and a table of a C source its `array` and no `defines`, with a name patch's
 /// `target` looked up in an earlier source (ENGT-2.11, ENGT-2.16).
-pub(crate) fn load(root: &Path) -> Result<(Vec<Pin>, Vec<limits::LimitFile>), String> {
+pub(crate) fn load(root: &Path) -> Result<Sources, String> {
     let text = fs::read_to_string(root.join(SOURCES)).map_err(|e| format!("{SOURCES}: {e}"))?;
     let sources: Sources = toml::from_str(&text).map_err(|e| format!("{SOURCES}: {e}"))?;
     for (index, pin) in sources.source.iter().enumerate() {
@@ -266,7 +352,7 @@ pub(crate) fn load(root: &Path) -> Result<(Vec<Pin>, Vec<limits::LimitFile>), St
     for file in &sources.limit_file {
         limits::check(file, &sources.source).map_err(|e| format!("{SOURCES}: {e}"))?;
     }
-    Ok((sources.source, sources.limit_file))
+    Ok(sources)
 }
 
 /// Checks that a table's fields suit its source's language (ENGT-2.11, ENGT-2.16).

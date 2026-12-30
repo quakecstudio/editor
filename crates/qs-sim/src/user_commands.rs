@@ -324,9 +324,9 @@ impl ServerCall<'_, '_, '_> {
             b"name" => self.name(ent, &words),
             b"color" => self.color(ent, &words),
             b"playerclass" if self.game().has_player_classes() => self.player_class(ent, &words)?,
-            b"pause" => self.pause(ent),
-            b"say" => self.say(ent, &words, SayTo::All),
-            b"say_team" => self.say(ent, &words, SayTo::Team),
+            b"pause" => self.pause(ent)?,
+            b"say" => self.say(ent, &words, SayTo::All)?,
+            b"say_team" => self.say(ent, &words, SayTo::Team)?,
             b"tell" => self.tell(ent, &words),
             b"status" => self.status(ent),
             b"ping" => self.ping(ent),
@@ -548,10 +548,13 @@ impl ServerCall<'_, '_, '_> {
 
     /// PHYS-11.8: `Host_Pause_f`: with `pausable` set, the game pauses or unpauses, saying so to
     /// every client, and `svc_setpause` goes to every client; otherwise "Pause not allowed.".
-    fn pause(&mut self, ent: usize) {
+    fn pause(&mut self, ent: usize) -> Result<(), RunError> {
         if self.setting(Setting::Pausable) == 0.0 {
             self.client_printf(ent, b"Pause not allowed.\n");
-            return;
+            return Ok(());
+        }
+        if !self.may_pause(ClientId::of_edict(ent))? {
+            return Ok(());
         }
         self.server.paused = !self.server.paused;
         let netname = self.string_text(self.entity_raw(ent, "netname"));
@@ -567,19 +570,23 @@ impl ServerCall<'_, '_, '_> {
         let reliable = &mut self.server.messages.reliable_datagram;
         reliable.write_byte(SVC_SETPAUSE);
         reliable.write_byte(paused);
+        Ok(())
     }
 
     /// `Host_Say` (NET-7.6): the rest of the text, a leading `"` and the last byte dropped
     /// when it starts with one, after "^A<name>: ", cut to fit 64 bytes with its line feed,
     /// printed to every active, spawned client; with `say_team` and `teamplay` set, only to
     /// those whose `team` is the sender's.
-    fn say(&mut self, ent: usize, words: &Words, to: SayTo) {
+    fn say(&mut self, ent: usize, words: &Words, to: SayTo) -> Result<(), RunError> {
         if words.argv.len() < 2 {
-            return;
+            return Ok(());
         }
         let Some(id) = ClientId::of_edict(ent) else {
-            return;
+            return Ok(());
         };
+        if self.program_chats(&words.args, to)? {
+            return Ok(());
+        }
         let name = self
             .server
             .clients
@@ -609,6 +616,7 @@ impl ServerCall<'_, '_, '_> {
                 self.client_printf(other.edict(), &text);
             }
         }
+        Ok(())
     }
 
     /// `Host_Tell_f` (NET-7.6): "<name>: " and the text from the second word on, as `say`
@@ -796,7 +804,7 @@ pub(crate) enum KickBy {
 
 /// Who a `say` reaches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SayTo {
+pub(crate) enum SayTo {
     /// `say`: every client.
     All,
     /// `say_team`: with `teamplay` set, the sender's team.

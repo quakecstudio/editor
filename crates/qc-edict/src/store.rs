@@ -20,15 +20,15 @@ mod edict;
 mod error;
 
 pub use allocate::Allocation;
-pub use edict::Clearings;
 use edict::Edict;
+pub use edict::{Clearings, Protection};
 pub use error::EdictError;
 
 use qc_progs::Game;
 use qc_progs::limits::LIMIT_MAX_EDICTS;
 use qc_types::{EntityRef, Slot};
 
-use crate::{EdictLayout, EdictNumber};
+use crate::{EdictLayout, EdictNumber, LayoutError};
 
 /// The `freetime` Hexen II's `SV_SpawnServer` gives each temporary edict, `ent->freetime =
 /// -999;`, so each may be taken at once (H2-5.1).
@@ -111,7 +111,7 @@ pub enum EdictEvent {
 impl Clone for EdictStore {
     fn clone(&self) -> Self {
         Self {
-            layout: self.layout,
+            layout: self.layout.clone(),
             edicts: self.edicts.clone(),
             blank: self.blank.clone(),
             num_edicts: self.num_edicts,
@@ -129,7 +129,7 @@ impl Clone for EdictStore {
             maxclients,
             events,
         } = source;
-        self.layout = *layout;
+        self.layout.clone_from(layout);
         self.edicts.clone_from(edicts);
         self.blank.clone_from(blank);
         self.num_edicts = *num_edicts;
@@ -177,7 +177,8 @@ impl EdictStore {
     /// [`EdictError::BadMaxclients`] when `maxclients` is more than
     /// the progs' game has client slots (EDICT-5.1, QW-2.1).
     pub fn new(layout: EdictLayout, maxclients: usize) -> Result<Self, EdictError> {
-        Self::with_capacity(layout, maxclients, EdictCapacity::of(layout.game()))
+        let capacity = EdictCapacity::of(layout.game());
+        Self::with_capacity(layout, maxclients, capacity)
     }
 
     /// [`EdictStore::new`] with an array of `capacity` edicts in place of the game's, and
@@ -250,6 +251,7 @@ impl EdictStore {
                 freetime: edict.freetime,
                 alloctime: edict.alloctime,
                 clearings: edict.clearings,
+                protection: edict.protection,
                 fields: if edict.fields.is_empty() {
                     Box::default()
                 } else {
@@ -266,6 +268,26 @@ impl EdictStore {
             maxclients: self.maxclients,
             events: self.events.as_ref().map(|_| Vec::new()),
         })
+    }
+
+    /// Gives every edict `entityfields` field slots, the new ones 0, for a program that adds fields
+    /// to those of the first one (FTEVM-24.4).
+    ///
+    /// # Errors
+    ///
+    /// [`LayoutError`] when an edict cannot have so many.
+    pub fn add_fields(&mut self, entityfields: usize) -> Result<(), LayoutError> {
+        self.layout = self.layout.with_fields(entityfields)?;
+        for edict in &mut self.edicts {
+            if !edict.fields.is_empty() {
+                let mut fields = core::mem::take(&mut edict.fields).into_vec();
+                fields.resize(entityfields, Slot::ZERO);
+                edict.fields = fields.into_boxed_slice();
+            }
+            edict.changed = true;
+        }
+        self.blank = vec![Slot::ZERO; entityfields].into_boxed_slice();
+        Ok(())
     }
 
     /// Starts or stops recording what happens to the edicts (BRIDGE-3.1); stopping drops
@@ -351,6 +373,22 @@ impl EdictStore {
     #[must_use]
     pub fn clearings(&self, number: EdictNumber) -> Option<Clearings> {
         self.edicts.get(number.index()).map(|edict| edict.clearings)
+    }
+
+    /// Whether the programs of FTEQW may write to edict `number`, `None` until
+    /// [`Self::protect`] says so (FTEBI-15.8).
+    #[must_use]
+    pub fn protection(&self, number: EdictNumber) -> Option<Protection> {
+        self.edicts.get(number.index())?.protection
+    }
+
+    /// Says whether the programs of FTEQW may write to edict `number` (FTEBI-15.8). An edict that
+    /// is freed and taken again stays as it is.
+    pub fn protect(&mut self, number: EdictNumber, protection: Protection) {
+        if let Some(edict) = self.edicts.get_mut(number.index()) {
+            edict.protection = Some(protection);
+            edict.changed = true;
+        }
     }
 
     /// The server time edict `number` was last freed, id's `edict_t.freetime` (EDICT-1.2).

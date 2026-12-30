@@ -20,6 +20,7 @@ use crate::client::quakeworld::{
 use crate::client::{
     CLIENT_BEAM_MODELS, Client, Event, GameState, ParseError, Score, SoundRef, SoundStart, stat,
 };
+use crate::entity::Baseline;
 use crate::message::{
     Reader, SOUND_ATTENUATION_STEP, SOUND_CHANNEL_MASK, SOUND_CHANNEL_SHIFT, SOUND_VOLUME_FULL,
 };
@@ -226,7 +227,7 @@ impl Client {
                 }
                 SVC_SPAWNBASELINE => {
                     let i = r.short();
-                    let baseline = r.baseline(BaselineForm::Id, self.limits.models)?;
+                    let baseline = Baseline::read(&mut r, BaselineForm::Id, self.limits.models)?;
                     let slot = usize::try_from(i)
                         .ok()
                         .and_then(|i| self.qw_mut()?.baselines.get_mut(i))

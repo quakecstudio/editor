@@ -383,6 +383,11 @@ impl Link {
         self.write(bytes)
     }
 
+    /// Whether reliable writes wait for room: `num_backbuf > 0`.
+    pub(crate) const fn is_backed_up(&self) -> bool {
+        !self.backbufs.is_empty()
+    }
+
     /// The signon replies' `if (host_client->num_backbuf) { ... host_client->num_backbuf = 0;
     /// SZ_Clear(&host_client->netchan.message); }`.
     pub(crate) fn drop_backbufs(&mut self) {

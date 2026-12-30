@@ -14,6 +14,7 @@ use qc_builtins::hexen2_effects::{Effect, EffectParams, EffectSlot};
 use qc_vm::convert::{double_to_int, float_to_int, int_to_float};
 use qc_vm::{ErrorKind, RunError};
 
+use super::super::builtins::SoundStart;
 use super::super::{ATTENUATION_SCALE, Message, Overflow, SOUND_CHANNEL_SHIFT, VOLUME_SCALE};
 use super::{ABSLIGHT_STEPS, BYTE, SCALE_STEPS};
 use crate::ClientId;
@@ -33,7 +34,7 @@ use qc_builtins::Precache;
 use qc_types::{PROGS_OFS_RETURN, Slot};
 
 /// `MAX_SOUNDS_OLD`: a sound number at or past it is sent less it, with `SND_OVERFLOW`.
-const H2_MAX_SOUNDS_OLD: i32 = 256;
+pub(crate) const H2_MAX_SOUNDS_OLD: i32 = 256;
 /// The sample `SV_StartSound` stops the channel for instead of playing (H2-13.16).
 const H2_NULL_SOUND: &[u8] = b"misc/null.wav";
 /// `"wf\n"`, the white flash `PF_doWhiteFlash` stuffs (H2-13.16).
@@ -63,16 +64,24 @@ impl ServerCall<'_, '_, '_> {
     /// `sound(e, chan, samp, vol, atten)`'s bytes, `SV_StartSound` (H2-13.16): `SND_OVERFLOW`
     /// and the number less 256 for a sound past 255; `misc/null.wav` stops the channel.
     pub(crate) fn hexen2_sound(&mut self) {
-        let ent = self.edict_of(self.vm.parm_raw(PARM0));
-        let channel = float_to_int(self.vm.parm_float(PARM1));
-        let sample = self.string_text(self.vm.parm_raw(PARM2));
+        let sound = self.sound_asked_for();
+        self.start_sound_hexen2(&sound);
+    }
+
+    pub(crate) fn start_sound_hexen2(&mut self, sound: &SoundStart) {
+        let SoundStart {
+            entity,
+            channel,
+            ref sample,
+            volume,
+            attenuation,
+        } = *sound;
+        let ent = entity.index();
         if sample.eq_ignore_ascii_case(H2_NULL_SOUND) {
             self.hexen2_channel_sound(ent, channel, ChannelSound::Stop);
             return;
         }
-        let volume = float_to_int(self.vm.parm_float(PARM3) * VOLUME_SCALE);
-        let attenuation = self.vm.parm_float(PARM4);
-        let name = String::from_utf8_lossy(&sample).into_owned();
+        let name = String::from_utf8_lossy(sample).into_owned();
         let Some(mut sound_num) = self
             .server
             .builtins

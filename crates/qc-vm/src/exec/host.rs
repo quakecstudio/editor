@@ -3,12 +3,13 @@
 //! What the VM asks of the program that runs it: the engine's functions, and an observer to tell of each
 //! instruction.
 
-use qc_progs::Game;
+use qc_progs::{Game, Progs};
 
 use super::context::Context;
 use crate::error::RunError;
 #[cfg(test)]
 use crate::error::{Divergence, ErrorKind};
+use crate::fte::WatchChange;
 use crate::machine::Machine;
 
 /// Whether the server is active or loading, which `ADDRESS` on the world checks (VM-12.2).
@@ -72,6 +73,27 @@ pub trait Builtins {
     fn rand(&mut self) -> Option<u32> {
         None
     }
+
+    /// The bytes of the engine's temporary string `value`, for a pointer into it to read, write
+    /// and lengthen (FTEVM-11.3, FTEVM-12.4): the text and the zeros after it. `None`, the
+    /// default, when `value` is not one, as for every value of a host that gives strings no
+    /// room a pointer can write to.
+    fn engine_buffer(&mut self, _value: i32) -> Option<&mut Vec<u8>> {
+        None
+    }
+
+    /// The program returned to the engine, from a run no other run is waiting for: when the
+    /// engine may free the temporary strings `machine` no longer has (FTEVM-20.2).
+    fn run_ended(&mut self, _machine: &Machine) {}
+
+    /// Prints `message` on the engine's console, `externs->Printf`: an opcode of FTE's that
+    /// carries on after a mistake says so (FTEVM-17.2). A host with no console drops it, which
+    /// is the default.
+    fn warn(&mut self, _message: &str) {}
+
+    /// The word the program watches has changed (FTEVM-22.2). A host with no console drops it,
+    /// which is the default.
+    fn watched(&mut self, _machine: &mut Machine, _progs: &Progs<'_>, _change: &WatchChange) {}
 }
 
 /// A [`Builtins`] that has no builtins: every call fails as `Bad builtin call number` would be

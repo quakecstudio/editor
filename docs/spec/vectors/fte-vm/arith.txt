@@ -1,0 +1,222 @@
+# Arithmetic and bits, FTEVM-6.
+# The expect: lines are recorded from FTEQW's virtual machine: cargo xtask oracles fte --record.
+
+== floats
+spec: FTEVM-6.1
+globals: 100=7 101=2 102=0
+code:
+  ADD_F 100 101 110
+  SUB_F 100 101 111
+  MUL_F 100 101 112
+  DIV_F 100 101 113
+  DIV_F 100 102 114
+  DIV_F 102 102 115
+  DONE
+expect:
+  run 1
+  1 ADD_F 110=9
+  2 SUB_F 111=5
+  3 MUL_F 112=14
+  4 DIV_F 113=3.5
+  5 DIV_F 114=inf
+  6 DIV_F 115=nan
+  7 DONE
+  exit
+
+== vectors
+spec: FTEVM-6.2
+globals: 100=1 101=2 102=3 103=10 104=20 105=30 106=2 107=i3
+code:
+  ADD_V 100 103 110
+  SUB_V 103 100 113
+  MUL_V 100 103 116
+  MUL_FV 106 100 117
+  MUL_VF 103 106 120
+  DIV_VF 103 106 123
+  MUL_IV 107 100 110
+  MUL_VI 100 107 113
+  DONE
+expect:
+  run 1
+  1 ADD_V 110=11 111=22 112=33
+  2 SUB_V 113=9 114=18 115=27
+  3 MUL_V 116=140
+  4 MUL_FV 117=2 118=4 119=6
+  5 MUL_VF 120=20 121=40 122=60
+  6 DIV_VF 123=5 124=10 125=15
+  7 MUL_IV 110=3 111=6 112=9
+  8 MUL_VI 113=3 114=6 115=9
+  9 DONE
+  exit
+
+== a_vector_times_its_own_component
+spec: FTEVM-6.2
+globals: 100=2 101=3 102=4
+code:
+  MUL_VF 100 100 100
+  DONE
+expect:
+  run 1
+  1 MUL_VF 100=4 101=6 102=8
+  2 DONE
+  exit
+
+== whole_numbers
+spec: FTEVM-6.3
+globals: 100=i7 101=i-2 102=i2147483647 103=i1 104=i-2147483648 105=i-1 106=i0 107=i65536
+code:
+  ADD_I 100 101 110
+  ADD_I 102 103 111
+  SUB_I 100 101 112
+  SUB_I 104 103 113
+  SUB_S 100 101 114
+  MUL_I 100 101 115
+  MUL_I 107 107 116
+  DIV_I 100 101 117
+  DIV_I 100 106 118
+  DIV_I 104 105 119
+  DONE
+expect:
+  run 1
+  1 ADD_I 110=i5
+  2 ADD_I 111=0x80000000
+  3 SUB_I 112=i9
+  4 SUB_I 113=nan
+  5 SUB_S 114=i9
+  6 MUL_I 115=i-14
+  7 MUL_I
+  8 DIV_I 117=i-3
+  9 DIV_I
+  10 DIV_I 119=nan
+  11 DONE
+  exit
+
+== an_unsigned_division
+spec: FTEVM-6.4
+globals: 100=i-1 101=i2 102=i0 103=i1
+code:
+  DIV_U 100 101 110
+  STORE_I 103 111
+  DIV_U 100 102 111
+  DONE
+expect:
+  run 1
+  1 DIV_U 110=nan
+  2 STORE_I 111=i1
+  3 DIV_U 111=0
+  4 DONE
+  exit
+
+== a_whole_number_and_a_float
+spec: FTEVM-6.5
+globals: 100=1.5 101=i2 102=i16777217 103=0 104=i0
+code:
+  ADD_FI 100 101 110
+  ADD_IF 101 100 111
+  SUB_FI 100 101 112
+  SUB_IF 101 100 113
+  MUL_FI 100 101 114
+  MUL_IF 101 100 115
+  DIV_FI 100 101 116
+  DIV_IF 101 100 117
+  ADD_IF 102 103 118
+  DIV_FI 100 104 119
+  DONE
+expect:
+  run 1
+  1 ADD_FI 110=3.5
+  2 ADD_IF 111=3.5
+  3 SUB_FI 112=-0.5
+  4 SUB_IF 113=0.5
+  5 MUL_FI 114=3
+  6 MUL_IF 115=3
+  7 DIV_FI 116=0.75
+  8 DIV_IF 117=1.3333334
+  9 ADD_IF 118=16777216
+  10 DIV_FI 119=inf
+  11 DONE
+  exit
+
+== a_string_and_a_float
+spec: FTEVM-6.6
+globals: 100=i10 101=2.75 102=-2.75
+code:
+  ADD_SF 100 101 110
+  ADD_SF 100 102 111
+  DONE
+expect:
+  run 1
+  1 ADD_SF 110=i12
+  2 ADD_SF 111=i8
+  3 DONE
+  exit
+
+== bits
+spec: FTEVM-6.7
+globals: 100=12 101=10 102=i12 103=i10 104=12.9 105=i-1
+code:
+  BITAND 100 101 110
+  BITOR 100 101 111
+  BITAND_I 102 103 112
+  BITOR_I 102 103 113
+  BITXOR_I 102 103 114
+  BITAND_IF 105 104 115
+  BITOR_IF 103 104 116
+  BITAND_FI 104 105 117
+  BITOR_FI 104 103 118
+  DONE
+expect:
+  run 1
+  1 BITAND 110=8
+  2 BITOR 111=14
+  3 BITAND_I 112=i8
+  4 BITOR_I 113=i14
+  5 BITXOR_I 114=i6
+  6 BITAND_IF 115=i12
+  7 BITOR_IF 116=i14
+  8 BITAND_FI 117=i12
+  9 BITOR_FI 118=i14
+  10 DONE
+  exit
+
+== shifts
+spec: FTEVM-6.8
+globals: 100=i-8 101=i1 102=i31
+code:
+  LSHIFT_I 100 101 110
+  RSHIFT_I 100 101 111
+  RSHIFT_U 100 101 112
+  LSHIFT_I 101 102 113
+  RSHIFT_U 100 102 114
+  DONE
+expect:
+  run 1
+  1 LSHIFT_I 110=i-16
+  2 RSHIFT_I 111=i-4
+  3 RSHIFT_U 112=nan
+  4 LSHIFT_I 113=0x80000000
+  5 RSHIFT_U 114=i1
+  6 DONE
+  exit
+
+== bit_fields
+spec: FTEVM-6.9
+globals: 100=0x12345678 101=i1028 102=0xffffffff 103=i2056 104=0x000000ab
+code:
+  BITEXTEND_I 100 101 110
+  BITEXTEND_U 100 101 111
+  BITEXTEND_I 102 101 112
+  BITEXTEND_U 102 101 113
+  STORE_I 100 114
+  BITCOPY_I 104 103 114
+  DONE
+expect:
+  run 1
+  1 BITEXTEND_I 110=i7
+  2 BITEXTEND_U 111=i7
+  3 BITEXTEND_I 112=i-1
+  4 BITEXTEND_U 113=i15
+  5 STORE_I 114=0x12345678
+  6 BITCOPY_I 114=0x1234ab78
+  7 DONE
+  exit

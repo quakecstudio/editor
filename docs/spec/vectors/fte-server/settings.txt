@@ -1,0 +1,57 @@
+settings
+[1]
+256
+[4096]
+[0]
+800
+320
+4
+0
+0
+1
+[]
+30
+270
+Unable to create QC Cvar bad name
+0
+Unable to create QC Cvar bad;name
+[]
+Unable to create QC Cvar 
+0
+12.5
+[12.5 rest]
+[]
+[1.5]
+[100]
+[-0.000001]
+[0.1]
+[0]
+1
+[]
+1
+[5]
+0
+[5]
+WARNING: Unknown flags passed to registercvar(\"odd\", \"5\", 1)
+1
+0
+1
+1
+[]
+1
+3
+5
+0
+[]
+0
+99
+100
+220
+0
+1
+1
+[]
+1
+[]
+0
+1

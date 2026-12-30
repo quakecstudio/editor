@@ -17,6 +17,7 @@
 //! them.
 
 use super::*;
+use crate::STRINGTEMP_LENGTH;
 use crate::dispatch::engine_vars::checked_self;
 use crate::dispatch::engine_vars::read_field_float;
 use crate::dispatch::engine_vars::read_field_vector;
@@ -41,6 +42,7 @@ use crate::dispatch::parms::write_return_edict;
 use crate::dispatch::parms::write_return_float;
 use crate::dispatch::parms::write_return_int;
 use crate::dispatch::parms::write_return_string;
+use crate::moment::Moment;
 
 /// `movetogoal` steps when `self` is turned from `ideal_yaw` by at most this many degrees, or by at
 /// least [`FACING_ABOVE`] (DIFF-7.8).
@@ -85,7 +87,7 @@ impl MockBuiltins {
             Game::Quake => match (self.base.engine.profile, number) {
                 (EngineProfile::VkQuake, 90) => Some(Self::b_tracebox(context)),
                 (EngineProfile::VkQuake, 478) => Some(self.b_strftime(context)),
-                (EngineProfile::VkQuake | EngineProfile::Id, _) => None,
+                (EngineProfile::VkQuake | EngineProfile::Id | EngineProfile::Fteqw, _) => None,
             },
             Game::Hexen2 => match number {
                 33 => Some(h2_tracearea(context)),
@@ -115,7 +117,11 @@ impl MockBuiltins {
     /// (BUILTIN-18.7): a new engine string holding `format` written out.
     fn b_strftime(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let format = self.base.engine.read_parm_string(context, PARM1)?;
-        let value = self.base.engine.strings.make(strftime::strftime(&format));
+        let value = self
+            .base
+            .engine
+            .strings
+            .make(Moment::default().strftime(&format, STRINGTEMP_LENGTH));
         write_return_string(context, value)
     }
 
@@ -314,6 +320,10 @@ impl Builtins for MockBuiltins {
 
     fn rand(&mut self) -> Option<u32> {
         self.base.rand()
+    }
+
+    fn engine_buffer(&mut self, value: i32) -> Option<&mut Vec<u8>> {
+        self.base.engine_buffer(value)
     }
 }
 

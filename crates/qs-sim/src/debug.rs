@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use qc_progs::Progs;
-use qc_vm::{Machine, Observer, RunError};
+use qc_vm::{Machine, Observer, RunError, StackEntry};
 
 use crate::world::Tracer;
 
@@ -259,27 +259,65 @@ pub struct Location {
     pub statement: i32,
 }
 
-/// The location of `statement` of `function` (BRIDGE-3.4, WORLD-9.4).
-#[must_use]
-pub fn locate(progs: &Progs<'_>, lines: &[i32], function: i32, statement: i32) -> Location {
-    let text = |offset: i32| {
-        progs
-            .string(offset)
-            .map_or_default(|bytes| String::from_utf8_lossy(bytes).into_owned())
-    };
-    let record = usize::try_from(function)
-        .ok()
-        .and_then(|index| progs.functions().get(index));
-    let name = record.map_or_default(|f| text(f.s_name));
-    let line = usize::try_from(statement)
-        .ok()
-        .and_then(|s| lines.get(s))
-        .copied();
-    let source = record.zip(line).map(|(f, line)| (text(f.s_file), line));
-    Location {
-        function: name,
-        source,
-        statement,
+impl Location {
+    /// Where a run was in `entry` of its stack, with the first program's `lines` (BRIDGE-3.4,
+    /// WORLD-9.4).
+    #[must_use]
+    pub fn of(entry: &StackEntry, lines: &[i32]) -> Self {
+        let line = usize::try_from(entry.statement).ok();
+        let line = line.and_then(|statement| lines.get(statement));
+        Self {
+            function: entry.name.clone(),
+            source: line.map(|line| (entry.file.clone(), *line)),
+            statement: entry.statement,
+        }
+    }
+}
+
+/// How many statements each function has run, as id's `profile` of a `dfunction_t` counts them
+/// (PHYS-13.7).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Profile {
+    /// For each program, the counts of its functions.
+    programs: Vec<Vec<u64>>,
+}
+
+impl Profile {
+    /// Counts a statement of `function`, whose top byte is its program's number.
+    fn count(&mut self, function: i32) {
+        let [low, middle, high, program] = function.to_le_bytes();
+        let Ok(index) = usize::try_from(i32::from_le_bytes([low, middle, high, 0])) else {
+            return;
+        };
+        let program = usize::from(program);
+        if self.programs.len() <= program {
+            self.programs
+                .resize_with(program.saturating_add(1), Vec::new);
+        }
+        let Some(counts) = self.programs.get_mut(program) else {
+            return;
+        };
+        if counts.len() <= index {
+            counts.resize(index.saturating_add(1), 0);
+        }
+        if let Some(count) = counts.get_mut(index) {
+            *count = count.saturating_add(1);
+        }
+    }
+
+    /// The count of each function that has run, with the function; every count is then 0.
+    pub(crate) fn take(&mut self) -> Vec<(u64, i32)> {
+        let mut all = Vec::new();
+        for (program, counts) in (0_u8..).zip(&mut self.programs) {
+            for (index, count) in (0_i32..).zip(counts) {
+                let count = core::mem::take(count);
+                if count > 0 {
+                    let [low, middle, high, _] = index.to_le_bytes();
+                    all.push((count, i32::from_le_bytes([low, middle, high, program])));
+                }
+            }
+        }
+        all
     }
 }
 
@@ -331,7 +369,7 @@ pub fn resolve(progs: &Progs<'_>, lines: &[i32], file: &str, line: i32) -> Optio
 /// is one.
 pub(crate) struct Watch<'a, 'p> {
     pub(crate) debugger: Option<&'a mut Debugger>,
-    pub(crate) profile: &'a mut Vec<u64>,
+    pub(crate) profile: &'a mut Profile,
     /// The recorder of a firing, when one is traced (FIRE-2).
     pub(crate) tracer: Option<&'a mut Tracer>,
     /// The progs the runs execute, whose statements the recorder reads.
@@ -359,14 +397,7 @@ impl Observer for Watch<'_, '_> {
     fn error(&mut self, _machine: &Machine, _error: &RunError) {}
 
     fn stop_before(&mut self, machine: &Machine, function: i32, statement: i32) -> bool {
-        if let Ok(index) = usize::try_from(function) {
-            if self.profile.len() <= index {
-                self.profile.resize(index.saturating_add(1), 0);
-            }
-            if let Some(count) = self.profile.get_mut(index) {
-                *count = count.saturating_add(1);
-            }
-        }
+        self.profile.count(function);
         if let Some(tracer) = self.tracer.as_mut() {
             tracer.before(machine, function);
         }

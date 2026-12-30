@@ -267,9 +267,14 @@ pub(super) fn scene_entity(
     }
 }
 
-impl Reader<'_> {
+/// Reads another player's move.
+trait ReadsMove {
     /// `MSG_ReadDeltaUsercmd (&nullcmd, &state->command)`: the bits, each angle that differs
     /// as 16 bits, the moves as shorts, the buttons and impulse as bytes, then `msec`.
+    fn delta_usercmd(&mut self) -> MoveCmd;
+}
+
+impl ReadsMove for Reader<'_> {
     fn delta_usercmd(&mut self) -> MoveCmd {
         let bits = self.byte();
         let mut cmd = MoveCmd::default();

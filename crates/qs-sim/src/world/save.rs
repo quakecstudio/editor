@@ -9,6 +9,8 @@
 //! (PHYS-10.5): the header, the light styles, the globals the progs marks to save and every
 //! edict's fields that are not zero.
 
+use std::borrow::Cow;
+
 use crate::offsets::FieldOffset;
 use qc_builtins::hexen2_effects::EffectsFileError;
 use qc_edict::EdictNumber;
@@ -19,7 +21,8 @@ use qc_vm::ServerState;
 use qs_bytes::stdio::format_f;
 
 use super::{SpawnWatch, Spawner, World};
-use crate::clients::{ClientId, NUM_SPAWN_PARMS};
+use crate::clients::ClientId;
+use crate::parms::NUM_SPAWN_PARMS;
 use crate::protocol::EntAlpha;
 use crate::spawn::{FieldDef, ParseRules, Parser, SpawnError, Token, c_atof, parse_value};
 
@@ -191,9 +194,9 @@ impl World {
             .server
             .clients
             .get(ClientId::FIRST)
-            .map_or([Slot::ZERO; NUM_SPAWN_PARMS], |slot| slot.spawn_parms);
+            .map_or_default(|slot| slot.spawn_parms.floats());
         for parm in parms {
-            line(&mut bytes, format_f(f64::from(parm.as_f32())).as_bytes());
+            line(&mut bytes, format_f(f64::from(parm)).as_bytes());
         }
         // `current_skill`: the world plays at skill 1.
         line(&mut bytes, b"1");
@@ -275,7 +278,7 @@ impl World {
             call.link(n).map_err(|e| SaveError::Link(e.to_string()))?;
         }
         if let Some(slot) = self.server.clients.get_mut(ClientId::FIRST) {
-            slot.spawn_parms = save.parms.map(Slot::from_f32);
+            slot.spawn_parms = save.parms.into();
         }
         self.server.loaded = true;
         Ok(())
@@ -467,8 +470,8 @@ impl World {
     /// The system global `name` as a float, 0 for one the progs does not have.
     fn global_f32(&self, name: &str) -> f32 {
         self.defs()
-            .global_by_name(name)
-            .and_then(|var| i32::try_from(var.slot).ok())
+            .global_slot_named(name)
+            .and_then(|slot| i32::try_from(slot).ok())
             .and_then(|slot| self.machine.global(slot).ok())
             .map_or(0.0, Slot::as_f32)
     }
@@ -477,7 +480,7 @@ impl World {
     pub(crate) fn string_value(&self, progs: &Progs<'_>, value: Slot) -> Option<Vec<u8>> {
         let value = value.as_i32();
         if value >= 0 {
-            return progs.string(value).map(<[u8]>::to_vec);
+            return self.machine.string(progs, value).map(Cow::into_owned);
         }
         self.server
             .builtins

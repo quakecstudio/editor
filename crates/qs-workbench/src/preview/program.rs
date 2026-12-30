@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use qc_ide::ModuleBuild;
-use qc_progs::Game;
+use qc_progs::{Game, OpcodeSet};
 use qc_project::Loader;
 use qs_engine::Flavour;
 use qs_sim::debug::resolve;
@@ -52,6 +52,8 @@ pub(crate) struct BuiltProgram {
     pub(crate) base: Option<String>,
     pub(crate) flavour: Flavour,
     pub(crate) game: Game,
+    /// The opcodes the program is run with, its module's engine's.
+    pub(crate) opcodes: OpcodeSet,
 }
 
 impl<L: Loader> Workbench<L> {
@@ -118,6 +120,7 @@ impl<L: Loader> Workbench<L> {
         let played = built.name.clone();
         let flavour = self.flavour_where(|module| module.name == played);
         let game = self.module_game(&played);
+        let opcodes = self.module_opcodes(&played);
         // L-173: the game folder is the project's mod, whatever folder the module builds to.
         let mod_name = self
             .host
@@ -132,6 +135,7 @@ impl<L: Loader> Workbench<L> {
             base: self.host.project_base().map(str::to_owned),
             flavour,
             game,
+            opcodes,
         })
     }
 

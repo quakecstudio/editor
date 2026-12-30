@@ -24,6 +24,7 @@
 
 use std::collections::BTreeMap;
 
+use qc_builtins::engine_state::EngineProfile;
 use qc_progs::{Game, Progs};
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::float_to_int;
@@ -240,7 +241,7 @@ const QUAKEWORLD_COMMANDS: [&str; 22] = [
 
 /// Every command's name `game`'s console runs, the server's and the client's (CON-6.1), in
 /// `strcmp` order, as QuakeSpasm's `Cmd_AddCommand` keeps its list, each once.
-fn command_names(game: Game) -> Vec<String> {
+pub(crate) fn command_names(game: Game) -> Vec<String> {
     let own: &[&str] = match game {
         Game::Quake => &[],
         // H2-16.6: Hexen II's own level command.
@@ -745,6 +746,13 @@ impl World {
                 .get(n)
                 .map_or_default(|w| String::from_utf8_lossy(w).into_owned())
         };
+        let is_done = match self.console_kind {
+            ConsoleKind::Host => self.does_console_command(progs, &words, line),
+            ConsoleKind::Client | ConsoleKind::Bot => false,
+        };
+        if is_done {
+            return Flow::Next;
+        }
         // QW-15.7: QuakeWorld's operator commands come before Quake's of the same name, on the
         // host's console only: a client has none of the server's, and forwards `serverinfo`,
         // `Cmd_AddCommand ("serverinfo", NULL);`.
@@ -892,6 +900,13 @@ impl World {
                     spot: None,
                 });
             }
+            // FTEBI-33.8: FTEQW's takes a start spot in every game.
+            "changelevel" if words.argv.len() == 3 && self.takes_start_spot() => {
+                return Flow::Host(HostCommand::Changelevel {
+                    map: arg(1),
+                    spot: Some(arg(2)),
+                });
+            }
             "changelevel" => {
                 self.print("changelevel <levelname> : continue game on a new level\n");
             }
@@ -920,7 +935,7 @@ impl World {
             "sizeup" => self.size_view(progs, VIEWSIZE_STEP),
             "sizedown" => self.size_view(progs, -VIEWSIZE_STEP),
             forwarded if FORWARDED.contains(&forwarded) => self.forward(&words, Forward::Named),
-            _ => self.alias_or_setting(progs, &words, &first),
+            _ => self.alias_or_setting(progs, &words, line, &first),
         }
         Flow::Next
     }
@@ -970,7 +985,7 @@ impl World {
             let mut list = self
                 .own_console()
                 .map_or_default(|console| console.aliases.clone());
-            for (name, value) in &self.aliases {
+            for (name, value) in &self.server.aliases {
                 if list.iter().all(|(own, _)| own != name) {
                     list.push((name.clone(), value.clone()));
                 }
@@ -994,7 +1009,7 @@ impl World {
         // A new alias goes first in the list, as id's `cmd_alias` puts it.
         let aliases = match self.own_console() {
             Some(console) => &mut console.aliases,
-            None => &mut self.aliases,
+            None => &mut self.server.aliases,
         };
         match aliases.iter_mut().find(|(n, _)| *n == name) {
             Some(entry) => entry.1 = value,
@@ -1042,7 +1057,7 @@ impl World {
 
     /// An alias (`Cbuf_InsertText` of its text), else a setting (`Cvar_Command`), else
     /// "Unknown command" (PHYS-13.3).
-    fn alias_or_setting(&mut self, progs: &Progs<'_>, words: &Words, first: &[u8]) {
+    fn alias_or_setting(&mut self, progs: &Progs<'_>, words: &Words, line: &[u8], first: &[u8]) {
         let name = String::from_utf8_lossy(first).into_owned();
         let find = |aliases: &[(String, String)]| {
             aliases
@@ -1053,13 +1068,17 @@ impl World {
         let own = self.own_console();
         let own_alias = own.as_ref().and_then(|console| find(&console.aliases));
         let own_text = own.and_then(|console| console.settings.get(&name).cloned());
-        if let Some(value) = own_alias.or_else(|| find(&self.aliases)) {
+        if let Some(value) = own_alias.or_else(|| find(&self.server.aliases)) {
             self.insert_text(value.as_bytes());
             return;
         }
         let cvars = &self.server.builtins.engine().cvars;
         let Some(text) = own_text.or_else(|| cvars.text(&name).map(str::to_owned)) else {
-            if self.warns() {
+            let is_done = match self.console_kind {
+                ConsoleKind::Host => self.program_does(progs, line),
+                ConsoleKind::Client | ConsoleKind::Bot => false,
+            };
+            if !is_done && self.warns() {
                 self.print(format!("Unknown command \"{name}\"\n"));
             }
             return;
@@ -1281,6 +1300,14 @@ impl World {
         }
     }
 
+    /// Whether `changelevel` of a Quake game takes the name of a start spot after the map's.
+    fn takes_start_spot(&self) -> bool {
+        match self.server.builtins.engine().profile {
+            EngineProfile::Fteqw => true,
+            EngineProfile::Id | EngineProfile::VkQuake => false,
+        }
+    }
+
     /// `MaxPlayers_f` (NET-7.1): with no argument the slots; with one, "maxplayers can not be
     /// changed while a server is running.", as a world is one; the host chooses the slots
     /// before the map loads ([`crate::LoadOptions::maxplayers`]).
@@ -1358,9 +1385,8 @@ impl World {
             return;
         }
         self.print(format!("\nEDICT {n}:\n"));
-        let defs: Vec<_> = progs.field_defs().iter().skip(1).collect();
-        for def in defs {
-            let Some(name) = progs.string(def.s_name).map(<[u8]>::to_vec) else {
+        for def in self.machine().field_defs(progs).into_iter().skip(1) {
+            let Some(name) = self.def_name(progs, def) else {
                 continue;
             };
             // "skip _x, _y, _z vars": any name whose second last byte is `_`.
@@ -1391,25 +1417,20 @@ impl World {
     /// `PR_ValueString` (PHYS-13.7).
     fn value_string(&self, progs: &Progs<'_>, def_type: DefType, slots: &[Slot]) -> Vec<u8> {
         let first = slots.first().copied().unwrap_or(Slot::ZERO);
-        let name_of = |offset: i32| progs.string(offset).map_or_default(<[u8]>::to_vec);
         match def_type {
             DefType::Known(Etype::String) => self.string_value(progs, first).unwrap_or_default(),
             DefType::Known(Etype::Entity) => format!("entity {}", self.entity(first)).into_bytes(),
             DefType::Known(Etype::Function) => {
-                let mut text = usize::try_from(first.as_i32())
-                    .ok()
-                    .and_then(|i| progs.functions().get(i))
-                    .map_or_default(|f| name_of(f.s_name));
+                let mut text = self.function_name(progs, first).unwrap_or_default();
                 text.extend_from_slice(b"()");
                 text
             }
             DefType::Known(Etype::Field) => {
                 let mut text = b".".to_vec();
+                let def = self.field_at(progs, first);
                 text.extend(
-                    u32::try_from(first.as_i32())
-                        .ok()
-                        .and_then(|ofs| progs.ed_field_at_ofs(ofs))
-                        .map_or_default(|d| name_of(d.s_name)),
+                    def.and_then(|def| self.def_name(progs, def))
+                        .unwrap_or_default(),
                 );
                 text
             }
@@ -1458,25 +1479,14 @@ impl World {
     /// `PR_Profile_f` (PHYS-13.7): the ten functions that ran the most statements since the
     /// last, most first, each `%7i` and its name; every count is then 0.
     fn profile(&mut self, progs: &Progs<'_>) {
-        let mut counts: Vec<(u64, usize)> = self
-            .server
-            .profile
-            .iter()
-            .enumerate()
-            .filter(|&(_, &count)| count > 0)
-            .map(|(index, &count)| (count, index))
-            .collect();
+        let mut counts = self.server.profile.take();
         // id picks the greatest each time, the first of equals by index.
         counts.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        for &(count, index) in counts.iter().take(PROFILE_LINES) {
-            let name = progs
-                .functions()
-                .get(index)
-                .and_then(|f| progs.string(f.s_name))
-                .map_or_default(|n| String::from_utf8_lossy(n).into_owned());
+        for &(count, function) in counts.iter().take(PROFILE_LINES) {
+            let name = self.machine().function_name(progs, function);
+            let name = name.map_or_default(|name| String::from_utf8_lossy(&name).into_owned());
             self.print(format!("{count:7} {name}\n"));
         }
-        self.server.profile.iter_mut().for_each(|c| *c = 0);
     }
 
     /// `COM_Path_f` (PHYS-13.7): the search path the host gave, most important first.

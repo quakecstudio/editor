@@ -92,19 +92,19 @@ impl Call {
         let bytes = program(number, crc);
         let progs = Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
         let mut machine = Machine::new(&progs, 1).unwrap();
-        let defs = machine.edicts().layout().system_defs();
+        let defs = SystemDefs::of(machine.edicts().layout().definitions());
+        let slot = |global| i32::try_from(defs.global_slot(global).unwrap()).unwrap();
         let set = |machine: &mut Machine, slot: i32, v: [f32; 3]| {
             for (i, c) in (0..).zip(v) {
                 machine.set_global(slot + i, Slot::from_f32(c)).unwrap();
             }
         };
         for (global, v) in [
-            (SysGlobal::VForward, self.axes.forward),
-            (SysGlobal::VRight, self.axes.right),
-            (SysGlobal::VUp, self.axes.up),
+            (slot(SysGlobal::VForward), self.axes.forward),
+            (slot(SysGlobal::VRight), self.axes.right),
+            (slot(SysGlobal::VUp), self.axes.up),
         ] {
-            let slot = i32::try_from(defs.global_slot(global).unwrap()).unwrap();
-            set(&mut machine, slot, v);
+            set(&mut machine, global, v);
         }
         let parm0 = i32::from(PROGS_OFS_PARM0);
         if crc == H2_PROGS_V111_CRC {

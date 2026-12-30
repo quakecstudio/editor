@@ -15,8 +15,9 @@ use crate::fixtures::{MapSpec, bsp, node, plane};
 
 use super::{
     Body, BoxHull, CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision, CollisionError,
-    FL_ITEM, FL_MONSTER, Host, LeafTree, MoveKind, Mover, Solid, Trace, box_on_plane_side,
-    hull_for_entity, link_edict, recursive_hull_check, sv_move, test_entity_position,
+    FL_ITEM, FL_MONSTER, Host, LeafRoom, LeafTree, MoveKind, Mover, Solid, Trace,
+    box_on_plane_side, hull_for_entity, link_edict, recursive_hull_check, sv_move,
+    test_entity_position,
 };
 
 fn body() -> Body {
@@ -1731,3 +1732,54 @@ fn a_rebuilt_map_keeps_the_model_list_and_other_bsps() {
 }
 
 mod hexen2;
+
+// spec FTEBI-20.6: an entity in more than 32 leaves is seen from everywhere, where id counts 16
+#[test]
+fn an_entity_in_many_leaves_is_seen() {
+    // Slabs of 10 units along x: leaf 1 is before 0, and each node's front goes on to the next.
+    let count = 40_i32;
+    let spec = MapSpec {
+        planes: (0..count)
+            .map(|n| {
+                plane(
+                    [1.0, 0.0, 0.0],
+                    f32::from(i16::try_from(n).unwrap()) * 10.0,
+                    0,
+                )
+            })
+            .collect(),
+        nodes: (0..count)
+            .map(|n| {
+                let front = if n + 1 < count { n + 1 } else { -count - 2 };
+                node(usize::try_from(n).unwrap(), [front, -n - 2])
+            })
+            .collect(),
+        leafs: core::iter::once(CONTENTS_SOLID)
+            .chain((0..=count).map(|_| CONTENTS_EMPTY))
+            .collect(),
+        ..MapSpec::default()
+    };
+    let across = |slabs: f32| {
+        Bounds::new(
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(slabs * 10.0 - 1.0, 1.0, 1.0),
+        )
+    };
+    // The PVS of a leaf that sees only the first slab, which is found last, and of one that sees nothing.
+    let first = [2_u8, 0, 0, 0, 0, 0];
+    let nothing = [0_u8; 6];
+    let seen = |room, slabs, pvs: &[u8]| {
+        let mut collision = Collision::new(&bsp(&spec));
+        if room == LeafRoom::Everywhere {
+            collision = collision.under_fteqw();
+        }
+        let leafs = collision.leafs.touched(across(slabs));
+        collision.set_leafs(1, leafs);
+        collision.in_pvs(1, pvs)
+    };
+    assert!(!seen(LeafRoom::Everywhere, 32.0, &nothing));
+    assert!(seen(LeafRoom::Everywhere, 33.0, &nothing));
+    assert!(!seen(LeafRoom::First, 33.0, &nothing));
+    assert!(seen(LeafRoom::First, 16.0, &first));
+    assert!(!seen(LeafRoom::First, 17.0, &first));
+}

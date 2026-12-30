@@ -104,10 +104,16 @@ qboolean qs_trace_open(const char *path) {
     return trace_file != NULL;
 }
 
+// FTE keeps an entity's fields apart from the entity, so its oracle finds them itself
+// (oracles/fte/oracle.h).
+#ifdef QS_FIELD_ROW
+#define field_row QS_FIELD_ROW
+#else
 static int *field_row(int edict) {
     byte *base = (byte *)sv.edicts + (size_t)edict * (size_t)pr_edict_size;
     return (int *)&((edict_t *)base)->v;
 }
+#endif
 
 // TRACE-2, TRACE-5.4. Also takes the snapshot the first change set compares against
 // (TRACE-3.1): the globals as loaded and every field slot of every edict.

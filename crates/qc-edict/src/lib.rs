@@ -20,9 +20,15 @@
 //! writes each system global and field (EDICT-4, EDICT-5, EDICT-8 to EDICT-13) are the
 //! preview host's simulation, built on this store.
 //!
+//! For a program FTE's virtual machine runs it also says where that machine keeps the program's
+//! memory ([`FteMemory`], `docs/spec/fte-vm.md`, FTEVM-2).
+//!
 //! Nothing here panics: every index, conversion and arithmetic is checked, and id's behaviour
 //! on an out-of-range value is written out as the spec fixes it.
 
+mod fields;
+mod fitted;
+mod fte_memory;
 mod layout;
 mod new_string;
 mod number;
@@ -32,11 +38,14 @@ pub mod system;
 #[cfg(test)]
 mod tests;
 
+pub use fields::Fields;
+pub use fitted::{FitError, FittedProgram};
+pub use fte_memory::{FTE_ADDED, FTE_HEAP, FTE_LOCALSTACK_SIZE, FteMemory, FtePlace};
 pub use layout::{EdictLayout, LayoutError};
 pub use new_string::ed_new_string;
 pub use number::{EdictNumber, SoundEntity};
 pub use store::{
-    Allocation, Clearings, EdictCapacity, EdictError, EdictEvent, EdictStore, Tracking,
+    Allocation, Clearings, EdictCapacity, EdictError, EdictEvent, EdictStore, Protection, Tracking,
 };
 
 /// Bytes of engine state at the start of every edict, before its field slots.

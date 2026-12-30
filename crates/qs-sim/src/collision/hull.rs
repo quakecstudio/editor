@@ -13,7 +13,7 @@
 
 use qc_vm::convert::float_to_int;
 pub use qs_bsp::Plane;
-use qs_bsp::{BSP_HEADNODE_SLOTS, BSP_HULL1_MAXS, BSP_HULL1_MINS, Bsp, BspFormat};
+use qs_bsp::{BSP_HEADNODE_SLOTS, BSP_HULL1_MAXS, BSP_HULL1_MINS, Bsp, BspFormat, BspVersion};
 use qs_units::{Bounds, Vec3};
 
 use super::area::{FL_MONSTER, MoveKind};
@@ -71,6 +71,8 @@ pub struct HullSet {
     /// The game the BSP was read for, which says the hulls it has and how a point is placed
     /// against a plane.
     format: BspFormat,
+    /// Which file it was read from. FTEQW takes the sizes of a Half-Life map's hulls from it.
+    version: BspVersion,
     planes: Vec<Plane>,
     /// Hull 0: the drawing nodes as clipnodes.
     nodes: Vec<ClipNode>,
@@ -111,6 +113,7 @@ impl HullSet {
             .collect();
         Self {
             format: bsp.format,
+            version: bsp.version,
             planes,
             nodes,
             clipnodes,
@@ -121,6 +124,11 @@ impl HullSet {
     #[must_use]
     pub const fn format(&self) -> BspFormat {
         self.format
+    }
+
+    /// The kind of file that the hulls were read from.
+    pub(crate) const fn version(&self) -> BspVersion {
+        self.version
     }
 
     /// `SV_PointContents` in a world of these hulls: the contents of `p` walking hull 0 from

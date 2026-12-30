@@ -1,0 +1,534 @@
+== models/quake.mdl
+  the box 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+Mod_InsertEvent: invalid frame index
+  east 1.0000 past
+  west 1.0000 past
+  north 1.0000 past
+  south 1.0000 past
+  above 0.7664 past
+  below 1.0000 past
+  aslant 1.0000 past
+  in the box 1.0000 past
+  a small box 1.0000 past
+  a player down 0.7331 past
+  a player along 1.0000 past
+== models/quake2.md2
+  the box 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  east 1.0000 past
+  west 1.0000 past
+  north 1.0000 past
+  south 1.0000 past
+  above 0.7664 past
+  below 1.0000 past
+  aslant 1.0000 past
+  in the box 1.0000 past
+  a small box 1.0000 past
+  a player down 0.7331 past
+  a player along 1.0000 past
+== models/kingpin.mdl
+  the box 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  east 1.0000 past
+  west 1.0000 past
+  north 1.0000 past
+  south 1.0000 past
+  above 0.7664 past
+  below 1.0000 past
+  aslant 0.5421 \'-1.739166 -1.439896 2.233185\' \'0.577350 0.577350 0.577350\' -0.577 33554432 32 0 0
+  - surface 1 bone 0 triangle 2 brush 0 side 0 <kingpin.mdl> <kingpin.mdl>
+  in the box 1.0000 past
+  a small box 0.4970 \'0.355316 1.599426 3.099411\' \'0.577350 0.577350 0.577350\' 2.887 33554432 32 0 0
+  - surface 2 bone 0 triangle 1 brush 0 side 0 <kingpin.mdl> <kingpin.mdl>
+  a player down 0.7331 past
+  a player along 1.0000 past
+== models/quake3.md3
+  the box 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  east 1.0000 past
+  west 0.4997 \'-0.031250 1.599945 3.099945\' \'-1.000000 0.000000 0.000000\' 0.000 33554432 32 0 0
+  - surface 1 bone 0 triangle 3 brush 0 side 0 <h_head_1> <h_head_1>
+  north 0.4997 \'1.599945 0.031250 3.099945\' \'0.000000 1.000000 0.000000\' 0.000 33554432 32 0 0
+  - surface 1 bone 0 triangle 2 brush 0 side 0 <h_head_1> <h_head_1>
+  south 0.5399 \'1.608002 4.791138 3.107986\' \'-0.666667 -0.666667 -0.333333\' -5.333 33554432 32 0 0
+  - surface 1 bone 0 triangle 4 brush 0 side 0 <h_head_1> <h_head_1>
+  above 0.7664 past
+  below 0.4997 \'1.599945 1.299957 -0.031250\' \'0.000000 0.000000 -1.000000\' 0.000 starts solid 33554432 32 0 0
+  - surface 1 bone 0 triangle 1 brush 0 side 0 <h_head_1> <h_head_1>
+  aslant 0.5167 \'0.213898 0.031250 3.298492\' \'0.000000 1.000000 0.000000\' 0.000 33554432 32 0 0
+  - surface 1 bone 0 triangle 2 brush 0 side 0 <h_head_1> <h_head_1>
+  in the box 1.0000 past
+  a small box 1.0000 past
+  a player down 0.7331 past
+  a player along 1.0000 past
+== models/bones.iqm
+  the box 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  east 1.0000 past
+  west 0.4997 \'-0.031250 1.599945 3.099945\' \'-1.000000 -0.000000 0.000000\' 0.000 33554432 32 0 0
+  - surface 9 bone 1 triangle 3 brush 0 side 0 <mesh> <mesh>
+  north 0.4997 \'1.599945 0.031250 3.099945\' \'0.000000 1.000000 -0.000000\' 0.000 33554432 32 0 0
+  - surface 9 bone 1 triangle 2 brush 0 side 0 <mesh> <mesh>
+  south 0.5399 \'1.608002 4.791138 3.107986\' \'-0.666667 -0.666667 -0.333333\' -5.333 33554432 32 0 0
+  - surface 9 bone 2 triangle 4 brush 0 side 0 <mesh> <mesh>
+  above 0.7664 past
+  below 0.4997 \'1.599945 1.299957 -0.031250\' \'-0.000000 -0.000000 -1.000000\' 0.000 starts solid 33554432 32 0 0
+  - surface 9 bone 1 triangle 1 brush 0 side 0 <mesh> <mesh>
+  aslant 0.5167 \'0.213898 0.031250 3.298492\' \'0.000000 1.000000 -0.000000\' 0.000 33554432 32 0 0
+  - surface 9 bone 1 triangle 2 brush 0 side 0 <mesh> <mesh>
+  in the box 1.0000 past
+  a small box 1.0000 past
+  a player down 0.7331 past
+  a player along 1.0000 past
+== models/bones.zym
+  the box 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone any triangle 0 brush 0 side 0 <> <>
+  east 0.4591 \'4.909149 1.591827 3.091812\' \'0.666667 0.666667 0.333333\' 5.333 33554432 32 0 0
+  - surface 1 bone any triangle 4 brush 0 side 0 <zym.tga> <zym.tga>
+  west 1.0000 past
+  north 0.4591 \'1.591827 4.909149 3.091812\' \'0.666667 0.666667 0.333333\' 5.333 33554432 32 0 0
+  - surface 1 bone any triangle 4 brush 0 side 0 <zym.tga> <zym.tga>
+  south 0.4997 \'1.599945 -0.031250 3.099945\' \'-0.000000 -1.000000 0.000000\' -0.000 33554432 32 0 0
+  - surface 1 bone any triangle 2 brush 0 side 0 <zym.tga> <zym.tga>
+  above 0.4136 \'1.582733 1.282745 10.362808\' \'0.666667 0.666667 0.333333\' 5.333 33554432 32 0 0
+  - surface 1 bone any triangle 4 brush 0 side 0 <zym.tga> <zym.tga>
+  below 1.0000 past
+  aslant 0.4773 \'3.250702 2.318726 4.954926\' \'0.666667 0.666667 0.333333\' 5.333 33554432 32 0 0
+  - surface 1 bone any triangle 4 brush 0 side 0 <zym.tga> <zym.tga>
+  in the box 1.0000 past
+  a small box 0.4914 \'1.031250 1.598297 3.098282\' \'1.000000 0.000000 0.000000\' 1.000 33554432 32 0 0
+  - surface 1 bone any triangle 3 brush 0 side 0 <zym.tga> <zym.tga>
+  a player down 0.4664 \'3.233215 2.233215 24.031250\' \'0.000000 0.000000 1.000000\' 24.000 33554432 32 0 0
+  - surface 1 bone any triangle 1 brush 0 side 0 <zym.tga> <zym.tga>
+  a player along 0.3998 \'16.031250 2.199890 10.799606\' \'1.000000 0.000000 0.000000\' 16.000 33554432 32 0 0
+  - surface 1 bone any triangle 3 brush 0 side 0 <zym.tga> <zym.tga>
+== models/solid.obj
+  the box 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  east 0.4654 \'4.157257 1.593079 3.093063\' \'0.666667 0.333333 0.666667\' 5.333 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  west 0.4664 \'-4.031250 1.593292 3.093277\' \'-1.000000 -0.000000 -0.000000\' 4.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  north 0.4438 \'1.588776 6.738678 3.088760\' \'0.666667 0.333333 0.666667\' 5.333 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  south 0.4664 \'1.593292 -4.031250 3.093277\' \'-0.000000 -1.000000 -0.000000\' 4.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  above 0.4516 \'1.590332 1.290314 5.811401\' \'0.666667 0.333333 0.666667\' 5.333 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  below 0.4975 \'1.599518 1.299500 -0.296143\' \'-0.666667 -0.333333 -0.666667\' -1.333 starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  aslant 0.4862 \'2.564941 1.802155 4.580872\' \'0.666667 0.333333 0.666667\' 5.333 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  in the box 1.0000 past
+  a small box 0.4247 \'9.031250 1.584961 3.084946\' \'1.000000 0.000000 0.000000\' 8.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  a player down 0.3997 \'3.199860 2.199860 32.031250\' \'0.000000 0.000000 1.000000\' 8.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  a player along 0.3498 \'24.031250 2.174896 10.699615\' \'1.000000 0.000000 0.000000\' 8.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+== models/life.mdl
+  the box 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  east 0.4464 \'6.428650 1.589294 3.089279\' \'0.817389 -0.551203 -0.167485\' 2.000 33554432 32 0 0
+  - surface 2 bone 2 triangle 0 brush 2 side 5 <> <>
+  west 0.4884 \'-1.390320 1.597687 3.097687\' \'-0.545452 0.832411 0.097843\' 2.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 2 <> <>
+  north 0.4920 \'1.598419 0.954041 3.098404\' \'0.808884 0.553387 -0.198669\' 2.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 1 <> <>
+  south 0.4896 \'1.597931 -1.249557 3.097916\' \'0.545452 -0.832411 -0.097843\' 2.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 5 <> <>
+  above 0.4529 \'1.590576 1.290588 5.654205\' \'0.219520 0.029221 0.975170\' 2.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 3 <> <>
+  below 0.5343 \'1.606873 1.306854 4.115601\' \'0.808884 0.553387 -0.198669\' 2.000 starts solid 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 1 <> <>
+  aslant 0.4973 \'1.708801 1.157257 4.113892\' \'0.808884 0.553387 -0.198669\' 2.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 1 <> <>
+  in the box 1.0000 past
+  a small box 0.4261 \'8.871887 1.585205 3.085205\' \'0.817389 -0.551203 -0.167485\' 4.000 33554432 32 0 0
+  - surface 2 bone 2 triangle 0 brush 2 side 5 <> <>
+  a player down 0.4177 \'3.208862 2.208862 29.873474\' \'0.219520 0.029221 0.975170\' 26.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 3 <> <>
+  a player along 0.3139 \'29.778625 2.156952 10.627762\' \'0.975539 -0.033398 0.217275\' 26.000 33554432 32 0 0
+  - surface 3 bone 3 triangle 0 brush 3 side 3 <> <>
+== turned
+models/quake.mdl turned
+  east 1.0000 past
+  west 1.0000 past
+  north 1.0000 past
+  south 1.0000 past
+  above 0.7664 past
+  below 0.4796 \'1.595947 1.295929 -2.444130\' \'0.207207 0.400549 -0.892539\' 3.000 starts solid 33554432 32 0 0
+  - surface 1 bone 0 triangle 1 brush 0 side 0 <quake.mdl> <quake.mdl>
+  aslant 1.0000 past
+  in the box 1.0000 past
+models/quake2.md2 turned
+  east 1.0000 past
+  west 1.0000 past
+  north 1.0000 past
+  south 1.0000 past
+  above 0.7664 past
+  below 1.0000 past
+  aslant 1.0000 past
+  in the box 1.0000 past
+models/kingpin.mdl turned
+  east 1.0000 past
+  west 1.0000 past
+  north 1.0000 past
+  south 1.0000 past
+  above 0.7664 past
+  below 1.0000 past
+  aslant 1.0000 past
+  in the box 1.0000 past
+models/quake3.md3 turned
+  east 1.0000 past
+  west 0.4728 \'-3.266724 1.594574 3.094559\' \'-0.694272 -0.582563 -0.422618\' 0.000 33554432 32 0 0
+  - surface 1 bone 0 triangle 3 brush 0 side 0 <h_head_1> <h_head_1>
+  north 0.4924 \'1.598480 0.912506 3.098480\' \'-0.689240 0.707234 0.157379\' 0.000 33554432 32 0 0
+  - surface 1 bone 0 triangle 2 brush 0 side 0 <h_head_1> <h_head_1>
+  south 0.5376 \'1.607544 4.517944 3.107529\' \'0.065714 -0.726349 -0.684178\' -5.333 33554432 32 0 0
+  - surface 1 bone 0 triangle 4 brush 0 side 0 <h_head_1> <h_head_1>
+  above 0.4886 \'1.597717 1.297729 1.364044\' \'-0.689240 0.707234 0.157379\' 0.000 33554432 32 0 0
+  - surface 1 bone 0 triangle 2 brush 0 side 0 <h_head_1> <h_head_1>
+  below 0.5543 \'1.610870 1.310852 6.512634\' \'0.065714 -0.726349 -0.684178\' -5.333 starts solid 33554432 32 0 0
+  - surface 1 bone 0 triangle 4 brush 0 side 0 <h_head_1> <h_head_1>
+  aslant 1.0000 past
+  in the box 1.0000 past
+models/bones.iqm turned
+  east 1.0000 past
+  west 0.4728 \'-3.266724 1.594574 3.094559\' \'-0.694272 -0.582563 -0.422618\' 0.000 33554432 32 0 0
+  - surface 9 bone 1 triangle 3 brush 0 side 0 <mesh> <mesh>
+  north 0.4924 \'1.598480 0.912506 3.098480\' \'-0.689240 0.707234 0.157379\' 0.000 33554432 32 0 0
+  - surface 9 bone 1 triangle 2 brush 0 side 0 <mesh> <mesh>
+  south 0.5376 \'1.607544 4.517944 3.107529\' \'0.065714 -0.726349 -0.684178\' -5.333 33554432 32 0 0
+  - surface 9 bone 2 triangle 4 brush 0 side 0 <mesh> <mesh>
+  above 0.4886 \'1.597717 1.297729 1.364044\' \'-0.689240 0.707234 0.157379\' 0.000 33554432 32 0 0
+  - surface 9 bone 1 triangle 2 brush 0 side 0 <mesh> <mesh>
+  below 0.5543 \'1.610870 1.310852 6.512634\' \'0.065714 -0.726349 -0.684178\' -5.333 starts solid 33554432 32 0 0
+  - surface 9 bone 2 triangle 4 brush 0 side 0 <mesh> <mesh>
+  aslant 1.0000 past
+  in the box 1.0000 past
+models/bones.zym turned
+  east 0.4801 \'2.389954 1.596008 3.096008\' \'0.689240 -0.707235 -0.157379\' -0.000 33554432 32 0 0
+  - surface 1 bone any triangle 2 brush 0 side 0 <zym.tga> <zym.tga>
+  west 1.0000 past
+  north 0.4615 \'1.592316 4.616974 3.092300\' \'-0.065714 0.726349 0.684178\' 5.333 33554432 32 0 0
+  - surface 1 bone any triangle 4 brush 0 side 0 <zym.tga> <zym.tga>
+  south 0.5069 \'1.601379 0.826324 3.101379\' \'0.689240 -0.707235 -0.157379\' -0.000 33554432 32 0 0
+  - surface 1 bone any triangle 2 brush 0 side 0 <zym.tga> <zym.tga>
+  above 0.4448 \'1.588959 1.288971 6.625122\' \'-0.065714 0.726349 0.684178\' 5.333 33554432 32 0 0
+  - surface 1 bone any triangle 4 brush 0 side 0 <zym.tga> <zym.tga>
+  below 0.5081 \'1.601624 1.301605 0.966476\' \'0.689240 -0.707235 -0.157379\' -0.000 starts solid 33554432 32 0 0
+  - surface 1 bone any triangle 2 brush 0 side 0 <zym.tga> <zym.tga>
+  aslant 0.4696 \'3.840393 2.762909 5.276581\' \'-0.065714 0.726349 0.684178\' 5.333 33554432 32 0 0
+  - surface 1 bone any triangle 4 brush 0 side 0 <zym.tga> <zym.tga>
+  in the box 1.0000 past
+models/solid.obj turned
+  east 0.4368 \'7.586090 1.587372 3.087357\' \'0.344407 0.128704 0.929957\' 5.657 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  west 0.4249 \'-9.014282 1.584991 3.084976\' \'-0.694272 -0.582563 -0.422618\' 4.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  north 0.4479 \'1.589600 6.251801 3.089584\' \'0.362935 0.856782 -0.366337\' 4.770 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  south 0.4650 \'1.593018 -4.195923 3.093002\' \'-0.694272 -0.582563 -0.422618\' 0.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  above 0.4545 \'1.590912 1.290894 5.465271\' \'-0.207207 -0.400549 0.892539\' 4.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  below 0.5061 \'1.601227 1.301239 0.737564\' \'-0.094963 -0.357088 -0.929231\' -1.333 starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  aslant 0.4829 \'2.818481 1.993134 4.719177\' \'0.094963 0.357088 0.929231\' 5.333 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  in the box 1.0000 past
+== posed
+models/quake.mdl frame 1 at 0.100000001
+  east 1.0000 past
+  west 1.0000 past
+  north 1.0000 past
+  south 1.0000 past
+  above 0.7664 past
+  below 1.0000 past
+  aslant 1.0000 past
+  in the box 1.0000 past
+models/quake.mdl frame 9 at 0.34999999
+  east 1.0000 past
+  west 1.0000 past
+  north 1.0000 past
+  south 1.0000 past
+  above 0.7664 past
+  below 1.0000 past
+  aslant 1.0000 past
+  in the box 1.0000 past
+models/quake3.md3 frame 1 at 0
+  east 1.0000 past
+  west 0.5164 \'1.968750 1.603302 3.103287\' \'-1.000000 0.000000 0.000000\' -2.000 33554432 32 0 0
+  - surface 1 bone 0 triangle 3 brush 0 side 0 <h_head_1> <h_head_1>
+  north 1.0000 past
+  south 1.0000 past
+  above 0.7664 past
+  below 1.0000 past
+  aslant 1.0000 past
+  in the box 1.0000 past
+models/bones.iqm frame 0 at 0.15000001
+  east 1.0000 past
+  west 0.5156 \'1.875214 1.603119 3.103119\' \'-0.801394 -0.481040 0.355484\' -1.202 33554432 32 0 0
+  - surface 9 bone 1 triangle 3 brush 0 side 0 <mesh> <mesh>
+  north 1.0000 past
+  south 0.5171 \'1.603424 2.056122 3.103424\' \'-0.801394 -0.481040 0.355484\' -1.202 33554432 32 0 0
+  - surface 9 bone 1 triangle 3 brush 0 side 0 <mesh> <mesh>
+  above 0.4828 \'1.596558 1.296570 2.060135\' \'-0.801394 -0.481040 0.355484\' -1.202 33554432 32 0 0
+  - surface 9 bone 1 triangle 3 brush 0 side 0 <mesh> <mesh>
+  below 0.4986 \'1.599731 1.299744 -0.163826\' \'-0.160285 -0.087583 -0.983178\' -0.240 starts solid 33554432 32 0 0
+  - surface 9 bone 1 triangle 1 brush 0 side 0 <mesh> <mesh>
+  aslant 1.0000 past
+  in the box 1.0000 past
+models/bones.iqm frame 1 at 0.25
+  east 1.0000 past
+  west 1.0000 past
+  north 1.0000 past
+  south 0.5258 \'1.605164 3.100342 3.105164\' \'-0.417664 -0.725573 0.546900\' -1.253 33554432 32 0 0
+  - surface 9 bone 1 triangle 3 brush 0 side 0 <mesh> <mesh>
+  above 0.4941 \'1.598816 1.298828 0.710220\' \'-0.417664 -0.725573 0.546900\' -1.253 33554432 32 0 0
+  - surface 9 bone 1 triangle 3 brush 0 side 0 <mesh> <mesh>
+  below 0.5001 \'1.600006 1.300018 0.007019\' \'-0.183769 -0.168628 -0.968397\' -0.551 starts solid 33554432 32 0 0
+  - surface 9 bone 1 triangle 1 brush 0 side 0 <mesh> <mesh>
+  aslant 1.0000 past
+  in the box 1.0000 past
+models/life.mdl frame 1 at 0.2
+  east 0.4393 \'7.279388 1.587860 3.087860\' \'0.611169 -0.668784 -0.423321\' 2.000 33554432 32 0 0
+  - surface 2 bone 2 triangle 0 brush 2 side 5 <> <>
+  west 0.4813 \'-2.242310 1.596283 3.096268\' \'-0.347283 0.254018 -0.902701\' 2.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 6 <> <>
+  north 0.4921 \'1.598419 0.949402 3.098419\' \'0.860089 0.469869 -0.198669\' 2.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 1 <> <>
+  south 0.4896 \'1.597931 -1.252182 3.097916\' \'0.373686 -0.845398 -0.381656\' 2.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 5 <> <>
+  above 0.4503 \'1.590057 1.290070 5.966873\' \'0.347283 -0.254018 0.902701\' 2.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 3 <> <>
+  below 0.5332 \'1.606628 1.306641 3.978851\' \'0.860089 0.469869 -0.198669\' 2.000 starts solid 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 1 <> <>
+  aslant 0.4503 \'5.329102 3.884247 6.088593\' \'0.786128 0.450702 0.422931\' 2.000 33554432 32 0 0
+  - surface 2 bone 2 triangle 0 brush 2 side 3 <> <>
+  in the box 1.0000 past
+models/life.mdl frame 0 at 0.15000001
+  east 0.4648 \'4.229736 1.592957 3.092957\' \'0.609219 0.767713 -0.198669\' 2.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 1 <> <>
+  west 0.5154 \'1.853363 1.603088 3.103088\' \'-0.767085 0.634041 0.097843\' 2.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 2 <> <>
+  north 0.4892 \'1.597839 1.294769 3.097839\' \'-0.767085 0.634041 0.097843\' 2.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 2 <> <>
+  south 0.4873 \'1.597473 -1.527328 3.097458\' \'-0.609219 -0.767713 0.198669\' 2.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 4 <> <>
+  above 0.4744 \'1.594879 1.294891 3.073807\' \'-0.767085 0.634041 0.097843\' 2.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 2 <> <>
+  below 0.5180 \'1.603607 1.303619 2.164520\' \'-0.201080 -0.092788 -0.975170\' 2.000 starts solid 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 6 <> <>
+  aslant 0.4723 \'3.629883 2.604309 5.161743\' \'0.609219 0.767713 -0.198669\' 2.000 33554432 32 0 0
+  - surface 1 bone 1 triangle 0 brush 1 side 1 <> <>
+  in the box 1.0000 past
+== a part of the map
+models/quake.mdl as a part of the map
+  east 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  west 0.3331 \'-20.031250 1.566620 3.066620\' \'-1.000000 -0.000000 -0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  north 0.3331 \'1.566620 20.031250 3.066620\' \'0.000000 1.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  south 0.3331 \'1.566620 -20.031250 3.066620\' \'-0.000000 -1.000000 -0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  above 0.3331 \'1.566620 1.266632 20.031250\' \'0.000000 0.000000 1.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  below 0.3331 \'1.566620 1.266632 -20.031250\' \'-0.000000 -0.000000 -1.000000\' 20.000 starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  aslant 0.2593 \'20.031250 14.958618 14.107956\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  in the box 1.0000 \'15.000000 12.000000 -30.000000\' \'0.000000 0.000000 0.000000\' 0.000 starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  asked for 1.0000 past
+  turned 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  as water 1.0000 past
+  as solid 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 1 1 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+models/quake2.md2 as a part of the map
+  east 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  west 0.3331 \'-20.031250 1.566620 3.066620\' \'-1.000000 -0.000000 -0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  north 0.3331 \'1.566620 20.031250 3.066620\' \'0.000000 1.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  south 0.3331 \'1.566620 -20.031250 3.066620\' \'-0.000000 -1.000000 -0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  above 0.3331 \'1.566620 1.266632 20.031250\' \'0.000000 0.000000 1.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  below 0.3331 \'1.566620 1.266632 -20.031250\' \'-0.000000 -0.000000 -1.000000\' 20.000 starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  aslant 0.2593 \'20.031250 14.958618 14.107956\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  in the box 1.0000 \'15.000000 12.000000 -30.000000\' \'0.000000 0.000000 0.000000\' 0.000 starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  asked for 1.0000 past
+  turned 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  as water 1.0000 past
+  as solid 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 1 1 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+models/kingpin.mdl as a part of the map
+  east 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  west 0.3331 \'-20.031250 1.566620 3.066620\' \'-1.000000 -0.000000 -0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  north 0.3331 \'1.566620 20.031250 3.066620\' \'0.000000 1.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  south 0.3331 \'1.566620 -20.031250 3.066620\' \'-0.000000 -1.000000 -0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  above 0.3331 \'1.566620 1.266632 20.031250\' \'0.000000 0.000000 1.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  below 0.3331 \'1.566620 1.266632 -20.031250\' \'-0.000000 -0.000000 -1.000000\' 20.000 starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  aslant 0.2593 \'20.031250 14.958618 14.107956\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  in the box 1.0000 \'15.000000 12.000000 -30.000000\' \'0.000000 0.000000 0.000000\' 0.000 starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  asked for 1.0000 past
+  turned 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  as water 1.0000 past
+  as solid 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 1 1 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+models/quake3.md3 as a part of the map
+  east 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  west 0.3331 \'-20.031250 1.566620 3.066620\' \'-1.000000 -0.000000 -0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  north 0.3331 \'1.566620 20.031250 3.066620\' \'0.000000 1.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  south 0.3331 \'1.566620 -20.031250 3.066620\' \'-0.000000 -1.000000 -0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  above 0.3331 \'1.566620 1.266632 20.031250\' \'0.000000 0.000000 1.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  below 0.3331 \'1.566620 1.266632 -20.031250\' \'-0.000000 -0.000000 -1.000000\' 20.000 starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  aslant 0.2593 \'20.031250 14.958618 14.107956\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  in the box 1.0000 \'15.000000 12.000000 -30.000000\' \'0.000000 0.000000 0.000000\' 0.000 starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  asked for 1.0000 past
+  turned 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  as water 1.0000 past
+  as solid 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 1 1 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+models/bones.iqm as a part of the map
+  east 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  west 0.3331 \'-20.031250 1.566620 3.066620\' \'-1.000000 -0.000000 -0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  north 0.3331 \'1.566620 20.031250 3.066620\' \'0.000000 1.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  south 0.3331 \'1.566620 -20.031250 3.066620\' \'-0.000000 -1.000000 -0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  above 0.3331 \'1.566620 1.266632 20.031250\' \'0.000000 0.000000 1.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  below 0.3331 \'1.566620 1.266632 -20.031250\' \'-0.000000 -0.000000 -1.000000\' 20.000 starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  aslant 0.2593 \'20.031250 14.958618 14.107956\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  in the box 1.0000 \'15.000000 12.000000 -30.000000\' \'0.000000 0.000000 0.000000\' 0.000 starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  asked for 1.0000 past
+  turned 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  as water 1.0000 past
+  as solid 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 1 1 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+models/bones.zym as a part of the map
+  east 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone any triangle 0 brush 0 side 0 <> <>
+  west 0.3331 \'-20.031250 1.566620 3.066620\' \'-1.000000 -0.000000 -0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone any triangle 0 brush 0 side 0 <> <>
+  north 0.3331 \'1.566620 20.031250 3.066620\' \'0.000000 1.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone any triangle 0 brush 0 side 0 <> <>
+  south 0.3331 \'1.566620 -20.031250 3.066620\' \'-0.000000 -1.000000 -0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone any triangle 0 brush 0 side 0 <> <>
+  above 0.3331 \'1.566620 1.266632 20.031250\' \'0.000000 0.000000 1.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone any triangle 0 brush 0 side 0 <> <>
+  below 0.3331 \'1.566620 1.266632 -20.031250\' \'-0.000000 -0.000000 -1.000000\' 20.000 starts solid 33554432 32 0 0
+  - surface 0 bone any triangle 0 brush 0 side 0 <> <>
+  aslant 0.2593 \'20.031250 14.958618 14.107956\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone any triangle 0 brush 0 side 0 <> <>
+  in the box 1.0000 \'15.000000 12.000000 -30.000000\' \'0.000000 0.000000 0.000000\' 0.000 starts solid 33554432 32 0 0
+  - surface 0 bone any triangle 0 brush 0 side 0 <> <>
+  asked for 0.4591 \'4.909149 1.591827 3.091812\' \'0.666667 0.666667 0.333333\' 5.333 33554432 32 0 0
+  - surface 1 bone any triangle 4 brush 0 side 0 <zym.tga> <zym.tga>
+  turned 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone any triangle 0 brush 0 side 0 <> <>
+  as water 1.0000 past
+  as solid 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 1 1 0 0
+  - surface 0 bone any triangle 0 brush 0 side 0 <> <>
+models/solid.obj as a part of the map
+  east 0.4654 \'4.157257 1.593079 3.093063\' \'0.666667 0.333333 0.666667\' 5.333 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  west 0.4664 \'-4.031250 1.593292 3.093277\' \'-1.000000 -0.000000 -0.000000\' 4.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  north 0.4438 \'1.588776 6.738678 3.088760\' \'0.666667 0.333333 0.666667\' 5.333 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  south 0.4664 \'1.593292 -4.031250 3.093277\' \'-0.000000 -1.000000 -0.000000\' 4.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  above 0.4516 \'1.590332 1.290314 5.811401\' \'0.666667 0.333333 0.666667\' 5.333 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  below 0.4975 \'1.599518 1.299500 -0.296143\' \'-0.666667 -0.333333 -0.666667\' -1.333 starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  aslant 0.4862 \'2.564941 1.802155 4.580872\' \'0.666667 0.333333 0.666667\' 5.333 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  in the box 1.0000 past
+  asked for 0.4654 \'4.157257 1.593079 3.093063\' \'0.666667 0.333333 0.666667\' 5.333 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  turned 0.4368 \'7.586090 1.587372 3.087357\' \'0.344407 0.128704 0.929957\' 5.657 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  as water 1.0000 past
+  as solid 0.4654 \'4.157257 1.593079 3.093063\' \'0.666667 0.333333 0.666667\' 5.333 1 1 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+models/life.mdl as a part of the map
+  east 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  west 0.3331 \'-20.031250 1.566620 3.066620\' \'-1.000000 -0.000000 -0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  north 0.3331 \'1.566620 20.031250 3.066620\' \'0.000000 1.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  south 0.3331 \'1.566620 -20.031250 3.066620\' \'-0.000000 -1.000000 -0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  above 0.3331 \'1.566620 1.266632 20.031250\' \'0.000000 0.000000 1.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  below 0.3331 \'1.566620 1.266632 -20.031250\' \'-0.000000 -0.000000 -1.000000\' 20.000 starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  aslant 0.2593 \'20.031250 14.958618 14.107956\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  in the box 1.0000 \'15.000000 12.000000 -30.000000\' \'0.000000 0.000000 0.000000\' 0.000 starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  asked for 0.4464 \'6.428650 1.589294 3.089279\' \'0.817389 -0.551203 -0.167485\' 2.000 33554432 32 0 0
+  - surface 2 bone 2 triangle 0 brush 2 side 5 <> <>
+  turned 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  as water 1.0000 past
+  as solid 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 1 1 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+== others
+  east 1.0000 \'-60.000000 1.700012 3.199997\' \'0.000000 0.000000 0.000000\' 0.000 all solid starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  west 1.0000 \'60.000000 1.700012 3.199997\' \'0.000000 0.000000 0.000000\' 0.000 all solid starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  north 1.0000 \'1.700012 -60.000000 3.199997\' \'0.000000 0.000000 0.000000\' 0.000 all solid starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  south 1.0000 \'1.700012 60.000000 3.199997\' \'0.000000 0.000000 0.000000\' 0.000 all solid starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  above 0.7664 past
+  below 1.0000 \'1.700012 1.399994 60.000000\' \'0.000000 0.000000 0.000000\' 0.000 all solid starts solid 33554432 33 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  aslant 1.0000 \'-37.000000 -28.000000 -17.000000\' \'0.000000 0.000000 0.000000\' 0.000 all solid starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  in the box 1.0000 \'15.000000 12.000000 -30.000000\' \'0.000000 0.000000 0.000000\' 0.000 all solid starts solid 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>
+  a corpse 1.0000 past
+  a trigger 1.0000 past
+  no model 0.3331 \'20.031250 1.566620 3.066620\' \'1.000000 0.000000 0.000000\' 20.000 33554432 32 0 0
+  - surface 0 bone 0 triangle 0 brush 0 side 0 <> <>

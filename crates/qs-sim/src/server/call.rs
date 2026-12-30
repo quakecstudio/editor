@@ -9,17 +9,19 @@
 //! globals, a builtin's parameters and return value, and the moves through the world that both
 //! the frame and the builtins make.
 
+use qc_builtins::engine_state::EngineProfile;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
 use qc_progs::{Game, Progs};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
-use qc_vm::{Context, ErrorKind, Machine, RunError, ServerState};
+use qc_vm::{Context, ErrorKind, Machine, RunError, Thread};
 use qs_units::{Bounds, Vec3};
 
 use super::Server;
 use crate::collision::{
     Body, Collision, CollisionError, Host, MoveKind, Outline, Solid, Trace, link_edict, sv_move,
+    test_entity_position,
 };
 use crate::debug::Watch;
 use crate::physics::MoveType;
@@ -56,6 +58,14 @@ impl Vm<'_, '_, '_> {
         }
     }
 
+    /// Both, to write the one while the other is read.
+    pub(crate) fn program(&mut self) -> (&mut Machine, &Progs<'_>) {
+        match self {
+            Self::Builtin(context) => context.program(),
+            Self::Frame { machine, progs } => (machine, progs),
+        }
+    }
+
     pub(crate) fn progs(&self) -> &Progs<'_> {
         match self {
             Self::Builtin(context) => context.progs(),
@@ -71,6 +81,33 @@ impl Vm<'_, '_, '_> {
     ) -> Result<(), RunError> {
         match self {
             Self::Builtin(context) => context.execute_program(server, function),
+            Self::Frame { .. } => self.watched(server, |machine, progs, server, watch| {
+                machine.execute_program(progs, server.run_state, server, watch, function)
+            }),
+        }
+    }
+
+    /// `PR_ResumeThread`: goes on with `thread`, in the frame.
+    pub(crate) fn resume(&mut self, server: &mut Server, thread: &Thread) -> Result<(), RunError> {
+        self.watched(server, |machine, progs, server, watch| {
+            machine.resume(progs, server.run_state, server, watch, thread)
+        })
+    }
+
+    /// A run of the frame's, which the debugger, the profile and the recorder of a firing see. A
+    /// builtin has none of its own.
+    fn watched(
+        &mut self,
+        server: &mut Server,
+        run: impl FnOnce(
+            &mut Machine,
+            &Progs<'_>,
+            &mut Server,
+            &mut Watch<'_, '_>,
+        ) -> Result<(), RunError>,
+    ) -> Result<(), RunError> {
+        match self {
+            Self::Builtin(_) => Ok(()),
             Self::Frame { machine, progs } => {
                 // WORLD-9.6, PHYS-13.7: the debugger, when there is one, and the profile counts
                 // watch the run; they are lent so the builtins and they are not borrowed twice.
@@ -87,14 +124,10 @@ impl Vm<'_, '_, '_> {
                     tracer: tracer.as_mut(),
                     progs,
                 };
+                let engine = server.builtins.engine_mut();
+                engine.follow_settings(machine, progs);
                 let start = std::time::Instant::now();
-                let outcome = machine.execute_program(
-                    progs,
-                    ServerState::Active,
-                    server,
-                    &mut watch,
-                    function,
-                );
+                let outcome = run(machine, progs, server, &mut watch);
                 server.qc_time = server.qc_time.saturating_add(start.elapsed());
                 if let Some(tracer) = &mut tracer {
                     tracer.end_run(machine);
@@ -213,22 +246,62 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
 
     /// `SV_LinkEdict (ent, false)`: puts the edict in the area lists at its place.
     pub(crate) fn link(&mut self, ent: usize) -> Result<(), RunError> {
-        link_edict(self, ent, false).map_err(|e| self.error(e))
+        match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {
+                link_edict(self, ent, false).map_err(|e| self.error(e))
+            }
+            EngineProfile::Fteqw => {
+                self.link_fteqw(ent);
+                Ok(())
+            }
+        }
     }
 
     /// `SV_LinkEdict (ent, true)`: links the edict, then runs the triggers it is in.
     pub(crate) fn link_and_touch(&mut self, ent: usize) -> Result<(), RunError> {
-        link_edict(self, ent, true).map_err(|e| self.error(e))
+        match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {
+                link_edict(self, ent, true).map_err(|e| self.error(e))
+            }
+            EngineProfile::Fteqw => {
+                self.link_fteqw(ent);
+                let solid = self.float(ent, "solid");
+                if ent == 0 || self.is_free(ent) || solid == 0.0 {
+                    return Ok(());
+                }
+                self.touch_triggers(ent)
+            }
+        }
     }
 
     /// `SV_Move`, ignoring `pass`.
     pub(crate) fn trace(
-        &self,
+        &mut self,
         line: (Vec3, Vec3, Vec3, Vec3),
         kind: MoveKind,
         pass: usize,
     ) -> Result<Trace, RunError> {
-        sv_move(self, line, kind, Some(pass)).map_err(|e| self.error(e))
+        match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {
+                sv_move(self, line, kind, Some(pass)).map_err(|e| self.error(e))
+            }
+            EngineProfile::Fteqw => Ok(self.world_move(line, kind.into(), pass)?.trace),
+        }
+    }
+
+    /// `SV_TestEntityPosition`: whether the edict is in something solid where it is.
+    pub(crate) fn is_stuck(&mut self, ent: usize) -> Result<bool, RunError> {
+        match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {
+                test_entity_position(self, ent).map_err(|e| self.error(e))
+            }
+            EngineProfile::Fteqw => Ok(self.stuck_in(ent)?.is_some()),
+        }
+    }
+
+    /// The engine that the server is as.
+    pub(crate) fn profile(&self) -> EngineProfile {
+        self.server.builtins.engine().profile
     }
 
     // ---- fields and globals ----
@@ -263,7 +336,7 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
 
     /// The system definitions of the progs' game, where its system globals and fields are
     /// (QW-1.5).
-    pub(crate) fn defs(&self) -> SystemDefs {
+    pub(crate) fn defs(&self) -> SystemDefs<'_> {
         self.vm.machine_view().edicts().layout().system_defs()
     }
 
@@ -275,6 +348,10 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
     /// `SV_PointContents`: the contents of `p` in the world's hull 0, a current read as water
     /// in Quake's (WORLD-2.2) and as itself in QuakeWorld's (QW-6.7).
     pub(crate) fn point_contents(&self, p: Vec3) -> Result<i32, RunError> {
+        match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => return Ok(self.map_contents(p)?.quake()),
+        }
         let contents = match self.game() {
             Game::Quake | Game::Hexen2 => self.server.collision.point_contents(p),
             Game::QuakeWorld => self.server.collision.true_point_contents(p),
@@ -290,7 +367,8 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
     /// Field `name` of the progs, not of the system set, when the progs has one:
     /// `GetEdictFieldValue` (PHYS-6.4).
     pub(crate) fn progs_field(&self, n: usize, name: &str) -> Option<Slot> {
-        let def = self.vm.progs().ed_find_field(name.as_bytes())?;
+        let machine = self.vm.machine_view();
+        let def = machine.find_field(self.vm.progs(), name.as_bytes())?;
         let slot = usize::try_from(def.ofs).ok()?;
         self.vm
             .machine_view()
@@ -316,11 +394,12 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
 
     /// The entity value of edict `n`, id's `EDICT_TO_PROG`.
     pub(crate) fn value_of(&self, n: usize) -> i32 {
-        let size = self.vm.machine_view().edicts().layout().edict_size();
-        i32::try_from(n)
-            .ok()
-            .and_then(|n| n.checked_mul(size))
-            .unwrap_or(0)
+        self.vm
+            .machine_view()
+            .edicts()
+            .layout()
+            .entity_value(EdictNumber::new(n))
+            .map_or(0, EntityRef::bits)
     }
 
     /// Sets a float field.
@@ -391,8 +470,8 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
     /// The system global `name`.
     pub(crate) fn global(&self, name: &str) -> Slot {
         self.defs()
-            .global_by_name(name)
-            .and_then(|v| i32::try_from(v.slot).ok())
+            .global_slot_named(name)
+            .and_then(|slot| i32::try_from(slot).ok())
             .and_then(|slot| self.vm.machine_view().global(slot).ok())
             .unwrap_or(Slot::from_i32(0))
     }
@@ -401,8 +480,8 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
     pub(crate) fn set_global(&mut self, name: &str, value: Slot) {
         if let Some(slot) = self
             .defs()
-            .global_by_name(name)
-            .and_then(|v| i32::try_from(v.slot).ok())
+            .global_slot_named(name)
+            .and_then(|slot| i32::try_from(slot).ok())
             && self.vm.machine().set_global(slot, value).is_err()
         {
             // A system global of a progs that loaded is always in range.
@@ -493,8 +572,8 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
     pub(crate) fn global_vector(&self, name: &str) -> Vec3 {
         let Some(first) = self
             .defs()
-            .global_by_name(name)
-            .and_then(|v| i32::try_from(v.slot).ok())
+            .global_slot_named(name)
+            .and_then(|slot| i32::try_from(slot).ok())
         else {
             return Vec3::ZERO;
         };
@@ -541,8 +620,8 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
     pub(crate) fn set_global_vector(&mut self, name: &str, value: Vec3) {
         if let Some(first) = self
             .defs()
-            .global_by_name(name)
-            .and_then(|v| i32::try_from(v.slot).ok())
+            .global_slot_named(name)
+            .and_then(|slot| i32::try_from(slot).ok())
         {
             for (i, v) in (0..).zip(value.get()) {
                 if self
@@ -628,6 +707,6 @@ impl Host for ServerCall<'_, '_, '_> {
 
 /// The slot of the system field `name` in `defs` (EDICT-3.1), `None` when the game has no such
 /// field, as QuakeWorld has no `punchangle` (QW-1.5).
-pub(crate) fn field_slot(defs: SystemDefs, name: &str) -> Option<usize> {
+pub(crate) fn field_slot(defs: SystemDefs<'_>, name: &str) -> Option<usize> {
     defs.field_by_name(name).map(|var| var.slot)
 }

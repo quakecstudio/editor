@@ -331,7 +331,7 @@ impl InfoString {
 }
 
 /// Which of the server's info strings (QW-9.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum InfoTable {
     /// `svs.info`, the serverinfo.
     Server,
@@ -342,6 +342,15 @@ pub enum InfoTable {
     /// `SVC_DirectConnect`'s own `userinfo`, the text a connecting client sent, before it is
     /// copied to the client's slot.
     Connecting,
+}
+
+/// Whether a set changed the value a key has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InfoChange {
+    /// The value is another one.
+    Changed,
+    /// It had that value already.
+    Same,
 }
 
 /// `Info_ValueForKey`'s answer (QW-9.2): where id's code returns its text from.
@@ -391,6 +400,9 @@ pub struct QuakeWorldInfo {
     value_index: usize,
     /// `value[4][512]`'s text.
     buffers: [Vec<u8>; INFO_VALUE_BUFFERS],
+    /// The values that a program set under FTEQW and that an info string cannot hold
+    /// (FTEBI-34.2).
+    blobs: BTreeMap<(InfoTable, Vec<u8>), Vec<u8>>,
 }
 
 impl Default for QuakeWorldInfo {
@@ -403,6 +415,7 @@ impl Default for QuakeWorldInfo {
             pings: BTreeMap::new(),
             value_index: 0,
             buffers: Default::default(),
+            blobs: BTreeMap::new(),
         }
     }
 }
@@ -435,7 +448,50 @@ impl QuakeWorldInfo {
     /// The info string `table` replaced by `text`: `SVC_DirectConnect` taking the text a
     /// client sent, and copying it to the client's slot.
     pub fn replace(&mut self, table: InfoTable, text: InfoString) {
+        self.blobs.retain(|(of, _), _| *of != table);
         *self.table_mut(table) = text;
+    }
+
+    /// `InfoBuf_BlobForKey`: the value that FTEQW has for `key`, any bytes among them, and
+    /// `None` when it has none (FTEBI-34.2).
+    #[must_use]
+    pub fn blob_for_key(&self, table: InfoTable, key: &[u8]) -> Option<Vec<u8>> {
+        let blob = self.blobs.get(&(table, key.to_vec()));
+        blob.cloned()
+            .or_else(|| self.table(table).scan(key).found.map(<[u8]>::to_vec))
+    }
+
+    /// The keys of `table`, those that id's info string has no room for or cannot hold last.
+    #[must_use]
+    pub fn keys(&self, table: InfoTable) -> Vec<Vec<u8>> {
+        let mut parts = self.table(table).as_bytes().split(|&b| b == SEPARATOR);
+        // The text starts with a separator.
+        let _before = parts.next();
+        let mut keys = Vec::new();
+        while let Some(key) = parts.next() {
+            let _value = parts.next();
+            keys.push(key.to_vec());
+        }
+        let blobs = self.blobs.keys().filter(|(of, _)| *of == table);
+        keys.extend(blobs.map(|(_, key)| key.clone()));
+        keys
+    }
+
+    /// `InfoBuf_SetStarBlobKey`: `key` set to `value`, which may be any bytes, and no value to
+    /// take the key out (FTEBI-34.2).
+    pub fn set_blob_for_key(&mut self, table: InfoTable, key: &[u8], value: &[u8]) -> InfoChange {
+        if self.blob_for_key(table, key).unwrap_or_default() == value {
+            return InfoChange::Same;
+        }
+        self.blobs.remove(&(table, key.to_vec()));
+        let is_plain = key.iter().chain(value).all(|&byte| byte > LAST_DROPPED);
+        let info = self.table_mut(table);
+        let set = info.set_value_for_star_key(key, value, HighChars::Kept);
+        if !is_plain || set.is_err() {
+            info.remove_key(key);
+            self.blobs.insert((table, key.to_vec()), value.to_vec());
+        }
+        InfoChange::Changed
     }
 
     /// `SV_DropClient`'s `memset (drop->userinfo, 0, sizeof(drop->userinfo));`.
@@ -498,6 +554,7 @@ impl QuakeWorldInfo {
         // `if (*(v = Info_ValueForKey(s, key)))`: the lookup takes a buffer.
         self.take_buffer();
         let _old = self.scan_into_buffer(table, key);
+        self.blobs.remove(&(table, key.to_vec()));
         self.table_mut(table)
             .set_value_for_star_key(key, value, high)
     }
@@ -523,6 +580,7 @@ impl QuakeWorldInfo {
 
     /// `Info_RemoveKey` on `table` (QW-9.3), which looks nothing up.
     pub fn remove_key(&mut self, table: InfoTable, key: &[u8]) {
+        self.blobs.remove(&(table, key.to_vec()));
         self.table_mut(table).remove_key(key);
     }
 

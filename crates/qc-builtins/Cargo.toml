@@ -10,6 +10,13 @@ publish.workspace = true
 
 [dependencies]
 qs-bytes = { workspace = true }
+# Dates and times as text, for the builtins that give them.
+jiff = { workspace = true, features = ["std"] }
+# The digests a program can ask for.
+md-5 = { workspace = true }
+md4 = { workspace = true }
+sha1_smol = { workspace = true }
+sha2 = { workspace = true }
 qc-edict = { workspace = true }
 qc-progs = { workspace = true }
 qc-types = { workspace = true }

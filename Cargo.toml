@@ -274,6 +274,10 @@ self_cell = { version = "=1.3.0", default-features = false }
 sha2 = { version = "=0.11.3", default-features = false }
 # qs-checkpoint: git object ids. BSD-3-Clause, no dependencies.
 sha1_smol = { version = "=1.0.1", default-features = false }
+# qc-builtins: FTE's `digest_hex` gives a program MD4 and MD5 too. MIT OR Apache-2.0, from the
+# authors of sha2 and with the same dependencies.
+md4 = { version = "=0.11.0", default-features = false }
+md-5 = { version = "=0.11.0", default-features = false }
 # Hexen II's MIDI music, `midi/<name>.mid` (L-125): a SoundFont synthesizer that reads
 # standard MIDI files and renders float samples. MIT, no dependencies, no features.
 rustysynth = { version = "=1.3.8", default-features = false }

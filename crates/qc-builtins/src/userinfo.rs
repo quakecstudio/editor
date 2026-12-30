@@ -329,7 +329,8 @@ pub fn info_get_key(info: &[u8], key: &[u8], size: usize) -> Vec<u8> {
 
 /// C's `atoi` as glibc's `strtol` to an `int`: white space, an optional sign, the digits; a
 /// value past a `long` is `LONG_MAX` or `LONG_MIN`, then cut to `int`'s low 32 bits.
-fn atoi(text: &[u8]) -> i32 {
+#[must_use]
+pub fn atoi(text: &[u8]) -> i32 {
     let mut i = 0;
     while matches!(
         at(text, i),

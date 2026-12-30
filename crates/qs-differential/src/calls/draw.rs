@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use qc_builtins::BuiltinNumber;
 use qc_progs::opcode::Opcode;
-use qc_progs::{Function, Progs, Statement};
+use qc_progs::{Function, Op, Progs, Statement};
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::ServerState;
 
@@ -162,21 +162,7 @@ fn is_entity_system_global(name: &[u8]) -> bool {
 
 /// The function `statement` calls, when it is a `CALL` of a function global.
 fn called_function(progs: &Progs<'_>, statement: &Statement) -> Option<Function> {
-    let op = Opcode::from_number(statement.op)?;
-    if !matches!(
-        op,
-        Opcode::Call0
-            | Opcode::Call1
-            | Opcode::Call2
-            | Opcode::Call3
-            | Opcode::Call4
-            | Opcode::Call5
-            | Opcode::Call6
-            | Opcode::Call7
-            | Opcode::Call8
-    ) {
-        return None;
-    }
+    Op::from_number(statement.op)?.call()?;
     let slot = usize::try_from(statement.a).ok()?;
     let index = usize::try_from(progs.globals().get(slot)?.as_i32()).ok()?;
     progs.functions().get(index)

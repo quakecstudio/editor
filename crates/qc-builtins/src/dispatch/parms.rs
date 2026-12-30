@@ -2,8 +2,10 @@
 
 //! Reading a builtin's arguments, and writing its result.
 
+use std::borrow::Cow;
+
 use qc_edict::EdictNumber;
-use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
+use qc_types::{EntityRef, PROGS_OFS_RETURN, PROGS_VECTOR_SLOTS, Slot, ofs_parm};
 use qc_vm::Context;
 use qc_vm::convert::float_to_int;
 
@@ -54,12 +56,19 @@ pub(super) fn read_parm_vector(
     context: &mut Context<'_, '_>,
     n: u16,
 ) -> Result<[f32; 3], BuiltinError> {
+    Ok(read_parm_slots(context, n)?.map(Slot::as_f32))
+}
+
+/// Reads the three slots of parameter `n`.
+pub(super) fn read_parm_slots(
+    context: &mut Context<'_, '_>,
+    n: u16,
+) -> Result<[Slot; PROGS_VECTOR_SLOTS], BuiltinError> {
     let slot = parm_slot(n)?;
-    let slots = context
+    context
         .machine()
         .global3(slot)
-        .map_err(|_| BuiltinError::from(RuntimeError::ParameterOutOfRange))?;
-    Ok(slots.map(Slot::as_f32))
+        .map_err(|_| BuiltinError::from(RuntimeError::ParameterOutOfRange))
 }
 
 /// Reads the raw bits of parameter `n`, for an entity, string or field value.
@@ -98,9 +107,9 @@ impl EngineState {
         if value >= 0 {
             // A string-table offset (BUILTIN-2.8): read up to its NUL (PROGS-11.1).
             return context
-                .progs()
-                .string(value)
-                .map(<[u8]>::to_vec)
+                .machine_view()
+                .string(context.progs(), value)
+                .map(Cow::into_owned)
                 .ok_or_else(invalid_string);
         }
         // A negative value is an engine-made string (EDICT-13.3).
@@ -174,10 +183,12 @@ pub(super) fn checked_edict(
     context: &mut Context<'_, '_>,
     value: i32,
 ) -> Result<EdictNumber, BuiltinError> {
-    let edict_size = context.machine().edicts().layout().edict_size();
-    EntityRef::from_bits(value)
-        .number(edict_size)
-        .and_then(EdictNumber::from_i32)
+    context
+        .machine_view()
+        .edicts()
+        .layout()
+        .multiple_of_edict(EntityRef::from_bits(value))
+        .map(EdictNumber::new)
         .ok_or_else(invalid_entity)
 }
 
@@ -286,15 +297,37 @@ pub(super) fn write_return_vector(
         .map_err(|_| BuiltinError::from(RuntimeError::ReturnOutOfRange))
 }
 
+/// Writes the first slot of parameter `n`.
+pub(super) fn write_parm(
+    context: &mut Context<'_, '_>,
+    n: u16,
+    value: Slot,
+) -> Result<(), BuiltinError> {
+    let slot = ofs_parm(n).ok_or(BuiltinError::Runtime(RuntimeError::ParameterOutOfRange))?;
+    context
+        .machine()
+        .set_global(i32::from(slot), value)
+        .map_err(|_| BuiltinError::from(RuntimeError::ParameterOutOfRange))
+}
+
 /// Writes vector parameter `n` (`OFS_PARM0 + 3n`), as a builtin writes through `G_VECTOR`.
 pub(super) fn write_parm_vector(
     context: &mut Context<'_, '_>,
     n: u16,
     value: [f32; 3],
 ) -> Result<(), BuiltinError> {
+    write_parm_slots(context, n, value.map(Slot::from_f32))
+}
+
+/// Writes the three slots of parameter `n`.
+pub(super) fn write_parm_slots(
+    context: &mut Context<'_, '_>,
+    n: u16,
+    slots: [Slot; PROGS_VECTOR_SLOTS],
+) -> Result<(), BuiltinError> {
     let slot = ofs_parm(n).ok_or(BuiltinError::Runtime(RuntimeError::ParameterOutOfRange))?;
     context
         .machine()
-        .set_global3(i32::from(slot), value.map(Slot::from_f32))
+        .set_global3(i32::from(slot), slots)
         .map_err(|_| BuiltinError::from(RuntimeError::ParameterOutOfRange))
 }

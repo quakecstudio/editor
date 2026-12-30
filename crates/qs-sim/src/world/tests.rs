@@ -18,7 +18,7 @@ use qc_builtins::engine_state::Rng;
 use qc_builtins::hexen2_strings::HostStrings;
 use qc_codegen::compile_module;
 use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS};
-use qc_progs::Progs;
+use qc_progs::{OpcodeSet, Progs};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::{Etype, Slot};
 use qs_bsp::{Bsp, BspLoader, ClipNode};
@@ -96,10 +96,22 @@ pub(crate) fn compile(source: &str) -> Vec<u8> {
     compile_with_lines(source).0
 }
 
+/// [`compile`]'s progs built for FTEQW, `#pragma target fte`, which holds FTE's opcodes.
+pub(crate) fn compile_for_fteqw(source: &str) -> Vec<u8> {
+    compile_files(source, OpcodeSet::Fteqw).0
+}
+
 /// [`compile`]'s progs and the source line of each statement, from the `.lno` (LNO-1); the
 /// source is the file `t.qc`, its first line line 1.
 pub(crate) fn compile_with_lines(source: &str) -> (Vec<u8>, Vec<i32>) {
-    let mut defs = String::new();
+    compile_files(source, OpcodeSet::Game)
+}
+
+fn compile_files(source: &str, opcodes: OpcodeSet) -> (Vec<u8>, Vec<i32>) {
+    let (dialect, mut defs) = match opcodes {
+        OpcodeSet::Game => (qc_sema::Dialect::default(), String::new()),
+        OpcodeSet::Fteqw => (qc_sema::Dialect::Fteqcc, "#pragma target fte\n".to_owned()),
+    };
     for var in SYSTEM_GLOBALS {
         writeln!(defs, "{} {};", type_name(var.etype), var.name).unwrap();
     }
@@ -131,7 +143,16 @@ pub(crate) fn compile_with_lines(source: &str) -> (Vec<u8>, Vec<i32>) {
             ),
         ),
     ];
+    compile_texts(&files, dialect)
+}
+
+/// The progs of the source files `files`, in their order, and each statement's line.
+pub(crate) fn compile_texts(
+    files: &[(&str, String)],
+    dialect: qc_sema::Dialect,
+) -> (Vec<u8>, Vec<i32>) {
     let mut db = Db::new();
+    db.set_dialect(dialect);
     let mut input = ModuleInput::default();
     for (i, (name, text)) in files.iter().enumerate() {
         db.set_file(
@@ -143,7 +164,7 @@ pub(crate) fn compile_with_lines(source: &str) -> (Vec<u8>, Vec<i32>) {
     }
     let names: Vec<String> = files.iter().map(|(n, _)| (*n).to_owned()).collect();
     let compiled = compile_module(&mut db, &input, |id| names[id.index()].clone())
-        .unwrap_or_else(|e| panic!("{source:?} did not compile: {e:?}"));
+        .unwrap_or_else(|e| panic!("{files:?} did not compile: {e:?}"));
     (
         qc_progs::write(&compiled.progs).unwrap(),
         compiled.lno.lines,
@@ -313,18 +334,28 @@ pub(crate) fn running_from(
     files: Vec<(String, Vec<u8>)>,
     options: LoadOptions,
 ) -> Running {
-    // Each game's progs is read as its own engine reads it, by its header CRC (H2-1.1).
-    let progs = Progs::read_with(&progs_bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
     let lump = format!("{{\n\"classname\" \"worldspawn\"\n}}\n{entities}");
     let mut map = bsp(spec);
     map.entity_lump = Box::leak(lump.into_bytes().into_boxed_slice());
+    running_on(&map, progs_bytes, files, options)
+}
+
+/// [`running_from`] on a map as its file has it.
+pub(crate) fn running_on(
+    map: &Bsp<'_>,
+    progs_bytes: Vec<u8>,
+    files: Vec<(String, Vec<u8>)>,
+    options: LoadOptions,
+) -> Running {
+    // Each game's progs is read as its own engine reads it, by its header CRC (H2-1.1).
+    let progs = Progs::read_with(&progs_bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
     let read = Rc::new(move |name: &str| {
         files
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, bytes)| bytes.clone())
     });
-    let world = World::load(&progs, "test", &map, read, options).expect("the world loads");
+    let world = World::load(&progs, "test", map, read, options).expect("the world loads");
     Running {
         world,
         progs: progs_bytes,
@@ -713,7 +744,7 @@ pub(crate) fn bsp_file(spec: &MapSpec, mins: [f32; 3], maxs: [f32; 3]) -> Vec<u8
 }
 
 /// A one-frame sprite `width` by `height`.
-fn sprite_file(width: i32, height: i32) -> Vec<u8> {
+pub(crate) fn sprite_file(width: i32, height: i32) -> Vec<u8> {
     let mut out = b"IDSP".to_vec();
     for v in [1, 2] {
         out.extend(i32::to_le_bytes(v));
@@ -3056,11 +3087,24 @@ fn restart_asks_for_this_level_again() {
 
 mod clients;
 mod debug;
-mod engine;
+pub(crate) mod engine;
+mod fte_brushes;
+mod fte_commands;
+mod fte_effects;
+mod fte_hexen2;
+mod fte_hits;
+mod fte_lists;
+mod fte_messages;
+mod fte_parms;
+mod fte_players;
+mod fte_programs;
+mod fte_skeletons;
+mod fte_spawning;
 pub(crate) mod hexen2;
 mod host;
 mod hub;
 mod moves;
+mod programs;
 
 // spec QW-2.2: spawn's edict is unlinked, as ED_Alloc unlinks the edict it steps on: here an
 // edict freed behind the world's back, still linked, is taken again by spawn and leaves the

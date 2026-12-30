@@ -14,6 +14,7 @@
 //! The server's client slots, `svs.clients` (NET-7): how many there are, which one a client
 //! is, and what the server keeps for each, `client_t`.
 
+use qc_builtins::EngineProfile;
 use qc_builtins::userinfo::ClientSlot as InfoSlot;
 use qc_edict::EdictNumber;
 use qc_progs::Game;
@@ -25,6 +26,7 @@ pub(crate) use self::connection::{Connection, Driver, Link, NO_PING, Phase};
 use crate::builtins::PARM0;
 use crate::messages::hexen2::{ClientDatagram, EntityFrames, SentView};
 use crate::messages::{Message, NET_MAX_MSGLEN, Overflow};
+use crate::parms::ClientParms;
 use crate::player::UserCmd;
 use crate::pmove::MoveCmd;
 use crate::protocol::{SVC_DISCONNECT, SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME};
@@ -40,8 +42,6 @@ pub const ADDBOT_NO_ROOM: &str = "addbot: every client slot is taken";
 /// The most local players the preview host plays, the first and three more, each in a window
 /// of its own (ADR-0031, NET-7.13).
 pub const MAX_LOCAL_PLAYERS: u8 = 4;
-/// `NUM_SPAWN_PARMS` (`WinQuake/server.h`): `parm1` to `parm16`.
-pub(crate) const NUM_SPAWN_PARMS: usize = 16;
 /// The name `SV_ConnectClient` gives a slot, which a client's `name` then replaces.
 pub(crate) const UNCONNECTED: &[u8] = b"unconnected";
 /// `NUM_PING_TIMES` (`WinQuake/server.h`): the pings `ping` averages.
@@ -191,7 +191,7 @@ pub(crate) struct ClientSlot {
     pub(crate) connecting: bool,
     /// `host_client->spawn_parms`, which `spawn` and `setspawnparms` copy to `parm1` to
     /// `parm16` (PHYS-10.1, BUILTIN-8.7).
-    pub(crate) spawn_parms: [Slot; NUM_SPAWN_PARMS],
+    pub(crate) spawn_parms: ClientParms,
     /// `ping_times` and `num_pings`: each move's `sv.time` less the time of the last datagram
     /// its client had read, the last 16 kept (NET-7.6).
     pub(crate) ping_times: [f32; NUM_PING_TIMES],
@@ -359,7 +359,7 @@ impl Default for ClientSlot {
             cmd: UserCmd::default(),
             commands: Vec::new(),
             connecting: false,
-            spawn_parms: [Slot::ZERO; NUM_SPAWN_PARMS],
+            spawn_parms: ClientParms::default(),
             ping_times: [0.0; NUM_PING_TIMES],
             num_pings: 0,
             last_time: 0.0,
@@ -529,12 +529,12 @@ impl ClientSlot {
 }
 
 /// Where a connecting client's spawn parms come from (PHYS-10.4, PHYS-10.5).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ConnectParms {
     /// `SetNewParms`': a new game, or a client new to it.
     New,
     /// What the client carries from the level it left.
-    Carried([Slot; NUM_SPAWN_PARMS]),
+    Carried(ClientParms),
     /// What the slot holds, a saved game's (`sv.loadgame`).
     Saved,
 }
@@ -560,6 +560,11 @@ impl Clients {
         Self {
             slots: vec![ClientSlot::of(game); max.get()],
         }
+    }
+
+    /// No slots: a client's own program has no clients.
+    pub(crate) const fn none() -> Self {
+        Self { slots: Vec::new() }
     }
 
     /// Every slot as it stands, which `svs` keeps over a level change (QW-22.4).
@@ -669,7 +674,7 @@ impl ServerCall<'_, '_, '_> {
         // `memset (client, 0, sizeof(*client))` and `strcpy (client->name, "unconnected")`:
         // the commands the new connection brought stay.
         let commands = core::mem::take(&mut slot.commands);
-        let saved = slot.spawn_parms;
+        let saved = core::mem::take(&mut slot.spawn_parms);
         let flags = QuakeFlags {
             active: true,
             spawned: false,
@@ -696,12 +701,12 @@ impl ServerCall<'_, '_, '_> {
             ConnectParms::Saved => saved,
             ConnectParms::Carried(carried) => carried,
             // H2-13.3: Hexen II's `SV_ConnectClient` leaves the parms the `memset` cleared.
-            ConnectParms::New => match self.game() {
-                Game::Hexen2 => [Slot::from_i32(0); NUM_SPAWN_PARMS],
-                Game::Quake | Game::QuakeWorld => {
-                    let new_parms = self.global("SetNewParms").as_i32();
-                    self.run(new_parms)?;
-                    core::array::from_fn(|n| self.global(&format!("parm{}", n.saturating_add(1))))
+            ConnectParms::New => match (self.game(), self.profile()) {
+                (Game::Hexen2, EngineProfile::Id | EngineProfile::VkQuake) => {
+                    ClientParms::default()
+                }
+                (Game::Quake | Game::QuakeWorld, _) | (Game::Hexen2, EngineProfile::Fteqw) => {
+                    self.new_parms()?
                 }
             },
         };
@@ -768,13 +773,11 @@ impl ServerCall<'_, '_, '_> {
         let n = self.edict_of(self.vm.parm_raw(PARM0));
         let Some(parms) = ClientId::of_edict(n)
             .and_then(|id| self.server.clients.get(id))
-            .map(|slot| slot.spawn_parms)
+            .map(|slot| slot.spawn_parms.clone())
         else {
             return;
         };
-        for (n, parm) in (1..=NUM_SPAWN_PARMS).zip(parms) {
-            self.set_global(&format!("parm{n}"), parm);
-        }
+        self.give_parms(&parms);
     }
     /// `SV_DropClient (false)` (NET-7.9): `svc_disconnect` sent to the client with what its
     /// message holds; `ClientDisconnect` run with `self` its edict when it has spawned, `self`
@@ -798,6 +801,7 @@ impl ServerCall<'_, '_, '_> {
             self.run(disconnect)?;
             self.set_global("self", saved);
         }
+        let name = self.name_of(id);
         if let Some(slot) = self.server.clients.get_mut(id) {
             if let Some(flags) = slot.quake_mut() {
                 flags.active = false;
@@ -807,15 +811,24 @@ impl ServerCall<'_, '_, '_> {
             // `NET_Close`: what the connection sent and the server has not read goes with it.
             slot.commands.clear();
         }
-        // H2-5.4: Hexen II's `ED_ClearEdict(host_client->edict);`.
-        match self.game() {
-            Game::Hexen2 => {
-                self.vm
-                    .machine()
-                    .edicts_mut()
-                    .clear_edict(EdictNumber::new(id.edict()));
+        let is_cleared = match self.profile() {
+            // H2-5.4: Hexen II's `ED_ClearEdict(host_client->edict);`.
+            EngineProfile::Id | EngineProfile::VkQuake => match self.game() {
+                Game::Hexen2 => true,
+                Game::Quake | Game::QuakeWorld => false,
+            },
+            EngineProfile::Fteqw => {
+                self.con_printf(&Role::Player.removed(&name))?;
+                self.set_float(id.edict(), "frags", 0.0);
+                match self.game() {
+                    Game::Quake => true,
+                    Game::Hexen2 | Game::QuakeWorld => false,
+                }
             }
-            Game::Quake | Game::QuakeWorld => {}
+        };
+        if is_cleared {
+            let edicts = self.vm.machine().edicts_mut();
+            edicts.clear_edict(EdictNumber::new(id.edict()));
         }
         if let Some(active) = self
             .server
@@ -847,17 +860,21 @@ impl ServerCall<'_, '_, '_> {
     /// of client `id`'s edict 0, then `colormap` its number, `team` its bottom colour + 1 and
     /// `netname` its name, `name` the string value made of it.
     pub(crate) fn clear_client_edict(&mut self, id: ClientId, name: i32, colors: i32) {
-        let ent = id.edict();
+        self.clear_entity(id.edict());
+        self.name_client_edict(id, name, colors);
+    }
+
+    /// `ED_ClearEdict`'s fields: every one of entity `n`'s is 0.
+    pub(crate) fn clear_entity(&mut self, n: usize) {
         let fields = self.vm.machine_view().edicts().layout().entityfields();
         for slot in 0..fields {
             // A slot past the edict's fields is not written.
             let _written = self.vm.machine().edicts_mut().set_field(
-                EdictNumber::new(ent),
+                EdictNumber::new(n),
                 slot,
                 Slot::from_i32(0),
             );
         }
-        self.name_client_edict(id, name, colors);
     }
 
     /// What `Host_Spawn_f` sets on client `id`'s edict after clearing it (PHYS-10.1), and

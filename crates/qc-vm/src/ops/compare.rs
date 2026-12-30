@@ -158,7 +158,7 @@ pub(super) fn string_cmp(
 
 /// id's `strcmp` reduced to the byte difference VM-7.2 fixes: 0 when equal, else the first
 /// differing byte of `a` minus that of `b` as unsigned bytes, the shorter string's NUL as 0.
-fn strcmp(a: &[u8], b: &[u8]) -> i32 {
+pub(crate) fn strcmp(a: &[u8], b: &[u8]) -> i32 {
     let mut i = 0_usize;
     loop {
         let ca = a.get(i).copied();

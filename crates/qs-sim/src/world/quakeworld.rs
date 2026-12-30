@@ -9,7 +9,7 @@
 //! QW-8): the server runs its physics on its own clock, then reads each client's packet, its
 //! string commands first.
 
-use qc_builtins::engine_state::{SetString, StaticBuffer};
+use qc_builtins::engine_state::{EngineProfile, SetString, StaticBuffer};
 use qc_builtins::info::{InfoString, MAX_INFO_STRING};
 use qc_progs::{Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::Slot;
@@ -20,8 +20,9 @@ use qs_units::Vec3;
 use super::{World, WorldError};
 use crate::clients::connection::{Msg, NetAdr, Pace, Shown};
 use crate::clients::{
-    ClientId, ClientSlot, Driver, Lifecycle, Link, NO_PING, NUM_SPAWN_PARMS, Phase, Role, SlotKind,
+    ClientId, ClientSlot, Driver, Lifecycle, Link, NO_PING, Phase, Role, SlotKind,
 };
+use crate::fteqw::{Handler, Sender};
 use crate::messages::{PRINT_HIGH, PrecacheList};
 use crate::player::CommandTimes;
 use crate::pmove::MoveCmd;
@@ -31,10 +32,9 @@ use crate::protocol::quakeworld::{
 use crate::server::ServerCall;
 use crate::settings::Setting;
 use crate::spawn::ParseRules;
-use crate::user_commands::{atoi, tokenize};
+use crate::user_commands::{SayTo, atoi, tokenize};
 
 use self::move_message::{ClientMove, ClientReader, MoveMessage, NO_LOSS};
-use self::ucmds::SayTo;
 
 /// `prespawn`'s map checksum word, `check = atoi(Cmd_Argv(3))` (QW-13.8).
 const PRESPAWN_CHECK_ARG: usize = 3;
@@ -100,11 +100,15 @@ impl World {
         self.check_timeouts(progs)?;
         // QW-20.3: `SV_CheckLog ();`, "toggle the log buffer if full".
         self.check_log();
-        if !self.server.paused {
-            self.call(progs)
-                .physics_quakeworld()
-                .map_err(WorldError::Frame)?;
+        let paused = self.server.paused;
+        let mut call = self.call(progs);
+        if paused {
+            call.stand_still(frametime)
+        } else {
+            call.physics_quakeworld()
         }
+        .map_err(WorldError::Frame)?;
+        self.do_waiting(progs)?;
         // SV_ReadPackets: the packets sent from outside the world's links, then each client's
         // packet, as the clients send in slot order (QW-21.2).
         self.read_connectionless(progs)?;
@@ -115,6 +119,7 @@ impl World {
         self.execute_consoles(progs);
         // QW-9.4: `SV_CheckVars ();`.
         self.check_vars();
+        self.do_waiting(progs)?;
         // QW-13.9: SV_SendClientMessages.
         self.send_client_messages(progs)?;
         // QW-23.2: "send a heartbeat to the master if needed".
@@ -142,6 +147,7 @@ impl World {
                 continue;
             }
             let name = slot.name.clone();
+            let is_bot = slot.kind == SlotKind::Bot;
             // `if (c->drop) { SV_DropClient(c); c->drop = false; continue; }` (QW-3.9).
             if self.server.builtins.engine_mut().drops.remove(&id.slot()) {
                 self.drop_quakeworld(progs, id)?;
@@ -150,6 +156,12 @@ impl World {
             let Some(link) = self.link_mut(id) else {
                 continue;
             };
+            // FTEBI-33.5: a bot of the program's is sent nothing.
+            if is_bot {
+                link.netchan.message.clear();
+                link.datagram.clear();
+                continue;
+            }
             link.move_backbuf();
             if link.netchan.message.overflowed() {
                 link.netchan.message.clear();
@@ -468,6 +480,11 @@ impl World {
         let Some(slot) = self.server.clients.get_mut(id) else {
             return Ok(());
         };
+        // FTEBI-33.5: a bot of the program's sends nothing.
+        if slot.kind == SlotKind::Bot && slot.is_in_use() {
+            slot.commands.clear();
+            return Ok(());
+        }
         // QW-14.9: a client outside the world sent its own packets, read as they came.
         if let Some(Driver::Outside { packets }) = slot.link_mut().map(|link| &mut link.driver) {
             for packet in core::mem::take(packets) {
@@ -728,7 +745,29 @@ impl World {
         id: ClientId,
         text: &[u8],
     ) -> Result<(), WorldError> {
+        self.do_user_command(progs, id, text, Sender::Client)?;
+        self.do_waiting(progs)
+    }
+
+    /// The command `text` of client `id`, that it sent or the program gave in its name.
+    pub(super) fn do_user_command(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        text: &[u8],
+        sender: Sender,
+    ) -> Result<(), WorldError> {
         let words = tokenize(text, ParseRules::QuakeWorld);
+        let mut call = self.call(progs);
+        let handler = call.handler_of(id, text, sender);
+        match handler.map_err(WorldError::Frame)? {
+            Handler::Engine => {}
+            Handler::Nobody => return Ok(()),
+        }
+        let is_done = call.does_client_command(id, &words);
+        if is_done.map_err(WorldError::Frame)? {
+            return Ok(());
+        }
         let first = words.argv.first().map_or(&b""[..], Vec::as_slice);
         self.call(progs).begin_redirect(id);
         match first {
@@ -929,6 +968,13 @@ impl World {
             .strings
             .pr_set_string(SetString::Static(StaticBuffer::ClientName(id.info_slot())));
         let mut call = self.call(progs);
+        match call.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                call.set_up_client_fteqw(id, name);
+                return Ok(());
+            }
+        }
         call.clear_client_edict(id, name, 0);
         let ent = id.edict();
         // `val = GetEdictFieldValue(ent, "gravity"); if (val) val->_float = 1.0;`
@@ -966,7 +1012,7 @@ impl World {
         if slot.is_spawned() {
             return Ok(());
         }
-        let parms = slot.spawn_parms;
+        let parms = slot.spawn_parms.clone();
         let Some(state) = (match slot.lifecycle_mut() {
             Lifecycle::QuakeWorld(client) => Some(&mut **client),
             Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
@@ -984,6 +1030,15 @@ impl World {
         }
         let ent = id.edict();
         let mut call = self.call(progs);
+        match call.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                call.begin_fteqw(id, &parms).map_err(WorldError::Frame)?;
+                call.owe_brushes(id);
+                let models = self.look_up_model_checks(id);
+                return self.signon_reply(progs, |call| call.begin_reply(id, models));
+            }
+        }
         let entries = match role {
             Role::Player => vec![
                 call.global("ClientConnect").as_i32(),
@@ -1001,9 +1056,7 @@ impl World {
             }
         };
         if !entries.is_empty() {
-            for (n, parm) in (1..=NUM_SPAWN_PARMS).zip(parms) {
-                call.set_global(&format!("parm{n}"), parm);
-            }
+            call.give_parms(&parms);
         }
         for function in entries {
             call.set_time(call.clock());
@@ -1023,10 +1076,9 @@ impl ServerCall<'_, '_, '_> {
     /// Writes field `name` of the progs, not of the system set, when the progs has one:
     /// `GetEdictFieldValue`'s `if (val) val->_float = ...` (QW-8.2).
     fn set_progs_field(&mut self, n: usize, name: &str, value: Slot) {
-        let Some(slot) = self
-            .vm
-            .progs()
-            .ed_find_field(name.as_bytes())
+        let machine = self.vm.machine_view();
+        let Some(slot) = machine
+            .find_field(self.vm.progs(), name.as_bytes())
             .and_then(|def| usize::try_from(def.ofs).ok())
         else {
             return;

@@ -26,9 +26,20 @@ pub(super) struct Edict {
     pub(super) fields: Box<[Slot]>,
     /// How many times [`EdictStore::clear_edict`] cleared it (H2-5.4).
     pub(super) clearings: Clearings,
+    /// Whether FTE's programs may write to it, once it has been said (FTEBI-15.8).
+    pub(super) protection: Option<Protection>,
     /// Whether the edict may have been written since it was last made a copy of another, which
     /// [`EdictStore::restore_from`] reads to copy only what changed.
     pub(super) changed: bool,
+}
+
+/// Whether the programs of FTEQW may write to an edict, `wedict_t.readonly` (FTEBI-15.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Protection {
+    /// They may.
+    Open,
+    /// Each write is refused with a warning.
+    ReadOnly,
 }
 
 /// How many times `ED_ClearEdict` has cleared an edict, which Hexen II's server reads to see
@@ -53,6 +64,7 @@ impl core::fmt::Debug for Edict {
             .field("freetime", &self.freetime)
             .field("alloctime", &self.alloctime)
             .field("clearings", &self.clearings)
+            .field("protection", &self.protection)
             .field("fields", &self.fields)
             .finish()
     }
@@ -68,6 +80,7 @@ impl Clone for Edict {
             freetime: self.freetime,
             alloctime: self.alloctime,
             clearings: self.clearings,
+            protection: self.protection,
             fields: self.fields.clone(),
             // A new edict is no store's copy yet, so the first restore copies it.
             changed: true,
@@ -79,6 +92,7 @@ impl Clone for Edict {
         self.freetime = source.freetime;
         self.alloctime = source.alloctime;
         self.clearings = source.clearings;
+        self.protection = source.protection;
         self.fields.clone_from(&source.fields);
         self.changed = false;
     }
@@ -92,6 +106,7 @@ impl Edict {
             freetime: 0.0,
             alloctime: 0.0,
             clearings: Clearings::default(),
+            protection: None,
             fields: vec![Slot::ZERO; entityfields].into_boxed_slice(),
             changed: true,
         }

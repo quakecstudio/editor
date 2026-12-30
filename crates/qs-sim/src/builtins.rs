@@ -19,16 +19,17 @@ use qc_builtins::engine_state::{
 use qc_builtins::info::InfoTable;
 use qc_builtins::userinfo::ClientSlot;
 use qc_edict::EdictNumber;
-use qc_progs::{Game, QW_LIMIT_MAX_CLIENTS};
+use qc_progs::{Game, Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot};
 use qc_vm::convert::{double_to_float, float_to_int};
-use qc_vm::{Builtins, Context, ErrorKind, RunError};
+use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError, WatchChange};
 use qs_bsp::{Bsp, BspLoader};
 use qs_mdl::mdl::{IdLimits, MdlRules};
 use qs_mdl::{Mdl, Sprite};
 use qs_units::{Axis, Vec3};
 
 use crate::collision::MoveKind;
+use crate::fteqw::ModelIndex;
 use crate::messages::hexen2::{ChannelSound, Particles};
 use crate::messages::{BIT_MASK, BYTE_SHIFT, WRITE_BYTE, WRITE_ENTITY};
 use crate::protocol::EntAlpha;
@@ -95,6 +96,8 @@ pub(crate) const PARM2: u16 = 2;
 pub(crate) const PARM3: u16 = 3;
 pub(crate) const PARM4: u16 = 4;
 pub(crate) const PARM5: u16 = 5;
+pub(crate) const PARM6: u16 = 6;
+pub(crate) const PARM7: u16 = 7;
 /// `centerprint` (BUILTIN-11.2).
 pub(crate) const CENTERPRINT: u32 = 73;
 /// `dprint`, a console print, which a user command's redirect sends its client (QW-13.2).
@@ -129,7 +132,95 @@ const H2_SETCLASS: u32 = 66;
 /// `end[2] -= 256` in `PF_droptofloor` (WORLD-8.5).
 const DROP_DEPTH: f32 = 256.0;
 
+/// An `i32` bound as the float the model stores.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "spec WORLD-8.2: a sprite's bounds are small ints id stores as floats"
+)]
+const fn f32_of(value: i32) -> f32 {
+    value as f32
+}
+
+/// Hexen II's message builtins whose bytes are not Quake's (H2-4, H2-13.16, H2-13.17):
+/// `lightstylestatic`, `particle2`, `plaque_draw`, `rain_go`, `particleexplosion`,
+/// `particle3`, `particle4`, `starteffect`, `endeffect`, `doWhiteFlash`, `UpdateSoundPos` and
+/// `StopSound`.
+const H2_LIGHTSTYLESTATIC: u32 = 5;
+const H2_PARTICLE2: u32 = 42;
+const H2_PLAQUE_DRAW: u32 = 79;
+const H2_RAIN_GO: u32 = 80;
+const H2_PARTICLEEXPLOSION: u32 = 81;
+const H2_PARTICLE3: u32 = 85;
+const H2_PARTICLE4: u32 = 86;
+const H2_STARTEFFECT: u32 = 88;
+const H2_ENDEFFECT: u32 = 89;
+const H2_WHITE_FLASH: u32 = 104;
+const H2_UPDATESOUNDPOS: u32 = 105;
+const H2_STOPSOUND: u32 = 106;
+/// Hexen II's `tracearea` (H2-14.7).
+const H2_TRACEAREA: u32 = 33;
+/// Hexen II's `movestep` (H2-14.6).
+const H2_MOVESTEP: u32 = 82;
+
+/// `finaleFinished`, the first of the rerelease's builtins (RRE-4.2).
+const FINALE_FINISHED: u32 = 79;
+/// `localsound` (RRE-2.1).
+const LOCALSOUND: u32 = 80;
+/// `CheckPlayerEXFlags` (RRE-4.2).
+const CHECK_PLAYER_EX_FLAGS: u32 = 90;
+/// `walkpathtogoal` (RRE-4.2).
+const WALK_PATH_TO_GOAL: u32 = 91;
+
+impl Builtins for Server {
+    fn limit(&self, game: qc_progs::Game) -> Option<u32> {
+        match self.table {
+            BuiltinTable::Id => self.builtins.limit(game),
+            BuiltinTable::Rerelease => Some(RRE_NUM_BUILTINS),
+        }
+    }
+
+    /// The engine's `rand()`, which `random` draws from too (H2-3.7).
+    fn rand(&mut self) -> Option<u32> {
+        self.builtins.rand()
+    }
+
+    fn engine_buffer(&mut self, value: i32) -> Option<&mut Vec<u8>> {
+        self.builtins.engine_buffer(value)
+    }
+
+    fn run_ended(&mut self, machine: &Machine) {
+        self.builtins.run_ended(machine);
+    }
+
+    /// `externs->Printf` (FTEVM-17.2): the warning is on the console and in `qconsole.log`.
+    fn warn(&mut self, message: &str) {
+        self.con_printf(message.as_bytes());
+    }
+
+    fn watched(&mut self, machine: &mut Machine, progs: &Progs<'_>, change: &WatchChange) {
+        self.builtins.watched(machine, progs, change);
+        self.print_ftes();
+    }
+
+    fn call(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
+        match self.builtins.engine().profile {
+            EngineProfile::Fteqw => self.fte_call(number, context),
+            EngineProfile::Id | EngineProfile::VkQuake => self.id_call(number, context),
+        }
+    }
+
+    fn engine_string(&self, value: i32) -> Option<&[u8]> {
+        self.builtins.engine_string(value)
+    }
+}
+
 impl Server {
+    /// `Con_Printf`: `text` is on the console and in `qconsole.log`.
+    pub(crate) fn con_printf(&mut self, text: &[u8]) {
+        self.console_out.extend_from_slice(text);
+        self.quakeworld.log.echo(&self.quakeworld.files, text);
+    }
+
     /// A builtin that may add a model to the precache list, then the model it added loaded
     /// (WORLD-8.2, H2-10.5).
     fn precache_model(
@@ -142,7 +233,7 @@ impl Server {
         self.builtins.call(number, context)?;
         // A name not precached before is the new last entry.
         if let Some(name) = self.builtins.engine().model_precache.get(before).cloned() {
-            self.loaded(before, &name, game);
+            self.loaded(ModelIndex::new(before), &name, game);
         }
         Ok(())
     }
@@ -177,31 +268,45 @@ impl Server {
         }
     }
 
-    /// The model just precached as model index `index`, `name`: a BSP is loaded for its hulls
+    /// The model just precached as `model`, `name`: a BSP is loaded for its hulls
     /// and bounds, a sprite for its bounds, and under Hexen II an alias model for its bounds
     /// (H2-10.5); under the others an alias model has the bounds `qc-builtins` gives (WORLD-8.2).
-    fn loaded(&mut self, index: usize, name: &str, game: Game) {
+    pub(crate) fn loaded(&mut self, model: ModelIndex, name: &str, game: Game) {
         if name.ends_with(".bsp") {
-            let Some(bytes) = (self.files)(name) else {
-                return;
-            };
-            // H2-10.1: in the map's format.
-            let format = self.collision.format();
-            let Ok(bsp) = Bsp::read_format(&bytes, BspLoader::default(), format, &[]) else {
-                return;
-            };
-            self.collision.add_brush(index, &bsp);
-            if let Some(model) = bsp.models.first() {
-                self.push_bounds(
-                    name,
-                    ModelBounds {
-                        mins: model.mins,
-                        maxs: model.maxs,
-                    },
-                );
-            }
+            self.loaded_map(model, (name, 0), name);
         } else {
             self.load_bounds(name, game);
+        }
+    }
+
+    /// The same for part `part` of the map file `file`, which the list has as `name`.
+    pub(crate) fn loaded_map(
+        &mut self,
+        model: ModelIndex,
+        (file, part): (&str, usize),
+        name: &str,
+    ) {
+        let Some(bytes) = (self.files)(file) else {
+            return;
+        };
+        // H2-10.1: in the map's format.
+        let format = self.collision.format();
+        let Ok(bsp) = Bsp::read_format(&bytes, BspLoader::default(), format, &[]) else {
+            return;
+        };
+        self.collision.add_part(model, &bsp, part);
+        match self.builtins.engine().profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => self.surfaces.add(model, &bsp, part),
+        }
+        if let Some(model) = bsp.models.get(part) {
+            self.push_bounds(
+                name,
+                ModelBounds {
+                    mins: model.mins,
+                    maxs: model.maxs,
+                },
+            );
         }
     }
 
@@ -313,65 +418,17 @@ impl Server {
             })),
         }
     }
-}
 
-/// An `i32` bound as the float the model stores.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "spec WORLD-8.2: a sprite's bounds are small ints id stores as floats"
-)]
-const fn f32_of(value: i32) -> f32 {
-    value as f32
-}
-
-/// Hexen II's message builtins whose bytes are not Quake's (H2-4, H2-13.16, H2-13.17):
-/// `lightstylestatic`, `particle2`, `plaque_draw`, `rain_go`, `particleexplosion`,
-/// `particle3`, `particle4`, `starteffect`, `endeffect`, `doWhiteFlash`, `UpdateSoundPos` and
-/// `StopSound`.
-const H2_LIGHTSTYLESTATIC: u32 = 5;
-const H2_PARTICLE2: u32 = 42;
-const H2_PLAQUE_DRAW: u32 = 79;
-const H2_RAIN_GO: u32 = 80;
-const H2_PARTICLEEXPLOSION: u32 = 81;
-const H2_PARTICLE3: u32 = 85;
-const H2_PARTICLE4: u32 = 86;
-const H2_STARTEFFECT: u32 = 88;
-const H2_ENDEFFECT: u32 = 89;
-const H2_WHITE_FLASH: u32 = 104;
-const H2_UPDATESOUNDPOS: u32 = 105;
-const H2_STOPSOUND: u32 = 106;
-/// Hexen II's `tracearea` (H2-14.7).
-const H2_TRACEAREA: u32 = 33;
-/// Hexen II's `movestep` (H2-14.6).
-const H2_MOVESTEP: u32 = 82;
-
-/// `finaleFinished`, the first of the rerelease's builtins (RRE-4.2).
-const FINALE_FINISHED: u32 = 79;
-/// `localsound` (RRE-2.1).
-const LOCALSOUND: u32 = 80;
-/// `CheckPlayerEXFlags` (RRE-4.2).
-const CHECK_PLAYER_EX_FLAGS: u32 = 90;
-/// `walkpathtogoal` (RRE-4.2).
-const WALK_PATH_TO_GOAL: u32 = 91;
-
-impl Builtins for Server {
-    fn limit(&self, game: qc_progs::Game) -> Option<u32> {
-        match self.table {
-            BuiltinTable::Id => self.builtins.limit(game),
-            BuiltinTable::Rerelease => Some(RRE_NUM_BUILTINS),
-        }
-    }
-
-    /// The engine's `rand()`, which `random` draws from too (H2-3.7).
-    fn rand(&mut self) -> Option<u32> {
-        self.builtins.rand()
-    }
-
+    /// Calls builtin `number` of id's table, or of the table that extends it.
     #[expect(
         clippy::too_many_lines,
         reason = "one match over the builtins the world intercepts reads best whole"
     )]
-    fn call(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
+    pub(crate) fn id_call(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Result<(), RunError> {
         if self.table == BuiltinTable::Rerelease && number >= FINALE_FINISHED {
             return self.rerelease_call(number, context);
         }
@@ -606,10 +663,6 @@ impl Builtins for Server {
             }
             _ => self.builtins.call(number, context),
         }
-    }
-
-    fn engine_string(&self, value: i32) -> Option<&[u8]> {
-        self.builtins.engine_string(value)
     }
 }
 

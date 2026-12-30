@@ -413,3 +413,24 @@ limits = [
   { limit = "model_skins", quote = "BOUNDI(loadmodel->numskins,0,65536);", at = "65536", reading = "below", past = "refused" },
   { limit = "model_skin_height", quote = "BOUNDI(skinheight,0,65536);", at = "65536", reading = "below", past = "refused" },
 ]
+
+# FTEQW's builtin tables as its engine reads them when it runs a program (FTEBI-1), for
+# crates/qc-builtins/src/fte/table.rs. `defines` are the macros of FTE's standard build that the
+# tables test: engine/common/config_fteqw.h, engine/common/bothdefs.h and engine/qclib/progsint.h.
+# Pins recorded on 2026-12-29.
+[run_time]
+source = "fteqw"
+defines = ["CL_MASTER", "CSQC_DAT", "ENGINE_ROUTING", "HAVE_LEGACY", "HAVE_MEDIA_DECODER", "HEXEN2", "MENU_DAT", "MVD_RECORDING", "NETPREPARSE", "PACKAGEMANAGER", "QCGC", "TERRAIN", "USERBE"]
+tables = [
+  { name = "SERVER", path = "engine/server/pr_cmds.c", sha256 = "2bd90c0efb94e35247cde061d8d1d2f06d9d2fea4370fb0b0aa499dac544ff59", numbers = 4 },
+  { name = "CLIENT", path = "engine/client/pr_csqc.c", sha256 = "be8b13c4bdb5c8fa3bccf46623f054a451e9cfcdde8aac442e64b86dcd6f3824", numbers = 1 },
+  { name = "MENU", path = "engine/client/pr_menu.c", sha256 = "b2505fb25a6ce1e5f2bef019cf4a5041ced2983ee6ef09f1c536cb8e9fe5c7b7", numbers = 1 },
+]
+
+# The extensions that a program can ask about (FTEBI-36). `defines` are the macros of FTE's standard
+# client that the list tests, without those of what this engine does not have: Quake II's and Quake
+# III's games, a database and pages from the web.
+[run_time.extensions]
+path = "engine/common/pr_bgcmd.c"
+sha256 = "28f0ff7cfd08e7c148d447da6b0896003f1e2ba431b5083dae314269a392dc6c"
+defines = ["HALFLIFEMODELS", "HAVE_LEGACY", "PSET_SCRIPT", "QCGC", "RAGDOLL", "TERRAIN"]

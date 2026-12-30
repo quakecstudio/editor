@@ -151,6 +151,9 @@ impl LaunchSpec {
     /// The extra word, followed by a game's name (`quake`, `quakeworld` or `hexen2`), that
     /// plays that game (QW-1.2, H2-1).
     pub const DEFINITION: &'static str = "--definition";
+    /// The extra word, followed by a set's name (`game` or `fteqw`), that runs the program with
+    /// those opcodes (FTEVM-1.1).
+    pub const OPCODES: &'static str = "--opcodes";
     /// The extra word that starts the game paused, before a frame runs after the map loads.
     pub const PAUSED: &'static str = "--paused";
 

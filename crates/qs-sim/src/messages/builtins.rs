@@ -14,7 +14,10 @@
 //! The bytes of the builtins that send something, such as `sound` and `WriteByte` (NET-5).
 //! `qc-builtins` checks the call and counts its bytes; a `mirror_` function here then writes them.
 
+use qc_builtins::EngineProfile;
 use qc_builtins::engine_state::Precache;
+use qc_edict::EdictNumber;
+use qc_progs::{Game, OpcodeSet};
 use qc_vm::RunError;
 use qc_vm::convert::float_to_int;
 
@@ -39,6 +42,17 @@ const PARTICLE_DIR_SCALE: f32 = 16.0;
 const LARGE_SOUND_ENTITY: i32 = 8192;
 /// The channels a sound's short carries, `channel >= 8` (NET-6.7).
 const SOUND_CHANNELS: i32 = 8;
+
+/// What `SV_StartSound` is asked for: a sound by its name, from an entity, on one of its channels.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SoundStart {
+    pub(crate) entity: EdictNumber,
+    pub(crate) channel: i32,
+    pub(crate) sample: Vec<u8>,
+    /// 0 to 255.
+    pub(crate) volume: i32,
+    pub(crate) attenuation: f32,
+}
 
 impl ServerCall<'_, '_, '_> {
     /// The joined text of the string parameters from `first` (BUILTIN-7.3); with a
@@ -153,12 +167,18 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// QuakeSpasm's `G_EDICTNUM` (RRE-2.4): the entity's byte offset divided by the edict size,
-    /// truncated as C's `/` is, with no check that it falls on an edict; a number below 0 or at
+    /// truncated as C's `/` is, with no check that it falls on an edict, or its number with FTE's
+    /// opcodes (FTEVM-2.7); a number below 0 or at
     /// or past `num_edicts` is the host error `NUM_FOR_EDICT: bad pointer`.
     fn num_for_edict(&self, value: i32) -> Result<usize, RunError> {
         let edicts = self.vm.machine_view().edicts();
+        let layout = edicts.layout();
+        let step = match layout.opcodes() {
+            OpcodeSet::Game => layout.edict_size(),
+            OpcodeSet::Fteqw => 1,
+        };
         value
-            .checked_div(edicts.layout().edict_size())
+            .checked_div(step)
             .and_then(|n| usize::try_from(n).ok())
             .filter(|&n| n < edicts.num_edicts())
             .ok_or_else(|| {
@@ -183,12 +203,46 @@ impl ServerCall<'_, '_, '_> {
     /// `sound`'s bytes to the unreliable datagram (BUILTIN-12.3), once `qc-builtins` has
     /// accepted the call.
     pub(crate) fn mirror_sound(&mut self) {
-        let ent = self.edict_of(self.vm.parm_raw(PARM0));
-        let channel = float_to_int(self.vm.parm_float(PARM1));
-        let sample = self.string_text(self.vm.parm_raw(PARM2));
-        let volume = float_to_int(self.vm.parm_float(PARM3) * VOLUME_SCALE);
-        let attenuation = self.vm.parm_float(PARM4);
-        let name = String::from_utf8_lossy(&sample).into_owned();
+        let sound = self.sound_asked_for();
+        self.start_sound_quake(&sound);
+    }
+
+    /// The sound that a call of `sound` asks for.
+    pub(crate) fn sound_asked_for(&self) -> SoundStart {
+        SoundStart {
+            entity: EdictNumber::new(self.edict_of(self.vm.parm_raw(PARM0))),
+            channel: float_to_int(self.vm.parm_float(PARM1)),
+            sample: self.string_text(self.vm.parm_raw(PARM2)),
+            volume: float_to_int(self.vm.parm_float(PARM3) * VOLUME_SCALE),
+            attenuation: self.vm.parm_float(PARM4),
+        }
+    }
+
+    /// `SV_StartSound`, by the protocol of the game: a sound that the program or the engine
+    /// starts.
+    pub(crate) fn start_sound(&mut self, sound: &SoundStart) -> Result<(), RunError> {
+        match self.profile() {
+            EngineProfile::Fteqw => return self.start_sound_fteqw(sound),
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+        }
+        match self.game() {
+            Game::Quake => self.start_sound_quake(sound),
+            Game::Hexen2 => self.start_sound_hexen2(sound),
+            Game::QuakeWorld => return self.start_sound_quakeworld(sound),
+        }
+        Ok(())
+    }
+
+    fn start_sound_quake(&mut self, sound: &SoundStart) {
+        let SoundStart {
+            entity,
+            channel,
+            ref sample,
+            volume,
+            attenuation,
+        } = *sound;
+        let ent = entity.index();
+        let name = String::from_utf8_lossy(sample).into_owned();
         let Some(sound_num) = self
             .server
             .builtins

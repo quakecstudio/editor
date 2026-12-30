@@ -7,13 +7,14 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use qc_progs::Progs;
+use qc_progs::{OpcodeSet, Progs};
 
 use super::{
     Callback, FIRE_MAX_SECONDS, FireBy, FireError, FireOptions, FireTrace, TraceEnd, TraceEvent,
 };
+use crate::LoadOptions;
 use crate::scenario::{SCN_FRAMETIME, Seconds};
-use crate::world::tests::{Running, entity, ledge, running};
+use crate::world::tests::{Running, compile_for_fteqw, entity, ledge, running, running_from};
 use crate::world::{CLIENT_EDICT, HostCommand, QcValue};
 
 /// A program with id's way of firing targets (`subs.qc`, `SUB_UseTargets`) and a class for
@@ -112,6 +113,18 @@ fn fired(entities: &str, n: usize, options: FireOptions) -> (Running, FireTrace)
     let progs = Progs::read(&bytes).unwrap();
     let trace = run.world.fire(&progs, n, options).unwrap();
     (run, trace)
+}
+
+/// [`fired`]'s trace of the same map and program built for FTEQW and run with its opcodes.
+fn fired_with_ftes(entities: &str, n: usize) -> FireTrace {
+    let options = LoadOptions {
+        opcodes: OpcodeSet::Fteqw,
+        ..LoadOptions::default()
+    };
+    let bytes = compile_for_fteqw(TRIGGERS);
+    let mut run = running_from(&ledge(), bytes.clone(), entities, Vec::new(), options);
+    let progs = Progs::read(&bytes).unwrap();
+    run.world.fire(&progs, n, FireOptions::default()).unwrap()
 }
 
 fn button_and(second: &str) -> String {
@@ -298,6 +311,20 @@ fn a_target_with_no_use_answers_nothing() {
         })
         .collect();
     assert_eq!(unanswered, [(FIRST, FIRST + 1, "info_null")]);
+}
+
+// spec FIRE-2.4: what a program does with a target it found is read from FTE's opcodes too, whose
+// calls are `OP_CALL1H` to `OP_CALL8H`
+#[test]
+fn a_trace_reads_ftes_opcodes() {
+    for second in [
+        entity("info_null", "0 0 24", "\"targetname\" \"d\"\n"),
+        entity("func_door", "0 0 24", "\"targetname\" \"d\"\n"),
+    ] {
+        let map = button_and(&second);
+        let (_, trace) = fired(&map, FIRST, FireOptions::default());
+        assert_eq!(fired_with_ftes(&map, FIRST), trace);
+    }
 }
 
 // spec FIRE-2.4: a target with a use is answered, and so is a teleporter's destination, which id's

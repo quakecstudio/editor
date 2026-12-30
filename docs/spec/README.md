@@ -53,7 +53,7 @@ statement to be cited (TEST-3 in [`../testing.md`](../testing.md)).
 - Every active statement in `docs/spec/*.md` and its subdirectories, such as `docs/spec/engine/`, is
   cited in test code or is listed in [`coverage-baseline.tsv`](coverage-baseline.tsv). `README.md`
   and `_`-prefixed templates hold no statements. A citation is a line starting `// spec <ID>` in the
-  test code of a Rust file under `crates/`, `apps/` or `xtask/`. `xtask`'s oracle module tests the
+  test code of a Rust file under `crates/`, `apps/` or `xtask/`, or in a test program. `xtask`'s oracle module tests the
   oracles' C through the built oracle, and its `fixtures/` cite statements of their own.
 - Only a citation in test code counts, since TEST-3 asks for a test citing each statement. Test code
   is any of these:
@@ -61,7 +61,8 @@ statement to be cited (TEST-3 in [`../testing.md`](../testing.md)).
   - an item marked `#[test]` or `#[cfg(test)]`, such as an inline `mod tests`;
   - the file of a module declared `#[cfg(test)] mod name;` (a test vector module such as
     `crates/qc-lno/src/vectors.rs`) and the files under its directory;
-  - xtask's oracle scenarios in `xtask/src/oracles/scenarios/`, which are differential tests.
+  - xtask's oracle scenarios in `xtask/src/oracles/scenarios/`, which are differential tests;
+  - the QuakeC programs in `docs/spec/vectors/fte-server/`, which a test of `qs-differential` runs.
 
   A `// spec` line anywhere else cites nothing and is an error, so it cannot pass for coverage:
   shipped code names the statement it follows in a plain comment (`// VM-12.3: ...`) or its rustdoc.
@@ -130,6 +131,9 @@ Each section holds, in this order:
 | `FIRE` | [`fire.md`](fire.md) | Firing an entity of the open map in `qs-sim`: the firing, the trace of what the program did, how a trace ends, the issues only running shows, and `map.fire` and `map.logic_issues` | [#1135](https://github.com/quakecstudio/editor/issues/1135) |
 | `FTE` | [`dialect-fteqcc-rerelease.md`](dialect-fteqcc-rerelease.md) | The FTEQCC features the 2021 rerelease QuakeC uses, each a construct vanilla `qcc` rejects: `for`, `switch`, `break`/`continue`, `++`/`--`, compound assignment, `%`, `?:`, vector members, `const`, `var`, `nosave`, arrays, `typedef struct`, `enum`, `#pragma`; and that the rerelease fits version 6 | [#57](https://github.com/quakecstudio/editor/issues/57) |
 | `FTEF` | [`dialect-fteqcc.md`](dialect-fteqcc.md) | The full FTEQCC dialect beyond the rerelease subset: integer and the other C scalar types, typed numeric literals, pointers, sized and multidimensional arrays, `struct`/`union`, `typedef`, `enumflags`, classes, accessors, `__variant`, and the remaining `#pragma` directives. They parse and resolve only, and codegen is marked later | [#81](https://github.com/quakecstudio/editor/issues/81) |
+| `FTEVM` | [`fte-vm.md`](fte-vm.md) | FTEQW's virtual machine: its opcodes 66 to 281, the memory a pointer can reach, its bounds checks and messages, and where our port differs | [#1536](https://github.com/quakecstudio/editor/issues/1536) |
+| `FTEBI` | [`fte-builtins.md`](fte-builtins.md) | FTEQW's builtins: which function a number or a name is, and what each does | [#1541](https://github.com/quakecstudio/editor/issues/1541) |
+| `FTEMDL` | [`fte-models.md`](fte-models.md) | FTEQW's animated models: how each of its formats is read, and the animations, events, bones and tags in them | [#1541](https://github.com/quakecstudio/editor/issues/1541) |
 | `GMQ` | [`dialect-gmqcc.md`](dialect-gmqcc.md) | The GMQCC dialect Xonotic compiles with: `-std=gmqcc` and the flags Xonotic adds, each behaviour quoted from GMQCC's manual; parse and resolve, no code ported | [#194](https://github.com/quakecstudio/editor/issues/194) |
 | `FS` | [`filesystem.md`](filesystem.md) | The game filesystem: search path order, `-basedir`, `-game`, `-path`, finding a file, the rerelease layout, recognising an install and its files by checksum | [#29](https://github.com/quakecstudio/editor/issues/29) |
 | `H2` | [`hexen2.md`](hexen2.md) | What Hexen II's engine does that id's WinQuake does not, as uHexen2 implements it: its program file, header CRCs and system globals and fields per version, and its server's limits and settings so far | [#1171](https://github.com/quakecstudio/editor/issues/1171) |

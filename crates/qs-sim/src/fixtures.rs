@@ -2,6 +2,7 @@
 
 //! Test maps: a BSP built from a spec of its planes, nodes, leaves and clipnodes.
 
+use qs_bsp::bspx::Bspx;
 use qs_bsp::{
     BSP_HEADER_LUMPS, BSP_HEADNODE_SLOTS, BSP_NUM_AMBIENTS, Bsp, BspFormat, BspVersion, ClipNode,
     Leaf, Lump, Model, Node, Plane,
@@ -146,4 +147,21 @@ pub(crate) fn bsp(spec: &MapSpec) -> Bsp<'static> {
         }))
         .collect(),
     }
+}
+
+/// A file with no more than a map's header and, in its extended part, `lump` as its list of
+/// brushes (FTEBI-47.1).
+pub(crate) fn listed_brushes(lump: Vec<u8>) -> Vec<u8> {
+    const HEADER: u8 = 124;
+    /// Where the offset of the third lump is, after its ident and two lumps before it.
+    const OFFSET: usize = 20;
+    let mut file = vec![0; usize::from(HEADER)];
+    if let Some(offset) = file.get_mut(OFFSET) {
+        *offset = HEADER;
+    }
+    let mut lumps = Bspx::default();
+    lumps.set(b"BRUSHLIST", lump);
+    let written = lumps.append_to(&mut file);
+    debug_assert!(written.is_ok(), "the lump is small");
+    file
 }

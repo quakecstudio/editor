@@ -13,6 +13,7 @@
 //! looks before it moves (its baseline), and the player's own state. `world/signon.rs` calls these
 //! in order.
 
+use qc_builtins::EngineProfile;
 use qc_edict::EdictNumber;
 use qc_progs::Game;
 use qc_vm::RunError;
@@ -328,20 +329,52 @@ impl ServerCall<'_, '_, '_> {
         }
     }
 
+    /// Whether what the program wrote to the client as it entered is kept, and where the client
+    /// looks first. FTEQW's `SV_SendFixAngle` reads one of two fields (FTEBI-21.58).
+    fn entrance(&mut self, n: usize) -> (bool, [f32; 3]) {
+        match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {
+                let [pitch, yaw, _] = self.angles(n, "angles");
+                let keeps_message = match self.game() {
+                    Game::Hexen2 => true,
+                    Game::Quake | Game::QuakeWorld => false,
+                };
+                (keeps_message, [pitch, yaw, 0.0])
+            }
+            EngineProfile::Fteqw => {
+                let field = if self.float(n, "fixangle") == 0.0 {
+                    "v_angle"
+                } else {
+                    "angles"
+                };
+                let angles = self.angles(n, field);
+                self.set_float(n, "fixangle", 0.0);
+                (true, angles)
+            }
+        }
+    }
+
+    /// `svc_lightstyle` for each of id's styles.
+    fn standard_styles(&self) -> Vec<Vec<u8>> {
+        let styles = &self.server.builtins.engine().lightstyles;
+        let style_message = |number| {
+            let text = styles.get(number).and_then(Option::as_ref);
+            let mut message = self.server.messages.message(usize::MAX, Overflow::Allowed);
+            message.write_byte(SVC_LIGHTSTYLE);
+            message.write_byte(i32::try_from(number).unwrap_or(0));
+            message.write_string(text.map_or_default(String::as_bytes));
+            message.take()
+        };
+        (0..MAX_LIGHTSTYLES).map(style_message).collect()
+    }
+
     /// `Host_Spawn_f`'s message, after the client has entered (NET-2.4).
     pub(crate) fn spawn_message(&mut self, client: ClientId) -> Result<(), RunError> {
         let time = double_to_float(self.clock());
-        let styles: Vec<Vec<u8>> = (0..MAX_LIGHTSTYLES)
-            .map(|i| {
-                self.server
-                    .builtins
-                    .engine()
-                    .lightstyles
-                    .get(i)
-                    .and_then(|s| s.as_ref())
-                    .map_or_default(|s| s.as_bytes().to_vec())
-            })
-            .collect();
+        let styles = match self.profile() {
+            EngineProfile::Fteqw => self.style_messages(),
+            EngineProfile::Id | EngineProfile::VkQuake => self.standard_styles(),
+        };
         let stats = [
             (STAT_TOTALSECRETS, "total_secrets"),
             (STAT_TOTALMONSTERS, "total_monsters"),
@@ -349,7 +382,7 @@ impl ServerCall<'_, '_, '_> {
             (STAT_MONSTERS, "killed_monsters"),
         ]
         .map(|(stat, name)| (stat, float_to_int(self.global(name).as_f32())));
-        let angles = self.angles(client.edict(), "angles");
+        let (keeps_message, angles) = self.entrance(client.edict());
         let hexen2 = match self.game() {
             Game::Hexen2 => true,
             Game::Quake | Game::QuakeWorld => false,
@@ -382,8 +415,8 @@ impl ServerCall<'_, '_, '_> {
             let message = &mut slot.message;
             // "send all current names, colors, and frag counts": `SZ_Clear` first, so what
             // `ClientConnect` and `PutClientInServer` wrote to the client is dropped; Hexen II
-            // cleared it before them (H2-29.4).
-            if !hexen2 {
+            // cleared it before them (H2-29.4), and so does FTEQW (FTEBI-21.58).
+            if !keeps_message {
                 message.clear();
             }
             message.write_byte(SVC_TIME);
@@ -405,10 +438,8 @@ impl ServerCall<'_, '_, '_> {
                 message.write_byte(i);
                 message.write_byte(*colors);
             }
-            for (i, style) in styles.iter().enumerate() {
-                message.write_byte(SVC_LIGHTSTYLE);
-                message.write_byte(i32::try_from(i).unwrap_or(0));
-                message.write_string(style);
+            for style in &styles {
+                message.write_bytes(style);
             }
             for (stat, value) in stats {
                 message.write_byte(SVC_UPDATESTAT);
@@ -417,9 +448,9 @@ impl ServerCall<'_, '_, '_> {
             }
             message.write_bytes(&effects);
             message.write_byte(SVC_SETANGLE);
-            message.write_angle(angles[0]);
-            message.write_angle(angles[1]);
-            message.write_angle(0.0);
+            for angle in angles {
+                message.write_angle(angle);
+            }
         }
         let msglen = self.server.messages.sizes().msglen;
         let mut data = self.server.messages.message(msglen, Overflow::Allowed);

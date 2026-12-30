@@ -32,7 +32,7 @@ const LICENSE_MARKERS: [&str; 2] = ["GNU GENERAL PUBLIC LICENSE", "Version 3, 29
 const SPECS_MANIFEST: &str = "specs/manifest.tsv";
 
 // `rb` is the Homebrew cask (packaging/homebrew/).
-const SOURCE_EXTENSIONS: [&str; 8] = ["rs", "py", "sh", "c", "h", "qc", "wgsl", "rb"];
+const SOURCE_EXTENSIONS: [&str; 9] = ["rs", "py", "sh", "c", "h", "qc", "qh", "wgsl", "rb"];
 // `postinstall` is the macOS installer package's script (packaging/macos/scripts/).
 const SOURCE_NAMES: [&str; 2] = ["Makefile", "postinstall"];
 // `src` is a QuakeC project's file list, `progs.src`, which carries no license line; `route`
@@ -42,10 +42,41 @@ const SOURCE_NAMES: [&str; 2] = ["Makefile", "postinstall"];
 // `desktop`, `plist`, `spec`, `wxs`, `xml`, `vdf`, `acf` and a deb's `control` are the release
 // packages' own files and Steam's (packaging/); `fgd` is an entity definition file, the golden
 // files of `cargo xtask entity-corpus`; `map` is a map's source, the map editor's fixtures.
-const TEXT_EXTENSIONS: [&str; 25] = [
-    "md", "toml", "yaml", "yml", "json", "jsonl", "lock", "html", "txt", "tsv", "csv", "hex",
-    "src", "route", "signon", "scenario", "desktop", "plist", "spec", "wxs", "xml", "vdf", "acf",
-    "fgd", "map",
+// `md5mesh`, `md5anim`, `md5` and `obj` are models that are text, and `framegroups` and `events`
+// the files beside a model that FTEQW reads (docs/spec/vectors/fte-server/models/).
+const TEXT_EXTENSIONS: [&str; 32] = [
+    "md",
+    "toml",
+    "yaml",
+    "yml",
+    "json",
+    "jsonl",
+    "lock",
+    "html",
+    "txt",
+    "tsv",
+    "csv",
+    "hex",
+    "src",
+    "route",
+    "signon",
+    "scenario",
+    "desktop",
+    "plist",
+    "spec",
+    "wxs",
+    "xml",
+    "vdf",
+    "acf",
+    "fgd",
+    "map",
+    "ent",
+    "md5mesh",
+    "md5anim",
+    "md5",
+    "obj",
+    "framegroups",
+    "events",
 ];
 const TEXT_NAMES: [&str; 4] = [LICENSE_FILE, ".gitignore", ".gitattributes", "control"];
 const COMMENT_OPENERS: [&str; 6] = ["//", "#", "<!--", "/*", "*", "--"];

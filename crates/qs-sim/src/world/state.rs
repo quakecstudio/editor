@@ -6,7 +6,7 @@
 
 use crate::offsets::{FieldOffset, GlobalOffset};
 use qc_edict::EdictNumber;
-use qc_progs::Progs;
+use qc_progs::{Def, Progs};
 use qc_types::PROGS_VECTOR_SLOTS;
 use qc_types::{Etype, Slot};
 
@@ -25,6 +25,24 @@ pub trait RawState {
     fn entity(&self, value: Slot) -> usize;
     /// A string value's text, empty when it names none.
     fn string(&self, progs: &Progs<'_>, value: Slot) -> Vec<u8>;
+    /// The name of a definition; `None` when it has none.
+    fn def_name(&self, progs: &Progs<'_>, def: Def) -> Option<Vec<u8>> {
+        progs.string(def.s_name).map(<[u8]>::to_vec)
+    }
+    /// The definition of every field that an edict has.
+    fn field_defs(&self, progs: &Progs<'_>) -> Vec<Def> {
+        progs.field_defs().iter().collect()
+    }
+    /// The definition of the field that a field value names.
+    fn field_at(&self, progs: &Progs<'_>, value: Slot) -> Option<Def> {
+        progs.ed_field_at_ofs(value.bits())
+    }
+    /// The name of the function that a function value names, `None` when it names none.
+    fn function_name(&self, progs: &Progs<'_>, value: Slot) -> Option<Vec<u8>> {
+        let index = usize::try_from(value.as_i32()).ok()?;
+        let function = progs.functions().get(index)?;
+        progs.string(function.s_name).map(<[u8]>::to_vec)
+    }
 }
 
 /// A server's state: its named globals and each edict's fields, in definition order.
@@ -53,7 +71,7 @@ pub(super) fn read_globals(progs: &Progs<'_>, raw: &impl RawState) -> Vec<NamedV
         .global_defs()
         .iter()
         .filter_map(|def| {
-            let (name, etype, first) = named(progs, def)?;
+            let (name, etype, first) = named(progs, raw, def)?;
             if matches!(etype, Etype::Function | Etype::Field) {
                 return None;
             }
@@ -70,12 +88,11 @@ pub(super) fn read_globals(progs: &Progs<'_>, raw: &impl RawState) -> Vec<NamedV
 
 /// Every named field of edict `n` in `raw`, as [`State::edicts`] lists them.
 fn read_fields(progs: &Progs<'_>, raw: &impl RawState, n: usize) -> Vec<NamedValue> {
-    progs
-        .field_defs()
-        .iter()
+    raw.field_defs(progs)
+        .into_iter()
         .skip(1)
         .filter_map(|def| {
-            let (name, etype, first) = named(progs, def)?;
+            let (name, etype, first) = named(progs, raw, def)?;
             let slots: Vec<Slot> = (0..etype.slot_count())
                 .map(|i| {
                     raw.field(
@@ -100,10 +117,8 @@ pub(super) fn typed_value(
     slots: &[Slot],
 ) -> QcValue {
     let first = slots.first().copied().unwrap_or(Slot::ZERO);
-    let name = |offset: i32| {
-        progs
-            .string(offset)
-            .map_or_default(|bytes| String::from_utf8_lossy(bytes).into_owned())
+    let text = |name: Option<Vec<u8>>| {
+        name.map_or_default(|name| String::from_utf8_lossy(&name).into_owned())
     };
     match etype {
         Etype::Float => QcValue::Float(first.as_f32()),
@@ -116,18 +131,11 @@ pub(super) fn typed_value(
         }
         Etype::String => QcValue::String(raw.string(progs, first)),
         Etype::Entity => QcValue::Entity(raw.entity(first)),
-        Etype::Field => QcValue::Field(
-            u32::try_from(first.as_i32())
-                .ok()
-                .and_then(|ofs| progs.ed_field_at_ofs(ofs))
-                .map_or_default(|def| name(def.s_name)),
-        ),
-        Etype::Function => QcValue::Function(
-            usize::try_from(first.as_i32())
-                .ok()
-                .and_then(|index| progs.functions().get(index))
-                .map_or_default(|function| name(function.s_name)),
-        ),
+        Etype::Field => {
+            let def = raw.field_at(progs, first);
+            QcValue::Field(text(def.and_then(|def| raw.def_name(progs, def))))
+        }
+        Etype::Function => QcValue::Function(text(raw.function_name(progs, first))),
         Etype::Void | Etype::Pointer => QcValue::Void,
     }
 }

@@ -8,6 +8,7 @@ use std::fmt;
 
 use qc_progs::Progs;
 use qc_types::{Etype, Slot};
+use qc_vm::ProgramNumber;
 
 use super::World;
 use super::inspect::{QcValue, named};
@@ -67,8 +68,9 @@ impl World {
             let QcValue::Entity(edict) = value else {
                 return Err(EvalError::NotAnEntity(path));
             };
-            let def = progs
-                .ed_find_field(field.as_bytes())
+            let def = self
+                .machine
+                .find_field(progs, field.as_bytes())
                 .ok_or_else(|| EvalError::Unknown(field.to_owned()))?;
             value = self
                 .field_value(progs, edict, def)
@@ -87,13 +89,14 @@ impl World {
         function: Option<i32>,
         name: &str,
     ) -> Result<QcValue, EvalError> {
+        let program = function.map_or(ProgramNumber::FIRST, ProgramNumber::of_function);
+        let functions = self.machine.functions(progs, program);
         let range = function
-            .and_then(|f| usize::try_from(f).ok())
-            .and_then(|f| progs.functions().get(f))
+            .and_then(|f| self.machine.function(progs, f))
             .map(|f| (f.parm_start, f.parm_start.saturating_add(f.locals)));
         let mut global = None;
-        for def in progs.global_defs().iter() {
-            let Some((def_name, etype, first)) = named(progs, def) else {
+        for def in self.machine.global_defs(progs, program) {
+            let Some((def_name, etype, first)) = named(progs, self, def) else {
                 continue;
             };
             if def_name != name {
@@ -105,8 +108,7 @@ impl World {
                 return Ok(self.global_value(progs, etype, first));
             }
             // Another function's local is not a global.
-            let anyones_local = progs
-                .functions()
+            let anyones_local = functions
                 .iter()
                 .any(|f| ofs >= f.parm_start && ofs < f.parm_start.saturating_add(f.locals));
             if global.is_none() && !anyones_local {

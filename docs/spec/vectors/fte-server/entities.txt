@@ -1,0 +1,166 @@
+found
+1 2 3 
+0 2 -1 -1 
+1 -1 2 0 2 -1 
+0 2 
+1 -1 
+2 0 
+2 0 
+3 
+1 
+1 0 
+2 1 0 
+lists
+0 2 2 end
+1 1 end
+0 2 2 end
+0 2 2 end
+0 end
+0 none
+near
+1 0 
+0 
+2 1 0 
+1 0 
+2 1 0 
+2 
+1 0 
+0 
+1 
+0 1 end
+2 1 end
+lives
+0
+1
+[kept]
+[thing]
+[]
+7
+-1
+0
+-1 
+1
+[]
+0
+1
+1
+0
+1
+0
+0
+0
+1
+0
+0
+[copied]
+\'7.000000 8.000000 9.000000\'
+3
+1
+0
+5
+12
+touching
+0
+touched by 0
+1
+\'500.000000 0.000000 4.000000\'
+touched by 0
+2
+reflected
+0
+[]
+0
+[]
+0
+6
+t_float 2 [6]
+t_name 1 []
+t_vector 3 []
+t_float 2 [0.100000]
+t_float 2 [1234567]
+t_float 2 [-0.000001]
+t_name 1 [a\\\\b\\n\\\"q\\\"]
+t_vector 3 [1 2.5 -3]
+t_vector 3 []
+t_entity 4 []
+t_function 6 [0:found]
+t_int 8 [-5]
+t_double 12 [0.100000]
+t_uint 9 [4000000000]
+1 t_name 1 [x\\\\ny\\\\\\\\z]
+1 t_vector 3 [4 5 6]
+1 t_vector 3 [7 8 0]
+1 t_vector 3 []
+1 t_function 6 [0:lists]
+Can\'t find function none
+0 t_function 6 [0:lists]
+Can\'t find function 
+0 t_function 6 [0:lists]
+1 t_entity 4 [3]
+1 t_entity 4 [2]
+1 t_float 2 [12]
+1 t_float 2 [12.500000]
+1 t_float 2 []
+1 t_float 2 [16]
+1 t_int 8 [17]
+1 t_int 8 [17]
+1 t_int 8 [-3]
+1 t_int 8 [1]
+1 t_uint 9 [4000000000]
+1 t_double 12 []
+1 t_long 10 [-9000000000]
+1 t_wide 11 [9000000000]
+texts
+\"origin\" \"5 6 7\"
+\"t_vector\" \"1 2 3\"
+\"t_name\" \"one\\ntwo\"
+\"t_float\" \"2\"
+\"t_function\" \"0:lists\"
+\"t_int\" \"4\"
+1
+\"origin\" \"5 6 7\"
+\"t_vector\" \"1 2 3\"
+\"t_name\" \"one\\ntwo\"
+\"t_float\" \"2\"
+\"t_function\" \"0:lists\"
+\"t_int\" \"4\"
+parseentitydata: too much data
+17
+\"origin\" \"5 6 7\"
+\"t_vector\" \"1 2 3\"
+\"t_name\" \"one\\ntwo\"
+\"t_float\" \"8\"
+\"t_function\" \"0:lists\"
+\"t_int\" \"4\"
+37
+\"origin\" \"5 6 7\"
+\"t_vector\" \"1 2 3\"
+\"t_name\" \"next\"
+\"t_float\" \"8\"
+\"t_function\" \"0:lists\"
+\"t_int\" \"4\"
+0
+parseentitydata: missing opening data
+0
+PR_RestoreEnt: with no opening braceparseentitydata: missing opening data
+0
+43
+\"origin\" \"5 6 7\"
+\"t_vector\" \"1 2 3\"
+\"t_name\" \"next\"
+\"t_float\" \"3\"
+\"t_function\" \"0:lists\"
+\"t_int\" \"4\"
+32
+\"origin\" \"5 6 7\"
+\"t_vector\" \"1 2 3\"
+\"t_name\" \"next\"
+\"t_float\" \"11\"
+\"t_function\" \"0:lists\"
+\"t_int\" \"4\"
+-1
+0
+31
+0
+1
+-1

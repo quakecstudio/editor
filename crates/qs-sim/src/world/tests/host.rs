@@ -3,12 +3,16 @@
 //! The host's part of a frame: the random source, the frame time's double arithmetic and the
 //! client's string commands.
 
+use std::rc::Rc;
+
 use qc_builtins::engine_state::Rng;
+use qc_builtins::fte::system::{Host, MemorySystem, System};
 use qc_builtins::math::random;
+use qc_progs::OpcodeSet;
 use qc_vm::convert::float_to_int;
 
-use super::{P, Running, entity, ledge, player, run_on};
-use crate::UserCmd;
+use super::{P, Running, compile_for_fteqw, entity, ledge, player, run_on, running_from};
+use crate::{EngineProfile, LoadOptions, UserCmd, WorldError};
 
 /// The frame `Host_FilterTime` runs at most often, 1/72 of a second.
 const FRAME: f64 = 1.0 / 72.0;
@@ -20,6 +24,256 @@ fn printed(run: &mut Running, text: &[u8]) -> bool {
         .packets
         .iter()
         .any(|packet| packet.windows(text.len()).any(|w| w == text))
+}
+
+/// `source`'s ticker, built for FTEQW and run with its opcodes for a frame.
+fn on_ftes_opcodes(source: &str) -> Running {
+    on_fteqw(source, LoadOptions::default())
+}
+
+/// [`on_ftes_opcodes`] with the rest of `options`.
+pub(super) fn on_fteqw(source: &str, options: LoadOptions) -> Running {
+    let options = LoadOptions {
+        opcodes: OpcodeSet::Fteqw,
+        ..options
+    };
+    let entities = entity("ticker", "0 0 0", "");
+    let mut run = running_from(
+        &ledge(),
+        compile_for_fteqw(source),
+        &entities,
+        Vec::new(),
+        options,
+    );
+    run.frames(1, 0.1).unwrap();
+    run
+}
+
+// spec FTEVM-17.2, FTEVM-18.7: a warning is a line of the server's console, and the program carries on
+#[test]
+fn a_warning_is_on_the_console() {
+    let run = on_ftes_opcodes(
+        "int bits;\n\
+         void() ticker = { bits = -2147418113i; string *at = (string *)&bits; \
+         if (*at != \"x\") self.frags = 1; };\n",
+    );
+    assert_eq!(run.world.float(2, "frags"), 1.0);
+    let console = String::from_utf8_lossy(&run.world.server.console_out);
+    assert!(
+        console.contains("invalid temp string 8000ffff\n"),
+        "{console}"
+    );
+    assert_eq!(console.matches("ticker").count(), 0, "no call stack");
+}
+
+// spec FTEVM-11.3, FTEVM-12.4: a pointer into a builtin's temporary string reads and writes its
+// text
+#[test]
+fn a_pointer_reaches_a_builtins_string() {
+    let run = on_ftes_opcodes(
+        "string(float value) ftos = #26;\n\
+         void() ticker = { string text = ftos(7); int *at = (int *)text; self.frags = *at; \
+         *at = 57i; if (text == \"9\") self.health = 1; };\n",
+    );
+    assert_eq!(run.world.float(2, "frags"), f32::from(b'7'));
+    assert_eq!(run.world.float(2, "health"), 1.0);
+}
+
+// spec FTEBI-11.7: a file left open is closed when the program ends, and the console says so for
+// one that is written
+// spec FTEBI-11.13: no connection is opened
+#[test]
+fn a_file_left_open_is_closed_at_the_end() {
+    let files = Rc::new(MemorySystem::new(b"mod", &[("read.txt", b"text")]));
+    let system: Rc<dyn System> = Rc::<MemorySystem>::clone(&files);
+    let options = LoadOptions {
+        profile: EngineProfile::Fteqw,
+        system: Host::new(system),
+        ..LoadOptions::default()
+    };
+    let mut run = on_fteqw(
+        "float(string name, float mode, ...) fopen = #110;\n\
+         void(float file, string text) fputs = #113;\n\
+         void() ticker = { self.frags = fopen(\"tcp://example.invalid\", -1); \
+         fopen(\"read.txt\", 0); fputs(fopen(\"written.txt\", 2), \"kept\"); };\n",
+        options,
+    );
+    assert_eq!(run.world.float(2, "frags"), -1.0);
+    assert_eq!(files.read(b"data/written.txt"), None);
+    run.world.shut_down_server();
+    assert_eq!(files.read(b"data/written.txt"), Some(b"kept".to_vec()));
+    let console = String::from_utf8_lossy(&run.world.server.console_out);
+    assert!(
+        console.contains("qc file data/written.txt was still open\n"),
+        "{console}"
+    );
+    assert!(!console.contains("read.txt was"), "{console}");
+}
+
+/// What the ticker's `calls` leave: the run, or the error they end it with.
+fn after_calls(calls: &str, files: &Rc<MemorySystem>) -> Result<Running, WorldError> {
+    let source = format!(
+        "entity() spawn = #14;\nentity(entity) nextent = #47;\nvoid(entity) remove = #15;\n\
+         entity(entity from, optional entity to) copyentity = #400;\n\
+         entity(float number, optional __out float was) respawnedict = #0;\n\
+         float(entity e, float how) entityprotection = #0;\n\
+         float(entity e, string s, optional float offset) parseentitydata = #613;\n\
+         string(entity e) generateentitydata = #0;\n\
+         void(entity e) eprint = #31;\nvoid() coredump = #28;\n\
+         float(string name, float mode, ...) fopen = #110;\nvoid(float file) fclose = #111;\n\
+         void(float file, entity e) writetofile = #0;\n\
+         .float t_float, drawflags, Version, dimension_see; .string t_name; .entity t_entity;\n\
+         .vector t_vector;\n\
+         void() call = {{ {calls} }};\n\
+         void() ticker = {{ self.think = call; self.nextthink = time + 0.15; }};\n"
+    );
+    let system: Rc<dyn System> = Rc::<MemorySystem>::clone(files);
+    let options = LoadOptions {
+        profile: EngineProfile::Fteqw,
+        system: Host::new(system),
+        ..LoadOptions::default()
+    };
+    let mut run = on_fteqw(&source, options);
+    run.frames(1, 0.1)?;
+    Ok(run)
+}
+
+fn console_after(calls: &str) -> String {
+    let files = Rc::new(MemorySystem::new(b"data", &[]));
+    let run = after_calls(calls, &files).unwrap();
+    String::from_utf8_lossy(&run.world.server.console_out).into_owned()
+}
+
+// spec FTEBI-15.1: without a free number the server ends
+// spec FTEBI-15.7: so does a number past the most
+#[test]
+fn a_program_that_makes_too_many_entities_ends_the_server() {
+    let files = Rc::new(MemorySystem::new(b"data", &[]));
+    let error = |calls| after_calls(calls, &files).err().unwrap().to_string();
+    let full = error("while (1) spawn();");
+    assert!(
+        full.contains("ED_Alloc: no free edicts (max is 8192)"),
+        "{full}"
+    );
+    let past = error("respawnedict(8192);");
+    assert!(past.contains("8192"), "{past}");
+    after_calls("respawnedict(8191);", &files).unwrap();
+}
+
+// spec FTEBI-15.2: what a new entity starts with, and how often its number was used
+#[test]
+fn a_new_entity_has_ftes_values() {
+    let text = console_after(
+        "local entity e = respawnedict(100); eprint(e); remove(e); e = respawnedict(100); eprint(e);",
+    );
+    let first =
+        "Entity 100:\n{\n\"drawflags\" \"96\"\n\"Version\" \"1\"\n\"dimension_see\" \"255\"\n}\n\n";
+    assert!(text.contains(first), "{text}");
+    assert!(text.contains(&first.replace("\"1\"", "\"2\"")), "{text}");
+}
+
+// spec FTEBI-15.8: what is protected is not written
+// spec FTEBI-15.9: the world and players are not freed
+// spec FTEBI-15.10: an entity that is free or protected is not copied to
+#[test]
+fn a_protected_entity_is_not_written() {
+    let refused = |calls: &str, message: &str| {
+        let files = Rc::new(MemorySystem::new(b"data", &[]));
+        let text = match after_calls(calls, &files) {
+            Ok(run) => String::from_utf8_lossy(&run.world.server.console_out).into_owned(),
+            Err(error) => error.to_string(),
+        };
+        assert!(text.contains(message), "{calls}: {text}");
+    };
+    refused(
+        "local entity e = spawn(); entityprotection(e, 1); e.t_float = 1;",
+        "assignment to read-only entity",
+    );
+    refused(
+        "local entity e = spawn(); entityprotection(e, 1); copyentity(self, e);",
+        "PF_copyentity: destination is read-only",
+    );
+    refused(
+        "local entity e = spawn(); remove(e); copyentity(self, e);",
+        "PF_copyentity: destination is free",
+    );
+    refused(
+        "local entity e = spawn(); remove(e); copyentity(e, self);",
+        "PF_copyentity: source is free",
+    );
+    refused(
+        "local entity e = spawn(); remove(e); entityprotection(e, 1);",
+        "PF_entityprotection: entity is free",
+    );
+    refused("remove(nextent(world));", "cannot free player entities");
+    refused(
+        "entityprotection(world, 0); world.t_float = 1; eprint(world);",
+        "t_float",
+    );
+}
+
+// spec FTEBI-16.5: an entity goes to an open file as text
+// spec FTEBI-16.6: a text that ends too early sets what there is
+// spec FTEBI-16.8: a core has the functions, the globals and the entities
+#[test]
+fn a_program_writes_what_it_holds_to_files() {
+    let files = Rc::new(MemorySystem::new(b"data", &[]));
+    let run = after_calls(
+        "local entity e = respawnedict(50); e.t_name = \"kept\"; e.t_vector = '1 2 3'; local float f = 2.5; \
+         self.frags = parseentitydata(e, \"{ \\\"t_float\\\" \\\"4\\\" \"); \
+         local float file = fopen(\"ent.txt\", 2); writetofile(file, e); fclose(file); coredump();",
+        &files,
+    )
+    .unwrap();
+    assert_eq!(run.world.float(2, "frags"), 0.0);
+    let written = String::from_utf8(files.read(b"data/ent.txt").unwrap()).unwrap();
+    for line in [
+        "\"t_name\" \"kept\"\n",
+        "\"t_float\" \"4\"\n",
+        "\"t_vector\" \"1 2 3\"\n",
+    ] {
+        assert!(written.contains(line), "{written}");
+    }
+    let core = String::from_utf8(files.read(b"core.txt").unwrap()).unwrap();
+    for part in [
+        "general {\n\"maxprogs\" \"64\"\n",
+        "stacktrace {\n//0 progs.dat\n\t\"0:call\" //",
+        "\t\t\"e\" \"entity 50\"\n",
+        "\t\t\"f\"\t\"2.5\"\n",
+        "globals 0 {\n",
+        "\"time\" \"",
+        "entity 50{\n",
+        "\"t_name\" \"kept\"\n",
+    ] {
+        assert!(core.contains(part), "{part}\n{core}");
+    }
+    assert!(!core.contains("entity 49{"), "a free entity is not in it");
+}
+
+// spec FTEBI-14.5: `localcmd` joins its texts for the console, whose buffer is FTE's
+#[test]
+fn a_program_runs_commands_under_fteqw() {
+    let options = || LoadOptions {
+        profile: EngineProfile::Fteqw,
+        ..LoadOptions::default()
+    };
+    let commands = |calls: &str| {
+        let source = format!(
+            "void(string text, ...) localcmd = #46;\nstring(string text, ...) strcat = #115;\n\
+             void() call = {{ {calls} }};\n\
+             void() ticker = {{ self.think = call; self.nextthink = time + 0.05; }};\n"
+        );
+        let run = on_fteqw(&source, options());
+        run.world.server.builtins.engine().command_buffer.clone()
+    };
+    assert_eq!(commands("localcmd(\"echo \", \"a\\n\");"), b"echo a\n");
+    assert_eq!(
+        commands("localcmd(\"host_framerate 0\\n\");"),
+        b"sv_mintic 0\n"
+    );
+    let long = "local string s = \"0123456789abcdef\"; local float i; \
+                for (i = 0; i < 11; i++) s = strcat(s, s); localcmd(s); localcmd(s);";
+    assert_eq!(commands(long).len(), 32768);
 }
 
 // spec MOVE-6.1: the random source starts at state 1

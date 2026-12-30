@@ -8,6 +8,7 @@ use core::fmt;
 use qc_edict::system::{SysField, SysGlobal};
 
 use crate::engine_state::{Precache, QW_MAX_MSGLEN};
+use crate::fte::Fault;
 use crate::hexen2_strings::StringsUser;
 use crate::table::BUILTIN_FIXME_MESSAGE;
 
@@ -27,6 +28,8 @@ pub enum BuiltinError {
     Fatal(FatalError),
     /// The error of a run the builtin started, which ends every run as it is (VM-18.4).
     Nested(qc_vm::RunError),
+    /// An error of a builtin of FTEQW's (FTEBI).
+    Fte(Fault),
 }
 
 impl BuiltinError {
@@ -56,6 +59,7 @@ impl fmt::Display for BuiltinError {
             Self::Host(message) => f.write_str(message),
             Self::Fatal(error) => write!(f, "{error}"),
             Self::Nested(error) => f.write_str(&error.message()),
+            Self::Fte(error) => write!(f, "{error}"),
         }
     }
 }

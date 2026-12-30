@@ -1,0 +1,192 @@
+# Entity fields, FTEVM-10, and what an entity is, FTEVM-2.7.
+# The expect: lines are recorded from FTEQW's virtual machine: cargo xtask oracles fte --record.
+
+== an_entity_is_its_number
+spec: FTEVM-2.7
+globals: 100=e2 101=i2
+code:
+  EQ_I 100 101 110
+  DONE
+expect:
+  run 1
+  1 EQ_I 110=i1
+  2 DONE
+  exit
+
+== loads
+spec: FTEVM-10.2
+globals: 100=e1 101=i60 102=i107
+fields: e1.60=1.5 e1.61=2 e1.62=3 e1.107=7 e1.108=8 e1.109=9
+code:
+  LOADF_F 100 101 110
+  LOADF_S 100 101 111
+  LOADF_ENT 100 101 112
+  LOADF_FLD 100 101 113
+  LOADF_FNC 100 101 114
+  LOADF_I 100 101 115
+  LOADF_P 100 101 116
+  LOADF_V 100 101 117
+  LOADF_I64 100 101 120
+  LOADF_V 100 102 122
+  DONE
+expect:
+  run 1
+  1 LOADF_F 110=1.5
+  2 LOADF_S 111=1.5
+  3 LOADF_ENT 112=1.5
+  4 LOADF_FLD 113=1.5
+  5 LOADF_FNC 114=1.5
+  6 LOADF_I 115=1.5
+  7 LOADF_P 116=1.5
+  8 LOADF_V 117=1.5 118=2 119=3
+  9 LOADF_I64 120=1.5 121=2
+  10 LOADF_V 122=7 123=8 124=9
+  11 DONE
+  exit
+
+== loads_from_an_entity_there_is_none_of
+spec: FTEVM-10.1, FTEVM-10.2, FTEVM-17.2
+globals: 100=i3 101=i60 102=i-1 110=5 111=5 112=5 113=5 114=5 115=5
+code:
+  LOADF_F 100 101 110
+  LOADF_I64 100 101 111
+  LOADF_V 102 101 113
+  DONE
+expect:
+  run 1
+  1 LOADF_F 110=0
+  2 LOADF_I64 111=0 112=0 113=0
+  3 LOADF_V 114=0 115=0
+  4 DONE
+  exit
+  warning "OP_LOAD references invalid entity 3 in f1"
+  warning "OP_LOAD_V references invalid entity 3 in f1"
+  warning "OP_LOAD_V references invalid entity -1 in f1"
+
+== loads_of_a_field_there_is_none_of
+spec: FTEVM-10.2
+globals: 100=e1 101=i110 102=i109 103=i108 110=5 111=5 112=5 113=5 114=5 115=5 116=5 117=5
+code:
+  LOADF_F 100 101 110
+  LOADF_I64 100 102 111
+  LOADF_V 100 103 113
+  LOADF_F 100 102 116
+  DONE
+expect:
+  run 1
+  1 LOADF_F 110=0
+  2 LOADF_I64 111=0
+  3 LOADF_V 113=0
+  4 LOADF_F 116=0
+  5 DONE
+  exit
+  warning "OP_LOAD references invalid field 110 in f1"
+  warning "OP_LOAD references invalid field 109 in f1"
+  warning "OP_LOAD references invalid field 108 in f1"
+
+== stores
+spec: FTEVM-10.3
+globals: 100=e1 101=i60 102=i64 103=i68 104=1.5 105=2 106=3
+code:
+  STOREF_F 100 101 104
+  STOREF_I 100 102 105
+  STOREF_S 100 103 106
+  STOREF_V 100 102 104
+  STOREF_I64 100 101 105
+  DONE
+expect:
+  run 1
+  1 STOREF_F e1.60=1.5
+  2 STOREF_I e1.64=2
+  3 STOREF_S e1.68=3
+  4 STOREF_V e1.64=1.5 e1.65=2 e1.66=3
+  5 STOREF_I64 e1.60=2 e1.61=3
+  6 DONE
+  exit
+
+== stores_to_what_is_not_there
+spec: FTEVM-10.1, FTEVM-10.3
+globals: 100=i3 101=i60 102=e1 103=i110 104=1.5
+code:
+  STOREF_F 100 101 104
+  STOREF_F 102 103 104
+  DONE
+expect:
+  run 1
+  1 STOREF_F
+  2 STOREF_F
+  3 DONE
+  exit
+  warning "OP_STOREF_? references invalid entity in f1"
+  warning "OP_STOREF_? references invalid field 110 in f1"
+
+== the_world_is_read_only
+spec: FTEVM-10.4
+defs: 100=entity:world
+field-defs: 60=health
+globals: 100=e0 101=i60 102=i61 104=1.5 105=e0 110=5
+code:
+  STOREF_F 100 101 104
+  STOREF_F 105 102 104
+  FLDADDRESS 100 101 110
+  STOREP_F 104 110
+  DONE
+expect:
+  run 1
+  1 STOREF_F
+  2 STOREF_F
+  3 FLDADDRESS 110=i-1
+  4 STOREP_F
+  5 DONE
+  exit
+  warning "assignment to read-only entity 0 in f1 (world.health)"
+  warning "assignment to read-only entity 0 in f1 (??.??)"
+  warning "assignment to read-only entity 0 in f1 (world.health)"
+
+== the_world_may_change_while_a_map_loads
+spec: FTEVM-10.4
+server: loading
+globals: 100=e0 101=i60 104=1.5
+code:
+  STOREF_F 100 101 104
+  FLDADDRESS 100 101 110
+  STOREP_I 100 110
+  DONE
+expect:
+  run 1
+  1 STOREF_F e0.60=1.5
+  2 FLDADDRESS 110=0x00400320
+  3 STOREP_I e0.60=0
+  4 DONE
+  exit
+
+== an_address_is_a_pointer
+spec: FTEVM-10.5, FTEVM-2.4
+globals: 100=e1 101=i60 102=2.5 103=e2 104=i0
+code:
+  FLDADDRESS 100 101 110
+  STOREP_F 102 110
+  FLDADDRESS 103 104 111
+  STOREP_F 102 111
+  DONE
+expect:
+  run 1
+  1 FLDADDRESS 110=0x004004e4
+  2 STOREP_F e1.60=2.5
+  3 FLDADDRESS 111=0x004005b8
+  4 STOREP_F e2.0=2.5
+  5 DONE
+  exit
+
+== an_address_of_what_is_not_there
+spec: FTEVM-10.1, FTEVM-10.5
+globals: 100=i3 101=i60 110=5
+code:
+  FLDADDRESS 100 101 110
+  DONE
+expect:
+  run 1
+  1 FLDADDRESS
+  2 DONE
+  exit
+  warning "OP_ADDRESS references invalid entity in f1"

@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use qc_edict::system::SystemDefs;
-use qc_progs::Game;
+use qc_progs::{Game, OpcodeSet};
 use qc_project::MemoryLoader;
 use qs_sim::scenario::Scenario;
 
@@ -188,12 +188,13 @@ fn a_scenario_plays_as_its_modules_game() {
     let scenario = Scenario::parse("map room\nframes 1\n").unwrap();
     // QuakeWorld's server took qwprogs.dat and the map, and checks its models as it starts
     // (QW-13.8), which only QuakeWorld's does.
-    let error = super::play_on_game(&words, &scenario, Game::QuakeWorld).unwrap_err();
+    let error =
+        super::play_on_game(&words, &scenario, Game::QuakeWorld, OpcodeSet::Game).unwrap_err();
     assert_eq!(
         error.to_string(),
         "QuakeWorld's server cannot start without progs/player.mdl"
     );
-    let error = super::play_on_game(&words, &scenario, Game::Quake).unwrap_err();
+    let error = super::play_on_game(&words, &scenario, Game::Quake, OpcodeSet::Game).unwrap_err();
     assert_eq!(
         error.to_string(),
         "progs.dat is not on the game's search path"
@@ -206,12 +207,13 @@ fn a_scenario_plays_as_its_modules_game() {
     .unwrap();
     // Quake's server took progs.dat and ran a frame, which the empty program fails (no player
     // model precached), past every load.
-    let error = super::play_on_game(&words, &scenario, Game::Quake).unwrap_err();
+    let error = super::play_on_game(&words, &scenario, Game::Quake, OpcodeSet::Game).unwrap_err();
     assert!(
         error.to_string().starts_with("a server frame failed: "),
         "{error}"
     );
-    let error = super::play_on_game(&words, &scenario, Game::QuakeWorld).unwrap_err();
+    let error =
+        super::play_on_game(&words, &scenario, Game::QuakeWorld, OpcodeSet::Game).unwrap_err();
     assert!(error.to_string().starts_with("progs.dat: "), "{error}");
 }
 
@@ -254,7 +256,8 @@ fn a_quakeworld_scenario_plays_in_its_gamedir() {
         "fortress".to_owned(),
     ];
     let scenario = Scenario::parse("map room\nframes 1\n").unwrap();
-    let error = super::play_on_game(&words, &scenario, Game::QuakeWorld).unwrap_err();
+    let error =
+        super::play_on_game(&words, &scenario, Game::QuakeWorld, OpcodeSet::Game).unwrap_err();
     // Past worldspawn: the empty program has no player to run a frame for.
     assert!(
         error.to_string().starts_with("a server frame failed: "),
@@ -276,7 +279,7 @@ fn a_hexen2_scenario_reads_hexen2s_search_path() {
         "mymod".to_owned(),
     ];
     let scenario = Scenario::parse("map demo1\nframes 1\n").unwrap();
-    let error = super::play_on_game(&words, &scenario, Game::Hexen2).unwrap_err();
+    let error = super::play_on_game(&words, &scenario, Game::Hexen2, OpcodeSet::Game).unwrap_err();
     assert_eq!(
         error.to_string(),
         "Unable to find a proper Hexen II installation"

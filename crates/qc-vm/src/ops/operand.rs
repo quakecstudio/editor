@@ -69,7 +69,7 @@ pub(super) fn write_float(
 }
 
 /// A float comparison result as the `1.0`/`0.0` slot it writes (VM-6.1).
-pub(super) const fn bool_slot(value: bool) -> Slot {
+pub(crate) const fn bool_slot(value: bool) -> Slot {
     if value { ONE } else { ZERO }
 }
 

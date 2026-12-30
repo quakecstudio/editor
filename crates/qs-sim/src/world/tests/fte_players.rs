@@ -1,0 +1,514 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The players of a program that runs under FTEQW: what moves them, what they start with and what
+//! a command tells the program (FTEBI-21). Their moves themselves are held to FTE's own server by
+//! the vectors in `docs/spec/vectors/fte-server/`.
+
+use qc_progs::{OpcodeSet, Progs, ReadOptions};
+use qs_bsp::ClipNode;
+
+use super::{P, PLAYER_SIZE, Running, compile_for_fteqw, ledge, ledge_over, moved, running_from};
+use crate::fixtures::{CONTENTS_SOLID, MapSpec, node, plane};
+use crate::{ClientId, EngineProfile, LoadOptions, MaxPlayers, UserCmd};
+
+/// The contents of a ladder, which FTE reads in a map of Half-Life's.
+const CONTENTS_LADDER: i32 = -16;
+
+/// How long the tests' frames are.
+const TIC: f64 = 0.05;
+
+/// How the player of a test enters and what its program does.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Spec<'a> {
+    /// What `PutClientInServer` does after it has made an ordinary player.
+    pub(super) put: &'a str,
+    /// What `PlayerPreThink` does.
+    pub(super) pre: &'a str,
+    /// The rest of the program.
+    pub(super) more: &'a str,
+    pub(super) settings: &'a [(&'a str, &'a str)],
+}
+
+impl Spec<'_> {
+    pub(super) fn on(self, map: &MapSpec) -> Running {
+        self.with(map, LoadOptions::default())
+    }
+
+    pub(super) fn with(self, map: &MapSpec, options: LoadOptions) -> Running {
+        let mut run = self.loaded(map, options);
+        run.connect();
+        run
+    }
+
+    /// The world of the program, with no player yet.
+    pub(super) fn loaded(self, map: &MapSpec, options: LoadOptions) -> Running {
+        let Self {
+            put,
+            pre,
+            more,
+            settings,
+        } = self;
+        let options = LoadOptions {
+            profile: EngineProfile::Fteqw,
+            opcodes: OpcodeSet::Fteqw,
+            settings: settings
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            ..options
+        };
+        let progs = compile_for_fteqw(&format!(
+            "{more}\nvoid() PutClientInServer = {{ self.health = 100; self.solid = 3; \
+             self.movetype = 3; self.view_ofs = '0 0 22'; {PLAYER_SIZE} {put} }};\n\
+             void() PlayerPreThink = {{ {pre} }};\n"
+        ));
+        running_from(map, progs, "", Vec::new(), options)
+    }
+}
+
+/// Moves of a client's commands and not of the frames.
+const BY_COMMANDS: [(&str, &str); 1] = [("sv_nqplayerphysics", "0")];
+
+fn ahead(speed: f32) -> UserCmd {
+    UserCmd {
+        forward: speed,
+        ..UserCmd::default()
+    }
+}
+
+/// The player's feet over the pit of [`ledge_over`] in a moment.
+const AT_THE_EDGE: &str = "setorigin(self, '90 0 24');";
+
+/// What the ordinary player of `put` and `pre` has in `field` after a frame with `cmd`.
+fn after_a_frame(spec: Spec<'_>, map: &MapSpec, cmd: UserCmd, field: &str) -> f32 {
+    moved(&mut spec.on(map), cmd, 1, TIC).float(P, field)
+}
+
+// spec FTEBI-21.16: what moves the players
+// spec FTEBI-21.44: a command longer than 50 milliseconds is done in halves
+#[test]
+fn the_program_and_the_game_say_what_moves_a_player() {
+    // A command of a tenth of a second thinks twice, and a frame once.
+    let thinks = |more, slots| {
+        let spec = Spec {
+            pre: "self.frags = self.frags + 1;",
+            more,
+            ..Spec::default()
+        };
+        let options = LoadOptions {
+            maxplayers: MaxPlayers::new(slots),
+            ..LoadOptions::default()
+        };
+        let mut run = spec.with(&ledge(), options);
+        run.world.set_float_field(P, "frags", 0.0);
+        moved(&mut run, ahead(100.0), 1, 2.0 * TIC).float(P, "frags")
+    };
+    assert_eq!(thinks("", 1), 1.0);
+    assert_eq!(thinks("", 2), 2.0);
+    assert_eq!(thinks("void() SV_PlayerPhysics = {};", 2), 1.0);
+
+    // The program has both: the frames move the player.
+    let both = Spec {
+        more: "void() SV_PlayerPhysics = { self.ammo_shells = 1; };\n\
+               void() SV_RunClientCommand = { self.ammo_nails = 1; };",
+        ..Spec::default()
+    };
+    let mut run = both.on(&ledge());
+    run.world.set_float_field(P, "ammo_nails", 0.0);
+    let world = moved(&mut run, ahead(100.0), 1, TIC);
+    assert_eq!(world.float(P, "ammo_nails"), 0.0);
+    assert_eq!(world.float(P, "ammo_shells"), 1.0);
+    assert_eq!(thinks("void() SV_RunClientCommand = {};", 1), 1.0);
+}
+
+// spec FTEBI-21.38: its last command sets a player's velocity, unless the program does
+#[test]
+fn a_command_sets_the_velocity_that_a_frame_moves_by() {
+    let spec = Spec {
+        put: "self.movetype = 8;",
+        ..Spec::default()
+    };
+    let mut run = spec.on(&ledge());
+    let velocity = moved(&mut run, ahead(200.0), 1, TIC).vector(P, "velocity");
+    assert!((velocity[0] - 200.0).abs() < 0.01, "{velocity:?}");
+
+    let own = Spec {
+        more: "void() SV_PlayerPhysics = { self.velocity = '0 30 0'; };",
+        ..spec
+    };
+    let mut run = own.on(&ledge());
+    let world = moved(&mut run, ahead(200.0), 1, TIC);
+    assert_eq!(world.vector(P, "velocity"), [0.0, 30.0, 0.0]);
+}
+
+// spec FTEBI-21.39: friction is twice as strong for a player whose feet are over a drop
+#[test]
+fn a_player_at_an_edge_is_slowed_twice_as_much() {
+    let slowed_from = |put: &str, map: &MapSpec| {
+        let spec = Spec {
+            put: &format!("{put} self.flags = self.flags | 512; self.velocity = '200 0 0';"),
+            ..Spec::default()
+        };
+        200.0 - moved(&mut spec.on(map), UserCmd::default(), 1, TIC).vector(P, "velocity")[0]
+    };
+    let deep = ledge_over(100.0);
+    let inside = slowed_from("setorigin(self, '0 0 24');", &deep);
+    let edge = slowed_from(AT_THE_EDGE, &deep);
+    assert!(inside > 1.0);
+    assert!((edge - 2.0 * inside).abs() < 0.01, "{edge} {inside}");
+    // The floor of a pit less deep than the look down is no drop.
+    let shallow = slowed_from(AT_THE_EDGE, &ledge());
+    assert!((shallow - inside).abs() < 0.01, "{shallow} {inside}");
+}
+
+// spec FTEBI-21.34: a stuck player goes back to where it last was free, or up to a place near it
+#[test]
+fn a_stuck_player_is_brought_out() {
+    let sunk = Spec {
+        put: "setorigin(self, '0 0 20');",
+        ..Spec::default()
+    };
+    let height = |spec: Spec<'_>| {
+        let mut run = spec.on(&ledge());
+        moved(&mut run, UserCmd::default(), 1, TIC).vector(P, "origin")[2]
+    };
+    assert!((24.0..25.0).contains(&height(sunk)));
+    let too_deep = Spec {
+        put: "setorigin(self, '0 0 -20');",
+        ..Spec::default()
+    };
+    assert_eq!(height(too_deep), -20.0);
+
+    let thrown = Spec {
+        put: "setorigin(self, '0 0 24'); self.flags = self.flags | 512;",
+        pre: "self.frags = self.frags + 1; if (self.frags == 2) self.origin = '0 0 -20';",
+        ..Spec::default()
+    };
+    let mut run = thrown.on(&ledge());
+    let world = moved(&mut run, UserCmd::default(), 2, TIC);
+    assert!((world.vector(P, "origin")[2] - 24.0).abs() < 1.0);
+}
+
+/// A map that is a ladder's contents all over, with a wall at x = 100.
+fn ladder() -> MapSpec {
+    MapSpec {
+        planes: vec![
+            plane([1.0, 0.0, 0.0], 100.0, 0),
+            plane([1.0, 0.0, 0.0], 84.0, 0),
+        ],
+        nodes: vec![node(0, [-1, -2])],
+        leafs: vec![CONTENTS_SOLID, CONTENTS_LADDER],
+        clipnodes: vec![ClipNode {
+            planenum: 1,
+            children: [CONTENTS_SOLID, CONTENTS_LADDER],
+        }],
+        ..MapSpec::default()
+    }
+}
+
+// spec FTEBI-21.35: a player is on a ladder in its contents with a wall within 24 units in front
+#[test]
+fn a_ladder_needs_a_wall_in_front() {
+    let flags_at = |put: &str| {
+        let spec = Spec {
+            put,
+            more: ".float pmove_flags;\n\
+                   void() PlayerPostThink = { self.frags = self.pmove_flags; };",
+            ..Spec::default()
+        };
+        after_a_frame(spec, &ladder(), UserCmd::default(), "frags")
+    };
+    assert_eq!(flags_at("setorigin(self, '70 0 100');"), 2.0);
+    assert_eq!(flags_at("setorigin(self, '50 0 100');"), 0.0);
+    let away = "setorigin(self, '70 0 100'); self.angles = self.v_angle = '0 180 0';";
+    let turned = Spec {
+        put: away,
+        ..Spec::default()
+    };
+    let looks_away = UserCmd {
+        angles: [0.0, 180.0, 0.0],
+        ..UserCmd::default()
+    };
+    let more = ".float pmove_flags;\n\
+                void() PlayerPostThink = { self.frags = self.pmove_flags; };";
+    let turned = Spec { more, ..turned };
+    assert_eq!(after_a_frame(turned, &ladder(), looks_away, "frags"), 0.0);
+}
+
+// spec FTEBI-21.40: a command lasts as long as it is since the last one, in whole milliseconds
+// spec FTEBI-21.41: the command is in the `input_` globals
+// spec FTEBI-21.43: `SV_RunClientCommand` runs after `PlayerPreThink` and the player's think
+#[test]
+fn a_program_that_runs_commands_is_told_of_them() {
+    let spec = Spec {
+        put: "self.think = thinks;",
+        pre: "self.armortype = self.armortype * 10 + 1;",
+        more: "float input_timelength, input_buttons, input_impulse, input_sequence;\n\
+               vector input_angles, input_movevalues;\n\
+               void() thinks = { self.armortype = self.armortype * 10 + 2; };\n\
+               void() SV_RunClientCommand = { self.armortype = self.armortype * 10 + 3; \
+               self.frags = input_timelength; self.ammo_shells = input_buttons; \
+               self.ammo_nails = input_impulse; self.ammo_rockets = input_sequence; \
+               self.view_ofs = input_angles; self.velocity = input_movevalues; };\n\
+               void() PlayerPostThink = { self.armortype = self.armortype * 10 + 4; };",
+        ..Spec::default()
+    };
+    let mut run = spec.on(&ledge());
+    // Entering ends with a command of no time.
+    run.world.set_float_field(P, "armortype", 0.0);
+    run.world.set_float_field(P, "nextthink", 0.01);
+    let cmd = UserCmd {
+        angles: [0.0, 90.0, 0.0],
+        forward: 100.0,
+        side: -30.0,
+        up: 20.0,
+        buttons: 5,
+        impulse: 9,
+        ..UserCmd::default()
+    };
+    let world = moved(&mut run, cmd, 1, 0.075);
+    assert_eq!(world.float(P, "armortype"), 1234.0);
+    let lasted = world.float(P, "frags");
+    assert!((0.074..=0.0751).contains(&lasted), "{lasted}");
+    assert!((lasted * 1000.0 - (lasted * 1000.0).round()).abs() < 0.001);
+    assert_eq!(world.float(P, "ammo_shells"), 5.0);
+    assert_eq!(world.float(P, "ammo_nails"), 9.0);
+    assert_eq!(world.vector(P, "view_ofs"), [0.0, 90.0, 0.0]);
+    assert_eq!(world.vector(P, "velocity"), [100.0, -30.0, 20.0]);
+    let sequence = world.float(P, "ammo_rockets");
+    run.frames(1, TIC).unwrap();
+    assert_eq!(run.world.float(P, "ammo_rockets"), sequence + 1.0);
+
+    // A command of no time does nothing.
+    let count = run.world.float(P, "armortype");
+    run.frames(1, 0.0).unwrap();
+    assert_eq!(run.world.float(P, "armortype"), count);
+}
+
+// spec FTEBI-21.42: each button is a field of its own; bit 2 is `button3` and not `button1`
+#[test]
+fn a_programs_buttons_are_the_commands_bits() {
+    let pressed = |buttons| {
+        let spec = Spec {
+            more: ".float button3, button4, button8;\n\
+                   void() PlayerPostThink = { self.frags = self.button0 + self.button1 * 10 \
+                   + self.button2 * 100 + self.button3 * 1000 + self.button4 * 10000 \
+                   + self.button8 * 100000; };",
+            settings: &BY_COMMANDS,
+            ..Spec::default()
+        };
+        let cmd = UserCmd {
+            buttons,
+            ..UserCmd::default()
+        };
+        after_a_frame(spec, &ledge(), cmd, "frags")
+    };
+    assert_eq!(pressed(0), 0.0);
+    assert_eq!(pressed(1), 1.0);
+    assert_eq!(pressed(2), 100.0);
+    assert_eq!(pressed(4), 1000.0);
+    assert_eq!(pressed(8), 10_000.0);
+    assert_eq!(pressed(128), 100_000.0);
+}
+
+// spec FTEBI-21.44: the impulse is in the first half alone, and `PlayerPostThink` runs once
+#[test]
+fn a_long_command_has_one_impulse() {
+    let spec = Spec {
+        pre: "self.frags = self.frags + 1; self.ammo_shells = self.ammo_shells + self.impulse; \
+              self.impulse = 0; self.ammo_nails = self.ammo_nails + frametime;",
+        more: "void() PlayerPostThink = { self.ammo_rockets = self.ammo_rockets + 1; };",
+        settings: &BY_COMMANDS,
+        ..Spec::default()
+    };
+    let mut run = spec.on(&ledge());
+    for field in ["frags", "ammo_nails", "ammo_rockets"] {
+        run.world.set_float_field(P, field, 0.0);
+    }
+    let cmd = UserCmd {
+        impulse: 7,
+        ..UserCmd::default()
+    };
+    let world = moved(&mut run, cmd, 1, 2.0 * TIC);
+    assert_eq!(world.float(P, "frags"), 2.0);
+    assert_eq!(world.float(P, "ammo_shells"), 7.0);
+    assert_eq!(world.float(P, "ammo_rockets"), 1.0);
+    assert!((world.float(P, "ammo_nails") - 0.1).abs() < 0.002);
+}
+
+/// A player on the floor who may jump, as Quake's own program lets it: `PlayerJump`.
+const JUMPS: Spec<'_> = Spec {
+    put: "setorigin(self, '0 0 24'); self.flags = self.flags | 4096 | 512; \
+          self.velocity = '300 0 0';",
+    pre: "if (self.button2) if (self.flags & 512) if (self.flags & 4096) { \
+          self.flags = self.flags - 4096; self.velocity_z = self.velocity_z + 270; }",
+    more: "",
+    settings: &BY_COMMANDS,
+};
+
+// spec FTEBI-21.44: the engine jumps, and what the program adds for its own jump is taken off
+// spec FTEBI-21.47: a player jumps before the ground slows it
+#[test]
+fn a_jump_is_the_engines_and_comes_before_friction() {
+    let after = |buttons| {
+        let cmd = UserCmd {
+            buttons,
+            ..UserCmd::default()
+        };
+        moved(&mut JUMPS.on(&ledge()), cmd, 1, 0.02).vector(P, "velocity")
+    };
+    let [across, _, up] = after(2);
+    assert_eq!(across, 300.0);
+    assert!((200.0..=270.0).contains(&up), "{up}");
+    let [across, _, up] = after(0);
+    assert!(across < 299.0, "{across}");
+    assert_eq!(up, 0.0);
+}
+
+// spec FTEBI-21.57: a client of a NetQuake program finds what the entity had, and the engine
+// sets the rest
+// spec FTEBI-21.58: `ClientConnect` runs, then `PutClientInServer`
+#[test]
+fn a_client_enters_by_the_programs_functions() {
+    let spec = Spec {
+        put: "self.armortype = self.armortype * 10 + 2;",
+        more: ".float gravity, maxspeed;\nentity(entity e) nextent = #47;\n\
+               void() worldspawn = { precache_model(\"progs/player.mdl\"); entity e = nextent(world); \
+               e.armorvalue = 7; e.frags = 9; };\n\
+               void() ClientConnect = { self.armortype = self.armortype * 10 + 1; \
+               self.ammo_shells = self.gravity; self.ammo_nails = self.maxspeed; \
+               self.ammo_rockets = self.movetype; if (self.netname == \"player\") \
+               self.ammo_cells = 1; };",
+        ..Spec::default()
+    };
+    let run = spec.on(&ledge());
+    let has = |field| run.world.float(P, field);
+    assert_eq!(has("armorvalue"), 7.0);
+    assert_eq!(has("frags"), 0.0);
+    assert_eq!(has("armortype"), 12.0);
+    assert_eq!(has("ammo_shells"), 1.0);
+    assert_eq!(has("ammo_nails"), 320.0);
+    assert_eq!(has("ammo_rockets"), 8.0);
+    assert_eq!(has("ammo_cells"), 1.0);
+}
+
+// spec FTEBI-21.58: without `PutClientInServer` a player has its own size and 100 health
+#[test]
+fn a_program_without_put_client_in_server_has_a_player() {
+    let options = LoadOptions {
+        profile: EngineProfile::Fteqw,
+        opcodes: OpcodeSet::Fteqw,
+        ..LoadOptions::default()
+    };
+    let mut run = running_from(&ledge(), compile_for_fteqw(""), "", Vec::new(), options);
+    run.set_raw_global("PutClientInServer", 0);
+    run.connect();
+    assert_eq!(run.world.float(P, "health"), 100.0);
+    assert_eq!(run.world.float(P, "movetype"), 8.0);
+    assert_eq!(run.world.vector(P, "mins"), [-16.0, -16.0, -24.0]);
+    assert_eq!(run.world.vector(P, "maxs"), [16.0, 16.0, 32.0]);
+    assert_eq!(run.world.vector(P, "view_ofs"), [0.0, 0.0, 22.0]);
+}
+
+/// `spec`'s player on the ledge once the level has settled, which the player comes in after.
+fn settled(spec: Spec<'_>) -> Running {
+    let mut run = spec.loaded(&ledge(), LoadOptions::default());
+    let bytes = run.progs.clone();
+    let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+    run.world.settle(&progs).unwrap();
+    run.connect();
+    run
+}
+
+// spec FTEBI-21.60: a level keeps the friction it settled with
+#[test]
+fn a_level_keeps_its_friction() {
+    let speed_with = |put: &str, more: &str| {
+        let put = format!("{} {put}", JUMPS.put);
+        let spec = Spec {
+            put: &put,
+            more: &format!("void(string name, string to) cvar_set = #72;\n{more}"),
+            ..JUMPS
+        };
+        moved(&mut settled(spec), UserCmd::default(), 1, TIC).vector(P, "velocity")[0]
+    };
+    let slowed = speed_with("", "");
+    assert!(slowed < 299.0, "{slowed}");
+    assert_eq!(speed_with("cvar_set(\"sv_friction\", \"0\");", ""), slowed);
+    let at_the_start = "void() worldspawn = { precache_model(\"progs/player.mdl\"); \
+                        cvar_set(\"sv_friction\", \"0\"); };";
+    assert_eq!(speed_with("", at_the_start), 300.0);
+}
+
+// spec FTEBI-21.61: a player is on a grid of eighths, unless `sv_bigcoords` is 1 or the map is
+// large
+#[test]
+fn a_moved_player_is_on_the_grid_of_the_map() {
+    let height = |settings: &[(&str, &str)], more: &str| {
+        let settings = [&BY_COMMANDS, settings].concat();
+        let spec = Spec {
+            put: "self.movetype = 5; setorigin(self, '0 0 100.06');",
+            more,
+            settings: &settings,
+            ..Spec::default()
+        };
+        moved(&mut settled(spec), UserCmd::default(), 1, TIC).vector(P, "origin")[2]
+    };
+    assert_eq!(height(&[], ""), 100.0);
+    assert_eq!(height(&[("sv_bigcoords", "0")], ""), 100.0);
+    assert_eq!(height(&[("sv_bigcoords", "1")], ""), 100.06);
+    let far = "void() worldspawn = { precache_model(\"progs/player.mdl\"); \
+               entity e = spawn(); e.origin = '4097 0 0'; };";
+    assert_eq!(height(&[], far), 100.06);
+}
+
+// spec FTEBI-21.62: a frame is as long as the host makes it, and the first frames have the step
+// height of the setting
+#[test]
+fn a_short_frame_is_a_frame() {
+    let spec = Spec {
+        pre: "self.frags = self.frags + 1; self.ammo_shells = frametime;",
+        ..Spec::default()
+    };
+    let mut run = spec.on(&ledge());
+    run.world.set_float_field(P, "frags", 0.0);
+    run.frames(3, 0.001).unwrap();
+    assert_eq!(run.world.float(P, "frags"), 3.0);
+    assert_eq!(run.world.float(P, "ammo_shells"), 0.001);
+}
+
+// spec FTEBI-23.1: a sound that starts and is not in the list is added, and the clients are told
+#[test]
+fn a_sound_not_in_the_list_is_added_when_it_starts() {
+    // The engine's own sound of a monster that lands hard.
+    let spec = Spec {
+        pre: "if (self.impulse == 1) { self.impulse = 0; entity e = spawn(); e.movetype = 4; \
+              e.solid = 3; setsize(e, '-16 -16 -24', '16 16 32'); setorigin(e, '50 0 40'); \
+              e.velocity = '0 0 -800'; }",
+        settings: &[("sv_sound_land", "misc/new.wav")],
+        ..Spec::default()
+    };
+    let mut run = settled(spec);
+    let warned = |run: &Running| {
+        let console = String::from_utf8_lossy(&run.world.server.console_out);
+        let warning = "WARNING: SV_StartSound: sound misc/new.wav not precached\n";
+        console.matches(warning).count()
+    };
+    let name = b"misc/new.wav\0";
+    let told_of = |run: &mut Running| {
+        let packets = run.world.take_messages(ClientId::FIRST).packets.concat();
+        let at = packets.windows(name.len()).position(|part| part == name)?;
+        packets.get(at.checked_sub(3)?..at).map(<[u8]>::to_vec)
+    };
+    let lands = UserCmd {
+        impulse: 1,
+        ..UserCmd::default()
+    };
+    moved(&mut run, lands, 3, TIC);
+    // `svcfte_precache`, and the first sound's number with the bit of a sound.
+    assert_eq!(told_of(&mut run), Some(vec![77, 1, 0x80]));
+    assert_eq!(warned(&run), 1);
+    moved(&mut run, lands, 3, TIC);
+    assert_eq!(told_of(&mut run), None);
+    assert_eq!(warned(&run), 1);
+}

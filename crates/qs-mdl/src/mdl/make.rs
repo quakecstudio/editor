@@ -126,7 +126,7 @@ pub(super) fn nearest_normal(normal: [f32; 3]) -> u8 {
     clippy::cast_possible_truncation,
     reason = "spec MDL-7.2: C's assignment of a double to a float, the nearest single"
 )]
-pub(super) const fn single(value: f64) -> f32 {
+pub(crate) const fn single(value: f64) -> f32 {
     value as f32
 }
 

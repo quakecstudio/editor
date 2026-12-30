@@ -16,11 +16,14 @@
 
 use core::fmt;
 
-use qc_progs::{Definitions, Game, Progs};
+use qc_progs::{Definitions, Game, OpcodeSet, Progs};
 use qc_types::{EntityRef, PointerRef};
 
+use crate::fte_memory::{FteMemory, FtePlace};
 use crate::system::SystemDefs;
-use crate::{EDICT_HEADER_SIZE, EDICT_MAX_FIELDS, EdictNumber, QW_EDICT_MAX_FIELDS};
+use crate::{
+    EDICT_HEADER_SIZE, EDICT_MAX_FIELDS, EDICT_SYS_GLOBALS_END, EdictNumber, QW_EDICT_MAX_FIELDS,
+};
 
 /// Why a progs cannot back an edict store.
 ///
@@ -53,6 +56,8 @@ pub enum LayoutError {
         /// The game's most.
         most: usize,
     },
+    /// The program does not fit in the memory FTE's virtual machine gives one (FTEVM-2.6).
+    MemoryTooLarge,
 }
 
 impl fmt::Display for LayoutError {
@@ -73,6 +78,9 @@ impl fmt::Display for LayoutError {
                 "progs.dat has {fields} field slots, more than the {most} an entity value can \
                  address"
             ),
+            Self::MemoryTooLarge => {
+                f.write_str("progs.dat does not fit in the memory of FTE's virtual machine")
+            }
         }
     }
 }
@@ -84,15 +92,23 @@ impl core::error::Error for LayoutError {}
 /// Implements EDICT-1.1: an edict is [`EDICT_HEADER_SIZE`] bytes of header followed by
 /// `entityfields` 4-byte field slots. This is a plain value; [`EdictStore`](crate::EdictStore)
 /// holds the edicts themselves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct EdictLayout {
     /// The progs' `entityfields`: 4-byte field slots per edict.
     entityfields: usize,
     /// The edict size in bytes, `96 + 4 * entityfields` (EDICT-1.1).
     edict_size: i32,
+    /// From one entity's value to the next: the edict size (EDICT-1.5), or 1 in FTE's virtual
+    /// machine, whose entity values are entity numbers (FTEVM-2.7).
+    entity_step: i32,
+    /// Where FTE's virtual machine keeps the program's memory, when that is what runs it.
+    fte: Option<FteMemory>,
     /// The system definitions the progs was compiled against, whose game sets the edict
     /// array's own rules (QW-2, H2-1).
     definitions: Definitions,
+    /// Where a client program has each Quake system global, indexed by its Quake slot
+    /// (FTEVM-23.5); `None` for a server's program, which has them at fixed slots.
+    named_globals: Option<Box<[Option<usize>]>>,
 }
 
 impl EdictLayout {
@@ -149,7 +165,10 @@ impl EdictLayout {
         Ok(Self {
             entityfields,
             edict_size,
+            entity_step: edict_size,
+            fte: None,
             definitions,
+            named_globals: None,
         })
     }
 
@@ -179,6 +198,103 @@ impl EdictLayout {
         Self::new(entityfields, numglobals, definitions)
     }
 
+    /// [`EdictLayout::for_progs`] for the virtual machine that `opcodes` names: FTE's numbers its
+    /// entities and lays its memory out in its own way (FTEVM-2).
+    ///
+    /// # Errors
+    ///
+    /// As [`EdictLayout::for_progs`], and [`LayoutError::MemoryTooLarge`] for FTE's.
+    pub fn for_opcodes(progs: &Progs<'_>, opcodes: OpcodeSet) -> Result<Self, LayoutError> {
+        Self::for_progs(progs)?.with_opcodes(progs, opcodes)
+    }
+
+    /// The layout of a client program that [`FittedProgram`](crate::FittedProgram) gave its
+    /// numbers, which FTE's virtual machine runs (FTEVM-23).
+    ///
+    /// # Errors
+    ///
+    /// As [`EdictLayout::for_opcodes`].
+    pub fn for_client_program(progs: &Progs<'_>) -> Result<Self, LayoutError> {
+        let mut named = vec![None; EDICT_SYS_GLOBALS_END];
+        for var in SystemDefs::QUAKE.globals() {
+            let def = progs.ed_find_global(var.name.as_bytes());
+            if let Some(slot) = named.get_mut(var.slot) {
+                *slot = def.and_then(|def| usize::try_from(def.ofs).ok());
+            }
+        }
+        // Its globals are where it has them, so there is no least number of them.
+        let globals = EDICT_SYS_GLOBALS_END.max(progs.globals().len());
+        let fields = usize::try_from(progs.header().entityfields).unwrap_or(0);
+        let layout = Self {
+            named_globals: Some(named.into()),
+            ..Self::new(fields, globals, Definitions::Quake)?
+        };
+        layout.with_opcodes(progs, OpcodeSet::Fteqw)
+    }
+
+    /// This layout with `entityfields` field slots in every edict (FTEVM-24.4).
+    pub(crate) fn with_fields(&self, entityfields: usize) -> Result<Self, LayoutError> {
+        let grown = Self::new(entityfields, self.definitions_end(), self.definitions)?;
+        let fte = match &self.fte {
+            Some(memory) => Some(
+                memory
+                    .with_fields(entityfields)
+                    .ok_or(LayoutError::MemoryTooLarge)?,
+            ),
+            None => None,
+        };
+        Ok(Self {
+            entity_step: match fte {
+                Some(_) => self.entity_step,
+                None => grown.entity_step,
+            },
+            fte,
+            named_globals: self.named_globals.clone(),
+            ..grown
+        })
+    }
+
+    /// The least globals a program for the layout's definitions has.
+    fn definitions_end(&self) -> usize {
+        SystemDefs::of(self.definitions).globals_end()
+    }
+
+    /// This layout in the virtual machine that `opcodes` names.
+    fn with_opcodes(self, progs: &Progs<'_>, opcodes: OpcodeSet) -> Result<Self, LayoutError> {
+        match opcodes {
+            OpcodeSet::Game => Ok(self),
+            OpcodeSet::Fteqw => {
+                let memory = FteMemory::new(
+                    progs.strings().len(),
+                    progs.globals().len(),
+                    self.entityfields,
+                )
+                .ok_or(LayoutError::MemoryTooLarge)?;
+                Ok(Self {
+                    entity_step: 1,
+                    fte: Some(memory),
+                    ..self
+                })
+            }
+        }
+    }
+
+    /// Where FTE's virtual machine keeps the program's memory; `None` when the game's own runs
+    /// it.
+    #[must_use]
+    pub const fn fte_memory(&self) -> Option<&FteMemory> {
+        self.fte.as_ref()
+    }
+
+    /// The opcodes the layout is for.
+    #[must_use]
+    pub const fn opcodes(&self) -> OpcodeSet {
+        match self.fte {
+            Some(_) => OpcodeSet::Fteqw,
+            None => OpcodeSet::Game,
+        }
+    }
+
     /// The game whose system definitions the progs was compiled against (QW-1.2, H2-1.1).
     #[must_use]
     pub const fn game(&self) -> Game {
@@ -193,8 +309,12 @@ impl EdictLayout {
 
     /// The system globals and fields of those definitions, where each sits (QW-1.5).
     #[must_use]
-    pub const fn system_defs(&self) -> SystemDefs {
-        SystemDefs::of(self.definitions)
+    pub const fn system_defs(&self) -> SystemDefs<'_> {
+        let defs = SystemDefs::of(self.definitions);
+        match &self.named_globals {
+            Some(named) => defs.with_named(named),
+            None => defs,
+        }
     }
 
     /// The field slots each edict has, id's `entityfields`.
@@ -211,39 +331,43 @@ impl EdictLayout {
 
     /// The entity value of edict `number`, id's `EDICT_TO_PROG` (EDICT-1.5).
     ///
-    /// The value is the number times the edict size; edict 0 is the world, value 0. Returns
+    /// The value is the number times the edict size, or the number itself in FTE's virtual
+    /// machine (FTEVM-2.7); edict 0 is the world, value 0. Returns
     /// `None` only when the product overflows an `i32`, which no valid edict number does.
     #[must_use]
     pub fn entity_value(&self, number: EdictNumber) -> Option<EntityRef> {
-        EntityRef::from_number(number.to_i32()?, self.edict_size)
+        EntityRef::from_number(number.to_i32()?, self.entity_step)
     }
 
     /// The number an entity value is the multiple of the edict size of, if it is a whole
     /// non-negative one (EDICT-1.9); whether the array holds that edict is the store's
     /// ([`EdictStore::edict_number`](crate::EdictStore::edict_number)).
     #[must_use]
-    pub(crate) fn multiple_of_edict(&self, value: EntityRef) -> Option<usize> {
-        let number = value.number(self.edict_size)?;
+    pub fn multiple_of_edict(&self, value: EntityRef) -> Option<usize> {
+        let number = value.number(self.entity_step)?;
         usize::try_from(number).ok()
     }
 
     /// The pointer value for field slot `field` of edict `number`, id's `OP_ADDRESS`
     /// (EDICT-1.6).
     ///
-    /// The value is `number * edict_size + 96 + 4 * field`. Returns `None` when the slot is
-    /// not below [`entityfields`](Self::entityfields) or the arithmetic overflows an `i32`.
+    /// The value is `number * edict_size + 96 + 4 * field`, or in FTE's virtual machine the
+    /// address of the field (FTEVM-2.4). Returns `None` when the slot is not below
+    /// [`entityfields`](Self::entityfields) or the arithmetic overflows an `i32`.
     #[must_use]
     pub fn pointer_value(&self, number: EdictNumber, field: usize) -> Option<PointerRef> {
         if field >= self.entityfields {
             return None;
         }
-        let field = i32::try_from(field).ok()?;
-        let base = number.to_i32()?.checked_mul(self.edict_size)?;
-        let offset = field
-            .checked_mul(4)
-            .and_then(|bytes| bytes.checked_add(EDICT_HEADER_SIZE))
-            .and_then(|header_and_field| base.checked_add(header_and_field))?;
-        Some(PointerRef::from_bits(offset))
+        let within = i32::try_from(field).ok()?.checked_mul(4)?;
+        let fields = match &self.fte {
+            Some(memory) => i32::try_from(memory.fields(number)?).ok()?,
+            None => number
+                .to_i32()?
+                .checked_mul(self.edict_size)?
+                .checked_add(EDICT_HEADER_SIZE)?,
+        };
+        fields.checked_add(within).map(PointerRef::from_bits)
     }
 
     /// The edict number and field slot `pointer` names, the inverse of
@@ -253,6 +377,21 @@ impl EdictLayout {
     #[must_use]
     pub fn pointer_slot(&self, pointer: PointerRef) -> Option<(EdictNumber, usize)> {
         let value = pointer.bits();
+        if let Some(memory) = &self.fte {
+            let address = u32::try_from(value).ok()?;
+            return match memory.place(address) {
+                FtePlace::Field(number, field) if address.is_multiple_of(4) => {
+                    Some((number, field))
+                }
+                FtePlace::Field(..)
+                | FtePlace::Strings(_)
+                | FtePlace::Global(_)
+                | FtePlace::Local(_)
+                | FtePlace::Heap(_)
+                | FtePlace::Added(_)
+                | FtePlace::Between => None,
+            };
+        }
         let number = value.checked_div(self.edict_size)?;
         // A negative value has a remainder of 0 or less, so it lands in the header below.
         let within = value.checked_rem(self.edict_size)?;

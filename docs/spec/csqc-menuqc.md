@@ -22,9 +22,11 @@ The sources are the engines' own declarations, read on 2026-11-16:
   2024-12-28"), as the Nuclide SDK carries it in `common/fteextensions.qc`
   (VeraVisions/nuclide@`03ea0bdc43471a05032cb1bc35803c146e225df0`).
 
-These are descriptions of what each engine calls; nothing is ported. Implemented by the module
-kinds of L-09 (#193). No code implements a statement here yet, so every statement is listed in
-[`coverage-baseline.tsv`](coverage-baseline.tsv) until L-09's tests cite it.
+CSM-1 to CSM-5 describe what each engine calls. They are implemented by the module kinds of L-09
+(#193). CSM-6 to CSM-29 describe how FTE runs a client's program, and CSM-30 and CSM-31 how it runs a
+menu's. They are ported from
+`fte-team/fteqw` at the commit in [`docs/porting.md`](../porting.md#upstreams), and implemented by
+`crates/qs-sim/src/fteqw/client_program.rs`.
 
 ## CSM-1 DarkPlaces' CSQC entry points
 
@@ -140,4 +142,842 @@ name an engine looks for, or one like it.
   which none of its code calls and which `fteextensions.qc` does not list; FTE's list has
   `CSQC_ReloadVideoResources(string rendererdescription)` for a restarted renderer. The sources
   above are silent on whether FTE calls the older name, so this file does not count it as an
-  entry point.
+  entry point. FTE's code does have the older name, in `common/pr_common.h`, and calls it (CSM-6.1).
+
+## CSM-6 How FTE runs a client's program
+
+**Source:** `client/pr_csqc.c`, `CSQC_Init`, `CSQC_CheckHeaderCrc`, `CSQC_FindGlobals`,
+`CSQC_RendererRestarted`, `CSQC_WorldLoaded`, `CSQC_ChangeLocalPlayer`, `CSQC_DrawView`,
+`CSQC_DrawHud`, `CSQC_DrawScores`; `client/sbar.c`, `Sbar_SortFrags`.
+
+A client's program runs in a world of its own. That world has the server's map, and only the entities that
+the program makes or that the server sends to it. [FTEVM-23](fte-vm.md) says how its fields and globals are found.
+
+- **CSM-6.1** The engine starts a program by calling these functions in order, each only when the program has it:
+  1. `init` and then `initents`, both with -1, because no program was loaded before it.
+  2. `CSQC_Init (1, "FTE QW", 10700)`.
+  3. `CSQC_RendererRestarted`, with a description of what draws the game.
+  4. `CSQC_WorldLoaded`.
+- **CSM-6.2** The world's `message` is the name of the level before `CSQC_Init` runs. Its `model`, `modelindex` (1),
+  `solid` (`SOLID_BSP`) and size are set after `CSQC_RendererRestarted`. A program for DarkPlaces has `CSQC_Init` called
+  a second time then. A program is for DarkPlaces when the checksum of its header is 52195 or 23147.
+- **CSM-6.3** A number of a player below 0 counts the players by their frags: -1 is the one with the most. A slot with no
+  name is not counted. A spectator counts as one with -999 frags.
+- **CSM-6.4** The server's own program may draw the status bar on a client that has no other. It must have `CSQC_DrawHud`
+  or `CSQC_DrawScores`, or it is not started.
+- **CSM-6.5** Such a program does not see where the player is, where the player looks or what the player asks for: the engine
+  does not set those globals. It also does not call these functions of the program: `CSQC_UpdateView`,
+  `CSQC_UpdateViewLoading`, `CSQC_Parse_StuffCmd`, `CSQC_Parse_SetAngles`, `CSQC_Input_Frame`, `CSQC_Event_Sound`,
+  `CSQC_ServerSound` and `CSQC_Parse_TempEntity`. In any other program, `CSQC_DrawHud` and `CSQC_DrawScores` are not
+  called when the program has `CSQC_UpdateView` or `CSQC_UpdateViewLoading`.
+- **CSM-6.6** Before the view is drawn, the program's own world catches up with the server's time. When the global
+  `physics_mode` is not 0, it does so in frames of 0.01 to 0.1 seconds, at most 9 of them, and whatever time is left after
+  those is skipped. When it is 0, or there is no such global, only `StartFrame`, the threads and `EndFrame` run. A program
+  for DarkPlaces without the global runs the frames. Then `CSQC_UpdateView` gets the size of the screen, and 1 when no
+  menu or console has the keys. `frametime` is then the time since the last view, at most 0.1, and 0 in a
+  game that stands still. `clframetime` is the time of the client's own frame.
+- **CSM-6.7** A client may have up to 4 players on one screen. `player_localnum`, `player_localentnum`, `view_angles`,
+  `pmove_org`, `pmove_vel`, `pmove_onground` and the globals of a move are those of the player that a call is for.
+  `player_localentnum` is the entity whose eyes the view is from, or the player's own when the server has named none.
+- **CSM-6.8** The program in the file `csaddon.dat` runs beside a client's program when the client may cheat. When there is no
+  such file, `unable to find csaddon.dat.` is printed for a developer. Then `init` of each program runs, those that a
+  program adds in its own `init` too, and after that `initents` of each. The parameter is the number of the program before
+  it, and -1 for the first.
+
+## CSM-7 What a client's program asks about the players and the server
+
+**Source:** `client/pr_csqc.c`, `PF_cs_getstat_int`, `PF_cs_getstat_float`, `PF_cs_getstat_string`,
+`PF_cs_getplayerstat`, `PF_cs_getplayerkey_internal`, `PF_cs_infokey`; `client/pr_clcmd.c`, `PF_cl_serverkey_internal`;
+`client/sbar.c`, `Sbar_ColorForMap`.
+
+- **CSM-7.1** A player has 256 stats. `getstati`, `getstatf` and `getstats` give one as a whole number, a float and a text.
+  A stat that the server sends as a float is that float cut to a whole number too, and the other way about. The number of a
+  stat that there is not gives 0 and a warning, such as `PF_cs_getstat_int: invalid stat index (256)`.
+- **CSM-7.2** `getstatf` with a second parameter gives bits of the whole number. The second parameter is the first bit, and
+  the third says how many bits, 1 when it is left out.
+- **CSM-7.3** `getplayerstat` gives a stat of any player. Its third parameter is the type: 2 a float, 3 a vector of three stats
+  in a row, 4 the program's own entity for the server's entity of that number, 5 to 9 a whole number, 10 and 11 two stats
+  as one number of 64 bits, 12 a double. Any other type, player or stat gives 0.
+- **CSM-7.4** `getplayerkeyvalue` and `getplayerkeyfloat` know these keys, and take any other from the player's info string:
+  - `viewentity`: the player's number and 1, also for a slot that no one has. Every other key of such a slot is empty.
+  - `ping`, `frags`, `userid`, `pl` (lost messages of a hundred), and `activetime` in seconds.
+  - `topcolor_rgb` and `bottomcolor_rgb`: a vector as a text, from 0 to 1. A row of the palette is shown by its ninth colour,
+    and a row past 13 is row 13.
+  - `ignored`: always 0, because no one's words are hidden in this preview host.
+  - `colors`, only in a program for DarkPlaces: both colours in one number.
+
+  An empty value is no text at all to `getplayerkeyvalue`, and the third parameter to `getplayerkeyfloat`. The keys of FTE's
+  voice chat are not here, because the preview host has none.
+- **CSM-7.5** `serverkey` and `serverkeyfloat` know the keys `ip`, `servername`, `constate` (`disconnected`, `connecting` or
+  `active`), `loadstate`, `transferring`, `maxplayers`, `dlstate`, `pausestate`, `protocol` and `challenge`. Any other is the
+  server's info string's, or the server's `localinfo`'s when that is empty. The preview host downloads nothing, so
+  `dlstate` and `transferring` are empty.
+
+## CSM-8 What the player asks for
+
+**Source:** `client/pr_csqc.c`, `cs_set_input_state`, `cs_get_input_state`, `CSQC_Input_Frame`, `PF_cs_getinputstate`,
+`PF_cl_RotateMoves`, `PF_cl_setpause`, `PF_cs_setsensitivityscaler`.
+
+A move is what the player asks for over a moment. The program has it in the globals whose names start with `input_`.
+
+- **CSM-8.1** `input_timelength` is in seconds, by the game's speed. Angles are sent in 65536 steps to a turn, so
+  `input_angles` has only those, from -180 up to 180. The globals `input_weapon` and the statuses and weapons of the player's
+  hands and head have 64 bits. One of them with another type is not used, and `csqc global %s wrongly defined as type %i`
+  is printed as the program starts.
+- **CSM-8.2** `CSQC_Input_Frame` runs for each move before it is sent. The move is then what the globals say. What the program
+  has no global for stays as it was.
+- **CSM-8.3** `getinputstate (n)` sets the globals to move `n` and gives 1. The last move of all is the one that is being made: it
+  lasts from when the move before it was sent until now. It gives 0, and sets nothing, for each of these:
+  - a move that the client no longer has, or does not have yet;
+  - in a game that stands still, the last move that the server has answered, and any later one.
+- **CSM-8.4** `CL_RotateMoves (angles)` turns every move that the server has not answered. The new angles are the old ones as the
+  axes of `angles` have them, so a move at 45 degrees turned by 90 is at -45.
+- **CSM-8.5** `setpause` has the client ask for the game to stand still, and `setsensitivityscaler` sets what the mouse's moves are
+  multiplied by. Both last until they are called again.
+
+## CSM-9 The messages between the server and a client's program
+
+**Source:** `client/pr_csqc.c`, `PF_ReadByte` and the rest, `PF_cs_sendevent`; `common/common.c`, `MSG_ReadBigEntity`,
+`MSG_ReadUInt64`, `MSG_ReadInt64`, `MSG_ReadDouble`, `MSG_ReadString`.
+
+- **CSM-9.1** A program may read the server's message only while the engine runs one of its functions for that. At any other
+  time `readbyte` ends the program with `PF_ReadByte is not valid at this time`, and the others do so with their own names.
+- **CSM-9.2** `readentitynum` reads two bytes. When the highest bit is set, the other 15 are followed by a byte, which has the
+  number's lowest 8 bits.
+- **CSM-9.3** `readstring` reads up to a byte 0. A text has at most 65535 bytes, and a byte 255 is part of it. A text that the
+  message ends in the middle of marks the message as read past its end.
+- **CSM-9.4** `readdouble` gives the next 8 bytes, but does not go past them: the next read gives them again. FTE does this
+  too, so a program that works around it still works.
+- **CSM-9.5** The first byte of a number of 64 bits starts with as many bits of 1 as there are bytes after it. The bits after
+  those are the number's highest. For `readint64` the lowest bit says that the rest are the bits of a number below 0,
+  inverted.
+- **CSM-9.6** `sendevent (name, types, ...)` sends a message to the server: the byte 81, then each parameter after a byte with its
+  type, then a byte 0 and the name. The letters of `types` are `s`, `f`, `F` (a double), `i`, `u`, `I`, `U`, `v`, `e` (the
+  server's number of an entity, from its `entnum`) and `p` (bytes, whose count is the parameter before). For a player
+  after the first on the same screen, a byte of 200 and the player's place comes before the byte 0.
+
+## CSM-10 Where a client's builtins differ from a server's
+
+**Source:** `client/pr_csqc.c`, `csqc_deprecated`, `PF_cvar`, `PF_NoCSQC`, `PF_Fixme`, `PF_cs_remove`,
+`PF_cs_getentitytoken`, `PF_checkextension`, `PF_cs_break`, `PF_cs_registercommand`.
+
+- **CSM-10.1** Some calls print `csqc deprecation warning: ` and a reason. Only the first of a program is printed. As the program
+  ends, `total %u csqc deprecation warnings suppressed` counts the others. The setting `cl_csqc_nodeprecate` keeps both off
+  the console.
+- **CSM-10.2** `cvar ("vid_conwidth")` and `cvar ("vid_conheight")` give the size of the screen, whatever the console has. Both warn,
+  but not in a program for DarkPlaces.
+- **CSM-10.3** A builtin that makes sense only in a server's program ends the program with
+  `Builtin %i:%s does not make sense in csqc.`, and one that FTE's client does not have ends it with `Builtin %i:%s not implemented.`
+  The second line of each is `CSQC is not compatible.`
+- **CSM-10.4** `remove` of an entity that is free warns as CSM-10.1 says. `remove` of the world, or of an entity that may only be
+  read, prints a message and does nothing.
+- **CSM-10.5** `getentitytoken` with a text starts reading that text, or the map's entities when it is empty. Without one, it
+  gives the next word, and no text at the end.
+- **CSM-10.6** `checkextension` is 1 only for the exact name of an extension each of whose builtins the client has.
+- **CSM-10.7** `breakpoint` prints the warning `break statement` and the program goes on. `openportal` does nothing.
+- **CSM-10.8** `registercommand` adds a command to the console, unless there is one of that name. When the player types it,
+  `CSQC_ConsoleCommand` gets the line.
+- **CSM-10.9** Every builtin that FTE has a function for in a client's program has an answer here.
+
+## CSM-11 What the engine tells a client's program of
+
+**Source:** `client/pr_csqc.c`, `CSQC_KeyPress`, `CSQC_MousePosition`, `CSQC_MouseMove`, `CSQC_JoystickAxis`,
+`CSQC_ParsePrint`, `CSQC_StuffCmd`, `CSQC_CenterPrint`, `CSQC_StartSound`, `CSQC_ParseTempEntity`, `CSQC_ParseGamePacket`,
+`CSQC_ParseEntities`, `CSQC_EntRemove`.
+
+- **CSM-11.1** A function that answers with a number other than 0 has seen to the matter, and the engine then does not.
+  `CSQC_Parse_Damage`, `CSQC_Parse_CenterPrint`, `CSQC_Parse_SetAngles`, `CSQC_ConsoleLink` and `CSQC_ConsoleCommand` answer so.
+  A program for DarkPlaces that has `CSQC_Parse_CenterPrint` has always seen to it.
+- **CSM-11.2** `CSQC_InputEvent` gets the kind of input first: 0 a key that goes down, 1 one that comes up, 2 a move of the mouse,
+  3 its place, 4 an accelerometer, 6 an axis of a joystick, 7 a gyroscope. The mouse is in the units that pictures are drawn
+  in. A key that comes up is told only when the program was told that it went down on the same device. The setting
+  `dpcompat_csqcinputeventtypes` is the first kind that the program is not told of.
+- **CSM-11.3** `CSQC_Parse_StuffCmd` gets a command with a new line at its end. The engine never runs the command itself when the
+  program has this function.
+- **CSM-11.4** `CSQC_Parse_Print` gets whole lines. What is printed without a new line waits for the rest, up to 8191 bytes. When the
+  text that waits starts with the byte 1, which marks a chat, the same byte at the start of the next text is dropped.
+- **CSM-11.5** `CSQC_Event_Sound` gets each sound that the server starts, with the pitch in percent. A program without it may have
+  `CSQC_ServerSound`, which gets only the sounds of the entities that the program has from the server.
+- **CSM-11.6** A temporary entity goes to `CSQC_Parse_TempEntity`. When that answers 0, the engine reads the same bytes itself. An event
+  goes to `CSQC_Parse_Event`, or to `CSQC_Parse_TempEntity` in a program without it. When the message says how long the event is,
+  reading goes on after that many bytes, and a program that read another number of them is told on the console. When it does
+  not, a program that reads no events ends the game.
+- **CSM-11.7** The server's program sends an entity by a number of two bytes. Bit 15 says that the entity goes. Bit 14 says that a
+  byte follows with the bits of the number from bit 14 on. The number 0 ends the list. `CSQC_Ent_Update` reads the rest, with
+  `self` as the program's entity, and with 1 when the entity is new. `CSQC_Ent_Remove` is told that one goes, and removes it
+  itself. The engine removes it for a program without that function. A program without `CSQC_Ent_Update`, and a message that
+  removes entity 0, end the game.
+- **CSM-11.8** A message may give the length of each entity. When the program reads another number of bytes, a message such as
+  `CSQC underread entity 5. Size 3, read 1, first byte is 12(c)` is printed, and reading goes on after the length.
+- **CSM-11.9** A program with `CSQC_Ent_Spawn` makes each new entity itself, and leaves it in `self`. It may also put another entity in
+  `self` in `CSQC_Ent_Update`. Without that function the engine makes the entity and sets its `entnum`.
+
+## CSM-12 The things and models of a client's own world
+
+**Source:** `client/pr_csqc.c`, `CS_FindModel`, `csqc_setmodel`, `PF_cs_PrecacheModel_Internal`, `cs_settracevars`,
+`PF_cs_droptofloor`, `PF_cs_runplayerphysics`, `PF_cs_spriteframe`; `server/world.c`, `World_ClipToNetwork`; `gl/gl_model.c`,
+`Mod_FixName`; `client/cl_parse.c`, `CL_CheckOrEnqueDownloadFile`.
+
+A client's program has a world of its own. It has the server's map, and only the entities that the program makes.
+
+- **CSM-12.1** The models that the server names have its numbers. The program may name 2047 more, which are numbered from -1 down. Such
+  a name is looked for in the program's own list first. The name `*2` stands for part 2 of the map that the program is in.
+- **CSM-12.2** `precache_model`, `getmodelindex` and `setmodel` add a name that neither list has, and a full list ends the program's run
+  with `CSQC ran out of model slots`. With a second parameter that is not 0, `getmodelindex` adds nothing and gives 0.
+  `modelnameforindex` gives no text for a number that has no model.
+- **CSM-12.3** A trace sets the globals that a server's sets. `trace_fraction` is the fraction as it is, even when the trace starts in
+  something solid. `trace_networkentity` is the number of the server's entity that stopped it, and 0 when none did.
+- **CSM-12.4** A trace also meets the brush entities that the server has sent, such as doors. `trace_ent` is then the world.
+- **CSM-12.5** `droptofloor` looks 512 units down, where a server's looks 256. The entity then stands on what is there, and the builtin
+  gives 1. It gives 0 when there is nothing, or when the entity starts in something solid.
+- **CSM-12.6** `runstandardplayerphysics` moves an entity as the engine moves the player, by the globals that start with `input_`. It
+  takes steps of up to 50 milliseconds, by the rules that the server has told the client. The player's own entity has the
+  top speed and the pull of that player, and another one has the first player's top speed. The entity's `gravity` is used
+  instead when it is not 0.
+- **CSM-12.7** `setmodel` and `setmodelindex` give the entity the name and the box of the model. An entity whose model is not there gets
+  a box of 16 units to each side. `setmodel` also sets `modelflags`. A number that the server has not named changes
+  `modelindex` alone.
+- **CSM-12.8** `setmodel` of the world puts the program into another map. Every entity is then in that map, and the engine draws it.
+  Only a program that has not yet returned from `CSQC_WorldLoaded` may do so, because the world is read-only later.
+- **CSM-12.9** `getsoundindex` gives the server's number of a sound, and 0 for a sound that the server has not named, which is loaded.
+- **CSM-12.10** `precache_file` gives 1 when one of these holds, and 0 otherwise:
+  - The game runs on this computer.
+  - The game has the file.
+  - The name starts with `*` or `package/`.
+- **CSM-12.11** `spriteframe` gives the name of the picture that a sprite shows: `progs/s.spr_2.tga` for a frame that is one picture, and
+  `progs/s.spr_2_1.tga` for one of several. Those of a timed frame start again after the last. A frame that shows a picture for
+  each side takes the whole part of the time divided by the number of pictures. FTE reads the bits of the time as a whole
+  number (`G_INT(OFS_PARM2)`), so that its own answer is wrong for any time but 0. This port reads the time.
+- **CSM-12.12** `walkmove` and `movetogoal` move the program's own entity as a server's do, among the things of the client's world.
+
+## CSM-13 Skins that a client's program makes
+
+**Source:** `gl/gl_alias.c`, `Mod_ReadSkinFile`, `Mod_ParseComposeLine`, `Mod_RegisterSkinFile`, `Mod_WipeSkin`; `client/pr_csqc.c`,
+`PF_cs_setcustomskin`, `PF_cs_loadcustomskin`, `PF_cs_releasecustomskin`, `PF_cs_applycustomskin`.
+
+- **CSM-13.1** A skin is a text of lines:
+  - `surface,shader` or `replace "surface" "shader"`: what a part of the model is drawn with.
+  - `compose surface shader +layer +layer`: the same, with a picture that is put together from up to 64 others.
+  - `geomset 3 1` or `meshgroup 3 1`: which of its alternatives a part of the model shows. The part is below 32.
+  - `qwskin name`, `q1lower colour`, `q1upper colour` and `h2class class`: how a player's own skin is coloured. A colour is a row
+    of the palette, or `0x` with a red, a green and a blue.
+  - Any other line is skipped.
+- **CSM-13.2** A layer is `image@x,y:w,h$left,top,right,bottom?r,g,b,a`. Each part after the name may be left out. The picture then
+  starts at 0, has its own size, is whole and is not tinted. The name ends at `@`, `:` or `?`, but not at `$`.
+- **CSM-13.3** `setcustomskin` and `loadcustomskin` read the skin from their text, or from the file of the name when there is no text. A
+  file that has been read is not read again. The first skin is number 1, and a number that is free is used again.
+- **CSM-13.4** A skin goes when it has been released as often as it was made or found by its name. An entity releases the skin that
+  `setcustomskin` made for it without a name when the entity goes, or when it gets another. `applycustomskin` only shows a skin, and
+  does not keep it from going.
+
+## CSM-14 The sounds of a client's program
+
+**Source:** `client/pr_csqc.c`, `PF_cs_sound`, `PF_cs_pointsound`, `PF_soundupdate`, `PF_getsoundtime`, `PF_getchannellevel`;
+`client/pr_clcmd.c`, `PF_soundlength`, `PF_cl_localsound`, `PF_cl_queueaudio`; `client/snd_dma.c`, `S_UpdateSound`,
+`S_GetSoundTime`, `S_LocalSound2`.
+
+The client plays what its program asks for, in the order of the calls. The server's program and the other clients hear nothing of
+it.
+
+- **CSM-14.1** `sound` plays at the origin of the program's own entity, with the entity's `velocity`. Half of `mins` and half of `maxs`
+  are added to the place when `solid` is 4, a brush model. The channels of the program's entities are not those of the
+  server's.
+- **CSM-14.2** A pitch is in percent, and 0 stands for the sound as it was recorded. `flags` and the seconds at which the sound
+  starts are 0 when the call has none. A sound without a name is not played.
+- **CSM-14.3** `soundupdate` changes the sound that plays on the entity's channel, and gives 1. When none plays, it starts the sound and
+  gives 0. A volume below 0 stops the sound, and an empty name keeps the one that plays. `getsoundtime` and `getchannellevel`
+  give -1 when no sound plays. Our client plays a program's sounds after the call into the program has returned. So a sound that
+  was just started counts as playing, and one that was just stopped does not.
+- **CSM-14.4** `localsound` plays in the player's head. The sound is as loud wherever the player is, has no echo, and also plays while the
+  window is not in front. Its channel is 0 and its volume 1 when the call has none.
+- **CSM-14.5** `queueaudio` plays samples from the program's memory after those that it queued before, and gives 1. The type is 8 for
+  bytes without a sign, -8 for bytes with one and -16 for two bytes. Another type gives -2. The call gives -1 for each of these:
+  - The rate is below 1.
+  - There is neither one channel nor two.
+  - There are no samples.
+  - The samples are not all in the program's memory. FTE does not check this and reads address 0.
+- **CSM-14.6** `SetListener` says where the player hears from in this frame: the place, the three directions, the number of an echo
+  and the velocity. The last two are 0 when the call does not have them. The entity whose sounds are in the player's head is
+  `player_localentnum`, or the one that the view is from in a program without that global.
+- **CSM-14.7** `setup_reverb` describes an echo by bytes of the program's memory. Bytes outside that memory end the program's run with
+  `PF_cs_setupreverb: invalid reverb pointer`.
+
+## CSM-15 The effects of a client's program
+
+**Source:** `client/pr_csqc.c`, `PF_cs_particleeffectnum`, `PF_cs_particleeffectquery`, `PF_cs_pointparticles`,
+`PF_cs_trailparticles`, `PF_cs_boxparticles`, `PF_cs_particle` to `PF_cs_particle4`, `PF_cl_effect`, `PF_cl_te_gunshot` to
+`PF_cl_te_particlesnow`; `client/cl_tent.c`, `CL_TranslateParticleFromServer`; `client/p_script.c`,
+`PScript_RunParticleCube`, `PScript_RunParticleWeather`.
+
+- **CSM-15.1** The particle effects that the server names have its numbers, up to its first empty name. The program may name 1023 more,
+  which are numbered from -1 down. `particleeffectnum` gives such a number to any name, whether the client has the effect or
+  not, and 0 when the list is full.
+- **CSM-15.2** `particleeffectquery` gives the file and the name of an effect, or its script when the second parameter is not 0. It gives no
+  text for an effect that the client does not have.
+- **CSM-15.3** `pointparticles` shows an effect once, without a direction, when the call has neither a direction nor a count. A number that
+  has no effect shows nothing. In FTE the number 0 shows whichever effect was read first. This port shows nothing.
+- **CSM-15.4** `trailparticles` takes the entity and the effect in either order. The second parameter is the entity when its bits, as a
+  whole number, are from 0 to 4194302. The trail goes on from the entity's last one, except for the world. It takes as long as the
+  frame does.
+- **CSM-15.5** `boxparticles` shows an effect anywhere in a box. Without such an effect it shows the client's own for a box. The flag 128
+  makes it a trail of one second from one corner to the other. Any other flag prints a message for developers, once a second
+  at most.
+- **CSM-15.6** `particle` takes both the colour and the count from its third parameter, because FTE reads `OFS_PARM2` twice. `particle2` to
+  `particle4` show Hexen II's particles: between two velocities, in a box, or around a point. `effect` shows some frames of a
+  model, and prints a message when the game does not have the model.
+- **CSM-15.7** Each effect that starts with `te_` names the particle effects to use, and the client shows the first of them that it has. The
+  effect may also say which of id's particles to show when it has none. A spike is shown by 10 gunshots, and a strong one by 2
+  spikes or 20 gunshots. A beam takes the place of the last one of the same entity.
+- **CSM-15.8** `te_explosion`, `te_explosionquad`, `te_explosionrgb` and `te_explosion2` also have a light and the sound
+  `weapons/r_exp3.wav`. All but the last leave a mark on the walls. The setting `r_explosionlight` is from 0, for no light, to
+  1. `te_tarexplosion` has the same sound without a light. `te_wizspike` and `te_knightspike` both have the sound
+  `hknight/hit.wav`.
+- **CSM-15.9** `te_flamejet` does not look at its parameters. It reads the place, the velocity and a count from the server's message.
+
+## CSM-16 Light styles and light in a client's program
+
+**Source:** `client/pr_csqc.c`, `PF_cs_lightstyle`, `PF_getlightstyle`, `PF_getlightstylergb`, `PF_cl_getlight`;
+`gl/gl_rlight.c`, `R_BumpLightstyles`, `R_UpdateLightStyle`.
+
+- **CSM-16.1** The server and the program set the same styles, and the last to do so counts. A pattern is cut after 63 bytes. A style
+  without a pattern is white, whatever colour the call gives. A number below 0 or above 65535 changes nothing.
+- **CSM-16.2** `getlightstyle` gives the pattern, and the colour in its second parameter. A style that nobody has set has no pattern, and is
+  white when a style above it is set and black otherwise.
+- **CSM-16.3** `getlightstylergb` gives the colour times the brightness of now. The letter `a` is 0, and each letter after it is 22 more, of
+  256. A style without a pattern is as bright as `m`, and one that starts with `=` has its brightness after it. These settings
+  change it:
+  - `r_lightstylespeed`: the letters in a second, 10 by default.
+  - `r_lightstylescale`: what the brightness is multiplied by.
+  - `r_lightstylesmooth`: whether one letter goes over into the next. It does only when the two are no more than
+    `r_lightstylesmooth_limit` apart.
+- **CSM-16.4** `getlight` gives the light of the map at a place: what comes from everywhere, and half of what comes from one side.
+
+## CSM-17 The view of a client's program
+
+**Source:** `client/pr_csqc.c`, `PF_R_ClearScene`, `PF_R_GetViewFlag`, `PF_R_SetViewFlag`, `PF_R_RenderScene`, `PF_cs_project`,
+`PF_cs_unproject`, `cs_buildmatricies`, `PF_V_CalcRefdef`; `client/view.c`, `V_ClearRefdef`, `V_CalcRefdef`, `V_ApplyRefdef`,
+`V_ApplyAFov`, `V_CalcAFov`, `CalcFov`.
+
+A program sets up a view, adds things to a scene, and then has the scene drawn. The view keeps its values until the program
+changes them. Its properties have numbers, which `fteextensions.qc` names `VF_`.
+
+- **CSM-17.1** `clearscene` takes everything out of the scene and starts a new view. It may first choose the player whose view it is.
+- **CSM-17.2** A new view is of the whole screen, or of the whole texture that is drawn to. It has these values:
+  - The angle of the setting `fov`.
+  - The map is drawn. The status bar and the crosshair are not.
+  - The place and the angles are those that the engine itself would use. The place is 1/16 of a unit further along each axis,
+    so that it is never on the edge of a surface.
+  - The nearest distance is the setting `gl_mindist`, from 0.1 to 4. The farthest is `gl_maxdist`, and 0 is without an end.
+  - The room that is drawn as the sky is the one that the server says.
+- **CSM-17.3** `getproperty` gives a property as a number or a vector. A property of one part of a vector gives that part. An unknown
+  number gives 0, and developers see `GetViewFlag: %i not recognised`. A program that draws only the status bar gets 0 for the
+  place and the angles, with a warning. In a program for DarkPlaces these differ:
+  - Sizes are in pixels.
+  - The numbers 201 to 211 are DarkPlaces' own, such as its fog, and give 0.
+  - The numbers 400 and 401 give 1.
+- **CSM-17.4** `setproperty` sets a property and gives 1. An unknown number gives 0, and developers see
+  `SetViewFlag: %i not recognised`. These need more than that:
+  - With the number alone, the call warns and answers as `getproperty` does.
+  - An angle of the view takes the place of any angle that was set before, whether for one side or for both.
+  - Another player's view starts at that player's eyes, unless the third parameter is 0.
+  - The sizes of the screen cannot be set.
+- **CSM-17.5** A program may name textures that the view uses. One group is drawn to in place of the screen, up to 8 at once. The others
+  are read: colours, depths, ripples and what shiny surfaces reflect. A format and a size after the name make the texture. A
+  format below 0 has its pixels read without smoothing. When the view is over, the screen is drawn to again. The property 221
+  takes up to 256 bytes of the program's memory for its shaders.
+- **CSM-17.6** `V_CalcRefdef` starts a new view as the engine's own, but with the player at the place of the entity. FTE works out the way
+  the view sways from the entity's fields. This port keeps the sway of the player.
+- **CSM-17.7** `renderscene` draws the scene as it is at that time. The status bar takes its lines from the bottom of the view when all of
+  these hold. It takes 48 lines, or 24 when `viewsize` is 110 or more.
+  - The program has the status bar shown.
+  - The game is not between two levels.
+  - `viewsize` is below 120.
+  - `cl_sbar` is 1, or `viewsize` is below 100.
+
+  A `viewsize` below 100 also makes the view smaller, by that many percent. It is at least 96 wide, and in the middle of what is left.
+- **CSM-17.8** The program may set both angles of the view, or one angle, or none. With one or none, the other follows from the shape of the
+  view and `scr_fov_mode`:
+  - 0: the angle is for the longer side.
+  - 1: it is for the shorter side.
+  - 2: it is for the width.
+  - 3: it is for the height.
+  - 4: it is for the width of a view of 4 to 3, and a wider view shows more. A view that is narrower than that goes by mode 3.
+
+  No angle is above 170 degrees. The server's zoom is a part of 255 of the setting `fov`, and counts only when the program sets
+  no angle. `r_viewmodel_fov` is the angle for the weapon in the player's hand, when it is not 0. A view with perspective starts
+  at a distance of 1 or more, and one that ends before 100 has no end.
+- **CSM-17.9** `project` gives the place on the screen of a place in the map, and a depth from -1 to 1. A place behind the eye has the sign of
+  its depth changed. `unproject` goes the other way, with a depth from 0 to 1. Both go by the view as it is now and by the part
+  of the screen that the last scene had. The depth is that of a view that starts at a distance of 4.
+- **CSM-17.10** In a program for DarkPlaces the depth of `project` and `unproject` is a distance from the eye. The place is one of the whole
+  screen.
+
+## CSM-18 What a client's program puts into a scene
+
+**Source:** `client/pr_csqc.c`, `CopyCSQCEdictToEntity`, `PF_R_AddEntity`, `PF_R_AddEntityLighting`, `PF_R_AddEntityMask`,
+`PF_R_RemoveEntity`, `PF_R_AddDecal`, `PF_cs_makestatic`, `PF_shaderforname`, `cs_getframestate`, `PF_rotatevectorsbytag`;
+`client/view.c`, `V_EditExternalModels`.
+
+- **CSM-18.1** `addentity` adds an entity as its fields are at that time. An entity without a model is not added. One that is gone, and the
+  world, are not added either, with a warning. An entity whose `entnum` is not 0 is known to the scene as the server's entity of
+  that number. `addentity_lighting` also says what light the entity has. A `scale` or an `alpha` of 0 is 1, and a `glowmod` of 0
+  is white.
+- **CSM-18.2** Bits of `renderflags` and `effects` say how an entity is drawn. The bit 16 of `renderflags` turns it as `v_forward`, `v_right`
+  and `v_up` say, in place of its angles and its scale. The bit 256 of `effects` keeps a weapon from swaying.
+- **CSM-18.3** A `colormap` from 1 to 255 is a player, whose skin and clothes the entity has. From 256 on, bits 4 to 7 are the row of the
+  palette for the shirt and bits 0 to 3 the one for the trousers. Without one the rows are 1 and 6.
+- **CSM-18.4** `shaderforname` gives a number to a shader by its name, with a text that says what the shader does when the game has none of
+  that name. An entity whose `forceshader` is the number is drawn with it. FTE counts all of its shaders. This port counts the
+  program's own from 1.
+- **CSM-18.5** `addentities` adds several kinds of things by the bits of its parameter, in this order:
+  - Bit 1: the engine's own entities.
+  - The program's entities whose `drawmask` has a bit in common. The function `predraw` of each is run first, and the entity is
+    added when it gives 0.
+  - Bit 2: the weapon in the player's hand.
+  - Bit 1: the engine's projectiles, beams and other effects.
+
+  In a program for DarkPlaces each entity thinks first when it is time, and `predraw` is run for every entity, whatever its `drawmask`
+  is. What `predraw` gives does not count.
+- **CSM-18.6** `removeentity` takes an entity out of the scene. For an entity with an `entnum` it also takes out the engine's entity of that
+  number.
+- **CSM-18.7** The property 206 says whose eyes a scene is seen by. The entity of that number then shows only in mirrors, and every other
+  entity in the scene always shows. The weapons are taken out.
+- **CSM-18.8** `makestatic` leaves the entity in the map for good, as it is at that time, with the light that `light_lev`, `color`, `pflags`
+  and `style` say. The entity itself is then removed.
+- **CSM-18.9** A client's entity may blend four animations: `frame` to `frame4`, with the weights `lerpfrac`, `lerpfrac3` and `lerpfrac4`. The
+  first has what is left of 1. When `basebone` is not 0, the bones before it blend `baseframe` and `baseframe2`. The bit 64 of
+  `renderflags` says that the times are when each animation started. In a program for DarkPlaces those of `frame` to `frame4`
+  always are.
+- **CSM-18.10** `rotatevectorsbytag` turns `v_forward`, `v_right` and `v_up` by a bone of the entity, and makes them as long as the entity's
+  `scale`. It takes the rows of the bone's matrix where `gettaginfo` takes the columns, so the turn is the other way round. It
+  gives the place of the bone along the old directions, from the entity's `origin`. For a bone that the model does not have it
+  changes nothing and gives the `origin`.
+- **CSM-18.11** `adddecal` adds a mark on the walls to the scene, with a shader, a place, two directions, a colour and an alpha. Each direction
+  is as long as 1 divided by the size of the mark that way.
+
+## CSM-19 The polygons of a client's program
+
+**Source:** `client/pr_csqc.c`, `PF_R_PolygonBegin`, `PF_R_PolygonVertex`, `PF_R_PolygonEnd`, `PF_R_PolygonEndRibbon`,
+`PF_R_AddTrisoup_Simple`, `CSQC_PolyFlush`.
+
+Polygons in the map are a part of the scene, and `clearscene` takes them out. Polygons on the screen are drawn over what is there.
+
+- **CSM-19.1** `R_BeginPolygon` names what the next polygons are painted with, and has these flags:
+  - 1: their light is added to what is there.
+  - 2: they are blended with what is there.
+  - 4: they are on the screen, and not in the map. A third parameter says so in place of this flag.
+  - 1024: they are seen from both sides.
+
+  In a program for DarkPlaces a polygon is always seen from both sides. Without the third parameter such a polygon is in the map when
+  `clearscene` was called since the last picture was drawn on the screen, and on the screen otherwise. The program is warned
+  of that.
+- **CSM-19.2** `R_EndPolygon` draws the corners that `R_PolygonVertex` gave. Two are a line, and more are a fan of triangles around the first.
+  The next polygon may follow without another `R_BeginPolygon`. A corner has a place, a place in the picture, a colour and an
+  alpha.
+- **CSM-19.3** `R_EndPolygonRibbon` draws a band along the line of the corners. At each corner it reaches to both sides, across both the line and
+  the way from the eye. So it is narrower where the eye looks along the line. The second parameter is added to the place in the
+  picture on one side. FTE takes the direction of the line at a corner from corners that it has already moved. This port takes it
+  from the corners that the program gave.
+- **CSM-19.4** `addtrisoup_simple` reads many triangles from the program's memory. A corner has 9 numbers, and the indices are whole numbers. Its flags
+  are those of `R_BeginPolygon`, and 2048 for lines of two corners each. An index of a corner outside the memory stands for the
+  first corner. These end the program's run:
+  - `PF_R_AddTrisoup: invalid vertexes pointer`
+  - `PF_R_AddTrisoup: invalid indexes pointer`
+  - `PF_R_AddTrisoup: single batch exceeds MAX_INDICIES`, for more than 16777215 indices.
+
+## CSM-20 The lights of a client's program
+
+**Source:** `client/pr_csqc.c`, `PF_R_DynamicLight_AddInternal`, `PF_R_DynamicLight_Set`, `PF_R_DynamicLight_Get`;
+`client/cl_ents.c`, `CL_ClearDlight`, `CL_AllocDlight`, `CL_AllocSlight`, `CL_DecayLights`.
+
+In FTE the program's lights and the engine's are in one list. In this port the list has only the program's own.
+
+- **CSM-20.1** `dynamiclight_add` adds a light and gives its number. The light goes at the next `clearscene`, unless the program changes when it
+  ends. A light at the place of the program's own entity takes the place of that entity's last one.
+  `dynamiclight_spawnstatic` adds a light that stays.
+- **CSM-20.2** A light has the style 0 and no picture when the call does not say. It has a glow around it, unless the sixth parameter leaves out the
+  bit 2. The bit 1 of that parameter keeps it from casting shadows. How strong the light is comes from the settings
+  `r_shadow_realtime_dlight_ambient`, `_diffuse` and `_specular`, by default 0, 1 and 4.
+- **CSM-20.3** `dynamiclight_set` changes one field of a light, by the numbers that `fteextensions.qc` names `LFIELD_`. A number up to 1000 that
+  has no light becomes one.
+- **CSM-20.4** `dynamiclight_get` gives a field. The field -1 of a light that is not there gives how far the numbers of the lights go. Any other
+  field of such a light, and a field that there is not, gives 0. FTE writes the field 18, the nearest distance, over a parameter
+  in place of the answer. This port answers with it.
+- **CSM-20.5** At each `clearscene`, a light that has a time to end gets smaller by its decay and darker by its fade, for each second. It goes
+  when its time or its size is over. No colour gets below 0.
+
+## CSM-21 The pictures that a client's program draws
+
+**Source:** `client/pr_menu.c`, `PF_SelectDPDrawFlag`, `PF_CL_drawpic`, `PF_CL_drawrotpic`, `PF_CL_drawsubpic`,
+`PF_CL_drawrotsubpic`, `PF_CL_drawrotpic_dp`, `PF_CL_drawfill`, `PF_CL_drawline`, `PF_CL_drawsetcliparea`,
+`PF_CL_precache_pic`, `PF_CL_uploadimage`, `PF_CL_readimage`; `client/r_2d.c`, `R2D_Image`, `R2D_FillBlock`;
+`client/pr_csqc.c`, `PR_TranslateTextureFormat`.
+
+A place on the screen is in the units of `vid_conwidth` and `vid_conheight`, from the upper left corner. A picture is the name of a
+shader or of an image. What is drawn later is over what was drawn before.
+
+- **CSM-21.1** What is drawn has a colour, an alpha and flags. The flag 1 adds it to what is there. With any other flags its shader
+  says how it is drawn. A program that draws while no frame is drawn, and not to a texture of its own, is warned with
+  `Detected attempt to draw to framebuffer where framebuffer is not valid`, once until the next frame.
+- **CSM-21.2** `drawpic` draws a whole picture. When one of the two sizes is below 0 the picture is turned over, and it reaches from the
+  place to the other side. The answer is 1. For a name with a `:` that no texture of the program has, `drawpic` draws the
+  picture `no_texture` and answers 0.
+- **CSM-21.3** `drawsubpic` draws a part of a picture, which is given as a corner and a size from 0 to 1. `drawrotpic` and `drawrotsubpic` turn a
+  picture clockwise about a point, by degrees. The last parameter of `drawrotsubpic` is the alpha, the angle and the flags.
+  `drawrotpic_dp` has the point of the picture that it is turned about, but takes it as the picture's upper left corner. So the
+  picture reaches from there by its size less twice that corner.
+- **CSM-21.4** What is drawn after `drawsetcliparea` is seen only in that part of the screen, until `drawresetcliparea`.
+- **CSM-21.5** `drawline` draws a line. Its first parameter, the width, does nothing.
+- **CSM-21.6** Pictures that are drawn in the same way, one after the other, are given to the renderer as one drawing. The program's own polygons
+  are another drawing.
+- **CSM-21.7** `iscachedpic` says whether a picture was asked for before, by drawing it, by its size or by `precache_pic`. A shader that the
+  engine knows counts too. `precache_pic` gives the name back. With the flag 512, or the setting `pr_precachepic_slow`, it
+  gives no text for a picture that is not there. `drawgetimagesize` gives no size for such a picture. `freepic` does nothing.
+- **CSM-21.8** `r_uploadimage` makes a picture of pixels in the program's memory. Without a size there are 4 bytes for each pixel, and without a
+  format they are red, green, blue and alpha. The formats have the numbers of `IMGFMT_` in `fteextensions.qc`. For any other number the
+  bytes are those of an image file. The answer is 0 when the number of bytes is not that of an image of this size and format.
+  These end the program's run:
+  - `PF_CL_uploadimage: dimensions are out of range`, for a side below 0 or past 16384.
+  - `PF_CL_uploadimage: invalid source`.
+
+  FTE also knows formats of graphics cards by numbers below 0. This port takes those for image files.
+- **CSM-21.9** `r_readimage` reads an image file into new memory. It sets its parameters to the width, the height and the format. For a file that
+  is not there all of them, and the answer, are 0.
+
+## CSM-22 The text that a client's program draws
+
+**Source:** `client/pr_menu.c`, `PF_CL_loadfont`, `PF_CL_findfont`, `PR_CL_ChooseFont`, `PF_CL_drawcolouredstring`, `PF_CL_stringwidth`,
+`PF_CL_drawcharacter`, `PF_CL_drawrawstring`, `PF_CL_DrawTextField`; `gl/gl_font.c`, `Font_LoadFont`, `Font_BeginScaledString`,
+`Font_CharEndCoord`, `Font_TabWidth`, `Font_LineBreaks`; `client/cl_screen.c`, `SCR_DrawCenterString`; `client/m_items.c`,
+`Draw_ApproxTextBox`.
+
+A letter of a font has a width in whole pixels of the font. The size that a program asks for scales the letters.
+
+- **CSM-22.1** A text starts at a whole pixel of the screen. Each letter starts where the one before it ends.
+- **CSM-22.2** `loadfont` has a name, a font file, a list of sizes and a number from 0 to 31. The answer is the font's number, and 0 when there is
+  none. With a number below 0 the font is found by its name, or by its file when it has no name. A new font takes the
+  highest number that is free, and never 0. A font that changes its name or its file loses its sizes. The list of sizes may have `scale=`, which
+  multiplies the size of the letters, and `outline=`. `blur=` and `voffset=` do nothing. `findfont` gives 1 more than the number of the font of a
+  name, and 0 when there is none. In FTE a client's program and a menu share these fonts. In this port each has its own.
+- **CSM-22.3** The global `drawfont` is the number of the font that is drawn. Of its sizes the nearest to the height that is asked for is taken. A
+  font without sizes is the client's own font at size 8. No font is higher than 128 pixels. The global `drawfontscale`
+  multiplies every size, unless its first two numbers are 0.
+- **CSM-22.4** `drawstring` reads the marks of FTEBI-3.4 in the text. With six parameters it has a colour, an alpha and flags. With fewer it has an
+  alpha and may have flags. A new line goes down by the height of the font, whatever the size is, and does not go back to the left. The
+  character 13 goes back to the left.
+- **CSM-22.5** `stringwidth` gives the width of a text. When its second parameter is 0 the marks count as letters. A tab goes to the next of the
+  places that are 8 spaces apart. Without a size the answer is for size 1.
+- **CSM-22.6** `drawcharacter` draws the character of a number, and gives -1 for 0. A number outside 32 to 127 is one of Quake's own characters, unless
+  the flag 4 or the setting `com_parseutf8` is there. `drawrawstring` draws a text with its marks as letters.
+- **CSM-22.7** `drawtextfield` draws a text in a part of the screen and gives how many lines it has. Its letters are never scaled. A line that is
+  too wide ends before its last word. One long word ends where the field does. With the flag 32 only the text's own lines
+  are lines. There are at most 512.
+- **CSM-22.8** The other flags of `drawtextfield` are:
+  - 1 and 4: the lines are at the left or at the right. Without them they are in the middle.
+  - 2 and 8: the text is at the top or at the bottom.
+  - 65536: the text is lower than the middle. Without these three a text of up to 5 lines is above the middle, and a longer one
+    is in the middle.
+  - 16: there is a plaque behind the text, of the pictures `gfx/box_tl.lmp` and the like. It is at most 320 units wide and
+    16 units wider than the text on each side. Without the pictures it is a dark rectangle. In a field that is less than 32 units wide nothing is
+    drawn, and the answer is 0.
+  - 262144: the text is typed letter by letter. Each call starts again, so only a cursor is seen, which blinks. With 131072
+    there is no cursor.
+- **CSM-22.9** In a text field, the link that the mouse points at has a line under it.
+
+## CSM-23 The keys and their commands
+
+**Source:** `client/keys.c`, `Key_StringToKeynum`, `Key_KeynumToString`, `Key_SetBinding`, `Key_GetBinding`, `Key_GetBindMap`, `Key_Bind_f`,
+`Key_Unbind_f`, `Key_WriteBindings`, `Key_Event`; `client/menu.c`, `M_FindKeysForBind`; `client/pr_clcmd.c`, `MP_TranslateFTEtoQCCodes`,
+`MP_TranslateQCtoFTECodes`.
+
+FTEQW has 299 keys. A program knows them by the numbers that DarkPlaces has for them.
+
+- **CSM-23.1** The number that a program has for a key and FTE's own number each lead to the other. A character has the same number in both. A key
+  that only one of the two knows is the negative of its number in the other. The number -1 is no key.
+- **CSM-23.2** A key is named by its character, by one of FTE's names in small or large letters, or by its number. `K_` may stand before the
+  name. A large letter is the key of the small one. `shift`, `ctrl` or `alt`, with a `+` or a space after it, may stand before all
+  of these, and says that this key is held too. A key is shown by its character or by the first of its names, after `Ctrl+`, `Alt+` and `Shift+` in this
+  order.
+- **CSM-23.3** A key has 16 places for a command: one for each way to hold shift, alt and ctrl, and one for each of 8 maps of keys. A key that
+  is named without anything held means all 8 ways. Taking its command away takes it from the maps too.
+- **CSM-23.4** Two maps may be chosen. The first of the two that has a command for a key comes before the key's other commands.
+- **CSM-23.5** The keys of a command are those whose command starts with it, and has a space, a `;` or nothing after it. A way to hold the
+  modifiers is not told when the key does the same with fewer of them held. When a map is asked for, only its commands are looked at.
+- **CSM-23.6** `bind` gives a key a command, and without a command it prints the one that there is. `in_bind` does so in a map, whose number comes
+  first. `bindlevel` has a level after the key. FTE keeps with each command how far its source is trusted. This port does not
+  keep the level. `unbind` takes a command away and `unbindall` takes all. A wrong key, a map that there is not, and a modifier in a map are told only with the
+  setting `cl_warncmd`.
+- **CSM-23.7** A config has a `bind` line for each key, then one for each way to hold the modifiers that does something else, then its `in_bind` lines.
+- **CSM-23.8** A key that goes down runs its command. A command that starts with `+` gets the number of the key after it, and runs again with `-`
+  when the key comes up. A key that the system repeats runs nothing. When the key has not let go of an earlier command, that is let go first.
+- **CSM-23.9** The right shift, alt, ctrl and Windows key do what the left one does when they have no command. The buttons of a gamepad do
+  something without a command. For example, the right trigger shoots.
+- **CSM-23.10** When one shift goes down while the other is down, the other is let go first. Some keyboards do not tell that it came up.
+
+## CSM-24 The keys, the mouse and the controllers of a client's program
+
+**Source:** `client/pr_clcmd.c`, `PF_cl_findkeysforcommand`, `PF_cl_findkeysforcommandex`, `PF_cl_getkeybind`, `PF_cl_setkeybind`,
+`PF_cl_stringtokeynum`, `PF_cl_keynumtostring`, `PF_cl_setmousepos`, `PF_cl_setcursormode`, `PF_cl_getcursormode`,
+`PF_cl_setmousetarget`, `PF_cl_gp_querywithcb`, `PF_cl_gp_rumble`, `PF_cl_gp_settriggerfx`; `client/pr_menu.c`, `PF_cl_getmousepos`;
+`client/keys.c`, `Key_MouseShouldBeFree`.
+
+- **CSM-24.1** `findkeysforcommand` gives the numbers of the first 16 keys of a command, each in single quotes after a space. When there are fewer than
+  two keys, the number -1 stands for the others. `findkeysforcommandex` gives the names of the keys, with what is held. Both may
+  have a map of keys as a second parameter.
+- **CSM-24.2** `getkeybind` gives the command of a key in a map, or with modifiers when the map is 0. When the map is below 0 the two chosen
+  maps are looked at. `setkeybind` gives a key a command, for every way to hold the modifiers when it has no fourth parameter. `setbindmaps` and
+  `getbindmaps` have the two chosen maps in a vector.
+- **CSM-24.3** `stringtokeynum` gives the number of a key's name, and -1 when the name says that another key is held. `keynumtostring` gives the name.
+- **CSM-24.4** A client's program first has the mouse's moves. `getmousepos` then gives how far the mouse moved since it was last asked. With
+  `setmousetarget(2)` the program has the place of the mouse, and only then may it change that place with `setmousepos`. Any number
+  but 1 and 2 ends the program's run: `PF_setmousetarget: not a valid destination`.
+- **CSM-24.5** `setcursormode` is the same choice by 0 and 1. It may name a picture for the cursor, with the pixel that points and a scale, which is 1 when it
+  is not above 0. Without a name the cursor is the client's own. `getcursormode(0)` gives the program's own choice. `getcursormode(1)`
+  says whether there is a cursor for any reason: a menu, the console, the program or the setting `cl_prydoncursor`.
+- **CSM-24.6** `gp_getlayout` gives which signs a game controller has on its buttons: 0 for no controller, 1 unknown, 2 Xbox, 3 PlayStation, 4 Nintendo
+  and 5 virtual. `controller_query` tells the program's function `Controller_Type` the same. `gp_rumble`, `gp_rumbletriggers`,
+  `gp_setledcolor` and `gp_settriggerfx` have the controller do something. A pointer that is no memory ends the run: `PF_cl_gp_settriggerfx: invalid pointer/size`.
+
+## CSM-25 What a client's program knows of the client itself
+
+**Source:** `client/pr_clcmd.c`, `PF_cl_setwindowcaption`, `PF_cl_playingdemo`, `PF_cl_runningserver`, `PF_cl_getresolution`, `PF_remapshader`,
+`PF_cl_clipboard_set`, `PF_cl_getlocaluserinfostring`, `PF_cl_setlocaluserinfo`, `PF_cl_getgamedirinfo`, `PF_cl_SendPacket`;
+`client/m_options.c`, `M_Vid_GetMode`; `client/cl_main.c`, `CL_SetInfoBlob`; `client/m_download.c`, `PF_cl_getpackagemanagerinfo`.
+
+- **CSM-25.1** `isdemo` gives 0 for a game, 1 for a recording and 2 for a recording of every player. `isserver` gives 0 when the server is on another
+  computer, 1 when it is in this client, and 0.5 when that server has room for one player only.
+- **CSM-25.2** `getresolution` gives a size that the screen can have, by its number from 0, the smaller first. The third number of the answer is 1.
+  The mode -1 is the size of the desktop. A mode that there is not is all 0. When the system lists no sizes, FTE has 31 of its own.
+- **CSM-25.3** `setwindowcaption` changes the title of the window, and an empty text gives back the client's own. `clipboard_set` copies a text. Its first
+  parameter is 0 for the clipboard and 1 for the selection. `remapshader` has a shader look like another from now on.
+- **CSM-25.4** `getlocaluserinfo` and `setlocaluserinfo` have the keys that a player of this client tells the server, by the player's seat from 0 to 3. The blob
+  forms have the value in the program's memory. A key of the first seat that is also a setting, such as `name`, changes the
+  setting. An empty value takes a key out. A wrong seat ends the run: `PF_cs_getlocaluserinfoblob: invalid seat`.
+- **CSM-25.5** `getgamedirinfo` gives what is known of a game that the client can change to, by its number from 0. The number -1 is the game that is
+  played. The second parameter is 0 for the folder, 1 for the description, 2 for the settings, 3 for the command that loads it, 4 for its picture
+  and 5 for all its folders. What is not known is no text.
+- **CSM-25.6** `getpackagemanagerinfo` lists no packages, because this port downloads none. `sendpacket` sends nothing and gives 1, which is `NETERR_NOROUTE`.
+
+## CSM-26 The list of servers
+
+**Source:** `client/pr_clcmd.c`, `PF_cl_gethostcachevalue`, `PF_cl_gethostcachestring`, `PF_cl_gethostcachenumber`, `PF_cl_gethostcacheindexforkey`,
+`PF_cl_sethostcachesort`; `client/net_master.c`, `Master_KeyForName`, `Master_ReadKeyFloat`, `Master_ReadKeyString`.
+
+FTE asks other computers for the servers that run. This port asks none.
+
+- **CSM-26.1** The list is always empty. So `gethostcachevalue` gives 0 for every number but 6 and 7, which are the field that the list is sorted by and whether it is
+  sorted the other way round. `gethostcachenumber` gives -1 and `gethostcachestring` an empty text. The masks and `resorthostcache` do nothing.
+- **CSM-26.2** `gethostcacheindexforkey` gives the number of a field. `player` with a number is the field of that player. A field that the engine does not
+  know gets the next number from 279 on. There is room for 64 of them. Once they are all taken, the answer for each such field is 23.
+
+## CSM-27 Videos on a shader
+
+**Source:** `client/pr_clcmd.c`, `PF_cs_media_create`, `PF_cs_media_destroy`, `PF_cs_media_command`, `PF_cs_media_keyevent`, `PF_cs_media_mousemove`,
+`PF_cs_media_resize`, `PF_cs_media_get_texture_extent`, `PF_cs_media_getproperty`, `PF_cs_media_getstate`, `PF_cs_media_setstate`,
+`PF_cs_media_restart`.
+
+The names that start with `gecko_` are DarkPlaces' for a web page on a shader. In FTE they do the same with any video.
+
+- **CSM-27.1** `cin_open` has a shader show a video and gives 1, or 0 when the client cannot show it. `cin_close` ends that.
+- **CSM-27.2** `cin_getstate` gives 0 for a shader without a video, 1 when it plays, 2 when it plays again and again, 3 when it is paused, 4 at
+  its end and 5 when it starts again as it is next drawn. Without a parameter the answer is for the video that fills the screen. `cin_setstate`
+  changes it and `cin_restart` starts it again. The other builtins tell the video of a command, a key, the mouse and a size, and ask for its size and for what it says of
+  itself. Without a video they do nothing, and give 0 or no text.
+
+## CSM-28 Consoles
+
+**Source:** `client/pr_menu.c`, `PF_SubConGetSet`, `PF_SubConPrintf`, `PF_SubConDraw`, `PF_SubConInput`; `client/console.c`, `Con_FindConsole`,
+`Con_PrintCon`, `Con_DrawOneConsole`, `Con_DrawConsoleLines`, `Con_DrawInput`, `Con_ExpandConsoleSelection`, `Con_CopyConsole`; `client/keys.c`,
+`Key_Console`, `Key_ConsoleRelease`, `Key_EntryLine`, `Con_ExecuteLine`, `CompleteCommand`, `Key_DefaultLinkClicked`.
+
+A client has one main console, where the engine prints and the player types commands. A program may make others for its own text.
+
+- **CSM-28.1** A console is found by its name. The main console's name is empty. `current` is the console that the client shows, and `head` is the first of all. Only
+  `con_printf` makes a console that is not there. For an unknown one, `con_getset` gives a null text, `con_input` gives 0 and `con_draw` draws nothing.
+- **CSM-28.2** `con_getset` gives what a field of a console is, as a text. With a third parameter the field has that value afterwards. A field that there is not
+  gives a null text. So does `next` for the last console.
+- **CSM-28.3** The fields are these:
+  - `title` and `name`. An empty name changes nothing, and the main console keeps its own.
+  - `next`: the name of the console that was made after this one.
+  - `unseen`: not 0 once something was printed since a program made it 0.
+  - `markup`: 0 when marks for colours are taken for text, 1 when they are read and 2 when they are read and shown.
+  - `forceutf8`: 1 when its text is UTF-8 whatever the setting `com_parseutf8` says.
+  - `hidden`: 1 when the client does not go to it with ctrl, shift and the tabulator.
+  - `linecount`: how many lines it has. A value for it changes `unseen`.
+  - `clear`: 1 when it has no lines. A value other than 0 takes them away, and with them how it reads marks.
+  - `close`: always 0. A value other than 0 closes it. The main console is made again when the engine next prints.
+  - `backimage` and `backvideomap`: the picture or the video behind it. Each gives the shader of the video when there is one.
+- **CSM-28.4** `con_printf` prints a text of at most 4095 bytes. A carriage return has the next character start the line again. The setting `con_maxlines` is
+  how many lines a console keeps. With `con_timestamps` each line starts with the time, in the form that `con_timeformat` says.
+- **CSM-28.5** `con_draw` draws a console in a rectangle with the font of `drawfont`, from the bottom up. A long line goes on in the row below, in 64 rows at most.
+  A row of `^` stands at the bottom when there is later text. A line that starts with a link without a text has the picture of the link's key `img` on its left.
+- **CSM-28.6** `con_input` tells a console of an event, by the numbers that `CSQC_InputEvent` has: 0 and 1 for a key, 3 for the place of the mouse from the corner of the
+  console, and 5 for whether it has the keys. It gives 1 when the console took the event. A key counts only while the program is told of that very key, so a
+  program cannot type for the player. The mouse's place is refused for a console that the client itself shows. These keys work on every console:
+  - The wheel and the page keys move the text by 2 rows, or 8 with ctrl.
+  - Ctrl with home or end goes to the first or the last line.
+  - The left button selects text, and shift goes on with the last selection. Near the right edge of the screen it moves the text, as the right button does everywhere.
+- **CSM-28.7** The text that is selected when the button comes up is copied without its marks, as the system's selection. One character stands for its word, and a link is
+  always copied whole. Two clicks within 0.4 seconds copy the word, with the full stops inside it.
+- **CSM-28.8** Only the main console has a line to type at, below its text. The line is drawn while the console has the keys, with a cursor that blinks. A command at its start is yellow. The
+  rest of a command that it may become is green. The setting `con_showcompletion` turns both off.
+- **CSM-28.9** The arrows, home, end, delete and backspace edit the line, by whole words with ctrl. A link is passed as one character unless alt is held. Ctrl with C, X, V and U
+  copies, cuts, pastes and clears it. Ctrl or alt with another key types one of Quake's own characters.
+- **CSM-28.10** Enter runs the line and keeps it for the up arrow. Short names such as `:rl:` become their characters first. The names are FTE's own and
+  those of the files `data-by-emoji.json` and `emoji.lst`. By the setting `cl_chatmode` the line is one of these:
+  - 0: always a command.
+  - 1: a message to the other players, unless it starts with `/` or `\`.
+  - 2, the default: the same while a server is connected, but a line that starts with a known command is that command. A space or shift makes it a message all the same, and ctrl one
+    to the team.
+- **CSM-28.11** The tabulator writes what all possible commands start with, then goes from one to the next, and back with shift. With ctrl it writes the chosen one. The commands are
+  shown above the line, and what the chosen one does below the text. Enter takes the chosen one before it runs anything.
+- **CSM-28.12** A click on a link tells the program's function `CSQC_ConsoleLink` its text and its keys. When that gives 0, the engine itself acts by the
+  first of the keys that has a value: `player`, `menu`, `connect`, `join`, `observe`, `qtv`, `demo`, `map`, `modelviewer`, `type`, `cmd`, `say`, `echo`, `dir`, `edit`, `ssv`, `ice`, `impulse`,
+  `film`, `playaudio` and `desc`. Most run a command with the value. A value with a `;` or a new line is passed over there. A link that is only a text with `/` first is put on the line.
+- **CSM-28.13** The key `player` is a player's place in the list. Alone it shows below the text who the player is, with links for what can be done. With the key `action` it does one of those: `mute`,
+  `ignore`, `spec`, `kick` or `ban`.
+- **CSM-28.14** This port differs from FTE in these ways:
+  - The mouse is measured with the font that the console is drawn with. FTE has the font of its own console for that.
+  - The key `imgptr` of a link, which is an address in FTE's memory, shows nothing.
+
+## CSM-29 The server's entities, and the map's places
+
+**Source:** `client/pr_csqc.c`, `PF_DeltaListen`, `CSQC_DeltaPlayer`, `CSQC_DeltaStart`, `CSQC_DeltaUpdate`, `CSQC_DeltaEnd`, `CSQC_EntStateToCSQC`,
+`CSQC_PlayerStateToCSQC`, `CSQC_LerpStateToCSQC`, `PF_getentity`, `PF_cs_getplayerstat`, `PF_getlocationname`; `client/cl_ents.c`,
+`CL_LinkPlayers`, `CL_LinkPacketEntities`; `client/zqtp.c`, `TP_NewMap`, `TP_LoadLocFile`, `TP_LocationName`; `common/cmd.c`,
+`Cmd_ExpandString`, `Cmd_ExpandCvar`; `common/common.c`, `COM_DecodeSize`.
+
+The engine draws the entities that a server sends without a function of their own. A program may listen for them by their models, and draw them itself.
+
+- **CSM-29.1** `deltalisten` names a function for the server's entities that have a model, with flags. The model `*` stands for every model, also for those that already
+  have a function. A model that the server has not named changes nothing. For a number that is no function, it prints `PF_DeltaListen: Bad function index`. A program
+  that may not see the game only gets a warning.
+- **CSM-29.2** `addentities` with bit 1 tells the program of the players first, then of the other entities by rising numbers. For each one with a listener, it runs the function with
+  `self` as the program's entity for it. The parameter is 1 when that entity is new. When the function gives a value other than 0, the engine does not draw the
+  entity.
+- **CSM-29.3** The program's entity stays the same for as long as the server sends the entity with a model that has a listener. A new one has the `drawmask` 1. In a program for DarkPlaces
+  only a player's has. When it is no longer sent, the program's function `CSQC_Ent_Remove` is run for it, or the engine removes it when there is no such function. An entity
+  that the server also sends with a function of its own is not told of here.
+- **CSM-29.4** The fields of the program's entity are set each time from what the server sent. These are not plain copies:
+  - `origin` and `angles` are where the engine shows it now. With the flag 1 they are the latest that it is on its way to.
+  - `frame2`, `lerpfrac` and the times are those of the engine's own change from one frame to the next. The fields `baseframe` to `basebone` are the same for the lower
+    bones.
+  - `colormod` and `glowmod` are 1 for the model's own colours, and `scale` is 1 for its own size.
+  - `alpha` is 0 for an entity that does not say, else from 0 to 1.
+  - `solid` is 4 with the size of the model, 2 with the size that was sent, or 0.
+  - A model that turns has `angles` that turn by 100 degrees a second, unless the flag 2 is given.
+
+  Unless the flag 4 is given, the engine also draws the trail of the model, once the entity is no longer new.
+- **CSM-29.5** For a player the fields are `entnum` and `colormap` (both the player's number), `modelindex`, `skin`, `scale`, `alpha`, `velocity`, the latest `origin`, the frames, and where
+  the player looks as `angles`. The pitch is the player's times 0.333 and the setting `r_meshpitch`.
+- **CSM-29.6** `getentity` gives one thing about an entity of the server's last message, by these numbers:
+  - -1 how many entities there is room for, 0 whether it is there, 1 the place that it is shown at, 204 its angles.
+  - 2, 3 and 4 its forward, right and up. 6 is the place, and sets `v_forward`, `v_right` and `v_up`.
+  - 5 scale, 7 alpha, 8 `colormod`, 9 trousers, 10 shirt, 11 skin, 16 always 0.
+  - 12 and 13 the corners of its box, 14 and 15 the same in the map.
+  - 200 model, 201 second model, 202 `effects`, 203 `frame`, 205 fatness, 206 `drawflags`, 207 `abslight`, 208 `glowmod`, 209 and 210 the size and the colour of its glow.
+  - 211 to 214 the style, the flags, the colour and the radius of its light, 215 and 216 what it is attached to, 217 the way that it falls, 218 its trail's effect.
+
+  An entity that falls as usual falls down, where FTE says up for it. FTE's own moves have it fall down.
+
+  An entity that is not there gives 0, and so does every number in a program that may not see the game. An unknown number gives 0 and prints `PF_getentity: field 17 is not supported`.
+- **CSM-29.7** In a game that sends players apart, `getentity` of a player's number answers for the player. The colours are those of the player's clothes, the second model is
+  that of the weapon in its hands, and `glowmod` is white. What only other entities have is 0. An unknown number gives 0 without a word.
+- **CSM-29.8** `getlocationname` gives the name of the map's place that a point is in, or of the nearest. The names come from `locs/<map>.loc`, which is read in a game with
+  room for more than one player unless the setting `tp_loadlocs` is 0. A line of the file is one of these:
+  - `x,y,z,x,y,z,name`: a box. The name may have quotes.
+  - `x y z name`: a point, where 8 is one unit.
+
+  A name has at most 47 bytes. Without such a file, or without a game, the answer is the setting `tp_name_someplace`.
+- **CSM-29.9** A `$` with a setting's name in a place's name stands for the setting's value, as `$loc_name_ra` does for `ra`. The longest name that is a setting counts. `$$` is one `$`, and between quotes a
+  `$` is only a `$`. `${name}` ends the name. A form may follow in the braces: ` q`, ` ?` and ` !` mark the quotes in the value, and ` asis` does not. A `-` before the name drops
+  the blanks that follow an empty value. An unknown name stays as it is. The console's words, such as `$cmd_args`, are not known here, because no command is being run.
+- **CSM-29.10** `getplayerstat` with the type 4 gives the program's entity for the server's entity of that number: one that the server sent with a function, else one that the program
+  listens for. FTE looks a player up one place too far, and looks for other entities in the list of the message before. This port looks in the right places.
+
+## CSM-30 How FTE runs a menu's program
+
+**Source:** `client/pr_menu.c`, `MP_Init`, `Menu_CheckHeaderCrc`, `MP_Draw`, `MP_MouseMove`, `MP_JoystickAxis`, `MP_KeyEvent`, `MP_Toggle`, `MP_TryRelease`,
+`MP_ConsoleCommand`, `MP_GameCommand_f`, `MP_GetServerCategory`, `MP_RendererRestarted`, `MP_Shutdown`.
+
+The client runs `menu.dat` from its own start to its end, with or without a game. The program draws the menus, and has the keys while one is open. Its fields are those of
+[FTEVM-23.6](fte-vm.md). CSM-4 lists its functions.
+
+- **CSM-30.1** The program starts in this order: its global `time`, the programs beside it, then the function `m_init`. For a developer the console says
+  `Initializing menu.dat` before and `Initialized menu.dat` after. The program may change the world, its entity 0, until it has started.
+- **CSM-30.2** The program does not start in these cases:
+  - The setting `forceqmenu` is not 0.
+  - Its checksum is not 10020. Then the console says `progs crc is invalid for menu.dat`. A program with the checksum 12776 starts all the same, after the line
+    `(please correct .src include orders)`.
+  - It fails while it starts.
+- **CSM-30.3** The client draws the program each frame, also when no menu is open. It does this in order:
+  1. It sets the globals `time` and `frametime`.
+  2. It runs the functions that sleep and are due.
+  3. It runs `m_draw` with two vectors: the size of the screen in units, and in dots. An `m_draw` that takes two numbers gets the width and the height in dots.
+
+  While a level loads it runs `m_drawloading` in place of `m_draw`. The parameters are the size in units, and 1 when nothing else is drawn. A program without it draws nothing then.
+- **CSM-30.4** `Menu_InputEvent` is told of the mouse and of controllers as a client's program is (CSM-24). The place and the way of the mouse are in units of the screen. The device's number is
+  the fourth parameter. There is no event for how a device is held or moved.
+- **CSM-30.5** A key that goes up is told of only when the program was told that it went down. The function is the first of these that the program has:
+  - `Menu_InputEvent`, with the key, its character and the device. When it gives 0 for a touch, it is run again with the first button of the mouse. The key is the program's when
+    it gives a value other than 0.
+  - `m_keydown` and `m_keyup`, with the key and its character. A touch is the first button of the mouse. Each key that goes down is the program's, and none that goes up.
+- **CSM-30.6** `m_toggle` is run with 1 to open the menu, and with 0 to close it. It is not run with 0 when no menu is open. A program that must let go of the keys is told to close. When
+  it takes them again, the console says `Menuqc retook key grabs when ordered to yield. Killing.` and the client ends the program.
+- **CSM-30.7** The console gives a line that it does not know to `m_consolecommand`, which gives a value other than 0 when it has run the line. The words after the command `menu_cmd` go to `GameCommand`.
+- **CSM-30.8** `m_gethostcachecategory` gives the part of the server list that a server belongs to. The parameter is the server's place, or -1 for the one that the client is
+  reading. The answer is cut to a whole number, and is 0 without the function.
+- **CSM-30.9** `Menu_RendererRestarted` is told when the renderer has started again. The parameter names the renderer.
+- **CSM-30.10** At its end the program's function `m_shutdown` is run, unless the program failed. The client then takes the keys back.
+
+## CSM-31 The builtins of a menu's program
+
+**Source:** `client/pr_menu.c`, `PF_menu_cvar`, `RemapCvarNameFromDPToFTE`, `PF_menu_findchain`, `PF_menu_findchainfloat`, `PF_menu_findchainflags`, `PF_altstr_count`,
+`PF_altstr_prepare`, `PF_altstr_get`, `PF_altstr_set`, `PF_Remove_`, `PF_CopyEntity`, `PF_etof`, `PF_ftoe`, `PF_nonfatalobjerror`, `PF_stackdump`, `PF_crash`, `PF_cl_setkeydest`,
+`PF_m_clipboard_get`, `PF_m_setmodel`, `PF_m_setcustomskin`, `PF_m_clearscene`, `CopyMenuEdictToEntity`, `MP_Read_FrameState`, `PF_isserver`, `PF_clientstate`,
+`PF_cl_changelevel`;
+`client/pr_clcmd.c`, `PF_cl_clientcount`, `PF_cl_sprint`, `PF_cl_bprint`; `qclib/pr_exec.c`, `PR_StackTrace`.
+
+A menu has most of a client's builtins, but by numbers of its own. These are its own, or work in another way.
+
+- **CSM-31.1** `cvar` of `vid_conwidth`, `vid_conheight`, `vid_pixwidth` and `vid_pixheight` gives the size that the screen has now, in units and in dots. These names must be in small letters.
+- **CSM-31.2** `cvar`, `cvar_set` and `cvar_string` take some of DarkPlaces' names for FTE's settings, in either case: `vid_bitsperpixel` is `vid_bpp`, `_cl_playermodel` is `model`,
+  `_cl_playerskin` is `skin`, `_cl_color` is `topcolor`, `_cl_name` is `name`, `v_hwgamma` is `vid_hardwaregamma`, `showfps` is `show_fps` and `sv_progs` is `progs`.
+- **CSM-31.3** `findchain`, `findchainfloat` and `findchainflags` link the entities that they find through the field `chain`, with the last one first. `findchainflags` finds the
+  entities that have **none** of the flags.
+- **CSM-31.4** The `altstr` builtins read a list of texts in one text, each between two `'`. A `\` takes the next character as it is.
+  - `altstr_count` gives half of the number of quotes. `altstr_prepare` puts a `\` before each quote of a text.
+  - `altstr_get` gives a text by its number, and an empty one when the list ends before.
+  - `altstr_set` replaces a text. The texts before it lose their `\`. A list that ends before gets the text at its end.
+
+  An answer has at most 8191 bytes. FTE writes past the end of its room for `altstr_get`, so this port cuts it.
+- **CSM-31.5** `remove` keeps the fields of the entity as they are. `copyentity` copies all fields. `etof` gives an entity's number, and `ftoe` the entity of a number, which is the
+  world for a number that no entity has.
+- **CSM-31.6** `objerror` does not end the program. It prints a stack trace and the entity in `self`, then `======OBJECT ERROR======` and the text. It removes the entity, unless the
+  setting `developer` is on or `self` is the world.
+- **CSM-31.7** `stackdump` prints the functions that run, the innermost first, and the locals of that one. This port has no line numbers there. It also does not print the
+  fields that the statements near the call read.
+- **CSM-31.8** `crash` ends the program with an error, `crash called`.
+- **CSM-31.9** `setkeydest` with 2 opens the menu, and with 0 closes it. Any other number is the error `PF_setkeydest: wrong destination 1 !`. A menu that opens closes the
+  console and the line of a message. A console that is opened over an open menu stays. `getkeydest` gives 2 or 0.
+- **CSM-31.10** `clipboard_get` tells `Menu_InputEvent` of each character that was copied, as an event of kind 8 with the character as the third parameter. The parameter 0 is for text that was copied, and any other
+  for text that is selected.
+- **CSM-31.11** A model gets a number when the program first names it. `setmodel` sets `model`, `modelindex`, `mins` and `maxs`. This port counts the models of the program alone,
+  and an empty name has the number 0. FTE counts all models that the client has loaded, so the numbers differ.
+- **CSM-31.12** `setcustomskin` takes a skin from a text or from a file. The skin's number is in the field `skinobject`, below 0 for one from a file. A skin from a text is
+  removed when the entity gets another. This port differs from FTE in two ways:
+  - It always works. FTE prints `PF_m_setcustomskin: no skinobject field!` until another builtin has looked the field up.
+  - A skin from a file is shown. FTE does not show it in a menu.
+- **CSM-31.13** `clearscene` starts a scene without the map, the status bar and the crosshair. The view fills the screen.
+- **CSM-31.14** `addentity` draws an entity by the name in its field `model`, with these fields when the program has them: `origin`, `angles`, `skin`, `frame`, `frame2`, `lerpfrac`, `frame1time`, `frame2time`,
+  `alpha` (0 is 1), `colormod` (none is white), `colormap` from 1024, and `skinobject`. Of `renderflags` only the flags 4 and 8 count. `addentity_lighting` also takes the direction,
+  the average and the range of the light. For the world and for a removed entity it prints `Tried drawing a free/removed/world entity`.
+- **CSM-31.15** What the program knows of the client:
+  - `isserver` gives 1 when a server for several players runs here, 0.5 for a game alone and 0 without one.
+  - `clientcount` gives the number of players that this server has room for, and 0 without one.
+  - `clientstate` gives 2 while the client has or seeks a server, or one runs here, else 1.
+  - `isdemo` gives 1 while a recording plays.
+- **CSM-31.16** `bprint` prints to all players of the server that runs here, and `msprint` to the one in a slot, counted from 0. `cprint` shows a text in the middle of the screen. `changelevel` gives the console the command
+  `changelevel`, unless the client is on another server.
+- **CSM-31.17** `precache_sound` loads a sound and gives its name back, or no text for an empty name.
+- **CSM-31.18** Every builtin that FTE has a function for has an answer. `altstr_ins` and `clientcommand` have a number in a menu, and no function: a call is the error `not implemented`.

@@ -14,6 +14,7 @@
 //! own buffers, `sv.datagram`, `sv.reliable_datagram`, `sv.multicast` and the signon buffers,
 //! and in each client's.
 
+use qc_builtins::EngineProfile;
 use qc_builtins::FatalError;
 use qc_builtins::engine_state::{MessageDest, Precache};
 use qc_builtins::info::{InfoString, InfoTable};
@@ -23,8 +24,9 @@ use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 use qs_units::Vec3;
 
+use super::builtins::SoundStart;
 use super::{BIT_MASK, BYTE_SHIFT, Baseline, MAX_LIGHTSTYLES, ORIGIN_TOLERANCE, Vis};
-use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4};
+use crate::builtins::{PARM0, PARM1, PARM2, PARM3};
 use crate::clients::connection::{MAX_MSGLEN, Msg, OnOverflow, SizeBuf, SizeError};
 use crate::clients::connection::{NetAdr, Shown};
 use crate::clients::{ClientId, ClientSlot, Lifecycle, Link, NO_PING, Role};
@@ -569,6 +571,22 @@ impl ServerCall<'_, '_, '_> {
         written.map_err(|error| self.size_error(error, bytes.len()))
     }
 
+    /// `bytes` in client `id`'s datagram, which may be lost; nothing for a slot not in use.
+    ///
+    /// # Errors
+    ///
+    /// `SZ_GetSpace`'s fatal error.
+    pub(crate) fn quake_world_datagram(
+        &mut self,
+        id: ClientId,
+        bytes: &[u8],
+    ) -> Result<(), RunError> {
+        let written = self
+            .client_link_mut(id)
+            .map_or(Ok(()), |link| link.datagram.write(bytes));
+        written.map_err(|error| self.size_error(error, bytes.len()))
+    }
+
     /// `SV_BeginRedirect (RD_CLIENT)` for client `id`'s user command (QW-13.2).
     pub(crate) fn begin_redirect(&mut self, id: ClientId) {
         self.server.quakeworld.redirect = Some(Redirect::begin(RedirectTo::Client(id)));
@@ -789,7 +807,10 @@ impl ServerCall<'_, '_, '_> {
                 let text = self.joined_text(0);
                 self.con_printf(&text)
             }
-            SOUND => self.start_sound_quakeworld(),
+            SOUND => {
+                let sound = self.sound_asked_for();
+                self.start_sound_quakeworld(&sound)
+            }
             // `qc-builtins` counted it in the signon buffer: the sound was precached.
             AMBIENTSOUND if self.server.builtins.engine().buffers.signon != signon_before => {
                 self.ambientsound_quakeworld();
@@ -1022,13 +1043,16 @@ impl ServerCall<'_, '_, '_> {
     /// buffer multicast from the entity's origin, a brush entity's centre, to the clients that
     /// may hear it, or to every client and reliably for a channel with 8 set or with `sv_phs`
     /// 0.
-    fn start_sound_quakeworld(&mut self) -> Result<(), RunError> {
-        let ent = self.edict_of(self.vm.parm_raw(PARM0));
-        let channel = float_to_int(self.vm.parm_float(PARM1));
-        let sample = self.string_text(self.vm.parm_raw(PARM2));
-        let volume = float_to_int(self.vm.parm_float(PARM3) * VOLUME_SCALE);
-        let attenuation = self.vm.parm_float(PARM4);
-        let name = String::from_utf8_lossy(&sample).into_owned();
+    pub(crate) fn start_sound_quakeworld(&mut self, sound: &SoundStart) -> Result<(), RunError> {
+        let SoundStart {
+            entity,
+            channel,
+            ref sample,
+            volume,
+            attenuation,
+        } = *sound;
+        let ent = entity.index();
+        let name = String::from_utf8_lossy(sample).into_owned();
         let sound_num = self
             .server
             .builtins
@@ -1038,7 +1062,7 @@ impl ServerCall<'_, '_, '_> {
             .and_then(|i| i32::try_from(i).ok());
         let Some(sound_num) = sound_num else {
             let mut text = b"SV_StartSound: ".to_vec();
-            text.extend_from_slice(&sample);
+            text.extend_from_slice(sample);
             text.extend_from_slice(b" not precacheed\n");
             return self.con_printf(&text);
         };
@@ -1151,12 +1175,7 @@ impl ServerCall<'_, '_, '_> {
         for id in targets {
             match delivery {
                 Delivery::Reliable => self.reliable_block(id, held.len(), &held)?,
-                Delivery::Datagram => {
-                    let written = self
-                        .client_link_mut(id)
-                        .map_or(Ok(()), |link| link.datagram.write(&held));
-                    written.map_err(|error| self.size_error(error, held.len()))?;
-                }
+                Delivery::Datagram => self.quake_world_datagram(id, &held)?,
             }
         }
         Ok(())
@@ -1186,16 +1205,11 @@ impl ServerCall<'_, '_, '_> {
     /// Whether edict `n` touches a leaf `pvs` has: `if (pvs[ent->leafnums[i] >> 3] & (1 <<
     /// (ent->leafnums[i]&7) ))`.
     fn touches(&self, n: usize, pvs: &[u8]) -> bool {
-        self.server.collision.leafs_of(n).iter().any(|&leaf| {
-            usize::try_from(leaf).ok().is_some_and(|leaf| {
-                pvs.get(leaf >> BYTE_SHIFT)
-                    .is_some_and(|byte| byte & (1 << (leaf & BIT_MASK)) != 0)
-            })
-        })
+        self.server.collision.in_pvs(n, pvs)
     }
 
     /// Slot `slot`'s userinfo, empty for a slot the world does not have.
-    fn userinfo(&self, slot: InfoSlot) -> &InfoString {
+    pub(crate) fn userinfo(&self, slot: InfoSlot) -> &InfoString {
         self.server
             .builtins
             .engine()
@@ -1265,6 +1279,7 @@ impl ServerCall<'_, '_, '_> {
     ///
     /// `SZ_GetSpace`'s fatal error.
     pub(crate) fn update_to_reliable(&mut self) -> Result<(), RunError> {
+        self.tell_centres()?;
         let ids: Vec<ClientId> = self.server.clients.max().ids().collect();
         for &id in &ids {
             if !self
@@ -2047,23 +2062,8 @@ impl ServerCall<'_, '_, '_> {
         self.server.messages.quake_world.signon_buffers()
     }
 
-    /// `SV_Spawn_f`'s reply (QW-13.8): the message emptied, each client's details from slot
-    /// `n`, the 64 lightstyles, four level stats and `skins`.
-    ///
-    /// # Errors
-    ///
-    /// `SZ_GetSpace`'s fatal error.
-    pub(crate) fn spawn_reply(&mut self, id: ClientId, n: usize) -> Result<(), RunError> {
-        if let Some(link) = self.client_link_mut(id) {
-            link.netchan.message.clear();
-        }
-        // Every one of `MAX_CLIENTS` slots, whether the world has it or not.
-        for other in (n..MAX_CLIENTS).map(InfoSlot::new) {
-            let estimate =
-                FULL_CLIENT_UPDATE_ESTIMATE.saturating_add(self.userinfo(other).as_bytes().len());
-            let msg = self.full_client_update(other);
-            self.reliable_block(id, estimate, msg.bytes())?;
-        }
+    /// `svc_lightstyle` for each of id's styles, as `SV_Spawn_f` sends them.
+    fn tell_standard_styles(&mut self, id: ClientId) -> Result<(), RunError> {
         let styles: Vec<Option<Vec<u8>>> = self
             .server
             .builtins
@@ -2083,6 +2083,34 @@ impl ServerCall<'_, '_, '_> {
                 .byte(i32::try_from(i).unwrap_or(0))
                 .string(&style.unwrap_or_default());
             self.reliable_block(id, estimate, msg.bytes())?;
+        }
+        Ok(())
+    }
+
+    /// `SV_Spawn_f`'s reply (QW-13.8): the message emptied, each client's details from slot
+    /// `n`, the 64 lightstyles, four level stats and `skins`.
+    ///
+    /// # Errors
+    ///
+    /// `SZ_GetSpace`'s fatal error.
+    pub(crate) fn spawn_reply(&mut self, id: ClientId, n: usize) -> Result<(), RunError> {
+        if let Some(link) = self.client_link_mut(id) {
+            link.netchan.message.clear();
+        }
+        // Every one of `MAX_CLIENTS` slots, whether the world has it or not.
+        for other in (n..MAX_CLIENTS).map(InfoSlot::new) {
+            let estimate =
+                FULL_CLIENT_UPDATE_ESTIMATE.saturating_add(self.userinfo(other).as_bytes().len());
+            let msg = self.full_client_update(other);
+            self.reliable_block(id, estimate, msg.bytes())?;
+        }
+        match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => self.tell_standard_styles(id)?,
+            EngineProfile::Fteqw => {
+                for style in self.style_messages() {
+                    self.reliable_block(id, style.len(), &style)?;
+                }
+            }
         }
         if let Some(link) = self.client_link_mut(id) {
             link.stats = [0; MAX_CL_STATS];

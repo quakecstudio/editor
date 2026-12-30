@@ -16,6 +16,7 @@
 //! by the program's `PutClientInServer`, and its first move. QuakeWorld's clients enter by their
 //! own messages, in `quakeworld/userinfo.rs`.
 
+use qc_builtins::EngineProfile;
 use qc_progs::{Game, Progs};
 use qc_types::Slot;
 use qc_vm::convert::float_to_int;
@@ -197,7 +198,12 @@ impl World {
             }
             Signon::Spawn => self.signon_spawn(progs, id),
             Signon::Begin => {
-                self.call(progs).begin(id);
+                let mut call = self.call(progs);
+                call.begin(id);
+                match call.profile() {
+                    EngineProfile::Id | EngineProfile::VkQuake => {}
+                    EngineProfile::Fteqw => call.owe_brushes(id),
+                }
                 Ok(())
             }
         }
@@ -215,11 +221,15 @@ impl World {
         let parms = if self.server.loaded {
             ConnectParms::Saved
         } else {
-            match self.carried.as_ref().and_then(|c| c.slots(id)) {
-                Some(carried) => ConnectParms::Carried(carried),
+            match self.carried.as_ref().and_then(|c| c.of_client(id)) {
+                Some(carried) => ConnectParms::Carried(carried.clone()),
                 None => ConnectParms::New,
             }
         };
+        match kind {
+            SlotKind::Local if self.is_refused(progs, id)? => return Ok(()),
+            SlotKind::Local | SlotKind::Bot | SlotKind::HostBot => {}
+        }
         let mut call = self.call(progs);
         // NET-2.1: a host that did not settle the world has its baselines made now.
         if call.server.messages.baselines.is_empty() {
@@ -235,7 +245,7 @@ impl World {
         let Some(slot) = self.server.clients.get(id) else {
             return Ok(());
         };
-        let (name, colors, parms) = (slot.name.clone(), slot.colors, slot.spawn_parms);
+        let (name, colors, parms) = (slot.name.clone(), slot.colors, slot.spawn_parms.clone());
         let name = self.make_string(name);
         let loaded = self.server.loaded;
         let mut call = self.call(progs);
@@ -249,6 +259,10 @@ impl World {
         }
         // PHYS-10.5: a saved game's world is "fully inited allready": no spawn functions.
         if loaded {
+            match call.profile() {
+                EngineProfile::Id | EngineProfile::VkQuake => {}
+                EngineProfile::Fteqw => call.restore_fteqw(id).map_err(WorldError::Frame)?,
+            }
             return call.spawn_message(id).map_err(WorldError::Frame);
         }
         let ent = id.edict();
@@ -271,10 +285,17 @@ impl World {
         if restored {
             return call.spawn_message(id).map_err(WorldError::Frame);
         }
-        call.clear_client_edict(id, name, colors);
-        for (n, parm) in (1..).zip(parms) {
-            call.set_global(&format!("parm{n}"), parm);
+        match call.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                call.clear_client_message(id);
+                call.set_up_client_fteqw(id, name);
+                call.begin_fteqw(id, &parms).map_err(WorldError::Frame)?;
+                return call.spawn_message(id).map_err(WorldError::Frame);
+            }
         }
+        call.clear_client_edict(id, name, colors);
+        call.give_parms(&parms);
         call.set_time(call.clock());
         let value = call.value_of(ent);
         call.set_global("self", Slot::from_i32(value));

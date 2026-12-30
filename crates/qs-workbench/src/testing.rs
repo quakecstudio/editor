@@ -8,7 +8,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use qc_progs::{Game, Progs, ReadOptions};
+use qc_progs::{Game, OpcodeSet, Progs, ReadOptions};
 use qc_project::Loader;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::{Flavour, prepare_run_root};
@@ -195,12 +195,18 @@ fn scenario_tests(root: &Path) -> Vec<(String, PathBuf)> {
 }
 
 /// A unit test's result from its call (QCT-2.2).
-fn unit_result(name: String, progs: &Path, bytes: &[u8], game: Game) -> TestResult {
+fn unit_result(
+    name: String,
+    progs: &Path,
+    bytes: &[u8],
+    game: Game,
+    opcodes: OpcodeSet,
+) -> TestResult {
     let params = VmRunParams {
         function: name.clone(),
         ..VmRunParams::default()
     };
-    let (verdict, message) = match params.run(progs.to_path_buf(), bytes, game) {
+    let (verdict, message) = match params.run(progs.to_path_buf(), bytes, game, opcodes) {
         Ok(ran) => match ran.error {
             None => (Verdict::Passed, None),
             Some(error) => (Verdict::Failed, Some(error)),
@@ -271,6 +277,7 @@ impl<L: Loader> Workbench<L> {
             .map_err(|e| TestRunError::Progs(format!("{}: {e}", progs.display())))?;
         // PRJ-3.15, PRJ-3.19: the program read as its module's game, never as another's.
         let game = self.module_game(&built.name);
+        let opcodes = self.module_opcodes(&built.name);
         refuse_another_game(&progs, game).map_err(|e| TestRunError::Progs(e.to_string()))?;
         let program = Progs::read_with(&bytes, ReadOptions::of(game))
             .map_err(|e| TestRunError::Progs(e.to_string()))?;
@@ -278,7 +285,7 @@ impl<L: Loader> Workbench<L> {
         let mut tests: Vec<TestResult> = unit_tests(&program)
             .into_iter()
             .filter(|name| kept(name))
-            .map(|name| unit_result(name, &progs, &bytes, game))
+            .map(|name| unit_result(name, &progs, &bytes, game, opcodes))
             .collect();
         let scenarios: Vec<(String, PathBuf)> = scenario_tests(&root)
             .into_iter()
@@ -294,6 +301,7 @@ impl<L: Loader> Workbench<L> {
                     .or_else(|| installs.of(flavour.title())),
                 flavour,
                 game,
+                opcodes,
                 built_on: self.host.project_base().map(str::to_owned),
                 mod_name: self
                     .host
@@ -316,6 +324,8 @@ struct PlayedOver<'a> {
     flavour: Flavour,
     /// The game the project is for (PRJ-3.15).
     game: Game,
+    /// The opcodes its program is run with.
+    opcodes: OpcodeSet,
     /// The add-on of the game the project is built on (PRJ-2.13).
     built_on: Option<String>,
     /// The project's mod, whose folder the program is played from (L-173).
@@ -368,8 +378,11 @@ impl PlayedOver<'_> {
                     let beside = beside(&scenario.map);
                     place_played(root, mod_name, &scenario.map, beside.as_deref())
                         .map_err(|e| e.to_string())?;
-                    play_on_game(&engine_words(&run_root, &scenario), &scenario, self.game)
-                        .map_err(|e| e.to_string())
+                    {
+                        let words = engine_words(&run_root, &scenario);
+                        play_on_game(&words, &scenario, self.game, self.opcodes)
+                    }
+                    .map_err(|e| e.to_string())
                 });
             out.push(match played {
                 Ok(report) => result(name.clone(), scenario_verdict(&report)),

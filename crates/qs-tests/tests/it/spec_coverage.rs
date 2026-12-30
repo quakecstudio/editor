@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 mod test_code;
 
-use test_code::{FIXTURES, TestCode, shipped_citation, test_code};
+use test_code::{FIXTURES, FTE_SERVER, TestCode, shipped_citation, test_code};
 
 const REQUIREMENTS_HEADER: &str = "id\tspec\tsection\tstatus\tstatement";
 const BASELINE_HEADER: &str = "id";
@@ -309,7 +309,7 @@ fn spec_name(path: &Path) -> String {
         .replace('\\', "/")
 }
 
-fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+fn source_files(dir: &Path, extension: &str, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -320,8 +320,8 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
             continue;
         }
         if path.is_dir() {
-            rust_files(&path, out);
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            source_files(&path, extension, out);
+        } else if path.extension().is_some_and(|ext| ext == extension) {
             out.push(path);
         }
     }
@@ -339,12 +339,13 @@ fn repo_statements() -> Vec<Statement> {
 
 /// The Rust files that cite statements: the crates, the apps and xtask, whose oracle module
 /// tests the oracles' C (`oracles/README.md`). xtask's fixture crates cite statements of their
-/// own small repositories, not of `docs/spec/`.
+/// own small repositories, not of `docs/spec/`. With them, the QuakeC programs of [`FTE_SERVER`].
 fn citing_files() -> Vec<PathBuf> {
     let mut files = Vec::new();
     for dir in ["crates", "apps", "xtask"] {
-        rust_files(&repo_root().join(dir), &mut files);
+        source_files(&repo_root().join(dir), "rs", &mut files);
     }
+    source_files(&repo_root().join(FTE_SERVER), "qc", &mut files);
     let fixtures = repo_root().join(FIXTURES);
     files.retain(|path| !path.starts_with(&fixtures));
     files.sort();

@@ -11,7 +11,7 @@ use std::path::Path;
 
 use qc_builtins::table::BUILTINS;
 use qc_diag::{Code, Severity, Span};
-use qc_progs::Game;
+use qc_progs::{Game, OpcodeSet};
 use qc_project::{MemoryLoader, ModuleKind, Target, open_dir};
 use qc_sema::lower::lower_file;
 use qc_sema::{FileDiagnostic, FileId, ModuleIndex, ResolveOptions, resolve_module};
@@ -430,6 +430,13 @@ fn project_targets_select_engines() {
     assert_eq!(Engine::from_target(Target::Rerelease), Engine::Kex);
     assert_eq!(Engine::from_target(Target::Fte), Engine::Fteqw);
     assert_eq!(Engine::from_target(Target::Dp), Engine::DarkPlaces);
+}
+
+// spec FTEVM-1.1: only FTEQW's programs run with FTE's opcodes
+#[test]
+fn only_fteqw_runs_ftes_opcodes() {
+    let with_ftes = Engine::ALL.map(|engine| engine.opcodes() == OpcodeSet::Fteqw);
+    assert_eq!(with_ftes, Engine::ALL.map(|engine| engine == Engine::Fteqw));
 }
 
 // spec ENGT-3.6: quakespasm, ironwail and vkquake select their engines, and every engine of

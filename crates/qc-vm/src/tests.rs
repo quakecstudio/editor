@@ -15,6 +15,7 @@
 )]
 
 mod adversarial;
+mod fte;
 mod harness;
 mod hexen2;
 mod host_errors;

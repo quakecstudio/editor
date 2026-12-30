@@ -1,0 +1,444 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The programs that a server runs beside its first under FTEQW.
+
+use qc_builtins::fte::system::{Host, MemorySystem};
+use qc_progs::OpcodeSet;
+use std::rc::Rc;
+
+use super::{Running, compile, compile_for_fteqw, compile_texts, entity, ledge, running_from};
+use crate::{EngineProfile, LoadOptions};
+
+/// What the programs here call.
+const CALLS: &str = "void(string text, ...) dprint = #25;\n\
+     float(string name) addprogs = #202;\n\
+     __variant(float program, string name) externvalue = #203;\n\
+     void(float program, __variant value, string name) externset = #204;\n\
+     __variant(float program, string name, ...) externcall = #201;\n\
+     string(float number) ftos = #26;\n\
+     string(string text, ...) strcat = #115;\n\
+     void(string name, string value) cvar_set = #72;\n\
+     void(string text) say = { dprint(text, \"\\n\"); };\n";
+
+/// A program for any game: its checksum is 0.
+fn addon(source: &str) -> Vec<u8> {
+    const CRC_AT: core::ops::Range<usize> = 4..8;
+    let mut bytes = compile_for_fteqw(&format!("{CALLS}{source}"));
+    bytes[CRC_AT].copy_from_slice(&0_i32.to_le_bytes());
+    bytes
+}
+
+/// A level whose game has `files`, with one entity of the class `ticker`.
+fn level(source: &str, files: &[(&str, &[u8])], settings: &[(&str, &str)]) -> Running {
+    let options = LoadOptions {
+        profile: EngineProfile::Fteqw,
+        opcodes: OpcodeSet::Fteqw,
+        system: Host::new(Rc::new(MemorySystem::new(b"id1", files))),
+        settings: settings
+            .iter()
+            .chain(&[("developer", "1")])
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect(),
+        ..LoadOptions::default()
+    };
+    let source = format!("{CALLS}{source}");
+    running_from(
+        &ledge(),
+        compile_for_fteqw(&source),
+        &entity("ticker", "0 0 0", ""),
+        Vec::new(),
+        options,
+    )
+}
+
+/// The lines that the programs have printed that start with `+`.
+fn said(run: &Running) -> Vec<String> {
+    let console = String::from_utf8_lossy(&run.world.server.console_out);
+    let lines = console.lines().filter_map(|line| line.strip_prefix('+'));
+    lines.map(str::to_owned).collect()
+}
+
+fn console(run: &Running) -> String {
+    String::from_utf8_lossy(&run.world.server.console_out).into_owned()
+}
+
+// spec FTEBI-52.1: `addprogs` gives the program's number
+// spec FTEBI-52.2: a second time it is the same program
+// spec FTEVM-24.2, FTEVM-24.3: each program has its own globals and its own texts, and the other
+// reads both
+// spec FTEVM-24.5: a function of one program runs when another calls its value
+// spec FTEBI-19.6: `externcall` comes back to its caller, whatever the function calls
+#[test]
+fn a_program_adds_another_and_calls_it() {
+    let added = addon(
+        "var float total = 3; string name = \"the added\";\n\
+         float(float more) add = { total += more; say(strcat(\"+added \", ftos(total))); return total * 2; };\n",
+    );
+    let run = level(
+        "var float total = 100;\n\
+         void() ticker = {\n\
+           float program = addprogs(\"more.dat\");\n\
+           say(strcat(\"+number \", ftos(program), \" \", ftos(addprogs(\"more.dat\"))));\n\
+           float(float) f = externvalue(program, \"add\");\n\
+           say(strcat(\"+called \", ftos(f(4))));\n\
+           say(strcat(\"+called \", ftos(externcall(program, \"add\", 1))));\n\
+           say(strcat(\"+holds \", ftos(externvalue(program, \"total\")), \" \", ftos(total)));\n\
+           string name = externvalue(program, \"name\");\n\
+           say(strcat(\"+named \", name));\n\
+           externset(program, 50, \"total\");\n\
+           say(strcat(\"+called \", ftos(f(0))));\n\
+         };\n",
+        &[("more.dat", &added)],
+        &[],
+    );
+    assert_eq!(
+        said(&run),
+        [
+            "number 1 1",
+            "added 7",
+            "called 14",
+            "added 8",
+            "called 16",
+            "holds 8 100",
+            "named the added",
+            "added 50",
+            "called 100",
+        ],
+        "{}",
+        console(&run)
+    );
+}
+
+// spec FTEBI-52.1: no name is no program
+// spec FTEBI-52.2: a name with no room and a file that is not there give -1
+// spec FTEBI-52.4: a program of another game's is refused, and so is a file that is no program
+#[test]
+fn a_program_that_cannot_be_added_is_minus_1() {
+    let mut other_game = addon("float total = 1;");
+    other_game[4..8].copy_from_slice(&54730_i32.to_le_bytes());
+    let mut old = addon("float total = 1;");
+    old[..4].copy_from_slice(&5_i32.to_le_bytes());
+    let run = level(
+        &format!(
+            "void() ticker = {{\n\
+               say(strcat(\"+\", ftos(addprogs(\"\"))));\n\
+               say(strcat(\"+\", ftos(addprogs(\"{}\"))));\n\
+               say(strcat(\"+\", ftos(addprogs(\"none.dat\"))));\n\
+               say(strcat(\"+\", ftos(addprogs(\"qw.dat\"))));\n\
+               say(strcat(\"+\", ftos(addprogs(\"old.dat\"))));\n\
+             }};\n",
+            "n".repeat(128)
+        ),
+        &[("qw.dat", &other_game), ("old.dat", &old)],
+        &[],
+    );
+    assert_eq!(said(&run), ["-1"; 5]);
+    let console = console(&run);
+    for line in [
+        "\nFailed to load none.dat\n",
+        "\nUnable to load \"qw.dat\" due to mismatched gametype/progdefs\nFailed to load qw.dat\n",
+        "\nold.dat has wrong version number (5 should be 6)\nFailed to load old.dat\n",
+    ] {
+        assert!(console.contains(line), "{line}\n{console}");
+    }
+    assert!(!console.contains("Failed to load nnnn"), "{console}");
+}
+
+// spec FTEBI-52.5: a program is told the engine's version, and says its own
+#[test]
+fn a_program_is_told_the_version() {
+    let added = addon(
+        "float(float version) VersionChat = { say(strcat(\"+chat \", ftos(version))); return 2.5; };\n\
+         void(float version) FTE_init = { say(strcat(\"+init \", ftos(version))); };\n",
+    );
+    let run = level(
+        "void() ticker = { addprogs(\"more.dat\"); };",
+        &[("more.dat", &added)],
+        &[],
+    );
+    assert_eq!(said(&run), ["chat 10700", "init 10700"]);
+    let warning = "Warning: Progs may not be fully compatible\n (2.50 != 10700)\n";
+    assert!(console(&run).contains(warning), "{}", console(&run));
+}
+
+// spec FTEBI-52.6: the programs that the files and the settings name are added in FTE's order, each
+// with the number of the one before it
+// spec FTEBI-49.11: `initents` of every program runs once the entities are there
+#[test]
+fn the_game_names_the_programs_to_start_with() {
+    let program = |name: &str| {
+        addon(&format!(
+            "void(float before) init = {{ say(strcat(\"+{name} \", ftos(before))); }};\n\
+             void() initents = {{ say(\"+{name} ents\"); }};\n"
+        ))
+    };
+    let (a, b, c, d) = (program("a"), program("b"), program("c"), program("d"));
+    let run = level(
+        "void(float before) init = { say(strcat(\"+first \", ftos(before))); };\n\
+         void() initents = { say(\"+first ents\"); };\n\
+         void() ticker = {};\n",
+        &[
+            ("a.dat", &a),
+            ("b.dat", &b),
+            ("fteadd.dat", &c),
+            ("d.dat", &d),
+            // The two characters after the `=` are passed over.
+            (
+                "mod.gam",
+                b"game=x\nextraprogs=xxa.dat;b.dat;a.dat;no\nmore=1\n",
+            ),
+        ],
+        &[("addon3", "d.dat"), ("addon4", "b.dat")],
+    );
+    assert_eq!(
+        said(&run),
+        [
+            "a 0",
+            "b 1",
+            "c 2",
+            "first 3",
+            "d 0",
+            "first ents",
+            "a ents",
+            "b ents",
+            "c ents",
+            "d ents",
+        ],
+        "{}",
+        console(&run)
+    );
+}
+
+// spec FTEBI-52.6: a first program with `AddAddonProgs` adds the programs itself
+#[test]
+fn the_first_program_may_add_the_rest() {
+    let added = addon("void(float before) init = { say(\"+never\"); };\n");
+    let run = level(
+        "void(string name) AddAddonProgs = { say(strcat(\"+asked \", name, \" \", ftos(addprogs(name)))); };\n\
+         void() ticker = {};\n",
+        &[("d.dat", &added)],
+        &[("addon0", "d.dat")],
+    );
+    assert_eq!(said(&run), ["asked d.dat 1"]);
+}
+
+// spec FTEVM-24.4: a program that is added before the entities are made may give them fields; one
+// that is added later may use the ones there are
+#[test]
+fn an_added_program_brings_its_fields() {
+    let early = addon(
+        ".float t_new;\n\
+         void(entity e) mark = { e.t_new = 7; e.frags = e.t_new + 1; };\n",
+    );
+    let run = level(
+        ".float t_new2;\n\
+         void() ticker = { self.t_new2 = 2; void(entity e) f = externvalue(1, \"mark\"); f(self); \
+         say(strcat(\"+\", ftos(self.frags), \" \", ftos(self.t_new2))); };\n",
+        &[("e.dat", &early)],
+        &[("addon0", "e.dat")],
+    );
+    assert_eq!(said(&run), ["8 2"], "{}", console(&run));
+}
+
+// spec FTEVM-24.7: a program that is added late and needs a new field ends the game
+#[test]
+fn a_late_program_cannot_give_a_field() {
+    let late = addon(
+        ".float t_new;\n\
+         void(entity e) mark = { e.t_new = 7; };\n",
+    );
+    let failed = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
+        level(
+            "void() ticker = { addprogs(\"late.dat\"); };",
+            &[("late.dat", &late)],
+            &[],
+        )
+    }));
+    assert!(failed.is_err(), "the level does not start");
+}
+
+// spec FTEBI-51.1, FTEBI-51.2: a global of a setting makes it, and takes its value
+// spec FTEBI-51.3: it follows the setting from the next call on, in every program
+#[test]
+fn a_global_holds_a_setting() {
+    let added = addon(
+        "var float autocvar_t_speed = 9;\n\
+         void() tell = { say(strcat(\"+added \", ftos(autocvar_t_speed))); };\n",
+    );
+    let run = level(
+        "var float autocvar_t_speed = 5; var string autocvar_t_name = \"none\";\n\
+         vector autocvar_t_way = '1 2 3'; float autocvar_t_set = 1;\n\
+         void() ticker = {\n\
+           say(strcat(\"+\", ftos(autocvar_t_speed), \" \", autocvar_t_name, \" \", ftos(autocvar_t_way_y), \" \", ftos(autocvar_t_set)));\n\
+           void() tell = externvalue(1, \"tell\"); tell();\n\
+           cvar_set(\"t_speed\", \"12\"); cvar_set(\"t_name\", \"new\"); cvar_set(\"t_way\", \"4 5 6\");\n\
+           say(strcat(\"+\", ftos(autocvar_t_speed), \" \", autocvar_t_name, \" \", ftos(autocvar_t_way_y)));\n\
+           tell();\n\
+         };\n",
+        &[("a.dat", &added)],
+        &[("t_set", "8"), ("addon0", "a.dat")],
+    );
+    assert_eq!(
+        said(&run),
+        ["5 none 2 8", "added 5", "12 new 5", "added 12"],
+        "{}",
+        console(&run)
+    );
+}
+
+// spec FTEBI-51.4: a text in a global is as the player's language has it
+#[test]
+fn a_text_is_translated() {
+    let texts = b"msgid \"Hello\"\nmsgstr \"Hallo\"\nmsgid \"Bye\"\nmsgstr \"\"\n";
+    let run = level(
+        "string dotranslate_hello = \"Hello\"; string dotranslate_bye = \"Bye\";\n\
+         void() ticker = { say(strcat(\"+\", dotranslate_hello, \" \", dotranslate_bye)); };\n",
+        &[("progs.dat.de.po", texts)],
+        &[("lang", "de-AT")],
+    );
+    assert_eq!(said(&run), ["Hallo Bye"], "{}", console(&run));
+}
+
+// spec FTEBI-52.4: a program with the game's own checksum may be added
+// spec FTEVM-24.6: the server's programs have `self` in common
+#[test]
+fn a_program_of_the_same_game_may_be_added() {
+    let added = compile("void() ticker = { self.frags = 4; };");
+    let run = level(
+        "void() ticker = { addprogs(\"old.dat\"); void() f = externvalue(1, \"ticker\"); f(); \
+         say(strcat(\"+\", ftos(self.frags))); };\n",
+        &[("old.dat", &added)],
+        &[],
+    );
+    assert_eq!(said(&run), ["4"], "{}", console(&run));
+}
+
+// spec FTEVM-24.5: a function that a program declares `extern` is the one of that name in another,
+// and none when no program has it
+#[test]
+fn an_added_program_calls_the_first_by_name() {
+    let added = addon(
+        "extern void(float x) of_the_first; extern void() of_nobody;\n\
+         void() back = { of_the_first(3); if (!of_nobody) say(\"+nobody\"); else of_nobody(); };\n",
+    );
+    let run = level(
+        "void(float x) of_the_first = { say(strcat(\"+told \", ftos(x))); };\n\
+         void() ticker = { void() f = externvalue(addprogs(\"more.dat\"), \"back\"); f(); };\n",
+        &[("more.dat", &added)],
+        &[],
+    );
+    assert_eq!(said(&run), ["told 3", "nobody"], "{}", console(&run));
+    let warning =
+        "Warning: Runtime-linked function of_nobody could not be found (loading more.dat)\n";
+    assert!(console(&run).contains(warning), "{}", console(&run));
+}
+
+// spec FTEVM-24.1: a program knows its number
+// spec FTEVM-24.2: a pointer of one program changes the other's global
+#[test]
+fn a_program_points_to_its_own_globals() {
+    let added = addon(
+        "float thisprogs; var float held = 6; float *at;\n\
+         void() point = { at = &held; };\n\
+         void() tell = { say(strcat(\"+\", ftos(thisprogs), \" \", ftos(*at), \" \", ftos(held))); };\n",
+    );
+    let run = level(
+        "float thisprogs;\n\
+         void() ticker = {\n\
+           addprogs(\"a.dat\"); addprogs(\"b.dat\");\n\
+           externcall(1, \"point\"); externcall(2, \"point\");\n\
+           float *at = externvalue(2, \"at\"); *at = 9;\n\
+           say(strcat(\"+\", ftos(thisprogs)));\n\
+           for (float n = 1; n <= 2; n++) { void() tell = externvalue(n, \"tell\"); tell(); }\n\
+         };\n",
+        &[("a.dat", &added), ("b.dat", &added)],
+        &[],
+    );
+    assert_eq!(said(&run), ["0", "1 6 6", "2 9 9"], "{}", console(&run));
+}
+
+// spec FTEVM-24.6: a shared global has one value in both programs, when each has it in the same
+// slot; one that is not shared has two
+#[test]
+fn programs_share_a_global_by_its_slot() {
+    // Both programs are the same up to here, so both have the globals in the same slots.
+    const HELD: &str = "shared float common; float apart; shared vector way;\n";
+    let added = addon(&format!(
+        "{HELD}void() change = {{ common += 1; apart += 1; way_z += 2; }};\n"
+    ));
+    let run = level(
+        &format!(
+            "{HELD}void() ticker = {{\n\
+               void() change = externvalue(addprogs(\"more.dat\"), \"change\");\n\
+               common = 10; apart = 20; way = '1 2 3';\n\
+               change(); change();\n\
+               say(strcat(\"+\", ftos(common), \" \", ftos(apart), \" \", ftos(way_x), \" \", ftos(way_z)));\n\
+             }};\n"
+        ),
+        &[("more.dat", &added)],
+        &[],
+    );
+    assert_eq!(said(&run), ["12 20 1 7"], "{}", console(&run));
+}
+
+// spec FTEVM-24.7: a program whose globals hold no string is not added
+#[test]
+fn a_program_with_no_string_is_not_added() {
+    let files = [(
+        "t.qc",
+        "#pragma target fte\nentity self;\nvoid() nothing = {};\n".to_owned(),
+    )];
+    let (mut bare, _) = compile_texts(&files, qc_sema::Dialect::Fteqcc);
+    bare[4..8].copy_from_slice(&0_i32.to_le_bytes());
+    let run = level(
+        "void() ticker = { say(strcat(\"+\", ftos(addprogs(\"bare.dat\")))); };",
+        &[("bare.dat", &bare)],
+        &[],
+    );
+    assert_eq!(said(&run), ["-1"], "{}", console(&run));
+    assert!(console(&run).contains("load a string-stripped progs as an addon"));
+}
+
+// spec FTEVM-24.7: there are at most 64 programs, the first included
+#[test]
+fn there_are_as_many_programs_as_ftes() {
+    const ADDED: usize = 65;
+    let added = addon("var float held = 2;");
+    let names: Vec<String> = (0..ADDED).map(|n| format!("p{n}.dat")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|name| (&**name, &*added)).collect();
+    let run = level(
+        &format!(
+            "void() ticker = {{ float last;\n\
+               for (float n = 0; n < {ADDED}; n++) {{\n\
+                 float number = addprogs(strcat(\"p\", ftos(n), \".dat\"));\n\
+                 if (number > 0) last = number; else say(strcat(\"+none for \", ftos(n)));\n\
+               }}\n\
+               say(strcat(\"+\", ftos(last), \" \", ftos(externvalue(last, \"held\"))));\n\
+             }};\n"
+        ),
+        &files,
+        &[],
+    );
+    assert_eq!(
+        said(&run),
+        ["none for 63", "none for 64", "63 2"],
+        "{}",
+        console(&run)
+    );
+}
+
+// spec FTEVM-24.8: a builtin that an added program calls writes the first program's globals
+#[test]
+fn the_engine_has_the_first_programs_globals() {
+    let added = addon(
+        "void(vector angles) turned = #1;\n\
+         void() turn = { v_forward = '5 6 7'; turned('0 90 0'); say(strcat(\"+\", ftos(v_forward_y))); };\n",
+    );
+    let run = level(
+        "void() ticker = { externcall(addprogs(\"more.dat\"), \"turn\"); \
+         say(strcat(\"+\", ftos(v_forward_y))); };\n",
+        &[("more.dat", &added)],
+        &[],
+    );
+    assert_eq!(said(&run), ["6", "1"], "{}", console(&run));
+}

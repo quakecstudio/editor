@@ -7,13 +7,16 @@
 use std::rc::Rc;
 
 use qc_builtins::engine_state::{ModelBounds, Overflow, Precache};
-use qc_builtins::{BaseBuiltins, EngineState};
+use qc_builtins::fte::MapOrigin;
+use qc_builtins::{BaseBuiltins, EngineProfile, EngineState};
 use qc_progs::Game;
-use qs_bsp::{Bsp, Submodel};
+use qc_vm::ServerState;
+use qs_bsp::{Bsp, BspVersion, Submodel};
 
 use crate::clients::Clients;
 use crate::collision::Collision;
-use crate::debug::Debugger;
+use crate::debug::{Debugger, Profile};
+use crate::fteqw::{FteServer, Models};
 use crate::messages::{ServerMessages, Vis};
 use crate::physics::Sound;
 use crate::physics::quakeworld::QuakeWorldServer;
@@ -54,10 +57,13 @@ pub struct Server {
     pub(crate) tracer: Option<Tracer>,
     /// The statements each function has run since `profile` last printed, id's
     /// `dfunction_t.profile` (PHYS-13.7).
-    pub(crate) profile: Vec<u64>,
+    pub(crate) profile: Profile,
     /// The wall time the frames' runs of QuakeC have taken, for the QuakeC time benchmark
     /// (P3-29, ENG-17): measured, never read by the simulation.
     pub(crate) qc_time: std::time::Duration,
+    /// `sv.state` for the frame's runs of QuakeC: only FTEQW runs any that way while a level
+    /// loads (FTEBI-49.1).
+    pub(crate) run_state: ServerState,
     /// Whether the server is paused, `sv.paused` (PHYS-11.8).
     pub(crate) paused: bool,
     /// The PVS of the client `checkclient` chose last, id's `checkpvs`.
@@ -68,6 +74,12 @@ pub struct Server {
     pub(crate) console_out: Vec<u8>,
     /// Whether a saved game was read into the world, `sv.loadgame` (PHYS-10.5).
     pub(crate) loaded: bool,
+    /// The console's aliases, newest first (PHYS-13.12).
+    pub(crate) aliases: Vec<(String, String)>,
+    /// The faces of the brush models, which FTEQW's builtins read (FTEBI-20).
+    pub(crate) surfaces: Models,
+    /// What FTEQW's server keeps for its physics (FTEBI-21).
+    pub(crate) fteqw: FteServer,
     /// QuakeWorld's server clocks and movement settings (QW-5, QW-6), unread under Quake's.
     pub(crate) quakeworld: QuakeWorldServer,
 }
@@ -84,7 +96,17 @@ impl Server {
         clients: Clients,
         messages: ServerMessages,
     ) -> Self {
+        let mut collision = Collision::new(map);
+        let mut surfaces = Models::default();
+        match engine.profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                collision = collision.under_fteqw();
+                surfaces.of_map(map, |model| model.get().checked_add(1));
+            }
+        }
         let mut builtins = BaseBuiltins::with_engine(engine);
+        builtins.engine_mut().fte.map = origin(map);
         builtins
             .engine_mut()
             .model_bounds
@@ -92,19 +114,23 @@ impl Server {
         Self {
             builtins,
             clients,
-            collision: Collision::new(map),
+            collision,
             sounds: Vec::new(),
             messages,
             table,
             debugger: None,
             tracer: None,
-            profile: Vec::new(),
+            profile: Profile::default(),
             qc_time: std::time::Duration::ZERO,
+            run_state: ServerState::Active,
             paused: false,
             checkpvs: Vec::new(),
             files,
             console_out: Vec::new(),
             loaded: false,
+            aliases: Vec::new(),
+            surfaces,
+            fteqw: FteServer::default(),
             quakeworld: QuakeWorldServer::default(),
         }
     }
@@ -133,6 +159,13 @@ impl Server {
         Ok(())
     }
 
+    /// Nothing is left for the clients that may be lost. `qc-builtins` counts the datagram's bytes
+    /// beside the server's (NET-5.1), and that count empties with it.
+    pub(crate) fn empty_datagram(&mut self) {
+        self.messages.datagram.clear();
+        self.builtins.engine_mut().buffers.unreliable = 0;
+    }
+
     /// The map `name`'s collision, PVS and brush model bounds made again from `bsp`, a new
     /// build of it (BRIDGE-4.15): the world model index 1 and each `*n` at its place in the
     /// model precache list, each other BSP of the list at its own index again; no edict is
@@ -145,6 +178,12 @@ impl Server {
             |submodel| engine.precache_index(Precache::Model, &submodel.name()),
             &self.collision,
         );
+        match engine.profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => self.surfaces.of_map(bsp, |submodel| {
+                engine.precache_index(Precache::Model, &submodel.name())
+            }),
+        }
         let world = format!("maps/{name}.bsp");
         self.messages.vis = Vis::new(bsp, game);
         // QW-7.5: the new build's checksums are the ones `prespawn` checks.
@@ -158,6 +197,16 @@ impl Server {
         let bounds = &mut self.builtins.engine_mut().model_bounds;
         bounds.retain(|(key, _)| *key != world && Submodel::parse(key).is_none());
         bounds.extend(brush_model_bounds(name, bsp));
+    }
+}
+
+/// Whose map `bsp` is (FTEBI-48).
+const fn origin(bsp: &Bsp<'_>) -> MapOrigin {
+    match bsp.version {
+        BspVersion::Valve => MapOrigin::HalfLife,
+        BspVersion::Bsp29 | BspVersion::Bsp2Psb | BspVersion::Bsp2 | BspVersion::Quake64 => {
+            MapOrigin::Ordinary
+        }
     }
 }
 

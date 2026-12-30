@@ -9,19 +9,22 @@
 //! from a connecting client's userinfo, `SV_ExtractFromUserinfo`, `setinfo`, `SV_DropClient`,
 //! and the frame's `SV_CheckTimeouts` and `SV_CheckVars`.
 
+use qc_builtins::EngineProfile;
 use qc_builtins::engine_state::{MessageDest, StaticBuffer};
 use qc_builtins::info::{
     HighChars, InfoString, InfoTable, InfoValue, MAX_INFO_STRING, QuakeWorldInfo,
 };
 use qc_progs::{Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::Slot;
+use qc_vm::InProgram;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
 use crate::World;
 use crate::clients::connection::{Msg, NetAdr, Phase};
 use crate::clients::{
-    ClientId, ClientSlot, Connection, Lifecycle, NUM_SPAWN_PARMS, QuakeWorldClient, Role, SlotKind,
+    ClientId, ClientSlot, Connection, Lifecycle, QuakeWorldClient, Role, SlotKind,
 };
+use crate::fteqw::Tell;
 use crate::messages::PRINT_HIGH;
 use crate::protocol::quakeworld::{SVC_DISCONNECT, SVC_SETINFO};
 use crate::server::ServerCall;
@@ -162,6 +165,16 @@ impl World {
             self.print_back(from, b"\nserver is full\n\n");
             return Ok(None);
         }
+        let info = self.server.builtins.engine().cvars.info();
+        let userinfo = info.table(InfoTable::Connecting).as_bytes().to_vec();
+        let mut call = self.call(progs);
+        // The game says the protocol: a QuakeWorld server's is never NetQuake's.
+        let refusal = call.program_refuses(&from.to_string(), &userinfo, None);
+        if let Some(reason) = refusal.map_err(WorldError::Frame)? {
+            self.con_dprintf(progs, b"* Game rejected a connection.\n")?;
+            self.print_back(from, &[b"\n", reason.as_slice()].concat());
+            return Ok(None);
+        }
         let is_free = |id: &ClientId| {
             self.server
                 .clients
@@ -222,11 +235,8 @@ impl World {
         self.sync_client_name(id);
         self.extract_from_userinfo(progs, id)?;
         let mut call = self.call(progs);
-        let new_parms = call.global("SetNewParms").as_i32();
-        call.run(new_parms).map_err(WorldError::Frame)?;
         // `newcl->spawn_parms[i] = (&pr_global_struct->parm1)[i];`
-        let parms: [Slot; NUM_SPAWN_PARMS] =
-            core::array::from_fn(|n| call.global(&format!("parm{}", n.saturating_add(1))));
+        let parms = call.new_parms().map_err(WorldError::Frame)?;
         if let Some(client) = call.server.clients.get_mut(id) {
             client.spawn_parms = parms;
         }
@@ -351,6 +361,15 @@ impl World {
         progs: &Progs<'_>,
         id: ClientId,
     ) -> Result<(), WorldError> {
+        match self.server.builtins.engine().profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                let mut call = self.call(progs);
+                return call
+                    .read_userinfo(id, Tell::Everyone)
+                    .map_err(WorldError::Frame);
+            }
+        }
         let table = InfoTable::User(id.info_slot());
         let mut val = self.info_op(|info, _| info.value_for_key(table, b"name"));
         let newname = trimmed_name(val.text());
@@ -618,6 +637,7 @@ impl World {
             return Ok(());
         };
         let (spawned, role) = (state.connection.is_spawned(), state.role);
+        let is_bot = client.kind == SlotKind::Bot;
         // `MSG_WriteByte (&drop->netchan.message, svc_disconnect);`, which may overflow.
         if let Some(link) = self
             .server
@@ -642,18 +662,17 @@ impl World {
         }
         // `Con_Printf ("Client %s removed\n",drop->name);`, which a user command's redirect
         // sends (QW-13.2).
-        let mut print = match role {
-            Role::Player => b"Client ".to_vec(),
-            Role::Spectator => b"Spectator ".to_vec(),
+        let name = call.name_of(id);
+        let print = match call.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {
+                let what = match role {
+                    Role::Player => b"Client ".as_slice(),
+                    Role::Spectator => b"Spectator ",
+                };
+                [what, &name, b" removed\n"].concat()
+            }
+            EngineProfile::Fteqw => role.removed(&name),
         };
-        print.extend_from_slice(
-            &call
-                .server
-                .clients
-                .get(id)
-                .map_or_default(|c| c.name.clone()),
-        );
-        print.extend_from_slice(b" removed\n");
         call.con_printf(&print).map_err(WorldError::Frame)?;
         call.set_float(ent, "frags", 0.0);
         let realtime = self.server.quakeworld.realtime;
@@ -664,7 +683,12 @@ impl World {
                 Lifecycle::QuakeWorld(client) => Some(&mut **client),
                 Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
             } {
-                state.connection.drop_at(realtime);
+                // FTEBI-33.4: a bot of the program's leaves its slot free at once.
+                if is_bot {
+                    state.connection = Connection::Free;
+                } else {
+                    state.connection.drop_at(realtime);
+                }
                 state.connection_started = realtime;
                 // QW-18.8: `fclose (drop->download)`, `fclose (drop->upload)`, `*drop->uploadfn
                 // = 0;`.
@@ -705,15 +729,12 @@ impl World {
         let droptime = double_to_float(realtime - f64::from(self.setting_value("timeout")));
         let mut players = 0_usize;
         for id in self.maxplayers().ids() {
-            let Some(state) = self
-                .server
-                .clients
-                .get(id)
-                .and_then(|slot| match slot.lifecycle() {
-                    Lifecycle::QuakeWorld(client) => Some(&**client),
-                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
-                })
-            else {
+            let slot = self.server.clients.get(id);
+            let is_bot = slot.is_some_and(|slot| slot.kind == SlotKind::Bot);
+            let Some(state) = slot.and_then(|slot| match slot.lifecycle() {
+                Lifecycle::QuakeWorld(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            }) else {
                 continue;
             };
             if state.connection.is_active() {
@@ -724,7 +745,7 @@ impl World {
                 let silent = state
                     .connection
                     .link()
-                    .is_some_and(|link| link.netchan.last_received < droptime);
+                    .is_some_and(|link| !is_bot && link.netchan.last_received < droptime);
                 if silent {
                     let mut text = self.client_name(id).unwrap_or_default();
                     text.extend_from_slice(b" timed out\n");
@@ -743,9 +764,11 @@ impl World {
             }
         }
         if self.server.paused && players == 0 {
-            self.call(progs)
-                .toggle_pause_quakeworld(b"Pause released since no players are left.\n")
-                .map_err(WorldError::Frame)?;
+            let mut call = self.call(progs);
+            if call.may_pause(None).map_err(WorldError::Frame)? {
+                call.toggle_pause_quakeworld(b"Pause released since no players are left.\n")
+                    .map_err(WorldError::Frame)?;
+            }
         }
         Ok(())
     }
@@ -803,14 +826,12 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// The function named `name`, `ED_FindFunction`'s index, as `PR_LoadProgs` finds
-    /// `SpectatorConnect`, `SpectatorThink` and `SpectatorDisconnect`; 0 for none.
-    pub(super) fn function_named(&self, name: &[u8]) -> i32 {
-        let progs = self.vm.progs();
-        progs
-            .functions()
-            .iter()
-            .position(|function| progs.string(function.s_name) == Some(name))
-            .and_then(|index| i32::try_from(index).ok())
+    /// `SpectatorConnect`, `SpectatorThink` and `SpectatorDisconnect`; 0 for none. Under FTEQW it
+    /// may be in any program.
+    pub(crate) fn function_named(&self, name: &[u8]) -> i32 {
+        let (machine, progs) = (self.vm.machine_view(), self.vm.progs());
+        machine
+            .function_index(progs, name, InProgram::First)
             .unwrap_or(0)
     }
 }

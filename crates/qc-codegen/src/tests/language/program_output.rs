@@ -7,7 +7,7 @@ use qs_bytes::crc::crc_block;
 
 use crate::AsmError;
 use crate::asm::fixed;
-use crate::tests::{compile_files, compile_source, global, progs, string};
+use crate::tests::{compile_files, compile_fteqcc, compile_source, global, progs, string};
 
 /// The source the listings were made from.
 const SOURCE: &str = r#"entity self;
@@ -69,6 +69,17 @@ fn a_listing_matches_ids() {
    8 :    9 : DONE       
 "#
     );
+}
+
+// spec QC-25.8: an opcode FTEQCC adds has the name of FTEQCC's table, `pr_opcodes[]`
+#[test]
+fn a_listing_names_ftes_opcodes() {
+    let source = "#pragma target fte\nint whole;\nvoid(int n) main = { whole = n + n; };\n";
+    let listing = compile_fteqcc(source)
+        .unwrap()
+        .print_function("main")
+        .unwrap();
+    assert!(listing.contains(" : ADD_I "), "{listing}");
 }
 
 // spec QC-25.8: a name no function has is `Error`, "No function names"

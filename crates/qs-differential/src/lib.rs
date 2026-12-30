@@ -25,6 +25,8 @@
 
 pub mod calls;
 pub mod compare;
+pub mod fte;
+pub mod fte_server;
 pub mod generate;
 pub mod host;
 pub mod runner;

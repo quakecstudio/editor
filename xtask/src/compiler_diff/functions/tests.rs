@@ -7,7 +7,7 @@
     reason = "test code: a failed unwrap, index or match is a failed test"
 )]
 
-use qc_progs::{Function, ProgsFile, Statement, write as write_progs_file};
+use qc_progs::{Function, ProgsFile, Statement, opcode::Opcode, write as write_progs_file};
 use qc_types::Slot;
 
 use super::*;

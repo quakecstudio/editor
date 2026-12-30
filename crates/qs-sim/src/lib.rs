@@ -12,17 +12,20 @@ mod console;
 pub mod debug;
 #[cfg(test)]
 mod fixtures;
+mod fteqw;
 pub mod input;
 pub mod keys;
 mod messages;
 mod monster_move;
 mod offsets;
+mod parms;
 mod physics;
 mod plain;
 mod player;
 mod pmove;
 pub mod protocol;
 pub mod quakeworld_client;
+pub mod reading;
 pub mod rerelease;
 pub mod scenario;
 mod server;
@@ -43,6 +46,9 @@ pub use clients::{
     ADDBOT_NO_ROOM, ClientId, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD, MaxPlayers, SlotKind,
 };
 pub use console::{CommandLine, ConsoleName, command_words, next_line};
+pub use fteqw::client_program;
+pub use fteqw::consoles as fteqw_consoles;
+pub use fteqw::keys as fteqw_keys;
 pub use messages::{
     ClientMessages, DEFAULT_VIEWHEIGHT, GameKind, Message, NET_FAT_PVS_DISTANCE, NET_GAME_COOP,
     NET_GAME_DEATHMATCH, NET_MAX_DATAGRAM, NET_MAX_FORWARD, NET_MAX_MSGLEN, NET_PACKET_SLACK,
