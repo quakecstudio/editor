@@ -18,6 +18,7 @@ use super::buffers::Buffers;
 use super::extensions::{Logic, Mvdsv, Offered, Rules};
 use super::files::Files;
 use super::hash::Tables;
+use super::loaded::HeldSettings;
 use super::search::Searches;
 use super::settings::{SETTINGS, of_game};
 use super::system::Host;
@@ -31,6 +32,8 @@ use crate::engine_state::{EngineState, Letters};
 pub struct FteState {
     /// The function of each builtin number (FTEBI-1).
     pub numbers: Numbers,
+    /// The name of the file that the first program is from.
+    pub program: String,
     /// Whose rules the program is written for (FTEBI-1.6).
     pub logic: Logic,
     /// The program's string buffers (FTEBI-6).
@@ -50,6 +53,8 @@ pub struct FteState {
     /// `gametime` of a client program: the clock that says when an entity's place may be used again.
     /// A server's is the level's own.
     pub entity_clock: Option<f64>,
+    /// The settings that its programs' globals hold (FTEBI-51).
+    pub followed: HeldSettings,
     /// Whose map the level is.
     pub map: MapOrigin,
     /// Where the game's files are.
@@ -122,8 +127,8 @@ impl Versions {
             .unwrap_or(Slot::from_f32(DIMENSION_DEFAULT));
         let game = machine.edicts().layout().game();
         let mut set = |name: &str, value| {
-            let slot = progs
-                .ed_find_field(name.as_bytes())
+            let slot = machine
+                .find_field(progs, name.as_bytes())
                 .and_then(|def| usize::try_from(def.ofs).ok());
             if let Some(slot) = slot {
                 // A slot past the entity's fields is not written.
@@ -192,6 +197,7 @@ impl EngineState {
         };
         self.fte.logic = logic;
         self.fte.numbers = Numbers::new(kind, rules);
+        kind.usual_file().clone_into(&mut self.fte.program);
         let is_imitator = match kind {
             ProgramKind::Server(Game::QuakeWorld) => rules.mvdsv == Mvdsv::Imitated,
             ProgramKind::Server(Game::Quake | Game::Hexen2)
@@ -225,5 +231,6 @@ impl EngineState {
         self.fte.searches = Searches::default();
         self.fte.threads = Threads::default();
         self.fte.versions = Versions::default();
+        self.fte.followed = HeldSettings::default();
     }
 }

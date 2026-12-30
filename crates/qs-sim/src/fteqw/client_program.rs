@@ -93,6 +93,8 @@ pub use text::{Font, PlacedGlyph, Text};
 pub use videos::{Video, VideoState};
 pub use view::{Fov, Lens, Rect, RoomPlace, SkyRoom, TextureSlot, View, Visibility};
 
+pub use super::programs::Beside;
+use super::programs::ENGINE_VERSION;
 pub use super::skeletons::Shown;
 
 use crate::clients::Clients;
@@ -110,7 +112,6 @@ const API_VERSION: f32 = 1.0;
 /// `FULLENGINENAME`.
 const ENGINE_NAME: &[u8] = b"FTE QW";
 /// `version_number`: version 1.7.
-const ENGINE_VERSION: f32 = 10700.0;
 /// `pr_csqc_maxedicts`: how many entities the program has room for, when no setting says.
 const ENTITIES: usize = 65536;
 /// `physicstime` before the first frame.
@@ -191,6 +192,7 @@ pub struct ClientStart<'s, 'b> {
     pub models: ModelFiles,
     pub system: Host,
     pub access: Access,
+    pub beside: Beside,
     /// `rf->description`: what draws the game.
     pub renderer: &'s [u8],
 }
@@ -291,7 +293,7 @@ impl ClientProgram {
         server.run_state = ServerState::Loading;
         let mut program = Self { machine, server };
         program.lend(progs, lent, |call| {
-            call.start_program(start.map, start.level_name, start.renderer)?;
+            call.start_program(start.map, start.level_name, start.renderer, start.beside)?;
             call.load_world(start.map)
         })?;
         Ok(program)
@@ -490,12 +492,12 @@ impl ServerCall<'_, '_, '_> {
         map: &str,
         level_name: &[u8],
         renderer: &[u8],
+        beside: Beside,
     ) -> Result<(), RunError> {
+        self.load_client_programs(beside)?;
         self.check_wide_globals()?;
         self.find_globals();
-        // The programs before this one: none.
-        self.call_program("init", [Slot::from_f32(-1.0)])?;
-        self.call_program("initents", [Slot::from_f32(-1.0)])?;
+        self.init_client_programs()?;
 
         let named = self.new_text(level_name);
         self.set_extra_slots(0, "message", [named]);

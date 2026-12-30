@@ -1385,9 +1385,8 @@ impl World {
             return;
         }
         self.print(format!("\nEDICT {n}:\n"));
-        let defs: Vec<_> = progs.field_defs().iter().skip(1).collect();
-        for def in defs {
-            let Some(name) = progs.string(def.s_name).map(<[u8]>::to_vec) else {
+        for def in self.machine().field_defs(progs).into_iter().skip(1) {
+            let Some(name) = self.def_name(progs, def) else {
                 continue;
             };
             // "skip _x, _y, _z vars": any name whose second last byte is `_`.
@@ -1418,25 +1417,20 @@ impl World {
     /// `PR_ValueString` (PHYS-13.7).
     fn value_string(&self, progs: &Progs<'_>, def_type: DefType, slots: &[Slot]) -> Vec<u8> {
         let first = slots.first().copied().unwrap_or(Slot::ZERO);
-        let name_of = |offset: i32| progs.string(offset).map_or_default(<[u8]>::to_vec);
         match def_type {
             DefType::Known(Etype::String) => self.string_value(progs, first).unwrap_or_default(),
             DefType::Known(Etype::Entity) => format!("entity {}", self.entity(first)).into_bytes(),
             DefType::Known(Etype::Function) => {
-                let mut text = usize::try_from(first.as_i32())
-                    .ok()
-                    .and_then(|i| progs.functions().get(i))
-                    .map_or_default(|f| name_of(f.s_name));
+                let mut text = self.function_name(progs, first).unwrap_or_default();
                 text.extend_from_slice(b"()");
                 text
             }
             DefType::Known(Etype::Field) => {
                 let mut text = b".".to_vec();
+                let def = self.field_at(progs, first);
                 text.extend(
-                    u32::try_from(first.as_i32())
-                        .ok()
-                        .and_then(|ofs| progs.ed_field_at_ofs(ofs))
-                        .map_or_default(|d| name_of(d.s_name)),
+                    def.and_then(|def| self.def_name(progs, def))
+                        .unwrap_or_default(),
                 );
                 text
             }
@@ -1485,25 +1479,14 @@ impl World {
     /// `PR_Profile_f` (PHYS-13.7): the ten functions that ran the most statements since the
     /// last, most first, each `%7i` and its name; every count is then 0.
     fn profile(&mut self, progs: &Progs<'_>) {
-        let mut counts: Vec<(u64, usize)> = self
-            .server
-            .profile
-            .iter()
-            .enumerate()
-            .filter(|&(_, &count)| count > 0)
-            .map(|(index, &count)| (count, index))
-            .collect();
+        let mut counts = self.server.profile.take();
         // id picks the greatest each time, the first of equals by index.
         counts.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        for &(count, index) in counts.iter().take(PROFILE_LINES) {
-            let name = progs
-                .functions()
-                .get(index)
-                .and_then(|f| progs.string(f.s_name))
-                .map_or_default(|n| String::from_utf8_lossy(n).into_owned());
+        for &(count, function) in counts.iter().take(PROFILE_LINES) {
+            let name = self.machine().function_name(progs, function);
+            let name = name.map_or_default(|name| String::from_utf8_lossy(&name).into_owned());
             self.print(format!("{count:7} {name}\n"));
         }
-        self.server.profile.iter_mut().for_each(|c| *c = 0);
     }
 
     /// `COM_Path_f` (PHYS-13.7): the search path the host gave, most important first.

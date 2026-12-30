@@ -14,6 +14,7 @@ use qc_vm::{Machine, StringValue};
 
 use super::save::known;
 use super::{World, WorldError};
+use crate::debug::Profile;
 use crate::rerelease::BuiltinTable;
 
 /// What a reload carried over and what it could not (WORLD-10.5).
@@ -163,7 +164,7 @@ impl World {
         drop(machine.edicts_mut().take_events());
         self.machine = machine;
         self.server.table = table;
-        self.server.profile.clear();
+        self.server.profile = Profile::default();
         self.set_debugger(None);
         Ok(migration)
     }
@@ -568,7 +569,7 @@ impl Reload<'_, '_> {
             }
             // The allocated memory is kept as it is, at the same addresses.
             FtePlace::Heap(_) => return Some(value),
-            FtePlace::Local(_) | FtePlace::Between => {
+            FtePlace::Local(_) | FtePlace::Added(_) | FtePlace::Between => {
                 (ChangeKind::Global, UNNAMED.to_owned(), None)
             }
         };

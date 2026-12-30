@@ -11,8 +11,8 @@
 
 use qc_edict::EdictNumber;
 use qc_progs::Def;
-use qc_vm::ErrorKind;
 use qc_vm::convert::{float_to_uint, int_to_float};
+use qc_vm::{ErrorKind, ProgramNumber};
 
 use super::{Call, Outcome};
 use crate::error::BuiltinError;
@@ -53,7 +53,7 @@ impl Call<'_, '_, '_> {
     pub(super) fn entity_texts(&mut self, function: Function) -> Option<Outcome> {
         Some(match function {
             Function::Numentityfields => {
-                let count = self.values().fields().count();
+                let count = self.values().fields().len();
                 self.return_float(int_to_float(i32::try_from(count).unwrap_or(i32::MAX)))
             }
             Function::Findentityfield => self.findentityfield(),
@@ -79,13 +79,16 @@ impl Call<'_, '_, '_> {
         let Ok(place) = usize::try_from(place) else {
             return Ok(None);
         };
-        let field = self.values().fields().nth(place);
-        Ok(field.map(|(name, def)| (name.to_vec(), def)))
+        Ok(self.values().fields().into_iter().nth(place))
     }
 
     fn findentityfield(&mut self) -> Outcome {
         let wanted = self.string(0)?;
-        let place = self.values().fields().position(|(name, _)| name == wanted);
+        let place = self
+            .values()
+            .fields()
+            .iter()
+            .position(|(name, _)| *name == wanted);
         let place = i32::try_from(place.unwrap_or(0)).unwrap_or(0);
         self.return_float(int_to_float(place))
     }
@@ -303,10 +306,10 @@ impl Call<'_, '_, '_> {
         for (name, def) in values.fields() {
             let etype = FteType::of(def);
             let value = values.field(entity, def);
-            if matches!(name, [.., b'_', _]) || value.is_zero(etype) {
+            if matches!(&*name, [.., b'_', _]) || value.is_zero(etype) {
                 continue;
             }
-            let mut line = name.to_vec();
+            let mut line = name;
             line.resize(line.len().max(NAME_COLUMN), b' ');
             line.extend(values.shown(etype, value));
             line.push(b'\n');
@@ -335,26 +338,45 @@ impl Call<'_, '_, '_> {
     /// `coredump`: writes all the program holds to `core.txt` (FTEBI-16.8).
     fn coredump(&mut self) -> Outcome {
         let count = self.context.machine_view().edicts().num_edicts();
-        let crc = self.context.progs().header().crc;
-        let mut out = format!(
-            "general {{\n\"maxprogs\" \"1\"\n\"numentities\" \"{count}\"\n}}\n\
-             progs 0 {{\n\"filename\" \"progs.dat\"\n\"crc\" \"{crc}\"\n}}\nstacktrace {{\n//0 progs.dat\n"
-        )
-        .into_bytes();
+        let most = self.engine().fte.numbers.kind().most_programs();
+        let general =
+            format!("general {{\n\"maxprogs\" \"{most}\"\n\"numentities\" \"{count}\"\n}}\n");
+        let mut out = general.into_bytes();
+        let first = (
+            ProgramNumber::FIRST,
+            self.engine().fte.program.clone(),
+            self.context.progs().header().crc,
+        );
+        let added = self.context.machine_view().added_programs();
+        let added = added.map(|(number, name, crc)| (number, name.to_owned(), crc));
+        let programs: Vec<(ProgramNumber, String, i32)> =
+            core::iter::once(first).chain(added).collect();
+        for (number, name, crc) in &programs {
+            let text =
+                format!("progs {number} {{\n\"filename\" \"{name}\"\n\"crc\" \"{crc}\"\n}}\n");
+            out.extend(text.bytes());
+        }
+        out.extend(b"stacktrace {\n");
         let stack = self.context.run_error(ErrorKind::Interrupted).trace;
+        let mut shown = None;
         for frame in &stack {
-            out.extend(format!("\t\"0:{}\" //{}\n\t{{\n", frame.name, frame.file).bytes());
-            let function = usize::try_from(frame.function)
-                .ok()
-                .and_then(|index| self.context.progs().functions().get(index));
-            if let Some(function) = function {
-                out.extend(self.values().locals_text(function));
+            let number = ProgramNumber::of_function(frame.function);
+            if shown.replace(number) != Some(number) {
+                let named = programs.iter().find(|(other, _, _)| *other == number);
+                let name = named.map_or("", |(_, name, _)| name);
+                out.extend(format!("//{number} {name}\n").bytes());
             }
+            let (name, file) = (&frame.name, &frame.file);
+            out.extend(format!("\t\"{number}:{name}\" //{file}\n\t{{\n").bytes());
+            out.extend(self.values().locals_text(frame.function));
             out.extend(b"\t}\n");
         }
-        out.extend(b"}\nglobals 0 {\n");
-        out.extend(self.values().globals_text());
         out.extend(b"}\n");
+        for (number, _, _) in &programs {
+            out.extend(format!("globals {number} {{\n").bytes());
+            out.extend(self.values().globals_text(*number));
+            out.extend(b"}\n");
+        }
         for entity in (0..count).map(EdictNumber::new) {
             if self.is_free(entity) {
                 continue;

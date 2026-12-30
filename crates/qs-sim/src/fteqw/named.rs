@@ -78,7 +78,8 @@ impl ServerCall<'_, '_, '_> {
     }
 
     fn field_named(&self, name: &str) -> Option<usize> {
-        let def = self.vm.progs().ed_find_field(name.as_bytes())?;
+        let machine = self.vm.machine_view();
+        let def = machine.find_field(self.vm.progs(), name.as_bytes())?;
         usize::try_from(def.ofs).ok()
     }
 

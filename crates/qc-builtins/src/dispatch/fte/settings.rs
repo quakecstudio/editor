@@ -14,6 +14,7 @@ use qc_vm::convert::{float_to_int, int_to_float};
 use super::{Call, Outcome};
 use crate::engine_state::{Asked, Maker, Registered, Setting};
 use crate::error::BuiltinError;
+use crate::fte::settings::REFUSED;
 use crate::fte::{Function, MapOrigin, ProgramKind};
 
 /// `CVAR_TYPEFLAG_*`, what `cvar_type` tells.
@@ -28,9 +29,6 @@ const ASK_SAVED: i32 = 1 << 5;
 const ASK_SERVERINFO: i32 = 1 << 8;
 const ASK_USERINFO: i32 = 1 << 9;
 const ASK_PRIVATE: i32 = 1 << 11;
-
-/// The characters no setting's name may have.
-const REFUSED: &[u8] = b"\"^$ \t\r\n;";
 
 /// The settings whose first use gives them a value.
 fn value_by_use(name: &str) -> &'static str {

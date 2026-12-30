@@ -28,6 +28,27 @@ impl Machine {
     pub(crate) fn divergence(&self, progs: &Progs<'_>, divergence: Divergence) -> RunError {
         self.run_error(progs, ErrorKind::Divergence(divergence))
     }
+
+    /// One stack-trace entry, resolving the function's name and file from the string table.
+    #[must_use]
+    pub fn stack_entry(&self, progs: &Progs<'_>, function: i32, statement: i32) -> StackEntry {
+        let text = |offset| {
+            let bytes = self.string(progs, offset).unwrap_or_default();
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        // The record of function 0 has a name as well, for a run that has not started.
+        let record = function_record(progs, function).or_else(|| self.function(progs, function));
+        let (name, file) = match record {
+            Some(f) => (text(f.s_name), text(f.s_file)),
+            None => (String::new(), String::new()),
+        };
+        StackEntry {
+            function,
+            statement,
+            name,
+            file,
+        }
+    }
 }
 
 /// Turns a [`GlobalAccessError`](crate::GlobalAccessError) into a VM-1.4 runtime error.
@@ -59,31 +80,9 @@ pub(super) fn before_first_statement(
 fn stack_trace(machine: &Machine, progs: &Progs<'_>) -> Vec<StackEntry> {
     let mut trace = Vec::new();
     // The innermost frame is the current function and statement.
-    trace.push(stack_entry(progs, machine.xfunction, machine.xstatement));
+    trace.push(machine.stack_entry(progs, machine.xfunction, machine.xstatement));
     for frame in machine.stack.iter().rev() {
-        trace.push(stack_entry(progs, frame.function, frame.statement));
+        trace.push(machine.stack_entry(progs, frame.function, frame.statement));
     }
     trace
-}
-
-/// One stack-trace entry, resolving the function's name and file from the string table.
-fn stack_entry(progs: &Progs<'_>, function: i32, statement: i32) -> StackEntry {
-    let (name, file) = match function_record(progs, function) {
-        Some(f) => (string_of(progs, f.s_name), string_of(progs, f.s_file)),
-        None => (String::new(), String::new()),
-    };
-    StackEntry {
-        function,
-        statement,
-        name,
-        file,
-    }
-}
-
-/// The string at `offset`, lossily as UTF-8 for a trace entry, or empty.
-fn string_of(progs: &Progs<'_>, offset: i32) -> String {
-    match progs.string(offset) {
-        Some(bytes) => String::from_utf8_lossy(bytes).into_owned(),
-        None => String::new(),
-    }
 }

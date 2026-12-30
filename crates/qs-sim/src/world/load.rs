@@ -230,6 +230,13 @@ impl World {
             cvars.create(name, value);
             cvars.set(name, value);
         }
+        match world.server.builtins.engine().profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                let mut call = world.call(progs);
+                call.start_programs().map_err(WorldError::Frame)?;
+            }
+        }
         let rules = world.game_rules(objectives);
         world.make_room(options.room);
         // H2-13.6: whether the Demoness may be chosen.

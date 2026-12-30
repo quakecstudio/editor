@@ -10,7 +10,7 @@ use qc_edict::FTE_LOCALSTACK_SIZE;
 use qc_types::PROGS_VECTOR_SLOTS;
 
 use super::FteRun;
-use super::fault::{Access, FteFault, global_name};
+use super::fault::{Access, FteFault};
 use super::operand::GlobalSlot;
 use super::program::FteStatement;
 use crate::convert::float_to_int;
@@ -52,23 +52,18 @@ impl FteRun<'_, '_> {
     }
 
     /// `OP_GLOBALADDRESS` (FTEVM-13.1): the address of the global `slots` slots past `slot`.
-    pub(super) const fn global_address(&self, slot: GlobalSlot, slots: i32) -> i32 {
-        Self::slots_past(
-            self.memory.globals().cast_signed(),
-            slot.past(slots).number(),
-        )
+    pub(super) fn global_address(&self, slot: GlobalSlot, slots: i32) -> i32 {
+        let globals = self.memory.globals();
+        let address = self.machine.slot_address(globals, slot);
+        Self::slots_past(i32::try_from(address).unwrap_or(0), slots)
     }
 
-    /// Whether an element at global `slot` is one of the program's globals.
+    /// Whether an element at global `slot` is one of the globals of the program that runs.
     fn holds(&self, slot: GlobalSlot, element: Element) -> bool {
+        let (first, numglobals) = self.machine.own_globals();
         // `(globals_bytes>>2)-1u` for two slots and `-2u` for three.
-        let end = self
-            .machine
-            .globals()
-            .len()
-            .saturating_add(1)
-            .saturating_sub(element.slots());
-        usize::try_from(slot.number()).is_ok_and(|slot| slot < end)
+        let end = numglobals.saturating_add(1).saturating_sub(element.slots());
+        usize::try_from(slot.past(first.wrapping_neg()).number()).is_ok_and(|slot| slot < end)
     }
 
     /// Copies the element at global `from` to `to`: 64 bits read whole, a vector one component
@@ -117,15 +112,16 @@ impl FteRun<'_, '_> {
         element: Element,
         access: Access,
     ) -> Result<GlobalSlot, RunError> {
-        let slot = GlobalSlot::new(self.read(operand)?);
+        let named: i32 = self.read(operand)?;
+        let slot = self.machine.own_slot(GlobalSlot::new(named));
         if self.holds(slot, element) {
             Ok(slot)
         } else {
             Err(self.fault(FteFault::IndexedGlobal {
                 access,
                 function: self.function_name(),
-                slot: slot.number(),
-                numglobals: self.machine.globals().len(),
+                slot: named,
+                numglobals: self.machine.own_globals().1,
             }))
         }
     }
@@ -161,7 +157,7 @@ impl FteRun<'_, '_> {
         let last: i32 = self.read(st.a.past(-1))?;
         if index.cast_unsigned() > last.cast_unsigned() {
             return Err(self.fault(FteFault::ArrayIndex {
-                array: global_name(self.progs, st.a),
+                array: self.global_name(st.a),
                 index,
                 last: (element != Element::Vector).then_some(last),
             }));

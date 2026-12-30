@@ -32,6 +32,22 @@ pub(super) const fn of_game(game: Game) -> Settings {
 pub(super) const SETTINGS: Settings = &[
     ("_pext_infoblobs", "0"),
     ("_pext_vrinputs", "0"),
+    ("addon0", ""),
+    ("addon1", ""),
+    ("addon2", ""),
+    ("addon3", ""),
+    ("addon4", ""),
+    ("addon5", ""),
+    ("addon6", ""),
+    ("addon7", ""),
+    ("addon8", ""),
+    ("addon9", ""),
+    ("addon10", ""),
+    ("addon11", ""),
+    ("addon12", ""),
+    ("addon13", ""),
+    ("addon14", ""),
+    ("addon15", ""),
     ("cl_rollangle", "2.0"),
     ("cl_rollspeed", "200"),
     ("developer", "0"),
@@ -58,6 +74,7 @@ pub(super) const SETTINGS: Settings = &[
     ("loc_name_ssg", "ssg"),
     ("loc_name_suit", "suit"),
     ("loc_name_ya", "ya"),
+    ("lang", ""),
     ("maxpitch", ""),
     ("minpitch", ""),
     ("pm_airstep", ""),
@@ -135,8 +152,12 @@ pub(super) const SETTINGS: Settings = &[
     ("utf8_enable", "0"),
 ];
 
+/// The characters no setting's name may have.
+pub(crate) const REFUSED: &[u8] = b"\"^$ \t\r\n;";
+
 /// The other names of settings, `name2`, each with the setting it stands for.
-pub(crate) const OTHER_NAMES: [(&str, &str); 7] = [
+pub(crate) const OTHER_NAMES: [(&str, &str); 8] = [
+    ("prvm_language", "lang"),
     ("edgefriction", "pm_edgefriction"),
     (
         "sv_gameplayfix_multiplethinksperframe",

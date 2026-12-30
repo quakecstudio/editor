@@ -61,7 +61,8 @@ globals, the local stack, the world's fields, and the fields of each other entit
   is an offset in bytes (PROGS-17.4).
 
 - **FTEVM-2.8** The memory the program allocates (FTEVM-19) starts at address 0x40000000, and the entities end
-  before it. FTE puts an allocated block among the entities' blocks instead, wherever memory ends at the time.
+  before it. The programs that are added (FTEVM-24) start at 0x70000000, and the allocated memory ends before
+  them. FTE puts an allocated block among the entities' blocks instead, wherever memory ends at the time.
   Which address a block has is all that differs.
 
 ### Constants
@@ -346,11 +347,12 @@ FTE changes the statements once, when it loads the program.
   the program carries on:
   - `PR_ExecuteProgram: NULL function from exe`, for function 0 and one past the last. What follows
     `from` differs between FTE's own builds;
-  - `PR_ExecuteProgram: tried branching into invalid progs (%#x)`, for a value whose top 8 bits are not 0;
+  - `PR_ExecuteProgram: tried branching into invalid progs (%#x)`, for a value whose top 8 bits are the number
+    of no program;
   - `Bad builtin call number %i (from exe)`, for a builtin the engine does not have.
-- **FTEVM-15.2** A call runs the function whose number is in a. The top 8 bits name one of the engine's
-  programs, and there is only the server's, 0. Number 0 stops the program with
-  `NULL function from qc (inside %s).` Any other function there is none of stops it with
+- **FTEVM-15.2** A call runs the function whose number is in a. The top 8 bits are the number of the program
+  that the function is in, which is 0 for the first (FTEVM-24). Number 0 of any program stops the program that
+  runs with `NULL function from qc (inside %s).` Any other function there is none of stops it with
   `OP_CALL references invalid function in %s`.
 - **FTEVM-15.3** `OP_CALL2H` to `OP_CALL8H` first copy the three slots of c to the second parameter, and
   `OP_CALL1H` to `OP_CALL8H` then copy the three slots of b to the first.
@@ -520,6 +522,52 @@ order. FTE finds them by name, and gives each one a new number when it loads the
 - **FTEVM-23.5** The engine finds the globals `self`, `time`, `v_forward` and the others by their names, wherever the
   program has them. The ones that a trace writes, and `clientcommandframe`, `input_timelength`, `input_angles`,
   `input_movevalues` and `input_buttons`, exist for the engine even in a program that does not declare them.
+
+## FTEVM-24 Several programs in one machine
+
+**Source:** `qclib/pr_multi.c`, `PR_SwitchProgsParms`, `PR_LoadProgs`, `QC_AddSharedVar`; `qclib/pr_edict.c`,
+`PR_ReallyLoadProgs`, `ED_FindFunction`; `qclib/initlib.c`, `PR_FindFunc`, `PR_FindGlobal`, `QC_FindPrefixedGlobals`;
+`qclib/execloop.h`; `server/pr_cmds.c`, `PR_LoadGlabalStruct`.
+
+A program may add others while it runs. They have the same entities. FTEBI-52 says which builtins and files add
+them.
+
+- **FTEVM-24.1** The programs are numbered in the order they are added, from 0 for the first. The global `thisprogs`
+  of a program is its number. The machine runs at most 64 programs.
+- **FTEVM-24.2** Each program has its own strings, globals, statements and functions. An added program's strings and
+  then its globals are in memory after what is there already, each part rounded up as the first program's strings are
+  (FTEVM-2.1). So a pointer of one program reads and writes the other's. FTE puts them after the entities that there
+  are. Ours have addresses of their own (FTEVM-2.8), which is all that differs.
+- **FTEVM-24.3** When a program is added, its globals are changed to name what they are now:
+  - A string that is not null gets the address of the text.
+  - A function that is not 0 gets the program's number in its top 8 bits.
+  - A pointer to a global gets the global's address.
+
+  A string outside the program's strings stays as it is, and `PR_LoadProgs: invalid string value (%x >= %x) in '%s'`
+  is printed.
+- **FTEVM-24.4** A field of an added program is the field of the same name that the entities have (FTEVM-23.2 to
+  FTEVM-23.4). A name that no program has is a new field of every entity. That is possible only until the entities
+  are made.
+- **FTEVM-24.5** A program may declare a function `extern`, and the function then is another program's. The file names
+  such functions (PROGS-21.2). When the program is added, the global of each gets the function of that name in the first
+  program that has it. When none has it, the global is 0, and `Warning: Runtime-linked function %s could not be found
+  (loading %s)` is printed. In a file of the 32-bit layout it ends the game instead.
+- **FTEVM-24.6** Programs may have globals in common. These are the ones declared `shared`, and the server's `self`,
+  `other` and `time`. A shared global is known by its slot in the program that declares it, not by its name. When a
+  function of another program is called, and when it returns, the slot of the program that goes on takes the value that
+  it has in the one that stops. The parameters and the return value are in common always. A builtin reads and writes
+  the first program's globals, whichever program calls it.
+- **FTEVM-24.7** A program is not added in these cases, and the game goes on:
+  - There are 64 programs, or memory is full.
+  - No global of it holds a string (`You are trying to load a string-stripped progs as an addon.`).
+  - It names an `extern` function and has no global for it (`requires the external function`).
+
+  In these cases the game ends:
+  - It has a new field, and the entities have been made (`Allocated too many additional fields after ents were
+    inited.`).
+  - A global in a file of FTE's format names a field that nothing has (FTEVM-23.4).
+- **FTEVM-24.8** The engine's own globals are the first program's: `self`, `time`, `v_forward`, the ones that a trace writes, and
+  the rest. An added program reads those that it does not share with `externvalue`.
 
 ## The opcodes
 

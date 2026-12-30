@@ -18,9 +18,10 @@ use qs_bsp::Bsp;
 use qs_units::Vec3;
 
 use super::{
-    Access, ClientDevices, ClientFrame, ClientProgram, ClientStart, ClothesColor, Connection,
-    Event, Footing, Going, Hosting, HudFunction, Input, Length, Lent, Move, Pace, Packet, Pause,
-    Player, ProgramError, Scores, Screen, Seat, SentMoves, SentShape, SentSolid, ServerSound, Turn,
+    Access, Beside, ClientDevices, ClientFrame, ClientProgram, ClientStart, ClothesColor,
+    Connection, Event, Footing, Going, Hosting, HudFunction, Input, Length, Lent, Move, Pace,
+    Packet, Pause, Player, ProgramError, Scores, Screen, Seat, SentMoves, SentShape, SentSolid,
+    ServerSound, Turn,
 };
 use crate::fixtures::{MapSpec, bsp, plane};
 use crate::fteqw::keys::KeyNumber;
@@ -32,6 +33,7 @@ mod effects;
 mod entities;
 mod input;
 mod pictures;
+mod programs;
 mod scene;
 
 /// What every program of these tests starts with. A client's program may have its globals and
@@ -77,6 +79,7 @@ struct Spec<'a> {
     effects: &'a [&'a str],
     devices: ClientDevices,
     files: Vec<(&'static str, Vec<u8>)>,
+    beside: Beside,
 }
 
 fn named(names: &[&str]) -> Vec<String> {
@@ -115,6 +118,7 @@ impl Default for Spec<'_> {
             effects: &[],
             devices: ClientDevices::default(),
             files: Vec::new(),
+            beside: Beside::Nothing,
         }
     }
 }
@@ -174,6 +178,7 @@ impl Spec<'_> {
             }),
             system: Host::new(Rc::new(system)),
             access: self.access,
+            beside: self.beside,
             renderer: b"a test",
         };
         let mut lent = Lent {

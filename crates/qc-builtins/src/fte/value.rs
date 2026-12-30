@@ -7,11 +7,13 @@
 
 //! How FTE writes a value as text and reads it back, and an entity with it (FTEBI-16).
 
+use std::borrow::Cow;
+
 use qc_edict::EdictNumber;
-use qc_progs::{Def, Function, Progs};
+use qc_progs::{Def, Progs};
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, double_to_long, float_to_int, int_to_float};
-use qc_vm::{Machine, StringValue};
+use qc_vm::{InProgram, Machine, ProgramNumber, StringValue};
 use qs_bytes::atof::{atof, strtod};
 use qs_bytes::integer::{strtoll, strtoull};
 use qs_bytes::stdio::format_f;
@@ -208,7 +210,7 @@ impl Value {
         value
     }
 
-    fn of_int(value: i32) -> Self {
+    pub(super) fn of_int(value: i32) -> Self {
         Self::new(&[Slot::from_i32(value)])
     }
 
@@ -357,7 +359,7 @@ pub struct Values<'r, 'p> {
     pub engine: &'r mut EngineState,
 }
 
-impl<'r, 'p> Values<'r, 'p> {
+impl Values<'_, '_> {
     /// `PR_StringToNative`: the text of the string `value`, empty and with a warning for a value
     /// that names none (FTEVM-5.2).
     pub fn text_of(&mut self, value: i32) -> Vec<u8> {
@@ -385,13 +387,18 @@ impl<'r, 'p> Values<'r, 'p> {
     }
 
     /// The fields of the program that have a name, in its order (FTEBI-16.1).
-    pub fn fields(&self) -> impl Iterator<Item = (&'p [u8], Def)> + use<'r, 'p> {
-        let progs = self.progs;
-        progs
-            .field_defs()
-            .iter()
-            .filter_map(move |def| Some((progs.string(def.s_name)?, def)))
+    pub fn fields(&self) -> Vec<(Vec<u8>, Def)> {
+        let name = |def: &Def| self.machine.string(self.progs, def.s_name);
+        let fields = self.machine.field_defs(self.progs).into_iter();
+        fields
+            .filter_map(|def| Some((name(&def)?.into_owned(), def)))
             .filter(|(name, _)| !name.is_empty())
+            .collect()
+    }
+
+    /// The field that a program names `name`.
+    fn field_named(&self, name: &[u8]) -> Option<Def> {
+        self.machine.find_field(self.progs, name)
     }
 
     /// The value that field `def` of entity `number` has.
@@ -426,11 +433,8 @@ impl<'r, 'p> Values<'r, 'p> {
             FteType::String => return escaped(&self.text_of(int)),
             FteType::Function => return self.function_text(int),
             FteType::Field => {
-                let named = u32::try_from(int)
-                    .ok()
-                    .and_then(|ofs| self.progs.ed_field_at_ofs(ofs))
-                    .and_then(|def| self.progs.string(def.s_name));
-                return named.map_or_else(|| b"bad field 5".to_vec(), <[u8]>::to_vec);
+                let named = self.machine.field_name(self.progs, int);
+                return named.unwrap_or_else(|| b"bad field 5".to_vec());
             }
             FteType::Void => "void".to_owned(),
             FteType::Entity | FteType::Integer => int.to_string(),
@@ -460,8 +464,7 @@ impl<'r, 'p> Values<'r, 'p> {
             FteType::String => return self.text_of(int),
             FteType::Entity => {
                 let name = self
-                    .progs
-                    .ed_find_field(b"classname")
+                    .field_named(b"classname")
                     .zip(usize::try_from(int).ok().map(EdictNumber::new))
                     .filter(|(_, number)| self.machine.edicts().fields(*number).is_some())
                     .map(|(def, number)| self.field(number, def).int());
@@ -475,25 +478,25 @@ impl<'r, 'p> Values<'r, 'p> {
             FteType::Function => {
                 let program = int.cast_unsigned() >> PROGRAM_SHIFT;
                 let index = int & FUNCTION_MASK;
-                let function = usize::try_from(index)
-                    .ok()
-                    .and_then(|index| self.progs.functions().get(index));
-                match function {
-                    _ if program != 0 => format!("Bad function {program}:{index}"),
-                    None => format!("bad function 0:{index}\n"),
-                    Some(function) => {
-                        let name = self.progs.string(function.s_name).unwrap_or_default();
-                        return [b"0:", name, b"()"].concat();
+                let number = ProgramNumber::of_function(int);
+                // FTE holds the number of the function against the first program's, whichever
+                // program it is in.
+                let functions = self.progs.functions().len();
+                let is_past = usize::try_from(index).map_or(true, |index| index >= functions);
+                match self.machine.function_name(self.progs, int) {
+                    _ if !self.machine.has_program(number) => {
+                        format!("Bad function {program}:{index}")
                     }
+                    Some(name) if !is_past => {
+                        return [format!("{program}:").as_bytes(), &*name, b"()"].concat();
+                    }
+                    Some(_) | None => format!("bad function {program}:{index}\n"),
                 }
             }
             FteType::Field => {
-                let named = u32::try_from(int)
-                    .ok()
-                    .and_then(|ofs| self.progs.ed_field_at_ofs(ofs))
-                    .and_then(|def| self.progs.string(def.s_name))
-                    .unwrap_or(b"???");
-                return [b".", named, format!(" (#{int})").as_bytes()].concat();
+                let named = self.machine.field_name(self.progs, int);
+                let named = named.unwrap_or_else(|| b"???".to_vec());
+                return [b".", &*named, format!(" (#{int})").as_bytes()].concat();
             }
             FteType::Void => "void type".to_owned(),
             FteType::Float => general(f64::from(value.float())),
@@ -521,12 +524,17 @@ impl<'r, 'p> Values<'r, 'p> {
         Value::new(slots.get(..FteType::of(def).slots()).unwrap_or(slots))
     }
 
-    /// `ED_WriteGlobals`: a line for each global that is saved (FTEBI-16.8).
-    pub fn globals_text(&mut self) -> Vec<u8> {
-        let progs = self.progs;
+    /// The name that the machine has at `s_name`.
+    fn name(&self, s_name: i32) -> Vec<u8> {
+        let name = self.machine.string(self.progs, s_name);
+        name.map_or_default(Cow::into_owned)
+    }
+
+    /// `ED_WriteGlobals`: a line for each global of program `number` that is saved (FTEBI-16.8).
+    pub fn globals_text(&mut self, number: ProgramNumber) -> Vec<u8> {
         let mut out = Vec::new();
-        for def in progs.global_defs() {
-            let name = progs.string(def.s_name).unwrap_or_default();
+        for def in self.machine.global_defs(self.progs, number) {
+            let name = &*self.name(def.s_name);
             let etype = FteType::of(def);
             let is_kept = matches!(
                 etype,
@@ -550,11 +558,8 @@ impl<'r, 'p> Values<'r, 'p> {
             }
             let value = self.global(def);
             let text = self.text(etype, value);
-            // A function that has its first value.
-            let is_first = etype == FteType::Function
-                && text
-                    .strip_prefix(b"0:")
-                    .is_some_and(|function| function.is_empty() || function == name);
+            let is_first =
+                etype == FteType::Function && self.is_first_function(number, name, value.int());
             if !is_first {
                 out.extend([b"\"", name, b"\" \"", &text, b"\"\n"].concat());
             }
@@ -562,17 +567,38 @@ impl<'r, 'p> Values<'r, 'p> {
         out
     }
 
-    /// The parameters and locals of `function`, a line for each.
-    pub fn locals_text(&mut self, function: Function) -> Vec<u8> {
-        let progs = self.progs;
+    /// Whether `function` is what the global `name` of program `number` held at first: the function
+    /// of that name in the program, or in the first program when this one has none.
+    fn is_first_function(&self, number: ProgramNumber, name: &[u8], function: i32) -> bool {
+        let is_in = ProgramNumber::of_function(function);
+        let own = |number| {
+            let named = self.machine.function_name(self.progs, function);
+            is_in == number && named.is_none_or(|named| named.is_empty() || named == name)
+        };
+        let within = InProgram::Number(number);
+        own(number)
+            || own(ProgramNumber::FIRST)
+                && self
+                    .machine
+                    .function_index(self.progs, name, within)
+                    .is_none()
+    }
+
+    /// The parameters and locals of the function that the programs name `value`, a line for each.
+    pub fn locals_text(&mut self, value: i32) -> Vec<u8> {
         let mut out = Vec::new();
+        let Some(function) = self.machine.function(self.progs, value) else {
+            return out;
+        };
+        let defs = self
+            .machine
+            .global_defs(self.progs, ProgramNumber::of_function(value));
         let mut slot = function.parm_start;
         let end = slot.saturating_add(function.locals);
         while slot < end {
-            let def = u32::try_from(slot)
-                .ok()
-                .and_then(|ofs| progs.ed_global_at_ofs(ofs));
-            let Some(def) = def else {
+            let ofs = u32::try_from(slot).ok();
+            let def = defs.iter().find(|def| Some(def.ofs) == ofs);
+            let Some(def) = def.copied() else {
                 let value = self.machine.global(slot).unwrap_or(Slot::ZERO);
                 let (int, float) = (value.as_i32(), format_f(f64::from(value.as_f32())));
                 out.extend(format!("\t\tofs{slot} {int} // {float}\n").bytes());
@@ -581,7 +607,7 @@ impl<'r, 'p> Values<'r, 'p> {
             };
             let etype = FteType::of(def);
             let value = self.global(def);
-            let name = progs.string(def.s_name).unwrap_or_default();
+            let name = &*self.name(def.s_name);
             if etype == FteType::Entity {
                 let entity = format!("\" \"entity {}\"\n", value.int());
                 out.extend([b"\t\t\"", name, entity.as_bytes()].concat());
@@ -601,20 +627,17 @@ impl<'r, 'p> Values<'r, 'p> {
 
     /// A function as the number of its program and its name.
     fn function_text(&self, value: i32) -> Vec<u8> {
-        let program = value.cast_unsigned() >> PROGRAM_SHIFT;
-        if program != 0 {
+        if !self.machine.has_program(ProgramNumber::of_function(value)) {
             return format!("BAD FUNCTION INDEX: {value:#x}").into_bytes();
         }
-        let function = usize::try_from(value & FUNCTION_MASK)
-            .ok()
-            .and_then(|index| self.progs.functions().get(index));
-        match function {
-            Some(function) => {
-                let name = self.progs.string(function.s_name).unwrap_or_default();
-                [b"0:", name].concat()
-            }
-            None => b"0:CORRUPT FUNCTION POINTER".to_vec(),
-        }
+        let program = value.cast_unsigned() >> PROGRAM_SHIFT;
+        let name = if ProgramNumber::is_no_function(value) {
+            Vec::new()
+        } else {
+            let name = self.machine.function_name(self.progs, value);
+            name.unwrap_or_else(|| b"CORRUPT FUNCTION POINTER".to_vec())
+        };
+        [format!("{program}:").as_bytes(), &*name].concat()
     }
 
     /// `ED_FindFunction`: the value of the function that `name` names, with the number of its
@@ -622,19 +645,12 @@ impl<'r, 'p> Values<'r, 'p> {
     fn function_value(&self, name: &[u8]) -> Option<i32> {
         let mut parts = name.splitn(2, |byte| *byte == b':');
         let (first, second) = (parts.next()?, parts.next());
-        let name = match second {
-            Some(_) if atoi(first) != 0 => return None,
-            Some(name) => name,
-            None => first,
+        let (program, name) = match second {
+            Some(name) => (atoi(first), name),
+            None => (0, first),
         };
-        // The first function is no function.
-        let found = self
-            .progs
-            .functions()
-            .iter()
-            .skip(1)
-            .position(|function| self.progs.string(function.s_name) == Some(name))?;
-        i32::try_from(found.checked_add(1)?).ok()
+        let within = InProgram::Number(ProgramNumber::new(program)?);
+        self.machine.function_index(self.progs, name, within)
     }
 
     /// `text` read as a value of `etype` (FTEBI-16.3, FTEBI-16.4).
@@ -644,7 +660,7 @@ impl<'r, 'p> Values<'r, 'p> {
                 let string = self.engine.strings.set_temp(text.to_vec());
                 Read::right(Value::of_int(string))
             }
-            FteType::Field => match self.progs.ed_find_field(text) {
+            FteType::Field => match self.field_named(text) {
                 Some(def) => Read::right(Value::of_int(def.ofs.cast_signed())),
                 None => self.not_found("field", text),
             },
@@ -684,7 +700,7 @@ impl<'r, 'p> Values<'r, 'p> {
     pub fn entity_text(&mut self, number: EdictNumber) -> Vec<u8> {
         let mut out = b"{\n".to_vec();
         for (name, def) in self.fields() {
-            let is_component = name.len() > 2 && matches!(name, [.., b'_', b'x'..=b'z']);
+            let is_component = name.len() > 2 && matches!(&*name, [.., b'_', b'x'..=b'z']);
             let etype = FteType::of(def);
             let value = self.field(number, def);
             if is_component || value.is_zero(etype) {
@@ -700,7 +716,7 @@ impl<'r, 'p> Values<'r, 'p> {
                 name
             };
             let text = self.text(etype, value);
-            out.extend([b"\"", name, b"\" \"", &text, b"\"\n"].concat());
+            out.extend([b"\"", &*name, b"\" \"", &text, b"\"\n"].concat());
         }
         out.extend(b"}\n");
         out
@@ -708,11 +724,12 @@ impl<'r, 'p> Values<'r, 'p> {
 
     /// The name that the class of entity `number` gives field `def`: a field after it, of the same
     /// place, whose name starts with the `classname` and `:`.
-    fn name_in_class(&mut self, number: EdictNumber, def: Def) -> Option<&'p [u8]> {
-        let class = self.progs.ed_find_field(b"classname")?;
+    fn name_in_class(&mut self, number: EdictNumber, def: Def) -> Option<Vec<u8>> {
+        let class = self.field_named(b"classname")?;
         let class = self.field(number, class).int();
         let class = self.text_of(class);
         self.fields()
+            .into_iter()
             .skip_while(|(_, other)| *other != def)
             .skip(1)
             .filter(|(_, other)| other.ofs == def.ofs)
@@ -783,14 +800,14 @@ impl<'r, 'p> Values<'r, 'p> {
         }
         let mut field = None;
         if key == b"angle" {
-            field = self.progs.ed_find_field(b"angles");
+            field = self.field_named(b"angles");
             if field.is_some() {
                 text = format!("0 {} 0", format_f(atof(&text))).into_bytes();
             }
         }
-        let field = field.or_else(|| self.progs.ed_find_field(key)).or_else(|| {
+        let field = field.or_else(|| self.field_named(key)).or_else(|| {
             (key == b"light")
-                .then(|| self.progs.ed_find_field(b"light_lev"))
+                .then(|| self.field_named(b"light_lev"))
                 .flatten()
         });
         let Some(field) = field else {

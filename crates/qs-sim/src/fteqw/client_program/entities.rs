@@ -308,8 +308,8 @@ impl MapCall<'_, '_, '_> {
                 return Ok(());
             }
         }
-        let functions = world.vm.progs().functions().len();
-        if usize::try_from(function).map_or(true, |function| function >= functions) {
+        let machine = world.vm.machine_view();
+        if machine.function(world.vm.progs(), function).is_none() {
             return world.con_printf(b"PF_DeltaListen: Bad function index\n");
         }
         let listener = Listener { function, flags };

@@ -28,6 +28,8 @@ pub struct Cvars {
     /// QuakeWorld's info strings (QW-9.1), which `Cvar_Set` writes the serverinfo of; empty
     /// for Quake's server, which has none.
     info: QuakeWorldInfo,
+    /// How many times any setting has been set.
+    sets: u64,
 }
 
 /// One setting, `cvar_t`.
@@ -141,6 +143,7 @@ impl Default for Cvars {
             letters: Letters::Exact,
             info_names: Vec::new(),
             info: QuakeWorldInfo::default(),
+            sets: 0,
         }
     }
 }
@@ -264,6 +267,7 @@ impl Cvars {
         };
         value.clone_into(&mut entry.text);
         entry.sets = entry.sets.wrapping_add(1);
+        self.sets = self.sets.wrapping_add(1);
         if self.is_server_info(name) {
             let high = self.high_chars();
             // A refusal is only printed.
@@ -300,6 +304,22 @@ impl Cvars {
     #[must_use]
     pub fn sets(&self, name: &str) -> Option<u32> {
         self.setting(name).map(|setting| setting.sets)
+    }
+
+    /// How many times any setting has been set: while this is the same, every setting is.
+    #[must_use]
+    pub const fn all_sets(&self) -> u64 {
+        self.sets
+    }
+
+    /// The names that find the setting `name`: its own and FTEQW's other one, `name2`.
+    #[must_use]
+    pub fn names_of(&self, name: &str) -> Vec<String> {
+        let other = OTHER_NAMES
+            .iter()
+            .find(|(_, stands_for)| *stands_for == name);
+        let other = other.map(|(other, _)| (*other).to_owned());
+        core::iter::once(name.to_owned()).chain(other).collect()
     }
 
     /// QuakeWorld's info strings (QW-9.1).

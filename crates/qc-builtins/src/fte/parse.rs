@@ -92,7 +92,7 @@ impl Words {
         let word = match (text.peek(0), text.peek(1)) {
             (b'\\', b'"') => {
                 text.skip(2);
-                text.c_string()
+                c_string(&mut text, LONGEST_WORD)
             }
             (b'"', _) => {
                 text.skip(1);
@@ -134,8 +134,6 @@ trait QuotedText {
     fn plain_string(&mut self) -> Vec<u8>;
     fn dark_places_string(&mut self) -> Vec<u8>;
     fn single_quoted(&mut self) -> Vec<u8>;
-    fn c_string(&mut self) -> Vec<u8>;
-    fn hexadecimal(&mut self) -> u8;
 }
 
 impl QuotedText for Cursor<'_> {
@@ -199,57 +197,57 @@ impl QuotedText for Cursor<'_> {
         }
         word
     }
+}
 
-    /// `COM_ParseCString` after its first `"`: a text with C's escapes.
-    fn c_string(&mut self) -> Vec<u8> {
-        let mut word = Vec::new();
-        while word.len() < LONGEST_WORD.saturating_sub(2) {
-            let byte = match self.peek(0) {
-                0 => break,
-                b'\\' => {
-                    self.skip(1);
-                    match self.take() {
-                        b'\r' => {
-                            if self.peek(0) == b'\n' {
-                                self.skip(1);
-                            }
-                            continue;
+/// `COM_ParseCString` after its first `"`: a text with C's escapes, in `size` bytes.
+pub(super) fn c_string(text: &mut Cursor<'_>, size: usize) -> Vec<u8> {
+    let mut word = Vec::new();
+    while word.len() < size.saturating_sub(2) {
+        let byte = match text.peek(0) {
+            0 => break,
+            b'\\' => {
+                text.skip(1);
+                match text.take() {
+                    b'\r' => {
+                        if text.peek(0) == b'\n' {
+                            text.skip(1);
                         }
-                        b'\n' => continue,
-                        b'n' => b'\n',
-                        b't' => b'\t',
-                        b'r' => b'\r',
-                        b'x' => self.hexadecimal(),
-                        byte @ (b'$' | b'\\' | b'\'' | b'"') => byte,
-                        _ => b'?',
+                        continue;
                     }
+                    b'\n' => continue,
+                    b'n' => b'\n',
+                    b't' => b'\t',
+                    b'r' => b'\r',
+                    b'x' => hexadecimal(text),
+                    byte @ (b'$' | b'\\' | b'\'' | b'"') => byte,
+                    _ => b'?',
                 }
-                b'"' => {
-                    self.skip(1);
-                    break;
-                }
-                _ => self.take(),
-            };
-            if byte == 0 {
+            }
+            b'"' => {
+                text.skip(1);
                 break;
             }
-            word.push(byte);
+            _ => text.take(),
+        };
+        if byte == 0 {
+            break;
         }
-        word
+        word.push(byte);
     }
+    word
+}
 
-    /// The number that up to two hexadecimal digits make.
-    fn hexadecimal(&mut self) -> u8 {
-        let mut value = 0_u32;
-        for _ in 0..2 {
-            let Some(digit) = char::from(self.peek(0)).to_digit(HEXADECIMAL) else {
-                break;
-            };
-            self.skip(1);
-            value = value.wrapping_shl(DIGIT_BITS) | digit;
-        }
-        value.to_le_bytes()[0]
+/// The number that up to two hexadecimal digits make.
+fn hexadecimal(text: &mut Cursor<'_>) -> u8 {
+    let mut value = 0_u32;
+    for _ in 0..2 {
+        let Some(digit) = char::from(text.peek(0)).to_digit(HEXADECIMAL) else {
+            break;
+        };
+        text.skip(1);
+        value = value.wrapping_shl(DIGIT_BITS) | digit;
     }
+    value.to_le_bytes()[0]
 }
 
 /// `COM_QuotedString`: `text` as one word, in `size` bytes with its ending 0.

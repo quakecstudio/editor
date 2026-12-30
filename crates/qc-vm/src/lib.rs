@@ -45,8 +45,8 @@ mod tests;
 pub use error::{Divergence, ErrorKind, FieldFault, RunError, StackEntry};
 pub use exec::{Builtins, Context, NoObserver, Observer, ServerState};
 pub use fte::{
-    Access, FteFault, HeapError, PointerFault, StringValue, Thread, WatchChange, WatchType,
-    WatchedBy,
+    Access, AddError, Added, FTE_MAX_PROGS, FieldRoom, FteFault, HeapError, InProgram, NewProgram,
+    PointerFault, ProgramNumber, StringValue, Thread, WatchChange, WatchType, WatchedBy,
 };
 pub use hexen2::H2_RAND_MAX;
 pub use machine::{GlobalAccessError, Machine, MachineError};

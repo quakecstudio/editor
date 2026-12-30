@@ -232,6 +232,33 @@ impl EdictLayout {
         layout.with_opcodes(progs, OpcodeSet::Fteqw)
     }
 
+    /// This layout with `entityfields` field slots in every edict (FTEVM-24.4).
+    pub(crate) fn with_fields(&self, entityfields: usize) -> Result<Self, LayoutError> {
+        let grown = Self::new(entityfields, self.definitions_end(), self.definitions)?;
+        let fte = match &self.fte {
+            Some(memory) => Some(
+                memory
+                    .with_fields(entityfields)
+                    .ok_or(LayoutError::MemoryTooLarge)?,
+            ),
+            None => None,
+        };
+        Ok(Self {
+            entity_step: match fte {
+                Some(_) => self.entity_step,
+                None => grown.entity_step,
+            },
+            fte,
+            named_globals: self.named_globals.clone(),
+            ..grown
+        })
+    }
+
+    /// The least globals a program for the layout's definitions has.
+    fn definitions_end(&self) -> usize {
+        SystemDefs::of(self.definitions).globals_end()
+    }
+
     /// This layout in the virtual machine that `opcodes` names.
     fn with_opcodes(self, progs: &Progs<'_>, opcodes: OpcodeSet) -> Result<Self, LayoutError> {
         match opcodes {
@@ -361,6 +388,7 @@ impl EdictLayout {
                 | FtePlace::Global(_)
                 | FtePlace::Local(_)
                 | FtePlace::Heap(_)
+                | FtePlace::Added(_)
                 | FtePlace::Between => None,
             };
         }

@@ -73,6 +73,9 @@ const WAYPOINTS: &[u8] = b"7
 20 500 200 0 0
 ";
 
+/// The folder of the programs that the vectors' programs add.
+const ADDED: &str = "added";
+
 /// The line before what `test` prints, and the one after it.
 const BEGIN: &str = "@begin";
 const END: &str = "@end";
@@ -84,9 +87,8 @@ const MOST_CLIENTS: i32 = 8;
 /// 0.1 as a setting of the console has it, which the vectors that watch things move set FTE's frames to.
 const FRAME: f64 = 0.100_000_001_490_116_12;
 
-/// The entry points of every vector's program, which runs `test` once the map has loaded and then
-/// stops FTE's server.
-const ENTRY_POINTS: &str = "
+/// The functions that the system definitions declare, for a program that has no use for them.
+const UNUSED: &str = "
 void() main = {};
 void() PlayerPreThink = {};
 void() PlayerPostThink = {};
@@ -96,6 +98,11 @@ void() ClientDisconnect = {};
 void() SetNewParms = {};
 void() SetChangeParms = {};
 void() PutClientInServer = {};
+";
+
+/// What every vector's program ends with: it runs `test` once the map has loaded and then stops
+/// FTE's server.
+const ENTRY_POINTS: &str = "
 void() info_player_start = {};
 void(entity e, string m) entry_setmodel = #3;
 void() func_wall = { self.solid = 4; self.movetype = 7; entry_setmodel(self, self.model); };
@@ -122,6 +129,28 @@ pub struct Vector {
     pub progs: Vec<u8>,
     /// The entities that the map has in place of its own.
     pub entities: Option<Vec<u8>>,
+    /// The programs that it may add, by the names of their files.
+    pub added: Rc<[(String, Vec<u8>)]>,
+}
+
+/// A source file and the program it compiles to.
+type Compiled = (PathBuf, Vec<u8>);
+
+/// The programs in the folder `dir`, each compiled with `builtins` and `last` after its source.
+fn programs(dir: &Path, builtins: &str, last: &str) -> Result<Vec<Compiled>, Box<dyn Error>> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "qc"))
+        .collect();
+    files.sort();
+    let compiled = files.into_iter().map(|path| {
+        let source = std::fs::read_to_string(&path)?;
+        let progs = compile(builtins, &source, last)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok((path, progs))
+    });
+    compiled.collect()
 }
 
 impl Vector {
@@ -133,25 +162,23 @@ impl Vector {
     pub fn all(root: &Path) -> Result<Vec<Self>, Box<dyn Error>> {
         let dir = root.join(VECTORS);
         let builtins = std::fs::read_to_string(dir.join("builtins.qh"))?;
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)?
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "qc"))
+        let name_of = |path: &Path| {
+            let name = path.file_stem().unwrap_or_default();
+            name.to_string_lossy().into_owned()
+        };
+        let added = programs(&dir.join(ADDED), &builtins, "void() StartFrame = {};\n")?;
+        let added = added.into_iter();
+        let added: Rc<[(String, Vec<u8>)]> = added
+            .map(|(path, progs)| (format!("{}.dat", name_of(&path)), progs))
             .collect();
-        files.sort();
-        files
-            .iter()
-            .map(|path| {
-                let name = path.file_stem().unwrap_or_default().to_string_lossy();
-                let source = std::fs::read_to_string(path)?;
-                Ok(Self {
-                    progs: compile(&builtins, &source)
-                        .map_err(|error| format!("{}: {error}", path.display()))?,
-                    name: name.into_owned(),
-                    entities: std::fs::read(path.with_extension("ent")).ok(),
-                })
-            })
-            .collect()
+        let vectors = programs(&dir, &builtins, ENTRY_POINTS)?.into_iter();
+        let vectors = vectors.map(|(path, progs)| Self {
+            progs,
+            name: name_of(&path),
+            entities: std::fs::read(path.with_extension("ent")).ok(),
+            added: Rc::clone(&added),
+        });
+        Ok(vectors.collect())
     }
 
     /// What FTE's server printed for it, as recorded.
@@ -161,14 +188,14 @@ impl Vector {
     }
 }
 
-/// The `progs.dat` of a vector's `source` after the system definitions and `builtins`.
-fn compile(builtins: &str, source: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+/// The `progs.dat` of a vector's `source` after the system definitions and `builtins`, and `last` after it.
+fn compile(builtins: &str, source: &str, last: &str) -> Result<Vec<u8>, Box<dyn Error>> {
     let system = format!("#pragma target fte\n{}", SystemDefs::QUAKE.defs_source());
     let files = [
         ("defs.qc", system),
         ("builtins.qh", builtins.to_owned()),
         ("test.qc", source.to_owned()),
-        ("entry.qc", ENTRY_POINTS.to_owned()),
+        ("entry.qc", format!("{UNUSED}{last}")),
     ];
     let names = files.each_ref().map(|(name, _)| *name);
     let mut db = Db::new();
@@ -277,6 +304,7 @@ pub fn ours(vector: &Vector, bsp: &[u8], root: &Path) -> Result<Vec<String>, Box
         .map_err(|error| format!("{error:?}"))?;
     let mut files = GAME_FILES.to_vec();
     files.extend(vector.entities.as_deref().map(|text| (ENTITIES, text)));
+    files.extend(vector.added.iter().map(|(name, progs)| (&**name, &**progs)));
     let options = LoadOptions {
         profile: EngineProfile::Fteqw,
         opcodes: OpcodeSet::Fteqw,
@@ -382,7 +410,8 @@ impl Oracle {
             }
         }
         let entities = vector.entities.as_deref().map(|text| (ENTITIES, text));
-        for (name, bytes) in GAME_FILES.into_iter().chain(entities) {
+        let added = vector.added.iter().map(|(name, progs)| (&**name, &**progs));
+        for (name, bytes) in GAME_FILES.into_iter().chain(entities).chain(added) {
             let path = folder.join(name);
             std::fs::create_dir_all(path.parent().unwrap_or(&folder))?;
             std::fs::write(path, bytes)?;

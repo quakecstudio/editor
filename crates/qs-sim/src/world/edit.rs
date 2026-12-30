@@ -122,8 +122,9 @@ impl World {
         if !self.in_use(n) {
             return Err(EditError::NoSuchEdict(n));
         }
-        let def = progs
-            .ed_find_field(name.as_bytes())
+        let def = self
+            .machine
+            .find_field(progs, name.as_bytes())
             .ok_or_else(|| EditError::NoSuchField(name.to_owned()))?;
         let DefType::Known(etype) = def.def_type() else {
             return Err(EditError::BadValue(format!(
@@ -165,22 +166,17 @@ impl World {
                 vec![Slot::from_i32(entity.bits())]
             }
             QcValue::Field(name) => {
-                let def = progs
-                    .ed_find_field(name.as_bytes())
+                let def = self
+                    .machine
+                    .find_field(progs, name.as_bytes())
                     .ok_or_else(|| bad("field"))?;
                 vec![Slot::from_i32(
                     i32::try_from(def.ofs).map_err(|_| bad("field"))?,
                 )]
             }
             QcValue::Function(name) => {
-                let target = progs
-                    .ed_find_function(name.as_bytes())
-                    .ok_or_else(|| bad("function"))?;
-                let index = progs
-                    .functions()
-                    .iter()
-                    .position(|f| f == target)
-                    .and_then(|i| i32::try_from(i).ok())
+                let index = self
+                    .function_index(progs, name.as_bytes())
                     .ok_or_else(|| bad("function"))?;
                 vec![Slot::from_i32(index)]
             }

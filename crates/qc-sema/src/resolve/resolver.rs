@@ -112,8 +112,6 @@ pub(in crate::resolve) struct Defs {
     pub(in crate::resolve) unused: HashSet<DefId>,
     /// The functions defined with a body, which a later builtin does not replace (FTEF-17.9).
     pub(in crate::resolve) bodies: HashSet<DefId>,
-    /// The functions an `extern` at file level made, `def->isextern` (FTEF-22.5).
-    pub(in crate::resolve) externs: HashSet<DefId>,
     /// Each nested function's enclosing scope, whose `static` locals it sees (FTEF-18.40).
     pub(in crate::resolve) enclosing: HashMap<DefId, Enclosing>,
 }

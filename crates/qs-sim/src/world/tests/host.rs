@@ -236,7 +236,7 @@ fn a_program_writes_what_it_holds_to_files() {
     }
     let core = String::from_utf8(files.read(b"core.txt").unwrap()).unwrap();
     for part in [
-        "general {\n\"maxprogs\" \"1\"\n",
+        "general {\n\"maxprogs\" \"64\"\n",
         "stacktrace {\n//0 progs.dat\n\t\"0:call\" //",
         "\t\t\"e\" \"entity 50\"\n",
         "\t\t\"f\"\t\"2.5\"\n",

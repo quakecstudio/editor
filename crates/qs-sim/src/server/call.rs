@@ -124,6 +124,8 @@ impl Vm<'_, '_, '_> {
                     tracer: tracer.as_mut(),
                     progs,
                 };
+                let engine = server.builtins.engine_mut();
+                engine.follow_settings(machine, progs);
                 let start = std::time::Instant::now();
                 let outcome = run(machine, progs, server, &mut watch);
                 server.qc_time = server.qc_time.saturating_add(start.elapsed());
@@ -365,7 +367,8 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
     /// Field `name` of the progs, not of the system set, when the progs has one:
     /// `GetEdictFieldValue` (PHYS-6.4).
     pub(crate) fn progs_field(&self, n: usize, name: &str) -> Option<Slot> {
-        let def = self.vm.progs().ed_find_field(name.as_bytes())?;
+        let machine = self.vm.machine_view();
+        let def = machine.find_field(self.vm.progs(), name.as_bytes())?;
         let slot = usize::try_from(def.ofs).ok()?;
         self.vm
             .machine_view()

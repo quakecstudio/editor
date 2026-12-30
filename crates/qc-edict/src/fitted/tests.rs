@@ -8,8 +8,9 @@
 use qc_progs::{Def, Format, Progs, ProgsFile, write};
 use qc_types::{DefType, Slot};
 
-use super::{ENTITY, FIELD, FLOAT, FitError, FittedProgram, STRING, VECTOR, added_name, number};
+use super::{ENTITY, FitError, FittedProgram, added_name};
 use crate::EdictLayout;
+use crate::fields::{FIELD, FLOAT, STRING, VECTOR, number};
 use crate::system::{SysField, SysGlobal};
 
 /// The first global that is not a parameter or a return value.

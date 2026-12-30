@@ -13,24 +13,23 @@ use qc_types::{PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, Slot};
 use super::fault::FteFault;
 use super::operand::GlobalSlot;
 use super::program::FteStatement;
+use super::programs::ProgramNumber;
 use super::switch::Switch;
 use super::{FteRun, FteState};
 use crate::error::{Divergence, ErrorKind, RunError};
-use crate::exec::{Context, function_at};
+use crate::exec::Context;
 use crate::machine::{Frame, Machine};
 use crate::ops::Control;
 
 /// `MAX_STACK_DEPTH`, "insanely high value requried for xonotic." (FTEVM-15.5).
 pub(super) const FTE_MAX_STACK_DEPTH: usize = 1024;
 
-/// The bits of a function value that say which of the engine's programs it is in (FTEVM-15.2).
-const PROGS_INDEX: u32 = 0xFF00_0000;
-
 impl FteRun<'_, '_> {
     /// `PR_ExecuteProgram` up to its loop (FTEVM-15.1): enters function `function`. Gives whether
     /// there are statements to run: a builtin has run already, and no function is only a message.
     pub(super) fn start(&mut self, function: i32) -> Result<bool, RunError> {
-        if function.cast_unsigned() & PROGS_INDEX != 0 {
+        let program = ProgramNumber::of_function(function);
+        if !self.machine.has_program(program) {
             self.builtins.warn(&format!(
                 "PR_ExecuteProgram: tried branching into invalid progs ({function:#x})\n"
             ));
@@ -43,7 +42,7 @@ impl FteRun<'_, '_> {
         };
         if let Some(number) = callee.builtin_number() {
             match self.builtin_in_table(number) {
-                Some(number) => self.call_builtin(number)?,
+                Some(number) => self.call_builtin(number, ProgramNumber::FIRST)?,
                 None => self
                     .builtins
                     .warn(&format!("Bad builtin call number {number} (from exe)\n")),
@@ -51,6 +50,8 @@ impl FteRun<'_, '_> {
             return Ok(false);
         }
         self.machine.trace_flag = false;
+        // The engine runs its functions from the first program.
+        self.machine.switch_programs(ProgramNumber::FIRST, program);
         self.enter_function(function, &callee)
             .map_err(|mut error| {
                 // TRACE-4.7: an error before the first statement is the run's function's.
@@ -63,7 +64,7 @@ impl FteRun<'_, '_> {
 
     /// Function `function`, with the number its name was given for a builtin (FTEVM-15.8).
     fn callee(&self, function: i32) -> Option<Function> {
-        let mut callee = function_at(self.progs, function)?;
+        let mut callee = self.machine.function(self.progs, function)?;
         if callee.first_statement == 0
             && let Some(number) = self
                 .machine
@@ -84,15 +85,19 @@ impl FteRun<'_, '_> {
             .filter(|number| limit.is_none_or(|limit| *number < limit))
     }
 
-    /// Calls builtin `number`.
-    fn call_builtin(&mut self, number: u32) -> Result<(), RunError> {
+    /// Calls builtin `number` for the program `caller`. It reads and writes the first program's
+    /// globals (FTEVM-24.6).
+    fn call_builtin(&mut self, number: u32, caller: ProgramNumber) -> Result<(), RunError> {
+        self.machine.switch_programs(caller, ProgramNumber::FIRST);
         let mut context = Context {
             machine: self.machine,
             progs: self.progs,
             server: self.server,
             observer: self.observer,
         };
-        self.builtins.call(number, &mut context)
+        self.builtins.call(number, &mut context)?;
+        self.machine.switch_programs(ProgramNumber::FIRST, caller);
+        Ok(())
     }
 
     /// `RUNAWAYCHECK` (FTEVM-15.7): one fewer jump, call or return is left.
@@ -118,14 +123,9 @@ impl FteRun<'_, '_> {
         self.machine.argc = arguments;
         let function: i32 = self.read(st.a)?;
 
-        let callee = if function.cast_unsigned() & PROGS_INDEX == 0 {
-            self.callee(function)
-        } else {
-            None
-        };
-        let Some(callee) = callee else {
+        let Some(callee) = self.callee(function) else {
             let name = self.function_name();
-            return Err(self.fault(if function.cast_unsigned() & !PROGS_INDEX == 0 {
+            return Err(self.fault(if ProgramNumber::is_no_function(function) {
                 FteFault::NullFunction { function: name }
             } else {
                 FteFault::InvalidFunction { function: name }
@@ -134,6 +134,9 @@ impl FteRun<'_, '_> {
         // FTEVM-14.4: `PR_ExecuteCode` starts again after a call, with no switch.
         self.switch = Switch::default();
         if callee.first_statement > 0 {
+            let caller = ProgramNumber::of_function(self.machine.xfunction);
+            self.machine
+                .switch_programs(caller, ProgramNumber::of_function(function));
             self.enter_function(function, &callee)?;
             return Ok(Control::Next { builtin: None });
         }
@@ -141,7 +144,8 @@ impl FteRun<'_, '_> {
         let Some(number) = self.builtin_in_table(number) else {
             return Err(self.fault(FteFault::BadBuiltin { number }));
         };
-        self.call_builtin(number)?;
+        let caller = ProgramNumber::of_function(self.machine.xfunction);
+        self.call_builtin(number, caller)?;
         Ok(Control::Next {
             builtin: Some(number),
         })
@@ -220,7 +224,7 @@ impl Machine {
     /// `PR_LeaveFunction` (FTEVM-15.6): puts back the globals the current function used, frees what
     /// it pushed, and makes its caller the current function.
     pub(super) fn leave_fte_function(&mut self, progs: &Progs<'_>) {
-        let current = function_at(progs, self.xfunction).unwrap_or_default();
+        let current = self.function(progs, self.xfunction).unwrap_or_default();
         let locals = usize::try_from(current.locals).unwrap_or(0);
         let start = self.localstack_used.saturating_sub(locals);
         for (slot, to) in (start..).take(locals).zip(current.parm_start..) {
@@ -237,8 +241,10 @@ impl Machine {
             .and_then(|pushed| start.checked_add_signed(pushed.wrapping_neg()))
             .unwrap_or(0);
         if let Some(frame) = self.stack.pop() {
+            let returned = ProgramNumber::of_function(self.xfunction);
             self.xstatement = frame.statement;
             self.xfunction = frame.function;
+            self.switch_programs(returned, ProgramNumber::of_function(frame.function));
         }
     }
 }

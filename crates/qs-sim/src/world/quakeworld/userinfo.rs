@@ -16,6 +16,7 @@ use qc_builtins::info::{
 };
 use qc_progs::{Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::Slot;
+use qc_vm::InProgram;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
 use crate::World;
@@ -825,12 +826,12 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// The function named `name`, `ED_FindFunction`'s index, as `PR_LoadProgs` finds
-    /// `SpectatorConnect`, `SpectatorThink` and `SpectatorDisconnect`; 0 for none.
+    /// `SpectatorConnect`, `SpectatorThink` and `SpectatorDisconnect`; 0 for none. Under FTEQW it
+    /// may be in any program.
     pub(crate) fn function_named(&self, name: &[u8]) -> i32 {
-        self.vm
-            .progs()
-            .find_function_index(name)
-            .and_then(|index| i32::try_from(index).ok())
+        let (machine, progs) = (self.vm.machine_view(), self.vm.progs());
+        machine
+            .function_index(progs, name, InProgram::First)
             .unwrap_or(0)
     }
 }

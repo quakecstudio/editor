@@ -32,6 +32,7 @@ mod placing;
 mod player;
 mod pmove;
 mod precaching;
+mod programs;
 mod pusher;
 mod routes;
 mod sending;
@@ -136,6 +137,9 @@ impl Server {
             None => fte::fixme(number, self, context),
         };
         let kept = ServerCall::in_builtin(context, self).take_map_keys();
+        let (machine, progs) = context.program();
+        let engine = self.builtins.engine_mut();
+        engine.follow_settings(machine, progs);
         self.print_ftes();
         done.and(kept)
     }
@@ -240,6 +244,9 @@ impl Server {
             return done;
         }
         if let Some(done) = call.serve(function) {
+            return done;
+        }
+        if let Some(done) = call.add_programs(function) {
             return done;
         }
         if let Some(done) = call.command(function) {

@@ -1076,10 +1076,9 @@ impl ServerCall<'_, '_, '_> {
     /// Writes field `name` of the progs, not of the system set, when the progs has one:
     /// `GetEdictFieldValue`'s `if (val) val->_float = ...` (QW-8.2).
     fn set_progs_field(&mut self, n: usize, name: &str, value: Slot) {
-        let Some(slot) = self
-            .vm
-            .progs()
-            .ed_find_field(name.as_bytes())
+        let machine = self.vm.machine_view();
+        let Some(slot) = machine
+            .find_field(self.vm.progs(), name.as_bytes())
             .and_then(|def| usize::try_from(def.ofs).ok())
         else {
             return;

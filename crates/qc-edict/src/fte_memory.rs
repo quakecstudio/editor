@@ -40,6 +40,9 @@ pub const FTE_LOCALSTACK_SIZE: u32 = 1_048_576;
 /// Where the memory a program allocates starts, above the entities (FTEVM-2.8).
 pub const FTE_HEAP: u32 = 0x4000_0000;
 
+/// Where the programs start that the first one adds, above the memory it allocates (FTEVM-24.2).
+pub const FTE_ADDED: u32 = 0x7000_0000;
+
 /// What the 4 bytes around an address hold (FTEVM-2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FtePlace {
@@ -53,6 +56,8 @@ pub enum FtePlace {
     Field(EdictNumber, usize),
     /// Bytes of the memory the program allocated, from this offset in it.
     Heap(usize),
+    /// Bytes of the programs that were added, from this offset in them.
+    Added(usize),
     /// Bytes FTE's allocator keeps between the entities, which no value lives in.
     Between,
 }
@@ -79,7 +84,6 @@ impl FteMemory {
     /// `entityfields` field slots; `None` when the world does not fit below the last address.
     pub(crate) fn new(numstrings: usize, numglobals: usize, entityfields: usize) -> Option<Self> {
         let slots = |count: usize| u32::try_from(count).ok()?.checked_mul(SLOT_BYTES);
-        let field_bytes = slots(entityfields)?;
         let strings = u32::try_from(numstrings).ok()?;
         let globals = strings
             .checked_add(EXTEND_PAD)?
@@ -90,18 +94,33 @@ impl FteMemory {
         let world = localstack
             .checked_add(FTE_LOCALSTACK_SIZE.checked_mul(SLOT_BYTES)?)?
             .checked_add(EXTEND_PAD)?;
-        let entities = world.checked_add(field_bytes)?.checked_add(EXTEND_PAD)?;
+        Self {
+            globals,
+            localstack,
+            world,
+            entities: 0,
+            entity_stride: 0,
+            field_bytes: 0,
+        }
+        .with_fields(entityfields)
+    }
+
+    /// The same memory with `entityfields` field slots in every entity.
+    pub(crate) fn with_fields(self, entityfields: usize) -> Option<Self> {
+        let field_bytes = u32::try_from(entityfields).ok()?.checked_mul(SLOT_BYTES)?;
+        let entities = self
+            .world
+            .checked_add(field_bytes)?
+            .checked_add(EXTEND_PAD)?;
         let entity_stride = field_bytes
             .checked_add(BLOCK_HEADER)?
             .checked_next_multiple_of(BLOCK_ALIGN)?
             .checked_add(EXTEND_PAD)?;
         (entities < FTE_HEAP).then_some(Self {
-            globals,
-            localstack,
-            world,
             entities,
             entity_stride,
             field_bytes,
+            ..self
         })
     }
 
@@ -155,7 +174,9 @@ impl FteMemory {
             let within = address.checked_sub(from)?.checked_div(SLOT_BYTES)?;
             usize::try_from(within).ok()
         };
-        let place = if address >= FTE_HEAP {
+        let place = if address >= FTE_ADDED {
+            slot(FTE_ADDED).map(|word| FtePlace::Added(word.saturating_mul(size_of::<u32>())))
+        } else if address >= FTE_HEAP {
             slot(FTE_HEAP).map(|word| FtePlace::Heap(word.saturating_mul(size_of::<u32>())))
         } else if address < self.globals {
             slot(0).map(|word| FtePlace::Strings(word.saturating_mul(size_of::<u32>())))
@@ -266,6 +287,7 @@ mod tests {
     // spec FTEVM-2.5: the memory in use ends after the last entity's block
     // spec FTEVM-2.6: no address is 0x80000000 or more
     // spec FTEVM-2.8: the entities end where allocated memory starts
+    // spec FTEVM-24.2: allocated memory ends where the added programs start
     #[test]
     fn memory_grows_with_the_entities() {
         let memory = memory(1);
@@ -274,6 +296,8 @@ mod tests {
         assert_eq!(memory.used(3), entities + 2 * 452);
         assert_eq!(memory.used(usize::MAX), 0x4000_0000);
         assert_eq!(memory.place(0x4000_0005), FtePlace::Heap(4));
+        assert_eq!(memory.place(0x6FFF_FFFF), FtePlace::Heap(0x2FFF_FFFC));
+        assert_eq!(memory.place(0x7000_0007), FtePlace::Added(4));
         assert_eq!(memory.fields(EdictNumber::new(usize::MAX)), None);
         assert_eq!(memory.fields(EdictNumber::new(5_000_000)), None);
         assert!(FteMemory::new(usize::MAX, 100, 105).is_none());

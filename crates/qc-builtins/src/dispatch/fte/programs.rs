@@ -13,8 +13,8 @@
 
 use qc_edict::system::SysGlobal;
 use qc_progs::Def;
-use qc_types::{Etype, PROGS_VECTOR_SLOTS, Slot};
-use qc_vm::{RunError, WatchChange, WatchType, WatchedBy};
+use qc_types::{PROGS_VECTOR_SLOTS, Slot};
+use qc_vm::{FTE_MAX_PROGS, InProgram, ProgramNumber, RunError, WatchChange, WatchType, WatchedBy};
 
 use super::{Call, Outcome};
 use crate::dispatch::engine_vars::read_system_global;
@@ -25,10 +25,12 @@ use crate::fte::value::{FteType, Value, Values};
 use crate::fte::{FteError, Function};
 use crate::userinfo::atoi;
 
-/// `MAX_PROGS`: the most programs one virtual machine runs.
-const MAX_PROGS: u32 = 64;
+/// `PR_CURRENT`: the program that runs, which is the first one in a builtin (FTEVM-24.6).
+const CURRENT_PROGRAM: i32 = -1;
 /// `PR_ANY`: the first of the programs that has the name.
 const ANY_PROGRAM: i32 = -2;
+/// `PR_ANYBACK`: the last of them.
+const ANY_BACK: i32 = -3;
 /// The parameters of `externcall` and `externrefcall` that are not the function's.
 const EXTERN_PARMS: u16 = 2;
 
@@ -101,34 +103,24 @@ impl Call<'_, '_, '_> {
     /// (FTEBI-19.1). The global of that name may hold another function by now.
     pub(super) fn function_of(&mut self, program: i32, name: &[u8]) -> Option<i32> {
         let mut parts = name.splitn(2, |byte| *byte == b':');
-        let (program, name) = match (parts.next(), parts.next()) {
-            (Some(program), Some(name)) => (atoi(program), name),
-            _ => (program.max(0), name),
+        let (program, name) = match (parts.next(), parts.next(), program) {
+            (Some(number), Some(name), _) => (Err(atoi(number)), name),
+            (_, _, ANY_PROGRAM) => (Ok(InProgram::First), name),
+            (_, _, ANY_BACK) => (Ok(InProgram::Last), name),
+            // The first program is the current one in a builtin (FTEVM-24.6).
+            (_, _, number) => (Err(number.max(0)), name),
         };
-        if program.cast_unsigned() > MAX_PROGS {
-            self.warn(&format!("Progsnum {program} out of bounds\n"));
-        }
-        if program != 0 {
-            return None;
-        }
-        let progs = self.context.progs();
-        let mut functions = progs.functions().iter();
-        // The first function is no function.
-        let index = functions
-            .position(|function| progs.string(function.s_name) == Some(name))
-            .filter(|index| *index > 0)?;
-        let global = progs.global_defs().iter().find(|def| {
-            def.def_type().etype() == Some(Etype::Function)
-                && progs.string(def.s_name) == Some(name)
-        });
-        match global {
-            Some(global) => {
-                let slot = i32::try_from(global.ofs).ok()?;
-                let value = self.context.machine_view().global(slot).ok()?;
-                Some(value.as_i32()).filter(|function| *function != 0)
+        let within = program.or_else(|number| {
+            if usize::try_from(number).map_or(true, |number| number > FTE_MAX_PROGS) {
+                self.warn(&format!("Progsnum {number} out of bounds\n"));
             }
-            None => i32::try_from(index).ok(),
-        }
+            ProgramNumber::new(number).map(InProgram::Number).ok_or(())
+        });
+        let within = within.ok()?;
+        let progs = self.context.progs();
+        self.context
+            .machine_view()
+            .find_function(progs, name, within)
     }
 
     /// The function `name` of any program.
@@ -138,10 +130,13 @@ impl Call<'_, '_, '_> {
 
     /// `PR_FindGlobal`: the global `name` of program `program` (FTEBI-19.2).
     fn global_of(&mut self, program: i32, name: &[u8]) -> Option<Def> {
-        (ANY_PROGRAM..=0)
-            .contains(&program)
-            .then(|| self.context.progs().ed_find_global(name))
-            .flatten()
+        let within = match program {
+            ANY_PROGRAM => InProgram::First,
+            CURRENT_PROGRAM => InProgram::Number(ProgramNumber::FIRST),
+            _ => InProgram::Number(ProgramNumber::new(program)?),
+        };
+        let progs = self.context.progs();
+        self.context.machine_view().find_global(progs, name, within)
     }
 
     fn isfunction(&mut self) -> Outcome {

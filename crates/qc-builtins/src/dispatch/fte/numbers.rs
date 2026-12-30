@@ -438,7 +438,10 @@ impl Call<'_, '_, '_> {
     /// Where the field `name` of the program's is in an entity: one of those that FTE gives every
     /// entity, and that ours has when the program declares it.
     pub(super) fn named_slot(&self, name: &[u8]) -> Option<FieldSlot> {
-        let def = self.context.progs().ed_find_field(name)?;
+        let def = {
+            let progs = self.context.progs();
+            self.context.machine_view().find_field(progs, name)?
+        };
         usize::try_from(def.ofs).ok().map(FieldSlot::new)
     }
 

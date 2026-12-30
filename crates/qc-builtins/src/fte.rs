@@ -16,6 +16,7 @@ pub mod files;
 pub mod funstring;
 pub mod hash;
 pub mod info;
+pub mod loaded;
 pub mod parse;
 pub mod search;
 pub(crate) mod settings;
@@ -26,10 +27,12 @@ mod table;
 mod tests;
 pub(crate) mod text;
 pub mod threads;
+pub(crate) mod translation;
 pub mod value;
 pub mod vectors;
 
 use qc_progs::Game;
+use qc_vm::FTE_MAX_PROGS;
 
 use extensions::{Logic, MVDSV, Mvdsv, Offered, RERELEASE, Rules, Taken};
 
@@ -155,6 +158,27 @@ impl ProgramKind {
             Self::Server(_) => table::SERVER,
             Self::Client => table::CLIENT,
             Self::Menu => table::MENU,
+        }
+    }
+
+    /// `PR_Configure`'s `max_progs`: how many programs its virtual machine runs at most.
+    #[must_use]
+    pub const fn most_programs(self) -> usize {
+        const MENU: usize = 16;
+        match self {
+            Self::Server(_) | Self::Client => FTE_MAX_PROGS,
+            Self::Menu => MENU,
+        }
+    }
+
+    /// The file that such a program is in when no setting names another.
+    #[must_use]
+    pub const fn usual_file(self) -> &'static str {
+        match self {
+            Self::Server(Game::Quake | Game::Hexen2) => "progs.dat",
+            Self::Server(Game::QuakeWorld) => "qwprogs.dat",
+            Self::Client => "csprogs.dat",
+            Self::Menu => "menu.dat",
         }
     }
 

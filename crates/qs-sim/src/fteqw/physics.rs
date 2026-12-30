@@ -15,7 +15,7 @@ use qc_edict::EdictNumber;
 use qc_progs::Game;
 use qc_types::{PROGS_OFS_RETURN, PROGS_VECTOR_SLOTS, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
-use qc_vm::{ErrorKind, LIMIT_RUNAWAY, RunError};
+use qc_vm::{ErrorKind, FieldRoom, LIMIT_RUNAWAY, RunError};
 use qs_units::{DVec3, Vec3};
 
 use super::ModelIndex;
@@ -118,6 +118,8 @@ pub(crate) struct FteServer {
     /// The entities that have moved this frame, which `lastruntime` is for.
     moved: BTreeSet<usize>,
     pub(super) fields: OwnFields,
+    /// Whether a program that is added may give the entities more fields.
+    pub(super) field_room: FieldRoom,
     /// What the server keeps of each client that has sent a command.
     pub(super) clients: BTreeMap<ClientId, Commanded>,
     pub(super) outbox: Outbox,

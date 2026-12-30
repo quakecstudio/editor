@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use qc_edict::FTE_HEAP;
+use qc_edict::{FTE_ADDED, FTE_HEAP};
 
 /// `sizeof(qcmemusedblock_t)`, the bytes before each block that FTE keeps its size in.
 const BLOCK_HEADER: u32 = 8;
@@ -20,8 +20,8 @@ const BLOCK_ALIGN: u32 = 64;
 /// pointer reaches the last bytes of a block, for a pointer may not reach the end of memory.
 const SPARE: u32 = 4;
 
-/// The most bytes of heap, up to the first address that is a temporary string's (FTEVM-2.6).
-const HEAP_MOST: u32 = 0x4000_0000;
+/// The most bytes of heap, up to the first address of the programs that are added (FTEVM-24.2).
+const HEAP_MOST: u32 = FTE_ADDED - FTE_HEAP;
 
 /// Why a block could not be freed or resized (FTEVM-19.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

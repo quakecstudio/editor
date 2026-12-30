@@ -6,6 +6,7 @@ accessor jsonnode : json_t;
 jsonnode(string) json_parse = #0;
 void(optional __variant ret) abort = #0;
 float(float c) acos = #0;
+float(string progsname) addprogs = #0;
 vector(entity player, float missilespeed) aim = #0;
 float(float value) anglemod = #0;
 float(float newangle, float oldangle) anglesub = #0;

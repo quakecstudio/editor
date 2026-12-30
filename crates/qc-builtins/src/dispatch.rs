@@ -271,10 +271,8 @@ fn called_name(context: &Context<'_, '_>) -> String {
     let name = machine
         .statement(progs, machine.current_statement())
         .and_then(|statement| machine.global(statement.a).ok())
-        .and_then(|function| usize::try_from(function.as_i32()).ok())
-        .and_then(|index| progs.functions().get(index))
-        .and_then(|function| progs.string(function.s_name));
-    String::from_utf8_lossy(name.unwrap_or_default()).into_owned()
+        .and_then(|function| machine.function_name(progs, function.as_i32()));
+    String::from_utf8_lossy(&name.unwrap_or_default()).into_owned()
 }
 
 /// Turns a [`BuiltinError`] into the [`RunError`] the VM carries (BUILTIN-3, DIFF-8.2).

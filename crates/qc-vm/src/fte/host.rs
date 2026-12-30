@@ -10,11 +10,9 @@ use qc_progs::{Def, Progs};
 use qc_types::Slot;
 
 use super::heap::HeapError;
+use super::operand::GlobalSlot;
 use super::text::StringValue;
 use crate::machine::Machine;
-
-/// Bytes in a slot.
-const SLOT_BYTES: u32 = 4;
 
 impl Machine {
     /// Gives each function that `progs` declares as builtin 0 the number `find` has for its name,
@@ -33,15 +31,14 @@ impl Machine {
         }
     }
 
-    /// `PR_GetFunctionInfo`: the builtin that `progs`' function `function` is, with the number it
+    /// `PR_GetFunctionInfo`: the builtin that the programs' function `function` is, with the number it
     /// got by its name; `None` for a function of statements and for a number that is no function's.
     #[must_use]
     pub fn builtin_of(&self, progs: &Progs<'_>, function: i32) -> Option<u32> {
         let named = self.fte.as_ref().and_then(|fte| fte.named.get(&function));
-        named.copied().or_else(|| {
-            let index = usize::try_from(function).ok()?;
-            u32::try_from(progs.functions().get(index)?.builtin_number()?).ok()
-        })
+        named
+            .copied()
+            .or_else(|| u32::try_from(self.function(progs, function)?.builtin_number()?).ok())
     }
 
     /// `PR_memalloc`: the address of `size` new bytes of 0 (FTEVM-19.1); `None` when memory is
@@ -93,7 +90,8 @@ impl Machine {
     #[must_use]
     pub fn global_address(&self, def: Def) -> Option<u32> {
         let globals = self.edicts.layout().fte_memory()?.globals();
-        def.ofs.checked_mul(SLOT_BYTES)?.checked_add(globals)
+        let slot = i32::try_from(def.ofs).ok()?;
+        u32::try_from(self.slot_address(globals, GlobalSlot::new(slot))).ok()
     }
 
     /// `stringtablesize`: the first address past the part of memory `address` is in, 0 for a
@@ -134,7 +132,8 @@ impl Machine {
                 .for_each(&mut slot);
         }
         if let Some(fte) = &self.fte {
-            for bytes in [&fte.strings, &fte.heap.bytes] {
+            let programs = [&*fte.strings, &*fte.heap.bytes].into_iter();
+            for bytes in programs.chain(fte.programs.string_tables()) {
                 let (words, _) = bytes.as_chunks();
                 words
                     .iter()

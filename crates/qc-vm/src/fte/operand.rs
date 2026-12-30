@@ -11,9 +11,6 @@ use qc_types::Slot;
 use super::FteRun;
 use crate::error::{Divergence, RunError};
 
-/// Bytes in a slot.
-const SLOT_BYTES: i64 = 4;
-
 /// The components of a vector, in the order the C reads and writes them.
 pub(super) const COMPONENTS: [i32; 3] = [0, 1, 2];
 
@@ -159,9 +156,7 @@ impl FteRun<'_, '_> {
     /// there is the program's as well (FTEVM-3.8), and an error where there is none.
     #[cold]
     fn slot_address(&self, slot: GlobalSlot) -> Result<u32, RunError> {
-        let address = i64::from(slot.number())
-            .saturating_mul(SLOT_BYTES)
-            .saturating_add(i64::from(self.memory.globals()));
+        let address = self.machine.slot_address(self.memory.globals(), slot);
         u32::try_from(address)
             .ok()
             .filter(|address| *address < self.end_of(*address))

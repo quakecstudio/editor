@@ -178,6 +178,10 @@ the program makes or that the server sends to it. [FTEVM-23](fte-vm.md) says how
 - **CSM-6.7** A client may have up to 4 players on one screen. `player_localnum`, `player_localentnum`, `view_angles`,
   `pmove_org`, `pmove_vel`, `pmove_onground` and the globals of a move are those of the player that a call is for.
   `player_localentnum` is the entity whose eyes the view is from, or the player's own when the server has named none.
+- **CSM-6.8** The program in the file `csaddon.dat` runs beside a client's program when the client may cheat. When there is no
+  such file, `unable to find csaddon.dat.` is printed for a developer. Then `init` of each program runs, those that a
+  program adds in its own `init` too, and after that `initents` of each. The parameter is the number of the program before
+  it, and -1 for the first.
 
 ## CSM-7 What a client's program asks about the players and the server
 

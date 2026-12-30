@@ -26,6 +26,7 @@ mod memory;
 mod operand;
 mod pointer;
 mod program;
+mod programs;
 mod state;
 mod switch;
 mod text;
@@ -36,6 +37,10 @@ pub use fault::{Access, FteFault, PointerFault};
 use heap::Heap;
 pub use heap::HeapError;
 use program::FteStatement;
+use programs::AddedPrograms;
+pub use programs::{
+    AddError, Added, FTE_MAX_PROGS, FieldRoom, InProgram, NewProgram, ProgramNumber,
+};
 use switch::Switch;
 pub use text::StringValue;
 pub use thread::Thread;
@@ -71,6 +76,8 @@ pub(crate) struct FteState {
     memory: FteMemory,
     /// The string table, which a pointer may write to, with the zeros after it (FTEVM-2.1).
     strings: Vec<u8>,
+    /// The programs that were added (FTEVM-24).
+    programs: AddedPrograms,
     /// The memory the program allocated (FTEVM-19).
     heap: Heap,
     /// The builtins found by their names, by the number of the function (FTEVM-15.8).
@@ -94,6 +101,7 @@ impl Clone for FteState {
             statements: Arc::clone(&self.statements),
             memory: self.memory,
             strings: self.strings.clone(),
+            programs: self.programs.clone(),
             heap: self.heap.clone(),
             named: self.named.clone(),
             spushed: self.spushed,
@@ -108,6 +116,7 @@ impl Clone for FteState {
         self.statements = Arc::clone(&source.statements);
         self.memory = source.memory;
         self.strings.clone_from(&source.strings);
+        self.programs.clone_from(&source.programs);
         self.heap.clone_from(&source.heap);
         self.named.clone_from(&source.named);
         self.spushed = source.spushed;
@@ -166,7 +175,7 @@ impl Machine {
         let exit_depth = self.stack.len();
         let mut run = FteRun::new(self, progs, server, &mut *builtins, &mut *observer, memory);
         if run.start(function)? {
-            run.until(exit_depth, |run| run.statements(&statements))?;
+            run.until(exit_depth, |run| run.statements(statements))?;
         }
         observer.exit(self);
         // FTEVM-20.2: `if (!prinst.pr_depth) PR_RunGC (progfuncs);`
@@ -219,7 +228,7 @@ impl<'r, 'p> FteRun<'r, 'p> {
 
     /// `PR_ExecuteCode16` and 32: runs statements until the function the run started with
     /// returns, or a builtin makes every function of the run return (FTEVM-21.2).
-    fn statements(&mut self, statements: &[FteStatement]) -> Result<(), RunError> {
+    fn statements(&mut self, mut statements: Arc<[FteStatement]>) -> Result<(), RunError> {
         let exit_depth = self.machine.fte.as_ref().map_or(0, |fte| fte.exit_depth);
         let mut is_watching = self.is_watching();
         if is_watching {
@@ -268,6 +277,14 @@ impl<'r, 'p> FteRun<'r, 'p> {
                     return Ok(());
                 }
                 is_watching = self.is_watching();
+                // FTEVM-24.1: a builtin may have added a program.
+                if builtin.is_some()
+                    && let Some((now, memory)) = self.machine.fte.as_deref().map(FteState::program)
+                    && now.len() != statements.len()
+                {
+                    statements = now;
+                    self.memory = memory;
+                }
             }
         }
     }

@@ -18,7 +18,7 @@ use qc_edict::{EdictNumber, Protection};
 use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int};
-use qc_vm::{Context, NoObserver, RunError, ServerState};
+use qc_vm::{Context, InProgram, NoObserver, RunError, ServerState};
 use qs_bytes::crc::crc_block;
 use qs_bytes::cursor::Cursor;
 use qs_units::Vec3;
@@ -137,12 +137,7 @@ impl ServerCall<'_, '_, '_> {
             }
         }
         self.server.run_state = ServerState::Loading;
-        let function = self.function_named(b"initents");
-        if function == 0 {
-            Ok(())
-        } else {
-            self.run(function)
-        }
+        self.init_entities()
     }
 
     /// The level has started: the console says so, and the program learns where its players come in.
@@ -401,8 +396,8 @@ impl ServerCall<'_, '_, '_> {
         }
         let hooks = spawning.hooks;
         let function = [
-            self.function_named(&[b"spawnfunc_", class.as_slice()].concat()),
-            self.function_named(&class),
+            self.spawn_function(&[b"spawnfunc_", class.as_slice()].concat()),
+            self.spawn_function(&class),
             hooks.without,
         ]
         .into_iter()
@@ -439,14 +434,21 @@ impl ServerCall<'_, '_, '_> {
         }
     }
 
+    /// The function that a class names, in the last program that has it; 0 for none.
+    fn spawn_function(&self, name: &[u8]) -> i32 {
+        let (machine, progs) = (self.vm.machine_view(), self.vm.progs());
+        machine
+            .function_index(progs, name, InProgram::Last)
+            .unwrap_or(0)
+    }
+
     fn warn_of_parameters(&mut self, function: i32) -> Result<(), RunError> {
         let progs = self.vm.progs();
-        let taking = usize::try_from(function)
-            .ok()
-            .and_then(|function| progs.functions().get(function))
+        let machine = self.vm.machine_view();
+        let taking = machine
+            .function(progs, function)
             .filter(|function| function.numparms != 0)
-            .and_then(|function| progs.string(function.s_name))
-            .map(<[u8]>::to_vec);
+            .and_then(|_| machine.function_name(progs, function));
         match taking {
             Some(name) => self.con_dprintf(
                 &[

@@ -3,6 +3,7 @@
 Each `.qc` file here is a program for a server. It defines `test`, which prints what builtins do. The `.txt` file
 beside it is what FTEQW's own dedicated server printed while it ran `test`, so no expected result is written by hand.
 
+- `added/` holds the programs that a program here adds with `addprogs`. The game has `added/addon.qc` as `addon.dat`.
 - `room.map` is the map every program runs on. An `.ent` file beside a program has the entities that the map has for it,
   in place of its own.
 - `models/` has the same small model in every format that FTEQW reads. `models/make.py` writes them all, so none of

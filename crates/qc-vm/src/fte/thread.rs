@@ -14,7 +14,7 @@ use super::call::FTE_MAX_STACK_DEPTH;
 use super::fault::FteFault;
 use super::{FteRun, FteState};
 use crate::error::{ErrorKind, RunError};
-use crate::exec::{Builtins, Observer, ServerState, function_at};
+use crate::exec::{Builtins, Observer, ServerState};
 use crate::machine::{Frame, Machine};
 
 /// The functions of a run as they were when it was forked: `qcthread_t` (FTEVM-21.1).
@@ -51,7 +51,7 @@ impl Machine {
         // A function's locals are the globals of the last one called: each is taken out of the
         // globals, and what it covered put back, before its caller's are read.
         for depth in (exit_depth..self.stack.len()).rev() {
-            let function = function_at(progs, at.function).unwrap_or_default();
+            let function = self.function(progs, at.function).unwrap_or_default();
             let start = end.saturating_sub(usize::try_from(function.locals).unwrap_or(0));
             let words = usize::try_from(pushed).unwrap_or(0);
             let covered = self.locals(start..end);
@@ -73,7 +73,7 @@ impl Machine {
         }
         frames.reverse();
         for frame in &frames {
-            let first = function_at(progs, frame.at.function).unwrap_or_default();
+            let first = self.function(progs, frame.at.function).unwrap_or_default();
             self.swap_globals(first.parm_start, &frame.locals);
         }
         Thread { frames }
@@ -107,7 +107,7 @@ impl Machine {
         };
         let done = self.restore_frames(progs, thread).and_then(|exit_depth| {
             let mut run = FteRun::new(self, progs, server, builtins, observer, memory);
-            run.until(exit_depth, |run| run.statements(&statements))
+            run.until(exit_depth, |run| run.statements(statements))
         });
         if let Err(error) = &done {
             self.end_with(observer, error);
@@ -156,7 +156,7 @@ impl Machine {
             }
             self.xstatement = frame.at.statement;
             self.xfunction = frame.at.function;
-            let function = function_at(progs, frame.at.function).unwrap_or_default();
+            let function = self.function(progs, frame.at.function).unwrap_or_default();
             let covered = self.swap_globals(function.parm_start, &frame.locals);
             self.set_locals(self.localstack_used, &covered);
             self.localstack_used = self.localstack_used.saturating_add(covered.len());

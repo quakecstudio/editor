@@ -28,7 +28,7 @@ use qc_progs::Game;
 use qc_progs::limits::LIMIT_MAX_EDICTS;
 use qc_types::{EntityRef, Slot};
 
-use crate::{EdictLayout, EdictNumber};
+use crate::{EdictLayout, EdictNumber, LayoutError};
 
 /// The `freetime` Hexen II's `SV_SpawnServer` gives each temporary edict, `ent->freetime =
 /// -999;`, so each may be taken at once (H2-5.1).
@@ -268,6 +268,26 @@ impl EdictStore {
             maxclients: self.maxclients,
             events: self.events.as_ref().map(|_| Vec::new()),
         })
+    }
+
+    /// Gives every edict `entityfields` field slots, the new ones 0, for a program that adds fields
+    /// to those of the first one (FTEVM-24.4).
+    ///
+    /// # Errors
+    ///
+    /// [`LayoutError`] when an edict cannot have so many.
+    pub fn add_fields(&mut self, entityfields: usize) -> Result<(), LayoutError> {
+        self.layout = self.layout.with_fields(entityfields)?;
+        for edict in &mut self.edicts {
+            if !edict.fields.is_empty() {
+                let mut fields = core::mem::take(&mut edict.fields).into_vec();
+                fields.resize(entityfields, Slot::ZERO);
+                edict.fields = fields.into_boxed_slice();
+            }
+            edict.changed = true;
+        }
+        self.blank = vec![Slot::ZERO; entityfields].into_boxed_slice();
+        Ok(())
     }
 
     /// Starts or stops recording what happens to the edicts (BRIDGE-3.1); stopping drops

@@ -12,12 +12,13 @@ use qc_types::{Etype, PROGS_OFS_RETURN, Slot};
 
 use super::heap::Heap;
 use super::operand::GlobalSlot;
+use super::programs::AddedPrograms;
 use super::{FTE_GLOBAL_SLACK, FteState};
 use crate::ops::ONE;
 
 /// The bit of a pointer global that says it still counts from the globals: the loader clears it
 /// and adds the address of the globals (FTEVM-4.1).
-const GLOBAL_POINTER_BIT: u32 = 0x8000_0000;
+pub(super) const GLOBAL_POINTER_BIT: u32 = 0x8000_0000;
 
 /// A definition's type without `DEF_SAVEGLOBAL`, `(1<<15)`, and `DEF_SHARED`, `(1<<14)`.
 const DEF_TYPE_MASK: u32 = 0x3FFF;
@@ -153,6 +154,23 @@ impl FteStatement {
             c: GlobalSlot::new(c),
         }
     }
+
+    /// The statement with `slot` applied to each operand that is a global slot.
+    pub(super) fn moved(self, slot: impl Fn(i32) -> i32) -> Self {
+        let kinds = self
+            .op
+            .map_or([Operand::Bound, Operand::Bound, Operand::Bound], operands);
+        let moved = |operand: GlobalSlot, kind: Operand| match kind {
+            Operand::Slot => GlobalSlot::new(slot(operand.number())),
+            Operand::Jump | Operand::SwitchJump | Operand::Bound => operand,
+        };
+        Self {
+            a: moved(self.a, kinds[0]),
+            b: moved(self.b, kinds[1]),
+            c: moved(self.c, kinds[2]),
+            ..self
+        }
+    }
 }
 
 /// How the program's calls pass their first two arguments, `hexencalling`.
@@ -196,19 +214,44 @@ impl CallStyle {
     }
 }
 
+/// `PR_CleanUpStatements16` or `PR_CleanUpStatements32` for one program.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Cleaner {
+    width: Width,
+    calls: CallStyle,
+    /// `numglobals+3`.
+    slots: u32,
+}
+
+impl Cleaner {
+    /// How the statements of `progs` are read.
+    pub(super) fn of(progs: &Progs<'_>) -> Self {
+        let slots = progs.globals().len().saturating_add(FTE_GLOBAL_SLACK);
+        Self {
+            width: Width::of(progs.format()),
+            calls: CallStyle::of(progs),
+            slots: u32::try_from(slots).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// The statements of `progs` as they run, their operands the program's own slots.
+    pub(super) fn statements(self, progs: &Progs<'_>) -> impl Iterator<Item = FteStatement> {
+        let statements = progs.statements();
+        statements
+            .iter()
+            .map(move |st| FteStatement::clean(st, self.width, self.slots, self.calls))
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+}
+
 impl FteState {
     /// The state of a program just loaded, whose memory is laid out as `memory`; `globals` get
     /// what the loader changes in them (FTEVM-4).
     pub(crate) fn load(progs: &Progs<'_>, memory: FteMemory, globals: &mut [Slot]) -> Self {
-        let width = Width::of(progs.format());
-        let calls = CallStyle::of(progs);
-        let slots = u32::try_from(progs.globals().len().saturating_add(FTE_GLOBAL_SLACK))
-            .unwrap_or(u32::MAX);
-        let statements = progs
-            .statements()
-            .iter()
-            .map(|st| FteStatement::clean(st, width, slots, calls))
-            .collect();
+        let statements = Cleaner::of(progs).statements(progs).collect();
+        let mut programs = AddedPrograms::default();
+        programs.share(progs);
 
         for def in progs.global_defs().iter() {
             let pointer = def.type_bits & DEF_TYPE_MASK == u32::from(Etype::Pointer.number());
@@ -245,6 +288,7 @@ impl FteState {
             statements,
             memory,
             strings,
+            programs,
             heap: Heap::default(),
             named: std::collections::BTreeMap::new(),
             spushed: 0,

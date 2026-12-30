@@ -9,11 +9,12 @@
 
 use std::borrow::Cow;
 
-use qc_edict::{FTE_HEAP, FteMemory, FtePlace};
+use qc_edict::{FTE_ADDED, FTE_HEAP, FteMemory, FtePlace};
 use qc_progs::{Progs, Statement};
 use qc_types::Slot;
 
 use super::FteRun;
+use super::programs::AddedPlace;
 use crate::machine::Machine;
 
 /// The bits of an address that say which byte of its slot it is.
@@ -37,9 +38,46 @@ impl Machine {
                 .as_ref()
                 .and_then(|fte| fte.heap.bytes.get(offset..)?.first_chunk())
                 .map(|bytes| Slot::from_le_bytes(*bytes)),
+            FtePlace::Added(offset) => self.added_word(offset),
             FtePlace::Between => None,
         }
         .unwrap_or(Slot::ZERO)
+    }
+
+    /// The four bytes at `offset` in the memory of the added programs.
+    fn added_word(&self, offset: usize) -> Option<Slot> {
+        let programs = &self.fte.as_ref()?.programs;
+        match programs.place(offset)? {
+            AddedPlace::Strings(program, within) => programs
+                .strings(program)?
+                .get(within..)?
+                .first_chunk()
+                .map(|bytes| Slot::from_le_bytes(*bytes)),
+            AddedPlace::Global(slot) => self.globals.get(slot).copied(),
+        }
+    }
+
+    /// Stores four bytes there, when a program has them.
+    fn set_added_word(&mut self, offset: usize, value: Slot) {
+        let Some(programs) = self.fte.as_mut().map(|fte| &mut fte.programs) else {
+            return;
+        };
+        match programs.place(offset) {
+            Some(AddedPlace::Strings(program, within)) => {
+                if let Some(bytes) = programs
+                    .strings_mut(program)
+                    .and_then(|strings| strings.get_mut(within..)?.first_chunk_mut())
+                {
+                    *bytes = value.to_le_bytes();
+                }
+            }
+            Some(AddedPlace::Global(slot)) => {
+                if let Some(cell) = self.globals.get_mut(slot) {
+                    *cell = value;
+                }
+            }
+            None => {}
+        }
     }
 
     /// The byte at `address` of `memory`.
@@ -57,6 +95,11 @@ impl Machine {
     /// is below it, `prinst.addressableused` (FTEVM-2.5, FTEVM-2.8). A program that allocated
     /// nothing has no heap.
     pub(super) fn end_of(&self, memory: &FteMemory, address: u32) -> u32 {
+        if address >= FTE_ADDED
+            && let Some(end) = self.fte.as_ref().and_then(|fte| fte.programs.end())
+        {
+            return end;
+        }
         let heap = self.fte.as_ref().map_or(0, |fte| fte.heap.len());
         if address < FTE_HEAP || heap == 0 {
             memory.used(self.edicts.num_edicts())
@@ -104,6 +147,7 @@ impl Machine {
                     *bytes = value.to_le_bytes();
                 }
             }
+            FtePlace::Added(offset) => self.set_added_word(offset, value),
             // FTEVM-18.1: nothing the program can see is there.
             FtePlace::Between => {}
         }

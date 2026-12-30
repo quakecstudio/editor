@@ -845,11 +845,10 @@ impl World {
                     callback,
                     entity,
                     classname: classname(self, entity),
-                    function: usize::try_from(function)
-                        .ok()
-                        .and_then(|index| progs.functions().get(index))
-                        .and_then(|function| progs.string(function.s_name))
-                        .map_or_default(|name| String::from_utf8_lossy(name).into_owned()),
+                    function: self
+                        .machine
+                        .function_name(progs, function)
+                        .map_or_default(|name| String::from_utf8_lossy(&name).into_owned()),
                 },
                 Raw::Looked {
                     time,

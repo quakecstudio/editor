@@ -422,7 +422,8 @@ as C's conversion to a `size_t` gives on id's machine.
   the first part of a vector, so `'0 2 3'` counts as not set. For a double, it tests the first half. A `drawflags` of 96, a
   `dimension_` field of 255 and `uniquespawnid` count as not set too.
 - **FTEBI-16.8** `coredump` writes the file `core.txt` with the functions that run, the globals that a saved game keeps and
-  every entity. The values of locals are the ones they have now. FTE takes a caller's from the wrong place of its stack.
+  every entity. It lists the programs first, and says which program each function and
+  each group of globals is in. The values of locals are the ones they have now. FTE takes a caller's from the wrong place of its stack.
 
 ## FTEBI-17 JSON
 
@@ -476,7 +477,8 @@ FTE can run several programs in one virtual machine. The first parameter of thes
 game's own is 0. Number -1 is the program that runs, -2 the first program that has the name, and -3 the last.
 
 - **FTEBI-19.1** The name of a function may start with a program's number and a `:`, which counts instead of the
-  parameter. A number over 64 is also said on the console: `Progsnum 65 out of bounds`.
+  parameter. A number over 64 is also said on the console: `Progsnum 65 out of bounds`. A builtin runs as part of the
+  first program (FTEVM-24.6), so for a name number -1 is the first program too.
 - **FTEBI-19.2** `externvalue` gives the global that the joined parameters after the first name, or its address when they
   start with `&`. When there is no such global it gives the function of that name, or 0. For globals, -3 is no
   program.
@@ -488,6 +490,9 @@ game's own is 0. Number -1 is the program that runs, -2 the first program that h
   ends with `Couldn't find function` and the name.
 - **FTEBI-19.5** `setwatchpoint` watches the word at an address (FTEVM-22). It is a float for type 2, a string for type
   1, and a whole number for any other. An address outside the program's memory is `Watchpoint failure`.
+- **FTEBI-19.6** A function of another program returns to the program that called `externcall`. FTE does not manage that
+  when the function itself calls anything: `callprogs`, which says where to go back to, is then the added program, and
+  the caller goes on with the wrong globals. Ours returns to the caller.
 
 ## FTEBI-20 The map
 
@@ -1566,7 +1571,7 @@ keeps those, and the triangles of the models of FTEBI-46.5, in a tree that stops
   - An entity without a `classname` prints `No classname` and is removed.
   - The global `__fullspawndata` gets the entity's text, with tabs for the ends of lines.
   - The entity's function is the first of these that there is: `spawnfunc_` and its class, its class, and
-    `SV_OnEntityNoSpawnFunction`.
+    `SV_OnEntityNoSpawnFunction`. The program that was added last is looked through first.
   - `CheckSpawn` runs in its place, with the function as its parameter, or with none.
   - `SV_OnEntityPostSpawnFunction` runs. FTE runs `SV_OnEntityPreSpawnFunction` a second time in its place, which is a
     mistake that ours does not have.
@@ -1579,6 +1584,7 @@ keeps those, and the triangles of the models of FTEBI-46.5, in a tree that stops
   its value after the level's first frames.
 - **FTEBI-49.10** With `pr_imitatemvdsv` set, a program for QuakeWorld finds `mvdsv` in the world's `targetname`, the server's
   name in its `netname`, and 103 in its `items`.
+- **FTEBI-49.11** Once the entities are there, the function `initents` of each program runs, the first program's first.
 
 ## FTEBI-50 What a client carries to the next level
 
@@ -1598,3 +1604,65 @@ keeps those, and the triangles of the models of FTEBI-46.5, in a tree that stops
   - The field `stats_restored` becomes 1.
   - The `parm` globals take the client's values.
   - `ClientReEnter` runs. Its parameter is the time of the new level less the time at which the last one ended.
+
+## FTEBI-51 Settings and translated texts in globals
+
+**Source:** `common/pr_bgcmd.c`, `PR_ProgsAdded`, `PR_FoundAutoCvarGlobal`, `PR_FoundDoTranslateGlobal`, `PR_AutoCvar`,
+`PR_AutoCvarApply`; `common/cvar.c`, `Cvar_Get2`.
+
+The engine looks through the globals of each program when it is loaded, the added ones too.
+
+- **FTEBI-51.1** A global named `autocvar_` and the name of a setting holds that setting. When there is no such setting, one
+  is made with the value that the program gives the global. This is for floats, whole numbers, strings and vectors. A
+  vector is written as three numbers. A float whose name ends with `_x`, `_y` or `_z` is taken for a part of a vector
+  and holds nothing.
+- **FTEBI-51.2** The global then gets the setting's value. A vector gets the first three words of the text, and 0 for each
+  that is not there. A string is null when the text is empty.
+- **FTEBI-51.3** When the setting changes later, the global of every program changes with it, before the program's next
+  statement. A global of a setting's other name follows it too.
+- **FTEBI-51.4** A string named `dotranslate_` and anything gets the text that the player's language has for it. The setting
+  `lang` is the language. The texts come from two files: the program's own, and one for every program, whose name
+  starts with `common`. For the program `progs.dat` and the language `de_AT`, the program's own file is the first of
+  these that there is, and the other is found in the same way:
+  - `progs.dat.de_AT.po`;
+  - `progs.dat.de.po`;
+  - `progs.dat.default.po`.
+
+## FTEBI-52 Adding programs
+
+**Source:** `server/pr_cmds.c`, `AddProgs`, `PF_addprogs`, `Q_InitProgs`, `PR_SSQC_CheckHeaderCrc`; `client/pr_clcmd.c`,
+`PF_cl_addprogs`; `client/pr_csqc.c`, `CSQC_CheckHeaderCrc`; `client/pr_menu.c`, `Menu_CheckHeaderCrc`;
+`common/common.c`, `version_number`.
+
+FTEVM-24 says how a machine runs several programs.
+
+- **FTEBI-52.1** `addprogs` adds the program in the file that its parameter names, and gives its number. It gives -1 for an
+  empty name and when the program cannot be added.
+- **FTEBI-52.2** In a server's program these rules hold too:
+  - A program that is there already is not added again. Its number is the result.
+  - A name of 128 characters or more gives -1.
+  - When the program cannot be added, `Failed to load %s` is printed.
+- **FTEBI-52.3** A client's or a menu's program adds the file again each time, as a program of its own. It prints nothing
+  when there is no such file.
+- **FTEBI-52.4** The checksum in the program's header says what it is for:
+  - A server adds a program with the checksum 0 or one of its own game. For any other it prints `Unable to load "%s" due to
+    mismatched gametype/progdefs`.
+  - A client adds any.
+  - A menu adds one with 10020. For any other it prints `progs crc is invalid for %s`. It adds one with 12776
+    all the same, and prints a second line.
+
+  A file that is no program is not added, and a line says so.
+- **FTEBI-52.5** A server tells each program its version, 10700. `VersionChat` gets it and gives the program's own. A number
+  below 0 ends the game. Any other that is not 10700 prints `Warning: Progs may not be fully compatible` for a developer.
+  Then `FTE_init` gets the version. In FTE an added program gets another number, because FTE writes the parameter to that
+  program's globals and then copies the first program's over it. Ours gets 10700.
+- **FTEBI-52.6** A server's level starts with these programs beside the first, in order:
+  - Those that the file `mod.gam` lists after `extraprogs=`, or `extraqwprogs=` for QuakeWorld, each with a `;` after its name.
+    FTE passes over 13 characters for either, so the first two after `extraprogs=` are lost.
+  - `fteadd.dat`, when the game has the file.
+  - `hlbsp.dat`, for a map of Half-Life's format, when the game has the file.
+  - Those that the settings `addon0` to `addon15` name.
+
+  The function `init` of each runs once it is added, with the number of the program before it. The first program's runs after
+  `fteadd.dat`, and with a Half-Life map that has `hlbsp.dat` it does not run. A first program with the function
+  `AddAddonProgs` is given the names from `mod.gam` and the settings, and adds the programs itself.
