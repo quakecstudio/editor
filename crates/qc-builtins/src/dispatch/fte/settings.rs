@@ -14,7 +14,7 @@ use qc_vm::convert::{float_to_int, int_to_float};
 use super::{Call, Outcome};
 use crate::engine_state::{Asked, Maker, Registered, Setting};
 use crate::error::BuiltinError;
-use crate::fte::Function;
+use crate::fte::{Function, MapOrigin};
 
 /// `CVAR_TYPEFLAG_*`, what `cvar_type` tells.
 const EXISTS: i32 = 1;
@@ -102,6 +102,14 @@ impl Call<'_, '_, '_> {
             let numbers = &mut self.engine().fte.numbers;
             let number = numbers.enable(builtin, None, taken).unwrap_or(0);
             return self.return_float(int_to_float(number));
+        }
+        // FTEBI-48.2: this asks whose map the level is.
+        if name == "halflifebsp" {
+            let is_one = match self.engine().fte.map {
+                MapOrigin::Ordinary => 0.0,
+                MapOrigin::HalfLife => 1.0,
+            };
+            return self.return_float(is_one);
         }
         let setting = self
             .found_or_made(&name)

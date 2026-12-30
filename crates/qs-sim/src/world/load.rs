@@ -567,6 +567,13 @@ impl World {
         }
         // QW-9.4: `sv.state = ss_loading;`, from which a serverinfo setting's change is sent.
         self.server.builtins.engine_mut().level = LevelState::Begun;
+        match self.server.builtins.engine().profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                let startspot = self.startspot.clone();
+                self.call(progs).tell_level(startspot.as_bytes());
+            }
+        }
         // QW-7.1: QuakeWorld's server runs `StartFrame` before the entities spawn.
         match self.game() {
             Game::QuakeWorld => {
@@ -634,8 +641,9 @@ impl World {
         call.server.builtins.engine_mut().server_active = true;
         // QW-9.4: the level's name in the serverinfo once it has spawned, `Info_SetValueForKey
         // (svs.info, "map", sv.name, MAX_SERVERINFO_STRING);`.
-        match game {
-            Game::QuakeWorld => {
+        let profile = self.server.builtins.engine().profile;
+        match (game, profile) {
+            (Game::QuakeWorld, _) | (Game::Quake | Game::Hexen2, EngineProfile::Fteqw) => {
                 let cvars = &mut self.server.builtins.engine_mut().cvars;
                 let high = cvars.high_chars();
                 let _refused = cvars.info_mut().set_value_for_key(
@@ -646,7 +654,7 @@ impl World {
                 );
                 self.server.builtins.engine_mut().sync_info_buffers();
             }
-            Game::Quake | Game::Hexen2 => {}
+            (Game::Quake | Game::Hexen2, EngineProfile::Id | EngineProfile::VkQuake) => {}
         }
         // QW-22.5: `SV_Map_f`'s `SV_BroadcastCommand ("reconnect\n");` once the level spawned.
         if core::mem::take(&mut self.reconnect) == Reconnect::Due {

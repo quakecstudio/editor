@@ -36,7 +36,7 @@ use extensions::{Logic, MVDSV, Mvdsv, Offered, RERELEASE, Rules, Taken};
 pub use crate::dispatch::fte::{Call, FteHost, Triggers, fixme, written};
 pub use crate::printf::general;
 pub use error::{Fault, FteError};
-pub use state::FteState;
+pub use state::{FteState, MapOrigin};
 pub use table::Function;
 
 /// The numbers `pr_builtin` of the server and `menu_builtins` have, 0 included (FTEBI-1.1).

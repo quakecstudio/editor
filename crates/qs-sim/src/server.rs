@@ -7,9 +7,10 @@
 use std::rc::Rc;
 
 use qc_builtins::engine_state::{ModelBounds, Overflow, Precache};
+use qc_builtins::fte::MapOrigin;
 use qc_builtins::{BaseBuiltins, EngineProfile, EngineState};
 use qc_progs::Game;
-use qs_bsp::{Bsp, Submodel};
+use qs_bsp::{Bsp, BspVersion, Submodel};
 
 use crate::clients::Clients;
 use crate::collision::Collision;
@@ -101,6 +102,7 @@ impl Server {
             }
         }
         let mut builtins = BaseBuiltins::with_engine(engine);
+        builtins.engine_mut().fte.map = origin(map);
         builtins
             .engine_mut()
             .model_bounds
@@ -190,6 +192,16 @@ impl Server {
         let bounds = &mut self.builtins.engine_mut().model_bounds;
         bounds.retain(|(key, _)| *key != world && Submodel::parse(key).is_none());
         bounds.extend(brush_model_bounds(name, bsp));
+    }
+}
+
+/// Whose map `bsp` is (FTEBI-48).
+const fn origin(bsp: &Bsp<'_>) -> MapOrigin {
+    match bsp.version {
+        BspVersion::Valve => MapOrigin::HalfLife,
+        BspVersion::Bsp29 | BspVersion::Bsp2Psb | BspVersion::Bsp2 | BspVersion::Quake64 => {
+            MapOrigin::Ordinary
+        }
     }
 }
 

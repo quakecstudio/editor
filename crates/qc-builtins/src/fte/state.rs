@@ -46,10 +46,21 @@ pub struct FteState {
     pub versions: Versions,
     /// The seconds the server has run, whatever the level.
     pub realtime: f64,
+    /// Whose map the level is.
+    pub map: MapOrigin,
     /// Where the game's files are.
     pub host: Host,
     /// What the builtins printed, which the host takes to its console.
     pub console: Vec<u8>,
+}
+
+/// `fromgame`: the game whose maps are as the level's is (FTEBI-48).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MapOrigin {
+    /// The game's own.
+    #[default]
+    Ordinary,
+    HalfLife,
 }
 
 /// What the `dimension_` fields of an entity start at, where the program has no

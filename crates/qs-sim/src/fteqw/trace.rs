@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use qc_builtins::fte::vectors::Axes;
 use qc_vm::convert::double_to_float;
-use qs_bsp::BspFormat;
+use qs_bsp::{BspFormat, BspVersion};
 use qs_units::{Bounds, Vec3};
 
 use super::brushes::{AddedBrushes, AddedHit, MoverShape};
@@ -34,6 +34,15 @@ const PLAYER_WIDTH: f32 = 32.1;
 const HALF_PLAYER_HEIGHT: f32 = 28.1;
 /// The widest a box is that takes Hexen II's hull of a pentacle.
 const PENTACLE_WIDTH: f32 = 8.1;
+/// The height below which a box takes Half-Life's hull of a player that ducks.
+const DUCKED_HEIGHT: f32 = 54.1;
+const DUCKED_HULL: usize = 3;
+/// Half-Life's hulls, from the second on: a player, a large monster and a player that ducks.
+const HALF_LIFE_HULLS: [([f32; 3], [f32; 3]); 3] = [
+    ([-16.0, -16.0, -36.0], [16.0, 16.0, 36.0]),
+    ([-32.0, -32.0, -32.0], [32.0, 32.0, 32.0]),
+    ([-16.0, -16.0, -18.0], [16.0, 16.0, 18.0]),
+];
 const HALF_PLAYER_HULL: usize = 3;
 const PENTACLE_HULL: usize = 4;
 const GOLEM_HULL: usize = 5;
@@ -165,64 +174,67 @@ pub(super) fn between(from: Vec3, fraction: f32, to: Vec3) -> Vec3 {
 }
 
 impl HullSet {
-    /// `Q1BSP_ChooseHull`: the hull of the model whose head nodes are `heads` that a box is
-    /// moved through.
-    fn choose_hull(&self, heads: &[i32], movement: &Movement) -> (Hull<'_>, Vec3) {
-        let format = self.format();
-        let index = movement
-            .hull
-            .checked_sub(1)
-            .filter(|&index| index == 0 || format.hull_box(index).is_some())
-            .unwrap_or_else(|| {
-                let size = movement.size.size();
-                let (width, height) = (size.x(), size.z());
-                if width < POINT {
-                    return 0;
-                }
-                match format {
-                    BspFormat::Hexen2 => {
-                        if width <= PENTACLE_WIDTH {
-                            PENTACLE_HULL
-                        } else if width <= PLAYER_WIDTH && height <= HALF_PLAYER_HEIGHT {
-                            HALF_PLAYER_HULL
-                        } else if width <= PLAYER_WIDTH {
-                            1
-                        } else {
-                            GOLEM_HULL
-                        }
-                    }
-                    BspFormat::Quake => {
-                        if width <= PLAYER_WIDTH {
-                            1
-                        } else {
-                            2
-                        }
-                    }
-                }
-            });
-        // FTE measures from a plane in floats in every game.
-        let hull = self.hull(index, heads).in_game(BspFormat::Quake);
-        let offset = hull.clip_mins - movement.size.mins();
-        (hull, offset)
+    /// The box that hull `index` is for; `None` for the first, which is a point's, and for one that
+    /// the map does not have.
+    fn hull_size(&self, index: usize) -> Option<Bounds> {
+        let (mins, maxs) = match (self.format(), self.version()) {
+            (BspFormat::Quake, BspVersion::Valve) => {
+                *index.checked_sub(1).and_then(|n| HALF_LIFE_HULLS.get(n))?
+            }
+            (
+                BspFormat::Quake,
+                BspVersion::Bsp29 | BspVersion::Bsp2Psb | BspVersion::Bsp2 | BspVersion::Quake64,
+            )
+            | (BspFormat::Hexen2, _) => self.format().hull_box(index)?,
+        };
+        Some(Bounds::new(Vec3::from(mins), Vec3::from(maxs)))
+    }
+
+    /// `Q1BSP_ChooseHull`: which hull of the model whose head nodes are `heads` a box of `size` is
+    /// moved through, where `asked` is one more than the hull that is asked for.
+    fn choose_hull(&self, heads: &[i32], size: Vec3, asked: usize) -> usize {
+        // A model whose hull starts past the last node does not have it.
+        let is_there = |index: usize| {
+            self.hull_size(index).is_some() && {
+                let hull = self.hull(index, heads);
+                hull.first <= hull.last
+            }
+        };
+        let asked = asked.checked_sub(1);
+        if let Some(index) = asked.filter(|&index| index == 0 || is_there(index)) {
+            return index;
+        }
+        let (width, height) = (size.x(), size.z());
+        if width < POINT {
+            0
+        } else if is_there(GOLEM_HULL) {
+            if width <= PENTACLE_WIDTH && is_there(PENTACLE_HULL) {
+                PENTACLE_HULL
+            } else if width <= PLAYER_WIDTH && height <= HALF_PLAYER_HEIGHT {
+                HALF_PLAYER_HULL
+            } else if width <= PLAYER_WIDTH {
+                1
+            } else {
+                GOLEM_HULL
+            }
+        } else if !is_there(1) {
+            0
+        } else if width <= PLAYER_WIDTH || !is_there(2) {
+            if height < DUCKED_HEIGHT && is_there(DUCKED_HULL) {
+                DUCKED_HULL
+            } else {
+                1
+            }
+        } else {
+            2
+        }
     }
 
     /// The box of the hull that a box of `size` is moved through, `clip_mins` to `clip_maxs`.
-    pub(super) fn hull_bounds(&self, size: Bounds, hull: usize) -> Bounds {
-        let movement = Movement {
-            start: Vec3::ZERO,
-            end: Vec3::ZERO,
-            size,
-            stops: Contents::EMPTY,
-            hull,
-            shape: MoverShape::Box,
-        };
-        let (hull, _) = self.choose_hull(&[], &movement);
-        let format = self.format();
-        (0..=GOLEM_HULL)
-            .filter_map(|index| format.hull_box(index))
-            .map(|(mins, maxs)| Bounds::new(Vec3::from(mins), Vec3::from(maxs)))
-            .find(|bounds| bounds.mins() == hull.clip_mins)
-            .unwrap_or(Bounds::at(Vec3::ZERO))
+    pub(super) fn hull_bounds(&self, size: Bounds, asked: usize) -> Bounds {
+        // FTE asks the map's own model.
+        let index = self.choose_hull(&[], size.size(), asked);
+        self.hull_size(index).unwrap_or(Bounds::at(Vec3::ZERO))
     }
 
     /// What the model whose head nodes are `heads` has at `point`, told from the model.
@@ -353,7 +365,11 @@ impl Movement {
     ) -> Result<Impact, CollisionError> {
         let mut impact = Impact::unmoved(Vec3::ZERO);
         let Brushwork { set, model, .. } = brushwork;
-        let (hull, offset) = set.choose_hull(&model.heads, self);
+        let index = set.choose_hull(&model.heads, self.size.size(), self.hull);
+        // FTE measures from a plane in floats in every game.
+        let hull = set.hull(index, &model.heads).in_game(BspFormat::Quake);
+        let foot = set.hull_size(index).map_or(Vec3::ZERO, Bounds::mins);
+        let offset = foot - self.size.mins();
         let mut line = (self.start - offset, self.end - offset);
         if let Some(axes) = axes {
             line = (seen_by(axes, line.0), seen_by(axes, line.1));
@@ -669,5 +685,72 @@ impl Hole {
         };
         trace.plane = side;
         number == 1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::{MapSpec, bsp, plane};
+
+    fn set(format: BspFormat, version: BspVersion) -> HullSet {
+        let mut bsp = bsp(&MapSpec {
+            format,
+            planes: vec![plane([0.0, 0.0, 1.0], 0.0, 2)],
+            clipnodes: vec![qs_bsp::ClipNode {
+                planenum: 0,
+                children: [-1, -2],
+            }],
+            ..MapSpec::default()
+        });
+        bsp.version = version;
+        HullSet::new(&bsp)
+    }
+
+    fn size(width: f32, height: f32) -> Vec3 {
+        Vec3::new(width, width, height)
+    }
+
+    // spec FTEBI-48.1: a box takes the hull of its width and height
+    #[test]
+    fn a_half_life_map_has_a_hull_for_who_ducks() {
+        let set = set(BspFormat::Quake, BspVersion::Valve);
+        let taken = |width, height| set.choose_hull(&[], size(width, height), 0);
+        assert_eq!(taken(2.9, 72.0), 0);
+        assert_eq!([taken(32.0, 72.0), taken(32.1, 54.1)], [1, 1]);
+        assert_eq!([taken(32.0, 36.0), taken(3.0, 54.0)], [3, 3]);
+        assert_eq!(taken(33.0, 36.0), 2);
+        let ducked = Bounds::new(Vec3::splat(-16.0), Vec3::splat(16.0));
+        let bounds = set.hull_bounds(ducked, 0);
+        assert_eq!(bounds.size(), Vec3::new(32.0, 32.0, 36.0));
+        assert_eq!(set.hull_bounds(ducked, 2).size().z(), 72.0);
+        assert_eq!(set.hull_bounds(ducked, 1).size(), Vec3::ZERO);
+    }
+
+    // spec FTEBI-48.1, FTEBI-21.2: Quake's maps have no such hull, and Hexen II's have their own
+    #[test]
+    fn each_games_maps_have_their_hulls() {
+        let quake = set(BspFormat::Quake, BspVersion::Bsp29);
+        let taken = |width, height| quake.choose_hull(&[], size(width, height), 0);
+        assert_eq!([taken(32.0, 36.0), taken(33.0, 36.0)], [1, 2]);
+        assert_eq!(quake.choose_hull(&[], size(32.0, 36.0), 4), 1);
+        let hexen2 = set(BspFormat::Hexen2, BspVersion::Bsp29);
+        let taken = |width, height| hexen2.choose_hull(&[], size(width, height), 0);
+        assert_eq!([taken(2.0, 2.0), taken(8.0, 8.0)], [0, 4]);
+        assert_eq!([taken(32.0, 28.0), taken(32.0, 56.0)], [3, 1]);
+        assert_eq!(taken(48.0, 40.0), 5);
+    }
+
+    // spec FTEBI-48.1: a hull that starts past the last node is not there
+    #[test]
+    fn a_model_can_lack_a_hull() {
+        let set = set(BspFormat::Quake, BspVersion::Valve);
+        let taken =
+            |heads: [i32; 4], width, height| set.choose_hull(&heads, size(width, height), 0);
+        assert_eq!(taken([0, 0, 0, 9], 32.0, 36.0), 1);
+        assert_eq!(taken([0, 0, 9, 0], 64.0, 64.0), 1);
+        assert_eq!(taken([0, 0, 9, 0], 64.0, 36.0), 3);
+        assert_eq!(taken([0, 9, 0, 0], 32.0, 72.0), 0);
+        assert_eq!(set.choose_hull(&[0, 0, 9, 0], size(32.0, 72.0), 3), 1);
     }
 }

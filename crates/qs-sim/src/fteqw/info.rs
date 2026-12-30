@@ -13,9 +13,9 @@
 //! (FTEBI-34).
 
 use qc_builtins::engine_state::StaticBuffer;
-use qc_builtins::fte::Function;
 use qc_builtins::fte::funstring::{Glyph, Marks, drawn, marked_text};
 use qc_builtins::fte::parse::{Escapes, Quotes, quoted};
+use qc_builtins::fte::{Function, MapOrigin};
 use qc_builtins::info::{InfoChange, InfoTable};
 use qc_builtins::userinfo::atoi;
 use qc_progs::Game;
@@ -480,6 +480,22 @@ impl ServerCall<'_, '_, '_> {
     pub(super) fn set_quietly(&mut self, table: InfoTable, key: &[u8], value: &[u8]) -> InfoChange {
         let cvars = &mut self.server.builtins.engine_mut().cvars;
         cvars.info_mut().set_blob_for_key(table, key, value)
+    }
+
+    /// `SV_SpawnServer`: what the server says of a level that it starts (FTEBI-48.3).
+    pub(crate) fn tell_level(&mut self, startspot: &[u8]) {
+        let cheats = if self.is_on("sv_cheats") { "ON" } else { "" };
+        let origin = match self.server.builtins.engine().fte.map {
+            MapOrigin::Ordinary => "",
+            MapOrigin::HalfLife => "30",
+        };
+        for (key, value) in [
+            (b"*cheats".as_slice(), cheats.as_bytes()),
+            (b"*bspversion", origin.as_bytes()),
+            (b"*startspot", startspot),
+        ] {
+            let _change = self.set_quietly(InfoTable::Server, key, value);
+        }
     }
 
     /// Sets a key of the server's, and tells the clients when they may know it.

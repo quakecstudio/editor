@@ -4,7 +4,8 @@
 //! what is right, and the brushes that a map lists (FTEBI-47). What the two servers do alike is in
 //! `docs/spec/vectors/fte-server/hits.qc`.
 
-use qc_progs::OpcodeSet;
+use qc_progs::{OpcodeSet, Progs, ReadOptions};
+use qs_bsp::BspVersion;
 
 use super::{P, PLAYER_SIZE, Running, compile_for_fteqw, ledge, moved, running_from, running_on};
 use crate::fixtures::{bsp, listed_brushes};
@@ -245,4 +246,38 @@ fn a_maps_brushes_stand_for_its_hulls() {
         ],
         "the brush is there and the floor is not"
     );
+}
+
+// spec FTEBI-48.2, FTEBI-48.3: a program is told of a level that is Half-Life's
+#[test]
+fn a_program_knows_a_half_life_map() {
+    let source = "void(string s, ...) print = #339;\n\
+        string(float n) ftos = #26;\n\
+        float(string name) cvar = #45;\n\
+        string(entity e, string key) infokey = #80;\n\
+        void() tell = { print(ftos(cvar(\"halflifebsp\")), \"<\", infokey(world, \"*bspversion\"),\n\
+        \"><\", infokey(world, \"*startspot\")); print(\"><\", infokey(world, \"*cheats\"), \"><\",\n\
+        infokey(world, \"map\"), \">\"); };\n\
+        void() worldspawn = { tell(); };\n\
+        void() StartFrame = { if (time > 1.21) tell(); };\n";
+    let said = |version, settings: &[(&str, &str)]| {
+        let mut map = bsp(&ledge());
+        map.version = version;
+        map.entity_lump = b"{\n\"classname\" \"worldspawn\"\n}\n";
+        let owned = |(name, value): &(&str, &str)| ((*name).to_owned(), (*value).to_owned());
+        let options = LoadOptions {
+            startspot: Some("c1a0".to_owned()),
+            settings: settings.iter().map(owned).collect(),
+            ..options()
+        };
+        let mut run = running_on(&map, compile_for_fteqw(source), files(), options);
+        let progs = Progs::read_with(&run.progs, ReadOptions::UNCHECKED).unwrap();
+        run.world.settle(&progs).unwrap();
+        run.frames(2, TIC).unwrap();
+        String::from_utf8_lossy(&run.world.server.console_out).into_owned()
+    };
+    let half_life = said(BspVersion::Valve, &[("sv_cheats", "1")]);
+    assert_eq!(half_life, "1<30><c1a0><ON><>1<30><c1a0><ON><test>");
+    let quake = said(BspVersion::Bsp29, &[]);
+    assert_eq!(quake, "0<><c1a0><><>0<><c1a0><><test>");
 }

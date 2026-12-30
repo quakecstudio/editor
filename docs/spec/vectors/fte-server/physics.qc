@@ -202,6 +202,31 @@ void() pushes =
 	setorigin(wall, '0 0 0'); wall.velocity = '0 0 0';
 };
 
+void(string name, vector step, vector turn, entity e) by_hand =
+{
+	print(name, " ", ftos(pushmove(wall, step, turn)), "\n");
+	told(wall); told(e);
+};
+
+void() pushed_by_hand =
+{
+	local entity e;
+	title("by hand");
+	// spec FTEBI-21.64: a program pushes, and is told whether it could
+	e = made("rider", MOVETYPE_STEP, SOLID_SLIDEBOX, '275 288 104.5'); watch(e, 3);
+	by_hand("up", '0 0 8', '0 0 0', e);
+	by_hand("aside", '-3 5 0', '0 0 0', e);
+	by_hand("turn", '0 0 0', '0 5 0', e);
+	by_hand("back", '3 -5 -8', '0 -5 0', e);
+	by_hand("none", '0 0 0', '0 0 0', e);
+	remove(e);
+	setorigin(wall, '0 0 0'); wall.angles = '0 0 0';
+	e = made("squeezed", MOVETYPE_STEP, SOLID_SLIDEBOX, '272 288 23'); watch(e, 1);
+	by_hand("down", '0 0 -60', '0 0 0', e);
+	remove(e);
+	setorigin(wall, '0 0 0'); wall.angles = '0 0 0';
+};
+
 void() tosses =
 {
 	local entity e;
@@ -245,5 +270,5 @@ void() test =
 	// So that every frame is as long, however fast the computer is.
 	cvar_set("sv_mintic", "0.1"); cvar_set("sv_maxtic", "0.1");
 	sleep(0.2);
-	falls(); steps(); thoughts(); chains(); pushes(); tosses(); portals();
+	falls(); steps(); thoughts(); chains(); pushes(); pushed_by_hand(); tosses(); portals();
 };

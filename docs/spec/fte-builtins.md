@@ -631,6 +631,8 @@ game's own is 0. Number -1 is the program that runs, -2 the first program that h
   - It has no width.
   - It is not solid, or is a trigger. It becomes a point at its feet.
   - The pusher's `skin` is below 0.
+- **FTEBI-21.64** `pushmove` pushes an entity by a step and a turn at once, whatever its clock says. It gives 1 when the
+  entity went there and 0 when something was in the way.
 
 ### A player that the frames move
 
@@ -1509,3 +1511,19 @@ keeps those, and the triangles of the models of FTEBI-46.5, in a tree that stops
   `pointcontents` finds no triangle.
 - **FTEBI-47.5** The tree does not change what a move meets. Fewer than 8 solids are looked at in turn, and more are divided in
   halves along an axis.
+
+## FTEBI-48 Half-Life's maps
+
+**Source:** `gl/gl_model.c`, `Mod_LoadClipnodes`, `Mod_LoadSubmodels`, `Mod_LoadBrushModel`; `common/q1bsp.c`,
+`Q1BSP_ChooseHull`; `server/pr_cmds.c`, `PF_cvar`; `server/sv_init.c`, `SV_SpawnServer`.
+
+- **FTEBI-48.1** A map of version 30 has Half-Life's hulls. A box less than 3 wide is a point. One up to 32.1 wide takes the
+  hull of a player that ducks (32 by 32 by 36) when it is less than 54.1 high, or else that of a player (32 by 32 by 72).
+  A wider one takes the hull of 64 by 64 by 64. A map of Quake's has no hull for a player that ducks.
+  A model whose hull starts past the last node does not have that hull, and a smaller box or a point stands for it.
+- **FTEBI-48.2** `cvar("halflifebsp")` is 1 in such a map and 0 in any other. There is no setting of the name.
+- **FTEBI-48.3** The server's info tells of the level as it starts.
+  - `*bspversion` is `30` for such a map.
+  - `*startspot` is the place that the last level named for the players to start at.
+  - `*cheats` is `ON` when `sv_cheats` is set.
+  - `map` is the level's name, from the end of its start on.
