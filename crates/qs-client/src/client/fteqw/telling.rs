@@ -20,7 +20,7 @@ use qs_units::Vec3;
 use super::Shower;
 use crate::client::Client;
 use crate::client::event::{Event, SoundRef, SoundStart};
-use crate::models::Models;
+use crate::models::{Models, ProgramStart};
 use crate::view::{Dialect, Hit};
 
 /// `PRINT_HIGH` and `PRINT_CHAT`.
@@ -44,7 +44,45 @@ const CLIENTS_OWN: [&[u8]; 9] = [
 /// The place of the only player that this client has.
 const SEAT: usize = 0;
 
+/// The names of the level that a client's program starts with, the lists' first names empty.
+#[derive(Clone, Copy, Debug)]
+pub struct LevelNames<'c> {
+    /// What the level is called.
+    pub level: &'c [u8],
+    pub models: &'c [String],
+    pub sounds: &'c [String],
+    pub effects: &'c [Vec<u8>],
+}
+
 impl Client {
+    /// The names of the level, once FTEQW's server has told them.
+    #[must_use]
+    pub fn level_names(&self) -> Option<LevelNames<'_>> {
+        let fteqw = self.fteqw.as_deref()?;
+        Some(LevelNames {
+            level: &self.level.name,
+            models: &self.level.model_names,
+            sounds: &fteqw.sounds,
+            effects: fteqw.reader.effect_names(),
+        })
+    }
+
+    /// Starts the client's program, and tells the server whether there is one to send entities to.
+    pub(in crate::client) fn start_program(
+        &self,
+        models: &mut dyn Models,
+        events: &mut Vec<Event>,
+    ) {
+        if self.fteqw.is_none() {
+            return;
+        }
+        let command = match models.start_program(self) {
+            ProgramStart::Runs => &b"enablecsqc"[..],
+            ProgramStart::Missing => b"disablecsqc",
+        };
+        events.push(Event::ServerCommand(command.to_vec()));
+    }
+
     /// Tells the client's program of `event`: whether the program has seen to it.
     pub(in crate::client) fn tell_program(&self, event: Told<'_>, models: &mut dyn Models) -> bool {
         self.fteqw.is_some() && models.program_takes(self, event)

@@ -240,6 +240,13 @@ impl ModelInfo {
     }
 }
 
+/// Whether a client has a program of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProgramStart {
+    Runs,
+    Missing,
+}
+
 /// How the client learns of the models the server names (CLIENT-1.1): the host loads the
 /// file and describes it, or says it is missing.
 pub trait Models {
@@ -257,6 +264,12 @@ pub trait Models {
     /// cannot be read, and here for a host that has no maps.
     fn leafs(&mut self, _world: &str) -> Option<LeafTree> {
         None
+    }
+
+    /// Starts the client's program, now that `client` knows the names of the level's models and
+    /// sounds (FTENET-14.7).
+    fn start_program(&mut self, _client: &Client) -> ProgramStart {
+        ProgramStart::Missing
     }
 
     /// Has the client's program read the part of a message that FTEQW's server left to it

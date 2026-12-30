@@ -395,7 +395,7 @@ impl Client {
             }
             infos.push(Some(info));
         }
-        self.finish_model_list(names, infos, events)?;
+        self.finish_model_list(names, infos, models, events)?;
         self.demo_level();
         Ok(())
     }

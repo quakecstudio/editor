@@ -371,3 +371,5 @@ An effect has a name, such as `te_explosion`. These are the ones that FTE's clas
 - **FTENET-14.5** The program is told when the name, the colours or another word of a player changes, and when one of the server's does. In Quake and
   Hexen II it hears of a player when the colours come, not when the name or the frags do.
 - **FTENET-14.6** While the program reads its part of a message, it sees the clocks as the messages before it left them.
+- **FTENET-14.7** The program starts when the client knows the names of the level's models, sounds and effects. The client then
+  tells the server `enablecsqc` when the program runs, and `disablecsqc` when there is none. (`CL_LoadModels`)

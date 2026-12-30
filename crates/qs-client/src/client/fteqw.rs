@@ -31,6 +31,7 @@ use qs_units::Vec3;
 
 pub use self::effects::Shower;
 use self::effects::{LiveBeam, LiveModel};
+pub use self::telling::LevelNames;
 use super::game_state::GameState;
 use super::player::CLIENT_MAX_STATS;
 use super::{CLIENT_SIGNONS, Client, Event, ModelIndex, ParseError, readings};

@@ -39,6 +39,7 @@ mod menu;
 mod pictures;
 mod programs;
 mod scene;
+mod screen;
 
 /// What every program of these tests starts with. A client's program may have its globals and
 /// fields in any order.

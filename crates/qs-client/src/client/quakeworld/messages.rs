@@ -482,6 +482,7 @@ impl Client {
         &mut self,
         names: Vec<String>,
         infos: Vec<Option<ModelInfo>>,
+        models: &mut dyn Models,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
         let sounds = self.qw_reading()?.sound_names.clone();
@@ -498,6 +499,7 @@ impl Client {
             models: names,
             sounds,
         });
+        self.start_program(models, events);
         let qw = self.qw_reading()?;
         events.push(Event::ServerCommand(
             format!(

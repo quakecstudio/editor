@@ -500,6 +500,7 @@ impl Client {
             models: model_names,
             sounds: sound_names,
         });
+        self.start_program(models, events);
         Ok(())
     }
 

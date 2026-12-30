@@ -42,8 +42,8 @@ pub use client::{
     DynamicLightSettings, EffectEntity, EffectEntityId, EffectRun, Event, ExtraLights, FlashWay,
     FteqwSettings, GameState, GameStateError, GameStateMut, H2_MAX_MODELS, H2_MAX_SOUNDS,
     H2_MAX_STATIC_ENTITIES, HEARD_KEPT, HeardLine, HeardSound, Hexen2, Hexen2Entity, Hud,
-    IntermissionKind, IntermissionScreen, Intro, LightColors, Looks, MissionPack, MissionPacks,
-    ModelIndex, ParseError, PlayerNum, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo,
+    IntermissionKind, IntermissionScreen, Intro, LevelNames, LightColors, Looks, MissionPack,
+    MissionPacks, ModelIndex, ParseError, PlayerNum, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo,
     QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH, SOUNDS_KEPT, Score, Scores, SentEntity,
     ServerPicture, Shower, Shown, SkinFault, SkinPic, SoundRef, SoundStart, Stage, Standing,
     Stream, StreamKind, StreamOwner, StringLine, Whose, stat,
@@ -76,7 +76,8 @@ pub use menu::{
 };
 pub use message::Reader;
 pub use models::{
-    CLIENT_RAND_MAX, FrameInfo, ModelInfo, ModelKind, Models, Random, SYNCTYPE_RAND, flags,
+    CLIENT_RAND_MAX, FrameInfo, ModelInfo, ModelKind, Models, ProgramStart, Random, SYNCTYPE_RAND,
+    flags,
 };
 pub use particles::hexen2::q_sqrt;
 pub use particles::hexen2::{

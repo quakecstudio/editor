@@ -32,7 +32,7 @@ use crate::client::{
     Client, ClientLimits, Demo, DemoRecorder, DemoTrack, Event, MissionPacks, ParseError,
 };
 use crate::fitz_tests::{NoRandom, datagram, msg, serverinfo};
-use crate::models::{ModelInfo, ModelKind, Models};
+use crate::models::{ModelInfo, ModelKind, Models, ProgramStart};
 use crate::scene::Scene;
 
 const MODEL: u16 = 2;
@@ -839,6 +839,16 @@ impl Models for Listening {
         None
     }
 
+    fn start_program(&mut self, client: &Client) -> ProgramStart {
+        let names = client.level_names().unwrap();
+        self.heard
+            .push(format!("start {:?} {:?}", names.models, names.sounds));
+        match self.taking {
+            Taking::All => ProgramStart::Runs,
+            Taking::Nothing => ProgramStart::Missing,
+        }
+    }
+
     fn program_reads(
         &mut self,
         client: &Client,
@@ -977,4 +987,25 @@ fn a_program_sees_the_clocks_as_it_reads() {
     let packets = [told(2.0, &[]), vec![83, 9]];
     let (heard, _) = listen(&mut player, Taking::All, &packets);
     assert_eq!(heard, ["9 Some([1.0, 2.0])"]);
+}
+
+// spec FTENET-14.7: the program starts with the names of the level, and the server is told whether
+// it runs
+#[test]
+fn the_server_is_told_whether_a_program_runs() {
+    let replies = [
+        (Taking::All, &b"enablecsqc"[..]),
+        (Taking::Nothing, b"disablecsqc"),
+    ];
+    for (taking, reply) in replies {
+        let mut player = Player::new();
+        let (heard, events) = listen(&mut player, taking, &[serverinfo(Protocol::NETQUAKE)]);
+        let names = player.client.level_names().unwrap();
+        assert!(!names.models.is_empty());
+        assert_eq!(
+            heard,
+            [format!("start {:?} {:?}", names.models, names.sounds)]
+        );
+        assert!(events.contains(&Event::ServerCommand(reply.to_vec())));
+    }
 }

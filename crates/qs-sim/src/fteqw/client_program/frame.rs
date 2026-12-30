@@ -5,6 +5,7 @@
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_parse.c, CL_ProcessUserInfo, CL_SetStatMovevar, CL_SetStatNumeric, CL_SetStatString
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/sbar.c, Sbar_SortFrags
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/r_2d.c, R2D_Console_Resize
 
 //! What the client shows a client program of the game (CSM-6): the time, the players, the
 //! numbers of the status bar and the moves that the player has made.
@@ -12,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use qc_builtins::engine_state::Cvars;
 use qc_edict::EdictNumber;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_units::{Bounds, Vec3};
@@ -23,7 +25,7 @@ use crate::fteqw::pmove::Coordinates;
 use crate::fteqw::sent::{SentEntity, SentPlayer};
 use crate::fteqw::stats::stat;
 use crate::protocol::Protocol;
-use crate::spawn::c_atoi;
+use crate::spawn::{c_atof, c_atoi};
 
 /// `MAX_CL_STATS`: how many numbers of the status bar a player has.
 pub const MAX_STATS: usize = 256;
@@ -511,6 +513,83 @@ pub struct Screen {
 impl Screen {
     /// `vid.dpi_x` when the system does not say.
     const DENSITY: f32 = 96.0;
+    /// The height that pictures are drawn for when no setting says.
+    const HEIGHT: f32 = 480.0;
+    /// The least size that `vid_minsize` starts with, and that FTE itself needs.
+    const LEAST: [i32; 2] = [320, 200];
+
+    /// `R2D_Console_Resize`: a screen of `pixels`, in the units that `settings` ask for (CSM-32).
+    #[must_use]
+    pub fn of(pixels: [f32; 2], settings: &Cvars) -> Self {
+        let whole = |name: &str| settings.value(name).map_or(0, float_to_int);
+        let words = |name: &str| {
+            let text = settings.text(name).unwrap_or_default();
+            let words = text.split_ascii_whitespace();
+            words
+                .map(|word| c_atof(word.as_bytes()))
+                .collect::<Vec<_>>()
+        };
+        let [across, down] = pixels.map(float_to_int);
+        let least = words("vid_minsize");
+        let least: [f32; 2] = [0, 1].map(|axis| {
+            let own = Self::LEAST.get(axis).copied().map_or(0.0, int_to_float);
+            let first = if least.is_empty() { own } else { 0.0 };
+            least.get(axis).copied().unwrap_or(first)
+        });
+        let scales = words("vid_conautoscale");
+        let scale = scales.first().copied().unwrap_or(0.0);
+        let size = if scale > 0.0 {
+            let second = scales.get(1).copied().filter(|second| *second > 0.0);
+            let shares = [scale, second.unwrap_or(scale)].map(|scale| 1.0 / scale);
+            let [width, height] = [across, down].map(int_to_float);
+            let [wide, tall] = shares;
+            [width * wide, height * tall].map(float_to_int)
+        } else {
+            let part = |of: i32, by: i32, whole: i32| of.wrapping_mul(by).checked_div(whole);
+            let mut size = [whole("vid_conwidth"), whole("vid_conheight")];
+            if size == [0; 2] {
+                let [_, least_height] = least;
+                let art = words("vid_baseheight").into_iter();
+                let art = art.filter(|art| *art < int_to_float(down) && *art >= least_height);
+                size = [0, Self::height_for(down, art.fold(0.0, f32::max))];
+            }
+            let [width, height] = size;
+            match (width, height) {
+                (0, height) => [part(height, across, down).unwrap_or(across), height],
+                (width, 0) => [width, part(width, down, across).unwrap_or(down)],
+                size => size.into(),
+            }
+        };
+        let mut shown = [0.0; 2];
+        let bounds = size.into_iter().zip(least).zip(Self::LEAST);
+        for (shown, ((size, least), own)) in shown.iter_mut().zip(bounds) {
+            let size = if int_to_float(size) < least {
+                float_to_int(least)
+            } else {
+                size
+            };
+            *shown = int_to_float(size.max(own));
+        }
+        Self {
+            size: shown,
+            pixels,
+            density: [Self::DENSITY; 2],
+        }
+    }
+
+    /// How high a screen of `down` pixels is for pictures that were drawn for a height of `art`: a
+    /// half, a quarter and so on of the pixels, as long as no picture gets smaller.
+    fn height_for(down: i32, art: f32) -> i32 {
+        let art = float_to_int(art);
+        if art == 0 {
+            return float_to_int(Self::HEIGHT);
+        }
+        let mut height = down;
+        while height >> 1 >= art {
+            height >>= 1;
+        }
+        height
+    }
 
     /// A place among the dots of the screen, in the units that pictures are drawn in.
     pub(super) fn on_screen(self, [across, down]: [f32; 2]) -> [f32; 2] {

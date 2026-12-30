@@ -981,3 +981,14 @@ A menu has most of a client's builtins, but by numbers of its own. These are its
   `changelevel`, unless the client is on another server.
 - **CSM-31.17** `precache_sound` loads a sound and gives its name back, or no text for an empty name.
 - **CSM-31.18** Every builtin that FTE has a function for has an answer. `altstr_ins` and `clientcommand` have a number in a menu, and no function: a call is the error `not implemented`.
+
+## CSM-32 How large the screen is to a program
+
+**Source:** `client/r_2d.c`, `R2D_Console_Resize`; `client/renderer.c`, the settings.
+
+- **CSM-32.1** Pictures and texts are placed in units of their own, not in pixels. With no setting the screen is 480 of them high, and as wide as its shape makes it.
+- **CSM-32.2** `vid_conwidth` and `vid_conheight` set the size. When only one of them is set, the other follows from the shape of the screen.
+- **CSM-32.3** `vid_conautoscale` above 0 is how many pixels one unit has, and the other two settings then do nothing. A second number in it is for the height.
+- **CSM-32.4** `vid_baseheight` has up to four heights that the pictures of a game were drawn for. The largest that is less than the screen's pixels counts. The screen is then
+  as high as its pixels, halved as often as it stays at least that high. The setting counts only when none of the other three does.
+- **CSM-32.5** The screen is never smaller than `vid_minsize`, which starts as 320 by 200, and never smaller than 320 by 200. Its size is in whole units.
