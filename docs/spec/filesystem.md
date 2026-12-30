@@ -7,9 +7,11 @@ Describes how the engine turns a base directory and command-line options into a 
 directories and PAK archives, and how it finds a file on that path. It is as implemented by
 `WinQuake/common.c` in [id-Software/Quake](https://github.com/id-Software/Quake) at commit
 `bf4ac424ce754894ac8f1dae6a3981954bc9852d`. FS-5 has the 2021 rerelease's layout, and FS-6 how
-QuakeC Studio recognises an install and its files. The archive format is [`pak.md`](pak.md). FS-1 to
+QuakeC Studio recognises an install and its files. FS-7 to FS-9 are the search path of FTE's engine,
+for a project that plays in it. The archive format is [`pak.md`](pak.md). FS-1 to
 FS-5 are implemented by `crates/qs-vfs` ([#42](https://github.com/quakecstudio/editor/issues/42));
-FS-6 by `crates/qs-install` ([#43](https://github.com/quakecstudio/editor/issues/43)).
+FS-6 by `crates/qs-install` ([#43](https://github.com/quakecstudio/editor/issues/43)). FS-7 to FS-9
+are implemented by `crates/qs-vfs` ([#1541](https://github.com/quakecstudio/editor/issues/1541)).
 
 Paths below are written with `/`, which is what the engine's `sprintf` calls insert.
 
@@ -498,3 +500,184 @@ No game data is available to tests (LIC-4), so `qs-install`'s tests identify sta
 archives against rows made from their own sizes and checksums, and check that the table
 above and the code's table agree row for row. The MD5 code is checked against RFC 1321's
 test suite (appendix A.5).
+
+## FS-7 The game that FTE plays
+
+**Source:** `engine/common/fs.c`, `FS_ReadDefaultManifest`, `FS_GenerateLegacyManifest`,
+`FS_DirHasGame`, `FS_Manifest_ReadMem`, `FS_Manifest_ParseTokens`,
+`FS_Manifest_SetDefaultSettings`, `FS_GamedirIsOkay` and the table `gamemode_info`
+(fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`).
+
+FTE plays many games. A *manifest* says which one a base directory has: the folders it is in and the
+settings it starts with. FTE knows the manifests of the usual games by heart.
+
+### Behaviour
+
+- **FS-7.1** The manifest is the first of these that there is:
+  1. The file that `-manifest` names.
+  2. The game that an option names (FS-7.2).
+  3. `fteqw.fmf` of the base directory.
+  4. `default.fmf` of the base directory.
+  5. The game that the files of the base directory tell (FS-7.3).
+  6. An empty manifest, which has no folder.
+- **FS-7.2** The option is `-` and the short name of a game, such as `-rogue`. When two are given, the
+  one that comes first in FTE's table is taken. The manifest is `default.fmf` when that file is for
+  the same game, and FTE's own otherwise.
+- **FS-7.3** Each game has a few files that tell it. The game is the first in FTE's table with one of
+  its files in the base directory, in any case. The constants below have the files.
+- **FS-7.4** A manifest is lines of words. Comments start with `//` or are between `/*` and `*/`. A
+  word in double quotes may hold spaces, and two double quotes in it are one. The first word of a
+  line is what it sets, in any case, and a `*` before it is passed over:
+
+  | First word | What it sets |
+  | --- | --- |
+  | `ftemanifest`, `ftemanifestver` | The version of the manifest |
+  | `game` | The short name of the game; `quake` with no such line |
+  | `name` | The game's name for a person |
+  | `protocolname` | The name that servers and clients look for each other by |
+  | `mainconfig` | The file that settings are saved in; `.cfg` is added when it is not there |
+  | `defaultexec` | The console commands the game starts with |
+  | `basegame` | A folder of the game's own (FS-7.5) |
+  | `gamedir` | A folder of a mod (FS-7.5) |
+  | A word starting with `-` | One more command that the game starts with, without the `-` |
+  | `bind`, `set`, `seta`, `alias`, or a word starting with `+` | One more command that runs after `default.cfg` |
+
+  Lines about downloads, updates and the window are passed over. Another word is unknown. It makes a
+  manifest below version 2 no manifest at all, and from version 2 only the line is lost.
+
+  What the manifest leaves out is then taken from the game of its short name. Its own folders are
+  taken when it names no folder with `basegame`. A manifest whose file is not called `default.fmf` has
+  the name of its file until a line gives it another. A manifest of white space is no manifest.
+- **FS-7.5** `-basegame`, `-game` and `+gamedir` add folders to the manifest, in that order, each as
+  often as it is given. `-basegame` adds a folder of the game's own, and the other two a mod's. These
+  rules hold for every folder:
+  - A folder that is there already is not added again. When a mod's folder is added as one of the
+    game's own, it becomes one and keeps its place.
+  - There are at most 8.
+  - A `/` first means that `quakespasm.pak` belongs to the folder (FS-8.7).
+  - A `*` first means that nobody else is told of the folder (FS-7.6). `*` alone is the base directory's
+    packs (FS-8.8).
+  - The rest is the name of one folder. FTE refuses a name that is empty, starts with `.`, or has
+    `..`, `"`, `:`, `/`, `\`, `$` or an end of line in it. It also refuses names that start with
+    `downloads`, `docs`, `help`, `bin` or `lib`, in any case.
+- **FS-7.6** Other computers are told one folder: the last one added that has no `*`. New files are
+  written in the last folder of all.
+- **FS-7.7** The game is registered when `gfx/pop.lmp` is on the search path, whatever it holds.
+  Unlike FS-4, the file is not compared with anything.
+- **FS-7.8** QuakeC Studio does not do these things that FTE does, because the base directory is
+  always given and nothing is downloaded:
+  - It does not guess the game from the name of the program.
+  - It does not look for a manifest inside the program's own file.
+  - It does not search for an install of the game, or for the `steam:` folders of a manifest.
+  - It has no second folder in the user's home.
+  - It does not download packages, and knows none of FTE's package manager.
+  - It does not have the rows of games that are not QuakeC's: Quake II, Quake III and those after
+    them.
+
+### Constants
+
+The games of FTE's table, in its order, with the files that tell them:
+
+| Option | Files that tell it | Folders |
+| --- | --- | --- |
+| `-quake_rerel` | `QuakeEX.kpf` | `id1`, `*fte` |
+| `-quake` | `id1/pak0.pak`, `id1/quake.rc` | `id1`, `qw`, `*fte` |
+| `-afterquake` | `id1/pak0.pak`, `id1/quake.rc` | `id1`, `qw`, `*fte` |
+| `-netquake` | `id1/pak0.pak`, `id1/quake.rc` | `id1` |
+| `-spasm` | `quakespasm.pak` | `/id1` |
+| `-fitz` | `id1/pak0.pak`, `id1/quake.rc` | `id1` |
+| `-tenebrae` | `tenebrae/Pak0.pak`, `id1/quake.rc` | `id1`, `tenebrae` |
+| `-ezquake` | `id1/pak0.pak`, `id1/quake.rc` | `id1`, `qw`, `*ezquake` |
+| `-hipnotic` | `hipnotic/pak0.pak`, `hipnotic/gfx.wad` | `id1`, `qw`, `hipnotic`, `*fte` |
+| `-rogue` | `rogue/pak0.pak`, `rogue/gfx.wad` | `id1`, `qw`, `rogue`, `*fte` |
+| `-dopa` | `dopa/pak0.pak` | `id1`, `qw`, `dopa`, `*fte` |
+| `-mg1` | `mga/pak0.pak` | `id1`, `qw`, `mg1`, `*fte` |
+| `-quoth` | `quoth/pak0.pak` | `id1`, `qw`, `quoth`, `*fte` |
+| `-nehahra` | `nehahra/pak0.pak` | `id1`, `qw`, `nehahra`, `*fte` |
+| `-librequake` | `lq1/pak0.pak`, `lq1/gfx.pk3`, `lq1/quake.rc` | `lq1` |
+| `-portals` | `portals/hexen.rc`, `portals/pak3.pak` | `data1`, `portals`, `*fteh2` |
+| `-hexen2` | `data1/pak0.pak` | `data1`, `*fteh2` |
+| `-halflife` | `valve/liblist.gam` | `valve` |
+| `-gunman` | `rewolf/liblist.gam` | `rewolf` |
+| `-halflife2` | `hl2/gameinfo.txt` | `hl2`, `hl2mp` |
+| `-gmod9` | `gmod9/gameinfo.txt` | `css`, `hl2`, `hl2mp`, `gmod9` |
+
+## FS-8 The search path that FTE builds
+
+**Source:** `engine/common/fs.c`, `FS_AddDataFiles`, `FS_AddSingleDataFile`, `FS_AddPathHandle`,
+`FS_AddGameDirectory` and `FS_LoadWildDataFiles`, `engine/common/fs_pak.c`, `FSPAK_LoadArchive`, and
+`engine/common/fs_zip.c`, `FSZIP_LoadArchive`
+(fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`).
+
+What is added later is searched first, as in id's engine (FS-1).
+
+### Behaviour
+
+- **FS-8.1** These are added, in this order:
+  1. `QuakeEX.kpf` of the base directory.
+  2. The game's own folders, in the order of the manifest.
+  3. The mods' folders, in the order of the manifest.
+- **FS-8.2** A folder's packs are added before the folder. So a loose file hides the same file in the
+  packs of its folder. This is the other way round from id's engine.
+- **FS-8.3** The packs of a folder are added in this order, each once:
+  1. The packs that the file `pak.lst` names, in its order. They are words, or names in double quotes,
+     and `//` starts a comment.
+  2. For each kind of pack, `pak0`, `pak1` and so on, until one is missing or cannot be read.
+  3. For each kind of pack, all the others in the order of their letters, in any case. One that could
+     not be read in step 2 is tried again here.
+
+  A pack is searched for packs too, by the same rules.
+- **FS-8.4** The kinds of pack are told by the end of the name, in any case. Their order is `pak`,
+  `pk3`, `pk4`, `pkz`, `pkx`, `iwd`, `kpf`, then `pk3dir`. `pak` is an archive of PAK-7, and `pk3dir`
+  a folder. The others are zip files. A name that starts with `.` is no pack.
+- **FS-8.5** A zip gives its files in small letters, with `/` between folders. A name is in UTF-8 when
+  the zip says so, and in the characters of IBM's code page 437 otherwise. These files in it are left
+  out: one that is encrypted, one that is a patch, and one packed in another way than as it is or
+  with deflate. A time in the archive is the most exact one it has: that of Windows, that of Unix, or
+  the clock on the wall of the computer that wrote it.
+
+  A pack that cannot be read is left out, and FTE says so: `%s is not a pak` or
+  `Failed opening zipfile "%s" corrupt?`.
+
+  There are three differences on purpose:
+  - FTE loses count of the files when a zip has a name in UTF-8, and refuses most such zips. This is
+    a mistake in FTE, and QuakeC Studio reads them.
+  - FTE takes the month of a clock on the wall for the one after it. QuakeC Studio takes it as it is.
+  - FTE also reads zip64 files, files in several parts, FTE's own encryption, and files packed with
+    deflate64 or bzip2. QuakeC Studio does not.
+- **FS-8.6** QuakeC Studio looks for packs in packs 8 deep. FTE has no limit, and never comes to the
+  end of a pack that holds itself.
+- **FS-8.7** For a folder that `quakespasm.pak` belongs to (FS-7.5), that pack of the base directory
+  is added after the folder's `pak0` and before its `pak1`.
+- **FS-8.8** For the folder `*`, the packs of the base directory are added, but not the base directory
+  itself.
+
+## FS-9 Finding a file as FTE does
+
+**Source:** `engine/common/fs.c`, `FS_FLocateFile` and `FS_GetCleanPath`
+(fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`).
+
+### Behaviour
+
+- **FS-9.1** Names match in any case, in packs and in folders. When a pack has two files of one name,
+  the first is taken.
+- **FS-9.2** A name is cleaned first. `\` becomes `/`, and a `/` after another is dropped. The name is
+  refused, and so not found, in any of these cases:
+  - It is empty, or starts with `/` or `\`.
+  - It has a `:` in it.
+  - A part between two `/` starts with a `.`, with or without spaces before it.
+  - A part is only spaces.
+- **FS-9.3** The elements of the search path are asked in their order, and the first that has the file
+  gives it.
+- **FS-9.4** A file in a zip may be a link, as Unix has them. The zip says so in the file's mode. The
+  text of the link is the name of another file, and `\` in it becomes `/`:
+  - A name that starts with `/` is taken from the top of the search path.
+  - Any other name is taken from the folder of the link. Each `../` at its start goes one folder up,
+    and there is no file above the top.
+
+  That file is then looked for on the whole search path. A link of 128 bytes or more is an ordinary
+  file. After four links the next one is an ordinary file too.
+- **FS-9.5** The depth of a file is the number of game folders that are asked before it is found,
+  the one that has it included. Packs do not count. When the game's own folders are level, those of
+  them that come after the first one asked add nothing. FTE uses the depth to choose between two
+  files, such as `progs.dat` and `qwprogs.dat`.

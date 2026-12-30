@@ -21,6 +21,8 @@
 //! The behaviour is specified in `docs/spec/filesystem.md` (FS-1 to FS-5); archives are
 //! `qs-pak` (`docs/spec/pak.md`) and `gfx.wad` is checked with `qs-wad` (WAD-1.4).
 
+mod archive;
+mod fteqw;
 mod hexen2;
 mod host;
 mod quakeworld;
@@ -41,8 +43,10 @@ use std::path::{Path, PathBuf};
 use qs_bsp::PathId;
 use qs_pak::{Pak, PakError};
 use qs_wad::{Wad, WadError};
-use zip::Zip;
+use zip::{Zip, ZipError};
 
+pub use archive::{Archive, EntryNumber};
+pub use fteqw::{BaseFolders, FteqwGame};
 pub use hexen2::{
     H2_GAMENAME, H2_HEXENWORLD, H2_MISSION_PACK, Hexen2Edition, Hexen2Error, MissionPack,
 };
@@ -97,6 +101,13 @@ pub enum VfsError {
         /// What was wrong.
         error: PakError,
     },
+    /// A zip could not be read, or one of its members (FS-8).
+    Zip {
+        /// The archive's path as the engine names it.
+        path: String,
+        /// What was wrong.
+        error: ZipError,
+    },
     /// A `-path` archive could not be opened (FS-2.2).
     CouldntLoadPackfile {
         /// The argument.
@@ -133,6 +144,7 @@ impl fmt::Display for VfsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Archive { path, error } => write!(f, "{path} {error}"),
+            Self::Zip { path, error } => write!(f, "{path}: {error}"),
             Self::CouldntLoadPackfile { path } => write!(f, "Couldn't load packfile: {path}"),
             Self::CorruptedDataFile => f.write_str("Corrupted data file."),
             Self::ModifiedShareware => {
@@ -154,9 +166,37 @@ pub struct Directory {
     name: String,
     root: PathBuf,
     components: Vec<String>,
+    kind: DirectoryKind,
+}
+
+/// What a directory on the search path is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DirectoryKind {
+    /// One of the game's folders, such as `id1`.
+    Game,
+    /// A folder in place of a pack, such as `id1/textures.pk3dir` (FS-8).
+    Pack,
 }
 
 impl Directory {
+    /// The folder `folder` of the base directory `basedir`.
+    fn game(basedir: &str, folder: &str) -> Self {
+        let root = if basedir.is_empty() { "/" } else { basedir };
+        Self {
+            name: format!("{basedir}/{folder}"),
+            root: PathBuf::from(root),
+            components: components(folder).map(str::to_owned).collect(),
+            kind: DirectoryKind::Game,
+        }
+    }
+
+    /// The file `parts` in it, found as FS-3.7 says.
+    fn file<H: HostFs + ?Sized>(&self, host: &H, parts: &[&str]) -> Option<PathBuf> {
+        let mut all: Vec<&str> = self.components.iter().map(String::as_str).collect();
+        all.extend(parts.iter().copied());
+        resolve(host, &self.root, &all, EntryKind::File)
+    }
+
     /// The directory's path as the engine names it, such as `./id1`.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -168,40 +208,6 @@ impl Directory {
     pub fn host_path<H: HostFs + ?Sized>(&self, host: &H) -> Option<PathBuf> {
         let parts: Vec<&str> = self.components.iter().map(String::as_str).collect();
         resolve(host, &self.root, &parts, EntryKind::Dir)
-    }
-}
-
-/// A PAK archive on the search path.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Archive {
-    name: String,
-    path: PathBuf,
-    pak: Pak,
-}
-
-impl Archive {
-    /// The archive's path as the engine names it, such as `./id1/pak0.pak`.
-    #[must_use]
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The files the archive holds, `pack->numfiles` (PAK-2), as `path` prints it.
-    #[must_use]
-    pub fn file_count(&self) -> usize {
-        self.pak.entries().len()
-    }
-
-    /// The archive's host path.
-    #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// The loaded archive.
-    #[must_use]
-    pub const fn pak(&self) -> &Pak {
-        &self.pak
     }
 }
 
@@ -228,8 +234,8 @@ impl Element {
 /// Where a file is.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Location {
-    /// Entry `entry` of the archive.
-    Entry(usize),
+    /// This file of the archive.
+    Entry(EntryNumber),
     /// A loose file at this host path.
     Loose(PathBuf),
 }
@@ -322,6 +328,8 @@ pub struct Vfs<H> {
     edition: Option<Hexen2Edition>,
     /// Whether Hexen II's mission pack was added (H2-8.8).
     mission_pack: MissionPack,
+    /// What FTE's search path was built from, `None` for the others' (FS-7).
+    fteqw: Option<Box<FteqwGame>>,
 }
 
 /// Whose engine's lookup [`Vfs::find`] follows.
@@ -333,6 +341,8 @@ enum Rules {
     /// uHexen2's `FS_OpenFile`: the last of two entries of one name, and no shareware rule
     /// (H2-8.4).
     Hexen2,
+    /// FTE's `FS_FLocateFile`: names in any case, and links (FS-9).
+    Fteqw,
 }
 
 /// Whether the game is the full one or the shareware episode (FS-4.2).
@@ -418,22 +428,28 @@ impl<H: HostFs> Vfs<H> {
         default_basedir: &str,
     ) -> Result<Self, VfsError> {
         let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
-        let mut vfs = Self {
+        let mut vfs = Self::empty(host, "", Rules::Quake);
+        vfs.com_init_filesystem(&args, default_basedir)?;
+        vfs.com_check_registered()?;
+        Ok(vfs)
+    }
+
+    /// A search path with nothing on it yet, over the base directory `basedir`.
+    fn empty(host: H, basedir: &str, rules: Rules) -> Self {
+        Self {
             host,
             elements: Vec::new(),
             game_dir: String::new(),
             game_names: Vec::new(),
-            basedir: PathBuf::new(),
+            basedir: PathBuf::from(basedir),
             modified: false,
             proghack: false,
             registered: true,
-            rules: Rules::Quake,
+            rules,
             edition: None,
             mission_pack: MissionPack::Absent,
-        };
-        vfs.com_init_filesystem(&args, default_basedir)?;
-        vfs.com_check_registered()?;
-        Ok(vfs)
+            fteqw: None,
+        }
     }
 
     /// id's `COM_InitFilesystem` without `-cachedir` (FS-2.5).
@@ -484,6 +500,7 @@ impl<H: HostFs> Vfs<H> {
                         name: arg.to_owned(),
                         root: PathBuf::from(arg),
                         components: Vec::new(),
+                        kind: DirectoryKind::Game,
                     })
                 };
                 self.elements.insert(0, element);
@@ -498,17 +515,8 @@ impl<H: HostFs> Vfs<H> {
     /// Implements FS-1.4 to FS-1.6 and FS-1.12; game directory and archive names are matched
     /// as FS-3.7 says.
     fn com_add_game_directory(&mut self, basedir: &str, game: &str) -> Result<(), VfsError> {
-        let name = format!("{basedir}/{game}");
-        let root = if basedir.is_empty() {
-            PathBuf::from("/")
-        } else {
-            PathBuf::from(basedir)
-        };
-        let directory = Directory {
-            name: name.clone(),
-            root,
-            components: components(game).map(str::to_owned).collect(),
-        };
+        let directory = Directory::game(basedir, game);
+        let name = directory.name.clone();
         let resolved = directory.host_path(&self.host);
         self.game_dir.clone_from(&name);
         self.game_names.push(game.to_owned());
@@ -540,11 +548,7 @@ impl<H: HostFs> Vfs<H> {
             error,
         })?;
         self.modified |= pak.is_modified();
-        Ok(Some(Archive {
-            name: name.to_owned(),
-            path: path.to_path_buf(),
-            pak,
-        }))
+        Ok(Some(Archive::pak_on_disk(name, path, pak)))
     }
 
     /// id's `COM_CheckRegistered`.
@@ -613,12 +617,28 @@ impl<H: HostFs> Vfs<H> {
     #[must_use]
     pub fn path_ids(&self) -> Vec<PathId> {
         let mut ids = Vec::new();
-        let mut id: Option<PathId> = None;
+        let mut id = match self.rules {
+            Rules::Quake => None,
+            Rules::Hexen2 | Rules::Fteqw => Some(PathId::FIRST),
+        };
+        // id's engine adds a directory before its archives; Hexen II's and FTE add it after them.
+        let mut last_was_directory = false;
         for element in self.elements.iter().rev() {
-            if let Element::Directory(_) = element {
+            let is_directory = matches!(
+                element,
+                Element::Directory(Directory {
+                    kind: DirectoryKind::Game,
+                    ..
+                })
+            );
+            let starts_next = match self.rules {
+                Rules::Quake => is_directory,
+                Rules::Hexen2 | Rules::Fteqw => last_was_directory,
+            };
+            if starts_next {
                 id = Some(id.map_or(PathId::FIRST, PathId::next));
             }
-            // An archive is added after its game directory, so one always comes first.
+            last_was_directory = is_directory;
             ids.push(id.unwrap_or(PathId::FIRST));
         }
         ids.reverse();
@@ -652,25 +672,31 @@ impl<H: HostFs> Vfs<H> {
     /// Implements FS-2.4 and FS-3.1 to FS-3.5, FS-3.7 and FS-3.8.
     #[must_use]
     pub fn find(&self, name: &[u8]) -> Option<FileRef> {
+        match self.rules {
+            Rules::Quake | Rules::Hexen2 => self.com_find_file(name),
+            Rules::Fteqw => self.fs_flocate_file(name),
+        }
+    }
+
+    /// Finds `name` as id's engine and uHexen2 do.
+    fn com_find_file(&self, name: &[u8]) -> Option<FileRef> {
         let start = usize::from(self.proghack && name == b"progs.dat");
         let loose = self.loose_components(name);
         for (index, element) in self.elements.iter().enumerate().skip(start) {
             let location = match element {
                 Element::Archive(archive) => {
-                    let mut entries = archive.pak.entries().iter();
-                    let named = |entry: &qs_pak::Entry| entry.name() == name;
+                    let mut entries = archive.names().iter();
+                    let named = |entry: &Vec<u8>| entry == name;
                     match self.rules {
-                        Rules::Quake => entries.position(named),
+                        Rules::Quake | Rules::Fteqw => entries.position(named),
                         Rules::Hexen2 => entries.rposition(named),
                     }
-                    .map(Location::Entry)
+                    .map(|at| Location::Entry(EntryNumber::new(at)))
                 }
-                Element::Directory(directory) => loose.as_ref().and_then(|parts| {
-                    let mut all: Vec<&str> =
-                        directory.components.iter().map(String::as_str).collect();
-                    all.extend(parts.iter().copied());
-                    resolve(&self.host, &directory.root, &all, EntryKind::File).map(Location::Loose)
-                }),
+                Element::Directory(directory) => loose
+                    .as_ref()
+                    .and_then(|parts| directory.file(&self.host, parts))
+                    .map(Location::Loose),
             };
             if let Some(location) = location {
                 return Some(FileRef {
@@ -690,7 +716,7 @@ impl<H: HostFs> Vfs<H> {
         let has_separator = name.iter().any(|&b| b == b'/' || b == b'\\');
         let shareware = match self.rules {
             Rules::Quake => !self.registered,
-            Rules::Hexen2 => false,
+            Rules::Hexen2 | Rules::Fteqw => false,
         };
         if shareware && has_separator {
             return None;
@@ -716,20 +742,7 @@ impl<H: HostFs> Vfs<H> {
     pub fn read(&self, file: &FileRef) -> Result<Vec<u8>, VfsError> {
         match (&file.location, self.elements.get(file.element)) {
             (Location::Entry(index), Some(Element::Archive(archive))) => {
-                let error = |error| VfsError::Archive {
-                    path: archive.name.clone(),
-                    error,
-                };
-                let entry = archive
-                    .pak
-                    .entries()
-                    .get(*index)
-                    .ok_or_else(|| error(PakError::Io(io::ErrorKind::NotFound)))?;
-                let mut handle = self
-                    .host
-                    .open(&archive.path)
-                    .map_err(|e| error(PakError::from(e)))?;
-                archive.pak.read_entry(&mut handle, entry).map_err(error)
+                archive.read_entry(&self.host, *index)
             }
             (Location::Loose(path), _) => {
                 let io_error = |e: io::Error| VfsError::Io {
@@ -837,11 +850,11 @@ impl<H: HostFs> Vfs<H> {
         for (index, element) in self.elements.iter().enumerate() {
             match element {
                 Element::Archive(archive) => {
-                    for (entry_index, entry) in archive.pak.entries().iter().enumerate() {
+                    for (entry_index, name) in archive.names().iter().enumerate() {
                         files.push(FileRef {
                             element: index,
-                            name: entry.name().to_vec(),
-                            location: Location::Entry(entry_index),
+                            name: name.clone(),
+                            location: Location::Entry(EntryNumber::new(entry_index)),
                         });
                     }
                 }

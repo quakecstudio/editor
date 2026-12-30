@@ -13,8 +13,8 @@ use qs_wad::WadError;
 
 use crate::fixtures::{MemFs, pak, pak_with_extra, pop_lmp, unmodified_pak, wad, zip};
 use crate::{
-    Element, FS_GAMENAME, FS_POP_PATH, FS_POP_SIZE, FS_POP_TABLE, FileRef, GameEdition, Location,
-    QW_GAMENAME, Registration, Vfs, VfsError, is_single_filename,
+    Element, EntryNumber, FS_GAMENAME, FS_POP_PATH, FS_POP_SIZE, FS_POP_TABLE, FileRef,
+    GameEdition, Location, QW_GAMENAME, Registration, Vfs, VfsError, is_single_filename,
 };
 
 /// No command-line arguments.
@@ -742,13 +742,13 @@ fn read_errors() {
     let bogus = FileRef {
         element: 2,
         name: b"x".to_vec(),
-        location: Location::Entry(0),
+        location: Location::Entry(EntryNumber::new(0)),
     };
     assert!(matches!(vfs.read(&bogus), Err(VfsError::Io { .. })));
     let bogus = FileRef {
         element: 0,
         name: b"x".to_vec(),
-        location: Location::Entry(99),
+        location: Location::Entry(EntryNumber::new(99)),
     };
     assert!(matches!(vfs.read(&bogus), Err(VfsError::Archive { .. })));
     let loose = FileRef {
