@@ -8,7 +8,7 @@
 use qs_map::MapFile;
 use qs_units::{Bounds, DBounds, DVec3, Vec3};
 
-use super::{BoxSize, Solids};
+use super::{ClassBox, PlayerBox, Solids};
 use crate::Placement;
 
 /// A box brush from `min` to `max`, faced with `texture`.
@@ -32,10 +32,13 @@ fn solids(world: &str, rest: &str) -> Solids {
 }
 
 /// The ogre's box in id1's `/*QUAKED*/` comment.
-const OGRE: BoxSize = BoxSize::new(
-    DVec3::new(-32.0, -32.0, -24.0),
-    DVec3::new(32.0, 32.0, 64.0),
-);
+const OGRE: ClassBox = ClassBox {
+    bounds: DBounds::new(
+        DVec3::new(-32.0, -32.0, -24.0),
+        DVec3::new(32.0, 32.0, 64.0),
+    ),
+    placement: Placement::Live,
+};
 
 // spec START-4.3: a class whose spawn function raises its origin, as id's
 // info_teleport_destination does by 27 units, has its box tested where the game moves it: on
@@ -44,7 +47,12 @@ const OGRE: BoxSize = BoxSize::new(
 fn a_box_is_tested_where_the_spawn_function_moves_it() {
     let floor = solids(&cuboid([-128, -128, -16], [128, 128, 0], "wall"), "");
     let box_of = Bounds::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0));
-    let raised = BoxSize::of_class(box_of, Some(Vec3::new(0.0, 0.0, 27.0)), Placement::Live);
+    let raised = ClassBox::new(
+        Some(box_of),
+        Some(Vec3::new(0.0, 0.0, 27.0)),
+        Placement::Live,
+    )
+    .unwrap();
     assert_eq!(
         raised.at(DVec3::new(0.0, 0.0, 0.0)),
         DBounds::new(DVec3::new(-8.0, -8.0, 19.0), DVec3::new(8.0, 8.0, 35.0))
@@ -60,11 +68,16 @@ fn a_box_is_tested_where_the_spawn_function_moves_it() {
     );
     // A move along every axis moves both corners by it.
     assert_eq!(
-        BoxSize::of_class(box_of, Some(Vec3::new(2.0, -3.0, 0.0)), Placement::Live)
-            .at(DVec3::new(0.0, 0.0, 0.0)),
+        ClassBox::new(
+            Some(box_of),
+            Some(Vec3::new(2.0, -3.0, 0.0)),
+            Placement::Live
+        )
+        .unwrap()
+        .at(DVec3::new(0.0, 0.0, 0.0)),
         DBounds::new(DVec3::new(-6.0, -11.0, -8.0), DVec3::new(10.0, 5.0, 8.0))
     );
-    let unmoved = BoxSize::of_class(box_of, None, Placement::Live);
+    let unmoved = ClassBox::new(Some(box_of), None, Placement::Live).unwrap();
     let found = floor
         .in_solid(
             "info_teleport_destination",
@@ -73,7 +86,12 @@ fn a_box_is_tested_where_the_spawn_function_moves_it() {
         )
         .unwrap();
     assert_eq!(found.free, Some(DVec3::new(0.0, 0.0, 8.0)));
-    let lowered = BoxSize::of_class(box_of, Some(Vec3::new(0.0, 0.0, -27.0)), Placement::Live);
+    let lowered = ClassBox::new(
+        Some(box_of),
+        Some(Vec3::new(0.0, 0.0, -27.0)),
+        Placement::Live,
+    )
+    .unwrap();
     assert_eq!(
         floor
             .in_solid("x", lowered, DVec3::new(0.0, 0.0, 30.0))
@@ -132,8 +150,8 @@ fn only_solid_brushes_hold_a_box() {
     assert!(!solids("", light).hold(at));
 }
 
-// spec START-4.2: the way out is the nearest free height above, then below, then the first of
-// the eight places 64 units away, and none when none is free
+// spec START-4.6: the way out is the nearest free height above, then below, then the nearest place
+// across, 8 units at a time, and none when none is free
 #[test]
 fn the_way_out_is_up_then_down_then_aside() {
     let floor = cuboid([-128, -128, -16], [128, 128, 0], "wall");
@@ -151,7 +169,7 @@ fn the_way_out_is_up_then_down_then_aside() {
     let pillar = cuboid([-24, -24, -512], [24, 24, 512], "wall");
     assert_eq!(
         solids(&pillar, "").free_near(OGRE, DVec3::new(0.0, 0.0, 0.0)),
-        Some(DVec3::new(64.0, 0.0, 0.0))
+        Some(DVec3::new(56.0, 0.0, 0.0))
     );
     // A block bigger than the reach: none is free.
     let block = cuboid([-512, -512, -512], [512, 512, 512], "wall");
@@ -168,6 +186,55 @@ fn the_way_out_is_up_then_down_then_aside() {
     );
 }
 
+// spec START-4.5: where a player arrives is tested with the player's box, moved as the spawn function
+// moves the origin: 10 units from a wall the class's own box is clear and the player is stuck. The way
+// out is away from the wall. A class with no box of its own is tested too
+// spec START-1.4: Hexen II's player stands with its feet at its origin
+#[test]
+fn a_teleporter_leads_to_room_for_a_player() {
+    let room = solids(
+        &[
+            cuboid([-128, -128, -16], [128, 128, 0], "wall"),
+            cuboid([10, -128, 0], [26, 128, 512], "wall"),
+        ]
+        .concat(),
+        "",
+    );
+    let marker = Bounds::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 32.0));
+    let raised = Some(Vec3::new(0.0, 0.0, 27.0));
+    let floor = DVec3::new(0.0, 0.0, 0.0);
+    let own = ClassBox::new(Some(marker), raised, Placement::Live).unwrap();
+    assert!(!room.hold(own.at(floor)));
+    for (player, area) in [
+        (PlayerBox::Quake, "'-16 -16 -24' to '16 16 32'"),
+        (PlayerBox::Hexen2, "'-16 -16 0' to '16 16 56'"),
+    ] {
+        for size in [Some(marker), None] {
+            let arrival = ClassBox::new(size, raised, Placement::Arrival(player)).unwrap();
+            let found = room
+                .in_solid("info_teleport_destination", arrival, floor)
+                .unwrap();
+            assert_eq!(found.free, Some(DVec3::new(-8.0, 0.0, 0.0)));
+            assert!(
+                found.message.starts_with("a player arriving at this")
+                    && found.message.contains(area),
+                "{}",
+                found.message
+            );
+        }
+    }
+    // A sill 20 units high is in the way of Quake's player, not of Hexen II's, who arrives above it.
+    let sill = solids(&cuboid([-128, -128, 0], [128, 128, 20], "wall"), "");
+    let arrives = |player| {
+        ClassBox::new(None, raised, Placement::Arrival(player))
+            .unwrap()
+            .at(floor)
+    };
+    assert!(sill.hold(arrives(PlayerBox::Quake)));
+    assert!(!sill.hold(arrives(PlayerBox::Hexen2)));
+    assert_eq!(ClassBox::new(None, raised, Placement::Live), None);
+}
+
 /// The wall torch's box in id1's `/*QUAKED*/` comment.
 const TORCH_BOX: Bounds = Bounds::new(Vec3::new(-10.0, -10.0, -20.0), Vec3::new(10.0, 10.0, 20.0));
 
@@ -176,7 +243,7 @@ const TORCH_BOX: Bounds = Bounds::new(Vec3::new(-10.0, -10.0, -20.0), Vec3::new(
 #[test]
 fn a_static_entity_is_in_solid_by_its_origin() {
     let slab = solids(&cuboid([-128, -128, 112], [128, 128, 128], "wall"), "");
-    let torch = BoxSize::of_class(TORCH_BOX, None, Placement::Static);
+    let torch = ClassBox::new(Some(TORCH_BOX), None, Placement::Static).unwrap();
     assert!(
         slab.in_solid(
             "light_torch_small_walltorch",
@@ -193,7 +260,7 @@ fn a_static_entity_is_in_solid_by_its_origin() {
         )
         .is_some()
     );
-    let live = BoxSize::of_class(TORCH_BOX, None, Placement::Live);
+    let live = ClassBox::new(Some(TORCH_BOX), None, Placement::Live).unwrap();
     assert!(
         slab.in_solid(
             "light_torch_small_walltorch",
@@ -227,7 +294,7 @@ fn no_generated_wall_torch_is_in_solid() {
     .iter()
     .map(|name| (*name).to_owned())
     .collect();
-    let torch = BoxSize::of_class(TORCH_BOX, None, Placement::Static);
+    let torch = ClassBox::new(Some(TORCH_BOX), None, Placement::Static).unwrap();
     for size in [Size::Small, Size::Medium, Size::Large] {
         for seed in 1000..1050 {
             let level = Request {

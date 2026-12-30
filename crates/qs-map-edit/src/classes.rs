@@ -9,6 +9,8 @@ use schemars::JsonSchema;
 use crate::GameFileKind;
 use serde::{Deserialize, Serialize};
 
+use crate::solid::PlayerBox;
+
 /// One entity class.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ClassInfo {
@@ -39,15 +41,21 @@ pub struct ClassInfo {
     pub spawnflags: Vec<FlagInfo>,
 }
 
-/// Whether a class's entity stays in the world once spawned (START-4.4).
+/// What of a class's entity is in the world once spawned, and so must be out of solid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Placement {
     /// It stays, and is moved, touched and collided with.
     #[default]
     Live,
-    /// Its spawn function makes it static, which frees it from the world (BUILTIN-12.8).
+    /// Its spawn function makes it static, which frees it from the world (BUILTIN-12.8,
+    /// START-4.4).
     Static,
+    /// It moves as a point, as Hexen II's items do, so its origin alone can be stuck (START-4.8).
+    Point,
+    /// It marks where a player arrives, as `info_teleport_destination` does, so there must be room
+    /// for the player (START-4.5).
+    Arrival(PlayerBox),
 }
 
 /// What [`ClassInfo::shape`] says of a brush class.

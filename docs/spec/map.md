@@ -364,6 +364,9 @@ describe the text that both read the same way, which is what a writer emits by d
 - **MAP-7.4** ericw-tools reads some files that id's qbsp does not read as intended. They are those
   with a Valve 220 face, a fractional coordinate, shift or rotation, a `;` outside quotes or a `\"`
   inside them. Such a feature is written only when the map already uses it.
+- **MAP-7.5** A brush with a fraction that id's qbsp cuts off (MAP-3.3, MAP-4.1) is reported once, at
+  its first such face, however many of its faces have one. A rotated or round brush has one in most
+  of its faces.
 
 ## MAP-8 Entities against the progs
 
@@ -442,6 +445,16 @@ and MAP-8.10's empty classname.
   case its file has; its folder and ending are matched in any case. The key editor offers the
   project's and the game's files of that kind. Once the game's search path was read too, it marks a
   name no file has. A name starting with `*` is a brush model the compiler writes and is not marked.
+- **MAP-8.12** An entity whose brushes the compiler puts in the world, and of which it writes none to
+  the BSP (QBSP-15.24), is not reported by MAP-8.1. The game never sees it. Such are the map
+  editors' `func_group` and ericw-tools' `func_detail`.
+- **MAP-8.13** In a project for Hexen II, a key `MIDI` or `CD`, in any case, is not reported by
+  MAP-8.2. The engine reads both before it looks for a field (H2-13.4).
+- **MAP-8.14** The flags that an engine tests on every entity are listed after a class's own, for every
+  class but `worldspawn`. Quake's are the four of EDICT-8.4. Hexen II's are the ten of H2-13.8: four
+  classes, three skills, deathmatch, coop and single player.
+- **MAP-8.15** In a project for Hexen II, the `netname` of `worldspawn` is not a key of MAP-8.8. The
+  engine shows it as the level's name (H2-13.5).
 
 ## MAP-9 Rooms: TrenchBroom's layers and groups
 

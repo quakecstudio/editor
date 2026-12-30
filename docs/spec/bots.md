@@ -216,7 +216,8 @@ opens them.
   stood in its way; replaced by BOT-3.4 and BOT-3.5.
 - **BOT-3.3** A dead bot (`deadflag` not 0) moves nothing and releases fire, jump and use. It
   presses fire in the next frame, and so on in turn. id's `PlayerDeathThink` waits for every button
-  to be released and then for one to be pressed before `respawn`.
+  to be released and then for one to be pressed before `respawn`. A bot that plays first waits
+  (BOT-3.6).
 - **BOT-3.4** A bot sees a foe within 2048 units whose middle, its box's, is within 90 degrees
   of where the bot looks, side to side, when a line from the bot's eye to that middle meets
   nothing before the foe.
@@ -225,6 +226,10 @@ opens them.
   react (BOT-5.3). So do Quake III's bots. `BotFindEnemy` (`code/game/ai_dmq3.c`) passes over a foe
   only "if this enemy is further away than the current one", and sets `enemysight_time` to
   "`FloatTime() - 2`" for a nearer one.
+- **BOT-3.6** A bot that plays presses no fire for 1 second and a random part of a second after it
+  finds itself dead. So do Quake III's bots: `AIEnter_Respawn` (`code/game/ai_dmnet.c`) sets
+  "`bs->respawn_time = FloatTime() + 1 + random();`". A bot that is in the level to leave it, or to
+  see all of it, does not wait.
 
 ## BOT-4 Where a bot goes
 

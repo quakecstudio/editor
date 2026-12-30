@@ -112,6 +112,13 @@ id `pr_edict.c`, `ED_NewString`; id `client.qc`, `FindIntermission`; id `world.q
   - its `message`, read as a number and made an integer, is above 0, which names a line of
     `strings.txt`;
   - its `netname` is not blank, as RELEASE-2.4 reads a blank title.
+- **RELEASE-2.6** Under Hexen II, RELEASE-2.3 reads the keys the engine takes a level's music from
+  (H2-13.4). They are `MIDI`, a song by name, and `CD`, a track, in any case. A world with neither,
+  or with an empty name and no track, is an issue. Its quick fix sets `MIDI` to `casa1`, the song of
+  Hexen II's `demo1`, which every edition has. The world's `sounds` gives a Hexen II level no music.
+- **RELEASE-2.7** Under Hexen II, RELEASE-2.2 counts with Hexen II's flags (H2-13.8):
+  `SPAWNFLAG_NOT_EASY` 0x1000, `SPAWNFLAG_NOT_MEDIUM` 0x2000 and `SPAWNFLAG_NOT_HARD` 0x4000.
+  Quake's 256, 512 and 1024 leave an entity out for a player's class there, not for a skill.
 
 ### Constants
 

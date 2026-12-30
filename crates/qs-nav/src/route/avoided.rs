@@ -3,7 +3,7 @@
 //! The moves that failed a player, and what stopped the player (NAV-4.3). Quake III keeps a bot off
 //! a move that failed for a while too (`BotAddToAvoidReach`).
 //!
-//! Implements NAV-4.3, NAV-4.9, NAV-4.10, NAV-4.14, NAV-4.22 and NAV-6.26.
+//! Implements NAV-4.3, NAV-4.9, NAV-4.10, NAV-4.14, NAV-4.22, NAV-4.31 and NAV-6.26.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -61,7 +61,7 @@ pub(crate) struct Stopped {
     pub(crate) position: Vec3,
     /// The entities that stopped the player, and how.
     pub(crate) obstructions: Vec<(EdictNumber, Obstruction)>,
-    /// Whether someone who is alive stood there (NAV-4.22).
+    /// Whether someone who is alive stands there in the game itself (NAV-4.22, NAV-4.31).
     pub(crate) is_by_someone: bool,
 }
 
@@ -118,22 +118,25 @@ pub(crate) struct AvoidedReachabilities {
 }
 
 impl AvoidedReachabilities {
-    /// Notes that the move `id` failed at `now`, because the player was stopped at `at`. Every
-    /// other move that passes through the entity in the way fails with it (NAV-4.10).
+    /// Notes that the move `id` failed because the player was stopped at `at`, in `scene`: the game
+    /// as it is, or the one that a trial left. `game` is the game as it is. Every other move that
+    /// passes through the entity in the way fails with it (NAV-4.10).
     pub(crate) fn note_stopped(
         &mut self,
         reachabilities: &KnownReachabilities,
         scene: &Scene<'_>,
         id: ReachabilityId,
         at: Vec3,
-        now: f64,
+        game: &Scene<'_>,
     ) {
+        let now = game.world.time();
         let Some(reach) = reachabilities.get(id) else {
             return;
         };
         let from = Some(reach.from);
         let by = scene.obstructions(at, reach.to);
-        let is_by_someone = scene.has_someone_near(at, None);
+        // Whoever came there only in a trial is not there to leave, so the move stays out for its time.
+        let is_by_someone = scene.has_someone_near(at) && game.has_someone_near(at);
         let waited = self
             .avoided
             .get(&id)

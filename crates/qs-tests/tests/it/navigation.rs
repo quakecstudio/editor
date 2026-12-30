@@ -207,6 +207,17 @@ void() monster_guard = {
     self.think = goes_away;
     self.nextthink = 50;
 };
+void() steps_in = {
+    local entity player;
+    player = find(world, classname, \"player\");
+    self.solid = 0;
+    if (player.origin_z > 30) self.solid = 3;
+    setorigin(self, self.origin);
+    self.think = steps_in;
+    self.nextthink = time + 0.05;
+};
+void() monster_steps_in = { monster_guard(); steps_in(); };
+void() info_steps_in = { monster_steps_in(); self.health = 0; };
 void() is_caught = {
     local entity player;
     player = find(world, classname, \"player\");
@@ -691,6 +702,7 @@ fn scene<'a>(
         entities: things,
         world,
         progs,
+        id: ClientId::FIRST,
     }
 }
 
@@ -2882,6 +2894,46 @@ fn a_player_goes_on_once_nobody_stands_in_its_way() {
     );
 }
 
+/// How a player of the QuakeC `game` comes out that is to go along a corridor and up on a ledge past a `classname` at `origin`,
+/// which stands there in each trial that the player makes and never in the game.
+fn way_shut_in_trials(game: &str, classname: &[u8], origin: &[u8]) -> (Option<Step>, Vec3) {
+    let progs_bytes = progs_of(game);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 40.0], 0.0), ([40.0, 512.0], 40.0)], None);
+    for [from, to] in [[-128.0, -20.0], [20.0, 128.0]] {
+        let wall = cuboid([-512.0, from, 0.0], [512.0, to, 256.0], "rock");
+        map.entities[0].items.push(Item::Brush(wall));
+    }
+    let mut blocker = Entity::new();
+    blocker.set(b"classname", classname).unwrap();
+    blocker.set(b"origin", origin).unwrap();
+    map.push_entity(blocker);
+    let to = Vec3::new(300.0, 0.0, 64.0);
+    travelled(&progs, &compiled(&map), to, 8640)
+}
+
+// spec NAV-4.31: a monster that comes to a ledge only in the trials keeps the jumps there out of the
+// player's routes. The player gives up, and does not try them for ever
+#[test]
+fn a_player_gives_up_a_way_that_is_shut_in_each_trial() {
+    let (end, at) = way_shut_in_trials(GAME, b"monster_steps_in", b"40 0 64");
+    assert_eq!(end, Some(Step::NoRoute), "{at:?}");
+}
+
+// spec NAV-4.32: a player whose origin is at its feet, as Hexen II's is, does not take itself for
+// someone who stood in the way and has left. What stops it here is right before it, and is not alive
+#[test]
+fn a_player_is_not_in_its_own_way() {
+    let sized = "'-16 -16 -24', '16 16 32');\n    setorigin(self, spot.origin);";
+    assert_eq!(GAME.matches(sized).count(), 1);
+    let from_feet = "'-16 -16 0', '16 16 56');\n    setorigin(self, spot.origin - '0 0 24');";
+    let game = GAME
+        .replace(sized, from_feet)
+        .replace("if (player.origin_z > 30)", "if (player.origin_x > -398)");
+    let (end, at) = way_shut_in_trials(&game, b"info_steps_in", b"-360 0 24");
+    assert_eq!(end, Some(Step::NoRoute), "{at:?}");
+}
+
 // spec NAV-4.3, NAV-6.5: a player that uses each thing once has given up the way past a door, and
 // takes it up when the button works that opens the door
 #[test]
@@ -3933,7 +3985,8 @@ fn an_explorer_that_dies_fetches_the_key_first() {
         map.push_entity(item);
     }
     let explored = explored(&progs, &map, 7200, Goal::Exit);
-    assert!(explored.left && explored.frame < 600, "{}", explored.frame);
+    // For up to 1.5 seconds of these it is dead (BOT-3.6).
+    assert!(explored.left && explored.frame < 708, "{}", explored.frame);
 }
 
 // spec NAV-6.3: a player runs over an item that lies still, and goes after none that flies about,

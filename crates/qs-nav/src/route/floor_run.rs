@@ -167,7 +167,7 @@ impl FloorRun {
         let scene = level.scene(entities);
         planner
             .avoided
-            .note_stopped(&planner.reachabilities, &scene, id, run.stopped_at, now);
+            .note_stopped(&planner.reachabilities, &scene, id, run.stopped_at, &scene);
         true
     }
 }

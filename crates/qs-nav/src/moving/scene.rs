@@ -5,7 +5,7 @@
 //! Implements NAV-4.19, NAV-4.25 and NAV-5.3 to NAV-5.8.
 
 use qc_progs::Progs;
-use qs_sim::{Body, EdictNumber, STEP_HEIGHT, World};
+use qs_sim::{Body, ClientId, EdictNumber, STEP_HEIGHT, World};
 use qs_units::{Bounds, DVec3, Vec3};
 
 use crate::areas::water::Harm;
@@ -61,6 +61,8 @@ pub struct Scene<'a> {
     pub world: &'a World,
     /// The game's progs.
     pub progs: &'a Progs<'a>,
+    /// The slot of the player.
+    pub id: ClientId,
 }
 
 impl<'a> Scene<'a> {
@@ -424,19 +426,18 @@ impl<'a> Scene<'a> {
     /// Whether what stops a player at `at` will go away without help (NAV-4.14). It will when an
     /// entity moves near there, or when someone else who is alive is close by.
     pub(crate) fn is_temporary_obstruction(&self, at: Vec3) -> bool {
-        self.has_motion_near(at) || self.has_someone_near(at, None)
+        self.has_motion_near(at) || self.has_someone_near(at)
     }
 
-    /// Whether someone who is alive stands in the way close by `at`, other than the edict `except` and
-    /// one that is right there (NAV-4.14, NAV-4.22).
-    pub(crate) fn has_someone_near(&self, at: Vec3, except: Option<EdictNumber>) -> bool {
+    /// Whether someone who is alive, other than the player, stands in the way close by `at` (NAV-4.14,
+    /// NAV-4.22, NAV-4.32).
+    pub(crate) fn has_someone_near(&self, at: Vec3) -> bool {
         let is_someone = |body: &Body| {
             let nearest = at.max(body.abs.mins()).min(body.abs.maxs());
             let away = nearest - at;
             let [x, y, _] = away.get().map(f32::abs);
             body.is_alive_in_the_way()
-                && except.is_none_or(|edict| body.number != edict.index())
-                && body.origin != at
+                && body.number != self.id.edict()
                 && x < ACTOR_DISTANCE
                 && y < ACTOR_DISTANCE
                 && away.length() < NEARBY_DISTANCE

@@ -84,6 +84,7 @@
 mod adr;
 mod attribution;
 mod bench;
+mod bot_match;
 mod bridge_client;
 mod ci;
 mod citations;
@@ -160,6 +161,9 @@ enum Task {
     Assets(corpus::AssetsArgs),
     /// The performance budgets.
     Bench(bench::Args),
+    /// A deathmatch between bots, played until each has moved, one has killed another and one that
+    /// died has brought itself back.
+    BotMatch(bot_match::Args),
     /// The bridge client against the real preview host, headless.
     BridgeClient(bridge_client::Args),
     /// Every corpus codebase compiles with our compiler.
@@ -275,6 +279,7 @@ fn run(root: &Path, task: &Task, ci_steps: &[ci::Step]) -> bool {
         Task::Ci(args) => ("ci", ci::main(root, args, ci_steps)),
         Task::Assets(args) => ("assets", corpus::assets_main(root, args)),
         Task::Bench(args) => ("bench", bench::main(root, args)),
+        Task::BotMatch(args) => ("bot-match", bot_match::main(root, args)),
         Task::BridgeClient(args) => ("bridge-client", bridge_client::main(root, args)),
         Task::CodegenCorpus(args) => ("codegen-corpus", codegen_corpus::main(root, args)),
         Task::Hexen2Play(args) => ("hexen2-play", hexen2_play::main(root, args)),

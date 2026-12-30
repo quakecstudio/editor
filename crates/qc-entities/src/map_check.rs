@@ -11,6 +11,7 @@ use std::fmt;
 
 use qs_map::{Entity, MapFile};
 
+use qc_progs::Game;
 use qc_sema::{Db, DefKind, ModuleInput, SimpleType, Type};
 
 use crate::entities::{EntityClass, Key, ModuleCode};
@@ -18,6 +19,10 @@ use crate::entities::{EntityClass, Key, ModuleCode};
 /// Keys the compilers and map editors write that are no field (MAP-8.2): qbsp's texture WADs
 /// (MAP-6.3) and the editors' format version.
 const COMPILER_KEYS: [&str; 2] = ["wad", "mapversion"];
+
+/// The keys Hexen II's engine reads itself, in any case, though they are no field: a level's song and
+/// its CD track (H2-13.4).
+const HEXEN2_ENGINE_KEYS: [&str; 2] = ["MIDI", "CD"];
 
 /// The most edits a suggested name may be from the name written (MAP-8.1, MAP-8.2).
 const MAX_SUGGESTION_EDITS: usize = 2;
@@ -73,6 +78,8 @@ pub struct EntitySchema {
     other_keys: BTreeMap<String, BTreeSet<String>>,
     /// The keys whose value names entities to fire, read from the code (MAP-8.8).
     targeting: BTreeSet<String>,
+    /// The game whose engine plays the map (MAP-8.13, MAP-8.15).
+    game: Game,
 }
 
 /// One problem MAP-8 finds in a map.
@@ -213,6 +220,31 @@ impl EntitySchema {
         schema
     }
 
+    /// The schema of a map played by `game`, whose engine reads some keys itself (MAP-8.13).
+    #[must_use]
+    pub const fn played_by(mut self, game: Game) -> Self {
+        self.game = game;
+        self
+    }
+
+    /// Whether the game's engine reads `key` itself, though it is no field (MAP-8.13).
+    fn is_engine_key(&self, key: &str) -> bool {
+        match self.game {
+            Game::Quake | Game::QuakeWorld => false,
+            Game::Hexen2 => {
+                (HEXEN2_ENGINE_KEYS.iter()).any(|known| known.eq_ignore_ascii_case(key))
+            }
+        }
+    }
+
+    /// Whether `key` of `entity` is the level's title, which the engine shows the player (MAP-8.15).
+    fn is_title(&self, entity: &Entity, key: &str) -> bool {
+        match self.game {
+            Game::Quake | Game::QuakeWorld => false,
+            Game::Hexen2 => key == "netname" && entity.classname() == Some(b"worldspawn"),
+        }
+    }
+
     /// Adds another module's fields, functions and classes, the first module's kept on a clash.
     pub fn extend(&mut self, other: Self) {
         for (name, value) in other.fields {
@@ -264,7 +296,7 @@ impl EntitySchema {
                 let value = String::from_utf8_lossy(pair.value()).into_owned();
                 if key == "targetname" {
                     targetnames.push((index, pair.line(), value.clone()));
-                } else if self.targeting.contains(&key) {
+                } else if self.targeting.contains(&key) && !self.is_title(entity, &key) {
                     targeted.insert(value.clone());
                     if !self.reads_otherwise(entity, &key) {
                         targets.push((index, pair.line(), key.clone(), value.clone()));
@@ -304,7 +336,8 @@ impl EntitySchema {
         out
     }
 
-    /// MAP-8.1 for one entity.
+    /// MAP-8.1 for one entity, unless the compiler puts it in the world, as the map editors' groups
+    /// are (MAP-8.12): the game never sees that one.
     fn check_class(&self, index: usize, entity: &Entity, out: &mut Vec<MapDiagnostic>) {
         let Some(classname) = entity.classname() else {
             out.push(MapDiagnostic {
@@ -315,7 +348,7 @@ impl EntitySchema {
             return;
         };
         let classname = String::from_utf8_lossy(classname).into_owned();
-        if self.functions.contains(&classname) {
+        if self.functions.contains(&classname) || entity.is_part_of_world() {
             return;
         }
         let line = entity
@@ -345,7 +378,10 @@ impl EntitySchema {
     fn check_pair(&self, entity: &Entity, key: &str, value: &str) -> Option<MapDiagnosticKind> {
         // EDICT-8.2: trailing spaces go, `_` keys are ignored, `angle` and `light` renamed.
         let looked_up = key.trim_end_matches(' ');
-        if looked_up.starts_with('_') || COMPILER_KEYS.contains(&looked_up) {
+        if looked_up.starts_with('_')
+            || COMPILER_KEYS.contains(&looked_up)
+            || self.is_engine_key(key)
+        {
             return None;
         }
         let looked_up = match looked_up {

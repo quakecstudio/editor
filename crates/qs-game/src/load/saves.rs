@@ -58,7 +58,7 @@ impl Args {
             ..LevelRequest::new(&save.map, LevelHost::Kept(Box::new(host)))
         };
         match self.load_map(request) {
-            Ok(level) => Outcome::Load(Box::new(level)),
+            Ok(level) => Outcome::Load(level),
             Err(error) => {
                 game.console_line(&format!("{error}\n"));
                 Outcome::Stay
@@ -141,7 +141,7 @@ impl Args {
             ..LevelRequest::new(&map, LevelHost::Kept(Box::new(host)))
         };
         match self.load_map(request) {
-            Ok(level) => Outcome::Load(Box::new(level)),
+            Ok(level) => Outcome::Load(level),
             Err(error) => {
                 game.console_line(&format!("{error}\n"));
                 Outcome::Stay

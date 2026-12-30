@@ -310,7 +310,7 @@ fn a_dead_bot_presses_fire_in_turn_to_respawn() {
         ..body(2, Vec3::ZERO)
     };
     let bodies = [dead];
-    let mut mind = Mind::new(bot(), Skill::Normal, 1);
+    let mut mind = Mind::new(bot(), Skill::Normal, 1).with_purpose(Purpose::Leave);
     let mut presses = Vec::new();
     for frame in 0..4_u8 {
         let cmd = mind.decide(
@@ -322,6 +322,41 @@ fn a_dead_bot_presses_fire_in_turn_to_respawn() {
         presses.push(cmd.buttons);
     }
     assert_eq!(presses, [1, 0, 1, 0]);
+}
+
+// spec BOT-3.6: a bot that plays stays dead for one to two seconds before it presses fire, each time
+// it dies, and not every bot for as long
+#[test]
+fn a_bot_that_plays_waits_before_it_respawns() {
+    let dead = Body {
+        deadflag: 2.0,
+        health: -20.0,
+        ..body(2, Vec3::ZERO)
+    };
+    let first_press = |mind: &mut Mind, from: f64| {
+        let bodies = [dead.clone()];
+        (0..300_u16)
+            .map(|frame| from + f64::from(frame) / 100.0)
+            .find(|&time| {
+                let cmd = mind.decide(&view(&bodies[0], &bodies, &[], time), &Weapons::id(), None);
+                cmd.buttons & 1 == 1
+            })
+            .unwrap()
+            - from
+    };
+    let mut waits = Vec::new();
+    for seed in 1..=8 {
+        let mut mind = Mind::new(bot(), Skill::Normal, seed);
+        waits.push(first_press(&mut mind, 10.0));
+        let alive = [body(2, Vec3::ZERO)];
+        mind.decide(&view(&alive[0], &alive, &[], 20.0), &Weapons::id(), None);
+        waits.push(first_press(&mut mind, 30.0));
+    }
+    assert!(
+        waits.iter().all(|wait| (1.0..=2.02).contains(wait)),
+        "{waits:?}"
+    );
+    assert!(waits.iter().any(|wait| (wait - waits[0]).abs() > 0.1));
 }
 
 // spec BOT-3.1: in deathmatch the other living, drawn clients are foes; in coop the living

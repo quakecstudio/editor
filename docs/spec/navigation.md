@@ -514,6 +514,12 @@ first.
   player's routes once nobody stands there any more, before its time is over. It then counts as a move
   that has not failed. A move that is given up stays out (NAV-4.3). In id's `e3m7` one doorway leads on,
   and zombies that follow the player stand in it in turn.
+- **NAV-4.31** NAV-4.22 counts only someone who stands there in the game itself when the move fails. A
+  monster may come there in the trial alone, as it walks to where the trial has the player. Such a move
+  stays out for its whole time (NAV-4.14). It would come back at once otherwise, and the player would
+  try it again for ever.
+- **NAV-4.32** The someone of NAV-4.14 and NAV-4.22 is never the player itself, wherever its origin is.
+  Hexen II has a player's origin at its feet (NAV-3.1).
 - **NAV-4.23** A thing that nothing can set off again does not count for NAV-4.16, so the player goes
   through its way. That holds when all of these are true:
   - the thing rests, and its `nextthink` is 0;

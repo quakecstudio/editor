@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::editing::{Change, Source};
 use crate::editing::{Saved, TextStep};
-use crate::entity_classes::class_info;
+use crate::entity_classes::{class_info, player_box};
 use crate::games::GameName;
 use crate::map::budget::BudgetKey;
 use crate::map::starts::ClassBoxes;
@@ -95,18 +95,19 @@ impl<L: crate::Loader> MapProject for Workbench<L> {
     }
 
     fn entity_classes(&mut self) -> Vec<ClassInfo> {
+        let game = self.project_game();
         let Ok(entities) = self.server_entities() else {
             return Vec::new();
         };
         (entities.classes.iter())
-            .map(|class| class_info(class, &entities.files))
+            .map(|class| class_info(class, &entities.files, game))
             .collect()
     }
 
     fn entity_class(&mut self, classname: &str) -> Option<ClassInfo> {
         let entities = self.server_entities().ok()?;
         let class = (entities.classes.iter()).find(|class| class.name == classname)?;
-        Some(class_info(class, &entities.files))
+        Some(class_info(class, &entities.files, self.project_game()))
     }
 
     fn targeting_keys(&mut self) -> Vec<String> {
@@ -125,13 +126,14 @@ impl<L: crate::Loader> MapProject for Workbench<L> {
             move |text: &[u8]| budget.problems(&BudgetKey::of(text.to_vec(), inputs));
         // L-88: the player starts, for the game chosen.
         let game = self.game();
+        let player = player_box(self.project_game());
         // L-99: Ironwail's map checklist, of the released BSP and the map's sky textures as
         // they are now.
         let release = self.release();
         let Ok(schema) = self.entity_schema() else {
             return Some(Box::new(move |map| {
                 let text = map.to_bytes();
-                let mut problems = game.start_problems(map);
+                let mut problems = game.start_problems(map, player);
                 problems.extend(playable.problems(&text));
                 problems.extend(budget_problems(&text));
                 problems.extend(release.iter().flat_map(|release| release.problems(map)));
@@ -143,13 +145,13 @@ impl<L: crate::Loader> MapProject for Workbench<L> {
         let sources = self.source_key();
         // START-4: the boxes of the project's classes, for the entities in solid.
         let boxes = match self.server_entities() {
-            Ok(entities) => ClassBoxes::of(&entities.classes),
+            Ok(entities) => ClassBoxes::of(&entities.classes, player),
             Err(_) => ClassBoxes::default(),
         };
         Some(Box::new(move |map| {
             let text = map.to_bytes();
             let mut problems = entity_problems(&schema, map);
-            problems.extend(game.start_problems(map));
+            problems.extend(game.start_problems(map, player));
             problems.extend(boxes.problems(map));
             problems.extend(logic.problems(&text, sources));
             problems.extend(playable.problems(&text));
@@ -224,7 +226,7 @@ impl<L: crate::Loader> Workbench<L> {
                 schema.extend(EntitySchema::of_module(module.db, module.input));
             }
         }
-        Ok(schema)
+        Ok(schema.played_by(self.project_game()))
     }
 
     /// The map at `path` as its editor holds it: the map view's, unsaved edits included, when

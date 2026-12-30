@@ -46,8 +46,8 @@ pub enum DiagnosticKind {
     KeyWhitespace,
     /// A key and value longer together than qbsp's entity lump line holds (MAP-2.10).
     PairTooLong,
-    /// A face whose numbers id's qbsp reads otherwise: a fraction, which `atoi` drops
-    /// (MAP-3.3, MAP-4.1, MAP-7.4).
+    /// A brush with a number that id's qbsp reads otherwise: a fraction, which `atoi` drops
+    /// (MAP-3.3, MAP-4.1), given once for the brush, at its first such face (MAP-7.5).
     QbspNumber,
     /// A face on the plane of an earlier face of its brush, which both compilers drop
     /// (MAP-3.5).
@@ -85,7 +85,10 @@ impl fmt::Display for DiagnosticKind {
             Self::TooManyEntities => "more than 1024 entities",
             Self::KeyWhitespace => "a key with whitespace at an end, which ericw-tools removes",
             Self::PairTooLong => "a key and value too long for id's qbsp's entity lump",
-            Self::QbspNumber => "a number id's qbsp reads as another value",
+            Self::QbspNumber => {
+                "a brush with a fraction in its numbers, which id's qbsp cuts off, so its faces \
+                 move; this editor's compiler and ericw-tools keep the fraction"
+            }
             Self::DuplicatePlane => "a face on the plane of an earlier face, which is dropped",
             Self::NoNormal => "a face whose points are collinear",
             Self::TextureNameTooLong => "a texture name longer than 15 bytes",
@@ -126,6 +129,7 @@ impl MapFile {
             entity.check_pairs(&mut out);
             for brush in entity.brushes() {
                 let mut kept: Vec<Plane<f64>> = Vec::new();
+                let mut has_fraction = false;
                 for face in &brush.faces {
                     let mut push = |kind| {
                         out.push(Diagnostic {
@@ -143,7 +147,8 @@ impl MapFile {
                         if scale.contains(&0.0) {
                             push(DiagnosticKind::ValveScaleZero);
                         }
-                    } else if face.qbsp_differs() {
+                    } else if face.qbsp_differs() && !has_fraction {
+                        has_fraction = true;
                         push(DiagnosticKind::QbspNumber);
                     }
                     if kept.iter().any(|plane| plane.holds(face.points())) {

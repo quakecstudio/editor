@@ -173,7 +173,7 @@ impl PlayedLevel {
     /// Why the GPU device, a frame, the player's place, a level or a file failed, that the map
     /// asked the host to quit, or that the script pressed a key outside the menus.
     pub(crate) fn view_script(
-        self,
+        self: Box<Self>,
         args: &Args,
         script: &ViewScript,
         audio: &Path,
@@ -217,7 +217,7 @@ impl PlayedLevel {
                             match args.act(&mut world.level.game, action, demos) {
                                 Outcome::Load(loaded) => {
                                     sound.extend(world.level.audio.take_captured());
-                                    let next = Headless::new(*loaded, Some(&drawer));
+                                    let next = Headless::new(loaded, Some(&drawer));
                                     let old = core::mem::replace(&mut world, next);
                                     world.level.game.carry_from(old.level.game);
                                     world.set_script_view(view);
