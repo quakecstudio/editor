@@ -3071,6 +3071,7 @@ mod clients;
 mod debug;
 mod engine;
 mod fte_commands;
+mod fte_hexen2;
 mod fte_players;
 pub(crate) mod hexen2;
 mod host;

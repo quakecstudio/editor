@@ -7,10 +7,11 @@
     reason = "test code: a failed unwrap is a failed test"
 )]
 
-use qc_progs::{Game, Progs, ReadOptions};
+use qc_progs::{Game, OpcodeSet, Progs, ReadOptions};
 
 use super::LONGEST_IDLE;
 use crate::clients::ClientId;
+use crate::clients::connection::NetAdr;
 use crate::world::World;
 use crate::world::quakeworld::tests::{
     checked_models, quake_world_progs_with, settled_with, sign_on,
@@ -25,6 +26,7 @@ fn world_of(progs: &Progs<'_>, settings: &[(&str, &str)]) -> World {
         .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
     let options = LoadOptions {
         profile: EngineProfile::Fteqw,
+        opcodes: OpcodeSet::Fteqw,
         settings: settings.collect(),
         ..LoadOptions::default()
     };
@@ -182,4 +184,95 @@ fn a_spectator_enters_by_its_own_function() {
     assert_eq!(world.float(P, "movetype"), 8.0);
     assert_eq!(world.vector(P, "origin"), [10.0, 20.0, 50.0]);
     assert_eq!(world.vector(P, "view_ofs"), [0.0, 0.0, 22.0]);
+}
+
+/// What the console printed since the last call.
+fn printed(world: &mut World) -> String {
+    let lines = world.take_console_output().concat();
+    String::from_utf8_lossy(&lines).into_owned()
+}
+
+/// What the first client was sent, and what the console printed, when the client gives `text`.
+fn says(world: &mut World, progs: &Progs<'_>, text: &str) -> (String, String) {
+    world.client_command(ClientId::FIRST, text);
+    world.frame(progs, 0.05).unwrap();
+    let packets = world.take_messages(ClientId::FIRST).packets.concat();
+    let heard = String::from_utf8_lossy(&packets).into_owned();
+    (heard, printed(world))
+}
+
+/// Another computer's address.
+const OUTSIDE: NetAdr = NetAdr::new([10, 0, 0, 7], 27_001);
+
+/// What the console prints when a packet of `text` comes from [`OUTSIDE`].
+fn told(world: &mut World, progs: &Progs<'_>, text: &str) -> String {
+    let packet = [&[u8::MAX; 4], text.as_bytes()].concat();
+    world.send_connectionless(OUTSIDE, packet);
+    world.frame(progs, 0.05).unwrap();
+    printed(world)
+}
+
+// spec FTEBI-38.7: the program is given a packet that the server does not know, and the server
+// says that it is bad when the program does not read it
+#[test]
+fn a_program_reads_a_packet_the_server_does_not_know() {
+    let bytes = program(
+        "void(string s) conprint = #339;\n\
+         float(string from, string text) SV_ParseConnectionlessPacket = {\n\
+         conprint(from); conprint(\" sent \"); conprint(text); conprint(\"\\n\");\n\
+         if (self != world) conprint(\"known\\n\");\n\
+         if (text == \"mine\") return 1; return 0; };",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = world_of(&progs, &[]);
+    printed(&mut world);
+    let read = told(&mut world, &progs, "mine");
+    assert_eq!(read, "10.0.0.7:27001 sent mine");
+    let unread = told(&mut world, &progs, "other");
+    assert!(unread.starts_with("10.0.0.7:27001 sent other"), "{unread}");
+    assert!(unread.contains("bad connectionless packet"), "{unread}");
+    let known = told(&mut world, &progs, "ping");
+    assert_eq!(known, "", "the server's own");
+}
+
+// spec FTEBI-38.3: UserCmd does a command that the engine does not know, but never `admin`
+#[test]
+fn a_quakeworld_program_does_the_commands_the_engine_does_not_know() {
+    let bytes = program(
+        "void(string s) conprint = #339;\n\
+         float(string text) UserCmd = { conprint(\"asked \"); conprint(text); \
+         conprint(\"\\n\"); if (text == \"mine now\") return 1; return 0; };",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = world_of(&progs, &[]);
+    sign_on(&mut world, &progs, ClientId::FIRST, "\\name\\a");
+    printed(&mut world);
+    let (_, console) = says(&mut world, &progs, "mine now");
+    assert_eq!(console, "asked mine now");
+    let (heard, console) = says(&mut world, &progs, "other");
+    assert!(console.contains("asked other"), "{console}");
+    assert!(format!("{heard}{console}").contains("Bad user command: other"));
+    let (_, console) = says(&mut world, &progs, "admin");
+    assert!(!console.contains("asked"), "{console}");
+}
+
+// spec FTEBI-38.10: a QuakeWorld player may also move in six directions or walk on walls, when
+// cheats are allowed
+#[test]
+fn quakeworld_has_two_cheats_more() {
+    let bytes = program("");
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = world_of(&progs, &[("sv_cheats", "1")]);
+    sign_on(&mut world, &progs, ClientId::FIRST, "\\name\\a");
+    let mut turns = |command, on: &str, off: &str| {
+        let walks = world.float(P, "movetype");
+        let (heard, _) = says(&mut world, &progs, command);
+        assert!(heard.contains(on), "{heard}");
+        assert!(world.float(P, "movetype") != walks);
+        let (heard, _) = says(&mut world, &progs, command);
+        assert!(heard.contains(off), "{heard}");
+        assert_eq!(world.float(P, "movetype"), walks);
+    };
+    turns("6dof", "6dof mode ON\n", "6dof mode OFF\n");
+    turns("spiderpig", "does whatever a", "Spider-Pig, Spider-Pig!\n");
 }

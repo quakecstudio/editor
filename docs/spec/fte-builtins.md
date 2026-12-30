@@ -866,3 +866,41 @@ for more players on one connection, and for the files of recorded games. A progr
   byte when it is below 256.
 - **FTEBI-39.8** The console has FTE's `set`, `seta`, `set_tp`, `setfl`, `toggle`, `inc`, `vstr`, `localinfo` and
   `serverinfo`. It does not have the rest of FTE's scripting, which is `if` and names after `$`.
+
+## FTEBI-40 Hexen II's builtins
+
+**Source:** `server/pr_cmds.c`, `PF_h2AdvanceFrame`, `PF_h2RewindFrame`, `PF_h2advanceweaponframe`, `PF_h2setclass`,
+`PF_h2v_factor`, `PF_h2v_factorrange`, `PF_h2plaque_draw`, `PF_h2concatv`, `PF_h2matchAngleToSlope`,
+`PF_h2updateinfoplaque`, `PF_h2starteffect`, `PF_h2endeffect`, `PF_h2getstring`; `common/translate.c`, `T_LoadString`,
+`T_GetString`.
+
+- **FTEBI-40.1** A program of Hexen II's keeps the builtins of its own engine
+  ([`hexen2.md`](hexen2.md)). FTE has its own versions of them, and says of many effects that it does
+  not have them. The rest of this section is for a program of another game.
+- **FTEBI-40.2** `AdvanceFrame`, `RewindFrame`, `advanceweaponframe`, `v_factor`, `v_factorrange`, `concatv` and
+  `matchangletoslope` do what Hexen II's do, with one exception. The range of `AdvanceFrame` may go down, and the frame
+  then goes down through it.
+- **FTEBI-40.3** `setclass` sets the `playerclass` field of a client and `cl_playerclass` in its info string. For any
+  other entity the console says "tried to change class of a non-client".
+- **FTEBI-40.4** `plaque_draw` sends a centre print to its destination. The text is a line of `strings.txt` after `/P`, by
+  which FTE's client knows to draw a plaque. Line 0 is an empty text, without the `/P`. The destination `MSG_ONE` is the
+  client in `msg_entity`.
+- **FTEBI-40.5** `getstring` gives a line of `strings.txt`, counted from 1. In a line, `^` and `@` are new lines, and the
+  line stops at a carriage return. Text after the last new line is no line. A line that the file does not have is
+  "BAD STRING".
+- **FTEBI-40.6** `starteffect` returns 0, and `endeffect` prints "Stop effect" and the number for a developer. The effects
+  are Hexen II's own assets, so the console says of each that FTE does not have it. Rain, snow and the fountain of
+  colour 407 say nothing. A number outside 1 to 62 ends the game with "PF_h2starteffect: bad effect".
+- **FTEBI-40.7** `updateinfoplaque` does nothing outside Hexen II, because only its clients show objectives.
+
+## FTEBI-41 A database
+
+**Source:** `server/pr_cmds.c`, `PF_sqlconnect`, `PF_sqldisconnect`, `PF_sqlopenquery`, `PF_sqlclosequery`,
+`PF_sqlreadfield`, `PF_sqlreadfloat`, `PF_sqlreadblob`, `PF_sqlescapeblob`, `PF_sqlerror`, `PF_sqlescape`,
+`PF_sqlversion`.
+
+- **FTEBI-41.1** The preview host has no database, so it answers as an FTE server that could not load one. `sqlconnect`
+  and `sqlopenquery` return -1. The builtins that read a value return 0, and the ones that give a text give an empty one.
+  `sqlreadblob` ends the game when the place for the bytes is not the program's.
+- **FTEBI-41.2** `sqlescapeblob` needs no database. It gives bytes as the text `x'`, two small hexadecimal digits for each
+  byte, and `'`. It ends the game when the bytes are not the program's.

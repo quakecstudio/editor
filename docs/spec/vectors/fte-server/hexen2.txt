@@ -1,0 +1,84 @@
+3 0
+4 0
+5 0
+6 2
+3 1
+4 0
+6 1
+5 0
+4 2
+6 1
+5 0
+9 0
+8 0
+7 2
+9 1
+8 0
+1 1
+2 0
+3 3
+1 2
+2 0
+3 2
+2 3
+3 2
+2 3
+1
+0
+2
+\'1.000000 2.000000 3.000000\'
+\'0.500000 4.000000 8.000000\'
+\'2.000000 -1.000000 3.000000\'
+\'5.000000 -10.000000 10.000000\'
+\'1.000000 -5.000000 -10.000000\'
+\'0.000000 0.000000 -0.000000\'
+\'-45.000000 0.000000 0.000000\'
+\'0.000002 90.000000 44.999996\'
+tried to change class of a non-client
+[BAD STRING]
+[BAD STRING]
+0
+0
+0
+FTE-H2 FIXME: ce_fountain not supported!
+0
+FTE-H2 FIXME: Effect 3 doesn\'t have an effect registered
+Tell Spike!
+0
+FTE-H2 FIXME: Effect 64 doesn\'t have an effect registered
+Tell Spike!
+0
+FTE-H2 FIXME: Effect 68 doesn\'t have an effect registered
+Tell Spike!
+0
+FTE-H2 FIXME: Effect 4 doesn\'t have an effect registered
+Tell Spike!
+0
+FTE-H2 FIXME: Effect 72 doesn\'t have an effect registered
+Tell Spike!
+0
+FTE-H2 FIXME: Effect 73 doesn\'t have an effect registered
+Tell Spike!
+0
+FTE-H2 FIXME: Effect 74 doesn\'t have an effect registered
+Tell Spike!
+0
+FTE-H2 FIXME: Effect 22 doesn\'t have an effect registered
+Tell Spike!
+0
+FTE-H2 FIXME: Effect 39 doesn\'t have an effect registered
+Tell Spike!
+0
+FTE-H2 FIXME: Effect 63 doesn\'t have an effect registered
+Tell Spike!
+0
+FTE-H2 FIXME: Effect 40 doesn\'t have an effect registered
+Tell Spike!
+0
+FTE-H2 FIXME: ce_chunk type=7 not supported!
+0
+FTE-H2 FIXME: Effect 62 doesn\'t have an effect registered
+Tell Spike!
+0
+x\'410afa\'
+x\'\'

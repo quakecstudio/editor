@@ -233,7 +233,7 @@ impl MapCall<'_, '_, '_> {
     }
 
     /// `bytes` where `number` says (FTEBI-24.8).
-    fn write_to(&mut self, number: i32, bytes: &[u8]) -> Result<(), RunError> {
+    pub(super) fn write_to(&mut self, number: i32, bytes: &[u8]) -> Result<(), RunError> {
         let dest = Dest::of(number);
         if let Some(Dest::ClientProgram) = dest {
             if let Some(entity) = &mut self.server.fteqw.outbox.entity {

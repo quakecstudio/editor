@@ -24,12 +24,14 @@ mod numbers;
 mod programs;
 mod search;
 mod settings;
+mod sql;
 mod stores;
 mod text;
 mod words;
 
 use qc_edict::EdictNumber;
 use qc_edict::system::SysGlobal;
+use qc_progs::Game;
 use qc_types::{EntityRef, PROGS_OFS_RETURN, PROGS_VECTOR_SLOTS, Slot};
 use qc_vm::convert::float_to_int;
 use qc_vm::{Builtins, Context, RunError};
@@ -127,7 +129,8 @@ impl Function {
             .or_else(|| call.entity_texts(self))
             .or_else(|| call.json(self))
             .or_else(|| call.extensions(self))
-            .or_else(|| call.mvdsv(self));
+            .or_else(|| call.mvdsv(self))
+            .or_else(|| call.sql(self));
         match done {
             Some(done) => Some(done.map_err(|error| to_run_error(context, error))),
             None => call
@@ -171,6 +174,14 @@ impl BaseBuiltins {
         if let Some(function) = function {
             if let Some(done) = function.call(self, context) {
                 return done;
+            }
+            // FTEBI-40.1: Hexen II's programs have their own engine's.
+            let hexen2s = match context.machine_view().edicts().layout().game() {
+                Game::Hexen2 => self.hexen2_builtin(number, context),
+                Game::Quake | Game::QuakeWorld => None,
+            };
+            if let Some(done) = hexen2s {
+                return done.map_err(|error| to_run_error(context, error));
             }
             if let Some(number) = function.id_number() {
                 return self

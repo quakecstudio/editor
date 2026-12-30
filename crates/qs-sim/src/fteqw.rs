@@ -12,6 +12,7 @@ mod commands;
 mod contents;
 mod effects;
 mod entering;
+mod hexen2;
 mod hooks;
 mod info;
 mod lights;
@@ -150,6 +151,9 @@ impl Server {
         function: Function,
         context: &mut Context<'_, '_>,
     ) -> Result<(), RunError> {
+        if let Some(done) = self.hexen2s_own(function, context) {
+            return done;
+        }
         if let Some(done) = function.call(self, context) {
             return done;
         }
@@ -200,6 +204,9 @@ impl Server {
             return done;
         }
         if let Some(done) = call.command(function) {
+            return done;
+        }
+        if let Some(done) = call.hexen2(function) {
             return done;
         }
         match function.id_number() {
