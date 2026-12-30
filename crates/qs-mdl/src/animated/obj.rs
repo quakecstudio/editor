@@ -16,7 +16,7 @@ use qs_units::{Bounds, Vec3};
 
 use super::messages::{Message, ModelError, Severity};
 use super::reading::Loader;
-use super::{AliasModel, BoneVertex, Skin, Surface, Vertex, Vertices, shortened};
+use super::{AliasModel, BoneVertex, Build, Skin, Surface, Vertex, Vertices, shortened};
 use crate::mdl::make::single;
 
 /// How many numbers a corner is made of: a place, a place on the picture, and a normal.
@@ -196,6 +196,7 @@ impl Loader<'_> {
         Ok(AliasModel {
             surfaces: reader.surfaces,
             bounds: Bounds::around(&places).unwrap_or_default(),
+            build: Build::Fixed,
             ..AliasModel::default()
         })
     }

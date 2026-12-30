@@ -105,6 +105,7 @@ limits.
 - **FTEBI-4.6** `itof` and `utof` with a shift and a count give that many bits of the number from that bit on.
 - **FTEBI-4.7** `random` never gives 0 or 1. With one number it goes up to that number, and with two it goes from the
   first to the second.
+  This is the builtin. FTEQCC compiles a call written `random(...)` to an opcode, which can give the first value.
 - **FTEBI-4.8** `min` and `max` take two numbers or more, and raise an error for fewer.
 
 ## FTEBI-5 Vectors and angles
@@ -1444,3 +1445,67 @@ they are. Each has a number, its *id*.
 
 FTE can also raise a ground of heights (`terrain_edit`) for maps that have one. Ours has no such maps, and `terrain_edit`
 gives 0, as it does in FTE's dedicated server.
+
+## FTEBI-46 A move that meets a model itself
+
+**Source:** `server/world.c`, `World_ClipMoveToEntity`, `World_TransformedTrace`, `World_Move`; `common/com_mesh.c`,
+`PlaneNearest`, `Mod_Trace_Trisoup`, `Mod_Trace`, `Mod_SetMeshModelFuncs`, `Alias_TransformVerticies_V`;
+`gl/gl_hlmdl.c`, `HLMDL_Trace`; `server/pr_cmds.c`, `set_trace_globals`; `common/pmovetst.c`, `PM_TestPlayerPosition`,
+`PM_PlayerTrace`.
+
+A move is stopped by the box of an entity. `MOVE_HITMODEL` (4) asks for more: a move that meets the box goes on to the
+model that the entity shows.
+
+- **FTEBI-46.1** With `MOVE_HITMODEL`, the model decides when all of these hold. Otherwise the box does.
+  - The box stops the move, or the move starts in it.
+  - The entity is no portal, and no part of a map is its shape.
+  - Its model is one with animations. A sprite or no model leaves what the box gave.
+- **FTEBI-46.2** A model of triangles stops a move at the first triangle that the mover's box meets from its front. The move
+  ends one 32nd of a unit before the triangle. A move that starts behind the triangles, or among them, does not start in
+  something solid. The normal is that of the triangle, turned with the entity.
+- **FTEBI-46.3** The model is posed as the entity shows it.
+  - Bones are blended as they are in FTEBI-44. A model without bones shows one whole pose, with nothing between two.
+  - The entity's pitch is multiplied by `r_meshpitch` (-1) and its roll by `r_meshroll` (1). A Half-Life model takes both as
+    they are.
+  - What a negative `skin` makes of the entity counts for the box alone.
+- **FTEBI-46.4** The globals tell what was met.
+  - For a triangle these are `trace_surfaceflags`, `trace_surfacename` with 15 letters at most, `trace_surface_id`,
+    `trace_bone_id` and `trace_triangle_id`. The three numbers count from 1. The bone is the one that pulls a corner the most.
+  - For a box around a bone they are `trace_brush_id`, its number from 1, `trace_brush_faceid`, its side from 1, and
+    `trace_bone_id`. `trace_surface_id` is the part of the body. The side is 0 for a move that starts in the box.
+- **FTEBI-46.5** A model that nothing can move is an `.obj`, or an `.iqm` without bones. As the shape of an entity whose `solid`
+  is `SOLID_BSP`, it stops every move with its triangles, as FTEBI-47 says, and needs no `MOVE_HITMODEL`.
+- **FTEBI-46.6** A player's own movement meets the triangles of an entity whose `solid` is `SOLID_BSP`.
+  - The model has its first pose, or the one that its bones start from. Its angles are taken as they are.
+  - A Half-Life model never stops a player.
+- **FTEBI-46.7** A Half-Life model stops a move with the boxes around its bones. FTE misplaces them for an entity that is
+  turned, for want of a term in `R_ConcatTransformsAxis`. Ours turns them with the entity.
+
+FTE's dedicated server does not count the corners of `.dpm`, `.psk` and `.md5mesh` models, and then reads memory that was
+never written. Ours stops moves at their triangles, as FTE does for the other kinds.
+
+`MOVE_LAGGED` (64) moves other players back to where a distant player last saw them. Everyone who plays in ours is on the
+same machine and sees the present. So the move is an ordinary one.
+
+## FTEBI-47 Solids of any size of mover
+
+**Source:** `common/com_bih.c`, `BIH_ClipToTriangle`, `BIH_TestToTriangle`, `BIH_ClipBoxToBrush`, `BIH_TestBoxInBrush`,
+`BIH_RecursiveTrace`, `BIH_RecursiveTest`, `BIH_Trace`, `BIH_TestContents`, `BIH_BuildNode`, `BIH_Build`, `BIH_BuildAlias`;
+`common/q1bsp.c`, `Q1BSP_LoadBrushes`.
+
+A map's hulls suit a few sizes of mover. A map can also list its brushes, in the lump `BRUSHLIST` of its extended part. FTE
+keeps those, and the triangles of the models of FTEBI-46.5, in a tree that stops a mover of any size.
+
+- **FTEBI-47.1** The lump has one list after another. Each has a version, the number of a model of the map, how many brushes
+  there are, and how many planes. A brush has its box, its contents as a leaf of the map has them, how many planes there
+  are, and the planes. The six sides of its box are planes too, which the list leaves unsaid.
+- **FTEBI-47.2** Reading ends at a list of another version, of a model that the map lacks, or that says it is longer than the
+  lump. A list that breaks off in a brush gives its model no brushes, and reading ends there. A list that has been read
+  replaces all hulls of its model, for points too.
+- **FTEBI-47.3** A move is stopped where the mover's box first meets a solid, one 32nd of a unit before it. One that starts in
+  a solid starts solid, and goes on to what else is in its way. What does not move is only tested for being in one.
+- **FTEBI-47.4** A triangle is solid for 4 units behind its face, for a move that comes within about a unit of its
+  box. A box is stopped by the sides of the box around the triangle too, so that it does not catch on a sharp edge.
+  `pointcontents` finds no triangle.
+- **FTEBI-47.5** The tree does not change what a move meets. Fewer than 8 solids are looked at in turn, and more are divided in
+  halves along an axis.

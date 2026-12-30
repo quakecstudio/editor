@@ -116,6 +116,10 @@ void() steps =
 	self = world_itself;
 };
 
+// The builtin under another name: FTEQCC compiles a call of `random` to an opcode, which can give
+// the first value.
+float(...) drawn = #7;
+
 // spec FTEBI-4.7: between 0 and 1 and neither
 void() chances =
 {
@@ -124,13 +128,13 @@ void() chances =
 	print("chances\n");
 	for (i = 0; i < 1000; i++)
 	{
-		r = random();
+		r = drawn();
 		if (r <= 0 || r >= 1)
 			bad++;
-		r = random(5);
+		r = drawn(5);
 		if (r <= 0 || r >= 5)
 			bad++;
-		r = random(-3, 4);
+		r = drawn(-3, 4);
 		if (r <= -3 || r >= 4)
 			bad++;
 		v = randomvec();

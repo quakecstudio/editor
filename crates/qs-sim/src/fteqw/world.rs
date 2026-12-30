@@ -10,6 +10,8 @@
 //! It differs from id's in what stops a move, which is a set of contents that an entity can name;
 //! in brush models that are turned, or are liquids; and in portals.
 
+use std::rc::Rc;
+
 use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::RunError;
@@ -19,6 +21,8 @@ use qs_units::{Bounds, Vec3};
 use super::ModelIndex;
 use super::brushes::MoverShape;
 use super::contents::{Contents, LeafContents};
+use super::model_hits::ShownModel;
+use super::surfaces::Surfaces;
 use super::trace::{Brushwork, Hole, Impact, Movement, Obstacle, Place};
 use crate::collision::grid::GridList;
 use crate::collision::{FL_ITEM, FL_MONSTER, Host, HullSet, MoveKind, Trace, whole};
@@ -99,6 +103,8 @@ impl MoveFlags {
     pub(crate) const NO_MONSTERS: Self = Self(1);
     /// Monsters are met with a box of 15 each way.
     pub(crate) const MISSILE: Self = Self(1 << 1);
+    /// A model itself stops it, and not the box around it.
+    const HIT_MODEL: Self = Self(1 << 2);
     /// Together: only the world stops it.
     pub(super) const WORLD_ONLY: Self = Self(Self::NO_MONSTERS.0 | Self::MISSILE.0);
     /// Triggers that may be found stop it.
@@ -303,7 +309,11 @@ impl ServerCall<'_, '_, '_> {
                     hull: 0,
                     shape: self.shape_of(n),
                 };
-                if !self.clip_to(touch, &movement)?.trace.startsolid {
+                if !self
+                    .clip_to(touch, &movement, MoveFlags::NORMAL)?
+                    .trace
+                    .startsolid
+                {
                     continue;
                 }
             }
@@ -323,6 +333,9 @@ impl ServerCall<'_, '_, '_> {
         Some(Obstacle::Model(Brushwork {
             set: collision.sets().get(model.set)?,
             model,
+            solids: index
+                .and_then(|index| self.server.surfaces.get(index))
+                .and_then(Surfaces::solids),
             added: index.and_then(|index| self.server.fteqw.brushes.get(&index)),
         }))
     }
@@ -337,22 +350,70 @@ impl ServerCall<'_, '_, '_> {
         self.server.collision.sets().first()
     }
 
-    /// `World_ClipMoveToEntity`: the move clipped to entity `n` alone (FTEBI-21.8).
-    fn clip_to(&self, n: usize, movement: &Movement) -> Result<Impact, RunError> {
+    /// `World_ClipMoveToEntity`: the move clipped to entity `n` alone (FTEBI-21.8), and then to
+    /// its model itself when `flags` ask for that (FTEBI-46.1).
+    fn clip_to(
+        &mut self,
+        n: usize,
+        movement: &Movement,
+        flags: MoveFlags,
+    ) -> Result<Impact, RunError> {
         let thing = self.thing(n);
-        let model = thing
-            .solid
-            .has_model()
+        let has_model = thing.solid.has_model();
+        let is_brush = has_model && self.brushes(thing.modelindex).is_some();
+        let fixed = if has_model && !is_brush {
+            self.shown_model(n)?.filter(ShownModel::is_fixed)
+        } else {
+            None
+        };
+        let is_box = !is_brush && fixed.is_none();
+        let impact = self.clip_to_thing(&thing, movement, fixed)?;
+        let mut impact = if flags.has(MoveFlags::HIT_MODEL)
+            && is_box
+            && thing.solid != Solidity::Portal
+            && impact.met_something()
+        {
+            self.clip_to_model(n, movement)?.unwrap_or(impact)
+        } else {
+            impact
+        };
+        if impact.met_something() || impact.trace.allsolid {
+            impact.trace.ent = Some(n);
+        }
+        Ok(impact)
+    }
+
+    /// The move clipped to the model of entity `n`, whatever its `solid` is; `None` when it has
+    /// none that can stop a move.
+    fn clip_to_model(&mut self, n: usize, movement: &Movement) -> Result<Option<Impact>, RunError> {
+        let shown = self
+            .shown_model(n)?
+            .map(|shown| Obstacle::Shown(Rc::new(shown)));
+        let thing = self.thing(n);
+        let obstacle = shown.or_else(|| self.brushes(thing.modelindex));
+        let impact = obstacle.map(|obstacle| obstacle.clip(thing.place, movement));
+        impact.transpose().map_err(|error| self.error(error))
+    }
+
+    /// The move clipped to a thing, to its `fixed` model when it has one.
+    fn clip_to_thing(
+        &self,
+        thing: &Thing,
+        movement: &Movement,
+        fixed: Option<ShownModel>,
+    ) -> Result<Impact, RunError> {
+        let model = (thing.solid.has_model())
             .then(|| self.brushes(thing.modelindex))
             .flatten();
-        let obstacle = model.unwrap_or(Obstacle::Box(thing.bounds));
+        let obstacle = (fixed.map(|fixed| Obstacle::Shown(Rc::new(fixed))).or(model))
+            .unwrap_or(Obstacle::Box(thing.bounds));
         let clip = |movement: &Movement| {
             obstacle
                 .clip(thing.place, movement)
                 .map_err(|error| self.error(error))
         };
         let corpse = thing.solid == Solidity::Corpse && self.has_corpses();
-        let mut impact = if thing.solid == Solidity::Portal {
+        Ok(if thing.solid == Solidity::Portal {
             let point = Movement {
                 size: Bounds::at(Vec3::ZERO),
                 hull: 0,
@@ -382,11 +443,7 @@ impl ServerCall<'_, '_, '_> {
             }
         } else {
             clip(movement)?
-        };
-        if impact.met_something() || impact.trace.allsolid {
-            impact.trace.ent = Some(n);
-        }
-        Ok(impact)
+        })
     }
 
     /// The contents that stop entity `n`, moving a box this wide (FTEBI-21.9).
@@ -453,9 +510,9 @@ impl ServerCall<'_, '_, '_> {
         };
         if flags.has(MoveFlags::OTHER_ONLY) {
             let other = self.edict_of(self.global("other").as_i32());
-            return self.clip_to(other, &movement);
+            return self.clip_to(other, &movement, flags);
         }
-        let impact = self.clip_to(0, &movement)?;
+        let impact = self.clip_to(0, &movement, MoveFlags::NORMAL)?;
         if flags.has(MoveFlags::WORLD_ONLY) {
             return Ok(impact);
         }
@@ -576,7 +633,7 @@ impl ServerCall<'_, '_, '_> {
         if self.flags(touch) & FL_MONSTER != 0 {
             movement.size = clip.monster_size;
         }
-        let impact = self.clip_to(touch, &movement)?;
+        let impact = self.clip_to(touch, &movement, clip.flags)?;
         let before = clip.impact.trace;
         if impact.trace.fraction < before.fraction {
             if clip.flags.has(MoveFlags::CHAIN) {

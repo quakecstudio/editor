@@ -8,11 +8,14 @@
 
 //! The faces of the brush models, which a program of FTEQW's can look at (FTEBI-20).
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use qc_vm::convert::int_to_float;
 use qs_bsp::{BSP_TEX_SPECIAL, Bsp, BspVersion, SURF_PLANEBACK, Submodel, Texinfo, Texture};
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
+
+use super::solids::Solids;
 
 /// The corners of a triangle.
 const TRIANGLE: usize = 3;
@@ -151,6 +154,7 @@ pub(super) struct Surfaces {
     shape: Rc<Shape>,
     first: usize,
     count: usize,
+    solids: Option<Rc<Solids>>,
 }
 
 /// A model's place in the server's list, the whole part of an entity's `modelindex`.
@@ -198,13 +202,14 @@ impl Models {
     /// The faces of the map `bsp`: the world is model index 1 and `index_of` gives a submodel's.
     pub(crate) fn of_map(&mut self, bsp: &Bsp<'_>, index_of: impl Fn(Submodel) -> Option<usize>) {
         let shape = Rc::new(Shape::new(bsp));
+        let mut listed = Self::listed(bsp);
         for (n, model) in bsp.models.iter().enumerate() {
             let index = match n {
                 0 => Some(ModelIndex::WORLD),
                 _ => Submodel::new(n).and_then(&index_of).map(ModelIndex),
             };
             if let Some(index) = index {
-                self.put(index, &shape, model);
+                self.put(index, &shape, (model, listed.remove(&n)));
             }
         }
     }
@@ -212,11 +217,26 @@ impl Models {
     /// Makes model index `index` the model of the file `bsp`.
     pub(crate) fn add(&mut self, index: ModelIndex, bsp: &Bsp<'_>) {
         if let Some(model) = bsp.models.first() {
-            self.put(index, &Rc::new(Shape::new(bsp)), model);
+            let solids = Self::listed(bsp).remove(&0);
+            self.put(index, &Rc::new(Shape::new(bsp)), (model, solids));
         }
     }
 
-    fn put(&mut self, ModelIndex(index): ModelIndex, shape: &Rc<Shape>, model: &qs_bsp::Model) {
+    /// The brushes that the file lists for each of its models.
+    fn listed(bsp: &Bsp<'_>) -> BTreeMap<usize, Solids> {
+        let boxes = bsp.models.iter();
+        let boxes: Vec<_> = boxes
+            .map(|model| Bounds::new(model.mins.into(), model.maxs.into()))
+            .collect();
+        Solids::listed(bsp.bytes, &boxes)
+    }
+
+    fn put(
+        &mut self,
+        ModelIndex(index): ModelIndex,
+        shape: &Rc<Shape>,
+        (model, solids): (&qs_bsp::Model, Option<Solids>),
+    ) {
         if self.0.len() <= index {
             self.0.resize(index.saturating_add(1), None);
         }
@@ -225,6 +245,7 @@ impl Models {
                 shape: Rc::clone(shape),
                 first: model.firstface,
                 count: model.numfaces,
+                solids: solids.map(Rc::new),
             });
         }
     }
@@ -236,6 +257,11 @@ impl Models {
 }
 
 impl Surfaces {
+    /// The brushes that stand for the model's hulls, when its file lists them.
+    pub(super) fn solids(&self) -> Option<&Solids> {
+        self.solids.as_deref()
+    }
+
     /// Face `number` of the model, from 0.
     pub(super) fn surface(&self, number: usize) -> Option<&Surface> {
         if number >= self.count {

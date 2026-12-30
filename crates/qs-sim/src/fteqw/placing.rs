@@ -18,7 +18,7 @@ use qs_units::Vec3;
 
 use super::map::MapCall;
 use super::pusher::Push;
-use super::trace::Impact;
+use super::trace::{Impact, Struck};
 use super::walking::{Gait, Step};
 use super::world::MoveFlags;
 use crate::builtins::{PARM3, PARM4, PARM5};
@@ -110,8 +110,7 @@ impl MapCall<'_, '_, '_> {
         let flags = MoveFlags::from_float(flags).with(MoveFlags::IGNORE_HULL);
         let mut world = self.world();
         let impact = world.world_move(line, flags, n)?;
-        world.set_impact_globals(&impact);
-        Ok(())
+        world.set_impact_globals(&impact)
     }
 
     /// `PF_svtraceline`.
@@ -155,8 +154,7 @@ impl MapCall<'_, '_, '_> {
             world.con_dprintf(b"tracetoss: can not use world entity\n")?;
         }
         let impact = world.trace_toss(n, ignored)?;
-        world.set_impact_globals(&impact);
-        Ok(())
+        world.set_impact_globals(&impact)
     }
 
     fn pointcontents(&mut self) -> Result<(), RunError> {
@@ -335,7 +333,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `set_trace_globals` (FTEBI-22.2): what a move did, in the globals that the program has.
-    pub(super) fn set_impact_globals(&mut self, impact: &Impact) {
+    pub(super) fn set_impact_globals(&mut self, impact: &Impact) -> Result<(), RunError> {
         let trace = &impact.trace;
         let truth = |yes: bool| [Slot::from_f32(if yes { 1.0 } else { 0.0 })];
         let fraction = if trace.startsolid && !self.is_on("sv_gameplayfix_honest_tracelines") {
@@ -358,31 +356,7 @@ impl ServerCall<'_, '_, '_> {
         self.set_named_global("trace_plane_dist", [Slot::from_f32(trace.plane.dist)]);
         let ent = self.value_of(trace.ent.unwrap_or(0));
         self.set_named_global("trace_ent", [Slot::from_i32(ent)]);
-        // A Quake map's hulls do not say which face a move met.
-        for name in [
-            "trace_surfacename",
-            "trace_dphittexturename",
-            "trace_dpstartcontents",
-            "trace_dphitq3surfaceflags",
-            "trace_surface_id",
-            "trace_bone_id",
-            "trace_triangle_id",
-        ] {
-            self.set_named_global(name, [Slot::from_i32(0)]);
-        }
-        let (brush, face) = impact
-            .added
-            .map_or((0, 0), |added| (added.brush.number(), added.face.number()));
-        self.set_named_global("trace_brush_id", [Slot::from_i32(brush)]);
-        self.set_named_global("trace_brush_faceid", [Slot::from_i32(face)]);
-        self.set_trace_bits(
-            [
-                "trace_surfaceflagsf",
-                "trace_surfaceflagsi",
-                "trace_surfaceflags",
-            ],
-            0,
-        );
+        self.set_struck_globals(impact.struck)?;
         self.set_trace_bits(
             [
                 "trace_endcontentsf",
@@ -393,6 +367,61 @@ impl ServerCall<'_, '_, '_> {
         );
         let hit = int_to_float(impact.contents.darkplaces());
         self.set_named_global("trace_dphitcontents", [Slot::from_f32(hit)]);
+        Ok(())
+    }
+
+    /// Sets the globals that say which part of a thing a move met (FTEBI-45.9, FTEBI-46.4). A
+    /// Quake map's own hulls do not say.
+    fn set_struck_globals(&mut self, struck: Struck) -> Result<(), RunError> {
+        let mut name = None;
+        let mut flags = 0;
+        let counted = |index: usize| i32::try_from(index.saturating_add(1)).unwrap_or(0);
+        let (mut brush, mut face, mut surface) = (0, 0, 0);
+        let (mut bone, mut triangle) = (0, 0);
+        match struck {
+            Struck::Unknown | Struck::Nameless => {}
+            Struck::Added(hit) => (brush, face) = (hit.brush.number(), hit.face.number()),
+            Struck::Hitbox(hit) => {
+                (brush, face) = (counted(hit.number), i32::from(hit.side));
+                (surface, bone) = (hit.body, counted(hit.bone));
+            }
+            Struck::Triangle(hit) => {
+                bone = hit.bone.map_or(0, counted);
+                triangle = counted(hit.triangle);
+                if let Some(known) = self.surface_of(&hit)? {
+                    name = Some(known.struck_name);
+                    flags = known.flags;
+                    surface = known.id.number().cast_signed();
+                }
+            }
+        }
+        let name = name.filter(|name| !name.is_empty());
+        let name = name.map_or(0, |name| {
+            self.server.builtins.engine_mut().strings.set_temp(name)
+        });
+        for (global, value) in [
+            ("trace_surfacename", name),
+            ("trace_dphittexturename", name),
+            ("trace_dpstartcontents", 0),
+            ("trace_brush_id", brush),
+            ("trace_brush_faceid", face),
+            ("trace_surface_id", surface),
+            ("trace_bone_id", bone),
+            ("trace_triangle_id", triangle),
+        ] {
+            self.set_named_global(global, [Slot::from_i32(value)]);
+        }
+        let as_float = Slot::from_f32(double_to_float(f64::from(flags)));
+        self.set_named_global("trace_dphitq3surfaceflags", [as_float]);
+        self.set_trace_bits(
+            [
+                "trace_surfaceflagsf",
+                "trace_surfaceflagsi",
+                "trace_surfaceflags",
+            ],
+            flags,
+        );
+        Ok(())
     }
 
     /// Runs `f` and puts `self` back as it was.

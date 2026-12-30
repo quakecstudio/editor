@@ -333,7 +333,7 @@ impl MapCall<'_, '_, '_> {
         let file = self.world().model_file(asked)?;
         match file {
             Some(ModelFile::Brush) => {}
-            Some(ModelFile::Nothing | ModelFile::Sprite(_) | ModelFile::Animated(_)) | None => {
+            Some(ModelFile::Nothing | ModelFile::Sprite(_) | ModelFile::Animated(..)) | None => {
                 return Ok(None);
             }
         }

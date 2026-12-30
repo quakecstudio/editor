@@ -9,6 +9,8 @@
 
 //! A box moved through one model or against one box, as FTEQW does it (FTEBI-21.2 to 21.4).
 
+use std::rc::Rc;
+
 use qc_builtins::fte::vectors::Axes;
 use qc_vm::convert::double_to_float;
 use qs_bsp::BspFormat;
@@ -16,6 +18,8 @@ use qs_units::{Bounds, Vec3};
 
 use super::brushes::{AddedBrushes, AddedHit, MoverShape};
 use super::contents::{Contents, LeafContents};
+use super::model_hits::{HitboxHit, ShownModel, TriangleHit};
+use super::solids::Solids;
 use crate::collision::{
     BoxHull, BrushModel, CollisionError, DIST_EPSILON, Hull, HullSet, Trace, TracePlane,
 };
@@ -40,8 +44,23 @@ pub(crate) struct Impact {
     pub(crate) trace: Trace,
     /// `contents`: what the move ended in.
     pub(crate) contents: Contents,
-    /// The brush that stopped it, when a program has added it.
-    pub(super) added: Option<AddedHit>,
+    /// Which part of a thing stopped it.
+    pub(super) struck: Struck,
+}
+
+/// The part of a thing that a move met.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Struck {
+    /// A box, or a map's own hulls, which do not say.
+    #[default]
+    Unknown,
+    /// A solid of a model or of a map's list, which has no name.
+    Nameless,
+    /// A brush that a program has added.
+    Added(AddedHit),
+    Triangle(TriangleHit),
+    /// A box around a bone of a Half-Life model.
+    Hitbox(HitboxHit),
 }
 
 impl Impact {
@@ -50,7 +69,7 @@ impl Impact {
         Self {
             trace: Trace::new(end),
             contents: Contents::EMPTY,
-            added: None,
+            struck: Struck::Unknown,
         }
     }
 
@@ -64,7 +83,7 @@ impl Impact {
         Self {
             trace,
             contents: Contents::EMPTY,
-            added: None,
+            struck: Struck::Unknown,
         }
     }
 
@@ -120,14 +139,19 @@ impl Place {
 }
 
 /// `v` as the turned model has it.
-fn seen_by(axes: &Axes, v: Vec3) -> Vec3 {
+pub(super) fn seen_by(axes: &Axes, v: Vec3) -> Vec3 {
     Vec3::from(axes.0.map(|axis| v.dot(Vec3::from(axis))))
 }
 
-/// `v` of the turned model as the world has it.
-fn unturned(axes: &Axes, v: Vec3) -> Vec3 {
+/// `Matrix3x3_RM_Invert_Simple`: `v` of the turned model as the world has it. The axes are not quite 1
+/// long, which is made good by the length of the first.
+pub(super) fn unturned(axes: &Axes, v: Vec3) -> Vec3 {
     let [forward, left, up] = axes.0.map(Vec3::from);
-    let column = |part: fn(Vec3) -> f32| Vec3::new(part(forward), part(left), part(up));
+    let scale = 1.0 / f64::from(forward.dot(forward));
+    let column = |part: fn(Vec3) -> f32| {
+        Vec3::new(part(forward), part(left), part(up))
+            .map(|part| double_to_float(f64::from(part) * scale))
+    };
     Vec3::new(
         v.dot(column(Vec3::x)),
         v.dot(column(Vec3::y)),
@@ -136,7 +160,7 @@ fn unturned(axes: &Axes, v: Vec3) -> Vec3 {
 }
 
 /// `VectorInterpolate`: the point `fraction` of the way from `from` to `to`.
-fn between(from: Vec3, fraction: f32, to: Vec3) -> Vec3 {
+pub(super) fn between(from: Vec3, fraction: f32, to: Vec3) -> Vec3 {
     from + (to - from) * fraction
 }
 
@@ -215,6 +239,8 @@ pub(super) struct Brushwork<'a> {
     pub(super) set: &'a HullSet,
     pub(super) model: &'a BrushModel,
     pub(super) added: Option<&'a AddedBrushes>,
+    /// The brushes that the file lists, which stand for its hulls.
+    pub(super) solids: Option<&'a Solids>,
 }
 
 impl Brushwork<'_> {
@@ -231,7 +257,10 @@ impl Brushwork<'_> {
         point: Vec3,
     ) -> Result<Contents, CollisionError> {
         let point = place.seen(point);
-        let own = self.set.contents_at(&self.model.heads, point)?;
+        let own = match self.solids {
+            Some(solids) => solids.contents_at(point),
+            None => self.set.contents_at(&self.model.heads, point)?,
+        };
         let added = self.added.map(|added| added.contents(point));
         Ok(own | added.unwrap_or(Contents::EMPTY))
     }
@@ -241,6 +270,8 @@ impl Brushwork<'_> {
 pub(super) enum Obstacle<'a> {
     /// A brush model.
     Model(Brushwork<'a>),
+    /// A model with animations, or of triangles alone.
+    Shown(Rc<ShownModel>),
     /// A box about its origin.
     Box(Bounds),
 }
@@ -264,6 +295,13 @@ impl Obstacle<'_> {
                     ..*movement
                 };
                 impact = local.through(brushwork, place.axes())?;
+            }
+            Self::Shown(model) => {
+                impact = model.stop(&Movement {
+                    start: start_l,
+                    end: end_l,
+                    ..*movement
+                });
             }
             Self::Box(bounds) => {
                 if !movement.stops.meets(Contents::BODY) {
@@ -295,30 +333,42 @@ impl Movement {
         brushwork: &Brushwork<'_>,
         axes: Option<Axes>,
     ) -> Result<Impact, CollisionError> {
+        let mut impact = match brushwork.solids {
+            Some(solids) => solids.stop(self, axes.as_ref()),
+            None => self.through_hull(brushwork, axes.as_ref())?,
+        };
+        if impact.trace.fraction != 0.0
+            && let Some(met) = (brushwork.added).and_then(|added| added.clip(self, axes.as_ref()))
+            && met.trace.fraction < impact.trace.fraction
+        {
+            impact = met;
+        }
+        Ok(impact)
+    }
+
+    fn through_hull(
+        &self,
+        brushwork: &Brushwork<'_>,
+        axes: Option<&Axes>,
+    ) -> Result<Impact, CollisionError> {
         let mut impact = Impact::unmoved(Vec3::ZERO);
-        let Brushwork { set, model, added } = brushwork;
+        let Brushwork { set, model, .. } = brushwork;
         let (hull, offset) = set.choose_hull(&model.heads, self);
         let mut line = (self.start - offset, self.end - offset);
-        if let Some(axes) = &axes {
+        if let Some(axes) = axes {
             line = (seen_by(axes, line.0), seen_by(axes, line.1));
         }
         hull.walk(line, self.stops, &mut impact)?;
         let trace = &mut impact.trace;
         #[expect(clippy::float_cmp, reason = "spec FTEBI-21.3: FTE tests fraction == 1")]
         let whole = trace.fraction == 1.0;
-        trace.endpos = match &axes {
+        trace.endpos = match axes {
             _ if whole => self.end,
             Some(_) => between(self.start, trace.fraction, self.end),
             None => trace.endpos + offset,
         };
-        if let (false, Some(axes)) = (whole, &axes) {
+        if let (false, Some(axes)) = (whole, axes) {
             trace.plane.normal = unturned(axes, trace.plane.normal);
-        }
-        if impact.trace.fraction != 0.0
-            && let Some(met) = added.and_then(|added| added.clip(self, axes.as_ref()))
-            && met.trace.fraction < impact.trace.fraction
-        {
-            impact = met;
         }
         Ok(impact)
     }

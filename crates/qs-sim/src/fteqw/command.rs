@@ -676,7 +676,7 @@ impl ServerCall<'_, '_, '_> {
         };
         let ladder = float_to_int(self.extra(n, "pmove_flags")) & !super::player::PMF_LADDER;
         self.set_extra(n, "pmove_flags", int_to_float(ladder));
-        let bodies = self.bodies_near(n, state.origin);
+        let bodies = self.bodies_near(n, state.origin)?;
         self.play_move(&bodies, &mut state)?;
         if Vec3::from(state.angles) != Vec3::from(command.cmd.angles) {
             self.turn_client(id, command.cmd.angles, state.angles);
@@ -832,7 +832,7 @@ impl ServerCall<'_, '_, '_> {
             }),
             ..PlayerMove::new(cmd, 0, self.move_vars(speed, pull))
         };
-        let bodies = self.bodies_near(n, state.origin);
+        let bodies = self.bodies_near(n, state.origin)?;
         if let Some(id) = id {
             let now = self.milliseconds();
             self.commanded(id).ran = now;

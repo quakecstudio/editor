@@ -27,6 +27,7 @@ mod psk;
 mod quake;
 mod quake2;
 mod reading;
+mod shown;
 mod side_files;
 #[cfg(test)]
 mod tests;
@@ -50,6 +51,8 @@ use crate::mdl::make::single;
 pub const CONTENTS_BODY: u32 = 0x0200_0000;
 /// How many bytes a name of a model's keeps, `char name[64]` without its 0.
 const LONGEST_NAME: usize = 63;
+/// The longest name that a move is told of, `char name[16]` without its end.
+const LONGEST_STRUCK_NAME: usize = 15;
 /// How many bones pull one vertex.
 pub const PULLS: usize = 4;
 /// The corners of a triangle.
@@ -123,6 +126,8 @@ impl SurfaceId {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Surface {
     pub name: Vec<u8>,
+    /// The name that a move which meets it is told of, `csurface.name`: a shorter one.
+    pub struck_name: Vec<u8>,
     /// What it is made of.
     pub contents: u32,
     pub flags: u32,
@@ -159,8 +164,15 @@ impl Skin {
 impl Surface {
     /// `Mod_DefaultMesh`: an empty surface, the `index`th of its model.
     fn new(name: &[u8], index: usize) -> Self {
+        let name = shortened(name);
+        let after_path = name
+            .rsplit(|byte| matches!(byte, b'/' | b'\\'))
+            .next()
+            .unwrap_or_default();
+        let kept = after_path.len().min(LONGEST_STRUCK_NAME);
         Self {
-            name: shortened(name),
+            struck_name: after_path.get(..kept).unwrap_or_default().to_vec(),
+            name,
             contents: CONTENTS_BODY,
             flags: 0,
             id: SurfaceId::of_place(index),
@@ -296,6 +308,15 @@ pub struct Tag {
     pub frames: Vec<BoneMatrix>,
 }
 
+/// Whether anything can move a model's vertices, the `isstatic` of `Mod_SetMeshModelFuncs`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Build {
+    #[default]
+    Moving,
+    /// A Wavefront model, or an IQM one that no bones pull. It can stand as a part of the map.
+    Fixed,
+}
+
 /// A model of any format but Half-Life's, a list of `galiasinfo_t`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AliasModel {
@@ -310,6 +331,7 @@ pub struct AliasModel {
     /// Such as `EF_ROCKET`: what a model leaves behind it.
     pub flags: u32,
     pub bounds: Bounds,
+    pub build: Build,
 }
 
 impl Vertices {

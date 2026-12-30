@@ -1086,3 +1086,46 @@ fn the_other_files_of_a_half_life_model() {
         [BoneMatrix::default(); 3]
     );
 }
+
+// spec FTEBI-46.5: what nothing can move is an OBJ, or an IQM without bones.
+#[test]
+fn only_a_model_without_bones_is_fixed() {
+    assert_eq!(alias("solid.obj").build, Build::Fixed);
+    for name in ["bones.iqm", "bones.zym", "quake.mdl", "quake3.md3"] {
+        assert_eq!(alias(name).build, Build::Moving, "{name}");
+    }
+}
+
+// spec FTEBI-46.3: without bones a model shows one whole pose; what bones move is in its base pose
+// when nothing is shown.
+#[test]
+fn a_model_shows_a_pose() {
+    let quake3 = alias("quake3.md3");
+    let surface = &quake3.surfaces[0];
+    let first = |state: Option<&FrameState<'_>>| quake3.places_shown(surface, state).unwrap()[0];
+    let Vertices::Posed(poses) = &surface.vertices else {
+        panic!("it has no bones");
+    };
+    let rate = quake3.animations[0].rate;
+    assert_eq!(first(None), poses[0][0].place);
+    assert_eq!(first(Some(&showing(0, 0.9 / rate))), poses[0][0].place);
+    let bones = alias("bones.iqm");
+    let places = |state: Option<&FrameState<'_>>| {
+        let places = bones.places_shown(&bones.surfaces[0], state);
+        places.unwrap()
+    };
+    assert_eq!(places(None), bones.surfaces[0].places());
+    assert_ne!(places(Some(&showing(1, 0.0))), bones.surfaces[0].places());
+}
+
+// spec FTEBI-46.4: a surface is told by the last part of its name, 15 letters at most.
+#[test]
+fn a_surface_that_is_struck_has_a_short_name() {
+    let struck = |name: &[u8]| Surface::new(name, 0).struck_name;
+    assert_eq!(
+        struck(b"walls\\old/a_name_of_more_than_that"),
+        b"a_name_of_more_"
+    );
+    assert_eq!(struck(b"walls/old\\metal"), b"metal");
+    assert_eq!(struck(b""), b"");
+}

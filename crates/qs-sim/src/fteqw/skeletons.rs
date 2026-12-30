@@ -92,13 +92,14 @@ impl Skeletons {
 }
 
 /// What an entity shows, `framestate_t`, with the bones that its skeleton has.
-struct Shown {
+#[derive(Debug)]
+pub(super) struct Shown {
     state: FrameState<'static>,
     placed: Option<(Vec<BoneMatrix>, BoneSpace)>,
 }
 
 impl Shown {
-    fn state(&self) -> FrameState<'_> {
+    pub(super) fn state(&self) -> FrameState<'_> {
         let placed = self.placed.as_ref();
         FrameState {
             placed: placed.map(|(bones, space)| PlacedBones {
@@ -250,7 +251,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `SVPR_Get_FrameState`: what entity `n` shows (FTEBI-44.4).
-    fn frame_state(&self, n: usize) -> Shown {
+    pub(super) fn frame_state(&self, n: usize) -> Shown {
         let time = self.extra(n, "frame1time");
         let one = |animation: f32| Blend {
             animation: float_to_int(animation),
@@ -278,7 +279,7 @@ impl ServerCall<'_, '_, '_> {
         let is_mesh = match self.model_file(index)? {
             None => true,
             Some(ModelFile::Nothing | ModelFile::Brush | ModelFile::Sprite(_)) => false,
-            Some(ModelFile::Animated(model)) => matches!(*model, AnimatedModel::Alias(_)),
+            Some(ModelFile::Animated(model, _)) => matches!(*model, AnimatedModel::Alias(_)),
         };
         let [mut pitch, yaw, mut roll] = self.vector(n, "angles").get();
         if is_mesh {

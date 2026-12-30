@@ -18,8 +18,8 @@ use qs_units::{Bounds, Vec3};
 
 use super::contents::Contents;
 
-pub(super) use clipping::AddedHit;
 pub(crate) use clipping::MoverShape;
+pub(super) use clipping::{AddedHit, Reach};
 use patches::Patch;
 pub(super) use telling::Told;
 
@@ -56,9 +56,9 @@ impl BrushId {
 
 /// The plane of a face, which looks out of the brush.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct FacePlane {
-    normal: Vec3,
-    dist: f32,
+pub(super) struct FacePlane {
+    pub(super) normal: Vec3,
+    pub(super) dist: f32,
 }
 
 /// One face of a brush.

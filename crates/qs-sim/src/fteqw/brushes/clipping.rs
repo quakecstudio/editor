@@ -14,7 +14,7 @@ use qs_units::{Bounds, DVec3, Vec3};
 use super::{AddedBrushes, Brush, BrushId, Face, FacePlane, Form};
 use crate::collision::{DIST_EPSILON, Trace, TracePlane};
 use crate::fteqw::contents::Contents;
-use crate::fteqw::trace::{Impact, Movement};
+use crate::fteqw::trace::{Impact, Movement, Struck};
 
 /// What a move enters before it has entered anything, and leaves before it has left anything.
 const NOT_ENTERED: f64 = -1.0;
@@ -75,7 +75,7 @@ pub(in crate::fteqw) struct AddedHit {
 
 /// How far what moves reaches from its origin.
 #[derive(Clone, Copy, Debug)]
-enum Reach {
+pub(in crate::fteqw) enum Reach {
     Point,
     Box(Bounds),
     Capsule {
@@ -88,7 +88,7 @@ enum Reach {
 }
 
 impl Reach {
-    fn new(movement: &Movement, axes: Option<&Axes>) -> Self {
+    pub(in crate::fteqw) fn new(movement: &Movement, axes: Option<&Axes>) -> Self {
         let size = movement.size;
         match movement.shape {
             MoverShape::Capsule => {
@@ -110,7 +110,7 @@ impl Reach {
     }
 
     /// The plane's distance, moved out so that the origin of what moves is stopped by it.
-    fn distance(self, plane: FacePlane) -> f64 {
+    pub(in crate::fteqw) fn distance(self, plane: FacePlane) -> f64 {
         let FacePlane { normal, dist } = plane;
         let dist = f64::from(dist);
         match self {
@@ -400,7 +400,7 @@ impl AddedBrushes {
         Some(Impact {
             trace,
             contents: Contents::EMPTY,
-            added: Some(added),
+            struck: Struck::Added(added),
         })
     }
 }

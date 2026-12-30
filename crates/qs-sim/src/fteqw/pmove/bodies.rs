@@ -9,6 +9,8 @@
 //! What a player that a command moves can meet: the map and the entities near it (FTEBI-21.47
 //! and 21.48).
 
+use std::rc::Rc;
+
 use qc_edict::EdictNumber;
 use qc_vm::RunError;
 use qc_vm::convert::float_to_int;
@@ -17,6 +19,7 @@ use qs_units::{Bounds, Vec3};
 use crate::POINT;
 use crate::fteqw::brushes::MoverShape;
 use crate::fteqw::contents::{Contents, LeafContents};
+use crate::fteqw::model_hits::ShownModel;
 use crate::fteqw::trace::{Hole, Impact, Movement, Obstacle, Place};
 use crate::fteqw::world::Solidity;
 use crate::server::ServerCall;
@@ -34,8 +37,16 @@ enum Density {
     Passable,
 }
 
+/// The model that a player meets.
+#[derive(Clone, Debug)]
+enum BodyModel {
+    /// A brush model, by its number.
+    Brush(f32),
+    Shown(Rc<ShownModel>),
+}
+
 /// `physent_t`: a thing that a player can meet.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Body {
     /// `info`: the entity it is.
     pub(super) entity: EdictNumber,
@@ -43,8 +54,8 @@ pub(super) struct Body {
     pub(super) is_told: bool,
     solid: Solidity,
     place: Place,
-    /// Its brush model; `None` for one that is a box.
-    modelindex: Option<f32>,
+    /// `None` for one that is a box.
+    model: Option<BodyModel>,
     bounds: Bounds,
     density: Density,
     /// `forcecontentsmask`: what it is filled with, whatever its model has.
@@ -100,7 +111,11 @@ pub(in crate::fteqw) struct Bodies(Vec<Body>);
 
 impl ServerCall<'_, '_, '_> {
     /// `AddAllLinksToPmove`: what entity `n` can meet as it moves from `origin`.
-    pub(in crate::fteqw) fn bodies_near(&self, n: usize, origin: Vec3) -> Bodies {
+    pub(in crate::fteqw) fn bodies_near(
+        &mut self,
+        n: usize,
+        origin: Vec3,
+    ) -> Result<Bodies, RunError> {
         let map = Body {
             entity: EdictNumber::new(0),
             is_told: true,
@@ -109,7 +124,7 @@ impl ServerCall<'_, '_, '_> {
                 origin: Vec3::ZERO,
                 angles: Vec3::ZERO.get(),
             },
-            modelindex: Some(1.0),
+            model: Some(BodyModel::Brush(1.0)),
             bounds: Bounds::at(Vec3::ZERO),
             density: Density::Solid,
             filled: Contents::EMPTY,
@@ -125,14 +140,14 @@ impl ServerCall<'_, '_, '_> {
                 break;
             }
             if check != n && self.entity(check, "owner") != n {
-                bodies.extend(self.body(n, check));
+                bodies.extend(self.body(n, check)?);
             }
         }
-        Bodies(bodies)
+        Ok(Bodies(bodies))
     }
 
     /// `AddEntityToPmove`: entity `check` as player `n` meets it, when it does.
-    fn body(&self, n: usize, check: usize) -> Option<Body> {
+    fn body(&mut self, n: usize, check: usize) -> Result<Option<Body>, RunError> {
         let solid = self.solidity(check);
         let skin = self.float(check, "skin");
         let can_be_met = match solid {
@@ -146,7 +161,7 @@ impl ServerCall<'_, '_, '_> {
         };
         let meets = self.dimension(n, "dimension_hit") & self.dimension(check, "dimension_solid");
         if !can_be_met || meets == 0 || self.vector(check, "size").x() == 0.0 {
-            return None;
+            return Ok(None);
         }
         let leaf = match solid {
             Solidity::Ladder => LeafContents::Ladder,
@@ -165,8 +180,15 @@ impl ServerCall<'_, '_, '_> {
         };
         let has_model = matches!(solid, Solidity::Portal | Solidity::Bsp);
         let modelindex = self.float(check, "modelindex");
-        let modelindex = (has_model && self.brushes(modelindex).is_some()).then_some(modelindex);
-        Some(Body {
+        let model = if !has_model {
+            None
+        } else if self.brushes(modelindex).is_some() {
+            Some(BodyModel::Brush(modelindex))
+        } else {
+            let shown = self.model_for_player(check)?;
+            shown.map(|shown| BodyModel::Shown(Rc::new(shown)))
+        };
+        Ok(Some(Body {
             entity: EdictNumber::new(check),
             is_told: self.dimension(n, "dimension_solid") & self.dimension(check, "dimension_hit")
                 != 0,
@@ -179,12 +201,12 @@ impl ServerCall<'_, '_, '_> {
                     Vec3::ZERO.get()
                 },
             },
-            modelindex,
+            model,
             bounds: self.size_of(check),
             density,
             filled: Contents::forced(leaf),
             mover: self.shape_of(n),
-        })
+        }))
     }
 }
 
@@ -202,14 +224,22 @@ impl Bodies {
         size: Bounds,
     ) -> Result<Option<Impact>, RunError> {
         let (start, end) = line;
-        let model = body.modelindex.and_then(|index| call.brushes(index));
+        let model = match &body.model {
+            Some(BodyModel::Brush(index)) => call.brushes(*index),
+            Some(BodyModel::Shown(shown)) => Some(Obstacle::Shown(Rc::clone(shown))),
+            None => None,
+        };
         let obstacle = model.unwrap_or(Obstacle::Box(body.bounds));
-        if let Obstacle::Model(brushwork) = &obstacle
+        let bounds = match &obstacle {
+            Obstacle::Model(brushwork) => Some(brushwork.bounds()),
+            Obstacle::Shown(model) => model.bounds(),
+            Obstacle::Box(_) => None,
+        };
+        if let Some(bounds) = bounds
             && body.place.angles.iter().all(|angle| *angle == 0.0)
         {
             let at = |v: Vec3| size.moved(v - body.place.origin);
             let (from, to) = (at(start), at(end));
-            let bounds = brushwork.bounds();
             let past = |from: Vec3, to: Vec3, side: Vec3, is_past: fn(f32, f32) -> bool| {
                 let ends = from.get().into_iter().zip(to.get());
                 ends.zip(side.get())
@@ -261,7 +291,7 @@ impl Bodies {
             if !body.stops() {
                 continue;
             }
-            let has_model = body.modelindex.is_some();
+            let has_model = body.model.is_some();
             let mut width = size;
             if has_model && body.is_portal() {
                 let hole = body.hole();
@@ -317,7 +347,7 @@ impl Bodies {
             if !impact.trace.allsolid {
                 continue;
             }
-            if body.is_portal() || body.modelindex.is_none() {
+            if body.is_portal() || body.model.is_none() {
                 return Ok(Fit::Blocked);
             }
             self.cut(number, &mut impact, line, size);
@@ -337,10 +367,14 @@ impl Bodies {
     ) -> Result<Contents, RunError> {
         let mut contents = call.map_contents(point)?;
         for body in self.0.iter().skip(1) {
-            let Some(modelindex) = body.modelindex else {
+            let Some(model) = &body.model else {
                 if body.bounds.moved(body.place.origin).holds(point) {
                     contents |= body.filled;
                 }
+                continue;
+            };
+            let BodyModel::Brush(modelindex) = *model else {
+                // It has no insides.
                 continue;
             };
             let Some(Obstacle::Model(brushwork)) = call.brushes(modelindex) else {
@@ -375,7 +409,7 @@ impl Bodies {
             if body.density == Density::Solid || body.filled == Contents::EMPTY {
                 continue;
             }
-            let is_in = if body.modelindex.is_some() {
+            let is_in = if body.model.is_some() {
                 let impact = Self::clip(call, body, (origin, origin), size)?;
                 impact.is_some_and(|Impact { trace, .. }| trace.startsolid || trace.inwater)
             } else {

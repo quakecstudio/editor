@@ -625,7 +625,7 @@ impl ServerCall<'_, '_, '_> {
         }
         let was = (self.global("self"), self.global("other"));
         if let Some(impact) = impact {
-            self.set_impact_globals(impact);
+            self.set_impact_globals(impact)?;
         }
         let (toucher, other) = (self.value_of(toucher), self.value_of(other));
         self.set_global("self", Slot::from_i32(toucher));

@@ -19,9 +19,10 @@ use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_mdl::Sprite;
-use qs_mdl::animated::{AnimatedModel, BoneMatrix, FrameState, ModelEvent};
+use qs_mdl::animated::{AnimatedModel, BoneMatrix, Build, FrameState, ModelEvent};
 
 use super::map::MapCall;
+use super::solids::Solids;
 use super::surfaces::ModelIndex;
 use crate::builtins::{PARM3, PARM4};
 use crate::server::ServerCall;
@@ -44,17 +45,28 @@ pub(super) enum ModelFile {
     Brush,
     /// A sprite with this many frames.
     Sprite(usize),
-    Animated(Rc<AnimatedModel>),
+    /// With what stops moves, when it is a model that nothing moves.
+    Animated(Rc<AnimatedModel>, Option<Rc<Solids>>),
 }
 
 impl ModelFile {
+    fn new(model: AnimatedModel) -> Self {
+        let solids = match &model {
+            AnimatedModel::Alias(model) if model.build == Build::Fixed => {
+                Some(Rc::new(Solids::of_model(model)))
+            }
+            AnimatedModel::Alias(_) | AnimatedModel::HalfLife(_) => None,
+        };
+        Self::Animated(Rc::new(model), solids)
+    }
+
     /// `Mod_GetFrameCount`.
     fn frame_count(&self) -> usize {
         match self {
             Self::Nothing => 0,
             Self::Brush => MAP_FRAMES,
             Self::Sprite(frames) => *frames,
-            Self::Animated(model) => model.animation_count(),
+            Self::Animated(model, _) => model.animation_count(),
         }
     }
 
@@ -62,7 +74,7 @@ impl ModelFile {
     pub(super) fn animated(&self) -> Option<&Rc<AnimatedModel>> {
         match self {
             Self::Nothing | Self::Brush | Self::Sprite(_) => None,
-            Self::Animated(model) => Some(model),
+            Self::Animated(model, _) => Some(model),
         }
     }
 
@@ -132,7 +144,7 @@ impl ServerCall<'_, '_, '_> {
             read.map(|read| {
                 let printed = read.messages.iter().map(|message| message.line(name));
                 let printed = printed.collect();
-                (ModelFile::Animated(Rc::new(read.model)), printed)
+                (ModelFile::new(read.model), printed)
             })
         });
         let (model, printed) = match read {
@@ -254,7 +266,7 @@ impl MapCall<'_, '_, '_> {
     fn frameforname(&mut self) -> Result<(), RunError> {
         let (model, name) = (self.model_asked()?, self.text_from(1)?);
         match model {
-            Some(ModelFile::Animated(model)) => self.give_place(model.animation_named(&name)),
+            Some(ModelFile::Animated(model, _)) => self.give_place(model.animation_named(&name)),
             // FTEBI-43.2: a sprite, a map or no model answers 0.
             Some(ModelFile::Nothing | ModelFile::Brush | ModelFile::Sprite(_)) => self.give(0.0),
             None => self.give(-1.0),
@@ -265,7 +277,7 @@ impl MapCall<'_, '_, '_> {
     fn frameforaction(&mut self) -> Result<(), RunError> {
         let (model, action) = (self.model_asked()?, self.whole(1)?);
         match model {
-            Some(ModelFile::Animated(model)) => {
+            Some(ModelFile::Animated(model, _)) => {
                 let drawn = self.world().rand() & RANDOM_BITS;
                 let chance = int_to_float(drawn.cast_signed()) * (1.0 / MOST_RANDOM);
                 self.give_place(model.animation_for_action(action, chance))

@@ -12,8 +12,9 @@ use qs_units::{Bounds, Vec3};
 use super::messages::{Message, ModelError, Severity};
 use super::reading::{Bytes, Loader, bytes_at, record};
 use super::{
-    AliasModel, Animation, Bone, BoneMatrix, BoneSpace, BoneVertex, MAX_BONES, ModelEvent, PULLS,
-    Pose, Repeats, Skin, SkinFrame, Surface, SurfaceId, Vertex, Vertices, int_as_float, shortened,
+    AliasModel, Animation, Bone, BoneMatrix, BoneSpace, BoneVertex, Build, MAX_BONES, ModelEvent,
+    PULLS, Pose, Repeats, Skin, SkinFrame, Surface, SurfaceId, Vertex, Vertices, int_as_float,
+    shortened,
 };
 use crate::mdl::make::single;
 
@@ -679,6 +680,10 @@ impl Loader<'_> {
         let rig = file.check(&arrays)?;
         let mut model = AliasModel {
             flags: file.header.flags,
+            build: match rig {
+                Rig::None => Build::Fixed,
+                Rig::Weights => Build::Moving,
+            },
             ..AliasModel::default()
         };
         let base = file.read_bones(&mut model)?;

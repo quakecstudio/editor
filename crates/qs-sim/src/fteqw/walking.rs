@@ -248,7 +248,7 @@ impl ServerCall<'_, '_, '_> {
         let line = (from, size.mins(), size.maxs(), to);
         let impact = self.world_move(line, MoveFlags::NORMAL, n)?;
         if gait.tells {
-            self.set_impact_globals(&impact);
+            self.set_impact_globals(&impact)?;
         }
         Ok(impact)
     }
