@@ -7,6 +7,7 @@
 //! Spawning entities into a world: `spawn.rs` reads the entity text, and this makes the edicts,
 //! writes their fields and runs their spawn functions.
 
+use qc_builtins::engine_state::EngineProfile;
 use qc_edict::{Allocation, EdictNumber};
 use qc_progs::{Definitions, Game, Progs};
 use qc_types::{DefType, Etype, Slot};
@@ -152,7 +153,15 @@ impl SpawnHost for Spawner<'_, '_> {
     }
 
     fn free(&mut self, edict: EdictNumber) {
-        let clock = self.world.server.builtins.engine().clock;
+        let engine = self.world.server.builtins.engine();
+        let clock = engine.clock;
+        if edict == EdictNumber::WORLD {
+            match engine.profile {
+                // FTEBI-15.9: the world is never freed.
+                EngineProfile::Fteqw => return,
+                EngineProfile::Id | EngineProfile::VkQuake => {}
+            }
+        }
         // WORLD-8.3: ED_Free unlinks; NET-6.8: "reset alpha for next entity".
         self.world.server.collision.unlink(edict.index());
         self.world

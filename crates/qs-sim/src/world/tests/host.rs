@@ -12,7 +12,7 @@ use qc_progs::OpcodeSet;
 use qc_vm::convert::float_to_int;
 
 use super::{P, Running, compile_for_fteqw, entity, ledge, player, run_on, running_from};
-use crate::{EngineProfile, LoadOptions, UserCmd};
+use crate::{EngineProfile, LoadOptions, UserCmd, WorldError};
 
 /// The frame `Host_FilterTime` runs at most often, 1/72 of a second.
 const FRAME: f64 = 1.0 / 72.0;
@@ -108,6 +108,146 @@ fn a_file_left_open_is_closed_at_the_end() {
         "{console}"
     );
     assert!(!console.contains("read.txt was"), "{console}");
+}
+
+/// What the ticker's `calls` leave: the run, or the error they end it with.
+fn after_calls(calls: &str, files: &Rc<MemorySystem>) -> Result<Running, WorldError> {
+    let source = format!(
+        "entity() spawn = #14;\nentity(entity) nextent = #47;\nvoid(entity) remove = #15;\n\
+         entity(entity from, optional entity to) copyentity = #400;\n\
+         entity(float number, optional __out float was) respawnedict = #0;\n\
+         float(entity e, float how) entityprotection = #0;\n\
+         float(entity e, string s, optional float offset) parseentitydata = #613;\n\
+         string(entity e) generateentitydata = #0;\n\
+         void(entity e) eprint = #31;\nvoid() coredump = #28;\n\
+         float(string name, float mode, ...) fopen = #110;\nvoid(float file) fclose = #111;\n\
+         void(float file, entity e) writetofile = #0;\n\
+         .float t_float, drawflags, Version, dimension_see; .string t_name; .entity t_entity;\n\
+         .vector t_vector;\n\
+         void() call = {{ {calls} }};\n\
+         void() ticker = {{ self.think = call; self.nextthink = time + 0.15; }};\n"
+    );
+    let system: Rc<dyn System> = Rc::<MemorySystem>::clone(files);
+    let options = LoadOptions {
+        profile: EngineProfile::Fteqw,
+        system: Host::new(system),
+        ..LoadOptions::default()
+    };
+    let mut run = on_fteqw(&source, options);
+    run.frames(1, 0.1)?;
+    Ok(run)
+}
+
+fn console_after(calls: &str) -> String {
+    let files = Rc::new(MemorySystem::new(b"data", &[]));
+    let run = after_calls(calls, &files).unwrap();
+    String::from_utf8_lossy(&run.world.server.console_out).into_owned()
+}
+
+// spec FTEBI-15.1: without a free number the server ends
+// spec FTEBI-15.7: so does a number past the most
+#[test]
+fn a_program_that_makes_too_many_entities_ends_the_server() {
+    let files = Rc::new(MemorySystem::new(b"data", &[]));
+    let error = |calls| after_calls(calls, &files).err().unwrap().to_string();
+    let full = error("while (1) spawn();");
+    assert!(
+        full.contains("ED_Alloc: no free edicts (max is 8192)"),
+        "{full}"
+    );
+    let past = error("respawnedict(8192);");
+    assert!(past.contains("8192"), "{past}");
+    after_calls("respawnedict(8191);", &files).unwrap();
+}
+
+// spec FTEBI-15.2: what a new entity starts with, and how often its number was used
+#[test]
+fn a_new_entity_has_ftes_values() {
+    let text = console_after(
+        "local entity e = respawnedict(100); eprint(e); remove(e); e = respawnedict(100); eprint(e);",
+    );
+    let first =
+        "Entity 100:\n{\n\"drawflags\" \"96\"\n\"Version\" \"1\"\n\"dimension_see\" \"255\"\n}\n\n";
+    assert!(text.contains(first), "{text}");
+    assert!(text.contains(&first.replace("\"1\"", "\"2\"")), "{text}");
+}
+
+// spec FTEBI-15.8: what is protected is not written
+// spec FTEBI-15.9: the world and players are not freed
+// spec FTEBI-15.10: an entity that is free or protected is not copied to
+#[test]
+fn a_protected_entity_is_not_written() {
+    let refused = |calls: &str, message: &str| {
+        let files = Rc::new(MemorySystem::new(b"data", &[]));
+        let text = match after_calls(calls, &files) {
+            Ok(run) => String::from_utf8_lossy(&run.world.server.console_out).into_owned(),
+            Err(error) => error.to_string(),
+        };
+        assert!(text.contains(message), "{calls}: {text}");
+    };
+    refused(
+        "local entity e = spawn(); entityprotection(e, 1); e.t_float = 1;",
+        "assignment to read-only entity",
+    );
+    refused(
+        "local entity e = spawn(); entityprotection(e, 1); copyentity(self, e);",
+        "PF_copyentity: destination is read-only",
+    );
+    refused(
+        "local entity e = spawn(); remove(e); copyentity(self, e);",
+        "PF_copyentity: destination is free",
+    );
+    refused(
+        "local entity e = spawn(); remove(e); copyentity(e, self);",
+        "PF_copyentity: source is free",
+    );
+    refused(
+        "local entity e = spawn(); remove(e); entityprotection(e, 1);",
+        "PF_entityprotection: entity is free",
+    );
+    refused("remove(nextent(world));", "cannot free player entities");
+    refused(
+        "entityprotection(world, 0); world.t_float = 1; eprint(world);",
+        "t_float",
+    );
+}
+
+// spec FTEBI-16.5: an entity goes to an open file as text
+// spec FTEBI-16.6: a text that ends too early sets what there is
+// spec FTEBI-16.8: a core has the functions, the globals and the entities
+#[test]
+fn a_program_writes_what_it_holds_to_files() {
+    let files = Rc::new(MemorySystem::new(b"data", &[]));
+    let run = after_calls(
+        "local entity e = respawnedict(50); e.t_name = \"kept\"; e.t_vector = '1 2 3'; local float f = 2.5; \
+         self.frags = parseentitydata(e, \"{ \\\"t_float\\\" \\\"4\\\" \"); \
+         local float file = fopen(\"ent.txt\", 2); writetofile(file, e); fclose(file); coredump();",
+        &files,
+    )
+    .unwrap();
+    assert_eq!(run.world.float(2, "frags"), 0.0);
+    let written = String::from_utf8(files.read(b"data/ent.txt").unwrap()).unwrap();
+    for line in [
+        "\"t_name\" \"kept\"\n",
+        "\"t_float\" \"4\"\n",
+        "\"t_vector\" \"1 2 3\"\n",
+    ] {
+        assert!(written.contains(line), "{written}");
+    }
+    let core = String::from_utf8(files.read(b"core.txt").unwrap()).unwrap();
+    for part in [
+        "general {\n\"maxprogs\" \"1\"\n",
+        "stacktrace {\n//0 progs.dat\n\t\"0:call\" //",
+        "\t\t\"e\" \"entity 50\"\n",
+        "\t\t\"f\"\t\"2.5\"\n",
+        "globals 0 {\n",
+        "\"time\" \"",
+        "entity 50{\n",
+        "\"t_name\" \"kept\"\n",
+    ] {
+        assert!(core.contains(part), "{part}\n{core}");
+    }
+    assert!(!core.contains("entity 49{"), "a free entity is not in it");
 }
 
 // spec FTEBI-14.5: `localcmd` joins its texts for the console, whose buffer is FTE's

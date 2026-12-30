@@ -15,8 +15,7 @@ use qc_types::{Etype, Slot};
 use qc_vm::RunError;
 use qc_vm::convert::double_to_float;
 
-use super::{Call, Outcome, to_run_error};
-use crate::error::BuiltinError;
+use super::{Call, Outcome};
 use crate::fte::{FteError, Function};
 use crate::moment::{Moment, Zone};
 use crate::userinfo::atoi;
@@ -242,10 +241,5 @@ impl Call<'_, '_, '_> {
         }
         let text = self.engine().strings.set_temp(text);
         self.set_parm(TIME_OF_DAY_TEXT, Slot::from_i32(text))
-    }
-
-    /// The error of a builtin as one of the program's run.
-    fn ended<T>(&self, done: Result<T, BuiltinError>) -> Result<T, RunError> {
-        done.map_err(|error| to_run_error(self.context, error))
     }
 }

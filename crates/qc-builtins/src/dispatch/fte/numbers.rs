@@ -19,6 +19,7 @@ use crate::dispatch::engine_vars::{
 };
 use crate::error::BuiltinError;
 use crate::fte::text::{ftos, stoh, stov, vtos};
+use crate::fte::value::FieldSlot;
 use crate::fte::vectors::{Axes, Vector, cross, dot, negate, turn, vector_angles, vector_vectors};
 use crate::fte::{FteError, Function};
 use crate::math;
@@ -434,28 +435,25 @@ impl Call<'_, '_, '_> {
         self.set_view([forward, negate(left), up])
     }
 
-    /// The value of the entity field that the program names `name`, and its slots.
-    fn named_slot(&self, name: &[u8]) -> Option<usize> {
-        let progs = self.context.progs();
-        let def = progs
-            .field_defs()
-            .iter()
-            .find(|def| progs.string(def.s_name) == Some(name))?;
-        usize::try_from(def.ofs).ok()
+    /// Where the field `name` of the program's is in an entity: one of those that FTE gives every
+    /// entity, and that ours has when the program declares it.
+    pub(super) fn named_slot(&self, name: &[u8]) -> Option<FieldSlot> {
+        let def = self.context.progs().ed_find_field(name)?;
+        usize::try_from(def.ofs).ok().map(FieldSlot::new)
     }
 
     /// The float in the field the program names `name`; `None` when it names none so.
     pub fn named_float(&self, number: EdictNumber, name: &[u8]) -> Option<f32> {
         let slot = self.named_slot(name)?;
         let edicts = self.context.machine_view().edicts();
-        Some(edicts.field(number, slot)?.as_f32())
+        Some(edicts.field(number, slot.get())?.as_f32())
     }
 
     /// As [`Self::named_float`], a vector.
     pub fn named_vector(&self, number: EdictNumber, name: &[u8]) -> Option<Vector> {
         let slot = self.named_slot(name)?;
         let edicts = self.context.machine_view().edicts();
-        let part = |n: usize| Some(edicts.field(number, slot.checked_add(n)?)?.as_f32());
+        let part = |n: usize| Some(edicts.field(number, slot.part(n).get())?.as_f32());
         Some([part(0)?, part(1)?, part(2)?])
     }
 }

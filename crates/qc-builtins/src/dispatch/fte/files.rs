@@ -244,7 +244,7 @@ impl Call<'_, '_, '_> {
     }
 
     /// `PF_fwrite_internal`: how much of `given` the file `handle` took.
-    fn write_open(&mut self, handle: f32, given: &[u8]) -> usize {
+    pub(super) fn write_open(&mut self, handle: f32, given: &[u8]) -> usize {
         let written = self
             .engine()
             .fte

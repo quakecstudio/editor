@@ -7,6 +7,7 @@
 
 //! What FTEQW's builtins keep between calls.
 
+use qc_edict::EdictNumber;
 use qc_progs::Game;
 use qc_vm::Machine;
 use qc_vm::convert::float_to_int;
@@ -33,12 +34,52 @@ pub struct FteState {
     pub files: Files,
     /// Its searches for files (FTEBI-12).
     pub searches: Searches,
+    /// How often each entity has been freed (FTEBI-15.2).
+    pub versions: Versions,
     /// The seconds the server has run, whatever the level.
     pub realtime: f64,
     /// Where the game's files are.
     pub host: Host,
     /// What the builtins printed, which the host takes to its console.
     pub console: Vec<u8>,
+}
+
+/// `MAXPRINTMSG`, less the 2 that `vsnprintf` keeps: the most text one `Con_Printf` prints.
+const PRINTED: usize = 4096 - 2;
+
+impl FteState {
+    /// `Con_Printf`, which prints no more than a line of its buffer (FTEBI-2.6).
+    pub fn print(&mut self, text: &[u8]) {
+        let text = text.get(..PRINTED).unwrap_or(text);
+        self.console.extend_from_slice(text);
+    }
+}
+
+/// `sv.csqcentversion`: a number for each entity, which tells it from the ones that were there
+/// before it (FTEBI-15.2).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Versions(Vec<i32>);
+
+impl Versions {
+    /// What every entity starts with.
+    const FIRST: i32 = 1;
+
+    /// The version of `entity`.
+    #[must_use]
+    pub fn of(&self, entity: EdictNumber) -> i32 {
+        self.0.get(entity.index()).copied().unwrap_or(Self::FIRST)
+    }
+
+    /// `entity` is freed.
+    pub fn next(&mut self, entity: EdictNumber) {
+        let count = entity.index().saturating_add(1);
+        if self.0.len() < count {
+            self.0.resize(count, Self::FIRST);
+        }
+        if let Some(version) = self.0.get_mut(entity.index()) {
+            *version = version.wrapping_add(1);
+        }
+    }
 }
 
 impl EngineState {
@@ -70,5 +111,6 @@ impl EngineState {
         self.fte.buffers = Buffers::default();
         self.fte.tables = Tables::default();
         self.fte.searches = Searches::default();
+        self.fte.versions = Versions::default();
     }
 }

@@ -319,3 +319,88 @@ as C's conversion to a `size_t` gives on id's machine.
 - **FTEBI-14.6** `error` prints its text, then ends the server with `Program error:` and the text. For a developer it
   prints `break statement` instead and the program goes on. `break` prints the same. `traceon` and `traceoff` change
   nothing that is seen without a debugger.
+
+## FTEBI-15 Entities
+
+**Source:** `common/pr_bgcmd.c`, `PF_FindString`, `PF_FindFlags`, `PF_FindFloat`, `PF_FindList`, `PF_findchain`,
+`PF_findchainflags`, `PF_findchainfloat`, `PF_findradius`, `PF_findradius_list`, `PF_nextent`, `PF_Spawn`,
+`PF_respawnedict`, `PF_WasFreed`, `PF_num_for_edict`, `PF_edict_for_num`, `PF_copyentity`, `PF_entityprotection`,
+`PF_touchtriggers`; `server/pr_cmds.c`, `ED_Spawned`, `ED_CanFree`, `PF_Remove`, `PF_RemoveInstant`; `qclib/pr_edict.c`,
+`ED_Alloc`, `ED_AllocIndex`, `ED_Free`.
+
+- **FTEBI-15.1** A new entity takes the first number that is free, when either of these holds:
+
+  - It was freed in the first 2 seconds.
+  - It was freed more than half a second ago.
+
+  Without one it takes the next number. When only the last number of all is left, it takes any that is free. When there
+  is none, the server ends with `ED_Alloc: no free edicts (max is %i)`.
+- **FTEBI-15.2** A new entity's fields are 0 but for these, where the program declares them. The four `dimension_` fields
+  are the global `dimension_default`, or 255 without it. `drawflags` is 96, but not in Hexen II. `Version` and
+  `uniquespawnid` count the entities that had its number.
+- **FTEBI-15.3** `find`, `findfloat` and `findflags` give the first entity after another whose field matches, or the
+  world. Texts match when they are the same byte for byte, numbers when their bits are, and flags when any bit is in
+  both. `find` with an empty text finds a field that is not set. A field that no entity has is an error.
+- **FTEBI-15.4** `findchain`, `findchainfloat` and `findchainflags` give the last entity that matches. Each one's `chain`
+  is the one that matched before it, or the field that the third parameter names is. The first one's is the world. A
+  field that is not set matches no text.
+- **FTEBI-15.5** `find_list` gives an array of the entities whose field has a value of a type, in the order of their
+  numbers, with the world after them. It writes how many there are into its fourth parameter. For a type that it does
+  not know it gives 0. By text it passes over an entity that is protected (FTEBI-15.8).
+- **FTEBI-15.6** `findradius` chains the entities that are no farther than a radius, measured to the middle of their
+  box. With `sv_gameplayfix_findradiusdistancetobox` it measures to the nearest point of the box. It passes over an entity
+  that is not solid and has not flag 16384, but not with `sv_gameplayfix_blowupfallenzombies`. `findradius_list` gives an
+  array of those that also touch the box of the radius. It measures from the box as if it stood at the map's origin. FTE's
+  array is in the order of its area grid, and ours is by number.
+- **FTEBI-15.7** `respawnedict` clears the entity of a number and makes it new, whether it was free or not. It writes
+  whether it was in use into its second parameter. The numbers below it that were never used become free. A number past
+  the most is an error that ends the server.
+- **FTEBI-15.8** `entityprotection` with 1 makes an entity one that no statement and no builtin may write, and with 0 one
+  that they may. Any other number changes nothing. It gives the number back. Without it, only the world is protected, once
+  the map has started.
+- **FTEBI-15.9** `remove` frees an entity. It clears what id's `ED_Free` clears (EDICT-7.1), and `pvsflags` and
+  `SendEntity`. The entity keeps its other fields. `removeinstant` does the same, but the number may be taken again at
+  once. The world and the entities of players are never freed. That holds for the entities of a map too, so the world
+  stays when the program has no `worldspawn`.
+- **FTEBI-15.10** `copyentity` copies every field of an entity to another, or to a new one without a second parameter, and
+  links it. It gives that entity. An entity that is free or protected is an error.
+- **FTEBI-15.11** `touchtriggers` links an entity, `self` without a parameter, and runs the `touch` of the triggers that
+  it is in. With a second parameter it moves the entity there first.
+
+## FTEBI-16 Fields and values as text
+
+**Source:** `common/pr_bgcmd.c`, `PF_numentityfields`, `PF_findentityfield`, `PF_entityfieldref`, `PF_entityfieldname`,
+`PF_entityfieldtype`, `PF_getentityfieldstring`, `PF_putentityfieldstring`, `PF_loadfromfile`, `PF_loadfromdata`,
+`PF_writetofile`, `PF_generateentitydata`, `PF_parseentitydata`, `PF_eprint`, `PF_coredump`; `qclib/pr_edict.c`,
+`PR_UglyValueString`, `PR_ValueString`, `ED_ParseEval`, `ED_ParseEpair`, `ED_ParseEdict`, `PR_SaveEnt`, `PR_RestoreEnt`,
+`PR_SaveEnts`, `PR_SaveCallStack`, `ED_WriteGlobals`; `qclib/qcc_cmdlib.c`, `QCC_COM_Parse`.
+
+- **FTEBI-16.1** Each field has a place in a list, which `numentityfields` counts. `entityfieldname`, `entityfieldtype` and
+  `entityfieldref` give the name, the type and the field itself of a place. For a place past the end they give the null
+  string and 0. `findentityfield` gives the place of a name, or 0. FTE's list has the fields of its engine first, then
+  the program's vectors, then the rest. It has the engine's even when the program does not declare them. Ours has the
+  program's in the order of the program.
+- **FTEBI-16.2** The text of a value is what a saved game has:
+
+  - A float or a double without a fraction is a whole number, and any other has six digits after the point.
+  - A vector is its three parts with a space between them, each written like a float.
+  - A string has `\n`, `\"`, `\\` and the like for the characters that would end it.
+  - A function is `0:` and its name. A field is its name. An entity is its number.
+  - A pointer is in hexadecimal.
+- **FTEBI-16.3** `putentityfieldstring` sets a field from a text, and gives 1 when the text was right. A function may have
+  the number of its program and a `:` before it. A name that nothing has prints `Can't find function %s`, and the field
+  stays. An entity may have `entity ` before its number. A vector takes the parts that there are, and the others are 0.
+- **FTEBI-16.4** A number is read as C reads it, up to the first character that is none of it. A whole number may be in
+  octal or hexadecimal.
+- **FTEBI-16.5** `generateentitydata` gives an entity as `{`, a line `"name" "value"` for each field that is not 0, and `}`.
+  The fields for one part of a vector, whose names end in `_x`, `_y` or `_z`, are not in it. The text has at most 65535
+  bytes. `writetofile` writes it to an open file, and `eprint` prints it after `Entity %i:`.
+- **FTEBI-16.6** `parseentitydata` sets an entity's fields from such a text, from an offset on, and leaves the others as they
+  are. It gives the offset after the `}`. A name that no field has, or that starts with `_`, is passed over.
+  `loadfromdata` and `loadfromfile` make a new entity for each one in a text, and run nothing. They give -1 when there is
+  no text, else 0. A text that ends before the `}` is where FTE's server stops. Ours prints the reason and gives 0.
+- **FTEBI-16.7** `getentityfieldstring` gives the text of a field, and the null string for one that is not set. It tests only
+  the first part of a vector, so `'0 2 3'` counts as not set. For a double, it tests the first half. A `drawflags` of 96, a
+  `dimension_` field of 255 and `uniquespawnid` count as not set too.
+- **FTEBI-16.8** `coredump` writes the file `core.txt` with the functions that run, the globals that a saved game keeps and
+  every entity. The values of locals are the ones they have now. FTE takes a caller's from the wrong place of its stack.

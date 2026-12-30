@@ -127,6 +127,46 @@ impl EdictStore {
         Ok(allocation)
     }
 
+    /// Allocates an edict as FTEQW's `ED_Alloc` does (FTEBI-15.1): the first free one that has
+    /// been free for long enough, else a new one. When only the last edict of the array is left,
+    /// it takes any free one, and `None` when there is none.
+    pub fn alloc_fteqw(&mut self, now: f64) -> Option<EdictNumber> {
+        let in_use = self.edicts.get(..self.num_edicts)?;
+        let place = in_use
+            .iter()
+            .position(|edict| edict.may_be_taken(now))
+            .or_else(|| {
+                if self.num_edicts < self.edicts.len().saturating_sub(1) {
+                    Some(self.num_edicts)
+                } else {
+                    in_use.iter().position(|edict| edict.free)
+                }
+            })?;
+        self.alloc_index(EdictNumber::new(place))
+    }
+
+    /// Takes edict `number` whatever it is, cleared, as FTEQW's `ED_AllocIndex` does (FTEBI-15.1).
+    /// The edicts below it that were never used become free ones. `None` for a number the array
+    /// does not hold.
+    pub fn alloc_index(&mut self, number: EdictNumber) -> Option<EdictNumber> {
+        let end = number.index().checked_add(1)?;
+        if end > self.edicts.len() {
+            return None;
+        }
+        for edict in self
+            .edicts
+            .get_mut(self.num_edicts..number.index())
+            .unwrap_or_default()
+        {
+            edict.free = true;
+            edict.changed = true;
+        }
+        self.num_edicts = self.num_edicts.max(end);
+        self.clear_edict(number);
+        self.record(EdictEvent::Allocated(number));
+        Some(number)
+    }
+
     /// The first temporary edict, the one after the client slots (H2-5.1).
     const fn temp_edicts_start(&self) -> usize {
         self.client_slots().saturating_add(1)

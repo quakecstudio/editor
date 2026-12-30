@@ -6,7 +6,7 @@
 
 //! Entity fields: `OP_LOAD_*`, `OP_STOREF_*` and `OP_ADDRESS` (FTEVM-10).
 
-use qc_edict::EdictNumber;
+use qc_edict::{EdictNumber, Protection};
 use qc_types::Slot;
 
 use super::FteRun;
@@ -40,11 +40,13 @@ impl FteRun<'_, '_> {
         Self::slots_past(fields.cast_signed(), field)
     }
 
-    /// Whether `number` may not be written to: the world, once the map's entities have spawned
-    /// (FTEVM-10.4). The program is warned.
+    /// Whether `number` may not be written to (FTEVM-10.4): it is protected, or it is the world
+    /// once the map's entities have spawned. The program is warned.
     fn is_read_only(&mut self, st: &FteStatement, number: EdictNumber) -> Result<bool, RunError> {
-        if number != EdictNumber::WORLD || self.server != ServerState::Active {
-            return Ok(false);
+        match self.machine.edicts.protection(number) {
+            Some(Protection::ReadOnly) => {}
+            None if number == EdictNumber::WORLD && self.server == ServerState::Active => {}
+            Some(Protection::Open) | None => return Ok(false),
         }
         let field: i32 = self.read(st.b)?;
         let named = |s_name: Option<i32>| s_name.map_or_else(|| "??".to_owned(), |s| self.name(s));

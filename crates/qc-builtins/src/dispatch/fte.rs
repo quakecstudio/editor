@@ -13,6 +13,8 @@
 
 mod encoding;
 mod engine;
+mod entities;
+mod entity_text;
 mod files;
 mod memory;
 mod numbers;
@@ -23,10 +25,12 @@ mod text;
 mod words;
 
 use qc_edict::EdictNumber;
-use qc_types::{PROGS_OFS_RETURN, PROGS_VECTOR_SLOTS, Slot};
+use qc_edict::system::SysGlobal;
+use qc_types::{EntityRef, PROGS_OFS_RETURN, PROGS_VECTOR_SLOTS, Slot};
 use qc_vm::convert::float_to_int;
-use qc_vm::{Builtins, Context, RunError, StringValue};
+use qc_vm::{Builtins, Context, RunError};
 
+use super::engine_vars::read_system_global_entity;
 use super::parms::{
     read_parm_float, read_parm_raw, read_parm_vector, write_parm, write_return_float,
     write_return_int, write_return_vector,
@@ -34,13 +38,11 @@ use super::parms::{
 use super::{BaseBuiltins, called_name, to_run_error};
 use crate::engine_state::EngineState;
 use crate::error::{BuiltinError, RuntimeError};
+use crate::fte::value::Values;
 use crate::fte::{Fault, FteError, Function};
 
 /// The most text `PF_VarString` joins.
 const VAR_STRING: usize = 65536 + 8 - 1;
-
-/// The most text one `Con_Printf` prints: `MAXPRINTMSG`, less the 2 that `vsnprintf` keeps.
-const PRINTED: usize = 4096 - 2;
 
 /// What a builtin leaves behind: its result is in `OFS_RETURN`.
 type Outcome = Result<(), BuiltinError>;
@@ -49,6 +51,33 @@ type Outcome = Result<(), BuiltinError>;
 pub trait FteHost: Builtins {
     /// The state the builtins read and write.
     fn engine_mut(&mut self) -> &mut EngineState;
+
+    /// `World_LinkEdict`: puts `entity` in the world where its fields say it is. A host with no
+    /// world does nothing.
+    ///
+    /// # Errors
+    ///
+    /// That of a trigger's touch function.
+    fn link(
+        &mut self,
+        _context: &mut Context<'_, '_>,
+        _entity: EdictNumber,
+        _triggers: Triggers,
+    ) -> Result<(), RunError> {
+        Ok(())
+    }
+
+    /// `World_UnlinkEdict`: takes `entity` out of the world.
+    fn unlink(&mut self, _entity: EdictNumber) {}
+}
+
+/// What an entity that is linked does to the triggers it is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Triggers {
+    /// It touches them.
+    Touched,
+    /// Nothing.
+    Passed,
 }
 
 /// A call of a builtin: its parameters, its result and the engine.
@@ -82,10 +111,12 @@ impl Function {
             .or_else(|| call.files(self))
             .or_else(|| call.searches(self))
             .or_else(|| call.encodings(self))
-            .or_else(|| call.engine_calls(self));
+            .or_else(|| call.engine_calls(self))
+            .or_else(|| call.entities(self))
+            .or_else(|| call.entity_texts(self));
         match done {
             Some(done) => Some(done.map_err(|error| to_run_error(context, error))),
-            None => call.program_calls(self),
+            None => call.program_calls(self).or_else(|| call.linking(self)),
         }
     }
 }
@@ -195,41 +226,47 @@ impl Call<'_, '_, '_> {
         read_parm_vector(self.context, n)
     }
 
-    /// `G_EDICTNUM` of parameter `n`.
+    /// `G_EDICT` of parameter `n`: the world, with a message, for a number that no entity can
+    /// have.
     ///
     /// # Errors
     ///
-    /// As [`Self::float`], and for a value that names no entity.
+    /// As [`Self::float`].
     pub fn edict(&mut self, n: u16) -> Result<EdictNumber, BuiltinError> {
-        super::parms::read_parm_edictnum(self.context, n)
+        let value = self.int(n)?;
+        Ok(self.entity_of(value))
+    }
+
+    /// `PROG_TO_EDICT`: the entity that the value `value` names.
+    pub fn entity_of(&mut self, value: i32) -> EdictNumber {
+        let edicts = self.context.machine_view().edicts();
+        if let Some(entity) = edicts.edict_number(EntityRef::from_bits(value)) {
+            return entity;
+        }
+        self.print(format!("Bad entity index {value}\n").as_bytes());
+        EdictNumber::WORLD
+    }
+
+    /// The entity that `self` names.
+    pub fn self_entity(&mut self) -> EdictNumber {
+        let value = read_system_global_entity(self.context, SysGlobal::SelfEntity);
+        self.entity_of(value.unwrap_or(0))
     }
 
     /// `PR_StringToNative`: the text of the string `value`, empty and with a warning for a value
     /// that names none (FTEVM-5.2).
     pub fn text_of(&mut self, value: i32) -> Vec<u8> {
-        let warning = match StringValue::of(value) {
-            StringValue::Address => {
-                if let Some(text) = self
-                    .context
-                    .machine_view()
-                    .string(self.context.progs(), value)
-                {
-                    return text.into_owned();
-                }
-                "invalid string offset"
-            }
-            kind @ (StringValue::Temporary | StringValue::Static) => {
-                if let Some(text) = self.host.engine_string(value) {
-                    return text.to_vec();
-                }
-                match kind {
-                    StringValue::Temporary => "invalid temp string",
-                    StringValue::Static | StringValue::Address => "invalid static string",
-                }
-            }
-        };
-        self.warn(&format!("{warning} {value:x}\n"));
-        Vec::new()
+        self.values().text_of(value)
+    }
+
+    /// The values of the program as texts.
+    pub(super) fn values(&mut self) -> Values<'_, '_> {
+        let (machine, progs) = self.context.program();
+        Values {
+            machine,
+            progs,
+            engine: self.host.engine_mut(),
+        }
     }
 
     /// `PR_GetStringOfs`: the text of parameter `n`.
@@ -325,8 +362,7 @@ impl Call<'_, '_, '_> {
 
     /// `Con_Printf`, which prints no more than a line of its buffer (FTEBI-2.6).
     pub fn print(&mut self, text: &[u8]) {
-        let text = text.get(..PRINTED).unwrap_or(text);
-        self.engine().fte.console.extend_from_slice(text);
+        self.engine().fte.print(text);
     }
 
     /// `PR_RunWarning`: prints a message.

@@ -52,6 +52,13 @@ pub enum FteError {
     },
     /// `memgetval` or `memsetval` past the memory (FTEBI-9.6).
     WordAddress { builtin: &'static str },
+    /// There is no entity left to spawn (FTEBI-15.1).
+    NoFreeEntity {
+        /// How many there may be.
+        most: usize,
+    },
+    /// An entity number past the last there may be (FTEBI-15.7).
+    EntityNumber { number: i32, most: usize },
     /// `PF_Fixme`: the program's kind has no such builtin (FTEBI-1.5).
     NotImplemented {
         /// The builtin's number.
@@ -99,6 +106,14 @@ impl fmt::Display for FteError {
                 Hex(*last)
             ),
             Self::WordAddress { builtin } => writeln!(f, "{builtin}: invalid dest"),
+            Self::NoFreeEntity { most } => {
+                write!(f, "ED_Alloc: no free edicts (max is {most})")
+            }
+            Self::EntityNumber { number, most } => write!(
+                f,
+                "ED_AllocIndex: index {} exceeds limit of {most}",
+                number.cast_unsigned()
+            ),
             Self::NotImplemented {
                 number,
                 function,

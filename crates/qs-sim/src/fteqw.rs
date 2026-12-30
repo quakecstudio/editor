@@ -6,14 +6,34 @@
 //! the ones that are id's go to id's.
 
 use qc_builtins::engine_state::EngineState;
-use qc_builtins::fte::{self, FteHost, Function};
+use qc_builtins::fte::{self, FteHost, Function, Triggers};
+use qc_edict::EdictNumber;
 use qc_vm::{Context, Machine, RunError};
 
-use crate::server::Server;
+use crate::protocol::EntAlpha;
+use crate::server::{Server, ServerCall};
 
 impl FteHost for Server {
     fn engine_mut(&mut self) -> &mut EngineState {
         self.builtins.engine_mut()
+    }
+
+    fn link(
+        &mut self,
+        context: &mut Context<'_, '_>,
+        entity: EdictNumber,
+        triggers: Triggers,
+    ) -> Result<(), RunError> {
+        let mut call = ServerCall::in_builtin(context, self);
+        match triggers {
+            Triggers::Touched => call.link_and_touch(entity.index()),
+            Triggers::Passed => call.link(entity.index()),
+        }
+    }
+
+    fn unlink(&mut self, entity: EdictNumber) {
+        self.collision.unlink(entity.index());
+        self.messages.set_alpha(entity.index(), EntAlpha::DEFAULT);
     }
 }
 

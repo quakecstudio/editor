@@ -25,11 +25,12 @@ mod table;
 mod tests;
 pub(crate) mod text;
 pub mod unicode;
+pub mod value;
 pub mod vectors;
 
 use qc_progs::Game;
 
-pub use crate::dispatch::fte::{Call, FteHost, fixme};
+pub use crate::dispatch::fte::{Call, FteHost, Triggers, fixme};
 pub use error::{Fault, FteError};
 pub use state::FteState;
 pub use table::Function;
@@ -47,14 +48,11 @@ const ID_NUMBERS: &[(Function, u32)] = &[
     (Function::Setsize, 4),
     (Function::Sound, 8),
     (Function::Objerror, 11),
-    (Function::Spawn, 14),
-    (Function::Remove, 15),
     (Function::Svtraceline, 16),
     (Function::Checkclient, 17),
     (Function::PrecacheSound, 19),
     (Function::PrecacheModel, 20),
     (Function::Stuffcmd, 21),
-    (Function::Findradius, 22),
     (Function::Bprint, 23),
     (Function::Sprint, 24),
     (Function::Walkmove, 32),
@@ -63,7 +61,6 @@ const ID_NUMBERS: &[(Function, u32)] = &[
     (Function::Checkbottom, 40),
     (Function::Pointcontents, 41),
     (Function::Aim, 44),
-    (Function::Nextent, 47),
     (Function::Particle, 48),
     (Function::WriteByte, 52),
     (Function::WriteChar, 53),
