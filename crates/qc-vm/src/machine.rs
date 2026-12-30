@@ -187,6 +187,30 @@ impl Machine {
         opcodes: OpcodeSet,
     ) -> Result<Self, MachineError> {
         let layout = qc_edict::EdictLayout::for_opcodes(progs, opcodes)?;
+        Self::with_layout(progs, layout, maxclients, capacity)
+    }
+
+    /// A machine for a client program that [`FittedProgram`](qc_edict::FittedProgram) gave its
+    /// numbers (FTEVM-23), whose first entity after the world is its own.
+    ///
+    /// # Errors
+    ///
+    /// As [`Machine::new`].
+    pub fn for_client_program(
+        progs: &Progs<'_>,
+        capacity: qc_edict::EdictCapacity,
+    ) -> Result<Self, MachineError> {
+        let layout = qc_edict::EdictLayout::for_client_program(progs)?;
+        Self::with_layout(progs, layout, 0, capacity)
+    }
+
+    /// A machine whose edicts are laid out as `layout` says.
+    fn with_layout(
+        progs: &Progs<'_>,
+        layout: qc_edict::EdictLayout,
+        maxclients: usize,
+        capacity: qc_edict::EdictCapacity,
+    ) -> Result<Self, MachineError> {
         let edicts = EdictStore::with_capacity(layout, maxclients, capacity)?;
         let mut globals: Vec<Slot> = progs.globals().iter().collect();
         let memory = edicts.layout().fte_memory().copied();

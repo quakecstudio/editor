@@ -21,7 +21,9 @@ use qc_types::{EntityRef, PointerRef};
 
 use crate::fte_memory::{FteMemory, FtePlace};
 use crate::system::SystemDefs;
-use crate::{EDICT_HEADER_SIZE, EDICT_MAX_FIELDS, EdictNumber, QW_EDICT_MAX_FIELDS};
+use crate::{
+    EDICT_HEADER_SIZE, EDICT_MAX_FIELDS, EDICT_SYS_GLOBALS_END, EdictNumber, QW_EDICT_MAX_FIELDS,
+};
 
 /// Why a progs cannot back an edict store.
 ///
@@ -90,7 +92,7 @@ impl core::error::Error for LayoutError {}
 /// Implements EDICT-1.1: an edict is [`EDICT_HEADER_SIZE`] bytes of header followed by
 /// `entityfields` 4-byte field slots. This is a plain value; [`EdictStore`](crate::EdictStore)
 /// holds the edicts themselves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct EdictLayout {
     /// The progs' `entityfields`: 4-byte field slots per edict.
     entityfields: usize,
@@ -104,6 +106,9 @@ pub struct EdictLayout {
     /// The system definitions the progs was compiled against, whose game sets the edict
     /// array's own rules (QW-2, H2-1).
     definitions: Definitions,
+    /// Where a client program has each Quake system global, indexed by its Quake slot
+    /// (FTEVM-23.5); `None` for a server's program, which has them at fixed slots.
+    named_globals: Option<Box<[Option<usize>]>>,
 }
 
 impl EdictLayout {
@@ -163,6 +168,7 @@ impl EdictLayout {
             entity_step: edict_size,
             fte: None,
             definitions,
+            named_globals: None,
         })
     }
 
@@ -199,20 +205,48 @@ impl EdictLayout {
     ///
     /// As [`EdictLayout::for_progs`], and [`LayoutError::MemoryTooLarge`] for FTE's.
     pub fn for_opcodes(progs: &Progs<'_>, opcodes: OpcodeSet) -> Result<Self, LayoutError> {
-        let layout = Self::for_progs(progs)?;
+        Self::for_progs(progs)?.with_opcodes(progs, opcodes)
+    }
+
+    /// The layout of a client program that [`FittedProgram`](crate::FittedProgram) gave its
+    /// numbers, which FTE's virtual machine runs (FTEVM-23).
+    ///
+    /// # Errors
+    ///
+    /// As [`EdictLayout::for_opcodes`].
+    pub fn for_client_program(progs: &Progs<'_>) -> Result<Self, LayoutError> {
+        let mut named = vec![None; EDICT_SYS_GLOBALS_END];
+        for var in SystemDefs::QUAKE.globals() {
+            let def = progs.ed_find_global(var.name.as_bytes());
+            if let Some(slot) = named.get_mut(var.slot) {
+                *slot = def.and_then(|def| usize::try_from(def.ofs).ok());
+            }
+        }
+        // Its globals are where it has them, so there is no least number of them.
+        let globals = EDICT_SYS_GLOBALS_END.max(progs.globals().len());
+        let fields = usize::try_from(progs.header().entityfields).unwrap_or(0);
+        let layout = Self {
+            named_globals: Some(named.into()),
+            ..Self::new(fields, globals, Definitions::Quake)?
+        };
+        layout.with_opcodes(progs, OpcodeSet::Fteqw)
+    }
+
+    /// This layout in the virtual machine that `opcodes` names.
+    fn with_opcodes(self, progs: &Progs<'_>, opcodes: OpcodeSet) -> Result<Self, LayoutError> {
         match opcodes {
-            OpcodeSet::Game => Ok(layout),
+            OpcodeSet::Game => Ok(self),
             OpcodeSet::Fteqw => {
                 let memory = FteMemory::new(
                     progs.strings().len(),
                     progs.globals().len(),
-                    layout.entityfields,
+                    self.entityfields,
                 )
                 .ok_or(LayoutError::MemoryTooLarge)?;
                 Ok(Self {
                     entity_step: 1,
                     fte: Some(memory),
-                    ..layout
+                    ..self
                 })
             }
         }
@@ -248,8 +282,12 @@ impl EdictLayout {
 
     /// The system globals and fields of those definitions, where each sits (QW-1.5).
     #[must_use]
-    pub const fn system_defs(&self) -> SystemDefs {
-        SystemDefs::of(self.definitions)
+    pub const fn system_defs(&self) -> SystemDefs<'_> {
+        let defs = SystemDefs::of(self.definitions);
+        match &self.named_globals {
+            Some(named) => defs.with_named(named),
+            None => defs,
+        }
     }
 
     /// The field slots each edict has, id's `entityfields`.

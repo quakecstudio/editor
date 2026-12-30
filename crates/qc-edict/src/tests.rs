@@ -1780,7 +1780,7 @@ fn hexen2_temporary_edicts_start_free() {
 #[test]
 fn hexen2_alloc_temp() {
     let layout = EdictLayout::new(166, 105, Definitions::Hexen2V111).unwrap();
-    let mut store = EdictStore::new(layout, 1).unwrap();
+    let mut store = EdictStore::new(layout.clone(), 1).unwrap();
     let taken: Vec<usize> = (0..30)
         .map(|n| store.alloc_temp(f64::from(n) + 5.0).unwrap().index())
         .collect();
@@ -1798,7 +1798,7 @@ fn hexen2_alloc_temp() {
     // Of two freed edicts, the first that may be reused is taken, not the first freed: one
     // freed before 2 seconds, or more than half a second ago.
     let reuse = |freed: [(usize, f64); 2], now: f64| {
-        let mut store = EdictStore::new(layout, 1).unwrap();
+        let mut store = EdictStore::new(layout.clone(), 1).unwrap();
         for n in 0..30 {
             _ = store.alloc_temp(f64::from(n)).unwrap();
         }
@@ -1812,7 +1812,7 @@ fn hexen2_alloc_temp() {
     assert_eq!(reuse([(8, 10.0), (10, 9.0)], 10.5), 10);
     assert_eq!(reuse([(8, 10.0), (10, 9.0)], 10.75), 8);
     // Equal alloctimes: the first is taken.
-    let mut even = EdictStore::new(layout, 1).unwrap();
+    let mut even = EdictStore::new(layout.clone(), 1).unwrap();
     for _ in 0..30 {
         _ = even.alloc_temp(5.0).unwrap();
     }

@@ -111,7 +111,7 @@ pub enum EdictEvent {
 impl Clone for EdictStore {
     fn clone(&self) -> Self {
         Self {
-            layout: self.layout,
+            layout: self.layout.clone(),
             edicts: self.edicts.clone(),
             blank: self.blank.clone(),
             num_edicts: self.num_edicts,
@@ -129,7 +129,7 @@ impl Clone for EdictStore {
             maxclients,
             events,
         } = source;
-        self.layout = *layout;
+        self.layout.clone_from(layout);
         self.edicts.clone_from(edicts);
         self.blank.clone_from(blank);
         self.num_edicts = *num_edicts;
@@ -177,7 +177,8 @@ impl EdictStore {
     /// [`EdictError::BadMaxclients`] when `maxclients` is more than
     /// the progs' game has client slots (EDICT-5.1, QW-2.1).
     pub fn new(layout: EdictLayout, maxclients: usize) -> Result<Self, EdictError> {
-        Self::with_capacity(layout, maxclients, EdictCapacity::of(layout.game()))
+        let capacity = EdictCapacity::of(layout.game());
+        Self::with_capacity(layout, maxclients, capacity)
     }
 
     /// [`EdictStore::new`] with an array of `capacity` edicts in place of the game's, and

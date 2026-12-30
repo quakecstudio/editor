@@ -456,7 +456,7 @@ impl<'s> Host<'s> {
     }
 
     /// The system definitions of the loaded progs' game (QW-1.5, DIFF-12.31).
-    fn defs(&self) -> SystemDefs {
+    fn defs(&self) -> SystemDefs<'_> {
         self.machine.edicts().layout().system_defs()
     }
 

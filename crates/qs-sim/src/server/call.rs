@@ -334,7 +334,7 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
 
     /// The system definitions of the progs' game, where its system globals and fields are
     /// (QW-1.5).
-    pub(crate) fn defs(&self) -> SystemDefs {
+    pub(crate) fn defs(&self) -> SystemDefs<'_> {
         self.vm.machine_view().edicts().layout().system_defs()
     }
 
@@ -467,8 +467,8 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
     /// The system global `name`.
     pub(crate) fn global(&self, name: &str) -> Slot {
         self.defs()
-            .global_by_name(name)
-            .and_then(|v| i32::try_from(v.slot).ok())
+            .global_slot_named(name)
+            .and_then(|slot| i32::try_from(slot).ok())
             .and_then(|slot| self.vm.machine_view().global(slot).ok())
             .unwrap_or(Slot::from_i32(0))
     }
@@ -477,8 +477,8 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
     pub(crate) fn set_global(&mut self, name: &str, value: Slot) {
         if let Some(slot) = self
             .defs()
-            .global_by_name(name)
-            .and_then(|v| i32::try_from(v.slot).ok())
+            .global_slot_named(name)
+            .and_then(|slot| i32::try_from(slot).ok())
             && self.vm.machine().set_global(slot, value).is_err()
         {
             // A system global of a progs that loaded is always in range.
@@ -569,8 +569,8 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
     pub(crate) fn global_vector(&self, name: &str) -> Vec3 {
         let Some(first) = self
             .defs()
-            .global_by_name(name)
-            .and_then(|v| i32::try_from(v.slot).ok())
+            .global_slot_named(name)
+            .and_then(|slot| i32::try_from(slot).ok())
         else {
             return Vec3::ZERO;
         };
@@ -617,8 +617,8 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
     pub(crate) fn set_global_vector(&mut self, name: &str, value: Vec3) {
         if let Some(first) = self
             .defs()
-            .global_by_name(name)
-            .and_then(|v| i32::try_from(v.slot).ok())
+            .global_slot_named(name)
+            .and_then(|slot| i32::try_from(slot).ok())
         {
             for (i, v) in (0..).zip(value.get()) {
                 if self
@@ -704,6 +704,6 @@ impl Host for ServerCall<'_, '_, '_> {
 
 /// The slot of the system field `name` in `defs` (EDICT-3.1), `None` when the game has no such
 /// field, as QuakeWorld has no `punchangle` (QW-1.5).
-pub(crate) fn field_slot(defs: SystemDefs, name: &str) -> Option<usize> {
+pub(crate) fn field_slot(defs: SystemDefs<'_>, name: &str) -> Option<usize> {
     defs.field_by_name(name).map(|var| var.slot)
 }

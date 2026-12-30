@@ -409,7 +409,7 @@ pub trait SpawnHost {
     }
 
     /// The system definitions of the progs' game, where its system globals are (QW-1.5).
-    fn defs(&self) -> SystemDefs {
+    fn defs(&self) -> SystemDefs<'_> {
         SystemDefs::of(self.definitions())
     }
 
@@ -689,8 +689,8 @@ impl SpawnCounts {
     fn now<H: SpawnHost>(host: &H) -> Self {
         let read = |name: &str| {
             host.defs()
-                .global_by_name(name)
-                .and_then(|var| host.global(GlobalOffset::new(var.slot)))
+                .global_slot_named(name)
+                .and_then(|slot| host.global(GlobalOffset::new(slot)))
                 .map_or(0.0, Slot::as_f32)
         };
         Self {

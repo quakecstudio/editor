@@ -495,6 +495,32 @@ runs a function (FTEVM-15.1), so the functions that wait for a builtin to return
   - `Watch point "name" changed by engine from 1 to 2.`
   - `Watch point "name" set by engine to text.` for a string.
 
+## FTEVM-23 The fields and globals of a client program
+
+**Source:** `qclib/pr_multi.c`, `QC_RegisterFieldVar`, `QC_AddSharedFieldVar`; `qclib/pr_edict.c`,
+`PR_ReallyLoadProgs`; `client/pr_csqc.c`, `CSQC_InitFields`, `CSQC_FindGlobals`.
+
+A server's program has the system fields first, in id's order. A client program may declare its fields in any
+order. FTE finds them by name, and gives each one a new number when it loads the program.
+
+- **FTEVM-23.1** The engine's fields come first. They are id's system fields, then those of FTE's client, such as
+  `gravity`, `alpha`, `frame2`, `lerpfrac`, `renderflags`, `drawmask` and `predraw`. Every entity has them, whether
+  the program declares them or not. Each part of a vector is a field too, with `_x`, `_y` or `_z` after the
+  vector's name.
+- **FTEVM-23.2** A field that the program declares and the engine has is the engine's. Any other field is put after the
+  last one, vectors before the rest, in the program's order. Two fields with one number in the program share their
+  place, and so does a field with the number of a part of a vector.
+- **FTEVM-23.3** The engine's field is not the program's when the two have different types. Then the program's is a new
+  field, and `Field type mismatch on "%s". %i != %i` is printed, with the engine's type first. There are two exceptions:
+  - A program's float with the name of a vector is the vector's first part.
+  - A float `message` prints nothing, because Hexen II's is a float.
+- **FTEVM-23.4** A global of type field takes the new number of the field it is named after. One that is named after no
+  field takes the new number of the field whose old number it holds. Any other global
+  keeps its value in a program of id's format. In one of FTE's format it must be 0, or the program does not load.
+- **FTEVM-23.5** The engine finds the globals `self`, `time`, `v_forward` and the others by their names, wherever the
+  program has them. The ones that a trace writes, and `clientcommandframe`, `input_timelength`, `input_angles`,
+  `input_movevalues` and `input_buttons`, exist for the engine even in a program that does not declare them.
+
 ## The opcodes
 
 Each opcode from 66 to 281 and the statement that says what it does:

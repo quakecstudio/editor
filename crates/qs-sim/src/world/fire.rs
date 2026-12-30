@@ -316,10 +316,10 @@ struct Slots {
 
 impl Slots {
     /// The slots in `defs`, the progs' game's (QW-1.5); every one is in both games.
-    fn new(defs: SystemDefs) -> Self {
+    fn new(defs: SystemDefs<'_>) -> Self {
         let global = |name: &str| {
-            defs.global_by_name(name)
-                .and_then(|var| i32::try_from(var.slot).ok())
+            defs.global_slot_named(name)
+                .and_then(|slot| i32::try_from(slot).ok())
                 .unwrap_or(0)
         };
         let field = |name: &str| field_slot(defs, name).unwrap_or(0);

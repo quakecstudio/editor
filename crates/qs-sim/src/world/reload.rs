@@ -131,7 +131,7 @@ impl World {
         let store = self
             .machine
             .edicts()
-            .with_layout(*machine.edicts().layout())
+            .with_layout(machine.edicts().layout().clone())
             .map_err(|e| WorldError::Progs(e.to_string()))?;
         *machine.edicts_mut() = store;
         machine.keep_heap(&self.machine);

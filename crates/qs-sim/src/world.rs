@@ -700,7 +700,7 @@ impl World {
     }
 
     /// The system definitions of the progs' game (QW-1.5).
-    pub(crate) fn defs(&self) -> SystemDefs {
+    pub(crate) fn defs(&self) -> SystemDefs<'_> {
         self.machine.edicts().layout().system_defs()
     }
 
@@ -724,8 +724,8 @@ impl World {
     pub(crate) fn set_global(&mut self, name: &str, value: Slot) {
         if let Some(slot) = self
             .defs()
-            .global_by_name(name)
-            .and_then(|v| i32::try_from(v.slot).ok())
+            .global_slot_named(name)
+            .and_then(|slot| i32::try_from(slot).ok())
             && self.machine.set_global(slot, value).is_err()
         {
             // A system global of a progs that loaded is always in range.

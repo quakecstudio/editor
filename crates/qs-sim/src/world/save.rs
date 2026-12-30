@@ -470,8 +470,8 @@ impl World {
     /// The system global `name` as a float, 0 for one the progs does not have.
     fn global_f32(&self, name: &str) -> f32 {
         self.defs()
-            .global_by_name(name)
-            .and_then(|var| i32::try_from(var.slot).ok())
+            .global_slot_named(name)
+            .and_then(|slot| i32::try_from(slot).ok())
             .and_then(|slot| self.machine.global(slot).ok())
             .map_or(0.0, Slot::as_f32)
     }

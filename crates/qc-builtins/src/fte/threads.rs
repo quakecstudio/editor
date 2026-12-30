@@ -74,11 +74,12 @@ impl EngineState {
     /// it is time, and keeps it when it is not (FTEBI-18.3).
     pub fn wake(&mut self, waiting: Waiting, machine: &mut Machine) -> Option<Thread> {
         let defs = machine.edicts().layout().system_defs();
-        let slot = |global| {
-            let slot = defs.global_slot(global)?;
-            i32::try_from(slot).ok()
-        };
-        let time = slot(SysGlobal::Time).and_then(|slot| machine.global(slot).ok());
+        let [time, self_entity, other] = [SysGlobal::Time, SysGlobal::SelfEntity, SysGlobal::Other]
+            .map(|global| {
+                let slot = defs.global_slot(global)?;
+                i32::try_from(slot).ok()
+            });
+        let time = time.and_then(|slot| machine.global(slot).ok());
         if waiting.at > time.unwrap_or(Slot::ZERO).as_f32() {
             self.fte.threads.add(waiting);
             return None;
@@ -87,11 +88,9 @@ impl EngineState {
         let entity = waiting.entity.entity(&self.fte.versions, edicts);
         let entity = edicts.layout().entity_value(entity);
         let entity = Slot::from_i32(entity.map_or(0, EntityRef::bits));
-        for global in [SysGlobal::SelfEntity, SysGlobal::Other] {
-            if let Some(slot) = slot(global) {
-                // A system global is one of the program's.
-                let _written = machine.set_global(slot, entity);
-            }
+        for slot in [self_entity, other].into_iter().flatten() {
+            // A system global is one of the program's.
+            let _written = machine.set_global(slot, entity);
         }
         // What `sleep` and the thread of `fork` give.
         let _written = machine.set_global(i32::from(PROGS_OFS_RETURN), Slot::from_f32(1.0));
