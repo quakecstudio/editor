@@ -91,6 +91,9 @@ impl MapCall<'_, '_, '_> {
         if let Some(done) = self.consoles(function) {
             return Some(done);
         }
+        if let Some(done) = self.client_entities(function) {
+            return Some(done);
+        }
         self.message(function)
     }
 

@@ -19,9 +19,11 @@ use super::console_links::ShortNames;
 use super::devices::ClientDevices;
 use super::dynamic_lights::DynamicLights;
 use super::effects::Effect;
+use super::entities::Followed;
 use super::frame::{ClientFrame, MAX_SEATS, Pause, Seat};
 use super::incoming::Incoming;
 use super::lights::Style;
+use super::locations::Locations;
 use super::models::World;
 use super::polygons::Pen;
 use super::scene::{Drawing, DrawnLast, SceneParts, Shader};
@@ -173,6 +175,9 @@ pub(in crate::fteqw) struct ClientSide {
     pub(super) canvas: Canvas,
     /// `csqcent`: the program's entity for each of the server's that it was told of.
     pub(super) entities: BTreeMap<EdictNumber, EdictNumber>,
+    /// The entities that the server sends for the engine to draw, and the program shows.
+    pub(super) followed: Followed,
+    pub(super) locations: Locations,
     /// The keys that are down, each on its device.
     pub(super) held: BTreeSet<(KeyNumber, u32)>,
     /// `qcinput_scan` and `qcinput_unicode`: the key that the program is being told of.

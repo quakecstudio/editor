@@ -423,7 +423,7 @@ impl ServerCall<'_, '_, '_> {
         self.ask_function(function, &parms)
     }
 
-    fn set_self(&mut self, entity: EdictNumber) {
+    pub(super) fn set_self(&mut self, entity: EdictNumber) {
         let value = Slot::from_i32(self.value_of(entity.index()));
         self.set_named_global("self", [value]);
     }

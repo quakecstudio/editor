@@ -214,10 +214,11 @@ pub struct StaticEntity {
 }
 
 /// The engine's own things, which `addentities` adds together.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EnginesOwn {
-    /// The players and the other entities that the server sent and the program does not show.
-    Entities,
+    /// The players and the other entities that the server sent, but for those `without`, which the
+    /// program draws itself.
+    Entities { without: Vec<EdictNumber> },
     /// The weapon in the player's hand.
     Weapon,
     /// Projectiles, beams and other effects.
@@ -378,8 +379,9 @@ impl MapCall<'_, '_, '_> {
         let has = |bit: i32| mask & bit != 0;
         let engines = |part: EnginesOwn| ScenePart::Engines(part);
         if has(ENGINES_ENTITIES) {
+            let without = world.keeping_self(|world| world.follow_entities())?;
             let parts = &mut world.side().scene.parts;
-            parts.push(engines(EnginesOwn::Entities));
+            parts.push(engines(EnginesOwn::Entities { without }));
         }
         world.keeping_self(|world| world.add_masked(mask))?;
         let parts = &mut world.side().scene.parts;

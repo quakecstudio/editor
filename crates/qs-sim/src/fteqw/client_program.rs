@@ -19,11 +19,13 @@ mod consoles;
 mod devices;
 mod dynamic_lights;
 mod effects;
+mod entities;
 mod events;
 mod frame;
 mod incoming;
 mod input;
 mod lights;
+mod locations;
 mod matrix;
 mod models;
 mod moves;
@@ -33,6 +35,7 @@ mod players;
 mod polygons;
 mod properties;
 mod scene;
+mod sent;
 mod server_list;
 mod side;
 mod skins;
@@ -52,7 +55,7 @@ use qc_builtins::fte::ProgramKind;
 use qc_builtins::fte::extensions::Logic;
 use qc_builtins::fte::system::Host;
 use qc_builtins::info::InfoTable;
-use qc_edict::EdictCapacity;
+use qc_edict::{EdictCapacity, EdictNumber};
 use qc_progs::{OpcodeSet, Progs};
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
@@ -65,8 +68,8 @@ pub use devices::{
 };
 pub use dynamic_lights::DynamicLight;
 pub use effects::{
-    Beam, BeamKind, Burst, Cube, Effect, Fall, Flash, ModelEffect, PlainParticles, Scatter, Spread,
-    Trail, Weather, WeatherKind,
+    Beam, BeamKind, Burst, Cube, Effect, Fall, Flash, ModelEffect, ModelTrail, PlainParticles,
+    Scatter, Spread, Trail, Weather, WeatherKind,
 };
 pub use events::{Event, Going, Input, Length, Packet, ServerSound, Turn};
 pub use frame::{
@@ -81,6 +84,7 @@ pub use scene::{
     Decal, Drawing, DrawnAs, DrawnEntity, EnginesOwn, Lighting, Scene, ScenePart, Shader,
     StaticEntity, TextureFilter, TextureSize, TextureUse,
 };
+pub use sent::{ClothesUse, FrameChange, SentEntity, SentPlayer, Shifted, SolidSize};
 pub use side::{Access, Asked, Clipboard, ControllerEffect, Cursor, MouseUse, Scores};
 pub(super) use side::{ClientSide, Flavour};
 pub use skins::{SkinFile, SkinLayer, SkinPart};
@@ -374,6 +378,21 @@ impl ClientProgram {
         self.server.fteqw.client.as_mut()?.set_style(style)
     }
 
+    /// Has the program see to the server's entities that it listens for, and gives those that it draws
+    /// itself. A program that draws the whole view does so by `addentities`, so this is for one that
+    /// leaves the view to the client.
+    ///
+    /// # Errors
+    ///
+    /// [`RunError`] when the program fails.
+    pub fn follow_entities(
+        &mut self,
+        progs: &Progs<'_>,
+        lent: &mut Lent<'_>,
+    ) -> Result<Vec<EdictNumber>, RunError> {
+        self.lend(progs, lent, |call| call.follow_entities())
+    }
+
     /// Tells the program of `event`: whether it has seen to it, so that the client need not.
     ///
     /// # Errors
@@ -533,6 +552,7 @@ impl ServerCall<'_, '_, '_> {
 
     /// `CSQC_WorldLoaded`.
     fn load_world(&mut self, map: &str) -> Result<(), RunError> {
+        self.load_locations(map);
         self.set_float(0, "solid", SOLID_BSP);
         let model = self.new_text(format!("maps/{map}.bsp").as_bytes());
         self.set_extra_slots(0, "model", [model]);

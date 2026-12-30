@@ -195,7 +195,9 @@ impl MapCall<'_, '_, '_> {
             }
             StatKind::Entity => {
                 let number = usize::try_from(player.stats.whole(stat)).unwrap_or(0);
-                let entity = side.entities.get(&EdictNumber::new(number)).copied();
+                let sent = EdictNumber::new(number);
+                let entity = side.entities.get(&sent).copied();
+                let entity = entity.or_else(|| side.followed.shown(sent));
                 return self.give_entity(entity.map_or(0, EdictNumber::index));
             }
         };

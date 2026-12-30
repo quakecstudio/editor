@@ -49,9 +49,9 @@ impl Default for World {
 }
 
 /// How a model looks to the entity that has it.
-struct Look {
-    size: Bounds,
-    flags: u32,
+pub(super) struct Look {
+    pub(super) size: Bounds,
+    pub(super) flags: u32,
 }
 
 /// The file and the part of it that a brush model's name is for: `*2:maps/a.bsp` is part 2.
@@ -310,7 +310,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// How model `number`, which is `name`, looks.
-    fn look_of(&mut self, number: i32, name: &str) -> Result<Look, RunError> {
+    pub(super) fn look_of(&mut self, number: i32, name: &str) -> Result<Look, RunError> {
         let nothing = Bounds::at(Vec3::ZERO);
         let plain = |size| Look { size, flags: 0 };
         if let Some(bounds) = self.server.builtins.engine().known_bounds(name) {

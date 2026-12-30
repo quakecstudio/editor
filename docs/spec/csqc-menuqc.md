@@ -833,3 +833,58 @@ A client has one main console, where the engine prints and the player types comm
 - **CSM-28.14** This port differs from FTE in these ways:
   - The mouse is measured with the font that the console is drawn with. FTE has the font of its own console for that.
   - The key `imgptr` of a link, which is an address in FTE's memory, shows nothing.
+
+## CSM-29 The server's entities, and the map's places
+
+**Source:** `client/pr_csqc.c`, `PF_DeltaListen`, `CSQC_DeltaPlayer`, `CSQC_DeltaStart`, `CSQC_DeltaUpdate`, `CSQC_DeltaEnd`, `CSQC_EntStateToCSQC`,
+`CSQC_PlayerStateToCSQC`, `CSQC_LerpStateToCSQC`, `PF_getentity`, `PF_cs_getplayerstat`, `PF_getlocationname`; `client/cl_ents.c`,
+`CL_LinkPlayers`, `CL_LinkPacketEntities`; `client/zqtp.c`, `TP_NewMap`, `TP_LoadLocFile`, `TP_LocationName`; `common/cmd.c`,
+`Cmd_ExpandString`, `Cmd_ExpandCvar`; `common/common.c`, `COM_DecodeSize`.
+
+The engine draws the entities that a server sends without a function of their own. A program may listen for them by their models, and draw them itself.
+
+- **CSM-29.1** `deltalisten` names a function for the server's entities that have a model, with flags. The model `*` stands for every model, also for those that already
+  have a function. A model that the server has not named changes nothing. For a number that is no function, it prints `PF_DeltaListen: Bad function index`. A program
+  that may not see the game only gets a warning.
+- **CSM-29.2** `addentities` with bit 1 tells the program of the players first, then of the other entities by rising numbers. For each one with a listener, it runs the function with
+  `self` as the program's entity for it. The parameter is 1 when that entity is new. When the function gives a value other than 0, the engine does not draw the
+  entity.
+- **CSM-29.3** The program's entity stays the same for as long as the server sends the entity with a model that has a listener. A new one has the `drawmask` 1. In a program for DarkPlaces
+  only a player's has. When it is no longer sent, the program's function `CSQC_Ent_Remove` is run for it, or the engine removes it when there is no such function. An entity
+  that the server also sends with a function of its own is not told of here.
+- **CSM-29.4** The fields of the program's entity are set each time from what the server sent. These are not plain copies:
+  - `origin` and `angles` are where the engine shows it now. With the flag 1 they are the latest that it is on its way to.
+  - `frame2`, `lerpfrac` and the times are those of the engine's own change from one frame to the next. The fields `baseframe` to `basebone` are the same for the lower
+    bones.
+  - `colormod` and `glowmod` are 1 for the model's own colours, and `scale` is 1 for its own size.
+  - `alpha` is 0 for an entity that does not say, else from 0 to 1.
+  - `solid` is 4 with the size of the model, 2 with the size that was sent, or 0.
+  - A model that turns has `angles` that turn by 100 degrees a second, unless the flag 2 is given.
+
+  Unless the flag 4 is given, the engine also draws the trail of the model, once the entity is no longer new.
+- **CSM-29.5** For a player the fields are `entnum` and `colormap` (both the player's number), `modelindex`, `skin`, `scale`, `alpha`, `velocity`, the latest `origin`, the frames, and where
+  the player looks as `angles`. The pitch is the player's times 0.333 and the setting `r_meshpitch`.
+- **CSM-29.6** `getentity` gives one thing about an entity of the server's last message, by these numbers:
+  - -1 how many entities there is room for, 0 whether it is there, 1 the place that it is shown at, 204 its angles.
+  - 2, 3 and 4 its forward, right and up. 6 is the place, and sets `v_forward`, `v_right` and `v_up`.
+  - 5 scale, 7 alpha, 8 `colormod`, 9 trousers, 10 shirt, 11 skin, 16 always 0.
+  - 12 and 13 the corners of its box, 14 and 15 the same in the map.
+  - 200 model, 201 second model, 202 `effects`, 203 `frame`, 205 fatness, 206 `drawflags`, 207 `abslight`, 208 `glowmod`, 209 and 210 the size and the colour of its glow.
+  - 211 to 214 the style, the flags, the colour and the radius of its light, 215 and 216 what it is attached to, 217 the way that it falls, 218 its trail's effect.
+
+  An entity that falls as usual falls down, where FTE says up for it. FTE's own moves have it fall down.
+
+  An entity that is not there gives 0, and so does every number in a program that may not see the game. An unknown number gives 0 and prints `PF_getentity: field 17 is not supported`.
+- **CSM-29.7** In a game that sends players apart, `getentity` of a player's number answers for the player. The colours are those of the player's clothes, the second model is
+  that of the weapon in its hands, and `glowmod` is white. What only other entities have is 0. An unknown number gives 0 without a word.
+- **CSM-29.8** `getlocationname` gives the name of the map's place that a point is in, or of the nearest. The names come from `locs/<map>.loc`, which is read in a game with
+  room for more than one player unless the setting `tp_loadlocs` is 0. A line of the file is one of these:
+  - `x,y,z,x,y,z,name`: a box. The name may have quotes.
+  - `x y z name`: a point, where 8 is one unit.
+
+  A name has at most 47 bytes. Without such a file, or without a game, the answer is the setting `tp_name_someplace`.
+- **CSM-29.9** A `$` with a setting's name in a place's name stands for the setting's value, as `$loc_name_ra` does for `ra`. The longest name that is a setting counts. `$$` is one `$`, and between quotes a
+  `$` is only a `$`. `${name}` ends the name. A form may follow in the braces: ` q`, ` ?` and ` !` mark the quotes in the value, and ` asis` does not. A `-` before the name drops
+  the blanks that follow an empty value. An unknown name stays as it is. The console's words, such as `$cmd_args`, are not known here, because no command is being run.
+- **CSM-29.10** `getplayerstat` with the type 4 gives the program's entity for the server's entity of that number: one that the server sent with a function, else one that the program
+  listens for. FTE looks a player up one place too far, and looks for other entities in the list of the message before. This port looks in the right places.

@@ -16,6 +16,7 @@ use qc_edict::EdictNumber;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_units::{Bounds, Vec3};
 
+use super::sent::{SentEntity, SentPlayer};
 use super::view::SkyRoom;
 use crate::fteqw::consoles::Consoles;
 use crate::fteqw::keys::KeyBinds;
@@ -497,6 +498,15 @@ pub struct ClientFrame {
     /// How players move, and what they can run into.
     pub rules: MoveRules,
     pub solids: Rc<[SentSolid]>,
+    /// The entities of the server's last message, by rising numbers. `None` before the first.
+    pub entities: Option<Rc<[SentEntity]>>,
+    /// `cl.currentpacktime`: the moment of the server's clock that they are shown at.
+    pub entities_at: f64,
+    /// `cl.maxlerpents`: one more than the highest number that the client has room for.
+    pub entity_room: usize,
+    /// Each player that the server's last message has, in a game that sends players apart from its
+    /// other entities.
+    pub sent_players: Rc<[Option<SentPlayer>]>,
     pub hosting: Hosting,
     /// `cl.deathmatch`.
     pub deathmatch: i32,
@@ -540,6 +550,12 @@ impl ClientFrame {
             }
         }
         sorted.into_iter().map(|(place, _)| place).collect()
+    }
+
+    /// The entity of number `entity` as the server's last message has it.
+    pub(super) fn sent_entity(&self, entity: EdictNumber) -> Option<&SentEntity> {
+        let sent = self.entities.as_deref()?;
+        sent.iter().find(|sent| sent.entity == entity)
     }
 
     /// The moves that were sent as number `sequence`.

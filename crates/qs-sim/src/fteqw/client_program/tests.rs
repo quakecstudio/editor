@@ -29,6 +29,7 @@ use crate::world::tests::{bsp_file, compile_texts, ledge, sprite_file};
 
 mod consoles;
 mod effects;
+mod entities;
 mod input;
 mod pictures;
 mod scene;

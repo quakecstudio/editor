@@ -50,6 +50,7 @@ pub enum Effect {
     Audio(QueuedAudio),
     Burst(Burst),
     Trail(Trail),
+    ModelTrail(ModelTrail),
     Cube(Cube),
     Weather(Weather),
     Scatter(Scatter),
@@ -95,6 +96,19 @@ pub struct Trail {
     pub seconds: f32,
     /// The program's entity that leaves it, whose next trail goes on from this one. The world
     /// stands for none.
+    pub entity: EdictNumber,
+}
+
+/// What a model leaves behind it, such as a rocket's smoke.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelTrail {
+    /// The file of the model.
+    pub model: String,
+    pub start: Vec3,
+    pub end: Vec3,
+    /// How long the model took for the way.
+    pub seconds: f32,
+    /// The server's entity that has the model, whose next trail goes on from this one.
     pub entity: EdictNumber,
 }
 

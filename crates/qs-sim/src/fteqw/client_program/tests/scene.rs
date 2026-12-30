@@ -609,7 +609,7 @@ fn entities_are_added_by_their_masks() {
     assert!(matches!(
         engines[..],
         [
-            ScenePart::Engines(EnginesOwn::Entities),
+            ScenePart::Engines(EnginesOwn::Entities { .. }),
             ScenePart::Own(_),
             ScenePart::Own(_),
             ScenePart::Engines(EnginesOwn::Weapon),
