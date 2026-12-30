@@ -18,7 +18,7 @@ use qc_vm::convert::int_to_float;
 use qs_mdl::animated::AnimatedModel;
 use qs_mdl::mdl::{Mdl, MdlFrameEntry};
 use qs_mdl::spr::Sprite;
-use qs_sim::client_program::Packet;
+use qs_sim::client_program::{Event as ProgramEvent, Packet};
 use qs_sim::collision::LeafTree;
 use qs_sim::fteqw_network::ProgramRead;
 use qs_sim::reading::Reader;
@@ -268,6 +268,12 @@ pub trait Models {
         _packet: Packet,
     ) -> ProgramRead {
         ProgramRead::NoProgram
+    }
+
+    /// Tells the client's program of something that the server says: whether the program has seen
+    /// to it, so that the client does not (FTENET-14.1).
+    fn program_takes(&mut self, _client: &Client, _event: ProgramEvent<'_>) -> bool {
+        false
     }
 }
 

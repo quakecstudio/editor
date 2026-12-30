@@ -9,13 +9,15 @@
 )]
 
 use qs_sim::UserCmd;
-use qs_sim::client_program::{ClientFrame, ClothesColor, Part, SentEntity};
+use qs_sim::client_program::{ClientFrame, ClothesColor, Event, Part, SentEntity};
 use qs_sim::fteqw_network::SolidSize;
 use qs_units::Vec3;
 
 use crate::client::fteqw::tests::{entity, told};
-use crate::client::quakeworld::tests::{MAP_CHECK, Msg, QPORT, idle, qw, read, sign_on};
+use crate::client::quakeworld::tests::{MAP_CHECK, Msg, QPORT, idle, packet, qw, read, sign_on};
 use crate::client::{Client, FteqwSettings, MissionPacks};
+use crate::fitz_tests::NoRandom;
+use crate::models::{ModelInfo, Models};
 
 /// `MOVETYPE_WALK`.
 const WALKS: u8 = 3;
@@ -147,5 +149,65 @@ fn the_speed_of_the_game_is_a_percentage() {
     assert_eq!(
         speeds.map(f32::to_bits),
         [1.0_f32, 1.0, 0.5, 2.0].map(f32::to_bits)
+    );
+}
+
+/// A program that takes nothing, and notes what else it hears.
+#[derive(Default)]
+struct Listening(Vec<String>);
+
+impl Models for Listening {
+    fn describe(&mut self, _name: &str) -> Option<ModelInfo> {
+        Some(ModelInfo::brush())
+    }
+
+    fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn program_takes(&mut self, _client: &Client, event: Event<'_>) -> bool {
+        self.0.push(match event {
+            Event::Print { text, level } => format!("{level} {}", text.escape_ascii()),
+            other => format!("{other:?}"),
+        });
+        false
+    }
+}
+
+// spec FTENET-14.2: QuakeWorld's server says how loud a text is
+// spec FTENET-14.5: the program hears of a word that changes, of a player or of the server
+#[test]
+fn a_program_hears_what_changes() {
+    let mut client = client();
+    let said = Msg::default()
+        .byte(8)
+        .byte(3)
+        .string("hello\n")
+        .byte(8)
+        .byte(1)
+        .string("low\n")
+        .byte(51)
+        .byte(0)
+        .string("team")
+        .string("red")
+        .byte(52)
+        .string("watervis")
+        .string("1")
+        .byte(9)
+        .string("fullserverinfo \\a\\b\n");
+    let packet = packet(&client, said);
+    let mut heard = Listening::default();
+    client
+        .frame(0.0, &[packet], &mut heard, &mut NoRandom)
+        .unwrap();
+    assert_eq!(
+        heard.0,
+        [
+            "3 \\x01hello\\n",
+            "1 low\\n",
+            "PlayerChanged(0)",
+            "ServerChanged",
+            "ServerChanged"
+        ]
     );
 }

@@ -18,12 +18,13 @@ use std::rc::Rc;
 use qc_edict::EdictNumber;
 use qc_progs::Game;
 use qs_sim::client_program::{
-    Beam, BeamKind, Burst, ClientFrame, ClothesColor, Effect, Flash, LightStyle, ModelEffect,
-    MoveRules, Pace as MovePace, Part, PlainParticles, PlainTrail, Scatter, SentEntity, SentShape,
-    Spread, Stain, Stats, Trail,
+    Beam, BeamKind, Burst, ClientFrame, ClothesColor, Effect, Event as ProgramEvent, Flash,
+    LightStyle, ModelEffect, MoveRules, Pace as MovePace, Packet, Part, PlainParticles, PlainTrail,
+    Scatter, SentEntity, SentShape, Spread, Stain, Stats, Trail,
 };
-use qs_sim::fteqw_network::{MessageReader, Recorded, SolidSize, Spot};
+use qs_sim::fteqw_network::{MessageReader, ProgramRead, Recorded, SolidSize, Spot};
 use qs_sim::protocol::Protocol;
+use qs_sim::reading::Reader;
 use qs_units::{Axis, Vec3};
 
 use super::{FteqwSettings, Pace, ServerClock, Shower};
@@ -815,4 +816,165 @@ fn a_program_sees_what_is_solid() {
         (EdictNumber::new(6), SentShape::Box(size.bounds())),
     ];
     assert_eq!(shapes.collect::<Vec<_>>(), expected);
+}
+
+/// A program that notes what it hears, and either takes all of it or leaves it.
+struct Listening {
+    taking: Taking,
+    heard: Vec<String>,
+}
+
+#[derive(Clone, Copy)]
+enum Taking {
+    All,
+    Nothing,
+}
+
+impl Models for Listening {
+    fn describe(&mut self, name: &str) -> Option<ModelInfo> {
+        Some3.describe(name)
+    }
+
+    fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn program_reads(
+        &mut self,
+        client: &Client,
+        message: &mut Reader<'_>,
+        _packet: Packet,
+    ) -> ProgramRead {
+        let mut frame = ClientFrame::default();
+        client.show_clocks_to_program(&mut frame);
+        let read = message.byte();
+        self.heard.push(format!("{read} {:?}", frame.message_times));
+        ProgramRead::Taken
+    }
+
+    fn program_takes(&mut self, _client: &Client, event: ProgramEvent<'_>) -> bool {
+        let text = |text: &[u8]| text.escape_ascii().to_string();
+        self.heard.push(match event {
+            ProgramEvent::Print { text: line, level } => format!("print {level} {}", text(line)),
+            ProgramEvent::Centre { text: line, .. } => format!("centre {}", text(line)),
+            ProgramEvent::Stuffed { line, .. } => format!("command {}", text(line)),
+            ProgramEvent::Sound(sound) => {
+                format!("sound {} {}", sound.entity.index(), text(sound.name))
+            }
+            ProgramEvent::Damage { saved, taken, .. } => format!("hit {saved} {taken}"),
+            ProgramEvent::Angles { angles, .. } => format!("angles {angles:?}"),
+            other => format!("{other:?}"),
+        });
+        match self.taking {
+            Taking::All => true,
+            Taking::Nothing => false,
+        }
+    }
+}
+
+/// Every kind of message that a program hears first.
+fn all_kinds() -> Vec<u8> {
+    let mut said = msg(Protocol::NETQUAKE);
+    for text in [&b"\x02hello\n"[..], b"plain\n"] {
+        said.write_byte(8);
+        said.write_string(text);
+    }
+    said.write_byte(26);
+    said.write_string(b"middle");
+    said.write_byte(9);
+    said.write_string(b"color 4\ncl_fullpitch 1\nunfinished");
+    said.write_bytes(&[6, 0, 17, 0, 2, 0, 0, 0, 0, 0, 0]);
+    said.write_bytes(&[19, 10, 20, 0, 0, 0, 0, 0, 0]);
+    said.write_bytes(&[10, 0, 64, 0]);
+    said.take()
+}
+
+fn listen(player: &mut Player, taking: Taking, packets: &[Vec<u8>]) -> (Vec<String>, Vec<Event>) {
+    let mut listening = Listening {
+        taking,
+        heard: Vec::new(),
+    };
+    let client = &mut player.client;
+    let events = client.frame(0.0, packets, &mut listening, &mut NoRandom);
+    (listening.heard, events.unwrap())
+}
+
+// spec FTENET-14.1: the program hears each message before the client does what it says
+// spec FTENET-14.2: chat has a level of its own
+// spec FTENET-14.3: a command is heard when its line has ended, and FTE's own are not
+#[test]
+fn a_program_hears_the_messages_first() {
+    let mut player = Player::new();
+    let (heard, events) = listen(&mut player, Taking::Nothing, &[all_kinds()]);
+    assert_eq!(
+        heard,
+        [
+            "print 3 \\x01hello\\n",
+            "print 2 plain\\n",
+            "centre middle",
+            "sound 2 b.wav",
+            "hit 10 20",
+            "angles [0.0, 90.0, 0.0]",
+            "command color 4",
+        ]
+    );
+    let stuffed = events.iter().filter_map(|event| match event {
+        Event::StuffText(line) => Some(line.as_slice()),
+        _ => None,
+    });
+    let stuffed: Vec<_> = stuffed.collect();
+    assert_eq!(
+        stuffed,
+        [&b"color 4\n"[..], b"cl_fullpitch 1\n", b"unfinished\n"]
+    );
+    assert!(events.contains(&Event::Print(b"\x02hello\n".to_vec())));
+    assert!(events.contains(&Event::CenterPrint(b"middle".to_vec())));
+    let sounds = |event: &Event| matches!(event, Event::Effect(_, effect) if matches!(**effect, Effect::Sound(_)));
+    assert!(events.iter().any(sounds));
+    assert_eq!(player.client.player.viewangles, [0.0, 90.0, 0.0]);
+}
+
+// spec FTENET-14.1: the client does nothing about what the program takes
+// spec FTENET-14.4: but the face of the status bar shows the hit
+#[test]
+fn a_program_takes_the_messages() {
+    let mut player = Player::new();
+    let before = player.client.view.clone();
+    let (_, events) = listen(&mut player, Taking::All, &[all_kinds()]);
+    let left = events.iter().map(|event| match event {
+        Event::StuffText(line) => line.as_slice(),
+        _ => b"",
+    });
+    let left: Vec<_> = left.collect();
+    // The commands that the program never hears of are the client's.
+    assert_eq!(left, [&b"cl_fullpitch 1\n"[..], b"unfinished\n"]);
+    assert_eq!(player.client.player.viewangles, [0.0; 3]);
+    let after = &player.client.view;
+    assert!(after.faceanimtime > before.faceanimtime);
+    assert_eq!(after.shifts, before.shifts);
+    assert_eq!(after.dmg_time, before.dmg_time);
+}
+
+// spec FTENET-14.5: the program hears of a player when the colours come
+#[test]
+fn a_program_hears_of_a_player() {
+    let mut player = Player::new();
+    let mut named = msg(Protocol::NETQUAKE);
+    named.write_bytes(&[13, 0]);
+    named.write_string(b"Ranger");
+    named.write_bytes(&[14, 0, 3, 0]);
+    let (heard, _) = listen(&mut player, Taking::Nothing, &[named.take()]);
+    assert!(heard.is_empty(), "{heard:?}");
+    let (heard, _) = listen(&mut player, Taking::Nothing, &[vec![17, 0, 0x4c]]);
+    assert_eq!(heard, ["PlayerChanged(0)"]);
+}
+
+// spec FTENET-14.6: the program sees the times of the messages before the one that it reads
+#[test]
+fn a_program_sees_the_clocks_as_it_reads() {
+    let mut player = Player::new();
+    player.see(0.0, 1.0, &[]);
+    let packets = [told(2.0, &[]), vec![83, 9]];
+    let (heard, _) = listen(&mut player, Taking::All, &packets);
+    assert_eq!(heard, ["9 Some([1.0, 2.0])"]);
 }

@@ -354,3 +354,20 @@ An effect has a name, such as `te_explosion`. These are the ones that FTE's clas
   answered. In the other games the host sends the moves, so it is the host that shows them.
 - **FTENET-13.7** The speed of the game is the server's info `*gamespeed`, a percentage. One below 10 counts as 100. The other
   games have no such info, and their speed is 1.
+
+## FTENET-14 What a client's program hears first
+
+**Source:** `client/cl_parse.c`, `CL_ParsePrint`, `CL_PrintChat`, `CL_ParseStuffCmd`, `CL_ParseStartSoundPacket`,
+`CLNQ_ParseStartSoundPacket`, `CL_ProcessUserInfo`; `client/view.c`, `V_ParseDamage`; `client/cl_screen.c`, `SCR_CenterPrint`;
+`client/cl_main.c`, `CL_CheckServerInfo`.
+
+- **FTENET-14.1** The program hears of these messages of the server before the client does what they say: a text for the console or for the middle of the
+  screen, a sound, a hit, new angles, and a console command. The client does nothing about one that the program takes.
+- **FTENET-14.2** In Quake and Hexen II a text for the console that starts with the byte 1 or 2 is chat, whose level is 3. The program gets
+  it with the byte 1 in front. Any other text has level 2. QuakeWorld's server says the level itself.
+- **FTENET-14.3** The program hears a console command once its line has ended, without the end of the line. It does not hear those that FTE's client sees to
+  itself, such as `fullserverinfo` and `//paknames`.
+- **FTENET-14.4** The face of the status bar shows a hit that the program took. The colour of the screen and the kick of the view do not.
+- **FTENET-14.5** The program is told when the name, the colours or another word of a player changes, and when one of the server's does. In Quake and
+  Hexen II it hears of a player when the colours come, not when the name or the frags do.
+- **FTENET-14.6** While the program reads its part of a message, it sees the clocks as the messages before it left them.

@@ -8,19 +8,22 @@ use qs_sim::{ParseRules, Words, next_line, tokenize};
 
 use crate::client::Client;
 use crate::client::event::Event;
+use crate::models::Models;
 use crate::view::Dialect;
 
 impl Client {
     /// `Cbuf_AddText` of the text a message stuffed, run as `Cbuf_Execute` runs it (CLIENT-1.8):
     /// each line given to [`Self::run_stuffed_line`] with the `dialect` of the reader that read
-    /// it.
+    /// it. The client's program hears each command first.
     pub(super) fn run_stuffed_text(
         &mut self,
         text: &[u8],
         dialect: Dialect,
+        models: &mut dyn Models,
         events: &mut Vec<Event>,
     ) {
-        let mut rest = text;
+        let text = self.left_by_program(text, models);
+        let mut rest = text.as_ref();
         while !rest.is_empty() {
             let (line, next) = next_line(rest);
             rest = next;

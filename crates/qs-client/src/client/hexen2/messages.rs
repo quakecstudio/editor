@@ -106,7 +106,7 @@ impl Client {
                 return Err(ParseError::BadMessage);
             }
             if r.done() {
-                self.run_stuffed_text(&stuffed, Dialect::Hexen2, events);
+                self.run_stuffed_text(&stuffed, Dialect::Hexen2, models, events);
                 return Ok(());
             }
             let cmd = r.byte();
@@ -138,7 +138,7 @@ impl Client {
                     ));
                 }
                 SVC_DISCONNECT => {
-                    self.run_stuffed_text(&stuffed, Dialect::Hexen2, events);
+                    self.run_stuffed_text(&stuffed, Dialect::Hexen2, models, events);
                     events.push(Event::StopAllSounds);
                     events.push(Event::Disconnect);
                     return Ok(());
@@ -147,10 +147,10 @@ impl Client {
                     let text = r.string();
                     // H2-24.6: "`if (intro_playing) { MSG_ReadString (); break; }`".
                     if h2.intro == Intro::Absent {
-                        events.push(Event::Print(text));
+                        self.hear_print(text, None, models, events);
                     }
                 }
-                SVC_CENTERPRINT => events.push(Event::CenterPrint(r.string())),
+                SVC_CENTERPRINT => self.hear_centre_print(r.string(), models, events),
                 SVC_STUFFTEXT => stuffed.extend_from_slice(&r.string()),
                 SVC_DAMAGE => {
                     let armor = r.byte();
@@ -168,11 +168,12 @@ impl Client {
                         origin: entity.origin,
                         angles: entity.angles,
                     };
-                    self.view
-                        .damage(self.clock.time, &hit, Dialect::Hexen2, &self.settings.view);
+                    self.hear_damage(&hit, Dialect::Hexen2, models);
                 }
                 SVC_SERVERINFO => self.parse_serverinfo_hexen2(h2, &mut r, models, events)?,
-                SVC_SETANGLE => self.player.viewangles = [r.angle(), r.angle(), r.angle()],
+                SVC_SETANGLE => {
+                    self.hear_angles([r.angle(), r.angle(), r.angle()], models);
+                }
                 SVC_SETANGLE_INTERPOLATE => {
                     let target = [r.angle(), r.angle(), r.angle()];
                     for (view, new) in self.player.viewangles.iter_mut().zip(target) {
@@ -198,7 +199,7 @@ impl Client {
                 }
                 SVC_SOUND => {
                     if let Some(sound) = self.parse_sound_hexen2(&mut r)? {
-                        events.push(Event::Sound(sound));
+                        self.hear_sound(sound, models, events);
                     }
                 }
                 SVC_SOUND_UPDATE_POS => {
@@ -246,6 +247,7 @@ impl Client {
                     let i = r.byte();
                     let colors = r.byte();
                     self.score_mut(i)?.colors = colors;
+                    self.hear_player_change(usize::try_from(i).unwrap_or(0), models);
                 }
                 SVC_PARTICLE => {
                     let org = r.coords();

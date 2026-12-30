@@ -178,16 +178,16 @@ impl Client {
                     if level == PRINT_CHAT {
                         text.insert(0, CHAT_MARK);
                     }
-                    events.push(Event::Print(text));
+                    self.hear_print(text, Some(level), models, events);
                 }
-                SVC_CENTERPRINT => events.push(Event::CenterPrint(r.string())),
+                SVC_CENTERPRINT => self.hear_centre_print(r.string(), models, events),
                 // `Cbuf_AddText (s);`: the packet's stuffed text runs as one buffer once it
                 // is read, so a command stuffed in pieces runs whole (QW-15.10).
                 SVC_STUFFTEXT => stuffed.extend_from_slice(&r.string()),
-                SVC_DAMAGE => self.parse_damage(&mut r),
+                SVC_DAMAGE => self.parse_damage(&mut r, models),
                 SVC_SERVERDATA => self.parse_serverdata(&mut r, events, &mut stuffed)?,
                 SVC_SETANGLE => {
-                    self.player.viewangles = [r.angle(), r.angle(), r.angle()];
+                    self.hear_angles([r.angle(), r.angle(), r.angle()], models);
                 }
                 SVC_LIGHTSTYLE => {
                     let i = r.byte();
@@ -199,7 +199,7 @@ impl Client {
                 }
                 SVC_SOUND => {
                     let sound = Self::parse_sound_quakeworld(&mut r)?;
-                    events.push(Event::Sound(sound));
+                    self.hear_sound(sound, models, events);
                 }
                 SVC_STOPSOUND => {
                     let i = r.short();
@@ -297,7 +297,7 @@ impl Client {
                     self.level.intermission = INTERMISSION_FINALE;
                     let qw = self.qw_reading()?;
                     qw.completed_time = double_to_int(qw.connection.realtime);
-                    events.push(Event::CenterPrint(r.string()));
+                    self.hear_centre_print(r.string(), models, events);
                 }
                 SVC_SELLSCREEN => events.push(Event::SellScreen),
                 SVC_SMALLKICK => self.qw_reading()?.punch = SMALL_KICK,
@@ -337,6 +337,7 @@ impl Client {
                         &value,
                         HighChars::Client,
                     );
+                    self.hear_server_change(models);
                 }
                 SVC_DOWNLOAD => self.parse_download(&mut r, models, events)?,
                 SVC_PLAYERINFO => self.parse_playerinfo(&mut r)?,
@@ -560,7 +561,7 @@ impl Client {
     }
 
     /// `V_ParseDamage`: QuakeWorld's is Quake's.
-    fn parse_damage(&mut self, r: &mut Reader<'_>) {
+    fn parse_damage(&mut self, r: &mut Reader<'_>, models: &mut dyn Models) {
         let armor = r.byte();
         let blood = r.byte();
         let from = r.coords();
@@ -577,12 +578,7 @@ impl Client {
             origin,
             angles,
         };
-        self.view.damage(
-            self.clock.time,
-            &hit,
-            Dialect::QuakeWorld,
-            &self.settings.view,
-        );
+        self.hear_damage(&hit, Dialect::QuakeWorld, models);
     }
 
     /// `CL_SetStat` (QW-14.4): a stat past `MAX_CL_STATS` ends the connection; a new item bit
@@ -648,6 +644,7 @@ impl Client {
             let _found = self.skin_find(i, models, events);
         }
         self.translate_player_skin(i, models, events);
+        self.hear_player_change(i, models);
         Ok(())
     }
 
@@ -656,7 +653,8 @@ impl Client {
     /// own (`cmd`, `skins`, `fullserverinfo`, `changing`, `reconnect`, and QW-18's `snap`,
     /// `nextul` and `stopul`), else given to the host as Quake's stuffed text is.
     fn run_stuffed(&mut self, text: &[u8], models: &mut dyn Models, events: &mut Vec<Event>) {
-        let mut rest = text;
+        let text = self.left_by_program(text, models);
+        let mut rest = text.as_ref();
         while !rest.is_empty() {
             let (line, next) = next_line(rest);
             rest = next;
@@ -692,6 +690,7 @@ impl Client {
                         if let Some(qw) = self.qw_mut() {
                             qw.serverinfo = InfoString::of(info, MAX_SERVERINFO_STRING);
                         }
+                        self.hear_server_change(models);
                     } else {
                         events.push(Event::Print(
                             b"usage: fullserverinfo <complete info string>\n".to_vec(),

@@ -184,7 +184,7 @@ impl Client {
                 return Err(ParseError::BadMessage);
             }
             if r.done() {
-                self.run_stuffed_text(&stuffed, Dialect::Quake, events);
+                self.run_stuffed_text(&stuffed, Dialect::Quake, models, events);
                 return Ok(());
             }
             let cmd = r.byte();
@@ -219,14 +219,14 @@ impl Client {
                     r.set_protocol(self.protocol);
                 }
                 SVC_DISCONNECT => {
-                    self.run_stuffed_text(&stuffed, Dialect::Quake, events);
+                    self.run_stuffed_text(&stuffed, Dialect::Quake, models, events);
                     // `Host_EndGame`'s `CL_Disconnect`: "stop sounds (especially looping!)".
                     events.push(Event::StopAllSounds);
                     events.push(Event::Disconnect);
                     return Ok(());
                 }
-                SVC_PRINT => events.push(Event::Print(r.string())),
-                SVC_CENTERPRINT => events.push(Event::CenterPrint(r.string())),
+                SVC_PRINT => self.hear_print(r.string(), None, models, events),
+                SVC_CENTERPRINT => self.hear_centre_print(r.string(), models, events),
                 // `Cbuf_AddText (MSG_ReadString ());`: the message's stuffed text runs as one
                 // buffer once it is read, so a command stuffed in pieces runs whole (CLIENT-1.8).
                 SVC_STUFFTEXT => stuffed.extend_from_slice(&r.string()),
@@ -247,15 +247,14 @@ impl Client {
                         angles: entity.angles,
                     };
                     let dialect = self.dialect();
-                    self.view
-                        .damage(self.clock.time, &hit, dialect, &self.settings.view);
+                    self.hear_damage(&hit, dialect, models);
                 }
                 SVC_SERVERINFO => {
                     self.parse_serverinfo(&mut r, models, events)?;
                     r.set_protocol(self.protocol);
                 }
                 SVC_SETANGLE => {
-                    self.player.viewangles = [r.angle(), r.angle(), r.angle()];
+                    self.hear_angles([r.angle(), r.angle(), r.angle()], models);
                 }
                 SVC_SETVIEW => {
                     self.level.viewentity = usize::try_from(r.short()).unwrap_or(0);
@@ -270,7 +269,7 @@ impl Client {
                 }
                 SVC_SOUND => {
                     let sound = self.parse_sound(&mut r)?;
-                    events.push(Event::Sound(sound));
+                    self.hear_sound(sound, models, events);
                 }
                 SVC_STOPSOUND => {
                     let i = r.short();
@@ -293,6 +292,7 @@ impl Client {
                     let i = r.byte();
                     let colors = r.byte();
                     self.score_mut(i)?.colors = colors;
+                    self.hear_player_change(usize::try_from(i).unwrap_or(0), models);
                 }
                 SVC_PARTICLE => {
                     let org = r.coords();
@@ -392,7 +392,7 @@ impl Client {
                         INTERMISSION_CUTSCENE
                     };
                     self.level.completed_time = self.clock.time;
-                    events.push(Event::CenterPrint(r.string()));
+                    self.hear_centre_print(r.string(), models, events);
                 }
                 SVC_SELLSCREEN => events.push(Event::SellScreen),
                 // RRE-2.3: "Ignoring svc_achievement (<id>)".

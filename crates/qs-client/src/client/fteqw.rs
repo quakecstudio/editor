@@ -13,6 +13,7 @@ mod effects;
 mod frame;
 mod link;
 mod models;
+mod telling;
 
 use std::collections::BTreeMap;
 
@@ -20,7 +21,7 @@ use qc_builtins::engine_state::Cvars;
 use qc_edict::EdictNumber;
 use qc_progs::Game;
 use qc_vm::convert::double_to_float;
-use qs_sim::client_program::{DrawnEntity, Effect, Packet, SentEntity, StaticEntity, Stats};
+use qs_sim::client_program::{DrawnEntity, Packet, SentEntity, StaticEntity, Stats};
 use qs_sim::fteqw_network::{
     AddedBrushes, EffectSettings, Flicker, LinkSettings, MessageContext, MessageReader,
     PictureChange, ProgramRead, Recorded, ServerMessage, Spot, StatValue, TrackSettings, Tracks,
@@ -353,20 +354,24 @@ impl Client {
         let Ok(command) = u8::try_from(command) else {
             return Ok(Reading::Games);
         };
-        let Some(mut fteqw) = self.fteqw.take() else {
+        let Some(fteqw) = &mut self.fteqw else {
             return Ok(Reading::Games);
         };
         if i32::from(command) == SVC_SETVIEW {
             let entity = usize::try_from(r.entity()).unwrap_or(0);
             self.level.viewentity = entity;
             fteqw.player.get_or_insert_with(|| entity.saturating_sub(1));
-            self.fteqw = Some(fteqw);
             return Ok(Reading::Read);
         }
+        // The program that reads its part is shown everything else that the client knows.
+        let mut reader = core::mem::take(&mut fteqw.reader);
         let ears = self.drawn.view.origin;
-        let game = fteqw.game.unwrap_or(Game::Quake);
         let told = {
             let client = &*self;
+            let Some(fteqw) = client.fteqw.as_deref() else {
+                return Ok(Reading::Games);
+            };
+            let game = fteqw.game.unwrap_or(Game::Quake);
             let mut context = MessageContext {
                 game,
                 models: &client.level.model_names,
@@ -379,9 +384,11 @@ impl Client {
                     models.program_reads(client, message, packet)
                 },
             };
-            fteqw.reader.read(command, r, &mut context)
+            reader.read(command, r, &mut context)
         };
-        self.fteqw = Some(fteqw);
+        if let Some(fteqw) = &mut self.fteqw {
+            fteqw.reader = reader;
+        }
         let Some(told) = told else {
             return Ok(Reading::Games);
         };
@@ -406,8 +413,7 @@ impl Client {
                 self.show_effect(Shower::Server, effect, rand, events);
             }
             ServerMessage::Sound(sound) => {
-                let sound = Box::new(Effect::Sound(sound));
-                events.push(Event::Effect(Shower::Server, sound));
+                self.hear_fteqw_sound(sound, models, events);
             }
             ServerMessage::Print(text) => events.push(Event::Print(text)),
             ServerMessage::Model { model, name } => {

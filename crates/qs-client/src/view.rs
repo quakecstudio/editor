@@ -1063,6 +1063,13 @@ impl ViewState {
     /// against the view entity's origin and angles (QuakeWorld's `cl.simorg` and
     /// `cl.simangles`).
     pub fn damage(&mut self, time: f32, hit: &Hit, dialect: Dialect, settings: &ViewSettings) {
+        self.count_damage(time, hit);
+        self.feel_damage(hit, dialect, settings);
+    }
+
+    /// The part of it that the status bar and an agent know of.
+    pub(crate) fn count_damage(&mut self, time: f32, hit: &Hit) {
+        self.faceanimtime = time + DAMAGE_FACE_TIME;
         self.damage_read = self.damage_read.wrapping_add(1);
         if self.hits.len() >= HITS_KEPT {
             self.hits.pop_front();
@@ -1072,6 +1079,10 @@ impl ViewState {
             blood: hit.blood,
             from: hit.from,
         });
+    }
+
+    /// The part of it that the player sees and feels.
+    pub(crate) fn feel_damage(&mut self, hit: &Hit, dialect: Dialect, settings: &ViewSettings) {
         let Hit {
             armor,
             blood,
@@ -1081,7 +1092,6 @@ impl ViewState {
         } = *hit;
         let count = int_to_float(blood) * DAMAGE_SHARE + int_to_float(armor) * DAMAGE_SHARE;
         let count = count.max(DAMAGE_MIN_COUNT);
-        self.faceanimtime = time + DAMAGE_FACE_TIME;
         let damage = &mut self.shifts[CSHIFT_DAMAGE];
         // `percent += 3*count`: the int plus the float, truncated back into the int (VIEW-4.7).
         damage.percent =

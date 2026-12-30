@@ -35,15 +35,8 @@ impl Client {
         let Some(fteqw) = self.fteqw.as_deref() else {
             return;
         };
+        self.show_clocks_to_program(frame);
         self.level.show_to_program(frame, fteqw.clock.now);
-        frame.now = fteqw.clock.now;
-        frame.time = self.clock.time.into();
-        frame.last_time = self.clock.old_time.into();
-        frame.server_time = fteqw.clock.shown.into();
-        frame.frame_time = self.clock.frametime.into();
-        frame.entities_at = fteqw.clock.shown.into();
-        frame.message_times =
-            (fteqw.clock.latest != 0.0).then(|| fteqw.clock.messages().map(f64::from));
         frame.protocol = self.protocol;
         frame.rules = MoveRules::default();
         frame.seats.resize_with(1, Seat::default);
@@ -67,6 +60,21 @@ impl Client {
         let highest = sent.last().map_or(0, |sent| sent.entity.index());
         frame.entity_room = highest.saturating_add(1);
         frame.entities = frame.message_times.map(|_| sent.into());
+    }
+
+    /// The part of it that the messages of the server change as they are read, one by one.
+    pub fn show_clocks_to_program(&self, frame: &mut ClientFrame) {
+        let Some(fteqw) = self.fteqw.as_deref() else {
+            return;
+        };
+        frame.now = fteqw.clock.now;
+        frame.time = self.clock.time.into();
+        frame.last_time = self.clock.old_time.into();
+        frame.server_time = fteqw.clock.shown.into();
+        frame.frame_time = self.clock.frametime.into();
+        frame.entities_at = fteqw.clock.shown.into();
+        frame.message_times =
+            (fteqw.clock.latest != 0.0).then(|| fteqw.clock.messages().map(f64::from));
     }
 
     fn show_seat(&self, fteqw: &Fteqw, seat: &mut Seat) {
