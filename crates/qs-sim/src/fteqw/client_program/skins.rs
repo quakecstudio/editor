@@ -334,7 +334,7 @@ impl SkinId {
         number.checked_sub(1).map(|_| Self(number))
     }
 
-    fn to_float(self) -> f32 {
+    pub(super) fn to_float(self) -> f32 {
         int_to_float(i32::try_from(self.0).unwrap_or(0))
     }
 }
@@ -410,8 +410,24 @@ impl Skins {
     /// The skin that an entity shows.
     pub(super) fn of(&self, entity: EdictNumber) -> Option<Rc<SkinFile>> {
         let (Worn::Counted(skin) | Worn::Shown(skin)) = self.worn.get(&entity)?;
-        let kept = self.files.get(skin.0.checked_sub(1)?)?.as_ref()?;
+        self.file(*skin)
+    }
+
+    fn file(&self, SkinId(number): SkinId) -> Option<Rc<SkinFile>> {
+        let kept = self.files.get(number.checked_sub(1)?)?.as_ref()?;
         Some(Rc::clone(&kept.file))
+    }
+
+    /// The skin that a program has the number `number` of.
+    pub(super) fn numbered(&self, number: i32) -> Option<Rc<SkinFile>> {
+        self.file(SkinId::of(number)?)
+    }
+
+    /// The same skin is used once less.
+    pub(super) fn release_number(&mut self, number: i32) {
+        if let Some(skin) = SkinId::of(number) {
+            self.release(skin);
+        }
     }
 }
 
@@ -428,7 +444,7 @@ impl MapCall<'_, '_, '_> {
     }
 
     /// The skin of a name and a text, or of the file of that name when there is no text.
-    fn skin_of(&mut self, name: &[u8], text: &[u8]) -> Option<SkinId> {
+    pub(super) fn skin_of(&mut self, name: &[u8], text: &[u8]) -> Option<SkinId> {
         if name.is_empty() && text.is_empty() {
             return None;
         }
@@ -468,9 +484,8 @@ impl MapCall<'_, '_, '_> {
 
     /// `PF_cs_releasecustomskin`.
     fn releasecustomskin(&mut self) -> Result<(), RunError> {
-        if let Some(skin) = SkinId::of(self.int_of(0)?) {
-            self.world().side().skins.release(skin);
-        }
+        let number = self.int_of(0)?;
+        self.world().side().skins.release_number(number);
         Ok(())
     }
 

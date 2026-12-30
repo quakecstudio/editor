@@ -344,7 +344,7 @@ impl ServerCall<'_, '_, '_> {
     /// shows that console.
     pub(super) fn is_console_shown(&mut self, id: ConsoleId) -> bool {
         let frame = &self.side().frame;
-        frame.cover == Cover::Console && frame.consoles.current() == id
+        frame.covers.contains(&Cover::Console) && frame.consoles.current() == id
     }
 
     fn console_mouse(&mut self, id: ConsoleId, place: [f32; 2]) -> bool {

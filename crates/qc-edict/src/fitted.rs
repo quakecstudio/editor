@@ -4,9 +4,10 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/pr_csqc.c, CSQC_InitFields, CSQC_FindGlobals
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/pr_menu.c, MP_Init
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_edict.c, PR_ReallyLoadProgs
 
-//! A client program, whose fields and globals FTE finds by name.
+//! A client or menu program, whose fields and globals FTE finds by name.
 //!
 //! Implements FTEVM-23. A server's program has the system fields first, in id's order. A client
 //! program declares its fields in any order, so FTE gives each one a new number when it loads the
@@ -18,7 +19,7 @@ use core::fmt;
 use qc_progs::{Def, FteParts, Progs, ProgsFile, WriteError, write};
 use qc_types::{DefType, Etype, Slot};
 
-use crate::fields::{FLOAT, Fields, VECTOR, number, slots_of};
+use crate::fields::{FLOAT, Fields, STRING, VECTOR, number, slots_of};
 
 #[cfg(test)]
 mod tests;
@@ -124,6 +125,10 @@ const CLIENT_GLOBALS: &[(&str, DefType)] = &[
     ("input_buttons", FLOAT),
 ];
 
+/// The fields that FTE gives every entity of a menu program (FTEVM-23.6).
+const MENU_FIELDS: &[(&str, DefType)] =
+    &[("model", STRING), ("origin", VECTOR), ("skinobject", FLOAT)];
+
 /// Why a client program cannot be loaded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FitError {
@@ -176,7 +181,6 @@ impl FittedProgram {
         let mut file = progs.to_file();
         let mut fields = Fields::of_the_engine(CLIENT_FIELDS);
         fields.fit(progs, &mut file.globals)?;
-
         let missing: Vec<(&str, DefType)> = CLIENT_GLOBALS
             .iter()
             .copied()
@@ -194,6 +198,24 @@ impl FittedProgram {
                 .resize(file.globals.len().saturating_add(slots), Slot::ZERO);
         }
 
+        Self::with_fields(file, &mut fields)
+    }
+
+    /// The same for a menu program, whose entities have few of the engine's fields (FTEVM-23.6).
+    ///
+    /// # Errors
+    ///
+    /// [`FitError`] for a program that no numbers fit.
+    pub fn for_menu(progs: &Progs<'_>) -> Result<Self, FitError> {
+        let mut file = progs.to_file();
+        let mut fields = Fields::of_the_engine(&[]);
+        fields.fit(progs, &mut file.globals)?;
+        fields.keep_programs(progs, MENU_FIELDS);
+        Self::with_fields(file, &mut fields)
+    }
+
+    /// The program in `file` with `fields` for its own.
+    fn with_fields(mut file: ProgsFile, fields: &mut Fields) -> Result<Self, FitError> {
         file.entityfields = i32::try_from(fields.end()).unwrap_or(i32::MAX);
         file.field_defs = fields
             .iter()

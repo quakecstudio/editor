@@ -214,7 +214,7 @@ fn a_program_has_a_cursor() {
 
     let show = "print(ftos(getcursormode(0)), ftos(getcursormode(1)));";
     let mut spec = Spec::default();
-    spec.frame.cover = Cover::Menu;
+    spec.frame.covers.insert(Cover::Menu);
     assert_eq!(started(show, spec, &[]).command(), "01");
     let spec = Spec {
         settings: &[("cl_prydoncursor", "1")],

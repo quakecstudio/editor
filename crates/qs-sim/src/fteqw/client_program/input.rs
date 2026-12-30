@@ -15,7 +15,6 @@ use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_units::Vec3;
 
-use super::frame::Cover;
 use super::side::{ControllerEffect, Cursor, MouseUse};
 use crate::builtins::PARM3;
 use crate::fteqw::keys::{BindSlot, KeyNumber, Slots};
@@ -215,13 +214,11 @@ impl MapCall<'_, '_, '_> {
         let of_all = self.number_of(0)? != 0.0;
         let mut world = self.world();
         let side = world.side();
-        let is_place = match (side.asked.mouse, side.frame.cover) {
-            (MouseUse::Place, _) => true,
-            // A menu and the console always have the mouse's place.
-            (MouseUse::Moves, Cover::Menu | Cover::Console) => of_all,
-            (MouseUse::Moves, Cover::Open) => {
-                of_all && float_to_int(world.setting_named("cl_prydoncursor", 0.0)) != 0
-            }
+        // A menu and the console always have the mouse's place.
+        let is_covered = side.frame.is_covered();
+        let is_place = match side.asked.mouse {
+            MouseUse::Place => true,
+            MouseUse::Moves => of_all && (is_covered || world.is_on("cl_prydoncursor")),
         };
         self.give(if is_place { 1.0 } else { 0.0 })
     }

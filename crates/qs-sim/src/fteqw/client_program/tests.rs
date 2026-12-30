@@ -21,7 +21,7 @@ use super::{
     Access, Beside, ClientDevices, ClientFrame, ClientProgram, ClientStart, ClothesColor,
     Connection, Event, Footing, Going, Hosting, HudFunction, Input, Length, Lent, Move, Pace,
     Packet, Pause, Player, ProgramError, Scores, Screen, Seat, SentMoves, SentShape, SentSolid,
-    ServerSound, Turn,
+    ServerSound, StartError, Turn,
 };
 use crate::fixtures::{MapSpec, bsp, plane};
 use crate::fteqw::keys::KeyNumber;
@@ -32,6 +32,7 @@ mod consoles;
 mod effects;
 mod entities;
 mod input;
+mod menu;
 mod pictures;
 mod programs;
 mod scene;
@@ -141,7 +142,7 @@ fn fitted(compiled: &[u8]) -> Vec<u8> {
 }
 
 impl Spec<'_> {
-    fn try_start(self) -> Result<Client, ProgramError> {
+    fn try_start(self) -> Result<Client, StartError> {
         let files = [("t.qc", format!("{DEFS}{}", self.source))];
         let (mut compiled, _) = compile_texts(&files, qc_sema::Dialect::Fteqcc);
         if let Some(crc) = self.crc {
@@ -311,7 +312,10 @@ void(float w, float h) CSQC_UpdateView = { print(\"no\\n\"); };";
         spec.frame.seats[0].view_angles = [10.0, 20.0, 0.0];
         spec
     };
-    let refused = spec(source, Access::HudOnly).try_start().err();
+    let refused = spec(source, Access::HudOnly)
+        .try_start()
+        .err()
+        .map(|error| error.error);
     assert!(matches!(refused, Some(ProgramError::NoHud)));
 
     let hud = "void(vector size, float scores) CSQC_DrawHud = {
@@ -1249,7 +1253,10 @@ fn a_program_can_name_only_so_many_models() {
         ..Spec::default()
     }
     .try_start();
-    assert!(matches!(started.err(), Some(ProgramError::Run(_))));
+    assert!(matches!(
+        started.err().map(|error| error.error),
+        Some(ProgramError::Run(_))
+    ));
 }
 
 /// A door of the server's, 100 units over the floor.
@@ -1522,7 +1529,15 @@ fn skins_go_when_nothing_uses_them() {
     }
     .start();
     assert_eq!(client.printed(), "1 2 2 0 3 4 1");
-    let skins = &client.program.server.fteqw.client.as_ref().unwrap().skins;
+    let skins = &client
+        .program
+        .hosted
+        .server
+        .fteqw
+        .client
+        .as_ref()
+        .unwrap()
+        .skins;
     assert_eq!(skins.of(EdictNumber::new(1)), None);
     let shown = skins.of(EdictNumber::new(2)).unwrap();
     assert_eq!(shown.parts[0].shader, b"from_file");

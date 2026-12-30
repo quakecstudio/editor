@@ -144,7 +144,12 @@ impl ServerCall<'_, '_, '_> {
 
     /// Whether a machine of the kind `kind` runs a program with the header CRC `crc`
     /// (FTEBI-52.4).
-    fn accepts(&mut self, kind: ProgramKind, name: &str, crc: i32) -> Result<bool, RunError> {
+    pub(super) fn accepts(
+        &mut self,
+        kind: ProgramKind,
+        name: &str,
+        crc: i32,
+    ) -> Result<bool, RunError> {
         match kind {
             ProgramKind::Client => Ok(true),
             ProgramKind::Server(game) => {

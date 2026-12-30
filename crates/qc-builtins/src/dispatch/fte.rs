@@ -19,6 +19,7 @@ mod extensions;
 mod files;
 mod json;
 mod memory;
+mod menu;
 mod mvdsv;
 mod numbers;
 mod programs;
@@ -126,6 +127,7 @@ impl Function {
             .or_else(|| call.encodings(self))
             .or_else(|| call.engine_calls(self))
             .or_else(|| call.programs(self))
+            .or_else(|| call.menu_calls(self))
             .or_else(|| call.entities(self))
             .or_else(|| call.entity_texts(self))
             .or_else(|| call.json(self))

@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use qc_builtins::fte::ProgramKind;
 use qc_edict::EdictNumber;
 use qc_types::Slot;
 use qc_vm::RunError;
@@ -180,6 +181,8 @@ pub(in crate::fteqw) struct ClientSide {
     pub(super) locations: Locations,
     /// The keys that are down, each on its device.
     pub(super) held: BTreeSet<(KeyNumber, u32)>,
+    /// Whether a menu's program has its menu open.
+    pub(super) has_menu: bool,
     /// `qcinput_scan` and `qcinput_unicode`: the key that the program is being told of.
     pub(super) told_key: [f32; 2],
     /// The short names for pictures that a player may type, once they are read.
@@ -208,6 +211,8 @@ pub struct Asked {
     pub to_server: Vec<u8>,
     /// Texts for the middle of a player's screen, the older first.
     pub centre: Vec<(usize, Vec<u8>)>,
+    /// Texts for the players of the server that runs here, each for the one in this slot or for all.
+    pub to_players: Vec<(Option<usize>, Vec<u8>)>,
     /// Sounds to load, before they are played.
     pub sounds: Vec<Vec<u8>>,
     /// What to show and play, in the order that the program asked for it.
@@ -275,6 +280,7 @@ impl Default for Asked {
             sensitivity: 1.0,
             to_server: Vec::new(),
             centre: Vec::new(),
+            to_players: Vec::new(),
             sounds: Vec::new(),
             effects: Vec::new(),
             drawings: Vec::new(),
@@ -317,6 +323,14 @@ impl ServerCall<'_, '_, '_> {
     /// What the program that runs is run with.
     pub(in crate::fteqw) fn side(&mut self) -> &mut ClientSide {
         self.server.fteqw.client.get_or_insert_default()
+    }
+
+    /// Whether the program is a menu's.
+    pub(super) fn is_menu(&self) -> bool {
+        match self.server.builtins.engine().fte.numbers.kind() {
+            ProgramKind::Menu => true,
+            ProgramKind::Client | ProgramKind::Server(_) => false,
+        }
     }
 
     /// The function that the engine calls as `name`, 0 when there is none to call.

@@ -625,6 +625,60 @@ impl Values<'_, '_> {
         out
     }
 
+    /// The same as `PR_StackTrace` shows them (CSM-31.7).
+    pub fn locals_shown(&mut self, value: i32) -> Vec<Vec<u8>> {
+        let mut lines = Vec::new();
+        let Some(function) = self.machine.function(self.progs, value) else {
+            return lines;
+        };
+        let program = ProgramNumber::of_function(value);
+        let defs = self.machine.global_defs(self.progs, program);
+        let mut unnamed = Vec::new();
+        let first = function.parm_start;
+        let end = first.saturating_add(function.locals);
+        // Each parameter by its number and its size, for those that have no name.
+        let mut parm_at = first;
+        for (n, size) in (0..function.numparms).zip(function.parm_size) {
+            unnamed.push((n, parm_at, i32::from(size)));
+            parm_at = parm_at.saturating_add(i32::from(size));
+        }
+        let mut slot = first;
+        while slot < end {
+            let ofs = u32::try_from(slot).ok();
+            let def = defs.iter().find(|def| Some(def.ofs) == ofs);
+            let mut slots = 1;
+            if let Some(def) = def.copied() {
+                let etype = FteType::of(def);
+                let value = self.global(def);
+                let name = self.name(def.s_name);
+                let text = self.shown(etype, value);
+                lines.push([b"    ", &*name, b": ", &text, b"\n"].concat());
+                if etype == FteType::Vector {
+                    slots = MOST_SLOTS;
+                }
+            } else {
+                let number = |slot: i32| self.machine.global(slot).unwrap_or(Slot::ZERO);
+                let shown = |slot: i32| general(f64::from(number(slot).as_f32()));
+                let whole = number(slot).as_i32();
+                let parm = unnamed
+                    .iter()
+                    .find(|(_, at, size)| (*at..at.saturating_add(*size)).contains(&slot));
+                let line = match parm {
+                    Some((n, _, size)) if usize::try_from(*size) == Ok(MOST_SLOTS) => {
+                        slots = MOST_SLOTS;
+                        let [x, y, z] = [0, 1, 2].map(|part| shown(slot.saturating_add(part)));
+                        format!("    arg{n}({slot}): [{x}, {y}, {z}]\n")
+                    }
+                    Some((n, _, _)) => format!("    arg{n}({slot}): {}==={whole}\n", shown(slot)),
+                    None => format!("     unk({slot}): {}==={whole}\n", shown(slot)),
+                };
+                lines.push(line.into_bytes());
+            }
+            slot = slot.saturating_add(i32::try_from(slots).unwrap_or(1));
+        }
+        lines
+    }
+
     /// A function as the number of its program and its name.
     fn function_text(&self, value: i32) -> Vec<u8> {
         if !self.machine.has_program(ProgramNumber::of_function(value)) {

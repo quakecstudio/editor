@@ -22,11 +22,14 @@ mod effects;
 mod entities;
 mod events;
 mod frame;
+mod hosted;
 mod incoming;
 mod input;
 mod lights;
 mod locations;
 mod matrix;
+mod menu;
+mod menu_builtins;
 mod models;
 mod moves;
 mod moving;
@@ -49,17 +52,15 @@ mod tests;
 
 use core::fmt;
 
-use qc_builtins::EngineState;
-use qc_builtins::engine_state::{Cvars, EngineProfile, EngineStrings, Precache};
+use qc_builtins::engine_state::{Cvars, Precache};
 use qc_builtins::fte::ProgramKind;
-use qc_builtins::fte::extensions::Logic;
 use qc_builtins::fte::system::Host;
 use qc_builtins::info::InfoTable;
 use qc_edict::{EdictCapacity, EdictNumber};
-use qc_progs::{OpcodeSet, Progs};
+use qc_progs::Progs;
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
-use qc_vm::{Machine, MachineError, RunError, ServerState};
+use qc_vm::{MachineError, RunError, ServerState};
 use qs_bsp::Bsp;
 use qs_units::Vec3;
 
@@ -78,6 +79,7 @@ pub use frame::{
     Seat, SentMoves, SentShape, SentSolid, Stats, UserInfo,
 };
 pub use lights::LightStyle;
+pub use menu::{Drawn, Letting, MenuProgram, MenuStart, Toggle};
 pub use pictures::{Image, ImageFormat};
 pub use polygons::{Mixing, PolygonStyle, Polygons, Shape, Sides, Vertex};
 pub use scene::{
@@ -97,13 +99,11 @@ pub use super::programs::Beside;
 use super::programs::ENGINE_VERSION;
 pub use super::skeletons::Shown;
 
-use crate::clients::Clients;
-use crate::messages::{ProgsCrc, ServerMessages};
 use crate::reading::Reader;
-use crate::rerelease::BuiltinTable;
-use crate::server::{ModelFiles, Server, ServerCall};
+use crate::server::{ModelFiles, ServerCall};
 
 use super::spawning::SOLID_BSP;
+use hosted::{Hosted, HostedStart};
 use scene::DrawnLast;
 use side::Canvas;
 
@@ -142,6 +142,10 @@ pub enum ProgramError {
     NoEntities,
     /// The server says that the world goes.
     RemovesWorld,
+    /// `forceqmenu`: the player has turned menu programs off.
+    NoMenus,
+    /// The program is not a menu's.
+    NotMenu,
 }
 
 impl fmt::Display for ProgramError {
@@ -158,11 +162,43 @@ impl fmt::Display for ProgramError {
             ),
             Self::NoEntities => f.write_str("CSQC has no CSQC_Ent_Update function"),
             Self::RemovesWorld => f.write_str("CSQC cannot remove world!"),
+            Self::NoMenus => f.write_str("menu.dat disabled"),
+            Self::NotMenu => f.write_str("Failed to initialize menu.dat"),
         }
     }
 }
 
 impl core::error::Error for ProgramError {}
+
+/// Why a program did not start, and what it had printed by then.
+#[derive(Debug)]
+pub struct StartError {
+    pub error: ProgramError,
+    pub printed: Vec<u8>,
+}
+
+impl fmt::Display for StartError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl core::error::Error for StartError {}
+
+impl From<ProgramError> for StartError {
+    fn from(error: ProgramError) -> Self {
+        Self {
+            error,
+            printed: Vec::new(),
+        }
+    }
+}
+
+impl From<MachineError> for StartError {
+    fn from(error: MachineError) -> Self {
+        ProgramError::from(error).into()
+    }
+}
 
 impl From<MachineError> for ProgramError {
     fn from(error: MachineError) -> Self {
@@ -206,8 +242,7 @@ pub struct Lent<'s> {
 
 /// A client's own program at work.
 pub struct ClientProgram {
-    machine: Machine,
-    server: Server,
+    hosted: Hosted,
 }
 
 impl ClientProgram {
@@ -216,16 +251,16 @@ impl ClientProgram {
     ///
     /// # Errors
     ///
-    /// [`ProgramError`] when it is no program for a client, or it fails.
+    /// [`StartError`] when it is no program for a client, or it fails.
     pub fn start(
         progs: &Progs<'_>,
         start: ClientStart<'_, '_>,
         lent: &mut Lent<'_>,
-    ) -> Result<Self, ProgramError> {
+    ) -> Result<Self, StartError> {
         let has = |name: &str| progs.find_function_index(name.as_bytes()).is_some();
         match start.access {
             Access::HudOnly if !HUD_ENTRY_POINTS.into_iter().any(has) => {
-                return Err(ProgramError::NoHud);
+                return Err(ProgramError::NoHud.into());
             }
             Access::HudOnly | Access::Game => {}
         }
@@ -234,94 +269,41 @@ impl ClientProgram {
             .and_then(|room| usize::try_from(float_to_int(room)).ok())
             .filter(|room| *room > 0);
         let capacity = EdictCapacity::at_least_ids(room.unwrap_or(ENTITIES));
-        let mut machine = Machine::for_client_program(progs, capacity)?;
-        let game = machine.edicts().layout().game();
-        let flavour = Flavour::of(progs.header().crc);
-
-        let submodels = start.bsp.models.len().saturating_sub(1);
-        let mut engine = EngineState::new(start.map, submodels, 0);
-        engine.strings = EngineStrings::for_opcodes(OpcodeSet::Fteqw);
-        engine.clock = 0.0;
-        engine.server_active = false;
-        engine.profile = EngineProfile::Fteqw;
-        core::mem::swap(&mut engine.cvars, lent.settings);
-        engine.start_fteqw(ProgramKind::Client, game, Logic::Original);
-        core::mem::swap(&mut engine.cvars, lent.settings);
-        engine.fte.host = start.system;
-        engine.fte.entity_clock = Some(lent.frame.now);
-        machine.name_builtins(progs, |name| {
-            u32::try_from(engine.fte.numbers.map_named(name)?).ok()
-        });
-        let crc = ProgsCrc {
-            header: progs.header().crc,
-            file: 0,
-        };
-        let messages = ServerMessages::new(start.bsp, crc, game);
-        let mut server = Server::new(
-            engine,
-            start.map,
-            start.bsp,
-            start.models,
-            BuiltinTable::default(),
-            Clients::none(),
-            messages,
-        );
-        server.fteqw.client = Some(Box::new(ClientSide::new(
-            start.access,
-            flavour,
-            lent.frame.now,
-        )));
-        if let Some(side) = &mut server.fteqw.client {
-            let host = &server.builtins.engine().fte.host;
-            side.palette = host.system().read(b"gfx/palette.lmp").unwrap_or_default();
-            side.map_text = start.bsp.entities().to_vec();
-            side.devices = start.devices;
-            side.world.name = format!("maps/{}.bsp", start.map);
-        }
+        let mut hosted = Hosted::new(
+            progs,
+            HostedStart {
+                kind: ProgramKind::Client,
+                capacity,
+                map: start.map,
+                bsp: start.bsp,
+                devices: start.devices,
+                models: start.models,
+                system: start.system,
+                access: start.access,
+            },
+            lent,
+        )?;
         for (kind, names) in [
             (Precache::Model, start.model_names),
             (Precache::Sound, start.sound_names),
         ] {
             for (number, name) in names.iter().enumerate() {
-                server.learn(kind, number, name, game);
+                hosted.learn(kind, number, name);
             }
         }
         for (number, name) in start.effect_names.iter().enumerate() {
-            server.learn_effect(number, name.as_bytes());
+            hosted.server.learn_effect(number, name.as_bytes());
         }
-        // The program may change the world until the map is there.
-        server.run_state = ServerState::Loading;
-        let mut program = Self { machine, server };
-        program.lend(progs, lent, |call| {
+        let started = hosted.lend(progs, lent, |call| {
             call.start_program(start.map, start.level_name, start.renderer, start.beside)?;
             call.load_world(start.map)
-        })?;
-        Ok(program)
-    }
-
-    /// Runs `body` with what the client lends.
-    fn lend<T, E>(
-        &mut self,
-        progs: &Progs<'_>,
-        lent: &mut Lent<'_>,
-        body: impl FnOnce(&mut ServerCall<'_, '_, '_>) -> Result<T, E>,
-    ) -> Result<T, E> {
-        self.swap(lent);
-        let fte = &mut self.server.builtins.engine_mut().fte;
-        fte.entity_clock = Some(lent.frame.now);
-        let mut call = ServerCall::in_frame(&mut self.machine, progs, &mut self.server);
-        let fte = &mut call.server.builtins.engine_mut().fte;
-        fte.entity_clock = call.server.fteqw.client.as_ref().map(|side| side.frame.now);
-        let done = body(&mut call);
-        self.server.print_ftes();
-        self.swap(lent);
-        done
-    }
-
-    fn swap(&mut self, lent: &mut Lent<'_>) {
-        core::mem::swap(&mut self.server.builtins.engine_mut().cvars, lent.settings);
-        if let Some(side) = &mut self.server.fteqw.client {
-            core::mem::swap(&mut side.frame, lent.frame);
+        });
+        match started {
+            Ok(()) => Ok(Self { hosted }),
+            Err(error) => Err(StartError {
+                error: error.into(),
+                printed: hosted.take_console(),
+            }),
         }
     }
 
@@ -331,7 +313,7 @@ impl ClientProgram {
     ///
     /// [`RunError`] when the program fails.
     pub fn draw_view(&mut self, progs: &Progs<'_>, lent: &mut Lent<'_>) -> Result<bool, RunError> {
-        self.lend(progs, lent, |call| call.draw_view())
+        self.hosted.lend(progs, lent, |call| call.draw_view())
     }
 
     /// `CSQC_DrawHud`, or `CSQC_DrawScores` for `scores`: whether the program has such a function.
@@ -345,7 +327,8 @@ impl ClientProgram {
         lent: &mut Lent<'_>,
         (function, scores): (HudFunction, Scores),
     ) -> Result<bool, RunError> {
-        self.lend(progs, lent, |call| call.draw_hud(function, scores))
+        self.hosted
+            .lend(progs, lent, |call| call.draw_hud(function, scores))
     }
 
     /// `CSQC_Shutdown`: the client leaves the game.
@@ -354,30 +337,30 @@ impl ClientProgram {
     ///
     /// [`RunError`] when the program fails.
     pub fn shut_down(&mut self, progs: &Progs<'_>, lent: &mut Lent<'_>) -> Result<(), RunError> {
-        let done = self.lend(progs, lent, |call| {
+        let done = self.hosted.lend(progs, lent, |call| {
             let done = call.tell_program("CSQC_Shutdown", []);
             call.count_deprecated();
             done
         });
-        self.server.end_fteqw(&self.machine);
+        self.hosted.end();
         done
     }
 
     /// The server gives its model or sound of number `number` a name.
     pub fn learn(&mut self, kind: Precache, number: usize, name: &str) {
-        let game = self.machine.edicts().layout().game();
-        self.server.learn(kind, number, name, game);
+        self.hosted.learn(kind, number, name);
     }
 
     /// The server gives its particle effect of number `number` a name.
     pub fn learn_effect(&mut self, number: usize, name: &[u8]) {
-        self.server.learn_effect(number, name);
+        self.hosted.server.learn_effect(number, name);
     }
 
     /// The server changes a light style. What is given back is the style as it now is, `None` when
     /// there is no style of the number.
     pub fn set_light_style(&mut self, style: LightStyle) -> Option<LightStyle> {
-        self.server.fteqw.client.as_mut()?.set_style(style)
+        let side = self.hosted.server.fteqw.client.as_mut()?;
+        side.set_style(style)
     }
 
     /// Has the program see to the server's entities that it listens for, and gives those that it draws
@@ -392,7 +375,7 @@ impl ClientProgram {
         progs: &Progs<'_>,
         lent: &mut Lent<'_>,
     ) -> Result<Vec<EdictNumber>, RunError> {
-        self.lend(progs, lent, |call| call.follow_entities())
+        self.hosted.lend(progs, lent, |call| call.follow_entities())
     }
 
     /// Tells the program of `event`: whether it has seen to it, so that the client need not.
@@ -406,7 +389,7 @@ impl ClientProgram {
         lent: &mut Lent<'_>,
         event: Event<'_>,
     ) -> Result<bool, RunError> {
-        self.lend(progs, lent, |call| call.tell_of(event))
+        self.hosted.lend(progs, lent, |call| call.tell_of(event))
     }
 
     /// Has the program read its part of the server's message, from where `reader` is; whether it
@@ -422,7 +405,8 @@ impl ClientProgram {
         reader: &mut Reader<'_>,
         packet: Packet,
     ) -> Result<bool, ProgramError> {
-        self.lend(progs, lent, |call| call.read_packet(reader, packet))
+        self.hosted
+            .lend(progs, lent, |call| call.read_packet(reader, packet))
     }
 
     /// `CSQC_Input_Frame`: what player `seat` asks for once the program has seen `asked`.
@@ -436,34 +420,29 @@ impl ClientProgram {
         lent: &mut Lent<'_>,
         (seat, asked): (usize, Move),
     ) -> Result<Move, RunError> {
-        self.lend(progs, lent, |call| call.change_move(seat, asked))
+        self.hosted
+            .lend(progs, lent, |call| call.change_move(seat, asked))
     }
 
     /// What the program asks of the client. The bytes and the texts are given once.
     pub fn take_asked(&mut self) -> Asked {
-        let Some(side) = &mut self.server.fteqw.client else {
-            return Asked::default();
-        };
-        let kept = Asked {
-            pause: side.asked.pause,
-            sensitivity: side.asked.sensitivity,
-            mouse: side.asked.mouse,
-            cursor: side.asked.cursor.clone(),
-            caption: side.asked.caption.clone(),
-            ..Asked::default()
-        };
-        core::mem::replace(&mut side.asked, kept)
+        self.hosted.take_asked()
     }
 
     /// What the program has printed since this was last asked.
     pub fn take_console(&mut self) -> Vec<u8> {
-        core::mem::take(&mut self.server.console_out)
+        self.hosted.take_console()
     }
 
     /// The commands that the program has given the console since this was last asked.
     pub fn take_commands(&mut self) -> Vec<u8> {
-        let buffer = &mut self.server.builtins.engine_mut().command_buffer;
-        core::mem::take(buffer)
+        self.hosted.take_commands()
+    }
+
+    /// The names of the console commands that the program has made.
+    #[must_use]
+    pub fn commands(&self) -> &[Vec<u8>] {
+        self.hosted.commands()
     }
 }
 
@@ -627,10 +606,7 @@ impl ServerCall<'_, '_, '_> {
             Flavour::Fte => screen.size,
             Flavour::DarkPlaces => screen.pixels,
         };
-        let not_menu = match side.frame.cover {
-            Cover::Open => 1.0,
-            Cover::Menu | Cover::Console => 0.0,
-        };
+        let not_menu = if side.frame.is_covered() { 0.0 } else { 1.0 };
         let loading = match side.frame.connection {
             Connection::Connecting => self.client_function("CSQC_UpdateViewLoading") != 0,
             Connection::None | Connection::Active => false,

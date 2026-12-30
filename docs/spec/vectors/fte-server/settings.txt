@@ -48,3 +48,10 @@ WARNING: Unknown flags passed to registercvar(\"odd\", \"5\", 1)
 100
 220
 0
+1
+1
+[]
+1
+[]
+0
+1

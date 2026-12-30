@@ -52,6 +52,17 @@ struct Field {
     slot: u32,
 }
 
+impl Field {
+    /// Whether this is a part of one of the vectors among `fields`.
+    fn is_part_of_any(&self, fields: &[Self]) -> bool {
+        fields.iter().any(|field| {
+            let suffix = self.name.strip_prefix(&*field.name);
+            let is_part = suffix.is_some_and(|suffix| PARTS.contains(&suffix));
+            field.kind == VECTOR && is_part
+        })
+    }
+}
+
 /// `prinst.field`: the fields every entity has, from the engine and from each program that has been
 /// loaded.
 #[derive(Clone, Debug, Default)]
@@ -175,6 +186,52 @@ impl Fields {
             }
         }
         Ok(())
+    }
+
+    /// Forgets the engine's fields that `progs`, which was fitted last, does not declare, but for
+    /// those of `engines`, which come after the program's own (FTEVM-23.6).
+    pub(crate) fn keep_programs(&mut self, progs: &Progs<'_>, engines: &[(&str, DefType)]) {
+        let field_defs: Vec<Def> = progs.field_defs().iter().collect();
+        let (vectors, others): (Vec<&Def>, Vec<&Def>) =
+            field_defs.iter().partition(|def| def.def_type() == VECTOR);
+        let named = |def: &Def| progs.string(def.s_name).unwrap_or_default().to_vec();
+        let mut order: Vec<Vec<u8>> = Vec::new();
+        for vector in vectors {
+            order.push(named(vector));
+            order.extend(PARTS.map(|part| [&*named(vector), part].concat()));
+        }
+        order.extend(others.into_iter().map(named));
+
+        let (mut kept, dropped): (Vec<Field>, Vec<Field>) = core::mem::take(&mut self.known)
+            .into_iter()
+            .partition(|field| field.in_program.is_some());
+        // The parts of the engine's vectors that the program declares go with them.
+        let (parts, dropped): (Vec<Field>, Vec<Field>) = dropped
+            .into_iter()
+            .partition(|part| part.is_part_of_any(&kept));
+        kept.extend(parts);
+        kept.sort_by_key(|field| order.iter().position(|name| *name == field.name));
+        self.known = kept;
+        // What the types of the engine's fields are is nothing to the program.
+        self.warnings.clear();
+        for (name, kind) in engines {
+            let has = |field: &Field| field.name == name.as_bytes() && field.kind == *kind;
+            if self.known.iter().any(has) {
+                continue;
+            }
+            let of_engine = dropped.iter().skip_while(|field| !has(field));
+            let count = if *kind == VECTOR {
+                PARTS.len().saturating_add(1)
+            } else {
+                1
+            };
+            let of_engine: Vec<Field> = of_engine.take(count).cloned().collect();
+            if of_engine.is_empty() {
+                self.register(*kind, name.as_bytes(), None);
+            } else {
+                self.known.extend(of_engine);
+            }
+        }
     }
 
     /// `QC_FlushProgsOffsets`: the numbers in the program that was loaded before mean nothing now.

@@ -18,6 +18,7 @@ use qc_vm::{InProgram, Machine, ProgramNumber};
 use qs_bytes::atof::atof;
 use qs_bytes::unicode::Encoding;
 
+use super::guarded::is_secret;
 use super::parse::{Escapes, Words};
 use super::settings::REFUSED;
 use super::translation::Translations;
@@ -168,7 +169,7 @@ impl EngineState {
         let Some(setting) = self.cvars.setting(&name).cloned() else {
             return;
         };
-        if setting.is_private() {
+        if setting.is_private() || is_secret(setting.name()) {
             return;
         }
         self.hold(machine, def, setting.text());

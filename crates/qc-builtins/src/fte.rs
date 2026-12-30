@@ -14,6 +14,7 @@ mod error;
 pub mod extensions;
 pub mod files;
 pub mod funstring;
+pub(crate) mod guarded;
 pub mod hash;
 pub mod info;
 pub mod loaded;

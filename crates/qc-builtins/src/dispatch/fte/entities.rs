@@ -20,7 +20,7 @@ use super::{Call, Outcome, Triggers, to_run_error};
 use crate::dispatch::parms::PARM3;
 use crate::error::BuiltinError;
 use crate::fte::value::{FieldSlot, FteType, Value};
-use crate::fte::{Fault, FteError, Function};
+use crate::fte::{Fault, FteError, Function, ProgramKind};
 
 /// `FL_FINDABLE_NONSOLID`.
 const FL_FINDABLE_NONSOLID: i32 = 0x4000;
@@ -186,7 +186,7 @@ impl Call<'_, '_, '_> {
     }
 
     /// The field that parameter `n` names, `None` for one that an entity has not.
-    fn field_parm(&mut self, n: u16) -> Result<Option<FieldSlot>, BuiltinError> {
+    pub(super) fn field_parm(&mut self, n: u16) -> Result<Option<FieldSlot>, BuiltinError> {
         let value = self.int(n)?;
         let count = self.context.machine_view().edicts().layout().entityfields();
         let slot = usize::try_from(value).ok().filter(|slot| *slot < count);
@@ -203,7 +203,7 @@ impl Call<'_, '_, '_> {
     }
 
     /// Whether `text` is the text of the string `value`.
-    fn is_text(&mut self, value: i32, text: &[u8]) -> bool {
+    pub(super) fn is_text(&mut self, value: i32, text: &[u8]) -> bool {
         let progs = self.context.progs();
         if let Some(found) = self.context.machine_view().string(progs, value) {
             return *found == *text;
@@ -460,6 +460,11 @@ impl Call<'_, '_, '_> {
 
     /// `ED_Spawned`: what a new entity starts with (FTEBI-15.2).
     pub fn start_entity(&mut self, entity: EdictNumber) {
+        match self.engine().fte.numbers.kind() {
+            ProgramKind::Server(_) | ProgramKind::Client => {}
+            // `entspawn` is none in a menu.
+            ProgramKind::Menu => return,
+        }
         let (machine, progs) = self.context.program();
         let versions = &self.host.engine_mut().fte.versions;
         versions.start(entity, machine, progs);
@@ -624,12 +629,17 @@ impl Call<'_, '_, '_> {
             self.fault(FteError::Refused(refusal))?;
             return Ok(None);
         }
+        self.put_fields(from, to);
+        Ok(Some(to))
+    }
+
+    /// Gives `to` every field of `from`.
+    pub(super) fn put_fields(&mut self, from: EdictNumber, to: EdictNumber) {
         let edicts = self.context.machine().edicts_mut();
         let fields = edicts.fields(from).unwrap_or_default().to_vec();
         for (slot, value) in fields.into_iter().enumerate() {
             self.set_slot(to, FieldSlot::new(slot), value);
         }
-        Ok(Some(to))
     }
 
     /// `touchtriggers` (FTEBI-15.11).

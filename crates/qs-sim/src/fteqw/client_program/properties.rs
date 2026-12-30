@@ -420,7 +420,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `PF_R_ClearScene` (CSM-17.1).
-    fn clear_scene(&mut self) {
+    pub(super) fn clear_scene(&mut self) {
         self.end_polygons();
         let side = self.side();
         side.drawn_last = DrawnLast::Scene;
@@ -431,7 +431,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `PF_R_RenderScene` (CSM-17.7).
-    fn render_scene(&mut self) {
+    pub(super) fn render_scene(&mut self) {
         self.end_polygons();
         let bar = BarSettings {
             size: self.setting_named("viewsize", WHOLE_SIZE),
@@ -449,6 +449,7 @@ impl ServerCall<'_, '_, '_> {
     /// `PF_R_GetViewFlag` (CSM-17.3).
     fn property(&mut self, number: i32) -> Result<Vec3, RunError> {
         let surface = self.surface();
+        let is_menu = self.is_menu();
         let side = self.side();
         let flavour = side.flavour;
         let Some(property) = Property::of(number, flavour) else {
@@ -499,6 +500,7 @@ impl ServerCall<'_, '_, '_> {
                 Lens::Orthographic => 0.0,
             }),
             Property::Offset => flat(view.offset),
+            Property::Seat if is_menu => Vec3::ZERO,
             Property::Seat => {
                 let seat = side.seat.and_then(|seat| i32::try_from(seat).ok());
                 one(seat.map_or(-1.0, int_to_float))
@@ -530,6 +532,7 @@ impl ServerCall<'_, '_, '_> {
     /// `PF_R_SetViewFlag` of a property that is a number or a vector (CSM-17.4).
     fn set_property(&mut self, property: Property, given: &Given) {
         let surface = self.surface();
+        let is_menu = self.is_menu();
         let first = given.first;
         let side = self.side();
         let flavour = side.flavour;
@@ -629,6 +632,8 @@ impl ServerCall<'_, '_, '_> {
                 }
             }
             Property::ViewEntity => side.scene.see_as(float_to_int(number)),
+            // A menu is at no player's view.
+            Property::Seat if is_menu => {}
             Property::Seat => {
                 let seat = usize::try_from(float_to_int(number)).ok();
                 if seat != side.seat {

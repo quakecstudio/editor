@@ -178,6 +178,11 @@ as C's conversion to a `size_t` gives on id's machine.
   one of the engine's. A private setting reads as nothing.
 - **FTEBI-8.5** Three names are no settings. Reading `pr_checkextension`, `pr_builtin_find` or `pr_map_builtin` gives
   that builtin its extension number and returns the number.
+- **FTEBI-8.6** Some of the engine's settings are not for programs. `cvar_type` calls them private. They are of two
+  kinds, and `tls_ignorecertificateerrors` is of both:
+  - Only the player sets one with the flag `CVAR_NOTFROMSERVER`, such as `log_dir`, `sv_progs` or `addon0`. `cvar_set`
+    and `cvar_setf` leave it as it is.
+  - No program reads one with the flag `CVAR_NOUNSAFEEXPAND`, such as `rcon_password`. It reads as nothing.
 
 ## FTEBI-9 Memory
 

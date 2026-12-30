@@ -295,7 +295,7 @@ impl Call<'_, '_, '_> {
     }
 
     /// `ED_Print`: an entity as a person reads it (FTEBI-31.2).
-    fn print_entity(&mut self, entity: EdictNumber) {
+    pub(super) fn print_entity(&mut self, entity: EdictNumber) {
         if self.is_free(entity) {
             self.print(b"FREE\n");
             return;

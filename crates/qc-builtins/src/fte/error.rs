@@ -80,6 +80,11 @@ pub enum FteError {
     },
     /// `PF_NoCSQC`: a builtin that only a server can answer (CSM-10.3).
     NoSense { number: u32, function: String },
+    /// `PF_crash`: a menu's program asked for its own end, through the function of this name
+    /// (CSM-31.8).
+    Crash(String),
+    /// `setkeydest` with a place that keys do not go to (CSM-31.9).
+    KeyDestination(i32),
 }
 
 /// C's `%#x`, which writes no `0x` before 0.
@@ -146,9 +151,8 @@ impl fmt::Display for FteError {
                     ProgramKind::Server(Game::Quake | Game::QuakeWorld | Game::Hexen2) => {
                         f.write_str("Mod is not compatible.")
                     }
-                    ProgramKind::Client | ProgramKind::Menu => {
-                        f.write_str("CSQC is not compatible.")
-                    }
+                    ProgramKind::Client => f.write_str("CSQC is not compatible."),
+                    ProgramKind::Menu => f.write_str("Menu is not compatible."),
                 }
             }
             Self::NoSense { number, function } => write!(
@@ -156,6 +160,10 @@ impl fmt::Display for FteError {
                 "\nBuiltin {number}:{function} does not make sense in csqc.\n\
                  CSQC is not compatible."
             ),
+            Self::Crash(function) => write!(f, "\n{function} called"),
+            Self::KeyDestination(to) => {
+                writeln!(f, "PF_setkeydest: wrong destination {to} !")
+            }
         }
     }
 }

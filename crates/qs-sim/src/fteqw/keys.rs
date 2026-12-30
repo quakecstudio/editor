@@ -66,6 +66,10 @@ impl KeyNumber {
     pub const RIGHT_ALT: Self = Self(280);
     pub const RIGHT_CTRL: Self = Self(281);
     pub const RIGHT_SHIFT: Self = Self(282);
+    /// The left button of the mouse.
+    pub const MOUSE: Self = Self(178);
+    /// A finger on the screen.
+    pub const TOUCH: Self = Self(295);
 
     #[must_use]
     pub const fn new(number: i32) -> Self {

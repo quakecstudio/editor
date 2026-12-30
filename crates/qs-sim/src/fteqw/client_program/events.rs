@@ -72,7 +72,7 @@ pub enum Going {
 
 impl Input {
     /// `CSIE_KEYDOWN` to `CSIE_GYROSCOPE`.
-    const fn kind(self) -> i32 {
+    pub(super) const fn kind(self) -> i32 {
         const MOUSE_AT: i32 = 3;
         const ACCELERATED: i32 = 4;
         const STICK: i32 = 6;
@@ -302,11 +302,6 @@ impl ServerCall<'_, '_, '_> {
             return Ok(false);
         }
         let screen = self.side().frame.screen;
-        let on_screen = |[across, down]: [f32; 2]| {
-            let [width, height] = screen.size;
-            let [dots_across, dots_down] = screen.pixels;
-            [across * width / dots_across, down * height / dots_down]
-        };
         let [a, b, c] = match input {
             Input::Key {
                 going,
@@ -337,7 +332,7 @@ impl ServerCall<'_, '_, '_> {
                 place: at,
                 device: on,
             } => {
-                let [across, down] = on_screen(at);
+                let [across, down] = screen.on_screen(at);
                 [across, down, as_float(on)]
             }
             Input::Stick {

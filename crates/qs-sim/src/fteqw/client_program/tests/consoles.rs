@@ -383,7 +383,7 @@ fn a_program_cannot_type_for_the_player() {
     assert_eq!(client.printed(), "01");
     assert_eq!(client.typed(), "b");
     client.points(1.0, 1.0);
-    client.frame.cover = Cover::Console;
+    client.frame.covers.insert(Cover::Console);
     client.points(1.0, 1.0);
     assert_eq!(client.printed(), "10");
 }

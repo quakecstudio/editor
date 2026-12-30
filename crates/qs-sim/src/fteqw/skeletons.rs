@@ -7,6 +7,7 @@
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/pr_skelobj.c, skel_copy_toabs, bonemat_fromqcvectors, bonemat_fromentity, bonemat_toqcvectors, bonematident_toqcvectors, skel_create, skel_get, skel_lookup, PF_skel_mmap, PF_skel_ragedit, PF_skel_create, PF_skel_build, PF_skel_build_ptr, PF_skel_get_numbones, PF_skel_get_bonename, PF_skel_get_boneparent, PF_skel_find_bone, PF_skel_get_bonerel, PF_skel_get_boneabs, PF_skel_set_bone_world, PF_skel_set_bone, PF_skel_premul_bone, PF_skel_postmul_bone, PF_skel_premul_bones, PF_skel_copybones, PF_skel_delete, PF_gettaginfo, PF_gettagindex, skel_gettaginfo_args
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/pr_csqc.c, cs_getframestate, PF_rotatevectorsbytag
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, SVPR_Get_FrameState
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/pr_menu.c, MP_Read_FrameState
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_setattachment
 
 //! The skeletons that a program places the bones of itself, and where the bones and tags of a
@@ -15,7 +16,7 @@
 use core::ops::Range;
 
 use qc_builtins::engine_state::Precache;
-use qc_builtins::fte::Function;
+use qc_builtins::fte::{Function, ProgramKind};
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
@@ -259,10 +260,10 @@ impl ServerCall<'_, '_, '_> {
         let id = SkeletonId(float_to_int(self.extra(n, "skeletonindex")));
         let skeleton = self.server.fteqw.skeletons.get(id);
         Shown {
-            state: if self.server.fteqw.client.is_some() {
-                self.client_state(n)
-            } else {
-                self.server_state(n)
+            state: match self.server.builtins.engine().fte.numbers.kind() {
+                ProgramKind::Server(_) => self.server_state(n),
+                ProgramKind::Client => self.client_state(n),
+                ProgramKind::Menu => self.menu_state(n),
             },
             placed: skeleton.map(|skeleton| (self.bones(&skeleton), skeleton.space)),
         }
@@ -337,6 +338,21 @@ impl ServerCall<'_, '_, '_> {
             controllers: CONTROLLERS.map(|name| self.extra(n, name)),
             placed: None,
         }
+    }
+
+    /// `MP_Read_FrameState`: two animations at a time (CSM-31.14).
+    fn menu_state(&self, n: usize) -> FrameState<'static> {
+        let second = self.extra(n, "lerpfrac");
+        let blend = |animation, time, weight| Blend {
+            animation: float_to_int(self.extra(n, animation)),
+            time: self.extra(n, time),
+            weight,
+        };
+        let mut state = FrameState::default();
+        let [regular, other, ..] = &mut state.regular.blends;
+        *regular = blend("frame", "frame1time", 1.0 - second);
+        *other = blend("frame2", "frame2time", second);
+        state
     }
 
     /// `SVPR_Get_FrameState`.

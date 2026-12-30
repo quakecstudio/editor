@@ -9,7 +9,7 @@
 //! What the client shows a client program of the game (CSM-6): the time, the players, the
 //! numbers of the status bar and the moves that the player has made.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use qc_edict::EdictNumber;
@@ -106,6 +106,9 @@ pub enum ClothesColor {
 }
 
 impl ClothesColor {
+    /// `TOP_DEFAULT` and `BOTTOM_DEFAULT`.
+    pub(super) const SHIRT: Self = Self::Row(1);
+    pub(super) const TROUSERS: Self = Self::Row(6);
     /// The rows of the palette, which a program for DarkPlaces has both colours in one number by.
     pub(super) const ROWS: u32 = 16;
 
@@ -376,11 +379,11 @@ pub enum Pause {
     Paused,
 }
 
-/// Whether a menu or the console has the keys.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// `keydestmask_t`: what may have the keys instead of the game, the least first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Cover {
-    #[default]
-    Open,
+    /// The line that a player types a message in.
+    Message,
     Menu,
     Console,
 }
@@ -445,6 +448,12 @@ impl Screen {
     /// `vid.dpi_x` when the system does not say.
     const DENSITY: f32 = 96.0;
 
+    /// A place among the dots of the screen, in the units that pictures are drawn in.
+    pub(super) fn on_screen(self, [across, down]: [f32; 2]) -> [f32; 2] {
+        let ([width, height], [dots_across, dots_down]) = (self.size, self.pixels);
+        [across * width / dots_across, down * height / dots_down]
+    }
+
     /// `Font_Transform`: a place on the screen in whole pixels.
     pub(super) fn to_pixels(self, [x, y]: [f32; 2]) -> [i32; 2] {
         let ([width, height], [across, down]) = (self.size, self.pixels);
@@ -479,7 +488,8 @@ pub struct ClientFrame {
     pub game_speed: f32,
     pub pause: Pause,
     pub connection: Connection,
-    pub cover: Cover,
+    /// What is open over the game.
+    pub covers: BTreeSet<Cover>,
     pub screen: Screen,
     pub mouse: Mouse,
     /// The commands of the keys, which the program may change.
@@ -530,6 +540,11 @@ pub struct ClientFrame {
 }
 
 impl ClientFrame {
+    /// Whether a menu or the console has the keys.
+    pub(super) fn is_covered(&self) -> bool {
+        self.covers.contains(&Cover::Menu) || self.covers.contains(&Cover::Console)
+    }
+
     /// `Sbar_SortFrags (true, false)`: the players, the one with the most frags first.
     pub(super) fn by_frags(&self) -> Vec<usize> {
         let named = self.players.iter().enumerate();

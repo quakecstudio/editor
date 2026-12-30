@@ -23,7 +23,8 @@ The sources are the engines' own declarations, read on 2026-11-16:
   (VeraVisions/nuclide@`03ea0bdc43471a05032cb1bc35803c146e225df0`).
 
 CSM-1 to CSM-5 describe what each engine calls. They are implemented by the module kinds of L-09
-(#193). CSM-6 and later describe how FTE runs a client's program. They are ported from
+(#193). CSM-6 to CSM-29 describe how FTE runs a client's program, and CSM-30 and CSM-31 how it runs a
+menu's. They are ported from
 `fte-team/fteqw` at the commit in [`docs/porting.md`](../porting.md#upstreams), and implemented by
 `crates/qs-sim/src/fteqw/client_program.rs`.
 
@@ -892,3 +893,89 @@ The engine draws the entities that a server sends without a function of their ow
   the blanks that follow an empty value. An unknown name stays as it is. The console's words, such as `$cmd_args`, are not known here, because no command is being run.
 - **CSM-29.10** `getplayerstat` with the type 4 gives the program's entity for the server's entity of that number: one that the server sent with a function, else one that the program
   listens for. FTE looks a player up one place too far, and looks for other entities in the list of the message before. This port looks in the right places.
+
+## CSM-30 How FTE runs a menu's program
+
+**Source:** `client/pr_menu.c`, `MP_Init`, `Menu_CheckHeaderCrc`, `MP_Draw`, `MP_MouseMove`, `MP_JoystickAxis`, `MP_KeyEvent`, `MP_Toggle`, `MP_TryRelease`,
+`MP_ConsoleCommand`, `MP_GameCommand_f`, `MP_GetServerCategory`, `MP_RendererRestarted`, `MP_Shutdown`.
+
+The client runs `menu.dat` from its own start to its end, with or without a game. The program draws the menus, and has the keys while one is open. Its fields are those of
+[FTEVM-23.6](fte-vm.md). CSM-4 lists its functions.
+
+- **CSM-30.1** The program starts in this order: its global `time`, the programs beside it, then the function `m_init`. For a developer the console says
+  `Initializing menu.dat` before and `Initialized menu.dat` after. The program may change the world, its entity 0, until it has started.
+- **CSM-30.2** The program does not start in these cases:
+  - The setting `forceqmenu` is not 0.
+  - Its checksum is not 10020. Then the console says `progs crc is invalid for menu.dat`. A program with the checksum 12776 starts all the same, after the line
+    `(please correct .src include orders)`.
+  - It fails while it starts.
+- **CSM-30.3** The client draws the program each frame, also when no menu is open. It does this in order:
+  1. It sets the globals `time` and `frametime`.
+  2. It runs the functions that sleep and are due.
+  3. It runs `m_draw` with two vectors: the size of the screen in units, and in dots. An `m_draw` that takes two numbers gets the width and the height in dots.
+
+  While a level loads it runs `m_drawloading` in place of `m_draw`. The parameters are the size in units, and 1 when nothing else is drawn. A program without it draws nothing then.
+- **CSM-30.4** `Menu_InputEvent` is told of the mouse and of controllers as a client's program is (CSM-24). The place and the way of the mouse are in units of the screen. The device's number is
+  the fourth parameter. There is no event for how a device is held or moved.
+- **CSM-30.5** A key that goes up is told of only when the program was told that it went down. The function is the first of these that the program has:
+  - `Menu_InputEvent`, with the key, its character and the device. When it gives 0 for a touch, it is run again with the first button of the mouse. The key is the program's when
+    it gives a value other than 0.
+  - `m_keydown` and `m_keyup`, with the key and its character. A touch is the first button of the mouse. Each key that goes down is the program's, and none that goes up.
+- **CSM-30.6** `m_toggle` is run with 1 to open the menu, and with 0 to close it. It is not run with 0 when no menu is open. A program that must let go of the keys is told to close. When
+  it takes them again, the console says `Menuqc retook key grabs when ordered to yield. Killing.` and the client ends the program.
+- **CSM-30.7** The console gives a line that it does not know to `m_consolecommand`, which gives a value other than 0 when it has run the line. The words after the command `menu_cmd` go to `GameCommand`.
+- **CSM-30.8** `m_gethostcachecategory` gives the part of the server list that a server belongs to. The parameter is the server's place, or -1 for the one that the client is
+  reading. The answer is cut to a whole number, and is 0 without the function.
+- **CSM-30.9** `Menu_RendererRestarted` is told when the renderer has started again. The parameter names the renderer.
+- **CSM-30.10** At its end the program's function `m_shutdown` is run, unless the program failed. The client then takes the keys back.
+
+## CSM-31 The builtins of a menu's program
+
+**Source:** `client/pr_menu.c`, `PF_menu_cvar`, `RemapCvarNameFromDPToFTE`, `PF_menu_findchain`, `PF_menu_findchainfloat`, `PF_menu_findchainflags`, `PF_altstr_count`,
+`PF_altstr_prepare`, `PF_altstr_get`, `PF_altstr_set`, `PF_Remove_`, `PF_CopyEntity`, `PF_etof`, `PF_ftoe`, `PF_nonfatalobjerror`, `PF_stackdump`, `PF_crash`, `PF_cl_setkeydest`,
+`PF_m_clipboard_get`, `PF_m_setmodel`, `PF_m_setcustomskin`, `PF_m_clearscene`, `CopyMenuEdictToEntity`, `MP_Read_FrameState`, `PF_isserver`, `PF_clientstate`,
+`PF_cl_changelevel`;
+`client/pr_clcmd.c`, `PF_cl_clientcount`, `PF_cl_sprint`, `PF_cl_bprint`; `qclib/pr_exec.c`, `PR_StackTrace`.
+
+A menu has most of a client's builtins, but by numbers of its own. These are its own, or work in another way.
+
+- **CSM-31.1** `cvar` of `vid_conwidth`, `vid_conheight`, `vid_pixwidth` and `vid_pixheight` gives the size that the screen has now, in units and in dots. These names must be in small letters.
+- **CSM-31.2** `cvar`, `cvar_set` and `cvar_string` take some of DarkPlaces' names for FTE's settings, in either case: `vid_bitsperpixel` is `vid_bpp`, `_cl_playermodel` is `model`,
+  `_cl_playerskin` is `skin`, `_cl_color` is `topcolor`, `_cl_name` is `name`, `v_hwgamma` is `vid_hardwaregamma`, `showfps` is `show_fps` and `sv_progs` is `progs`.
+- **CSM-31.3** `findchain`, `findchainfloat` and `findchainflags` link the entities that they find through the field `chain`, with the last one first. `findchainflags` finds the
+  entities that have **none** of the flags.
+- **CSM-31.4** The `altstr` builtins read a list of texts in one text, each between two `'`. A `\` takes the next character as it is.
+  - `altstr_count` gives half of the number of quotes. `altstr_prepare` puts a `\` before each quote of a text.
+  - `altstr_get` gives a text by its number, and an empty one when the list ends before.
+  - `altstr_set` replaces a text. The texts before it lose their `\`. A list that ends before gets the text at its end.
+
+  An answer has at most 8191 bytes. FTE writes past the end of its room for `altstr_get`, so this port cuts it.
+- **CSM-31.5** `remove` keeps the fields of the entity as they are. `copyentity` copies all fields. `etof` gives an entity's number, and `ftoe` the entity of a number, which is the
+  world for a number that no entity has.
+- **CSM-31.6** `objerror` does not end the program. It prints a stack trace and the entity in `self`, then `======OBJECT ERROR======` and the text. It removes the entity, unless the
+  setting `developer` is on or `self` is the world.
+- **CSM-31.7** `stackdump` prints the functions that run, the innermost first, and the locals of that one. This port has no line numbers there. It also does not print the
+  fields that the statements near the call read.
+- **CSM-31.8** `crash` ends the program with an error, `crash called`.
+- **CSM-31.9** `setkeydest` with 2 opens the menu, and with 0 closes it. Any other number is the error `PF_setkeydest: wrong destination 1 !`. A menu that opens closes the
+  console and the line of a message. A console that is opened over an open menu stays. `getkeydest` gives 2 or 0.
+- **CSM-31.10** `clipboard_get` tells `Menu_InputEvent` of each character that was copied, as an event of kind 8 with the character as the third parameter. The parameter 0 is for text that was copied, and any other
+  for text that is selected.
+- **CSM-31.11** A model gets a number when the program first names it. `setmodel` sets `model`, `modelindex`, `mins` and `maxs`. This port counts the models of the program alone,
+  and an empty name has the number 0. FTE counts all models that the client has loaded, so the numbers differ.
+- **CSM-31.12** `setcustomskin` takes a skin from a text or from a file. The skin's number is in the field `skinobject`, below 0 for one from a file. A skin from a text is
+  removed when the entity gets another. This port differs from FTE in two ways:
+  - It always works. FTE prints `PF_m_setcustomskin: no skinobject field!` until another builtin has looked the field up.
+  - A skin from a file is shown. FTE does not show it in a menu.
+- **CSM-31.13** `clearscene` starts a scene without the map, the status bar and the crosshair. The view fills the screen.
+- **CSM-31.14** `addentity` draws an entity by the name in its field `model`, with these fields when the program has them: `origin`, `angles`, `skin`, `frame`, `frame2`, `lerpfrac`, `frame1time`, `frame2time`,
+  `alpha` (0 is 1), `colormod` (none is white), `colormap` from 1024, and `skinobject`. Of `renderflags` only the flags 4 and 8 count. `addentity_lighting` also takes the direction,
+  the average and the range of the light. For the world and for a removed entity it prints `Tried drawing a free/removed/world entity`.
+- **CSM-31.15** What the program knows of the client:
+  - `isserver` gives 1 when a server for several players runs here, 0.5 for a game alone and 0 without one.
+  - `clientcount` gives the number of players that this server has room for, and 0 without one.
+  - `clientstate` gives 2 while the client has or seeks a server, or one runs here, else 1.
+  - `isdemo` gives 1 while a recording plays.
+- **CSM-31.16** `bprint` prints to all players of the server that runs here, and `msprint` to the one in a slot, counted from 0. `cprint` shows a text in the middle of the screen. `changelevel` gives the console the command
+  `changelevel`, unless the client is on another server.
+- **CSM-31.17** `precache_sound` loads a sound and gives its name back, or no text for an empty name.

@@ -522,6 +522,10 @@ order. FTE finds them by name, and gives each one a new number when it loads the
 - **FTEVM-23.5** The engine finds the globals `self`, `time`, `v_forward` and the others by their names, wherever the
   program has them. The ones that a trace writes, and `clientcommandframe`, `input_timelength`, `input_angles`,
   `input_movevalues` and `input_buttons`, exist for the engine even in a program that does not declare them.
+- **FTEVM-23.6** A menu program's entities have the fields that the program declares, vectors first. After them come
+  `model`, `origin` and `skinobject`, each of them only when the program does not declare it. The engine finds every
+  other field by its name, and does without one that the program does not have. In ours the entities also have room for
+  id's fields. The program cannot name that room.
 
 ## FTEVM-24 Several programs in one machine
 

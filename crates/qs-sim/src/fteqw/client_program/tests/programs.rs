@@ -3,7 +3,7 @@
 //! The programs that run beside a client's own.
 
 use super::{Beside, Client, DEFS, Spec, compile_texts};
-use crate::fteqw::client_program::ProgramError;
+use crate::fteqw::client_program::StartError;
 
 /// What a program needs to add another.
 const ADDS: &str = "float(string name) addprogs = #202;
@@ -28,7 +28,7 @@ fn start(
     source: &str,
     beside: Beside,
     files: &[(&'static str, &[u8])],
-) -> Result<Client, ProgramError> {
+) -> Result<Client, StartError> {
     let files = files.iter().map(|(name, bytes)| (*name, bytes.to_vec()));
     Spec {
         source: &format!("{ADDS}{source}"),

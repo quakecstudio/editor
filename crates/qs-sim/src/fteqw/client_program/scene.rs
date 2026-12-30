@@ -123,7 +123,7 @@ impl DrawnAs {
         self.0 & flag.0 != 0
     }
 
-    const fn with(self, flag: Self) -> Self {
+    pub(super) const fn with(self, flag: Self) -> Self {
         Self(self.0 | flag.0)
     }
 
@@ -133,7 +133,7 @@ impl DrawnAs {
 }
 
 /// Bits of `renderflags`, `CSQCRF_`, and what each does.
-const RENDER_FLAGS: [(i32, DrawnAs); 6] = [
+pub(super) const RENDER_FLAGS: [(i32, DrawnAs); 6] = [
     (1, DrawnAs::NEAR.with(DrawnAs::WEAPON)),
     (1 << 1, DrawnAs::EXTERNAL),
     (1 << 2, DrawnAs::NEAR),
@@ -458,11 +458,14 @@ impl ServerCall<'_, '_, '_> {
 
     fn add_drawn(&mut self, n: usize, lighting: Option<Lighting>) -> Result<(), RunError> {
         if let Some(drawn) = self.drawn(n)? {
-            let drawn = DrawnEntity { lighting, ..drawn };
-            let parts = &mut self.side().scene.parts;
-            parts.push(ScenePart::Own(Box::new(drawn)));
+            self.add_own(DrawnEntity { lighting, ..drawn });
         }
         Ok(())
+    }
+
+    pub(super) fn add_own(&mut self, drawn: DrawnEntity) {
+        let parts = &mut self.side().scene.parts;
+        parts.push(ScenePart::Own(Box::new(drawn)));
     }
 
     /// The part of `addentities` that adds the program's own entities.
@@ -616,15 +619,13 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Whose skin an entity has, and the colours of its clothes (CSM-18.3).
-    fn clothes_of(&mut self, n: usize) -> (Option<usize>, ClothesColor, ClothesColor) {
-        const SHIRT: ClothesColor = ClothesColor::Row(1);
-        const TROUSERS: ClothesColor = ClothesColor::Row(6);
+    pub(super) fn clothes_of(&mut self, n: usize) -> (Option<usize>, ClothesColor, ClothesColor) {
         const MOST_PLAYERS: i32 = 255;
         const ROW: i32 = 0xf;
         const SHIRT_SHIFT: u32 = 4;
         let map = float_to_int(self.extra(n, "colormap"));
         if map == 0 {
-            return (None, SHIRT, TROUSERS);
+            return (None, ClothesColor::SHIRT, ClothesColor::TROUSERS);
         }
         if (1..=MOST_PLAYERS).contains(&map) {
             let player = usize::try_from(map.saturating_sub(1)).unwrap_or(0);

@@ -14,6 +14,7 @@ use qc_vm::convert::{float_to_int, int_to_float};
 use super::{Call, Outcome};
 use crate::engine_state::{Asked, Maker, Registered, Setting};
 use crate::error::BuiltinError;
+use crate::fte::guarded::{is_only_players, is_secret};
 use crate::fte::settings::REFUSED;
 use crate::fte::{Function, MapOrigin, ProgramKind};
 
@@ -116,10 +117,10 @@ impl Call<'_, '_, '_> {
         self.cvar_value(&name)
     }
 
-    fn cvar_value(&mut self, name: &str) -> Outcome {
+    pub(super) fn cvar_value(&mut self, name: &str) -> Outcome {
         let setting = self
             .found_or_made(name)
-            .filter(|setting| !setting.is_private());
+            .filter(|setting| !setting.is_private() && !is_secret(setting.name()));
         let value = setting.and_then(|setting| self.engine().cvars.value(setting.name()));
         self.return_float(value.unwrap_or(0.0))
     }
@@ -127,9 +128,17 @@ impl Call<'_, '_, '_> {
     /// The text `read` takes from the setting parameter 0 names; no string when it has none.
     fn cvar_text(&mut self, read: impl FnOnce(&Setting) -> Option<String>) -> Outcome {
         let name = self.name(0)?;
+        self.text_of_setting(&name, read)
+    }
+
+    pub(super) fn text_of_setting(
+        &mut self,
+        name: &str,
+        read: impl FnOnce(&Setting) -> Option<String>,
+    ) -> Outcome {
         let text = self
-            .found_or_made(&name)
-            .filter(|setting| !setting.is_private())
+            .found_or_made(name)
+            .filter(|setting| !setting.is_private() && !is_secret(setting.name()))
             .and_then(|setting| read(&setting));
         match text {
             Some(text) => self.return_string(text.into_bytes()),
@@ -155,6 +164,9 @@ impl Call<'_, '_, '_> {
                 }
             }
         }
+        if is_only_players(&name) || is_secret(&name) {
+            told |= PRIVATE;
+        }
         self.return_float(int_to_float(told))
     }
 
@@ -168,8 +180,8 @@ impl Call<'_, '_, '_> {
         self.store(&name, &written(value))
     }
 
-    fn store(&mut self, name: &str, value: &str) -> Outcome {
-        if self.found_or_made(name).is_some() {
+    pub(super) fn store(&mut self, name: &str, value: &str) -> Outcome {
+        if self.found_or_made(name).is_some() && !is_only_players(name) {
             self.engine().cvar_set(name, value)?;
         }
         Ok(())

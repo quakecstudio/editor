@@ -193,6 +193,71 @@ fn a_field_of_another_type_is_the_programs_own() {
     assert!(warned.iter().all(|warning| *warning == line) && !warned.is_empty());
 }
 
+// spec FTEVM-23.6: a menu's entities have the fields that it declares, then the engine's three
+#[test]
+fn a_menus_fields_are_its_own_and_three_of_the_engines() {
+    let menu = |fields: &[(&str, DefType, u32)]| {
+        let spec = Spec {
+            fields,
+            globals: &[("mine", FIELD, 4)],
+            ..Spec::default()
+        };
+        let fitted = FittedProgram::for_menu(&Progs::read(&spec.bytes()).unwrap()).unwrap();
+        assert!(fitted.warnings().is_empty());
+        let progs = Progs::read(fitted.bytes()).unwrap();
+        let names: Vec<String> = progs
+            .field_defs()
+            .iter()
+            .map(|def| String::from_utf8_lossy(progs.string(def.s_name).unwrap()).into_owned())
+            .collect();
+        assert_eq!(global(&progs, "mine"), field(&progs, "mine"));
+        assert_eq!(field(&progs, "origin"), system(SysField::Origin));
+        names
+    };
+    let declared = [
+        ("health", STRING, 1),
+        ("mine", FLOAT, 4),
+        ("place", VECTOR, 5),
+    ];
+    assert_eq!(
+        menu(&declared),
+        [
+            "place",
+            "place_x",
+            "place_y",
+            "place_z",
+            "",
+            "health",
+            "mine",
+            "model",
+            "origin",
+            "origin_x",
+            "origin_y",
+            "origin_z",
+            "skinobject"
+        ]
+    );
+    let declared = [
+        ("skinobject", FLOAT, 1),
+        ("mine", FLOAT, 4),
+        ("origin", VECTOR, 5),
+        ("model", STRING, 8),
+    ];
+    assert_eq!(
+        menu(&declared),
+        [
+            "origin",
+            "origin_x",
+            "origin_y",
+            "origin_z",
+            "",
+            "skinobject",
+            "mine",
+            "model"
+        ]
+    );
+}
+
 // spec FTEVM-23.5: the engine finds a global by its name, and keeps the ones it needs itself
 #[test]
 fn globals_are_found_by_name() {

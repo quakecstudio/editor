@@ -34,6 +34,9 @@ impl MapCall<'_, '_, '_> {
         if let Some(done) = self.clients_own(function, number) {
             return Some(done);
         }
+        if let Some(done) = self.menus_own(function) {
+            return Some(done);
+        }
         if let Some(done) = self.players(function) {
             return Some(done);
         }

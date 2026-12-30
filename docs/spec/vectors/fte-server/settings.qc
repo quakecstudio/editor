@@ -30,4 +30,10 @@ void() test =
 	// spec FTEBI-8.5: these ask for a builtin's number
 	line(cvar("pr_checkextension")); line(cvar("pr_builtin_find")); line(cvar("pr_map_builtin"));
 	line(cvar("halflifebsp"));
+	// spec FTEBI-8.6: some of the engine's are not for programs
+	string before = cvar_string("log_name");
+	cvar_set("log_name", "changed"); line(cvar_string("log_name") == before); line((cvar_type("Log_Name") & 4) != 0);
+	cvar_set("addon15", "changed"); quoted(cvar_string("addon15")); line((cvar_type("addon15") & 4) != 0);
+	cvar_set("rcon_password", "5"); quoted(cvar_string("rcon_password")); line(cvar("rcon_password"));
+	line((cvar_type("rcon_password") & 4) != 0);
 };
