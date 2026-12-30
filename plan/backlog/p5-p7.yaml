@@ -8924,3 +8924,56 @@ groups:
     verify:
     - The regression tests run in cargo xtask ci
     - cargo xtask smoke --journey generated,id
+  - key: L-288
+    title: Thread one game and engine selection through every layer
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:feature
+    size: L
+    reqs:
+    - ENG-2
+    - ENG-15
+    summary: |
+      Four types say what a project plays, and no layer sees all of them. Justin, 2026-12-30, of PR 1540 (L-285 and L-287): "there should be a single game selection and profile that is threaded through all the layers, reusing code whenever possible but still supporting vanilla (id engine), quakeworld, quakespasm, uHexen (Hexen II) and FTE". He asked for this issue, to be worked after PR 1540 lands. Key L-287 is that PR's.
+
+      What was checked on PR 1540's branch at cb66e1c58, and how. Each count is of lines outside tests, from `git grep -E` over `crates` and `apps`.
+
+      | Type | Crate and layer | Values | Lines that name a value |
+      | --- | --- | --- | --- |
+      | `Game` | `qc-progs`, L0 | Quake, QuakeWorld, Hexen2 | 588, of them 383 in `qs-sim` |
+      | `EngineProfile` | `qc-builtins`, L1 | Id, VkQuake, Fteqw | 136, of them 114 in `qs-sim` |
+      | `OpcodeSet` | `qc-progs`, L0 | Game, Fteqw | 32 |
+      | `Engine` | `qc-engines`, L3 | Vanilla, QuakeSpasm, Ironwail, VkQuake, Fteqw, DarkPlaces, Kex, QuakeWorld, Hexen2 | 17, all in `qs-workbench` |
+
+      - `Engine` is the project's choice, and it is in L3. The virtual machine, the builtins and the simulation are below it, so each has a smaller list of its own.
+      - `Engine::QuakeWorld` and `Engine::Hexen2` are games that stand as engines, and `Engine::game` gives Quake for FTEQW. So FTEQW playing Hexen II or QuakeWorld cannot be written.
+      - `EngineProfile` has no value for QuakeSpasm, QuakeWorld's server or uHexen2. They run as `Id`.
+      - The lists can disagree. `crates/qs-game/src/load/server.rs` line 213 sets `profile: qs_sim::EngineProfile::Id` for every project, and the next line passes the project's opcodes.
+      - FTE's physics is a second implementation. `crates/qs-sim/src/physics.rs` line 211 is `EngineProfile::Fteqw => return self.physics_fteqw(frametime)`. Behind it are `crates/qs-sim/src/fteqw/physics.rs` (1296 lines), `pmove.rs` (1288), `trace.rs` (811) and `world.rs` (799), beside id's `physics.rs` (973) and `pmove.rs` (921). The convention from the FTEQCC port is one implementation with named rules on a profile (ADR-0017).
+      - ADR-0033 made `Game` the one list of games, with every branch a `match` that names each game. No decision does the same for the engine.
+
+      Unverified: how much of FTE's `WPhys_*` and `World_*` functions is id's `SV_*` code with additions. Nobody has compared them function by function. That comparison is this issue's first step, and the fold is planned from it.
+
+      These counts are of the branch on 2026-12-30. Count them again on `main` before starting.
+    depends:
+    - L-285
+    deliverable:
+    - 'docs/adr/: the decision, from `docs/adr/0000-template.md`: one value in L0 that holds the game and the engine as two separate choices, what replaces `EngineProfile` and `OpcodeSet`, and the comparison of FTE''s physics with id''s, function by function, under "Verified premises"'
+    - 'crates/qc-progs/src/: that value, with the engines vanilla, QuakeWorld''s server, the QuakeSpasm family (QuakeSpasm, Ironwail, vkQuake), uHexen2 and FTEQW, and what each decides as methods on it'
+    - 'crates/qc-vm/, crates/qc-edict/, crates/qc-builtins/, crates/qs-sim/, crates/qs-game/, crates/qs-client/ and crates/qs-workbench/: every reader of `EngineProfile` and `OpcodeSet` reads that value, and the two types are gone'
+    - 'crates/qc-engines/src/: `Engine` turns into that value, and the game is no longer one of its engines'
+    - 'crates/qs-sim/src/: one physics frame, player move and trace for every engine. Each difference of FTE''s is a named rule on the value, and what only FTE has (portals, `customphysics`, added brushes) is a module the shared frame calls'
+    - 'xtask/src/: `cargo xtask conventions` fails on a branch over an engine that is not a `match` naming every engine, as it does for a game (ADR-0033)'
+    acceptance:
+    - 'A script lists every line that named `EngineProfile` or `OpcodeSet` before the change, and none is left after it'
+    - 'A project whose engine is FTEQW plays with FTE''s opcodes, builtins and physics from the one value, in a test; `load/server.rs` sets no profile of its own'
+    - 'A project for FTEQW whose game is Hexen II, and one whose game is QuakeWorld, can be written and loads'
+    - '`cargo xtask sim-diff`, for Quake, `--game quakeworld` and `--game hexen2`, and `cargo xtask oracles fte` give the results they gave before the change, recorded in the PR'
+    - 'The lines of `crates/qs-sim/src/fteqw/` that repeat id''s are gone: the PR gives the count before and after'
+    - 'The virtual machine and `qs-sim`''s `sweep` are as fast on id''s programs as before, measured and recorded in the PR'
+    verify:
+    - cargo xtask conventions
+    - cargo xtask differential --fast
+    - cargo xtask oracles fte
+    - cargo xtask ci
