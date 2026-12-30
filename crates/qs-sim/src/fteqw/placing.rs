@@ -89,7 +89,7 @@ impl MapCall<'_, '_, '_> {
             .map(|entity| entity.index())
     }
 
-    fn program_self(&mut self) -> usize {
+    pub(super) fn program_self(&mut self) -> usize {
         let world = self.world();
         world.edict_of(world.global("self").as_i32())
     }

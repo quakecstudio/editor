@@ -142,6 +142,7 @@ impl World {
                 continue;
             }
             let name = slot.name.clone();
+            let is_bot = slot.kind == SlotKind::Bot;
             // `if (c->drop) { SV_DropClient(c); c->drop = false; continue; }` (QW-3.9).
             if self.server.builtins.engine_mut().drops.remove(&id.slot()) {
                 self.drop_quakeworld(progs, id)?;
@@ -150,6 +151,12 @@ impl World {
             let Some(link) = self.link_mut(id) else {
                 continue;
             };
+            // FTEBI-33.5: a bot of the program's is sent nothing.
+            if is_bot {
+                link.netchan.message.clear();
+                link.datagram.clear();
+                continue;
+            }
             link.move_backbuf();
             if link.netchan.message.overflowed() {
                 link.netchan.message.clear();
@@ -468,6 +475,11 @@ impl World {
         let Some(slot) = self.server.clients.get_mut(id) else {
             return Ok(());
         };
+        // FTEBI-33.5: a bot of the program's sends nothing.
+        if slot.kind == SlotKind::Bot && slot.is_in_use() {
+            slot.commands.clear();
+            return Ok(());
+        }
         // QW-14.9: a client outside the world sent its own packets, read as they came.
         if let Some(Driver::Outside { packets }) = slot.link_mut().map(|link| &mut link.driver) {
             for packet in core::mem::take(packets) {

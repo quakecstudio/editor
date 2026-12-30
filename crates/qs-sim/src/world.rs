@@ -387,6 +387,12 @@ impl World {
         self.server.messages.counts.max_edicts =
             i32::try_from(edicts.capacity().get()).unwrap_or(i32::MAX);
         let mut call = self.call(progs);
+        // FTEBI-33.4: the clients that the program has dropped.
+        for slot in core::mem::take(&mut call.server.builtins.engine_mut().drops) {
+            if let Some(id) = ClientId::of_edict(slot.saturating_add(1)) {
+                call.drop_client(id).map_err(WorldError::Frame)?;
+            }
+        }
         call.send_client_messages().map_err(WorldError::Frame)?;
         // The reliable datagram went out with the messages (NET-1.4).
         call.server.builtins.engine_mut().buffers.reliable = 0;

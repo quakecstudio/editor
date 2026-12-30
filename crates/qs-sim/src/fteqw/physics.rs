@@ -24,6 +24,7 @@ use super::models::ModelsGiven;
 use super::named::OwnFields;
 use super::pmove::Coordinates;
 use super::sending::Outbox;
+use super::slots::Watched;
 use super::tents::CustomEffect;
 use super::trace::Impact;
 use super::world::{MoveFlags, Solidity};
@@ -120,6 +121,8 @@ pub(crate) struct FteServer {
     /// The models that clients show other players' weapons with.
     pub(super) vweps: Vec<Vec<u8>>,
     pub(super) models: ModelsGiven,
+    /// The client that `checkclient` gives.
+    pub(super) watched: Watched,
     /// The colour of each light style that has been set.
     pub(super) style_colors: BTreeMap<usize, Vec3>,
 }

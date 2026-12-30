@@ -618,6 +618,7 @@ impl World {
             return Ok(());
         };
         let (spawned, role) = (state.connection.is_spawned(), state.role);
+        let is_bot = client.kind == SlotKind::Bot;
         // `MSG_WriteByte (&drop->netchan.message, svc_disconnect);`, which may overflow.
         if let Some(link) = self
             .server
@@ -664,7 +665,12 @@ impl World {
                 Lifecycle::QuakeWorld(client) => Some(&mut **client),
                 Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
             } {
-                state.connection.drop_at(realtime);
+                // FTEBI-33.4: a bot of the program's leaves its slot free at once.
+                if is_bot {
+                    state.connection = Connection::Free;
+                } else {
+                    state.connection.drop_at(realtime);
+                }
                 state.connection_started = realtime;
                 // QW-18.8: `fclose (drop->download)`, `fclose (drop->upload)`, `*drop->uploadfn
                 // = 0;`.
@@ -705,15 +711,12 @@ impl World {
         let droptime = double_to_float(realtime - f64::from(self.setting_value("timeout")));
         let mut players = 0_usize;
         for id in self.maxplayers().ids() {
-            let Some(state) = self
-                .server
-                .clients
-                .get(id)
-                .and_then(|slot| match slot.lifecycle() {
-                    Lifecycle::QuakeWorld(client) => Some(&**client),
-                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
-                })
-            else {
+            let slot = self.server.clients.get(id);
+            let is_bot = slot.is_some_and(|slot| slot.kind == SlotKind::Bot);
+            let Some(state) = slot.and_then(|slot| match slot.lifecycle() {
+                Lifecycle::QuakeWorld(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            }) else {
                 continue;
             };
             if state.connection.is_active() {
@@ -724,7 +727,7 @@ impl World {
                 let silent = state
                     .connection
                     .link()
-                    .is_some_and(|link| link.netchan.last_received < droptime);
+                    .is_some_and(|link| !is_bot && link.netchan.last_received < droptime);
                 if silent {
                     let mut text = self.client_name(id).unwrap_or_default();
                     text.extend_from_slice(b" timed out\n");

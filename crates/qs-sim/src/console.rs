@@ -24,6 +24,7 @@
 
 use std::collections::BTreeMap;
 
+use qc_builtins::engine_state::EngineProfile;
 use qc_progs::{Game, Progs};
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::float_to_int;
@@ -892,6 +893,13 @@ impl World {
                     spot: None,
                 });
             }
+            // FTEBI-33.8: FTEQW's takes a start spot in every game.
+            "changelevel" if words.argv.len() == 3 && self.takes_start_spot() => {
+                return Flow::Host(HostCommand::Changelevel {
+                    map: arg(1),
+                    spot: Some(arg(2)),
+                });
+            }
             "changelevel" => {
                 self.print("changelevel <levelname> : continue game on a new level\n");
             }
@@ -1278,6 +1286,14 @@ impl World {
     fn status(&mut self, progs: &Progs<'_>) {
         for line in self.status_lines(progs) {
             self.print(line);
+        }
+    }
+
+    /// Whether `changelevel` of a Quake game takes the name of a start spot after the map's.
+    fn takes_start_spot(&self) -> bool {
+        match self.server.builtins.engine().profile {
+            EngineProfile::Fteqw => true,
+            EngineProfile::Id | EngineProfile::VkQuake => false,
         }
     }
 

@@ -21,6 +21,7 @@ mod pmove;
 mod precaching;
 mod pusher;
 mod sending;
+mod slots;
 mod sounds;
 mod surfaces;
 mod telling;
@@ -158,6 +159,9 @@ impl Server {
             return done;
         }
         if let Some(done) = call.light(function) {
+            return done;
+        }
+        if let Some(done) = call.slot(function) {
             return done;
         }
         match function.id_number() {

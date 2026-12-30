@@ -115,7 +115,11 @@ impl Call<'_, '_, '_> {
     }
 
     /// `RETURN_EDICT`.
-    pub(super) fn return_entity(&mut self, entity: EdictNumber) -> Outcome {
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::return_float`].
+    pub fn return_entity(&mut self, entity: EdictNumber) -> Outcome {
         let value = self.value_of(entity);
         self.return_int(value)
     }
