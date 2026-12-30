@@ -198,7 +198,12 @@ impl World {
             }
             Signon::Spawn => self.signon_spawn(progs, id),
             Signon::Begin => {
-                self.call(progs).begin(id);
+                let mut call = self.call(progs);
+                call.begin(id);
+                match call.profile() {
+                    EngineProfile::Id | EngineProfile::VkQuake => {}
+                    EngineProfile::Fteqw => call.owe_brushes(id),
+                }
                 Ok(())
             }
         }

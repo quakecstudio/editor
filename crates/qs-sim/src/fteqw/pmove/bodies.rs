@@ -15,6 +15,7 @@ use qc_vm::convert::float_to_int;
 use qs_units::{Bounds, Vec3};
 
 use crate::POINT;
+use crate::fteqw::brushes::MoverShape;
 use crate::fteqw::contents::{Contents, LeafContents};
 use crate::fteqw::trace::{Hole, Impact, Movement, Obstacle, Place};
 use crate::fteqw::world::Solidity;
@@ -48,6 +49,8 @@ pub(super) struct Body {
     density: Density,
     /// `forcecontentsmask`: what it is filled with, whatever its model has.
     filled: Contents,
+    /// What the player that meets it moves as.
+    mover: MoverShape,
 }
 
 impl Body {
@@ -110,6 +113,7 @@ impl ServerCall<'_, '_, '_> {
             bounds: Bounds::at(Vec3::ZERO),
             density: Density::Solid,
             filled: Contents::EMPTY,
+            mover: self.shape_of(n),
         };
         let space = Bounds::at(origin).grown(Vec3::splat(REACH));
         let mut near = self.near(space);
@@ -179,6 +183,7 @@ impl ServerCall<'_, '_, '_> {
             bounds: self.size_of(check),
             density,
             filled: Contents::forced(leaf),
+            mover: self.shape_of(n),
         })
     }
 }
@@ -199,21 +204,20 @@ impl Bodies {
         let (start, end) = line;
         let model = body.modelindex.and_then(|index| call.brushes(index));
         let obstacle = model.unwrap_or(Obstacle::Box(body.bounds));
-        if let Obstacle::Model(_, model) = &obstacle
+        if let Obstacle::Model(brushwork) = &obstacle
             && body.place.angles.iter().all(|angle| *angle == 0.0)
         {
             let at = |v: Vec3| size.moved(v - body.place.origin);
             let (from, to) = (at(start), at(end));
+            let bounds = brushwork.bounds();
             let past = |from: Vec3, to: Vec3, side: Vec3, is_past: fn(f32, f32) -> bool| {
                 let ends = from.get().into_iter().zip(to.get());
                 ends.zip(side.get())
                     .any(|((from, to), side)| is_past(from, side) && is_past(to, side))
             };
-            if past(from.mins(), to.mins(), model.bounds.maxs(), |at, top| {
-                at > top
-            }) || past(from.maxs(), to.maxs(), model.bounds.mins(), |at, foot| {
-                at < foot
-            }) {
+            if past(from.mins(), to.mins(), bounds.maxs(), |at, top| at > top)
+                || past(from.maxs(), to.maxs(), bounds.mins(), |at, foot| at < foot)
+            {
                 return Ok(None);
             }
         }
@@ -223,6 +227,7 @@ impl Bodies {
             size,
             stops: Contents::PLAYER_SOLID,
             hull: 0,
+            shape: body.mover,
         };
         obstacle
             .clip(body.place, &movement)
@@ -338,11 +343,11 @@ impl Bodies {
                 }
                 continue;
             };
-            let Some(Obstacle::Model(_, model)) = call.brushes(modelindex) else {
+            let Some(Obstacle::Model(brushwork)) = call.brushes(modelindex) else {
                 continue;
             };
             let is_forced = body.filled != Contents::EMPTY;
-            if !model.bounds.moved(body.place.origin).holds(point)
+            if !brushwork.bounds().moved(body.place.origin).holds(point)
                 || (!is_forced && body.density == Density::Passable)
             {
                 continue;

@@ -16,8 +16,10 @@ use qc_vm::RunError;
 use qc_vm::convert::float_to_int;
 use qs_units::{Bounds, Vec3};
 
+use super::ModelIndex;
+use super::brushes::MoverShape;
 use super::contents::{Contents, LeafContents};
-use super::trace::{Hole, Impact, Movement, Obstacle, Place};
+use super::trace::{Brushwork, Hole, Impact, Movement, Obstacle, Place};
 use crate::collision::grid::GridList;
 use crate::collision::{FL_ITEM, FL_MONSTER, Host, HullSet, MoveKind, Trace, whole};
 use crate::server::ServerCall;
@@ -299,6 +301,7 @@ impl ServerCall<'_, '_, '_> {
                     size: self.size_of(n),
                     stops: Contents::WORLD_SOLID,
                     hull: 0,
+                    shape: self.shape_of(n),
                 };
                 if !self.clip_to(touch, &movement)?.trace.startsolid {
                     continue;
@@ -316,7 +319,17 @@ impl ServerCall<'_, '_, '_> {
     pub(super) fn brushes(&self, modelindex: f32) -> Option<Obstacle<'_>> {
         let collision = &self.server.collision;
         let model = collision.model(modelindex)?;
-        Some(Obstacle::Model(collision.sets().get(model.set)?, model))
+        let index = whole(modelindex).map(ModelIndex::new);
+        Some(Obstacle::Model(Brushwork {
+            set: collision.sets().get(model.set)?,
+            model,
+            added: index.and_then(|index| self.server.fteqw.brushes.get(&index)),
+        }))
+    }
+
+    /// The shape that entity `n` moves as.
+    pub(super) fn shape_of(&self, n: usize) -> MoverShape {
+        MoverShape::of_entity(self.extra(n, "geomtype"))
     }
 
     /// The map's hulls.
@@ -436,6 +449,7 @@ impl ServerCall<'_, '_, '_> {
             size,
             stops,
             hull,
+            shape: self.shape_of(n),
         };
         if flags.has(MoveFlags::OTHER_ONLY) {
             let other = self.edict_of(self.global("other").as_i32());
@@ -640,10 +654,11 @@ impl ServerCall<'_, '_, '_> {
         place: Place,
         point: Vec3,
     ) -> Result<Contents, RunError> {
-        let Some(Obstacle::Model(set, model)) = self.brushes(modelindex) else {
+        let Some(Obstacle::Model(brushwork)) = self.brushes(modelindex) else {
             return Ok(Contents::EMPTY);
         };
-        set.contents_at(&model.heads, place, point)
+        brushwork
+            .contents_at(place, point)
             .map_err(|error| self.error(error))
     }
 

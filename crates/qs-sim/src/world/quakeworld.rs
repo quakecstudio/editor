@@ -1034,6 +1034,7 @@ impl World {
             EngineProfile::Id | EngineProfile::VkQuake => {}
             EngineProfile::Fteqw => {
                 call.begin_fteqw(id, &parms).map_err(WorldError::Frame)?;
+                call.owe_brushes(id);
                 let models = self.look_up_model_checks(id);
                 return self.signon_reply(progs, |call| call.begin_reply(id, models));
             }

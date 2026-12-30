@@ -32,6 +32,18 @@ impl ClientSlot {
         }
     }
 
+    /// Whether the reliable message for the client is less than half full.
+    pub(super) fn has_reliable_room(&self) -> bool {
+        let (used, most) = match self.lifecycle() {
+            Lifecycle::QuakeWorld(client) => match client.connection.link() {
+                Some(link) => (link.netchan.message.len(), link.netchan.message.max()),
+                None => (0, 0),
+            },
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => (self.message.len(), self.message.max()),
+        };
+        used < most.div_euclid(2)
+    }
+
     /// `messagelevel`: the lowest level of the prints that the client wants.
     pub(super) fn message_level(&self) -> i32 {
         match self.lifecycle() {

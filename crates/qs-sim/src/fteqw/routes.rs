@@ -15,6 +15,7 @@ use qc_types::{Slot, ofs_parm};
 use qc_vm::RunError;
 use qs_units::{Bounds, Vec3};
 
+use super::brushes::MoverShape;
 use super::contents::Contents;
 use super::map::MapCall;
 use super::trace::{Movement, Place};
@@ -125,6 +126,7 @@ impl ServerCall<'_, '_, '_> {
                 size: Bounds::at(Vec3::ZERO),
                 stops: Contents::WORLD_SOLID,
                 hull: 0,
+                shape: MoverShape::Box,
             };
             let impact = map
                 .clip(Place::default(), &line)

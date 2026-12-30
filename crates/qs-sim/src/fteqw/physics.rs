@@ -18,6 +18,8 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{ErrorKind, LIMIT_RUNAWAY, RunError};
 use qs_units::{DVec3, Vec3};
 
+use super::ModelIndex;
+use super::brushes::{AddedBrushes, Told};
 use super::command::Commanded;
 use super::commands::Waiting;
 use super::contents::{Contents, LeafContents};
@@ -142,6 +144,10 @@ pub(crate) struct FteServer {
     pub(super) life: Life,
     pub(super) routes: Routes,
     pub(super) skeletons: Skeletons,
+    /// The brushes that the program has added to each map.
+    pub(super) brushes: BTreeMap<ModelIndex, AddedBrushes>,
+    /// How much of them each client that has come in still has to be told.
+    pub(super) untold: BTreeMap<ClientId, Told>,
 }
 
 /// Who an entity is moved for.

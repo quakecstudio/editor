@@ -364,14 +364,17 @@ impl ServerCall<'_, '_, '_> {
             "trace_dphittexturename",
             "trace_dpstartcontents",
             "trace_dphitq3surfaceflags",
-            "trace_brush_id",
-            "trace_brush_faceid",
             "trace_surface_id",
             "trace_bone_id",
             "trace_triangle_id",
         ] {
             self.set_named_global(name, [Slot::from_i32(0)]);
         }
+        let (brush, face) = impact
+            .added
+            .map_or((0, 0), |added| (added.brush.number(), added.face.number()));
+        self.set_named_global("trace_brush_id", [Slot::from_i32(brush)]);
+        self.set_named_global("trace_brush_faceid", [Slot::from_i32(face)]);
         self.set_trace_bits(
             [
                 "trace_surfaceflagsf",

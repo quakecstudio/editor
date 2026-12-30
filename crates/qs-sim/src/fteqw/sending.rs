@@ -296,6 +296,7 @@ impl ServerCall<'_, '_, '_> {
     /// the middle of its screen (FTEBI-25.5).
     pub(crate) fn tell_centres(&mut self) -> Result<(), RunError> {
         self.show_prompts();
+        self.tell_brushes()?;
         let centres = core::mem::take(&mut self.server.fteqw.outbox.centres);
         for (id, text) in centres {
             if !self.is_playing(id) {
@@ -318,6 +319,12 @@ impl ServerCall<'_, '_, '_> {
     pub(super) fn is_backed_up(&self, id: ClientId) -> bool {
         let slot = self.server.clients.get(id);
         slot.is_some_and(ClientSlot::is_backed_up)
+    }
+
+    /// Whether client `id`'s reliable message is less than half full.
+    pub(super) fn has_reliable_room(&self, id: ClientId) -> bool {
+        let slot = self.server.clients.get(id);
+        slot.is_some_and(ClientSlot::has_reliable_room)
     }
 }
 

@@ -14,6 +14,7 @@ use qc_vm::convert::double_to_float;
 use qs_bsp::BspFormat;
 use qs_units::{Bounds, Vec3};
 
+use super::brushes::{AddedBrushes, AddedHit, MoverShape};
 use super::contents::{Contents, LeafContents};
 use crate::collision::{
     BoxHull, BrushModel, CollisionError, DIST_EPSILON, Hull, HullSet, Trace, TracePlane,
@@ -39,6 +40,8 @@ pub(crate) struct Impact {
     pub(crate) trace: Trace,
     /// `contents`: what the move ended in.
     pub(crate) contents: Contents,
+    /// The brush that stopped it, when a program has added it.
+    pub(super) added: Option<AddedHit>,
 }
 
 impl Impact {
@@ -47,6 +50,7 @@ impl Impact {
         Self {
             trace: Trace::new(end),
             contents: Contents::EMPTY,
+            added: None,
         }
     }
 
@@ -60,6 +64,7 @@ impl Impact {
         Self {
             trace,
             contents: Contents::EMPTY,
+            added: None,
         }
     }
 
@@ -90,6 +95,7 @@ pub(super) struct Movement {
     pub(super) stops: Contents,
     /// The hull it asks for, one more than its index, 0 for the one its size picks.
     pub(super) hull: usize,
+    pub(super) shape: MoverShape,
 }
 
 /// Where a model stands.
@@ -104,6 +110,12 @@ impl Place {
     fn axes(self) -> Option<Axes> {
         let turned = self.angles.iter().any(|angle| *angle != 0.0);
         turned.then(|| Axes::of_angles(self.angles))
+    }
+
+    /// A point of the world as the model has it.
+    fn seen(self, point: Vec3) -> Vec3 {
+        let point = point - self.origin;
+        self.axes().map_or(point, |axes| seen_by(&axes, point))
     }
 }
 
@@ -178,6 +190,7 @@ impl HullSet {
             size,
             stops: Contents::EMPTY,
             hull,
+            shape: MoverShape::Box,
         };
         let (hull, _) = self.choose_hull(&[], &movement);
         let format = self.format();
@@ -188,25 +201,46 @@ impl HullSet {
             .unwrap_or(Bounds::at(Vec3::ZERO))
     }
 
-    /// `Q1BSP_PointContents`: what the model whose head nodes are `heads` has at `point`.
-    pub(super) fn contents_at(
-        &self,
-        heads: &[i32],
-        place: Place,
-        point: Vec3,
-    ) -> Result<Contents, CollisionError> {
-        let point = point - place.origin;
-        let point = place.axes().map_or(point, |axes| seen_by(&axes, point));
+    /// What the model whose head nodes are `heads` has at `point`, told from the model.
+    fn contents_at(&self, heads: &[i32], point: Vec3) -> Result<Contents, CollisionError> {
         let hull = self.hull(0, heads).in_game(BspFormat::Quake);
         let leaf = hull.point_contents(hull.first, point)?;
         Ok(Contents::of_leaf(LeafContents::from(leaf)))
     }
 }
 
+/// A brush model: its hulls, and the brushes that a program has added to it.
+#[derive(Clone, Copy)]
+pub(super) struct Brushwork<'a> {
+    pub(super) set: &'a HullSet,
+    pub(super) model: &'a BrushModel,
+    pub(super) added: Option<&'a AddedBrushes>,
+}
+
+impl Brushwork<'_> {
+    /// The box of it all.
+    pub(super) fn bounds(&self) -> Bounds {
+        let own = self.model.bounds;
+        self.added.map_or(own, |added| added.bounds(own))
+    }
+
+    /// `Q1BSP_PointContents`: what it has at `point` when it stands at `place`.
+    pub(super) fn contents_at(
+        &self,
+        place: Place,
+        point: Vec3,
+    ) -> Result<Contents, CollisionError> {
+        let point = place.seen(point);
+        let own = self.set.contents_at(&self.model.heads, point)?;
+        let added = self.added.map(|added| added.contents(point));
+        Ok(own | added.unwrap_or(Contents::EMPTY))
+    }
+}
+
 /// What a move is clipped against.
 pub(super) enum Obstacle<'a> {
-    /// A brush model of these hulls.
-    Model(&'a HullSet, &'a BrushModel),
+    /// A brush model.
+    Model(Brushwork<'a>),
     /// A box about its origin.
     Box(Bounds),
 }
@@ -223,13 +257,13 @@ impl Obstacle<'_> {
         let start_l = movement.start - place.origin;
         let end_l = end - place.origin;
         match self {
-            Self::Model(set, model) => {
+            Self::Model(brushwork) => {
                 let local = Movement {
                     start: start_l,
                     end: end_l,
                     ..*movement
                 };
-                impact = local.through(set, model, place.axes())?;
+                impact = local.through(brushwork, place.axes())?;
             }
             Self::Box(bounds) => {
                 if !movement.stops.meets(Contents::BODY) {
@@ -258,11 +292,11 @@ impl Movement {
     /// `axes` when it is turned.
     fn through(
         &self,
-        set: &HullSet,
-        model: &BrushModel,
+        brushwork: &Brushwork<'_>,
         axes: Option<Axes>,
     ) -> Result<Impact, CollisionError> {
         let mut impact = Impact::unmoved(Vec3::ZERO);
+        let Brushwork { set, model, added } = brushwork;
         let (hull, offset) = set.choose_hull(&model.heads, self);
         let mut line = (self.start - offset, self.end - offset);
         if let Some(axes) = &axes {
@@ -279,6 +313,12 @@ impl Movement {
         };
         if let (false, Some(axes)) = (whole, &axes) {
             trace.plane.normal = unturned(axes, trace.plane.normal);
+        }
+        if impact.trace.fraction != 0.0
+            && let Some(met) = added.and_then(|added| added.clip(self, axes.as_ref()))
+            && met.trace.fraction < impact.trace.fraction
+        {
+            impact = met;
         }
         Ok(impact)
     }

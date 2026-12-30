@@ -723,7 +723,7 @@ game's own is 0. Number -1 is the program that runs, -2 the first program that h
 - **FTEBI-22.1** `traceline`, `tracebox` and `tracetoss` move a point, a box or an entity (FTEBI-21.2 to 21.13). Nothing in
   the map changes.
 - **FTEBI-22.2** What a move did is in the `trace_` globals that the program has. The ones that say what face it met are 0
-  for a Quake map. `trace_endcontentsf` and `trace_endcontentsi` are the contents as a float and as an int.
+  for a Quake map's own hulls, and tell of an added brush (FTEBI-45.9). `trace_endcontentsf` and `trace_endcontentsi` are the contents as a float and as an int.
 - **FTEBI-22.3** `pointcontents` gives the number that Quake has for what fills a point.
 - **FTEBI-22.4** `droptofloor` puts `self` on what is below it, `pr_droptofloorunits` away at most, or 256 when that is 0.
   When there is nothing, or `self` is stuck, `self` stays and the answer is 0. Below is the way of its `gravitydir`.
@@ -1385,3 +1385,62 @@ A *skeleton* is a program's own pose of a model. Skeletons and bones are counted
   rigid bodies.
 - **FTEBI-44.13** `skel_get_bonename`, `skel_get_boneparent`, `skel_find_bone` and `gettagindex` give no name, or 0, for what
   is not there. The first bone's carrier is 0.
+
+## FTEBI-45 Brushes that a program adds
+
+**Source:** `gl/gl_heightmap.c`, `validateqcpointer`, `PF_brush_get`, `PF_brush_create`, `PF_brush_delete`,
+`PF_brush_selected`, `PF_brush_calcfacepoints`, `PF_brush_getfacepoints`, `PF_brush_findinvolume`, `PF_patch_getcp`,
+`PF_patch_getmesh`, `PF_patch_create`, `PF_patch_evaluate`, `Terr_Brush_Insert`, `Terr_Brush_DeleteIdx`,
+`Terr_Brush_DeleteId`, `Heightmap_Trace`, `Heightmap_Trace_Brush`, `Heightmap_Trace_Patch`, `Heightmap_PointContents`,
+`Brush_Serialise`, `Patch_Serialise`, `SV_Prespawn_Brushes`, `Mod_LoadTerrainInfo`; `common/q1bsp.c`,
+`Fragment_ClipPolyToPlane`, `Fragment_ClipPlaneToBrush`; `common/gl_q2bsp.c`, `Patch_GetFlatness`, `PatchInfo_Evaluate`.
+
+A program can add brushes and curved patches to a map while it runs. They stand beside the map's own hulls, which stay as
+they are. Each has a number, its *id*.
+
+- **FTEBI-45.1** An array is given as an address and a count. A count above 65536 ends the game with "brush: elementcount N
+  is too large", an address outside the program's memory with "brush: invalid qc pointer", and a missing array that is
+  needed with "brush: null qc pointer". For a developer these are warnings, and the call gives 0.
+- **FTEBI-45.2** `brush_create` adds a brush of the faces that it is given, and gives its id.
+  - A face whose plane an earlier one has is left out, and so is one that the others cut away.
+  - With fewer than 4 faces left there is no brush, and the answer is 0.
+  - The brush of the id in the last parameter is removed first. The new brush gets an id that no brush has had.
+  - With a count of 0 it only removes.
+  - Only a file with entities of its own takes brushes. A part of a map, such as `*1`, takes none.
+- **FTEBI-45.3** `brush_delete` removes a brush. The last brush of the list takes its place there.
+- **FTEBI-45.4** `brush_get` gives the faces of a brush, as many as there is room for, and what the brush is filled with.
+  Without an array it gives how many faces there are. For a patch, or no brush, it gives 0 and the contents 0.
+- **FTEBI-45.5** `brush_calcfacepoints` gives the corners of a face, counted from 1, that a brush would have. It copies as
+  many as there is room for and answers how many there are. A corner within 0.001 of whole numbers is moved onto them.
+- **FTEBI-45.6** `brush_getfacepoints` gives the corners of a face of a brush, and answers how many it has copied.
+  - Face 0 is the box of the brush: its two ends, or its middle when there is room for one place.
+  - A face of a patch is a square of its points.
+  - With room for 3 places FTE writes 4 of a patch's. Ours writes 3.
+- **FTEBI-45.7** `brush_findinvolume` gives the ids of the brushes that have some of their box inside every plane. The face
+  numbers that it gives are 0. `brush_selected` marks a brush for an editor, and gives whether it was marked. After it has
+  marked one, FTE goes on from a wrong place of the list. Ours stops there.
+- **FTEBI-45.8** `patch_create` adds a patch of rows of points, where each three by three points curve a surface.
+  `patch_evaluate` gives the mesh of such points without adding them, `patch_getmesh` that of a patch, and `patch_getcp`
+  the points themselves.
+  - The two numbers of pieces say how finely each curve is cut. When one is below 0, a curve is halved until it is within
+    `r_subdivisions` of a straight line.
+  - A patch whose numbers of pieces are both 0 has no mesh.
+  - FTE takes the width of a patch for its height when it reads the points. Ours reads as many as there are.
+  - A patch must be more than one point wide and high. FTE looks at the width alone.
+  - Ours makes no mesh of more than 1048576 corners.
+- **FTEBI-45.9** A move that the map's hulls do not stop at its start is clipped to the added brushes too, and what is
+  nearer stops it.
+  - `trace_brush_id` is the id of the brush. `trace_brush_faceid` is the number of the face, or -1 for a side of the
+    brush's box and for a patch.
+  - An entity whose `geomtype` is 3 moves as a pillar with round ends, for added brushes alone.
+  - A box is also stopped by the sides of a brush's box, unless the brush has a face on every side.
+  - A move is stopped by the box of each square of a patch, one 64th of a unit around it.
+  - A move that starts in an added brush is not stopped by it.
+  - The brushes do not turn with a model that is turned. They do in `pointcontents`.
+- **FTEBI-45.10** Every client is told of each change, with the message `svcfte_brushedit` (87). It has the model's number, a
+  command, and the brush or its id. A brush that is removed is told of even when there was none.
+- **FTEBI-45.11** A client that comes in is told of all brushes, in the order of their ids. The command 2 comes before them, at
+  which it forgets the ones that it has. More are sent each frame while its message is less than half full.
+
+FTE can also raise a ground of heights (`terrain_edit`) for maps that have one. Ours has no such maps, and `terrain_edit`
+gives 0, as it does in FTE's dedicated server.

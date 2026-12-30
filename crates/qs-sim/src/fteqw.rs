@@ -6,6 +6,7 @@
 //! the ones that are id's go to id's.
 
 mod animations;
+mod brushes;
 mod client_commands;
 mod client_slot;
 mod command;
@@ -201,6 +202,9 @@ impl Server {
             return done;
         }
         if let Some(done) = call.skeleton(function) {
+            return done;
+        }
+        if let Some(done) = call.brush(function) {
             return done;
         }
         if let Some(done) = call.precache(function) {

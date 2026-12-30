@@ -154,7 +154,7 @@ pub(super) struct Surfaces {
 }
 
 /// A model's place in the server's list, the whole part of an entity's `modelindex`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ModelIndex(usize);
 
 impl ModelIndex {

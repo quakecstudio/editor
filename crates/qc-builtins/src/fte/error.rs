@@ -46,6 +46,8 @@ pub enum FteError {
     NoFunction(String),
     /// `memalloc` or `memrealloc` got no memory (FTEBI-9.1).
     NoMemory { builtin: &'static str, size: i32 },
+    /// An array of brushes, or of their parts, of too many.
+    BrushCount(u32),
     /// `memcpy` of fewer than 0 bytes.
     CopySize(i32),
     /// `memcpy` from or to bytes that are not all in memory (FTEBI-9.2).
@@ -101,6 +103,9 @@ impl fmt::Display for FteError {
             Self::NoFunction(name) => write!(f, "Couldn't find function {name}"),
             Self::Program(message) => write!(f, "Program error: {message}"),
             Self::NoMemory { builtin, size } => writeln!(f, "{builtin}: failure (size {size})"),
+            Self::BrushCount(count) => {
+                writeln!(f, "brush: elementcount {count} is too large")
+            }
             Self::CopySize(size) => writeln!(f, "PF_memcpy: invalid size {}", Hex(*size)),
             Self::CopySpan {
                 end,

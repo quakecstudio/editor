@@ -21,6 +21,23 @@ string(__variant *ptr, int bytes, optional int offset) base64encode = #0;
 float(float number, float quantity) bitshift = #0;
 float(float min,float value,float max) bound = #0;
 void() breakpoint = #0;
+typedef struct
+{
+	string shadername;
+	vector planenormal;
+	float planedist;
+	vector sdir;
+	float sbias;
+	vector tdir;
+	float tbias;
+} brushface_t;
+int(int faceid, brushface_t *in_faces, int numfaces, vector *points, int maxpoints) brush_calcfacepoints = #0;
+int(float modelidx, brushface_t *in_faces, int numfaces, int contents, optional int brushid) brush_create = #0;
+void(float modelidx, int brushid) brush_delete = #0;
+int(float modelid, vector *planes, float *dists, int numplanes, int *out_brushes, int *out_faces, int maxresults) brush_findinvolume = #0;
+int(float modelidx, int brushid, brushface_t *out_faces, int maxfaces, int *out_contents) brush_get = #0;
+int(float modelid, int brushid, int faceid, vector *points, int maxpoints) brush_getfacepoints = #0;
+float(float modelid, int brushid, int faceid, float selectedstate) brush_selected = #0;
 void(float bufhandle_from, float bufhandle_to) buf_copy = #0;
 float() buf_create = #0;
 void(float strbuf, string pattern, string antipattern) buf_cvarlist = #0;
@@ -197,6 +214,27 @@ float(entity ent) num_for_edict = #0;
 void(string err,...) objerror = #0;
 float(entity e, string s, optional float offset) parseentitydata = #0;
 float(string effectname) particleeffectnum = #0;
+typedef struct
+{
+	string shadername;
+	int contents;
+	int cpwidth;
+	int cpheight;
+	int tesswidth;
+	int tessheight;
+	vector texinfo;
+} patchinfo_t;
+typedef struct
+{
+	vector xyz;
+	vector rgb;
+	float a;
+	float s, t;
+} patchvert_t;
+int(float modelidx, int oldpatchid, patchvert_t *in_controlverts, patchinfo_t in_info) patch_create = #0;
+int(patchvert_t *in_controlverts, patchvert_t *out_renderverts, int maxout, patchinfo_t *inout_info) patch_evaluate = #0;
+int(float modelidx, int patchid, patchvert_t *out_controlverts, int maxcp, patchinfo_t *out_info) patch_getcp = #0;
+int(float modelidx, int patchid, patchvert_t *out_verts, int maxverts, patchinfo_t *out_info) patch_getmesh = #0;
 void(entity e, vector force, vector relative_ofs) physics_addforce = #0;
 void(entity e, vector torque) physics_addtorque = #0;
 void(entity e, float physics_enabled) physics_enable = #0;
@@ -317,6 +355,7 @@ void(string) strunzone = #0;
 string(string) strzone = #0;
 string(string s, float start, float length) substring = #0;
 float(float a) tan = #0;
+__variant(float action, optional vector pos, optional float radius, optional float quant, ...) terrain_edit = #0;
 float(string) tokenize = #0;
 float(string str) tokenize_console = #0;
 float(string s, string separator1, ...) tokenizebyseparator = #0;

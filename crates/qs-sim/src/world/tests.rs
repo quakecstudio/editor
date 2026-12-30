@@ -3070,6 +3070,7 @@ fn restart_asks_for_this_level_again() {
 mod clients;
 mod debug;
 pub(crate) mod engine;
+mod fte_brushes;
 mod fte_commands;
 mod fte_effects;
 mod fte_hexen2;
