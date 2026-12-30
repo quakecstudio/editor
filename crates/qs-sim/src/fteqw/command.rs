@@ -49,7 +49,7 @@ const WATER_JUMP: f32 = 225.0;
 /// `FL_JUMPRELEASED`.
 const FL_JUMP_RELEASED: i32 = 1 << 12;
 /// `PMF_JUMP_HELD`: the bit of `pmove_flags` of a player who still holds the jump button.
-const PMF_JUMP_HELD: i32 = 1;
+pub(super) const PMF_JUMP_HELD: i32 = 1;
 /// How far a player looks up and down, where `minpitch` and `maxpitch` are not set.
 const MIN_PITCH: f32 = -70.0;
 const MAX_PITCH: f32 = 80.0;
@@ -117,6 +117,17 @@ pub(crate) struct Commanded {
     pub(super) jump_held: bool,
     /// `isindependant`: whether its commands move its player as they come.
     independent: bool,
+}
+
+/// How fast the player of a move may go, and how hard it is pulled down.
+pub(super) struct Pace {
+    pub(super) top_speed: f32,
+    pub(super) pull: f32,
+}
+
+/// `pmove.cmd.msec`: how long a move lasts, which is never long.
+fn lasting(msec: u32) -> f32 {
+    f32::from(u16::try_from(msec).unwrap_or(u16::MAX))
 }
 
 /// An angle that a program gives its bot, as a command has it.
@@ -590,41 +601,47 @@ impl ServerCall<'_, '_, '_> {
         }
     }
 
-    /// `movevars`, for a player of a top speed and a pull down.
-    fn move_vars(&self, top_speed: f32, pull: f32) -> MoveVars {
+    /// `movevars`, for a player of a pace, where `rule` has the settings.
+    pub(super) fn move_vars(
+        &self,
+        Pace { top_speed, pull }: Pace,
+        rule: impl Fn(&str) -> Option<f32>,
+    ) -> MoveVars {
+        let number = |name| rule(name).unwrap_or(0.0);
+        let is_set = |name| number(name) != 0.0;
         MoveVars {
             level: self.level_moves(),
             coordinates: self.server.fteqw.coordinates,
             top_speed,
             pull,
-            bunny_speed_cap: self.setting_named("pm_bunnyspeedcap", 0.0),
-            kt_jump: self.setting_named("pm_ktjump", 0.0),
-            sink_speed: self.setting_named("pm_watersinkspeed", SINK_SPEED),
-            fly_friction: self.setting_named("pm_flyfriction", FLY_FRICTION),
-            edge_friction: self.setting_named("pm_edgefriction", EDGE_FRICTION),
-            edge_look: if self.is_unset("pm_edgefriction") {
+            bunny_speed_cap: number("pm_bunnyspeedcap"),
+            kt_jump: number("pm_ktjump"),
+            sink_speed: rule("pm_watersinkspeed").unwrap_or(SINK_SPEED),
+            fly_friction: rule("pm_flyfriction").unwrap_or(FLY_FRICTION),
+            edge_friction: rule("pm_edgefriction").unwrap_or(EDGE_FRICTION),
+            edge_look: if rule("pm_edgefriction").is_none() {
                 EdgeLook::Box
             } else {
                 EdgeLook::Line
             },
-            wall_jump: match float_to_int(self.setting_named("pm_walljump", 0.0)) {
+            wall_jump: match float_to_int(number("pm_walljump")) {
                 0 => WallJump::Slides,
                 PINBALL => WallJump::Bounces,
                 _ => WallJump::Jumps,
             },
-            slide_fix: self.is_set("pm_slidefix"),
-            air_step: self.is_set("pm_airstep"),
-            keeps_ground: self.is_set("pm_pground"),
-            step_down: self.is_set("pm_stepdown"),
-            slidy_slopes: self.is_set("pm_slidyslopes"),
-            bunny_friction: self.is_set("pm_bunnyfriction"),
-            auto_bunny: self.is_set("pm_autobunny"),
+            slide_fix: is_set("pm_slidefix"),
+            air_step: is_set("pm_airstep"),
+            keeps_ground: is_set("pm_pground"),
+            step_down: is_set("pm_stepdown"),
+            slidy_slopes: is_set("pm_slidyslopes"),
+            bunny_friction: is_set("pm_bunnyfriction"),
+            auto_bunny: is_set("pm_autobunny"),
         }
     }
 
-    /// Whether a setting is any number but 0.
-    fn is_set(&self, name: &str) -> bool {
-        self.setting_named(name, 0.0) != 0.0
+    /// The rule `name` for how players move, as the server's settings have it.
+    fn own_rule(&self, name: &str) -> Option<f32> {
+        (!self.is_unset(name)).then(|| self.setting_named(name, 0.0))
     }
 
     /// Whether players are moved as NetQuake's and the client is not told so.
@@ -652,6 +669,10 @@ impl ServerCall<'_, '_, '_> {
         } else {
             own
         };
+        let pace = Pace {
+            top_speed: self.top_speed(n),
+            pull,
+        };
         let teleport = f64::from(self.float(n, "teleport_time"));
         let mut state = PlayerMove {
             kind: self.kind_of(Some(id), n),
@@ -670,8 +691,8 @@ impl ServerCall<'_, '_, '_> {
             },
             ..PlayerMove::new(
                 command.cmd,
-                command.msec,
-                self.move_vars(self.top_speed(n), pull),
+                lasting(command.msec),
+                self.move_vars(pace, |name| self.own_rule(name)),
             )
         };
         let ladder = float_to_int(self.extra(n, "pmove_flags")) & !super::player::PMF_LADDER;
@@ -812,7 +833,10 @@ impl ServerCall<'_, '_, '_> {
         let gravity = self.setting(Setting::Gravity);
         let speed = own(self.extra(n, "maxspeed"), self.setting(Setting::MaxSpeed));
         let speed = self.hasted(n, speed);
-        let pull = gravity * own(self.extra(n, "gravity"), 1.0);
+        let pace = Pace {
+            top_speed: speed,
+            pull: gravity * own(self.extra(n, "gravity"), 1.0),
+        };
         let flags = float_to_int(self.extra(n, "pmove_flags"));
         let teleport = f64::from(self.float(n, "teleport_time"));
         let mut state = PlayerMove {
@@ -830,7 +854,7 @@ impl ServerCall<'_, '_, '_> {
             } else {
                 teleport - time
             }),
-            ..PlayerMove::new(cmd, 0, self.move_vars(speed, pull))
+            ..PlayerMove::new(cmd, 0.0, self.move_vars(pace, |name| self.own_rule(name)))
         };
         let bodies = self.bodies_near(n, state.origin)?;
         if let Some(id) = id {
@@ -839,8 +863,9 @@ impl ServerCall<'_, '_, '_> {
         }
         let mut touched = BTreeSet::new();
         while left != 0 {
-            state.msec = left.min(LONGEST);
-            left = left.saturating_sub(state.msec);
+            let step = left.min(LONGEST);
+            state.msec = lasting(step);
+            left = left.saturating_sub(step);
             self.play_move(&bodies, &mut state)?;
             if let Some(id) = id {
                 self.commanded(id).jump_held = state.jump_held;

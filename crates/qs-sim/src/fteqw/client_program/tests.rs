@@ -11,7 +11,7 @@
 use std::rc::Rc;
 
 use qc_builtins::engine_state::Cvars;
-use qc_builtins::fte::system::Host;
+use qc_builtins::fte::system::{Host, MemorySystem};
 use qc_edict::{EdictNumber, FittedProgram};
 use qc_progs::{Progs, ReadOptions};
 use qs_bsp::Bsp;
@@ -19,12 +19,12 @@ use qs_units::Vec3;
 
 use super::{
     Access, ClientFrame, ClientProgram, ClientStart, ClothesColor, Connection, Event, Footing,
-    Going, HudFunction, Input, Length, Lent, Move, Packet, Pause, Player, ProgramError, Scores,
-    Screen, Seat, SentMoves, ServerSound, Turn,
+    Going, Hosting, HudFunction, Input, Length, Lent, Move, Pace, Packet, Pause, Player,
+    ProgramError, Scores, Screen, Seat, SentMoves, SentShape, SentSolid, ServerSound, Turn,
 };
-use crate::fixtures::bsp;
+use crate::fixtures::{MapSpec, bsp, plane};
 use crate::reading::Reader;
-use crate::world::tests::{compile_texts, ledge};
+use crate::world::tests::{bsp_file, compile_texts, ledge, sprite_file};
 
 /// What every program of these tests starts with. A client's program may have its globals and
 /// fields in any order.
@@ -63,6 +63,14 @@ struct Spec<'a> {
     crc: Option<i32>,
     entities: &'a str,
     settings: &'a [(&'a str, &'a str)],
+    /// The server's models and sounds, when it has more than the map.
+    models: &'a [&'a str],
+    sounds: &'a [&'a str],
+    files: Vec<(&'static str, Vec<u8>)>,
+}
+
+fn named(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
 }
 
 impl Default for Spec<'_> {
@@ -91,6 +99,9 @@ impl Default for Spec<'_> {
             crc: None,
             entities: "",
             settings: &[],
+            models: &[],
+            sounds: &[],
+            files: Vec::new(),
         }
     }
 }
@@ -126,6 +137,10 @@ impl Spec<'_> {
             ..bsp(&ledge())
         };
         let mut frame = self.frame;
+        let written = self.files.iter();
+        let written: Vec<_> = written.map(|(name, bytes)| (*name, &**bytes)).collect();
+        let system = MemorySystem::new(b"id1", &written);
+        let files = self.files;
         let mut settings = Cvars::default();
         for (name, value) in self.settings {
             settings.create(name, value);
@@ -134,8 +149,13 @@ impl Spec<'_> {
             map: "test",
             level_name: b"The Ledge",
             bsp: &bsp,
-            models: Rc::new(|_| None),
-            system: Host::default(),
+            model_names: &named(self.models),
+            sound_names: &named(self.sounds),
+            models: Rc::new(move |name| {
+                let file = files.iter().find(|(known, _)| *known == name);
+                file.map(|(_, bytes)| bytes.clone())
+            }),
+            system: Host::new(Rc::new(system)),
             access: self.access,
             renderer: b"a test",
         };
@@ -1117,4 +1137,371 @@ fn a_program_may_leave_a_temporary_entity() {
     assert!(matches!(failed, Err(ProgramError::NoEvents(7))));
     let (failed, _) = client.read(&[0, 0], Packet::Entities(Length::Unknown));
     assert!(matches!(failed, Err(ProgramError::NoEntities)));
+}
+
+/// Builtins that move things and name models.
+const WORLD: &str = "
+float solid_not;
+float trace_fraction, trace_startsolid, trace_allsolid;
+vector trace_endpos;
+entity trace_ent;
+float trace_networkentity;
+.float modelflags, movetype, flags, gravity, pmove_flags;
+.vector velocity;
+void(entity e, vector v) setorigin = #2;
+void(entity e, string m) setmodel = #3;
+void(entity e, vector mins, vector maxs) setsize = #4;
+void(vector a, vector b, float flags, entity e) traceline = #16;
+void(string s) precache_sound = #19;
+void(string s) precache_model = #20;
+float() droptofloor = #34;
+float(string s) precache_file = #68;
+void(vector a, vector mins, vector maxs, vector b, float flags, entity e) tracebox = #90;
+float(string s, optional float query) getmodelindex = #200;
+float(string s, optional float query) getsoundindex = #0;
+string(string m, int frame, float time) spriteframe = #0;
+void(entity e, float index) setmodelindex = #333;
+string(float index) modelnameforindex = #334;
+void(entity e) runstandardplayerphysics = #347;
+void(entity e, string name, optional string text) setcustomskin = #376;
+float(string name, optional string text) loadcustomskin = #377;
+void(entity e, float skin) applycustomskin = #378;
+void(float skin) releasecustomskin = #379;
+";
+
+/// A program with the builtins of [`WORLD`] that does `body` as the map is loaded.
+fn in_world(body: &str) -> String {
+    format!("{WORLD}void() CSQC_WorldLoaded = {{ {body} }};")
+}
+
+// spec CSM-12.1: the server's models have its numbers, and the program's own are below 0
+// spec CSM-12.2: a name is added once, and not at all when the program only asks
+// spec CSM-12.7: the entity has the model's name, box and flags; a number without a model changes
+// nothing else
+#[test]
+fn a_program_names_models_of_its_own() {
+    let source = in_world(
+        "
+    local entity e = spawn();
+    print(sprintf(\"%g %g\\n\", getmodelindex(\"progs/s.spr\", 1), getmodelindex(\"progs/server.mdl\")));
+    precache_model(\"progs/none.mdl\");
+    setmodel(e, \"progs/s.spr\");
+    print(sprintf(\"%g %s %v %v\\n\", e.modelindex, e.model, e.mins, e.size));
+    setmodel(e, \"progs/none.mdl\");
+    print(sprintf(\"%g %s %v %g\\n\", e.modelindex, e.model, e.mins, e.modelflags));
+    setmodelindex(e, 99);
+    print(sprintf(\"%g %s\\n\", e.modelindex, e.model));
+    setmodel(e, \"\");
+    print(sprintf(\"%g %s\\n\", e.modelindex, e.model));
+    print(sprintf(\"'%s' '%s' '%s'\\n\", modelnameforindex(2), modelnameforindex(-2), modelnameforindex(9)));
+    precache_model(\"*1\");
+    print(modelnameforindex(getmodelindex(\"*1\")), \"\\n\");",
+    );
+    let mut client = Spec {
+        source: &source,
+        models: &["", "maps/test.bsp", "progs/server.mdl"],
+        files: vec![("progs/s.spr", sprite_file(20, 40))],
+        ..Spec::default()
+    }
+    .start();
+    assert_eq!(
+        client.printed(),
+        "0 2\n^&C0Unable to load progs/none.mdl\n-2 progs/s.spr -10 -10 -20 20 20 40\n\
+         -1 progs/none.mdl -16 -16 -16 0\n99 progs/none.mdl\n0 progs/none.mdl\n\
+         'progs/server.mdl' 'progs/s.spr' ''\n*1:maps/test.bsp\n"
+    );
+}
+
+// spec CSM-12.2: a list with no room ends the program's run
+#[test]
+fn a_program_can_name_only_so_many_models() {
+    let source = in_world(
+        "for (float i = 0; i < 2047; i++) precache_model(sprintf(\"*%gx\", i));
+    print(ftos(getmodelindex(\"*2046x\")), \"\\n\");
+    precache_model(\"*more\");
+    print(\"not here\");",
+    );
+    let started = Spec {
+        source: &source,
+        settings: &[("pr_maxloop", "0")],
+        ..Spec::default()
+    }
+    .try_start();
+    assert!(matches!(started.err(), Some(ProgramError::Run(_))));
+}
+
+/// A door of the server's, 100 units over the floor.
+fn door() -> SentSolid {
+    SentSolid {
+        entity: EdictNumber::new(5),
+        shape: SentShape::Box(qs_units::Bounds::new(
+            Vec3::new(-20.0, -20.0, 0.0),
+            Vec3::new(20.0, 20.0, 10.0),
+        )),
+        origin: Vec3::new(0.0, 0.0, 100.0),
+        angles: [0.0; 3],
+        skin: 0.0,
+    }
+}
+
+// spec CSM-12.3: a trace says what it met in the program's globals
+// spec CSM-12.4: a trace meets the brush models that the server has sent, and not its boxes
+#[test]
+fn a_trace_meets_what_the_server_has_sent() {
+    let source = in_world(
+        "
+    traceline('0 0 200', '0 0 -200', 0, world);
+    print(sprintf(\"%g %v %g %g\\n\", trace_fraction, trace_endpos, trace_networkentity, trace_startsolid));
+    traceline('0 0 -20', '0 0 20', 0, world);
+    print(sprintf(\"%g %g\\n\", trace_startsolid, trace_fraction));",
+    );
+    let box_ = MapSpec {
+        planes: vec![
+            plane([0.0, 0.0, 1.0], 10.0, 2),
+            plane([0.0, 0.0, 1.0], 34.0, 2),
+        ],
+        ..MapSpec::default()
+    };
+    let start = |shape| {
+        let mut spec = Spec {
+            source: &source,
+            models: &["", "maps/test.bsp", "maps/b_door.bsp"],
+            files: vec![("maps/b_door.bsp", bsp_file(&box_, [-20.0; 3], [20.0; 3]))],
+            ..Spec::default()
+        };
+        spec.frame.solids = Rc::new([SentSolid { shape, ..door() }]);
+        spec.start().printed()
+    };
+    let model = start(SentShape::Model(2));
+    let (first, second) = model.split_once('\n').unwrap();
+    assert!(first.ends_with(" 5 0"), "{model}");
+    let height: f32 = first.split(' ').nth(3).unwrap().parse().unwrap();
+    assert!((height - 110.0).abs() < 0.1, "{model}");
+    assert!(second.starts_with("1 "), "{model}");
+    // What is a box to a player is nothing to a trace.
+    let boxed = start(door().shape);
+    assert!(boxed.lines().next().unwrap().ends_with(" 0 0"), "{boxed}");
+}
+
+// spec CSM-12.5: an entity is dropped onto a floor that is up to 512 units below it
+#[test]
+fn droptofloor_looks_twice_as_far() {
+    let source = in_world(
+        "
+    self = spawn();
+    setsize(self, '-16 -16 -24', '16 16 32');
+    setorigin(self, '0 0 500');
+    print(sprintf(\"%g %.0f %g\\n\", droptofloor(), self.origin_z, self.flags));
+    setorigin(self, '0 0 600');
+    print(sprintf(\"%g %.0f\\n\", droptofloor(), self.origin_z));",
+    );
+    let mut client = Spec {
+        source: &source,
+        ..Spec::default()
+    }
+    .start();
+    assert_eq!(client.printed(), "1 24 512\n0 600\n");
+}
+
+// spec CSM-12.6: an entity is moved as a player by the program's own `input_` globals, at the
+// speed that the server lets the player go, and cannot pass what the server has sent
+#[test]
+fn an_entity_can_be_moved_as_the_player_is() {
+    let source = &format!(
+        "{WORLD}
+float input_timelength, input_buttons;
+vector input_angles, input_movevalues;
+void() CSQC_WorldLoaded = {{
+    self = spawn();
+    self.solid = 3;
+    self.entnum = 1;
+    setsize(self, '-16 -16 -24', '16 16 32');
+    setorigin(self, '-200 0 24.1');
+    input_timelength = 0.05;
+    input_angles = '0 0 0';
+    input_movevalues = '800 0 0';
+    for (float i = 0; i < 40; i++) runstandardplayerphysics(self);
+    print(sprintf(\"%g %g %g\\n\", self.origin_x, self.velocity_x, self.flags & 512));
+}};"
+    );
+    let run = |top_speed: f32, wall: bool| -> Vec<f32> {
+        let mut spec = Spec {
+            source,
+            ..Spec::default()
+        };
+        let seat = &mut spec.frame.seats[0];
+        seat.pace = Pace {
+            top_speed,
+            ..Pace::default()
+        };
+        if wall {
+            let (mins, maxs) = (Vec3::splat(-20.0), Vec3::new(20.0, 20.0, 100.0));
+            spec.frame.solids = Rc::new([SentSolid {
+                shape: SentShape::Box(qs_units::Bounds::new(mins, maxs)),
+                origin: Vec3::ZERO,
+                ..door()
+            }]);
+        }
+        let printed = spec.start().printed();
+        let words = printed.split_whitespace();
+        words.map(|word| word.parse().unwrap()).collect()
+    };
+    let slow = run(100.0, false);
+    assert!((slow[1] - 100.0).abs() < 1.0, "{slow:?}");
+    assert!(slow[2] > 0.0, "{slow:?}");
+    assert!(run(200.0, false)[0] > slow[0] + 50.0);
+    // The box's side at -20, less half of the player's width.
+    let stopped = run(200.0, true);
+    assert!((stopped[0] + 36.0).abs() < 1.0, "{stopped:?}");
+}
+
+// spec CSM-12.8: the world of the program is another map once `setmodel` has made it so, and the
+// client is told to draw that map
+#[test]
+fn a_program_can_go_to_another_map() {
+    let source = in_world(
+        "
+    local entity e = spawn();
+    setmodel(world, \"maps/other.bsp\");
+    print(sprintf(\"%s %g %v\\n\", world.model, world.modelindex, world.size));
+    traceline('300 0 200', '300 0 -200', 0, world);
+    print(sprintf(\"%.0f\\n\", trace_endpos_z));
+}
+void(string s) GameCommand = {
+    setmodel(world, \"maps/test.bsp\");
+    print(world.model);",
+    );
+    let other = MapSpec {
+        planes: vec![
+            plane([0.0, 0.0, 1.0], 50.0, 2),
+            plane([0.0, 0.0, 1.0], 74.0, 2),
+        ],
+        ..MapSpec::default()
+    };
+    let mut client = Spec {
+        source: &source,
+        files: vec![("maps/other.bsp", bsp_file(&other, [-100.0; 3], [100.0; 3]))],
+        ..Spec::default()
+    }
+    .start();
+    assert_eq!(client.printed(), "maps/other.bsp -1 202 202 202\n50\n");
+    let asked = client.program.take_asked();
+    assert_eq!(asked.world.as_deref(), Some("maps/other.bsp"));
+    assert_eq!(client.program.take_asked().world, None);
+    assert_eq!(
+        client.command(),
+        "setmodel on readonly entity 0\nmaps/other.bsp"
+    );
+}
+
+// spec CSM-12.9: a sound that the server has not named has no number, and is loaded
+// spec CSM-12.10: a file is there when the game has it, and always where the server runs too
+#[test]
+fn a_program_asks_for_sounds_and_files() {
+    let source = in_world(
+        "
+    precache_sound(\"\");
+    precache_sound(\"misc/a.wav\");
+    print(sprintf(\"%g %g \", getsoundindex(\"items/b.wav\"), getsoundindex(\"misc/c.wav\", 1)));
+    print(sprintf(\"%g \", getsoundindex(\"misc/d.wav\")));
+    print(sprintf(\"%g %g \", precache_file(\"here.txt\"), precache_file(\"gone.txt\")));
+    print(sprintf(\"%g %g\", precache_file(\"*1\"), precache_file(\"package/x\")));",
+    );
+    let start = |hosting| {
+        let mut spec = Spec {
+            source: &source,
+            sounds: &["", "items/b.wav"],
+            files: vec![("here.txt", vec![1])],
+            ..Spec::default()
+        };
+        spec.frame.hosting = hosting;
+        spec.start()
+    };
+    let mut client = start(Hosting::Elsewhere);
+    assert_eq!(client.printed(), "1 0 0 1 0 1 1");
+    let asked = client.program.take_asked().sounds;
+    assert_eq!(asked, [b"misc/a.wav", b"misc/d.wav"]);
+    for hosting in [Hosting::Alone, Hosting::Shared] {
+        assert_eq!(start(hosting).printed(), "1 0 0 1 1 1 1");
+    }
+}
+
+/// A sprite of a frame that is one picture, a timed one and one of a picture for each side, of two
+/// pictures each.
+fn sprite_of_groups() -> Vec<u8> {
+    let mut out = sprite_file(8, 8);
+    // `numframes`, which the frames start 12 bytes after.
+    out[24..28].copy_from_slice(&3_i32.to_le_bytes());
+    let picture: Vec<u8> = [0, 0, 1, 1]
+        .into_iter()
+        .flat_map(i32::to_le_bytes)
+        .collect();
+    for kind in [1_i32, 2] {
+        out.extend(kind.to_le_bytes());
+        out.extend(2_i32.to_le_bytes());
+        out.extend(0.25_f32.to_le_bytes());
+        out.extend(0.5_f32.to_le_bytes());
+        for _ in 0..2 {
+            out.extend(&picture);
+            out.push(0);
+        }
+    }
+    out
+}
+
+// spec CSM-12.11: the picture of a frame at a time
+#[test]
+fn a_sprites_frame_has_a_picture() {
+    let source = in_world(
+        "
+    string s = \"progs/g.spr\";
+    print(spriteframe(s, 0i, 0), \" \", spriteframe(s, 1i, 0.2), \" \");
+    print(spriteframe(s, 1i, 0.3), \" \", spriteframe(s, 1i, 0.8), \" \", spriteframe(s, 2i, 2.5), \"\\n\");
+    print(\"'\", spriteframe(s, 3i, 0), spriteframe(s, -1i, 0), spriteframe(\"maps/test.bsp\", 0i, 0), \"'\");",
+    );
+    let mut client = Spec {
+        source: &source,
+        files: vec![("progs/g.spr", sprite_of_groups())],
+        ..Spec::default()
+    }
+    .start();
+    assert_eq!(
+        client.printed(),
+        "progs/g.spr_0.tga progs/g.spr_1_0.tga progs/g.spr_1_1.tga progs/g.spr_1_0.tga \
+         progs/g.spr_2_1.tga\n''"
+    );
+}
+
+// spec CSM-13.3: a skin is made from a text or a file, and the first free number is its own
+// spec CSM-13.4: a skin that nothing uses goes, and its number is free again
+#[test]
+fn skins_go_when_nothing_uses_them() {
+    let source = in_world(
+        "
+    local entity e = spawn();
+    local entity f = spawn();
+    print(sprintf(\"%g \", loadcustomskin(\"\", \"head,one\")));
+    print(sprintf(\"%g \", loadcustomskin(\"a.skin\")));
+    print(sprintf(\"%g \", loadcustomskin(\"a.skin\")));
+    print(sprintf(\"%g \", loadcustomskin(\"none.skin\")));
+    releasecustomskin(2);
+    print(sprintf(\"%g \", loadcustomskin(\"\", \"a,b\")));
+    releasecustomskin(1);
+    setcustomskin(e, \"\", \"head,own\");
+    applycustomskin(f, 2);
+    print(sprintf(\"%g \", loadcustomskin(\"\", \"a,b\")));
+    remove(e);
+    print(sprintf(\"%g\", loadcustomskin(\"\", \"head,again\")));",
+    );
+    let mut client = Spec {
+        source: &source,
+        files: vec![("a.skin", b"head,from_file".to_vec())],
+        ..Spec::default()
+    }
+    .start();
+    assert_eq!(client.printed(), "1 2 2 0 3 4 1");
+    let skins = &client.program.server.fteqw.client.as_ref().unwrap().skins;
+    assert_eq!(skins.of(EdictNumber::new(1)), None);
+    let shown = skins.of(EdictNumber::new(2)).unwrap();
+    assert_eq!(shown.parts[0].shader, b"from_file");
 }

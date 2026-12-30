@@ -3,7 +3,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/world.c, World_LinkEdict, World_TouchAllLinks, World_ClipMoveToEntity, World_PortalCSG, World_ClipToLinks, World_ClipToEverything, World_ContentsOfLinks, World_PointContentsWorldOnly, World_PointContentsAllBSPs, World_TestEntityPosition, World_MoveBounds, World_Move
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/world.c, World_LinkEdict, World_TouchAllLinks, World_ClipMoveToEntity, World_PortalCSG, World_ClipToLinks, World_ClipToEverything, World_ContentsOfLinks, World_PointContentsWorldOnly, World_PointContentsAllBSPs, World_TestEntityPosition, World_MoveBounds, World_Move, World_ClipToNetwork
 
 //! FTEQW's world: entities linked into it, and boxes moved through it (FTEBI-21).
 //!
@@ -15,11 +15,12 @@ use std::rc::Rc;
 use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::RunError;
-use qc_vm::convert::float_to_int;
+use qc_vm::convert::{float_to_int, int_to_float};
 use qs_units::{Bounds, Vec3};
 
 use super::ModelIndex;
 use super::brushes::MoverShape;
+use super::client_program::SentShape;
 use super::contents::{Contents, LeafContents};
 use super::model_hits::ShownModel;
 use super::surfaces::Surfaces;
@@ -231,18 +232,16 @@ impl ServerCall<'_, '_, '_> {
         let solid = self.solidity(n);
         let mut size = self.size_of(n);
         if solid == Solidity::Bsp
-            && let Some(model) = self.server.collision.model(self.float(n, "modelindex"))
+            && let Some(index) = ModelIndex::of(self.float(n, "modelindex"))
+            && let Some(model) = self.server.collision.model_at(index)
         {
             size = model.bounds;
         }
         let origin = self.vector(n, "origin");
-        let turned = self.angles(n, "angles").iter().any(|angle| *angle != 0.0);
-        let mut space = if turned && matches!(solid, Solidity::Bsp | Solidity::BspTrigger) {
-            let corners = size.mins().get().into_iter().chain(size.maxs().get());
-            let reach = corners.fold(0.0_f32, |reach, part| reach.max(part.abs()));
-            Bounds::at(origin).grown(Vec3::splat(reach))
-        } else {
-            size.moved(origin)
+        let angles = self.angles(n, "angles");
+        let mut space = match solid {
+            Solidity::Bsp | Solidity::BspTrigger => Place { origin, angles }.space_of(size),
+            _ => size.moved(origin),
         };
         let item = self.flags(n) & FL_ITEM != 0;
         space = space.grown(if item { ITEM_REACH } else { Vec3::splat(1.0) });
@@ -328,15 +327,13 @@ impl ServerCall<'_, '_, '_> {
     /// The hulls and the model of an entity's brush model.
     pub(super) fn brushes(&self, modelindex: f32) -> Option<Obstacle<'_>> {
         let collision = &self.server.collision;
-        let model = collision.model(modelindex)?;
-        let index = whole(modelindex).map(ModelIndex::new);
+        let index = ModelIndex::of(modelindex)?;
+        let model = collision.model_at(index)?;
         Some(Obstacle::Model(Brushwork {
             set: collision.sets().get(model.set)?,
             model,
-            solids: index
-                .and_then(|index| self.server.surfaces.get(index))
-                .and_then(Surfaces::solids),
-            added: index.and_then(|index| self.server.fteqw.brushes.get(&index)),
+            solids: (self.server.surfaces.get(index)).and_then(Surfaces::solids),
+            added: self.server.fteqw.brushes.get(&index),
         }))
     }
 
@@ -345,9 +342,18 @@ impl ServerCall<'_, '_, '_> {
         MoverShape::of_entity(self.extra(n, "geomtype"))
     }
 
+    /// The number of the map's own model. Only a client's program may have another as its world.
+    pub(super) fn world_model(&self) -> f32 {
+        let client = self.server.fteqw.client.as_ref();
+        client.map_or(1.0, |side| side.world.model)
+    }
+
     /// The map's hulls.
     pub(super) fn map_hulls(&self) -> Option<&HullSet> {
-        self.server.collision.sets().first()
+        let collision = &self.server.collision;
+        let index = ModelIndex::of(self.world_model())?;
+        let model = collision.model_at(index)?;
+        collision.sets().get(model.set)
     }
 
     /// `World_ClipMoveToEntity`: the move clipped to entity `n` alone (FTEBI-21.8), and then to
@@ -546,26 +552,80 @@ impl ServerCall<'_, '_, '_> {
             flags,
             pass,
         };
-        if flags.has(MoveFlags::EVERYTHING) {
+        self.clip_to_entities(&mut clip)?;
+        self.clip_to_sent(&mut clip)?;
+        Ok(clip.impact)
+    }
+
+    /// The move clipped to the program's own entities.
+    fn clip_to_entities(&mut self, clip: &mut MoveClip) -> Result<(), RunError> {
+        if clip.flags.has(MoveFlags::EVERYTHING) {
             let count = self.vm.machine_view().edicts().num_edicts();
             for touch in 1..count {
-                if !self.is_free(touch) && self.may_be_found(&clip, touch) {
-                    self.clip_against(&mut clip, touch)?;
+                if !self.is_free(touch) && self.may_be_found(clip, touch) {
+                    self.clip_against(clip, touch)?;
                 }
             }
-            return Ok(clip.impact);
+            return Ok(());
         }
         for touch in self.near(clip.swept) {
-            if self.may_be_hit(&clip, touch) {
-                self.clip_against(&mut clip, touch)?;
+            if self.may_be_hit(clip, touch) {
+                self.clip_against(clip, touch)?;
             }
         }
         for touch in self.portals() {
-            if self.may_be_hit(&clip, touch) {
-                self.clip_against(&mut clip, touch)?;
+            if self.may_be_hit(clip, touch) {
+                self.clip_against(clip, touch)?;
             }
         }
-        Ok(clip.impact)
+        Ok(())
+    }
+
+    /// `World_ClipToNetwork`: the move of a client's program clipped to the brush models among the
+    /// server's entities (CSM-12.4).
+    fn clip_to_sent(&mut self, clip: &mut MoveClip) -> Result<(), RunError> {
+        let Some(side) = &self.server.fteqw.client else {
+            return Ok(());
+        };
+        if clip.flags.has(MoveFlags::CHAIN) || side.frame.solids.is_empty() {
+            return Ok(());
+        }
+        let solids = Rc::clone(&side.frame.solids);
+        let skipped = match clip.pass {
+            Some(pass) if pass.dimension_hit & 1 == 0 => return Ok(()),
+            Some(pass) => float_to_int(self.extra(pass.entity, "entnum")),
+            None => 0,
+        };
+        for sent in solids.iter().filter(|sent| sent.number() != skipped) {
+            let SentShape::Model(model) = sent.shape else {
+                continue;
+            };
+            let filled = match LeafContents::from(float_to_int(sent.skin)) {
+                LeafContents::Stripped | LeafContents::Unknown => None,
+                leaf => Some(Contents::forced(leaf)),
+            };
+            if filled.is_some_and(|filled| !clip.movement.stops.meets(filled)) {
+                continue;
+            }
+            let shown = self.model_numbered(model, sent.angles)?;
+            let shown = shown.map(|shown| Obstacle::Shown(Rc::new(shown)));
+            let Some(obstacle) = self.brushes(int_to_float(model)).or(shown) else {
+                continue;
+            };
+            let place = Place {
+                origin: sent.origin,
+                angles: sent.angles,
+            };
+            let bounds = obstacle.bounds().unwrap_or(Bounds::at(Vec3::ZERO));
+            if !clip.swept.touches(place.space_of(bounds)) {
+                continue;
+            }
+            let mut impact =
+                (obstacle.clip(place, &clip.movement)).map_err(|error| self.error(error))?;
+            impact.contents = filled.unwrap_or(impact.contents);
+            clip.impact.join_sent(impact, sent.entity);
+        }
+        Ok(())
     }
 
     /// Whether the kind of the move and what entity `touch` is let it stop the move, among those
@@ -702,7 +762,7 @@ impl ServerCall<'_, '_, '_> {
             origin: Vec3::ZERO,
             angles: Vec3::ZERO.get(),
         };
-        self.model_contents(1.0, nowhere, point)
+        self.model_contents(self.world_model(), nowhere, point)
     }
 
     pub(super) fn model_contents(

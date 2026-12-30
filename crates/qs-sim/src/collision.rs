@@ -24,6 +24,8 @@ use qs_units::{Bounds, Vec3};
 
 use grid::Grid;
 
+use crate::fteqw::ModelIndex;
+
 pub use area::{
     AREA_DEPTH, Area, FL_ITEM, FL_MONSTER, LeafRoom, LeafTree, MAX_ENT_LEAFS, MoveKind,
     box_on_plane_side, link_edict, sv_move, test_entity_position,
@@ -291,12 +293,18 @@ impl Collision {
 
     /// Makes model index `index` model 0 of `bsp`, such as an item's `maps/b_bh25.bsp`.
     pub fn add_brush(&mut self, index: usize, bsp: &Bsp<'_>) {
+        self.add_part(ModelIndex::new(index), bsp, 0);
+    }
+
+    /// Makes the model at `place` model `part` of `bsp`.
+    pub(crate) fn add_part(&mut self, place: ModelIndex, bsp: &Bsp<'_>, part: usize) {
+        let index = place.index();
         let set = self.sets.len();
         self.sets.push(HullSet::new(bsp));
         if self.models.len() <= index {
             self.models.resize(index.saturating_add(1), None);
         }
-        if let (Some(slot), Some(model)) = (self.models.get_mut(index), bsp.models.first()) {
+        if let (Some(slot), Some(model)) = (self.models.get_mut(index), bsp.models.get(part)) {
             *slot = Some(brush(set, model));
         }
     }
@@ -304,8 +312,12 @@ impl Collision {
     /// The brush model of model index `modelindex`, id's `sv.models[(int)modelindex]`.
     #[must_use]
     pub fn model(&self, modelindex: f32) -> Option<&BrushModel> {
-        let index = whole(modelindex)?;
-        self.models.get(index)?.as_ref()
+        self.model_at(ModelIndex::new(whole(modelindex)?))
+    }
+
+    /// The brush model at `place` of the list.
+    pub(crate) fn model_at(&self, place: ModelIndex) -> Option<&BrushModel> {
+        self.models.get(place.index())?.as_ref()
     }
 
     /// Whether a player with its feet at `feet` is in the solid of `model`, an entity's whose
@@ -369,6 +381,15 @@ impl Collision {
         let map = self.model(1.0).map(|map| map.bounds);
         self.grid = Some(Grid::new(map.unwrap_or(Bounds::at(Vec3::ZERO))));
         self
+    }
+
+    /// `World_ClearWorld` for another world: the leaves of `bsp`, and a grid over the box `space`
+    /// with nothing in it.
+    pub(crate) fn enter_world(&mut self, bsp: &Bsp<'_>, space: Bounds) {
+        self.leafs = LeafTree::new(bsp);
+        self.leafs.room = LeafRoom::Everywhere;
+        self.entity_leafs.clear();
+        self.grid = Some(Grid::new(space));
     }
 
     /// Finds the leaves of entity `n`, whose box in the world is `space` (WORLD-6.3).

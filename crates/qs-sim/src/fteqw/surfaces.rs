@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use qc_vm::convert::float_to_int;
 use qc_vm::convert::int_to_float;
 use qs_bsp::{BSP_TEX_SPECIAL, Bsp, BspVersion, SURF_PLANEBACK, Submodel, Texinfo, Texture};
 use qs_units::{Bounds, Vec3};
@@ -157,6 +158,9 @@ pub(super) struct Surfaces {
     solids: Option<Rc<Solids>>,
 }
 
+/// `MAX_PRECACHE_MODELS`: how many models the server's list holds.
+pub(super) const MOST_MODELS: usize = 16384;
+
 /// A model's place in the server's list, the whole part of an entity's `modelindex`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ModelIndex(usize);
@@ -168,6 +172,20 @@ impl ModelIndex {
     /// Place `index` of the list.
     pub(crate) const fn new(index: usize) -> Self {
         Self(index)
+    }
+
+    /// The place of the model of `number`, an entity's `modelindex`. A number below 0 is one of a
+    /// client's own models, which are kept after the server's (CSM-12.1).
+    pub(crate) fn of(number: f32) -> Option<Self> {
+        let number = float_to_int(number);
+        let own = |number: i32| {
+            let number = usize::try_from(number.checked_neg()?).ok()?;
+            number.checked_add(MOST_MODELS)
+        };
+        usize::try_from(number)
+            .ok()
+            .or_else(|| own(number))
+            .map(Self)
     }
 
     /// Its place in the list.
@@ -214,10 +232,10 @@ impl Models {
         }
     }
 
-    /// Makes model index `index` the model of the file `bsp`.
-    pub(crate) fn add(&mut self, index: ModelIndex, bsp: &Bsp<'_>) {
-        if let Some(model) = bsp.models.first() {
-            let solids = Self::listed(bsp).remove(&0);
+    /// Makes model index `index` model `part` of the file `bsp`.
+    pub(crate) fn add(&mut self, index: ModelIndex, bsp: &Bsp<'_>, part: usize) {
+        if let Some(model) = bsp.models.get(part) {
+            let solids = Self::listed(bsp).remove(&part);
             self.put(index, &Rc::new(Shape::new(bsp)), (model, solids));
         }
     }

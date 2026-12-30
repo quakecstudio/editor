@@ -89,6 +89,9 @@ impl FteHost for Server {
         self.collision.unlink(entity.index());
         self.messages.set_alpha(entity.index(), EntAlpha::DEFAULT);
         self.fteqw.fields.forget(entity.index());
+        if let Some(client) = &mut self.fteqw.client {
+            client.skins.take_off(entity);
+        }
     }
 
     fn reads_messages(&self, entity: EdictNumber) -> bool {

@@ -5,6 +5,7 @@
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pmovetst.c, PM_TransformedModelPointContents, PM_PointContents, PM_ExtraBoxContents, PM_TransformedHullCheck, PM_TestPlayerPosition, PM_PlayerTrace
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_user.c, AddEntityToPmove, AddLinksToPmove, AddPortalsToPmove, AddAllLinksToPmove
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_ents.c, CL_SetSolidEntities
 
 //! What a player that a command moves can meet: the map and the entities near it (FTEBI-21.47
 //! and 21.48).
@@ -13,11 +14,12 @@ use std::rc::Rc;
 
 use qc_edict::EdictNumber;
 use qc_vm::RunError;
-use qc_vm::convert::float_to_int;
+use qc_vm::convert::{float_to_int, int_to_float};
 use qs_units::{Bounds, Vec3};
 
 use crate::POINT;
 use crate::fteqw::brushes::MoverShape;
+use crate::fteqw::client_program::SentShape;
 use crate::fteqw::contents::{Contents, LeafContents};
 use crate::fteqw::model_hits::ShownModel;
 use crate::fteqw::trace::{Hole, Impact, Movement, Obstacle, Place};
@@ -116,20 +118,7 @@ impl ServerCall<'_, '_, '_> {
         n: usize,
         origin: Vec3,
     ) -> Result<Bodies, RunError> {
-        let map = Body {
-            entity: EdictNumber::new(0),
-            is_told: true,
-            solid: Solidity::Bsp,
-            place: Place {
-                origin: Vec3::ZERO,
-                angles: Vec3::ZERO.get(),
-            },
-            model: Some(BodyModel::Brush(1.0)),
-            bounds: Bounds::at(Vec3::ZERO),
-            density: Density::Solid,
-            filled: Contents::EMPTY,
-            mover: self.shape_of(n),
-        };
+        let map = self.map_body(n);
         let space = Bounds::at(origin).grown(Vec3::splat(REACH));
         let mut near = self.near(space);
         near.retain(|&check| self.space(check).touches(space));
@@ -144,6 +133,87 @@ impl ServerCall<'_, '_, '_> {
             }
         }
         Ok(Bodies(bodies))
+    }
+
+    /// `CL_SetSolidEntities`: what entity `n` of a client's program can meet, of which `sent_as`
+    /// is the server's number: the map, and the server's solid entities.
+    pub(in crate::fteqw) fn bodies_sent(
+        &mut self,
+        n: usize,
+        sent_as: i32,
+    ) -> Result<Bodies, RunError> {
+        let mut bodies = vec![self.map_body(n)];
+        let solids = Rc::clone(&self.side().frame.solids);
+        let others = solids.iter().filter(|sent| sent.number() != sent_as);
+        for sent in others.take(MOST_BODIES.saturating_sub(1)) {
+            let (model, bounds) = match sent.shape {
+                SentShape::Box(bounds) => (None, bounds),
+                SentShape::Model(number) => {
+                    let place = int_to_float(number);
+                    let model = if self.brushes(place).is_some() {
+                        BodyModel::Brush(place)
+                    } else if let Some(shown) = self.model_numbered(number, sent.angles)? {
+                        BodyModel::Shown(Rc::new(shown))
+                    } else {
+                        continue;
+                    };
+                    (Some(model), Bounds::at(Vec3::ZERO))
+                }
+            };
+            let filled = match LeafContents::from(float_to_int(sent.skin)) {
+                leaf @ (LeafContents::Ladder
+                | LeafContents::Sky
+                | LeafContents::Lava
+                | LeafContents::Slime
+                | LeafContents::Water) => Contents::forced(leaf),
+                _ => Contents::EMPTY,
+            };
+            bodies.push(Body {
+                entity: sent.entity,
+                is_told: false,
+                solid: if model.is_some() {
+                    Solidity::Bsp
+                } else {
+                    Solidity::Box
+                },
+                place: Place {
+                    origin: sent.origin,
+                    angles: if model.is_some() {
+                        sent.angles
+                    } else {
+                        Vec3::ZERO.get()
+                    },
+                },
+                model,
+                bounds,
+                density: if filled == Contents::EMPTY {
+                    Density::Solid
+                } else {
+                    Density::Passable
+                },
+                filled,
+                mover: self.shape_of(n),
+            });
+        }
+        Ok(Bodies(bodies))
+    }
+
+    /// The map as player `n` meets it.
+    fn map_body(&self, n: usize) -> Body {
+        Body {
+            entity: EdictNumber::new(0),
+            is_told: true,
+            solid: Solidity::Bsp,
+            place: Place {
+                origin: Vec3::ZERO,
+                angles: Vec3::ZERO.get(),
+            },
+            model: Some(BodyModel::Brush(self.world_model())),
+            bounds: Bounds::at(Vec3::ZERO),
+            density: Density::Solid,
+            filled: Contents::EMPTY,
+            mover: self.shape_of(n),
+        }
     }
 
     /// `AddEntityToPmove`: entity `check` as player `n` meets it, when it does.
@@ -230,12 +300,7 @@ impl Bodies {
             None => None,
         };
         let obstacle = model.unwrap_or(Obstacle::Box(body.bounds));
-        let bounds = match &obstacle {
-            Obstacle::Model(brushwork) => Some(brushwork.bounds()),
-            Obstacle::Shown(model) => model.bounds(),
-            Obstacle::Box(_) => None,
-        };
-        if let Some(bounds) = bounds
+        if let Some(bounds) = obstacle.bounds()
             && body.place.angles.iter().all(|angle| *angle == 0.0)
         {
             let at = |v: Vec3| size.moved(v - body.place.origin);

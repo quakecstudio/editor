@@ -15,6 +15,8 @@ use qc_vm::RunError;
 
 use super::frame::{ClientFrame, MAX_SEATS, Pause, Seat};
 use super::incoming::Incoming;
+use super::models::World;
+use super::skins::Skins;
 use crate::server::ServerCall;
 
 /// How much of the game a client's program may see, `csqc_nogameaccess`.
@@ -120,6 +122,11 @@ pub(in crate::fteqw) struct ClientSide {
     pub(super) incoming: Incoming,
     /// What the program asks of the client that runs it.
     pub(in crate::fteqw) asked: Asked,
+    /// The map that the program is in.
+    pub(in crate::fteqw) world: World,
+    /// `cl.model_csqcname`: the models that only the program has, the first of them number -1.
+    pub(super) models: Vec<String>,
+    pub(in crate::fteqw) skins: Skins,
     /// `csqcent`: the program's entity for each of the server's that it was told of.
     pub(super) entities: BTreeMap<EdictNumber, EdictNumber>,
     /// The keys that are down, each on its device.
@@ -147,6 +154,10 @@ pub struct Asked {
     pub to_server: Vec<u8>,
     /// Texts for the middle of a player's screen, the older first.
     pub centre: Vec<(usize, Vec<u8>)>,
+    /// Sounds to load, before they are played.
+    pub sounds: Vec<Vec<u8>>,
+    /// The file of another map, which the view is of from now on.
+    pub world: Option<String>,
 }
 
 impl Default for Asked {
@@ -156,6 +167,8 @@ impl Default for Asked {
             sensitivity: 1.0,
             to_server: Vec::new(),
             centre: Vec::new(),
+            sounds: Vec::new(),
+            world: None,
         }
     }
 }

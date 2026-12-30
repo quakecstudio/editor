@@ -15,9 +15,12 @@ mod answers;
 mod events;
 mod frame;
 mod incoming;
+mod models;
 mod moves;
+mod moving;
 mod players;
 mod side;
+mod skins;
 
 #[cfg(test)]
 mod tests;
@@ -25,7 +28,7 @@ mod tests;
 use core::fmt;
 
 use qc_builtins::EngineState;
-use qc_builtins::engine_state::{Cvars, EngineProfile, EngineStrings};
+use qc_builtins::engine_state::{Cvars, EngineProfile, EngineStrings, Precache};
 use qc_builtins::fte::ProgramKind;
 use qc_builtins::fte::extensions::Logic;
 use qc_builtins::fte::system::Host;
@@ -34,17 +37,19 @@ use qc_edict::EdictCapacity;
 use qc_progs::{OpcodeSet, Progs};
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
-use qc_vm::{Machine, MachineError, RunError};
+use qc_vm::{Machine, MachineError, RunError, ServerState};
 use qs_bsp::Bsp;
 use qs_units::Vec3;
 
 pub use events::{Event, Going, Input, Length, Packet, ServerSound, Turn};
 pub use frame::{
-    ClientFrame, ClothesColor, Connection, Cover, DEVICES, Device, Footing, MAX_SEATS, MAX_STATS,
-    Move, Part, Pause, Player, Screen, Seat, SentMoves, Stats,
+    ClientFrame, ClothesColor, Connection, Cover, DEVICES, Device, Footing, Hosting, MAX_SEATS,
+    MAX_STATS, Move, MoveRules, Pace, Part, Pause, Player, Screen, Seat, SentMoves, SentShape,
+    SentSolid, Stats,
 };
 pub(super) use side::ClientSide;
 pub use side::{Access, Asked, Scores};
+pub use skins::{SkinFile, SkinLayer, SkinPart};
 
 use crate::clients::Clients;
 use crate::messages::{ProgsCrc, ServerMessages};
@@ -131,6 +136,9 @@ pub struct ClientStart<'s, 'b> {
     pub map: &'s str,
     pub level_name: &'s [u8],
     pub bsp: &'s Bsp<'b>,
+    /// The server's lists of its models and sounds, which start with an empty name.
+    pub model_names: &'s [String],
+    pub sound_names: &'s [String],
     /// Reads the game's models and its other files.
     pub models: ModelFiles,
     pub system: Host,
@@ -217,7 +225,18 @@ impl ClientProgram {
             let host = &server.builtins.engine().fte.host;
             side.palette = host.system().read(b"gfx/palette.lmp").unwrap_or_default();
             side.map_text = start.bsp.entities().to_vec();
+            side.world.name = format!("maps/{}.bsp", start.map);
         }
+        for (kind, names) in [
+            (Precache::Model, start.model_names),
+            (Precache::Sound, start.sound_names),
+        ] {
+            for (number, name) in names.iter().enumerate() {
+                server.learn(kind, number, name, game);
+            }
+        }
+        // The program may change the world until the map is there.
+        server.run_state = ServerState::Loading;
         let mut program = Self { machine, server };
         program.lend(progs, lent, |call| {
             call.start_program(start.map, start.level_name, start.renderer)?;
@@ -290,6 +309,12 @@ impl ClientProgram {
         done
     }
 
+    /// The server gives its model or sound of number `number` a name.
+    pub fn learn(&mut self, kind: Precache, number: usize, name: &str) {
+        let game = self.machine.edicts().layout().game();
+        self.server.learn(kind, number, name, game);
+    }
+
     /// Tells the program of `event`: whether it has seen to it, so that the client need not.
     ///
     /// # Errors
@@ -340,9 +365,9 @@ impl ClientProgram {
             return Asked::default();
         };
         let kept = Asked {
-            to_server: Vec::new(),
-            centre: Vec::new(),
-            ..side.asked
+            pause: side.asked.pause,
+            sensitivity: side.asked.sensitivity,
+            ..Asked::default()
         };
         core::mem::replace(&mut side.asked, kept)
     }
@@ -459,7 +484,9 @@ impl ServerCall<'_, '_, '_> {
             // DarkPlaces starts its program when the map is there.
             Flavour::DarkPlaces => self.call_init()?,
         }
-        self.tell_program("CSQC_WorldLoaded", [])
+        self.tell_program("CSQC_WorldLoaded", [])?;
+        self.server.run_state = ServerState::Active;
+        Ok(())
     }
 
     /// `CSQC_DrawView`: the program's own physics, then the picture.

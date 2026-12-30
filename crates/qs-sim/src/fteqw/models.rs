@@ -201,13 +201,13 @@ impl ModelsGiven {
 }
 
 impl ServerCall<'_, '_, '_> {
-    fn set_size(&mut self, n: usize, size: Bounds) {
+    pub(super) fn set_size(&mut self, n: usize, size: Bounds) {
         self.set_vector(n, "mins", size.mins());
         self.set_vector(n, "maxs", size.maxs());
         self.set_vector(n, "size", size.size());
     }
 
-    fn set_model_text(&mut self, n: usize, name: &[u8]) {
+    pub(super) fn set_model_text(&mut self, n: usize, name: &[u8]) {
         let models = &mut self.server.fteqw.models;
         let value = match models.names.get(name) {
             Some(value) => *value,

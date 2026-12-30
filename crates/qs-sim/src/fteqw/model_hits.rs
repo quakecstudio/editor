@@ -429,15 +429,24 @@ impl ServerCall<'_, '_, '_> {
     /// The model of entity `n` as a player meets it (FTEBI-46.6).
     pub(super) fn model_for_player(&mut self, n: usize) -> Result<Option<ShownModel>, RunError> {
         let index = float_to_int(self.float(n, "modelindex"));
-        let Some(ModelFile::Animated(model, solids)) = self.model_file(index)? else {
+        self.model_numbered(index, self.angles(n, "angles"))
+    }
+
+    /// The model of number `number`, turned by `angles`, as a player meets it.
+    pub(super) fn model_numbered(
+        &mut self,
+        number: i32,
+        angles: [f32; 3],
+    ) -> Result<Option<ShownModel>, RunError> {
+        let Some(ModelFile::Animated(model, solids)) = self.model_file(number)? else {
             return Ok(None);
         };
         Ok(Some(ShownModel {
-            index,
+            index: number,
             model,
             solids,
             shown: None,
-            turn: ShownModel::turned(self.angles(n, "angles")),
+            turn: ShownModel::turned(angles),
         }))
     }
 

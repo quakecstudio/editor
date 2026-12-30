@@ -23,7 +23,7 @@ The sources are the engines' own declarations, read on 2026-11-16:
   (VeraVisions/nuclide@`03ea0bdc43471a05032cb1bc35803c146e225df0`).
 
 CSM-1 to CSM-5 describe what each engine calls. They are implemented by the module kinds of L-09
-(#193). CSM-6 to CSM-11 describe how FTE runs a client's program. They are ported from
+(#193). CSM-6 and later describe how FTE runs a client's program. They are ported from
 `fte-team/fteqw` at the commit in [`docs/porting.md`](../porting.md#upstreams), and implemented by
 `crates/qs-sim/src/fteqw/client_program.rs`.
 
@@ -302,3 +302,60 @@ A move is what the player asks for over a moment. The program has it in the glob
   `CSQC underread entity 5. Size 3, read 1, first byte is 12(c)` is printed, and reading goes on after the length.
 - **CSM-11.9** A program with `CSQC_Ent_Spawn` makes each new entity itself, and leaves it in `self`. It may also put another entity in
   `self` in `CSQC_Ent_Update`. Without that function the engine makes the entity and sets its `entnum`.
+
+## CSM-12 The things and models of a client's own world
+
+**Source:** `client/pr_csqc.c`, `CS_FindModel`, `csqc_setmodel`, `PF_cs_PrecacheModel_Internal`, `cs_settracevars`,
+`PF_cs_droptofloor`, `PF_cs_runplayerphysics`, `PF_cs_spriteframe`; `server/world.c`, `World_ClipToNetwork`; `gl/gl_model.c`,
+`Mod_FixName`; `client/cl_parse.c`, `CL_CheckOrEnqueDownloadFile`.
+
+A client's program has a world of its own. It has the server's map, and only the entities that the program makes.
+
+- **CSM-12.1** The models that the server names have its numbers. The program may name 2047 more, which are numbered from -1 down. Such
+  a name is looked for in the program's own list first. The name `*2` stands for part 2 of the map that the program is in.
+- **CSM-12.2** `precache_model`, `getmodelindex` and `setmodel` add a name that neither list has, and a full list ends the program's run
+  with `CSQC ran out of model slots`. With a second parameter that is not 0, `getmodelindex` adds nothing and gives 0.
+  `modelnameforindex` gives no text for a number that has no model.
+- **CSM-12.3** A trace sets the globals that a server's sets. `trace_fraction` is the fraction as it is, even when the trace starts in
+  something solid. `trace_networkentity` is the number of the server's entity that stopped it, and 0 when none did.
+- **CSM-12.4** A trace also meets the brush entities that the server has sent, such as doors. `trace_ent` is then the world.
+- **CSM-12.5** `droptofloor` looks 512 units down, where a server's looks 256. The entity then stands on what is there, and the builtin
+  gives 1. It gives 0 when there is nothing, or when the entity starts in something solid.
+- **CSM-12.6** `runstandardplayerphysics` moves an entity as the engine moves the player, by the globals that start with `input_`. It
+  takes steps of up to 50 milliseconds, by the rules that the server has told the client. The player's own entity has the
+  top speed and the pull of that player, and another one has the first player's top speed. The entity's `gravity` is used
+  instead when it is not 0.
+- **CSM-12.7** `setmodel` and `setmodelindex` give the entity the name and the box of the model. An entity whose model is not there gets
+  a box of 16 units to each side. `setmodel` also sets `modelflags`. A number that the server has not named changes
+  `modelindex` alone.
+- **CSM-12.8** `setmodel` of the world puts the program into another map. Every entity is then in that map, and the engine draws it.
+  Only a program that has not yet returned from `CSQC_WorldLoaded` may do so, because the world is read-only later.
+- **CSM-12.9** `getsoundindex` gives the server's number of a sound, and 0 for a sound that the server has not named, which is loaded.
+- **CSM-12.10** `precache_file` gives 1 when one of these holds, and 0 otherwise:
+  - The game runs on this computer.
+  - The game has the file.
+  - The name starts with `*` or `package/`.
+- **CSM-12.11** `spriteframe` gives the name of the picture that a sprite shows: `progs/s.spr_2.tga` for a frame that is one picture, and
+  `progs/s.spr_2_1.tga` for one of several. Those of a timed frame start again after the last. A frame that shows a picture for
+  each side takes the whole part of the time divided by the number of pictures. FTE reads the bits of the time as a whole
+  number (`G_INT(OFS_PARM2)`), so that its own answer is wrong for any time but 0. This port reads the time.
+
+## CSM-13 Skins that a client's program makes
+
+**Source:** `gl/gl_alias.c`, `Mod_ReadSkinFile`, `Mod_ParseComposeLine`, `Mod_RegisterSkinFile`, `Mod_WipeSkin`; `client/pr_csqc.c`,
+`PF_cs_setcustomskin`, `PF_cs_loadcustomskin`, `PF_cs_releasecustomskin`, `PF_cs_applycustomskin`.
+
+- **CSM-13.1** A skin is a text of lines:
+  - `surface,shader` or `replace "surface" "shader"`: what a part of the model is drawn with.
+  - `compose surface shader +layer +layer`: the same, with a picture that is put together from up to 64 others.
+  - `geomset 3 1` or `meshgroup 3 1`: which of its alternatives a part of the model shows. The part is below 32.
+  - `qwskin name`, `q1lower colour`, `q1upper colour` and `h2class class`: how a player's own skin is coloured. A colour is a row
+    of the palette, or `0x` with a red, a green and a blue.
+  - Any other line is skipped.
+- **CSM-13.2** A layer is `image@x,y:w,h$left,top,right,bottom?r,g,b,a`. Each part after the name may be left out. The picture then
+  starts at 0, has its own size, is whole and is not tinted. The name ends at `@`, `:` or `?`, but not at `$`.
+- **CSM-13.3** `setcustomskin` and `loadcustomskin` read the skin from their text, or from the file of the name when there is no text. A
+  file that has been read is not read again. The first skin is number 1, and a number that is free is used again.
+- **CSM-13.4** A skin goes when it has been released as often as it was made or found by its name. An entity releases the skin that
+  `setcustomskin` made for it without a name when the entity goes, or when it gets another. `applycustomskin` only shows a skin, and
+  does not keep it from going.

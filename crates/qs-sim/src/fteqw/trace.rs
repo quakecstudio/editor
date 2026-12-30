@@ -12,6 +12,7 @@
 use std::rc::Rc;
 
 use qc_builtins::fte::vectors::Axes;
+use qc_edict::EdictNumber;
 use qc_vm::convert::double_to_float;
 use qs_bsp::{BspFormat, BspVersion};
 use qs_units::{Bounds, Vec3};
@@ -55,6 +56,8 @@ pub(crate) struct Impact {
     pub(crate) contents: Contents,
     /// Which part of a thing stopped it.
     pub(super) struck: Struck,
+    /// `entnum`: the entity of the server's that stopped a move of a client's program.
+    pub(super) sent: Option<EdictNumber>,
 }
 
 /// The part of a thing that a move met.
@@ -79,6 +82,7 @@ impl Impact {
             trace: Trace::new(end),
             contents: Contents::EMPTY,
             struck: Struck::Unknown,
+            sent: None,
         }
     }
 
@@ -93,6 +97,7 @@ impl Impact {
             trace,
             contents: Contents::EMPTY,
             struck: Struck::Unknown,
+            sent: None,
         }
     }
 
@@ -100,6 +105,37 @@ impl Impact {
     #[expect(clippy::float_cmp, reason = "spec FTEBI-21.4: FTE tests fraction != 1")]
     pub(super) fn met_something(&self) -> bool {
         self.trace.fraction != 1.0 || self.trace.startsolid
+    }
+
+    /// The move also met `met`, an entity of the server's that has no edict here.
+    pub(super) fn join_sent(&mut self, met: Self, entity: EdictNumber) {
+        let before = self.trace;
+        let trace = Trace {
+            startsolid: before.startsolid || met.trace.startsolid,
+            allsolid: before.allsolid || met.trace.allsolid,
+            ent: Some(0),
+            ..met.trace
+        };
+        if trace.fraction < before.fraction {
+            *self = Self {
+                trace,
+                sent: Some(entity),
+                ..met
+            };
+        } else if met.trace.startsolid || met.trace.allsolid {
+            self.trace.startsolid = trace.startsolid;
+            self.trace.allsolid = trace.allsolid;
+            #[expect(
+                clippy::float_cmp,
+                reason = "spec CSM-12.4: FTE tests that they are equal"
+            )]
+            let is_level = trace.fraction == before.fraction;
+            if before.ent.is_none() || is_level {
+                self.contents = met.contents;
+                self.trace.ent = Some(0);
+                self.sent = Some(entity);
+            }
+        }
     }
 
     /// A branch of the hull ends in `contents`.
@@ -134,6 +170,16 @@ pub(super) struct Place {
 }
 
 impl Place {
+    /// The box in the world that has all of a model of this size here, however it is turned.
+    pub(super) fn space_of(self, size: Bounds) -> Bounds {
+        if self.angles.iter().all(|angle| *angle == 0.0) {
+            return size.moved(self.origin);
+        }
+        let corners = size.mins().get().into_iter().chain(size.maxs().get());
+        let reach = corners.fold(0.0_f32, |reach, part| reach.max(part.abs()));
+        Bounds::at(self.origin).grown(Vec3::splat(reach))
+    }
+
     /// Its axes; `None` when it is not turned.
     fn axes(self) -> Option<Axes> {
         let turned = self.angles.iter().any(|angle| *angle != 0.0);
@@ -289,6 +335,15 @@ pub(super) enum Obstacle<'a> {
 }
 
 impl Obstacle<'_> {
+    /// The box that has all of it, when it is not a box itself.
+    pub(super) fn bounds(&self) -> Option<Bounds> {
+        match self {
+            Self::Model(brushwork) => Some(brushwork.bounds()),
+            Self::Shown(model) => model.bounds(),
+            Self::Box(_) => None,
+        }
+    }
+
     /// `World_TransformedTrace`: the move clipped to this alone, which stands at `place`.
     pub(super) fn clip(&self, place: Place, movement: &Movement) -> Result<Impact, CollisionError> {
         let end = movement.end;

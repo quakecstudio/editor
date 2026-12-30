@@ -267,7 +267,7 @@ impl MapCall<'_, '_, '_> {
     }
 
     /// Gives the program its parameter back.
-    fn give_name(&mut self) -> Result<(), RunError> {
+    pub(super) fn give_name(&mut self) -> Result<(), RunError> {
         self.read(|call| {
             let mut call = call.call();
             let name = call.int(0)?;

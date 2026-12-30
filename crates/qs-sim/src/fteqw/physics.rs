@@ -72,7 +72,7 @@ const QUAKEWORLD_JUMP: f32 = 270.0;
 /// The furthest from the middle of the map that a coordinate of 16 bits goes.
 const WIDEST: f32 = 4096.0;
 /// `PM_DEFAULTSTEPHEIGHT`.
-const STEP_HEIGHT: f32 = 18.0;
+pub(super) const STEP_HEIGHT: f32 = 18.0;
 /// The shortest frame of a server whose players move as NetQuake's do.
 const SHORTEST_QUAKE_TIC: f64 = 0.013;
 /// `sv_limittics`: how many frames run at once, where it is not set.
@@ -113,7 +113,7 @@ pub(crate) struct FteServer {
     pub(super) time: f64,
     /// `sv.world.physicstime` of a QuakeWorld server: how far the frames have come.
     ran_to: Option<f64>,
-    level: Option<LevelMoves>,
+    pub(super) level: Option<LevelMoves>,
     pub(super) coordinates: Coordinates,
     /// The entities that have moved this frame, which `lastruntime` is for.
     moved: BTreeSet<usize>,
@@ -1231,13 +1231,32 @@ impl ServerCall<'_, '_, '_> {
         if gravity == 0.0 {
             gravity = 1.0;
         }
-        let fall = f64::from(self.setting(Setting::Gravity)) * TOSS_TIME;
-        gravity = double_to_float(f64::from(gravity) * fall);
-        let mut origin = self.vector(n, "origin");
-        let mut velocity = self.vector(n, "velocity");
+        let toss = Toss {
+            gravity,
+            most: self.setting(Setting::MaxVelocity),
+            origin: self.vector(n, "origin"),
+            velocity: self.vector(n, "velocity"),
+        };
         self.bound_velocity(n);
+        self.toss(n, ignored, toss)
+    }
+
+    /// A box thrown as entity `n` is, until it meets something but entity `ignored`.
+    pub(super) fn toss(
+        &mut self,
+        n: usize,
+        ignored: usize,
+        toss: Toss,
+    ) -> Result<Impact, RunError> {
+        let Toss {
+            gravity,
+            most,
+            mut origin,
+            mut velocity,
+        } = toss;
+        let fall = f64::from(self.setting(Setting::Gravity)) * TOSS_TIME;
+        let gravity = double_to_float(f64::from(gravity) * fall);
         let size = self.size_of(n);
-        let most = self.setting(Setting::MaxVelocity);
         let mut impact = Impact::unmoved(origin);
         for _ in 0..TOSS_STEPS {
             velocity = velocity.with_z(velocity.z() - gravity);
@@ -1253,6 +1272,15 @@ impl ServerCall<'_, '_, '_> {
         impact.trace.fraction = 0.0;
         Ok(impact)
     }
+}
+
+/// How a thing is thrown: its share of the gravity, its top speed, and how it starts.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Toss {
+    pub(super) gravity: f32,
+    pub(super) most: f32,
+    pub(super) origin: Vec3,
+    pub(super) velocity: Vec3,
 }
 
 /// `velocity` at a speed of `most` at most.

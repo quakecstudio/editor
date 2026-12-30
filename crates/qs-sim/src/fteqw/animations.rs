@@ -6,20 +6,20 @@
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/pr_skelobj.c, PF_frametoname, PF_frameforname, PF_frameforaction, PF_frameduration, PF_modelframecount, PF_processmodelevents, PF_getnextmodelevent, PF_getmodeleventidx, PF_skintoname, PF_skinforname
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, SVPR_GetCModel
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/gl/gl_model.c, Mod_ModelLoaded
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/gl/gl_model.c, Mod_ModelLoaded, Mod_LoadSpriteFrameShader
 
 //! What a program can ask of a model's animations (FTEBI-43).
 
 use core::ops::Range;
 use std::rc::Rc;
 
-use qc_builtins::engine_state::Precache;
 use qc_builtins::fte::Function;
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_mdl::Sprite;
 use qs_mdl::animated::{AnimatedModel, BoneMatrix, Build, FrameState, ModelEvent};
+use qs_mdl::spr::SpriteFrameEntry;
 
 use super::map::MapCall;
 use super::solids::Solids;
@@ -43,10 +43,63 @@ pub(super) enum ModelFile {
     Nothing,
     /// A map, or a part of one.
     Brush,
-    /// A sprite with this many frames.
-    Sprite(usize),
+    /// A sprite, by what each of its frames shows.
+    Sprite(Rc<[SpriteTiming]>),
     /// With what stops moves, when it is a model that nothing moves.
     Animated(Rc<AnimatedModel>, Option<Rc<Solids>>),
+}
+
+/// Which of its pictures a frame of a sprite shows.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum SpriteTiming {
+    Single,
+    /// One after the other, each until its time.
+    Timed(Vec<f32>),
+    /// `SPR_ANGLED`: by the side that it is seen from, of which it has this many.
+    Angled(usize),
+}
+
+impl SpriteTiming {
+    /// `SPR_ANGLED`.
+    const ANGLED: i32 = 2;
+
+    fn all(sprite: &Sprite<'_>) -> Rc<[Self]> {
+        let frames = sprite.frames.iter().map(|frame| match frame {
+            SpriteFrameEntry::Single(_) => Self::Single,
+            SpriteFrameEntry::Group(group) if group.frame_type == Self::ANGLED => {
+                Self::Angled(group.frames.len())
+            }
+            SpriteFrameEntry::Group(group) => {
+                let ends = group.intervals.iter().scan(0.0, |end: &mut f32, lasts| {
+                    *end += lasts;
+                    Some(*end)
+                });
+                Self::Timed(ends.collect())
+            }
+        });
+        frames.collect()
+    }
+
+    /// `Mod_LoadSpriteFrameShader`: the name of the picture that frame `frame` of the sprite
+    /// `sprite` shows at `time`.
+    pub(super) fn picture_name(&self, sprite: &str, frame: usize, time: f32) -> String {
+        let shown = match self {
+            Self::Single => return format!("{sprite}_{frame}.tga"),
+            Self::Timed(ends) => {
+                let round = ends.last().copied().unwrap_or(1.0);
+                let time = time - int_to_float(float_to_int(time / round)) * round;
+                let shown = ends.iter().position(|end| *end > time);
+                shown.unwrap_or_else(|| ends.len().saturating_sub(1))
+            }
+            Self::Angled(sides) => {
+                let count = i32::try_from(*sides).unwrap_or(1);
+                let turned = float_to_int(time / int_to_float(count));
+                let side = turned.checked_rem_euclid(count).unwrap_or(0);
+                usize::try_from(side).unwrap_or(0)
+            }
+        };
+        format!("{sprite}_{frame}_{shown}.tga")
+    }
 }
 
 impl ModelFile {
@@ -65,7 +118,7 @@ impl ModelFile {
         match self {
             Self::Nothing => 0,
             Self::Brush => MAP_FRAMES,
-            Self::Sprite(frames) => *frames,
+            Self::Sprite(frames) => frames.len(),
             Self::Animated(model, _) => model.animation_count(),
         }
     }
@@ -99,22 +152,21 @@ impl ModelFile {
 impl ServerCall<'_, '_, '_> {
     /// `SVPR_GetCModel`: the model of a number, which is read the first time that it is asked for.
     pub(super) fn model_file(&mut self, asked: i32) -> Result<Option<ModelFile>, RunError> {
-        let Ok(index) = usize::try_from(asked) else {
-            return Ok(None);
-        };
-        let names = self
-            .server
-            .builtins
-            .engine()
-            .precache_names(Precache::Model);
-        if index == 0 {
-            return Ok(Some(ModelFile::Nothing));
+        // A client's program has no model 0.
+        let is_client = self.server.fteqw.client.is_some();
+        if asked == 0 {
+            return Ok((!is_client).then_some(ModelFile::Nothing));
         }
-        let name = names.get(index).cloned();
+        if asked < 0 && !is_client {
+            return Ok(None);
+        }
+        let name = self.model_name(asked);
         let Some(name) = name.filter(|name| !name.is_empty()) else {
             return Ok(None);
         };
-        if self.server.surfaces.get(ModelIndex::new(index)).is_some() {
+        let index = ModelIndex::of(int_to_float(asked));
+        let surfaces = &self.server.surfaces;
+        if index.is_some_and(|index| surfaces.get(index).is_some()) {
             return Ok(Some(ModelFile::Brush));
         }
         if let Some(known) = self.server.fteqw.models.file(&name) {
@@ -126,7 +178,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// A file of the game: a map's own files are looked for first.
-    fn game_file(&self, name: &str) -> Option<Vec<u8>> {
+    pub(super) fn game_file(&self, name: &str) -> Option<Vec<u8>> {
         (self.server.files)(name).or_else(|| {
             let system = self.server.builtins.engine().fte.host.system();
             system.read(name.as_bytes())
@@ -138,7 +190,7 @@ impl ServerCall<'_, '_, '_> {
         const MISSING: &str = "^&C0Unable to load";
         let read = self.game_file(name).map(|bytes| {
             if let Ok(sprite) = Sprite::read(&bytes) {
-                return Ok((ModelFile::Sprite(sprite.frames.len()), Vec::new()));
+                return Ok((ModelFile::Sprite(SpriteTiming::all(&sprite)), Vec::new()));
             }
             let read = AnimatedModel::read(name, &bytes, &|name| self.game_file(name));
             read.map(|read| {

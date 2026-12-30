@@ -744,7 +744,7 @@ pub(crate) fn bsp_file(spec: &MapSpec, mins: [f32; 3], maxs: [f32; 3]) -> Vec<u8
 }
 
 /// A one-frame sprite `width` by `height`.
-fn sprite_file(width: i32, height: i32) -> Vec<u8> {
+pub(crate) fn sprite_file(width: i32, height: i32) -> Vec<u8> {
     let mut out = b"IDSP".to_vec();
     for v in [1, 2] {
         out.extend(i32::to_le_bytes(v));

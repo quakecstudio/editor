@@ -84,7 +84,7 @@ const INTO_GROUND: f64 = -0.1;
 /// How fast a fall is that the landing takes back.
 const HARD_FALL: f32 = -300.0;
 /// How long after a jump, in milliseconds, another may follow while the button is held.
-const JUMP_TIME: u32 = 50;
+const JUMP_TIME: i32 = 50;
 /// The slowest fall into water that a player does not jump out of again.
 const JUMPED_IN: f32 = -180.0;
 /// Where a player's waist is above its feet, for a jump out of the water; how much higher a second
@@ -190,7 +190,7 @@ pub(super) struct Touched {
 pub(super) struct PlayerMove {
     pub(super) cmd: UserCmd,
     /// How long the command lasts, in milliseconds.
-    pub(super) msec: u32,
+    pub(super) msec: f32,
     pub(super) kind: Kind,
     pub(super) size: Bounds,
     pub(super) origin: Vec3,
@@ -203,7 +203,7 @@ pub(super) struct PlayerMove {
     pub(super) on_ground: bool,
     pub(super) jump_held: bool,
     /// `jump_msec`: how long ago the last jump was, 0 when that no longer matters.
-    pub(super) jump_msec: u32,
+    pub(super) jump_msec: i32,
     /// `waterjumptime`.
     pub(super) water_jump: f32,
     pub(super) vars: MoveVars,
@@ -220,7 +220,7 @@ pub(super) struct PlayerMove {
 
 impl PlayerMove {
     /// A command of `msec` for a player at rest at the origin.
-    pub(super) const fn new(cmd: UserCmd, msec: u32, vars: MoveVars) -> Self {
+    pub(super) const fn new(cmd: UserCmd, msec: f32, vars: MoveVars) -> Self {
         Self {
             cmd,
             msec,
@@ -391,7 +391,7 @@ impl PlayerMove {
             }
         }
         self.jump_held = true;
-        self.jump_msec = self.msec;
+        self.jump_msec = float_to_int(self.msec);
     }
 
     /// Makes the velocity one that goes along each of `planes`, which it met going at `original`.
@@ -414,7 +414,7 @@ impl PlayerMove {
                 if self.velocity.z() < JUMP_SPEED {
                     self.velocity = self.velocity.with_z(JUMP_SPEED);
                 }
-                self.jump_msec = self.msec;
+                self.jump_msec = float_to_int(self.msec);
                 self.jump_held = true;
                 return Slid::Bounced;
             }
@@ -452,7 +452,7 @@ fn to_eighth(part: f32) -> f32 {
 
 /// The coordinates that the clients of a server are sent (FTEBI-21.61).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Coordinates {
+pub enum Coordinates {
     /// Whole eighths, on the grid that a player is put on.
     #[default]
     Eighths,
@@ -561,7 +561,7 @@ impl Moving<'_, '_, '_, '_> {
             state.water_jump = (state.water_jump - frametime).max(0.0);
         }
         if state.jump_msec != 0 {
-            let since = state.jump_msec.saturating_add(state.msec);
+            let since = float_to_int(int_to_float(state.jump_msec) + state.msec);
             state.jump_msec = if since > JUMP_TIME { 0 } else { since };
         }
         let jumps_late = state.vars.bunny_friction;

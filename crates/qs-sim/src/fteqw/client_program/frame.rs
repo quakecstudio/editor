@@ -9,9 +9,13 @@
 //! What the client shows a client program of the game (CSM-6): the time, the players, the
 //! numbers of the status bar and the moves that the player has made.
 
-use qc_vm::convert::{float_to_int, int_to_float};
-use qs_units::Vec3;
+use std::rc::Rc;
 
+use qc_edict::EdictNumber;
+use qc_vm::convert::{float_to_int, int_to_float};
+use qs_units::{Bounds, Vec3};
+
+use crate::fteqw::pmove::Coordinates;
 use crate::protocol::Protocol;
 
 /// `MAX_CL_STATS`: how many numbers of the status bar a player has.
@@ -176,12 +180,110 @@ pub struct Seat {
     /// How the server's last message said that it moves.
     pub sent_velocity: Vec3,
     pub footing: Footing,
+    /// How fast the server lets the player go, and how it falls.
+    pub pace: Pace,
     /// `vrdev`: where the parts of the player's body are.
     pub devices: [Device; DEVICES],
     /// Where the engine itself would have the view (`V_CalcRefdef`).
     pub eye: Vec3,
     pub eye_angles: [f32; 3],
     pub stats: Stats,
+}
+
+/// `maxspeed` and `entgravity`: how fast the server lets a player go, and its share of the gravity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pace {
+    pub top_speed: f32,
+    pub gravity: f32,
+}
+
+impl Pace {
+    /// `sv_maxspeed`, until the server says another.
+    const TOP_SPEED: f32 = 320.0;
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Self {
+            top_speed: Self::TOP_SPEED,
+            gravity: 1.0,
+        }
+    }
+}
+
+/// `movevars`: how players move, as the server says when a client joins. The defaults are for a
+/// server that does not say.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MoveRules {
+    pub gravity: f32,
+    pub stop_speed: f32,
+    pub spectator_speed: f32,
+    pub accelerate: f32,
+    pub water_accelerate: f32,
+    pub friction: f32,
+    pub water_friction: f32,
+    pub coordinates: Coordinates,
+}
+
+impl MoveRules {
+    const GRAVITY: f32 = 800.0;
+    const STOP_SPEED: f32 = 100.0;
+    const SPECTATOR_SPEED: f32 = 500.0;
+    const ACCELERATE: f32 = 10.0;
+    const FRICTION: f32 = 6.0;
+}
+
+impl Default for MoveRules {
+    fn default() -> Self {
+        Self {
+            gravity: Self::GRAVITY,
+            stop_speed: Self::STOP_SPEED,
+            spectator_speed: Self::SPECTATOR_SPEED,
+            accelerate: Self::ACCELERATE,
+            water_accelerate: Self::ACCELERATE,
+            friction: Self::FRICTION,
+            water_friction: 1.0,
+            coordinates: Coordinates::Eighths,
+        }
+    }
+}
+
+/// What a solid entity of the server's is to the things that a client moves, `solidsize`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SentShape {
+    /// A box about its origin.
+    Box(Bounds),
+    /// The model of this number, which is a brush model.
+    Model(i32),
+}
+
+/// An entity that the server has sent, and that is solid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SentSolid {
+    pub entity: EdictNumber,
+    pub shape: SentShape,
+    pub origin: Vec3,
+    pub angles: [f32; 3],
+    /// Below 0 it is what the entity is filled with.
+    pub skin: f32,
+}
+
+impl SentSolid {
+    /// Its number as a program has it in `entnum`.
+    pub(in crate::fteqw) fn number(&self) -> i32 {
+        i32::try_from(self.entity.index()).unwrap_or(0)
+    }
+}
+
+/// Where the server of a game runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hosting {
+    /// On another computer.
+    #[default]
+    Elsewhere,
+    /// In this program, with room for one player or for more.
+    Alone,
+    Shared,
 }
 
 /// A part of the player's body that the engine knows the place of.
@@ -288,6 +390,10 @@ pub struct ClientFrame {
     pub seats: Vec<Seat>,
     /// As many as the server has room for.
     pub players: Vec<Player>,
+    /// How players move, and what they can run into.
+    pub rules: MoveRules,
+    pub solids: Rc<[SentSolid]>,
+    pub hosting: Hosting,
     /// `cl.deathmatch`.
     pub deathmatch: i32,
     /// The address of the server, and the name that it was asked for by.

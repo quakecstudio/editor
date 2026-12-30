@@ -37,6 +37,15 @@ impl MapCall<'_, '_, '_> {
         if let Some(done) = self.moves(function) {
             return Some(done);
         }
+        if let Some(done) = self.client_moving(function) {
+            return Some(done);
+        }
+        if let Some(done) = self.client_models(function) {
+            return Some(done);
+        }
+        if let Some(done) = self.client_skins(function) {
+            return Some(done);
+        }
         self.message(function)
     }
 

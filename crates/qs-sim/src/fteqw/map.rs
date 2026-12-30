@@ -72,10 +72,7 @@ impl<'m, 'p> MapCall<'_, 'm, 'p> {
     fn surfaces(&mut self) -> Result<Option<Surfaces>, BuiltinError> {
         let entity = self.call().edict(0)?;
         let index = self.world().float(entity.index(), "modelindex");
-        Ok(
-            whole(index)
-                .and_then(|index| self.server.surfaces.get(ModelIndex::new(index)).cloned()),
-        )
+        Ok(ModelIndex::of(index).and_then(|index| self.server.surfaces.get(index).cloned()))
     }
 
     /// Parameter `n` as a number from 0; `None` for one below it.

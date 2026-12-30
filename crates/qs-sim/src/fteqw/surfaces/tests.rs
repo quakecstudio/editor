@@ -100,7 +100,7 @@ impl Floor<'_> {
             .collect();
         bsp.models.first_mut().unwrap().numfaces = 1;
         let mut models = Models::default();
-        models.add(ModelIndex::new(2), &bsp);
+        models.add(ModelIndex::new(2), &bsp, 0);
         models.get(ModelIndex::new(2)).unwrap().clone()
     }
 

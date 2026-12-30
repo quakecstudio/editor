@@ -273,30 +273,40 @@ impl Server {
     /// (H2-10.5); under the others an alias model has the bounds `qc-builtins` gives (WORLD-8.2).
     pub(crate) fn loaded(&mut self, model: ModelIndex, name: &str, game: Game) {
         if name.ends_with(".bsp") {
-            let Some(bytes) = (self.files)(name) else {
-                return;
-            };
-            // H2-10.1: in the map's format.
-            let format = self.collision.format();
-            let Ok(bsp) = Bsp::read_format(&bytes, BspLoader::default(), format, &[]) else {
-                return;
-            };
-            self.collision.add_brush(model.index(), &bsp);
-            match self.builtins.engine().profile {
-                EngineProfile::Id | EngineProfile::VkQuake => {}
-                EngineProfile::Fteqw => self.surfaces.add(model, &bsp),
-            }
-            if let Some(model) = bsp.models.first() {
-                self.push_bounds(
-                    name,
-                    ModelBounds {
-                        mins: model.mins,
-                        maxs: model.maxs,
-                    },
-                );
-            }
+            self.loaded_map(model, (name, 0), name);
         } else {
             self.load_bounds(name, game);
+        }
+    }
+
+    /// The same for part `part` of the map file `file`, which the list has as `name`.
+    pub(crate) fn loaded_map(
+        &mut self,
+        model: ModelIndex,
+        (file, part): (&str, usize),
+        name: &str,
+    ) {
+        let Some(bytes) = (self.files)(file) else {
+            return;
+        };
+        // H2-10.1: in the map's format.
+        let format = self.collision.format();
+        let Ok(bsp) = Bsp::read_format(&bytes, BspLoader::default(), format, &[]) else {
+            return;
+        };
+        self.collision.add_part(model, &bsp, part);
+        match self.builtins.engine().profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => self.surfaces.add(model, &bsp, part),
+        }
+        if let Some(model) = bsp.models.get(part) {
+            self.push_bounds(
+                name,
+                ModelBounds {
+                    mins: model.mins,
+                    maxs: model.maxs,
+                },
+            );
         }
     }
 

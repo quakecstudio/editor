@@ -401,6 +401,7 @@ impl AddedBrushes {
             trace,
             contents: Contents::EMPTY,
             struck: Struck::Added(added),
+            sent: None,
         })
     }
 }
