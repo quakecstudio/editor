@@ -18,7 +18,7 @@ use qc_builtins::engine_state::Rng;
 use qc_builtins::hexen2_strings::HostStrings;
 use qc_codegen::compile_module;
 use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS};
-use qc_progs::Progs;
+use qc_progs::{OpcodeSet, Progs};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::{Etype, Slot};
 use qs_bsp::{Bsp, BspLoader, ClipNode};
@@ -96,10 +96,22 @@ pub(crate) fn compile(source: &str) -> Vec<u8> {
     compile_with_lines(source).0
 }
 
+/// [`compile`]'s progs built for FTEQW, `#pragma target fte`, which holds FTE's opcodes.
+pub(crate) fn compile_for_fteqw(source: &str) -> Vec<u8> {
+    compile_files(source, OpcodeSet::Fteqw).0
+}
+
 /// [`compile`]'s progs and the source line of each statement, from the `.lno` (LNO-1); the
 /// source is the file `t.qc`, its first line line 1.
 pub(crate) fn compile_with_lines(source: &str) -> (Vec<u8>, Vec<i32>) {
-    let mut defs = String::new();
+    compile_files(source, OpcodeSet::Game)
+}
+
+fn compile_files(source: &str, opcodes: OpcodeSet) -> (Vec<u8>, Vec<i32>) {
+    let (dialect, mut defs) = match opcodes {
+        OpcodeSet::Game => (qc_sema::Dialect::default(), String::new()),
+        OpcodeSet::Fteqw => (qc_sema::Dialect::Fteqcc, "#pragma target fte\n".to_owned()),
+    };
     for var in SYSTEM_GLOBALS {
         writeln!(defs, "{} {};", type_name(var.etype), var.name).unwrap();
     }
@@ -132,6 +144,7 @@ pub(crate) fn compile_with_lines(source: &str) -> (Vec<u8>, Vec<i32>) {
         ),
     ];
     let mut db = Db::new();
+    db.set_dialect(dialect);
     let mut input = ModuleInput::default();
     for (i, (name, text)) in files.iter().enumerate() {
         db.set_file(

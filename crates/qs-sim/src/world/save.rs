@@ -9,6 +9,8 @@
 //! (PHYS-10.5): the header, the light styles, the globals the progs marks to save and every
 //! edict's fields that are not zero.
 
+use std::borrow::Cow;
+
 use crate::offsets::FieldOffset;
 use qc_builtins::hexen2_effects::EffectsFileError;
 use qc_edict::EdictNumber;
@@ -477,7 +479,7 @@ impl World {
     pub(crate) fn string_value(&self, progs: &Progs<'_>, value: Slot) -> Option<Vec<u8>> {
         let value = value.as_i32();
         if value >= 0 {
-            return progs.string(value).map(<[u8]>::to_vec);
+            return self.machine.string(progs, value).map(Cow::into_owned);
         }
         self.server
             .builtins

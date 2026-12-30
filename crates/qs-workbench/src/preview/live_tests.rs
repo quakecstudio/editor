@@ -1165,6 +1165,26 @@ fn a_quakeworld_program_plays_as_quakeworld() {
     assert_eq!(definition(&spec.unwrap()), Some("quake"));
 }
 
+// spec FTEVM-1.1: the host is asked for FTE's opcodes when the project's engine is FTEQW, and is
+// not told of opcodes for any other
+#[test]
+fn only_a_project_for_fteqw_plays_with_ftes_opcodes() {
+    let words = ["--opcodes".to_owned(), "fteqw".to_owned()];
+    for (target, asks) in [("fte", true), ("quake", false), ("dp", false)] {
+        let name = format!("opcodes-{target}");
+        let dir = game_project(&name, &system_defs(), "progs.dat", Some("quake"), "id1");
+        let manifest = dir.join("project/quakec.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        let project = format!("[project]\ntarget = \"{target}\"\n");
+        std::fs::write(&manifest, text.replace("[project]\n", &project)).unwrap();
+        let (played, spec) = play_project(&dir);
+        played.unwrap();
+        let extra = spec.unwrap().extra;
+        assert_eq!(extra.windows(2).any(|pair| pair == words), asks, "{target}");
+        assert_eq!(extra.contains(&words[0]), asks, "{target}");
+    }
+}
+
 // spec PRJ-3.15, PRJ-3.7: each module has its own game, as Team Fortress builds Quake and
 // QuakeWorld programs from one source (L-172); each module's Play runs its game from the folder
 // the project's mod names, whatever folder the module builds to (L-173); a HexenC project is

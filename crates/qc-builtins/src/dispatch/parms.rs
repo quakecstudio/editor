@@ -2,6 +2,8 @@
 
 //! Reading a builtin's arguments, and writing its result.
 
+use std::borrow::Cow;
+
 use qc_edict::EdictNumber;
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::Context;
@@ -98,9 +100,9 @@ impl EngineState {
         if value >= 0 {
             // A string-table offset (BUILTIN-2.8): read up to its NUL (PROGS-11.1).
             return context
-                .progs()
-                .string(value)
-                .map(<[u8]>::to_vec)
+                .machine_view()
+                .string(context.progs(), value)
+                .map(Cow::into_owned)
                 .ok_or_else(invalid_string);
         }
         // A negative value is an engine-made string (EDICT-13.3).
@@ -174,10 +176,12 @@ pub(super) fn checked_edict(
     context: &mut Context<'_, '_>,
     value: i32,
 ) -> Result<EdictNumber, BuiltinError> {
-    let edict_size = context.machine().edicts().layout().edict_size();
-    EntityRef::from_bits(value)
-        .number(edict_size)
-        .and_then(EdictNumber::from_i32)
+    context
+        .machine_view()
+        .edicts()
+        .layout()
+        .multiple_of_edict(EntityRef::from_bits(value))
+        .map(EdictNumber::new)
         .ok_or_else(invalid_entity)
 }
 

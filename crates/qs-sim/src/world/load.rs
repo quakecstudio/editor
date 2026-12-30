@@ -19,11 +19,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_builtins::EngineState;
-use qc_builtins::engine_state::{EngineProfile, LevelState, SetString};
+use qc_builtins::engine_state::{EngineProfile, EngineStrings, LevelState, SetString};
 use qc_builtins::hexen2_strings::HostStrings;
 use qc_builtins::info::InfoTable;
 use qc_builtins::localization::Localization;
-use qc_progs::{Game, Progs};
+use qc_edict::EdictCapacity;
+use qc_progs::{Game, OpcodeSet, Progs};
 use qc_types::Slot;
 use qc_vm::{Machine, ServerState};
 use qs_bsp::Bsp;
@@ -104,6 +105,9 @@ pub struct LoadOptions {
     /// The engine whose builtins and limits the progs runs under: id's by default, or
     /// vkQuake's, whose table reaches `spawnclient` (BUILTIN-18.1, BUILTIN-18.45).
     pub profile: EngineProfile,
+    /// Whose virtual machine runs the progs, which a reload keeps: the game's own by default, or
+    /// FTEQW's for a program built for it (FTEVM-1.1).
+    pub opcodes: OpcodeSet,
     /// The host's base directory, `com_basedir`, under which QuakeWorld's `gamedir` names its
     /// game directory (QW-15.3); empty by default.
     pub basedir: String,
@@ -189,8 +193,13 @@ impl World {
         files: ModelFiles,
         mut options: LoadOptions,
     ) -> Result<Self, WorldError> {
-        let machine = Machine::new(progs, options.maxplayers.get())
-            .map_err(|e| WorldError::Progs(e.to_string()))?;
+        let machine = Machine::with_opcodes(
+            progs,
+            options.maxplayers.get(),
+            EdictCapacity::ID,
+            options.opcodes,
+        )
+        .map_err(|e| WorldError::Progs(e.to_string()))?;
         let game = machine.edicts().layout().game();
         let model_checks = match game {
             Game::Quake | Game::Hexen2 => ModelChecks::default(),
@@ -245,6 +254,7 @@ impl World {
         let game = machine.edicts().layout().game();
         let submodels = bsp.models.len().saturating_sub(1);
         let mut engine = EngineState::new(map, submodels, 0);
+        engine.strings = EngineStrings::for_opcodes(options.opcodes);
         // MOVE-6.3, PHYS-12.3: the last level's random state and settings go on.
         engine.rng = host.rng;
         engine.cvars = host.cvars;

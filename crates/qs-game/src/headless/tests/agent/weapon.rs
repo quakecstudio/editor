@@ -74,7 +74,7 @@ fn act(host: &mut Host, input: &Value, frames: u32) -> [i64; 2] {
 fn picked_up(rest: Option<u32>) -> Host {
     let mut host = Host::of(HostSpec {
         setup: ARMED,
-        ..HostSpec::default()
+        ..HostSpec::QUAKE
     });
     host.call("advance", &json!({ "frames": 10 }));
     let [_, nails] = act(&mut host, &json!({ "buttons": ["attack"] }), 20);

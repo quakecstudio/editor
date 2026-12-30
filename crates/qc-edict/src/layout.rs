@@ -278,7 +278,7 @@ impl EdictLayout {
     /// non-negative one (EDICT-1.9); whether the array holds that edict is the store's
     /// ([`EdictStore::edict_number`](crate::EdictStore::edict_number)).
     #[must_use]
-    pub(crate) fn multiple_of_edict(&self, value: EntityRef) -> Option<usize> {
+    pub fn multiple_of_edict(&self, value: EntityRef) -> Option<usize> {
         let number = value.number(self.entity_step)?;
         usize::try_from(number).ok()
     }

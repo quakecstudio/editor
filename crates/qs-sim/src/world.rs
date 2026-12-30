@@ -21,7 +21,7 @@ use qc_builtins::info::InfoString;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
 use qc_progs::{Game, Progs};
-use qc_types::Slot;
+use qc_types::{EntityRef, Slot};
 use qc_vm::convert::double_to_float;
 use qc_vm::{Machine, RunError};
 use qs_bsp::Bsp;
@@ -687,10 +687,10 @@ impl World {
 
     /// The entity value of edict `edict`, id's `EDICT_TO_PROG` (EDICT-1.5).
     fn entity_value(&self, edict: usize) -> i32 {
-        let size = self.machine.edicts().layout().edict_size();
-        i32::try_from(edict)
-            .ok()
-            .and_then(|n| n.checked_mul(size))
-            .unwrap_or(0)
+        self.machine
+            .edicts()
+            .layout()
+            .entity_value(EdictNumber::new(edict))
+            .map_or(0, EntityRef::bits)
     }
 }

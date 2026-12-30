@@ -109,12 +109,14 @@ pub(super) const GAMES: [HostSpec; 3] = [
         pack: None,
         listen: None,
         setup: SETUP,
+        ..HostSpec::QUAKE
     },
     HostSpec {
         game: GameKind::QuakeWorld,
         pack: None,
         listen: None,
         setup: SETUP,
+        ..HostSpec::QUAKE
     },
     HostSpec {
         game: GameKind::Hexen2,
@@ -123,6 +125,7 @@ pub(super) const GAMES: [HostSpec; 3] = [
         // Hexen II's `PutClientInServer` (`client.hc`) gives the player `self.hasted = 1;`, its
         // speed, which the pitch drift's `(cl.v.hasted*cl_forwardspeed.value)-10` reads (H2-25.3).
         setup: rooms_setup!("self.hasted = 1;"),
+        ..HostSpec::QUAKE
     },
 ];
 

@@ -131,6 +131,40 @@ fn unit_tests_are_found_and_judged() {
     );
 }
 
+// spec FTEVM-1.1: a test runs with its project's engine's opcodes: a program with FTE's passes for
+// FTEQW, and stops at the first of them for id's engine
+#[test]
+fn unit_tests_run_with_the_projects_opcodes() {
+    const FTEQW: &str = "[project]\ndialect = \"fteqcc\"\ntarget = \"fte\"\n\n\
+        [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
+    const IDS: &str = "[project]\ndialect = \"fteqcc\"\ntarget = \"quake\"\n\n\
+        [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
+    let run_for = |name: &str, manifest: &'static str| {
+        let spec = ProjectSpec {
+            code: "\
+#pragma target fte\n\
+void(string e) error = #10;\n\
+string(float f) ftos = #26;\n\
+int many[3];\n\
+void() test_points = { int *at = &many[1]; at[1] = 40i + 2i; \
+if (many[2] != 42i) error(\"many\"); };\n\
+void() test_text = { string s = ftos(7); if (s != \"7\") error(s); };\n"
+                .to_owned(),
+            manifest: Some(manifest),
+            ..ProjectSpec::default()
+        };
+        let (_, mut workbench) = project(name, &spec);
+        workbench
+            .run_tests(&RunTestsParams::default(), &crate::Installs::default())
+            .unwrap()
+    };
+    let run = run_for("opcodes-fteqw", FTEQW);
+    assert!(run.passed, "{:?}", run.tests);
+    let run = run_for("opcodes-ids", IDS);
+    let message = run.tests[0].message.as_deref().unwrap();
+    assert!(message.contains("Bad opcode"), "{message}");
+}
+
 // spec QCT-1.3: a filter keeps the tests whose name contains it
 #[test]
 fn a_filter_keeps_some_tests() {

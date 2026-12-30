@@ -315,6 +315,10 @@ impl Builtins for MockBuiltins {
     fn rand(&mut self) -> Option<u32> {
         self.base.rand()
     }
+
+    fn engine_buffer(&mut self, value: i32) -> Option<&mut Vec<u8>> {
+        self.base.engine_buffer(value)
+    }
 }
 
 /// Whether edict `number` is on the ground, flying or swimming, the monsters that may move

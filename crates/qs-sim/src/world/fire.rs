@@ -16,8 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use qc_edict::system::SystemDefs;
 use qc_edict::{EdictEvent, EdictNumber, Tracking};
-use qc_progs::Progs;
-use qc_progs::opcode::Opcode;
+use qc_progs::{Op, Progs};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::Machine;
 use qc_vm::convert::double_to_float;
@@ -602,33 +601,25 @@ impl Tracer {
     /// A statement of the program ran: a call enters a function, and a read of the entity
     /// last looked up says what the program did with it (FIRE-2.4).
     fn stepped(&mut self, machine: &Machine, progs: &Progs<'_>, statement: i32, opcode: u16) {
-        let Some(opcode) = Opcode::from_number(u32::from(opcode)) else {
+        let Some(op) = Op::from_number(u32::from(opcode)) else {
             return;
         };
-        match opcode {
-            Opcode::Call0
-            | Opcode::Call1
-            | Opcode::Call2
-            | Opcode::Call3
-            | Opcode::Call4
-            | Opcode::Call5
-            | Opcode::Call6
-            | Opcode::Call7
-            | Opcode::Call8 => self.entering = true,
-            Opcode::LoadF
-            | Opcode::LoadV
-            | Opcode::LoadS
-            | Opcode::LoadEnt
-            | Opcode::LoadFld
-            | Opcode::LoadFnc
-            | Opcode::Address => {
+        match op {
+            _ if op.call().is_some() => self.entering = true,
+            Op::LoadF
+            | Op::LoadV
+            | Op::LoadS
+            | Op::LoadEnt
+            | Op::LoadFld
+            | Op::LoadFnc
+            | Op::LoadI
+            | Op::LoadP
+            | Op::LoadI64
+            | Op::Address => {
                 let Some(lookup) = &mut self.lookup else {
                     return;
                 };
-                let Some(read) = usize::try_from(statement)
-                    .ok()
-                    .and_then(|index| progs.statements().get(index))
-                else {
+                let Some(read) = machine.statement(progs, statement) else {
                     return;
                 };
                 if edict_at(machine, read.a) != Some(lookup.entity) {
@@ -640,7 +631,7 @@ impl Tracer {
                     .and_then(|slot| usize::try_from(slot.as_i32()).ok());
                 let (_, use_slot) = self.slots.callbacks[0];
                 let function = machine.global(read.c).map_or(0, Slot::as_i32);
-                if opcode == Opcode::LoadFnc && field == Some(use_slot) && function == 0 {
+                if op == Op::LoadFnc && field == Some(use_slot) && function == 0 {
                     lookup.no_use = true;
                 } else {
                     lookup.answered = true;

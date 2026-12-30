@@ -5,10 +5,11 @@
 
 use qc_builtins::engine_state::Rng;
 use qc_builtins::math::random;
+use qc_progs::OpcodeSet;
 use qc_vm::convert::float_to_int;
 
-use super::{P, Running, entity, ledge, player, run_on};
-use crate::UserCmd;
+use super::{P, Running, compile_for_fteqw, entity, ledge, player, run_on, running_from};
+use crate::{LoadOptions, UserCmd};
 
 /// The frame `Host_FilterTime` runs at most often, 1/72 of a second.
 const FRAME: f64 = 1.0 / 72.0;
@@ -20,6 +21,53 @@ fn printed(run: &mut Running, text: &[u8]) -> bool {
         .packets
         .iter()
         .any(|packet| packet.windows(text.len()).any(|w| w == text))
+}
+
+/// `source`'s ticker, built for FTEQW and run with its opcodes for a frame.
+fn on_ftes_opcodes(source: &str) -> Running {
+    let options = LoadOptions {
+        opcodes: OpcodeSet::Fteqw,
+        ..LoadOptions::default()
+    };
+    let entities = entity("ticker", "0 0 0", "");
+    let mut run = running_from(
+        &ledge(),
+        compile_for_fteqw(source),
+        &entities,
+        Vec::new(),
+        options,
+    );
+    run.frames(1, 0.1).unwrap();
+    run
+}
+
+// spec FTEVM-17.2: a warning is a line of the server's console, and the program carries on
+#[test]
+fn a_warning_is_on_the_console() {
+    let run = on_ftes_opcodes(
+        "int bits;\n\
+         void() ticker = { bits = -2147418113i; string *at = (string *)&bits; \
+         if (*at != \"x\") self.frags = 1; };\n",
+    );
+    assert_eq!(run.world.float(2, "frags"), 1.0);
+    let console = String::from_utf8_lossy(&run.world.server.console_out);
+    assert!(
+        console.contains("invalid temp string 8000ffff\n"),
+        "{console}"
+    );
+}
+
+// spec FTEVM-11.3, FTEVM-12.4: a pointer into a builtin's temporary string reads and writes its
+// text
+#[test]
+fn a_pointer_reaches_a_builtins_string() {
+    let run = on_ftes_opcodes(
+        "string(float value) ftos = #26;\n\
+         void() ticker = { string text = ftos(7); int *at = (int *)text; self.frags = *at; \
+         *at = 57i; if (text == \"9\") self.health = 1; };\n",
+    );
+    assert_eq!(run.world.float(2, "frags"), f32::from(b'7'));
+    assert_eq!(run.world.float(2, "health"), 1.0);
 }
 
 // spec MOVE-6.1: the random source starts at state 1

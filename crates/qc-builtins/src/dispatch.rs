@@ -239,6 +239,10 @@ impl Builtins for BaseBuiltins {
     fn rand(&mut self) -> Option<u32> {
         Some(self.engine.rng.next_rand())
     }
+
+    fn engine_buffer(&mut self, value: i32) -> Option<&mut Vec<u8>> {
+        self.engine.strings.buffer(value)
+    }
 }
 
 /// The name of the function the current `CALL` statement called, as vkQuake's `PF_Fixme` reads
@@ -247,9 +251,8 @@ impl Builtins for BaseBuiltins {
 fn called_name(context: &Context<'_, '_>) -> String {
     let machine = context.machine_view();
     let progs = context.progs();
-    let name = progs
-        .statements()
-        .get(usize::try_from(machine.current_statement()).unwrap_or(usize::MAX))
+    let name = machine
+        .statement(progs, machine.current_statement())
         .and_then(|statement| machine.global(statement.a).ok())
         .and_then(|function| usize::try_from(function.as_i32()).ok())
         .and_then(|index| progs.functions().get(index))

@@ -428,7 +428,7 @@ reads under `target/oracles/work`, so nothing it writes reaches the install.
 ## The FTE oracle
 
 ```text
-fte-oracle <progs.dat> <values> <trace>
+fte-oracle [--console] <progs.dat> <values> <trace>
 cargo xtask oracles fte [--record] [--programs <n>] [--seed <n>]
 ```
 

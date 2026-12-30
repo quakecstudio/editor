@@ -10,7 +10,7 @@
 use std::borrow::Cow;
 
 use qc_edict::{FteMemory, FtePlace};
-use qc_progs::Progs;
+use qc_progs::{Progs, Statement};
 use qc_types::Slot;
 
 use super::FteRun;
@@ -54,6 +54,30 @@ impl Machine {
             .map(|at| self.byte(memory, at))
             .take_while(|byte| *byte != 0)
             .collect()
+    }
+
+    /// Statement `number` of `progs`, with its opcode and operands as they run; `None` when there
+    /// is none.
+    ///
+    /// For id's opcodes that is the statement as the program stores it. For FTE's it is the one the
+    /// loader makes of it (FTEVM-3): an operand of a 16-bit program is unsigned, and a call that
+    /// carries its arguments has the opcode that says so.
+    #[must_use]
+    pub fn statement(&self, progs: &Progs<'_>, number: i32) -> Option<Statement> {
+        let index = usize::try_from(number).ok()?;
+        let Some(fte) = &self.fte else {
+            return progs.statements().get(index);
+        };
+        let run = fte.statements.get(index)?;
+        Some(Statement {
+            op: match run.op {
+                Some(op) => u32::from(op.statement_number()),
+                None => run.stored.cast_unsigned(),
+            },
+            a: run.a.number(),
+            b: run.b.number(),
+            c: run.c.number(),
+        })
     }
 
     /// The text of a string value of the program's, without its NUL; `None` for one that is

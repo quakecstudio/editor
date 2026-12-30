@@ -414,6 +414,8 @@ In these cases the C reads or writes memory that is not the program's, or stops 
   would run the opcode without the bit.
 - **FTEVM-18.6** The function whose number is the count of functions is one there is none of (FTEVM-15.2). FTE's
   check, `fnum > pr_progs->numfunctions`, lets it through.
+- **FTEVM-18.7** Only the line of a warning is printed (FTEVM-17.2). FTE's `PR_ExecRunWarning` prints the call
+  stack after it, with `PR_StackTrace`, and may then stop the program in FTE's own debugger.
 
 ## The opcodes
 

@@ -31,6 +31,7 @@ mod text;
 pub use fault::{Access, FteFault, PointerFault};
 use program::FteStatement;
 use switch::Switch;
+pub use text::StringValue;
 
 use std::sync::Arc;
 

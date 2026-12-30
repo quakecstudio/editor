@@ -38,12 +38,12 @@ issues = []
 
 [[gap]]
 codebase = "freecs"
-behaviour = "Not compared: written for FTE's engine under `#pragma target fte`, whose opcodes and builtins the differential's VM and mock engine do not run."
+behaviour = "Not compared: written for FTE's engine under `#pragma target fte`, whose builtins the mock engine does not have (L-286)."
 issues = []
 
 [[gap]]
 codebase = "freehl"
-behaviour = "Not compared: written for FTE's engine under `#pragma target fte`, whose opcodes and builtins the differential's VM and mock engine do not run."
+behaviour = "Not compared: written for FTE's engine under `#pragma target fte`, whose builtins the mock engine does not have (L-286)."
 issues = []
 
 [[gap]]

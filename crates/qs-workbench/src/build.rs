@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use qc_codegen::{CompileError, Compiled, compile_module};
 use qc_engines::Unloadable;
 use qc_ide::ModuleBuild;
-use qc_progs::Game;
+use qc_progs::{Game, OpcodeSet};
 use qc_project::{Loader, ModuleKind};
 use qc_sema::FileDiagnostic;
 use qs_commands::{Command, NoParams, Outcome, Precondition};
@@ -203,6 +203,16 @@ impl<L: Loader> Workbench<L> {
             .iter()
             .find(|module| module.name == name)
             .map_or(game, |module| module.engine.game())
+    }
+
+    /// The opcodes that the program of the module called `name` is run with, its engine's
+    /// (FTEVM-1.1); the game's own for a name the project has not.
+    pub(crate) fn module_opcodes(&mut self, name: &str) -> OpcodeSet {
+        self.host
+            .project_modules()
+            .iter()
+            .find(|module| module.name == name)
+            .map_or(OpcodeSet::Game, |module| module.engine.opcodes())
     }
 
     /// Every problem of the open project, as the Problems panel lists them.

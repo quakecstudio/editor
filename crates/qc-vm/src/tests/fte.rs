@@ -20,7 +20,7 @@ use qc_types::Slot;
 use super::harness::{Func, ProgsBuilder, Stmt};
 use crate::exec::{NoBuiltins, NoObserver, ServerState};
 use crate::fte::FTE_RUNAWAY;
-use crate::{ErrorKind, Machine, RunError};
+use crate::{ErrorKind, Machine, RunError, StringValue};
 
 /// A statement of one of FTE's opcodes.
 fn fte(op: Op, a: i16, b: i16, c: i16) -> Stmt {
@@ -64,6 +64,56 @@ fn the_host_chooses_the_opcodes() {
     let mut ids = machine(&progs, OpcodeSet::Game);
     let error = run(&mut ids, &progs).unwrap_err();
     assert_eq!(error.message(), "Bad opcode 116");
+}
+
+// spec FTEVM-3.3, FTEVM-3.5: a statement as it runs is the one the loader made: a call that
+// carries its arguments, and a bad opcode for an operand past the globals. With the game's opcodes
+// it is the one the program stores
+#[test]
+fn a_statement_is_given_as_it_runs() {
+    const PAST_THE_GLOBALS: i16 = 30_000;
+    let bytes = build(
+        &[
+            fte(Op::Call1, 100, 101, 102),
+            fte(Op::AddI, 100, PAST_THE_GLOBALS, 101),
+            fte(Op::Done, 0, 0, 0),
+        ],
+        &[],
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+    let ftes = machine(&progs, OpcodeSet::Fteqw);
+    let ids = machine(&progs, OpcodeSet::Game);
+    let statement = |machine: &Machine, number| {
+        let statement = machine.statement(&progs, number).unwrap();
+        (statement.op, statement.a, statement.b, statement.c)
+    };
+    let number = |op: Op| u32::from(op.statement_number());
+    let past = i32::from(PAST_THE_GLOBALS);
+    assert_eq!(statement(&ids, 1), (number(Op::Call1), 100, 101, 102));
+    assert_eq!(statement(&ids, 2), (number(Op::AddI), 100, past, 101));
+    assert_eq!(statement(&ftes, 1), (number(Op::Call1h), 100, 101, 102));
+    assert_eq!(statement(&ftes, 2).0, u32::from(u16::MAX));
+    for machine in [&ftes, &ids] {
+        assert_eq!(machine.statement(&progs, -1), None);
+        assert_eq!(machine.statement(&progs, i32::MAX), None);
+    }
+}
+
+// spec FTEVM-5.1: the top two bits of a string value say where its text is, and the others are
+// the number of a temporary or static string
+#[test]
+fn a_string_value_says_where_its_text_is() {
+    for (kind, value, number) in [
+        (StringValue::Address, 0x0000_0123, None),
+        (StringValue::Temporary, 0x8000_0123, Some(0x123)),
+        (StringValue::Static, 0xC000_0123, Some(0x123)),
+    ] {
+        let value = u32::cast_signed(value);
+        assert_eq!(StringValue::of(value), kind);
+        assert_eq!(StringValue::number(value), number);
+        assert_eq!(kind.value(0x123), value);
+        assert_eq!(kind.value(0xF000_0123), kind.value(0x3000_0123));
+    }
 }
 
 /// The error of a run whose count starts from `count`.

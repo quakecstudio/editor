@@ -10,8 +10,8 @@ This crate has the memory and its rules. How entities move and think is in [`qs-
 
 - **Layer:** L1 VM.
 - **Spec sections:** EDICT-1 to EDICT-3, EDICT-6 and EDICT-7 of [`edicts.md`](../../docs/spec/edicts.md), QW-1 and
-  QW-2 of [`quakeworld.md`](../../docs/spec/quakeworld.md), and H2-1 and H2-2 of
-  [`hexen2.md`](../../docs/spec/hexen2.md).
+  QW-2 of [`quakeworld.md`](../../docs/spec/quakeworld.md), H2-1 and H2-2 of
+  [`hexen2.md`](../../docs/spec/hexen2.md), and FTEVM-2 of [`fte-vm.md`](../../docs/spec/fte-vm.md).
 - **Ported from:** id's `pr_edict.c` and the files that each header names, with uHexen2's `progdefs.h`.
 
 ## Where things are
@@ -23,6 +23,7 @@ This crate has the memory and its rules. How entities move and think is in [`qs-
 | `store/edict.rs` | One entity's place in the array |
 | `store/error.rs` | What can go wrong |
 | `layout.rs` | `EdictLayout`: how big an edict is for one program, and how QuakeC's number for it is worked out |
+| `fte_memory.rs` | `FteMemory`: where a program's globals, strings and entities are in FTEQW's memory, for a pointer to reach |
 | `system.rs` | `SystemDefs`: the globals and fields that the engine itself uses, such as `self` and `origin`, for each game |
 | `system/quake.rs`, `system/quakeworld.rs`, `system/hexen2.rs` | Those globals and fields, one list for each game |
 | `system/name_index.rs`, `system/slots.rs` | Finding one by its name, and where Quake's are in another game |

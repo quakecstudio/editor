@@ -32,7 +32,7 @@ and 32-bit forms. id's engine refuses version 7, so code that acts for that engi
 | `opcode.rs` | The engine instructions of id's Quake |
 | `fte_ops.rs`, `hexen2_opcode.rs` | The instructions that FTEQCC and Hexen II add |
 | `fte_target.rs` | Which instructions each engine can run, and the output formats that `#pragma TARGET` names |
-| `game.rs` | Quake, QuakeWorld and Hexen II, and how to tell their programs apart |
+| `game.rs` | Quake, QuakeWorld and Hexen II, and how to tell their programs apart. `OpcodeSet` says whether a program runs on its game's instructions or FTEQW's |
 | `limits.rs` | Every limit in the spec, as a named constant |
 
 ## Tests

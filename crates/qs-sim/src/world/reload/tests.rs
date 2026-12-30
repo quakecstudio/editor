@@ -6,14 +6,14 @@
 )]
 
 use crate::world::Tracking;
-use qc_progs::Progs;
+use qc_progs::{OpcodeSet, Progs};
 use qc_types::{Etype, Slot};
 
 use super::{Change, ChangeKind, Migration, Reason};
 use crate::LoadOptions;
 use crate::rerelease::BuiltinTable;
 use crate::world::QcValue;
-use crate::world::tests::{Running, compile, entity, ledge, running_from};
+use crate::world::tests::{Running, compile, compile_for_fteqw, entity, ledge, running_from};
 
 /// A ticker whose think `tick` sets `frags` to `frags`, and the declarations `extra` adds.
 fn ticker(frags: &str, extra: &str) -> String {
@@ -41,7 +41,11 @@ fn running(source: &str) -> Running {
 
 /// Reloads `run` with `source`; the migration.
 fn reload(run: &mut Running, source: &str) -> Migration {
-    let new = compile(source);
+    reload_with(run, compile(source))
+}
+
+/// Reloads `run` with the progs `new`; the migration.
+fn reload_with(run: &mut Running, new: Vec<u8>) -> Migration {
     let old_bytes = core::mem::replace(&mut run.progs, new);
     let old = Progs::read(&old_bytes).unwrap();
     let new = Progs::read(&run.progs).unwrap();
@@ -308,4 +312,89 @@ fn a_reload_takes_the_new_table_and_records_no_changes() {
         run.world.take_changes(&progs).is_empty(),
         "no change recorded"
     );
+}
+
+/// A program for FTEQW whose ticker keeps pointers to a global, to its own field, into an array
+/// and to a string, and reads through each as it thinks; `before` moves what they point to.
+fn pointing(before: &str) -> String {
+    format!(
+        "{before}int score; int many[3]; .float armour;\n\
+         int *to_global; int *to_element; float *to_field; int *to_text;\n\
+         .int *mine;\n\
+         float from_global, from_element, from_field, from_text, from_mine;\n\
+         void() tick = {{ from_global = *to_global; from_element = *to_element; \
+         from_field = *to_field; from_text = *to_text; from_mine = *self.mine; \
+         self.nextthink = time + 0.1; }};\n\
+         void() ticker = {{ score = 5; many[2] = 6; self.armour = 7; \
+         to_global = &score; to_element = &many[2]; to_field = &self.armour; to_text = (int *)\"\\{{1}}\\{{1}}\\{{1}}\"; \
+         self.mine = &score; self.think = tick; self.nextthink = time + 0.05; }};\n"
+    )
+}
+
+/// The ticker of `source`, built for FTEQW and run with its opcodes for three frames of 0.1.
+fn running_fteqw(source: &str) -> Running {
+    let mut run = running_from(
+        &ledge(),
+        compile_for_fteqw(source),
+        &entity("ticker", "0 0 0", ""),
+        Vec::new(),
+        LoadOptions {
+            opcodes: OpcodeSet::Fteqw,
+            ..LoadOptions::default()
+        },
+    );
+    run.frames(3, 0.1).unwrap();
+    run
+}
+
+/// What the ticker of [`pointing`] read through its pointers.
+fn read_through(run: &Running) -> [QcValue; 5] {
+    [
+        "from_global",
+        "from_element",
+        "from_field",
+        "from_text",
+        "from_mine",
+    ]
+    .map(|name| global(run, name))
+}
+
+// spec WORLD-10.6: with FTE's opcodes a pointer names the same global, element, field and text
+// after a reload that moves them
+#[test]
+fn a_pointer_follows_what_it_names() {
+    // Three characters of 1 and the 0 that ends them.
+    let text = 65793.0;
+    let read = [5.0, 6.0, 7.0, text, 5.0].map(QcValue::Float);
+    let mut run = running_fteqw(&pointing(""));
+    assert_eq!(read_through(&run), read);
+    let moved = pointing("string first = \"a longer table of strings\"; vector a, b; .vector c;\n");
+    let migration = reload_with(&mut run, compile_for_fteqw(&moved));
+    assert!(migration.lost.is_empty(), "{migration:?}");
+    run.frames(2, 0.1).unwrap();
+    assert_eq!(read_through(&run), read);
+}
+
+// spec WORLD-10.6: a pointer to what the new progs lacks is 0 and reported lost
+#[test]
+fn a_pointer_to_nothing_now_is_lost() {
+    let mut run = running_fteqw(&pointing(""));
+    let renamed = pointing("")
+        .replace("many", "few")
+        .replace("armour", "plate");
+    let migration = reload_with(&mut run, compile_for_fteqw(&renamed));
+    let lost = |kind, name: &str, place: &str| Change {
+        kind,
+        name: name.to_owned(),
+        reason: Reason::Referenced(place.to_owned()),
+    };
+    for change in [
+        lost(ChangeKind::Global, "many[2]", "global to_element"),
+        lost(ChangeKind::Field, "armour", "global to_field"),
+    ] {
+        assert!(
+            migration.lost.contains(&change),
+            "{change:?}: {migration:?}"
+        );
+    }
 }

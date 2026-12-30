@@ -6,7 +6,8 @@
 use std::path::PathBuf;
 
 use crate::Error;
-use qc_progs::Game;
+use clap::builder::{PossibleValuesParser, TypedValueParser};
+use qc_progs::{Game, OpcodeSet};
 use qs_render::Look;
 use qs_sim::protocol::ProtocolVersion;
 use qs_sim::{LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MaxPlayers, Skill};
@@ -82,6 +83,9 @@ pub struct Args {
     /// Which game to play.
     #[arg(long, value_parser = DefinitionParser, default_value = "quake")]
     pub definition: Game,
+    /// Which opcodes the program may use: its game's own, or those of the FTEQW engine.
+    #[arg(long, value_parser = opcode_set_parser(), default_value = OpcodeSet::Game.name())]
+    pub opcodes: OpcodeSet,
     /// How many people play on this computer, 1 to 4. Each gets a window of their own. The game
     /// needs a place for each (`-listen`).
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=i64::from(MAX_LOCAL_PLAYERS)))]
@@ -347,6 +351,12 @@ impl clap::builder::TypedValueParser for DefinitionParser {
             clap::builder::PossibleValue::new(game.value_name()).help(game.value_help())
         })))
     }
+}
+
+/// What `--opcodes` takes: a set by its [`OpcodeSet::name`] (FTEVM-1.1).
+fn opcode_set_parser() -> impl TypedValueParser<Value = OpcodeSet> {
+    PossibleValuesParser::new(OpcodeSet::NAMES)
+        .map(|name| OpcodeSet::named(&name).unwrap_or_default())
 }
 
 /// What `--bot-skill` (BOT-1.4) and `--skill` take.

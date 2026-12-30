@@ -5,11 +5,14 @@
 //! edict set from the parameters, and answers what the call changed. A unit test of a weapon
 //! function, for the agent and the QuakeC test command (P4-26), with no map and no game.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use qc_builtins::engine_state::EngineStrings;
 use qc_builtins::{EngineState, MockBuiltins};
-use qc_progs::{Game, Progs, ReadOptions};
+use qc_edict::{EdictCapacity, EdictNumber};
+use qc_progs::{Game, OpcodeSet, Progs, ReadOptions};
 use qc_types::{DefType, EntityRef, Etype, Slot};
 use qc_vm::{Machine, NoObserver, ServerState};
 use qs_sim::{FieldOffset, GlobalOffset, NamedValue, QcValue, RawState, State, read_state};
@@ -24,8 +27,6 @@ use crate::{HasWorkbench, WorkbenchError};
 
 /// The id of the command that calls a QuakeC function in the VM over the mock engine.
 pub(crate) const VM_RUN: &str = "vm.run";
-
-use qc_edict::EdictNumber;
 
 /// The parameters of `vm.run`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
@@ -103,14 +104,20 @@ const VECTOR_SLOTS: usize = 3;
 
 impl VmRunParams {
     /// Runs `params.function` in the program `bytes`, read from `progs` as a program of `game`
-    /// (PRJ-3.15).
+    /// (PRJ-3.15) and run with `opcodes`.
     ///
     /// # Errors
     ///
     /// [`VmRunError`] when the program does not read, the function or a global or field is not
     /// there, or a value is not of its type. A run error in the call is not an error: it is
     /// answered in [`VmRun::error`] with what changed before it.
-    pub fn run(&self, progs: PathBuf, bytes: &[u8], game: Game) -> Result<VmRun, VmRunError> {
+    pub fn run(
+        &self,
+        progs: PathBuf,
+        bytes: &[u8],
+        game: Game,
+        opcodes: OpcodeSet,
+    ) -> Result<VmRun, VmRunError> {
         let program = Progs::read_with(bytes, ReadOptions::of(game))
             .map_err(|e| VmRunError::Progs(e.to_string()))?;
         let function = (0..program.functions().len())
@@ -123,9 +130,11 @@ impl VmRunParams {
             })
             .and_then(|n| i32::try_from(n).ok())
             .ok_or_else(|| VmRunError::NoFunction(self.function.clone()))?;
-        let mut machine =
-            Machine::new(&program, 1).map_err(|e| VmRunError::Machine(e.to_string()))?;
-        let mut builtins = MockBuiltins::with_engine(EngineState::new("vm_run", 0, SEED));
+        let mut machine = Machine::with_opcodes(&program, 1, EdictCapacity::ID, opcodes)
+            .map_err(|e| VmRunError::Machine(e.to_string()))?;
+        let mut engine = EngineState::new("vm_run", 0, SEED);
+        engine.strings = EngineStrings::for_opcodes(opcodes);
+        let mut builtins = MockBuiltins::with_engine(engine);
         for (name, value) in &self.globals {
             let (slot, etype) = named_def(&program, program.global_defs().iter(), name)
                 .ok_or_else(|| VmRunError::Bad(format!("no global is named {name}")))?;
@@ -208,11 +217,13 @@ impl<C: HasWorkbench + 'static> Command<C> for VmRunCommand {
         let bytes = std::fs::read(&built.output)
             .map_err(|e| VmRunError::Progs(format!("{}: {e}", built.output.display())))?;
         let game = context.workbench().module_game(&built.name);
+        let opcodes = context.workbench().module_opcodes(&built.name);
         refuse_another_game(&built.output, game).map_err(|e| VmRunError::Progs(e.to_string()))?;
         Ok(Outcome::outside_history(params.run(
             built.output,
             &bytes,
             game,
+            opcodes,
         )?))
     }
 }
@@ -360,7 +371,10 @@ impl RawState for Raw<'_> {
     fn string(&self, progs: &Progs<'_>, value: Slot) -> Vec<u8> {
         let offset = value.as_i32();
         if offset >= 0 {
-            return progs.string(offset).map_or_default(<[u8]>::to_vec);
+            return self
+                .machine
+                .string(progs, offset)
+                .map_or_default(Cow::into_owned);
         }
         self.builtins
             .engine()

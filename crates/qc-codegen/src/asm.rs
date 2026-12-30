@@ -10,7 +10,7 @@
 //! by its value.
 
 use qc_progs::opcode::Opcode;
-use qc_progs::{ProgsFile, Statement};
+use qc_progs::{Op, ProgsFile, Statement};
 use qc_types::Etype;
 
 use crate::Compiled;
@@ -128,7 +128,9 @@ impl Compiled {
     fn print_statement(&self, at: usize, s: &Statement) -> Result<String, AsmError> {
         let line = self.lno.lines.get(at).copied().unwrap_or(0);
         let op = Opcode::from_number(s.op);
-        let name = op.map_or("", Opcode::qcc_name);
+        // An opcode FTEQCC adds has the name in its own `pr_opcodes[]`.
+        let added = Op::from_number(s.op).map_or("", Op::name);
+        let name = op.map_or(added, Opcode::qcc_name);
         let mut out = format!("{at:4} : {line:4} : {name:<OPNAME_WIDTH$} ");
         match op {
             Some(Opcode::If | Opcode::IfNot) => {

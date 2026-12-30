@@ -397,6 +397,7 @@ pub(super) const COURSES: [HostSpec; 3] = [
         pack: None,
         listen: None,
         setup: course_setup!(jump!(), "WriteByte(2, 30);"),
+        ..HostSpec::QUAKE
     },
     HostSpec {
         game: GameKind::QuakeWorld,
@@ -407,12 +408,14 @@ pub(super) const COURSES: [HostSpec; 3] = [
             "WriteByte(2, 30); WriteCoord(2, 0); WriteCoord(2, 0); WriteCoord(2, 0);
     WriteAngle(2, 0); WriteAngle(2, 0); WriteAngle(2, 0);"
         ),
+        ..HostSpec::QUAKE
     },
     HostSpec {
         game: GameKind::Hexen2,
         pack: None,
         listen: None,
         setup: course_setup!(jump!(), "WriteByte(2, 30); WriteByte(2, 1);"),
+        ..HostSpec::QUAKE
     },
 ];
 

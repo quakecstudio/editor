@@ -8874,3 +8874,49 @@ groups:
     - cargo nextest run -p qc-vm
     - cargo xtask differential --fast
     - cargo xtask ci
+  - key: L-286
+    title: Run FTE's builtins in the preview host
+    labels:
+    - L1-vm
+    - area:vm
+    - type:feature
+    size: L
+    reqs:
+    - ENG-2
+    - COMP-8
+    summary: |
+      A project for FTEQW plays in the preview host with FTE's opcodes (L-285), but still with id's builtins. A builtin is a function of the engine that a program calls, such as `traceline`. A program that calls one of FTE's own stops at the first of them.
+
+      FreeCS and FreeHL are the corpus's two programs of this kind. What they use was counted on 2026-12-29 from the programs our compiler writes for them in the `freecs-tree` corpus tree:
+
+      | Program | Statements | Opcodes past id's | Statements with them | Builtins called | Of those, past id's 78 | Of those, called by name |
+      | --- | --- | --- | --- | --- | --- | --- |
+      | FreeCS, server | 127235 | 94 | 33998 | 173 | 127 | 27 |
+      | FreeHL, server | 123929 | 94 | 33527 | 171 | 126 | 27 |
+      | FreeCS, client | 76949 | 101 | 21108 | 205 | 173 | 28 |
+      | FreeHL, client | 71677 | 101 | 19913 | 202 | 171 | 28 |
+
+      A builtin counts as called when a call names it directly. All the modules of FreeCS use 102 of FTE's 216 opcodes, and all of FreeHL's use 107. The preview host runs every one of them. Only the server programs are this issue's: the preview host does not run a client program (CSQC) or a menu.
+
+      What was read in FTEQW's source at the pinned commit:
+
+      - A builtin with no number is found by its name when the program loads: `PR_SSQC_MapNamedBuiltin` in `engine/server/pr_cmds.c` looks for it in `BuiltinList` and gives it a free number.
+      - `PF_ftos` in `engine/common/pr_bgcmd.c` returns a new temporary string each time, with `RETURN_TSTRING`. Ours has one buffer that each call writes over, as id's engine does.
+
+      In our code, `crates/qs-game/src/load/server.rs` sets `EngineProfile::Id` for every project.
+    depends:
+    - L-285
+    deliverable:
+    - 'docs/spec/builtins.md: a section for each of FTE''s builtins that the server programs of FreeCS and FreeHL call, written from `engine/server/pr_cmds.c` and `engine/common/pr_bgcmd.c`, and how a builtin is found by its name'
+    - 'crates/qc-builtins/src/ and crates/qs-sim/src/: those builtins, FTE''s temporary strings, and FTE''s engine profile'
+    - 'crates/qs-game/src/load/: a project whose engine is FTEQW runs with that profile; every other engine keeps its own'
+    - 'docs/porting.md: the row for `engine/common/`, with the license read from its files'
+    acceptance:
+    - 'Every builtin that a direct call of the two server programs names is answered, and each has a test that cites its spec statement'
+    - 'A builtin declared with number 0 is found by its name, and one FTE does not have gives FTE''s message when it is called'
+    - 'Two results of `ftos` kept by a program for FTEQW are two strings'
+    - 'The server programs of FreeCS and FreeHL load in the preview host and run their `worldspawn` with no builtin missing'
+    - 'A project for any other engine has the builtins it had before'
+    verify:
+    - cargo nextest run -p qc-builtins -p qs-sim
+    - cargo xtask ci

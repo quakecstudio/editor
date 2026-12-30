@@ -14,6 +14,8 @@
 //! `builtins` when the game's code sends something itself. `quakeworld` and `hexen2` write what those
 //! games send differently.
 
+use std::borrow::Cow;
+
 use qc_builtins::FatalError;
 use qc_builtins::engine_state::{MessageDest, Precache};
 use qc_progs::Game;
@@ -267,7 +269,10 @@ impl ServerCall<'_, '_, '_> {
     /// The text of a QuakeC string value: a progs string, or an engine string.
     pub(crate) fn string_text(&self, value: i32) -> Vec<u8> {
         if value >= 0 {
-            self.vm.progs().string(value).map_or_default(<[u8]>::to_vec)
+            self.vm
+                .machine_view()
+                .string(self.vm.progs(), value)
+                .map_or_default(Cow::into_owned)
         } else {
             self.server
                 .engine_string(value)

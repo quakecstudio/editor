@@ -19,9 +19,9 @@ const STRING_TEMP: u32 = 0x8000_0000;
 /// `STRING_STATIC`: "pointer to non-qcvm string".
 const STRING_STATIC: u32 = 0xC000_0000;
 
-/// Where the text of a string value is (FTEVM-5.1).
+/// Where the text of a string value is in FTE's virtual machine (FTEVM-5.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum StringValue {
+pub enum StringValue {
     /// At an address of the program's memory.
     Address,
     /// In a temporary string of the engine's.
@@ -31,11 +31,33 @@ pub(super) enum StringValue {
 }
 
 impl StringValue {
-    pub(super) const fn of(value: i32) -> Self {
+    /// Where the text of `value` is, by its top two bits.
+    #[must_use]
+    pub const fn of(value: i32) -> Self {
         match value.cast_unsigned() & STRING_SPECMASK {
             STRING_TEMP => Self::Temporary,
             STRING_STATIC => Self::Static,
             _ => Self::Address,
+        }
+    }
+
+    /// The value of the string `number` of this kind.
+    #[must_use]
+    pub const fn value(self, number: u32) -> i32 {
+        let kind = match self {
+            Self::Address => 0,
+            Self::Temporary => STRING_TEMP,
+            Self::Static => STRING_STATIC,
+        };
+        (kind | (number & !STRING_SPECMASK)).cast_signed()
+    }
+
+    /// The number in `value` of the temporary or static string it names; `None` for an address.
+    #[must_use]
+    pub const fn number(value: i32) -> Option<u32> {
+        match Self::of(value) {
+            Self::Address => None,
+            Self::Temporary | Self::Static => Some(value.cast_unsigned() & !STRING_SPECMASK),
         }
     }
 }

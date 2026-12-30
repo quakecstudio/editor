@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use super::{Args, engine_style};
+use qc_progs::OpcodeSet;
 use qs_sim::protocol::ProtocolVersion;
 use qs_units::Vec3;
 
@@ -238,6 +239,17 @@ fn quakeworld_has_its_eight_slots() {
     let args = parse(&["--definition", "quakeworld", "-listen", "4", "start"]).unwrap();
     assert_eq!(args.maxplayers().get(), 4);
     assert_eq!(parse(&["start"]).unwrap().definition, qc_progs::Game::Quake);
+}
+
+// spec FTEVM-1.1: `--opcodes fteqw` asks for FTE's opcodes, and without it the game's own run
+#[test]
+fn opcodes_are_the_games_unless_asked_for() {
+    assert_eq!(parse(&["start"]).unwrap().opcodes, OpcodeSet::Game);
+    let args = parse(&["--opcodes", "fteqw", "start"]).unwrap();
+    assert_eq!(args.opcodes, OpcodeSet::Fteqw);
+    let args = parse(&["--opcodes", "game", "start"]).unwrap();
+    assert_eq!(args.opcodes, OpcodeSet::Game);
+    assert!(parse(&["--opcodes", "darkplaces", "start"]).is_err());
 }
 
 // spec H2-28.1: --look uhexen2 chooses uHexen2's look for any game; with no --look the game's
