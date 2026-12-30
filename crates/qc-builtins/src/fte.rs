@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PR_ResetBuiltins, PR_SSQC_MapNamedBuiltin
+
+//! Which of FTEQW's functions answers each builtin number of a program (FTEBI-1).
+
+mod table;
+#[cfg(test)]
+mod tests;
+
+use qc_progs::Game;
+
+pub use table::Function;
+
+/// The numbers `pr_builtin` of the server and `menu_builtins` have, 0 included (FTEBI-1.1).
+const SERVER_NUMBERS: usize = 1024;
+/// The numbers `csqc_builtin` has.
+const CLIENT_NUMBERS: usize = 800;
+
+/// One row of a `BuiltinList`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Row {
+    name: &'static str,
+    /// `None` for `PF_Fixme`: a builtin the program does not have.
+    function: Option<Function>,
+    /// `nqnum`, `qwnum` and `h2num`: its number in each game's own table, 0 for none.
+    quake: usize,
+    quakeworld: usize,
+    hexen2: usize,
+    /// `ebfsnum`: its number where the game's own table has nothing, 0 for none.
+    extension: usize,
+    standing: Standing,
+}
+
+/// Whether FTE still offers a row's builtin by its extension number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    Current,
+    /// `obsolete`: the number is the row's only when no current row has it.
+    Obsolete,
+}
+
+impl Row {
+    /// A row of the server's table.
+    const fn server(
+        name: &'static str,
+        function: Option<Function>,
+        [quake, quakeworld, hexen2, extension]: [usize; 4],
+    ) -> Self {
+        Self {
+            name,
+            function,
+            quake,
+            quakeworld,
+            hexen2,
+            extension,
+            standing: Standing::Current,
+        }
+    }
+
+    /// A row of the client's or the menu's table, which has one number.
+    const fn extension(name: &'static str, function: Option<Function>, number: usize) -> Self {
+        Self::server(name, function, [0, 0, 0, number])
+    }
+
+    const fn obsolete(mut self) -> Self {
+        self.standing = Standing::Obsolete;
+        self
+    }
+
+    /// The row's number in the own table of `game`.
+    const fn game_number(&self, game: Game) -> usize {
+        match game {
+            Game::Quake => self.quake,
+            Game::QuakeWorld => self.quakeworld,
+            Game::Hexen2 => self.hexen2,
+        }
+    }
+}
+
+/// Which of an engine's programs is run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProgramKind {
+    /// The game's server, SSQC.
+    Server(Game),
+    /// The client's, CSQC.
+    Client,
+    /// The menu's, MenuQC.
+    Menu,
+}
+
+impl ProgramKind {
+    const fn rows(self) -> &'static [Row] {
+        match self {
+            Self::Server(_) => table::SERVER,
+            Self::Client => table::CLIENT,
+            Self::Menu => table::MENU,
+        }
+    }
+
+    const fn numbers(self) -> usize {
+        match self {
+            Self::Server(_) | Self::Menu => SERVER_NUMBERS,
+            Self::Client => CLIENT_NUMBERS,
+        }
+    }
+}
+
+/// The function of each builtin number, FTE's `pr_builtin` (FTEBI-1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Numbers {
+    kind: ProgramKind,
+    /// By number; `None` is `PF_Fixme`.
+    functions: Vec<Option<Function>>,
+}
+
+impl Numbers {
+    /// `PR_ResetBuiltins`: the numbers a program of `kind` starts with (FTEBI-1.2, FTEBI-1.3).
+    #[must_use]
+    pub fn new(kind: ProgramKind) -> Self {
+        let mut numbers = Self {
+            kind,
+            functions: vec![None; kind.numbers()],
+        };
+        match kind {
+            ProgramKind::Server(game) => numbers.number_server(game),
+            ProgramKind::Client | ProgramKind::Menu => {
+                for row in kind.rows() {
+                    numbers.set(row.extension, row.function);
+                }
+            }
+        }
+        numbers
+    }
+
+    /// FTEBI-1.2: the game's own numbers, then each extension number that nothing has yet and that
+    /// one current row alone asks for, or only obsolete rows.
+    fn number_server(&mut self, game: Game) {
+        for row in table::SERVER {
+            self.set(row.game_number(game), row.function);
+        }
+        match game {
+            Game::QuakeWorld => self.enable("precache_vwep_model"),
+            Game::Quake | Game::Hexen2 => {}
+        }
+        // `builtincount`: the current rows that ask for each number.
+        let mut askers = vec![0_usize; self.functions.len()];
+        for row in table::SERVER {
+            if row.standing == Standing::Current
+                && row.function.is_some()
+                && let Some(count) = askers.get_mut(row.extension)
+            {
+                *count = count.saturating_add(1);
+            }
+        }
+        for row in table::SERVER {
+            let alone = match row.standing {
+                Standing::Current => 1,
+                Standing::Obsolete => 0,
+            };
+            if self.function(row.extension).is_none() && askers.get(row.extension) == Some(&alone) {
+                self.set(row.extension, row.function);
+            }
+        }
+    }
+
+    /// `PR_EnableEBFSBuiltin`: gives the builtin `name` its extension number, unless another has it.
+    fn enable(&mut self, name: &str) {
+        let row = self.kind.rows().iter();
+        let found = row
+            .filter(|row| row.function.is_some())
+            .find(|row| row.name == name);
+        if let Some(row) = found
+            && self.function(row.extension).is_none()
+        {
+            self.set(row.extension, row.function);
+        }
+    }
+
+    /// Number 0 is no builtin's: a row has it for a number it lacks.
+    fn set(&mut self, number: usize, function: Option<Function>) {
+        if number != 0
+            && let Some(slot) = self.functions.get_mut(number)
+        {
+            *slot = function;
+        }
+    }
+
+    /// The function of builtin `number`; `None` when the engine has none.
+    #[must_use]
+    pub fn function(&self, number: usize) -> Option<Function> {
+        self.functions.get(number).copied().flatten()
+    }
+
+    /// `PR_SSQC_MapNamedBuiltin`: gives the builtin `name` the highest number that is free and
+    /// returns it (FTEBI-1.4). `None` when the engine has no such builtin or no number is free.
+    pub fn map_named(&mut self, name: &[u8]) -> Option<usize> {
+        let row = self
+            .kind
+            .rows()
+            .iter()
+            .find(|row| row.function.is_some() && row.name.as_bytes() == name)?;
+        let number = self.functions.iter().rposition(Option::is_none)?;
+        self.set(number, row.function);
+        (number != 0).then_some(number)
+    }
+}

@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{Facts, Item, Key, TABLES, extract, is_extension_name, load, run};
+use super::{Facts, Item, Key, RUN_TIME_TABLES, TABLES, extract, is_extension_name, load, run};
 use crate::download::Net;
 use crate::oracles::sha256::hex_digest;
 use crate::test_dirs::fresh;
@@ -59,6 +59,9 @@ fn error(text: &str) -> String {
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const SOURCE: &str = "float(string s) strlen = #114; // a note\n";
 const LICENSE: &str = "license text\n";
+/// A run-time table with one builtin.
+const BUILTINS: &str =
+    "BuiltinList_t BuiltinList[] = {\n\t{\"ftos\", PF_ftos, 26},\n\t{NULL}\n};\n";
 
 /// A temporary workspace with one pinned source, the corpus manifest pinning the same
 /// commit and files, and an empty tables file.
@@ -107,13 +110,17 @@ fn workspace_with(spec: &WorkspaceSpec<'_>) -> Workspace {
     fs::create_dir_all(dir.join("corpus")).unwrap();
     let sha = hex_digest(source.as_bytes());
     let license_sha = hex_digest(LICENSE.as_bytes());
+    let builtins_sha = hex_digest(BUILTINS.as_bytes());
     fs::write(
         dir.join("crates/qc-engines/sources.toml"),
         format!(
             "[[source]]\nid = \"rerelease\"\nrepo = \"o/r\"\ncommit = \"{COMMIT}\"\n\
              path = \"defs.qc\"\nsha256 = \"{sha}\"\nlicense = \"GPL-2.0-or-later\"\n\
              license_file = \"COPYING.txt\"\nlicense_sha256 = \"{license_sha}\"\n\
-             tables = {tables}\n"
+             tables = {tables}\n\
+             [run_time]\nsource = \"rerelease\"\ndefines = []\n\
+             [[run_time.tables]]\nname = \"MENU\"\npath = \"menu.c\"\n\
+             sha256 = \"{builtins_sha}\"\nnumbers = 1\n"
         ),
     )
     .unwrap();
@@ -127,10 +134,14 @@ fn workspace_with(spec: &WorkspaceSpec<'_>) -> Workspace {
     )
     .unwrap();
     fs::write(dir.join(TABLES), "").unwrap();
+    let run_time = dir.join(RUN_TIME_TABLES);
+    fs::create_dir_all(run_time.parent().unwrap()).unwrap();
+    fs::write(run_time, "").unwrap();
     let base = format!("https://raw.githubusercontent.com/o/r/{COMMIT}");
     let net = Canned(BTreeMap::from([
         (format!("{base}/defs.qc"), source.as_bytes().to_vec()),
         (format!("{base}/COPYING.txt"), LICENSE.as_bytes().to_vec()),
+        (format!("{base}/menu.c"), BUILTINS.as_bytes().to_vec()),
     ]));
     Workspace { dir, net }
 }
@@ -139,7 +150,7 @@ fn workspace_with(spec: &WorkspaceSpec<'_>) -> Workspace {
 #[test]
 fn the_checked_in_tables_record_every_pin() {
     let tables = fs::read_to_string(root().join(TABLES)).unwrap();
-    let (pins, _) = load(&root()).unwrap();
+    let pins = load(&root()).unwrap().source;
     // Every `[[source]]` of sources.toml is a pin, however many there are.
     let sources = fs::read_to_string(root().join("crates/qc-engines/sources.toml")).unwrap();
     let declared = sources
@@ -203,7 +214,7 @@ fn the_rerelease_pin_agrees_with_the_corpus() {
     let ws = workspace("disagree", "fedcba9876543210fedcba9876543210fedcba98");
     let err = run(&ws.dir, false, &ws.net).unwrap_err();
     assert!(err.contains("quake-rerelease-qc"), "{err}");
-    let (real, _) = load(&root()).unwrap();
+    let real = load(&root()).unwrap().source;
     super::agree_with_corpus(&root(), &real).unwrap();
 }
 
@@ -274,7 +285,7 @@ fn bad_tables_are_errors() {
 // sources with none (ENGT-2.11)
 #[test]
 fn the_pinned_tables() {
-    let (pins, _) = load(&root()).unwrap();
+    let pins = load(&root()).unwrap().source;
     let mut readings = Vec::new();
     for pin in &pins {
         for table in &pin.tables {
@@ -332,7 +343,7 @@ fn the_pinned_tables() {
 // and vkquake-ext's extension names from qcextensions
 #[test]
 fn the_pinned_c_readings() {
-    let (pins, _) = load(&root()).unwrap();
+    let pins = load(&root()).unwrap().source;
     let mut seen: Vec<(String, String)> = Vec::new();
     let mut quoted = Vec::new();
     let mut columns = Vec::new();

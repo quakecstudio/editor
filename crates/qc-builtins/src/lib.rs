@@ -36,6 +36,7 @@ mod dispatch;
 pub mod engine_state;
 mod error;
 pub mod files;
+pub mod fte;
 pub mod hexen2_effects;
 pub mod hexen2_frames;
 pub mod hexen2_math;
