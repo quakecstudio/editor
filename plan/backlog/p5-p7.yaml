@@ -3560,11 +3560,11 @@ groups:
     acceptance:
     - 'qs-bots tests citing each statement: a path through a room with a lift and a door; the goal chosen for each kind of need; the aim error at each skill; a dead bot respawning'
     - 'A qs-tests test: a bot the host drives in qs-sim reaches a weapon on a compiled map and respawns after it is killed'
-    - 'A scenario in xtask/fixtures/scenarios, played twice by `cargo xtask scenario` in the Test Assets job, where LibreQuake''s files are: four bots on a LibreQuake map in deathmatch for a fixed number of frames score frags, and the same frags over repeated runs (SCN-2.5)'
-    - 'A scenario played the same way: in coop one bot follows the player and kills a monster'
+    - 'A scenario in xtask/fixtures/scenarios, played twice by `cargo xtask bot-match` in the Test Assets job, where LibreQuake''s files are: four bots on a LibreQuake map in deathmatch play until each has moved around the level, one has killed another, and one that died has brought itself back and moved again, and the second match goes the same way (SCN-2.5)'
+    - 'A scenario played twice by `cargo xtask scenario` in the same job: in coop one bot follows the player and kills a monster'
     verify:
     - cargo nextest run -p qs-bots -p qs-map-gen -p qs-sim -p qs-tests
-    - cargo xtask scenario xtask/fixtures/scenarios/bots-deathmatch.scenario --repeat 2 -- -basedir "$QS_TEST_ASSETS/librequake-lite"
+    - cargo xtask bot-match xtask/fixtures/scenarios/bots-deathmatch.scenario --repeat 2 -- -basedir "$QS_TEST_ASSETS/librequake-lite"
     - cargo xtask scenario xtask/fixtures/scenarios/bots-coop.scenario --repeat 2 -- -basedir "$QS_TEST_ASSETS/librequake-lite"
   - key: L-88
     title: Check and play deathmatch and coop maps from the map editor
