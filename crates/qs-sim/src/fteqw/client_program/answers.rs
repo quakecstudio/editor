@@ -88,6 +88,9 @@ impl MapCall<'_, '_, '_> {
         if let Some(done) = self.videos(function) {
             return Some(done);
         }
+        if let Some(done) = self.consoles(function) {
+            return Some(done);
+        }
         self.message(function)
     }
 

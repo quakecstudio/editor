@@ -17,6 +17,7 @@ use qc_vm::convert::{float_to_int, int_to_float};
 use qs_units::{Bounds, Vec3};
 
 use super::view::SkyRoom;
+use crate::fteqw::consoles::Consoles;
 use crate::fteqw::keys::KeyBinds;
 use crate::fteqw::pmove::Coordinates;
 use crate::protocol::Protocol;
@@ -148,6 +149,29 @@ pub struct Player {
     pub trousers: ClothesColor,
     pub part: Part,
     pub stats: Stats,
+    /// `ip`: the player's address, when the server tells it.
+    pub address: Vec<u8>,
+    /// Whether the player here reads what this one says, and hears its voice, `ignored` and
+    /// `vignored`. A link of the console changes them.
+    pub words: Heard,
+    pub voice: Heard,
+}
+
+/// Whether something that another player says is let through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Heard {
+    #[default]
+    Yes,
+    Ignored,
+}
+
+impl Heard {
+    pub(super) const fn other(self) -> Self {
+        match self {
+            Self::Yes => Self::Ignored,
+            Self::Ignored => Self::Yes,
+        }
+    }
 }
 
 /// Whether a player stands on something.
@@ -356,7 +380,8 @@ pub enum Pause {
 pub enum Cover {
     #[default]
     Open,
-    Covered,
+    Menu,
+    Console,
 }
 
 /// Where the mouse is, and how far it has moved since it was last asked, in the units that pictures
@@ -458,6 +483,8 @@ pub struct ClientFrame {
     pub mouse: Mouse,
     /// The commands of the keys, which the program may change.
     pub keys: KeyBinds,
+    /// The consoles of the client, those of its programs among them.
+    pub consoles: Consoles,
     pub playback: Playback,
     /// `cls.userinfo`: what each seat tells the server of its player, which the program may change.
     pub user_info: [UserInfo; MAX_SEATS],

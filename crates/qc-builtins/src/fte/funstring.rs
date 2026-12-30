@@ -70,6 +70,26 @@ const MOST_KEPT: usize = 4;
 /// The length of the text that a part in another encoding is read in at a time.
 const PART: usize = 1024 - 32;
 
+/// `COLOR_GREEN` and `COLOR_YELLOW`: what the console writes its own remarks in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ink {
+    White,
+    Green,
+    Yellow,
+}
+
+impl Ink {
+    const fn flags(self) -> u32 {
+        const GREEN: u32 = 10;
+        const YELLOW: u32 = 14;
+        match self {
+            Self::White => WHITE,
+            Self::Green => GREEN << FOREGROUND_SHIFT,
+            Self::Yellow => YELLOW << FOREGROUND_SHIFT,
+        }
+    }
+}
+
 /// Whether the marks are read, kept or taken for text: `PFS_KEEPMARKUP`, `PFS_NOMARKUP` or neither.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Marks {
@@ -81,6 +101,12 @@ pub enum Marks {
 impl Glyph {
     /// White text on nothing.
     pub const PLAIN: Self = Self(WHITE);
+
+    /// Text of another colour on nothing.
+    #[must_use]
+    pub const fn inked(ink: Ink) -> Self {
+        Self(ink.flags())
+    }
 
     /// The character, a half of one past 16 bits in a glyph marked [`LONG`].
     const fn character(self) -> u32 {
@@ -124,6 +150,40 @@ impl Drawn {
         Self { code, flags: WHITE }
     }
 
+    /// The same character, in the colour `ink` and with no marks.
+    #[must_use]
+    pub const fn in_ink(self, ink: Ink) -> Self {
+        Self {
+            code: self.code,
+            flags: ink.flags(),
+        }
+    }
+
+    /// The same character, shown when it was hidden.
+    #[must_use]
+    pub const fn revealed(self) -> Self {
+        Self {
+            code: self.code,
+            flags: self.flags & !HIDDEN,
+        }
+    }
+
+    /// Whether it starts a link, `CON_LINKSTART`.
+    #[must_use]
+    pub fn starts_link(self) -> bool {
+        self.is_link(b'[')
+    }
+
+    /// Whether it ends a link, `CON_LINKEND`.
+    #[must_use]
+    pub fn ends_link(self) -> bool {
+        self.is_link(b']')
+    }
+
+    fn is_link(self, bracket: u8) -> bool {
+        self.flags == LINK | HIDDEN && self.code == u32::from(bracket)
+    }
+
     /// Whether it is not shown.
     #[must_use]
     pub const fn is_hidden(self) -> bool {
@@ -157,34 +217,46 @@ impl Drawn {
     /// Its colour, each part from 0 to 1.
     #[must_use]
     pub fn colour(self) -> [f32; 3] {
-        /// `consolecolours`.
-        const COLOURS: [[f32; 3]; 16] = [
-            [0.0, 0.0, 0.0],
-            [0.0, 0.0, 0.67],
-            [0.0, 0.67, 0.0],
-            [0.0, 0.67, 0.67],
-            [0.67, 0.0, 0.0],
-            [0.67, 0.0, 0.67],
-            [0.67, 0.33, 0.0],
-            [0.67, 0.67, 0.67],
-            [0.33, 0.33, 0.33],
-            [0.33, 0.33, 1.0],
-            [0.33, 1.0, 0.33],
-            [0.33, 1.0, 1.0],
-            [1.0, 0.33, 0.33],
-            [1.0, 0.33, 1.0],
-            [1.0, 1.0, 0.33],
-            [1.0, 1.0, 1.0],
-        ];
         /// The largest of four bits.
         const FULL: f32 = 15.0;
         if self.flags & RICH != 0 {
             return [RICH_RED_SHIFT, RICH_GREEN_SHIFT, RICH_BLUE_SHIFT]
                 .map(|shift| f32::from(nibble(self.flags, shift)) / FULL);
         }
-        let index = usize::from(nibble(self.flags, FOREGROUND_SHIFT));
-        COLOURS.get(index).copied().unwrap_or([1.0, 1.0, 1.0])
+        console_colour(nibble(self.flags, FOREGROUND_SHIFT))
     }
+
+    /// The colour behind it, `None` when what is there is seen.
+    #[must_use]
+    pub fn background(self) -> Option<[f32; 3]> {
+        let has_one = self.flags & (NON_CLEAR_BACKGROUND | RICH) == NON_CLEAR_BACKGROUND;
+        has_one.then(|| console_colour(nibble(self.flags, BACKGROUND_SHIFT)))
+    }
+}
+
+/// A colour by its number.
+fn console_colour(number: u8) -> [f32; 3] {
+    /// `consolecolours`.
+    const COLOURS: [[f32; 3]; 16] = [
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.67],
+        [0.0, 0.67, 0.0],
+        [0.0, 0.67, 0.67],
+        [0.67, 0.0, 0.0],
+        [0.67, 0.0, 0.67],
+        [0.67, 0.33, 0.0],
+        [0.67, 0.67, 0.67],
+        [0.33, 0.33, 0.33],
+        [0.33, 0.33, 1.0],
+        [0.33, 1.0, 0.33],
+        [0.33, 1.0, 1.0],
+        [1.0, 0.33, 0.33],
+        [1.0, 0.33, 1.0],
+        [1.0, 1.0, 0.33],
+        [1.0, 1.0, 1.0],
+    ];
+    let colour = COLOURS.get(usize::from(number));
+    colour.copied().unwrap_or([1.0, 1.0, 1.0])
 }
 
 /// The four bits of `flags` from `shift`.
@@ -589,10 +661,10 @@ fn koi8(byte: u8) -> u32 {
 
 /// `COM_DeFunString` that ignores the flags: the shown characters of `line`, in `size` bytes.
 #[must_use]
-pub fn shown_text(line: &[Glyph], size: usize, encoding: Encoding) -> Vec<u8> {
+pub fn shown_text(line: &[Drawn], size: usize, encoding: Encoding) -> Vec<u8> {
     let mut room = size.saturating_sub(1);
     let mut out = Vec::new();
-    for glyph in drawn(line) {
+    for glyph in line {
         if glyph.is_hidden() {
             continue;
         }
@@ -608,7 +680,7 @@ pub fn shown_text(line: &[Glyph], size: usize, encoding: Encoding) -> Vec<u8> {
 
 /// `COM_DeFunString`: `line` as text with its marks, in `size` bytes.
 #[must_use]
-pub fn marked_text(line: &[Glyph], size: usize, encoding: Encoding) -> Vec<u8> {
+pub fn marked_text(line: &[Drawn], size: usize, encoding: Encoding) -> Vec<u8> {
     let mut writer = Writer {
         room: size.saturating_sub(1),
         out: Vec::new(),
@@ -634,16 +706,14 @@ impl Writer {
         Ok(())
     }
 
-    fn write(&mut self, line: &[Glyph]) -> Result<(), Full> {
+    fn write(&mut self, line: &[Drawn]) -> Result<(), Full> {
         let mut flags = WHITE;
         let mut before_link = WHITE;
         let end = Drawn {
             code: 0,
             flags: WHITE,
         };
-        let count = line.len();
-        let drawn = drawn(line);
-        for (at, glyph) in drawn.iter().chain([&end]).enumerate() {
+        for (at, glyph) in line.iter().chain([&end]).enumerate() {
             let mut code = glyph.code;
             let mut wanted = glyph.flags;
             if wanted == LINK | HIDDEN && code == u32::from(b'[') {
@@ -661,7 +731,7 @@ impl Writer {
                 self.changes(flags, &mut wanted, &mut code)?;
                 flags = wanted;
             }
-            if at >= count.min(drawn.len()) {
+            if at >= line.len() {
                 break;
             }
             let bytes =
@@ -732,5 +802,48 @@ impl Writer {
             self.mark(b"^h")?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Drawn, Encoding, Glyph, Ink, Marks, drawn, marked_text, shown_text};
+
+    fn line(text: &str) -> Vec<Drawn> {
+        drawn(&Glyph::PLAIN.parse(text.as_bytes(), 100, Marks::Read, Encoding::Quake))
+    }
+
+    // spec CSM-28.7: hidden marks are no text, and are written again only when they are asked for
+    #[test]
+    fn a_link_is_written_with_its_marks_or_without() {
+        let line = line("a^[b\\k\\v^]");
+        let starts = line.iter().position(|glyph| glyph.starts_link());
+        let ends = line.iter().position(|glyph| glyph.ends_link());
+        assert!(starts < ends && ends == line.len().checked_sub(1));
+        assert_eq!(shown_text(&line, 100, Encoding::Quake), b"ab");
+        assert_eq!(marked_text(&line, 100, Encoding::Quake), b"a^[b\\k\\v^]");
+        // What is revealed is no mark of a link any more.
+        let revealed: Vec<_> = line.iter().map(|glyph| glyph.revealed()).collect();
+        assert!(revealed.iter().all(|glyph| !glyph.is_hidden()));
+        assert!(
+            !revealed
+                .iter()
+                .any(|glyph| glyph.starts_link() || glyph.ends_link())
+        );
+    }
+
+    // spec CSM-28.8: the engine's own colours, on nothing
+    #[test]
+    fn a_glyph_takes_a_colour() {
+        let plain = Drawn::plain(u32::from(b'a'));
+        assert_eq!(plain.in_ink(Ink::White), plain);
+        let [green, yellow] = [Ink::Green, Ink::Yellow].map(|ink| plain.in_ink(ink));
+        let greener = |[red, green, blue]: [f32; 3]| green > red && green > blue;
+        assert!(greener(green.colour()));
+        let [red, green, blue] = yellow.colour();
+        assert!(red > blue && green > blue);
+        assert_eq!(yellow.background(), None);
+        let inked = Glyph::inked(Ink::Yellow).parse(b"a", 100, Marks::Read, Encoding::Quake);
+        assert_eq!(drawn(&inked), [yellow]);
     }
 }

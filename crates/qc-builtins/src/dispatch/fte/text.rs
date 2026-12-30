@@ -15,7 +15,7 @@ use super::{Call, Outcome};
 use crate::cstring::{strncmp, strstr};
 use crate::error::BuiltinError;
 use crate::fte::Function;
-use crate::fte::funstring::{Glyph, Marks, shown_text};
+use crate::fte::funstring::{Glyph, Marks, drawn, shown_text};
 use crate::fte::info;
 use crate::fte::text::{
     Characters, LONGEST_RESULT, Matching, Pad, chr2str, compare_ignoring_case, replace,
@@ -339,7 +339,7 @@ impl Call<'_, '_, '_> {
         let text = self.string(0)?;
         let encoding = self.encoding();
         let line = Glyph::PLAIN.parse(&text, GLYPHS, Marks::Read, encoding);
-        Ok(shown_text(&line, LONGEST_RESULT, encoding))
+        Ok(shown_text(&drawn(&line), LONGEST_RESULT, encoding))
     }
 
     fn strlennocol(&mut self) -> Outcome {

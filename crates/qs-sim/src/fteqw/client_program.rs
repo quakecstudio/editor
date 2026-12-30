@@ -13,6 +13,9 @@
 
 mod answers;
 mod computer;
+mod console_links;
+mod console_view;
+mod consoles;
 mod devices;
 mod dynamic_lights;
 mod effects;
@@ -57,7 +60,9 @@ use qc_vm::{Machine, MachineError, RunError, ServerState};
 use qs_bsp::Bsp;
 use qs_units::Vec3;
 
-pub use devices::{ClientDevices, Controller, Devices, EffectText, GameDir, GameDirPlace};
+pub use devices::{
+    ClientDevices, Completion, Completions, Controller, Devices, EffectText, GameDir, GameDirPlace,
+};
 pub use dynamic_lights::DynamicLight;
 pub use effects::{
     Beam, BeamKind, Burst, Cube, Effect, Fall, Flash, ModelEffect, PlainParticles, Scatter, Spread,
@@ -65,9 +70,9 @@ pub use effects::{
 };
 pub use events::{Event, Going, Input, Length, Packet, ServerSound, Turn};
 pub use frame::{
-    ClientFrame, ClothesColor, Connection, Cover, DEVICES, Device, Footing, Hosting, MAX_SEATS,
-    MAX_STATS, Mouse, Move, MoveRules, Pace, Part, Pause, Playback, Player, Screen, Seat,
-    SentMoves, SentShape, SentSolid, Stats, UserInfo,
+    ClientFrame, ClothesColor, Connection, Cover, DEVICES, Device, Footing, Heard, Hosting,
+    MAX_SEATS, MAX_STATS, Mouse, Move, MoveRules, Pace, Part, Pause, Playback, Player, Screen,
+    Seat, SentMoves, SentShape, SentSolid, Stats, UserInfo,
 };
 pub use lights::LightStyle;
 pub use pictures::{Image, ImageFormat};
@@ -602,7 +607,7 @@ impl ServerCall<'_, '_, '_> {
         };
         let not_menu = match side.frame.cover {
             Cover::Open => 1.0,
-            Cover::Covered => 0.0,
+            Cover::Menu | Cover::Console => 0.0,
         };
         let loading = match side.frame.connection {
             Connection::Connecting => self.client_function("CSQC_UpdateViewLoading") != 0,

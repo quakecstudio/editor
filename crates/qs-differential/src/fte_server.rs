@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 
-use qc_builtins::fte::funstring::{Glyph, Marks, shown_text};
+use qc_builtins::fte::funstring::{Glyph, Marks, drawn, shown_text};
 use qc_builtins::fte::system::{Host, MemorySystem};
 use qc_edict::system::SystemDefs;
 use qc_progs::{OpcodeSet, Progs, ReadOptions};
@@ -324,7 +324,7 @@ pub fn ours(vector: &Vector, bsp: &[u8], root: &Path) -> Result<Vec<String>, Box
 fn without_colours(line: &[u8]) -> Vec<u8> {
     let room = line.len().saturating_add(2);
     let glyphs = Glyph::PLAIN.parse(line, room, Marks::Read, Encoding::Quake);
-    shown_text(&glyphs, room, Encoding::Quake)
+    shown_text(&drawn(&glyphs), room, Encoding::Quake)
 }
 
 /// FTE's dedicated server and the folder it runs in.

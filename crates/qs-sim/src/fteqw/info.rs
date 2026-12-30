@@ -796,9 +796,9 @@ impl ServerCall<'_, '_, '_> {
             .collect::<Vec<_>>();
         let encoding =
             Encoding::from_setting(float_to_int(self.setting_named("com_parseutf8", 0.0)));
-        let line = Glyph::PLAIN.parse(&kept, NAME_BUFFER, Marks::Read, encoding);
+        let line = drawn(&Glyph::PLAIN.parse(&kept, NAME_BUFFER, Marks::Read, encoding));
         let keeps_high = self.setting_named("sv_highchars", 1.0) != 0.0;
-        let is_hidden = drawn(&line).iter().any(|glyph| {
+        let is_hidden = line.iter().any(|glyph| {
             glyph.is_hidden()
                 || glyph.is_link_mark()
                 || (FIRST_PICTOGRAM..=LAST_PICTOGRAM).contains(&glyph.code)

@@ -11,6 +11,7 @@ use qc_edict::EdictNumber;
 use qs_units::Vec3;
 
 use super::pictures::Image;
+use super::side::Clipboard;
 use super::text::Font;
 use super::videos::Video;
 
@@ -99,6 +100,43 @@ pub trait Devices {
     }
 
     fn close_video(&self, _shader: &[u8]) {}
+
+    /// `Cmd_Complete`: the commands and settings that a line may go on as, whatever the size of
+    /// its letters.
+    fn completions(&self, _line: &[u8]) -> Completions {
+        Completions::default()
+    }
+
+    /// The text that was copied, or that is selected.
+    fn copied_text(&self, _clipboard: Clipboard) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// `cmd_completion_t`: what a line of the console may go on as.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Completions {
+    /// The text that all of them start with, `None` when there are none.
+    pub common: Option<Vec<u8>>,
+    /// The first of them, in the order of the alphabet.
+    pub found: Vec<Completion>,
+    /// How many more there are.
+    pub more: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Completion {
+    pub text: Vec<u8>,
+    /// What is written in place of the text, when that is something else.
+    pub replacement: Option<Vec<u8>>,
+    pub description: Option<Vec<u8>>,
+}
+
+impl Completion {
+    /// What is written on the line.
+    pub(super) fn written(&self) -> &[u8] {
+        self.replacement.as_deref().unwrap_or(&self.text)
+    }
 }
 
 /// `controllertype_e`: which signs a game controller has on its buttons.

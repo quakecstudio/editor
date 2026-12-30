@@ -15,6 +15,7 @@ use qc_types::Slot;
 use qc_vm::RunError;
 use qs_units::Vec3;
 
+use super::console_links::ShortNames;
 use super::devices::ClientDevices;
 use super::dynamic_lights::DynamicLights;
 use super::effects::Effect;
@@ -174,6 +175,10 @@ pub(in crate::fteqw) struct ClientSide {
     pub(super) entities: BTreeMap<EdictNumber, EdictNumber>,
     /// The keys that are down, each on its device.
     pub(super) held: BTreeSet<(KeyNumber, u32)>,
+    /// `qcinput_scan` and `qcinput_unicode`: the key that the program is being told of.
+    pub(super) told_key: [f32; 2],
+    /// The short names for pictures that a player may type, once they are read.
+    pub(super) short_names: Option<ShortNames>,
     pub(super) server_list: ServerList,
     /// `csqc_printbuffer`: what is printed of a line that has not ended.
     pub(super) printed: Vec<u8>,

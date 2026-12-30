@@ -777,3 +777,59 @@ The names that start with `gecko_` are DarkPlaces' for a web page on a shader. I
   its end and 5 when it starts again as it is next drawn. Without a parameter the answer is for the video that fills the screen. `cin_setstate`
   changes it and `cin_restart` starts it again. The other builtins tell the video of a command, a key, the mouse and a size, and ask for its size and for what it says of
   itself. Without a video they do nothing, and give 0 or no text.
+
+## CSM-28 Consoles
+
+**Source:** `client/pr_menu.c`, `PF_SubConGetSet`, `PF_SubConPrintf`, `PF_SubConDraw`, `PF_SubConInput`; `client/console.c`, `Con_FindConsole`,
+`Con_PrintCon`, `Con_DrawOneConsole`, `Con_DrawConsoleLines`, `Con_DrawInput`, `Con_ExpandConsoleSelection`, `Con_CopyConsole`; `client/keys.c`,
+`Key_Console`, `Key_ConsoleRelease`, `Key_EntryLine`, `Con_ExecuteLine`, `CompleteCommand`, `Key_DefaultLinkClicked`.
+
+A client has one main console, where the engine prints and the player types commands. A program may make others for its own text.
+
+- **CSM-28.1** A console is found by its name. The main console's name is empty. `current` is the console that the client shows, and `head` is the first of all. Only
+  `con_printf` makes a console that is not there. For an unknown one, `con_getset` gives a null text, `con_input` gives 0 and `con_draw` draws nothing.
+- **CSM-28.2** `con_getset` gives what a field of a console is, as a text. With a third parameter the field has that value afterwards. A field that there is not
+  gives a null text. So does `next` for the last console.
+- **CSM-28.3** The fields are these:
+  - `title` and `name`. An empty name changes nothing, and the main console keeps its own.
+  - `next`: the name of the console that was made after this one.
+  - `unseen`: not 0 once something was printed since a program made it 0.
+  - `markup`: 0 when marks for colours are taken for text, 1 when they are read and 2 when they are read and shown.
+  - `forceutf8`: 1 when its text is UTF-8 whatever the setting `com_parseutf8` says.
+  - `hidden`: 1 when the client does not go to it with ctrl, shift and the tabulator.
+  - `linecount`: how many lines it has. A value for it changes `unseen`.
+  - `clear`: 1 when it has no lines. A value other than 0 takes them away, and with them how it reads marks.
+  - `close`: always 0. A value other than 0 closes it. The main console is made again when the engine next prints.
+  - `backimage` and `backvideomap`: the picture or the video behind it. Each gives the shader of the video when there is one.
+- **CSM-28.4** `con_printf` prints a text of at most 4095 bytes. A carriage return has the next character start the line again. The setting `con_maxlines` is
+  how many lines a console keeps. With `con_timestamps` each line starts with the time, in the form that `con_timeformat` says.
+- **CSM-28.5** `con_draw` draws a console in a rectangle with the font of `drawfont`, from the bottom up. A long line goes on in the row below, in 64 rows at most.
+  A row of `^` stands at the bottom when there is later text. A line that starts with a link without a text has the picture of the link's key `img` on its left.
+- **CSM-28.6** `con_input` tells a console of an event, by the numbers that `CSQC_InputEvent` has: 0 and 1 for a key, 3 for the place of the mouse from the corner of the
+  console, and 5 for whether it has the keys. It gives 1 when the console took the event. A key counts only while the program is told of that very key, so a
+  program cannot type for the player. The mouse's place is refused for a console that the client itself shows. These keys work on every console:
+  - The wheel and the page keys move the text by 2 rows, or 8 with ctrl.
+  - Ctrl with home or end goes to the first or the last line.
+  - The left button selects text, and shift goes on with the last selection. Near the right edge of the screen it moves the text, as the right button does everywhere.
+- **CSM-28.7** The text that is selected when the button comes up is copied without its marks, as the system's selection. One character stands for its word, and a link is
+  always copied whole. Two clicks within 0.4 seconds copy the word, with the full stops inside it.
+- **CSM-28.8** Only the main console has a line to type at, below its text. The line is drawn while the console has the keys, with a cursor that blinks. A command at its start is yellow. The
+  rest of a command that it may become is green. The setting `con_showcompletion` turns both off.
+- **CSM-28.9** The arrows, home, end, delete and backspace edit the line, by whole words with ctrl. A link is passed as one character unless alt is held. Ctrl with C, X, V and U
+  copies, cuts, pastes and clears it. Ctrl or alt with another key types one of Quake's own characters.
+- **CSM-28.10** Enter runs the line and keeps it for the up arrow. Short names such as `:rl:` become their characters first. The names are FTE's own and
+  those of the files `data-by-emoji.json` and `emoji.lst`. By the setting `cl_chatmode` the line is one of these:
+  - 0: always a command.
+  - 1: a message to the other players, unless it starts with `/` or `\`.
+  - 2, the default: the same while a server is connected, but a line that starts with a known command is that command. A space or shift makes it a message all the same, and ctrl one
+    to the team.
+- **CSM-28.11** The tabulator writes what all possible commands start with, then goes from one to the next, and back with shift. With ctrl it writes the chosen one. The commands are
+  shown above the line, and what the chosen one does below the text. Enter takes the chosen one before it runs anything.
+- **CSM-28.12** A click on a link tells the program's function `CSQC_ConsoleLink` its text and its keys. When that gives 0, the engine itself acts by the
+  first of the keys that has a value: `player`, `menu`, `connect`, `join`, `observe`, `qtv`, `demo`, `map`, `modelviewer`, `type`, `cmd`, `say`, `echo`, `dir`, `edit`, `ssv`, `ice`, `impulse`,
+  `film`, `playaudio` and `desc`. Most run a command with the value. A value with a `;` or a new line is passed over there. A link that is only a text with `/` first is put on the line.
+- **CSM-28.13** The key `player` is a player's place in the list. Alone it shows below the text who the player is, with links for what can be done. With the key `action` it does one of those: `mute`,
+  `ignore`, `spec`, `kick` or `ban`.
+- **CSM-28.14** This port differs from FTE in these ways:
+  - The mouse is measured with the font that the console is drawn with. FTE has the font of its own console for that.
+  - The key `imgptr` of a link, which is an address in FTE's memory, shows nothing.

@@ -37,7 +37,7 @@ const SIZES: usize = 16;
 const LONGEST_NAME: usize = 15;
 const LONGEST_FACE: usize = 127;
 /// The size of a character when nothing says another.
-const PLAIN_SIZE: f32 = 8.0;
+pub(super) const PLAIN_SIZE: f32 = 8.0;
 /// How many characters a line of text has room for, and a field of it.
 const LINE_ROOM: usize = 2048;
 const FIELD_ROOM: usize = 16384;
@@ -161,8 +161,8 @@ pub struct Text {
 }
 
 /// `curfont`: a text that is being laid out. Its places are in pixels of the screen.
-struct Layout {
-    font: Rc<Font>,
+pub(super) struct Layout {
+    pub(super) font: Rc<Font>,
     place: [f32; 2],
     /// `curfont_scale`.
     scale: [f32; 2],
@@ -172,15 +172,26 @@ struct Layout {
 
 impl Layout {
     /// From pixels of the screen to the units that pictures are drawn in.
-    fn unit(&self, of: [f32; 2]) -> [f32; 2] {
+    pub(super) fn unit(&self, of: [f32; 2]) -> [f32; 2] {
         let ([x, y], size, pixels) = (of, self.screen.size, self.screen.pixels);
         let ([width, height], [across, down]) = (size, pixels);
         [x * width / across, y * height / down]
     }
 
-    fn put(&mut self, glyph: Drawn, place: [f32; 2]) {
+    pub(super) fn put(&mut self, glyph: Drawn, place: [f32; 2]) {
         let corner = self.unit(place);
         self.glyphs.push(PlacedGlyph { glyph, corner });
+    }
+
+    /// `Font_BeginString`: a text whose glyphs are drawn at the font's own size.
+    pub(super) const fn unscaled(font: Rc<Font>, screen: Screen) -> Self {
+        Self {
+            font,
+            place: [0.0; 2],
+            scale: [1.0; 2],
+            screen,
+            glyphs: Vec::new(),
+        }
     }
 
     fn text(self, paint: &Paint) -> Text {
@@ -454,12 +465,12 @@ fn whole(number: f32) -> f32 {
 }
 
 /// Whether something that blinks four times a second is seen at `now`.
-fn is_shown(now: f64) -> bool {
+pub(super) fn is_shown(now: f64) -> bool {
     const QUARTERS: f64 = 4.0;
     double_to_int(now * QUARTERS) & 1 != 0
 }
 
-const WHITE: Paint = Paint {
+pub(super) const WHITE: Paint = Paint {
     color: Vec3::new(1.0, 1.0, 1.0),
     alpha: 1.0,
     mixing: Mixing::Shaders,
@@ -467,7 +478,7 @@ const WHITE: Paint = Paint {
 
 impl ServerCall<'_, '_, '_> {
     /// The font that the program has chosen, at a height.
-    fn chosen_font(&mut self, height: f32) -> Font {
+    pub(super) fn chosen_font(&mut self, height: f32) -> Font {
         let number = self.named_global("drawfont");
         let number = number.map_or(0, |number| float_to_int(number.as_f32()));
         let side = self.side();
@@ -476,7 +487,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `drawfontscale`, when the program has set it.
-    fn font_scale(&self) -> Option<Vec3> {
+    pub(super) fn font_scale(&self) -> Option<Vec3> {
         let scale = self.named_global_vector("drawfontscale");
         scale.filter(|scale| scale.x() != 0.0 || scale.y() != 0.0)
     }
@@ -500,7 +511,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `c->advance`: how wide `glyph` is, in pixels of the font.
-    fn glyph_width(&mut self, font: &Font, glyph: Drawn) -> i32 {
+    pub(super) fn glyph_width(&mut self, font: &Font, glyph: Drawn) -> i32 {
         self.side().devices.get().glyph_width(font, glyph)
     }
 
@@ -526,7 +537,7 @@ impl ServerCall<'_, '_, '_> {
         self.show_text(layout, paint);
     }
 
-    fn show_text(&mut self, layout: Layout, paint: &Paint) {
+    pub(super) fn show_text(&mut self, layout: Layout, paint: &Paint) {
         self.end_polygons();
         if !layout.glyphs.is_empty() {
             let drawings = &mut self.side().asked.drawings;
@@ -535,7 +546,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `Font_CharEndCoord`: where the glyph after `glyph` is on a line, when that is at `x`.
-    fn end_of(&mut self, font: &Font, x: i32, glyph: Drawn) -> i32 {
+    pub(super) fn end_of(&mut self, font: &Font, x: i32, glyph: Drawn) -> i32 {
         const TAB: i32 = 8;
         if glyph.is_hidden() {
             return x;
@@ -552,14 +563,31 @@ impl ServerCall<'_, '_, '_> {
             .map_or(past, |over| past.saturating_add(stop.saturating_sub(over)))
     }
 
+    /// `Font_LineDraw`: a row of glyphs from the pixel `first` on.
+    pub(super) fn put_row(&mut self, layout: &mut Layout, row: &[Drawn], [first, y]: [i32; 2]) {
+        let font = Rc::clone(&layout.font);
+        let mut x = 0;
+        for glyph in row {
+            if !glyph.is_hidden() && glyph.code != u32::from(b'\t') {
+                layout.put(*glyph, [first.saturating_add(x), y].map(int_to_float));
+            }
+            x = self.end_of(&font, x, *glyph);
+        }
+    }
+
     /// `Font_LineWidth`.
-    fn width_of(&mut self, font: &Font, line: &[Drawn]) -> i32 {
+    pub(super) fn width_of(&mut self, font: &Font, line: &[Drawn]) -> i32 {
         line.iter().fold(0, |x, glyph| self.end_of(font, x, *glyph))
     }
 
     /// `Font_LineBreaks`: `text` as lines of no more than `width` pixels, each as where it starts
     /// and ends.
-    fn lines_of(&mut self, font: &Font, text: &[Drawn], width: i32) -> Vec<(usize, usize)> {
+    pub(super) fn lines_of(
+        &mut self,
+        font: &Font,
+        text: &[Drawn],
+        width: i32,
+    ) -> Vec<(usize, usize)> {
         /// `MAX_CPRINT_LINES`.
         const MOST: usize = 512;
         const ENDS: [u32; 2] = [0x0a, 0x0b];
@@ -636,13 +664,7 @@ impl ServerCall<'_, '_, '_> {
         let count = i32::try_from(lines.len()).unwrap_or(i32::MAX);
         let line_height = font.height;
         let mut y = flags.first_line((from_y, to_y), (count, line_height));
-        let mut layout = Layout {
-            font: Rc::clone(&font),
-            place: [0.0; 2],
-            scale: [1.0; 2],
-            screen,
-            glyphs: Vec::new(),
-        };
+        let mut layout = Layout::unscaled(Rc::clone(&font), screen);
         if flags.asks(FieldFlags::PLAQUE) {
             let high = int_to_float(count.saturating_mul(line_height));
             let [_, high] = layout.unit([0.0, high]);
@@ -674,14 +696,7 @@ impl ServerCall<'_, '_, '_> {
                 break;
             }
             self.underline(&layout, line, ([first, y], cursor));
-            let mut x = 0;
-            for glyph in line {
-                if !glyph.is_hidden() {
-                    let place = [first.saturating_add(x), y].map(int_to_float);
-                    layout.put(*glyph, place);
-                }
-                x = self.end_of(&font, x, *glyph);
-            }
+            self.put_row(&mut layout, line, [first, y]);
             y = y.saturating_add(line_height);
         }
         self.show_text(layout, &WHITE);

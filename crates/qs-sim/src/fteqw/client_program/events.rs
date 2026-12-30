@@ -347,7 +347,10 @@ impl ServerCall<'_, '_, '_> {
             } => [int_to_float(axis), value, as_float(on)],
             Input::Accelerated(by) | Input::Turned(by) => by,
         };
-        self.ask_function(function, &[number(kind), float(a), float(b), float(c)])
+        self.side().told_key = [a, b];
+        let done = self.ask_function(function, &[number(kind), float(a), float(b), float(c)]);
+        self.side().told_key = [0.0; 2];
+        done
     }
 
     /// `CSQC_ParsePrint`: the program gets whole lines (CSM-11.4).

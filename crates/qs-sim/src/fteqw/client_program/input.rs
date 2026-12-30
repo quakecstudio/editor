@@ -218,7 +218,7 @@ impl MapCall<'_, '_, '_> {
         let is_place = match (side.asked.mouse, side.frame.cover) {
             (MouseUse::Place, _) => true,
             // A menu and the console always have the mouse's place.
-            (MouseUse::Moves, Cover::Covered) => of_all,
+            (MouseUse::Moves, Cover::Menu | Cover::Console) => of_all,
             (MouseUse::Moves, Cover::Open) => {
                 of_all && float_to_int(world.setting_named("cl_prydoncursor", 0.0)) != 0
             }
