@@ -189,10 +189,9 @@ pub(crate) fn engine_words(run_root: &RunRoot, scenario: &Scenario) -> Vec<Strin
     words
 }
 
-/// The scenario played in `qs-sim` as `game`, its program run with `opcodes`, on the game the
-/// engine command line `words` names,
-/// its progs and map read from that game's search path as `game`'s server reads them (SCN-2.11,
-/// SCN-2.9, SCN-2.10): what `scenario.run` plays once the project is built, and what
+/// The scenario played in `qs-sim` as `game`, its program run with `opcodes`. The engine command
+/// line `words` names the game it plays on. Its progs and map are read from that game's search
+/// path as `game`'s server reads them (SCN-2.11, SCN-2.9, SCN-2.10): what `scenario.run` plays once the project is built, and what
 /// `cargo xtask scenario` plays on a test game.
 ///
 /// # Errors
@@ -205,7 +204,7 @@ pub fn play_on_game(
     game: Game,
     opcodes: OpcodeSet,
 ) -> Result<Report, ScenarioRunError> {
-    with_game(words, scenario, game, |world, progs, bots| {
+    with_game(words, scenario, game, opcodes, |world, progs, bots| {
         scenario.run(world, progs, bots)
     })
 }
@@ -220,6 +219,7 @@ pub fn with_game<T>(
     words: &[String],
     scenario: &Scenario,
     game: Game,
+    opcodes: OpcodeSet,
     play: impl FnOnce(&mut World, &Progs<'_>, &mut dyn Driver) -> T,
 ) -> Result<T, ScenarioRunError> {
     let game_error = |why: String| ScenarioRunError::Game(why);
