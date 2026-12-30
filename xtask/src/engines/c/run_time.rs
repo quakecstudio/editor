@@ -55,7 +55,7 @@ pub(crate) fn rows(
     let mut rows = Vec::new();
     for element in split_commas(&body) {
         let fields = row(&element)?;
-        let name = fields.first().map(Vec::as_slice).unwrap_or_default();
+        let name = fields.first().map_or_default(Vec::as_slice);
         if ident(name) == Some("NULL") {
             break;
         }
@@ -167,9 +167,10 @@ pub(crate) fn render(tables: &[(&str, &str, Vec<Row>)], commit: &str) -> Result<
             "/// The rows of `{path}`.\npub(super) const {name}: &[Row] = &["
         );
         for row in rows {
-            let function = row.function.as_ref().map_or("None".to_owned(), |f| {
-                format!("Some(Function::{})", variant(f))
-            });
+            let function = row.function.as_ref().map_or_else(
+                || "None".to_owned(),
+                |f| format!("Some(Function::{})", variant(f)),
+            );
             let numbers: Vec<String> = row.numbers.iter().map(ToString::to_string).collect();
             let maker = if row.numbers.len() == 1 {
                 "extension"

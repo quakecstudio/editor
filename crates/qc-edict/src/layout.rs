@@ -322,6 +322,7 @@ impl EdictLayout {
                 | FtePlace::Strings(_)
                 | FtePlace::Global(_)
                 | FtePlace::Local(_)
+                | FtePlace::Heap(_)
                 | FtePlace::Between => None,
             };
         }

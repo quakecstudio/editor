@@ -164,7 +164,7 @@ impl FteRun<'_, '_> {
             .saturating_add(i64::from(self.memory.globals()));
         u32::try_from(address)
             .ok()
-            .filter(|address| *address < self.used())
+            .filter(|address| *address < self.end_of(*address))
             .ok_or_else(|| {
                 self.divergence(Divergence::GlobalOutOfRange {
                     slot: slot.number(),

@@ -134,6 +134,7 @@ impl World {
             .with_layout(*machine.edicts().layout())
             .map_err(|e| WorldError::Progs(e.to_string()))?;
         *machine.edicts_mut() = store;
+        machine.keep_heap(&self.machine);
         let mut migration = Migration::default();
         let mut reload = Reload {
             old,
@@ -565,6 +566,8 @@ impl Reload<'_, '_> {
                 let found = self.strings.get(&text).copied().map(Slot::from_i32);
                 (ChangeKind::Global, UNNAMED.to_owned(), found)
             }
+            // The allocated memory is kept as it is, at the same addresses.
+            FtePlace::Heap(_) => return Some(value),
             FtePlace::Local(_) | FtePlace::Between => {
                 (ChangeKind::Global, UNNAMED.to_owned(), None)
             }

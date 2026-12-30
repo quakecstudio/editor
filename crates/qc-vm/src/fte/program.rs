@@ -10,6 +10,7 @@ use qc_edict::FteMemory;
 use qc_progs::{Format, Op, Progs, Statement};
 use qc_types::{Etype, PROGS_OFS_RETURN, Slot};
 
+use super::heap::Heap;
 use super::operand::GlobalSlot;
 use super::{FTE_GLOBAL_SLACK, FteState};
 use crate::ops::ONE;
@@ -244,6 +245,8 @@ impl FteState {
             statements,
             memory,
             strings,
+            heap: Heap::default(),
+            named: std::collections::BTreeMap::new(),
             spushed: 0,
             pushed: Vec::new(),
             cycle_wrapped: named(b"cycle_wrapped"),

@@ -20,6 +20,8 @@ mod call;
 mod execute;
 mod fault;
 mod fields;
+mod heap;
+mod host;
 mod memory;
 mod operand;
 mod pointer;
@@ -29,10 +31,13 @@ mod switch;
 mod text;
 
 pub use fault::{Access, FteFault, PointerFault};
+use heap::Heap;
+pub use heap::HeapError;
 use program::FteStatement;
 use switch::Switch;
 pub use text::StringValue;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use qc_edict::FteMemory;
@@ -61,6 +66,10 @@ pub(crate) struct FteState {
     memory: FteMemory,
     /// The string table, which a pointer may write to, with the zeros after it (FTEVM-2.1).
     strings: Vec<u8>,
+    /// The memory the program allocated (FTEVM-19).
+    heap: Heap,
+    /// The builtins found by their names, by the number of the function (FTEVM-15.8).
+    named: BTreeMap<i32, u32>,
     /// Words `OP_PUSH` has taken in the current function, `prinst.spushed` (FTEVM-13.9).
     spushed: i32,
     /// `prstack_t.pushed` of each frame of the call stack: what the caller had pushed.
@@ -76,6 +85,8 @@ impl Clone for FteState {
             statements: Arc::clone(&self.statements),
             memory: self.memory,
             strings: self.strings.clone(),
+            heap: self.heap.clone(),
+            named: self.named.clone(),
             spushed: self.spushed,
             pushed: self.pushed.clone(),
             cycle_wrapped: self.cycle_wrapped,
@@ -86,6 +97,8 @@ impl Clone for FteState {
         self.statements = Arc::clone(&source.statements);
         self.memory = source.memory;
         self.strings.clone_from(&source.strings);
+        self.heap.clone_from(&source.heap);
+        self.named.clone_from(&source.named);
         self.spushed = source.spushed;
         self.pushed.clone_from(&source.pushed);
         self.cycle_wrapped = source.cycle_wrapped;
@@ -141,8 +154,8 @@ impl Machine {
             machine: self,
             progs,
             server,
-            builtins,
-            observer,
+            builtins: &mut *builtins,
+            observer: &mut *observer,
             memory,
             switch: Switch::default(),
             warned: false,
@@ -152,6 +165,10 @@ impl Machine {
             run.statements(&statements)?;
         }
         observer.exit(self);
+        // FTEVM-20.2: `if (!prinst.pr_depth) PR_RunGC (progfuncs);`
+        if self.stack.is_empty() {
+            builtins.run_ended(self);
+        }
         Ok(())
     }
 }

@@ -74,7 +74,10 @@ impl FteRun<'_, '_> {
     /// not (FTEVM-5.2).
     pub(super) fn is_string(&mut self, value: i32) -> bool {
         let (named, warning) = match StringValue::of(value) {
-            StringValue::Address => (value.cast_unsigned() < self.used(), "invalid string offset"),
+            StringValue::Address => {
+                let address = value.cast_unsigned();
+                (address < self.end_of(address), "invalid string offset")
+            }
             StringValue::Temporary => (
                 self.builtins.engine_string(value).is_some(),
                 "invalid temp string",

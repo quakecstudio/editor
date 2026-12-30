@@ -39,7 +39,7 @@ use qc_edict::system::{SysField, SysGlobal};
 use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
-use qc_vm::{Builtins, Context, ErrorKind, RunError};
+use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError};
 
 use crate::engine_state::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_FLY, BUILTIN_FL_NOTARGET, BUILTIN_FL_ONGROUND,
@@ -242,6 +242,10 @@ impl Builtins for BaseBuiltins {
 
     fn engine_buffer(&mut self, value: i32) -> Option<&mut Vec<u8>> {
         self.engine.strings.buffer(value)
+    }
+
+    fn run_ended(&mut self, machine: &Machine) {
+        self.engine.strings.collect(machine);
     }
 }
 

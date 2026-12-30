@@ -36,7 +36,7 @@ pub mod system;
 #[cfg(test)]
 mod tests;
 
-pub use fte_memory::{FTE_LOCALSTACK_SIZE, FteMemory, FtePlace};
+pub use fte_memory::{FTE_HEAP, FTE_LOCALSTACK_SIZE, FteMemory, FtePlace};
 pub use layout::{EdictLayout, LayoutError};
 pub use new_string::ed_new_string;
 pub use number::{EdictNumber, SoundEntity};

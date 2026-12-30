@@ -22,7 +22,7 @@ use qc_edict::EdictNumber;
 use qc_progs::{Game, QW_LIMIT_MAX_CLIENTS};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot};
 use qc_vm::convert::{double_to_float, float_to_int};
-use qc_vm::{Builtins, Context, ErrorKind, RunError};
+use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError};
 use qs_bsp::{Bsp, BspLoader};
 use qs_mdl::mdl::{IdLimits, MdlRules};
 use qs_mdl::{Mdl, Sprite};
@@ -369,6 +369,10 @@ impl Builtins for Server {
 
     fn engine_buffer(&mut self, value: i32) -> Option<&mut Vec<u8>> {
         self.builtins.engine_buffer(value)
+    }
+
+    fn run_ended(&mut self, machine: &Machine) {
+        self.builtins.run_ended(machine);
     }
 
     /// `externs->Printf` (FTEVM-17.2): the warning is on the console and in `qconsole.log`.

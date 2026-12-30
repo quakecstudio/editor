@@ -25,6 +25,7 @@ mod precache;
 mod profile;
 mod rng;
 mod strings;
+mod temp_strings;
 
 pub use cvars::Cvars;
 pub use message::{

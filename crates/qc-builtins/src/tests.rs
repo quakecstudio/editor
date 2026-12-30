@@ -892,7 +892,7 @@ mod engine_state {
         let temp = strings.set_temp(b"1234".to_vec());
         let zoned = strings.zone(b"abc".to_vec());
         let values = [map, temp, zoned].map(i32::cast_unsigned);
-        assert_eq!(values, [0xC000_0000, 0x8000_0001, 0x8000_0002]);
+        assert_eq!(values, [0xC000_0000, 0x8000_0000, 0x8000_0001]);
         assert_eq!(strings.text(map), Some(b"start".as_slice()));
         assert_eq!(strings.text(temp), Some(b"1234".as_slice()));
         assert_eq!(strings.text(zoned), Some(b"abc".as_slice()));
@@ -902,10 +902,14 @@ mod engine_state {
         assert_eq!(strings.buffer(temp), Some(&mut b"1234\0\0\0\0".to_vec()));
         strings.buffer(zoned).unwrap()[1] = 0;
         assert_eq!(strings.text(zoned), Some(b"a".as_slice()));
-        assert!(strings.unzone(zoned));
-        assert_eq!(strings.buffer(zoned), None);
-        assert_eq!(strings.set_temp(b"5".to_vec()), temp);
-        assert_eq!(strings.text(temp), Some(b"5".as_slice()));
+        // spec FTEVM-20.1: a second result is a string of its own
+        let second = strings.set_temp(b"5".to_vec());
+        assert_eq!(second.cast_unsigned(), 0x8000_0002);
+        assert_eq!(strings.text(second), Some(b"5".as_slice()));
+        assert_eq!(strings.text(temp), Some(b"1234".as_slice()));
+        assert!(!strings.unzone(zoned));
+        assert_eq!(strings.create_buffer(5).cast_unsigned(), 0x8000_0003);
+        assert_eq!(strings.buffer(i32::MIN + 3), Some(&mut vec![0; 8]));
 
         let mut ids = EngineStrings::default();
         let temp = ids.set_temp(b"1".to_vec());
