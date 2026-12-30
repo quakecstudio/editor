@@ -67,6 +67,12 @@ impl MapCall<'_, '_, '_> {
         if let Some(done) = self.client_polygons(function) {
             return Some(done);
         }
+        if let Some(done) = self.pictures(function) {
+            return Some(done);
+        }
+        if let Some(done) = self.texts(function) {
+            return Some(done);
+        }
         if let Some(done) = self.dynamic_lights(function) {
             return Some(done);
         }

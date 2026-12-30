@@ -6,8 +6,12 @@
 use core::fmt;
 use std::rc::Rc;
 
+use qc_builtins::fte::funstring::Drawn;
 use qc_edict::EdictNumber;
 use qs_units::Vec3;
+
+use super::pictures::Image;
+use super::text::Font;
 
 /// What the client answers for its program. A client without such a device keeps the answer that
 /// is here.
@@ -41,6 +45,26 @@ pub trait Devices {
     /// What the particle effect `name` is written as, `None` when there is no such effect.
     fn effect_text(&self, _name: &[u8], _text: EffectText) -> Option<Vec<u8>> {
         None
+    }
+
+    /// `R_GetShaderSizes`: how large the picture or shader `name` is, `None` when there is none.
+    fn picture_size(&self, _name: &[u8]) -> Option<[i32; 2]> {
+        None
+    }
+
+    /// `R_RegisterCustom` of a name alone: whether a shader is already known as `name`.
+    fn has_shader(&self, _name: &[u8]) -> bool {
+        false
+    }
+
+    /// The image in `file`, whose name is `name`; `None` when it is of no kind that is known.
+    fn image(&self, _name: &[u8], _file: &[u8]) -> Option<Image> {
+        None
+    }
+
+    /// `c->advance`: how many pixels after `glyph` the next one starts.
+    fn glyph_width(&self, font: &Font, _glyph: Drawn) -> i32 {
+        font.height
     }
 }
 

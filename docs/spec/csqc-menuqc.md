@@ -599,3 +599,81 @@ In FTE the program's lights and the engine's are in one list. In this port the l
   in place of the answer. This port answers with it.
 - **CSM-20.5** At each `clearscene`, a light that has a time to end gets smaller by its decay and darker by its fade, for each second. It goes
   when its time or its size is over. No colour gets below 0.
+
+## CSM-21 The pictures that a client's program draws
+
+**Source:** `client/pr_menu.c`, `PF_SelectDPDrawFlag`, `PF_CL_drawpic`, `PF_CL_drawrotpic`, `PF_CL_drawsubpic`,
+`PF_CL_drawrotsubpic`, `PF_CL_drawrotpic_dp`, `PF_CL_drawfill`, `PF_CL_drawline`, `PF_CL_drawsetcliparea`,
+`PF_CL_precache_pic`, `PF_CL_uploadimage`, `PF_CL_readimage`; `client/r_2d.c`, `R2D_Image`, `R2D_FillBlock`;
+`client/pr_csqc.c`, `PR_TranslateTextureFormat`.
+
+A place on the screen is in the units of `vid_conwidth` and `vid_conheight`, from the upper left corner. A picture is the name of a
+shader or of an image. What is drawn later is over what was drawn before.
+
+- **CSM-21.1** What is drawn has a colour, an alpha and flags. The flag 1 adds it to what is there. With any other flags its shader
+  says how it is drawn. A program that draws while no frame is drawn, and not to a texture of its own, is warned with
+  `Detected attempt to draw to framebuffer where framebuffer is not valid`, once until the next frame.
+- **CSM-21.2** `drawpic` draws a whole picture. When one of the two sizes is below 0 the picture is turned over, and it reaches from the
+  place to the other side. The answer is 1. For a name with a `:` that no texture of the program has, `drawpic` draws the
+  picture `no_texture` and answers 0.
+- **CSM-21.3** `drawsubpic` draws a part of a picture, which is given as a corner and a size from 0 to 1. `drawrotpic` and `drawrotsubpic` turn a
+  picture clockwise about a point, by degrees. The last parameter of `drawrotsubpic` is the alpha, the angle and the flags.
+  `drawrotpic_dp` has the point of the picture that it is turned about, but takes it as the picture's upper left corner. So the
+  picture reaches from there by its size less twice that corner.
+- **CSM-21.4** What is drawn after `drawsetcliparea` is seen only in that part of the screen, until `drawresetcliparea`.
+- **CSM-21.5** `drawline` draws a line. Its first parameter, the width, does nothing.
+- **CSM-21.6** Pictures that are drawn in the same way, one after the other, are given to the renderer as one drawing. The program's own polygons
+  are another drawing.
+- **CSM-21.7** `iscachedpic` says whether a picture was asked for before, by drawing it, by its size or by `precache_pic`. A shader that the
+  engine knows counts too. `precache_pic` gives the name back. With the flag 512, or the setting `pr_precachepic_slow`, it
+  gives no text for a picture that is not there. `drawgetimagesize` gives no size for such a picture. `freepic` does nothing.
+- **CSM-21.8** `r_uploadimage` makes a picture of pixels in the program's memory. Without a size there are 4 bytes for each pixel, and without a
+  format they are red, green, blue and alpha. The formats have the numbers of `IMGFMT_` in `fteextensions.qc`. For any other number the
+  bytes are those of an image file. The answer is 0 when the number of bytes is not that of an image of this size and format.
+  These end the program's run:
+  - `PF_CL_uploadimage: dimensions are out of range`, for a side below 0 or past 16384.
+  - `PF_CL_uploadimage: invalid source`.
+
+  FTE also knows formats of graphics cards by numbers below 0. This port takes those for image files.
+- **CSM-21.9** `r_readimage` reads an image file into new memory. It sets its parameters to the width, the height and the format. For a file that
+  is not there all of them, and the answer, are 0.
+
+## CSM-22 The text that a client's program draws
+
+**Source:** `client/pr_menu.c`, `PF_CL_loadfont`, `PF_CL_findfont`, `PR_CL_ChooseFont`, `PF_CL_drawcolouredstring`, `PF_CL_stringwidth`,
+`PF_CL_drawcharacter`, `PF_CL_drawrawstring`, `PF_CL_DrawTextField`; `gl/gl_font.c`, `Font_LoadFont`, `Font_BeginScaledString`,
+`Font_CharEndCoord`, `Font_TabWidth`, `Font_LineBreaks`; `client/cl_screen.c`, `SCR_DrawCenterString`; `client/m_items.c`,
+`Draw_ApproxTextBox`.
+
+A letter of a font has a width in whole pixels of the font. The size that a program asks for scales the letters.
+
+- **CSM-22.1** A text starts at a whole pixel of the screen. Each letter starts where the one before it ends.
+- **CSM-22.2** `loadfont` has a name, a font file, a list of sizes and a number from 0 to 31. The answer is the font's number, and 0 when there is
+  none. With a number below 0 the font is found by its name, or by its file when it has no name. A new font takes the
+  highest number that is free, and never 0. A font that changes its name or its file loses its sizes. The list of sizes may have `scale=`, which
+  multiplies the size of the letters, and `outline=`. `blur=` and `voffset=` do nothing. `findfont` gives 1 more than the number of the font of a
+  name, and 0 when there is none. In FTE a client's program and a menu share these fonts. In this port each has its own.
+- **CSM-22.3** The global `drawfont` is the number of the font that is drawn. Of its sizes the nearest to the height that is asked for is taken. A
+  font without sizes is the client's own font at size 8. No font is higher than 128 pixels. The global `drawfontscale`
+  multiplies every size, unless its first two numbers are 0.
+- **CSM-22.4** `drawstring` reads the marks of FTEBI-3.4 in the text. With six parameters it has a colour, an alpha and flags. With fewer it has an
+  alpha and may have flags. A new line goes down by the height of the font, whatever the size is, and does not go back to the left. The
+  character 13 goes back to the left.
+- **CSM-22.5** `stringwidth` gives the width of a text. When its second parameter is 0 the marks count as letters. A tab goes to the next of the
+  places that are 8 spaces apart. Without a size the answer is for size 1.
+- **CSM-22.6** `drawcharacter` draws the character of a number, and gives -1 for 0. A number outside 32 to 127 is one of Quake's own characters, unless
+  the flag 4 or the setting `com_parseutf8` is there. `drawrawstring` draws a text with its marks as letters.
+- **CSM-22.7** `drawtextfield` draws a text in a part of the screen and gives how many lines it has. Its letters are never scaled. A line that is
+  too wide ends before its last word. One long word ends where the field does. With the flag 32 only the text's own lines
+  are lines. There are at most 512.
+- **CSM-22.8** The other flags of `drawtextfield` are:
+  - 1 and 4: the lines are at the left or at the right. Without them they are in the middle.
+  - 2 and 8: the text is at the top or at the bottom.
+  - 65536: the text is lower than the middle. Without these three a text of up to 5 lines is above the middle, and a longer one
+    is in the middle.
+  - 16: there is a plaque behind the text, of the pictures `gfx/box_tl.lmp` and the like. It is at most 320 units wide and
+    16 units wider than the text on each side. Without the pictures it is a dark rectangle. In a field that is less than 32 units wide nothing is
+    drawn, and the answer is 0.
+  - 262144: the text is typed letter by letter. Each call starts again, so only a cursor is seen, which blinks. With 131072
+    there is no cursor.
+- **CSM-22.9** In a text field, the link that the mouse points at has a line under it.

@@ -23,6 +23,7 @@ mod matrix;
 mod models;
 mod moves;
 mod moving;
+mod pictures;
 mod players;
 mod polygons;
 mod properties;
@@ -30,6 +31,7 @@ mod scene;
 mod side;
 mod skins;
 mod sounds;
+mod text;
 mod view;
 
 #[cfg(test)]
@@ -64,6 +66,7 @@ pub use frame::{
     SentSolid, Stats,
 };
 pub use lights::LightStyle;
+pub use pictures::{Image, ImageFormat};
 pub use polygons::{Mixing, PolygonStyle, Polygons, Shape, Sides, Vertex};
 pub use scene::{
     Decal, Drawing, DrawnAs, DrawnEntity, EnginesOwn, Lighting, Scene, ScenePart, Shader,
@@ -73,6 +76,7 @@ pub use side::{Access, Asked, Scores};
 pub(super) use side::{ClientSide, Flavour};
 pub use skins::{SkinFile, SkinLayer, SkinPart};
 pub use sounds::{ClientSound, Listener, QueuedAudio, Reverb};
+pub use text::{Font, PlacedGlyph, Text};
 pub use view::{Fov, Lens, Rect, RoomPlace, SkyRoom, TextureSlot, View, Visibility};
 
 pub use super::skeletons::Shown;
@@ -85,6 +89,7 @@ use crate::server::{ModelFiles, Server, ServerCall};
 
 use super::spawning::SOLID_BSP;
 use scene::DrawnLast;
+use side::Canvas;
 
 /// `CSQC_API_VERSION`.
 const API_VERSION: f32 = 1.0;
@@ -603,8 +608,11 @@ impl ServerCall<'_, '_, '_> {
         } else {
             "CSQC_UpdateView"
         };
-        self.side().drawn_last = DrawnLast::Flat;
+        let side = self.side();
+        side.drawn_last = DrawnLast::Flat;
+        side.canvas = Canvas::Screen;
         self.tell_program(function, [width, height, not_menu].map(Slot::from_f32))?;
+        self.side().canvas = Canvas::Missing;
         self.end_view();
         Ok(true)
     }
@@ -672,7 +680,9 @@ impl ServerCall<'_, '_, '_> {
             Vec3::ZERO,
         ]);
         let function = self.client_function(function.name());
+        self.side().canvas = Canvas::Screen;
         self.run(function)?;
+        self.side().canvas = Canvas::Missing;
         self.end_polygons();
         Ok(true)
     }

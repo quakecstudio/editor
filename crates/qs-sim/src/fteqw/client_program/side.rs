@@ -24,6 +24,7 @@ use super::models::World;
 use super::polygons::Pen;
 use super::scene::{Drawing, DrawnLast, SceneParts, Shader};
 use super::skins::Skins;
+use super::text::Fonts;
 use super::view::View;
 use crate::server::ServerCall;
 
@@ -80,6 +81,15 @@ impl Flavour {
             Self::Fte
         }
     }
+}
+
+/// `r_refdef.warndraw`: whether what the program draws is seen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Canvas {
+    /// No frame is being drawn.
+    #[default]
+    Missing,
+    Screen,
 }
 
 /// The globals that a program without access to the game does not see set.
@@ -153,6 +163,10 @@ pub(in crate::fteqw) struct ClientSide {
     pub(super) shaders: Vec<Rc<Shader>>,
     /// The size of each texture that the program has made.
     pub(super) texture_sizes: BTreeMap<Vec<u8>, [i32; 2]>,
+    /// The pictures that the program has asked for.
+    pub(super) pictures: BTreeSet<Vec<u8>>,
+    pub(super) fonts: Fonts,
+    pub(super) canvas: Canvas,
     /// `csqcent`: the program's entity for each of the server's that it was told of.
     pub(super) entities: BTreeMap<EdictNumber, EdictNumber>,
     /// The keys that are down, each on its device.

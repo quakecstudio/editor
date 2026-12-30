@@ -22,10 +22,12 @@ use qs_units::Vec3;
 use super::dynamic_lights::{DynamicLight, DynamicLights};
 use super::effects::Effect;
 use super::frame::ClothesColor;
+use super::pictures::Image;
 use super::polygons::Polygons;
 use super::side::Flavour;
 use super::skins::SkinFile;
-use super::view::{TextureSlot, View};
+use super::text::Text;
+use super::view::{Rect, TextureSlot, View};
 use crate::angle_vectors;
 use crate::builtins::{PARM3, PARM4, PARM5};
 use crate::fteqw::animations::ModelFile;
@@ -40,6 +42,11 @@ pub enum Drawing {
     Scene(Box<Scene>),
     /// Polygons on the screen.
     Polygons(Polygons),
+    Text(Text),
+    /// What is drawn next is seen only in this part of the screen, `None` for all of it.
+    Clip(Option<Rect>),
+    /// The picture of this name is this image from now on.
+    Image(Vec<u8>, Image),
     /// What is drawn next goes to, or is read from, another texture.
     Texture(TextureUse),
 }

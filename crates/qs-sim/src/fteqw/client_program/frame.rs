@@ -371,6 +371,12 @@ pub struct Screen {
 impl Screen {
     /// `vid.dpi_x` when the system does not say.
     const DENSITY: f32 = 96.0;
+
+    /// `Font_Transform`: a place on the screen in whole pixels.
+    pub(super) fn to_pixels(self, [x, y]: [f32; 2]) -> [i32; 2] {
+        let ([width, height], [across, down]) = (self.size, self.pixels);
+        [x * across / width, y * down / height].map(float_to_int)
+    }
 }
 
 impl Default for Screen {
@@ -402,6 +408,8 @@ pub struct ClientFrame {
     pub connection: Connection,
     pub cover: Cover,
     pub screen: Screen,
+    /// `mousecursor_x` and `mousecursor_y`: where the mouse points, in the same units.
+    pub pointer: [f32; 2],
     /// `cl.intermissionmode` and `cl.completed_time`.
     pub intermission: i32,
     pub completed_at: f64,

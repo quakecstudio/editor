@@ -118,6 +118,12 @@ pub struct Drawn {
 }
 
 impl Drawn {
+    /// A character without marks, in white.
+    #[must_use]
+    pub const fn plain(code: u32) -> Self {
+        Self { code, flags: WHITE }
+    }
+
     /// Whether it is not shown.
     #[must_use]
     pub const fn is_hidden(self) -> bool {

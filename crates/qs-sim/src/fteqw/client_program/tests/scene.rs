@@ -114,7 +114,7 @@ fn scene_with(before: &str, body: &str, spec: Spec<'_>) -> Scene {
     let (drawings, _) = drawn(&mut viewing(&source_of(before, body), spec));
     let mut scenes = drawings.into_iter().filter_map(|drawing| match drawing {
         Drawing::Scene(scene) => Some(*scene),
-        Drawing::Polygons(_) | Drawing::Texture(_) => None,
+        _ => None,
     });
     let scene = scenes.next().unwrap();
     assert!(scenes.next().is_none());

@@ -120,11 +120,11 @@ impl Pen {
     /// not one for that.
     fn add(
         &mut self,
+        (style, space): (PolygonStyle, Space),
         shape: Shape,
         vertices: Vec<Vertex>,
-        indices: impl Iterator<Item = usize>,
+        indices: impl IntoIterator<Item = usize>,
     ) -> Option<(Polygons, Space)> {
-        let (style, space) = self.style.clone()?;
         let fits = self.batch.as_ref().is_some_and(|(batch, of)| {
             *of == space
                 && batch.style == style
@@ -141,7 +141,9 @@ impl Pen {
             (batch, space)
         });
         let first = batch.vertices.len();
-        let numbered = indices.map(|index| u32::try_from(index.saturating_add(first)));
+        let numbered = indices
+            .into_iter()
+            .map(|index| u32::try_from(index.saturating_add(first)));
         batch
             .indices
             .extend(numbered.map(|index| index.unwrap_or(0)));
@@ -268,9 +270,9 @@ impl MapCall<'_, '_, '_> {
         let [across, down, _] = self.point(1)?.get();
         let mut world = self.world();
         let side = world.side();
-        if side.pen.style.is_none() {
+        let Some(style) = side.pen.style.clone() else {
             return Ok(());
-        }
+        };
         let corners = core::mem::take(&mut side.pen.corners);
         let count = corners.len();
         let Some(last) = count.checked_sub(1).filter(|last| *last > 0) else {
@@ -303,7 +305,7 @@ impl MapCall<'_, '_, '_> {
             let across = |at: usize| at.saturating_add(count);
             [at, next, across(next), across(next), across(at), at]
         });
-        let done = side.pen.add(Shape::Triangles, vertices, indices);
+        let done = side.pen.add(style, Shape::Triangles, vertices, indices);
         side.put_down(done);
         Ok(())
     }
@@ -318,7 +320,8 @@ impl MapCall<'_, '_, '_> {
             count: self.whole(PARM4)?.cast_unsigned(),
         };
         let mut world = self.world();
-        world.pick_style((flags.style(shader), flags.space()));
+        let style = (flags.style(shader), flags.space());
+        world.pick_style(style.clone());
         let machine = world.vm.machine_view();
         let vertex = |number: u32| {
             let offset = number.checked_mul(Vertex::SIZE)?;
@@ -356,7 +359,7 @@ impl MapCall<'_, '_, '_> {
         let side = world.side();
         side.pen.corners.clear();
         let numbers = 0..vertices.len();
-        let done = side.pen.add(shape, vertices, numbers);
+        let done = side.pen.add(style, shape, vertices, numbers);
         side.put_down(done);
         Ok(())
     }
@@ -378,16 +381,16 @@ impl ServerCall<'_, '_, '_> {
     /// `PF_R_PolygonEnd` (CSM-19.2).
     fn end_polygon(&mut self) {
         let side = self.side();
-        if side.pen.style.is_none() {
+        let Some(style) = side.pen.style.clone() else {
             return;
-        }
+        };
         let corners = core::mem::take(&mut side.pen.corners);
         let count = corners.len();
         let done = if count == 2 {
-            side.pen.add(Shape::Lines, corners, 0..count)
+            side.pen.add(style, Shape::Lines, corners, 0..count)
         } else {
             let fan = (2..count).flat_map(|at| [0, at.saturating_sub(1), at]);
-            side.pen.add(Shape::Triangles, corners, fan)
+            side.pen.add(style, Shape::Triangles, corners, fan)
         };
         side.put_down(done);
     }
@@ -400,9 +403,30 @@ impl ServerCall<'_, '_, '_> {
         side.put_down(done);
         side.pen = Pen::default();
     }
+
+    /// The same, when the polygons are the program's own and not pictures (CSM-21.7).
+    pub(super) fn end_own_polygons(&mut self) {
+        if self.side().pen.style.is_some() {
+            self.end_polygons();
+        }
+    }
 }
 
 impl ClientSide {
+    /// Draws on the screen, together with what was drawn there in the same way just before.
+    pub(super) fn draw_flat(
+        &mut self,
+        style: PolygonStyle,
+        shape: Shape,
+        (vertices, indices): (Vec<Vertex>, &[usize]),
+    ) {
+        let numbers = indices.iter().copied();
+        let done = self
+            .pen
+            .add((style, Space::Screen), shape, vertices, numbers);
+        self.put_down(done);
+    }
+
     /// `CSQC_PolyFlush`: polygons of the map are a part of the scene, and those of the screen are
     /// drawn now.
     fn put_down(&mut self, done: Option<(Polygons, Space)>) {

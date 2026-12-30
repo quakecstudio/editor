@@ -27,6 +27,7 @@ use crate::reading::Reader;
 use crate::world::tests::{bsp_file, compile_texts, ledge, sprite_file};
 
 mod effects;
+mod pictures;
 mod scene;
 
 /// What every program of these tests starts with. A client's program may have its globals and
