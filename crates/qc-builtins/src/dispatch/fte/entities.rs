@@ -535,6 +535,12 @@ impl Call<'_, '_, '_> {
     /// (FTEBI-15.9).
     fn remove(&mut self, time: f64) -> Outcome {
         let entity = self.edict(0)?;
+        self.free_entity(entity, time);
+        Ok(())
+    }
+
+    /// `ED_Free`.
+    pub(super) fn free_entity(&mut self, entity: EdictNumber, time: f64) {
         let was_free = self.is_free(entity);
         let is_ready = self.can_free(entity);
         if was_free {
@@ -544,7 +550,6 @@ impl Call<'_, '_, '_> {
         } else if is_ready {
             self.context.machine().edicts_mut().free(entity, time);
         }
-        Ok(())
     }
 
     /// `entityprotection` (FTEBI-15.8).

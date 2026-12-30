@@ -7,19 +7,30 @@
 
 mod command;
 mod contents;
+mod effects;
 mod entering;
+mod lights;
 mod map;
+mod models;
 mod named;
 mod physics;
+mod pics;
 mod placing;
 mod player;
 mod pmove;
 mod precaching;
 mod pusher;
+mod sending;
+mod sounds;
 mod surfaces;
+mod telling;
+mod tents;
 mod trace;
+mod translating;
 mod walking;
+mod wire;
 mod world;
+mod writing;
 
 use qc_builtins::engine_state::EngineState;
 use qc_builtins::fte::{self, FteHost, Function, Triggers};
@@ -120,6 +131,33 @@ impl Server {
             return done;
         }
         if let Some(done) = call.place(function) {
+            return done;
+        }
+        if let Some(done) = call.tell(function) {
+            return done;
+        }
+        if let Some(done) = call.sound(function) {
+            return done;
+        }
+        if let Some(done) = call.effect(function) {
+            return done;
+        }
+        if let Some(done) = call.write(function) {
+            return done;
+        }
+        if let Some(done) = call.custom_effect(function) {
+            return done;
+        }
+        if let Some(done) = call.picture(function) {
+            return done;
+        }
+        if let Some(done) = call.model(function) {
+            return done;
+        }
+        if let Some(done) = call.precache(function) {
+            return done;
+        }
+        if let Some(done) = call.light(function) {
             return done;
         }
         match function.id_number() {

@@ -354,20 +354,27 @@ impl ServerCall<'_, '_, '_> {
         }
     }
 
+    /// `svc_lightstyle` for each of id's styles.
+    fn standard_styles(&self) -> Vec<Vec<u8>> {
+        let styles = &self.server.builtins.engine().lightstyles;
+        let style_message = |number| {
+            let text = styles.get(number).and_then(Option::as_ref);
+            let mut message = self.server.messages.message(usize::MAX, Overflow::Allowed);
+            message.write_byte(SVC_LIGHTSTYLE);
+            message.write_byte(i32::try_from(number).unwrap_or(0));
+            message.write_string(text.map_or_default(String::as_bytes));
+            message.take()
+        };
+        (0..MAX_LIGHTSTYLES).map(style_message).collect()
+    }
+
     /// `Host_Spawn_f`'s message, after the client has entered (NET-2.4).
     pub(crate) fn spawn_message(&mut self, client: ClientId) -> Result<(), RunError> {
         let time = double_to_float(self.clock());
-        let styles: Vec<Vec<u8>> = (0..MAX_LIGHTSTYLES)
-            .map(|i| {
-                self.server
-                    .builtins
-                    .engine()
-                    .lightstyles
-                    .get(i)
-                    .and_then(|s| s.as_ref())
-                    .map_or_default(|s| s.as_bytes().to_vec())
-            })
-            .collect();
+        let styles = match self.profile() {
+            EngineProfile::Fteqw => self.style_messages(),
+            EngineProfile::Id | EngineProfile::VkQuake => self.standard_styles(),
+        };
         let stats = [
             (STAT_TOTALSECRETS, "total_secrets"),
             (STAT_TOTALMONSTERS, "total_monsters"),
@@ -431,10 +438,8 @@ impl ServerCall<'_, '_, '_> {
                 message.write_byte(i);
                 message.write_byte(*colors);
             }
-            for (i, style) in styles.iter().enumerate() {
-                message.write_byte(SVC_LIGHTSTYLE);
-                message.write_byte(i32::try_from(i).unwrap_or(0));
-                message.write_string(style);
+            for style in &styles {
+                message.write_bytes(style);
             }
             for (stat, value) in stats {
                 message.write_byte(SVC_UPDATESTAT);

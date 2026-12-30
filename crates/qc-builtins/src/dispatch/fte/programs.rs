@@ -60,7 +60,7 @@ impl Call<'_, '_, '_> {
         })
     }
 
-    fn abort(&mut self) {
+    pub(super) fn abort(&mut self) {
         let (machine, progs) = self.context.program();
         machine.abort(progs);
     }

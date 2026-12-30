@@ -152,7 +152,10 @@ impl ServerCall<'_, '_, '_> {
 
     fn enter_player(&mut self, id: ClientId) -> Result<(), RunError> {
         let n = id.edict();
-        self.enter_with("ClientConnect", n)?;
+        self.server.fteqw.outbox.entering = Some(id);
+        let entered = self.enter_with("ClientConnect", n);
+        self.server.fteqw.outbox.entering = None;
+        entered?;
         if self.entry_point("PutClientInServer") == 0 {
             self.set_float(n, "health", HEALTH);
             self.set_vector(n, "view_ofs", Vec3::new(0.0, 0.0, VIEW_HEIGHT));

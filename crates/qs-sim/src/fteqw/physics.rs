@@ -20,8 +20,11 @@ use qs_units::{DVec3, Vec3};
 
 use super::command::Commanded;
 use super::contents::{Contents, LeafContents};
+use super::models::ModelsGiven;
 use super::named::OwnFields;
 use super::pmove::Coordinates;
+use super::sending::Outbox;
+use super::tents::CustomEffect;
 use super::trace::Impact;
 use super::world::{MoveFlags, Solidity};
 use crate::clients::ClientId;
@@ -109,6 +112,16 @@ pub(crate) struct FteServer {
     pub(super) fields: OwnFields,
     /// What the server keeps of each client that has sent a command.
     pub(super) clients: BTreeMap<ClientId, Commanded>,
+    pub(super) outbox: Outbox,
+    /// The effects that the program has made itself, by their numbers.
+    pub(super) effects: Vec<CustomEffect>,
+    /// The names of the effects that the clients know, from number 1 on.
+    pub(super) particles: Vec<Vec<u8>>,
+    /// The models that clients show other players' weapons with.
+    pub(super) vweps: Vec<Vec<u8>>,
+    pub(super) models: ModelsGiven,
+    /// The colour of each light style that has been set.
+    pub(super) style_colors: BTreeMap<usize, Vec3>,
 }
 
 /// Who an entity is moved for.

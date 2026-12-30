@@ -38,6 +38,10 @@ pub enum FteError {
     Refused(&'static str),
     /// `error`, with the program's own message (FTEBI-14.6).
     Program(String),
+    /// `multicast` to a number that says nothing (FTEBI-24.6).
+    BadMulticast(i32),
+    /// An entity is given a model that the list has no room for (FTEBI-31.4).
+    NoPrecache(String),
     /// `externcall` of a function there is none of (FTEBI-19.4).
     NoFunction(String),
     /// `memalloc` or `memrealloc` got no memory (FTEBI-9.1).
@@ -92,6 +96,8 @@ impl fmt::Display for FteError {
         match self {
             Self::TooFewNumbers => f.write_str("PF_min: must supply at least 2 floats\n"),
             Self::Refused(message) => f.write_str(message),
+            Self::BadMulticast(to) => write!(f, "SV_Multicast: bad to:{to}"),
+            Self::NoPrecache(name) => writeln!(f, "no precache: {name}"),
             Self::NoFunction(name) => write!(f, "Couldn't find function {name}"),
             Self::Program(message) => write!(f, "Program error: {message}"),
             Self::NoMemory { builtin, size } => writeln!(f, "{builtin}: failure (size {size})"),

@@ -83,6 +83,11 @@ impl Vis {
         self.pvs.row(leaf)
     }
 
+    /// Leaf `leaf`'s PHS row; `None` for a map whose PHS the server has not worked out.
+    pub(crate) fn phs_row(&self, leaf: usize) -> Option<Vec<u8>> {
+        self.phs.get(leaf).cloned()
+    }
+
     /// `SV_FatPVS (org)`: the PVS of every non-solid leaf within 8 units of `org` (NET-3.1).
     pub(crate) fn fat_pvs(&self, org: Vec3) -> Vec<u8> {
         let mut fat = vec![0; self.row];

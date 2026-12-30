@@ -34,7 +34,7 @@ use qc_builtins::Precache;
 use qc_types::{PROGS_OFS_RETURN, Slot};
 
 /// `MAX_SOUNDS_OLD`: a sound number at or past it is sent less it, with `SND_OVERFLOW`.
-const H2_MAX_SOUNDS_OLD: i32 = 256;
+pub(crate) const H2_MAX_SOUNDS_OLD: i32 = 256;
 /// The sample `SV_StartSound` stops the channel for instead of playing (H2-13.16).
 const H2_NULL_SOUND: &[u8] = b"misc/null.wav";
 /// `"wf\n"`, the white flash `PF_doWhiteFlash` stuffs (H2-13.16).

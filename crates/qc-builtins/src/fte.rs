@@ -33,6 +33,7 @@ pub mod vectors;
 use qc_progs::Game;
 
 pub use crate::dispatch::fte::{Call, FteHost, Triggers, fixme};
+pub use crate::printf::general;
 pub use error::{Fault, FteError};
 pub use state::FteState;
 pub use table::Function;

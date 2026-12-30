@@ -59,7 +59,8 @@ pub(crate) trait Args {
 }
 
 /// `%g` of `value`.
-pub(crate) fn general(value: f64) -> String {
+#[must_use]
+pub fn general(value: f64) -> String {
     convert::general(value)
 }
 

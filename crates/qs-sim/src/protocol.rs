@@ -47,6 +47,8 @@ pub(crate) const SVC_SPAWNSTATIC: i32 = 20;
 pub(crate) const SVC_SPAWNBASELINE: i32 = 22;
 pub(crate) const SVC_SIGNONNUM: i32 = 25;
 pub(crate) const SVC_CENTERPRINT: i32 = 26;
+/// `svc_temp_entity`.
+pub(crate) const SVC_TEMP_ENTITY: i32 = 23;
 pub(crate) const SVC_SPAWNSTATICSOUND: i32 = 29;
 pub(crate) const SVC_CDTRACK: i32 = 32;
 pub(crate) const SVC_LOCALSOUND: i32 = 56;

@@ -269,7 +269,7 @@ impl Server {
     /// The model just precached as model index `index`, `name`: a BSP is loaded for its hulls
     /// and bounds, a sprite for its bounds, and under Hexen II an alias model for its bounds
     /// (H2-10.5); under the others an alias model has the bounds `qc-builtins` gives (WORLD-8.2).
-    fn loaded(&mut self, index: usize, name: &str, game: Game) {
+    pub(crate) fn loaded(&mut self, index: usize, name: &str, game: Game) {
         if name.ends_with(".bsp") {
             let Some(bytes) = (self.files)(name) else {
                 return;

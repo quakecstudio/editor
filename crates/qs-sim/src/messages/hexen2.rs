@@ -29,7 +29,7 @@ use crate::protocol::hexen2::{
 };
 use crate::protocol::{EntAlpha, EntScale, Protocol};
 use crate::spawn::Music;
-pub(crate) use builtins::{ChannelSound, Particles};
+pub(crate) use builtins::{ChannelSound, H2_MAX_SOUNDS_OLD, Particles};
 use clientdata::UpdateRotation;
 pub(crate) use clientdata::{Inventory, SentView};
 use qs_vfs::MissionPack;

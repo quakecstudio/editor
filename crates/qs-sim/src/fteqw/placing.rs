@@ -35,7 +35,7 @@ const BOX_LINE: u16 = 6;
 
 /// What a builtin answers that only says yes or no.
 #[derive(Clone, Copy, Debug)]
-enum Answer {
+pub(super) enum Answer {
     Yes,
     No,
 }
@@ -69,22 +69,22 @@ impl MapCall<'_, '_, '_> {
     }
 
     /// Gives a builtin's own failure the run's.
-    fn read<T>(
+    pub(super) fn read<T>(
         &mut self,
         read: impl FnOnce(&mut Self) -> Result<T, BuiltinError>,
     ) -> Result<T, RunError> {
         read(self).map_err(|error| self.call().run_error(error))
     }
 
-    fn point(&mut self, n: u16) -> Result<Vec3, RunError> {
+    pub(super) fn point(&mut self, n: u16) -> Result<Vec3, RunError> {
         self.read(|call| call.call().vector(n)).map(Vec3::from)
     }
 
-    fn number_of(&mut self, n: u16) -> Result<f32, RunError> {
+    pub(super) fn number_of(&mut self, n: u16) -> Result<f32, RunError> {
         self.read(|call| call.call().float(n))
     }
 
-    fn entity(&mut self, n: u16) -> Result<usize, RunError> {
+    pub(super) fn entity(&mut self, n: u16) -> Result<usize, RunError> {
         self.read(|call| call.call().edict(n))
             .map(|entity| entity.index())
     }
@@ -94,7 +94,7 @@ impl MapCall<'_, '_, '_> {
         world.edict_of(world.global("self").as_i32())
     }
 
-    fn answer(&mut self, answer: Answer) -> Result<(), RunError> {
+    pub(super) fn answer(&mut self, answer: Answer) -> Result<(), RunError> {
         let value = match answer {
             Answer::Yes => 1.0,
             Answer::No => 0.0,

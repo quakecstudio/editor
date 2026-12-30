@@ -80,6 +80,11 @@ impl ServerCall<'_, '_, '_> {
             max: i32::try_from(msg.max()).unwrap_or(i32::MAX),
         };
         self.server.messages.counts.packets.push(size);
+        // FTEBI-24.7: what FTEQW's server sends this client alone.
+        let own = self.take_fteqw_datagram(id);
+        if msg.len().saturating_add(own.len()) < msg.max() {
+            msg.write_bytes(&own);
+        }
         let datagram = &self.server.messages.datagram;
         if msg.len().saturating_add(datagram.len()) < msg.max() {
             msg.write_bytes(datagram.bytes());

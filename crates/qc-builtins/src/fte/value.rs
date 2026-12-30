@@ -270,7 +270,7 @@ impl Value {
         self.0.get(..etype.slots()).unwrap_or(&self.0)
     }
 
-    fn is_zero(self, etype: FteType) -> bool {
+    pub(crate) fn is_zero(self, etype: FteType) -> bool {
         self.slots(etype).iter().all(|slot| *slot == Slot::ZERO)
     }
 }

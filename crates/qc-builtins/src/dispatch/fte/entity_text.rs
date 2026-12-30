@@ -4,7 +4,7 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_numentityfields, PF_findentityfield, PF_entityfieldref, PF_entityfieldname, PF_entityfieldtype, PF_getentityfieldstring, PF_putentityfieldstring, PF_loadfromfile, PF_loadfromdata, PF_writetofile, PF_generateentitydata, PF_parseentitydata, PF_eprint, PF_coredump
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_edict.c, PR_RestoreEnt, PR_SaveEnts, PR_SaveCallStack, ED_WriteGlobals
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_edict.c, ED_Print, PR_RestoreEnt, PR_SaveEnts, PR_SaveCallStack, ED_WriteGlobals
 
 //! The builtins that read the list of an entity's fields, and that write an entity as text and read it
 //! back (FTEBI-16).
@@ -31,6 +31,9 @@ const CORE: usize = 1024 * 1024 * 8;
 const DRAWFLAGS: f32 = 96.0;
 /// What each `dimension_` field starts at.
 const DIMENSION: f32 = 255.0;
+
+/// Where `ED_Print` writes a field's value.
+const NAME_COLUMN: usize = 15;
 
 /// How far an entity's text goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -263,6 +266,47 @@ impl Call<'_, '_, '_> {
         let text = self.saved(entity, PRINTED_ENTITY);
         let heading = format!("Entity {}:\n", entity.index());
         self.print(&[heading.as_bytes(), &text, b"\n"].concat());
+        Ok(())
+    }
+
+    /// `ED_Print`: an entity as a person reads it (FTEBI-31.2).
+    fn print_entity(&mut self, entity: EdictNumber) {
+        if self.is_free(entity) {
+            self.print(b"FREE\n");
+            return;
+        }
+        self.print(format!("\nEDICT {}:\n", entity.index()).as_bytes());
+        let mut values = self.values();
+        let mut lines = Vec::new();
+        for (name, def) in values.fields() {
+            let etype = FteType::of(def);
+            let value = values.field(entity, def);
+            if matches!(name, [.., b'_', _]) || value.is_zero(etype) {
+                continue;
+            }
+            let mut line = name.to_vec();
+            line.resize(line.len().max(NAME_COLUMN), b' ');
+            line.extend(values.shown(etype, value));
+            line.push(b'\n');
+            lines.push(line);
+        }
+        for line in lines {
+            self.print(&line);
+        }
+    }
+
+    /// The end of `PF_objerror`: entity `entity` is shown with `message` and freed, and the
+    /// functions that run end (FTEBI-31.1).
+    ///
+    /// # Errors
+    ///
+    /// None: the builtin's own work cannot fail.
+    pub fn object_error(&mut self, entity: EdictNumber, message: &[u8]) -> Outcome {
+        self.print_entity(entity);
+        self.print(&[b"Program error: ".as_slice(), message, b"\n"].concat());
+        let time = self.engine().clock;
+        self.free_entity(entity, time);
+        self.abort();
         Ok(())
     }
 

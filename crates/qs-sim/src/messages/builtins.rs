@@ -222,7 +222,7 @@ impl ServerCall<'_, '_, '_> {
     /// starts.
     pub(crate) fn start_sound(&mut self, sound: &SoundStart) -> Result<(), RunError> {
         match self.profile() {
-            EngineProfile::Fteqw => self.precache_started(&sound.sample)?,
+            EngineProfile::Fteqw => return self.start_sound_fteqw(sound),
             EngineProfile::Id | EngineProfile::VkQuake => {}
         }
         match self.game() {

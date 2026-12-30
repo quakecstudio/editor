@@ -16,8 +16,8 @@
 
 use std::borrow::Cow;
 
-use qc_builtins::FatalError;
 use qc_builtins::engine_state::{MessageDest, Precache};
+use qc_builtins::{EngineProfile, FatalError};
 use qc_progs::Game;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins as _, ErrorKind, RunError};
@@ -37,7 +37,7 @@ mod pvs;
 mod quakeworld;
 mod signon;
 
-pub(crate) use hexen2::Inventory;
+pub(crate) use hexen2::{H2_MAX_SOUNDS_OLD, Inventory};
 pub use message::{Message, Overflow};
 #[cfg(test)]
 pub(crate) use pvs::Pvs;
@@ -70,11 +70,11 @@ pub(crate) const BYTE_SHIFT: usize = 3;
 pub(crate) const BIT_MASK: usize = 7;
 /// `sound`'s and `ambientsound`'s volume, `volume * 255`, and attenuation, `attenuation * 64`
 /// (BUILTIN-12.3, BUILTIN-12.4).
-const VOLUME_SCALE: f32 = 255.0;
-const ATTENUATION_SCALE: f32 = 64.0;
+pub(crate) const VOLUME_SCALE: f32 = 255.0;
+pub(crate) const ATTENUATION_SCALE: f32 = 64.0;
 /// How far a sound's entity is shifted above its channel, `(ent << 3) | channel`
 /// (BUILTIN-12.3).
-const SOUND_CHANNEL_SHIFT: i32 = 3;
+pub(crate) const SOUND_CHANNEL_SHIFT: i32 = 3;
 /// The `Write*` builtins by number (BUILTIN-13.2).
 pub(crate) const WRITE_BYTE: u32 = 52;
 const WRITE_CHAR: u32 = 53;
@@ -286,6 +286,10 @@ impl ServerCall<'_, '_, '_> {
         if name.is_empty() {
             return Ok(0);
         }
+        match self.profile() {
+            EngineProfile::Fteqw => return self.late_model_index(name),
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+        }
         let text = String::from_utf8_lossy(name).into_owned();
         let index = self
             .server
@@ -404,6 +408,7 @@ impl ServerCall<'_, '_, '_> {
     /// muzzle flashes cleared.
     pub(crate) fn send_client_messages(&mut self) -> Result<(), RunError> {
         self.update_to_reliable_messages();
+        self.tell_centres()?;
         for id in self.server.clients.max().ids() {
             let Some(slot) = self.server.clients.get(id) else {
                 continue;

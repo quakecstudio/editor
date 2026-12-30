@@ -4,6 +4,7 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_strftime, PF_gettimed, PF_gettimef, PF_calltimeofday, PF_uri_get, PF_netaddress_resolve, PF_localcmd, PF_error, PF_break, PF_traceon, PF_traceoff
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_h2dprintf, PF_h2dprintv
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/common.c, COM_TimeOfDay
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/net_wins.c, NET_StringToAdr2, NET_AdrToString
 
@@ -16,6 +17,7 @@ use qc_vm::convert::double_to_float;
 use super::{Call, Outcome};
 use crate::fte::{FteError, Function};
 use crate::moment::{Moment, Zone};
+use crate::printf::general;
 use crate::userinfo::atoi;
 
 /// `sizeof(result)` of `PF_strftime`.
@@ -26,6 +28,8 @@ const MILLISECONDS: f64 = 1000.0;
 const LONGEST_TIME_OF_DAY: usize = 128;
 /// The parameter of `timeofday` that is `date.str`.
 const TIME_OF_DAY_TEXT: u16 = 6;
+/// `sizeof(printable)` of Hexen II's `dprintf`, less its end.
+const LONGEST_H2_PRINT: usize = 2047;
 /// The name of the server that the game itself runs.
 const LOOPBACK: &[u8] = b"QLoopBack";
 
@@ -40,6 +44,8 @@ impl Call<'_, '_, '_> {
             Function::NetaddressResolve => self.netaddress_resolve(),
             Function::Localcmd => self.localcmd(),
             Function::Error => self.error(),
+            Function::H2dprintf => self.h2dprintf(),
+            Function::H2dprintv => self.h2dprintv(),
             Function::Break => self.break_statement(),
             // FTEBI-14.6: FTE prints nothing of the trace without a debugger.
             Function::Traceon => {
@@ -62,6 +68,40 @@ impl Call<'_, '_, '_> {
             Function::Calltimeofday => self.calltimeofday(),
             _ => return None,
         })
+    }
+
+    /// `PF_h2dprintf`: a print for a developer, with a number in it.
+    fn h2dprintf(&mut self) -> Outcome {
+        let number = self.float(1)?;
+        self.print_with(&general(f64::from(number)))
+    }
+
+    /// `PF_h2dprintv`: the same with a vector.
+    fn h2dprintv(&mut self) -> Outcome {
+        let [x, y, z] = self.vector(1)?.map(|part| general(f64::from(part)));
+        self.print_with(&format!("'{x} {y} {z}'"))
+    }
+
+    /// Prints the first parameter with `value` where it has `%s`.
+    fn print_with(&mut self, value: &str) -> Outcome {
+        let format = self.string(0)?;
+        let mut rest = format.get(..LONGEST_H2_PRINT).unwrap_or(&format);
+        let mut printed = Vec::new();
+        while let Some(at) = rest.windows(2).position(|pair| pair == b"%s") {
+            let (before, after) = rest.split_at(at);
+            printed.extend_from_slice(before);
+            // `sizeof(printable)`, less the directive that goes and the end.
+            let length = printed.len().saturating_add(after.len());
+            if length.saturating_add(value.len()) > LONGEST_H2_PRINT.saturating_add(1) {
+                rest = after;
+                break;
+            }
+            printed.extend_from_slice(value.as_bytes());
+            rest = after.get(2..).unwrap_or_default();
+        }
+        printed.extend_from_slice(rest);
+        self.developer_print(&printed);
+        Ok(())
     }
 
     fn now(&mut self) -> Moment {

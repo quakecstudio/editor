@@ -224,6 +224,16 @@ impl Call<'_, '_, '_> {
         read_parm_raw(self.context, n)
     }
 
+    /// The 64 bits of parameter `n`, a `double` or an int of that size.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::float`].
+    pub fn wide(&mut self, n: u16) -> Result<u64, BuiltinError> {
+        let [low, high, _] = self.parm_slots(n)?.map(Slot::bits);
+        Ok(u64::from(high) << u32::BITS | u64::from(low))
+    }
+
     /// `G_VECTOR` of parameter `n`.
     ///
     /// # Errors
@@ -322,7 +332,11 @@ impl Call<'_, '_, '_> {
     }
 
     /// Writes the three slots of parameter `n`.
-    pub(super) fn set_parm_slots(&mut self, n: u16, slots: [Slot; PROGS_VECTOR_SLOTS]) -> Outcome {
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::float`].
+    pub fn set_parm_slots(&mut self, n: u16, slots: [Slot; PROGS_VECTOR_SLOTS]) -> Outcome {
         write_parm_slots(self.context, n, slots)
     }
 

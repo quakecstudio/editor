@@ -189,10 +189,11 @@ impl ServerCall<'_, '_, '_> {
     pub(crate) fn command_fteqw(
         &mut self,
         id: ClientId,
-        cmd: UserCmd,
+        mut cmd: UserCmd,
         time: f64,
     ) -> Result<(), RunError> {
         self.server.fteqw.time = time;
+        self.answer_prompt(id, &mut cmd);
         let now = self.milliseconds();
         let independent = !self.is_moved_by_frames(id);
         let n = id.edict();
