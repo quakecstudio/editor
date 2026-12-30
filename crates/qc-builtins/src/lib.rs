@@ -47,7 +47,7 @@ pub mod info;
 pub mod localization;
 pub mod math;
 pub mod moment;
-mod printf;
+pub mod printf;
 pub mod strbuf;
 mod strconv;
 pub mod table;

@@ -9,6 +9,7 @@ mod command;
 mod contents;
 mod effects;
 mod entering;
+mod info;
 mod lights;
 mod map;
 mod models;
@@ -21,6 +22,7 @@ mod pmove;
 mod precaching;
 mod pusher;
 mod sending;
+mod serving;
 mod slots;
 mod sounds;
 mod surfaces;
@@ -162,6 +164,12 @@ impl Server {
             return done;
         }
         if let Some(done) = call.slot(function) {
+            return done;
+        }
+        if let Some(done) = call.info(function) {
+            return done;
+        }
+        if let Some(done) = call.serve(function) {
             return done;
         }
         match function.id_number() {

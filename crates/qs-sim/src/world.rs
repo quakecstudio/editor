@@ -373,11 +373,13 @@ impl World {
         }
         let clients = self.server.clients.active();
         let paused = self.server.paused || held == ConsoleHold::Held;
-        if !paused {
-            self.call(progs)
-                .physics(frametime, &clients)
-                .map_err(WorldError::Frame)?;
+        let mut call = self.call(progs);
+        if paused {
+            call.stand_still(frametime)
+        } else {
+            call.physics(frametime, &clients)
         }
+        .map_err(WorldError::Frame)?;
         // VIEW-7.11: QuakeSpasm's devstats count the edicts in use before the messages.
         let edicts = self.machine.edicts();
         let active = (0..edicts.num_edicts())

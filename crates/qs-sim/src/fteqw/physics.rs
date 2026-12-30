@@ -125,6 +125,8 @@ pub(crate) struct FteServer {
     pub(super) watched: Watched,
     /// The colour of each light style that has been set.
     pub(super) style_colors: BTreeMap<usize, Vec3>,
+    /// How long the game has stood still, in seconds.
+    pub(super) paused_for: f64,
 }
 
 /// Who an entity is moved for.

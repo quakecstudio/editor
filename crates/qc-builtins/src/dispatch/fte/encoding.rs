@@ -81,7 +81,7 @@ impl Call<'_, '_, '_> {
     }
 
     /// `PR_GetReadQCPtr`: `size` bytes that a program's pointer or string names.
-    fn read_pointer(&mut self, pointer: i32, size: i32) -> Option<Vec<u8>> {
+    pub fn read_pointer(&mut self, pointer: i32, size: i32) -> Option<Vec<u8>> {
         let size = usize::try_from(size).ok()?;
         match StringValue::of(pointer) {
             StringValue::Address => self
@@ -96,6 +96,18 @@ impl Call<'_, '_, '_> {
                     .map(<[u8]>::to_vec)
             }
         }
+    }
+
+    /// `PR_GetWriteQCPtr` and the store: `bytes` where a program's pointer names room for `size`,
+    /// and `None` when it names none.
+    pub fn write_pointer(&mut self, pointer: i32, size: i32, bytes: &[u8]) -> Option<()> {
+        let address = u32::try_from(pointer)
+            .ok()
+            .filter(|address| *address != 0)?;
+        let size = usize::try_from(size).ok()?;
+        let machine = self.context.machine();
+        machine.read_memory(address, size)?;
+        machine.write_memory(address, bytes.get(..size).unwrap_or(bytes))
     }
 
     fn base64encode(&mut self) -> Outcome {

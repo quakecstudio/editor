@@ -746,9 +746,11 @@ impl World {
             }
         }
         if self.server.paused && players == 0 {
-            self.call(progs)
-                .toggle_pause_quakeworld(b"Pause released since no players are left.\n")
-                .map_err(WorldError::Frame)?;
+            let mut call = self.call(progs);
+            if call.may_pause(None).map_err(WorldError::Frame)? {
+                call.toggle_pause_quakeworld(b"Pause released since no players are left.\n")
+                    .map_err(WorldError::Frame)?;
+            }
         }
         Ok(())
     }

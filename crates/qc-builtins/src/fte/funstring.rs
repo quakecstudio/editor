@@ -124,6 +124,12 @@ impl Drawn {
         self.flags & HIDDEN != 0
     }
 
+    /// Whether it is a mark of a link.
+    #[must_use]
+    pub const fn is_link_mark(self) -> bool {
+        self.flags & (LINK | RICH) == LINK
+    }
+
     /// Whether it blinks.
     #[must_use]
     pub const fn blinks(self) -> bool {

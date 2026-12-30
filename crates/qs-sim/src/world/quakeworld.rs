@@ -100,11 +100,14 @@ impl World {
         self.check_timeouts(progs)?;
         // QW-20.3: `SV_CheckLog ();`, "toggle the log buffer if full".
         self.check_log();
-        if !self.server.paused {
-            self.call(progs)
-                .physics_quakeworld()
-                .map_err(WorldError::Frame)?;
+        let paused = self.server.paused;
+        let mut call = self.call(progs);
+        if paused {
+            call.stand_still(frametime)
+        } else {
+            call.physics_quakeworld()
         }
+        .map_err(WorldError::Frame)?;
         // SV_ReadPackets: the packets sent from outside the world's links, then each client's
         // packet, as the clients send in slot order (QW-21.2).
         self.read_connectionless(progs)?;
