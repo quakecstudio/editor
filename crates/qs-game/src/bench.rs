@@ -42,7 +42,7 @@ impl BenchGame {
     pub fn load(args: &Args, drawn: Drawn) -> Result<Self, Error> {
         let args = Args {
             nosound: true,
-            ..args.clone()
+            ..args.of_its_program()
         };
         let drawer = match drawn {
             Drawn::No => None,

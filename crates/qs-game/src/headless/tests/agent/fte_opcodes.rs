@@ -3,7 +3,7 @@
 //! A program built for FTEQW, played by the host with FTE's opcodes and builtins and with its game's
 //! own opcodes.
 
-use qc_progs::{Definitions, OpcodeSet};
+use qc_progs::{Definitions, Game, OpcodeSet};
 
 use super::{Host, HostSpec, Install, player_fields, progs};
 use crate::load::Startup;
@@ -115,4 +115,39 @@ fn a_startup_file_chooses_the_program() {
     };
     assert!(!whole(Startup::Bare), "the file did not run");
     assert!(whole(Startup::Script));
+}
+
+// spec FTEBI-53.10: the program's header tells the game, whatever the command line names, and a
+// level of that game loads; id's opcodes keep what the command line names
+#[test]
+fn the_program_tells_the_game() {
+    let quakeworld = |opcodes| HostSpec {
+        game: Game::QuakeWorld,
+        ..spec(opcodes)
+    };
+    let told = |opcodes| {
+        let install = Install::new(quakeworld(opcodes));
+        let mut args = install.args(quakeworld(opcodes));
+        args.definition = Game::Quake;
+        let args = args.of_its_program();
+        (args.definition.name(), args, install)
+    };
+    let (name, args, _install) = told(OpcodeSet::Fteqw);
+    assert_eq!(name, Game::QuakeWorld.name());
+    let loaded = args.first_map(Startup::Bare).unwrap();
+    let fields = player_fields(&loaded.game);
+    assert!(fields.iter().any(|field| field.name == "whole"));
+    let (name, ..) = told(OpcodeSet::Game);
+    assert_eq!(name, Game::Quake.name());
+}
+
+// spec FTEBI-53.10: with no program to read, the game is the one the user named
+#[test]
+fn a_missing_program_leaves_the_game_that_was_named() {
+    let spec = spec(OpcodeSet::Fteqw);
+    let install = Install::new(spec);
+    std::fs::remove_file(install.0.join("id1/progs.dat")).unwrap();
+    let mut args = install.args(spec);
+    args.definition = Game::Hexen2;
+    assert_eq!(args.of_its_program().definition.name(), Game::Hexen2.name());
 }

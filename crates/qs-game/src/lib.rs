@@ -47,7 +47,7 @@ impl args::Args {
     ///
     /// Why the game could not load or stopped.
     pub fn run(&self) -> Result<(), Error> {
-        let args = self;
+        let args = &self.of_its_program();
         if let Some(eye) = args
             .timerefresh
             .as_deref()

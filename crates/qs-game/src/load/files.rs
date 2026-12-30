@@ -360,6 +360,23 @@ impl Args {
         .map_err(|e| Error::Load(e.to_string()))
     }
 
+    /// These arguments with the game that the program of the first level was built for, when the
+    /// host runs FTE's opcodes and the program tells one (FTEBI-53.10). A program that cannot be
+    /// read is left for the level's load to refuse.
+    pub(crate) fn of_its_program(&self) -> Self {
+        let mut args = self.clone();
+        match self.opcodes {
+            OpcodeSet::Game => return args,
+            OpcodeSet::Fteqw => {}
+        }
+        let search_path = Vfs::fteqw(StdFs, &self.engine(), ".");
+        let name = self.progs_name(&search_path, &self.first_level().0, None);
+        let program = search_path.load(name.as_bytes()).ok().flatten();
+        let told = program.and_then(|file| qc_progs::Game::of_program(&file.into_bytes()));
+        args.definition = told.unwrap_or(self.definition);
+        args
+    }
+
     /// The progs of the map `map`: QuakeWorld's `qwprogs.dat`, or `progs.dat` without one
     /// (QW-1.1), Hexen II's as `maplist.txt` names it (H2-2.4), or `progs.dat`. FTE's engine
     /// chooses in its own way, by the settings of `host`, the last level's (FTEBI-53.6).

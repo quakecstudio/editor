@@ -80,7 +80,7 @@ pub struct Args {
     /// The rules of a new game.
     #[arg(long, value_enum)]
     pub rules: Option<Rules>,
-    /// Which game to play.
+    /// Which game to play. With `--opcodes fteqw` the project's program tells it.
     #[arg(long, value_parser = DefinitionParser, default_value = "quake")]
     pub definition: Game,
     /// Which opcodes the program may use: its game's own, or those of the FTEQW engine.

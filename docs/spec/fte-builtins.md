@@ -1755,3 +1755,8 @@ FS-7 says how the game's files are found, and what its manifest gives.
 - **FTEBI-53.9** Not FTE's: the preview host has a `config.cfg` of its own for each mod, as it has for each of its other games
   (INPUT-4.5). It is `quakec-engine-fteqw-` and the mod's folder, in small letters, with `.cfg`. A character that is no
   letter, digit, `-` or `_` becomes `_`. `default.cfg` is the game's, so that the keys its programs need are bound.
+- **FTEBI-53.10** The header of the program tells which game's definitions it has: Quake's, QuakeWorld's or Hexen II's
+  (`PR_SSQC_CheckHeaderCrc`). A host that starts takes the game of the first level's program. What the user named counts only
+  when the header tells none of the three.
+
+  FTE looks again at each level. Ours keeps the first level's game, so all the programs of a mod must be of one game.

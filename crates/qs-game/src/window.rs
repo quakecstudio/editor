@@ -1958,7 +1958,7 @@ impl GameView {
             Box<dyn std::io::Write + Send>,
         )>,
     ) -> Result<Self, Error> {
-        let mut args = args.clone();
+        let mut args = args.of_its_program();
         if link.is_some() {
             // A bridge is attached, over pipes: the game reports its edicts' changes as one
             // started with `-bridge` does (BRIDGE-3.1), on this level and each later one.
