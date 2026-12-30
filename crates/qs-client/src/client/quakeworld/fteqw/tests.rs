@@ -4,10 +4,12 @@
 
 #![expect(
     clippy::unwrap_used,
-    reason = "test code: a failed unwrap is a failed test"
+    clippy::indexing_slicing,
+    reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use qs_sim::client_program::SentEntity;
+use qs_sim::UserCmd;
+use qs_sim::client_program::{ClientFrame, ClothesColor, Part, SentEntity};
 use qs_sim::fteqw_network::SolidSize;
 use qs_units::Vec3;
 
@@ -90,4 +92,60 @@ fn the_solid_entities_stop_the_player() {
         return assert_eq!(solids.len(), 1);
     };
     assert_eq!(only.origin, Vec3::new(64.0, 0.0, 0.0));
+}
+
+// spec FTENET-13.6: a program sees the moves that were sent, up to the one that is being made, and
+// which of them the server has answered
+#[test]
+fn a_program_sees_the_moves() {
+    let mut client = client();
+    let asked = UserCmd {
+        angles: [0.0, 90.0, 0.0],
+        forward: 200.0,
+        buttons: 1,
+        ..UserCmd::default()
+    };
+    client.set_move(asked);
+    for _ in 0..3 {
+        see(&mut client, 0.05, &[]);
+    }
+    let mut frame = ClientFrame::default();
+    client.show_to_program(&mut frame);
+    let last = frame.sent.last().unwrap();
+    assert_eq!(last.sequence + 1, frame.sequence);
+    assert!(frame.answered < frame.sequence);
+    assert!(last.sent_at <= frame.now);
+    let [sent] = &*last.moves else {
+        return assert_eq!(last.moves.len(), 1);
+    };
+    assert_eq!((sent.forward, sent.buttons), (200, 1));
+    assert_eq!(sent.sequence, last.sequence);
+    assert!(sent.milliseconds > 0.0);
+}
+
+// spec FTENET-13.2: a QuakeWorld player's name, clothes and part are those of its info string
+#[test]
+fn a_program_sees_the_info_of_a_player() {
+    let mut client = client();
+    let info = "\\name\\ranger\\topcolor\\0x102030\\bottomcolor\\4\\*spectator\\1";
+    let told = Msg::default().byte(40).byte(3).long(77).string(info);
+    read(&mut client, 0.05, told).unwrap();
+    let mut frame = ClientFrame::default();
+    client.show_to_program(&mut frame);
+    let player = &frame.players[3];
+    assert_eq!(&*player.name, b"ranger");
+    assert_eq!((player.userid, player.part), (77, Part::Watching));
+    assert_eq!(player.shirt, ClothesColor::Mixed([0x10, 0x20, 0x30]));
+    assert_eq!(player.trousers, ClothesColor::Row(4));
+}
+
+// spec FTENET-13.7: the game's speed is a percentage of the server's info, and one that is hardly
+// any is the usual one
+#[test]
+fn the_speed_of_the_game_is_a_percentage() {
+    let speeds = [&b""[..], b"5", b"50", b"200"].map(super::game_speed);
+    assert_eq!(
+        speeds.map(f32::to_bits),
+        [1.0_f32, 1.0, 0.5, 2.0].map(f32::to_bits)
+    );
 }

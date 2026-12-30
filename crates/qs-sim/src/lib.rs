@@ -69,7 +69,7 @@ pub use qc_builtins::hexen2_strings;
 pub use qc_builtins::localization;
 pub use qc_edict::EdictNumber;
 pub use server::{ModelFiles, Server};
-pub use spawn::ParseRules;
+pub use spawn::{ParseRules, c_atof};
 pub use user_commands::{Words, atoi, tokenize};
 pub use world::{
     Arrival, BOT_NAMES, BarCommand, Body, BotChange, CLIENT_EDICT, Callback, Change, ChangeKind,

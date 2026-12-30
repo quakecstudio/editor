@@ -5,8 +5,9 @@
 
 #![expect(
     clippy::unwrap_used,
+    clippy::indexing_slicing,
     clippy::float_cmp,
-    reason = "test code: a failed unwrap is a failed test, and the numbers are exact fractions"
+    reason = "test code: a failed unwrap or index is a failed test, and the numbers are exact fractions"
 )]
 
 use std::cell::RefCell;
@@ -17,10 +18,11 @@ use std::rc::Rc;
 use qc_edict::EdictNumber;
 use qc_progs::Game;
 use qs_sim::client_program::{
-    Beam, BeamKind, Burst, Effect, Flash, LightStyle, ModelEffect, PlainParticles, PlainTrail,
-    Scatter, SentEntity, Spread, Stain, Stats, Trail,
+    Beam, BeamKind, Burst, ClientFrame, ClothesColor, Effect, Flash, LightStyle, ModelEffect,
+    MoveRules, Pace as MovePace, Part, PlainParticles, PlainTrail, Scatter, SentEntity, SentShape,
+    Spread, Stain, Stats, Trail,
 };
-use qs_sim::fteqw_network::{MessageReader, Recorded, Spot};
+use qs_sim::fteqw_network::{MessageReader, Recorded, SolidSize, Spot};
 use qs_sim::protocol::Protocol;
 use qs_units::{Axis, Vec3};
 
@@ -651,4 +653,166 @@ fn a_drifting_clock_stays_near_the_messages() {
         }
         assert!(clock.shown > time - 0.5);
     }
+}
+
+/// What the client's program is shown.
+fn frame_of(player: &Player) -> ClientFrame {
+    let mut frame = ClientFrame::default();
+    player.client.show_to_program(&mut frame);
+    frame
+}
+
+// spec FTENET-13.1: a program sees the clocks, and no entities before the server has told of any
+#[test]
+fn a_program_sees_the_clocks() {
+    let mut player = Player::new();
+    assert!(frame_of(&player).entities.is_none());
+    player.see(0.1, 1.0, &[entity(2, MODEL, [8.0; 3])]);
+    player.see(0.1, 1.5, &[entity(2, MODEL, [16.0; 3])]);
+    let frame = frame_of(&player);
+    assert_eq!(frame.message_times, Some([1.0, 1.5]));
+    assert_eq!(frame.server_time, frame.entities_at);
+    assert!(frame.now > 0.0 && frame.time > frame.last_time);
+    let sent = frame.entities.unwrap();
+    assert_eq!(sent.first().unwrap().origin, Vec3::splat(16.0));
+    assert_eq!(frame.entity_room, 3);
+}
+
+// spec FTENET-13.2: a program sees each player as the scoreboard has it, and one with -999 or -99
+// frags only watches
+#[test]
+fn a_program_sees_the_players() {
+    /// Where a serverinfo has the most players.
+    const MOST_AT: usize = 5;
+    let mut player = Player::new();
+    let mut level = serverinfo(Protocol::NETQUAKE);
+    level[MOST_AT] = 3;
+    player.hear(0.0, &[level]);
+    let mut names = msg(Protocol::NETQUAKE);
+    for (slot, name, frags) in [(0, "ranger", 5), (1, "ghost", -99), (2, "", -999)] {
+        names.write_byte(13);
+        names.write_byte(slot);
+        names.write_string(name.as_bytes());
+        names.write_byte(14);
+        names.write_byte(slot);
+        names.write_short(frags);
+    }
+    names.write_byte(17);
+    names.write_byte(0);
+    names.write_byte(0x4d);
+    player.hear(0.5, &[names.take()]);
+    let mut frame = frame_of(&player);
+    let [ranger, ghost, nobody, ..] = &*frame.players else {
+        return assert_eq!(frame.players.len(), 3);
+    };
+    assert_eq!((&*ranger.name, ranger.frags), (b"ranger".as_slice(), 5));
+    let clothes = [ranger.shirt, ranger.trousers];
+    assert_eq!(clothes, [4, 13].map(ClothesColor::Row));
+    let parts = [ranger, ghost, nobody].map(|player| player.part);
+    assert_eq!(parts, [Part::Playing, Part::Watching, Part::Playing]);
+    assert_eq!(ghost.userid, 1);
+    let entered = ranger.entered_at;
+    assert_eq!(entered, frame.now);
+    // The time that a player came in stays as the game goes on.
+    player.hear(0.5, &[]);
+    player.client.show_to_program(&mut frame);
+    assert_eq!(frame.players.first().unwrap().entered_at, entered);
+    assert!(frame.now > entered);
+}
+
+// spec FTENET-13.3: the player stays its own when the view is from another entity
+#[test]
+fn a_program_sees_its_own_player() {
+    let mut player = Player::new();
+    let own = SentEntity {
+        movetype: 3,
+        velocity: [80, 0, -8],
+        ..entity(1, MODEL, [32.0, 0.0, 0.0])
+    };
+    for view in [1, 7] {
+        let mut setview = msg(Protocol::NETQUAKE);
+        setview.write_byte(5);
+        setview.write_short(view);
+        player.hear(0.1, &[setview.take()]);
+        player.see(0.1, 1.0, std::slice::from_ref(&own));
+        let frame = frame_of(&player);
+        let [seat] = &*frame.seats else {
+            return assert_eq!(frame.seats.len(), 1);
+        };
+        assert_eq!((seat.player, seat.view_entity), (0, view));
+        assert_eq!(seat.origin, Vec3::new(32.0, 0.0, 0.0));
+        assert_eq!(seat.sent_velocity, Vec3::new(10.0, 0.0, -1.0));
+    }
+}
+
+// spec FTENET-13.4: the rules of moving are the usual ones until the server has told its own
+#[test]
+fn a_program_sees_the_rules_of_moving() {
+    const NUMBERS: [(i32, f32); 9] = [
+        (238, 1.0),
+        (239, 2.0),
+        (242, 0.0),
+        (243, 4.0),
+        (244, 5.0),
+        (245, 6.0),
+        (246, 7.0),
+        (248, 8.0),
+        (249, 0.5),
+    ];
+    let mut player = Player::new();
+    let before = frame_of(&player);
+    assert_eq!(before.rules, MoveRules::default());
+    assert_eq!(before.seats.first().unwrap().pace, MovePace::default());
+    let mut stats = msg(Protocol::NETQUAKE);
+    stats.write_byte(3);
+    stats.write_byte(225);
+    stats.write_long(1);
+    for (number, value) in NUMBERS {
+        stats.write_byte(79);
+        stats.write_byte(number);
+        stats.write_float(value);
+    }
+    player.hear(0.1, &[stats.take()]);
+    let frame = frame_of(&player);
+    let rules = MoveRules {
+        gravity: 0.0,
+        stop_speed: 4.0,
+        spectator_speed: 6.0,
+        accelerate: 7.0,
+        water_accelerate: 8.0,
+        friction: 1.0,
+        water_friction: 2.0,
+        ..MoveRules::default()
+    };
+    assert_eq!(frame.rules, rules);
+    let pace = MovePace {
+        top_speed: 5.0,
+        gravity: 0.5,
+    };
+    assert_eq!(frame.seats.first().unwrap().pace, pace);
+}
+
+// spec FTENET-13.5: what the server says is solid is so for a program too, as a box or as its model
+#[test]
+fn a_program_sees_what_is_solid() {
+    let mut player = Player::new();
+    let solid = |number, model, solid| SentEntity {
+        solid,
+        ..entity(number, model, [64.0, 0.0, 0.0])
+    };
+    let size = SolidSize::new(0x8020_1810);
+    let sent = [
+        solid(3, MODEL, SolidSize::NOT),
+        solid(4, 0, SolidSize::MODEL),
+        solid(5, MODEL, SolidSize::MODEL),
+        solid(6, 0, size),
+    ];
+    player.see(0.1, 1.0, &sent);
+    let frame = frame_of(&player);
+    let shapes = frame.solids.iter().map(|solid| (solid.entity, solid.shape));
+    let expected = [
+        (EdictNumber::new(5), SentShape::Model(MODEL.into())),
+        (EdictNumber::new(6), SentShape::Box(size.bounds())),
+    ];
+    assert_eq!(shapes.collect::<Vec<_>>(), expected);
 }

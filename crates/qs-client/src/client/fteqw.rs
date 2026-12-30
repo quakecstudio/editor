@@ -10,6 +10,7 @@
 //! messages that FTEQW adds, and what they show (FTENET-7 to FTENET-11).
 
 mod effects;
+mod frame;
 mod link;
 mod models;
 
@@ -74,6 +75,11 @@ pub(super) enum Pace {
 }
 
 impl ServerClock {
+    /// The times of the last two messages, the older first.
+    const fn messages(self) -> [f32; 2] {
+        [self.before, self.latest]
+    }
+
     /// A message has come whose time is `time`.
     const fn hear(&mut self, time: f32) {
         self.before = self.latest;
@@ -154,6 +160,8 @@ pub(super) struct Fteqw {
     game: Option<Game>,
     reader: MessageReader,
     clock: ServerClock,
+    /// `playernum`: the place of the client's own player, which the first `setview` of a level names.
+    player: Option<usize>,
     tracks: Tracks,
     flicker: Flicker,
     statics: Vec<SentEntity>,
@@ -349,7 +357,9 @@ impl Client {
             return Ok(Reading::Games);
         };
         if i32::from(command) == SVC_SETVIEW {
-            self.level.viewentity = usize::try_from(r.entity()).unwrap_or(0);
+            let entity = usize::try_from(r.entity()).unwrap_or(0);
+            self.level.viewentity = entity;
+            fteqw.player.get_or_insert_with(|| entity.saturating_sub(1));
             self.fteqw = Some(fteqw);
             return Ok(Reading::Read);
         }

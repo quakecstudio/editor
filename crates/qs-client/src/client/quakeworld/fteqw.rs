@@ -5,18 +5,24 @@
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_pred.c, CL_EntStateToPlayerState, CL_EntStateToPlayerCommand
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_ents.c, CL_SetSolidEntities
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_parse.c, CL_ProcessUserInfo
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_main.c, CL_CheckServerInfo
 
 //! What the prediction of a QuakeWorld client takes from the entities of FTEQW's server, which has
-//! the players among them (FTENET-9.7).
+//! the players among them (FTENET-9.7), and what it shows its program (FTENET-13).
 
-use qs_sim::client_program::SentEntity;
+use qc_vm::convert::double_to_float;
+use qs_sim::client_program::{
+    ClientFrame, ClothesColor, Footing, Move, MoveRules, Pace as MovePace, Part, Player, Seat,
+    SentEntity, SentMoves,
+};
 use qs_sim::fteqw_network::SolidSize;
 use qs_sim::quakeworld_client::{MoveCmd, PhysEnt, Shape};
 use qs_units::Vec3;
 
 use super::entities::PlayerState;
 use super::predict::WORLD_MODEL;
-use super::{MAX_CLIENTS, PF_DEAD, QuakeWorld, Role};
+use super::{MAX_CLIENTS, PF_DEAD, PlayerInfo, QuakeWorld, Role};
 use crate::client::Client;
 use crate::client::fteqw::Pace;
 use crate::client::game_state::GameState;
@@ -44,6 +50,84 @@ impl QuakeWorld {
         } else {
             Pace::Between
         }
+    }
+
+    /// The shirt and the trousers of each player, as its info string has them.
+    pub(in crate::client) fn clothes(&self) -> impl Iterator<Item = [ClothesColor; 2]> {
+        let color = |player: &PlayerInfo, key: &[u8]| {
+            ClothesColor::read(&player.userinfo.value_for_key(key)).unwrap_or_default()
+        };
+        self.players
+            .iter()
+            .map(move |player| [color(player, b"topcolor"), color(player, b"bottomcolor")])
+    }
+
+    /// Shows a client's program the players, how they move and what the player here has asked for.
+    /// The client's clock is at `time`.
+    pub(in crate::client) fn show_to_program(&self, frame: &mut ClientFrame, time: f32) {
+        let now = self.connection.realtime;
+        frame.now = now;
+        frame.completed_at = self.completed_time.into();
+        frame.challenge = self.connection.connecting.challenge().cast_unsigned();
+        let info = |key: &[u8]| self.serverinfo.value_for_key(key);
+        frame.deathmatch = qs_sim::atoi(&info(b"deathmatch"));
+        frame.game_speed = game_speed(&info(b"*gamespeed"));
+        let vars = self.prediction.movevars;
+        frame.rules = MoveRules {
+            gravity: vars.gravity,
+            stop_speed: vars.stopspeed,
+            spectator_speed: vars.spectatormaxspeed,
+            accelerate: vars.accelerate,
+            water_accelerate: vars.wateraccelerate,
+            friction: vars.friction,
+            water_friction: vars.waterfriction,
+            ..MoveRules::default()
+        };
+        let shown = frame.players.iter_mut().zip(&self.players);
+        for (player, info) in shown {
+            info.show(player);
+            player.entered_at = now - f64::from(time - info.entertime);
+        }
+        self.show_moves(frame);
+    }
+
+    /// The player here: where the client has predicted that it is.
+    pub(in crate::client) fn show_seat(&self, seat: &mut Seat) {
+        let vars = self.prediction.movevars;
+        seat.player = self.playernum.index();
+        seat.origin = self.prediction.simorg;
+        seat.velocity = self.prediction.simvel;
+        seat.pace = MovePace {
+            top_speed: vars.maxspeed,
+            gravity: vars.entgravity,
+        };
+        let state = self
+            .frame(self.packets.validsequence)
+            .and_then(|frame| frame.playerstate.get(seat.player));
+        seat.footing = match state.and_then(|state| state.onground) {
+            Some(_) => Footing::OnGround,
+            None => Footing::InAir,
+        };
+    }
+
+    /// The moves whose frames the client still has.
+    fn show_moves(&self, frame: &mut ClientFrame) {
+        let next = self.connection.netchan.outgoing();
+        frame.sequence = next.cast_signed();
+        frame.answered = self.packets.parsecount.cast_signed();
+        frame.pending = vec![Move::default()];
+        let kept = u32::try_from(self.packets.frames.len()).unwrap_or(0);
+        frame.sent = (next.saturating_sub(kept).max(1)..next)
+            .filter_map(|sequence| {
+                let sent = self.frame(sequence)?;
+                let sequence = sequence.cast_signed();
+                Some(SentMoves {
+                    sequence,
+                    sent_at: sent.senttime,
+                    moves: vec![Move::of_sent(sequence, &sent.cmd)],
+                })
+            })
+            .collect();
     }
 
     /// `CL_SetSolidEntities`: what a player runs into beside the map and the other players.
@@ -111,6 +195,28 @@ impl Client {
                 *kept = state;
             }
         }
+    }
+}
+
+/// `cl.gamespeed`: the server tells it as a percentage. One below a tenth is no speed at all.
+fn game_speed(told: &[u8]) -> f32 {
+    const WHOLE: f64 = 100.0;
+    const SLOWEST: f32 = 0.1;
+    let speed = double_to_float(f64::from(qs_sim::c_atof(told)) / WHOLE);
+    if speed < SLOWEST { 1.0 } else { speed }
+}
+
+impl PlayerInfo {
+    /// `CL_ProcessUserInfo`: shows `player` as this one.
+    fn show(&self, player: &mut Player) {
+        player.name = self.userinfo.value_for_key(b"name");
+        player.userid = self.userid;
+        player.ping = self.ping;
+        player.lost = self.pl;
+        player.part = match self.role() {
+            Role::Player => Part::Playing,
+            Role::Spectator => Part::Watching,
+        };
     }
 }
 

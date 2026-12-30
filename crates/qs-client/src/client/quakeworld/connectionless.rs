@@ -73,6 +73,13 @@ pub(super) struct Connecting {
     sent: Vec<(NetAdr, Vec<u8>)>,
 }
 
+impl Connecting {
+    /// `cls.challenge`.
+    pub(super) const fn challenge(&self) -> i32 {
+        self.challenge
+    }
+}
+
 impl Default for Connecting {
     fn default() -> Self {
         Self {

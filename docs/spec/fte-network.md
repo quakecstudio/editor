@@ -331,3 +331,26 @@ An effect has a name, such as `te_explosion`. These are the ones that FTE's clas
   coloured light styles, the stats and the entities. FTE's client has the server send the entities again instead. Neither has the brushes and the pictures
   that the server has added.
 - **FTENET-12.2** A stat with a fraction is written as a float. FTE writes its whole part as a long, where its own reader expects a float.
+
+## FTENET-13 What a client shows its program
+
+**Source:** `client/pr_csqc.c`, `CSQC_DrawView`, `CSQC_ChangeLocalPlayer`; `client/cl_ents.c`, `CL_SetSolidEntities`;
+`client/cl_parse.c`, `CL_ProcessUserInfo`, `CLNQ_CheckPlayerIsSpectator`, `CL_SetStatMovevar`; `client/cl_main.c`,
+`CL_CheckServerInfo`.
+
+- **FTENET-13.1** A client's program sees the clocks of the client and of the server, the times of the last two messages, and
+  the entities of the latest one. Before the first message there are no entities.
+- **FTENET-13.2** It sees the name, frags, number and clothes of each player. In QuakeWorld they are those of the player's info
+  string, and a player with `*spectator` in it only watches. In the other games they are those of the scoreboard, the
+  number is the player's slot from 0 on, and a player with -999 or -99 frags only watches. FTE does not know when a player
+  of those games came in, and says 0. This client says when it first heard the name.
+- **FTENET-13.3** The first `setview` of a level names the client's own player. A later one changes whose eyes the view is from,
+  and the player stays the same.
+- **FTENET-13.4** The rules of moving are those of FTENET-5.3 once the server has sent them. Before that they are the ones that a
+  QuakeWorld server sends when a client joins, and in the other games the usual ones: a gravity of 800, a top speed of 320.
+- **FTENET-13.5** A solid entity of the latest message is a box, or it has the shape of its model. One that is to have the shape
+  of its model but has no model is not solid.
+- **FTENET-13.6** In QuakeWorld it sees the last 64 moves that were sent, when each was sent, and the last that the server has
+  answered. In the other games the host sends the moves, so it is the host that shows them.
+- **FTENET-13.7** The speed of the game is the server's info `*gamespeed`, a percentage. One below 10 counts as 100. The other
+  games have no such info, and their speed is 1.

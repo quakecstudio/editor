@@ -32,43 +32,43 @@ pub(super) const SVC_STAT_TEXT: u8 = 78;
 pub(super) const SVC_STAT_FLOAT: u8 = 79;
 
 /// `STAT_*`: what each number is about.
-mod stat {
-    pub(super) const HEALTH: usize = 0;
-    pub(super) const WEAPON_MODEL: usize = 2;
-    pub(super) const AMMO: usize = 3;
-    pub(super) const ARMOR: usize = 4;
-    pub(super) const WEAPON_FRAME: usize = 5;
-    pub(super) const SHELLS: usize = 6;
-    pub(super) const NAILS: usize = 7;
-    pub(super) const ROCKETS: usize = 8;
-    pub(super) const CELLS: usize = 9;
-    pub(super) const ACTIVE_WEAPON: usize = 10;
-    pub(super) const ITEMS: usize = 15;
-    pub(super) const VIEW_HEIGHT: usize = 16;
-    pub(super) const VIEW2: usize = 20;
-    pub(super) const VIEW_ZOOM: usize = 21;
-    pub(super) const IDEAL_PITCH: usize = 25;
-    pub(super) const PUNCH_ANGLE: usize = 26;
-    pub(super) const MOVE_FLAGS: usize = 225;
-    pub(super) const FRICTION: usize = 238;
-    pub(super) const WATER_FRICTION: usize = 239;
-    pub(super) const TIC_RATE: usize = 240;
-    pub(super) const TIME_SCALE: usize = 241;
-    pub(super) const GRAVITY: usize = 242;
-    pub(super) const STOP_SPEED: usize = 243;
-    pub(super) const MAX_SPEED: usize = 244;
-    pub(super) const SPECTATOR_MAX_SPEED: usize = 245;
-    pub(super) const ACCELERATE: usize = 246;
-    pub(super) const AIR_ACCELERATE: usize = 247;
-    pub(super) const WATER_ACCELERATE: usize = 248;
-    pub(super) const OWN_GRAVITY: usize = 249;
-    pub(super) const JUMP_VELOCITY: usize = 250;
-    pub(super) const EDGE_FRICTION: usize = 251;
-    pub(super) const MAX_AIR_SPEED: usize = 252;
-    pub(super) const STEP_HEIGHT: usize = 253;
-    pub(super) const AIR_ACCELERATE_QW: usize = 254;
+pub(super) mod stat {
+    pub(in crate::fteqw) const HEALTH: usize = 0;
+    pub(in crate::fteqw) const WEAPON_MODEL: usize = 2;
+    pub(in crate::fteqw) const AMMO: usize = 3;
+    pub(in crate::fteqw) const ARMOR: usize = 4;
+    pub(in crate::fteqw) const WEAPON_FRAME: usize = 5;
+    pub(in crate::fteqw) const SHELLS: usize = 6;
+    pub(in crate::fteqw) const NAILS: usize = 7;
+    pub(in crate::fteqw) const ROCKETS: usize = 8;
+    pub(in crate::fteqw) const CELLS: usize = 9;
+    pub(in crate::fteqw) const ACTIVE_WEAPON: usize = 10;
+    pub(in crate::fteqw) const ITEMS: usize = 15;
+    pub(in crate::fteqw) const VIEW_HEIGHT: usize = 16;
+    pub(in crate::fteqw) const VIEW2: usize = 20;
+    pub(in crate::fteqw) const VIEW_ZOOM: usize = 21;
+    pub(in crate::fteqw) const IDEAL_PITCH: usize = 25;
+    pub(in crate::fteqw) const PUNCH_ANGLE: usize = 26;
+    pub(in crate::fteqw) const MOVE_FLAGS: usize = 225;
+    pub(in crate::fteqw) const FRICTION: usize = 238;
+    pub(in crate::fteqw) const WATER_FRICTION: usize = 239;
+    pub(in crate::fteqw) const TIC_RATE: usize = 240;
+    pub(in crate::fteqw) const TIME_SCALE: usize = 241;
+    pub(in crate::fteqw) const GRAVITY: usize = 242;
+    pub(in crate::fteqw) const STOP_SPEED: usize = 243;
+    pub(in crate::fteqw) const MAX_SPEED: usize = 244;
+    pub(in crate::fteqw) const SPECTATOR_MAX_SPEED: usize = 245;
+    pub(in crate::fteqw) const ACCELERATE: usize = 246;
+    pub(in crate::fteqw) const AIR_ACCELERATE: usize = 247;
+    pub(in crate::fteqw) const WATER_ACCELERATE: usize = 248;
+    pub(in crate::fteqw) const OWN_GRAVITY: usize = 249;
+    pub(in crate::fteqw) const JUMP_VELOCITY: usize = 250;
+    pub(in crate::fteqw) const EDGE_FRICTION: usize = 251;
+    pub(in crate::fteqw) const MAX_AIR_SPEED: usize = 252;
+    pub(in crate::fteqw) const STEP_HEIGHT: usize = 253;
+    pub(in crate::fteqw) const AIR_ACCELERATE_QW: usize = 254;
     /// The two parts of Hexen II's objectives.
-    pub(super) const OBJECTIVES: [i32; 2] = [83, 84];
+    pub(in crate::fteqw) const OBJECTIVES: [i32; 2] = [83, 84];
 }
 
 /// `STAT_VIEWZOOM_SCALE`.

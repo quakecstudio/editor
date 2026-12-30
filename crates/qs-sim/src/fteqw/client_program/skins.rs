@@ -31,11 +31,6 @@ const SETS: usize = 32;
 const LAYERS: usize = 64;
 /// How many numbers say which part of a picture is taken, or how it is tinted.
 const PART: usize = 4;
-/// `Q1UNSPECIFIED`: a colour that is not set.
-const NO_COLOR: u32 = 0x00ff_ffff;
-/// `0xff000000`: the number has a red, a green and a blue.
-const MIXED: u32 = 0xff00_0000;
-const HEX: u32 = 16;
 
 /// The bytes that are words of their own where a line starts, and in the rest of it.
 const AT_START: &[u8] = b",";
@@ -277,8 +272,8 @@ impl SkinFile {
                 }
             }
             b"qwskin" => self.player_skin = words.word(),
-            b"q1lower" => self.trousers = color(&words.word()),
-            b"q1upper" => self.shirt = color(&words.word()),
+            b"q1lower" => self.trousers = ClothesColor::read(&words.word()),
+            b"q1upper" => self.shirt = ClothesColor::read(&words.word()),
             b"h2class" => self.class = Some(c_atoi(&words.word())),
             // Quake III's places for other models.
             _ if first.starts_with(b"tag_") => {}
@@ -299,28 +294,6 @@ impl SkinFile {
             layers,
         });
     }
-}
-
-/// A colour of a player's clothes: `0x` and red, green and blue, or a row of the palette.
-fn color(word: &[u8]) -> Option<ClothesColor> {
-    let number = match word.strip_prefix(b"0x") {
-        Some(digits) => {
-            let digits = digits
-                .iter()
-                .map_while(|byte| char::from(*byte).to_digit(HEX));
-            MIXED | digits.fold(0, |number: u32, digit| number.wrapping_mul(HEX) | digit)
-        }
-        None => c_atoi(word).cast_unsigned(),
-    };
-    if number == NO_COLOR {
-        return None;
-    }
-    let [kind, red, green, blue] = number.to_be_bytes();
-    Some(if kind == u8::MAX {
-        ClothesColor::Mixed([red, green, blue])
-    } else {
-        ClothesColor::Row(blue)
-    })
 }
 
 /// A skin's number, 1 for the first.

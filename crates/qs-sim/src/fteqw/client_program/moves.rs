@@ -21,6 +21,8 @@ use super::frame::{ClientFrame, DEVICES, Device, MAX_SEATS, Move, Pause, SentMov
 use crate::angle_vectors;
 use crate::fteqw::map::MapCall;
 use crate::fteqw::placing::Answer;
+use crate::player::UserCmd;
+use crate::pmove::MoveCmd;
 use crate::server::ServerCall;
 
 /// `SHORT2ANGLE`'s and `ANGLE2SHORT`'s: the steps of a whole turn, and its degrees.
@@ -212,6 +214,56 @@ impl ServerCall<'_, '_, '_> {
         if let Some(weapon) = self.asked_wide(&named("weapon")) {
             device.weapon = weapon;
         }
+    }
+}
+
+impl Move {
+    /// A move of QuakeWorld's protocol, which was sent as number `sequence`.
+    #[must_use]
+    pub fn of_sent(sequence: i32, sent: &MoveCmd) -> Self {
+        let [forward, side, up] = sent.moves.map(i32::from);
+        Self {
+            sequence,
+            milliseconds: sent.msec.into(),
+            angles: sent.angles.map(steps),
+            forward,
+            side,
+            up,
+            buttons: sent.buttons.into(),
+            impulse: sent.impulse.into(),
+            ..Self::default()
+        }
+    }
+
+    /// What the player's keys and mouse ask for in a frame of `milliseconds`.
+    #[must_use]
+    pub fn of_input(sequence: i32, milliseconds: f32, input: &UserCmd) -> Self {
+        let [forward, side, up] = [input.forward, input.side, input.up].map(float_to_int);
+        Self {
+            sequence,
+            milliseconds,
+            angles: input.angles.map(steps),
+            forward,
+            side,
+            up,
+            buttons: input.buttons.into(),
+            impulse: input.impulse.into(),
+            light_level: input.light_level.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Has `input` ask for what this move does. The game's own protocol has room for the first 8
+    /// buttons, and for an impulse up to 255.
+    pub fn change_input(&self, input: &mut UserCmd) {
+        let [buttons, ..] = self.buttons.to_le_bytes();
+        let [impulse, ..] = self.impulse.to_le_bytes();
+        input.angles = self.angles.map(degrees);
+        [input.forward, input.side, input.up] =
+            [self.forward, self.side, self.up].map(int_to_float);
+        input.buttons = buttons;
+        input.impulse = impulse;
+        input.light_level = u8::try_from(self.light_level).unwrap_or(u8::MAX);
     }
 }
 

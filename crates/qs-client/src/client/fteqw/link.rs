@@ -17,6 +17,7 @@ use qs_sim::protocol::{EntAlpha, EntScale};
 use qs_units::Vec3;
 
 use super::{Fteqw, Shower};
+use crate::client::game_state::GameState;
 use crate::client::level::Level;
 use crate::client::{Client, ModelIndex};
 use crate::models::{ModelKind, Random};
@@ -140,12 +141,16 @@ impl Client {
     }
 
     /// The shirt and the trousers of each player.
-    fn clothes(&self) -> Vec<[ClothesColor; 2]> {
+    pub(super) fn clothes(&self) -> Vec<[ClothesColor; 2]> {
         const ROWS: i32 = 16;
         let row = |color: i32| {
             let row = color.checked_rem_euclid(ROWS).unwrap_or(0);
             ClothesColor::Row(u8::try_from(row).unwrap_or(0))
         };
+        match &self.state {
+            GameState::QuakeWorld(qw) => return qw.clothes().collect(),
+            GameState::Quake | GameState::Hexen2(_) => {}
+        }
         let scores = self.level.scores.iter();
         scores
             .map(|score| {

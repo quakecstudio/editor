@@ -3,7 +3,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_parse.c, CL_SetStatNumeric, CL_SetStatString
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_parse.c, CL_ProcessUserInfo, CL_SetStatMovevar, CL_SetStatNumeric, CL_SetStatString
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/sbar.c, Sbar_SortFrags
 
 //! What the client shows a client program of the game (CSM-6): the time, the players, the
@@ -21,7 +21,9 @@ use crate::fteqw::consoles::Consoles;
 use crate::fteqw::keys::KeyBinds;
 use crate::fteqw::pmove::Coordinates;
 use crate::fteqw::sent::{SentEntity, SentPlayer};
+use crate::fteqw::stats::stat;
 use crate::protocol::Protocol;
+use crate::spawn::c_atoi;
 
 /// `MAX_CL_STATS`: how many numbers of the status bar a player has.
 pub const MAX_STATS: usize = 256;
@@ -89,6 +91,11 @@ impl Stats {
         self.numbers.get(stat).copied().unwrap_or(0.0)
     }
 
+    /// Whether the server has said how players move (FTENET-5.2).
+    fn has_rules(&self) -> bool {
+        self.whole(stat::MOVE_FLAGS) != 0
+    }
+
     /// Stat `stat` as a text.
     #[must_use]
     pub fn text(&self, stat: usize) -> &[u8] {
@@ -111,6 +118,33 @@ impl ClothesColor {
     pub(in crate::fteqw) const TROUSERS: Self = Self::Row(6);
     /// The rows of the palette, which a program for DarkPlaces has both colours in one number by.
     pub(super) const ROWS: u32 = 16;
+
+    /// A colour as a text has it: `0x` and red, green and blue, or a row of the palette. `None` for
+    /// the number that stands for no colour.
+    #[must_use]
+    pub fn read(word: &[u8]) -> Option<Self> {
+        const NO_COLOR: u32 = 0x00ff_ffff;
+        const MIXED: u32 = 0xff00_0000;
+        const HEX: u32 = 16;
+        let number = match word.strip_prefix(b"0x") {
+            Some(digits) => {
+                let digits = digits
+                    .iter()
+                    .map_while(|byte| char::from(*byte).to_digit(HEX));
+                MIXED | digits.fold(0, |number: u32, digit| number.wrapping_mul(HEX) | digit)
+            }
+            None => c_atoi(word).cast_unsigned(),
+        };
+        if number == NO_COLOR {
+            return None;
+        }
+        let [kind, red, green, blue] = number.to_be_bytes();
+        Some(if kind == u8::MAX {
+            Self::Mixed([red, green, blue])
+        } else {
+            Self::Row(blue)
+        })
+    }
 
     /// `dtopcolor`: the number that FTE keeps it as.
     pub(super) const fn number(self) -> u32 {
@@ -231,6 +265,18 @@ pub struct Pace {
 impl Pace {
     /// `sv_maxspeed`, until the server says another.
     const TOP_SPEED: f32 = 320.0;
+
+    /// What the stats say of it, once the server has sent those (`CL_SetStatMovevar`).
+    #[must_use]
+    pub fn told_by(self, stats: &Stats) -> Self {
+        if !stats.has_rules() {
+            return self;
+        }
+        Self {
+            top_speed: stats.number(stat::MAX_SPEED),
+            gravity: stats.number(stat::OWN_GRAVITY),
+        }
+    }
 }
 
 impl Default for Pace {
@@ -262,6 +308,24 @@ impl MoveRules {
     const SPECTATOR_SPEED: f32 = 500.0;
     const ACCELERATE: f32 = 10.0;
     const FRICTION: f32 = 6.0;
+
+    /// What the stats say of them, once the server has sent those (`CL_SetStatMovevar`).
+    #[must_use]
+    pub fn told_by(self, stats: &Stats) -> Self {
+        if !stats.has_rules() {
+            return self;
+        }
+        Self {
+            gravity: stats.number(stat::GRAVITY),
+            stop_speed: stats.number(stat::STOP_SPEED),
+            spectator_speed: stats.number(stat::SPECTATOR_MAX_SPEED),
+            accelerate: stats.number(stat::ACCELERATE),
+            water_accelerate: stats.number(stat::WATER_ACCELERATE),
+            friction: stats.number(stat::FRICTION),
+            water_friction: stats.number(stat::WATER_FRICTION),
+            coordinates: self.coordinates,
+        }
+    }
 }
 
 impl Default for MoveRules {
