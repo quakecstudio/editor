@@ -319,6 +319,8 @@ as C's conversion to a `size_t` gives on id's machine.
 - **FTEBI-14.6** `error` prints its text, then ends the server with `Program error:` and the text. For a developer it
   prints `break statement` instead and the program goes on. `break` prints the same. `traceon` and `traceoff` change
   nothing that is seen without a debugger.
+- **FTEBI-14.7** `ignore` and the builtins that FTE's server only knows by name, such as `getsoundtime`, `set_extra_flags`
+  and `js_run_script`, do nothing and give 0.
 
 ## FTEBI-15 Entities
 
@@ -404,3 +406,68 @@ as C's conversion to a `size_t` gives on id's machine.
   `dimension_` field of 255 and `uniquespawnid` count as not set too.
 - **FTEBI-16.8** `coredump` writes the file `core.txt` with the functions that run, the globals that a saved game keeps and
   every entity. The values of locals are the ones they have now. FTE takes a caller's from the wrong place of its stack.
+
+## FTEBI-17 JSON
+
+**Source:** `common/pr_bgcmd.c`, `PR_JSON_Count`, `PR_JSON_Linearise`, `PF_json_parse`, `PF_json_get_value_type`,
+`PF_json_get_name`, `PF_json_get_integer`, `PF_json_get_float`, `PF_json_get_string`, `PF_json_get_length`,
+`PF_json_get_child_at_index`, `PF_json_find_object_child`; `common/json.c`, `JSON_Parse`, `JSON_ParseNode`,
+`JSON_ParseString`, `JSON_SkipWhite`, `JSON_ReadBody`.
+
+- **FTEBI-17.1** `json_parse` gives a pointer to the one value of a text, or a null pointer when the text is wrong. It
+  differs from the JSON standard in these ways:
+
+  - Comments of C and C++ are blanks, and a UTF-8 byte order mark may be first.
+  - A list or an object may have a `,` after its last value.
+  - A key without a `:` is passed over, and so is one whose value is missing at the end.
+  - A word without quotes is a number, whatever it is. `true`, `false` and `null` may be in capitals.
+  - A blank between a value of a list and the `,` after it is wrong.
+
+  Ours also refuses a value that is inside more than 1000 others, where FTE runs out of stack.
+- **FTEBI-17.2** In a string, `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r` and `\t` are the standard's characters, and any
+  other one after a `\` stays with its `\`. A `\u` and four digits is a character, or a half of one, in UTF-8. FTE looks for
+  the digits in the text that it is writing and so finds none that are there. Ours finds them. A key is kept as it is
+  written.
+- **FTEBI-17.3** A value is a block of the program's memory, which `json_free` gives back from its root. Its type is 0
+  for a string, 1 for a number, 2 for an object, 3 for a list, 4 for true, 5 for false and 6 for null. A null pointer is a
+  null value, and a pointer past the memory is an error. `json_get_integer` and `json_get_float` give a number, 1 for true,
+  or the number that a string starts with. `json_get_child_at_index` gives a value of a list or an object by its place, and
+  `json_find_object_child` the first of a name. In a list the names are the places.
+
+## FTEBI-18 Threads
+
+**Source:** `common/pr_bgcmd.c`, `PF_Abort`, `PF_Sleep`, `PF_Fork`, `PR_CreateThread`, `PR_RunThreads`,
+`PR_ClearThreads`; `server/sv_phys.c`, `SV_Physics`.
+
+A program can stop its functions and have the server go on with them in a later frame (FTEVM-21).
+
+- **FTEBI-18.1** `abort` stops the functions that run, back to the one that the engine called. `sleep` does so too, and
+  they go on after its number of seconds.
+- **FTEBI-18.2** `fork` gives 0 and the functions go on. They also go on a second time from the same place, after its
+  number of seconds or in the next frame when it has none, and that time it gives 1.
+- **FTEBI-18.3** Each frame, after `StartFrame`, the server goes on with the threads whose time it is. The thread that was
+  made last is first. `self` and `other` are both what `self` was, or the world when that entity's number has since been
+  given to another.
+- **FTEBI-18.4** The threads end with the level.
+
+## FTEBI-19 The program's functions and globals by name
+
+**Source:** `common/pr_bgcmd.c`, `PF_externcall`, `PF_externrefcall`, `PF_externset`, `PF_externvalue`,
+`PF_setwatchpoint`; `qclib/initlib.c`, `PR_FindFunc`, `PR_FindGlobal`; `qclib/pr_edict.c`, `ED_FindFunction`.
+
+FTE can run several programs in one virtual machine. The first parameter of these builtins is a program's number. The
+game's own is 0. Number -1 is the program that runs, -2 the first program that has the name, and -3 the last.
+
+- **FTEBI-19.1** The name of a function may start with a program's number and a `:`, which counts instead of the
+  parameter. A number over 64 is also said on the console: `Progsnum 65 out of bounds`.
+- **FTEBI-19.2** `externvalue` gives the global that the joined parameters after the first name, or its address when they
+  start with `&`. When there is no such global it gives the function of that name, or 0. For globals, -3 is no
+  program.
+- **FTEBI-19.3** `externset` sets the global that its parameters from the third on name to its second, and does nothing
+  when there is none.
+- **FTEBI-19.4** `externcall` runs the function that its second parameter names, and `externrefcall` the function that its
+  second parameter is. The function has their other parameters as its first ones. When there is no function of the name,
+  the function `MissingFunc` has the name and then the parameters. When there is none of that name either, the server
+  ends with `Couldn't find function` and the name.
+- **FTEBI-19.5** `setwatchpoint` watches the word at an address (FTEVM-22). It is a float for type 2, a string for type
+  1, and a whole number for any other. An address outside the program's memory is `Watchpoint failure`.

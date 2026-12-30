@@ -16,8 +16,10 @@ mod engine;
 mod entities;
 mod entity_text;
 mod files;
+mod json;
 mod memory;
 mod numbers;
+mod programs;
 mod search;
 mod settings;
 mod stores;
@@ -32,8 +34,8 @@ use qc_vm::{Builtins, Context, RunError};
 
 use super::engine_vars::read_system_global_entity;
 use super::parms::{
-    read_parm_float, read_parm_raw, read_parm_vector, write_parm, write_return_float,
-    write_return_int, write_return_vector,
+    read_parm_float, read_parm_raw, read_parm_slots, read_parm_vector, write_parm,
+    write_parm_slots, write_return_float, write_return_int, write_return_vector,
 };
 use super::{BaseBuiltins, called_name, to_run_error};
 use crate::engine_state::EngineState;
@@ -112,11 +114,16 @@ impl Function {
             .or_else(|| call.searches(self))
             .or_else(|| call.encodings(self))
             .or_else(|| call.engine_calls(self))
+            .or_else(|| call.programs(self))
             .or_else(|| call.entities(self))
-            .or_else(|| call.entity_texts(self));
+            .or_else(|| call.entity_texts(self))
+            .or_else(|| call.json(self));
         match done {
             Some(done) => Some(done.map_err(|error| to_run_error(context, error))),
-            None => call.program_calls(self).or_else(|| call.linking(self)),
+            None => call
+                .program_calls(self)
+                .or_else(|| call.time_calls(self))
+                .or_else(|| call.linking(self)),
         }
     }
 }
@@ -304,6 +311,19 @@ impl Call<'_, '_, '_> {
     /// As [`Self::float`].
     pub fn set_parm(&mut self, n: u16, value: Slot) -> Outcome {
         write_parm(self.context, n, value)
+    }
+
+    /// The three slots of parameter `n`.
+    pub(super) fn parm_slots(
+        &mut self,
+        n: u16,
+    ) -> Result<[Slot; PROGS_VECTOR_SLOTS], BuiltinError> {
+        read_parm_slots(self.context, n)
+    }
+
+    /// Writes the three slots of parameter `n`.
+    pub(super) fn set_parm_slots(&mut self, n: u16, slots: [Slot; PROGS_VECTOR_SLOTS]) -> Outcome {
+        write_parm_slots(self.context, n, slots)
     }
 
     /// `G_FLOAT(OFS_RETURN) = value`.

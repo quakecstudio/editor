@@ -82,6 +82,9 @@ pr_enable_uriget: blocking \"http://example.invalid/\"
 [QLoopBack:3]
 []
 []
+0
+0
+null
 break statement
 for a developer
 break statement

@@ -192,6 +192,7 @@ impl ServerCall<'_, '_, '_> {
         self.set_time(self.clock());
         let start = self.global("StartFrame").as_i32();
         self.run(start)?;
+        self.run_threads()?;
         let hexen2 = match self.game() {
             Game::Hexen2 => true,
             Game::Quake | Game::QuakeWorld => false,

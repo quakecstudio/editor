@@ -110,7 +110,7 @@ impl Machine {
     }
 
     /// Stores `value` `offset` slots into the local stack, which grows to hold it.
-    fn set_local(&mut self, offset: usize, value: Slot) {
+    pub(super) fn set_local(&mut self, offset: usize, value: Slot) {
         let stack = &mut self.localstack;
         if offset >= stack.len() {
             stack.resize(offset.saturating_add(1), Slot::ZERO);

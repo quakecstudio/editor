@@ -29,6 +29,8 @@ mod program;
 mod state;
 mod switch;
 mod text;
+mod thread;
+mod watch;
 
 pub use fault::{Access, FteFault, PointerFault};
 use heap::Heap;
@@ -36,6 +38,9 @@ pub use heap::HeapError;
 use program::FteStatement;
 use switch::Switch;
 pub use text::StringValue;
+pub use thread::Thread;
+use watch::Watch;
+pub use watch::{WatchChange, WatchType, WatchedBy};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -74,6 +79,10 @@ pub(crate) struct FteState {
     spushed: i32,
     /// `prstack_t.pushed` of each frame of the call stack: what the caller had pushed.
     pushed: Vec<i32>,
+    /// `prinst.exitdepth`: the depth of the call stack before the current run's function.
+    exit_depth: usize,
+    /// The word the program watches (FTEVM-22).
+    watch: Option<Watch>,
     /// The global `cycle_wrapped`, when the program has one (FTEVM-16.3).
     cycle_wrapped: Option<i32>,
 }
@@ -89,6 +98,8 @@ impl Clone for FteState {
             named: self.named.clone(),
             spushed: self.spushed,
             pushed: self.pushed.clone(),
+            exit_depth: self.exit_depth,
+            watch: self.watch.clone(),
             cycle_wrapped: self.cycle_wrapped,
         }
     }
@@ -101,6 +112,8 @@ impl Clone for FteState {
         self.named.clone_from(&source.named);
         self.spushed = source.spushed;
         self.pushed.clone_from(&source.pushed);
+        self.exit_depth = source.exit_depth;
+        self.watch.clone_from(&source.watch);
         self.cycle_wrapped = source.cycle_wrapped;
     }
 }
@@ -109,6 +122,7 @@ impl FteState {
     /// The state after an error ended every run: no function is active (VM-19.6).
     pub(crate) fn reset_depth(&mut self) {
         self.pushed.clear();
+        self.exit_depth = 0;
         self.spushed = 0;
     }
 
@@ -149,20 +163,10 @@ impl Machine {
     ) -> Result<(), RunError> {
         let (statements, memory) = fte;
         observer.run(self, function);
-        let runaway = self.runaway;
-        let mut run = FteRun {
-            machine: self,
-            progs,
-            server,
-            builtins: &mut *builtins,
-            observer: &mut *observer,
-            memory,
-            switch: Switch::default(),
-            warned: false,
-            runaway,
-        };
+        let exit_depth = self.stack.len();
+        let mut run = FteRun::new(self, progs, server, &mut *builtins, &mut *observer, memory);
         if run.start(function)? {
-            run.statements(&statements)?;
+            run.until(exit_depth, |run| run.statements(&statements))?;
         }
         observer.exit(self);
         // FTEVM-20.2: `if (!prinst.pr_depth) PR_RunGC (progfuncs);`
@@ -173,14 +177,59 @@ impl Machine {
     }
 }
 
-impl FteRun<'_, '_> {
+impl<'r, 'p> FteRun<'r, 'p> {
+    /// A run that has done nothing yet.
+    fn new(
+        machine: &'r mut Machine,
+        progs: &'r Progs<'p>,
+        server: ServerState,
+        builtins: &'r mut dyn Builtins,
+        observer: &'r mut dyn Observer,
+        memory: FteMemory,
+    ) -> Self {
+        let runaway = machine.runaway;
+        Self {
+            machine,
+            progs,
+            server,
+            builtins,
+            observer,
+            memory,
+            switch: Switch::default(),
+            warned: false,
+            runaway,
+        }
+    }
+
+    /// Does `work` with `exit_depth` as the depth this run ends at, and puts the outer run's back.
+    fn until(
+        &mut self,
+        exit_depth: usize,
+        work: impl FnOnce(&mut Self) -> Result<(), RunError>,
+    ) -> Result<(), RunError> {
+        let set = |run: &mut Self, depth| {
+            let fte = run.machine.fte.as_deref_mut();
+            fte.map_or(0, |fte| core::mem::replace(&mut fte.exit_depth, depth))
+        };
+        let outer = set(self, exit_depth);
+        let done = work(self);
+        set(self, outer);
+        done
+    }
+
     /// `PR_ExecuteCode16` and 32: runs statements until the function the run started with
-    /// returns.
+    /// returns, or a builtin makes every function of the run return (FTEVM-21.2).
     fn statements(&mut self, statements: &[FteStatement]) -> Result<(), RunError> {
-        // `prinst.exitdepth`: the depth before the run's function was entered.
-        let exit_depth = self.machine.stack.len().saturating_sub(1);
+        let exit_depth = self.machine.fte.as_ref().map_or(0, |fte| fte.exit_depth);
+        let mut is_watching = self.is_watching();
+        if is_watching {
+            self.check_watch(WatchedBy::Engine);
+        }
         loop {
             self.machine.xstatement = self.machine.xstatement.wrapping_add(1);
+            if is_watching {
+                self.check_watch(WatchedBy::Function(self.function_name()));
+            }
             let (function, statement) = (self.machine.xfunction, self.machine.xstatement);
             let Some(st) = usize::try_from(statement)
                 .ok()
@@ -203,7 +252,7 @@ impl FteRun<'_, '_> {
                     (None, false)
                 }
                 Control::Return => {
-                    self.leave_function();
+                    self.machine.leave_fte_function(self.progs);
                     (None, true)
                 }
             };
@@ -214,8 +263,11 @@ impl FteRun<'_, '_> {
                 op.statement_number(),
                 builtin,
             );
-            if returned && self.machine.stack.len() == exit_depth {
-                return Ok(());
+            if returned || builtin.is_some() {
+                if self.machine.stack.len() == exit_depth {
+                    return Ok(());
+                }
+                is_watching = self.is_watching();
             }
         }
     }

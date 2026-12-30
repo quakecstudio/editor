@@ -7,7 +7,7 @@
 //! Starting a run, calling and returning (FTEVM-15).
 
 use qc_edict::FTE_LOCALSTACK_SIZE;
-use qc_progs::{CallPassing, Function, Op};
+use qc_progs::{CallPassing, Function, Op, Progs};
 use qc_types::{PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, Slot};
 
 use super::fault::FteFault;
@@ -17,11 +17,11 @@ use super::switch::Switch;
 use super::{FteRun, FteState};
 use crate::error::{Divergence, ErrorKind, RunError};
 use crate::exec::{Context, function_at};
-use crate::machine::Frame;
+use crate::machine::{Frame, Machine};
 use crate::ops::Control;
 
 /// `MAX_STACK_DEPTH`, "insanely high value requried for xonotic." (FTEVM-15.5).
-const FTE_MAX_STACK_DEPTH: usize = 1024;
+pub(super) const FTE_MAX_STACK_DEPTH: usize = 1024;
 
 /// The bits of a function value that say which of the engine's programs it is in (FTEVM-15.2).
 const PROGS_INDEX: u32 = 0xFF00_0000;
@@ -214,34 +214,31 @@ impl FteRun<'_, '_> {
         self.machine.xstatement = callee.first_statement.wrapping_sub(1);
         Ok(())
     }
+}
 
-    /// `PR_LeaveFunction` (FTEVM-15.6): puts back the globals the function used, frees what it
-    /// pushed, and makes its caller the current function.
-    pub(super) fn leave_function(&mut self) {
-        let current = function_at(self.progs, self.machine.xfunction).unwrap_or_default();
+impl Machine {
+    /// `PR_LeaveFunction` (FTEVM-15.6): puts back the globals the current function used, frees what
+    /// it pushed, and makes its caller the current function.
+    pub(super) fn leave_fte_function(&mut self, progs: &Progs<'_>) {
+        let current = function_at(progs, self.xfunction).unwrap_or_default();
         let locals = usize::try_from(current.locals).unwrap_or(0);
-        let start = self.machine.localstack_used.saturating_sub(locals);
+        let start = self.localstack_used.saturating_sub(locals);
         for (slot, to) in (start..).take(locals).zip(current.parm_start..) {
-            let value = self
-                .machine
-                .localstack
-                .get(slot)
-                .copied()
-                .unwrap_or(Slot::ZERO);
+            let value = self.localstack.get(slot).copied().unwrap_or(Slot::ZERO);
             // Entering the function read this global, so there is one.
-            let _written = self.set_slot(GlobalSlot::new(to), value);
+            let _written = self.set_global(to, value);
         }
-        let pushed = self.machine.fte.as_deref_mut().map_or(0, |fte| {
+        let pushed = self.fte.as_deref_mut().map_or(0, |fte| {
             fte.spushed = fte.pushed.pop().unwrap_or(0);
             fte.spushed
         });
-        self.machine.localstack_used = isize::try_from(pushed)
+        self.localstack_used = isize::try_from(pushed)
             .ok()
             .and_then(|pushed| start.checked_add_signed(pushed.wrapping_neg()))
             .unwrap_or(0);
-        if let Some(frame) = self.machine.stack.pop() {
-            self.machine.xstatement = frame.statement;
-            self.machine.xfunction = frame.function;
+        if let Some(frame) = self.stack.pop() {
+            self.xstatement = frame.statement;
+            self.xfunction = frame.function;
         }
     }
 }

@@ -105,6 +105,13 @@ pub enum FteFault {
         /// The function called.
         function: String,
     },
+    /// `Too many locals on resumtion of QC thread` (FTEVM-21.4).
+    ThreadLocals,
+    /// `Too large stack on resumtion of QC thread` (FTEVM-21.4).
+    ThreadStack,
+    /// `Thread stores incorrect locals count`: the function that forked had pushed memory
+    /// (FTEVM-21.4).
+    ThreadPushed,
     /// `OP_CASERANGE type not supported` (FTEVM-14.7).
     CaseRangeType,
 }
@@ -231,6 +238,9 @@ impl fmt::Display for FteFault {
             }
             Self::BadBuiltin { number } => write!(f, "Bad builtin call number - {number}"),
             Self::StackOverflow { function } => write!(f, "Stack Overflow in {function}"),
+            Self::ThreadLocals => f.write_str("Too many locals on resumtion of QC thread"),
+            Self::ThreadStack => f.write_str("Too large stack on resumtion of QC thread"),
+            Self::ThreadPushed => f.write_str("Thread stores incorrect locals count"),
             Self::CaseRangeType => f.write_str("OP_CASERANGE type not supported"),
         }
     }

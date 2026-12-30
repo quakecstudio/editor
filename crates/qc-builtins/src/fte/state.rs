@@ -7,7 +7,7 @@
 
 //! What FTEQW's builtins keep between calls.
 
-use qc_edict::EdictNumber;
+use qc_edict::{EdictNumber, EdictStore};
 use qc_progs::Game;
 use qc_vm::Machine;
 use qc_vm::convert::float_to_int;
@@ -18,6 +18,7 @@ use super::hash::Tables;
 use super::search::Searches;
 use super::settings::{SETTINGS, text_encoding};
 use super::system::Host;
+use super::threads::Threads;
 use super::{Numbers, ProgramKind};
 use crate::engine_state::{EngineState, Letters};
 
@@ -34,6 +35,8 @@ pub struct FteState {
     pub files: Files,
     /// Its searches for files (FTEBI-12).
     pub searches: Searches,
+    /// Its functions that wait to go on (FTEBI-18).
+    pub threads: Threads,
     /// How often each entity has been freed (FTEBI-15.2).
     pub versions: Versions,
     /// The seconds the server has run, whatever the level.
@@ -68,6 +71,18 @@ impl Versions {
     #[must_use]
     pub fn of(&self, entity: EdictNumber) -> i32 {
         self.0.get(entity.index()).copied().unwrap_or(Self::FIRST)
+    }
+
+    /// `uniquespawnid`: the version `entity` was spawned with. A freed one keeps it until another
+    /// is spawned in its place.
+    #[must_use]
+    pub fn spawned(&self, entity: EdictNumber, edicts: &EdictStore) -> i32 {
+        let version = self.of(entity);
+        if edicts.is_free(entity) == Some(true) {
+            version.wrapping_sub(1)
+        } else {
+            version
+        }
     }
 
     /// `entity` is freed.
@@ -111,6 +126,7 @@ impl EngineState {
         self.fte.buffers = Buffers::default();
         self.fte.tables = Tables::default();
         self.fte.searches = Searches::default();
+        self.fte.threads = Threads::default();
         self.fte.versions = Versions::default();
     }
 }

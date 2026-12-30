@@ -249,6 +249,8 @@ impl FteState {
             named: std::collections::BTreeMap::new(),
             spushed: 0,
             pushed: Vec::new(),
+            exit_depth: 0,
+            watch: None,
             cycle_wrapped: named(b"cycle_wrapped"),
         }
     }

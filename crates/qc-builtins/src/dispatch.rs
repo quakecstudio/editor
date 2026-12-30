@@ -37,10 +37,10 @@ pub use quakeworld::INLINE_MODEL_PREFIX;
 
 use qc_edict::EdictNumber;
 use qc_edict::system::{SysField, SysGlobal};
-use qc_progs::Game;
+use qc_progs::{Game, Progs};
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
-use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError};
+use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError, WatchChange};
 
 use crate::engine_state::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_FLY, BUILTIN_FL_NOTARGET, BUILTIN_FL_ONGROUND,
@@ -48,6 +48,7 @@ use crate::engine_state::{
 };
 use crate::error::{BuiltinError, FatalError, RuntimeError};
 use crate::fte::Fault;
+use crate::fte::value::Values;
 use crate::math;
 
 mod hexen2;
@@ -248,6 +249,15 @@ impl Builtins for BaseBuiltins {
 
     fn run_ended(&mut self, machine: &Machine) {
         self.engine.strings.collect(machine);
+    }
+
+    fn watched(&mut self, machine: &mut Machine, progs: &Progs<'_>, change: &WatchChange) {
+        Values {
+            machine,
+            progs,
+            engine: &mut self.engine,
+        }
+        .print_change(change);
     }
 }
 

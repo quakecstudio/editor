@@ -72,14 +72,19 @@ impl Machine {
         // local stack is not reset (VM-19.6). VM-2.1's NULL function and a builtin's host error
         // call Host_Error directly, and a fatal error Sys_Error, so the depth stays where the
         // error left it (BUILTIN-3.2, DIFF-8.4).
-        observer.error(self, &error);
+        self.end_with(observer, &error);
+        Err(error)
+    }
+
+    /// Records the error that ends every run, and resets the depth when it does (VM-19.6).
+    pub(crate) fn end_with(&mut self, observer: &mut dyn Observer, error: &RunError) {
+        observer.error(self, error);
         if error.kind.resets_depth() {
             self.stack.clear();
             if let Some(fte) = &mut self.fte {
                 fte.reset_depth();
             }
         }
-        Err(error)
     }
 
     /// id's `PR_ExecuteProgram` body: one run, nested or not (VM-2, VM-3, VM-18). Returns the

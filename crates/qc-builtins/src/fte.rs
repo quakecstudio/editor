@@ -15,6 +15,7 @@ pub mod files;
 pub mod funstring;
 pub mod hash;
 pub mod info;
+pub mod json;
 pub mod parse;
 pub mod search;
 mod settings;
@@ -24,6 +25,7 @@ mod table;
 #[cfg(test)]
 mod tests;
 pub(crate) mod text;
+pub mod threads;
 pub mod unicode;
 pub mod value;
 pub mod vectors;

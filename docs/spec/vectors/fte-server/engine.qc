@@ -97,6 +97,9 @@ void() requests =
 void() test =
 {
 	digests(); encodings(); times(); functions(); requests();
+	// spec FTEBI-14.7
+	line(getsoundtime(world, 1)); line(soundlength("misc/null.wav")); ignore();
+	quoted(js_run_script("1+1"));
 	// spec FTEBI-14.6
 	traceon(); traceoff(); breakpoint();
 	cvar_set("developer", "1"); error("for a ", "developer\n"); cvar_set("developer", "0");

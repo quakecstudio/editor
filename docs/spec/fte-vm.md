@@ -427,6 +427,10 @@ In these cases the C reads or writes memory that is not the program's, or stops 
 - **FTEVM-18.8** FTE keeps the size of an allocated block, and the list of the free ones, in the program's memory. A
   program that writes over them stops or crashes FTE. Here they are kept outside it, and the bytes before a block
   mean nothing.
+- **FTEVM-18.9** When a function that a builtin runs is stopped (FTEVM-21.2), the function that called the builtin goes
+  on. In FTE it stops too, because `PR_AbortStack` leaves the statement at -1, and its locals are never put back.
+- **FTEVM-18.10** A watched string is watched. FTE reads the address of one from the wrong place in its text,
+  `strtoul(key+7, NULL, 0)`, and so watches address 0.
 
 ## FTEVM-19 Allocated memory
 
@@ -457,6 +461,38 @@ In these cases the C reads or writes memory that is not the program's, or stops 
 
   It frees every string that no word of the program's memory has the value of, whatever the word is for. When half
   the numbers still have a string, the room doubles. When every number has one, the room doubles and grows by 1024.
+
+## FTEVM-21 Threads
+
+**Source:** `pr_exec.c`, `PR_ForkStack`, `PR_ResumeThread`, `PR_AbortStack`, `PR_ExecuteCode`.
+
+A thread is the functions of one run, kept so that the engine can go on with them later. A run starts where the engine
+runs a function (FTEVM-15.1), so the functions that wait for a builtin to return are not in it.
+
+- **FTEVM-21.1** A builtin can fork the run it was called from. The thread has each function of the run, where the
+  function is, and its parameters and locals as they are at that moment. The run goes on as if nothing had happened.
+- **FTEVM-21.2** A builtin can stop the run it was called from. Every function of the run returns, and the globals that
+  their locals covered are put back. The return slots keep what they have.
+- **FTEVM-21.3** The engine goes on with a thread after the call that forked it. The return slots are then what that
+  call gives. It is a run of its own, and it ends when the first function of the thread returns.
+- **FTEVM-21.4** Going on with a thread stops the program with one of these errors:
+  - `Too many locals on resumtion of QC thread`, when its locals do not fit on the local stack;
+  - `Too large stack on resumtion of QC thread`, when its functions do not fit on the call stack;
+  - `Thread stores incorrect locals count`, when the function that forked it had pushed memory (FTEVM-13.9).
+
+## FTEVM-22 A watched word
+
+**Source:** `pr_exec.c`, `PR_SetWatchPoint`, `LocateDebugTerm`, `PR_ExecuteCode`; `execloop.h`.
+
+- **FTEVM-22.1** The engine can watch one word of the program's memory, as a float, a string or a whole number. A new one
+  takes the place of the last.
+- **FTEVM-22.2** The word is looked at before each statement, and when a run starts. When it has changed since the last
+  look, a line on the console says so. The line names the function whose statement is next, or the engine for a change
+  between two runs:
+  - `Watch point hit in f, "name" changed from 1 to 2.`
+  - `Watch point hit in f, "name" changed, now set to text.` for a string;
+  - `Watch point "name" changed by engine from 1 to 2.`
+  - `Watch point "name" set by engine to text.` for a string.
 
 ## The opcodes
 

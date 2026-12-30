@@ -599,3 +599,85 @@ fn an_entity_that_cannot_be_thinks_as_the_world() {
     let nextthink = machine.edicts().field(EdictNumber::WORLD, slot).unwrap();
     assert_eq!(nextthink.bits(), 3.0_f32.to_bits());
 }
+
+/// Builtin 1 forks the run it is called from, and goes on with the thread at once.
+struct Resumes;
+
+impl Builtins for Resumes {
+    fn call(&mut self, _number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
+        let (machine, progs) = context.program();
+        let thread = machine.fork(progs);
+        machine.resume(progs, ServerState::Active, self, &mut NoObserver, &thread)
+    }
+
+    fn engine_string(&self, _value: i32) -> Option<&[u8]> {
+        None
+    }
+
+    fn limit(&self, _game: Game) -> Option<u32> {
+        None
+    }
+}
+
+// spec FTEVM-21.4: the functions of a thread, and their locals, must fit
+#[test]
+fn a_thread_that_does_not_fit_stops_the_program() {
+    // It calls itself until the count is 0, then forks.
+    let statements = [
+        fte(Op::SubF, 100, 101, 100),
+        fte(Op::IfnotF, 100, 3, 0),
+        fte(Op::Call0, 103, 0, 0),
+        fte(Op::Done, 0, 0, 0),
+        fte(Op::Call0, 104, 0, 0),
+        fte(Op::Done, 0, 0, 0),
+    ];
+    let message = |statements: &[Stmt], deep: f32, locals: i32| {
+        let calls_itself = Func {
+            first_statement: 1,
+            parm_start: 200,
+            locals,
+            ..Func::default()
+        };
+        let builtin = Func {
+            first_statement: -1,
+            ..Func::default()
+        };
+        let bytes = ProgsBuilder::default()
+            .functions(vec![calls_itself, builtin])
+            .numglobals(10_000)
+            .statements(statements)
+            .globals_init(&[
+                (105, 2),
+                (100, deep.to_bits()),
+                (101, 1.0_f32.to_bits()),
+                (103, 1),
+                (104, 2),
+            ])
+            .build();
+        let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+        let mut machine = machine(&progs, OpcodeSet::Fteqw);
+        let active = ServerState::Active;
+        let error = machine
+            .execute_program(&progs, active, &mut Resumes, &mut NoObserver, 1)
+            .unwrap_err();
+        error.message()
+    };
+    assert_eq!(
+        message(&statements, 100.0, 9000),
+        "Too many locals on resumtion of QC thread"
+    );
+    assert_eq!(
+        message(&statements, 600.0, 0),
+        "Too large stack on resumtion of QC thread"
+    );
+    // Nor can a function go on that had pushed memory.
+    let pushes = [
+        fte(Op::Push, 105, 0, 106),
+        fte(Op::Call0, 104, 0, 0),
+        fte(Op::Done, 0, 0, 0),
+    ];
+    assert_eq!(
+        message(&pushes, 1.0, 0),
+        "Thread stores incorrect locals count"
+    );
+}

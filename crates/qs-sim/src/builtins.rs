@@ -19,10 +19,10 @@ use qc_builtins::engine_state::{
 use qc_builtins::info::InfoTable;
 use qc_builtins::userinfo::ClientSlot;
 use qc_edict::EdictNumber;
-use qc_progs::{Game, QW_LIMIT_MAX_CLIENTS};
+use qc_progs::{Game, Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot};
 use qc_vm::convert::{double_to_float, float_to_int};
-use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError};
+use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError, WatchChange};
 use qs_bsp::{Bsp, BspLoader};
 use qs_mdl::mdl::{IdLimits, MdlRules};
 use qs_mdl::{Mdl, Sprite};
@@ -192,6 +192,11 @@ impl Builtins for Server {
     /// `externs->Printf` (FTEVM-17.2): the warning is on the console and in `qconsole.log`.
     fn warn(&mut self, message: &str) {
         self.con_printf(message.as_bytes());
+    }
+
+    fn watched(&mut self, machine: &mut Machine, progs: &Progs<'_>, change: &WatchChange) {
+        self.builtins.watched(machine, progs, change);
+        self.print_ftes();
     }
 
     fn call(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {

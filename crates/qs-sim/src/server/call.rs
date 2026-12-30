@@ -14,7 +14,7 @@ use qc_edict::system::SystemDefs;
 use qc_progs::{Game, Progs};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
-use qc_vm::{Context, ErrorKind, Machine, RunError, ServerState};
+use qc_vm::{Context, ErrorKind, Machine, RunError, ServerState, Thread};
 use qs_units::{Bounds, Vec3};
 
 use super::Server;
@@ -71,6 +71,33 @@ impl Vm<'_, '_, '_> {
     ) -> Result<(), RunError> {
         match self {
             Self::Builtin(context) => context.execute_program(server, function),
+            Self::Frame { .. } => self.watched(server, |machine, progs, server, watch| {
+                machine.execute_program(progs, ServerState::Active, server, watch, function)
+            }),
+        }
+    }
+
+    /// `PR_ResumeThread`: goes on with `thread`, in the frame.
+    pub(crate) fn resume(&mut self, server: &mut Server, thread: &Thread) -> Result<(), RunError> {
+        self.watched(server, |machine, progs, server, watch| {
+            machine.resume(progs, ServerState::Active, server, watch, thread)
+        })
+    }
+
+    /// A run of the frame's, which the debugger, the profile and the recorder of a firing see. A
+    /// builtin has none of its own.
+    fn watched(
+        &mut self,
+        server: &mut Server,
+        run: impl FnOnce(
+            &mut Machine,
+            &Progs<'_>,
+            &mut Server,
+            &mut Watch<'_, '_>,
+        ) -> Result<(), RunError>,
+    ) -> Result<(), RunError> {
+        match self {
+            Self::Builtin(_) => Ok(()),
             Self::Frame { machine, progs } => {
                 // WORLD-9.6, PHYS-13.7: the debugger, when there is one, and the profile counts
                 // watch the run; they are lent so the builtins and they are not borrowed twice.
@@ -88,13 +115,7 @@ impl Vm<'_, '_, '_> {
                     progs,
                 };
                 let start = std::time::Instant::now();
-                let outcome = machine.execute_program(
-                    progs,
-                    ServerState::Active,
-                    server,
-                    &mut watch,
-                    function,
-                );
+                let outcome = run(machine, progs, server, &mut watch);
                 server.qc_time = server.qc_time.saturating_add(start.elapsed());
                 if let Some(tracer) = &mut tracer {
                     tracer.end_run(machine);

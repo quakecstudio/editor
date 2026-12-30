@@ -177,6 +177,13 @@ fn between<'a>(printed: impl Iterator<Item = &'a [u8]>) -> Vec<String> {
 /// The line for a server that ended while `test` ran, before FTE's message.
 const ENDED: &str = "@ended ";
 
+/// What FTE's server says once its first frames have run, which a `test` that sleeps lasts longer than.
+const STARTED: [&str; 3] = [
+    "Server spawned.",
+    "Exe: ",
+    "======== Quake Initialized ========",
+];
+
 /// What FTE prints for `break`.
 const BREAK: &str = "break statement";
 
@@ -201,6 +208,7 @@ fn without_reports(mut lines: Vec<String>) -> Vec<String> {
                 .split_once(" : ")
                 .is_some_and(|(_, name)| !name.contains(' '));
         !ran && !line.starts_with("COM_WriteFile: ")
+            && !STARTED.iter().any(|said| line.starts_with(said))
             && line != "<progs.dat>"
             && line != "<NO STACK>"
             && !line.starts_with("    ")

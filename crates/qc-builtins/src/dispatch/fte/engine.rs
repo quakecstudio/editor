@@ -3,15 +3,13 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_strftime, PF_gettimed, PF_gettimef, PF_calltimeofday, PF_uri_get, PF_netaddress_resolve, PF_localcmd, PF_error, PF_break, PF_traceon, PF_traceoff, PF_isfunction, PF_callfunction
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_strftime, PF_gettimed, PF_gettimef, PF_calltimeofday, PF_uri_get, PF_netaddress_resolve, PF_localcmd, PF_error, PF_break, PF_traceon, PF_traceoff
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/common.c, COM_TimeOfDay
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/net_wins.c, NET_StringToAdr2, NET_AdrToString
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/initlib.c, PR_FindFunc
 
-//! The builtins that ask the engine for the time, run its commands and call the program's own
-//! functions by name (FTEBI-14).
+//! The builtins that ask the engine for the time and run its commands (FTEBI-14).
 
-use qc_types::{Etype, Slot};
+use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::double_to_float;
 
@@ -52,16 +50,16 @@ impl Call<'_, '_, '_> {
                 self.context.machine().set_tracing(false);
                 Ok(())
             }
-            Function::Isfunction => self.isfunction(),
+            // FTEBI-14.7
+            Function::Ignore | Function::JsRunScript => self.return_int(0),
             _ => return None,
         })
     }
 
     /// Answers the functions of this module that run one of the program's.
-    pub(super) fn program_calls(&mut self, function: Function) -> Option<Result<(), RunError>> {
+    pub(super) fn time_calls(&mut self, function: Function) -> Option<Result<(), RunError>> {
         Some(match function {
             Function::Calltimeofday => self.calltimeofday(),
-            Function::Callfunction => self.callfunction(),
             _ => return None,
         })
     }
@@ -162,56 +160,6 @@ impl Call<'_, '_, '_> {
         // FTE goes on with the functions that ran.
         self.warn("break statement\n");
         Ok(())
-    }
-
-    /// `PR_FindFunc`: what the program calls to run its function `name`. The global of that name may
-    /// hold another function by now.
-    fn function_named(&self, name: &[u8]) -> Option<i32> {
-        let progs = self.context.progs();
-        let mut functions = progs.functions().iter();
-        // The first function is no function.
-        let index = functions
-            .position(|function| progs.string(function.s_name) == Some(name))
-            .filter(|index| *index > 0)?;
-        let global = progs.global_defs().iter().find(|def| {
-            def.def_type().etype() == Some(Etype::Function)
-                && progs.string(def.s_name) == Some(name)
-        });
-        match global {
-            Some(global) => {
-                let slot = i32::try_from(global.ofs).ok()?;
-                let value = self.context.machine_view().global(slot).ok()?;
-                Some(value.as_i32()).filter(|function| *function != 0)
-            }
-            None => i32::try_from(index).ok(),
-        }
-    }
-
-    fn isfunction(&mut self) -> Outcome {
-        let name = self.string(0)?;
-        let is_one = self.function_named(&name).is_some();
-        self.return_float(f32::from(u8::from(is_one)))
-    }
-
-    /// Runs the program's function `function`.
-    fn run(&mut self, function: i32) -> Result<(), RunError> {
-        self.context.execute_program(self.host, function)
-    }
-
-    fn callfunction(&mut self) -> Result<(), RunError> {
-        let Some(last) = self.argc().checked_sub(1) else {
-            let done = self.fault(FteError::Refused(
-                "callfunction needs at least one argument\n",
-            ));
-            return self.ended(done);
-        };
-        let name = self.string(last);
-        let name = self.ended(name)?;
-        self.context.machine().set_argc(usize::from(last));
-        match self.function_named(&name) {
-            Some(function) => self.run(function),
-            None => Ok(()),
-        }
     }
 
     fn calltimeofday(&mut self) -> Result<(), RunError> {

@@ -37,6 +37,20 @@ impl FteHost for Server {
     }
 }
 
+impl ServerCall<'_, '_, '_> {
+    /// `PR_RunThreads`: the functions of the program whose time it is go on (FTEBI-18.3).
+    pub(crate) fn run_threads(&mut self) -> Result<(), RunError> {
+        let waiting = self.server.builtins.engine_mut().fte.threads.take();
+        for waiting in waiting {
+            let engine = self.server.builtins.engine_mut();
+            if let Some(thread) = engine.wake(waiting, self.vm.machine()) {
+                self.vm.resume(self.server, &thread)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Server {
     /// A call of builtin `number` of FTEQW's table.
     pub(crate) fn fte_call(
@@ -62,7 +76,7 @@ impl Server {
     }
 
     /// Puts what the builtins printed on the console.
-    fn print_ftes(&mut self) {
+    pub(crate) fn print_ftes(&mut self) {
         let printed = core::mem::take(&mut self.builtins.engine_mut().fte.console);
         self.con_printf(&printed);
     }

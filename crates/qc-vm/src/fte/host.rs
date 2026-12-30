@@ -6,12 +6,15 @@
 
 //! What an engine function does with the program's memory (FTEVM-19, FTEVM-20).
 
-use qc_progs::Progs;
+use qc_progs::{Def, Progs};
 use qc_types::Slot;
 
 use super::heap::HeapError;
 use super::text::StringValue;
 use crate::machine::Machine;
+
+/// Bytes in a slot.
+const SLOT_BYTES: u32 = 4;
 
 impl Machine {
     /// Gives each function that `progs` declares as builtin 0 the number `find` has for its name,
@@ -73,6 +76,13 @@ impl Machine {
         let memory = *self.edicts.layout().fte_memory()?;
         self.set_bytes(&memory, address, bytes);
         Some(())
+    }
+
+    /// The address of the global `def`; `None` for a program that does not run on FTE's opcodes.
+    #[must_use]
+    pub fn global_address(&self, def: Def) -> Option<u32> {
+        let globals = self.edicts.layout().fte_memory()?.globals();
+        def.ofs.checked_mul(SLOT_BYTES)?.checked_add(globals)
     }
 
     /// `stringtablesize`: the first address past the part of memory `address` is in, 0 for a

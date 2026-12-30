@@ -172,6 +172,7 @@ impl ServerCall<'_, '_, '_> {
         self.server.quakeworld.old_time = realtime;
         self.set_global("frametime", Slot::from_f32(double_to_float(frametime)));
         self.prog_start_frame()?;
+        self.run_threads()?;
         let mut n = 0;
         while n < self.vm.machine_view().edicts().num_edicts() {
             if !self.is_free(n) {

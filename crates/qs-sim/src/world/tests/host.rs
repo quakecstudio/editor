@@ -32,7 +32,7 @@ fn on_ftes_opcodes(source: &str) -> Running {
 }
 
 /// [`on_ftes_opcodes`] with the rest of `options`.
-fn on_fteqw(source: &str, options: LoadOptions) -> Running {
+pub(super) fn on_fteqw(source: &str, options: LoadOptions) -> Running {
     let options = LoadOptions {
         opcodes: OpcodeSet::Fteqw,
         ..options

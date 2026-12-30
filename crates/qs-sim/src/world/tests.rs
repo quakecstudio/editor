@@ -3074,6 +3074,7 @@ pub(crate) mod hexen2;
 mod host;
 mod hub;
 mod moves;
+mod programs;
 
 // spec QW-2.2: spawn's edict is unlinked, as ED_Alloc unlinks the edict it steps on: here an
 // edict freed behind the world's back, still linked, is taken again by spawn and leaves the

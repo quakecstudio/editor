@@ -38,6 +38,8 @@ pub enum FteError {
     Refused(&'static str),
     /// `error`, with the program's own message (FTEBI-14.6).
     Program(String),
+    /// `externcall` of a function there is none of (FTEBI-19.4).
+    NoFunction(String),
     /// `memalloc` or `memrealloc` got no memory (FTEBI-9.1).
     NoMemory { builtin: &'static str, size: i32 },
     /// `memcpy` of fewer than 0 bytes.
@@ -90,6 +92,7 @@ impl fmt::Display for FteError {
         match self {
             Self::TooFewNumbers => f.write_str("PF_min: must supply at least 2 floats\n"),
             Self::Refused(message) => f.write_str(message),
+            Self::NoFunction(name) => write!(f, "Couldn't find function {name}"),
             Self::Program(message) => write!(f, "Program error: {message}"),
             Self::NoMemory { builtin, size } => writeln!(f, "{builtin}: failure (size {size})"),
             Self::CopySize(size) => writeln!(f, "PF_memcpy: invalid size {}", Hex(*size)),
