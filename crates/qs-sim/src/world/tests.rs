@@ -3069,9 +3069,12 @@ fn restart_asks_for_this_level_again() {
 
 mod clients;
 mod debug;
-mod engine;
+pub(crate) mod engine;
 mod fte_commands;
+mod fte_effects;
 mod fte_hexen2;
+mod fte_lists;
+mod fte_messages;
 mod fte_players;
 pub(crate) mod hexen2;
 mod host;

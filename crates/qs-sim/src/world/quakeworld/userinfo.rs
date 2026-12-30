@@ -664,18 +664,17 @@ impl World {
         }
         // `Con_Printf ("Client %s removed\n",drop->name);`, which a user command's redirect
         // sends (QW-13.2).
-        let mut print = match role {
-            Role::Player => b"Client ".to_vec(),
-            Role::Spectator => b"Spectator ".to_vec(),
+        let name = call.name_of(id);
+        let print = match call.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {
+                let what = match role {
+                    Role::Player => b"Client ".as_slice(),
+                    Role::Spectator => b"Spectator ",
+                };
+                [what, &name, b" removed\n"].concat()
+            }
+            EngineProfile::Fteqw => role.removed(&name),
         };
-        print.extend_from_slice(
-            &call
-                .server
-                .clients
-                .get(id)
-                .map_or_default(|c| c.name.clone()),
-        );
-        print.extend_from_slice(b" removed\n");
         call.con_printf(&print).map_err(WorldError::Frame)?;
         call.set_float(ent, "frags", 0.0);
         let realtime = self.server.quakeworld.realtime;

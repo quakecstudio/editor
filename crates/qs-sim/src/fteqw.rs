@@ -206,7 +206,7 @@ impl Server {
         if let Some(done) = call.command(function) {
             return done;
         }
-        if let Some(done) = call.hexen2(function) {
+        if let Some(done) = call.hexen2_answer(function) {
             return done;
         }
         match function.id_number() {

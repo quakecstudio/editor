@@ -14,6 +14,7 @@
 //! The server's client slots, `svs.clients` (NET-7): how many there are, which one a client
 //! is, and what the server keeps for each, `client_t`.
 
+use qc_builtins::EngineProfile;
 use qc_builtins::userinfo::ClientSlot as InfoSlot;
 use qc_edict::EdictNumber;
 use qc_progs::Game;
@@ -798,6 +799,7 @@ impl ServerCall<'_, '_, '_> {
             self.run(disconnect)?;
             self.set_global("self", saved);
         }
+        let name = self.name_of(id);
         if let Some(slot) = self.server.clients.get_mut(id) {
             if let Some(flags) = slot.quake_mut() {
                 flags.active = false;
@@ -807,15 +809,24 @@ impl ServerCall<'_, '_, '_> {
             // `NET_Close`: what the connection sent and the server has not read goes with it.
             slot.commands.clear();
         }
-        // H2-5.4: Hexen II's `ED_ClearEdict(host_client->edict);`.
-        match self.game() {
-            Game::Hexen2 => {
-                self.vm
-                    .machine()
-                    .edicts_mut()
-                    .clear_edict(EdictNumber::new(id.edict()));
+        let is_cleared = match self.profile() {
+            // H2-5.4: Hexen II's `ED_ClearEdict(host_client->edict);`.
+            EngineProfile::Id | EngineProfile::VkQuake => match self.game() {
+                Game::Hexen2 => true,
+                Game::Quake | Game::QuakeWorld => false,
+            },
+            EngineProfile::Fteqw => {
+                self.con_printf(&Role::Player.removed(&name))?;
+                self.set_float(id.edict(), "frags", 0.0);
+                match self.game() {
+                    Game::Quake => true,
+                    Game::Hexen2 | Game::QuakeWorld => false,
+                }
             }
-            Game::Quake | Game::QuakeWorld => {}
+        };
+        if is_cleared {
+            let edicts = self.vm.machine().edicts_mut();
+            edicts.clear_edict(EdictNumber::new(id.edict()));
         }
         if let Some(active) = self
             .server

@@ -18,7 +18,7 @@ use qc_edict::system::SystemDefs;
 use qc_progs::{OpcodeSet, Progs, ReadOptions};
 use qc_sema::{Db, Dialect, FileId, ModuleInput};
 use qs_bsp::{Bsp, BspLoader};
-use qs_sim::{EngineProfile, LoadOptions, World};
+use qs_sim::{EngineProfile, LoadOptions, MaxPlayers, World};
 
 /// The vectors' folder.
 pub const VECTORS: &str = "docs/spec/vectors/fte-server";
@@ -49,6 +49,8 @@ const END: &str = "@end";
 
 /// How long our server may take to run `test`, in frames.
 const MOST_FRAMES: u32 = 1000;
+/// `maxclients`, as FTE's dedicated server starts with it.
+const MOST_CLIENTS: i32 = 8;
 /// 0.1 as a setting of the console has it, which the vectors that watch things move set FTE's frames to.
 const FRAME: f64 = 0.100_000_001_490_116_12;
 
@@ -238,6 +240,7 @@ pub fn ours(vector: &Vector, bsp: &[u8]) -> Result<Vec<String>, Box<dyn Error>> 
     let options = LoadOptions {
         profile: EngineProfile::Fteqw,
         opcodes: OpcodeSet::Fteqw,
+        maxplayers: MaxPlayers::new(MOST_CLIENTS),
         system: Host::new(Rc::new(MemorySystem::new(
             GAME_FOLDER.as_bytes(),
             &GAME_FILES,
@@ -247,8 +250,13 @@ pub fn ours(vector: &Vector, bsp: &[u8]) -> Result<Vec<String>, Box<dyn Error>> 
     let mut world = World::load(&progs, MAP, &bsp, Rc::new(|_: &str| None), options)
         .map_err(|error| error.to_string())?;
     let mut printed: Vec<Vec<u8>> = Vec::new();
-    for _ in 0..MOST_FRAMES {
-        let ended = world.frame(&progs, FRAME);
+    for frame in 0..MOST_FRAMES {
+        // FTEBI-30.1: the level's first frames are run while it loads.
+        let ended = if frame == 0 {
+            world.settle(&progs)
+        } else {
+            world.frame(&progs, FRAME)
+        };
         printed.extend(world.take_console_output());
         if let Err(error) = ended {
             let error = error.to_string();

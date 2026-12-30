@@ -19,8 +19,17 @@ use crate::world::quakeworld::tests::{
 use crate::world::tests::P;
 use crate::{EngineProfile, LoadOptions, UserCmd};
 
-/// A settled QuakeWorld world under FTEQW, of a program that has `rest`.
+/// A settled QuakeWorld world of `progs` under FTEQW, for one player.
 fn world_of(progs: &Progs<'_>, settings: &[(&str, &str)]) -> World {
+    world_for(progs, 1, settings)
+}
+
+/// [`world_of`] for `players`.
+pub(in crate::fteqw) fn world_for(
+    progs: &Progs<'_>,
+    players: i32,
+    settings: &[(&str, &str)],
+) -> World {
     let settings = settings
         .iter()
         .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
@@ -30,11 +39,11 @@ fn world_of(progs: &Progs<'_>, settings: &[(&str, &str)]) -> World {
         settings: settings.collect(),
         ..LoadOptions::default()
     };
-    settled_with(progs, 1, checked_models(), options)
+    settled_with(progs, players, checked_models(), options)
 }
 
 /// A program whose player is an ordinary one with `more` functions.
-fn program(more: &str) -> Vec<u8> {
+pub(in crate::fteqw) fn program(more: &str) -> Vec<u8> {
     quake_world_progs_with(
         "",
         &format!(
@@ -187,7 +196,7 @@ fn a_spectator_enters_by_its_own_function() {
 }
 
 /// What the console printed since the last call.
-fn printed(world: &mut World) -> String {
+pub(in crate::fteqw) fn printed(world: &mut World) -> String {
     let lines = world.take_console_output().concat();
     String::from_utf8_lossy(&lines).into_owned()
 }
@@ -268,7 +277,7 @@ fn quakeworld_has_two_cheats_more() {
         let walks = world.float(P, "movetype");
         let (heard, _) = says(&mut world, &progs, command);
         assert!(heard.contains(on), "{heard}");
-        assert!(world.float(P, "movetype") != walks);
+        assert_ne!(world.float(P, "movetype").to_bits(), walks.to_bits());
         let (heard, _) = says(&mut world, &progs, command);
         assert!(heard.contains(off), "{heard}");
         assert_eq!(world.float(P, "movetype"), walks);

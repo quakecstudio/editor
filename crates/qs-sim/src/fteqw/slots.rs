@@ -4,7 +4,9 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_newcheckclient, PF_checkclient_Internal, PF_checkclient, PF_dropclient, PF_spawnclient, PF_clienttype, PF_aim, PF_setspawnparms, PF_changelevel
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_main.c, SV_SpawnParmsToQC, SV_ExtractFromUserinfo
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_main.c, SV_ExtractFromUserinfo, SV_DropClient
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_user.c, SV_DespawnClient
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_init.c, SV_SpawnParmsToQC
 
 //! The builtins about the server's client slots, and which level the clients go to next
 //! (FTEBI-33).
@@ -23,7 +25,7 @@ use super::map::MapCall;
 use super::world::MoveFlags;
 use crate::clients::connection::{Connection, NetAdr};
 use crate::clients::{
-    ClientId, ClientSlot, Hexen2Client, Lifecycle, QuakeFlags, QuakeWorldClient, SlotKind,
+    ClientId, ClientSlot, Hexen2Client, Lifecycle, QuakeFlags, QuakeWorldClient, Role, SlotKind,
 };
 use crate::server::ServerCall;
 use crate::spawn::c_atof;
@@ -269,6 +271,17 @@ impl MapCall<'_, '_, '_> {
             way.normalize().0
         });
         self.read(|call| call.call().return_vector(way.get()))
+    }
+}
+
+impl Role {
+    /// What the console says of a client that has left (FTEBI-33.4).
+    pub(crate) fn removed(self, name: &[u8]) -> Vec<u8> {
+        let what = match self {
+            Self::Player => b"Client \"".as_slice(),
+            Self::Spectator => b"Spectator \"",
+        };
+        [what, name, b"\" removed\n"].concat()
     }
 }
 

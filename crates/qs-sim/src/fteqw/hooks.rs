@@ -500,6 +500,7 @@ impl ServerCall<'_, '_, '_> {
             return Ok(());
         };
         self.about(0);
-        self.ask(function, &[Parm::Number(0.0); 3]).map(|_| ())
+        let nowhere = [Parm::Number(0.0), Parm::Number(0.0), Parm::Number(0.0)];
+        self.ask(function, &nowhere).map(|_| ())
     }
 }

@@ -96,6 +96,8 @@ pub(crate) const PARM2: u16 = 2;
 pub(crate) const PARM3: u16 = 3;
 pub(crate) const PARM4: u16 = 4;
 pub(crate) const PARM5: u16 = 5;
+pub(crate) const PARM6: u16 = 6;
+pub(crate) const PARM7: u16 = 7;
 /// `centerprint` (BUILTIN-11.2).
 pub(crate) const CENTERPRINT: u32 = 73;
 /// `dprint`, a console print, which a user command's redirect sends its client (QW-13.2).

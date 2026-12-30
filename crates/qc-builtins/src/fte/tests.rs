@@ -225,8 +225,9 @@ fn the_settings_change_the_numbers() {
 // spec FTEBI-36.1: every builtin of an extension that the server says it has is in its table
 #[test]
 fn extensions_name_builtins() {
-    let frik = Extension::named(b"frik_FILE").unwrap();
-    assert!(frik.builtins.contains(&"fopen"));
-    assert_eq!(frik.setting(), "pr_ext_frik_file");
+    let frik = Extension::named(b"frik_FILE");
+    assert!(frik.is_some_and(|frik| frik.builtins.contains(&"fopen")));
+    let setting = frik.map(Extension::setting);
+    assert_eq!(setting.as_deref(), Some("pr_ext_frik_file"));
     assert_eq!(Extension::named(b"FTE_QUAKE2_SERVER"), None);
 }

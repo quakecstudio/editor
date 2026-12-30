@@ -23,6 +23,7 @@ use super::map::MapCall;
 use super::sending::{Audience, Delivery, Ears, Followers, Reach, Shared};
 use super::world::Solidity;
 use crate::HALF;
+use crate::builtins::{PARM3, PARM4, PARM5, PARM6, PARM7};
 use crate::messages::builtins::SoundStart;
 use crate::messages::{
     ATTENUATION_SCALE, H2_MAX_SOUNDS_OLD, Message, SOUND_CHANNEL_SHIFT, VOLUME_SCALE,
@@ -78,12 +79,6 @@ const SHORTEST: i32 = -32768;
 const LONGEST: i32 = 32767;
 const FASTEST: f32 = 32767.0;
 const BYTE: f32 = 255.0;
-
-const PARM3: u16 = 3;
-const PARM4: u16 = 4;
-const PARM5: u16 = 5;
-const PARM6: u16 = 6;
-const PARM7: u16 = 7;
 
 /// What of a sound is not in id's.
 #[derive(Clone, Copy, Debug, Default)]

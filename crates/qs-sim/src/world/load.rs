@@ -601,6 +601,11 @@ impl World {
         let clients = self.server.clients.active();
         let game = self.game();
         let mut call = self.call(progs);
+        // FTEBI-30.1: under FTEQW the level still loads.
+        match call.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => call.server.builtins.engine_mut().server_active = false,
+        }
         for _ in 0..2 {
             // FTEBI-14.2: FTE's `realtime += 0.1;`.
             call.server.builtins.engine_mut().fte.realtime += SETTLE_FRAMETIME;
@@ -626,6 +631,7 @@ impl World {
             Game::Quake | Game::Hexen2 => {}
         }
         call.create_baselines().map_err(WorldError::Frame)?;
+        call.server.builtins.engine_mut().server_active = true;
         // QW-9.4: the level's name in the serverinfo once it has spawned, `Info_SetValueForKey
         // (svs.info, "map", sv.name, MAX_SERVERINFO_STRING);`.
         match game {

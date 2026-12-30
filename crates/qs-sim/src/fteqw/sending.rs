@@ -393,3 +393,6 @@ fn sized(mut message: Vec<u8>) -> Vec<u8> {
     told.extend(rest);
     told
 }
+
+#[cfg(test)]
+mod tests;

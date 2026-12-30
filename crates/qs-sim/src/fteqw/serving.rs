@@ -18,6 +18,7 @@ use qc_vm::convert::float_to_int;
 use super::map::MapCall;
 use super::placing::Answer;
 use super::sending::Delivery;
+use crate::builtins::PARM2;
 use crate::protocol::quakeworld::SVC_SETPAUSE;
 use crate::server::ServerCall;
 
@@ -37,7 +38,6 @@ const WEAPON: i32 = 1 << 3;
 const GUIDS: i32 = 1 << 4;
 /// The lines that MVDSV writes.
 const AS_MVDSV: i32 = 7;
-const PARM2: u16 = 2;
 /// `BUTTON_ATTACK`.
 const ATTACK: u8 = 1;
 

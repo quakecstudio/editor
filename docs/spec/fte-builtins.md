@@ -744,6 +744,366 @@ game's own is 0. Number -1 is the program that runs, -2 the first program that h
 
 - **FTEBI-23.1** A sound that starts and is not in the list is added to it, and the console says
   `WARNING: SV_StartSound: sound` and the name, and `not precached`. The clients are told of it, so that they hear it.
+- **FTEBI-23.2** A model that `setmodel` or a field names late is added to its list in the same way, and a developer reads
+  `WARNING: SV_ModelIndex: model` and the name, and `not precached`. When the list is full the model's number is the length
+  of the list.
+
+## FTEBI-24 Messages that a program writes
+
+**Source:** `server/sv_send.c`, `SV_MulticastProtExt`, `SV_MulticastCB`, `SV_FlushBroadcasts`; `server/pr_cmds.c`, `PF_multicast`,
+`QWWriteDest`, `NQWriteDest`, `Write_GetClient`, `PF_Write_BoundForNetwork`, `PF_WriteCoord`, `PF_WritePicture`,
+`PF_WriteString2`, `PF_WriteEntity`; `common/common.c`, `MSG_WriteUInt64`, `MSG_WriteInt64`, `MSG_WriteDouble`,
+`MSG_WriteEntity`, `MSG_WriteULEB128`, `MSG_WriteDir`.
+
+FTE's server writes each message twice, for clients of QuakeWorld and of NetQuake, and converts one into the other. Ours has
+clients of the game's own kind only, so it writes a message once.
+
+- **FTEBI-24.1** A message reaches real clients that are in the game. A bot is sent none.
+- **FTEBI-24.2** A client is sent what happens at a place when that place may be seen or heard from its eyes. The map's
+  visibility decides it. Everyone is sent it when the place is in the solid or the map has no visibility.
+- **FTEBI-24.3** A client closer than 1024 units hears what happens at a place, whatever the visibility.
+- **FTEBI-24.4** `dimension_send` is a set of bits, and a client is sent the message when its `dimension_see` has one of
+  them. A program without the global, or with 0 in it, sends to the first eight dimensions. A message for one client
+  goes there whatever the dimension.
+- **FTEBI-24.5** `sv_nopvs` sends each message to everyone. In a game that is not QuakeWorld's, what may be heard reaches
+  everyone too. FTE computes which places hear each other in deathmatch and coop, and does not in a game for one player.
+- **FTEBI-24.6** `multicast` sends what the program wrote for `MSG_MULTICAST`, and does nothing when that is empty. Its
+  second parameter says who gets the message:
+
+  | Number | Who | May be lost |
+  | --- | --- | --- |
+  | 0, 3 | everyone | 0 |
+  | 1, 4 | who may hear the place | 1 |
+  | 2, 5 | who may see the place | 2 |
+  | 6, 7 | `msg_entity`, and the spectators that follow it | 6 |
+  | 8 | everyone, and each client that enters later | no |
+  | 9, 10 | `msg_entity` alone | 9 |
+
+  Any other number ends the program's run. With `sv_csqcdebug` a message for the client program has its length after its first byte.
+- **FTEBI-24.7** A message that may be lost waits for the client's next datagram, and is dropped when it does not fit there.
+- **FTEBI-24.8** The first parameter of a `Write` builtin is where it writes:
+  - 0, `MSG_BROADCAST`, is everyone, and may be lost.
+  - 1, `MSG_ONE`, is the client in `msg_entity`. Nothing is written when that is no client.
+  - 2, `MSG_ALL`, is everyone.
+  - 3, `MSG_INIT`, is each client as it enters. It is refused after the level has started.
+  - 4, `MSG_MULTICAST`, waits for `multicast`.
+  - 5, `MSG_CSQC`, is what `SendEntity` tells a client program. It is refused anywhere else.
+  - Any other number is refused with "WriteDest: bad destination".
+- **FTEBI-24.9** While `pr_nonetaccess` is set the `Write` builtins write nothing.
+- **FTEBI-24.10** These parts of a message are FTE's own:
+  - An entity takes two bytes. An entity from number 32768 up takes three.
+  - `WriteInt64` and `WriteUInt64` take one to nine bytes. The first byte starts with as many set bits as bytes follow it.
+    A number with a sign has the sign in its lowest bit.
+  - `WriteDouble` takes eight bytes, and `WriteFloat` four, the lowest first.
+  - `WriteUnterminatedString` writes a text without the 0 at its end.
+  - `WritePicture` writes the picture's name and a length of 0, so the client reads its own copy.
+- **FTEBI-24.11** A number that does not fit its part loses its high bits. A developer reads a warning with the number, the
+  range and what is left of it.
+- **FTEBI-24.12** The builtins of the QuakeTest table that write to one client take the client as their first parameter. The ones
+  that write to everyone take only the value, and what they write may be lost.
+- **FTEBI-24.13** What a program writes to everyone between two frames, such as in `ConsoleCmd`, is sent with the next frame.
+  id's server empties that buffer at the start of a frame, and FTE's empties it after sending.
+
+## FTEBI-25 Texts for the players
+
+**Source:** `server/pr_cmds.c`, `PF_bprint`, `PF_sprint`, `PF_isbackbuffered`, `PF_centerprint_Internal`,
+`PF_stuffcmd_Internal`, `PF_conprint`, `PF_sprint_qex`, `PF_bprint_qex`, `PF_centerprint_qex`, `SV_Prompt_Input`,
+`SV_Prompt_Resend`, `PF_prompt_qex`, `PF_promptchoice_qex`; `server/sv_send.c`, `SV_PrintToClient`,
+`SV_BroadcastPrintf`, `SV_WriteCenterPrint`; `common/translate.c`, `TL_Reformat`.
+
+- **FTEBI-25.1** `bprint` prints to every client and on the server's console. `sprint` prints to one client. In a program of
+  QuakeWorld's a level comes before the text, and a client is not sent a print below its own level.
+- **FTEBI-25.2** While `ClientConnect` runs, the client that connects is not told what `bprint` prints.
+- **FTEBI-25.3** For an entity that is no client `sprint` and `centerprint` print "tried to sprint to a non-client" or "tried
+  to centerprint to a non-client" on the console.
+- **FTEBI-25.4** A spectator is told what the player it follows is told. `sv_specprint` is a set of bits that allows this, and
+  the spectator's own `sp` key is another: 1 for centre prints, 2 for prints and 4 for commands. FTE allows the first two at the start.
+- **FTEBI-25.5** A client is sent the last `centerprint` of a frame only, at the end of the frame. It waits while the client
+  has messages that wait for room.
+- **FTEBI-25.6** `stuffcmd` sends a client a command to run. `stuffcmdflags` has a set of bits before the text: 2 is for a
+  recording alone, so nothing is sent, 4 is for every client, and 8 may be lost. The command `disconnect` is not sent. FTE
+  drops a client of the network for it, and leaves the one on the server's own computer alone, as all of ours are.
+- **FTEBI-25.7** `isbackbuffered` says whether a client has messages that wait for room.
+- **FTEBI-25.8** The re-release's prints take a format and up to seven texts. Each text is looked up in the localization. `{0}`
+  is the first text after the format, and `{}` is the one after the last used. `{0,5}` takes at most five bytes. `{{`
+  is `{`. A place without an end ends the text, which is at most 1023 bytes long.
+- **FTEBI-25.9** `conprint` prints on the server's console alone.
+- **FTEBI-25.10** A bot is not sent a text. What it is told to show or to run is kept for its own program.
+- **FTEBI-25.11** `ex_prompt` asks a client something, and each `ex_promptchoice` adds an answer. The client is shown the question,
+  the chosen answer in brackets, and the one before and after it. It is shown again each second and when the choice changes,
+  in the place of any centre print. `ex_clearprompt` takes the question away.
+- **FTEBI-25.12** While a client is asked, moving forward or back changes the choice and it goes round at the ends. Moving
+  right takes the choice, which sets the client's `impulse`. The client does not move.
+
+## FTEBI-26 Sounds
+
+**Source:** `server/sv_send.c`, `SV_StartSound`, `SV_SoundMulticast`, `SVQ1_StartSound`; `server/pr_cmds.c`, `PF_sound`,
+`PF_pointsound`, `PF_StopSound`, `PF_localsound_qex`, `PF_ambientsound`.
+
+- **FTEBI-26.1** A sound's volume is 0 to 255 and its channel 0 to 255. The console says of any other that it is wrong,
+  and nothing is heard. A developer is told of an attenuation below 0 or from 4 up, and the sound plays. A sample without a
+  name does nothing.
+- **FTEBI-26.2** The sound of an entity comes from the middle of its box. In a QuakeWorld game it comes from the origin,
+  unless the entity is a brush model. The sound of a brush model is not lost.
+- **FTEBI-26.3** The clients that may hear the place are sent the sound. All are sent it in each of these cases:
+  - The sound may not be lost.
+  - It does not fade, because its attenuation is 0.
+  - The sample was not in the list, so that the client must learn it.
+  - `sv_phs` is 0.
+
+  The sound may be lost, unless its flags or `sv_reliable_sound` say otherwise. A client's own `rsnd` key comes before that
+  setting.
+- **FTEBI-26.4** The message has a set of bits for the parts that follow it. Volume 255 and attenuation 1 are left out. These
+  parts are FTE's own: the flags that a client is told, a pitch in hundredths, a time in thousandths of a second, and
+  a speed in eighths. A QuakeWorld message has no room for them, nor for a channel from 8 up, an entity from 2048 up or a sound
+  past number 255. FTE sends its own message, number 55, for those.
+- **FTEBI-26.5** `sound` may be given a pitch, flags and an offset after the attenuation. In a QuakeWorld program without flags the
+  bit 8 of the channel asks for a message that is not lost. The offset is a whole number of seconds, because FTE keeps it in an `int`.
+- **FTEBI-26.6** `pointsound` is a sound of the world at a place. `stopsound` is a sound without a number, which ends what the
+  entity plays on the channel.
+- **FTEBI-26.7** `ex_localsound` plays a sound for one client, as loud wherever the client is. FTE gives it the volume 1 of
+  255, though its own description says full volume. Ours plays it at full volume.
+- **FTEBI-26.8** `ambientsound` is told to each client as it enters. A sound past number 255 has a message of its own, and is not
+  sent by the protocol of id's NetQuake. A sound that is not in the list is an error on the console: "no precache".
+
+## FTEBI-27 Effects
+
+**Source:** `server/pr_cmds.c`, `SV_point_tempentity`, `SV_beam_tempentity`, `SV_Effect`, `PF_effect`, `PF_particle`,
+`PF_particle2`, `PF_particle3`, `PF_particle4`, `PF_h2particleexplosion`, `PF_h2rain_go`, `PF_h2whiteflash`,
+`PF_sv_trailparticles`, `PF_sv_pointparticles` and the functions of the `te_` builtins.
+
+- **FTEBI-27.1** Each `te_` builtin sends a temporary entity with the number that the program's game gives it. A client of
+  Hexen II's is sent the length of it too, because its numbers are others.
+- **FTEBI-27.2** An effect may be lost. It is sent to the clients that may hear its place, or to the ones that may see it.
+- **FTEBI-27.3** `te_gunshot` with a count and without one are two temporary entities. In a Quake game number 2 has no count and
+  number 21 has one. In a QuakeWorld game it is the other way round.
+- **FTEBI-27.4** Quake has no temporary entity for blood. `te_bloodqw`, `te_lightningblood` and `te_blood` send particles there,
+  20 for each drop and at most 254. In a QuakeWorld game a number of particles becomes drops, `(count + 10) / 20`, and fewer than
+  10 particles are one drop.
+- **FTEBI-27.5** `particle` in a QuakeWorld game sends blood for colour 73, and lightning's blood for colour 225.
+- **FTEBI-27.6** `te_explosionrgb` has a colour from 0 to 1 in each part. FTE reads the colour from the parameter that holds
+  the place, so its explosions have a colour of the place. Ours reads the parameter that holds the colour.
+- **FTEBI-27.7** These effects send nothing: a count below 1 for sparks, cubes, rain and snow, and a flash without a radius or
+  shorter than 1/256 of a second. `te_muzzleflash` sets the `EF_MUZZLEFLASH` bit of the entity's `effects`, and sends a
+  message in a QuakeWorld game.
+- **FTEBI-27.8** `effect` shows a sprite's frames at a place. A model or a first frame past number 255 has a message with two bytes
+  for each.
+- **FTEBI-27.9** `particle2`, `particle3` and `particle4` are Hexen II's particles, whose speeds are in a box, or whose
+  places are in a box or a ball. `particleexplosion` is a ball that explodes. `rain_go` is rain that falls from the top of a box at
+  256 to 956 units a second. `dowhiteflash` is the command `wf` for every client.
+- **FTEBI-27.10** `trailparticles` and `pointparticles` show an effect of `particleeffectnum` along a line or at a place.
+  DarkPlaces has the first two parameters of `trailparticles` the other way round, and both ways work. An effect of 0 or less
+  shows nothing.
+
+## FTEBI-28 Effects that a program makes
+
+**Source:** `server/pr_cmds.c`, `PF_RegisterTEnt`, `PF_CustomTEnt`.
+
+- **FTEBI-28.1** `RegisterTempEnt` makes an effect out of a client's particle effect of that name, and gives its number. A name that is known
+  keeps its number. It works only while the level starts, and for 255 effects. Any other time it returns -1. The set of
+  bits before the name says what the effect has: 1 a count, 2 a direction, 4 a stain, 8 a glow, 16 a glow that
+  fades, 32 a velocity, 64 that it stays, and 128 an end, as a beam has.
+- **FTEBI-28.2** Each client is told of the effects as it enters.
+- **FTEBI-28.3** `CustomTempEnt` shows an effect. Its parameters are, in this order: the entity of one that stays, the
+  place, the end, the count, and the velocity or the direction. The message has them in the same order, which is how FTE's client
+  reads them. FTE's server does not go past the place, so it sends the place again as the end, the count or the velocity, and it
+  says "bad number of arguments" of every call. Ours reads each parameter.
+- **FTEBI-28.4** An effect that stays is sent to everyone and is not lost. With no parameter after the entity it goes away, which
+  bit 15 of the entity's number says. Any other effect goes to the clients that may see its place, and may be lost.
+
+## FTEBI-29 Pictures on the screen
+
+**Source:** `server/pr_cmds.c`, `ParamNegateFix`, `PF_ShowPic`, `PF_HidePic`, `PF_MovePic`, `PF_ChangePic`.
+
+- **FTEBI-29.1** `showpic` puts a picture in a slot with a name, at a place in one of the parts of the screen. `movepic`, `changepic`
+  and `hidepic` name the slot. A place that counts from the middle of the screen may be below 0, so 8000 is added to it.
+- **FTEBI-29.2** The picture is for the client that is the last parameter, or for all without it. Another entity there ends the
+  program's run.
+
+## FTEBI-30 The lists of names
+
+**Source:** `server/sv_init.c`, `SV_SpawnServer`; `server/pr_cmds.c`, `PF_precache_sound_Internal`, `PF_precache_sound`,
+`PF_getsoundindex`, `PF_soundnameforindex`, `PF_precache_model_Internal`, `PF_precache_model`, `PF_getmodelindex`,
+`PF_modelnameforindex`, `PF_precache_vwep_model`, `PF_sv_particleeffectnum`, `SV_ParticlePrecache_Add`; `common/common.c`,
+`COM_Effectinfo_Enumerate`.
+
+A level has a list of its models, one of its sounds, and one of its effects. A message names each by its number.
+
+- **FTEBI-30.1** The first two frames are a part of the level's start. A program may do in them all that it may do while
+  the level loads, and no client is told of what it does.
+- **FTEBI-30.2** `precache_sound` adds a sound to the list, once, and gives its parameter back. With
+  `dpcompat_precachesoundhack` it gives the sound's number. These names are not added:
+  - An empty name is number 0.
+  - A name that starts with a blank is refused with "PF_precache_sound: Bad string".
+  - A name for which the list has no room is refused with "PF_precache_sound: overflow".
+- **FTEBI-30.3** `precache_model` does the same for a model. A developer reads "precache_model: empty string" for a name that
+  is empty or starts with a blank. A name of 127 bytes or more is refused with "Precache name too long", and one without
+  room with "PF_precache_model: overflow". A sound or a model that is added after the level's start is told to the
+  clients. A developer reads "Delayed model precache" or "Delayed sound precache", and the name.
+- **FTEBI-30.4** `getmodelindex` and `getsoundindex` give a name's number, and add the name when it is not there. With a
+  second parameter that is not 0 they add nothing, and give 0.
+- **FTEBI-30.5** `modelnameforindex` and `soundnameforindex` give a number's name. Number 0, and a number that the list
+  does not have, give the null string.
+- **FTEBI-30.6** `precache_vwep_model` adds a model of a weapon in a player's hands to a list of 32, and gives its number
+  from 0. The first time it gives no number, and leaves the return value as it was. It gives 0 and the console says why
+  in three cases:
+  - The name is empty, or has a `"`, a `;`, a tab or a line's end in it.
+  - The name is a new one, and the level has started.
+  - The list is full.
+- **FTEBI-30.7** `particleeffectnum` gives an effect's number, from 1, and adds the effect when it is not there. An empty
+  name is 0. Every client is told of the list. A name for which there is no room is refused with
+  "PF_precache_particles: overflow".
+- **FTEBI-30.8** DarkPlaces numbers its own effects first, and then those of the game's `effectinfo.txt`. That file names
+  one in each line that starts with `effect`. They are added in that order before the program's first effect when the
+  game has the file and one of these holds:
+  - The name of the first effect starts with `effectinfo.`.
+  - `sv_listen_dp` is set.
+
+## FTEBI-31 How an entity looks
+
+**Source:** `server/pr_cmds.c`, `PF_objerror`, `PF_setorigin`, `PF_setsize`, `PF_setmodel_Internal`; `qclib/pr_edict.c`,
+`ED_Print`.
+
+- **FTEBI-31.1** `objerror` prints the entity in `self`, and then "Program error:" and its text. It frees the entity, and
+  ends the functions that run. The server goes on.
+- **FTEBI-31.2** An entity is printed as its number and a line for each field. A field whose value is 0 is left out, and
+  so is one whose name ends in `_` and one more character. A free entity is printed as `FREE`.
+- **FTEBI-31.3** `setsize` and `setorigin` do nothing to an entity that is read-only, and the console says so. `setsize`
+  does nothing to a free entity either, with a warning. For a program of Hexen II's only a developer reads that warning.
+  A size is taken as it is, even when the least is above the greatest.
+- **FTEBI-31.4** `setmodel` adds a model that is not in the list. The console says "WARNING: SV_ModelIndex: model" and the
+  name, and "not precached", and the clients are told of it. A model for which there is no room ends the program's run
+  with "no precache". An empty name is number 0. An entity that is free or read-only is left as it is, with a warning.
+- **FTEBI-31.5** `setmodel` gives the entity a box:
+  - The box of a model of the map, or of a `.bsp` file, is the model's own.
+  - The box of any other model is 16 units to each side. For a program of QuakeWorld's this is done only with
+    `sv_gameplayfix_setmodelsize_qw`, and otherwise the entity keeps its box.
+  - For a program of Hexen II's the box is the model's own with 10 units more to each side. A sprite has no more.
+  - With `sv_gameplayfix_setmodelrealbox` the box is the model's own in every game.
+  - A model of the map that does not exist changes no box, and neither does a file that Hexen II does not find.
+
+## FTEBI-32 Light
+
+**Source:** `server/pr_cmds.c`, `PF_applylightstyle`, `PF_lightstyle`, `PF_getlightstyle`, `PF_getlightstylergb`,
+`PF_lightstylevalue`, `PF_lightstylestatic`, `PF_sv_getlight`; `server/sv_send.c`, `SV_SendLightstyle`.
+
+- **FTEBI-32.1** A level has up to 65536 light styles, each with a text and a colour. The colour is `'1 1 1'` unless
+  `lightstyle` has a third parameter. The console warns of a text of 64 bytes or more, and the style is set. A number that
+  is no style's changes nothing, and the console says "WARNING: Bad lightstyle".
+- **FTEBI-32.2** The clients are told of a style by id's message when it is white and its number fits one byte. Any other
+  style has `svcfte_lightstylecol`: a byte of the number, a byte of bits, and then the parts that the bits say.
+  - Bits 1, 2 and 4 are the colours red, green and blue.
+  - Bit 0x40 says that the high byte of the number follows.
+  - Bit 0x80 says that the three colours follow, each as a number of 1024ths. It is set when a colour is neither 0 nor 1.
+- **FTEBI-32.3** `getlightstyle` gives a style's text, and its colour in the second parameter. A style that was not set
+  gives the null string.
+- **FTEBI-32.4** `getlightstylergb` gives a style's light now, which is its colour times a brightness. The text has ten
+  letters a second, and a letter's brightness is its distance from `a` over 256. A text that starts with `=` has the
+  brightness itself after it. A style without a text is as bright as 264 of 256.
+- **FTEBI-32.5** `lightstylevalue` gives the distance from `a` of the first letter, and 0 without a text.
+- **FTEBI-32.6** `lightstylestatic` sets a style to one letter, from a number between 0 and 24. A number outside that
+  range is brought into it.
+- **FTEBI-32.7** `getlight` gives `'128 128 128'`. A dedicated server of FTE's loads no light of the map.
+
+## FTEBI-33 The clients' slots
+
+**Source:** `server/pr_cmds.c`, `PF_newcheckclient`, `PF_checkclient_Internal`, `PF_dropclient`, `PF_spawnclient`,
+`PF_clienttype`, `PF_aim`, `PF_setspawnparms`, `PF_changelevel`; `server/sv_init.c`, `SV_SpawnParmsToQC`;
+`server/sv_main.c`, `SV_ExtractFromUserinfo`.
+
+- **FTEBI-33.1** `checkclient` gives a client that `self` may see, or the world. Every tenth of a second it chooses the
+  next slot's client that lives and has no `FL_NOTARGET`. It keeps the last one when there is no other. The answer is the
+  world when one of these holds:
+  - The client is dead or free.
+  - The eyes of `self` are more than 2048 units from where the client's eyes were when it was chosen.
+  - The map says that nobody there sees the eyes of `self`. `sv_nopvs` leaves this test out.
+- **FTEBI-33.2** `aim` gives the way that a shot goes: at an enemy when `v_forward` is close enough to it, and otherwise
+  `v_forward`. An enemy is an entity whose `takedamage` is 2, and with `teamplay` one of another team. FTE keeps how close
+  as a whole number for each client, so the number loses its fraction:
+  - It is 2 when the client's `noaim` is above 0, and no shot is turned.
+  - It is the client's `aim` when it has one. Above 1 that is an angle in degrees, and its cosine is used.
+  - It is `sv_aim` otherwise.
+  - From 1 up, `aim` gives `v_forward` at once. Below 1, `sv_aim` itself says which enemies are close enough.
+- **FTEBI-33.3** When the shot already hits an enemy, `aim` gives `v_forward`. Otherwise it takes the enemy nearest to
+  `v_forward` whose middle can be hit. The way goes along `v_forward`, and up or down to that enemy. `sv_maxaim` changes
+  nothing. An entity that is not a client has `sv_aim` with its fraction, and the last slot's client has too.
+- **FTEBI-33.4** `dropclient` drops a client at the end of the frame. A client that plays in the server's own process
+  leaves by the command `disconnect`. An entity that is no client changes nothing.
+- **FTEBI-33.5** `spawnclient` makes a bot in the first free slot and gives its entity, or the world when there is none.
+  The bot is in the game at once. No function of the program is told of it. It is sent nothing and sends nothing.
+- **FTEBI-33.6** `clienttype` gives 0 for a slot without a client, 1 for a person, 2 for a bot of the program's and 3 for
+  an entity that is no slot.
+- **FTEBI-33.7** `setspawnparms` puts what a client brought from the last level in the `parm` globals. For an entity that
+  is no client it is refused with "Entity is not a client".
+- **FTEBI-33.8** `changelevel` gives the console the command `changelevel` with the map in quotes, and with a start spot
+  when the program gives one. A second call before the level has changed does nothing. A program of Hexen II's always gives
+  a start spot. When its `serverflags` has 16 or 32, a `*` before the map's name says that no level is kept.
+
+## FTEBI-34 Info strings
+
+**Source:** `server/pr_cmds.c`, `PF_infokey_Internal`, `PF_infokey_blob`, `PF_setserverkey`, `PF_setlocalinfo`,
+`PF_ForceInfoKey_Internal`, `PF_setcolors`, `PF_matchclient`, `PF_CheckPlayerEXFlags_qex`; `server/sv_main.c`,
+`SV_ExtractFromUserinfo`; `common/common.c`, `InfoBuf_SetStarBlobKey`, `InfoBuf_BlobForKey`, `InfoBuf_IsLarge`.
+
+The server has an info string, a local one that no client reads, and one for each client.
+
+- **FTEBI-34.1** `infokey` of the world gives the server's value of a key, or the local one when that is empty.
+  `modelname` is the map's file. Of a client it gives the client's own value, except for these keys:
+  - `ip` and `realip` are where the client is. A bot's is `bot`.
+  - `ping` and `svping` are its ping in milliseconds.
+  - `*userid` is its number, and `challenge` the number that it connected with.
+  - `download` is how much of a file it has, from 0 to 100, or -1.
+  - `protocol` names what it speaks. A bot has none.
+  - `csqcactive` is 1 when it runs the client program.
+  - `guid`, `trustlevel`, the keys that start with `*cert_`, and the marks of a ban are empty on our server, which has no
+    accounts and no bans.
+- **FTEBI-34.2** A value may be any bytes, also ones that id's info string cannot hold, and has no greatest length. An
+  empty value takes the key away.
+- **FTEBI-34.3** `infokey_blob` writes a value's bytes to a pointer and gives how many it wrote. Without a pointer it gives
+  how many there are. A place that the program may not write to is refused.
+- **FTEBI-34.4** `setserverkey` and `setlocalinfo` set a key of the server's own strings, also one that starts with `*`.
+  The value is a text, or a pointer with a size. The clients are told of the server's.
+- **FTEBI-34.5** `forceinfokey` sets any key of a client, or of the server for the world. It gives 1 for a client, 2 for
+  the server, and 0 for an entity that is neither and for a slot without a client.
+- **FTEBI-34.6** The server itself reads some keys when a client's string changes:
+  - `name` becomes a name that no other client has. A number in brackets goes before a name that is taken, and a name
+    that shows nothing is `unnamed`.
+  - `topcolor` and `bottomcolor` become the client's colours. A colour above 13 is 13.
+  - `team` is `t` and the bottom colour in a game of Quake's. In the others it is the value of the local key `team` and
+    the bottom colour, when there is one.
+  - `msg` says which lines a client of QuakeWorld's reads.
+- **FTEBI-34.7** `setcolors` sets both colours from one number, the top one times 16 and the bottom one. The entity's
+  `team` is the bottom colour and 1. For an entity that is no client the console says "tried to setcolor a non-client".
+- **FTEBI-34.8** `matchclient` gives the number of the entity of a client, and not the entity. A name matches when it is a
+  part of the client's, in letters of any case. Digits are a client's `*userid`, and `*` is every client. The second
+  parameter says which of the matches is wanted, from 0. Without it the answer is 0 unless one client alone matches.
+- **FTEBI-34.9** `CheckPlayerEXFlags` reads the client's `w_switch`, or its `b_switch` when it has none. The answer is 1
+  when that is 0, 2 when it is 1, and 0 for more. It is 0 for an entity that is no client.
+- **FTEBI-34.10** Each client is told when a key of any client changes. A client of a NetQuake program is told by id's own
+  message for a name and for the colours, and by the text `//ui`, the slot, the key and the value. A key that starts with
+  `_` is told to no one, and neither is one that QuakeWorld's messages cannot carry.
+
+## FTEBI-35 The server's work
+
+**Source:** `server/pr_cmds.c`, `PF_logfrag`, `PF_setpause`, `PF_resourcestatus`, `PF_SendPacket`, `PF_clusterevent`,
+`PF_clustertransfer`, `PR_GameCodePausedTic`, `PR_ShouldTogglePause`; `server/sv_main.c`, `SV_PauseChanged`.
+
+- **FTEBI-35.1** `logfrag` writes a line to the frag log for a kill of one client by another. `fraglog_details` is a set
+  of bits that says what the line has:
+  - 1 is both names, 2 both teams, 4 the time, 8 the killer's `weapon`, and 16 both accounts, which are empty.
+  - The line starts with one `\` for the number 1, with `\frag\` for the number 7, and with two and the number after them
+    for any other.
+  - With 0 no line is written.
+- **FTEBI-35.2** `setpause` stops the game or lets it go on, and gives whether it was stopped. The clients are told of a
+  change.
+- **FTEBI-35.3** `resourcestatus` gives 4 for a model in the list, 1 for a sound in the list, and 0 for a name that is in
+  neither. For any other kind of file it gives -1. Our server loads a model as it is listed, and FTE's may do so later.
+- **FTEBI-35.4** `SendPacket` sends nothing. A program of ours opens no connection.
+- **FTEBI-35.5** Our server is not one of several that share players. So `clusterevent` does nothing and
+  `clustertransfer` gives 0.
+- **FTEBI-35.6** While the game is stopped the engine calls `SV_PausedTic` in each frame, with the seconds that it has
+  been stopped. The engine asks `SV_ShouldPause` before it stops the game or lets it go on. The first parameter is 1 for
+  a stop. `self` is the client that wants it, or the world for the server. An answer of 0 refuses.
 
 ## FTEBI-36 What the engine has
 

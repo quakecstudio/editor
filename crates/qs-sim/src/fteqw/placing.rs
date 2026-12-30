@@ -21,14 +21,12 @@ use super::pusher::Push;
 use super::trace::Impact;
 use super::walking::{Gait, Step};
 use super::world::MoveFlags;
+use crate::builtins::{PARM3, PARM4, PARM5};
 use crate::server::ServerCall;
 use crate::{HALF, POINT};
 
 /// How far `droptofloor` looks, where `pr_droptofloorunits` is not above 0.
 const DROP: f32 = 256.0;
-const PARM3: u16 = 3;
-const PARM4: u16 = 4;
-const PARM5: u16 = 5;
 /// `traceline`'s parameters when it leaves out whose line it is, and when it has a box.
 const OWN_LINE: u16 = 3;
 const BOX_LINE: u16 = 6;

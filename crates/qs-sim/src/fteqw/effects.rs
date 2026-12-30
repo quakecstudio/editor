@@ -9,6 +9,7 @@
 
 use qc_builtins::fte::Function;
 use qc_progs::Game;
+use qc_types::EntityRef;
 use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_units::Vec3;
@@ -16,6 +17,7 @@ use qs_units::Vec3;
 use super::map::MapCall;
 use super::sending::{Audience, Delivery, Ears, Reach, SVC_TEMP_ENTITY_SIZED};
 use crate::HALF;
+use crate::builtins::{PARM3, PARM4, PARM5, PARM6};
 use crate::messages::Message;
 use crate::protocol::{SVC_PARTICLE, SVC_STUFFTEXT, SVC_TEMP_ENTITY, quakeworld};
 use crate::server::ServerCall;
@@ -82,8 +84,6 @@ const DIRECTION_SCALE: f32 = 16.0;
 const EXPLODES: i32 = 255;
 /// `EF_MUZZLEFLASH`.
 const MUZZLE_FLASH: i32 = 2;
-/// `MAX_EDICTS`.
-const MAX_ENTITIES: usize = (1 << 22) - 1;
 /// That a sized temporary entity is in Quake's form.
 const QUAKE_FORM: i32 = 0x8000;
 
@@ -97,11 +97,6 @@ const RAIN_SPREAD: f32 = 700.0;
 
 /// `frandom`: what a draw is cut to.
 const DRAW_MASK: u32 = 0x7fff;
-
-const PARM3: u16 = 3;
-const PARM4: u16 = 4;
-const PARM5: u16 = 5;
-const PARM6: u16 = 6;
 
 /// A number as the low byte that a message holds of it, first kept to what a byte holds.
 fn byte(value: f32) -> i32 {
@@ -656,12 +651,13 @@ impl MapCall<'_, '_, '_> {
 
     /// `PF_sv_trailparticles` (FTEBI-27.10).
     fn trail(&mut self) -> Result<(), RunError> {
-        // DarkPlaces has the first two the other way round.
-        let second = self.entity(1).unwrap_or(MAX_ENTITIES);
-        let (effect, n) = if second >= MAX_ENTITIES {
-            (self.int_of(1)?, self.entity(0)?)
-        } else {
-            (self.int_of(0)?, second)
+        // DarkPlaces has the first two the other way round. The bits of a number are no entity.
+        let second = EntityRef::from_bits(self.whole(1)?);
+        let world = self.world();
+        let second = world.vm.machine_view().edicts().edict_number(second);
+        let (effect, n) = match second {
+            Some(n) => (self.int_of(0)?, n.index()),
+            None => (self.int_of(1)?, self.entity(0)?),
         };
         let (start, end) = (self.point(2)?, self.point(PARM3)?);
         if effect <= 0 {

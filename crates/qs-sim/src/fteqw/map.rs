@@ -14,13 +14,13 @@ use qc_vm::{Context, RunError};
 use qs_units::Vec3;
 
 use super::surfaces::{Attribute, ModelIndex, Surface, Surfaces};
+use crate::builtins::PARM3;
 use crate::collision::whole;
 use crate::console::command_names;
 use crate::server::{Server, ServerCall};
 
 /// `PF_checkcommand`'s answer for a setting.
 const IS_SETTING: f32 = 3.0;
-const PARM3: u16 = 3;
 
 type Outcome = Result<(), BuiltinError>;
 

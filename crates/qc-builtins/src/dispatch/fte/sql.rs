@@ -7,11 +7,16 @@
 
 //! The builtins for a database, on a server that has none (FTEBI-41).
 
+use core::fmt::Write as _;
+
 use super::{Call, Outcome};
 use crate::fte::{FteError, Function};
 
 /// What a builtin gives for a connection or a query that it could not make.
 const FAILED: f32 = -1.0;
+/// Where `sqlreadblob` has the place for the bytes, and its size.
+const BLOB: u16 = 4;
+const BLOB_SIZE: u16 = 5;
 
 impl Call<'_, '_, '_> {
     /// Answers the functions of this module.
@@ -31,7 +36,7 @@ impl Call<'_, '_, '_> {
     }
 
     fn sqlreadblob(&mut self) -> Outcome {
-        let (pointer, size) = (self.int(4)?, self.int(5)?);
+        let (pointer, size) = (self.int(BLOB)?, self.int(BLOB_SIZE)?);
         let has_room = usize::try_from(size).is_ok_and(|size| self.has_room(pointer, size));
         if pointer <= 0 || !has_room {
             return self.fault(FteError::Refused("PF_sqlreadblob: invalid dest\n"));
@@ -49,7 +54,11 @@ impl Call<'_, '_, '_> {
         let Some(bytes) = bytes else {
             return self.fault(FteError::Refused("PF_sqlescapeblob: invalid blob\n"));
         };
-        let digits: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        self.return_string(format!("x'{digits}'").into_bytes())
+        let mut text = "x'".to_owned();
+        for byte in bytes {
+            _ = write!(text, "{byte:02x}");
+        }
+        text.push('\'');
+        self.return_string(text.into_bytes())
     }
 }

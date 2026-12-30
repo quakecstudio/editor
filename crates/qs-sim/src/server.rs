@@ -152,6 +152,13 @@ impl Server {
         Ok(())
     }
 
+    /// Nothing is left for the clients that may be lost. `qc-builtins` counts the datagram's bytes
+    /// beside the server's (NET-5.1), and that count empties with it.
+    pub(crate) fn empty_datagram(&mut self) {
+        self.messages.datagram.clear();
+        self.builtins.engine_mut().buffers.unreliable = 0;
+    }
+
     /// The map `name`'s collision, PVS and brush model bounds made again from `bsp`, a new
     /// build of it (BRIDGE-4.15): the world model index 1 and each `*n` at its place in the
     /// model precache list, each other BSP of the list at its own index again; no edict is

@@ -14,7 +14,7 @@ use qc_vm::convert::float_to_int;
 use qs_units::Vec3;
 
 use super::map::MapCall;
-use super::sending::{Audience, Delivery, Ears, Reach, Shared};
+use super::sending::{Audience, Delivery, Reach, Shared};
 
 /// `svcfte_customtempent`, and the number in one that defines an effect.
 const SVC_CUSTOM_EFFECT: i32 = 67;
@@ -244,7 +244,7 @@ impl MapCall<'_, '_, '_> {
         let mut world = self.world();
         let (reach, delivery) = match kept {
             Some(_) => (Reach::All, Delivery::Reliable),
-            None => (Reach::Heard(place, Ears::Eyes), Delivery::Datagram),
+            None => (Reach::Seen(place), Delivery::Datagram),
         };
         let audience = Audience {
             reach,

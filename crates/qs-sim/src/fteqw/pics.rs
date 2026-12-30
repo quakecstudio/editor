@@ -13,6 +13,7 @@ use qc_vm::convert::float_to_int;
 
 use super::map::MapCall;
 use super::sending::Delivery;
+use crate::builtins::{PARM3, PARM4, PARM5};
 use crate::messages::Message;
 
 /// `svcfte_*`.
@@ -29,10 +30,6 @@ const CENTER_WEST: i32 = 7;
 const CENTER_EAST: i32 = 8;
 /// What is added to a number that may be below 0.
 const FROM_MIDDLE: f32 = 8000.0;
-
-const PARM3: u16 = 3;
-const PARM4: u16 = 4;
-const PARM5: u16 = 5;
 
 /// A place on the screen.
 #[derive(Clone, Copy, Debug)]

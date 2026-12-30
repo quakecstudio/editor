@@ -19,6 +19,7 @@ use qc_vm::{Context, RunError};
 use qs_units::Vec3;
 
 use super::map::MapCall;
+use crate::builtins::{PARM3, PARM4};
 use crate::server::Server;
 
 /// The place of a message that is for `msg_entity` alone.
@@ -165,7 +166,7 @@ impl Server {
 
 impl MapCall<'_, '_, '_> {
     /// Answers `function` when it is one of Hexen II's.
-    pub(super) fn hexen2(&mut self, function: Function) -> Option<Result<(), RunError>> {
+    pub(super) fn hexen2_answer(&mut self, function: Function) -> Option<Result<(), RunError>> {
         Some(match function {
             Function::H2AdvanceFrame => self.step_frame("frame", advance),
             Function::H2RewindFrame => self.step_frame("frame", |frame, start, end| {
@@ -312,10 +313,10 @@ impl MapCall<'_, '_, '_> {
             RAIN | SNOW => return Ok(()),
             FOUNTAIN => {
                 #[expect(
-                    clippy::float_cmp,
+                    clippy::float_cmp_const,
                     reason = "spec FTEBI-40.6: PF_h2starteffect compares the colour exactly"
                 )]
-                let is_known = self.number_of(4)? == FOUNTAIN_COLOR;
+                let is_known = self.number_of(PARM4)? == FOUNTAIN_COLOR;
                 if is_known {
                     return Ok(());
                 }
@@ -327,9 +328,9 @@ impl MapCall<'_, '_, '_> {
                 let line = format!("FTE-H2 FIXME: ce_chunk type={kind} not supported!\n");
                 return self.world().con_printf(line.as_bytes());
             }
-            TELEPORTER_BODY if self.number_of(3)? != 0.0 => OTHER_BODY,
+            TELEPORTER_BODY if self.number_of(PARM3)? != 0.0 => OTHER_BODY,
             WHITE_SMOKE | GREEN_SMOKE | GREY_SMOKE => {
-                let lasts = float_to_int(self.number_of(3)? * HUNDREDTHS);
+                let lasts = float_to_int(self.number_of(PARM3)? * HUNDREDTHS);
                 let mut smoke = SMOKE.iter();
                 let timed = smoke.find(|(kind, time, _)| (*kind, *time) == (asked, lasts));
                 timed.map_or(asked, |(_, _, effect)| *effect)

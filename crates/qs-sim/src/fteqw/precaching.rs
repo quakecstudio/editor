@@ -141,7 +141,7 @@ impl ServerCall<'_, '_, '_> {
         }))
     }
 
-    /// `SV_ModelIndex` (FTEBI-23.3): a model's place in the list, which it is added to when it is
+    /// `SV_ModelIndex` (FTEBI-23.2): a model's place in the list, which it is added to when it is
     /// not there; the list's length when that is full.
     pub(crate) fn late_model_index(&mut self, name: &[u8]) -> Result<i32, RunError> {
         let text = String::from_utf8_lossy(name).into_owned();

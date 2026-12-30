@@ -25,6 +25,7 @@ use qc_vm::convert::{float_to_int, int_to_float};
 
 use super::map::MapCall;
 use super::sending::Delivery;
+use crate::builtins::PARM3;
 use crate::clients::{ClientId, Lifecycle, Role, SlotKind};
 use crate::messages::PRINT_HIGH;
 use crate::protocol::quakeworld::{SVC_SERVERINFO, SVC_SETINFO};
@@ -75,8 +76,6 @@ const EMPTY_KEYS: [&[u8]; 8] = [
 /// `PEF_CHANGEONLYNEW` and `PEF_CHANGENEVER`.
 const ONLY_NEW_WEAPONS: f32 = 1.0;
 const NEVER_CHANGE_WEAPON: f32 = 2.0;
-
-const PARM3: u16 = 3;
 
 /// Whom an info string is about.
 #[derive(Clone, Copy, Debug)]
@@ -585,7 +584,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `client->name`.
-    pub(super) fn name_of(&self, id: ClientId) -> Vec<u8> {
+    pub(crate) fn name_of(&self, id: ClientId) -> Vec<u8> {
         let slot = self.server.clients.get(id);
         slot.map_or_default(|slot| slot.name.clone())
     }
@@ -617,10 +616,13 @@ impl ServerCall<'_, '_, '_> {
             info.clear_user(id.info_slot());
             return;
         }
-        let name = slot.name.clone();
+        let (name, slot_kind) = (slot.name.clone(), slot.kind);
         let table = InfoTable::User(id.info_slot());
         let colors = [slot.colors.div_euclid(TOP_COLORS), slot.colors & COLOR_MASK];
-        self.set_quietly(table, b"name", &name);
+        // Only the program names its bots, and what it said stays as it is.
+        if slot_kind != SlotKind::Bot {
+            self.set_quietly(table, b"name", &name);
+        }
         for (key, color) in [b"topcolor".as_slice(), b"bottomcolor"]
             .into_iter()
             .zip(colors)
