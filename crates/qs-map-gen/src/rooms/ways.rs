@@ -176,9 +176,17 @@ impl Room<'_> {
                 }
             }
         }
-        for door in [tower.foot, self.plan.turned] {
-            self.jambs(door, [floor, top], paints, &mut built)?;
-        }
+        // Behind the ring at each doorway: rock over the doorway, and under the upper one its floor.
+        let over_foot = [floor + DOOR_OPEN, top];
+        self.jambs(tower.foot, [floor, top], &[over_foot], &sill, &mut built)?;
+        let upper_rock = [[floor, high], [high + DOOR_OPEN, top]];
+        self.jambs(
+            self.plan.turned,
+            [floor, top],
+            &upper_rock,
+            &sill,
+            &mut built,
+        )?;
         let pillar = Round {
             middle,
             radius: PILLAR_RADIUS,
@@ -204,26 +212,31 @@ impl Room<'_> {
         Ok(built)
     }
 
-    /// The solids on both sides of a stair tower's doorway in `side`, between the heights `z`. Each
-    /// fills the space between the box's wall and the end of the ring's opening. Without them a
-    /// player steps round the ring's end into the corner behind it, and falls.
+    /// The solids around a stair tower's doorway in `side`, painted with `coat`: one on each side of
+    /// it, between the heights `z`, and one across it between each two of `across`. Together they
+    /// fill what is left between the ring's opening and the box's wall. Without them a player in the
+    /// doorway falls behind the ring.
     fn jambs(
         &self,
         side: Side,
         [low, high]: [f64; 2],
-        paints: &Paints,
+        across: &[[f64; 2]],
+        coat: &Coat<'_>,
         built: &mut Built,
     ) -> Result<(), BrushError> {
         let (half, _) = self.turned();
-        // Where the ring's outer edge ends at its opening, inward to the grid of its corners.
+        // Where the ring's outer edge ends at its opening, on the grid of its corners; along, inward
+        // of it, so that the solids reach into the ring.
         let (over, along) = OPENING_DEGREES.to_radians().sin_cos();
-        let end = |part: f64| (half * part / ROUND_GRID).floor() * ROUND_GRID;
-        let (over, along) = (end(over), end(along));
-        for way in [-1.0, 1.0] {
-            let inner = self.point_toward(side, along, way * over, low);
-            let outer = self.point_toward(side, half, way * half, high);
+        let over = (half * over / ROUND_GRID).round() * ROUND_GRID;
+        let along = (half * along / ROUND_GRID).floor() * ROUND_GRID;
+        let sides = [[-half, -over], [over, half]].map(|reach| (reach, [low, high]));
+        let across = across.iter().map(|&z| ([-over, over], z));
+        for ([from, to], [low, high]) in sides.into_iter().chain(across) {
+            let inner = self.point_toward(side, along, from, low);
+            let outer = self.point_toward(side, half, to, high);
             if let Some(bounds) = DBounds::around(&[inner, outer]) {
-                built.solids.push(Coat::all(&paints.wall).boxed(bounds)?);
+                built.solids.push(coat.boxed(bounds)?);
             }
         }
         Ok(())

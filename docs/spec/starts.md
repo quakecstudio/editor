@@ -37,7 +37,14 @@ is id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73 `qcc/v101qc/
   is at the player's feet, and the checks below use this box in a project for Hexen II. The code is
   Hexen II's own, `client.hc` of the `hexen2` codebase of the conformance corpus.
 - **START-1.5** In coop, Hexen II's `SelectSpawnPoint` takes the next `info_player_coop` of the
-  hub's entrance that has no player within 64 units (`thing = findradius(spot.origin, 64);`). When
+  entrance the players arrive by that has no player within 64 units (`thing =
+  findradius(spot.origin, 64);`). The entrance is `startspot`, the name `changelevel` was given. A
+  start is of an entrance when either holds:
+  - its `targetname` is the entrance's name (`spot.targetname == startspot`);
+  - the entrance has no name, as where a game begins, and the start has the flag `DEFAULT`
+    (`startspot == string_null && spot.spawnflags & 1`).
+
+  When
   there is none it resorts to the `info_player_start`, `lastspawn = find (lastspawn, classname,
   "info_player_start");`.
 - **START-1.6** In deathmatch, Hexen II's takes the next `info_player_deathmatch` that has no player
@@ -108,6 +115,15 @@ is id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73 `qcc/v101qc/
   the map has no `info_player_start`, the fix tries beside each coop start in turn.
 - **START-3.7** In a project for Hexen II, the issues of START-3.1 and START-3.6 say what Hexen II's
   code does with too few starts (START-1.5, START-1.6), and quote it in place of id's.
+- **START-3.8** In a project for Hexen II, START-3.6 counts for each entrance by itself. The
+  entrances are the one with no name, where a game begins, and each `targetname` of an
+  `info_player_coop` or `info_player_start`. The first `info_player_start` counts for each. The fix
+  gives the new start the entrance's name. In START-3.4 only coop starts of the same entrance are
+  of one group.
+- **START-3.9** Hexen II's player stands at a place when a solid brush shares a volume with the 40
+  units below its box's bottom, in place of START-3.5's 16. A start is drawn from 24 below its origin
+  (`/*QUAKED info_player_coop (1 0 1) (-16 -16 -24) (16 16 24) DEFAULT`), so a start on the floor has
+  that player's feet, which are at its origin, 24 above the floor.
 
 ## START-4 An entity in solid
 

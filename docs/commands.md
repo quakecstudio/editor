@@ -3139,6 +3139,13 @@ Parameters:
               "format": "double",
               "type": "number"
             },
+            "entrance": {
+              "description": "Its `targetname`, the entrance of a Hexen II level that it is at; none for the one a\ngame begins at, and in Quake.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "const": "add_coop_start",
               "type": "string"

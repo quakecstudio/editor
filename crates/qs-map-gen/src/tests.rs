@@ -644,8 +644,8 @@ fn built_tower(plan: &layout::RoomPlan, wall: &qs_map::Surface) -> rooms::Built 
     );
     let mut mass = mass::Mass::of_blocks(
         &[DBounds::new(
-            DVec3::new(-384.0, -384.0, -64.0),
-            DVec3::new(384.0, 384.0, 640.0),
+            DVec3::new(-1152.0, -1152.0, -64.0),
+            DVec3::new(1152.0, 1152.0, 640.0),
         )],
         wall,
     )
@@ -663,29 +663,33 @@ fn holds(brush: &qs_map::Brush, at: DVec3) -> bool {
     })
 }
 
-// No spec statement: L-286, a player on the landing or in a doorway of a stair tower cannot step
-// round the end of its ring wall: the corners of its box behind the ring are closed off, however
-// wide the tower
+// No spec statement: L-286, a player on the landing or in a doorway of a stair tower cannot fall
+// behind its ring wall: along the box's wall there is floor under all of the upper doorway, and past
+// both doorways the corners are closed off, however wide the tower
 #[test]
 fn a_towers_ring_has_no_way_behind_it() {
     let wall = theme::surface("wall");
-    for half in [192.0, 256.0, 320.0] {
+    for half in [192.0, 256.0, 320.0, 512.0, 1024.0] {
         let plan = tower_plan(half);
         let built = built_tower(&plan, &wall);
-        for floor in [0.0, layout::STOREY] {
-            let side = if floor == 0.0 { -1.0 } else { 1.0 };
-            // Along the box's wall, past the end of the ring's opening.
-            for across in [-1.0, 1.0] {
-                let at = DVec3::new(
-                    across * (half / 2.0 + 16.0),
-                    side * (half - 8.0),
-                    floor + 32.0,
-                );
-                assert!(
-                    built.solids.iter().any(|brush| holds(brush, at)),
-                    "a tower {half} wide is open at {at:?}"
-                );
+        let is_solid = |at| built.solids.iter().any(|brush| holds(brush, at));
+        let mut across = 6.0 - half;
+        while across < half {
+            let floor = DVec3::new(across, half - 4.0, layout::STOREY - 4.0);
+            assert!(
+                is_solid(floor),
+                "a tower {half} wide has no floor at {floor:?}"
+            );
+            if across.abs() > half / 2.0 {
+                for at in [
+                    [across, 4.0 - half, 32.0],
+                    [across, half - 4.0, layout::STOREY + 32.0],
+                ] {
+                    let at = DVec3::from_array(at);
+                    assert!(is_solid(at), "a tower {half} wide is open at {at:?}");
+                }
             }
+            across += 16.0;
         }
     }
 }

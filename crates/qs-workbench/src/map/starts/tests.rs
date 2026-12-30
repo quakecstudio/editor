@@ -201,6 +201,7 @@ fn coop_needs_a_coop_start() {
         Some(QuickFix::AddCoopStart {
             origin: DVec3::new(64.0, 0.0, 24.0),
             angle: 90.0,
+            entrance: None,
         })
     );
     assert!(
@@ -261,6 +262,75 @@ fn coop_needs_a_start_for_each_player_and_bot() {
     assert!(few[0].fix.is_some(), "beside the coop start: {problems:?}");
 }
 
+/// A map of `starts`, each with a `targetname` and `spawnflags` of its own.
+fn hub(starts: &[(&'static str, [f64; 3], &str, &str)]) -> MapFile {
+    let plain: Vec<_> = starts.iter().map(|&(class, at, ..)| (class, at)).collect();
+    let mut map = room(&plain);
+    for (entity, (_, _, name, flags)) in map.entities.iter_mut().skip(1).zip(starts) {
+        if !name.is_empty() {
+            entity.set(b"targetname", name.as_bytes()).unwrap();
+        }
+        entity.set(b"spawnflags", flags.as_bytes()).unwrap();
+    }
+    map
+}
+
+// spec START-3.9: Hexen II's new start is set down 24 above the floor, as the one beside it is
+// spec START-3.8: each entrance of a Hexen II level needs a coop start for each player, and the fix
+// adds one at the entrance that is short of them; Quake takes every coop start
+// spec START-1.5: a coop start is of its targetname's entrance, and with DEFAULT also of the one a
+// game begins at
+#[test]
+fn each_entrance_of_a_hub_needs_its_coop_starts() {
+    let coop = game(GameMode::Coop, 2, 1);
+    let mut starts = vec![
+        ("info_player_start", [-128.0, -192.0, 24.0], "", "0"),
+        ("info_player_coop", [-64.0, 0.0, 24.0], "a", "1"),
+        ("info_player_coop", [0.0, 0.0, 24.0], "a", "1"),
+        ("info_player_coop", [0.0, -128.0, 24.0], "b", "0"),
+    ];
+    let map = hub(&starts);
+    assert!(coop.start_problems(&map, PlayerBox::Quake).is_empty());
+    let problems = coop.start_problems(&map, PlayerBox::Hexen2);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    let message = &problems[0].message;
+    assert!(
+        message.starts_with("2 coop starts at the entrance \"b\" for 3 players"),
+        "{message}"
+    );
+    let Some(QuickFix::AddCoopStart {
+        origin, entrance, ..
+    }) = &problems[0].fix
+    else {
+        panic!("{problems:?}");
+    };
+    assert_eq!(entrance.as_deref(), Some("b"));
+    starts.push(("info_player_coop", origin.get(), "b", "0"));
+    let fixed = coop.start_problems(&hub(&starts), PlayerBox::Hexen2);
+    assert!(fixed.is_empty(), "{fixed:?}");
+}
+
+// spec START-3.8: coop starts of two entrances are never in use together, so they may be close
+#[test]
+fn starts_of_two_entrances_do_not_telefrag() {
+    for (names, player, expected) in [
+        (["a", "b"], PlayerBox::Hexen2, 0),
+        (["a", "a"], PlayerBox::Hexen2, 1),
+        (["a", "b"], PlayerBox::Quake, 1),
+    ] {
+        let map = hub(&[
+            ("info_player_coop", [0.0, 0.0, 24.0], names[0], "0"),
+            ("info_player_coop", [20.0, 0.0, 24.0], names[1], "0"),
+        ]);
+        let problems = GameOptions::default().start_problems(&map, player);
+        assert_eq!(
+            found(&problems, TELEFRAG).len(),
+            expected,
+            "{names:?} {player:?}"
+        );
+    }
+}
+
 // spec START-1.4: Hexen II's player stands on a start's origin, so one just above the floor is out of
 // solid, where Quake's player would be in it
 #[test]
@@ -284,6 +354,7 @@ fn a_new_coop_start_stands_on_the_floor() {
         Some(QuickFix::AddCoopStart {
             origin: DVec3::new(-160.0, -224.0, 24.0),
             angle: 90.0,
+            entrance: None,
         }),
         "west of it is off the floor"
     );

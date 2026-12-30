@@ -16,9 +16,11 @@
 
 use std::collections::HashMap;
 
+use qc_vm::convert::float_to_int;
 use qs_map::{Entity, MapFile};
 use qs_map_edit::solid::{ASIDE, ClassBox, PlayerBox, ROOM_SEARCH, STEP_ASIDE, Solids};
 use qs_map_edit::{EntityIndex, EntityProblem, QuickFix};
+use qs_sim::spawn::c_atof;
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use crate::entity_classes::placement_of;
@@ -39,6 +41,13 @@ const TDEATH_GROW: f64 = 1.0;
 const LINK_GROW: f64 = 1.0;
 /// How far below its feet a player's place must have a floor (START-3.5).
 const FLOOR_REACH: f64 = 16.0;
+/// How far above the floor the feet of Hexen II's player are at a start set down as its class's box
+/// is drawn, `(-16 -16 -24) (16 16 24)`, from 24 below the origin (START-3.9).
+const HEXEN2_START_LIFT: f64 = 24.0;
+
+/// The `spawnflags` bit of Hexen II's `info_player_coop` for a game that begins at the level, the
+/// `DEFAULT` of its `/*QUAKED*/` comment (START-1.5).
+const COOP_DEFAULT: i32 = 1;
 
 /// The entities a player spawns at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,31 +93,22 @@ impl StartClass {
     }
 }
 
-/// The starts players of one game take in turn (START-3.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Group {
-    /// The `info_player_deathmatch` (START-1.2).
-    Deathmatch,
-    /// The `info_player_coop` and the first `info_player_start` (START-1.1).
-    Coop,
-}
-
-impl Group {
-    const ALL: [Self; 2] = [Self::Deathmatch, Self::Coop];
-}
-
 /// A start of the map.
 #[derive(Clone, Copy, Debug)]
-struct Start {
+struct Start<'a> {
     entity: EntityIndex,
     line: u32,
     class: StartClass,
     origin: DVec3,
     /// The way it faces, its yaw.
     angle: f64,
+    /// Its `targetname`, in Hexen II the entrance of the level it is at (START-1.5).
+    targetname: &'a [u8],
+    /// Its `spawnflags`.
+    spawnflags: i32,
 }
 
-impl Start {
+impl Start<'_> {
     /// Whether a player spawning at this start telefrags one standing at `other`: the
     /// spawner's `spawn_tdeath` trigger and the other's box, each as `SV_LinkEdict` links it,
     /// touch (START-2.2).
@@ -139,15 +139,15 @@ fn telefrag_reach() -> [f64; 2] {
 }
 
 /// What a check reads of the map: its starts and its solid brushes.
-struct Starts {
-    starts: Vec<Start>,
+struct Starts<'a> {
+    starts: Vec<Start<'a>>,
     solids: Solids,
     /// The box of the game's player.
     player: PlayerBox,
 }
 
-impl Starts {
-    fn of(map: &MapFile, player: PlayerBox) -> Self {
+impl<'a> Starts<'a> {
+    fn of(map: &'a MapFile, player: PlayerBox) -> Self {
         let starts = map
             .entities
             .iter()
@@ -159,6 +159,10 @@ impl Starts {
                     class: StartClass::of(entity)?,
                     origin: entity.origin(),
                     angle: entity.angles().map_or(0.0, |[_, yaw, _]| yaw),
+                    targetname: entity.value(b"targetname").unwrap_or_default(),
+                    spawnflags: float_to_int(c_atof(
+                        entity.value(b"spawnflags").unwrap_or_default(),
+                    )),
                 })
             })
             .collect();
@@ -169,29 +173,67 @@ impl Starts {
         }
     }
 
-    fn of_class(&self, class: StartClass) -> impl Iterator<Item = &Start> {
+    fn of_class(&self, class: StartClass) -> impl Iterator<Item = &Start<'a>> {
         self.starts.iter().filter(move |start| start.class == class)
     }
 
-    /// The starts of `group`, in the order `SelectSpawnPoint` takes them (START-3.4).
-    fn group(&self, group: Group) -> Vec<Start> {
-        match group {
-            Group::Deathmatch => self.of_class(StartClass::Deathmatch).copied().collect(),
-            Group::Coop => self
-                .of_class(StartClass::Coop)
-                .chain(self.of_class(StartClass::Start).take(1))
-                .copied()
-                .collect(),
+    /// The entrances of the level, each the `targetname` of its starts, that players of a coop game
+    /// may arrive by: in Hexen II the one a game begins at, which has no name, then each that a start
+    /// names (START-3.8); in Quake that one alone.
+    fn entrances(&self) -> Vec<&'a [u8]> {
+        let mut entrances: Vec<&[u8]> = vec![b""];
+        match self.player {
+            PlayerBox::Quake => {}
+            PlayerBox::Hexen2 => {
+                for class in [StartClass::Coop, StartClass::Start] {
+                    for start in self.of_class(class) {
+                        if !entrances.contains(&start.targetname) {
+                            entrances.push(start.targetname);
+                        }
+                    }
+                }
+            }
         }
+        entrances
     }
 
-    /// The starts `start` takes turns with: its group's, none for a start in no group.
-    fn group_of(&self, start: Start) -> Vec<Start> {
-        Group::ALL
-            .into_iter()
-            .map(|group| self.group(group))
-            .find(|starts| starts.iter().any(|other| other.entity == start.entity))
-            .unwrap_or_default()
+    /// The starts that players of a coop game who arrive by `entrance` take in turn: the
+    /// `info_player_coop`, in Hexen II those at that entrance (START-1.5), then the first
+    /// `info_player_start` (START-1.1).
+    fn coop_group(&self, entrance: &[u8]) -> Vec<Start<'a>> {
+        let is_at = |start: &&Start<'_>| match self.player {
+            PlayerBox::Quake => true,
+            PlayerBox::Hexen2 => {
+                start.targetname == entrance
+                    || (entrance.is_empty() && start.spawnflags & COOP_DEFAULT != 0)
+            }
+        };
+        self.of_class(StartClass::Coop)
+            .filter(is_at)
+            .chain(self.of_class(StartClass::Start).take(1))
+            .copied()
+            .collect()
+    }
+
+    /// The groups of starts that players of one game take in turn (START-3.4, START-3.8): the
+    /// `info_player_deathmatch` (START-1.2), then the coop starts of each entrance.
+    fn groups(&self) -> Vec<Vec<Start<'a>>> {
+        let deathmatch = self.of_class(StartClass::Deathmatch).copied().collect();
+        let coop = self.entrances().into_iter();
+        core::iter::once(deathmatch)
+            .chain(coop.map(|entrance| self.coop_group(entrance)))
+            .collect()
+    }
+
+    /// The starts `start` takes turns with: those of each group it is in, none for a start in no
+    /// group.
+    fn group_of(&self, start: Start<'_>) -> Vec<Start<'a>> {
+        let mut groups = self.groups();
+        let has = |group: &[Start<'_>], entity| group.iter().any(|other| other.entity == entity);
+        groups.retain(|group| has(group, start.entity));
+        let mut starts = self.starts.clone();
+        starts.retain(|other| groups.iter().any(|group| has(group, other.entity)));
+        starts
     }
 
     /// Whether a player at `origin` would be in a solid brush (START-3.3).
@@ -201,12 +243,16 @@ impl Starts {
     }
 
     /// Whether a player at `origin` stands: a solid brush is within [`FLOOR_REACH`] below its
-    /// feet (START-3.5).
+    /// feet (START-3.5), and in Hexen II [`HEXEN2_START_LIFT`] further (START-3.9).
     fn stands(&self, origin: DVec3) -> bool {
         let area = player_at(self.player, origin, 0.0);
         let feet = area.mins().z();
+        let reach = match self.player {
+            PlayerBox::Quake => FLOOR_REACH,
+            PlayerBox::Hexen2 => FLOOR_REACH + HEXEN2_START_LIFT,
+        };
         let below = DBounds::new(
-            area.mins().with(Axis::Z, feet - FLOOR_REACH),
+            area.mins().with(Axis::Z, feet - reach),
             area.maxs().with(Axis::Z, feet),
         );
         self.solids.hold(below)
@@ -214,7 +260,7 @@ impl Starts {
 
     /// Whether `origin` is a place for `start`: a player there is out of solid, stands, and
     /// telefrags none of `others` but itself, nor is telefragged by them.
-    fn fits(&self, origin: DVec3, start: Start, others: &[Start]) -> bool {
+    fn fits(&self, origin: DVec3, start: Start<'_>, others: &[Start<'_>]) -> bool {
         let placed = Start { origin, ..start };
         !self.in_solid(origin)
             && self.stands(origin)
@@ -226,7 +272,7 @@ impl Starts {
 
     /// The nearest height above, then below, `start` within [`ROOM_SEARCH`] units that fits it
     /// among `others` (START-3.3).
-    fn room_for(&self, start: Start, others: &[Start]) -> Option<DVec3> {
+    fn room_for(&self, start: Start<'_>, others: &[Start<'_>]) -> Option<DVec3> {
         let [x, y, z] = start.origin.get();
         let heights = (1..=ROOM_SEARCH)
             .map(|n| z + f64::from(n))
@@ -238,7 +284,7 @@ impl Starts {
 
     /// The first of the eight places [`STEP_ASIDE`] from `start` that fits it among `others`
     /// (START-3.6, START-3.4).
-    fn aside(&self, start: Start, others: &[Start]) -> Option<DVec3> {
+    fn aside(&self, start: Start<'_>, others: &[Start<'_>]) -> Option<DVec3> {
         let [x, y, z] = start.origin.get();
         ASIDE
             .iter()
@@ -276,9 +322,8 @@ impl Starts {
     /// aside where it telefrags none (START-3.4).
     fn telefrags(&self) -> Vec<EntityProblem> {
         let [across, up] = telefrag_reach();
-        let mut problems = Vec::new();
-        for group in Group::ALL {
-            let starts = self.group(group);
+        let mut problems: Vec<EntityProblem> = Vec::new();
+        for starts in self.groups() {
             for (n, start) in starts.iter().enumerate() {
                 let Some(earlier) = starts
                     .iter()
@@ -287,6 +332,13 @@ impl Starts {
                 else {
                     continue;
                 };
+                // A start of two entrances is an issue once.
+                if problems
+                    .iter()
+                    .any(|told| told.entity == Some(start.entity))
+                {
+                    continue;
+                }
                 problems.push(EntityProblem {
                     entity: Some(start.entity),
                     line: start.line,
@@ -299,9 +351,11 @@ impl Starts {
                         earlier.entity.get(),
                         earlier.class.classname()
                     ),
-                    fix: self.aside(*start, &starts).map(|origin| QuickFix::MoveTo {
-                        entity: start.entity,
-                        origin,
+                    fix: self.aside(*start, &self.group_of(*start)).map(|origin| {
+                        QuickFix::MoveTo {
+                            entity: start.entity,
+                            origin,
+                        }
                     }),
                     point: None,
                 });
@@ -379,7 +433,7 @@ impl GameOptions {
     pub(crate) fn start_problems(self, map: &MapFile, player: PlayerBox) -> Vec<EntityProblem> {
         let found = Starts::of(map, player);
         let mut problems: Vec<EntityProblem> = self.deathmatch_count(&found).into_iter().collect();
-        problems.extend(self.coop_count(&found));
+        problems.extend(self.coop_counts(&found));
         problems.extend(found.starts_in_solid());
         problems.extend(found.telefrags());
         problems
@@ -392,8 +446,8 @@ impl GameOptions {
 
     /// Too few `info_player_deathmatch` on a deathmatch map, or one played as deathmatch, for
     /// the players and bots of a deathmatch chosen, else [`DEATHMATCH_PLAYERS`] (START-3.1).
-    fn deathmatch_count(self, found: &Starts) -> Option<EntityProblem> {
-        let starts: Vec<&Start> = found.of_class(StartClass::Deathmatch).collect();
+    fn deathmatch_count(self, found: &Starts<'_>) -> Option<EntityProblem> {
+        let starts: Vec<&Start<'_>> = found.of_class(StartClass::Deathmatch).collect();
         let chosen = self.mode == GameMode::Deathmatch;
         if starts.is_empty() && !chosen {
             return None;
@@ -444,19 +498,36 @@ impl GameOptions {
         })
     }
 
-    /// Too few coop starts, the first `info_player_start` among them (START-1.1), for the players
-    /// and bots when coop is the game chosen for more than one. The fix places an
-    /// `info_player_coop` beside one of them (START-3.6).
-    fn coop_count(self, found: &Starts) -> Option<EntityProblem> {
-        let players = self.clients();
-        if self.mode != GameMode::Coop || players < 2 {
-            return None;
+    /// Too few coop starts for the players and bots, at each entrance of the level, when coop is the
+    /// game chosen for more than one (START-3.6, START-3.8).
+    fn coop_counts(self, found: &Starts<'_>) -> Vec<EntityProblem> {
+        if self.mode != GameMode::Coop || self.clients() < 2 {
+            return Vec::new();
         }
-        let starts = found.group(Group::Coop);
+        found
+            .entrances()
+            .into_iter()
+            .filter_map(|entrance| self.coop_count(found, entrance))
+            .collect()
+    }
+
+    /// Too few coop starts at `entrance`, the first `info_player_start` among them (START-1.1).
+    /// The fix places an `info_player_coop` beside one of them (START-3.6).
+    fn coop_count(self, found: &Starts<'_>, entrance: &[u8]) -> Option<EntityProblem> {
+        let players = self.clients();
+        let starts = found.coop_group(entrance);
         if starts.len() >= players {
             return None;
         }
-        let first = found.of_class(StartClass::Start).next();
+        let name = String::from_utf8_lossy(entrance);
+        let at = if entrance.is_empty() {
+            String::new()
+        } else {
+            format!(" at the entrance \"{name}\"")
+        };
+        let first = found
+            .of_class(StartClass::Start)
+            .find(|start| entrance.is_empty() || start.targetname == entrance);
         let beside = first.into_iter().chain(&starts);
         let fix = beside.into_iter().find_map(|start| {
             // A new entity, which is none of the map's.
@@ -468,19 +539,22 @@ impl GameOptions {
             Some(QuickFix::AddCoopStart {
                 origin: found.aside(coop, &starts)?,
                 angle: start.angle,
+                entrance: (!entrance.is_empty()).then(|| name.to_string()),
             })
         });
         let missing = players.saturating_sub(starts.len());
         let count = starts.len();
-        let coop_starts = found.of_class(StartClass::Coop).count();
+        let is_coop = |start: &&Start<'_>| start.class == StartClass::Coop;
+        let coop_starts = starts.iter().filter(is_coop).count();
         let message = match (found.player, coop_starts) {
-            (PlayerBox::Hexen2, 0) => "no info_player_coop: in coop Hexen II's SelectSpawnPoint \
+            (PlayerBox::Hexen2, 0) => format!(
+                "no info_player_coop{at}: in coop Hexen II's SelectSpawnPoint \
              resorts to the info_player_start (`lastspawn = find (lastspawn, classname, \
              \"info_player_start\");`), so every player spawns on it and telefrags the one there \
              (`spawn_tdeath`)"
-                .to_owned(),
+            ),
             (PlayerBox::Hexen2, _) => format!(
-                "{count} coop starts for {players} players and bots: Hexen II's SelectSpawnPoint \
+                "{count} coop starts{at} for {players} players and bots: Hexen II's SelectSpawnPoint \
                  takes the next info_player_coop with no player within 64 units, and resorts to \
                  the info_player_start when there is none (`lastspawn = find (lastspawn, \
                  classname, \"info_player_start\");`), so players share it and one spawning \
