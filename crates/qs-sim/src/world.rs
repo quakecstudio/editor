@@ -242,6 +242,7 @@ impl World {
     /// and builtins that read `sv.active` act as with no server from now on.
     pub fn shut_down_server(&mut self) {
         self.server.builtins.engine_mut().server_active = false;
+        self.server.end_fteqw(&self.machine);
     }
 
     /// Which game the server runs, standard Quake or `-rogue` or `-hipnotic`, which changes how

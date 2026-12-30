@@ -58,6 +58,11 @@ pub(crate) trait Args {
     fn refuse(&mut self, _rest: &[u8]) {}
 }
 
+/// `%g` of `value`.
+pub(crate) fn general(value: f64) -> String {
+    convert::general(value)
+}
+
 /// How a text is made as wide as its directive says.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Aligned {

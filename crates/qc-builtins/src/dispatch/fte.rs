@@ -11,8 +11,10 @@
 //! [`Function::call`] answers a call. Each group of functions is a module that reads its parameters
 //! and gives its result through [`Call`].
 
+mod files;
 mod memory;
 mod numbers;
+mod search;
 mod settings;
 mod stores;
 mod text;
@@ -74,7 +76,9 @@ impl Function {
             .or_else(|| call.stores(self))
             .or_else(|| call.settings(self))
             .or_else(|| call.memory(self))
-            .or_else(|| call.words(self))?;
+            .or_else(|| call.words(self))
+            .or_else(|| call.files(self))
+            .or_else(|| call.searches(self))?;
         Some(done.map_err(|error| to_run_error(context, error)))
     }
 }

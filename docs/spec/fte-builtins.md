@@ -208,3 +208,63 @@ as C's conversion to a `size_t` gives on id's machine.
 - **FTEBI-10.7** A directive that is wrong ends the result, and the console gets the rest of the format from its `%`.
 - **FTEBI-10.8** When texts are in UTF-8, the width and the precision of `%s`, `%S` and `%c` count characters. With `#`
   they count bytes, and `%c` writes one byte.
+
+## FTEBI-11 Files
+
+**Source:** `common/pr_bgcmd.c`, `QC_PathRequiresSandbox`, `QC_FixFileName`, `PF_fopen`, `PF_fclose_i`, `PF_fgets`,
+`PF_fwrite_internal`, `PF_fread_internal`, `PF_fresizebuffer_internal`, `PF_fseek64`, `PF_fsize64`, `PF_fcloseall`,
+`PF_fcopy`, `PF_frename`, `PF_fremove`, `PF_fexists`, `PF_rmtree`, `PF_whichpack`, `PF_buf_loadfile`,
+`PF_buf_writefile`; `common/fs.c`, `FS_FLocateFile`, `VFS_GETS`.
+
+- **FTEBI-11.1** A program's files are in the folder `data/` of the game. A name that does not start with `data/` is
+  read there first and then where the name says. A file is always written in `data/`. These names are refused: an empty
+  one, one that starts with `/`, and one that has `:`, `\` or `..`.
+- **FTEBI-11.2** A `.cfg` file that is in no folder or in `configs/` may have a player's passwords. It is read in
+  `data/` only.
+- **FTEBI-11.3** `fopen` gives the lowest free handle from 1000 on, and -1 for a file it does not open. Up to 256 files
+  are open at once. Mode 0 reads, 1 appends, 2 writes, 3 is an empty file, 4 reads the whole file, and 5 and 6 put it in
+  the program's memory. Any other mode, or none, opens nothing. A file to append to that is not there is a new one.
+- **FTEBI-11.4** `fgets` gives a line without its line end and without any `\r`, and a byte 0 as the two bytes C0 80. A
+  line is at most 4095 bytes. The byte after them is read and lost. At the end of the file it gives the null string. In
+  mode 4 it gives the text up to the first byte 0 each time.
+- **FTEBI-11.5** A file is written when it is closed, whole. Until then the program and others read what was there. A
+  file open to read takes no writing.
+- **FTEBI-11.6** `frename` and `fremove` give 0 when they are done, -1 for a refused name and -5 when the file is not in
+  `data/`. FTE's server for Unix has 0 and -5 of `fremove` the other way round; its client for Linux
+  and its programs for Windows do not. `fcopy` gives 0, -1 when there is nothing to copy and -2 when it cannot write. FTE's `fcopy` opens the file it
+  reads to write the copy to, so the copy is never made and the file can be lost. Ours writes the copy.
+- **FTEBI-11.7** A file that is still open when the program ends is closed. The console says so for one that was open to
+  write, and for any other only to a developer.
+- **FTEBI-11.8** `fexists` gives 0 always. FTE asks whether the file is in the first folder it searches, and counts the
+  folders from 2. `rmtree` prints that it is not there. `whichpack` gives the name of the pack a file is in, empty for a
+  file in no pack, and with flag 2 the path of the pack or the folder.
+- **FTEBI-11.9** `fseek` and `fsize` give the place or the size that was, and change it when the new one is not below 0.
+  A file that is written may be longer after `fsize`, and the bytes between are 0 or what the file had there. Our files
+  have at most 268435456 bytes.
+- **FTEBI-11.10** `fread` and `fwrite` give the number of bytes they moved. Only a file open in mode 0 is read. An
+  address outside memory raises an error.
+- **FTEBI-11.11** `fgets` of a file in the program's memory gives its address. In mode 6 the file is written back when it
+  is closed. The third parameter of `fopen` is the least size of the memory, and the size never grows after that.
+- **FTEBI-11.12** `buf_loadfile` adds a file's lines to a buffer, each up to 8191 bytes. `buf_writefile` writes texts of a
+  buffer as lines, from a first place on. Without a count, it leaves out as many at the end as it skips at the start.
+- **FTEBI-11.13** FTE opens a connection for an address such as `tcp://` when there is no mode. Ours opens none, and
+  gives -1 as FTE does when `pr_enable_uriget` is 0.
+
+## FTEBI-12 Searches for files
+
+**Source:** `common/pr_bgcmd.c`, `PF_search_begin`, `search_enumerate`, `search_close`, `PF_search_getfilename`,
+`PF_search_getfilesize`, `PF_search_getfilemtime`, `PF_search_getpackagename`, `PF_search_fopen`; `common/fs.c`,
+`COM_EnumerateFilesPackage`, `FS_WhichPackForLocation`; `server/sv_sys_unix.c`, `Sys_EnumerateFiles2`.
+
+- **FTEBI-12.1** `search_begin` gives the lowest free handle from 0 on, and -1 for a refused pattern. A pattern is refused
+  when it is empty, starts with `..`, `/` or `\`, or has a `:` without flag 16.
+- **FTEBI-12.2** Each folder of a pattern matches one folder of a path, as `buf_cvarlist`'s patterns do. A folder is
+  found too, with a `/` at its end. A name that starts with `.` is not found. Our order in a folder is by name, where
+  FTE's is the disk's.
+- **FTEBI-12.3** The search goes through the folders and packs in the order that the engine reads them. A path that was
+  found is not found again, but with flag 4 it is. Flag 16 allows several patterns with `:` between them, and flag 32
+  sorts the paths.
+- **FTEBI-12.4** A number that the search has no file for gives the null string or 0. `search_getfilemtime` gives a local
+  time as `2024-01-31 23:59:59`, and nothing for a file in a pack.
+- **FTEBI-12.5** The fourth parameter chooses one pack by its name, and with flag 2 a pack or a folder by its path. With
+  flag 8 too, the pack or folder need not be one that the engine reads.

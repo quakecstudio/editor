@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use qc_builtins::EngineState;
 use qc_builtins::engine_state::{EngineProfile, EngineStrings, LevelState, SetString};
 use qc_builtins::fte::ProgramKind;
+use qc_builtins::fte::system::Host;
 use qc_builtins::hexen2_strings::HostStrings;
 use qc_builtins::info::InfoTable;
 use qc_builtins::localization::Localization;
@@ -126,6 +127,8 @@ pub struct LoadOptions {
     /// Hexen II's `sv.startspot`, the spot `changelevel <map> <spot>` names for the next
     /// level (H2-16.1); `None` for none, an empty string to the progs.
     pub startspot: Option<String>,
+    /// The files that a program under FTEQW reads and writes (FTEBI-11); none by default.
+    pub system: Host,
 }
 
 /// What QuakeWorld's `Host_Init` adds after its startup text (QW-15.11).
@@ -268,6 +271,7 @@ impl World {
             EngineProfile::Id | EngineProfile::VkQuake => {}
             EngineProfile::Fteqw => {
                 engine.start_fteqw(ProgramKind::Server(game), game);
+                engine.fte.host = options.system.clone();
                 machine.name_builtins(progs, |name| {
                     u32::try_from(engine.fte.numbers.map_named(name)?).ok()
                 });

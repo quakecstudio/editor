@@ -9,16 +9,20 @@
 
 pub mod buffers;
 mod error;
+pub mod files;
 pub mod funstring;
 pub mod hash;
 pub mod info;
 pub mod parse;
+pub mod search;
 mod settings;
 mod state;
+pub mod system;
 mod table;
 #[cfg(test)]
 mod tests;
 pub(crate) mod text;
+pub mod time;
 pub mod unicode;
 pub mod vectors;
 

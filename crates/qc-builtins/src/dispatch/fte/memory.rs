@@ -103,6 +103,17 @@ impl Call<'_, '_, '_> {
         machine.write_memory(span.pointer.cast_unsigned(), bytes)
     }
 
+    /// `PR_PointerToNative_Resize` alone: `None` when the bytes cannot all be written.
+    pub fn make_room(&mut self, span: Span) -> Option<()> {
+        if self.read_span(span).is_some() {
+            return Some(());
+        }
+        if !self.has_room(span.pointer, span.size) {
+            return None;
+        }
+        self.write_span(span.pointer, span.offset, &vec![0; span.size])
+    }
+
     /// The address of a new block of `size` bytes, all 0.
     pub fn allocate(&mut self, size: i32) -> Option<i32> {
         // What `memfree` can free.
@@ -228,11 +239,7 @@ impl Call<'_, '_, '_> {
             last: span.offset.wrapping_add(asked).wrapping_sub(1),
         };
         // The destination is looked at first, so it grows whatever the source is.
-        let room = match self.read_span(dst) {
-            Some(_) => Some(()),
-            None => self.write_span(dst.pointer, dst.offset, &vec![0; size]),
-        };
-        if room.is_none() {
+        if self.make_room(dst).is_none() {
             return self.fault(refused("dest", dst));
         }
         let Some(bytes) = self.read_span(src) else {

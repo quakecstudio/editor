@@ -3,13 +3,16 @@
 //! The host's part of a frame: the random source, the frame time's double arithmetic and the
 //! client's string commands.
 
+use std::rc::Rc;
+
 use qc_builtins::engine_state::Rng;
+use qc_builtins::fte::system::{Host, MemorySystem, System};
 use qc_builtins::math::random;
 use qc_progs::OpcodeSet;
 use qc_vm::convert::float_to_int;
 
 use super::{P, Running, compile_for_fteqw, entity, ledge, player, run_on, running_from};
-use crate::{LoadOptions, UserCmd};
+use crate::{EngineProfile, LoadOptions, UserCmd};
 
 /// The frame `Host_FilterTime` runs at most often, 1/72 of a second.
 const FRAME: f64 = 1.0 / 72.0;
@@ -25,9 +28,14 @@ fn printed(run: &mut Running, text: &[u8]) -> bool {
 
 /// `source`'s ticker, built for FTEQW and run with its opcodes for a frame.
 fn on_ftes_opcodes(source: &str) -> Running {
+    on_fteqw(source, LoadOptions::default())
+}
+
+/// [`on_ftes_opcodes`] with the rest of `options`.
+fn on_fteqw(source: &str, options: LoadOptions) -> Running {
     let options = LoadOptions {
         opcodes: OpcodeSet::Fteqw,
-        ..LoadOptions::default()
+        ..options
     };
     let entities = entity("ticker", "0 0 0", "");
     let mut run = running_from(
@@ -69,6 +77,37 @@ fn a_pointer_reaches_a_builtins_string() {
     );
     assert_eq!(run.world.float(2, "frags"), f32::from(b'7'));
     assert_eq!(run.world.float(2, "health"), 1.0);
+}
+
+// spec FTEBI-11.7: a file left open is closed when the program ends, and the console says so for
+// one that is written
+// spec FTEBI-11.13: no connection is opened
+#[test]
+fn a_file_left_open_is_closed_at_the_end() {
+    let files = Rc::new(MemorySystem::new(b"mod", &[("read.txt", b"text")]));
+    let system: Rc<dyn System> = Rc::<MemorySystem>::clone(&files);
+    let options = LoadOptions {
+        profile: EngineProfile::Fteqw,
+        system: Host::new(system),
+        ..LoadOptions::default()
+    };
+    let mut run = on_fteqw(
+        "float(string name, float mode, ...) fopen = #110;\n\
+         void(float file, string text) fputs = #113;\n\
+         void() ticker = { self.frags = fopen(\"tcp://example.invalid\", -1); \
+         fopen(\"read.txt\", 0); fputs(fopen(\"written.txt\", 2), \"kept\"); };\n",
+        options,
+    );
+    assert_eq!(run.world.float(2, "frags"), -1.0);
+    assert_eq!(files.read(b"data/written.txt"), None);
+    run.world.shut_down_server();
+    assert_eq!(files.read(b"data/written.txt"), Some(b"kept".to_vec()));
+    let console = String::from_utf8_lossy(&run.world.server.console_out);
+    assert!(
+        console.contains("qc file data/written.txt was still open\n"),
+        "{console}"
+    );
+    assert!(!console.contains("read.txt was"), "{console}");
 }
 
 // spec MOVE-6.1: the random source starts at state 1

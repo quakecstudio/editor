@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 qs-bytes = { workspace = true }
+# Dates and times as text, for the builtins that give them.
+jiff = { workspace = true, features = ["std"] }
 qc-edict = { workspace = true }
 qc-progs = { workspace = true }
 qc-types = { workspace = true }

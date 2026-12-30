@@ -7,7 +7,7 @@
 
 use qc_builtins::engine_state::EngineState;
 use qc_builtins::fte::{self, FteHost, Function};
-use qc_vm::{Context, RunError};
+use qc_vm::{Context, Machine, RunError};
 
 use crate::server::Server;
 
@@ -31,9 +31,20 @@ impl Server {
             Some(function) => self.answer(number, function, context),
             None => fte::fixme(number, self, context),
         };
+        self.print_ftes();
+        done
+    }
+
+    /// The program ends: what FTEQW's builtins kept for it goes (FTEBI-11.7).
+    pub(crate) fn end_fteqw(&mut self, machine: &Machine) {
+        self.builtins.engine_mut().end_fteqw(machine);
+        self.print_ftes();
+    }
+
+    /// Puts what the builtins printed on the console.
+    fn print_ftes(&mut self) {
         let printed = core::mem::take(&mut self.builtins.engine_mut().fte.console);
         self.con_printf(&printed);
-        done
     }
 
     fn answer(

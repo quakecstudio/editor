@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 
 use qc_builtins::fte::funstring::{Glyph, Marks, shown_text};
+use qc_builtins::fte::system::{Host, MemorySystem};
 use qc_builtins::fte::unicode::Encoding;
 use qc_edict::system::SystemDefs;
 use qc_progs::{OpcodeSet, Progs, ReadOptions};
@@ -24,6 +25,23 @@ pub const VECTORS: &str = "docs/spec/vectors/fte-server";
 
 /// The name of the map every vector runs on.
 const MAP: &str = "room";
+
+/// The folder of the game both servers run, a mod of Quake's.
+const GAME_FOLDER: &str = "vectors";
+/// Quake's own folder, which has the map.
+const BASE_FOLDER: &str = "id1";
+
+/// The files of the game folder that the vectors read.
+const GAME_FILES: [(&str, &[u8]); 8] = [
+    ("lines.txt", b"one\r\ntwo\n\nfour\0five\rsix\nlast"),
+    ("both.txt", b"outside\n"),
+    ("data/both.txt", b"in data\n"),
+    ("secret.cfg", b"password\n"),
+    ("configs/secret.cfg", b"password\n"),
+    ("words/b.txt", b"bee"),
+    ("words/a.txt", b"a"),
+    ("words/more/c.lst", b"sea"),
+];
 
 /// The line before what `test` prints, and the one after it.
 const BEGIN: &str = "@begin";
@@ -198,6 +216,10 @@ pub fn ours(vector: &Vector, bsp: &[u8]) -> Result<Vec<String>, Box<dyn Error>> 
     let options = LoadOptions {
         profile: EngineProfile::Fteqw,
         opcodes: OpcodeSet::Fteqw,
+        system: Host::new(Rc::new(MemorySystem::new(
+            GAME_FOLDER.as_bytes(),
+            &GAME_FILES,
+        ))),
         ..LoadOptions::default()
     };
     let mut world = World::load(&progs, MAP, &bsp, Rc::new(|_: &str| None), options)
@@ -245,11 +267,11 @@ impl Oracle {
     ///
     /// When the folder cannot be written.
     pub fn new(server: &Path, work: &Path, bsp: &[u8]) -> Result<Self, Box<dyn Error>> {
-        let maps = work.join("id1").join("maps");
+        let maps = work.join(BASE_FOLDER).join("maps");
         std::fs::create_dir_all(&maps)?;
         std::fs::write(maps.join(format!("{MAP}.bsp")), bsp)?;
         // FTE knows a folder is Quake's by `id1/pak0.pak` or this file, which it runs at the start.
-        std::fs::write(work.join("id1").join("quake.rc"), "")?;
+        std::fs::write(work.join(BASE_FOLDER).join("quake.rc"), "")?;
         Ok(Self {
             server: std::fs::canonicalize(server)?,
             base: std::fs::canonicalize(work)?,
@@ -265,13 +287,28 @@ impl Oracle {
     ///
     /// When the server cannot run, or printed nothing of `test`'s.
     pub fn run(&self, vector: &Vector) -> Result<Vec<String>, Box<dyn Error>> {
-        std::fs::write(self.base.join("id1").join("progs.dat"), &vector.progs)?;
+        let folder = self.base.join(GAME_FOLDER);
+        // What the last vector wrote is there.
+        for left in ["data", "configs", "words"] {
+            let left = folder.join(left);
+            if left.is_dir() {
+                std::fs::remove_dir_all(left)?;
+            }
+        }
+        for (name, bytes) in GAME_FILES {
+            let path = folder.join(name);
+            std::fs::create_dir_all(path.parent().unwrap_or(&folder))?;
+            std::fs::write(path, bytes)?;
+        }
+        std::fs::write(folder.join("progs.dat"), &vector.progs)?;
         let done = Command::new(&self.server)
             .current_dir(&self.base)
             .arg("-basedir")
             .arg(&self.base)
             .args([
                 "-nohome",
+                "-game",
+                GAME_FOLDER,
                 "+set",
                 "sv_public",
                 "-1",

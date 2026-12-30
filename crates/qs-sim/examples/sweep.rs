@@ -12,6 +12,7 @@
 use std::io::Write as _;
 use std::rc::Rc;
 
+use qc_builtins::fte::system::Host;
 use qc_progs::Progs;
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::localization::{Localization, RRE_LOC_FILE};
@@ -127,6 +128,7 @@ fn run(
         .map_err(|e| format!("{e:?}"))?
         .edition();
     let options = LoadOptions {
+        system: Host::default(),
         opcodes: qc_progs::OpcodeSet::Game,
         localization,
         // H2-6.1: only Hexen II loads strings.txt.

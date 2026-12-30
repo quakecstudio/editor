@@ -229,7 +229,7 @@ impl Call<'_, '_, '_> {
     }
 
     /// The three slots of parameter `n`.
-    fn slots(&mut self, n: u16) -> Result<[Slot; 3], BuiltinError> {
+    pub(super) fn slots(&mut self, n: u16) -> Result<[Slot; 3], BuiltinError> {
         Ok(self.vector(n)?.map(Slot::from_f32))
     }
 

@@ -413,6 +413,16 @@ impl Flags {
     }
 }
 
+/// `%g` with nothing else.
+pub(super) fn general(value: f64) -> String {
+    if !value.is_finite() {
+        return if value.is_nan() { "nan" } else { "inf" }.to_owned();
+    }
+    let sign = if value.is_sign_negative() { "-" } else { "" };
+    let digits = Flags::default().general(value.abs(), DEFAULT_PRECISION);
+    format!("{sign}{digits}")
+}
+
 /// `%S`'s argument quoted for tokenizing: in double quotes, a leading `\` too and `\n`, `\r`
 /// and `\"` escaped when it has one of those, or would not fit `quotedbuf`.
 pub(super) fn quoted(text: &[u8]) -> Vec<u8> {
