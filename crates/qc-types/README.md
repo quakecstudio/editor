@@ -1,8 +1,11 @@
 # qc-types
 
-The eight types that a QuakeC value can have when the game runs, and how each one is stored. QuakeC has more types
-in its source code, but the engine knows only these: void, string, float, vector, entity, field, function and
-pointer.
+The eight types that a QuakeC value can have in id's engine, and how each one is stored: void, string, float, vector,
+entity, field, function and pointer.
+
+QuakeC source can use more types, such as FTEQCC's integers and structs. The compiler handles those, in
+[`qc-sema`](../qc-sema/README.md). Some of them reach the compiled program with a type number above 7, which id's
+engine does not know. This crate keeps such a number as `DefType::Unknown`.
 
 The engine keeps values in **slots** of 4 bytes. A vector takes three slots and every other type takes one. A slot
 does not say what type it holds, so the same 4 bytes can be read as a number or as a whole number that names a
