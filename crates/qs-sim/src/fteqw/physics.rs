@@ -25,6 +25,7 @@ use super::hooks::Life;
 use super::models::ModelsGiven;
 use super::named::OwnFields;
 use super::pmove::Coordinates;
+use super::routes::Routes;
 use super::sending::Outbox;
 use super::slots::Watched;
 use super::tents::CustomEffect;
@@ -138,6 +139,7 @@ pub(crate) struct FteServer {
     /// `pr_teamfield`: the field that takes the name of a client's team as it enters.
     pub(super) team_field: Option<usize>,
     pub(super) life: Life,
+    pub(super) routes: Routes,
 }
 
 /// Who an entity is moved for.
@@ -258,6 +260,7 @@ impl ServerCall<'_, '_, '_> {
     pub(crate) fn physics_fteqw(&mut self, frametime: f64) -> Result<(), RunError> {
         self.server.fteqw.frametime = frametime;
         self.server.fteqw.time = self.clock() + frametime;
+        self.tell_routes()?;
         self.start_frame()?;
         self.run_threads()?;
         self.world_frame()?;

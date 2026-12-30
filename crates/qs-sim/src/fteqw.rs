@@ -26,6 +26,7 @@ mod player;
 mod pmove;
 mod precaching;
 mod pusher;
+mod routes;
 mod sending;
 mod serving;
 mod slots;
@@ -36,6 +37,7 @@ mod tents;
 mod trace;
 mod translating;
 mod walking;
+mod waypoints;
 mod wire;
 mod world;
 mod writing;
@@ -165,6 +167,9 @@ impl Server {
             return done;
         }
         if let Some(done) = call.place(function) {
+            return done;
+        }
+        if let Some(done) = call.route(function) {
             return done;
         }
         if let Some(done) = call.tell(function) {

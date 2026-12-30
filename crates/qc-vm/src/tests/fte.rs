@@ -379,9 +379,9 @@ fn a_pointer_reaches_allocated_memory() {
     assert_eq!(named, [9, 9], "global 100 and the block");
 
     // One byte more than is asked for must be in memory, and address 0 is not a pointer.
-    assert!(machine.read_memory(block, 119).is_some());
-    assert_eq!(machine.read_memory(block, 120), None);
-    assert_eq!(machine.write_memory(block + 116, &[1; 4]), None);
+    assert!(machine.read_memory(block, 123).is_some());
+    assert_eq!(machine.read_memory(block, 124), None);
+    assert_eq!(machine.write_memory(block + 120, &[1; 4]), None);
     assert_eq!(machine.read_memory(0, 1), None);
     assert_eq!(machine.read_memory(u32::MAX, 2), None);
     // A pointer past the end stops the program.

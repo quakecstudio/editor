@@ -4,6 +4,7 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_digest_internal
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/sha1.c, CalcHashInt, hashfunc_terminate_uint
 
 //! The digests a program can ask for (FTEBI-13).
 
@@ -27,6 +28,15 @@ pub(crate) fn digest(name: &[u8], bytes: &[u8]) -> Option<Vec<u8>> {
         b"CRC16" => hex(&crc_block(bytes).to_le_bytes()),
         _ => return None,
     })
+}
+
+/// `CalcHashInt` of the MD4 digest: its four numbers in one.
+pub(crate) fn md4_number(bytes: &[u8]) -> u32 {
+    let digest = md4::Md4::digest(bytes);
+    let (words, _) = digest.as_chunks();
+    words
+        .iter()
+        .fold(0, |number, word| number ^ u32::from_le_bytes(*word))
 }
 
 fn hex(bytes: &[u8]) -> Vec<u8> {

@@ -213,6 +213,13 @@ float(float) rint = #0;
 float(string path) rmtree = #0;
 void(vector angle) rotatevectorsbyangle = #0;
 void(vector fwd, vector right, vector up) rotatevectorsbyvectors = #0;
+typedef struct
+{
+	vector dest;
+	int linkflags;
+	float radius;
+} nodeslist_t;
+void(entity ent, vector dest, int denylinkflags, void(entity ent, vector dest, int numnodes, nodeslist_t *nodelist) callback) route_calculate = #0;
 void(entity ent) runstandardplayerphysics = #0;
 float(string pattern, float flags, float quiet, optional string package) search_begin = #0;
 void(float handle) search_end = #0;

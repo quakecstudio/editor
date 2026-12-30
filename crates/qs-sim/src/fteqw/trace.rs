@@ -93,7 +93,7 @@ pub(super) struct Movement {
 }
 
 /// Where a model stands.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Place {
     pub(super) origin: Vec3,
     pub(super) angles: [f32; 3],

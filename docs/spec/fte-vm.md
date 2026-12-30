@@ -434,11 +434,12 @@ In these cases the C reads or writes memory that is not the program's, or stops 
 
 ## FTEVM-19 Allocated memory
 
-**Source:** `initlib.c`, `PR_memalloc`, `PR_memfree`, `PR_memrealloc`.
+**Source:** `initlib.c`, `PR_memalloc`, `PRAddressableExtend`, `PR_memfree`, `PR_memrealloc`.
 
 - **FTEVM-19.1** An allocation of n bytes is a block of n + 8 bytes, rounded up to a multiple of 64. The first free
   block that is long enough is used, and what it has left over is a free block. When none is, memory grows. The
   bytes of a new block are 0, and its address is the one after its first 8.
+  Memory ends 4 bytes after the last block, so a pointer reaches the last bytes of a block (FTEVM-2.5).
 - **FTEVM-19.2** To resize a block FTE allocates a new one, copies as many of the old one's bytes as fit, and frees
   the old one.
 - **FTEVM-19.3** A block is freed by its address, and joins the free blocks beside it. An address that no block in use

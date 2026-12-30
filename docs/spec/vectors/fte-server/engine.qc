@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Digests and encodings, the time, and calls of the program's own functions by name.
 
+float(string text, ...) strhash = #0;
+
 void(float n) line = { print(ftos(n), "\n"); };
 void(string s) quoted = { if (s) print("[", s, "]\n"); else print("null\n"); };
 
@@ -10,6 +12,8 @@ void() digests =
 	print("digests\n");
 	// spec FTEBI-13.1
 	line(crc16(0, "Hello")); line(crc16(1, "Hello")); line(crc16(1, "hEL", "LO")); line(crc16(0, ""));
+	// spec FTEBI-13.6
+	line(strhash("abc")); line(strhash("")); line(strhash("a", "bc"));
 	// spec FTEBI-13.2
 	quoted(digest_hex("MD4", "abc")); quoted(digest_hex("MD5", "a", "bc")); quoted(digest_hex("SHA1", "abc"));
 	quoted(digest_hex("SHA2-224", "abc")); quoted(digest_hex("SHA224", "abc"));

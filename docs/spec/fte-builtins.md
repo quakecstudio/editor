@@ -287,7 +287,8 @@ as C's conversion to a `size_t` gives on id's machine.
 
 **Source:** `common/pr_bgcmd.c`, `PF_crc16`, `PF_digest_internal`, `PF_digest_ptr`, `PF_base64encode`,
 `PF_base64decode`, `PF_uri_escape`, `PF_uri_unescape`, `PR_GetReadQCPtr`; `common/common.c`, `Base64_EncodeBlock`,
-`Base64_DecodeBlock`; `common/crc.c`, `CRC16_Update`, `CRC16_Finish`.
+`Base64_DecodeBlock`; `common/crc.c`, `CRC16_Update`, `CRC16_Finish`;
+`server/pr_cmds.c`, `PF_sj_strhash`; `common/sha1.c`, `hashfunc_terminate_uint`.
 
 - **FTEBI-13.1** `crc16` gives the CRC of id's `progs.dat` headers (PROGS-4) of the joined text. When its first
   parameter is not 0 the text is in lowercase first.
@@ -305,6 +306,7 @@ as C's conversion to a `size_t` gives on id's machine.
 - **FTEBI-13.5** `uri_escape` writes every byte but letters, digits, `.`, `-`, `_` and `~` as `%` and two uppercase
   digits, until the text has 8188 bytes. `uri_unescape` does the reverse up to 8190 bytes. It keeps a `%` that has no two
   digits after it.
+- **FTEBI-13.6** `strhash` gives a number for a text. The number is the exclusive or of the four numbers of its MD4 digest.
 
 ## FTEBI-14 The engine
 
@@ -1264,3 +1266,42 @@ for more players on one connection, and for the files of recorded games. A progr
   `sqlreadblob` ends the game when the place for the bytes is not the program's.
 - **FTEBI-41.2** `sqlescapeblob` needs no database. It gives bytes as the text `x'`, two small hexadecimal digits for each
   byte, and `'`. It ends the game when the bytes are not the program's.
+
+## FTEBI-42 The way to a place
+
+**Source:** `server/sv_move.c`, `WayNet_Begin`, `WayNet_FindNearestNode`, `Route_GuessCost`, `Route_Process`,
+`Route_Completed`, `Route_Calculate`, `Route_Calculated`, `PF_route_calculate`, `Route_Reload_f`.
+
+- **FTEBI-42.1** `route_calculate` finds a way through the waypoints of the map. The first of these files has them, where
+  the map is `maps/NAME.bsp`:
+  1. `data/NAME.way`
+  2. `bots/navigation/NAME.nav`
+  3. `maps/NAME.bsp.way`
+
+  The file is read when a program first asks for a way. The console command `route_reload` has it read again at the next
+  call. A map without a file has no waypoints.
+- **FTEBI-42.2** A file of text has a line with the number of waypoints. Then comes for each waypoint a line with its place,
+  its radius and its number of links, and after it a line for each link with the number of the other waypoint, the cost
+  and the flags. Waypoints count from 0.
+  - A line without words is passed over. Among the lines of links it takes the place of one.
+  - The links are at most as many as the line ends after the first line, less the waypoints.
+  - FTE's search does not end when links in a circle cost less than nothing. Ours takes such a cost as 0. FTE follows a
+    link to a waypoint that is not there, and ours does not.
+- **FTEBI-42.3** A file that starts with `NAV2` and a version from 12 to 17, or with `NAV3` and a version from 2 to 6, is one
+  of the re-releases of Quake and Quake II. Its waypoints are used 24 above where the file has them. A link costs its
+  length, and its flag is 1 shifted left by its kind. A file that is too short, too long, or names what it does not have
+  has no waypoints. A file of another version is read as text.
+- **FTEBI-42.4** A way starts at the waypoint nearest to the entity and ends at the one nearest to the place. A waypoint is
+  nearer than all others when the point is within its radius. Of the others, one that the map is in front of is not taken.
+- **FTEBI-42.5** The search takes the waypoint next whose cost so far, with the straight line from there to the place, is
+  the least. It ends when it takes the last waypoint. So where a link costs less than its length, the way may not be the
+  cheapest. Links with one of the flags that the program denies are not used.
+- **FTEBI-42.6** The program's function is called at the start of the next frame that runs, with the entity, the place, the
+  number of places on the way, and the address of the places. The program frees them. Each has where it is, the flags of
+  the link that leads to it, and its radius. They are in this order:
+  1. the place asked for, with the flag 0x80000000 and the radius 32;
+  2. the waypoints from the last to the first;
+  3. the entity's place when it asked, with the radius 32.
+
+  Without a way there are only the first and the last of these, with the radius 0. The flags of the first waypoint are 0;
+  FTE leaves what its memory held. Without a function nothing is called.

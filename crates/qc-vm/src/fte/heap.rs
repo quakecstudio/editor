@@ -16,6 +16,10 @@ const BLOCK_HEADER: u32 = 8;
 /// The multiple a block's size is rounded up to, `(size+sizeof(qcmemusedblock_t) + 63) & ~63`.
 const BLOCK_ALIGN: u32 = 64;
 
+/// The bytes that memory has after its last block, which `PRAddressableExtend` adds. With them a
+/// pointer reaches the last bytes of a block, for a pointer may not reach the end of memory.
+const SPARE: u32 = 4;
+
 /// The most bytes of heap, up to the first address that is a temporary string's (FTEVM-2.6).
 const HEAP_MOST: u32 = 0x4000_0000;
 
@@ -59,8 +63,11 @@ impl Heap {
             }
             start
         } else {
-            let start = self.len();
-            let end = start.checked_add(size).filter(|end| *end <= HEAP_MOST)?;
+            let start = self.len().saturating_sub(SPARE);
+            let end = start.checked_add(size)?.checked_add(SPARE)?;
+            if end > HEAP_MOST {
+                return None;
+            }
             self.bytes.resize(usize::try_from(end).ok()?, 0);
             start
         };
@@ -132,7 +139,7 @@ mod tests {
         reason = "test code: a failed unwrap or index is a failed test"
     )]
 
-    use super::{BLOCK_HEADER, FTE_HEAP, HEAP_MOST, Heap, HeapError};
+    use super::{BLOCK_HEADER, FTE_HEAP, HEAP_MOST, Heap, HeapError, SPARE};
 
     const FIRST: u32 = FTE_HEAP + BLOCK_HEADER;
 
@@ -144,6 +151,7 @@ mod tests {
         assert_eq!(heap.alloc(56), Some(FIRST));
         assert_eq!(heap.alloc(57), Some(FIRST + 64));
         assert_eq!(heap.alloc(1), Some(FIRST + 192));
+        assert_eq!(heap.len(), 256 + SPARE);
         heap.bytes.fill(7);
         heap.free(FIRST + 64).unwrap();
         assert_eq!(heap.alloc(121), Some(FIRST + 256));
@@ -170,7 +178,8 @@ mod tests {
         let mut heap = Heap::default();
         let block = heap.alloc(1).unwrap();
         assert_eq!(heap.free(block + 1), Err(HeapError::NotABlock));
-        assert_eq!(heap.free(block + 64), Err(HeapError::OutOfRange));
+        assert_eq!(heap.free(block + 64), Err(HeapError::NotABlock));
+        assert_eq!(heap.free(block + 64 + SPARE), Err(HeapError::OutOfRange));
         assert_eq!(heap.free(4), Err(HeapError::OutOfRange));
         heap.free(block).unwrap();
         assert_eq!(heap.free(block), Err(HeapError::NotABlock));

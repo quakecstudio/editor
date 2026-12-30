@@ -32,7 +32,7 @@ const GAME_FOLDER: &str = "vectors";
 const BASE_FOLDER: &str = "id1";
 
 /// The files of the game folder that the vectors read.
-const GAME_FILES: [(&str, &[u8]); 8] = [
+const GAME_FILES: [(&str, &[u8]); 9] = [
     ("lines.txt", b"one\r\ntwo\n\nfour\0five\rsix\nlast"),
     ("both.txt", b"outside\n"),
     ("data/both.txt", b"in data\n"),
@@ -41,7 +41,31 @@ const GAME_FILES: [(&str, &[u8]); 8] = [
     ("words/b.txt", b"bee"),
     ("words/a.txt", b"a"),
     ("words/more/c.lst", b"sea"),
+    ("data/room.way", WAYPOINTS),
 ];
+
+/// Waypoints of the room: the way from the first to the fifth that has fewer turns costs more, and
+/// nothing leads to the last.
+const WAYPOINTS: &[u8] = b"7
+40 40 40 32 2
+1 160 1
+2 80 2
+200 40 40 16 1
+3 100 256
+// the way round
+40 200 40 0 2
+3 150 4
+0 80 0
+300 300 100 24.5 3
+4 200 0
+0 300 8
+1 90 0
+450 450 100 40 1
+3 200 16
+450 370 30 8 1
+3 20 0
+20 500 200 0 0
+";
 
 /// The line before what `test` prints, and the one after it.
 const BEGIN: &str = "@begin";

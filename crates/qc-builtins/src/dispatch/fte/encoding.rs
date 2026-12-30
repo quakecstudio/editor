@@ -4,17 +4,19 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_crc16, PF_digest_hex, PF_digest_ptr, PF_base64encode, PF_base64decode, PF_uri_escape, PF_uri_unescape, PR_GetReadQCPtr
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_sj_strhash
 
 //! The builtins that give digests of bytes and write bytes as text (FTEBI-13).
 
 use qc_types::Slot;
 use qc_vm::StringValue;
+use qc_vm::convert::double_to_float;
 use qs_bytes::crc::crc_block;
 
 use super::super::parms::PARM3;
 use super::memory::Span;
 use super::{Call, Outcome};
-use crate::fte::digest::digest;
+use crate::fte::digest::{digest, md4_number};
 use crate::fte::encoding::{base64, from_base64, uri_escape, uri_unescape};
 use crate::fte::{FteError, Function};
 
@@ -23,6 +25,7 @@ impl Call<'_, '_, '_> {
     pub(super) fn encodings(&mut self, function: Function) -> Option<Outcome> {
         Some(match function {
             Function::Crc16 => self.crc16(),
+            Function::SjStrhash => self.strhash(),
             Function::DigestHex => self.digest_hex(),
             Function::DigestPtr => self.digest_ptr(),
             Function::Base64encode => self.base64encode(),
@@ -45,6 +48,12 @@ impl Call<'_, '_, '_> {
             text.make_ascii_lowercase();
         }
         self.return_float(f32::from(crc_block(&text)))
+    }
+
+    /// `PF_sj_strhash`.
+    fn strhash(&mut self) -> Outcome {
+        let text = self.var_string(0)?;
+        self.return_float(double_to_float(md4_number(&text).into()))
     }
 
     fn digest_hex(&mut self) -> Outcome {
