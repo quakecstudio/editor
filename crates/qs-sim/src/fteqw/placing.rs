@@ -57,10 +57,12 @@ impl MapCall<'_, '_, '_> {
             Function::Droptofloor => self.droptofloor(),
             Function::Checkbottom => self.checkbottom(),
             Function::Pushmove => self.pushmove(),
-            Function::Walkmove => self.walkmove().and_then(|moved| self.answer(moved.into())),
+            Function::Walkmove | Function::CsWalkmove => {
+                self.walkmove().and_then(|moved| self.answer(moved.into()))
+            }
             Function::Walkmovedist => self.walkmovedist(),
             Function::H2movestep => self.movestep(),
-            Function::SvMovetogoal => self.movetogoal(),
+            Function::SvMovetogoal | Function::CsMovetogoal => self.movetogoal(),
             Function::Runclientphys => self.run_client_physics(),
             _ => return None,
         })

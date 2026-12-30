@@ -8,18 +8,23 @@
 //! What a client's program knows of the client that runs it, and how the engine calls it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use qc_edict::EdictNumber;
 use qc_types::Slot;
 use qc_vm::RunError;
 
 use super::devices::ClientDevices;
+use super::dynamic_lights::DynamicLights;
 use super::effects::Effect;
 use super::frame::{ClientFrame, MAX_SEATS, Pause, Seat};
 use super::incoming::Incoming;
 use super::lights::Style;
 use super::models::World;
+use super::polygons::Pen;
+use super::scene::{Drawing, DrawnLast, SceneParts, Shader};
 use super::skins::Skins;
+use super::view::View;
 use crate::server::ServerCall;
 
 /// How much of the game a client's program may see, `csqc_nogameaccess`.
@@ -138,6 +143,16 @@ pub(in crate::fteqw) struct ClientSide {
     /// `cl_lightstyle`.
     pub(super) styles: Vec<Style>,
     pub(super) devices: ClientDevices,
+    /// `r_refdef`: the view that the program is setting up, and what it has put into it.
+    pub(super) view: View,
+    pub(super) scene: SceneParts,
+    pub(super) lights: DynamicLights,
+    pub(super) pen: Pen,
+    pub(super) drawn_last: DrawnLast,
+    /// `r_shaders`: the shaders that the program has asked for, the first of them number 1.
+    pub(super) shaders: Vec<Rc<Shader>>,
+    /// The size of each texture that the program has made.
+    pub(super) texture_sizes: BTreeMap<Vec<u8>, [i32; 2]>,
     /// `csqcent`: the program's entity for each of the server's that it was told of.
     pub(super) entities: BTreeMap<EdictNumber, EdictNumber>,
     /// The keys that are down, each on its device.
@@ -169,6 +184,8 @@ pub struct Asked {
     pub sounds: Vec<Vec<u8>>,
     /// What to show and play, in the order that the program asked for it.
     pub effects: Vec<Effect>,
+    /// What to draw, in the program's order.
+    pub drawings: Vec<Drawing>,
     /// The file of another map, which the view is of from now on.
     pub world: Option<String>,
 }
@@ -182,6 +199,7 @@ impl Default for Asked {
             centre: Vec::new(),
             sounds: Vec::new(),
             effects: Vec::new(),
+            drawings: Vec::new(),
             world: None,
         }
     }

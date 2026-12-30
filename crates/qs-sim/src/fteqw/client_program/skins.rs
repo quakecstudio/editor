@@ -408,7 +408,6 @@ impl Skins {
     }
 
     /// The skin that an entity shows.
-    #[cfg(test)]
     pub(super) fn of(&self, entity: EdictNumber) -> Option<Rc<SkinFile>> {
         let (Worn::Counted(skin) | Worn::Shown(skin)) = self.worn.get(&entity)?;
         let kept = self.files.get(skin.0.checked_sub(1)?)?.as_ref()?;

@@ -4,7 +4,8 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/pr_skelobj.c, skel_copy_toabs, bonemat_fromqcvectors, bonemat_fromentity, bonemat_toqcvectors, bonematident_toqcvectors, skel_create, skel_get, skel_lookup, PF_skel_mmap, PF_skel_ragedit, PF_skel_create, PF_skel_build, PF_skel_build_ptr, PF_skel_get_numbones, PF_skel_get_bonename, PF_skel_get_boneparent, PF_skel_find_bone, PF_skel_get_bonerel, PF_skel_get_boneabs, PF_skel_set_bone_world, PF_skel_set_bone, PF_skel_premul_bone, PF_skel_postmul_bone, PF_skel_premul_bones, PF_skel_copybones, PF_skel_delete, PF_gettaginfo, PF_gettagindex
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/pr_skelobj.c, skel_copy_toabs, bonemat_fromqcvectors, bonemat_fromentity, bonemat_toqcvectors, bonematident_toqcvectors, skel_create, skel_get, skel_lookup, PF_skel_mmap, PF_skel_ragedit, PF_skel_create, PF_skel_build, PF_skel_build_ptr, PF_skel_get_numbones, PF_skel_get_bonename, PF_skel_get_boneparent, PF_skel_find_bone, PF_skel_get_bonerel, PF_skel_get_boneabs, PF_skel_set_bone_world, PF_skel_set_bone, PF_skel_premul_bone, PF_skel_postmul_bone, PF_skel_premul_bones, PF_skel_copybones, PF_skel_delete, PF_gettaginfo, PF_gettagindex, skel_gettaginfo_args
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/pr_csqc.c, cs_getframestate, PF_rotatevectorsbytag
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, SVPR_Get_FrameState
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_setattachment
 
@@ -20,11 +21,12 @@ use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_mdl::animated::{
     AnimatedModel, Blend, BoneMatrix, BoneSpace, FRAME_BLENDS, FrameState, MAX_BONES,
-    MAX_CONTROLLERS, PlacedBones, Places,
+    MAX_CONTROLLERS, PlacedBones, Places, Region,
 };
 use qs_units::Vec3;
 
 use super::animations::ModelFile;
+use super::client_program::Flavour;
 use super::map::MapCall;
 use crate::builtins::{PARM3, PARM4, PARM5, PARM6};
 use crate::player::angle_vectors;
@@ -92,14 +94,16 @@ impl Skeletons {
 }
 
 /// What an entity shows, `framestate_t`, with the bones that its skeleton has.
-#[derive(Debug)]
-pub(super) struct Shown {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shown {
     state: FrameState<'static>,
     placed: Option<(Vec<BoneMatrix>, BoneSpace)>,
 }
 
 impl Shown {
-    pub(super) fn state(&self) -> FrameState<'_> {
+    /// The animations, and the bones that the program placed itself.
+    #[must_use]
+    pub fn state(&self) -> FrameState<'_> {
         let placed = self.placed.as_ref();
         FrameState {
             placed: placed.map(|(bones, space)| PlacedBones {
@@ -250,8 +254,93 @@ impl ServerCall<'_, '_, '_> {
         self.model_file(skeleton.model)
     }
 
-    /// `SVPR_Get_FrameState`: what entity `n` shows (FTEBI-44.4).
+    /// What entity `n` shows (FTEBI-44.4, CSM-18.9).
     pub(super) fn frame_state(&self, n: usize) -> Shown {
+        let id = SkeletonId(float_to_int(self.extra(n, "skeletonindex")));
+        let skeleton = self.server.fteqw.skeletons.get(id);
+        Shown {
+            state: if self.server.fteqw.client.is_some() {
+                self.client_state(n)
+            } else {
+                self.server_state(n)
+            },
+            placed: skeleton.map(|skeleton| (self.bones(&skeleton), skeleton.space)),
+        }
+    }
+
+    /// `cs_getframestate`: up to four animations at a time, and two for the first bones.
+    fn client_state(&self, n: usize) -> FrameState<'static> {
+        /// The names of an animation, of how much of it shows and of its time.
+        type Names = [&'static str; 3];
+        const REGULAR: [Names; FRAME_BLENDS] = [
+            ["frame", "", "frame1time"],
+            ["frame2", "lerpfrac", "frame2time"],
+            ["frame3", "lerpfrac3", "frame3time"],
+            ["frame4", "lerpfrac4", "frame4time"],
+        ];
+        const BASE: [Names; 2] = [
+            ["baseframe", "", "baseframe1time"],
+            ["baseframe2", "baselerpfrac", "baseframe2time"],
+        ];
+        const CONTROLLERS: [&str; MAX_CONTROLLERS] = [
+            "bonecontrol1",
+            "bonecontrol2",
+            "bonecontrol3",
+            "bonecontrol4",
+            "bonecontrol5",
+        ];
+        /// `CSQCRF_FRAMETIMESARESTARTTIMES`.
+        const TIMES_ARE_STARTS: i32 = 1 << 6;
+        let now = self.global("time").as_f32();
+        let are_starts = float_to_int(self.extra(n, "renderflags")) & TIMES_ARE_STARTS != 0;
+        let is_darkplaces = self.server.fteqw.client.as_ref();
+        let is_darkplaces = is_darkplaces.is_some_and(|side| match side.flavour {
+            Flavour::DarkPlaces => true,
+            Flavour::Fte => false,
+        });
+        let aim = ["subblendfrac", "subblend2frac"].map(|name| self.extra(n, name));
+        let region = |names: &[Names], start: Option<f32>| {
+            let mut region = Region {
+                aim,
+                ..Region::default()
+            };
+            let mut first = 1.0;
+            for (blend, [animation, weight, time]) in region.blends.iter_mut().zip(names) {
+                let time = self.extra(n, time);
+                *blend = Blend {
+                    animation: float_to_int(self.extra(n, animation)),
+                    time: start.map_or(time, |start| start - time),
+                    weight: if weight.is_empty() {
+                        0.0
+                    } else {
+                        self.extra(n, weight)
+                    },
+                };
+                first -= blend.weight;
+            }
+            let [regular, ..] = &mut region.blends;
+            regular.weight = first;
+            region
+        };
+        let base_bones = float_to_int(self.extra(n, "basebone"));
+        FrameState {
+            base: if base_bones == 0 {
+                Region {
+                    aim,
+                    ..Region::default()
+                }
+            } else {
+                region(&BASE, are_starts.then_some(now))
+            },
+            base_bones: base_bones.saturating_sub(1).max(0),
+            regular: region(&REGULAR, (are_starts || is_darkplaces).then_some(now)),
+            controllers: CONTROLLERS.map(|name| self.extra(n, name)),
+            placed: None,
+        }
+    }
+
+    /// `SVPR_Get_FrameState`.
+    fn server_state(&self, n: usize) -> FrameState<'static> {
         let time = self.extra(n, "frame1time");
         let one = |animation: f32| Blend {
             animation: float_to_int(animation),
@@ -264,12 +353,28 @@ impl ServerCall<'_, '_, '_> {
         let [base, ..] = &mut state.base.blends;
         *base = one(self.extra(n, "baseframe"));
         state.base_bones = float_to_int(self.extra(n, "basebone"));
-        let id = SkeletonId(float_to_int(self.extra(n, "skeletonindex")));
-        let skeleton = self.server.fteqw.skeletons.get(id);
-        Shown {
-            state,
-            placed: skeleton.map(|skeleton| (self.bones(&skeleton), skeleton.space)),
+        state
+    }
+
+    /// `skel_gettaginfo_args`: where `place` is, which is held at a tag, and the last of the
+    /// entities that hold it.
+    pub(super) fn place_at_tag(
+        &mut self,
+        mut place: BoneMatrix,
+        (mut holder, mut tag): (i32, i32),
+    ) -> Result<(BoneMatrix, usize), RunError> {
+        let mut n = 0;
+        for _ in 0..LONGEST_CHAIN {
+            if holder == 0 {
+                break;
+            }
+            n = self.edict_of(holder);
+            let held = self.tag_of(n, tag)?;
+            place = self.entity_place(n)?.times(&held.times(&place));
+            holder = self.extra_raw(n, "tag_entity");
+            tag = float_to_int(self.extra(n, "tag_index"));
         }
+        Ok((place, n))
     }
 
     /// `bonemat_fromentity`: where an entity is and how it is turned. A model that is not of the
@@ -293,11 +398,16 @@ impl ServerCall<'_, '_, '_> {
     /// Where tag `tag`, from 1 on, of an entity's model is in the model: the model's own place
     /// when it has no such tag.
     fn tag_of(&mut self, n: usize, tag: i32) -> Result<BoneMatrix, RunError> {
+        let place = self.tag_known(n, tag)?;
+        Ok(place.unwrap_or(BoneMatrix::IDENTITY))
+    }
+
+    /// The same, `None` when the model has no such tag.
+    fn tag_known(&mut self, n: usize, tag: i32) -> Result<Option<BoneMatrix>, RunError> {
         let index = float_to_int(self.float(n, "modelindex"));
         let model = self.model_file(index)?;
         let shown = self.frame_state(n);
-        let place = model.and_then(|model| model.tag_place(tag, &shown.state()));
-        Ok(place.unwrap_or(BoneMatrix::IDENTITY))
+        Ok(model.and_then(|model| model.tag_place(tag, &shown.state())))
     }
 
     /// Gives a program's `v_forward`, `v_right` and `v_up` the directions of a bone, or the map's
@@ -318,7 +428,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `v_forward`, `v_right` and `v_up`.
-    fn directions(&self) -> [Vec3; 3] {
+    pub(super) fn directions(&self) -> [Vec3; 3] {
         ["v_forward", "v_right", "v_up"].map(|name| self.global_vector(name))
     }
 }
@@ -347,6 +457,7 @@ impl MapCall<'_, '_, '_> {
             Function::SkelRagedit => self.skel_ragedit(),
             Function::Gettaginfo => self.gettaginfo(),
             Function::Gettagindex => self.gettagindex(),
+            Function::Rotatevectorsbytag => self.rotatevectorsbytag(),
             Function::Setattachment => self.setattachment(),
             _ => return None,
         })
@@ -850,6 +961,33 @@ impl MapCall<'_, '_, '_> {
             tag = float_to_int(world.extra(n, "tag_index"));
         }
         self.give_place_of(Some(&place))
+    }
+
+    /// `PF_rotatevectorsbytag` (CSM-18.10): turns the program's directions as a tag of the entity
+    /// is turned, and gives where the tag is.
+    fn rotatevectorsbytag(&mut self) -> Result<(), RunError> {
+        let (n, tag) = (self.entity(0)?, self.int_of(1)?);
+        let mut world = self.world();
+        let mut origin = world.vector(n, "origin");
+        if let Some(BoneMatrix(rows)) = world.tag_known(n, tag)? {
+            let scale = world.extra(n, "scale");
+            let scale = if scale == 0.0 { 1.0 } else { scale };
+            let [forward, right, up] = world.directions();
+            let axes = [forward, -right, up];
+            let [forward, left, up] = rows.map(|[x, y, z, _]| {
+                let shares = axes.into_iter().zip([x, y, z]);
+                shares.fold(Vec3::ZERO, |sum, (axis, share)| {
+                    sum + axis * (share * scale)
+                })
+            });
+            for (axis, [_, _, _, away]) in axes.into_iter().zip(rows) {
+                origin += axis * (away * scale);
+            }
+            world.set_global_vector("v_forward", forward);
+            world.set_global_vector("v_right", -left);
+            world.set_global_vector("v_up", up);
+        }
+        self.read(|call| call.call().return_vector(origin.get()))
     }
 
     /// `PF_gettagindex`.

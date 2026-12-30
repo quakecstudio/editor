@@ -3,7 +3,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/pr_csqc.c, PF_cvar, PF_cl_cprint, PF_cs_makevectors, PF_cs_remove, PF_cs_removeinstant, PF_cs_getentitytoken
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/pr_csqc.c, PF_cvar, PF_cl_cprint, PF_cs_makevectors, PF_cs_remove, PF_cs_removeinstant, PF_cs_getentitytoken, PF_cs_break, PF_cs_OpenPortal
 
 //! The builtins that a client's program has in common with the server's, where the client's own
 //! answer another way (CSM-10).
@@ -19,6 +19,9 @@ use super::side::Flavour;
 use crate::angle_vectors;
 use crate::fteqw::map::MapCall;
 use crate::server::ServerCall;
+
+/// What the console colours a warning with, `CON_WARNING`.
+pub(super) const WARNING: &str = "^&E0";
 
 impl MapCall<'_, '_, '_> {
     /// Answers builtin `number`, which is `function`, when it is one that only a client has or that
@@ -55,6 +58,18 @@ impl MapCall<'_, '_, '_> {
         if let Some(done) = self.client_lights(function) {
             return Some(done);
         }
+        if let Some(done) = self.client_view(function) {
+            return Some(done);
+        }
+        if let Some(done) = self.client_scene(function) {
+            return Some(done);
+        }
+        if let Some(done) = self.client_polygons(function) {
+            return Some(done);
+        }
+        if let Some(done) = self.dynamic_lights(function) {
+            return Some(done);
+        }
         self.message(function)
     }
 
@@ -69,6 +84,12 @@ impl MapCall<'_, '_, '_> {
             Function::CsRemove => self.remove("Unable to remove the world.\n"),
             Function::CsRemoveinstant => self.remove("Unable to remove the world. Try godmode.\n"),
             Function::CsGetentitytoken => self.getentitytoken(),
+            Function::CsBreak => {
+                self.call().warn("break statement\n");
+                Ok(())
+            }
+            // No map of Quake's or Half-Life's has areas.
+            Function::CsOpenPortal => Ok(()),
             _ => return None,
         })
     }
@@ -130,7 +151,7 @@ impl MapCall<'_, '_, '_> {
     }
 
     /// `PF_cs_remove`, and `PF_cs_removeinstant`, which says something else of the world.
-    fn remove(&mut self, of_world: &str) -> Result<(), RunError> {
+    pub(super) fn remove(&mut self, of_world: &str) -> Result<(), RunError> {
         let entity = EdictNumber::new(self.entity(0)?);
         if self.call().is_free(entity) {
             self.world().deprecate("Tried removing free entity");
@@ -194,7 +215,7 @@ impl ServerCall<'_, '_, '_> {
         let warned = &mut self.side().warned;
         *warned = warned.saturating_add(1);
         if *warned == 1 && !self.is_on(QUIET) {
-            let text = format!("csqc deprecation warning: {what}\n");
+            let text = format!("{WARNING}csqc deprecation warning: {what}\n");
             self.server.builtins.engine_mut().fte.print(text.as_bytes());
         }
     }

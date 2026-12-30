@@ -27,6 +27,7 @@ use crate::reading::Reader;
 use crate::world::tests::{bsp_file, compile_texts, ledge, sprite_file};
 
 mod effects;
+mod scene;
 
 /// What every program of these tests starts with. A client's program may have its globals and
 /// fields in any order.
@@ -94,6 +95,7 @@ impl Default for Spec<'_> {
                 screen: Screen {
                     size: [320.0, 240.0],
                     pixels: [640.0, 480.0],
+                    ..Screen::default()
                 },
                 seats: vec![seat],
                 players: vec![Player::default(); 4],
@@ -772,7 +774,7 @@ fn a_program_is_warned_once() {
     .start();
     assert_eq!(
         client.command(),
-        "csqc deprecation warning: vid_conwidth - use (vector)getviewprop(VF_SCREENVSIZE)\n\
+        "^&E0csqc deprecation warning: vid_conwidth - use (vector)getviewprop(VF_SCREENVSIZE)\n\
          320 240\n"
     );
     client
@@ -821,7 +823,7 @@ fn a_program_removes_entities() {
     let printed = said("entity e = spawn(); remove(world); remove(e); remove(e);");
     assert_eq!(
         printed,
-        "Unable to remove the world.\ncsqc deprecation warning: Tried removing free entity\n"
+        "Unable to remove the world.\n^&E0csqc deprecation warning: Tried removing free entity\n"
     );
 }
 

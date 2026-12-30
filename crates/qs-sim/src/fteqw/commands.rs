@@ -95,7 +95,7 @@ impl MapCall<'_, '_, '_> {
             Function::Redirectcmd => self.redirectcmd(),
             Function::ExecuteCommand => self.execute_command(),
             Function::Readcmd => self.readcmd(),
-            Function::SvRegistercommand => self.registercommand(),
+            Function::SvRegistercommand | Function::CsRegistercommand => self.registercommand(),
             Function::Teamfield => self.teamfield(),
             Function::OpenPortal => self.open_portal(),
             _ => return None,

@@ -254,7 +254,7 @@ A move is what the player asks for over a moment. The program has it in the glob
 ## CSM-10 Where a client's builtins differ from a server's
 
 **Source:** `client/pr_csqc.c`, `csqc_deprecated`, `PF_cvar`, `PF_NoCSQC`, `PF_Fixme`, `PF_cs_remove`,
-`PF_cs_getentitytoken`, `PF_checkextension`.
+`PF_cs_getentitytoken`, `PF_checkextension`, `PF_cs_break`, `PF_cs_registercommand`.
 
 - **CSM-10.1** Some calls print `csqc deprecation warning: ` and a reason. Only the first of a program is printed. As the program
   ends, `total %u csqc deprecation warnings suppressed` counts the others. The setting `cl_csqc_nodeprecate` keeps both off
@@ -269,6 +269,9 @@ A move is what the player asks for over a moment. The program has it in the glob
 - **CSM-10.5** `getentitytoken` with a text starts reading that text, or the map's entities when it is empty. Without one, it
   gives the next word, and no text at the end.
 - **CSM-10.6** `checkextension` is 1 only for the exact name of an extension each of whose builtins the client has.
+- **CSM-10.7** `breakpoint` prints the warning `break statement` and the program goes on. `openportal` does nothing.
+- **CSM-10.8** `registercommand` adds a command to the console, unless there is one of that name. When the player types it,
+  `CSQC_ConsoleCommand` gets the line.
 
 ## CSM-11 What the engine tells a client's program of
 
@@ -339,6 +342,7 @@ A client's program has a world of its own. It has the server's map, and only the
   `progs/s.spr_2_1.tga` for one of several. Those of a timed frame start again after the last. A frame that shows a picture for
   each side takes the whole part of the time divided by the number of pictures. FTE reads the bits of the time as a whole
   number (`G_INT(OFS_PARM2)`), so that its own answer is wrong for any time but 0. This port reads the time.
+- **CSM-12.12** `walkmove` and `movetogoal` move the program's own entity as a server's do, among the things of the client's world.
 
 ## CSM-13 Skins that a client's program makes
 
@@ -386,6 +390,11 @@ it.
   - There is neither one channel nor two.
   - There are no samples.
   - The samples are not all in the program's memory. FTE does not check this and reads address 0.
+- **CSM-14.6** `SetListener` says where the player hears from in this frame: the place, the three directions, the number of an echo
+  and the velocity. The last two are 0 when the call does not have them. The entity whose sounds are in the player's head is
+  `player_localentnum`, or the one that the view is from in a program without that global.
+- **CSM-14.7** `setup_reverb` describes an echo by bytes of the program's memory. Bytes outside that memory end the program's run with
+  `PF_cs_setupreverb: invalid reverb pointer`.
 
 ## CSM-15 The effects of a client's program
 
@@ -436,3 +445,157 @@ it.
   - `r_lightstylesmooth`: whether one letter goes over into the next. It does only when the two are no more than
     `r_lightstylesmooth_limit` apart.
 - **CSM-16.4** `getlight` gives the light of the map at a place: what comes from everywhere, and half of what comes from one side.
+
+## CSM-17 The view of a client's program
+
+**Source:** `client/pr_csqc.c`, `PF_R_ClearScene`, `PF_R_GetViewFlag`, `PF_R_SetViewFlag`, `PF_R_RenderScene`, `PF_cs_project`,
+`PF_cs_unproject`, `cs_buildmatricies`, `PF_V_CalcRefdef`; `client/view.c`, `V_ClearRefdef`, `V_CalcRefdef`, `V_ApplyRefdef`,
+`V_ApplyAFov`, `V_CalcAFov`, `CalcFov`.
+
+A program sets up a view, adds things to a scene, and then has the scene drawn. The view keeps its values until the program
+changes them. Its properties have numbers, which `fteextensions.qc` names `VF_`.
+
+- **CSM-17.1** `clearscene` takes everything out of the scene and starts a new view. It may first choose the player whose view it is.
+- **CSM-17.2** A new view is of the whole screen, or of the whole texture that is drawn to. It has these values:
+  - The angle of the setting `fov`.
+  - The map is drawn. The status bar and the crosshair are not.
+  - The place and the angles are those that the engine itself would use. The place is 1/16 of a unit further along each axis,
+    so that it is never on the edge of a surface.
+  - The nearest distance is the setting `gl_mindist`, from 0.1 to 4. The farthest is `gl_maxdist`, and 0 is without an end.
+  - The room that is drawn as the sky is the one that the server says.
+- **CSM-17.3** `getproperty` gives a property as a number or a vector. A property of one part of a vector gives that part. An unknown
+  number gives 0, and developers see `GetViewFlag: %i not recognised`. A program that draws only the status bar gets 0 for the
+  place and the angles, with a warning. In a program for DarkPlaces these differ:
+  - Sizes are in pixels.
+  - The numbers 201 to 211 are DarkPlaces' own, such as its fog, and give 0.
+  - The numbers 400 and 401 give 1.
+- **CSM-17.4** `setproperty` sets a property and gives 1. An unknown number gives 0, and developers see
+  `SetViewFlag: %i not recognised`. These need more than that:
+  - With the number alone, the call warns and answers as `getproperty` does.
+  - An angle of the view takes the place of any angle that was set before, whether for one side or for both.
+  - Another player's view starts at that player's eyes, unless the third parameter is 0.
+  - The sizes of the screen cannot be set.
+- **CSM-17.5** A program may name textures that the view uses. One group is drawn to in place of the screen, up to 8 at once. The others
+  are read: colours, depths, ripples and what shiny surfaces reflect. A format and a size after the name make the texture. A
+  format below 0 has its pixels read without smoothing. When the view is over, the screen is drawn to again. The property 221
+  takes up to 256 bytes of the program's memory for its shaders.
+- **CSM-17.6** `V_CalcRefdef` starts a new view as the engine's own, but with the player at the place of the entity. FTE works out the way
+  the view sways from the entity's fields. This port keeps the sway of the player.
+- **CSM-17.7** `renderscene` draws the scene as it is at that time. The status bar takes its lines from the bottom of the view when all of
+  these hold. It takes 48 lines, or 24 when `viewsize` is 110 or more.
+  - The program has the status bar shown.
+  - The game is not between two levels.
+  - `viewsize` is below 120.
+  - `cl_sbar` is 1, or `viewsize` is below 100.
+
+  A `viewsize` below 100 also makes the view smaller, by that many percent. It is at least 96 wide, and in the middle of what is left.
+- **CSM-17.8** The program may set both angles of the view, or one angle, or none. With one or none, the other follows from the shape of the
+  view and `scr_fov_mode`:
+  - 0: the angle is for the longer side.
+  - 1: it is for the shorter side.
+  - 2: it is for the width.
+  - 3: it is for the height.
+  - 4: it is for the width of a view of 4 to 3, and a wider view shows more. A view that is narrower than that goes by mode 3.
+
+  No angle is above 170 degrees. The server's zoom is a part of 255 of the setting `fov`, and counts only when the program sets
+  no angle. `r_viewmodel_fov` is the angle for the weapon in the player's hand, when it is not 0. A view with perspective starts
+  at a distance of 1 or more, and one that ends before 100 has no end.
+- **CSM-17.9** `project` gives the place on the screen of a place in the map, and a depth from -1 to 1. A place behind the eye has the sign of
+  its depth changed. `unproject` goes the other way, with a depth from 0 to 1. Both go by the view as it is now and by the part
+  of the screen that the last scene had. The depth is that of a view that starts at a distance of 4.
+- **CSM-17.10** In a program for DarkPlaces the depth of `project` and `unproject` is a distance from the eye. The place is one of the whole
+  screen.
+
+## CSM-18 What a client's program puts into a scene
+
+**Source:** `client/pr_csqc.c`, `CopyCSQCEdictToEntity`, `PF_R_AddEntity`, `PF_R_AddEntityLighting`, `PF_R_AddEntityMask`,
+`PF_R_RemoveEntity`, `PF_R_AddDecal`, `PF_cs_makestatic`, `PF_shaderforname`, `cs_getframestate`, `PF_rotatevectorsbytag`;
+`client/view.c`, `V_EditExternalModels`.
+
+- **CSM-18.1** `addentity` adds an entity as its fields are at that time. An entity without a model is not added. One that is gone, and the
+  world, are not added either, with a warning. An entity whose `entnum` is not 0 is known to the scene as the server's entity of
+  that number. `addentity_lighting` also says what light the entity has. A `scale` or an `alpha` of 0 is 1, and a `glowmod` of 0
+  is white.
+- **CSM-18.2** Bits of `renderflags` and `effects` say how an entity is drawn. The bit 16 of `renderflags` turns it as `v_forward`, `v_right`
+  and `v_up` say, in place of its angles and its scale. The bit 256 of `effects` keeps a weapon from swaying.
+- **CSM-18.3** A `colormap` from 1 to 255 is a player, whose skin and clothes the entity has. From 256 on, bits 4 to 7 are the row of the
+  palette for the shirt and bits 0 to 3 the one for the trousers. Without one the rows are 1 and 6.
+- **CSM-18.4** `shaderforname` gives a number to a shader by its name, with a text that says what the shader does when the game has none of
+  that name. An entity whose `forceshader` is the number is drawn with it. FTE counts all of its shaders. This port counts the
+  program's own from 1.
+- **CSM-18.5** `addentities` adds several kinds of things by the bits of its parameter, in this order:
+  - Bit 1: the engine's own entities.
+  - The program's entities whose `drawmask` has a bit in common. The function `predraw` of each is run first, and the entity is
+    added when it gives 0.
+  - Bit 2: the weapon in the player's hand.
+  - Bit 1: the engine's projectiles, beams and other effects.
+
+  In a program for DarkPlaces each entity thinks first when it is time, and `predraw` is run for every entity, whatever its `drawmask`
+  is. What `predraw` gives does not count.
+- **CSM-18.6** `removeentity` takes an entity out of the scene. For an entity with an `entnum` it also takes out the engine's entity of that
+  number.
+- **CSM-18.7** The property 206 says whose eyes a scene is seen by. The entity of that number then shows only in mirrors, and every other
+  entity in the scene always shows. The weapons are taken out.
+- **CSM-18.8** `makestatic` leaves the entity in the map for good, as it is at that time, with the light that `light_lev`, `color`, `pflags`
+  and `style` say. The entity itself is then removed.
+- **CSM-18.9** A client's entity may blend four animations: `frame` to `frame4`, with the weights `lerpfrac`, `lerpfrac3` and `lerpfrac4`. The
+  first has what is left of 1. When `basebone` is not 0, the bones before it blend `baseframe` and `baseframe2`. The bit 64 of
+  `renderflags` says that the times are when each animation started. In a program for DarkPlaces those of `frame` to `frame4`
+  always are.
+- **CSM-18.10** `rotatevectorsbytag` turns `v_forward`, `v_right` and `v_up` by a bone of the entity, and makes them as long as the entity's
+  `scale`. It takes the rows of the bone's matrix where `gettaginfo` takes the columns, so the turn is the other way round. It
+  gives the place of the bone along the old directions, from the entity's `origin`. For a bone that the model does not have it
+  changes nothing and gives the `origin`.
+- **CSM-18.11** `adddecal` adds a mark on the walls to the scene, with a shader, a place, two directions, a colour and an alpha. Each direction
+  is as long as 1 divided by the size of the mark that way.
+
+## CSM-19 The polygons of a client's program
+
+**Source:** `client/pr_csqc.c`, `PF_R_PolygonBegin`, `PF_R_PolygonVertex`, `PF_R_PolygonEnd`, `PF_R_PolygonEndRibbon`,
+`PF_R_AddTrisoup_Simple`, `CSQC_PolyFlush`.
+
+Polygons in the map are a part of the scene, and `clearscene` takes them out. Polygons on the screen are drawn over what is there.
+
+- **CSM-19.1** `R_BeginPolygon` names what the next polygons are painted with, and has these flags:
+  - 1: their light is added to what is there.
+  - 2: they are blended with what is there.
+  - 4: they are on the screen, and not in the map. A third parameter says so in place of this flag.
+  - 1024: they are seen from both sides.
+
+  In a program for DarkPlaces a polygon is always seen from both sides. Without the third parameter such a polygon is in the map when
+  `clearscene` was called since the last picture was drawn on the screen, and on the screen otherwise. The program is warned
+  of that.
+- **CSM-19.2** `R_EndPolygon` draws the corners that `R_PolygonVertex` gave. Two are a line, and more are a fan of triangles around the first.
+  The next polygon may follow without another `R_BeginPolygon`. A corner has a place, a place in the picture, a colour and an
+  alpha.
+- **CSM-19.3** `R_EndPolygonRibbon` draws a band along the line of the corners. At each corner it reaches to both sides, across both the line and
+  the way from the eye. So it is narrower where the eye looks along the line. The second parameter is added to the place in the
+  picture on one side. FTE takes the direction of the line at a corner from corners that it has already moved. This port takes it
+  from the corners that the program gave.
+- **CSM-19.4** `addtrisoup_simple` reads many triangles from the program's memory. A corner has 9 numbers, and the indices are whole numbers. Its flags
+  are those of `R_BeginPolygon`, and 2048 for lines of two corners each. An index of a corner outside the memory stands for the
+  first corner. These end the program's run:
+  - `PF_R_AddTrisoup: invalid vertexes pointer`
+  - `PF_R_AddTrisoup: invalid indexes pointer`
+  - `PF_R_AddTrisoup: single batch exceeds MAX_INDICIES`, for more than 16777215 indices.
+
+## CSM-20 The lights of a client's program
+
+**Source:** `client/pr_csqc.c`, `PF_R_DynamicLight_AddInternal`, `PF_R_DynamicLight_Set`, `PF_R_DynamicLight_Get`;
+`client/cl_ents.c`, `CL_ClearDlight`, `CL_AllocDlight`, `CL_AllocSlight`, `CL_DecayLights`.
+
+In FTE the program's lights and the engine's are in one list. In this port the list has only the program's own.
+
+- **CSM-20.1** `dynamiclight_add` adds a light and gives its number. The light goes at the next `clearscene`, unless the program changes when it
+  ends. A light at the place of the program's own entity takes the place of that entity's last one.
+  `dynamiclight_spawnstatic` adds a light that stays.
+- **CSM-20.2** A light has the style 0 and no picture when the call does not say. It has a glow around it, unless the sixth parameter leaves out the
+  bit 2. The bit 1 of that parameter keeps it from casting shadows. How strong the light is comes from the settings
+  `r_shadow_realtime_dlight_ambient`, `_diffuse` and `_specular`, by default 0, 1 and 4.
+- **CSM-20.3** `dynamiclight_set` changes one field of a light, by the numbers that `fteextensions.qc` names `LFIELD_`. A number up to 1000 that
+  has no light becomes one.
+- **CSM-20.4** `dynamiclight_get` gives a field. The field -1 of a light that is not there gives how far the numbers of the lights go. Any other
+  field of such a light, and a field that there is not, gives 0. FTE writes the field 18, the nearest distance, over a parameter
+  in place of the answer. This port answers with it.
+- **CSM-20.5** At each `clearscene`, a light that has a time to end gets smaller by its decay and darker by its fade, for each second. It goes
+  when its time or its size is over. No colour gets below 0.

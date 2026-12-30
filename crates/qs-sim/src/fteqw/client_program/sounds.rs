@@ -3,7 +3,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/pr_csqc.c, PF_cs_sound, PF_cs_pointsound, PF_soundupdate, PF_stopsound, PF_getsoundtime, PF_getchannellevel, PF_cl_ambientsound
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/pr_csqc.c, PF_cs_sound, PF_cs_pointsound, PF_soundupdate, PF_stopsound, PF_getsoundtime, PF_getchannellevel, PF_cl_ambientsound, PF_cs_setlistener, PF_cs_setupreverb
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/pr_clcmd.c, PF_soundlength, PF_cl_localsound, PF_cl_queueaudio, PF_cl_getqueuedaudiotime
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/snd_dma.c, S_UpdateSound, S_GetSoundTime, S_LocalSound2
 
@@ -13,6 +13,7 @@ use qc_builtins::Span;
 use qc_builtins::fte::Function;
 use qc_edict::EdictNumber;
 use qc_vm::RunError;
+use qc_vm::convert::float_to_int;
 use qs_units::Vec3;
 
 use super::effects::Effect;
@@ -103,11 +104,35 @@ impl Width {
     }
 }
 
+/// `playerview_t.audio`: where a player hears from until the next frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listener {
+    pub seat: usize,
+    /// The entity whose own sounds are in the player's head.
+    pub entity: EdictNumber,
+    pub origin: Vec3,
+    pub velocity: Vec3,
+    pub forward: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+    /// The number of the echo.
+    pub reverb: i32,
+}
+
+/// How an echo sounds: OpenAL's `EAXREVERBPROPERTIES`, as the program has it in its memory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reverb {
+    pub number: i32,
+    pub properties: Vec<u8>,
+}
+
 impl MapCall<'_, '_, '_> {
     /// Answers `function` when it is one about sounds; `None` when it is another's.
     pub(super) fn client_sounds(&mut self, function: Function) -> Option<Result<(), RunError>> {
         Some(match function {
             Function::CsSound => self.play(),
+            Function::CsSetlistener => self.setlistener(),
+            Function::CsSetupreverb => self.setup_reverb(),
             Function::CsPointsound => self.play_at(),
             Function::Soundupdate => self.change_sound(),
             Function::Stopsound => self.silence(),
@@ -162,6 +187,51 @@ impl MapCall<'_, '_, '_> {
             flags,
             offset,
         })
+    }
+
+    /// `PF_cs_setlistener` (CSM-14.6).
+    fn setlistener(&mut self) -> Result<(), RunError> {
+        let origin = self.point(0)?;
+        let [forward, right, up] = [self.point(1)?, self.point(2)?, self.point(PARM3)?];
+        let reverb = self.optional(PARM4)?.map_or(0, float_to_int);
+        let velocity = if self.call().argc() > PARM5 {
+            self.point(PARM5)?
+        } else {
+            Vec3::ZERO
+        };
+        let mut world = self.world();
+        let own = world.named_global("player_localentnum");
+        let side = world.side();
+        let seen = side.player().map_or(0, |seat| seat.view_entity);
+        let entity = own.map_or(seen, |own| float_to_int(own.as_f32()));
+        let listener = Listener {
+            seat: side.seat.unwrap_or(0),
+            entity: EdictNumber::new(usize::try_from(entity).unwrap_or(0)),
+            origin,
+            velocity,
+            forward,
+            right,
+            up,
+            reverb,
+        };
+        world.show_effect(Effect::Listener(listener));
+        Ok(())
+    }
+
+    /// `PF_cs_setupreverb` (CSM-14.7).
+    fn setup_reverb(&mut self) -> Result<(), RunError> {
+        let number = self.int_of(0)?;
+        let (address, size) = (self.whole(1)?, self.whole(2)?);
+        let mut world = self.world();
+        let properties = u32::try_from(address).ok().and_then(|address| {
+            let size = usize::try_from(size).ok()?;
+            world.vm.machine_view().read_memory(address, size)
+        });
+        let Some(properties) = properties else {
+            return self.refuse("PF_cs_setupreverb: invalid reverb pointer\n");
+        };
+        world.show_effect(Effect::Reverb(Reverb { number, properties }));
+        Ok(())
     }
 
     fn play(&mut self) -> Result<(), RunError> {

@@ -17,7 +17,8 @@ use qs_units::Vec3;
 
 use super::devices::EffectText;
 use super::lights::LightStyle;
-use super::sounds::{ClientSound, QueuedAudio};
+use super::scene::StaticEntity;
+use super::sounds::{ClientSound, Listener, QueuedAudio, Reverb};
 use crate::HALF;
 use crate::builtins::{PARM3, PARM4, PARM5, PARM6, PARM7};
 use crate::fteqw::map::MapCall;
@@ -60,6 +61,9 @@ pub enum Effect {
     },
     Model(ModelEffect),
     LightStyle(LightStyle),
+    StaticEntity(Box<StaticEntity>),
+    Listener(Listener),
+    Reverb(Reverb),
 }
 
 /// Particles from one place.

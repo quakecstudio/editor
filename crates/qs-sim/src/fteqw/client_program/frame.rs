@@ -15,6 +15,7 @@ use qc_edict::EdictNumber;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_units::{Bounds, Vec3};
 
+use super::view::SkyRoom;
 use crate::fteqw::pmove::Coordinates;
 use crate::protocol::Protocol;
 
@@ -357,12 +358,29 @@ pub enum Cover {
 }
 
 /// The size of the screen.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Screen {
     /// `vid.width` and `vid.height`: in the units that pictures are drawn in.
     pub size: [f32; 2],
     /// `vid.pixelwidth` and `vid.pixelheight`.
     pub pixels: [f32; 2],
+    /// `vid.dpi_x` and `vid.dpi_y`: how many pixels an inch has.
+    pub density: [f32; 2],
+}
+
+impl Screen {
+    /// `vid.dpi_x` when the system does not say.
+    const DENSITY: f32 = 96.0;
+}
+
+impl Default for Screen {
+    fn default() -> Self {
+        Self {
+            size: [0.0; 2],
+            pixels: [0.0; 2],
+            density: [Self::DENSITY; 2],
+        }
+    }
 }
 
 /// The game as the client has it in one frame.
@@ -396,6 +414,8 @@ pub struct ClientFrame {
     pub hosting: Hosting,
     /// `cl.deathmatch`.
     pub deathmatch: i32,
+    /// The room that the map has for its sky.
+    pub sky_room: Option<SkyRoom>,
     /// The address of the server, and the name that it was asked for by.
     pub address: Vec<u8>,
     pub server_name: Vec<u8>,
