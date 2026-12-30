@@ -22,6 +22,7 @@ mod debug;
 mod effects;
 mod engine_vars;
 mod entity;
+pub(crate) mod fte;
 mod message;
 mod numbers;
 mod parms;
@@ -46,6 +47,7 @@ use crate::engine_state::{
     BUILTIN_FL_SWIM, EngineProfile, EngineState, Precache, Unimplemented,
 };
 use crate::error::{BuiltinError, FatalError, RuntimeError};
+use crate::fte::Fault;
 use crate::math;
 use crate::strftime;
 
@@ -200,7 +202,7 @@ impl BaseBuiltins {
             (Unimplemented::ReturnsZero, _) => {
                 write_return_vector(context, [0.0; qc_types::PROGS_VECTOR_SLOTS])
             }
-            (Unimplemented::Error, EngineProfile::Id) => {
+            (Unimplemented::Error, EngineProfile::Id | EngineProfile::Fteqw) => {
                 Err(BuiltinError::from(RuntimeError::Unimplemented))
             }
             (Unimplemented::Error, EngineProfile::VkQuake) => {
@@ -215,10 +217,11 @@ impl BaseBuiltins {
 
 impl Builtins for BaseBuiltins {
     fn call(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
-        match self.dispatch(number, context) {
-            Ok(()) => Ok(()),
-            Err(error) => Err(to_run_error(context, error)),
+        if self.engine.profile == EngineProfile::Fteqw {
+            return self.fte_call(number, context);
         }
+        self.dispatch(number, context)
+            .map_err(|error| to_run_error(context, error))
     }
 
     /// The engine profile's builtin numbers (VM-14.7, BUILTIN-18.1).
@@ -281,6 +284,12 @@ fn to_run_error(context: &Context<'_, '_>, error: BuiltinError) -> RunError {
             message: runtime.to_string(),
         },
         BuiltinError::Nested(error) => return error,
+        BuiltinError::Fte(Fault::Run(error)) => ErrorKind::Builtin {
+            message: error.to_string(),
+        },
+        BuiltinError::Fte(Fault::Abort(error)) => ErrorKind::Host {
+            message: error.to_string(),
+        },
     };
     context.run_error(kind)
 }

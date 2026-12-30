@@ -53,7 +53,7 @@ statement to be cited (TEST-3 in [`../testing.md`](../testing.md)).
 - Every active statement in `docs/spec/*.md` and its subdirectories, such as `docs/spec/engine/`, is
   cited in test code or is listed in [`coverage-baseline.tsv`](coverage-baseline.tsv). `README.md`
   and `_`-prefixed templates hold no statements. A citation is a line starting `// spec <ID>` in the
-  test code of a Rust file under `crates/`, `apps/` or `xtask/`. `xtask`'s oracle module tests the
+  test code of a Rust file under `crates/`, `apps/` or `xtask/`, or in a test program. `xtask`'s oracle module tests the
   oracles' C through the built oracle, and its `fixtures/` cite statements of their own.
 - Only a citation in test code counts, since TEST-3 asks for a test citing each statement. Test code
   is any of these:
@@ -61,7 +61,8 @@ statement to be cited (TEST-3 in [`../testing.md`](../testing.md)).
   - an item marked `#[test]` or `#[cfg(test)]`, such as an inline `mod tests`;
   - the file of a module declared `#[cfg(test)] mod name;` (a test vector module such as
     `crates/qc-lno/src/vectors.rs`) and the files under its directory;
-  - xtask's oracle scenarios in `xtask/src/oracles/scenarios/`, which are differential tests.
+  - xtask's oracle scenarios in `xtask/src/oracles/scenarios/`, which are differential tests;
+  - the QuakeC programs in `docs/spec/vectors/fte-server/`, which a test of `qs-differential` runs.
 
   A `// spec` line anywhere else cites nothing and is an error, so it cannot pass for coverage:
   shipped code names the statement it follows in a plain comment (`// VM-12.3: ...`) or its rustdoc.

@@ -13,14 +13,19 @@
 //! - the file of a module declared `#[cfg(test)] mod name;`, and every file under its
 //!   directory, such as a crate's `fixtures.rs` or `vectors.rs`;
 //! - xtask's oracle scenarios ([`DIFFERENTIAL_TESTS`]), which are differential tests run
-//!   against id's code through the built oracle.
+//!   against id's code through the built oracle;
+//! - the QuakeC programs of [`FTE_SERVER`].
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Directories, relative to the repository root, whose every file is test code although no
 /// `#[cfg(test)]` marks it.
-pub(crate) const DIFFERENTIAL_TESTS: [&str; 1] = ["xtask/src/oracles/scenarios"];
+pub(crate) const DIFFERENTIAL_TESTS: [&str; 2] = ["xtask/src/oracles/scenarios", FTE_SERVER];
+
+/// The QuakeC programs that a test of `qs-differential` runs in our server, each against what
+/// FTEQW's server printed.
+pub(crate) const FTE_SERVER: &str = "docs/spec/vectors/fte-server";
 
 /// xtask's fixture repositories, relative to the repository root. Their files cite the
 /// statements of their own small `docs/spec/`, not the repository's, so the spec-citation

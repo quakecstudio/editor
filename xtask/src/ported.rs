@@ -823,10 +823,7 @@ mod tests {
         assert!(rules(&of(&[FTE_COPYRIGHT, OUR_COPYRIGHT], qclib)).is_empty());
         assert_eq!(rules(&of(&[SALZMAN, OUR_COPYRIGHT], qclib)), ["H4"]);
         assert_eq!(
-            rules(&of(
-                &[FTE_COPYRIGHT, OUR_COPYRIGHT],
-                "engine/client/cl_main.c"
-            )),
+            rules(&of(&[FTE_COPYRIGHT, OUR_COPYRIGHT], "engine/vk/vk_init.c")),
             ["H5"]
         );
     }

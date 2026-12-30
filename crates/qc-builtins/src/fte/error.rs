@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PR_BIError
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_Fixme
+
+//! The errors of FTE's builtins, each with FTE's message.
+
+use core::fmt;
+
+use qc_progs::Game;
+
+/// What an [`FteError`] ends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// `prinst->RunError`: the program's run (FTEVM-17.1).
+    Run(FteError),
+    /// `prinst->parms->Abort`: the server (FTEBI-2.4).
+    Abort(FteError),
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Run(error) | Self::Abort(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+/// An error of a builtin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FteError {
+    /// `min` or `max` of fewer than two numbers (FTEBI-4.8).
+    TooFewNumbers,
+    /// An error whose message is always the same.
+    Refused(&'static str),
+    /// `memalloc` or `memrealloc` got no memory (FTEBI-9.1).
+    NoMemory { builtin: &'static str, size: i32 },
+    /// `memcpy` of fewer than 0 bytes.
+    CopySize(i32),
+    /// `memcpy` from or to bytes that are not all in memory (FTEBI-9.2).
+    CopySpan {
+        /// Which of its two pointers, as FTE says it.
+        end: &'static str,
+        pointer: i32,
+        first: i32,
+        last: i32,
+    },
+    /// `memgetval` or `memsetval` past the memory (FTEBI-9.6).
+    WordAddress { builtin: &'static str },
+    /// `PF_Fixme`: the program's kind has no such builtin (FTEBI-1.5).
+    NotImplemented {
+        /// The builtin's number.
+        number: u32,
+        /// The function the program called it through.
+        function: String,
+        /// The program's game.
+        game: Game,
+    },
+}
+
+/// C's `%#x`, which writes no `0x` before 0.
+struct Hex(i32);
+
+impl fmt::Display for Hex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            0 => f.write_str("0"),
+            number => write!(f, "{number:#x}"),
+        }
+    }
+}
+
+/// The numbers MVDSV gives builtins that FTE has under `pr_imitatemvdsv`.
+const MVDSV_NUMBERS: core::ops::Range<u32> = 83..105;
+
+impl fmt::Display for FteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooFewNumbers => f.write_str("PF_min: must supply at least 2 floats\n"),
+            Self::Refused(message) => f.write_str(message),
+            Self::NoMemory { builtin, size } => writeln!(f, "{builtin}: failure (size {size})"),
+            Self::CopySize(size) => writeln!(f, "PF_memcpy: invalid size {}", Hex(*size)),
+            Self::CopySpan {
+                end,
+                pointer,
+                first,
+                last,
+            } => writeln!(
+                f,
+                "PF_memcpy: invalid {end} ({}[{}...{}]",
+                Hex(*pointer),
+                Hex(*first),
+                Hex(*last)
+            ),
+            Self::WordAddress { builtin } => writeln!(f, "{builtin}: invalid dest"),
+            Self::NotImplemented {
+                number,
+                function,
+                game,
+            } => {
+                write!(f, "\nBuiltin {number}:{function} not implemented.\n")?;
+                match game {
+                    Game::QuakeWorld if MVDSV_NUMBERS.contains(number) => f.write_str(
+                        "Mods designed for mvdsv may need pr_imitatemvdsv to be enabled.",
+                    ),
+                    Game::Quake | Game::QuakeWorld | Game::Hexen2 => {
+                        f.write_str("Mod is not compatible.")
+                    }
+                }
+            }
+        }
+    }
+}

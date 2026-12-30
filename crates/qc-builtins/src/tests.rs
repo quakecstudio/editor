@@ -2600,6 +2600,7 @@ mod bodies {
             let message = match profile {
                 EngineProfile::Id => "unimplemented bulitin".to_owned(),
                 EngineProfile::VkQuake => format!("unimplemented builtin #{number} - mocked"),
+                EngineProfile::Fteqw => format!("Builtin {number}:mocked not implemented."),
             };
             assert_eq!(error.message(), message, "{number}");
         }

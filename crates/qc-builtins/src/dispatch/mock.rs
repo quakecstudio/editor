@@ -85,7 +85,7 @@ impl MockBuiltins {
             Game::Quake => match (self.base.engine.profile, number) {
                 (EngineProfile::VkQuake, 90) => Some(Self::b_tracebox(context)),
                 (EngineProfile::VkQuake, 478) => Some(self.b_strftime(context)),
-                (EngineProfile::VkQuake | EngineProfile::Id, _) => None,
+                (EngineProfile::VkQuake | EngineProfile::Id | EngineProfile::Fteqw, _) => None,
             },
             Game::Hexen2 => match number {
                 33 => Some(h2_tracearea(context)),

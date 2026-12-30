@@ -164,7 +164,10 @@ fn engine(text: &str) -> Result<EngineProfile, String> {
     match text {
         "id" => Ok(EngineProfile::Id),
         "vkquake" => Ok(EngineProfile::VkQuake),
-        other => Err(format!("--engine takes id or vkquake, not {other:?}")),
+        "fteqw" => Ok(EngineProfile::Fteqw),
+        other => Err(format!(
+            "--engine takes id, vkquake or fteqw, not {other:?}"
+        )),
     }
 }
 

@@ -75,6 +75,14 @@ impl Machine {
         Some(())
     }
 
+    /// `stringtablesize`: the first address past the part of memory `address` is in, 0 for a
+    /// program that does not run on FTE's opcodes.
+    #[must_use]
+    pub fn memory_end(&self, address: u32) -> u32 {
+        let memory = self.edicts.layout().fte_memory();
+        memory.map_or(0, |memory| self.end_of(memory, address))
+    }
+
     /// The addresses of `size` bytes from `address`, when they are all in memory: FTE asks for
     /// one more byte than there are, `offset >= inst->stringtablesize-datasize`.
     fn in_memory(&self, address: u32, size: usize) -> Option<std::ops::Range<u32>> {

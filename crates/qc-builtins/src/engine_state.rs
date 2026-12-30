@@ -27,7 +27,7 @@ mod rng;
 mod strings;
 mod temp_strings;
 
-pub use cvars::Cvars;
+pub use cvars::{Asked, Cvars, Letters, Maker, Registered, Setting};
 pub use message::{
     BUILTIN_SIGNON_SIZE, Buffers, H2_NET_MAXMESSAGE, LIMIT_MAX_DATAGRAM, MessageDest, Overflow,
     QW_MAX_MSGLEN, QW_MAX_SIGNON_BUFFERS, QW_SIGNON_FLUSH, QuakeWorldOverflow,
@@ -42,6 +42,7 @@ use std::collections::BTreeSet;
 
 use crate::error::FatalError;
 use crate::files::Files;
+use crate::fte::FteState;
 use crate::hexen2_effects::Effects;
 use crate::hexen2_objectives::Objectives;
 use crate::hexen2_strings::HostStrings;
@@ -136,6 +137,8 @@ pub struct EngineState {
     pub host_strings: HostStrings,
     /// Hexen II's mission pack objectives (H2-4.24).
     pub objectives: Objectives,
+    /// What FTEQW's builtins keep, under its profile (FTEBI).
+    pub fte: FteState,
     /// Hexen II's effect slots, `sv.Effects` (H2-7).
     pub effects: Effects,
     /// The server clock `sv.time`, a `double` (DIFF-3.2): 1.0 at map start.
@@ -261,6 +264,7 @@ impl EngineState {
             localization: Localization::default(),
             host_strings: HostStrings::default(),
             objectives: Objectives::default(),
+            fte: FteState::default(),
             effects: Effects::default(),
             clock: 1.0,
         }

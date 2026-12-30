@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! FTEQW's builtins in our server against FTEQW's own dedicated server (FTEBI).
+//!
+//! A vector is a QuakeC file of `docs/spec/vectors/fte-server/` that defines `test`, and beside
+//! it a text file with what FTE's server printed while `test` ran. Both servers run the same
+//! `progs.dat` on the same map. [`oracle`] runs FTE's server, and [`ours`] ours.
+
+use std::error::Error;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::rc::Rc;
+
+use qc_builtins::fte::funstring::{Glyph, Marks, shown_text};
+use qc_builtins::fte::unicode::Encoding;
+use qc_edict::system::SystemDefs;
+use qc_progs::{OpcodeSet, Progs, ReadOptions};
+use qc_sema::{Db, Dialect, FileId, ModuleInput};
+use qs_bsp::{Bsp, BspLoader};
+use qs_sim::{EngineProfile, LoadOptions, World};
+
+/// The vectors' folder.
+pub const VECTORS: &str = "docs/spec/vectors/fte-server";
+
+/// The name of the map every vector runs on.
+const MAP: &str = "room";
+
+/// The line before what `test` prints, and the one after it.
+const BEGIN: &str = "@begin";
+const END: &str = "@end";
+
+/// How long our server may take to run `test`, in frames.
+const MOST_FRAMES: u32 = 100;
+const FRAME: f64 = 0.1;
+
+/// The entry points of every vector's program, which runs `test` once the map has loaded and then
+/// stops FTE's server.
+const ENTRY_POINTS: &str = "
+void() main = {};
+void() PlayerPreThink = {};
+void() PlayerPostThink = {};
+void() ClientKill = {};
+void() ClientConnect = {};
+void() ClientDisconnect = {};
+void() SetNewParms = {};
+void() SetChangeParms = {};
+void() PutClientInServer = {};
+void() info_player_start = {};
+void(entity e, string m) entry_setmodel = #3;
+void() func_wall = { self.solid = 4; self.movetype = 7; entry_setmodel(self, self.model); };
+void(string s, ...) entry_print = #0:print;
+void(string s) entry_localcmd = #46;
+float entry_ran;
+void() StartFrame = {
+	if (entry_ran)
+		return;
+	entry_ran = 1;
+	entry_print(\"@begin\\n\");
+	test();
+	entry_print(\"@end\\n\");
+	entry_localcmd(\"quit\\n\");
+};
+";
+
+/// One vector's program.
+#[derive(Clone, Debug)]
+pub struct Vector {
+    /// The name of its files.
+    pub name: String,
+    /// The `progs.dat` both servers run.
+    pub progs: Vec<u8>,
+}
+
+impl Vector {
+    /// The vectors of the repository at `root`, in the order of their names, compiled.
+    ///
+    /// # Errors
+    ///
+    /// When a file cannot be read or its program does not compile.
+    pub fn all(root: &Path) -> Result<Vec<Self>, Box<dyn Error>> {
+        let dir = root.join(VECTORS);
+        let builtins = std::fs::read_to_string(dir.join("builtins.qh"))?;
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "qc"))
+            .collect();
+        files.sort();
+        files
+            .iter()
+            .map(|path| {
+                let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                let source = std::fs::read_to_string(path)?;
+                Ok(Self {
+                    progs: compile(&builtins, &source)
+                        .map_err(|error| format!("{}: {error}", path.display()))?,
+                    name: name.into_owned(),
+                })
+            })
+            .collect()
+    }
+
+    /// What FTE's server printed for it, as recorded.
+    #[must_use]
+    pub fn recording(&self, root: &Path) -> PathBuf {
+        root.join(VECTORS).join(format!("{}.txt", self.name))
+    }
+}
+
+/// The `progs.dat` of a vector's `source` after the system definitions and `builtins`.
+fn compile(builtins: &str, source: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+    let system = format!("#pragma target fte\n{}", SystemDefs::QUAKE.defs_source());
+    let files = [
+        ("defs.qc", system),
+        ("builtins.qh", builtins.to_owned()),
+        ("test.qc", source.to_owned()),
+        ("entry.qc", ENTRY_POINTS.to_owned()),
+    ];
+    let names = files.each_ref().map(|(name, _)| *name);
+    let mut db = Db::new();
+    db.set_dialect(Dialect::Fteqcc);
+    let mut input = ModuleInput::default();
+    for (number, (name, text)) in files.into_iter().enumerate() {
+        let id = FileId::new(number);
+        db.set_file(id, PathBuf::from(name), text.into_bytes());
+        input.compiled.push(id);
+    }
+    let name_of = |id: FileId| names.get(id.index()).map_or_default(ToString::to_string);
+    let compiled = qc_codegen::compile_module(&mut db, &input, name_of)
+        .map_err(|error| format!("{error:?}"))?;
+    Ok(qc_progs::write(&compiled.progs).map_err(|error| format!("{error:?}"))?)
+}
+
+/// The vectors' map, compiled.
+///
+/// # Errors
+///
+/// When the map cannot be read or does not compile.
+pub fn map(root: &Path) -> Result<Vec<u8>, Box<dyn Error>> {
+    let text = std::fs::read(root.join(VECTORS).join(format!("{MAP}.map")))?;
+    let compiled = qs_map_bsp::Compiler::default()
+        .compile(&text, None)
+        .map_err(|error| format!("{error:?}"))?;
+    Ok(compiled.bsp)
+}
+
+/// The lines `printed` has between [`BEGIN`] and [`END`], or to its end when `test` did not
+/// return.
+fn between<'a>(printed: impl Iterator<Item = &'a [u8]>) -> Vec<String> {
+    printed
+        .skip_while(|line| *line != BEGIN.as_bytes())
+        .skip(1)
+        .take_while(|line| *line != END.as_bytes())
+        .filter(|line| !line.is_empty())
+        .map(|line| line.escape_ascii().to_string())
+        .collect()
+}
+
+/// The line for a server that ended while `test` ran, before FTE's message.
+const ENDED: &str = "@ended ";
+
+/// FTE's `lines` as ours are: an error that ended the server is one line, [`ENDED`] and the message.
+/// FTE also prints which functions ran, after a warning too, and that it wrote a core dump.
+fn without_reports(mut lines: Vec<String>) -> Vec<String> {
+    const ERROR: &str = "SV_Error: ";
+    let ended = lines.iter().position(|line| line.starts_with(ERROR));
+    let report = ended.map(|at| lines.split_off(at));
+    lines.retain(|line| {
+        let ran = line.starts_with(' ')
+            && line
+                .split_once(" : ")
+                .is_some_and(|(_, name)| !name.contains(' '));
+        !ran && !line.starts_with("COM_WriteFile: ")
+            && line != "<progs.dat>"
+            && !line.starts_with("    ")
+    });
+    if let Some(report) = report {
+        let message: Vec<&str> = report
+            .iter()
+            .map(|line| line.strip_prefix(ERROR).unwrap_or(line))
+            .take_while(|line| *line != "Server ended")
+            .filter(|line| !line.is_empty())
+            .collect();
+        lines.push(format!("{ENDED}{}", message.join("\\n")));
+    }
+    lines
+}
+
+/// What our server prints while `vector`'s `test` runs on the map `bsp`.
+///
+/// # Errors
+///
+/// When the map does not load.
+pub fn ours(vector: &Vector, bsp: &[u8]) -> Result<Vec<String>, Box<dyn Error>> {
+    let bsp = Bsp::read(bsp, BspLoader::default()).map_err(|error| format!("{error:?}"))?;
+    let progs = Progs::read_with(&vector.progs, ReadOptions::UNCHECKED)
+        .map_err(|error| format!("{error:?}"))?;
+    let options = LoadOptions {
+        profile: EngineProfile::Fteqw,
+        opcodes: OpcodeSet::Fteqw,
+        ..LoadOptions::default()
+    };
+    let mut world = World::load(&progs, MAP, &bsp, Rc::new(|_: &str| None), options)
+        .map_err(|error| error.to_string())?;
+    let mut printed: Vec<Vec<u8>> = Vec::new();
+    for _ in 0..MOST_FRAMES {
+        let ended = world.frame(&progs, FRAME);
+        printed.extend(world.take_console_output());
+        if let Err(error) = ended {
+            let error = error.to_string();
+            let message = error
+                .split_once(": ")
+                .map_or(error.as_str(), |(_, said)| said);
+            printed.push(format!("{ENDED}{}", message.trim()).into_bytes());
+            break;
+        }
+        if printed.iter().any(|line| line == END.as_bytes()) {
+            break;
+        }
+    }
+    for line in &mut printed {
+        *line = without_colours(line);
+    }
+    Ok(between(printed.iter().map(Vec::as_slice)))
+}
+
+/// `line` as FTE's server writes it to a terminal, without the marks that colour it.
+fn without_colours(line: &[u8]) -> Vec<u8> {
+    let room = line.len().saturating_add(2);
+    let glyphs = Glyph::PLAIN.parse(line, room, Marks::Read, Encoding::Quake);
+    shown_text(&glyphs, room, Encoding::Quake)
+}
+
+/// FTE's dedicated server and the folder it runs in.
+#[derive(Clone, Debug)]
+pub struct Oracle {
+    server: PathBuf,
+    base: PathBuf,
+}
+
+impl Oracle {
+    /// The server program `server`, given `bsp` in a game folder under `work`.
+    ///
+    /// # Errors
+    ///
+    /// When the folder cannot be written.
+    pub fn new(server: &Path, work: &Path, bsp: &[u8]) -> Result<Self, Box<dyn Error>> {
+        let maps = work.join("id1").join("maps");
+        std::fs::create_dir_all(&maps)?;
+        std::fs::write(maps.join(format!("{MAP}.bsp")), bsp)?;
+        // FTE knows a folder is Quake's by `id1/pak0.pak` or this file, which it runs at the start.
+        std::fs::write(work.join("id1").join("quake.rc"), "")?;
+        Ok(Self {
+            server: std::fs::canonicalize(server)?,
+            base: std::fs::canonicalize(work)?,
+        })
+    }
+
+    /// What FTE's server prints while `vector`'s `test` runs.
+    ///
+    /// The server opens no connection and tells no master server of itself: `sv_public` is
+    /// -1 and `net_enabled` 0.
+    ///
+    /// # Errors
+    ///
+    /// When the server cannot run, or printed nothing of `test`'s.
+    pub fn run(&self, vector: &Vector) -> Result<Vec<String>, Box<dyn Error>> {
+        std::fs::write(self.base.join("id1").join("progs.dat"), &vector.progs)?;
+        let done = Command::new(&self.server)
+            .current_dir(&self.base)
+            .arg("-basedir")
+            .arg(&self.base)
+            .args([
+                "-nohome",
+                "+set",
+                "sv_public",
+                "-1",
+                "+set",
+                "net_enabled",
+                "0",
+            ])
+            .args(["+map", MAP])
+            .stdin(Stdio::null())
+            .output()?;
+        let printed = [done.stdout, done.stderr].concat();
+        let lines = || printed.split(|byte| *byte == b'\n');
+        if !lines().any(|line| line == BEGIN.as_bytes()) {
+            let text = String::from_utf8_lossy(&printed).into_owned();
+            return Err(format!("{}: `test` did not run:\n{text}", vector.name).into());
+        }
+        Ok(without_reports(between(lines())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed read fails the test"
+    )]
+
+    use super::*;
+
+    #[test]
+    fn our_server_prints_what_ftes_printed() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let bsp = map(&root).unwrap();
+        for vector in Vector::all(&root).unwrap() {
+            let recorded = std::fs::read_to_string(vector.recording(&root)).unwrap();
+            let recorded: Vec<&str> = recorded.lines().collect();
+            assert_eq!(ours(&vector, &bsp).unwrap(), recorded, "{}", vector.name);
+        }
+    }
+}

@@ -17,12 +17,17 @@ qc-progs.workspace = true
 qc-trace.workspace = true
 qc-types.workspace = true
 qc-vm.workspace = true
+# The programs and the map both servers run are compiled here.
+qc-codegen.workspace = true
+qc-sema.workspace = true
+qs-bsp.workspace = true
+# Which lines of FTE's server ours did not print.
+qs-diff.workspace = true
 qs-map.workspace = true
+qs-map-bsp.workspace = true
 qs-sim.workspace = true
 
 [dev-dependencies]
-qc-codegen.workspace = true
-qc-sema.workspace = true
 qc-syntax.workspace = true
 
 [lints]

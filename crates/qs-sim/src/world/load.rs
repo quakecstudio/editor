@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use qc_builtins::EngineState;
 use qc_builtins::engine_state::{EngineProfile, EngineStrings, LevelState, SetString};
+use qc_builtins::fte::ProgramKind;
 use qc_builtins::hexen2_strings::HostStrings;
 use qc_builtins::info::InfoTable;
 use qc_builtins::localization::Localization;
@@ -244,7 +245,7 @@ impl World {
 
     /// The server of the map `map`, with what `host` kept from the last level, and nothing run.
     fn with_machine(
-        machine: Machine,
+        mut machine: Machine,
         progs: &Progs<'_>,
         (map, bsp): (&str, &Bsp<'_>),
         files: ModelFiles,
@@ -263,6 +264,15 @@ impl World {
         engine.server_active = false;
         engine.clients_active = vec![false; options.maxplayers.get()];
         engine.profile = options.profile;
+        match options.profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                engine.start_fteqw(ProgramKind::Server(game), game);
+                machine.name_builtins(progs, |name| {
+                    u32::try_from(engine.fte.numbers.map_named(name)?).ok()
+                });
+            }
+        }
         // RRE-1.6: QuakeSpasm loads the file when the host starts, before any map spawns.
         engine.localization = core::mem::take(&mut options.localization);
         // H2-6.1: `Host_LoadStrings ();` after the progs, for each new map.
@@ -637,7 +647,7 @@ impl World {
                     .edict_room(engine.cvars.value(MAX_EDICTS).unwrap_or(0.0)),
                 precaches: match engine.profile {
                     EngineProfile::Id => self.protocol.precache_room(),
-                    EngineProfile::VkQuake => None,
+                    EngineProfile::VkQuake | EngineProfile::Fteqw => None,
                 },
                 light_styles: None,
             },

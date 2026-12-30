@@ -2672,6 +2672,60 @@ FTEBI-1.1	fte-builtins.md	FTEBI-1	active	The server and the menu have builtin nu
 FTEBI-1.2	fte-builtins.md	FTEBI-1	active	The server numbers its builtins in this order: 1. Each row has the number of the program's own game, `nqnum`, `qwnum` or `h2num`, when it is not 0. 2. For a QuakeWorld program `precache_vwep_model` has its extension number, 532. 3. Each row has its extension number, `ebfsnum`, when no builtin has that number yet and one of these holds: - the row is current, and no other current row with a function has the number; - the row is obsolete, and no current row with a function has the number.
 FTEBI-1.3	fte-builtins.md	FTEBI-1	active	The client and the menu give each row its one number. Where two rows have the same number the later row has it.
 FTEBI-1.4	fte-builtins.md	FTEBI-1	active	A function the program declares as builtin 0 is found by its name when the program loads. The first row with that name and a function is given the highest number that has no builtin. A name the table does not have stays builtin 0.
+FTEBI-1.5	fte-builtins.md	FTEBI-1	active	A call of a builtin the program's kind does not have ends the program with "Builtin N:name not implemented.", the number and the name the program gave it, and "Mod is not compatible.". When FTE lists builtins with that extension number, their names are printed first, after "Mod forgot to ensure support for builtin N:name".
+FTEBI-2.1	fte-builtins.md	FTEBI-2	active	The settings that builtins read exist from the start, each with FTE's first value. `com_parseutf8` is 0 for Quake and -1 for Hexen II, since FTE runs a few settings of its own for the game it finds.
+FTEBI-2.2	fte-builtins.md	FTEBI-2	active	A server has room for 16384 models and 4096 sounds, number 0 of each included.
+FTEBI-2.3	fte-builtins.md	FTEBI-2	active	A message for the clients that are near has 1024 bytes, and every other message 65536. An angle takes 2 bytes and a coordinate 4.
+FTEBI-2.4	fte-builtins.md	FTEBI-2	active	An error that a builtin raises itself ends the server with the message. When the setting `developer` is not 0 the message is a warning instead, the call gives 0, and the program goes on.
+FTEBI-2.5	fte-builtins.md	FTEBI-2	active	`dprint` prints only when the setting `developer` is not 0.
+FTEBI-2.6	fte-builtins.md	FTEBI-2	active	One print writes at most 4094 bytes. The rest of the text is lost, its line end included.
+FTEBI-3.1	fte-builtins.md	FTEBI-3	active	A builtin that takes any number of strings joins them, 65543 bytes at most.
+FTEBI-3.2	fte-builtins.md	FTEBI-3	active	Unless the setting `utf8_enable` is on, a character is a byte.
+FTEBI-3.3	fte-builtins.md	FTEBI-3	active	`strconv` changes letters, then their colour, then the colour of digits and signs, each by its own number. `strtolower` and `strtoupper` change the letters a to z, and those of Quake's own character set at 0xe000 when the text is Quake's.
+FTEBI-3.4	fte-builtins.md	FTEBI-3	active	`strlennocol` counts the characters that show, and `strdecolorize` gives them. What marks a colour, a link or a style, such as `^1`, `^x123`, `^&12`, `^m` and `^[`, does not show. `^^` shows one `^`.
+FTEBI-3.5	fte-builtins.md	FTEBI-3	active	`strncmp` with offsets starts in its first string at the first offset. It does not read the second offset of its second string, but `strncasecmp` does.
+FTEBI-3.6	fte-builtins.md	FTEBI-3	active	`strpad` puts spaces after the text until it is as wide as the number, or before it for a number below 0. A text already wider than a number below 0 is given 4095 spaces instead, which leave no room for the text.
+FTEBI-3.7	fte-builtins.md	FTEBI-3	active	`chr2str` gives one byte for a number up to 255. A larger one is written in the text's encoding. Quake's has no place for most of them, so they are written as `^U` and four hexadecimal digits.
+FTEBI-3.8	fte-builtins.md	FTEBI-3	active	`strreplace` and `strireplace` look from left to right and do not look again at what they put in. The result has at most 4095 bytes. Looking for an empty text changes nothing.
+FTEBI-3.9	fte-builtins.md	FTEBI-3	active	`infoget` and `infoadd` read and change a text of `\key\value` pairs. A new value goes to the end, an empty value takes the pair away, and a key or value with a `\` or a `"` changes nothing and prints a message.
+FTEBI-4.1	fte-builtins.md	FTEBI-4	active	`ftos` writes a whole number as one. It writes any other with as many decimal places as its size needs and without the zeros at the end, unless the setting `pr_brokenfloatconvert` asks for id's way.
+FTEBI-4.2	fte-builtins.md	FTEBI-4	active	`vtos` writes three numbers with six decimal places each, between single quotes.
+FTEBI-4.3	fte-builtins.md	FTEBI-4	active	`stof` reads a number as id's `Q_atof` does: hexadecimal after `0x`, and a character after `'`.
+FTEBI-4.4	fte-builtins.md	FTEBI-4	active	`stov` reads up to three numbers, with or without the first quote, and stops at the second quote or at something that is no number. The rest are 0.
+FTEBI-4.5	fte-builtins.md	FTEBI-4	active	`stoh` reads hexadecimal digits, with or without `0x`, up to the first character that is none.
+FTEBI-4.6	fte-builtins.md	FTEBI-4	active	`itof` and `utof` with a shift and a count give that many bits of the number from that bit on.
+FTEBI-4.7	fte-builtins.md	FTEBI-4	active	`random` never gives 0 or 1. With one number it goes up to that number, and with two it goes from the first to the second.
+FTEBI-4.8	fte-builtins.md	FTEBI-4	active	`min` and `max` take two numbers or more, and raise an error for fewer.
+FTEBI-5.1	fte-builtins.md	FTEBI-5	active	`anglemod` adds or takes 360 until the angle is at least 0 and below 360. It does not round the angle.
+FTEBI-5.2	fte-builtins.md	FTEBI-5	active	`anglesub` gives the first angle less the second, from -180 to 180.
+FTEBI-5.3	fte-builtins.md	FTEBI-5	active	`vectoangles` gives whole precision, where id's gives whole degrees. With a second vector it also gives the roll that points the top along that vector.
+FTEBI-5.4	fte-builtins.md	FTEBI-5	active	`vectorvectors` gives the direction itself as `v_forward`, a level `v_right` and the `v_up` at right angles to both. For a direction straight up or down `v_right` is `'0 -1 0'`.
+FTEBI-5.5	fte-builtins.md	FTEBI-5	active	`rotatevectorsbyangle` and `rotatevectorsbyvectors` turn `v_forward`, `v_right` and `v_up` as they are.
+FTEBI-5.6	fte-builtins.md	FTEBI-5	active	`changeyaw` turns `self` towards `ideal_yaw` by at most `yaw_speed`. An entity with a `gravitydir` turns around that direction, and `vectoyaw` with an entity measures around it too. `changepitch` does the same for the pitch with `idealpitch` and `pitch_speed`.
+FTEBI-6.1	fte-builtins.md	FTEBI-6	active	`buf_create` gives the lowest free handle from 1 on. It gives -1 for a type other than "string".
+FTEBI-6.2	fte-builtins.md	FTEBI-6	active	`bufstr_add` puts a text in the first empty place, or after the last when its third number is not 0. `bufstr_set` puts one at any place up to 1048576.
+FTEBI-6.3	fte-builtins.md	FTEBI-6	active	`buf_implode` joins the texts. It puts nothing between them until one that is not empty has come.
+FTEBI-6.4	fte-builtins.md	FTEBI-6	active	`buf_sort` takes the empty places out, then sorts by the first bytes of each text, or by all of it for a length of 0 or less.
+FTEBI-6.5	fte-builtins.md	FTEBI-6	active	`bufstr_find` compares in the way its number asks for: 1 the whole text, 2 its start, 3 its end, 4 any part, and any other number a pattern. In a pattern `?` is any character, `*` is any number of them up to a slash, and letters match in either case.
+FTEBI-6.6	fte-builtins.md	FTEBI-6	active	`buf_cvarlist` fills a buffer with the sorted names of the settings that match one pattern and not the other. A pattern without `*` or `?` matches the start of a name.
+FTEBI-7.1	fte-builtins.md	FTEBI-7	active	`hash_createtab` gives the lowest free handle from 1 on. A name that is not in a table gives the third parameter of `hash_get`, or 0.
+FTEBI-7.2	fte-builtins.md	FTEBI-7	active	A new value takes the place of the name's newest one. Names match in case, and a table has no empty name.
+FTEBI-7.3	fte-builtins.md	FTEBI-7	active	With `HASH_ADD`, and without `HASH_REPLACE`, the new value is one more for the name. `hash_get` gives the newest of the type asked for, or the one a number of places after it.
+FTEBI-7.4	fte-builtins.md	FTEBI-7	active	`hash_delete` takes the newest value of a name out and gives it.
+FTEBI-7.5	fte-builtins.md	FTEBI-7	active	`hash_getkey` counts along the table's lists. `Hash_Key` says which list a name is in, and the newest name of a list is first.
+FTEBI-7.6	fte-builtins.md	FTEBI-7	active	Table 0 exists without being made and outlives the map. Its values are texts unless a value says otherwise.
+FTEBI-8.1	fte-builtins.md	FTEBI-8	active	Reading or setting a name that no setting has makes one, unless the setting `pr_autocreatecvars` is 0. Its text is empty, but `sv_maxairspeed` starts at 30 and `sv_jumpvelocity` at 270. `cvar_type` makes none. A name that is empty or has a space, a line end or one of `"`, `^`, `$` and `;` cannot be a setting's.
+FTEBI-8.2	fte-builtins.md	FTEBI-8	active	The letters of a name match in either case. `cvar_setf` writes a number with six decimal places and leaves out the zeros at the end.
+FTEBI-8.3	fte-builtins.md	FTEBI-8	active	`registercvar` reads its value only when the program gives flags too. It gives 1 when it made the setting, and 0 when there was one or the name cannot be a setting's.
+FTEBI-8.4	fte-builtins.md	FTEBI-8	active	`cvar_type` gives 1 for a setting that exists, and adds 2 for a saved one, 4 for a private one and 8 for one of the engine's. A private setting reads as nothing.
+FTEBI-8.5	fte-builtins.md	FTEBI-8	active	Three names are no settings. Reading `pr_checkextension`, `pr_builtin_find` or `pr_map_builtin` gives that builtin its extension number and returns the number.
+FTEBI-9.1	fte-builtins.md	FTEBI-9	active	`memalloc` gives bytes that are 0, one at least and 16777216 at most. `memrealloc` keeps the bytes the block had. Either raises an error when it gets no memory.
+FTEBI-9.2	fte-builtins.md	FTEBI-9	active	A pointer to a temporary string reads only the bytes the string has, less its last. Writing past them makes the string longer, up to 1048576 bytes.
+FTEBI-9.3	fte-builtins.md	FTEBI-9	active	For any other pointer the offset of `memcpy`, `memcmp` and `memfill8` moves the bytes that are checked, but not the bytes that are used.
+FTEBI-9.4	fte-builtins.md	FTEBI-9	active	`memcpy` may copy between bytes that overlap. `memcmp` gives the difference of the first two bytes that differ, as unsigned numbers.
+FTEBI-9.5	fte-builtins.md	FTEBI-9	active	`memptradd` raises an error for an offset that is not whole, not a multiple of 4, or below 0.
+FTEBI-9.6	fte-builtins.md	FTEBI-9	active	`memgetval` and `memsetval` count their offset in words. An address outside memory ends the program. Our heap has higher addresses than FTE's, so we add the offset as a whole number where FTE adds two floats.
+FTEBI-9.7	fte-builtins.md	FTEBI-9	active	`memstrsize` counts bytes, whatever the text's encoding.
 FTEVM-1.1	fte-vm.md	FTEVM-1	active	A program runs on FTE's virtual machine when the host asks for FTE's opcodes. The host asks for them when the project's engine is FTEQW. Every other engine runs its game's own opcodes, and an opcode of FTE's then stops the program with `Bad opcode` (VM-19.5).
 FTEVM-2.1	fte-vm.md	FTEVM-2	active	The string table starts at address 0, so a string value of the program is the address of its text. The table is rounded up to a multiple of 4 bytes, with at least one byte of 0 after its last byte. A program may write to it.
 FTEVM-2.2	fte-vm.md	FTEVM-2	active	Global slot 0 follows the string table. After the last global come 12 bytes of 0.

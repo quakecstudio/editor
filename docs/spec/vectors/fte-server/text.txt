@@ -1,0 +1,131 @@
+compare
+0
+0
+0
+0
+1
+0
+0
+0
+1
+1
+1
+0
+1
+1
+info
+[\\name\\player]
+[\\name\\player\\team\\red]
+[\\team\\red\\name\\other]
+[other]
+[red]
+[]
+[]
+[\\name\\other]
+[\\team\\red\\name\\other\\*star\\1]
+Can\'t use a key with a \\
+[\\team\\red\\name\\other]
+Can\'t use a key with a \\
+[\\team\\red\\name\\other]
+Can\'t use a key with a \"
+[\\team\\red\\name\\other]
+[2]
+[2]
+pad
+[abc   ]
+[   abc]
+[abc]
+[                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             [abc]
+[abc     ]
+[abc]
+[abc d]
+[]
+[]
+characters
+[ABC]
+65 200 255 94 85 48 49 48 48 94 85 48 49 52 49 
+65 
+97
+99
+0
+0
+99
+0
+[hello world 123]
+[HELLO WORLD 123]
+97 90 57 
+225 218 57 
+97 90 98 89 57 
+97 90 98 89 57 
+97 90 57 32 33 
+97 90 185 32 33 
+97 90 27 32 33 
+225 250 155 160 161 
+193 90 57 32 33 
+97 218 57 32 33 
+[hello world 123]
+[HELLO WORLD 123]
+225 65 
+193 97 
+find
+4
+7
+-1
+3
+-1
+-1
+-1
+parts
+[hello]
+[world]
+[wor]
+[llo worl]
+[hel]
+[]
+[]
+[]
+[]
+[abcdefgh]
+[a]
+0
+5
+[heLLo worLd]
+[heo word]
+[hello]
+[bba]
+[baanaanaa]
+[hello]
+[hexxo]
+[h]
+colours
+5
+8
+3
+1
+2
+1
+4
+10
+112 108 97 105 110 
+114 101 100 119 104 105 116 101 
+97 98 99 
+94 49 
+97 94 
+98 
+116 101 120 116 
+98 111 108 100 32 98 108 105 110 107 
+kept
+[12]
+[kept text]
+encoded
+11
+8
+233
+8364
+8364
+233 108 
+233 8364 65 
+2
+11
+195
+233 94 85 50 48 97 99 65 

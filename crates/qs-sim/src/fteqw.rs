@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the server does when a program that runs under FTEQW calls a builtin (FTEBI).
+//!
+//! `qc-builtins` answers the builtins that need no map. The ones that do are answered here, and
+//! the ones that are id's go to id's.
+
+use qc_builtins::engine_state::EngineState;
+use qc_builtins::fte::{self, FteHost, Function};
+use qc_vm::{Context, RunError};
+
+use crate::server::Server;
+
+impl FteHost for Server {
+    fn engine_mut(&mut self) -> &mut EngineState {
+        self.builtins.engine_mut()
+    }
+}
+
+impl Server {
+    /// A call of builtin `number` of FTEQW's table.
+    pub(crate) fn fte_call(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Result<(), RunError> {
+        let function = usize::try_from(number)
+            .ok()
+            .and_then(|number| self.builtins.engine().fte.numbers.function(number));
+        let done = match function {
+            Some(function) => self.answer(number, function, context),
+            None => fte::fixme(number, self, context),
+        };
+        let printed = core::mem::take(&mut self.builtins.engine_mut().fte.console);
+        self.con_printf(&printed);
+        done
+    }
+
+    fn answer(
+        &mut self,
+        number: u32,
+        function: Function,
+        context: &mut Context<'_, '_>,
+    ) -> Result<(), RunError> {
+        if let Some(done) = function.call(self, context) {
+            return done;
+        }
+        match function.id_number() {
+            Some(id) => self.id_call(id, context),
+            None => fte::fixme(number, self, context),
+        }
+    }
+}

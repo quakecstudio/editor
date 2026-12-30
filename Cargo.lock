@@ -3958,7 +3958,10 @@ dependencies = [
  "qc-trace",
  "qc-types",
  "qc-vm",
+ "qs-bsp",
+ "qs-diff",
  "qs-map",
+ "qs-map-bsp",
  "qs-sim",
 ]
 

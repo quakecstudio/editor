@@ -7,18 +7,75 @@
 
 //! Which of FTEQW's functions answers each builtin number of a program (FTEBI-1).
 
+pub mod buffers;
+mod error;
+pub mod funstring;
+pub mod hash;
+pub mod info;
+mod settings;
+mod state;
 mod table;
 #[cfg(test)]
 mod tests;
+pub(crate) mod text;
+pub mod unicode;
+pub mod vectors;
 
 use qc_progs::Game;
 
+pub use crate::dispatch::fte::{Call, FteHost, fixme};
+pub use error::{Fault, FteError};
+pub use state::FteState;
 pub use table::Function;
 
 /// The numbers `pr_builtin` of the server and `menu_builtins` have, 0 included (FTEBI-1.1).
 const SERVER_NUMBERS: usize = 1024;
 /// The numbers `csqc_builtin` has.
 const CLIENT_NUMBERS: usize = 800;
+
+/// The functions that do what id's do, with the number id's server has each at.
+const ID_NUMBERS: &[(Function, u32)] = &[
+    (Function::Makevectors, 1),
+    (Function::Setorigin, 2),
+    (Function::Setmodel, 3),
+    (Function::Setsize, 4),
+    (Function::Sound, 8),
+    (Function::Objerror, 11),
+    (Function::Spawn, 14),
+    (Function::Remove, 15),
+    (Function::Svtraceline, 16),
+    (Function::Checkclient, 17),
+    (Function::PrecacheSound, 19),
+    (Function::PrecacheModel, 20),
+    (Function::Stuffcmd, 21),
+    (Function::Findradius, 22),
+    (Function::Bprint, 23),
+    (Function::Sprint, 24),
+    (Function::Walkmove, 32),
+    (Function::Droptofloor, 34),
+    (Function::Lightstyle, 35),
+    (Function::Checkbottom, 40),
+    (Function::Pointcontents, 41),
+    (Function::Aim, 44),
+    (Function::Localcmd, 46),
+    (Function::Nextent, 47),
+    (Function::Particle, 48),
+    (Function::WriteByte, 52),
+    (Function::WriteChar, 53),
+    (Function::WriteShort, 54),
+    (Function::WriteLong, 55),
+    (Function::WriteCoord, 56),
+    (Function::WriteAngle, 57),
+    (Function::WriteString, 58),
+    (Function::WriteEntity, 59),
+    (Function::SvMovetogoal, 67),
+    (Function::PrecacheFile, 68),
+    (Function::Makestatic, 69),
+    (Function::Changelevel, 70),
+    (Function::Centerprint, 73),
+    (Function::Ambientsound, 74),
+    (Function::Setspawnparms, 78),
+];
 
 /// One row of a `BuiltinList`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +174,26 @@ pub struct Numbers {
     functions: Vec<Option<Function>>,
 }
 
+impl Function {
+    /// The number id's server has the function at, for one that does what id's does.
+    #[must_use]
+    pub fn id_number(self) -> Option<u32> {
+        let mut rows = ID_NUMBERS.iter();
+        rows.find(|(function, _)| *function == self)
+            .map(|(_, number)| *number)
+    }
+}
+
+impl Default for Numbers {
+    /// A program that is not FTEQW's: no number has a function.
+    fn default() -> Self {
+        Self {
+            kind: ProgramKind::Server(Game::Quake),
+            functions: Vec::new(),
+        }
+    }
+}
+
 impl Numbers {
     /// `PR_ResetBuiltins`: the numbers a program of `kind` starts with (FTEBI-1.2, FTEBI-1.3).
     #[must_use]
@@ -143,7 +220,9 @@ impl Numbers {
             self.set(row.game_number(game), row.function);
         }
         match game {
-            Game::QuakeWorld => self.enable("precache_vwep_model"),
+            Game::QuakeWorld => {
+                self.enable("precache_vwep_model");
+            }
             Game::Quake | Game::Hexen2 => {}
         }
         // `builtincount`: the current rows that ask for each number.
@@ -167,17 +246,18 @@ impl Numbers {
         }
     }
 
-    /// `PR_EnableEBFSBuiltin`: gives the builtin `name` its extension number, unless another has it.
-    fn enable(&mut self, name: &str) {
+    /// `PR_EnableEBFSBuiltin`: gives the builtin `name` its extension number, whatever has it.
+    /// Returns the number, 0 for a name the table does not have.
+    pub(crate) fn enable(&mut self, name: &str) -> usize {
         let row = self.kind.rows().iter();
         let found = row
             .filter(|row| row.function.is_some())
             .find(|row| row.name == name);
-        if let Some(row) = found
-            && self.function(row.extension).is_none()
-        {
-            self.set(row.extension, row.function);
-        }
+        let Some(row) = found else {
+            return 0;
+        };
+        self.set(row.extension, row.function);
+        row.extension
     }
 
     /// Number 0 is no builtin's: a row has it for a number it lacks.
@@ -193,6 +273,13 @@ impl Numbers {
     #[must_use]
     pub fn function(&self, number: usize) -> Option<Function> {
         self.functions.get(number).copied().flatten()
+    }
+
+    /// The names of the rows whose extension number is `number`, functions or not (FTEBI-1.5).
+    pub(crate) fn listed(&self, number: usize) -> impl Iterator<Item = &'static str> {
+        let rows = self.kind.rows().iter();
+        rows.filter(move |row| number != 0 && row.extension == number)
+            .map(|row| row.name)
     }
 
     /// `PR_SSQC_MapNamedBuiltin`: gives the builtin `name` the highest number that is free and

@@ -12,6 +12,7 @@ mod console;
 pub mod debug;
 #[cfg(test)]
 mod fixtures;
+mod fteqw;
 pub mod input;
 pub mod keys;
 mod messages;

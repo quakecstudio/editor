@@ -70,12 +70,14 @@ impl BaseBuiltins {
     }
 
     /// `strconv(ccase, redalpha, rednum, s, ...)`, vkQuake's `PF_strconv` (BUILTIN-18.17): a new
-    /// string of the strings from the fourth argument on, joined, converted byte by byte.
+    /// string of the first 1023 bytes of the strings from the fourth argument on, joined,
+    /// converted byte by byte.
     pub(super) fn b_strconv(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let ccase = read_parm_int(context, PARM0)?;
         let redalpha = read_parm_int(context, PARM1)?;
         let rednum = read_parm_int(context, PARM2)?;
-        let text = self.engine.joined_string(context, PARM3)?;
+        let mut text = self.engine.joined_string(context, PARM3)?;
+        text.truncate(STRINGTEMP_TEXT);
         let value = self
             .engine
             .strings

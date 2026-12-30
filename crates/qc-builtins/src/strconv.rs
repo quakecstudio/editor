@@ -8,8 +8,6 @@
 //! vkQuake's `strconv`: a string's case and Quake's coloured-character offsets changed byte by
 //! byte (BUILTIN-18.17).
 
-use crate::STRINGTEMP_TEXT;
-
 /// The red half of Quake's characters starts at 128 (BUILTIN-18.17).
 const RED: u8 = 128;
 /// The four digit rows: white, red, and the two special rows 30 below and 98 above the white
@@ -77,9 +75,8 @@ fn alpha(byte: u8, case_base: u8, half: u8, convc: i32, convt: i32, at: usize) -
     letter.wrapping_add(case_base).wrapping_add(half)
 }
 
-/// `strconv(ccase, redalpha, rednum, s)`'s text of `text`, its first 1023 bytes (BUILTIN-18.17).
+/// `strconv(ccase, redalpha, rednum, s)`'s text of `text` (BUILTIN-18.17).
 pub(crate) fn strconv(ccase: i32, redalpha: i32, rednum: i32, text: &[u8]) -> Vec<u8> {
-    let text = text.get(..text.len().min(STRINGTEMP_TEXT)).unwrap_or(text);
     let mut out = Vec::with_capacity(text.len());
     for (at, &byte) in text.iter().enumerate() {
         let red = byte.wrapping_sub(RED);

@@ -32,7 +32,7 @@ const LICENSE_MARKERS: [&str; 2] = ["GNU GENERAL PUBLIC LICENSE", "Version 3, 29
 const SPECS_MANIFEST: &str = "specs/manifest.tsv";
 
 // `rb` is the Homebrew cask (packaging/homebrew/).
-const SOURCE_EXTENSIONS: [&str; 8] = ["rs", "py", "sh", "c", "h", "qc", "wgsl", "rb"];
+const SOURCE_EXTENSIONS: [&str; 9] = ["rs", "py", "sh", "c", "h", "qc", "qh", "wgsl", "rb"];
 // `postinstall` is the macOS installer package's script (packaging/macos/scripts/).
 const SOURCE_NAMES: [&str; 2] = ["Makefile", "postinstall"];
 // `src` is a QuakeC project's file list, `progs.src`, which carries no license line; `route`

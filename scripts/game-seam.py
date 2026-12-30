@@ -93,6 +93,7 @@ GAME_TYPES = {
 
 # Enums whose variants name a game but which choose no game's behaviour, and why.
 NOT_GAME_TYPES = {
+    ("qc-builtins", "Encoding"): "what the bytes of a text are; one is Quake's character set",
     ("quakec-ide", "TemplateArg"): "a starter project's name",
     ("qs-templates", "Template"): "a starter project's name",
     ("qc-vm", "Instruction"): "an opcode the program holds; Hexen II's are only in its programs",

@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PR_BIError, PF_VarString, PF_Warningf
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_Fixme
+
+//! FTEQW's builtins that need no map (FTEBI).
+//!
+//! [`Function::call`] answers a call. Each group of functions is a module that reads its parameters
+//! and gives its result through [`Call`].
+
+mod memory;
+mod numbers;
+mod settings;
+mod stores;
+mod text;
+
+use qc_edict::EdictNumber;
+use qc_types::{PROGS_OFS_RETURN, PROGS_VECTOR_SLOTS, Slot};
+use qc_vm::convert::float_to_int;
+use qc_vm::{Builtins, Context, RunError, StringValue};
+
+use super::parms::{
+    read_parm_float, read_parm_raw, read_parm_vector, write_return_float, write_return_int,
+    write_return_vector,
+};
+use super::{BaseBuiltins, called_name, to_run_error};
+use crate::engine_state::EngineState;
+use crate::error::{BuiltinError, RuntimeError};
+use crate::fte::{Fault, FteError, Function};
+
+/// The most text `PF_VarString` joins.
+const VAR_STRING: usize = 65536 + 8 - 1;
+
+/// The most text one `Con_Printf` prints: `MAXPRINTMSG`, less the 2 that `vsnprintf` keeps.
+const PRINTED: usize = 4096 - 2;
+
+/// What a builtin leaves behind: its result is in `OFS_RETURN`.
+type Outcome = Result<(), BuiltinError>;
+
+/// The engine a program of FTEQW's calls: its builtins, and the state they share.
+pub trait FteHost: Builtins {
+    /// The state the builtins read and write.
+    fn engine_mut(&mut self) -> &mut EngineState;
+}
+
+/// A call of a builtin: its parameters, its result and the engine.
+pub struct Call<'c, 'm, 'p> {
+    /// The engine, which a builtin that runs a function of the program's gives to it.
+    pub host: &'c mut dyn FteHost,
+    /// The machine that waits.
+    pub context: &'c mut Context<'m, 'p>,
+}
+
+impl Function {
+    /// Answers a call of this function; `None` when it needs the map or a part of the engine that this
+    /// crate has not.
+    ///
+    /// # Errors
+    ///
+    /// The builtin's own.
+    pub fn call(
+        self,
+        host: &mut dyn FteHost,
+        context: &mut Context<'_, '_>,
+    ) -> Option<Result<(), RunError>> {
+        let mut call = Call { host, context };
+        let done = call
+            .text(self)
+            .or_else(|| call.numbers(self))
+            .or_else(|| call.stores(self))
+            .or_else(|| call.settings(self))
+            .or_else(|| call.memory(self))?;
+        Some(done.map_err(|error| to_run_error(context, error)))
+    }
+}
+
+/// `PF_Fixme` for the call of builtin `number` (FTEBI-1.5).
+///
+/// # Errors
+///
+/// Always.
+pub fn fixme(
+    number: u32,
+    host: &mut dyn FteHost,
+    context: &mut Context<'_, '_>,
+) -> Result<(), RunError> {
+    let done = Call { host, context }.fixme(number);
+    done.map_err(|error| to_run_error(context, error))
+}
+
+impl FteHost for BaseBuiltins {
+    fn engine_mut(&mut self) -> &mut EngineState {
+        Self::engine_mut(self)
+    }
+}
+
+impl BaseBuiltins {
+    /// A call of builtin `number` of FTEQW's.
+    pub(super) fn fte_call(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Result<(), RunError> {
+        let function = usize::try_from(number)
+            .ok()
+            .and_then(|number| self.engine.fte.numbers.function(number));
+        if let Some(function) = function {
+            if let Some(done) = function.call(self, context) {
+                return done;
+            }
+            if let Some(number) = function.id_number() {
+                return self
+                    .shared_builtin(number, context)
+                    .map_err(|error| to_run_error(context, error));
+            }
+        }
+        fixme(number, self, context)
+    }
+}
+
+impl Call<'_, '_, '_> {
+    /// The state the builtins share.
+    pub fn engine(&mut self) -> &mut EngineState {
+        self.host.engine_mut()
+    }
+
+    /// `prinst->callargc`: how many parameters the program gave.
+    #[must_use]
+    pub fn argc(&self) -> u16 {
+        u16::try_from(self.context.machine_view().argc()).unwrap_or(u16::MAX)
+    }
+
+    /// `G_FLOAT` of parameter `n`.
+    ///
+    /// # Errors
+    ///
+    /// When the program's globals end before it.
+    pub fn float(&mut self, n: u16) -> Result<f32, BuiltinError> {
+        read_parm_float(self.context, n)
+    }
+
+    /// A float parameter that C stores in an `int`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::float`].
+    pub fn whole(&mut self, n: u16) -> Result<i32, BuiltinError> {
+        Ok(float_to_int(self.float(n)?))
+    }
+
+    /// As [`Self::whole`], or `without` when the program gave fewer parameters.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::float`].
+    pub fn whole_or(&mut self, n: u16, without: i32) -> Result<i32, BuiltinError> {
+        if self.argc() > n {
+            self.whole(n)
+        } else {
+            Ok(without)
+        }
+    }
+
+    /// `G_INT` of parameter `n`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::float`].
+    pub fn int(&mut self, n: u16) -> Result<i32, BuiltinError> {
+        read_parm_raw(self.context, n)
+    }
+
+    /// `G_VECTOR` of parameter `n`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::float`].
+    pub fn vector(&mut self, n: u16) -> Result<[f32; 3], BuiltinError> {
+        read_parm_vector(self.context, n)
+    }
+
+    /// `G_EDICTNUM` of parameter `n`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::float`], and for a value that names no entity.
+    pub fn edict(&mut self, n: u16) -> Result<EdictNumber, BuiltinError> {
+        super::parms::read_parm_edictnum(self.context, n)
+    }
+
+    /// `PR_StringToNative`: the text of the string `value`, empty and with a warning for a value
+    /// that names none (FTEVM-5.2).
+    pub fn text_of(&mut self, value: i32) -> Vec<u8> {
+        let warning = match StringValue::of(value) {
+            StringValue::Address => {
+                if let Some(text) = self
+                    .context
+                    .machine_view()
+                    .string(self.context.progs(), value)
+                {
+                    return text.into_owned();
+                }
+                "invalid string offset"
+            }
+            kind @ (StringValue::Temporary | StringValue::Static) => {
+                if let Some(text) = self.host.engine_string(value) {
+                    return text.to_vec();
+                }
+                match kind {
+                    StringValue::Temporary => "invalid temp string",
+                    StringValue::Static | StringValue::Address => "invalid static string",
+                }
+            }
+        };
+        self.warn(&format!("{warning} {value:x}\n"));
+        Vec::new()
+    }
+
+    /// `PR_GetStringOfs`: the text of parameter `n`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::float`].
+    pub fn string(&mut self, n: u16) -> Result<Vec<u8>, BuiltinError> {
+        let value = self.int(n)?;
+        Ok(self.text_of(value))
+    }
+
+    /// `PF_VarString`: the text of the parameters from `first` on, joined (FTEBI-3.1).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::float`].
+    pub fn var_string(&mut self, first: u16) -> Result<Vec<u8>, BuiltinError> {
+        let argc = self.argc();
+        if argc.checked_sub(first) == Some(1) {
+            return self.string(first);
+        }
+        let mut text = Vec::new();
+        for n in first..argc {
+            text.extend(self.string(n)?);
+        }
+        text.truncate(VAR_STRING);
+        Ok(text)
+    }
+
+    /// `G_FLOAT(OFS_RETURN) = value`.
+    ///
+    /// # Errors
+    ///
+    /// When the program has no global to return in.
+    pub fn return_float(&mut self, value: f32) -> Outcome {
+        write_return_float(self.context, value)
+    }
+
+    /// `G_INT(OFS_RETURN) = value`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::return_float`].
+    pub fn return_int(&mut self, value: i32) -> Outcome {
+        write_return_int(self.context, value)
+    }
+
+    /// A vector in the three slots from `OFS_RETURN`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::return_float`].
+    pub fn return_vector(&mut self, value: [f32; 3]) -> Outcome {
+        write_return_vector(self.context, value)
+    }
+
+    /// The three slots from `OFS_RETURN`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::return_float`].
+    pub fn return_slots(&mut self, slots: [Slot; PROGS_VECTOR_SLOTS]) -> Outcome {
+        self.context
+            .machine()
+            .set_global3(i32::from(PROGS_OFS_RETURN), slots)
+            .map_err(|_| BuiltinError::from(RuntimeError::ReturnOutOfRange))
+    }
+
+    /// `RETURN_TSTRING`: a new temporary string.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::return_float`].
+    pub fn return_string(&mut self, text: Vec<u8>) -> Outcome {
+        let value = self.engine().strings.set_temp(text);
+        self.return_int(value)
+    }
+
+    /// The value of a setting, 0 when there is none.
+    pub fn setting(&mut self, name: &str) -> f32 {
+        self.engine().cvars.value(name).unwrap_or(0.0)
+    }
+
+    /// `Con_Printf`, which prints no more than a line of its buffer (FTEBI-2.6).
+    pub fn print(&mut self, text: &[u8]) {
+        let text = text.get(..PRINTED).unwrap_or(text);
+        self.engine().fte.console.extend_from_slice(text);
+    }
+
+    /// `PR_RunWarning`: prints a message.
+    pub fn warn(&mut self, message: &str) {
+        self.print(message.as_bytes());
+    }
+
+    /// `Con_DPrintf`: printed for a developer (FTEBI-2.5).
+    pub fn developer_print(&mut self, text: &[u8]) {
+        if float_to_int(self.setting("developer")) != 0 {
+            self.print(text);
+        }
+    }
+
+    /// `PR_BIError`: ends the server, or for a developer is a warning and the call returns 0
+    /// (FTEBI-2.4).
+    ///
+    /// # Errors
+    ///
+    /// `error`, but for a developer.
+    pub fn fault(&mut self, error: FteError) -> Outcome {
+        if self.setting("developer") == 0.0 {
+            return Err(BuiltinError::Fte(Fault::Abort(error)));
+        }
+        self.print(format!("^&C0{error}\n").as_bytes());
+        self.return_slots([Slot::ZERO; PROGS_VECTOR_SLOTS])
+    }
+
+    /// `PF_Fixme`: the call of builtin `number`, which the program's kind does not have
+    /// (FTEBI-1.5).
+    ///
+    /// # Errors
+    ///
+    /// Always, with FTE's message.
+    pub fn fixme(&mut self, number: u32) -> Outcome {
+        let function = called_name(self.context);
+        let numbers = &self.engine().fte.numbers;
+        let listed = usize::try_from(number).map(|n| numbers.listed(n).collect::<Vec<_>>());
+        let mut text = String::new();
+        if let Ok([_, ..]) = listed.as_deref() {
+            text = format!(
+                "\nMod forgot to ensure support for builtin {number}:{function}\n\
+                 Please consult the extensionlist_ssqc command.\nPossible builtins:\n"
+            );
+        }
+        for name in listed.unwrap_or_default() {
+            text.push_str(name);
+            text.push('\n');
+        }
+        text.push('\n');
+        self.print(text.as_bytes());
+        let game = self.context.machine_view().edicts().layout().game();
+        Err(BuiltinError::Fte(Fault::Run(FteError::NotImplemented {
+            number,
+            function,
+            game,
+        })))
+    }
+}
