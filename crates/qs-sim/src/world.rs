@@ -312,6 +312,7 @@ impl World {
     ///
     /// [`WorldError::Frame`] when a function the frame runs fails, or the engine stops.
     pub fn frame(&mut self, progs: &Progs<'_>, frametime: f64) -> Result<(), WorldError> {
+        self.server.builtins.engine_mut().fte.realtime += frametime;
         match self.game() {
             Game::QuakeWorld => {
                 return self.frame_quakeworld(progs, frametime);

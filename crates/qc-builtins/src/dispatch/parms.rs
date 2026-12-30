@@ -290,6 +290,19 @@ pub(super) fn write_return_vector(
         .map_err(|_| BuiltinError::from(RuntimeError::ReturnOutOfRange))
 }
 
+/// Writes the first slot of parameter `n`.
+pub(super) fn write_parm(
+    context: &mut Context<'_, '_>,
+    n: u16,
+    value: Slot,
+) -> Result<(), BuiltinError> {
+    let slot = ofs_parm(n).ok_or(BuiltinError::Runtime(RuntimeError::ParameterOutOfRange))?;
+    context
+        .machine()
+        .set_global(i32::from(slot), value)
+        .map_err(|_| BuiltinError::from(RuntimeError::ParameterOutOfRange))
+}
+
 /// Writes vector parameter `n` (`OFS_PARM0 + 3n`), as a builtin writes through `G_VECTOR`.
 pub(super) fn write_parm_vector(
     context: &mut Context<'_, '_>,

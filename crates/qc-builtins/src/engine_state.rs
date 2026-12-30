@@ -54,6 +54,8 @@ use crate::userinfo::Clients;
 
 /// `BUILTIN_CMD_TEXT_SIZE`, the command buffer size (BUILTIN-11.5).
 pub const BUILTIN_CMD_TEXT_SIZE: usize = 8192;
+/// `cmd_maxbuffersize`, the size of FTEQW's (FTEBI-14.5).
+const FTE_CMD_TEXT_SIZE: usize = 65536;
 
 /// QuakeWorld's `sv.state` as `SV_SendServerInfoChange` reads it, `if (!sv.state) return;`
 /// (QW-9.4): whether a level has begun to spawn.
@@ -302,14 +304,18 @@ impl EngineState {
     ///
     /// # Errors
     ///
-    /// [`Overflow`] when the contents plus `text` would reach [`BUILTIN_CMD_TEXT_SIZE`]; `text`
+    /// [`Overflow`] when the contents plus `text` would reach [`BUILTIN_CMD_TEXT_SIZE`], or FTEQW's; `text`
     /// is dropped (BUILTIN-11.5).
     pub fn append_command(&mut self, text: &[u8]) -> Result<(), Overflow> {
+        let size = match self.profile {
+            EngineProfile::Fteqw => FTE_CMD_TEXT_SIZE,
+            EngineProfile::Id | EngineProfile::VkQuake => BUILTIN_CMD_TEXT_SIZE,
+        };
         let fits = self
             .command_buffer
             .len()
             .checked_add(text.len())
-            .is_some_and(|total| total < BUILTIN_CMD_TEXT_SIZE);
+            .is_some_and(|total| total < size);
         if fits {
             self.command_buffer.extend_from_slice(text);
             Ok(())

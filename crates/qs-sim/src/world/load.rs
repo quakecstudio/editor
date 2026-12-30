@@ -599,6 +599,8 @@ impl World {
         let game = self.game();
         let mut call = self.call(progs);
         for _ in 0..2 {
+            // FTEBI-14.2: FTE's `realtime += 0.1;`.
+            call.server.builtins.engine_mut().fte.realtime += SETTLE_FRAMETIME;
             match game {
                 Game::Quake | Game::Hexen2 => call.physics(SETTLE_FRAMETIME, &clients),
                 // QW-7.3: QuakeWorld's physics take their time from its clock.

@@ -252,6 +252,12 @@ impl Machine {
         self.argc
     }
 
+    /// Changes it, for a builtin that calls a function of the program's with fewer arguments than it
+    /// was given.
+    pub const fn set_argc(&mut self, argc: usize) {
+        self.argc = argc;
+    }
+
     /// The statement being executed, id's `pr_xstatement`: during a builtin, the `CALL` that
     /// called it (VM-14.7).
     #[must_use]

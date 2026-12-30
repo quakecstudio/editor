@@ -268,3 +268,54 @@ as C's conversion to a `size_t` gives on id's machine.
   time as `2024-01-31 23:59:59`, and nothing for a file in a pack.
 - **FTEBI-12.5** The fourth parameter chooses one pack by its name, and with flag 2 a pack or a folder by its path. With
   flag 8 too, the pack or folder need not be one that the engine reads.
+
+## FTEBI-13 Digests and encodings
+
+**Source:** `common/pr_bgcmd.c`, `PF_crc16`, `PF_digest_internal`, `PF_digest_ptr`, `PF_base64encode`,
+`PF_base64decode`, `PF_uri_escape`, `PF_uri_unescape`, `PR_GetReadQCPtr`; `common/common.c`, `Base64_EncodeBlock`,
+`Base64_DecodeBlock`; `common/crc.c`, `CRC16_Update`, `CRC16_Finish`.
+
+- **FTEBI-13.1** `crc16` gives the CRC of id's `progs.dat` headers (PROGS-4) of the joined text. When its first
+  parameter is not 0 the text is in lowercase first.
+- **FTEBI-13.2** `digest_hex` gives a digest in lowercase hexadecimal, and the null string for a name it does not know.
+  It knows `MD4`, `MD5`, `SHA1`, `CRC16` with the low byte first, and `SHA2-224`, `SHA2-256`, `SHA2-384` and `SHA2-512`,
+  which may also be written without the `2-`.
+- **FTEBI-13.3** `digest_ptr` does the same for bytes in memory. Bytes that are not all in memory (FTEBI-9.2) are an
+  error.
+- **FTEBI-13.4** `base64encode` gives bytes in memory in base 64, with `=` where a group of three is not full.
+  `base64decode` gives the address of a new block with the bytes and a 0 after them, and writes how many there are into
+  its second parameter. It takes `-` for `+` and `_` for `/`, and any other byte that is no digit counts as 0. It passes
+  over bytes below the space before the first two digits of a group. A `=` in place of the third or the fourth digit
+  ends the text. FTE's server reads from address 0 when the bytes to encode are not in memory, and stops. Ours gives an
+  empty text.
+- **FTEBI-13.5** `uri_escape` writes every byte but letters, digits, `.`, `-`, `_` and `~` as `%` and two uppercase
+  digits, until the text has 8188 bytes. `uri_unescape` does the reverse up to 8190 bytes. It keeps a `%` that has no two
+  digits after it.
+
+## FTEBI-14 The engine
+
+**Source:** `common/pr_bgcmd.c`, `PF_strftime`, `PF_gettimed`, `PF_gettimef`, `PF_calltimeofday`, `PF_isfunction`,
+`PF_callfunction`, `PF_uri_get`, `PF_netaddress_resolve`, `PF_localcmd`, `PF_error`, `PF_break`, `PF_traceon`,
+`PF_traceoff`; `common/common.c`, `COM_TimeOfDay`; `common/cmd.c`, `Cbuf_AddText`; `common/net_wins.c`,
+`NET_StringToAdr2`, `NET_AdrToString`; `qclib/initlib.c`, `PR_FindFunc`; `server/sv_init.c`, `SV_SpawnServer`.
+
+- **FTEBI-14.1** `strftime` writes the time as C's `strftime` does in the C locale. It is local time when the first
+  parameter is not 0, and UTC when it is 0. A text of 8192 bytes or more is empty. Ours keeps a conversion that C does
+  not have as it is written.
+- **FTEBI-14.2** `gettime` and `gettimed` give the time by a clock that their parameter chooses. Clock 1 is the
+  computer's, in whole milliseconds. Any other is how long the server had run when the frame began, which counts the two
+  frames that a level settles in. Without a parameter it is clock 0.
+- **FTEBI-14.3** `isfunction` tells whether the program has a function of a name. `callfunction` runs the function that
+  its last parameter names with the parameters before it, and does nothing when there is none. When a global of type
+  function has the same name, the function that the global holds is meant. `calltimeofday` runs the function `timeofday`,
+  if there is one, with the second, minute, hour, day, month from 0, year, and a text such as
+  `Wed Jan 31, 23:59:59 2024`.
+- **FTEBI-14.4** `uri_get` makes a request and `netaddress_resolve` asks for the address of a name. Ours does neither.
+  `uri_get` prints that the address is blocked and gives 0, as FTE does when `pr_enable_uriget` is 0.
+  `netaddress_resolve` knows only the game's own server, as FTE does when `net_enabled` is 0. That server is
+  `internalserver`, which has port 0, or `QLoopBack` with the port after a `:` or the second parameter.
+- **FTEBI-14.5** `localcmd` adds the joined text to the commands that the console runs next, as long as they stay below
+  65536 bytes together. `host_framerate 0` with a line end is `sv_mintic 0` instead.
+- **FTEBI-14.6** `error` prints its text, then ends the server with `Program error:` and the text. For a developer it
+  prints `break statement` instead and the program goes on. `break` prints the same. `traceon` and `traceoff` change
+  nothing that is seen without a debugger.

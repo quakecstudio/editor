@@ -177,12 +177,24 @@ fn between<'a>(printed: impl Iterator<Item = &'a [u8]>) -> Vec<String> {
 /// The line for a server that ended while `test` ran, before FTE's message.
 const ENDED: &str = "@ended ";
 
+/// What FTE prints for `break`.
+const BREAK: &str = "break statement";
+
 /// FTE's `lines` as ours are: an error that ended the server is one line, [`ENDED`] and the message.
 /// FTE also prints which functions ran, after a warning too, and that it wrote a core dump.
 fn without_reports(mut lines: Vec<String>) -> Vec<String> {
     const ERROR: &str = "SV_Error: ";
     let ended = lines.iter().position(|line| line.starts_with(ERROR));
     let report = ended.map(|at| lines.split_off(at));
+    for line in &mut lines {
+        // `break` ends no line, so the first function that ran follows on the same one.
+        if let Some(message) = line.strip_prefix(BREAK) {
+            let ran = message == "<progs.dat>" || message.starts_with(' ');
+            if ran {
+                line.truncate(BREAK.len());
+            }
+        }
+    }
     lines.retain(|line| {
         let ran = line.starts_with(' ')
             && line
@@ -190,6 +202,7 @@ fn without_reports(mut lines: Vec<String>) -> Vec<String> {
                 .is_some_and(|(_, name)| !name.contains(' '));
         !ran && !line.starts_with("COM_WriteFile: ")
             && line != "<progs.dat>"
+            && line != "<NO STACK>"
             && !line.starts_with("    ")
     });
     if let Some(report) = report {

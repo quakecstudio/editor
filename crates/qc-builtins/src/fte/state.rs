@@ -21,7 +21,7 @@ use super::{Numbers, ProgramKind};
 use crate::engine_state::{EngineState, Letters};
 
 /// The state of a program's builtins under FTEQW's profile.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FteState {
     /// The function of each builtin number (FTEBI-1).
     pub numbers: Numbers,
@@ -33,6 +33,8 @@ pub struct FteState {
     pub files: Files,
     /// Its searches for files (FTEBI-12).
     pub searches: Searches,
+    /// The seconds the server has run, whatever the level.
+    pub realtime: f64,
     /// Where the game's files are.
     pub host: Host,
     /// What the builtins printed, which the host takes to its console.

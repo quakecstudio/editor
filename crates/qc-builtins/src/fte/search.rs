@@ -177,7 +177,6 @@ impl Searches {
 mod tests {
     use super::{Flags, PackageName, Search};
     use crate::fte::system::{GameFile, Holder, Refused, System};
-    use crate::fte::time::written;
 
     /// A folder and two packs, and a folder that the engine does not search.
     struct Packs;
@@ -281,13 +280,5 @@ mod tests {
         assert_eq!(PackageName::File.of(b"mod"), None);
         assert_eq!(PackageName::File.of(b"mod/a.pak/b.pak"), None);
         assert_eq!(PackageName::Full.of(b"mod"), Some(&b"mod"[..]));
-    }
-
-    // spec FTEBI-12.4: a local time
-    #[test]
-    fn when_a_file_was_written() {
-        assert_eq!(written(1_706_745_599, 0), b"2024-01-31 23:59:59");
-        assert_eq!(written(1_706_745_599, -3600), b"2024-01-31 22:59:59");
-        assert_eq!(written(i64::MAX, 0), b"1970-01-01 00:00:00");
     }
 }

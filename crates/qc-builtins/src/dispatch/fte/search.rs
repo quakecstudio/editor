@@ -16,7 +16,10 @@ use crate::fte::Function;
 use crate::fte::files::{Bytes, Mode, OpenFile, is_private};
 use crate::fte::search::{Flags, PackageName, Search};
 use crate::fte::system::GameFile;
-use crate::fte::time::written;
+use crate::moment::Moment;
+
+/// Room enough for any time that a file was written.
+const LONGEST_TIME: usize = 1024;
 
 impl Call<'_, '_, '_> {
     /// Answers the functions of this module.
@@ -126,7 +129,7 @@ impl Call<'_, '_, '_> {
             return Ok(());
         };
         let zone = self.engine().fte.host.system().zone(time);
-        self.return_string(written(time, zone))
+        self.return_string(Moment { time, zone }.strftime(b"%Y-%m-%d %H:%M:%S", LONGEST_TIME))
     }
 
     fn search_getpackagename(&mut self) -> Outcome {

@@ -110,6 +110,32 @@ fn a_file_left_open_is_closed_at_the_end() {
     assert!(!console.contains("read.txt was"), "{console}");
 }
 
+// spec FTEBI-14.5: `localcmd` joins its texts for the console, whose buffer is FTE's
+#[test]
+fn a_program_runs_commands_under_fteqw() {
+    let options = || LoadOptions {
+        profile: EngineProfile::Fteqw,
+        ..LoadOptions::default()
+    };
+    let commands = |calls: &str| {
+        let source = format!(
+            "void(string text, ...) localcmd = #46;\nstring(string text, ...) strcat = #115;\n\
+             void() call = {{ {calls} }};\n\
+             void() ticker = {{ self.think = call; self.nextthink = time + 0.05; }};\n"
+        );
+        let run = on_fteqw(&source, options());
+        run.world.server.builtins.engine().command_buffer.clone()
+    };
+    assert_eq!(commands("localcmd(\"echo \", \"a\\n\");"), b"echo a\n");
+    assert_eq!(
+        commands("localcmd(\"host_framerate 0\\n\");"),
+        b"sv_mintic 0\n"
+    );
+    let long = "local string s = \"0123456789abcdef\"; local float i; \
+                for (i = 0; i < 11; i++) s = strcat(s, s); localcmd(s); localcmd(s);";
+    assert_eq!(commands(long).len(), 32768);
+}
+
 // spec MOVE-6.1: the random source starts at state 1
 // spec MOVE-6.2: each frame draws one value and discards it before its server frame
 #[test]

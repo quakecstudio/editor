@@ -11,6 +11,8 @@
 //! [`Function::call`] answers a call. Each group of functions is a module that reads its parameters
 //! and gives its result through [`Call`].
 
+mod encoding;
+mod engine;
 mod files;
 mod memory;
 mod numbers;
@@ -26,8 +28,8 @@ use qc_vm::convert::float_to_int;
 use qc_vm::{Builtins, Context, RunError, StringValue};
 
 use super::parms::{
-    read_parm_float, read_parm_raw, read_parm_vector, write_return_float, write_return_int,
-    write_return_vector,
+    read_parm_float, read_parm_raw, read_parm_vector, write_parm, write_return_float,
+    write_return_int, write_return_vector,
 };
 use super::{BaseBuiltins, called_name, to_run_error};
 use crate::engine_state::EngineState;
@@ -78,8 +80,13 @@ impl Function {
             .or_else(|| call.memory(self))
             .or_else(|| call.words(self))
             .or_else(|| call.files(self))
-            .or_else(|| call.searches(self))?;
-        Some(done.map_err(|error| to_run_error(context, error)))
+            .or_else(|| call.searches(self))
+            .or_else(|| call.encodings(self))
+            .or_else(|| call.engine_calls(self));
+        match done {
+            Some(done) => Some(done.map_err(|error| to_run_error(context, error))),
+            None => call.program_calls(self),
+        }
     }
 }
 
@@ -251,6 +258,15 @@ impl Call<'_, '_, '_> {
         }
         text.truncate(VAR_STRING);
         Ok(text)
+    }
+
+    /// Writes the first slot of parameter `n`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::float`].
+    pub fn set_parm(&mut self, n: u16, value: Slot) -> Outcome {
+        write_parm(self.context, n, value)
     }
 
     /// `G_FLOAT(OFS_RETURN) = value`.

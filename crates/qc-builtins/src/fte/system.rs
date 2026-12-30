@@ -7,6 +7,8 @@ use core::fmt;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use crate::moment::Zone;
+
 /// The host's side of the builtins that read and write files (FTEBI-11, FTEBI-12).
 ///
 /// Names are paths in the game, with `/` between folders.
@@ -53,9 +55,19 @@ pub trait System {
     /// [`Refused`] when there is none.
     fn rename(&self, from: &[u8], to: &[u8]) -> Result<(), Refused>;
 
-    /// How many seconds local time is ahead of UTC at `time`, in seconds since 1970.
-    fn zone(&self, _time: i64) -> i32 {
+    /// The time of the day, in seconds since 1970.
+    fn now(&self) -> i64 {
         0
+    }
+
+    /// How many milliseconds a clock that only goes forward has counted.
+    fn milliseconds(&self) -> u32 {
+        0
+    }
+
+    /// How the player's place tells the time at `time`, in seconds since 1970.
+    fn zone(&self, _time: i64) -> Zone {
+        Zone::default()
     }
 }
 

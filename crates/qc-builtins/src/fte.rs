@@ -8,6 +8,8 @@
 //! Which of FTEQW's functions answers each builtin number of a program (FTEBI-1).
 
 pub mod buffers;
+pub(crate) mod digest;
+pub(crate) mod encoding;
 mod error;
 pub mod files;
 pub mod funstring;
@@ -22,7 +24,6 @@ mod table;
 #[cfg(test)]
 mod tests;
 pub(crate) mod text;
-pub mod time;
 pub mod unicode;
 pub mod vectors;
 
@@ -62,7 +63,6 @@ const ID_NUMBERS: &[(Function, u32)] = &[
     (Function::Checkbottom, 40),
     (Function::Pointcontents, 41),
     (Function::Aim, 44),
-    (Function::Localcmd, 46),
     (Function::Nextent, 47),
     (Function::Particle, 48),
     (Function::WriteByte, 52),
