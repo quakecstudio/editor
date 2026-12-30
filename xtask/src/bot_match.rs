@@ -15,13 +15,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use qc_progs::{Game, Progs};
-use qs_sim::scenario::{HostWords, Moment, Scenario};
+use qs_sim::scenario::{HostWords, Moment, Scenario, Step};
 use qs_sim::{ClientId, QcValue, World};
 use qs_workbench::scenario::with_game;
 
-/// How far from the place it came in at a bot has moved around the level, in units: farther than
+/// How far from the place it was put at a bot has moved around the level, in units: farther than
 /// a blow or a blast throws it.
 const MOVED_AWAY: f32 = 512.0;
+
+/// The farthest a player goes by itself in a frame, in units. `sv_maxvelocity`, 2000 a second
+/// along each axis, is 40 in a frame of 1/72 second. A teleporter, a respawn or the
+/// intermission puts it farther.
+const FARTHEST_STEP: f32 = 64.0;
 
 /// How long a bot that brings itself back is dead at the most, in seconds. It waits 1 to 2 seconds
 /// before it presses fire (BOT-3.6). LibreQuake's `PlayerDeathThink` brings back a player who
@@ -48,6 +53,15 @@ pub(crate) fn main(_root: &Path, args: &Args) -> Result<bool, String> {
     let file = args.scenario.display();
     let text = fs::read_to_string(&args.scenario).map_err(|e| format!("{file}: {e}"))?;
     let scenario = Scenario::parse(&text).map_err(|e| format!("{file}: {e}"))?;
+    if scenario
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::Expect(_) | Step::Screenshot(_)))
+    {
+        return Err(format!(
+            "{file}: a bot match checks no expect or screenshot; play it with cargo xtask scenario"
+        ));
+    }
     let mut words = args.engine.clone();
     words.extend(scenario.engine.iter().cloned());
     let first = Match::play(&words, &scenario)?;
@@ -73,7 +87,7 @@ pub(crate) fn main(_root: &Path, args: &Args) -> Result<bool, String> {
     Ok(passed)
 }
 
-/// A bot as one frame left it.
+/// A player as one frame left it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Seen {
     /// Its `origin`.
@@ -94,9 +108,9 @@ enum Life {
 }
 
 impl Seen {
-    /// The bot in slot `id`, `None` before it is in the game.
+    /// The player in slot `id`, `None` before it is in the game.
     fn of(world: &World, progs: &Progs<'_>, id: ClientId) -> Option<Self> {
-        if !world.host_bots().contains(&id) || !world.is_spawned(id) {
+        if !world.is_spawned(id) {
             return None;
         }
         let float = |name| match world.edict_field(progs, id.edict(), name) {
@@ -117,11 +131,16 @@ impl Seen {
         })
     }
 
-    /// Whether it is farther along the ground than [`MOVED_AWAY`] from `place`.
-    fn is_away_from(&self, place: [f32; 3]) -> bool {
+    /// How far along the ground it is from `place`.
+    fn distance_from(&self, place: [f32; 3]) -> f32 {
         let [x, y, _] = self.origin;
         let [from_x, from_y, _] = place;
-        (x - from_x).hypot(y - from_y) > MOVED_AWAY
+        (x - from_x).hypot(y - from_y)
+    }
+
+    /// Whether it was alive as `last` and is dead now.
+    fn has_died_since(&self, last: Option<Self>) -> bool {
+        last.is_some_and(|last| last.life == Life::Alive) && self.life == Life::Dead
     }
 }
 
@@ -130,8 +149,8 @@ impl Seen {
 struct Story {
     /// The bot as the last frame left it.
     last: Option<Seen>,
-    /// Where it last came into the level.
-    came_in_at: [f32; 3],
+    /// Where it was last put: by its spawn, a teleporter or the intermission.
+    put_at: [f32; 3],
     /// The server's time when it last died.
     died_at: f64,
     /// It had moved around the level.
@@ -146,11 +165,41 @@ struct Story {
     moved_again: Option<usize>,
 }
 
+impl Story {
+    /// Takes in `frame`, which ended at the server's `time` and left the bot as `now`.
+    fn see(&mut self, frame: usize, time: f64, now: Seen) {
+        if now.has_died_since(self.last) {
+            self.died_at = time;
+            self.died.get_or_insert(frame);
+        }
+        let has_come_back =
+            self.last.is_some_and(|last| last.life == Life::Dead) && now.life == Life::Alive;
+        if has_come_back && time - self.died_at <= BACK_WITHIN {
+            self.came_back.get_or_insert(frame);
+        }
+        let was_put = self
+            .last
+            .is_none_or(|last| now.distance_from(last.origin) > FARTHEST_STEP);
+        if has_come_back || was_put {
+            self.put_at = now.origin;
+        }
+        if now.life == Life::Alive && now.distance_from(self.put_at) > MOVED_AWAY {
+            self.moved.get_or_insert(frame);
+            if self.came_back.is_some() {
+                self.moved_again.get_or_insert(frame);
+            }
+        }
+        self.last = Some(now);
+    }
+}
+
 /// A match: what each bot has done, first slot to last.
 #[derive(Clone, Debug, PartialEq)]
 struct Match {
     /// The frames played.
     frames: usize,
+    /// The player, who stands in the first slot, as the last frame left it.
+    player: Option<Seen>,
     /// Each slot's bot but the player's.
     bots: Vec<Story>,
 }
@@ -169,7 +218,8 @@ impl Match {
             scenario.play(world, progs, driver, |moment, frame, world| {
                 if matches!(moment, Moment::Frame) {
                     let seen: Vec<_> = slots.iter().map(|&id| Seen::of(world, progs, id)).collect();
-                    bots.see(frame, world.time(), &seen);
+                    let player = Seen::of(world, progs, ClientId::FIRST);
+                    bots.see(frame, world.time(), player, &seen);
                 }
                 Ok::<bool, !>(!bots.missing().is_empty())
             })
@@ -183,52 +233,33 @@ impl Match {
     fn of_bots(count: usize) -> Self {
         Self {
             frames: 0,
+            player: None,
             bots: vec![Story::default(); count],
         }
     }
 
-    /// Takes in `frame`, which ended at the server's `time` and left the bots as `seen`.
-    fn see(&mut self, frame: usize, time: f64, seen: &[Option<Seen>]) {
+    /// Takes in `frame`, which ended at the server's `time` and left the player and the bots so.
+    fn see(&mut self, frame: usize, time: f64, player: Option<Seen>, bots: &[Option<Seen>]) {
         self.frames = frame;
+        // A frag in a frame in which the player died too may be for the player.
+        let player_died = player.is_some_and(|now| now.has_died_since(self.player));
+        self.player = player;
         let died: Vec<bool> = self
             .bots
             .iter()
-            .zip(seen)
-            .map(|(bot, now)| {
-                bot.last.is_some_and(|last| last.life == Life::Alive)
-                    && now.is_some_and(|now| now.life == Life::Dead)
-            })
+            .zip(bots)
+            .map(|(bot, now)| now.is_some_and(|now| now.has_died_since(bot.last)))
             .collect();
-        for (slot, (bot, now)) in self.bots.iter_mut().zip(seen).enumerate() {
+        for (slot, (bot, now)) in self.bots.iter_mut().zip(bots).enumerate() {
             let Some(now) = *now else { continue };
             let another_died = died
                 .iter()
                 .enumerate()
                 .any(|(other, &died)| died && other != slot);
-            match (bot.last.map(|last| last.life), now.life) {
-                (None, Life::Alive) => bot.came_in_at = now.origin,
-                (Some(Life::Dead), Life::Alive) => {
-                    bot.came_in_at = now.origin;
-                    if time - bot.died_at <= BACK_WITHIN {
-                        bot.came_back.get_or_insert(frame);
-                    }
-                }
-                (Some(Life::Alive), Life::Dead) => {
-                    bot.died_at = time;
-                    bot.died.get_or_insert(frame);
-                }
-                _ => {}
-            }
-            if another_died && bot.last.is_some_and(|last| now.frags > last.frags) {
+            if another_died && !player_died && bot.last.is_some_and(|last| now.frags > last.frags) {
                 bot.killed.get_or_insert(frame);
             }
-            if now.life == Life::Alive && now.is_away_from(bot.came_in_at) {
-                bot.moved.get_or_insert(frame);
-                if bot.came_back.is_some() {
-                    bot.moved_again.get_or_insert(frame);
-                }
-            }
-            bot.last = Some(now);
+            bot.see(frame, time, now);
         }
     }
 
@@ -275,57 +306,90 @@ impl fmt::Display for Match {
 mod tests {
     #![expect(
         clippy::indexing_slicing,
-        reason = "test code: a failed index is a failed test"
+        clippy::unwrap_used,
+        reason = "test code: a failed index or unwrap is a failed test"
     )]
 
     use super::*;
 
-    /// A bot alive at `x` with `frags`.
-    fn alive(x: f32, frags: f32) -> Option<Seen> {
-        Some(Seen {
-            origin: [x, 0.0, 0.0],
-            frags,
-            life: Life::Alive,
-        })
+    /// A match of the player and two bots, played by hand a second to a frame.
+    struct Played {
+        bots: Match,
+        frame: u32,
+        player: Seen,
+        now: [Seen; 2],
     }
 
-    /// The bot, dead.
-    fn dead(bot: Option<Seen>) -> Option<Seen> {
-        bot.map(|bot| Seen {
-            life: Life::Dead,
-            ..bot
-        })
-    }
-
-    /// The match of two bots that `frames`, a second apart, leave so.
-    fn played(frames: &[[Option<Seen>; 2]]) -> Match {
-        let mut bots = Match::of_bots(2);
-        for ((frame, time), seen) in (1..).zip((1..).map(f64::from)).zip(frames) {
-            bots.see(frame, time, seen);
+    impl Played {
+        /// The match after its first frame, all three alive at the origin.
+        fn new() -> Self {
+            let start = Seen {
+                origin: [0.0; 3],
+                frags: 0.0,
+                life: Life::Alive,
+            };
+            let mut played = Self {
+                bots: Match::of_bots(2),
+                frame: 0,
+                player: start,
+                now: [start; 2],
+            };
+            played.step();
+            played
         }
-        bots
+
+        /// Ends a frame.
+        fn step(&mut self) {
+            self.frame = self.frame.saturating_add(1);
+            self.bots.see(
+                usize::try_from(self.frame).unwrap_or(usize::MAX),
+                f64::from(self.frame),
+                Some(self.player),
+                &self.now.map(Some),
+            );
+        }
+
+        /// Walks `bot` `steps` steps of 60 units.
+        fn walk(&mut self, bot: usize, steps: usize) {
+            for _ in 0..steps {
+                self.now[bot].origin[0] += 60.0;
+                self.step();
+            }
+        }
+
+        /// Kills `bot`, leaves it dead for `seconds` and puts it back in the level.
+        fn die_and_come_back(&mut self, bot: usize, seconds: usize) {
+            self.now[bot].life = Life::Dead;
+            for _ in 0..seconds {
+                self.step();
+            }
+            self.now[bot].life = Life::Alive;
+            self.now[bot].origin[0] += 2000.0;
+            self.step();
+        }
     }
 
-    /// A match is over once each bot moved, one killed another, and the dead one came back and moved
-    /// again.
+    /// A match is over once each bot moved, one killed another, and the dead one came back and
+    /// moved again.
     #[test]
     fn a_match_with_every_step_misses_nothing() {
-        let bots = played(&[
-            [alive(0.0, 0.0), alive(0.0, 0.0)],
-            [alive(600.0, 0.0), alive(600.0, 0.0)],
-            [alive(600.0, 1.0), dead(alive(600.0, 0.0))],
-            [alive(600.0, 1.0), alive(2000.0, 0.0)],
-            [alive(600.0, 1.0), alive(2600.0, 0.0)],
-        ]);
-        assert_eq!(bots.missing(), Vec::<String>::new());
-        assert_eq!(bots.bots[0].killed, Some(3));
-        assert_eq!(bots.bots[1].came_back, Some(4));
-        assert_eq!(bots.bots[1].moved_again, Some(5));
+        let mut played = Played::new();
+        played.walk(0, 9);
+        played.walk(1, 9);
+        played.now[0].frags = 1.0;
+        played.die_and_come_back(1, 2);
+        assert_eq!(
+            played.bots.missing(),
+            ["no bot that died brought itself back and moved again"]
+        );
+        played.walk(1, 9);
+        assert_eq!(played.bots.missing(), Vec::<String>::new());
     }
 
     #[test]
     fn a_bot_that_never_came_or_never_moved_is_named() {
-        let bots = played(&[[None, alive(0.0, 0.0)], [None, alive(512.0, 0.0)]]);
+        let mut bots = Match::of_bots(2);
+        bots.see(1, 1.0, None, &[None, Some(Played::new().now[1])]);
         assert_eq!(
             bots.missing(),
             [
@@ -337,48 +401,59 @@ mod tests {
         );
     }
 
-    /// A bot that dies by itself while another's frags stay the same, and one that kills the
-    /// player, have killed no bot.
+    /// A bot put far away by a teleporter or the intermission has moved nowhere itself.
     #[test]
-    fn only_a_frag_as_another_bot_dies_is_a_kill() {
-        let alone = played(&[
-            [alive(0.0, 0.0), alive(0.0, 0.0)],
-            [alive(0.0, 0.0), dead(alive(0.0, -1.0))],
-        ]);
-        let the_player = played(&[
-            [alive(0.0, 0.0), alive(0.0, 0.0)],
-            [alive(0.0, 1.0), alive(0.0, 0.0)],
-        ]);
-        for bots in [alone, the_player] {
-            assert!(bots.bots.iter().all(|bot| bot.killed.is_none()));
-        }
+    fn a_bot_that_is_put_elsewhere_has_not_moved() {
+        let mut played = Played::new();
+        played.now[0].origin[0] = 2000.0;
+        played.step();
+        played.walk(0, 8);
+        assert_eq!(played.bots.bots[0].moved, None);
+        played.walk(0, 1);
+        assert!(played.bots.bots[0].moved.is_some());
     }
 
-    /// Coming back is not enough: a bot put at a start far from where it died has not moved.
+    /// No bot has killed another when one dies by itself, when one kills the player, and when
+    /// both happen in one frame.
     #[test]
-    fn a_bot_that_comes_back_and_stands_has_not_come_back_to_the_match() {
-        let bots = played(&[
-            [alive(0.0, 0.0), alive(0.0, 0.0)],
-            [alive(0.0, 0.0), dead(alive(0.0, 0.0))],
-            [alive(0.0, 0.0), alive(2000.0, 0.0)],
-            [alive(0.0, 0.0), alive(2100.0, 0.0)],
-        ]);
-        assert_eq!(bots.bots[1].died, Some(2));
-        assert_eq!(bots.bots[1].came_back, Some(3));
-        assert_eq!(bots.bots[1].moved_again, None);
+    fn only_a_frag_for_a_bot_is_a_kill() {
+        for (frags, player, other) in [
+            (0.0, Life::Alive, Life::Dead),
+            (1.0, Life::Dead, Life::Alive),
+            (1.0, Life::Dead, Life::Dead),
+        ] {
+            let mut played = Played::new();
+            played.now[0].frags = frags;
+            played.player.life = player;
+            played.now[1].life = other;
+            played.step();
+            assert_eq!(played.bots.bots[0].killed, None);
+        }
     }
 
     /// A bot dead for 5 seconds brought itself back; one dead for 6, the game may have.
     #[test]
     fn a_bot_that_the_game_brings_back_has_not_brought_itself_back() {
-        let dead_for = |seconds: usize| {
-            let mut frames = vec![[alive(0.0, 0.0), alive(0.0, 0.0)]];
-            frames.extend(vec![[alive(0.0, 0.0), dead(alive(0.0, 0.0))]; seconds]);
-            frames.push([alive(0.0, 0.0), alive(2000.0, 0.0)]);
-            frames.push([alive(0.0, 0.0), alive(2600.0, 0.0)]);
-            played(&frames)
+        for (seconds, by_itself) in [(5, true), (6, false)] {
+            let mut played = Played::new();
+            played.die_and_come_back(1, seconds);
+            played.walk(1, 9);
+            assert_eq!(played.bots.bots[1].came_back.is_some(), by_itself);
+            assert_eq!(played.bots.bots[1].moved_again.is_some(), by_itself);
+        }
+    }
+
+    /// An assertion the match would not check is refused, not passed over.
+    #[test]
+    fn a_scenario_with_an_assertion_is_refused() {
+        let coop =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/scenarios/bots-coop.scenario");
+        let args = Args {
+            scenario: coop,
+            repeat: 1,
+            engine: Vec::new(),
         };
-        assert!(dead_for(5).bots[1].moved_again.is_some());
-        assert_eq!(dead_for(6).bots[1].moved_again, None);
+        let error = main(Path::new("."), &args).unwrap_err();
+        assert!(error.contains("checks no expect"), "{error}");
     }
 }
