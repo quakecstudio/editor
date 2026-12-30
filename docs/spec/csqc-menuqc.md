@@ -677,3 +677,103 @@ A letter of a font has a width in whole pixels of the font. The size that a prog
   - 262144: the text is typed letter by letter. Each call starts again, so only a cursor is seen, which blinks. With 131072
     there is no cursor.
 - **CSM-22.9** In a text field, the link that the mouse points at has a line under it.
+
+## CSM-23 The keys and their commands
+
+**Source:** `client/keys.c`, `Key_StringToKeynum`, `Key_KeynumToString`, `Key_SetBinding`, `Key_GetBinding`, `Key_GetBindMap`, `Key_Bind_f`,
+`Key_Unbind_f`, `Key_WriteBindings`, `Key_Event`; `client/menu.c`, `M_FindKeysForBind`; `client/pr_clcmd.c`, `MP_TranslateFTEtoQCCodes`,
+`MP_TranslateQCtoFTECodes`.
+
+FTEQW has 299 keys. A program knows them by the numbers that DarkPlaces has for them.
+
+- **CSM-23.1** The number that a program has for a key and FTE's own number each lead to the other. A character has the same number in both. A key
+  that only one of the two knows is the negative of its number in the other. The number -1 is no key.
+- **CSM-23.2** A key is named by its character, by one of FTE's names in small or large letters, or by its number. `K_` may stand before the
+  name. A large letter is the key of the small one. `shift`, `ctrl` or `alt`, with a `+` or a space after it, may stand before all
+  of these, and says that this key is held too. A key is shown by its character or by the first of its names, after `Ctrl+`, `Alt+` and `Shift+` in this
+  order.
+- **CSM-23.3** A key has 16 places for a command: one for each way to hold shift, alt and ctrl, and one for each of 8 maps of keys. A key that
+  is named without anything held means all 8 ways. Taking its command away takes it from the maps too.
+- **CSM-23.4** Two maps may be chosen. The first of the two that has a command for a key comes before the key's other commands.
+- **CSM-23.5** The keys of a command are those whose command starts with it, and has a space, a `;` or nothing after it. A way to hold the
+  modifiers is not told when the key does the same with fewer of them held. When a map is asked for, only its commands are looked at.
+- **CSM-23.6** `bind` gives a key a command, and without a command it prints the one that there is. `in_bind` does so in a map, whose number comes
+  first. `bindlevel` has a level after the key. FTE keeps with each command how far its source is trusted. This port does not
+  keep the level. `unbind` takes a command away and `unbindall` takes all. A wrong key, a map that there is not, and a modifier in a map are told only with the
+  setting `cl_warncmd`.
+- **CSM-23.7** A config has a `bind` line for each key, then one for each way to hold the modifiers that does something else, then its `in_bind` lines.
+- **CSM-23.8** A key that goes down runs its command. A command that starts with `+` gets the number of the key after it, and runs again with `-`
+  when the key comes up. A key that the system repeats runs nothing. When the key has not let go of an earlier command, that is let go first.
+- **CSM-23.9** The right shift, alt, ctrl and Windows key do what the left one does when they have no command. The buttons of a gamepad do
+  something without a command. For example, the right trigger shoots.
+- **CSM-23.10** When one shift goes down while the other is down, the other is let go first. Some keyboards do not tell that it came up.
+
+## CSM-24 The keys, the mouse and the controllers of a client's program
+
+**Source:** `client/pr_clcmd.c`, `PF_cl_findkeysforcommand`, `PF_cl_findkeysforcommandex`, `PF_cl_getkeybind`, `PF_cl_setkeybind`,
+`PF_cl_stringtokeynum`, `PF_cl_keynumtostring`, `PF_cl_setmousepos`, `PF_cl_setcursormode`, `PF_cl_getcursormode`,
+`PF_cl_setmousetarget`, `PF_cl_gp_querywithcb`, `PF_cl_gp_rumble`, `PF_cl_gp_settriggerfx`; `client/pr_menu.c`, `PF_cl_getmousepos`;
+`client/keys.c`, `Key_MouseShouldBeFree`.
+
+- **CSM-24.1** `findkeysforcommand` gives the numbers of the first 16 keys of a command, each in single quotes after a space. When there are fewer than
+  two keys, the number -1 stands for the others. `findkeysforcommandex` gives the names of the keys, with what is held. Both may
+  have a map of keys as a second parameter.
+- **CSM-24.2** `getkeybind` gives the command of a key in a map, or with modifiers when the map is 0. When the map is below 0 the two chosen
+  maps are looked at. `setkeybind` gives a key a command, for every way to hold the modifiers when it has no fourth parameter. `setbindmaps` and
+  `getbindmaps` have the two chosen maps in a vector.
+- **CSM-24.3** `stringtokeynum` gives the number of a key's name, and -1 when the name says that another key is held. `keynumtostring` gives the name.
+- **CSM-24.4** A client's program first has the mouse's moves. `getmousepos` then gives how far the mouse moved since it was last asked. With
+  `setmousetarget(2)` the program has the place of the mouse, and only then may it change that place with `setmousepos`. Any number
+  but 1 and 2 ends the program's run: `PF_setmousetarget: not a valid destination`.
+- **CSM-24.5** `setcursormode` is the same choice by 0 and 1. It may name a picture for the cursor, with the pixel that points and a scale, which is 1 when it
+  is not above 0. Without a name the cursor is the client's own. `getcursormode(0)` gives the program's own choice. `getcursormode(1)`
+  says whether there is a cursor for any reason: a menu, the console, the program or the setting `cl_prydoncursor`.
+- **CSM-24.6** `gp_getlayout` gives which signs a game controller has on its buttons: 0 for no controller, 1 unknown, 2 Xbox, 3 PlayStation, 4 Nintendo
+  and 5 virtual. `controller_query` tells the program's function `Controller_Type` the same. `gp_rumble`, `gp_rumbletriggers`,
+  `gp_setledcolor` and `gp_settriggerfx` have the controller do something. A pointer that is no memory ends the run: `PF_cl_gp_settriggerfx: invalid pointer/size`.
+
+## CSM-25 What a client's program knows of the client itself
+
+**Source:** `client/pr_clcmd.c`, `PF_cl_setwindowcaption`, `PF_cl_playingdemo`, `PF_cl_runningserver`, `PF_cl_getresolution`, `PF_remapshader`,
+`PF_cl_clipboard_set`, `PF_cl_getlocaluserinfostring`, `PF_cl_setlocaluserinfo`, `PF_cl_getgamedirinfo`, `PF_cl_SendPacket`;
+`client/m_options.c`, `M_Vid_GetMode`; `client/cl_main.c`, `CL_SetInfoBlob`; `client/m_download.c`, `PF_cl_getpackagemanagerinfo`.
+
+- **CSM-25.1** `isdemo` gives 0 for a game, 1 for a recording and 2 for a recording of every player. `isserver` gives 0 when the server is on another
+  computer, 1 when it is in this client, and 0.5 when that server has room for one player only.
+- **CSM-25.2** `getresolution` gives a size that the screen can have, by its number from 0, the smaller first. The third number of the answer is 1.
+  The mode -1 is the size of the desktop. A mode that there is not is all 0. When the system lists no sizes, FTE has 31 of its own.
+- **CSM-25.3** `setwindowcaption` changes the title of the window, and an empty text gives back the client's own. `clipboard_set` copies a text. Its first
+  parameter is 0 for the clipboard and 1 for the selection. `remapshader` has a shader look like another from now on.
+- **CSM-25.4** `getlocaluserinfo` and `setlocaluserinfo` have the keys that a player of this client tells the server, by the player's seat from 0 to 3. The blob
+  forms have the value in the program's memory. A key of the first seat that is also a setting, such as `name`, changes the
+  setting. An empty value takes a key out. A wrong seat ends the run: `PF_cs_getlocaluserinfoblob: invalid seat`.
+- **CSM-25.5** `getgamedirinfo` gives what is known of a game that the client can change to, by its number from 0. The number -1 is the game that is
+  played. The second parameter is 0 for the folder, 1 for the description, 2 for the settings, 3 for the command that loads it, 4 for its picture
+  and 5 for all its folders. What is not known is no text.
+- **CSM-25.6** `getpackagemanagerinfo` lists no packages, because this port downloads none. `sendpacket` sends nothing and gives 1, which is `NETERR_NOROUTE`.
+
+## CSM-26 The list of servers
+
+**Source:** `client/pr_clcmd.c`, `PF_cl_gethostcachevalue`, `PF_cl_gethostcachestring`, `PF_cl_gethostcachenumber`, `PF_cl_gethostcacheindexforkey`,
+`PF_cl_sethostcachesort`; `client/net_master.c`, `Master_KeyForName`, `Master_ReadKeyFloat`, `Master_ReadKeyString`.
+
+FTE asks other computers for the servers that run. This port asks none.
+
+- **CSM-26.1** The list is always empty. So `gethostcachevalue` gives 0 for every number but 6 and 7, which are the field that the list is sorted by and whether it is
+  sorted the other way round. `gethostcachenumber` gives -1 and `gethostcachestring` an empty text. The masks and `resorthostcache` do nothing.
+- **CSM-26.2** `gethostcacheindexforkey` gives the number of a field. `player` with a number is the field of that player. A field that the engine does not
+  know gets the next number from 279 on. There is room for 64 of them. Once they are all taken, the answer for each such field is 23.
+
+## CSM-27 Videos on a shader
+
+**Source:** `client/pr_clcmd.c`, `PF_cs_media_create`, `PF_cs_media_destroy`, `PF_cs_media_command`, `PF_cs_media_keyevent`, `PF_cs_media_mousemove`,
+`PF_cs_media_resize`, `PF_cs_media_get_texture_extent`, `PF_cs_media_getproperty`, `PF_cs_media_getstate`, `PF_cs_media_setstate`,
+`PF_cs_media_restart`.
+
+The names that start with `gecko_` are DarkPlaces' for a web page on a shader. In FTE they do the same with any video.
+
+- **CSM-27.1** `cin_open` has a shader show a video and gives 1, or 0 when the client cannot show it. `cin_close` ends that.
+- **CSM-27.2** `cin_getstate` gives 0 for a shader without a video, 1 when it plays, 2 when it plays again and again, 3 when it is paused, 4 at
+  its end and 5 when it starts again as it is next drawn. Without a parameter the answer is for the video that fills the screen. `cin_setstate`
+  changes it and `cin_restart` starts it again. The other builtins tell the video of a command, a key, the mouse and a size, and ask for its size and for what it says of
+  itself. Without a video they do nothing, and give 0 or no text.

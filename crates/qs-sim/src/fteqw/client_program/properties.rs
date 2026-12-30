@@ -253,7 +253,7 @@ impl MapCall<'_, '_, '_> {
         self.give_point(place.unwrap_or(Vec3::ZERO))
     }
 
-    fn give_point(&mut self, point: Vec3) -> Result<(), RunError> {
+    pub(super) fn give_point(&mut self, point: Vec3) -> Result<(), RunError> {
         self.read(|call| call.call().return_vector(point.get()))
     }
 

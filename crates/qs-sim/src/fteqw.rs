@@ -18,6 +18,7 @@ mod entering;
 mod hexen2;
 mod hooks;
 mod info;
+pub mod keys;
 mod lights;
 mod map;
 mod model_hits;

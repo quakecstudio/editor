@@ -76,6 +76,18 @@ impl MapCall<'_, '_, '_> {
         if let Some(done) = self.dynamic_lights(function) {
             return Some(done);
         }
+        if let Some(done) = self.client_input(function) {
+            return Some(done);
+        }
+        if let Some(done) = self.computer(function) {
+            return Some(done);
+        }
+        if let Some(done) = self.server_browser(function) {
+            return Some(done);
+        }
+        if let Some(done) = self.videos(function) {
+            return Some(done);
+        }
         self.message(function)
     }
 

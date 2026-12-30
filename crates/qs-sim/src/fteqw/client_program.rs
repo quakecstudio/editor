@@ -12,12 +12,14 @@
 //! server's entities but those that the server sends.
 
 mod answers;
+mod computer;
 mod devices;
 mod dynamic_lights;
 mod effects;
 mod events;
 mod frame;
 mod incoming;
+mod input;
 mod lights;
 mod matrix;
 mod models;
@@ -28,10 +30,12 @@ mod players;
 mod polygons;
 mod properties;
 mod scene;
+mod server_list;
 mod side;
 mod skins;
 mod sounds;
 mod text;
+mod videos;
 mod view;
 
 #[cfg(test)]
@@ -53,7 +57,7 @@ use qc_vm::{Machine, MachineError, RunError, ServerState};
 use qs_bsp::Bsp;
 use qs_units::Vec3;
 
-pub use devices::{ClientDevices, Devices, EffectText};
+pub use devices::{ClientDevices, Controller, Devices, EffectText, GameDir, GameDirPlace};
 pub use dynamic_lights::DynamicLight;
 pub use effects::{
     Beam, BeamKind, Burst, Cube, Effect, Fall, Flash, ModelEffect, PlainParticles, Scatter, Spread,
@@ -62,8 +66,8 @@ pub use effects::{
 pub use events::{Event, Going, Input, Length, Packet, ServerSound, Turn};
 pub use frame::{
     ClientFrame, ClothesColor, Connection, Cover, DEVICES, Device, Footing, Hosting, MAX_SEATS,
-    MAX_STATS, Move, MoveRules, Pace, Part, Pause, Player, Screen, Seat, SentMoves, SentShape,
-    SentSolid, Stats,
+    MAX_STATS, Mouse, Move, MoveRules, Pace, Part, Pause, Playback, Player, Screen, Seat,
+    SentMoves, SentShape, SentSolid, Stats, UserInfo,
 };
 pub use lights::LightStyle;
 pub use pictures::{Image, ImageFormat};
@@ -72,11 +76,12 @@ pub use scene::{
     Decal, Drawing, DrawnAs, DrawnEntity, EnginesOwn, Lighting, Scene, ScenePart, Shader,
     StaticEntity, TextureFilter, TextureSize, TextureUse,
 };
-pub use side::{Access, Asked, Scores};
+pub use side::{Access, Asked, Clipboard, ControllerEffect, Cursor, MouseUse, Scores};
 pub(super) use side::{ClientSide, Flavour};
 pub use skins::{SkinFile, SkinLayer, SkinPart};
 pub use sounds::{ClientSound, Listener, QueuedAudio, Reverb};
 pub use text::{Font, PlacedGlyph, Text};
+pub use videos::{Video, VideoState};
 pub use view::{Fov, Lens, Rect, RoomPlace, SkyRoom, TextureSlot, View, Visibility};
 
 pub use super::skeletons::Shown;
@@ -416,6 +421,9 @@ impl ClientProgram {
         let kept = Asked {
             pause: side.asked.pause,
             sensitivity: side.asked.sensitivity,
+            mouse: side.asked.mouse,
+            cursor: side.asked.cursor.clone(),
+            caption: side.asked.caption.clone(),
             ..Asked::default()
         };
         core::mem::replace(&mut side.asked, kept)

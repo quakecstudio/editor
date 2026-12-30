@@ -13,6 +13,7 @@ use std::rc::Rc;
 use qc_edict::EdictNumber;
 use qc_types::Slot;
 use qc_vm::RunError;
+use qs_units::Vec3;
 
 use super::devices::ClientDevices;
 use super::dynamic_lights::DynamicLights;
@@ -23,9 +24,11 @@ use super::lights::Style;
 use super::models::World;
 use super::polygons::Pen;
 use super::scene::{Drawing, DrawnLast, SceneParts, Shader};
+use super::server_list::ServerList;
 use super::skins::Skins;
 use super::text::Fonts;
 use super::view::View;
+use crate::fteqw::keys::KeyNumber;
 use crate::server::ServerCall;
 
 /// How much of the game a client's program may see, `csqc_nogameaccess`.
@@ -170,7 +173,8 @@ pub(in crate::fteqw) struct ClientSide {
     /// `csqcent`: the program's entity for each of the server's that it was told of.
     pub(super) entities: BTreeMap<EdictNumber, EdictNumber>,
     /// The keys that are down, each on its device.
-    pub(super) held: BTreeSet<(i32, u32)>,
+    pub(super) held: BTreeSet<(KeyNumber, u32)>,
+    pub(super) server_list: ServerList,
     /// `csqc_printbuffer`: what is printed of a line that has not ended.
     pub(super) printed: Vec<u8>,
     /// `csqc_deprecated_warned`: how often the program did what it should no longer do.
@@ -202,6 +206,56 @@ pub struct Asked {
     pub drawings: Vec<Drawing>,
     /// The file of another map, which the view is of from now on.
     pub world: Option<String>,
+    /// How the program has the mouse.
+    pub mouse: MouseUse,
+    /// The picture that the mouse points with, `None` for the client's own.
+    pub cursor: Option<Cursor>,
+    /// Where the mouse is to be put.
+    pub mouse_to: Option<[f32; 2]>,
+    /// The title of the window, empty for the client's own.
+    pub caption: Vec<u8>,
+    /// What to copy, in the order that the program asked for it.
+    pub copied: Vec<(Clipboard, Vec<u8>)>,
+    pub controllers: Vec<ControllerEffect>,
+}
+
+/// Whether a program has the mouse's moves or its place, `key_dest_absolutemouse`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MouseUse {
+    /// The mouse turns the player, and no cursor is seen.
+    #[default]
+    Moves,
+    Place,
+}
+
+/// `key_customcursor`: a picture that the mouse points with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cursor {
+    pub picture: Vec<u8>,
+    /// The pixel of the picture that points.
+    pub hotspot: [f32; 2],
+    pub scale: f32,
+}
+
+/// `clipboardtype_t`: what the system keeps a copied text as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clipboard {
+    Copied,
+    /// The text that is selected, which some systems paste with the middle button of the mouse.
+    Selected,
+}
+
+/// What a program has a game controller do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ControllerEffect {
+    /// How strongly the slow and the fast motor shake it, and for how many milliseconds.
+    Rumble(i32, [u16; 2], u32),
+    /// The same of the left and the right trigger.
+    RumbleTriggers(i32, [u16; 2], u32),
+    /// The colour of its light.
+    Light(i32, Vec3),
+    /// What its triggers do, in the controller's own bytes.
+    Triggers(i32, Vec<u8>),
 }
 
 impl Default for Asked {
@@ -215,6 +269,12 @@ impl Default for Asked {
             effects: Vec::new(),
             drawings: Vec::new(),
             world: None,
+            mouse: MouseUse::Moves,
+            cursor: None,
+            mouse_to: None,
+            caption: Vec::new(),
+            copied: Vec::new(),
+            controllers: Vec::new(),
         }
     }
 }

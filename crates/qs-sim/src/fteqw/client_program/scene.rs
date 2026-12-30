@@ -49,6 +49,9 @@ pub enum Drawing {
     Image(Vec<u8>, Image),
     /// What is drawn next goes to, or is read from, another texture.
     Texture(TextureUse),
+    /// `R_RemapShader`: the shader of the first name looks like that of the second from now on, whose
+    /// time is this much later.
+    Remap(Vec<u8>, Vec<u8>, f32),
 }
 
 /// How the pixels of a texture are read.

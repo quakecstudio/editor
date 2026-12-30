@@ -12,6 +12,7 @@ use qs_units::Vec3;
 
 use super::pictures::Image;
 use super::text::Font;
+use super::videos::Video;
 
 /// What the client answers for its program. A client without such a device keeps the answer that
 /// is here.
@@ -66,6 +67,88 @@ pub trait Devices {
     fn glyph_width(&self, font: &Font, _glyph: Drawn) -> i32 {
         font.height
     }
+
+    /// The sizes that the screen can have, the smaller first; none when the system does not say.
+    fn screen_sizes(&self) -> Vec<[i32; 2]> {
+        Vec::new()
+    }
+
+    /// `Sys_GetDesktopParameters`: the size that the screen has when no game changes it.
+    fn desktop_size(&self) -> Option<[i32; 2]> {
+        None
+    }
+
+    /// What kind of game controller has the number `device`.
+    fn controller(&self, _device: i32) -> Controller {
+        Controller::Missing
+    }
+
+    /// A game that the client can change to, or the one that it plays.
+    fn game_dir(&self, _place: GameDirPlace) -> Option<GameDir> {
+        None
+    }
+
+    /// Has the shader `shader` show the video `file`; whether the client can show it.
+    fn open_video(&self, _shader: &[u8], _file: &[u8]) -> bool {
+        false
+    }
+
+    /// The video that `shader` shows, or the one that fills the screen.
+    fn video(&self, _shader: Option<&[u8]>) -> Option<Rc<dyn Video>> {
+        None
+    }
+
+    fn close_video(&self, _shader: &[u8]) {}
+}
+
+/// `controllertype_e`: which signs a game controller has on its buttons.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Controller {
+    #[default]
+    Missing,
+    Unknown,
+    Xbox,
+    PlayStation,
+    Nintendo,
+    Virtual,
+}
+
+impl Controller {
+    pub(super) fn number(self) -> f32 {
+        const PLAYSTATION: f32 = 3.0;
+        const NINTENDO: f32 = 4.0;
+        const VIRTUAL: f32 = 5.0;
+        match self {
+            Self::Missing => 0.0,
+            Self::Unknown => 1.0,
+            Self::Xbox => 2.0,
+            Self::PlayStation => PLAYSTATION,
+            Self::Nintendo => NINTENDO,
+            Self::Virtual => VIRTUAL,
+        }
+    }
+}
+
+/// Which of the client's games is meant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameDirPlace {
+    /// The one that is played.
+    Current,
+    /// One of the list, from 0.
+    Listed(usize),
+}
+
+/// A game that a client can play, `struct modlist_s`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GameDir {
+    pub folder: Vec<u8>,
+    /// All the folders that its files are in, with `;` between them.
+    pub folders: Vec<u8>,
+    pub description: Option<Vec<u8>>,
+    /// The commands that set it up.
+    pub settings: Option<Vec<u8>>,
+    /// The name of a picture for it.
+    pub icon: Option<Vec<u8>>,
 }
 
 /// What a program asks of a particle effect.

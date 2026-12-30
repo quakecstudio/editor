@@ -23,10 +23,12 @@ use super::{
     Player, ProgramError, Scores, Screen, Seat, SentMoves, SentShape, SentSolid, ServerSound, Turn,
 };
 use crate::fixtures::{MapSpec, bsp, plane};
+use crate::fteqw::keys::KeyNumber;
 use crate::reading::Reader;
 use crate::world::tests::{bsp_file, compile_texts, ledge, sprite_file};
 
 mod effects;
+mod input;
 mod pictures;
 mod scene;
 
@@ -863,7 +865,7 @@ fn a_program_is_told_of_input() {
     let key = |going, key| {
         Event::Input(Input::Key {
             going,
-            key,
+            key: KeyNumber::new(key),
             character: 97,
             device: 1,
         })

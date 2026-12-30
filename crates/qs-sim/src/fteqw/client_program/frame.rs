@@ -9,6 +9,7 @@
 //! What the client shows a client program of the game (CSM-6): the time, the players, the
 //! numbers of the status bar and the moves that the player has made.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use qc_edict::EdictNumber;
@@ -16,6 +17,7 @@ use qc_vm::convert::{float_to_int, int_to_float};
 use qs_units::{Bounds, Vec3};
 
 use super::view::SkyRoom;
+use crate::fteqw::keys::KeyBinds;
 use crate::fteqw::pmove::Coordinates;
 use crate::protocol::Protocol;
 
@@ -357,6 +359,51 @@ pub enum Cover {
     Covered,
 }
 
+/// Where the mouse is, and how far it has moved since it was last asked, in the units that pictures
+/// are drawn in.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Mouse {
+    /// `mousecursor_x` and `mousecursor_y`.
+    pub place: [f32; 2],
+    /// `mousemove_x` and `mousemove_y`.
+    pub moved: [f32; 2],
+}
+
+/// Whether the game that is shown is a recording.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Playback {
+    #[default]
+    Live,
+    Demo,
+    /// A recording of every player, `DPB_MVD`.
+    MultiView,
+}
+
+/// The keys that a player tells the server, each with its value, which may have any bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UserInfo(BTreeMap<Vec<u8>, Vec<u8>>);
+
+impl UserInfo {
+    /// The value of `key`, empty when it has none.
+    #[must_use]
+    pub fn get(&self, key: &[u8]) -> &[u8] {
+        self.0.get(key).map_or(&[], Vec::as_slice)
+    }
+
+    /// `InfoBuf_SetStarBlobKey`: an empty value takes the key out.
+    pub fn set(&mut self, key: &[u8], value: &[u8]) {
+        if value.is_empty() {
+            self.0.remove(key);
+        } else {
+            self.0.insert(key.to_vec(), value.to_vec());
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
+        self.0.iter().map(|(key, value)| (&**key, &**value))
+    }
+}
+
 /// The size of the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Screen {
@@ -408,8 +455,12 @@ pub struct ClientFrame {
     pub connection: Connection,
     pub cover: Cover,
     pub screen: Screen,
-    /// `mousecursor_x` and `mousecursor_y`: where the mouse points, in the same units.
-    pub pointer: [f32; 2],
+    pub mouse: Mouse,
+    /// The commands of the keys, which the program may change.
+    pub keys: KeyBinds,
+    pub playback: Playback,
+    /// `cls.userinfo`: what each seat tells the server of its player, which the program may change.
+    pub user_info: [UserInfo; MAX_SEATS],
     /// `cl.intermissionmode` and `cl.completed_time`.
     pub intermission: i32,
     pub completed_at: f64,

@@ -17,6 +17,7 @@ use qs_units::Vec3;
 use super::incoming::{Allowed, Incoming, Reading};
 use super::side::Flavour;
 use super::{Move, ProgramError};
+use crate::fteqw::keys::KeyNumber;
 use crate::reading::Reader;
 use crate::server::ServerCall;
 
@@ -36,10 +37,10 @@ const PERCENT: f32 = 100.0;
 /// What the player did with the devices of the computer, with the device's number.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Input {
-    /// A key, by the program's number for it, and the character that it stands for.
+    /// A key, and the character that it stands for.
     Key {
         going: Going,
-        key: i32,
+        key: KeyNumber,
         character: i32,
         device: u32,
     },
@@ -319,13 +320,17 @@ impl ServerCall<'_, '_, '_> {
                         held.insert((key, on));
                         true
                     }
-                    Going::Up => held.remove(&(key, on)) || key == 0,
+                    Going::Up => held.remove(&(key, on)) || key == KeyNumber::default(),
                 };
                 // The key went down while something else had the keys.
                 if !was_down {
                     return Ok(false);
                 }
-                [int_to_float(key), int_to_float(character), as_float(on)]
+                [
+                    int_to_float(key.for_program()),
+                    int_to_float(character),
+                    as_float(on),
+                ]
             }
             Input::MouseMoved { by: at, device: on }
             | Input::MouseAt {

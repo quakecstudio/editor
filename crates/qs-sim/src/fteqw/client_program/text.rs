@@ -649,7 +649,7 @@ impl ServerCall<'_, '_, '_> {
             let [_, above] = layout.unit([0.0, int_to_float(y)]);
             self.text_box((left, above), (width, high));
         }
-        let cursor = screen.to_pixels(self.side().frame.pointer);
+        let cursor = screen.to_pixels(self.side().frame.mouse.place);
         let is_typed = flags.asks(FieldFlags::TYPED);
         for (start, end) in &lines {
             if y >= to_y {

@@ -227,7 +227,7 @@ impl MapCall<'_, '_, '_> {
     }
 
     /// An answer that is no text at all when it is empty.
-    fn give_key(&mut self, value: Vec<u8>) -> Result<(), RunError> {
+    pub(super) fn give_key(&mut self, value: Vec<u8>) -> Result<(), RunError> {
         if value.is_empty() {
             self.give_int(0)
         } else {

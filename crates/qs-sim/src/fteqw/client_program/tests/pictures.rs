@@ -631,7 +631,7 @@ fn a_typed_field_shows_its_cursor() {
 fn a_link_under_the_mouse_is_underlined() {
     let at = |place: [f32; 2]| {
         let mut spec = Spec::default();
-        spec.frame.pointer = place;
+        spec.frame.mouse.place = place;
         let body = "drawtextfield('0 0', '80 100', 3, \"ab^[cd\\\\url\\\\x^]ef\");";
         with(body, spec).0
     };
