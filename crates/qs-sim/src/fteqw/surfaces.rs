@@ -165,6 +165,11 @@ impl ModelIndex {
     pub(crate) const fn new(index: usize) -> Self {
         Self(index)
     }
+
+    /// Its place in the list.
+    pub(crate) const fn index(self) -> usize {
+        self.0
+    }
 }
 
 /// The faces of every brush model, by model index.

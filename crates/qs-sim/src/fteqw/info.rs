@@ -59,7 +59,6 @@ const LAST_COLOR: i32 = 13;
 const QUOTED: usize = 8192;
 /// The frags that tell NetQuake's clients of one that watches.
 const WATCHING: i32 = -999;
-const PERCENT: usize = 100;
 const NO_DOWNLOAD: &[u8] = b"-1";
 /// The keys of FTEQW's that no server of ours has a value for: its bans, its certificates and its
 /// ranks.
@@ -536,7 +535,6 @@ impl ServerCall<'_, '_, '_> {
             return Vec::new();
         };
         let is_person = slot.kind == SlotKind::Local;
-        let state = slot.quake_world();
         match key {
             b"ip" | b"realip" => if !slot.is_in_use() {
                 b"".as_slice()
@@ -548,8 +546,10 @@ impl ServerCall<'_, '_, '_> {
             .to_vec(),
             b"csqcactive" | b"*csqcactive" => b"0".to_vec(),
             b"ping" | b"svping" => {
+                if !is_person {
+                    return b"0".to_vec();
+                }
                 let ping = match self.game() {
-                    _ if !is_person => 0,
                     Game::QuakeWorld => {
                         let cvars = &self.server.builtins.engine().cvars;
                         cvars.info().ping(id.info_slot())
@@ -562,20 +562,16 @@ impl ServerCall<'_, '_, '_> {
                 let challenge = slot.challenge.unwrap_or(0).cast_unsigned();
                 challenge.to_string().into_bytes()
             }
-            b"*userid" => self.userid(id).to_string().into_bytes(),
+            b"*userid" => slot.userid(id).to_string().into_bytes(),
             b"download" => {
-                let download = state.and_then(|state| state.download.as_ref());
-                download.map_or_else(
+                let percent = slot.percent_downloaded();
+                percent.map_or_else(
                     || NO_DOWNLOAD.to_vec(),
-                    |download| {
-                        let done = download.count.saturating_mul(PERCENT);
-                        let percent = done.checked_div(download.file.len()).unwrap_or(0);
-                        percent.to_string().into_bytes()
-                    },
+                    |percent| percent.to_string().into_bytes(),
                 )
             }
+            b"protocol" if !is_person => Vec::new(),
             b"protocol" => match self.game() {
-                _ if !is_person => b"".as_slice(),
                 Game::QuakeWorld => b"quakeworld+",
                 Game::Quake | Game::Hexen2 => match self.server.messages.protocol.version() {
                     ProtocolVersion::NetQuake => b"quake".as_slice(),
@@ -598,17 +594,6 @@ impl ServerCall<'_, '_, '_> {
     pub(super) fn team_of(&mut self, id: ClientId) -> Vec<u8> {
         self.refresh_userinfo(id);
         self.info_text(InfoTable::User(id.info_slot()), b"team")
-    }
-
-    /// The number that a client has had since it connected. NetQuake's clients are known by their
-    /// slots.
-    fn userid(&self, id: ClientId) -> i32 {
-        let slot = self.server.clients.get(id);
-        let state = slot.and_then(|slot| slot.quake_world());
-        state.map_or_else(
-            || i32::try_from(id.edict()).unwrap_or(0),
-            |state| state.userid,
-        )
     }
 
     /// Whether there is a client in slot `id`.
@@ -859,7 +844,10 @@ impl ServerCall<'_, '_, '_> {
         if name.iter().all(u8::is_ascii_digit) {
             let number = atoi(name);
             return there
-                .filter(|id| self.userid(*id) == number)
+                .filter(|id| {
+                    let slot = self.server.clients.get(*id);
+                    slot.is_some_and(|slot| slot.userid(*id) == number)
+                })
                 .take(1)
                 .collect();
         }

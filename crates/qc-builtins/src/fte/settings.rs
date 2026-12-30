@@ -30,6 +30,8 @@ pub(super) const fn of_game(game: Game) -> Settings {
 
 /// Each setting's name and its value until something sets it.
 pub(super) const SETTINGS: Settings = &[
+    ("_pext_infoblobs", "0"),
+    ("_pext_vrinputs", "0"),
     ("cl_rollangle", "2.0"),
     ("cl_rollspeed", "200"),
     ("developer", "0"),
@@ -59,7 +61,12 @@ pub(super) const SETTINGS: Settings = &[
     ("pr_autocreatecvars", "1"),
     ("pr_brokenfloatconvert", "0"),
     ("pr_droptofloorunits", "256"),
+    ("pr_compatabilitytest", "0"),
     ("pr_enable_uriget", "1"),
+    // FTE hides it, because maps ask for it that have no use for it.
+    ("pr_ext_dp_qc_getsurface", ""),
+    ("pr_imitatemvdsv", "0"),
+    ("pr_overridebuiltins", "1"),
     ("pr_sourcedir", "src"),
     ("pr_tempstringsize", "4096"),
     ("sv_accelerate", "10"),

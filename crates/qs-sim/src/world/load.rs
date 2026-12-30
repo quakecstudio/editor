@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use qc_builtins::EngineState;
 use qc_builtins::engine_state::{EngineProfile, EngineStrings, LevelState, SetString};
 use qc_builtins::fte::ProgramKind;
+use qc_builtins::fte::extensions::Logic;
 use qc_builtins::fte::system::Host;
 use qc_builtins::hexen2_strings::HostStrings;
 use qc_builtins::info::InfoTable;
@@ -270,7 +271,8 @@ impl World {
         match options.profile {
             EngineProfile::Id | EngineProfile::VkQuake => {}
             EngineProfile::Fteqw => {
-                engine.start_fteqw(ProgramKind::Server(game), game);
+                let logic = Logic::of(progs, game);
+                engine.start_fteqw(ProgramKind::Server(game), game, logic);
                 engine.fte.host = options.system.clone();
                 machine.name_builtins(progs, |name| {
                     u32::try_from(engine.fte.numbers.map_named(name)?).ok()

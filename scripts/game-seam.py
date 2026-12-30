@@ -93,6 +93,7 @@ GAME_TYPES = {
 
 # Enums whose variants name a game but which choose no game's behaviour, and why.
 NOT_GAME_TYPES = {
+    ("qs-sim", "Margin"): "how much a model's box is widened; Hexen II's way is one",
     ("qc-builtins", "Encoding"): "what the bytes of a text are; one is Quake's character set",
     ("quakec-ide", "TemplateArg"): "a starter project's name",
     ("qs-templates", "Template"): "a starter project's name",

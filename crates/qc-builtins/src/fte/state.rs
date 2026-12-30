@@ -15,6 +15,7 @@ use qc_vm::Machine;
 use qc_vm::convert::{float_to_int, int_to_float};
 
 use super::buffers::Buffers;
+use super::extensions::{Logic, Mvdsv, Offered, Rules};
 use super::files::Files;
 use super::hash::Tables;
 use super::search::Searches;
@@ -29,6 +30,8 @@ use crate::engine_state::{EngineState, Letters};
 pub struct FteState {
     /// The function of each builtin number (FTEBI-1).
     pub numbers: Numbers,
+    /// Whose rules the program is written for (FTEBI-1.6).
+    pub logic: Logic,
     /// The program's string buffers (FTEBI-6).
     pub buffers: Buffers,
     /// Its hash tables (FTEBI-7).
@@ -145,13 +148,40 @@ impl Versions {
 impl EngineState {
     /// Gets the engine ready for a program of `kind` of `game`'s that runs under FTEQW: its builtin numbers
     /// (FTEBI-1) and the settings its builtins read (FTEBI-2.1).
-    pub fn start_fteqw(&mut self, kind: ProgramKind, game: Game) {
-        self.fte.numbers = Numbers::new(kind);
+    pub fn start_fteqw(&mut self, kind: ProgramKind, game: Game, logic: Logic) {
         self.cvars.match_letters(Letters::AnyCase);
         for (name, value) in SETTINGS.iter().chain(of_game(game)) {
             self.cvars.start(name, value);
         }
         self.cvars.join_names();
+        let is_set = |name| self.cvars.value(name).is_some_and(|value| value > 0.0);
+        let rules = Rules {
+            logic,
+            mvdsv: if is_set("pr_imitatemvdsv") {
+                Mvdsv::Imitated
+            } else {
+                Mvdsv::Not
+            },
+            offered: if is_set("pr_compatabilitytest") {
+                Offered::Asked
+            } else {
+                Offered::AtStart
+            },
+        };
+        self.fte.logic = logic;
+        self.fte.numbers = Numbers::new(kind, rules);
+        let is_imitator = match kind {
+            ProgramKind::Server(Game::QuakeWorld) => rules.mvdsv == Mvdsv::Imitated,
+            ProgramKind::Server(Game::Quake | Game::Hexen2)
+            | ProgramKind::Client
+            | ProgramKind::Menu => false,
+        };
+        if is_imitator {
+            self.fte.print(
+                b"Be aware that MVDSV does not follow standards. Please encourage mod developers to \
+                  not require pr_imitatemvdsv to be set.\n",
+            );
+        }
     }
 
     /// The program that ran under FTEQW ends, its memory still in `machine`. The files it left open

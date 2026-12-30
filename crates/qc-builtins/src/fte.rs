@@ -11,6 +11,7 @@ pub mod buffers;
 pub(crate) mod digest;
 pub(crate) mod encoding;
 mod error;
+pub mod extensions;
 pub mod files;
 pub mod funstring;
 pub mod hash;
@@ -31,6 +32,8 @@ pub mod value;
 pub mod vectors;
 
 use qc_progs::Game;
+
+use extensions::{Logic, MVDSV, Mvdsv, Offered, RERELEASE, Rules, Taken};
 
 pub use crate::dispatch::fte::{Call, FteHost, Triggers, fixme};
 pub use crate::printf::general;
@@ -196,13 +199,13 @@ impl Default for Numbers {
 impl Numbers {
     /// `PR_ResetBuiltins`: the numbers a program of `kind` starts with (FTEBI-1.2, FTEBI-1.3).
     #[must_use]
-    pub fn new(kind: ProgramKind) -> Self {
+    pub fn new(kind: ProgramKind, rules: Rules) -> Self {
         let mut numbers = Self {
             kind,
             functions: vec![None; kind.numbers()],
         };
         match kind {
-            ProgramKind::Server(game) => numbers.number_server(game),
+            ProgramKind::Server(game) => numbers.number_server(game, rules),
             ProgramKind::Client | ProgramKind::Menu => {
                 for row in kind.rows() {
                     numbers.set(row.extension, row.function);
@@ -214,15 +217,24 @@ impl Numbers {
 
     /// FTEBI-1.2: the game's own numbers, then each extension number that nothing has yet and that
     /// one current row alone asks for, or only obsolete rows.
-    fn number_server(&mut self, game: Game) {
+    fn number_server(&mut self, game: Game, rules: Rules) {
         for row in table::SERVER {
             self.set(row.game_number(game), row.function);
         }
         match game {
             Game::QuakeWorld => {
-                self.enable("precache_vwep_model");
+                self.enable("precache_vwep_model", None, Taken::Replaced);
+                match rules.mvdsv {
+                    Mvdsv::Not => {}
+                    Mvdsv::Imitated => self.enable_all(&MVDSV),
+                }
             }
             Game::Quake | Game::Hexen2 => {}
+        }
+        match (rules.logic, rules.offered) {
+            (Logic::Rerelease, _) => return self.enable_all(&RERELEASE),
+            (Logic::Original, Offered::Asked) => return,
+            (Logic::Original, Offered::AtStart) => {}
         }
         // `builtincount`: the current rows that ask for each number.
         let mut askers = vec![0_usize; self.functions.len()];
@@ -245,18 +257,30 @@ impl Numbers {
         }
     }
 
-    /// `PR_EnableEBFSBuiltin`: gives the builtin `name` its extension number, whatever has it.
-    /// Returns the number, 0 for a name the table does not have.
-    pub(crate) fn enable(&mut self, name: &str) -> usize {
+    fn enable_all(&mut self, builtins: &[(&str, usize)]) {
+        for (name, number) in builtins {
+            self.enable(name, Some(*number), Taken::Replaced);
+        }
+    }
+
+    /// `PR_EnableEBFSBuiltin`: gives the builtin `name` the number `asked`, or its extension number
+    /// (FTEBI-36.4). Returns the number, -1 for a builtin that has none, and `None` when the table
+    /// does not have the builtin or another keeps the number.
+    pub(crate) fn enable(&mut self, name: &str, asked: Option<usize>, taken: Taken) -> Option<i32> {
         let row = self.kind.rows().iter();
         let found = row
             .filter(|row| row.function.is_some())
             .find(|row| row.name == name);
-        let Some(row) = found else {
-            return 0;
-        };
-        self.set(row.extension, row.function);
-        row.extension
+        let row = found?;
+        let number = asked.unwrap_or(row.extension);
+        if number == 0 {
+            return Some(-1);
+        }
+        match (taken, self.function(number)) {
+            (Taken::Kept, Some(function)) if Some(function) != row.function => return None,
+            _ => self.set(number, row.function),
+        }
+        i32::try_from(number).ok()
     }
 
     /// Number 0 is no builtin's: a row has it for a number it lacks.

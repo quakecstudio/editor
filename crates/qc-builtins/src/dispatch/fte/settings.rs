@@ -97,8 +97,9 @@ impl Call<'_, '_, '_> {
             _ => None,
         };
         if let Some(builtin) = builtin {
-            let number = self.engine().fte.numbers.enable(builtin);
-            let number = i32::try_from(number).unwrap_or(i32::MAX);
+            let taken = self.taken();
+            let numbers = &mut self.engine().fte.numbers;
+            let number = numbers.enable(builtin, None, taken).unwrap_or(0);
             return self.return_float(int_to_float(number));
         }
         let setting = self

@@ -19,7 +19,7 @@ use qs_units::Vec3;
 
 use super::map::MapCall;
 use super::telling::{Prompt, PromptMove};
-use crate::clients::{ClientId, Link, SlotKind};
+use crate::clients::{ClientId, ClientSlot, SlotKind};
 use crate::messages::{BIT_MASK, BYTE_SHIFT, Message, Overflow};
 use crate::protocol::{SVC_CENTERPRINT, SVC_TEMP_ENTITY};
 use crate::server::ServerCall;
@@ -167,12 +167,8 @@ impl ServerCall<'_, '_, '_> {
 
     /// Whether the client `id` is a spectator that follows client `other`.
     pub(super) fn follows(&self, id: ClientId, other: ClientId) -> bool {
-        let state = self
-            .server
-            .clients
-            .get(id)
-            .and_then(|slot| slot.quake_world());
-        state.is_some_and(|state| state.spec_track == Some(other))
+        let slot = self.server.clients.get(id);
+        slot.is_some_and(|slot| slot.followed() == Some(other))
     }
 
     /// The client that the program's `msg_entity` is.
@@ -320,13 +316,8 @@ impl ServerCall<'_, '_, '_> {
 
     /// Whether client `id` has reliable messages that wait for room: `num_backbuf` is above 0.
     pub(super) fn is_backed_up(&self, id: ClientId) -> bool {
-        let state = self
-            .server
-            .clients
-            .get(id)
-            .and_then(|slot| slot.quake_world());
-        let link = state.and_then(|state| state.connection.link());
-        link.is_some_and(Link::is_backed_up)
+        let slot = self.server.clients.get(id);
+        slot.is_some_and(ClientSlot::is_backed_up)
     }
 }
 

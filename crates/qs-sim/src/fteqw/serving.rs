@@ -154,12 +154,11 @@ impl MapCall<'_, '_, '_> {
 
     /// `PF_finaleFinished_qex`: whether a player holds the attack button.
     fn finale_finished(&mut self) -> Result<(), RunError> {
-        let is_holding = self.server.clients.iter().any(|(_, slot)| {
-            let buttons = slot
-                .quake_world()
-                .map_or(slot.cmd.buttons, |state| state.oldbuttons);
-            buttons & ATTACK != 0
-        });
+        let is_holding = self
+            .server
+            .clients
+            .iter()
+            .any(|(_, slot)| slot.held_buttons() & ATTACK != 0);
         self.answer(if is_holding { Answer::Yes } else { Answer::No })
     }
 }

@@ -24,7 +24,9 @@ use super::sending::{Audience, Delivery, Ears, Followers, Reach, Shared};
 use super::world::Solidity;
 use crate::HALF;
 use crate::messages::builtins::SoundStart;
-use crate::messages::{ATTENUATION_SCALE, H2_MAX_SOUNDS_OLD, SOUND_CHANNEL_SHIFT, VOLUME_SCALE};
+use crate::messages::{
+    ATTENUATION_SCALE, H2_MAX_SOUNDS_OLD, Message, SOUND_CHANNEL_SHIFT, VOLUME_SCALE,
+};
 use crate::protocol::{
     DEFAULT_SOUND_PACKET_VOLUME, SND_ATTENUATION, SND_LARGEENTITY, SND_LARGESOUND, SND_VOLUME,
     SVC_SOUND, SVC_SPAWNSTATICSOUND, SVC_SPAWNSTATICSOUND2, hexen2::SND_OVERFLOW, quakeworld,
@@ -147,6 +149,63 @@ impl Sent {
             | has(!self.velocity.is_zero(), SND_VELOCITY);
         mask | has(mask > i32::from(u8::MAX), SND_MOREFLAGS)
     }
+
+    /// The bytes of a message that say how loud the sound is and how it fades.
+    fn loudness(&self) -> Vec<u8> {
+        let mask = self.mask();
+        let mut loudness = Vec::new();
+        if mask & SND_VOLUME != 0 {
+            loudness.push(low(self.volume));
+        }
+        if mask & SND_ATTENUATION != 0 {
+            let faded = float_to_int((self.attenuation * ATTENUATION_SCALE).clamp(0.0, BYTE));
+            loudness.push(low(faded));
+        }
+        loudness
+    }
+
+    /// The channel and the entity in one number.
+    fn packed(&self) -> i32 {
+        let entity = i32::try_from(self.entity).unwrap_or(0);
+        (entity << SOUND_CHANNEL_SHIFT) | self.channel
+    }
+
+    /// The parts of a message that can say everything of a sound, after its number.
+    fn write_extended(&self, message: &mut Message) {
+        let mask = self.mask();
+        let number = i32::try_from(self.number).unwrap_or(0);
+        message.write_byte(mask);
+        if mask & SND_MOREFLAGS != 0 {
+            message.write_uint64(u64::from((mask >> FLAGS_SHIFT).cast_unsigned()));
+        }
+        message.write_bytes(&self.loudness());
+        if mask & SND_PITCHADJ != 0 {
+            let pitch = (self.playing.rate * PITCH_SCALE).clamp(1.0, BYTE);
+            message.write_byte(float_to_int(pitch));
+        }
+        if mask & SND_TIMEOFS != 0 {
+            let time = self.playing.offset.saturating_mul(TIME_SCALE);
+            message.write_short(time.clamp(SHORTEST, LONGEST));
+        }
+        if mask & SND_VELOCITY != 0 {
+            for speed in self.velocity.get() {
+                let speed = (speed * SPEED_SCALE).clamp(-FASTEST, FASTEST);
+                message.write_short(float_to_int(speed));
+            }
+        }
+        if mask & SND_LARGEENTITY != 0 {
+            message.write_entity(self.entity);
+            message.write_byte(self.channel);
+        } else {
+            message.write_short(self.packed());
+        }
+        if mask & SND_LARGESOUND != 0 {
+            message.write_short(number);
+        } else {
+            message.write_byte(number);
+        }
+        message.write_place(self.place);
+    }
 }
 
 /// The low byte of a number, which is all that `MSG_WriteByte` writes.
@@ -161,84 +220,48 @@ impl ServerCall<'_, '_, '_> {
         let mask = sound.mask();
         let entity = i32::try_from(sound.entity).unwrap_or(0);
         let number = i32::try_from(sound.number).unwrap_or(0);
-        let packed = (entity << SOUND_CHANNEL_SHIFT) | sound.channel;
-        let faded = float_to_int((sound.attenuation * ATTENUATION_SCALE).clamp(0.0, BYTE));
+        let packed = sound.packed();
         let is_plain = sound.channel < LARGE_CHANNEL
             && entity < QUAKEWORLD_ENTITY
             && mask & !(SND_VOLUME | SND_ATTENUATION) == 0;
-        let mut loudness = Vec::new();
-        if mask & SND_VOLUME != 0 {
-            loudness.push(low(sound.volume));
-        }
-        if mask & SND_ATTENUATION != 0 {
-            loudness.push(low(faded));
-        }
-        self.message_of(|message| {
-            match self.game() {
-                Game::Quake => message.write_byte(SVC_SOUND),
-                Game::Hexen2 => {
-                    let over = number.saturating_sub(H2_MAX_SOUNDS_OLD);
-                    let (number, more) = if over < 0 {
-                        (number, 0)
-                    } else {
-                        (over, SND_OVERFLOW)
-                    };
-                    message.write_byte(SVC_SOUND);
-                    message.write_byte(mask & (SND_VOLUME | SND_ATTENUATION) | more);
-                    message.write_bytes(&loudness);
-                    message.write_short(packed);
-                    message.write_byte(number);
-                    message.write_place(sound.place);
-                    return;
-                }
-                Game::QuakeWorld if is_plain => {
-                    let mut packed = packed;
-                    if mask & SND_VOLUME != 0 {
-                        packed |= quakeworld::SND_VOLUME;
-                    }
-                    if mask & SND_ATTENUATION != 0 {
-                        packed |= quakeworld::SND_ATTENUATION;
-                    }
-                    message.write_byte(SVC_SOUND);
-                    message.write_short(packed);
-                    message.write_bytes(&loudness);
-                    message.write_byte(number);
-                    message.write_place(sound.place);
-                    return;
-                }
-                Game::QuakeWorld => message.write_byte(SVC_SOUND_EXTENDED),
+        let loudness = sound.loudness();
+        self.message_of(|message| match self.game() {
+            Game::Quake => {
+                message.write_byte(SVC_SOUND);
+                sound.write_extended(message);
             }
-            message.write_byte(mask);
-            if mask & SND_MOREFLAGS != 0 {
-                message.write_uint64(u64::from((mask >> FLAGS_SHIFT).cast_unsigned()));
-            }
-            message.write_bytes(&loudness);
-            if mask & SND_PITCHADJ != 0 {
-                let pitch = (sound.playing.rate * PITCH_SCALE).clamp(1.0, BYTE);
-                message.write_byte(float_to_int(pitch));
-            }
-            if mask & SND_TIMEOFS != 0 {
-                let time = sound.playing.offset.saturating_mul(TIME_SCALE);
-                message.write_short(time.clamp(SHORTEST, LONGEST));
-            }
-            if mask & SND_VELOCITY != 0 {
-                for speed in sound.velocity.get() {
-                    let speed = (speed * SPEED_SCALE).clamp(-FASTEST, FASTEST);
-                    message.write_short(float_to_int(speed));
-                }
-            }
-            if mask & SND_LARGEENTITY != 0 {
-                message.write_entity(sound.entity);
-                message.write_byte(sound.channel);
-            } else {
+            Game::Hexen2 => {
+                let over = number.saturating_sub(H2_MAX_SOUNDS_OLD);
+                let (number, more) = if over < 0 {
+                    (number, 0)
+                } else {
+                    (over, SND_OVERFLOW)
+                };
+                message.write_byte(SVC_SOUND);
+                message.write_byte(mask & (SND_VOLUME | SND_ATTENUATION) | more);
+                message.write_bytes(&loudness);
                 message.write_short(packed);
-            }
-            if mask & SND_LARGESOUND != 0 {
-                message.write_short(number);
-            } else {
                 message.write_byte(number);
+                message.write_place(sound.place);
             }
-            message.write_place(sound.place);
+            Game::QuakeWorld if is_plain => {
+                let mut packed = packed;
+                if mask & SND_VOLUME != 0 {
+                    packed |= quakeworld::SND_VOLUME;
+                }
+                if mask & SND_ATTENUATION != 0 {
+                    packed |= quakeworld::SND_ATTENUATION;
+                }
+                message.write_byte(SVC_SOUND);
+                message.write_short(packed);
+                message.write_bytes(&loudness);
+                message.write_byte(number);
+                message.write_place(sound.place);
+            }
+            Game::QuakeWorld => {
+                message.write_byte(SVC_SOUND_EXTENDED);
+                sound.write_extended(message);
+            }
         })
     }
 
@@ -502,8 +525,11 @@ impl MapCall<'_, '_, '_> {
         };
         let is_large = number > usize::from(u8::MAX);
         let game = world.game();
-        if is_large && world.server.messages.protocol.is_netquake() && game == Game::Quake {
-            return Ok(());
+        match game {
+            Game::Quake if is_large && world.server.messages.protocol.is_netquake() => {
+                return Ok(());
+            }
+            Game::Quake | Game::QuakeWorld | Game::Hexen2 => {}
         }
         let short = i32::try_from(number).unwrap_or(0);
         let message = world.message_of(|message| {

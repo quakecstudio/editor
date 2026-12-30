@@ -18,7 +18,7 @@ use qc_vm::convert::{float_to_int, int_to_float};
 use super::map::MapCall;
 use super::sending::Delivery;
 use super::translating::reformat;
-use crate::clients::{ClientId, SlotKind};
+use crate::clients::{ClientId, ClientSlot, SlotKind};
 use crate::messages::PRINT_HIGH;
 use crate::player::UserCmd;
 use crate::protocol::{SVC_PRINT, SVC_STUFFTEXT};
@@ -122,12 +122,8 @@ impl ServerCall<'_, '_, '_> {
 
     /// The lowest level of the prints that client `id` wants.
     fn level_of(&self, id: ClientId) -> i32 {
-        let state = self
-            .server
-            .clients
-            .get(id)
-            .and_then(|slot| slot.quake_world());
-        state.map_or(0, |state| state.message_level)
+        let slot = self.server.clients.get(id);
+        slot.map_or(0, ClientSlot::message_level)
     }
 
     /// `SV_PrintToClient`.

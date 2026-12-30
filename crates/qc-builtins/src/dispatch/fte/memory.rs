@@ -165,7 +165,7 @@ impl Call<'_, '_, '_> {
         }
     }
 
-    fn memfree(&mut self) -> Outcome {
+    pub(super) fn memfree(&mut self) -> Outcome {
         let address = self.int(0)?.cast_unsigned();
         if address != 0
             && let Err(error) = self.context.machine().free(address)
@@ -271,7 +271,7 @@ impl Call<'_, '_, '_> {
     }
 
     /// Whether `size` bytes could be at `pointer`, asked before they are made.
-    fn has_room(&self, pointer: i32, size: usize) -> bool {
+    pub(super) fn has_room(&self, pointer: i32, size: usize) -> bool {
         match StringValue::of(pointer) {
             StringValue::Temporary => size <= LONGEST_TEMPORARY,
             StringValue::Address | StringValue::Static => {

@@ -15,9 +15,11 @@ mod encoding;
 mod engine;
 mod entities;
 mod entity_text;
+mod extensions;
 mod files;
 mod json;
 mod memory;
+mod mvdsv;
 mod numbers;
 mod programs;
 mod search;
@@ -71,6 +73,11 @@ pub trait FteHost: Builtins {
 
     /// `World_UnlinkEdict`: takes `entity` out of the world.
     fn unlink(&mut self, _entity: EdictNumber) {}
+
+    /// Whether `entity` is no client, or one that reads what the server sends (FTEBI-36.2).
+    fn reads_messages(&self, _entity: EdictNumber) -> bool {
+        true
+    }
 }
 
 /// What an entity that is linked does to the triggers it is in.
@@ -117,7 +124,9 @@ impl Function {
             .or_else(|| call.programs(self))
             .or_else(|| call.entities(self))
             .or_else(|| call.entity_texts(self))
-            .or_else(|| call.json(self));
+            .or_else(|| call.json(self))
+            .or_else(|| call.extensions(self))
+            .or_else(|| call.mvdsv(self));
         match done {
             Some(done) => Some(done.map_err(|error| to_run_error(context, error))),
             None => call

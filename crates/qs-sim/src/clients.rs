@@ -466,6 +466,7 @@ impl ClientSlot {
     }
 
     /// What QuakeWorld's server keeps; `None` for a Quake slot.
+    #[cfg(test)]
     pub(crate) fn quake_world(&self) -> Option<&QuakeWorldClient> {
         match &self.lifecycle {
             Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,

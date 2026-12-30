@@ -33,6 +33,17 @@ impl Machine {
         }
     }
 
+    /// `PR_GetFunctionInfo`: the builtin that `progs`' function `function` is, with the number it
+    /// got by its name; `None` for a function of statements and for a number that is no function's.
+    #[must_use]
+    pub fn builtin_of(&self, progs: &Progs<'_>, function: i32) -> Option<u32> {
+        let named = self.fte.as_ref().and_then(|fte| fte.named.get(&function));
+        named.copied().or_else(|| {
+            let index = usize::try_from(function).ok()?;
+            u32::try_from(progs.functions().get(index)?.builtin_number()?).ok()
+        })
+    }
+
     /// `PR_memalloc`: the address of `size` new bytes of 0 (FTEVM-19.1); `None` when memory is
     /// full, or for a program that does not run on FTE's opcodes.
     pub fn allocate(&mut self, size: u32) -> Option<u32> {

@@ -31,6 +31,14 @@ compiles them. A row whose function is `PF_Fixme` is a builtin that kind of prog
   "Builtin N:name not implemented.", the number and the name the program gave it, and
   "Mod is not compatible.". When FTE lists builtins with that extension number, their names are printed first, after
   "Mod forgot to ensure support for builtin N:name".
+- **FTEBI-1.6** Three things change the numbers that a server's program starts with:
+  - `pr_imitatemvdsv` above 0 gives a QuakeWorld program MVDSV's builtins at MVDSV's numbers, 83 to 103. The engine
+    prints a line that says so.
+  - `pr_compatabilitytest` above 0 leaves out step 3 of FTEBI-1.2. A builtin gets its extension number when the
+    program asks for an extension that has it.
+  - A Quake program for the re-release has the re-release's builtins at 79 to 92, `checkextension` at 99, and no other
+    extension number. It is one for the re-release when it has a function `ex_centerprint` and none called
+    `centerprint`, or when the first function that it declares as builtin 90 has `centerprint` in its name.
 
 The vectors of FTEBI-2 and the sections after it are the QuakeC programs of
 [`vectors/fte-server/`](vectors/fte-server/README.md). FTE's own server ran each one, and what it printed is beside it.
@@ -736,3 +744,52 @@ game's own is 0. Number -1 is the program that runs, -2 the first program that h
 
 - **FTEBI-23.1** A sound that starts and is not in the list is added to it, and the console says
   `WARNING: SV_StartSound: sound` and the name, and `not precached`. The clients are told of it, so that they hear it.
+
+## FTEBI-36 What the engine has
+
+**Source:** `common/pr_bgcmd.c`, `QSG_Extensions`, `check_pext_rpd`, `check_notrerelease`; `server/pr_cmds.c`,
+`PF_checkextension`, `PF_checkbuiltin`, `PF_builtinsupported`, `PF_Ignore`, `PR_EnableEBFSBuiltin`; `common/net_chan.c`,
+`Net_PextMask`.
+
+`cargo xtask engines` writes FTE's extensions to `crates/qc-builtins/src/fte/table.rs` too. It leaves out the ones that a
+build of FTE without some of its parts leaves out: Quake II's and Quake III's games, a database, and pages from the web.
+Our engine has none of those.
+
+- **FTEBI-36.1** `checkextension` says whether FTE has the extension of that name, in letters of any case.
+- **FTEBI-36.2** An extension that needs a client to understand its messages is there when the program names no client.
+  When it names one, that client must read messages, which a bot does not. Two of these extensions also need a setting
+  that is 0 at the start: `FTE_INFOBLOBS` needs `_pext_infoblobs`, and `FTE_VRINPUTS` needs `_pext_vrinputs`. A program
+  for the re-release does not have the extensions whose builtins the re-release changed.
+- **FTEBI-36.3** The first question about an extension makes a setting, `pr_ext_` and the name in small letters, with the
+  value 1. Its value cannot be read by the program. The answer is 0 while the setting is 0. The setting of
+  `DP_QC_GETSURFACE` is empty from the start, so FTE hides that extension.
+- **FTEBI-36.4** An extension's builtins get their extension numbers when the program asks for it. `builtin_find` and
+  `map_builtin` do this for one builtin, and a second parameter that is not 0 is the number to give it. The builtin
+  replaces the one that has the number, unless `pr_overridebuiltins` is 0. Then the answer is 0. The answer is also 0 for a
+  builtin that the program's kind does not have. For an extension with such a builtin the engine also prints
+  "Failed to initialise builtin".
+- **FTEBI-36.5** `checkbuiltin` says whether a function is a builtin that the engine has. It is 0 for a function of the
+  program's own, for a number with no builtin, and for the builtins of FTEBI-36.6.
+- **FTEBI-36.6** Some builtins do nothing and give 0, such as `ignore`, `getsoundtime`, `getchannellevel` and
+  `soundlength`.
+
+## FTEBI-37 MVDSV's builtins
+
+**Source:** `server/pr_cmds.c`, `PF_substr`, `PF_str2byte`, `PF_str2short`, `PF_mvdsv_newstring`, `PF_mvdsv_freestring`,
+`PF_MVDSV_strcpy`, `PF_MVDSV_strncpy`, `PF_strstr`, `PF_logtext`, `readable2`, `PF_forcedemoframe`.
+
+- **FTEBI-37.1** `substr` gives at most 4095 bytes of a text, and an empty text for a start past its end or a length of 0
+  or less. FTE reads the memory before the text for a start below 0. Ours starts at the first byte.
+- **FTEBI-37.2** `str2byte` gives the first byte of a text as a signed number. `str2short` gives the first two, the low
+  byte first.
+- **FTEBI-37.3** `mvdnewstr` copies a text to new memory. The second parameter is the number of bytes to have, when that
+  is more than the text needs. `mvdfreestr` gives the memory back.
+- **FTEBI-37.4** `mvdstrcpy` writes a text and its end at an address, and `mvdstrncpy` a number of bytes, with zeros after
+  a text that is shorter. An address that is not in the program's memory is an error, "PF_strcpy: invalid dest" or
+  "PF_strncpy: invalid dest".
+- **FTEBI-37.5** `strstr` gives the rest of a text from the first place where the other text is in it, and no string when
+  it is nowhere.
+- **FTEBI-37.6** `logtext` adds a text and a zero byte to the file with the given name and `.log`. Characters of Quake's
+  own set are written as plain ones, and the text is UTF-8. With a second parameter that is not 0 the text is printed
+  as well.
+- **FTEBI-37.7** `forcedemoframe` does nothing, because our server records no demo.

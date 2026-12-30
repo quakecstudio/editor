@@ -108,11 +108,6 @@ fn byte(value: f32) -> i32 {
     float_to_int(value.clamp(0.0, BYTE))
 }
 
-/// The bits of a truth.
-fn truth(is_so: bool) -> i32 {
-    i32::from(is_so)
-}
-
 /// What `TEQW_QWBLOOD` counts for a number of particles.
 fn drops(count: i32) -> i32 {
     count.saturating_add(FEW_PARTICLES).wrapping_div(DROP)
@@ -214,6 +209,40 @@ impl ServerCall<'_, '_, '_> {
             message.write_place(end);
         });
         self.show(Reach::Heard(start, Ears::Eyes), &message)
+    }
+
+    fn show_weather(
+        &mut self,
+        kind: i32,
+        places: [Vec3; 3],
+        count: f32,
+        color: i32,
+    ) -> Result<(), RunError> {
+        let message = self.tent(kind, |message| {
+            for place in places {
+                message.write_place(place);
+            }
+            message.write_short(float_to_int(count.min(int_to_float(MOST))));
+            message.write_byte(color);
+        });
+        self.show(Reach::All, &message)
+    }
+
+    fn show_ball(
+        &mut self,
+        place: Vec3,
+        radius: i32,
+        [color, count, effect]: [i32; 3],
+    ) -> Result<(), RunError> {
+        let message = self.message_of(|message| {
+            message.write_byte(SVC_PARTICLE4);
+            message.write_place(place);
+            message.write_byte(radius.clamp(0, i32::from(u8::MAX)));
+            message.write_short(color);
+            message.write_byte(count);
+            message.write_byte(effect);
+        });
+        self.show(Reach::Seen(place), &message)
     }
 }
 
@@ -341,8 +370,8 @@ impl MapCall<'_, '_, '_> {
         let color = self.int_of(2)? & i32::from(u8::MAX);
         let count = self.int_of(PARM3)?.clamp(0, i32::from(u8::MAX));
         let mut world = self.world();
-        let message = match (world.game(), color) {
-            (Game::QuakeWorld, BLOOD_COLOR) => {
+        let message = match world.game() {
+            Game::QuakeWorld if color == BLOOD_COLOR => {
                 let count = if count < FEW_PARTICLES {
                     1
                 } else {
@@ -353,12 +382,14 @@ impl MapCall<'_, '_, '_> {
                     message.write_place(place);
                 })
             }
-            (Game::QuakeWorld, LIGHTNING_BLOOD_COLOR) => {
+            Game::QuakeWorld if color == LIGHTNING_BLOOD_COLOR => {
                 world.tent(QUAKEWORLD_LIGHTNING_BLOOD, |message| {
                     message.write_place(place);
                 })
             }
-            _ => world.particles(place, direction, count, color),
+            Game::Quake | Game::QuakeWorld | Game::Hexen2 => {
+                world.particles(place, direction, count, color)
+            }
         };
         world.show(Reach::Seen(place), &message)
     }
@@ -459,7 +490,7 @@ impl MapCall<'_, '_, '_> {
         let velocity = self.point(2)?;
         let count = self.number_of(PARM3)?;
         let color = byte(self.number_of(PARM4)?);
-        let falls = truth(self.int_of(PARM5)? != 0);
+        let falls = i32::from(self.int_of(PARM5)? != 0);
         let jitter = self.number_of(PARM6)?;
         if count < 1.0 {
             return Ok(());
@@ -676,41 +707,5 @@ impl MapCall<'_, '_, '_> {
             }
         });
         world.show(Reach::Heard(place, Ears::Eyes), &message)
-    }
-}
-
-impl ServerCall<'_, '_, '_> {
-    fn show_weather(
-        &mut self,
-        kind: i32,
-        places: [Vec3; 3],
-        count: f32,
-        color: i32,
-    ) -> Result<(), RunError> {
-        let message = self.tent(kind, |message| {
-            for place in places {
-                message.write_place(place);
-            }
-            message.write_short(float_to_int(count.min(int_to_float(MOST))));
-            message.write_byte(color);
-        });
-        self.show(Reach::All, &message)
-    }
-
-    fn show_ball(
-        &mut self,
-        place: Vec3,
-        radius: i32,
-        [color, count, effect]: [i32; 3],
-    ) -> Result<(), RunError> {
-        let message = self.message_of(|message| {
-            message.write_byte(SVC_PARTICLE4);
-            message.write_place(place);
-            message.write_byte(radius.clamp(0, i32::from(u8::MAX)));
-            message.write_short(color);
-            message.write_byte(count);
-            message.write_byte(effect);
-        });
-        self.show(Reach::Seen(place), &message)
     }
 }

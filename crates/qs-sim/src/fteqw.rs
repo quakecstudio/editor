@@ -5,6 +5,7 @@
 //! `qc-builtins` answers the builtins that need no map. The ones that do are answered here, and
 //! the ones that are id's go to id's.
 
+mod client_slot;
 mod command;
 mod contents;
 mod effects;
@@ -40,6 +41,7 @@ use qc_builtins::fte::{self, FteHost, Function, Triggers};
 use qc_edict::EdictNumber;
 use qc_vm::{Context, Machine, RunError};
 
+use crate::clients::{ClientId, SlotKind};
 use crate::protocol::EntAlpha;
 use crate::server::{Server, ServerCall};
 
@@ -70,6 +72,15 @@ impl FteHost for Server {
         self.collision.unlink(entity.index());
         self.messages.set_alpha(entity.index(), EntAlpha::DEFAULT);
         self.fteqw.fields.forget(entity.index());
+    }
+
+    fn reads_messages(&self, entity: EdictNumber) -> bool {
+        let client = ClientId::of_edict(entity.index());
+        let slot = client.and_then(|id| self.clients.get(id));
+        slot.is_none_or(|slot| match slot.kind {
+            SlotKind::Local => true,
+            SlotKind::Bot | SlotKind::HostBot => false,
+        })
     }
 }
 

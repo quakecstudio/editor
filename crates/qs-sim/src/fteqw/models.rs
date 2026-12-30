@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 
 use super::map::MapCall;
 use super::precaching::puzzle_model;
+use crate::fteqw::ModelIndex;
 use crate::server::ServerCall;
 
 /// The size that Quake gives every model that is no part of a map.
@@ -271,7 +272,7 @@ impl ServerCall<'_, '_, '_> {
         let engine = self.server.builtins.engine_mut();
         engine.precache(Precache::Model, name).ok()?;
         let index = engine.precache_index(Precache::Model, name)?;
-        self.server.loaded(index, name, game);
+        self.server.loaded(ModelIndex::new(index), name, game);
         Some(index)
     }
 }

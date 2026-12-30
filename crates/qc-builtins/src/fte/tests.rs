@@ -5,6 +5,7 @@
 use qc_progs::Game;
 
 use super::buffers::{Buffers, Kept, number_of};
+use super::extensions::{Extension, Logic, Mvdsv, Offered, Rules};
 use super::hash::{Tables, Value, ValueType};
 use super::settings::OTHER_NAMES;
 use super::{Function, Numbers, ProgramKind};
@@ -15,8 +16,8 @@ use crate::engine_state::{EngineProfile, EngineState, MessageDest, Precache};
 // spec FTEBI-1.3: the client's and the menu's numbers
 #[test]
 fn a_games_numbers_are_its_own() {
-    let quake = Numbers::new(ProgramKind::Server(Game::Quake));
-    let quakeworld = Numbers::new(ProgramKind::Server(Game::QuakeWorld));
+    let quake = Numbers::new(ProgramKind::Server(Game::Quake), Rules::default());
+    let quakeworld = Numbers::new(ProgramKind::Server(Game::QuakeWorld), Rules::default());
     // `log` and `precache_vwep_model` both ask for 532.
     assert_eq!(quake.function(532), None);
     assert_eq!(quakeworld.function(532), Some(Function::PrecacheVwepModel));
@@ -27,10 +28,10 @@ fn a_games_numbers_are_its_own() {
         assert_eq!(numbers.function(0), None);
         assert_eq!(numbers.function(1024), None);
     }
-    let client = Numbers::new(ProgramKind::Client);
+    let client = Numbers::new(ProgramKind::Client, Rules::default());
     assert_eq!(client.function(3), Some(Function::CsSetModel));
     assert_eq!(client.function(800), None);
-    let menu = Numbers::new(ProgramKind::Menu);
+    let menu = Numbers::new(ProgramKind::Menu, Rules::default());
     assert_eq!(menu.function(8), Some(Function::Normalize));
 }
 
@@ -43,7 +44,7 @@ fn a_named_builtin_gets_the_highest_free_number() {
         (ProgramKind::Client, 799),
         (ProgramKind::Menu, 1023),
     ] {
-        let mut numbers = Numbers::new(kind);
+        let mut numbers = Numbers::new(kind, Rules::default());
         assert_eq!(numbers.function(last), None);
         assert_eq!(numbers.map_named(b"json_parse"), Some(last), "{kind:?}");
         assert!(numbers.function(last).is_some());
@@ -51,7 +52,7 @@ fn a_named_builtin_gets_the_highest_free_number() {
         assert_eq!(numbers.map_named(b"no_such_builtin"), None);
         assert_eq!(numbers.map_named(b"fixme"), None);
     }
-    let mut full = Numbers::new(ProgramKind::Client);
+    let mut full = Numbers::new(ProgramKind::Client, Rules::default());
     while full.map_named(b"json_parse").is_some() {}
     assert_eq!(
         full.functions.iter().skip(1).position(Option::is_none),
@@ -121,7 +122,7 @@ fn a_game_has_settings_of_its_own() {
         let mut engine = EngineState::new("test", 0, 1);
         engine.cvars.create("sv_friction", "6");
         engine.cvars.set("sv_friction", "7");
-        engine.start_fteqw(ProgramKind::Server(game), game);
+        engine.start_fteqw(ProgramKind::Server(game), game, Logic::Original);
         engine
     };
     let text = |engine: &EngineState, name: &str| engine.cvars.text(name).map(str::to_owned);
@@ -142,11 +143,90 @@ fn a_game_has_settings_of_its_own() {
 #[test]
 fn a_setting_has_two_names() {
     let mut engine = EngineState::new("test", 0, 1);
-    engine.start_fteqw(ProgramKind::Server(Game::Quake), Game::Quake);
+    engine.start_fteqw(
+        ProgramKind::Server(Game::Quake),
+        Game::Quake,
+        Logic::Original,
+    );
     for (other, name) in OTHER_NAMES {
         engine.cvars.set(other, "3");
         assert_eq!(engine.cvars.text(name), Some("3"), "{other}");
         engine.cvars.set(name, "4");
         assert_eq!(engine.cvars.text(other), Some("4"), "{name}");
     }
+}
+
+// spec FTEBI-1.6: MVDSV's builtins at MVDSV's numbers, for a QuakeWorld program alone
+#[test]
+fn mvdsv_is_imitated() {
+    let rules = Rules {
+        mvdsv: Mvdsv::Imitated,
+        ..Rules::default()
+    };
+    let numbers = |game| Numbers::new(ProgramKind::Server(game), rules);
+    let quakeworld = numbers(Game::QuakeWorld);
+    assert_eq!(quakeworld.function(83), Some(Function::ExecuteCommand));
+    assert_eq!(quakeworld.function(96), Some(Function::Readcmd));
+    assert_eq!(quakeworld.function(103), Some(Function::Forcedemoframe));
+    let quake = numbers(Game::Quake);
+    assert_eq!(quake.function(96), Some(Function::Bound));
+    assert_eq!(quake.function(99), Some(Function::Checkextension));
+}
+
+// spec FTEBI-1.6: the extensions' numbers only when they are asked for
+// spec FTEBI-1.6: the re-release's builtins, and no extension's
+#[test]
+fn some_programs_start_without_the_extensions() {
+    let quake = ProgramKind::Server(Game::Quake);
+    let asked = Numbers::new(
+        quake,
+        Rules {
+            offered: Offered::Asked,
+            ..Rules::default()
+        },
+    );
+    let rerelease = Numbers::new(
+        quake,
+        Rules {
+            logic: Logic::Rerelease,
+            ..Rules::default()
+        },
+    );
+    for numbers in [&asked, &rerelease] {
+        assert_eq!(numbers.function(1), Some(Function::Makevectors));
+        // `multicast`.
+        assert_eq!(numbers.function(82), None);
+        assert_eq!(numbers.function(218), None);
+    }
+    assert_eq!(asked.function(90), None);
+    assert_eq!(rerelease.function(90), Some(Function::CenterprintQex));
+    assert_eq!(rerelease.function(99), Some(Function::Checkextension));
+}
+
+// spec FTEBI-1.6: the settings that change the numbers, and what is printed
+#[test]
+fn the_settings_change_the_numbers() {
+    let started = |name: &str| {
+        let mut engine = EngineState::new("test", 0, 1);
+        engine.cvars.create(name, "0");
+        engine.cvars.set(name, "1");
+        let game = Game::QuakeWorld;
+        engine.start_fteqw(ProgramKind::Server(game), game, Logic::Original);
+        engine.fte
+    };
+    let imitating = started("pr_imitatemvdsv");
+    assert_eq!(imitating.numbers.function(88), Some(Function::Substr));
+    assert!(imitating.console.starts_with(b"Be aware that MVDSV"));
+    let tested = started("pr_compatabilitytest");
+    assert_eq!(tested.numbers.function(218), None);
+    assert!(tested.console.is_empty());
+}
+
+// spec FTEBI-36.1: every builtin of an extension that the server says it has is in its table
+#[test]
+fn extensions_name_builtins() {
+    let frik = Extension::named(b"frik_FILE").unwrap();
+    assert!(frik.builtins.contains(&"fopen"));
+    assert_eq!(frik.setting(), "pr_ext_frik_file");
+    assert_eq!(Extension::named(b"FTE_QUAKE2_SERVER"), None);
 }

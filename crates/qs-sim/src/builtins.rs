@@ -231,7 +231,7 @@ impl Server {
         self.builtins.call(number, context)?;
         // A name not precached before is the new last entry.
         if let Some(name) = self.builtins.engine().model_precache.get(before).cloned() {
-            self.loaded(before, &name, game);
+            self.loaded(ModelIndex::new(before), &name, game);
         }
         Ok(())
     }
@@ -266,10 +266,10 @@ impl Server {
         }
     }
 
-    /// The model just precached as model index `index`, `name`: a BSP is loaded for its hulls
+    /// The model just precached as `model`, `name`: a BSP is loaded for its hulls
     /// and bounds, a sprite for its bounds, and under Hexen II an alias model for its bounds
     /// (H2-10.5); under the others an alias model has the bounds `qc-builtins` gives (WORLD-8.2).
-    pub(crate) fn loaded(&mut self, index: usize, name: &str, game: Game) {
+    pub(crate) fn loaded(&mut self, model: ModelIndex, name: &str, game: Game) {
         if name.ends_with(".bsp") {
             let Some(bytes) = (self.files)(name) else {
                 return;
@@ -279,10 +279,10 @@ impl Server {
             let Ok(bsp) = Bsp::read_format(&bytes, BspLoader::default(), format, &[]) else {
                 return;
             };
-            self.collision.add_brush(index, &bsp);
+            self.collision.add_brush(model.index(), &bsp);
             match self.builtins.engine().profile {
                 EngineProfile::Id | EngineProfile::VkQuake => {}
-                EngineProfile::Fteqw => self.surfaces.add(ModelIndex::new(index), &bsp),
+                EngineProfile::Fteqw => self.surfaces.add(model, &bsp),
             }
             if let Some(model) = bsp.models.first() {
                 self.push_bounds(
