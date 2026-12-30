@@ -13,7 +13,6 @@
 #![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,
-    clippy::float_cmp_const,
     reason = "test code: a failed unwrap or index is a failed test, and the rims are whole"
 )]
 
