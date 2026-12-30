@@ -7,13 +7,14 @@
 use std::rc::Rc;
 
 use qc_builtins::engine_state::{ModelBounds, Overflow, Precache};
-use qc_builtins::{BaseBuiltins, EngineState};
+use qc_builtins::{BaseBuiltins, EngineProfile, EngineState};
 use qc_progs::Game;
 use qs_bsp::{Bsp, Submodel};
 
 use crate::clients::Clients;
-use crate::collision::Collision;
+use crate::collision::{Collision, LeafRoom};
 use crate::debug::Debugger;
+use crate::fteqw::Models;
 use crate::messages::{ServerMessages, Vis};
 use crate::physics::Sound;
 use crate::physics::quakeworld::QuakeWorldServer;
@@ -68,6 +69,10 @@ pub struct Server {
     pub(crate) console_out: Vec<u8>,
     /// Whether a saved game was read into the world, `sv.loadgame` (PHYS-10.5).
     pub(crate) loaded: bool,
+    /// The console's aliases, newest first (PHYS-13.12).
+    pub(crate) aliases: Vec<(String, String)>,
+    /// The faces of the brush models, which FTEQW's builtins read (FTEBI-20).
+    pub(crate) surfaces: Models,
     /// QuakeWorld's server clocks and movement settings (QW-5, QW-6), unread under Quake's.
     pub(crate) quakeworld: QuakeWorldServer,
 }
@@ -84,6 +89,15 @@ impl Server {
         clients: Clients,
         messages: ServerMessages,
     ) -> Self {
+        let mut collision = Collision::new(map);
+        let mut surfaces = Models::default();
+        match engine.profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                collision.set_leaf_room(LeafRoom::Everywhere);
+                surfaces.of_map(map, |model| model.get().checked_add(1));
+            }
+        }
         let mut builtins = BaseBuiltins::with_engine(engine);
         builtins
             .engine_mut()
@@ -92,7 +106,7 @@ impl Server {
         Self {
             builtins,
             clients,
-            collision: Collision::new(map),
+            collision,
             sounds: Vec::new(),
             messages,
             table,
@@ -105,6 +119,8 @@ impl Server {
             files,
             console_out: Vec::new(),
             loaded: false,
+            aliases: Vec::new(),
+            surfaces,
             quakeworld: QuakeWorldServer::default(),
         }
     }
@@ -145,6 +161,12 @@ impl Server {
             |submodel| engine.precache_index(Precache::Model, &submodel.name()),
             &self.collision,
         );
+        match engine.profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => self.surfaces.of_map(bsp, |submodel| {
+                engine.precache_index(Precache::Model, &submodel.name())
+            }),
+        }
         let world = format!("maps/{name}.bsp");
         self.messages.vis = Vis::new(bsp, game);
         // QW-7.5: the new build's checksums are the ones `prespawn` checks.

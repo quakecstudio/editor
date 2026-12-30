@@ -210,7 +210,7 @@ impl World {
             rng: engine.rng,
             cvars: engine.cvars.clone(),
             buffer: engine.command_buffer.clone(),
-            aliases: self.aliases.clone(),
+            aliases: self.server.aliases.clone(),
             local_consoles: self.local_consoles.clone(),
             protocol: self.protocol,
             quakeworld: self.server.quakeworld.clone(),

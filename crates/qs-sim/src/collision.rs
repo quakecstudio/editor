@@ -22,8 +22,8 @@ use qs_bsp::{BSP_HEADNODE_SLOTS, Bsp, Submodel};
 use qs_units::{Bounds, Vec3};
 
 pub use area::{
-    AREA_DEPTH, Area, FL_ITEM, FL_MONSTER, LeafTree, MAX_ENT_LEAFS, MoveKind, box_on_plane_side,
-    link_edict, sv_move, test_entity_position,
+    AREA_DEPTH, Area, FL_ITEM, FL_MONSTER, LeafRoom, LeafTree, MAX_ENT_LEAFS, MoveKind,
+    box_on_plane_side, link_edict, sv_move, test_entity_position,
 };
 pub use hull::{
     BoxHull, BrushModel, CONTENTS_CURRENT_0, CONTENTS_CURRENT_DOWN, CONTENTS_EMPTY, CONTENTS_SOLID,
@@ -253,6 +253,7 @@ impl Collision {
     ) -> Self {
         let mut collision = Self::new(bsp);
         collision.models.truncate(2);
+        collision.set_leaf_room(old.leafs.room);
         let place = |collision: &mut Self, index: usize, model: BrushModel| {
             if collision.models.len() <= index {
                 collision.models.resize(index.saturating_add(1), None);
@@ -346,6 +347,17 @@ impl Collision {
         self.entity_leafs.get(n).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether entity `n` is in a leaf that `pvs` has, or in too many to say (FTEBI-20.6).
+    #[must_use]
+    pub fn in_pvs(&self, n: usize, pvs: &[u8]) -> bool {
+        self.leafs.seen(self.leafs_of(n), pvs)
+    }
+
+    /// Records the leaves of entities as `room` says from now on.
+    pub fn set_leaf_room(&mut self, room: LeafRoom) {
+        self.leafs.room = room;
+    }
+
     /// `SV_UnlinkEdict` (WORLD-6.8).
     pub fn unlink(&mut self, n: usize) {
         self.area.unlink(n);
@@ -402,7 +414,7 @@ fn brush(set: usize, model: &qs_bsp::Model) -> BrushModel {
     clippy::cast_sign_loss,
     reason = "spec WORLD-1.4: id indexes sv.models by (int)modelindex, which truncates"
 )]
-fn whole(value: f32) -> Option<usize> {
+pub(crate) fn whole(value: f32) -> Option<usize> {
     (value >= 0.0).then_some(value as usize)
 }
 

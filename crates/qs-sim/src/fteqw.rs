@@ -5,6 +5,9 @@
 //! `qc-builtins` answers the builtins that need no map. The ones that do are answered here, and
 //! the ones that are id's go to id's.
 
+mod map;
+mod surfaces;
+
 use qc_builtins::engine_state::EngineState;
 use qc_builtins::fte::{self, FteHost, Function, Triggers};
 use qc_edict::EdictNumber;
@@ -12,6 +15,10 @@ use qc_vm::{Context, Machine, RunError};
 
 use crate::protocol::EntAlpha;
 use crate::server::{Server, ServerCall};
+
+pub(crate) use surfaces::{ModelIndex, Models};
+
+use map::MapCall;
 
 impl FteHost for Server {
     fn engine_mut(&mut self) -> &mut EngineState {
@@ -88,6 +95,13 @@ impl Server {
         context: &mut Context<'_, '_>,
     ) -> Result<(), RunError> {
         if let Some(done) = function.call(self, context) {
+            return done;
+        }
+        let mut call = MapCall {
+            server: self,
+            context,
+        };
+        if let Some(done) = call.map(function) {
             return done;
         }
         match function.id_number() {

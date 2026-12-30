@@ -295,9 +295,11 @@ impl World {
         let clients = Clients::new(options.maxplayers, game);
         let messages = ServerMessages::new(bsp, crc, game);
         let table = options.builtins;
+        let mut server = Server::new(engine, map, bsp, files, table, clients, messages);
+        server.aliases = host.aliases;
         Self {
             machine,
-            server: Server::new(engine, map, bsp, files, table, clients, messages),
+            server,
             focus: KeyFocus::Game,
             pending_host: None,
             bot_changes: Vec::new(),
@@ -306,7 +308,6 @@ impl World {
             local_userinfo: BTreeMap::new(),
             local_consoles: host.local_consoles,
             client_commands: Vec::new(),
-            aliases: host.aliases,
             command_line: core::mem::take(&mut options.command_line),
             search_path: core::mem::take(&mut options.search_path),
             packed_files: core::mem::take(&mut options.packed_files),

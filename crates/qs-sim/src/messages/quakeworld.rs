@@ -1186,12 +1186,7 @@ impl ServerCall<'_, '_, '_> {
     /// Whether edict `n` touches a leaf `pvs` has: `if (pvs[ent->leafnums[i] >> 3] & (1 <<
     /// (ent->leafnums[i]&7) ))`.
     fn touches(&self, n: usize, pvs: &[u8]) -> bool {
-        self.server.collision.leafs_of(n).iter().any(|&leaf| {
-            usize::try_from(leaf).ok().is_some_and(|leaf| {
-                pvs.get(leaf >> BYTE_SHIFT)
-                    .is_some_and(|byte| byte & (1 << (leaf & BIT_MASK)) != 0)
-            })
-        })
+        self.server.collision.in_pvs(n, pvs)
     }
 
     /// Slot `slot`'s userinfo, empty for a slot the world does not have.

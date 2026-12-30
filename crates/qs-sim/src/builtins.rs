@@ -29,6 +29,7 @@ use qs_mdl::{Mdl, Sprite};
 use qs_units::{Axis, Vec3};
 
 use crate::collision::MoveKind;
+use crate::fteqw::ModelIndex;
 use crate::messages::hexen2::{ChannelSound, Particles};
 use crate::messages::{BIT_MASK, BYTE_SHIFT, WRITE_BYTE, WRITE_ENTITY};
 use crate::protocol::EntAlpha;
@@ -279,6 +280,10 @@ impl Server {
                 return;
             };
             self.collision.add_brush(index, &bsp);
+            match self.builtins.engine().profile {
+                EngineProfile::Id | EngineProfile::VkQuake => {}
+                EngineProfile::Fteqw => self.surfaces.add(ModelIndex::new(index), &bsp),
+            }
             if let Some(model) = bsp.models.first() {
                 self.push_bounds(
                     name,

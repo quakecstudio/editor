@@ -471,3 +471,41 @@ game's own is 0. Number -1 is the program that runs, -2 the first program that h
   ends with `Couldn't find function` and the name.
 - **FTEBI-19.5** `setwatchpoint` watches the word at an address (FTEVM-22). It is a float for type 2, a string for type
   1, and a whole number for any other. An address outside the program's memory is `Watchpoint failure`.
+
+## FTEBI-20 The map
+
+**Source:** `common/pr_bgcmd.c`, `PF_getsurfacenumpoints`, `PF_getsurfacepoint`, `PF_getsurfacenormal`,
+`PF_getsurfacetexture`, `PF_getsurfacenearpoint`, `PF_getsurfaceclippedpoint`, `PF_getsurfacenumtriangles`,
+`PF_getsurfacetriangle`, `PF_getsurfacepointattribute`, `getsurface_clippointpoly`, `getsurface_clippointtri`,
+`Mod_GetSurfaceNearPoint`, `PF_checkpvs`, `PF_checkcommand`, `PF_physics_supported`; `gl/gl_model.c`,
+`ModQ1_Batches_BuildQ1Q2Poly`, `Mod_LoadTextures`, `Mod_LoadTexinfo`; `common/q1bsp.c`, `Q1BSP_EdictInFatPVS`,
+`Q1BSP_ClusterForPoint`.
+
+- **FTEBI-20.1** The faces of an entity's brush model have numbers from 0. The corners of a face are in the order that the
+  map's file has them. `getsurfacenumpoints` counts them, and `getsurfacepoint` gives the place of one. In FTE,
+  `getsurfacepoint` reads wrong memory for a corner that the face does not have. Ours gives `'0 0 0'`.
+- **FTEBI-20.2** A face with `n` corners has `n - 2` triangles. Triangle `i` has the corners 0, `i + 1` and `i + 2`.
+- **FTEBI-20.3** `getsurfacepointattribute` gives one of these about a corner:
+
+  - 0 is its place.
+  - 1 and 2 are the ways that the texture goes to the right and up. They are along the face and 1 long.
+  - 3 is the way that the face looks.
+  - 4 is its place in the texture, where 1 is the texture's whole width or height.
+  - 5 is its place in the lightmap. It is counted as if each face were alone in a picture of 128 by 128, which is what
+    FTE's dedicated server does.
+  - 6 is its colour, always `'1 1 1'`.
+- **FTEBI-20.4** `getsurfacenearpoint` gives the number of the face that is nearest to a point, or -1 when the entity
+  has no brush model. `getsurfaceclippedpoint` gives a point's place on one face. For a map of Quake's, FTE has a sign
+  the wrong way round. So a point off the face's plane goes away from the plane by its distance and not onto it. Ours does
+  the same. For a map of Half-Life's the point does come onto the face.
+- **FTEBI-20.5** For a face that the model does not have, the answer is 0, the null string, `'0 0 0'`, or the point itself.
+- **FTEBI-20.6** `checkpvs` tells whether an entity that is linked may be seen from a point: whether the point's leaf sees
+  one that the entity is in. The answer is yes for an entity that is in more than 32 leaves, and for every entity in a
+  leaf when the point is in the solid.
+- **FTEBI-20.7** `checkcommand` gives 1 for a command of the console, 2 for an alias, 3 for a setting and 0 for anything
+  else. For commands and aliases, the case of the letters counts.
+- **FTEBI-20.8** There is no rigid body engine, as in FTE without its plugin. So `physics_supported` gives 0, and the
+  other `physics_` builtins do nothing.
+- **FTEBI-20.9** `getsurfacetexture` gives the name of a face's texture. A number below 0 is a texture of the file, where
+  -1 is the first. A texture that the file does not have is `unnamed` and its number, and 16 by 16. A liquid with light on
+  its faces has `#LIT` after its name. FTE's dedicated server loads no textures. So this is what its client does.

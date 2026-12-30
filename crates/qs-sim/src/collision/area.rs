@@ -23,11 +23,24 @@ use qs_units::{Bounds, Vec3};
 use super::hull::{CONTENTS_SOLID, Mover, Plane};
 use super::trace::Trace;
 use super::{Body, CollisionError, Host, Solid};
+use crate::messages::{BIT_MASK, BYTE_SHIFT};
 
 /// `AREA_DEPTH`: the depth of the leaf area nodes (WORLD-5.1).
 pub const AREA_DEPTH: usize = 4;
 /// `MAX_ENT_LEAFS`: the leaves an entity records (WORLD-6.3).
 pub const MAX_ENT_LEAFS: usize = 16;
+/// FTEQW's `MAX_ENT_LEAFS` (FTEBI-20.6).
+const FTE_ENT_LEAFS: usize = 32;
+
+/// How many leaves an entity records, and what one that is in more does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LeafRoom {
+    /// id's: the first [`MAX_ENT_LEAFS`] (WORLD-6.3).
+    #[default]
+    First,
+    /// FTEQW's: such an entity is seen from everywhere (FTEBI-20.6).
+    Everywhere,
+}
 /// How far an item's box is widened on x and y, "to make items easier to pick up"
 /// (WORLD-6.2).
 const ITEM_REACH: f32 = 15.0;
@@ -234,6 +247,7 @@ pub struct LeafTree {
     /// Each node's plane and children: a node when 0 or more, else leaf `-1 - c`.
     nodes: Vec<(usize, [i32; 2])>,
     leaf_contents: Vec<i32>,
+    pub(super) room: LeafRoom,
 }
 
 impl LeafTree {
@@ -244,6 +258,7 @@ impl LeafTree {
             planes: bsp.planes.clone(),
             nodes: bsp.nodes.iter().map(|n| (n.planenum, n.children)).collect(),
             leaf_contents: bsp.leafs.iter().map(|l| l.contents).collect(),
+            room: LeafRoom::First,
         }
     }
 
@@ -252,8 +267,28 @@ impl LeafTree {
     #[must_use]
     pub fn touched(&self, abs: Bounds) -> Vec<i32> {
         let mut leafs = Vec::new();
-        self.find(0, abs, (&mut leafs, MAX_ENT_LEAFS), self.nodes.len());
+        let room = match self.room {
+            LeafRoom::First => MAX_ENT_LEAFS,
+            // One more tells of an entity that is in too many.
+            LeafRoom::Everywhere => FTE_ENT_LEAFS.saturating_add(1),
+        };
+        self.find(0, abs, (&mut leafs, room), self.nodes.len());
         leafs
+    }
+
+    /// Whether an entity in `leafs` is in one that `pvs` has: `if (pvs[ent->leafnums[i] >> 3] & (1 <<
+    /// (ent->leafnums[i]&7) ))`.
+    pub(super) fn seen(&self, leafs: &[i32], pvs: &[u8]) -> bool {
+        match self.room {
+            LeafRoom::Everywhere if leafs.len() > FTE_ENT_LEAFS => return true,
+            LeafRoom::Everywhere | LeafRoom::First => {}
+        }
+        leafs.iter().any(|&leaf| {
+            usize::try_from(leaf).ok().is_some_and(|leaf| {
+                pvs.get(leaf >> BYTE_SHIFT)
+                    .is_some_and(|byte| byte & (1 << (leaf & BIT_MASK)) != 0)
+            })
+        })
     }
 
     /// QuakeSpasm's `R_SplitEntityOnNode` from the world's node 0: how many efrags a static

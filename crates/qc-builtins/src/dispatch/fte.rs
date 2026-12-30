@@ -411,6 +411,12 @@ impl Call<'_, '_, '_> {
         self.return_slots([Slot::ZERO; PROGS_VECTOR_SLOTS])
     }
 
+    /// `error` as the program's, with the functions that run.
+    #[must_use]
+    pub fn run_error(&self, error: BuiltinError) -> RunError {
+        to_run_error(self.context, error)
+    }
+
     /// `PF_Fixme`: the call of builtin `number`, which the program's kind does not have
     /// (FTEBI-1.5).
     ///
