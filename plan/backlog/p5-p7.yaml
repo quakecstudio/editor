@@ -8953,7 +8953,67 @@ groups:
       - FTE's physics is a second implementation. `crates/qs-sim/src/physics.rs` line 211 is `EngineProfile::Fteqw => return self.physics_fteqw(frametime)`. Behind it are `crates/qs-sim/src/fteqw/physics.rs` (1296 lines), `pmove.rs` (1288), `trace.rs` (811) and `world.rs` (799), beside id's `physics.rs` (973) and `pmove.rs` (921). The convention from the FTEQCC port is one implementation with named rules on a profile (ADR-0017).
       - ADR-0033 made `Game` the one list of games, with every branch a `match` that names each game. No decision does the same for the engine.
 
-      Unverified: how much of FTE's `WPhys_*` and `World_*` functions is id's `SV_*` code with additions. Nobody has compared them function by function. That comparison is this issue's first step, and the fold is planned from it.
+      **The physics, compared.** FTE's files at f937b9d88 were compared with id's at bf4ac424c on 2026-12-30. A script cut each file into its functions, paired a function of FTE's with id's of the same name (`WPhys_FlyMove` with `SV_FlyMove`), and counted the tokens that the two bodies share. A score of 1.00 is the same body. The score is a rough measure: it says where to read, not what differs.
+
+      | FTE's file | Functions that id also has | Their lines in FTE | Functions only FTE has | Their lines |
+      | --- | --- | --- | --- | --- |
+      | `server/sv_phys.c` against `WinQuake/sv_phys.c` | 21 | 1087 | 10 | 660 |
+      | `server/world.c` against `WinQuake/world.c` | 12 | 789 | 35 | 1125 |
+      | `common/pmove.c` against `QW/client/pmove.c` | 7 by name and 8 renamed | 862 | 5 | 126 |
+
+      Scores of the paired functions, FTE's name first:
+
+      - Nearly the same: `WPhys_WallFriction` 0.93, `WPhys_CheckStuck` 0.90, `World_HullForBox` 1.00, `World_MoveBounds` 1.00, `World_InitBoxHull` 0.99, `World_CreateAreaNode` 0.86, `PM_Accelerate` 0.98, `PM_SpectatorMove` 0.95.
+      - id's body with additions: `WPhys_FlyMove` 0.71, `SV_WalkMove` 0.68, `PM_SlideMove` 0.78 (QuakeWorld's `PM_FlyMove`), `WPhys_Push` 0.67 (QuakeWorld's `SV_Push`), `WPhys_Physics_Pusher` 0.72 against QuakeWorld's, `World_ClipToLinks` 0.62, `World_TouchLinks` 0.59.
+      - Much added: `WPhys_Physics_Toss` 0.42, `WPhys_PushEntity` 0.36, `WPhys_Physics_Step` 0.34, `World_LinkEdict` 0.48, `PM_CategorizePosition` 0.26, `World_Move` 0.13, `SV_Physics` 0.17.
+      - Only FTE has: `WPhys_PortalTransform`, `WPhys_MoveChain`, `World_Physics_Frame`, `PM_PortalTransform`, `PM_LadderMove`, the capsule and network traces, and in `world.c` Quake II's links (`WorldQ2_*`), a rigid body engine and collision meshes.
+
+      Seven functions of `sv_phys.c` were read in full. In each, FTE keeps id's rule as one branch, and chooses the branch by a setting or by the game:
+
+      - `WPhys_CheckVelocity`: with `sv_nqplayerphysics` each part of a velocity is held to `sv_maxvelocity`, which its comment calls "bound axially (like vanilla)". Otherwise the length of the velocity is held. Both set a part that is no number to 0.
+      - `WPhys_RunThink`: without `sv_gameplayfix_multiplethinks` an entity thinks once, under the comment "try and imitate nq as closeley as possible". With it, the entity thinks again while its new `nextthink` is later and still in the frame.
+      - `WPhys_AddGravity`: gravity pulls along `gravitydir`, where id's pulls down. An entity with no `gravity` takes 1, or 0.5 for `MOVETYPE_BOUNCEMISSILE`.
+      - `WPhys_PushEntity`: id's move, with more flags for the trace, a second trace out of a portal, and Hexen II's two cases, behind `MOVETYPE_H2SWIM` and `progstype == PROG_H2`.
+      - `WPhys_Physics_Step`: id's rule along `gravitydir`, a landing sound named by `sv_sound_land`, and none for a Hexen II monster.
+      - `WPhys_Impact` and `ClipVelocity`: id's, written shorter.
+
+      `sv_phys.c`, `world.c` and `pmove.c` name `progstype == PROG_H2` 4 times, `progstype == PROG_QW` 3 times, `sv_nqplayerphysics` 4 times, and 10 settings that start `sv_gameplayfix_`. So FTE is itself one implementation with named switches. That is the model to follow.
+
+      Our code does not follow it. On PR 1540's branch `qs-sim` has four physics frames:
+
+      - `physics` in `physics.rs`, id's.
+      - `physics_quakeworld` in `physics/quakeworld.rs`, with a pusher of its own.
+      - Hexen II's, as functions in `physics/hexen2.rs` that id's frame calls, such as `check_velocity_hexen2` and `push_entity_hexen2`.
+      - `physics_fteqw` in `fteqw/physics.rs`, with `pusher.rs`, `walking.rs`, `pmove.rs`, `trace.rs` and `world.rs`: 5054 lines.
+
+      The six FTE files call none of the frame's or the moves' functions in `physics.rs`, `physics/` or `pmove.rs`. From those they take constants, `MoveType` and `is_nan` alone (`rg "use crate::(physics|pmove)"` over `fteqw/`). They share `collision`'s hull types, and `fteqw/trace.rs` has a hull trace of its own. So `fly_move` and `slide`, `push_entity` and `move_to`, `check_velocity` and `bound_velocity`, `run_think` and `think` are each written twice, and the player move is written twice.
+
+      **Proposed solution.** One frame, shaped as FTE's is, with id's behaviour as the values that the id engines give.
+
+      1. A `PhysicsRules` value in `qs-sim`, made from the one game and engine selection. Each rule is an enum with a variant for each behaviour, named for what it does and citing both sources. The first rules, from the functions read above:
+
+         | Rule | Variants | Where each comes from |
+         | --- | --- | --- |
+         | Speed limit | each part, or the length | `SV_CheckVelocity`; `WPhys_CheckVelocity` |
+         | Thinks in a frame | once, or until the frame ends | `SV_RunThink`; `sv_gameplayfix_multiplethinks` |
+         | Gravity | down, or along `gravitydir` | `SV_AddGravity`; `WPhys_AddGravity` |
+         | Frame order | every entity in turn, or players by their commands | `SV_Physics` of WinQuake; of QuakeWorld |
+         | Player move | by QuakeC (`SV_Physics_Client`), or by `pmove` | `sv_nqplayerphysics`, FTEBI-21.16 |
+         | Hexen II's cases | off, or on | `progstype == PROG_H2`; `physics/hexen2.rs` |
+         | Portals | none, or FTE's | `WPhys_PortalTransform`, `World_PortalCSG` |
+
+      2. One function for each of id's: `fly_move`, `push_entity`, `physics_toss`, `physics_step`, `physics_pusher`, `run_think`, `check_velocity`, `link_edict`, `move` and the player move. Each reads the rules where the engines differ. `physics_quakeworld`, `physics_fteqw` and the `_hexen2` twins become rules of the one frame.
+      3. What only FTE has stays a module that the frame calls when its rule is on: portals, `movechain`, `customphysics`, added brushes, a model's own shape.
+      4. The trace takes FTE's content bits as the general form. id's contents are the same bits with the id rules, so `fteqw/trace.rs` and `collision` become one.
+      5. Each of FTE's settings that changes a rule (`sv_nqplayerphysics`, the ten `sv_gameplayfix_`) sets the rule's variant, so a program for FTEQW can still change it.
+
+      The proof is what exists: `cargo xtask sim-diff` for Quake, QuakeWorld and Hexen II against id's servers and uHexen2's, and `cargo xtask oracles fte` against FTEQW's. A rule given the wrong variant fails one of them.
+
+      Unverified:
+
+      - The other functions of the three files were scored, and not read. Read each before its rule is named.
+      - Whether one trace can serve id's contents and FTE's bits with no loss of speed. Try this first, as a spike, and measure it with `qs-sim`'s `sweep`.
+      - How many lines the fold removes. The table gives the most that can go, not the count.
 
       These counts are of the branch on 2026-12-30. Count them again on `main` before starting.
     depends:
@@ -8963,7 +9023,8 @@ groups:
     - 'crates/qc-progs/src/: that value, with the engines vanilla, QuakeWorld''s server, the QuakeSpasm family (QuakeSpasm, Ironwail, vkQuake), uHexen2 and FTEQW, and what each decides as methods on it'
     - 'crates/qc-vm/, crates/qc-edict/, crates/qc-builtins/, crates/qs-sim/, crates/qs-game/, crates/qs-client/ and crates/qs-workbench/: every reader of `EngineProfile` and `OpcodeSet` reads that value, and the two types are gone'
     - 'crates/qc-engines/src/: `Engine` turns into that value, and the game is no longer one of its engines'
-    - 'crates/qs-sim/src/: one physics frame, player move and trace for every engine. Each difference of FTE''s is a named rule on the value, and what only FTE has (portals, `customphysics`, added brushes) is a module the shared frame calls'
+    - 'crates/qs-sim/src/: a `PhysicsRules` value made from the selection, and one physics frame, player move and trace for every engine that read it. `physics_quakeworld`, `physics_fteqw` and the `_hexen2` functions are rules of that frame, and what only FTE has (portals, `movechain`, `customphysics`, added brushes) is a module the frame calls'
+    - 'docs/spec/: a statement for each rule, which names id''s function and FTE''s and says which engine takes which variant'
     - 'xtask/src/: `cargo xtask conventions` fails on a branch over an engine that is not a `match` naming every engine, as it does for a game (ADR-0033)'
     acceptance:
     - 'A script lists every line that named `EngineProfile` or `OpcodeSet` before the change, and none is left after it'
