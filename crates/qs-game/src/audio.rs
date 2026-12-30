@@ -4,6 +4,8 @@
 //! updated once a host frame from the player's eye as `S_Update` is (SND-3 to SND-5), and its
 //! frames played on the system's sound device through `cpal`.
 
+mod fteqw;
+
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
@@ -14,13 +16,15 @@ use crate::Error;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use qc_progs::Game;
 use qs_bsp::{Bsp, PathId};
-use qs_client::{Event, SoundRef, SoundStart};
+use qs_client::{Event, SoundEntity, SoundRef, SoundStart};
 use qs_sound::{
     CueSheet, CueTrack, Listener, ListenerLeaf, MidiStream, Mixer, MixerSpec, Music, MusicStream,
     NullOutput, OggStream, Output, RRE_MUSIC_DIR, Random, Read, Repeat, SND_CD_RATE, SfxId,
-    SoundTable, Start, track_files,
+    SoundRules, SoundTable, Start, track_files,
 };
 use qs_units::Vec3;
+
+pub(crate) use fteqw::Hearing;
 
 /// A 16-bit sample's scale to a float from -1 to 1.
 const SAMPLE_SCALE: f32 = 32768.0;
@@ -295,6 +299,8 @@ pub(crate) struct Audio {
     table: SoundTable,
     /// The server's sound precache, index 1 first (CLIENT-1.1).
     precache: Vec<Option<SfxId>>,
+    /// Where a program of FTEQW's has put its ears since the last frame, and whose they are.
+    placed: Option<(SoundEntity, Listener)>,
     sink: Sink,
     /// The CD music and where its tracks come from (SND-6).
     music: Music,
@@ -406,10 +412,11 @@ impl MusicStream for CdTrackStream {
 }
 
 impl Audio {
-    /// The sound of a map whose files `read` reads, on `output`, silent when it does not
-    /// open, with its music from the CD image `cd` or the files `music_files` reads.
+    /// The sound of a map whose files `read` reads, mixed by `rules`, on `output`, silent when it
+    /// does not open, with its music from the CD image `cd` or the files `music_files` reads.
     pub(crate) fn open(
         read: qs_sound::Reader,
+        rules: SoundRules,
         output: Device,
         cd: Option<CdImage>,
         music_files: Box<dyn MusicFiles>,
@@ -432,9 +439,10 @@ impl Audio {
                 )
             }
         };
-        let mut table = SoundTable::new(speed, read);
+        let mut table = SoundTable::new(speed, read).with_rules(rules);
         let mut mixer = Mixer::new(MixerSpec {
             speed,
+            rules,
             ..MixerSpec::default()
         });
         mixer.precache_ambients(&mut table);
@@ -442,6 +450,7 @@ impl Audio {
             mixer,
             table,
             precache: Vec::new(),
+            placed: None,
             sink,
             music: Music::new(),
             cd,
@@ -490,6 +499,8 @@ impl Audio {
                     BgmType::Midi => self.play_music(name),
                     BgmType::Cd | BgmType::Neither => self.stop(Playing::Song),
                 },
+                Event::Effect(shower, effect) => self.hear(*shower, effect, rand),
+                Event::PrecacheSound { number, name } => self.name_sound(*number, name),
                 Event::LocalSound(index) => {
                     if let Some(name) = self
                         .sound(*index)
@@ -523,9 +534,17 @@ impl Audio {
     }
 
     /// `S_Update` for a host frame of `frametime` seconds, the listener at `origin` looking
-    /// along `angles` in the map `bsp` (SND-4.3, SND-4.4, SND-5.6).
-    pub(crate) fn update(&mut self, bsp: &Bsp<'_>, origin: Vec3, angles: [f32; 3], frametime: f64) {
-        let listener = Listener::looking(origin, angles);
+    /// along `angles` in the map `bsp` (SND-4.3, SND-4.4, SND-5.6), and `hearing` has where the
+    /// sounds of FTEQW's games come from.
+    pub(crate) fn update(
+        &mut self,
+        bsp: &Bsp<'_>,
+        (origin, angles): (Vec3, [f32; 3]),
+        frametime: f64,
+        hearing: &Hearing<'_>,
+    ) {
+        let listener = self.listen(Listener::looking(origin, angles), hearing);
+        let origin = listener.origin;
         // `S_UpdateAmbientSounds`: `Mod_PointInLeaf (listener_origin, cl.worldmodel)`
         // (BSP-21.1).
         let leaf = bsp
@@ -684,6 +703,7 @@ impl Audio {
             BgmType::read(world.setting_text("bgmtype")),
             ExtMusic::read(world.setting("bgm_extmusic")),
         );
+        self.follow_fteqw_settings(world);
     }
 
     const fn set_bgmtype(&mut self, bgmtype: BgmType, extmusic: ExtMusic) {
@@ -782,6 +802,7 @@ impl Audio {
                 origin: start.origin,
                 fvol: start.volume,
                 attenuation: start.attenuation,
+                playing: qs_sound::Playing::default(),
             },
         );
     }

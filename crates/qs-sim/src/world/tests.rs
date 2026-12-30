@@ -3094,7 +3094,7 @@ mod fte_effects;
 mod fte_hexen2;
 mod fte_hits;
 mod fte_lists;
-mod fte_messages;
+pub(crate) mod fte_messages;
 mod fte_parms;
 mod fte_players;
 mod fte_programs;

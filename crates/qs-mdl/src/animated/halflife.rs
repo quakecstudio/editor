@@ -16,6 +16,7 @@ use qs_units::{Bounds, Vec3};
 
 pub use mesh::{HalfLifeMesh, HalfLifeTexture, TextureFlags};
 use pose::Tracks;
+pub use pose::turn_between;
 
 use super::bones::{BoneMatrix, BoneSpace, MAX_BONES};
 use super::messages::{Message, ModelError, Severity};

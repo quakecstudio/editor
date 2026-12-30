@@ -18,6 +18,7 @@ use super::map::MapCall;
 use super::sending::{Delivery, Shared};
 use crate::clients::{ClientId, SlotKind};
 use crate::messages::Overflow;
+use crate::protocol::{SVC_SETVIEW, SVC_TEMP_ENTITY};
 
 /// The most that a program writes in one call.
 const LARGEST: usize = 65536;
@@ -135,17 +136,50 @@ impl MapCall<'_, '_, '_> {
             Place::Everyone => 0,
         };
         let bytes = self.part(part, n)?;
-        match place {
+        let one = match place {
             Place::Told => {
                 let number = float_to_int(self.number_of(0)?);
-                self.write_to(number, &bytes)
+                self.write_to(number, &bytes)?;
+                match Dest::of(number) {
+                    Some(Dest::One) => self.world().message_client(),
+                    _ => None,
+                }
             }
             Place::Client => {
                 let n = self.entity(0)?;
                 let id = self.world().client_of(n);
-                self.write_to_client(id, &bytes)
+                self.write_to_client(id, &bytes)?;
+                id
             }
-            Place::Everyone => self.world().share(Shared::Broadcast, &bytes),
+            Place::Everyone => {
+                self.world().share(Shared::Broadcast, &bytes)?;
+                None
+            }
+        };
+        if let Some(id) = one {
+            self.note_view(id, part, &bytes);
+        }
+        Ok(())
+    }
+
+    /// The part of `NPP_NQFlush` for `svc_setview`: a client that the program shows the eyes of
+    /// another entity is told of what that one sees (FTENET-2.2).
+    fn note_view(&mut self, id: ClientId, part: Part, bytes: &[u8]) {
+        let command = match (part, bytes) {
+            (Part::Byte, [command]) => Some(i32::from(*command)),
+            _ => None,
+        };
+        let before = core::mem::replace(&mut self.server.fteqw.outbox.command, command);
+        match part {
+            Part::Entity if before == Some(SVC_SETVIEW) => {
+                let entity = self.entity(1).ok().filter(|n| *n != id.edict());
+                self.world().viewing(id).through = entity;
+            }
+            // The number of a kind of beam, which an entity follows too.
+            Part::Byte if before == Some(SVC_TEMP_ENTITY) => {
+                self.server.fteqw.outbox.command = None;
+            }
+            _ => {}
         }
     }
 

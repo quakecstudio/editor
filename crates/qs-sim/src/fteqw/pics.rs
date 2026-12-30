@@ -17,10 +17,10 @@ use crate::builtins::{PARM3, PARM4, PARM5};
 use crate::messages::Message;
 
 /// `svcfte_*`.
-const SVC_SHOW_PICTURE: i32 = 69;
-const SVC_HIDE_PICTURE: i32 = 70;
-const SVC_MOVE_PICTURE: i32 = 71;
-const SVC_CHANGE_PICTURE: i32 = 72;
+pub(super) const SVC_SHOW_PICTURE: i32 = 69;
+pub(super) const SVC_HIDE_PICTURE: i32 = 70;
+pub(super) const SVC_MOVE_PICTURE: i32 = 71;
+pub(super) const SVC_CHANGE_PICTURE: i32 = 72;
 
 /// `SL_ORG_*`: the parts of the screen that a place counts from the middle of.
 const CENTER: i32 = 4;

@@ -83,6 +83,8 @@ pub enum FteError {
     /// `PF_crash`: a menu's program asked for its own end, through the function of this name
     /// (CSM-31.8).
     Crash(String),
+    /// `pointerstat` of an address that is not in memory (FTENET-5.4).
+    BadAddress(i32),
     /// `setkeydest` with a place that keys do not go to (CSM-31.9).
     KeyDestination(i32),
 }
@@ -114,6 +116,9 @@ impl fmt::Display for FteError {
             Self::NoMemory { builtin, size } => writeln!(f, "{builtin}: failure (size {size})"),
             Self::BrushCount(count) => {
                 writeln!(f, "brush: elementcount {count} is too large")
+            }
+            Self::BadAddress(address) => {
+                write!(f, "QCVM address {} is not valid.", Hex(*address))
             }
             Self::CopySize(size) => writeln!(f, "PF_memcpy: invalid size {}", Hex(*size)),
             Self::CopySpan {

@@ -8,6 +8,7 @@
 
 //! Hexen II's messages, `cl_parse.c`: what each `svc_` command changes (H2-18).
 
+use crate::client::fteqw::Reading;
 use crate::client::hexen2::effect_run::EffectSlot;
 use crate::client::hexen2::{
     ANGLE_STEPS, BE_ON, GAME_DEATHMATCH, H2_MAX_MODELS, H2_MAX_SOUNDS, Hexen2, Intro,
@@ -98,7 +99,7 @@ impl Client {
     ) -> Result<(), ParseError> {
         // "`cl.onground = false;	// unless the server says otherwise`"
         self.player.onground = Footing::InAir;
-        let mut r = Reader::new(bytes).with_string_end(StringEnd::Nul);
+        let mut r = Reader::new(bytes).with_string_end(self.string_end(StringEnd::Nul));
         let mut stuffed = Vec::new();
         loop {
             if r.bad() {
@@ -111,6 +112,9 @@ impl Client {
             let cmd = r.byte();
             if cmd & U_SIGNAL != 0 {
                 self.parse_update_hexen2(h2, &mut r, cmd & U_SIGNAL_BITS, rand)?;
+                continue;
+            }
+            if self.read_fteqw(cmd, &mut r, models, rand, events)? == Reading::Read {
                 continue;
             }
             match cmd {

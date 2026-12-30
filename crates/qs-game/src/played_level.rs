@@ -4,13 +4,20 @@
 //! with. The window and the run with no window each hold one, and play it by the same methods:
 //! the player's move, the console's commands, the settings, and what the server sent.
 
-use qs_client::{Client, DemoFrameError, Event, GameState, KeyDest, QuakeWorld, Scores};
+use qc_edict::EdictNumber;
+use qs_bsp::Submodel;
+use qs_client::{
+    Client, DemoFrameError, Event, FteqwSettings, GameState, KeyDest, ModelIndex, QuakeWorld,
+    Scores, SoundEntity,
+};
 use qs_render::{Camera, MapMesh, Play, SurfaceSettings};
 use qs_sim::ClientCommand;
+use qs_sim::fteqw_network::SolidSize;
 use qs_sim::input::{Input, MoveSettings};
+use qs_units::{Bounds, Vec3};
 
 use crate::args::Args;
-use crate::audio::Audio;
+use crate::audio::{Audio, Hearing};
 use crate::demos::{DemoHost, Demos, Started};
 use crate::game::{Game, PendingSwap};
 use crate::load::{ClientLink, GameFiles, WorldMesh};
@@ -218,6 +225,9 @@ impl PlayedLevel {
         for (name, value) in self.client.set_view_settings(read.view) {
             self.game.set_setting(name, value);
         }
+        if let Some(settings) = self.client.fteqw_settings() {
+            *settings = FteqwSettings::of(self.game.world().settings());
+        }
         self.client.set_teamplay(read.teamplay);
         self.client.set_screen_settings(read.screen);
         self.client.set_bar_settings(read.bar);
@@ -285,6 +295,42 @@ impl PlayedLevel {
         {
             tracing::warn!(%error, "models");
         }
+    }
+
+    /// Mixes the sound of a frame of `frametime` seconds, heard from `origin` by one who looks along
+    /// `angles`.
+    pub(crate) fn mix(&mut self, origin: Vec3, angles: [f32; 3], frametime: f64) {
+        let bsp = self.bsp.bsp();
+        let client = &self.client;
+        let entities = client.fteqw_entities().unwrap_or_default();
+        let place = |entity: SoundEntity| {
+            let number = usize::try_from(entity.get()).ok().map(EdictNumber::new)?;
+            let entity = entities.iter().find(|sent| sent.entity == number)?;
+            let origin = entity.shifted.origin;
+            if entity.solid != SolidSize::MODEL {
+                return Some(origin);
+            }
+            // The place of a brush model is often 0 0 0, so its middle is where it is heard.
+            let name = client.model_name(ModelIndex::new(usize::from(entity.model)));
+            let model = name
+                .and_then(Submodel::parse)
+                .and_then(|model| bsp.models.get(model.get()));
+            Some(model.map_or(origin, |model| {
+                let bounds = Bounds::new(Vec3::from(model.mins), Vec3::from(model.maxs));
+                origin + bounds.centre()
+            }))
+        };
+        let viewer = i32::try_from(client.viewentity()).unwrap_or(0);
+        self.audio.update(
+            bsp,
+            (origin, angles),
+            frametime,
+            &Hearing {
+                viewer: SoundEntity::new(viewer),
+                velocity: client.own_velocity(),
+                places: &place,
+            },
+        );
     }
 
     /// The client's frame, `realtime` seconds after the host started: it reads what the server

@@ -31,9 +31,13 @@ pub struct SentEntity {
 impl Client {
     /// The entities the latest message sent the client, with a model (AGPLAY-2.6): Quake's
     /// updated by it, Hexen II's updated by it or kept by its frames (`BE_ON`, H2-20.1), the
-    /// world left out, and QuakeWorld's players and packet entities of the packet last read.
+    /// world left out, and QuakeWorld's players and packet entities of the packet last read. Those
+    /// of FTEQW's server are the same for every game.
     #[must_use]
     pub fn sent_entities(&self) -> Vec<SentEntity> {
+        if let Some(fteqw) = &self.fteqw {
+            return fteqw.sent_with_models();
+        }
         match &self.state {
             GameState::QuakeWorld(quake_world) => quake_world.sent_entities(),
             GameState::Quake | GameState::Hexen2(_) => (0..)
@@ -170,6 +174,15 @@ impl Client {
     #[must_use]
     pub const fn viewentity(&self) -> usize {
         self.level.viewentity
+    }
+
+    /// `cl.velocity`, or QuakeWorld's `cl.simvel`: how fast the player goes.
+    #[must_use]
+    pub fn own_velocity(&self) -> Vec3 {
+        match &self.state {
+            GameState::QuakeWorld(qw) => qw.predicted_velocity(),
+            GameState::Quake | GameState::Hexen2(_) => self.player.velocity,
+        }
     }
 
     /// `cl.cdtrack`, the track `svc_cdtrack` named (RRE-3).

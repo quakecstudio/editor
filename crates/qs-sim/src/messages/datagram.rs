@@ -12,6 +12,7 @@
 //! What a client is sent each frame (NET-3, NET-4): the time, its player's health, ammunition and
 //! view, and every entity it might see, each as its difference from its baseline.
 
+use qc_builtins::EngineProfile;
 use qc_progs::Game;
 use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
@@ -61,16 +62,24 @@ impl ServerCall<'_, '_, '_> {
     /// Hexen II's server prepares as its own (H2-13.10).
     pub(super) fn client_datagram(&mut self, id: ClientId) -> Result<Vec<u8>, RunError> {
         let client = id.edict();
-        let datagram = self.server.messages.sizes().datagram;
+        let profile = self.profile();
+        let datagram = match profile {
+            EngineProfile::Id | EngineProfile::VkQuake => self.server.messages.sizes().datagram,
+            EngineProfile::Fteqw => usize::MAX,
+        };
         let mut msg = self.server.messages.message(datagram, Overflow::Fatal);
         msg.write_byte(SVC_TIME);
         msg.write_float(double_to_float(self.clock()));
         self.write_clientdata(client, &mut msg, Inventory::ClientMessage)?;
-        match self.game() {
-            Game::Hexen2 => {
+        match (profile, self.game()) {
+            (EngineProfile::Fteqw, _) => {
+                msg.write_bytes(&self.stats_message(id)?);
+                msg.write_bytes(&self.entities_message(id)?);
+            }
+            (EngineProfile::Id | EngineProfile::VkQuake, Game::Hexen2) => {
                 self.hexen2_entities(id, &mut msg)?;
             }
-            Game::Quake | Game::QuakeWorld => {
+            (EngineProfile::Id | EngineProfile::VkQuake, Game::Quake | Game::QuakeWorld) => {
                 self.write_entities(client, &mut msg);
             }
         }

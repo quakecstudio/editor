@@ -63,7 +63,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// The class that a client of Hexen II's has chosen.
-    fn class_of(&self, id: ClientId) -> Option<f32> {
+    pub(super) fn class_of(&self, id: ClientId) -> Option<f32> {
         let slot = self.server.clients.get(id)?;
         match slot.lifecycle() {
             Lifecycle::Hexen2(client) => Some(client.playerclass).filter(|class| *class != 0.0),
@@ -240,7 +240,9 @@ impl ServerCall<'_, '_, '_> {
     /// the client runs a program of its own (`EXT_CSQC_1`).
     fn enter_with(&mut self, name: &str, n: usize) -> Result<(), RunError> {
         self.set_time(self.clock());
-        self.set_parms(&[Vec3::ZERO]);
+        let id = ClientId::of_edict(n);
+        let listens = id.is_some_and(|id| self.is_listening(id));
+        self.set_parms(&[Vec3::new(f32::from(u8::from(listens)), 0.0, 0.0)]);
         self.run_named(name, n)
     }
 

@@ -234,7 +234,15 @@ pub(super) fn read(
 /// A client given the serverdata for slot 0 and both lists, player.mdl and spike.mdl the
 /// server's first two models.
 pub(super) fn signed_on() -> Client {
-    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK, QPORT);
+    sign_on(Client::quake_world(
+        MissionPacks::Standard,
+        MAP_CHECK,
+        QPORT,
+    ))
+}
+
+/// `client` once it has what [`signed_on`]'s has.
+pub(super) fn sign_on(mut client: Client) -> Client {
     read(&mut client, 0.0, serverdata(0)).unwrap();
     read(
         &mut client,

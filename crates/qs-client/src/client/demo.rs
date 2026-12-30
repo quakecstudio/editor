@@ -403,6 +403,9 @@ impl DemoRecorder {
             for message in &self.head {
                 write_message(out.as_mut(), client.player.viewangles, message)?;
             }
+            for message in client.fteqw_recorded() {
+                write_message(out.as_mut(), client.player.viewangles, &message)?;
+            }
             write_message(out.as_mut(), client.player.viewangles, &client.demo_state())?;
         }
         self.out = Some(out);

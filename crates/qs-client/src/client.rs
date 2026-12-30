@@ -22,6 +22,7 @@ mod demo;
 mod drawn;
 mod error;
 mod event;
+mod fteqw;
 mod game_state;
 mod heard;
 mod hexen2;
@@ -46,6 +47,7 @@ mod view;
 
 pub use self::error::ParseError;
 pub use self::event::{Event, SoundRef, SoundStart};
+pub use self::fteqw::{FteqwSettings, ServerPicture, Shower};
 pub use self::game_state::{GameState, GameStateError, GameStateMut};
 #[cfg(test)]
 pub(crate) use self::heard::HeardLines;
@@ -84,6 +86,7 @@ pub use demo::{
 use self::clock::Clock;
 use self::counts::Counts;
 use self::drawn::Drawn;
+use self::fteqw::Fteqw;
 use self::heard::Heard;
 use self::level::Level;
 use self::lights::Lights;
@@ -152,6 +155,8 @@ pub struct Client {
     screen: Screen,
     heard: Heard,
     counts: Counts,
+    /// What it knows of the game when FTEQW's server runs it (FTENET-7).
+    fteqw: Option<Box<Fteqw>>,
 }
 
 impl Default for Client {
@@ -191,6 +196,7 @@ impl Client {
             screen: Screen::default(),
             heard: Heard::default(),
             counts: Counts::default(),
+            fteqw: None,
         }
     }
 
@@ -211,6 +217,7 @@ impl Client {
             screen: self.screen.cleared(),
             heard: core::mem::take(&mut self.heard).before_next_level(),
             counts: core::mem::take(&mut self.counts).cleared(),
+            fteqw: self.fteqw.take().map(|fteqw| Box::new(fteqw.cleared())),
             ..Self::with_limits(self.game, self.limits)
         };
         self.particles.clear();
@@ -220,7 +227,7 @@ impl Client {
     /// and a QuakeWorld client for the same map when this one is one (QW-14).
     #[must_use]
     pub fn for_same_server(&self) -> Self {
-        match &self.state {
+        let client = match &self.state {
             GameState::QuakeWorld(qw) => {
                 let mut client = Self::quake_world(self.game, qw.map_check(), qw.qport());
                 if let Some(new) = match &mut client.state {
@@ -233,6 +240,10 @@ impl Client {
             }
             GameState::Hexen2(h2) => Self::hexen2(h2.edition(), h2.mission_pack()),
             GameState::Quake => Self::new(self.game),
+        };
+        match &self.fteqw {
+            Some(fteqw) => client.of_fteqw(fteqw.settings.clone()),
+            None => client,
         }
     }
 
@@ -298,6 +309,7 @@ impl Client {
         self.clock.old_time = self.clock.time;
         self.clock.time += frametime;
         self.clock.frametime = frametime;
+        self.advance_fteqw(frametime);
         self.screen.state.advance(frametime);
     }
 
@@ -366,6 +378,7 @@ impl Client {
                 }
                 Event::Print(text) => self.heard.lines.read(Shown::Console, text),
                 Event::NewMap { sounds, .. } => self.heard.sounds.names.clone_from(sounds),
+                Event::Effect(shower, effect) => self.note_effect(*shower, effect),
                 Event::Sound(start) => self.heard.sounds.start(self.level.viewentity, start),
                 _ => {}
             }

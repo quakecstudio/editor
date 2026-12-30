@@ -359,6 +359,10 @@ impl Client {
         names.extend(QuakeWorld::client_models().map(str::to_owned));
         let mut infos = vec![None];
         for (i, name) in names.iter().enumerate() {
+            if self.fteqw.is_some() && i != 0 {
+                infos.push(self.describe_model(name, models, events));
+                continue;
+            }
             let Some(info) = models.describe(name) else {
                 if i >= listed {
                     return Err(ParseError::ModelNotFound(name.clone()));

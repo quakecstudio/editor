@@ -323,6 +323,11 @@ impl ServerCall<'_, '_, '_> {
             return Ok(Handler::Nobody);
         };
         let asked = Asked::about(name, self.game());
+        match name.to_ascii_lowercase().as_slice() {
+            b"enablecsqc" => self.viewing(id).program.listen(),
+            b"disablecsqc" => self.viewing(id).program.ignore(),
+            _ => {}
+        }
         let is_done = match (asked, sender) {
             (Asked::Never, _) | (Asked::Before, Sender::Program) => false,
             (Asked::Before, Sender::Client) => self.program_parses(id, text)?,

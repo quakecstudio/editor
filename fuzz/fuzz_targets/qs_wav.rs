@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Feeds arbitrary bytes to the WAV reader (WAV-1 to WAV-3): as given, and as a `RIFF`/`WAVE`
+//! Feeds arbitrary bytes to the WAV reader (WAV-1 to WAV-4): as given, and as a `RIFF`/`WAVE`
 //! file whose chunks the bytes describe, so the fuzzer reaches every chunk the reader looks
 //! for. Fails on a panic, and on sample bytes outside the file.
 
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use qs_wav::{get_wavinfo, s_load_sound};
+use qs_wav::{Recording, get_wavinfo, s_load_sound};
 
 /// The chunk ids the reader looks for, and one it skips.
 const IDS: [[u8; 4]; 5] = [*b"fmt ", *b"cue ", *b"LIST", *b"data", *b"junk"];
 
 fn check(data: &[u8]) {
+    let _recording = Recording::read(data);
     let info = get_wavinfo(data);
     if let Ok(sound) = s_load_sound(data) {
         assert_eq!(info, Ok(sound.info));

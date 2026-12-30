@@ -248,6 +248,10 @@ impl World {
             EngineProfile::Fteqw => {
                 let mut call = world.call(progs);
                 call.start_programs().map_err(WorldError::Frame)?;
+                match game {
+                    Game::Hexen2 => call.add_hexen2_stats().map_err(WorldError::Frame)?,
+                    Game::Quake | Game::QuakeWorld => {}
+                }
             }
         }
         let rules = world.game_rules(objectives);

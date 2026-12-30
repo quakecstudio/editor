@@ -32,9 +32,9 @@ use crate::spawn::{ParseRules, c_atof};
 use crate::user_commands::{Words, tokenize};
 
 /// `svc_setportalstate`, and what its first byte says beside the state of the portal.
-const SVC_SETPORTALSTATE: i32 = 62;
+pub(super) const SVC_SETPORTALSTATE: i32 = 62;
 const PORTAL_STATE: i32 = 0xe0;
-const PORTAL_SHORTS: i32 = 2;
+pub(super) const PORTAL_SHORTS: i32 = 2;
 /// The least width of a key in a list of an info string.
 const KEY_WIDTH: usize = 20;
 /// A value longer than this is not printed.

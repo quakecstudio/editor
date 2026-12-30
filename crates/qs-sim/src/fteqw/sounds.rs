@@ -16,9 +16,10 @@ use qc_edict::EdictNumber;
 use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::RunError;
-use qc_vm::convert::float_to_int;
+use qc_vm::convert::{float_to_int, int_to_float};
 use qs_units::Vec3;
 
+use super::client_program::ClientSound;
 use super::map::MapCall;
 use super::sending::{Audience, Delivery, Ears, Followers, Reach, Shared};
 use super::world::Solidity;
@@ -32,12 +33,13 @@ use crate::protocol::{
     DEFAULT_SOUND_PACKET_VOLUME, SND_ATTENUATION, SND_LARGEENTITY, SND_LARGESOUND, SND_VOLUME,
     SVC_SOUND, SVC_SPAWNSTATICSOUND, SVC_SPAWNSTATICSOUND2, hexen2::SND_OVERFLOW, quakeworld,
 };
+use crate::reading::Reader;
 use crate::server::ServerCall;
 
 /// `svcfte_soundextended`: a sound that QuakeWorld's own message has no room for.
-const SVC_SOUND_EXTENDED: i32 = 55;
+pub(super) const SVC_SOUND_EXTENDED: i32 = 55;
 /// `svcfte_spawnstaticsound2`.
-const SVC_STATIC_SOUND_EXTENDED: i32 = 94;
+pub(super) const SVC_STATIC_SOUND_EXTENDED: i32 = 94;
 
 /// `FTESND_*`: what else a sound's message has.
 const SND_MOREFLAGS: i32 = 1 << 2;
@@ -45,7 +47,7 @@ const SND_TIMEOFS: i32 = 1 << 6;
 const SND_PITCHADJ: i32 = 1 << 7;
 const SND_VELOCITY: i32 = 1 << 8;
 /// How far a sound's own flags are above the ones that say what the message has.
-const FLAGS_SHIFT: i32 = 8;
+const FLAGS_SHIFT: u32 = 8;
 
 /// `CF_*`: how a sound is played.
 const RELIABLE: i32 = 1;
@@ -207,6 +209,71 @@ impl Sent {
 const fn low(value: i32) -> u8 {
     let [low, ..] = value.to_le_bytes();
     low
+}
+
+impl Reader<'_> {
+    /// `CLNQ_ParseStartSoundPacket`: what [`Sent::write_extended`] writes, which is a sound without
+    /// its name and the number that the name has in the server's list.
+    pub(super) fn sound(&mut self) -> (usize, ClientSound) {
+        let mut mask = u64::from(self.byte_u8());
+        let has = |mask: u64, bit: i32| mask & u64::from(bit.cast_unsigned()) != 0;
+        if has(mask, SND_MOREFLAGS) {
+            mask |= self.uint64().wrapping_shl(FLAGS_SHIFT);
+        }
+        let volume = if has(mask, SND_VOLUME) {
+            int_to_float(self.byte()) / VOLUME_SCALE
+        } else {
+            1.0
+        };
+        let attenuation = if has(mask, SND_ATTENUATION) {
+            int_to_float(self.byte()) / ATTENUATION_SCALE
+        } else {
+            1.0
+        };
+        let rate = if has(mask, SND_PITCHADJ) {
+            int_to_float(self.byte()) / PITCH_SCALE
+        } else {
+            1.0
+        };
+        let offset = if has(mask, SND_TIMEOFS) {
+            int_to_float(self.short()) / int_to_float(TIME_SCALE)
+        } else {
+            0.0
+        };
+        let velocity = if has(mask, SND_VELOCITY) {
+            let mut part = || int_to_float(self.short()) / SPEED_SCALE;
+            Vec3::new(part(), part(), part())
+        } else {
+            Vec3::ZERO
+        };
+        let (entity, channel) = if has(mask, SND_LARGEENTITY) {
+            let entity = usize::try_from(self.entity()).unwrap_or(0);
+            (entity, self.byte())
+        } else {
+            let packed = self.short();
+            let entity = usize::try_from(packed >> SOUND_CHANNEL_SHIFT).unwrap_or(usize::MAX);
+            (entity, packed & LOW_CHANNEL)
+        };
+        let number = if has(mask, SND_LARGESOUND) {
+            usize::from(self.unsigned_short())
+        } else {
+            usize::from(self.byte_u8())
+        };
+        let [first, second, ..] = mask.wrapping_shr(FLAGS_SHIFT).to_le_bytes();
+        let sound = ClientSound {
+            entity: EdictNumber::new(entity),
+            channel,
+            name: Vec::new(),
+            place: Some(self.coords()),
+            velocity,
+            volume,
+            attenuation,
+            rate,
+            flags: i32::from(u16::from_le_bytes([first, second])) & NETWORKED,
+            offset,
+        };
+        (number, sound)
+    }
 }
 
 impl ServerCall<'_, '_, '_> {

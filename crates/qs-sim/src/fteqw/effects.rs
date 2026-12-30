@@ -61,14 +61,14 @@ const FLAME_JET: i32 = 74;
 const PLASMA_BURN: i32 = 75;
 
 /// `svcfte_*`.
-const SVC_PARTICLE2: i32 = 63;
-const SVC_PARTICLE3: i32 = 64;
-const SVC_PARTICLE4: i32 = 65;
-const SVC_EFFECT: i32 = 74;
-const SVC_EFFECT2: i32 = 75;
-const SVC_TRAIL_PARTICLES: i32 = 80;
-const SVC_POINT_PARTICLES: i32 = 81;
-const SVC_POINT_PARTICLES1: i32 = 82;
+pub(super) const SVC_PARTICLE2: i32 = 63;
+pub(super) const SVC_PARTICLE3: i32 = 64;
+pub(super) const SVC_PARTICLE4: i32 = 65;
+pub(super) const SVC_EFFECT: i32 = 74;
+pub(super) const SVC_EFFECT2: i32 = 75;
+pub(super) const SVC_TRAIL_PARTICLES: i32 = 80;
+pub(super) const SVC_POINT_PARTICLES: i32 = 81;
+pub(super) const SVC_POINT_PARTICLES1: i32 = 82;
 
 /// The palette's blood, and what a lightning bolt draws.
 const BLOOD_COLOR: i32 = 73;
@@ -85,7 +85,7 @@ const EXPLODES: i32 = 255;
 /// `EF_MUZZLEFLASH`.
 const MUZZLE_FLASH: i32 = 2;
 /// That a sized temporary entity is in Quake's form.
-const QUAKE_FORM: i32 = 0x8000;
+pub(super) const QUAKE_FORM: i32 = 0x8000;
 
 const BYTE: f32 = 255.0;
 const MOST: i32 = 65535;

@@ -107,9 +107,13 @@ impl Client {
         }
         qw.placed.slots.clear();
         self.clock.messages = [self.clock.time, self.clock.messages[0]];
-        self.link_players(rand)?;
-        self.link_packet_entities(rand);
-        self.unlink_the_rest();
+        if self.fteqw.is_some() {
+            self.view_own_player()?;
+        } else {
+            self.link_players(rand)?;
+            self.link_packet_entities(rand);
+            self.unlink_the_rest();
+        }
         self.draw_player_skins(models, events);
         Ok(())
     }
@@ -161,6 +165,20 @@ impl Client {
                 ent.lerpflags.reset_anim = true;
             }
         }
+    }
+
+    /// The view from the client's own player of the packet read last. The entities themselves are
+    /// linked with the others of FTEQW's server (FTENET-10).
+    fn view_own_player(&mut self) -> Result<(), ParseError> {
+        let qw = self.qw_reading()?;
+        let playernum = qw.playernum.index();
+        let own = qw
+            .frame(qw.connection.netchan.incoming())
+            .and_then(|frame| frame.playerstate.get(playernum));
+        let own = own.copied().unwrap_or_default();
+        qw.placed.slots = (1..=MAX_CLIENTS).collect();
+        self.place_view(&own);
+        Ok(())
     }
 
     /// `CL_LinkPlayers` (QW-14.16): each player of the frame of `cl.parsecount` with the light

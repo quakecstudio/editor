@@ -9,7 +9,7 @@
 //! (FTEBI-45.8).
 
 use qc_vm::convert::{float_to_int, int_to_float};
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 /// The numbers of a point: its place, its colour with its alpha, and its place in the texture.
 pub(super) const POINT_NUMBERS: usize = 9;
@@ -200,6 +200,20 @@ impl Grid {
                 }
             }
         }
+    }
+
+    /// The mesh of a patch of these points: `None` when it is flat between them.
+    pub(super) fn curves(&self, pieces: Pieces, coarseness: f32) -> Option<Self> {
+        if pieces == Pieces([0; 2]) {
+            return None;
+        }
+        self.mesh(pieces, coarseness)
+    }
+
+    /// The box around the points.
+    pub(super) fn bounds(&self) -> Option<Bounds> {
+        let places: Vec<Vec3> = self.points.iter().map(place_of).collect();
+        Bounds::around(&places)
     }
 
     /// The squares of the grid, by three of their corners.

@@ -11,7 +11,7 @@
 use qc_builtins::engine_state::Precache;
 use qc_builtins::fte::{FteError, Function};
 use qc_vm::RunError;
-use qs_units::{Bounds, Vec3};
+use qs_units::Vec3;
 
 use super::patches::{Grid, POINT_NUMBERS, Patch, PatchPoint, Pieces, place_of};
 use super::telling::Change;
@@ -513,17 +513,12 @@ impl MapCall<'_, '_, '_> {
         let Some(points) = info.grid(points).filter(|_| is_wide) else {
             return Ok(self.give_int(0)?);
         };
-        let places: Vec<Vec3> = points.points.iter().map(place_of).collect();
-        let Some(bounds) = Bounds::around(&places) else {
+        let Some(bounds) = points.bounds() else {
             return Ok(self.give_int(0)?);
         };
         let pieces = info.pieces();
         let coarseness = self.coarseness();
-        let mesh = if pieces == Pieces([0; 2]) {
-            None
-        } else {
-            points.mesh(pieces, coarseness)
-        };
+        let mesh = points.curves(pieces, coarseness);
         let patch = Form::Patch(Patch {
             texture: self.texture_named(info.texture),
             points,

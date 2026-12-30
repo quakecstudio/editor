@@ -16,11 +16,11 @@ use qc_edict::EdictNumber;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_units::{Bounds, Vec3};
 
-use super::sent::{SentEntity, SentPlayer};
 use super::view::SkyRoom;
 use crate::fteqw::consoles::Consoles;
 use crate::fteqw::keys::KeyBinds;
 use crate::fteqw::pmove::Coordinates;
+use crate::fteqw::sent::{SentEntity, SentPlayer};
 use crate::protocol::Protocol;
 
 /// `MAX_CL_STATS`: how many numbers of the status bar a player has.
@@ -107,8 +107,8 @@ pub enum ClothesColor {
 
 impl ClothesColor {
     /// `TOP_DEFAULT` and `BOTTOM_DEFAULT`.
-    pub(super) const SHIRT: Self = Self::Row(1);
-    pub(super) const TROUSERS: Self = Self::Row(6);
+    pub(in crate::fteqw) const SHIRT: Self = Self::Row(1);
+    pub(in crate::fteqw) const TROUSERS: Self = Self::Row(6);
     /// The rows of the palette, which a program for DarkPlaces has both colours in one number by.
     pub(super) const ROWS: u32 = 16;
 

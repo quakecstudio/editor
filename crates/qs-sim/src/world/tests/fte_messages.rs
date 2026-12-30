@@ -49,8 +49,8 @@ const BUILTINS: &str = "void(string s, ...) print = #339;\n\
     entity first, second;\n";
 
 /// A game of two players, whose program does `calls` when it is told to.
-pub(super) struct Told {
-    pub(super) run: Running,
+pub(crate) struct Told {
+    pub(crate) run: Running,
 }
 
 impl Told {
@@ -58,11 +58,11 @@ impl Told {
         Self::on(&ledge(), calls, "", &[])
     }
 
-    pub(super) fn on(map: &MapSpec, calls: &str, more: &str, settings: &[(&str, &str)]) -> Self {
+    pub(crate) fn on(map: &MapSpec, calls: &str, more: &str, settings: &[(&str, &str)]) -> Self {
         Self::with(map, calls, more, settings, LoadOptions::default())
     }
 
-    pub(super) fn with(
+    pub(crate) fn with(
         map: &MapSpec,
         calls: &str,
         more: &str,
@@ -119,7 +119,7 @@ impl Told {
     }
 
     /// Has the program do its calls, and gives what each player was sent for it.
-    pub(super) fn go(&mut self) -> [Vec<u8>; 2] {
+    pub(crate) fn go(&mut self) -> [Vec<u8>; 2] {
         let progs = Progs::read_with(&self.run.progs, ReadOptions::UNCHECKED).unwrap();
         self.run.world.console("go\n");
         self.run.world.execute_console(&progs);
@@ -128,14 +128,14 @@ impl Told {
     }
 
     /// What each player was sent since the last call.
-    pub(super) fn sent(&mut self) -> [Vec<u8>; 2] {
+    pub(crate) fn sent(&mut self) -> [Vec<u8>; 2] {
         [0, 1].map(|n| {
             let id = ClientId::new(n).unwrap();
             self.run.world.take_messages(id).packets.concat()
         })
     }
 
-    pub(super) fn printed(&mut self) -> String {
+    pub(crate) fn printed(&mut self) -> String {
         let out = core::mem::take(&mut self.run.world.server.console_out);
         String::from_utf8_lossy(&out).into_owned()
     }

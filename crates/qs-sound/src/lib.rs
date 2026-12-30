@@ -6,9 +6,10 @@
 //! rerelease ships as files (`music`), Hexen II's MIDI songs played on the bundled SoundFont
 //! (`midi`), and where the frames go (`output`), with a null output for headless runs.
 //!
-//! Implements `docs/spec/engine/sound.md` SND-1 to SND-5, `docs/spec/engine/rerelease.md`
+//! Implements `docs/spec/engine/sound.md` SND-1 to SND-7, `docs/spec/engine/rerelease.md`
 //! RRE-3.5 and `docs/spec/hexen2.md` H2-18.16.
 
+mod fteqw;
 mod midi;
 mod mixer;
 mod music;
@@ -18,6 +19,7 @@ mod sfx;
 #[cfg(test)]
 mod tests;
 
+pub use fteqw::{FteqwSoundSettings, Playing, SoundFlags};
 pub use midi::{Malformed, MidiError, MidiStream, SND_MIDI_RATE};
 pub use mixer::{
     Ambient, Channel, Listener, ListenerLeaf, LoopPaint, Mixer, MixerSpec, Random,
@@ -34,7 +36,8 @@ pub use music::{
 pub use ogg::{OggError, OggStream};
 pub use output::{NullOutput, Output};
 pub use qc_edict::SoundEntity;
+pub use qs_wav::Channels;
 pub use sfx::{
-    Loaded, Reader, SND_MAX_NAME, SND_MAX_SFX, SamplePos, SfxId, SoundData, SoundError, SoundTable,
-    Width,
+    Loaded, Reader, SND_MAX_NAME, SND_MAX_SFX, SamplePos, SfxId, SoundData, SoundError, SoundRules,
+    SoundTable, Width,
 };

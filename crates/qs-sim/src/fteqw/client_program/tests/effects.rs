@@ -10,8 +10,8 @@ use qs_units::Vec3;
 use super::{Client, Spec};
 use crate::fteqw::client_program::{
     Beam, BeamKind, Burst, ClientDevices, ClientSound, Cube, Devices, Effect, EffectText, Fall,
-    Flash, LightStyle, ModelEffect, Packet, PlainParticles, QueuedAudio, Scatter, Spread, Trail,
-    Weather, WeatherKind,
+    Flash, LightStyle, ModelEffect, Packet, PlainParticles, PlainTrail, QueuedAudio, Scatter,
+    Spread, Stain, Trail, Weather, WeatherKind,
 };
 
 /// The builtins that these tests call, and a program that does something for each `GameCommand`.
@@ -397,6 +397,7 @@ fn a_program_shows_trails_and_boxes() {
         end: PLACE,
         seconds: 0.05,
         entity: EdictNumber::new(1),
+        plain: PlainTrail::Nothing,
     };
     let across = Trail {
         seconds: 1.0,
@@ -615,7 +616,13 @@ fn sprays_and_beams_go_where_the_program_says() {
 #[test]
 fn explosions_flash_and_sound() {
     let boom = || Effect::Sound(ClientSound::at(PLACE, b"weapons/r_exp3.wav"));
-    let scorch = || Effect::Scorch { place: PLACE };
+    let scorch = || {
+        Effect::Stain(Stain {
+            place: PLACE,
+            color: [-1; 3],
+            radius: 100.0,
+        })
+    };
     let plain = Some((107, 1024));
     let flash = Flash {
         place: PLACE,

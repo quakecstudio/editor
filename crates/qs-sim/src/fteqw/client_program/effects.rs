@@ -56,10 +56,7 @@ pub enum Effect {
     Scatter(Scatter),
     Beam(Beam),
     Flash(Flash),
-    /// The mark that an explosion leaves on the walls near `place`.
-    Scorch {
-        place: Vec3,
-    },
+    Stain(Stain),
     Model(ModelEffect),
     LightStyle(LightStyle),
     StaticEntity(Box<StaticEntity>),
@@ -97,6 +94,40 @@ pub struct Trail {
     /// The program's entity that leaves it, whose next trail goes on from this one. The world
     /// stands for none.
     pub entity: EdictNumber,
+    pub plain: PlainTrail,
+}
+
+/// What a [`Trail`] is when the client does not have its effect.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlainTrail {
+    #[default]
+    Nothing,
+    /// The trail of a bleeding thing, `TR_BLOOD`.
+    Blood,
+    /// Dots of any of `spread` colours of the palette from `first` on.
+    Colors { first: i32, spread: i32 },
+}
+
+/// A mark on the walls near a place, `Surf_AddStain`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stain {
+    pub place: Vec3,
+    /// What is added to the red, green and blue of the light there.
+    pub color: [i32; 3],
+    pub radius: f32,
+}
+
+impl Stain {
+    /// The mark of an explosion.
+    const fn of_explosion(place: Vec3) -> Self {
+        const RADIUS: f32 = 100.0;
+        const COLOR: [i32; 3] = [-1; 3];
+        Self {
+            place,
+            color: COLOR,
+            radius: RADIUS,
+        }
+    }
 }
 
 /// What a model leaves behind it, such as a rocket's smoke.
@@ -206,7 +237,7 @@ pub struct Flash {
 
 impl Flash {
     /// `CL_AllocDlight`: a white light.
-    fn new(place: Vec3, radius: f32, seconds: f32) -> Self {
+    pub(in crate::fteqw) const fn new(place: Vec3, radius: f32, seconds: f32) -> Self {
         Self {
             place,
             radius,
@@ -224,9 +255,24 @@ pub struct ModelEffect {
     pub name: Vec<u8>,
     pub place: Vec3,
     pub first_frame: i32,
+    /// How many frames it shows, 0 for all from the first on.
     pub frames: i32,
     /// Frames in a second.
     pub rate: f32,
+}
+
+impl ModelEffect {
+    /// `CL_AllocExplosion`: the sprite `name` once from its first frame to its last.
+    pub(in crate::fteqw) fn explosion(place: Vec3, name: &[u8]) -> Self {
+        const RATE: f32 = 10.0;
+        Self {
+            name: name.to_vec(),
+            place,
+            first_frame: 0,
+            frames: 0,
+            rate: RATE,
+        }
+    }
 }
 
 /// The effects of explosions, and what they are shown by when the client has no such effect.
@@ -259,7 +305,11 @@ const fn plain(color: i32, count: i32) -> Option<PlainParticles> {
 }
 
 impl Burst {
-    fn at(place: Vec3, choices: &[(&str, f32)], plain: Option<PlainParticles>) -> Self {
+    pub(in crate::fteqw) fn at(
+        place: Vec3,
+        choices: &[(&str, f32)],
+        plain: Option<PlainParticles>,
+    ) -> Self {
         let owned = |(name, count): &(&str, f32)| (name.as_bytes().to_vec(), *count);
         Self {
             choices: choices.iter().map(owned).collect(),
@@ -270,7 +320,7 @@ impl Burst {
     }
 
     /// The same, with `name` tried before the others.
-    fn or_first(mut self, name: &str) -> Self {
+    pub(in crate::fteqw) fn or_first(mut self, name: &str) -> Self {
         self.choices.insert(0, (name.as_bytes().to_vec(), 1.0));
         self
     }
@@ -280,13 +330,13 @@ impl Burst {
         Self::at(place, &[(GUNSHOT, 1.0)], plain(0, COUNT))
     }
 
-    fn spike(place: Vec3) -> Self {
+    pub(in crate::fteqw) fn spike(place: Vec3) -> Self {
         const COUNT: i32 = 10;
         let choices = [(SPIKE, 1.0), (GUNSHOT, SPIKE_SHOTS)];
         Self::at(place, &choices, plain(0, COUNT))
     }
 
-    fn super_spike(place: Vec3) -> Self {
+    pub(in crate::fteqw) fn super_spike(place: Vec3) -> Self {
         const COUNT: i32 = 20;
         let choices = [
             (SUPER_SPIKE, 1.0),
@@ -296,7 +346,7 @@ impl Burst {
         Self::at(place, &choices, plain(0, COUNT))
     }
 
-    fn explosion(place: Vec3) -> Self {
+    pub(in crate::fteqw) fn explosion(place: Vec3) -> Self {
         Self::at(place, &[(EXPLOSION, 1.0)], Some(EXPLOSION_PLAIN))
     }
 }
@@ -504,6 +554,7 @@ impl MapCall<'_, '_, '_> {
             end,
             seconds: double_to_float(seconds),
             entity: EdictNumber::new(entity),
+            plain: PlainTrail::Nothing,
         }))
     }
 
@@ -538,6 +589,7 @@ impl MapCall<'_, '_, '_> {
                 end,
                 seconds: 1.0,
                 entity: EdictNumber::WORLD,
+                plain: PlainTrail::Nothing,
             }))?;
         }
         let others = flags & !AS_TRAIL;
@@ -653,7 +705,7 @@ impl MapCall<'_, '_, '_> {
         const FADE: Vec3 = Vec3::new(0.196, 0.23, 0.12);
         let place = self.point(0)?;
         self.show_effect(Effect::Burst(make(place)))?;
-        self.show_effect(Effect::Scorch { place })?;
+        self.show_effect(Effect::Stain(Stain::of_explosion(place)))?;
         self.flash_of_explosion(place, 1.0, |flash| Flash {
             color: COLOR,
             fade: FADE,
@@ -668,7 +720,7 @@ impl MapCall<'_, '_, '_> {
         const SHARE: f32 = 0.4;
         let (place, color) = (self.point(0)?, self.point(1)?);
         self.show_effect(Effect::Burst(Burst::explosion(place)))?;
-        self.show_effect(Effect::Scorch { place })?;
+        self.show_effect(Effect::Stain(Stain::of_explosion(place)))?;
         self.flash_of_explosion(place, HALF, |flash| Flash {
             color: color * SHARE,
             ..flash

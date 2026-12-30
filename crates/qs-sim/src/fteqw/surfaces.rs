@@ -163,14 +163,15 @@ pub(super) const MOST_MODELS: usize = 16384;
 
 /// A model's place in the server's list, the whole part of an entity's `modelindex`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct ModelIndex(usize);
+pub struct ModelIndex(usize);
 
 impl ModelIndex {
     /// The map's own model.
     const WORLD: Self = Self(1);
 
     /// Place `index` of the list.
-    pub(crate) const fn new(index: usize) -> Self {
+    #[must_use]
+    pub const fn new(index: usize) -> Self {
         Self(index)
     }
 
@@ -189,7 +190,7 @@ impl ModelIndex {
     }
 
     /// Its place in the list.
-    pub(crate) const fn index(self) -> usize {
+    pub const fn index(self) -> usize {
         self.0
     }
 }

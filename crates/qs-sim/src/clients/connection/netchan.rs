@@ -310,10 +310,22 @@ impl Side {
     }
 }
 
+/// What the packets of a channel go over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    Network,
+    /// The same computer, under FTEQW: any packet fits, and none waits (FTENET-6.1).
+    Loopback,
+}
+
+/// The longest reliable message over FTEQW's loopback, `MAX_OVERALLMSGLEN`.
+const LOOPBACK_MESSAGE: usize = 65536;
+
 /// `netchan_t` (QW-12.1).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Netchan {
     side: Side,
+    route: Route,
     /// `incoming_sequence`, the last sequence read.
     pub(crate) incoming_sequence: u32,
     /// `incoming_acknowledged`, the last of ours the other side read.
@@ -400,6 +412,7 @@ impl Netchan {
     pub fn setup(side: Side, remote_address: NetAdr, realtime: f64) -> Self {
         Self {
             side,
+            route: Route::Network,
             incoming_sequence: 0,
             incoming_acknowledged: 0,
             incoming_reliable_acknowledged: Parity::Even,
@@ -420,6 +433,12 @@ impl Netchan {
             good_count: 0,
             printed: Vec::new(),
         }
+    }
+
+    /// Has the channel go over FTEQW's loopback.
+    pub(crate) fn loop_back(&mut self) {
+        self.route = Route::Loopback;
+        self.message = SizeBuf::new(LOOPBACK_MESSAGE, OnOverflow::Clear);
     }
 
     /// What the channel printed since the last call: `showpackets`' and `showdrop`'s lines and
@@ -471,8 +490,11 @@ impl Netchan {
     /// `Netchan_CanPacket`: the choke lets a packet go, `chan->cleartime < realtime +
     /// MAX_BACKUP*chan->rate`.
     pub(crate) fn can_packet(&self, realtime: f64) -> bool {
-        // An int times a float, then added to a double.
-        self.cleartime < realtime + f64::from(MAX_BACKUP * self.rate)
+        match self.route {
+            Route::Loopback => true,
+            // An int times a float, then added to a double.
+            Route::Network => self.cleartime < realtime + f64::from(MAX_BACKUP * self.rate),
+        }
     }
 
     /// `Netchan_CanReliable`: no reliable message waits for its acknowledgement and the choke
@@ -523,9 +545,11 @@ impl Netchan {
         }
         // "add the unreliable part if space is available": `send_buf` holds `MAX_MSGLEN +
         // PACKET_HEADER`.
-        let room = MAX_MSGLEN
-            .saturating_add(PACKET_HEADER)
-            .saturating_sub(send.len());
+        let most = match self.route {
+            Route::Network => MAX_MSGLEN.saturating_add(PACKET_HEADER),
+            Route::Loopback => usize::MAX,
+        };
+        let room = most.saturating_sub(send.len());
         if room >= data.len() {
             send = send.raw(data);
         }

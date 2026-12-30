@@ -4,6 +4,7 @@
 //! id's defaults when a game starts. The program reads and sets them with `cvar` and `cvar_set`,
 //! the engine's own code reads them by [`Setting`], and a host by [`World::setting`].
 
+use qc_builtins::engine_state::Cvars;
 use qc_builtins::math::q_atof;
 use qc_progs::{Game, Progs};
 
@@ -578,6 +579,12 @@ pub(crate) fn registered_settings(
 }
 
 impl World {
+    /// The settings of the game, by name.
+    #[must_use]
+    pub const fn settings(&self) -> &Cvars {
+        &self.server.builtins.engine().cvars
+    }
+
     /// A setting's value, `Cvar_VariableValue`: `None` for a name no one registered.
     #[must_use]
     pub fn setting(&self, name: &str) -> Option<f32> {

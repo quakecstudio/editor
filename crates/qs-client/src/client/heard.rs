@@ -147,20 +147,27 @@ impl Sounds {
                 .cloned(),
             SoundRef::Name(name) => Some(name.to_owned()),
         };
-        let Some(name) = name else {
-            return;
-        };
+        if let Some(name) = name {
+            let from = (start.entity, start.origin);
+            self.start_named(viewentity, from, name, (start.volume, start.attenuation));
+        }
+    }
+
+    /// Keeps the sound `name` that an entity starts at a place, with its volume and attenuation.
+    pub(super) fn start_named(
+        &mut self,
+        viewentity: usize,
+        from: (SoundEntity, Vec3),
+        name: String,
+        loudness: (f32, f32),
+    ) {
         let view = SoundEntity::new(i32::try_from(viewentity).unwrap_or(i32::MAX));
-        let volumes = self.listener.hears(
-            view,
-            (start.entity, start.origin),
-            (start.volume, start.attenuation),
-        );
+        let volumes = self.listener.hears(view, from, loudness);
         if volumes != Volumes::SILENT {
             self.heard.keep(HeardSound {
-                entity: start.entity,
+                entity: from.0,
                 name,
-                origin: start.origin,
+                origin: from.1,
                 volumes,
             });
         }

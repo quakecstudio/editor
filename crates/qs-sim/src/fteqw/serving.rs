@@ -62,6 +62,11 @@ impl MapCall<'_, '_, '_> {
     /// Answers `function` when it is one about the server's work.
     pub(super) fn serve(&mut self, function: Function) -> Option<Result<(), RunError>> {
         Some(match function {
+            Function::Clientstat => self.clientstat(),
+            Function::Globalstat => self.globalstat(),
+            Function::Pointerstat => self.pointerstat(),
+            Function::Setsendneeded => self.set_send_needed(),
+            Function::Makestatic => self.makestatic(),
             Function::Logfrag => self.logfrag(),
             Function::Setpause => self.setpause(),
             Function::Resourcestatus => self.resourcestatus(),

@@ -38,7 +38,6 @@ mod players;
 mod polygons;
 mod properties;
 mod scene;
-mod sent;
 mod server_list;
 mod side;
 mod skins;
@@ -70,7 +69,7 @@ pub use devices::{
 pub use dynamic_lights::DynamicLight;
 pub use effects::{
     Beam, BeamKind, Burst, Cube, Effect, Fall, Flash, ModelEffect, ModelTrail, PlainParticles,
-    Scatter, Spread, Trail, Weather, WeatherKind,
+    PlainTrail, Scatter, Spread, Stain, Trail, Weather, WeatherKind,
 };
 pub use events::{Event, Going, Input, Length, Packet, ServerSound, Turn};
 pub use frame::{
@@ -86,7 +85,6 @@ pub use scene::{
     Decal, Drawing, DrawnAs, DrawnEntity, EnginesOwn, Lighting, Scene, ScenePart, Shader,
     StaticEntity, TextureFilter, TextureSize, TextureUse,
 };
-pub use sent::{ClothesUse, FrameChange, SentEntity, SentPlayer, Shifted, SolidSize};
 pub use side::{Access, Asked, Clipboard, ControllerEffect, Cursor, MouseUse, Scores};
 pub(super) use side::{ClientSide, Flavour};
 pub use skins::{SkinFile, SkinLayer, SkinPart};
@@ -97,6 +95,7 @@ pub use view::{Fov, Lens, Rect, RoomPlace, SkyRoom, TextureSlot, View, Visibilit
 
 pub use super::programs::Beside;
 use super::programs::ENGINE_VERSION;
+pub use super::sent::{FrameChange, SentBone, SentEntity, SentPlayer, Shifted, SolidSize};
 pub use super::skeletons::Shown;
 
 use crate::reading::Reader;

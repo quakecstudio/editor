@@ -66,7 +66,7 @@ pub use offscreen::{GpuHeld, Offscreen, OffscreenError, Pixels};
 pub use particles::{ParticleFrame, ParticleVertex};
 pub use pick::Hit;
 pub use picture::PictureFormat;
-pub use play::{FogState, Pics, Play, PlayError, PlayerColors, ReadPixels, Stamps};
+pub use play::{FogState, ModelLayer, Pics, Play, PlayError, PlayerColors, ReadPixels, Stamps};
 pub use replace::TextureFiles;
 pub use skybox::{SkyKeys, Skybox};
 pub use sprite::{Eye, SpriteEntity, SpriteError, SpriteModel, SpriteVertex};

@@ -1414,11 +1414,28 @@ impl ServerCall<'_, '_, '_> {
         id: ClientId,
         realtime: f64,
     ) -> Result<Option<Vec<u8>>, RunError> {
-        let mut msg = SizeBuf::new(MAX_DATAGRAM, OnOverflow::Clear);
+        let profile = self.profile();
+        let mut msg = match profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {
+                SizeBuf::new(MAX_DATAGRAM, OnOverflow::Clear)
+            }
+            EngineProfile::Fteqw => {
+                let mut msg = SizeBuf::new(usize::MAX, OnOverflow::Clear);
+                let part = self.stats_message(id)?;
+                self.datagram_write(&mut msg, &part)?;
+                msg
+            }
+        };
         for part in self.client_data(id) {
             self.datagram_write(&mut msg, &part)?;
         }
-        self.entities_to_client(id, &mut msg)?;
+        match profile {
+            EngineProfile::Id | EngineProfile::VkQuake => self.entities_to_client(id, &mut msg)?,
+            EngineProfile::Fteqw => {
+                let part = self.entities_message(id)?;
+                self.datagram_write(&mut msg, &part)?;
+            }
+        }
         // A datagram that overflowed is not copied: `Con_Printf ("WARNING: datagram
         // overflowed for %s\n", client->name);`, which no client sees.
         let held = self
@@ -1430,11 +1447,14 @@ impl ServerCall<'_, '_, '_> {
         if let Some(link) = self.client_link_mut(id) {
             link.datagram.clear();
         }
-        if self
-            .client_link(id)
-            .is_some_and(|link| link.netchan.can_reliable(realtime))
-        {
-            self.update_client_stats(id)?;
+        match profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {
+                let link = self.client_link(id);
+                if link.is_some_and(|link| link.netchan.can_reliable(realtime)) {
+                    self.update_client_stats(id)?;
+                }
+            }
+            EngineProfile::Fteqw => {}
         }
         if msg.overflowed() {
             msg.clear();

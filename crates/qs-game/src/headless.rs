@@ -520,9 +520,7 @@ impl Headless {
         let view = self.level.client.scene().view;
         // `S_Update (r_origin, vpn, vright, vup)`, once a host frame.
         if self.level.audio.captures() {
-            self.level
-                .audio
-                .update(self.level.bsp.bsp(), view.origin, view.angles, frametime);
+            self.level.mix(view.origin, view.angles, frametime);
         }
         self.level.game.set_eye(Eye {
             origin: view.origin,

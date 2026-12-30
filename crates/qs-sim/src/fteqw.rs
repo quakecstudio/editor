@@ -14,6 +14,7 @@ mod command;
 mod commands;
 pub mod consoles;
 mod contents;
+mod deltas;
 mod effects;
 mod entering;
 mod game_folder;
@@ -23,6 +24,7 @@ mod info;
 mod input_line;
 pub mod keys;
 mod lights;
+mod linking;
 mod map;
 mod model_hits;
 mod models;
@@ -33,22 +35,30 @@ mod placing;
 mod player;
 mod pmove;
 mod precaching;
+mod program_entities;
 mod programs;
 mod pusher;
 mod routes;
 mod scripts;
 mod sending;
+mod sent;
+mod server_message;
 mod serving;
+mod setting_values;
 mod skeletons;
 mod slots;
+mod snapshot;
 mod solids;
 mod sounds;
 mod spawning;
 mod start;
+mod states;
+mod stats;
 mod surfaces;
 mod telling;
 mod tents;
 mod trace;
+mod tracks;
 mod translating;
 mod walking;
 mod waypoints;
@@ -73,6 +83,24 @@ pub(crate) use hooks::{Handler, Sender};
 pub(crate) use info::Tell;
 pub(crate) use physics::FteServer;
 pub(crate) use surfaces::{ModelIndex, Models};
+
+/// What FTEQW's server adds to the messages of a game, for the client that reads them (FTENET).
+pub mod network {
+    pub use super::brushes::{AddedBrushes, Brush, BrushChange, BrushId};
+    pub use super::deltas::{SentEntities, UpdateError};
+    pub use super::linking::{
+        EntityLight, EntityTrail, Flicker, Leaning, LightColor, LinkContext, LinkSettings, Linked,
+        LinkedModel, LinkedModels, SteadyEffect, TrailLook,
+    };
+    pub use super::sent::{FrameChange, SentEntity, Shifted, SolidSize};
+    pub use super::server_message::{
+        EffectSettings, ExplosionSprite, LONGEST_MESSAGE, MessageContext, MessageError,
+        MessageReader, PictureChange, ProgramRead, Recorded, ServerMessage, Spot, StatValue,
+    };
+    pub use super::stats::MAX_STATS;
+    pub use super::surfaces::ModelIndex;
+    pub use super::tracks::{Seen, Track, TrackSettings, Tracks};
+}
 
 use map::MapCall;
 use skeletons::Skeletons;

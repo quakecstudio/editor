@@ -802,6 +802,7 @@ impl ServerCall<'_, '_, '_> {
             self.set_global("self", saved);
         }
         let name = self.name_of(id);
+        self.server.fteqw.views.remove(&id);
         if let Some(slot) = self.server.clients.get_mut(id) {
             if let Some(flags) = slot.quake_mut() {
                 flags.active = false;

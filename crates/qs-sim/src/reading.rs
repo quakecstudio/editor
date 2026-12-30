@@ -198,6 +198,13 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// `MSG_ReadShort`, taken as a number from 0 up.
+    #[must_use]
+    pub fn unsigned_short(&mut self) -> u16 {
+        let [low, high, ..] = self.short().to_le_bytes();
+        u16::from_le_bytes([low, high])
+    }
+
     /// `MSG_ReadLong`: a signed little-endian long, -1 past the end.
     pub fn long(&mut self) -> i32 {
         match self.take(LONG_BYTES) {

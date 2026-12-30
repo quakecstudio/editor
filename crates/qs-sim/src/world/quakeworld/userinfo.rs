@@ -217,6 +217,7 @@ impl World {
         }
         // `memset (newcl, 0, sizeof(client_t));`: a mark left on the slot is gone (QW-3.9).
         engine.drops.remove(&id.slot());
+        let profile = engine.profile;
         if let Some(client) = self.server.clients.get_mut(id) {
             client.kind = SlotKind::Local;
             client.name.clear();
@@ -230,6 +231,14 @@ impl World {
                     userid,
                     ..QuakeWorldClient::default()
                 };
+                match profile {
+                    EngineProfile::Id | EngineProfile::VkQuake => {}
+                    EngineProfile::Fteqw => {
+                        if let Some(link) = state.connection.link_mut() {
+                            link.loop_back();
+                        }
+                    }
+                }
             }
         }
         self.sync_client_name(id);
@@ -690,6 +699,7 @@ impl World {
                     state.connection.drop_at(realtime);
                 }
                 state.connection_started = realtime;
+                self.server.fteqw.views.remove(&id);
                 // QW-18.8: `fclose (drop->download)`, `fclose (drop->upload)`, `*drop->uploadfn
                 // = 0;`.
                 state.download = None;

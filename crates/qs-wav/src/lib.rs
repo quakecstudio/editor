@@ -12,10 +12,13 @@
 //! checks id's `S_LoadSound` makes before it plays a sound, and returns the sample bytes as
 //! a zero-copy [`Sound`]. Resampling and mixing are the sound system's.
 //!
-//! The format is specified in `docs/spec/wav.md` (WAV-1 to WAV-3).
+//! [`Recording`] is a file as FTEQW reads it, which plays more kinds of them.
+//!
+//! The format is specified in `docs/spec/wav.md` (WAV-1 to WAV-4).
 
 #[cfg(test)]
 mod fixtures;
+mod fteqw;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +26,8 @@ use core::cmp::Ordering;
 use core::fmt;
 
 use qs_bytes::read_array;
+
+pub use fteqw::{Channels, Recording, RecordingError, Samples};
 
 /// Bytes in a chunk's id and length (WAV-1.1).
 pub const WAV_CHUNK_HEADER_SIZE: usize = 8;

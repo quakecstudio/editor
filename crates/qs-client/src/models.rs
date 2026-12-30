@@ -11,12 +11,20 @@
 //! model, each frame's poses and interval (CLIENT-7.3). The host reads the files; the client
 //! asks it through [`Models`].
 
+use std::rc::Rc;
+
 use qc_vm::convert::int_to_float;
 
+use qs_mdl::animated::AnimatedModel;
 use qs_mdl::mdl::{Mdl, MdlFrameEntry};
 use qs_mdl::spr::Sprite;
+use qs_sim::client_program::Packet;
 use qs_sim::collision::LeafTree;
+use qs_sim::fteqw_network::ProgramRead;
+use qs_sim::reading::Reader;
 use qs_units::{Axis, Bounds, Vec3};
+
+use crate::client::Client;
 
 /// `ST_RAND`: a model whose animation starts at a random time (CLIENT-2.4).
 pub const SYNCTYPE_RAND: i32 = 1;
@@ -68,6 +76,8 @@ pub enum ModelKind {
         /// Its frame entries.
         frames: usize,
     },
+    /// Any other model of a game that FTEQW runs: Quake's too, which show as FTEQW shows them.
+    Animated(Rc<AnimatedModel>),
 }
 
 /// What the client knows of one model.
@@ -169,6 +179,24 @@ impl ModelInfo {
         Bounds::new(mins, maxs)
     }
 
+    /// A model of a game that FTEQW runs, whose file has the checksum `crc`.
+    #[must_use]
+    pub fn animated(model: AnimatedModel, crc: u16) -> Self {
+        let (flags, bounds) = match &model {
+            AnimatedModel::Alias(model) => (model.flags.cast_signed(), model.bounds),
+            // Half-Life's have no size of their own.
+            AnimatedModel::HalfLife(_) => (0, Bounds::at(Vec3::ZERO)),
+        };
+        Self {
+            kind: ModelKind::Animated(Rc::new(model)),
+            flags,
+            random_sync: false,
+            nolerp: false,
+            crc,
+            bounds,
+        }
+    }
+
     /// A sprite's info from its file.
     #[must_use]
     pub fn sprite(sprite: &Sprite<'_>) -> Self {
@@ -207,7 +235,7 @@ impl ModelInfo {
     pub fn frame(&self, frame: usize) -> Option<FrameInfo> {
         match &self.kind {
             ModelKind::Alias { frames } => frames.get(frame).or_else(|| frames.first()).copied(),
-            ModelKind::Brush | ModelKind::Sprite { .. } => None,
+            ModelKind::Brush | ModelKind::Sprite { .. } | ModelKind::Animated(_) => None,
         }
     }
 }
@@ -229,6 +257,17 @@ pub trait Models {
     /// cannot be read, and here for a host that has no maps.
     fn leafs(&mut self, _world: &str) -> Option<LeafTree> {
         None
+    }
+
+    /// Has the client's program read the part of a message that FTEQW's server left to it
+    /// (FTENET-7.8). There is none for a host that runs no such programs.
+    fn program_reads(
+        &mut self,
+        _client: &Client,
+        _message: &mut Reader<'_>,
+        _packet: Packet,
+    ) -> ProgramRead {
+        ProgramRead::NoProgram
     }
 }
 

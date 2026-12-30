@@ -16,7 +16,7 @@ use qc_edict::EdictNumber;
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
-use qs_mdl::animated::{AnimatedModel, BoneMatrix};
+use qs_mdl::animated::{AnimatedModel, BoneMatrix, FrameState};
 use qs_units::Vec3;
 
 use super::dynamic_lights::{DynamicLight, DynamicLights};
@@ -123,7 +123,8 @@ impl DrawnAs {
         self.0 & flag.0 != 0
     }
 
-    pub(super) const fn with(self, flag: Self) -> Self {
+    #[must_use]
+    pub const fn with(self, flag: Self) -> Self {
         Self(self.0 | flag.0)
     }
 
@@ -200,6 +201,38 @@ pub struct DrawnEntity {
     pub shader: Option<Rc<Shader>>,
     pub custom_skin: Option<Rc<SkinFile>>,
     pub lighting: Option<Lighting>,
+}
+
+impl DrawnEntity {
+    /// `CL_NewTempEntity`: a model as it is, which none of the server's entities has.
+    #[must_use]
+    pub fn of_model(name: &str, origin: Vec3, angles: [f32; 3], axes: [Vec3; 3]) -> Self {
+        Self {
+            key: 0,
+            model: 0,
+            model_name: name.to_owned(),
+            origin,
+            old_origin: origin,
+            angles,
+            axes,
+            scale: 1.0,
+            drawn_as: DrawnAs::default(),
+            shown: Shown::of(FrameState::default()),
+            player: None,
+            shirt: ClothesColor::SHIRT,
+            trousers: ClothesColor::TROUSERS,
+            tint: None,
+            alpha: 1.0,
+            glow: Vec3::ZERO,
+            draw_flags: 0,
+            own_light: 0,
+            skin: 0,
+            fatness: 0.0,
+            shader: None,
+            custom_skin: None,
+            lighting: None,
+        }
+    }
 }
 
 /// An entity that stays where it is for as long as the map does.

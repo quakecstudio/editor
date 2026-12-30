@@ -5,14 +5,14 @@
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_infokey_Internal, PF_infokey_s, PF_infokey_f, PF_infokey_blob, PF_sv_serverkeystring, PF_sv_serverkeyfloat, PF_sv_serverkeyblob, PF_setserverkey, PF_getlocalinfo, PF_setlocalinfo, PF_ForceInfoKey_Internal, PF_ForceInfoKey, PF_ForceInfoKeyBlob, PF_setcolors, PF_matchclient, PF_CheckPlayerEXFlags_qex
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_main.c, SV_CalcPing, SV_ExtractFromUserinfo, SV_FixupName, SV_DeDupeName, SV_InfoChanged
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_send.c, SV_SendUserinfoChange, SV_BroadcastUserinfoChange, SV_SyncInfoBuf
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_send.c, SV_SendUserinfoChange, SV_BroadcastUserinfoChange, SV_SyncInfoBuf, SV_UpdateToReliableMessages
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_ccmds.c, SV_GetClientForString
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/common.c, InfoBuf_ReadKey, InfoBuf_NeedsEncoding, InfoBuf_IsLarge, deleetstring
 
 //! The builtins that read and set what the server and its clients say of themselves
 //! (FTEBI-34).
 
-use qc_builtins::engine_state::StaticBuffer;
+use qc_builtins::engine_state::{EngineProfile, StaticBuffer};
 use qc_builtins::fte::funstring::{Glyph, Marks, drawn, marked_text};
 use qc_builtins::fte::parse::{Escapes, Quotes, quoted};
 use qc_builtins::fte::{Function, MapOrigin};
@@ -30,7 +30,7 @@ use crate::clients::{ClientId, Lifecycle, Role, SlotKind};
 use crate::messages::PRINT_HIGH;
 use crate::protocol::quakeworld::{SVC_SERVERINFO, SVC_SETINFO};
 use crate::protocol::{
-    ProtocolVersion, SVC_STUFFTEXT, SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME,
+    ProtocolVersion, SVC_SETVIEW, SVC_STUFFTEXT, SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME,
 };
 use crate::server::ServerCall;
 use crate::spawn::c_atof;
@@ -559,7 +559,9 @@ impl ServerCall<'_, '_, '_> {
                 b"bot"
             }
             .to_vec(),
-            b"csqcactive" | b"*csqcactive" => b"0".to_vec(),
+            b"csqcactive" | b"*csqcactive" => {
+                u8::from(self.is_listening(id)).to_string().into_bytes()
+            }
             b"ping" | b"svping" => {
                 if !is_person {
                     return b"0".to_vec();
@@ -734,6 +736,78 @@ impl ServerCall<'_, '_, '_> {
         self.set_extra(id.edict(), "clientcolors", int_to_float(colors));
         self.give_team(id);
         Ok(())
+    }
+
+    /// The part of `SV_UpdateToReliableMessages` that has the clients follow what the program
+    /// changes of its players: their colours, their names and whose eyes they look through
+    /// (FTENET-6.2).
+    pub(super) fn follow_players(&mut self) -> Result<(), RunError> {
+        match self.server.builtins.engine().profile {
+            EngineProfile::Id | EngineProfile::VkQuake => return Ok(()),
+            EngineProfile::Fteqw => {}
+        }
+        let ids: Vec<ClientId> = self.server.clients.max().ids().collect();
+        for id in ids {
+            let Some(slot) = self.server.clients.get(id).filter(|slot| slot.is_spawned()) else {
+                continue;
+            };
+            let (n, colors) = (id.edict(), slot.colors);
+            let table = InfoTable::User(id.info_slot());
+            let wanted = float_to_int(self.extra(n, "clientcolors"));
+            if wanted != colors {
+                let top = wanted.checked_div(TOP_COLORS).unwrap_or(0);
+                let bottom = wanted & COLOR_MASK;
+                self.set_quietly(table, b"topcolor", top.to_string().as_bytes());
+                self.set_quietly(table, b"bottomcolor", bottom.to_string().as_bytes());
+                self.read_userinfo(id, Tell::Everyone)?;
+                for key in [b"topcolor".as_slice(), b"bottomcolor"] {
+                    self.tell_userinfo(id, key)?;
+                }
+            }
+            self.follow_camera(id)?;
+            let name = self.string_text(self.entity_raw(n, "netname"));
+            let old = self.name_of(id);
+            if name == old {
+                continue;
+            }
+            let line = [
+                b"Client ",
+                &*old,
+                b" programatically renamed to ",
+                &name,
+                b"\n",
+            ]
+            .concat();
+            self.con_dprintf(&line)?;
+            self.set_quietly(table, b"name", &name);
+            self.read_userinfo(id, Tell::Everyone)?;
+            let now = self.name_of(id);
+            if now != old {
+                self.tell_userinfo(id, b"name")?;
+            }
+            let strings = &mut self.server.builtins.engine_mut().strings;
+            let value = strings.set_static(StaticBuffer::ClientName(id.info_slot()), now);
+            self.set_entity_raw(n, "netname", value);
+        }
+        Ok(())
+    }
+
+    /// `clientcamera`, the entity whose eyes client `id` is to look through.
+    fn follow_camera(&mut self, id: ClientId) -> Result<(), RunError> {
+        let own = id.edict();
+        let camera = match self.extra_raw(own, "clientcamera") {
+            0 => return Ok(()),
+            camera => self.edict_of(camera),
+        };
+        if self.viewing(id).through.unwrap_or(own) == camera {
+            return Ok(());
+        }
+        self.viewing(id).through = Some(camera).filter(|camera| *camera != own);
+        let bytes = self.message_of(|message| {
+            message.write_byte(SVC_SETVIEW);
+            message.write_entity(camera);
+        });
+        self.send(id, Delivery::Reliable, &bytes)
     }
 
     /// The part of `SV_ExtractFromUserinfo` that gives a client its new name, and the name it has

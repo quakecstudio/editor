@@ -366,7 +366,7 @@ impl MapCall<'_, '_, '_> {
 
 impl ClientSound {
     /// The sound `name` at `place`, as loud as it was recorded, of no entity's.
-    pub(super) fn at(place: Vec3, name: &[u8]) -> Self {
+    pub(in crate::fteqw) fn at(place: Vec3, name: &[u8]) -> Self {
         Self {
             entity: EdictNumber::WORLD,
             channel: 0,

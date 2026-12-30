@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use qc_progs::OpcodeSet;
 use qs_bsp::{Bsp, BspFormat, BspLoader, ConsolePrint};
-use qs_client::{Client, DemoRecorder};
+use qs_client::{Client, DemoRecorder, FteqwSettings};
 use qs_render::{Play, SurfaceSettings};
 use qs_sim::debug::Debugger;
 use qs_sim::input::Input;
@@ -188,7 +188,7 @@ impl Args {
         let look = self.drawn_look();
 
         let search_path = Rc::new(self.search_path(&request.host)?);
-        let mut files = GameFiles::new(&search_path, self.definition);
+        let mut files = GameFiles::new(&search_path, self.definition, self.opcodes);
         let palette = self.palette(&search_path)?;
         let bsp_name = format!("maps/{map}.bsp");
         let bsp_bytes = required(&search_path, &bsp_name)?;
@@ -201,6 +201,13 @@ impl Args {
 
         let mut rand = Rand::new();
         let mut client = self.new_client(&search_path, bsp.map_checksums().checksum2);
+        match self.opcodes {
+            OpcodeSet::Fteqw => {
+                let settings = FteqwSettings::of(server.game.world().settings());
+                client = client.of_fteqw(settings);
+            }
+            OpcodeSet::Game => {}
+        }
         let events = server.connect(&mut client, recorder, (&mut files, &mut rand))?;
         let StartedServer {
             mut game,

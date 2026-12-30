@@ -4,7 +4,10 @@
 //! What a message told the client that someone else acts on.
 
 use qc_edict::SoundEntity;
+use qs_sim::client_program::Effect;
 use qs_units::Vec3;
+
+use super::fteqw::Shower;
 
 /// A sound the client wants started, as `S_StartSound` is called (CLIENT-4.1, CLIENT-6.1).
 #[derive(Clone, Debug, PartialEq)]
@@ -115,4 +118,20 @@ pub enum Event {
     /// the host takes a picture of the screen for `SCR_RSShot_f` when
     /// [`Client::remote_screenshot_wanted`] (QW-18.1, QW-18.4).
     RemoteScreenshot,
+    /// A sound of FTEQW's server, or of the client's program: starting, changing or stopping one,
+    /// samples to play, and where they are heard from (FTENET-7).
+    Effect(Shower, Box<Effect>),
+    /// A model, a sound or an effect that FTEQW's server has given a number during the level.
+    PrecacheModel {
+        number: usize,
+        name: String,
+    },
+    PrecacheSound {
+        number: usize,
+        name: String,
+    },
+    PrecacheEffect {
+        number: usize,
+        name: Vec<u8>,
+    },
 }

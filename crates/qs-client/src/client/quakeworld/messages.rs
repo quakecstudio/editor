@@ -10,6 +10,7 @@
 //! QuakeWorld's messages, `cl_parse.c`: what each `svc_` command changes, and the signon it answers
 //! (QW-14).
 
+use crate::client::fteqw::Reading;
 use crate::client::intermission::{INTERMISSION_FINALE, INTERMISSION_LEVEL_END};
 use crate::client::quake::{BaselineForm, CONSOLE_MARK, DIVIDER_LENGTH, DIVIDER_MIDDLE};
 use crate::client::quakeworld::entities::Update;
@@ -23,6 +24,7 @@ use crate::client::{
 use crate::entity::Baseline;
 use crate::message::{
     Reader, SOUND_ATTENUATION_STEP, SOUND_CHANNEL_MASK, SOUND_CHANNEL_SHIFT, SOUND_VOLUME_FULL,
+    StringEnd,
 };
 use crate::models::{ModelInfo, Models, Random};
 use crate::view::{AXES, Dialect, Hit};
@@ -139,7 +141,7 @@ impl Client {
         rand: &mut dyn Random,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
-        let mut r = Reader::new(bytes);
+        let mut r = Reader::new(bytes).with_string_end(self.string_end(StringEnd::NulOrFf));
         let qw = self.qw_reading()?;
         qw.placed.projectiles.clear();
         qw.parse_clientdata();
@@ -155,6 +157,9 @@ impl Client {
             let Ok(cmd) = u8::try_from(cmd) else {
                 return Err(ParseError::Illegible(cmd));
             };
+            if self.read_fteqw(i32::from(cmd), &mut r, models, rand, events)? == Reading::Read {
+                continue;
+            }
             match cmd {
                 SVC_NOP => {}
                 // `Host_EndGame` leaves what `Cbuf_AddText` added earlier in the packet in the
@@ -486,6 +491,7 @@ impl Client {
         if let Some(world) = self.entities.first_mut() {
             world.model = 1;
         }
+        self.name_sounds(&sounds);
         events.push(Event::NewMap {
             level: self.level.name.clone(),
             models: names,
@@ -581,7 +587,11 @@ impl Client {
 
     /// `CL_SetStat` (QW-14.4): a stat past `MAX_CL_STATS` ends the connection; a new item bit
     /// of `STAT_ITEMS` is timed for its flash.
-    fn set_stat_quakeworld(&mut self, i: i32, value: i32) -> Result<(), ParseError> {
+    pub(in crate::client) fn set_stat_quakeworld(
+        &mut self,
+        i: i32,
+        value: i32,
+    ) -> Result<(), ParseError> {
         let index = usize::try_from(i)
             .ok()
             .filter(|&i| i < MAX_CL_STATS)

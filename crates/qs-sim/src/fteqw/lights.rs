@@ -22,15 +22,15 @@ use crate::server::ServerCall;
 use crate::spawn::c_atof;
 
 /// `svcfte_lightstylecol`.
-const SVC_COLORED_STYLE: i32 = 57;
+pub(super) const SVC_COLORED_STYLE: i32 = 57;
 /// The parts of a style that `svcfte_lightstylecol` says it has: one bit for each colour.
-const COLOR_BITS: [i32; 3] = [1, 1 << 1, 1 << 2];
-const ALL_COLORS: i32 = 7;
+pub(super) const COLOR_BITS: [i32; 3] = [1, 1 << 1, 1 << 2];
+pub(super) const ALL_COLORS: i32 = 7;
 /// The style's number has 16 bits.
-const WIDE: i32 = 0x40;
+pub(super) const WIDE: i32 = 0x40;
 /// Each colour is a fraction of 1024.
-const TINTED: i32 = 0x80;
-const TINT_SCALE: f32 = 1024.0;
+pub(super) const TINTED: i32 = 0x80;
+pub(super) const TINT_SCALE: f32 = 1024.0;
 const BRIGHTEST: f32 = 32767.0;
 const BYTE: i32 = 0xff;
 const BYTE_BITS: u32 = 8;

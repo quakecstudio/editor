@@ -23,13 +23,13 @@ use qs_units::{Bounds, Vec3};
 
 use super::effects::{Effect, ModelTrail};
 use super::frame::ClothesColor;
-use super::sent::{
-    ClothesUse, FrameChange, GROWS_FROM_ORIGIN, SentEntity, SentPlayer, Shifted, SolidSize,
-};
 use super::side::{Access, Flavour};
 use crate::angle_vectors;
 use crate::fteqw::animations::ModelFile;
 use crate::fteqw::map::MapCall;
+use crate::fteqw::sent::{
+    ClothesUse, FrameChange, GROWS_FROM_ORIGIN, SentEntity, SentPlayer, Shifted, SolidSize,
+};
 use crate::fteqw::spawning::SOLID_BSP;
 use crate::server::ServerCall;
 
@@ -367,7 +367,7 @@ impl MapCall<'_, '_, '_> {
             return self.give_told(told);
         }
         let sent = number.and_then(|number| side.frame.sent_entity(EdictNumber::new(number)));
-        let Some(sent) = sent.copied() else {
+        let Some(sent) = sent.cloned() else {
             if query != Some(Query::Active) {
                 let number = self.int_of(0)?;
                 let text = format!("PF_getentity: entity {number} is not valid\n");
@@ -445,7 +445,7 @@ impl ServerCall<'_, '_, '_> {
             Look::Trousers | Look::Shirt => {
                 let players = &self.side().frame.players;
                 let slot = usize::from(sent.colormap);
-                if slot <= players.len() && sent.clothes == ClothesUse::Player {
+                if slot <= players.len() && sent.clothes() == ClothesUse::Player {
                     let player = players.get(slot);
                     return Told::color(player.map_or_default(|player| {
                         if look == Look::Shirt {

@@ -650,12 +650,8 @@ impl Viewer {
             aspect,
         });
         // `S_Update (r_origin, vpn, vright, vup)`, once a host frame.
-        self.level.audio.update(
-            self.level.bsp.bsp(),
-            scene.view.origin,
-            scene.view.angles,
-            f64::from(seconds),
-        );
+        self.level
+            .mix(scene.view.origin, scene.view.angles, f64::from(seconds));
         // REND-13.7: QuakeSpasm's 2D layer is the window's own size in points; GLQuake's keeps
         // its 640 wide console, as tall as the window's shape.
         self.level.play.screen = layer_size(self.level.mesh.look, rect);

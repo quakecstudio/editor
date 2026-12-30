@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::client::{ModelIndex, SkinPic};
 use crate::view::{Refdef, Stereo};
+use qs_sim::client_program::DrawnEntity;
 use qs_sim::protocol::{EntAlpha, EntScale};
 
 /// How an alias model's poses blend this frame (CLIENT-7.3).
@@ -217,6 +218,9 @@ pub struct Scene {
     pub colors: Vec<i32>,
     /// How the players wear their colours.
     pub wearing: Wearing,
+    /// The models, sprites and beams of a game that FTEQW runs, which are drawn by their names
+    /// (FTENET-10).
+    pub drawn: Vec<DrawnEntity>,
 }
 
 /// How a light style's string animates, by the game's `R_AnimateLight`.

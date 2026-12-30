@@ -14,7 +14,7 @@ use qc_builtins::hexen2_frames::{FrameCycle, WeaponCycle};
 use qc_builtins::hexen2_math::{Axes, SlopeMatch, concatv};
 use qc_builtins::info::InfoTable;
 use qc_progs::Game;
-use qc_vm::convert::float_to_int;
+use qc_vm::convert::{float_to_int, float_to_uint};
 use qc_vm::{Context, RunError};
 use qs_units::Vec3;
 
@@ -65,7 +65,7 @@ const SMOKE: [(i32, i32, i32); 11] = [
 const HUNDREDTHS: f32 = 100.0;
 
 /// Hexen II's number of each function that its own engine answers for its programs.
-const HEXEN2S_OWN: [(Function, u32); 27] = [
+const HEXEN2S_OWN: [(Function, u32); 26] = [
     (Function::Lightstylestatic, 5),
     (Function::Sound, 8),
     (Function::Particle2, 42),
@@ -73,7 +73,6 @@ const HEXEN2S_OWN: [(Function, u32); 27] = [
     (Function::H2AdvanceFrame, 63),
     (Function::H2RewindFrame, 65),
     (Function::H2setclass, 66),
-    (Function::Makestatic, 69),
     (Function::Lightstylevalue, 71),
     (Function::Ambientsound, 74),
     (Function::H2plaqueDraw, 79),
@@ -185,13 +184,22 @@ impl MapCall<'_, '_, '_> {
             Function::H2plaqueDraw => self.plaque_draw(),
             Function::H2concatv => self.concatv(),
             Function::H2matchAngleToSlope => self.match_angle_to_slope(),
-            // FTEBI-40.7: only Hexen II's clients are told of the objectives.
-            Function::H2updateinfoplaque => Ok(()),
+            Function::H2updateinfoplaque => self.update_objectives(),
             Function::H2starteffect => self.starteffect(),
             Function::H2endeffect => self.endeffect(),
             Function::H2getstring => self.line_of(0).and_then(|line| self.give_text(line)),
             _ => return None,
         })
+    }
+
+    /// `PF_h2updateinfoplaque` (FTEBI-40.7).
+    fn update_objectives(&mut self) -> Result<(), RunError> {
+        let number = float_to_uint(self.number_of(0)?);
+        let how = float_to_int(self.number_of(1)?).cast_unsigned();
+        let objectives = &mut self.server.builtins.engine_mut().objectives;
+        // FTE leaves a number of 64 or more alone, where uHexen2 ends the game.
+        let _past_the_last = objectives.update(number, how);
+        Ok(())
     }
 
     /// Moves the frame of `self` by `step` in the range that the call gives.

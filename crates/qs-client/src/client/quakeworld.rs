@@ -30,6 +30,7 @@ mod connectionless;
 mod demo;
 mod download;
 mod entities;
+mod fteqw;
 mod link;
 mod messages;
 mod net_graph;
@@ -406,6 +407,11 @@ impl QuakeWorld {
         self.serverinfo.as_bytes()
     }
 
+    /// `cl.simvel`.
+    pub(super) const fn predicted_velocity(&self) -> Vec3 {
+        self.prediction.simvel
+    }
+
     /// `cl.playernum`, its slot on the server.
     #[must_use]
     pub const fn playernum(&self) -> PlayerNum {
@@ -532,6 +538,12 @@ impl Client {
             GameState::Quake | GameState::Hexen2(_) => None,
         }?;
         qw.prediction.simangles[2] = 0.0;
+        // FTENET-9.7: the eye is another entity's when the server says so, and that one is shown
+        // where its messages have it.
+        let viewentity = self.level.viewentity;
+        let followed = self.entities.get(viewentity);
+        let followed = followed.filter(|_| self.fteqw.is_some());
+        let followed = followed.filter(|_| viewentity != qw.playernum.entity());
         let flags = qw
             .frame(qw.connection.netchan.incoming())
             .and_then(|f| f.playerstate.get(qw.playernum.index()))
@@ -558,7 +570,7 @@ impl Client {
         };
         Some(SimulatedView {
             view,
-            origin: qw.prediction.simorg,
+            origin: followed.map_or(qw.prediction.simorg, |entity| entity.origin),
             angles: qw.prediction.simangles,
             velocity: qw.prediction.simvel,
             forwardmove,

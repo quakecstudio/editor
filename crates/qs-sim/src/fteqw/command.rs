@@ -119,6 +119,15 @@ pub(crate) struct Commanded {
     independent: bool,
 }
 
+/// How the player of a client moves, as the others are told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Moved {
+    /// `jump_held`.
+    pub(super) holds_jump: bool,
+    /// How long ago its last command ran, in milliseconds.
+    pub(super) age: u8,
+}
+
 /// How fast the player of a move may go, and how hard it is pulled down.
 pub(super) struct Pace {
     pub(super) top_speed: f32,
@@ -139,6 +148,17 @@ fn bot_angle(angle: f32) -> f32 {
 }
 
 impl ServerCall<'_, '_, '_> {
+    /// How client `id` moves, when its commands move its player, or the server is to say so
+    /// (FTENET-3.2).
+    pub(super) fn moved_by_commands(&self, id: ClientId) -> Option<Moved> {
+        let client = self.server.fteqw.clients.get(&id).copied();
+        let client = client.unwrap_or_default();
+        (client.independent || self.is_quiet()).then(|| Moved {
+            holds_jump: client.jump_held,
+            age: u8::try_from(self.milliseconds().saturating_sub(client.ran)).unwrap_or(u8::MAX),
+        })
+    }
+
     /// `lastcmd` of a client: one that asks for nothing when it has sent none.
     pub(super) fn last_command(&self, id: ClientId) -> Command {
         let client = self.server.fteqw.clients.get(&id);

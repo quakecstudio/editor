@@ -643,7 +643,7 @@ impl Client {
             .and_then(Option::as_ref)
             .map_or(0, |info| match info.kind {
                 ModelKind::Sprite { frames } => frames,
-                ModelKind::Alias { .. } | ModelKind::Brush => 0,
+                ModelKind::Alias { .. } | ModelKind::Brush | ModelKind::Animated(_) => 0,
             });
         let Some(qw) = (match &mut self.state {
             GameState::QuakeWorld(state) => Some(&mut **state),

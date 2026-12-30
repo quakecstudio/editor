@@ -17,25 +17,38 @@ use super::map::MapCall;
 use super::sending::{Audience, Delivery, Reach, Shared};
 
 /// `svcfte_customtempent`, and the number in one that defines an effect.
-const SVC_CUSTOM_EFFECT: i32 = 67;
-const DEFINES: i32 = 255;
+pub(super) const SVC_CUSTOM_EFFECT: i32 = 67;
+pub(super) const DEFINES: i32 = 255;
 /// The most effects of a level.
 const MOST_EFFECTS: usize = 255;
 /// The most letters of an effect's name.
 const NAME_LENGTH: usize = 63;
 
 /// `CTE_*`: what an effect has beside its place.
-const COUNT: i32 = 1;
-const DIRECTION: i32 = 2;
-const STAINS: i32 = 4;
-const GLOWS: i32 = 8;
-const FADES: i32 = 16;
-const VELOCITY: i32 = 32;
-const PERSISTS: i32 = 64;
-const BEAM: i32 = 128;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Style(i32);
+
+impl Style {
+    pub(super) const COUNT: Self = Self(1);
+    pub(super) const DIRECTION: Self = Self(1 << 1);
+    pub(super) const STAINS: Self = Self(1 << 2);
+    pub(super) const GLOWS: Self = Self(1 << 3);
+    pub(super) const FADES: Self = Self(1 << 4);
+    pub(super) const VELOCITY: Self = Self(1 << 5);
+    pub(super) const PERSISTS: Self = Self(1 << 6);
+    pub(super) const BEAM: Self = Self(1 << 7);
+
+    pub(super) const fn from_bits(bits: i32) -> Self {
+        Self(bits)
+    }
+
+    pub(super) const fn has(self, part: Self) -> bool {
+        self.0 & part.0 != 0
+    }
+}
 
 /// The bit of an effect's number that takes the effect away.
-const GONE: i32 = 0x8000;
+pub(super) const GONE: i32 = 0x8000;
 
 const COLOR_SCALE: f32 = 255.0;
 const RADIUS_SCALE: f32 = 0.25;
@@ -46,14 +59,7 @@ const FADE_SCALE: f32 = 64.0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CustomEffect {
     name: Vec<u8>,
-    /// `CTE_*`.
-    style: i32,
-}
-
-impl CustomEffect {
-    const fn has(&self, part: i32) -> bool {
-        self.style & part != 0
-    }
+    style: Style,
 }
 
 /// The parameters of a call, read in their order.
@@ -100,7 +106,7 @@ impl MapCall<'_, '_, '_> {
 
     /// `PF_RegisterTEnt` (FTEBI-28.1): the effect's number.
     fn register_effect(&mut self) -> Result<(), RunError> {
-        let style = self.int_of(0)?;
+        let style = Style::from_bits(self.int_of(0)?);
         let mut name = self.text(1)?;
         name.truncate(NAME_LENGTH);
         if self.server.builtins.engine().server_active {
@@ -133,16 +139,16 @@ impl MapCall<'_, '_, '_> {
             call: self,
             next: 2,
         };
-        if effect.has(STAINS) {
+        if effect.style.has(Style::STAINS) {
             looks.extend(parameters.point()?.get().map(float_to_int));
             looks.push(float_to_int(parameters.number()?));
         }
-        if effect.has(GLOWS) {
+        if effect.style.has(Style::GLOWS) {
             let color = parameters.point()?.get();
             looks.extend(color.map(|part| float_to_int(part * COLOR_SCALE)));
             looks.push(float_to_int(parameters.number()? * RADIUS_SCALE));
             looks.push(float_to_int(parameters.number()? * TIME_SCALE));
-            if effect.has(FADES) {
+            if effect.style.has(Style::FADES) {
                 let fade = parameters.point()?.get();
                 looks.extend(fade.map(|part| float_to_int(part * FADE_SCALE)));
             }
@@ -163,7 +169,7 @@ impl MapCall<'_, '_, '_> {
             message.write_byte(SVC_CUSTOM_EFFECT);
             message.write_byte(DEFINES);
             message.write_byte(i32::try_from(number).unwrap_or(DEFINES));
-            message.write_byte(effect.style);
+            message.write_byte(effect.style.0);
             message.write_string(&effect.name);
             for look in looks {
                 message.write_byte(*look);
@@ -187,11 +193,11 @@ impl MapCall<'_, '_, '_> {
         let effect = self.server.fteqw.effects.get(place_of).cloned();
         let effect = effect.unwrap_or(CustomEffect {
             name: Vec::new(),
-            style: 0,
+            style: Style::default(),
         });
         let mut kept = None;
         let mut next = 1;
-        if effect.has(PERSISTS) {
+        if effect.style.has(Style::PERSISTS) {
             let n = i32::try_from(self.entity(next)?).unwrap_or(0);
             next = 2;
             kept = Some(n);
@@ -206,9 +212,17 @@ impl MapCall<'_, '_, '_> {
         }
         let mut parameters = Parameters { call: self, next };
         let place = parameters.point()?;
-        let end = effect.has(BEAM).then(|| parameters.point()).transpose()?;
-        let count = effect.has(COUNT).then(|| parameters.number()).transpose()?;
-        let turned = effect.has(VELOCITY) || effect.has(DIRECTION);
+        let end = effect
+            .style
+            .has(Style::BEAM)
+            .then(|| parameters.point())
+            .transpose()?;
+        let count = effect
+            .style
+            .has(Style::COUNT)
+            .then(|| parameters.number())
+            .transpose()?;
+        let turned = effect.style.has(Style::VELOCITY) || effect.style.has(Style::DIRECTION);
         let way = turned.then(|| parameters.point()).transpose()?;
         parameters.end(b"PF_CusromTEnt: bad number of arguments for particle type\n")?;
         let message = self.world().message_of(|message| {
@@ -225,7 +239,9 @@ impl MapCall<'_, '_, '_> {
                 message.write_byte(float_to_int(count));
             }
             match way {
-                Some(velocity) if effect.has(VELOCITY) => message.write_place(velocity),
+                Some(velocity) if effect.style.has(Style::VELOCITY) => {
+                    message.write_place(velocity)
+                }
                 Some(direction) => message.write_dir(direction.normalize().0),
                 None => {}
             }

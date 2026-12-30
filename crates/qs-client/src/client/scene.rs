@@ -109,6 +109,7 @@ impl Client {
             style_rates: self.state.style_rates(),
             colors: self.level.scores.iter().map(|score| score.colors).collect(),
             wearing: self.state.wearing(),
+            drawn: self.drawn_fteqw(),
         }
     }
 

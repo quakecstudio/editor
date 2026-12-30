@@ -21,7 +21,8 @@ use super::contents::Contents;
 pub(crate) use clipping::MoverShape;
 pub(super) use clipping::{AddedHit, Reach};
 use patches::Patch;
-pub(super) use telling::Told;
+pub use telling::BrushChange;
+pub(super) use telling::{SVC_BRUSH_EDIT, Told};
 
 /// `MAX_QPATH - 1`: the longest name of a texture.
 const LONGEST_NAME: usize = 127;
@@ -40,7 +41,7 @@ const NEARLY_WHOLE: f64 = 0.001;
 
 /// The number that a program knows an added brush by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct BrushId(u32);
+pub struct BrushId(u32);
 
 impl BrushId {
     /// The number that a program gave.
@@ -88,7 +89,7 @@ enum Selection {
 
 /// `brushes_t`: a brush that a program has added.
 #[derive(Clone, Debug, PartialEq)]
-struct Brush {
+pub struct Brush {
     id: BrushId,
     contents: Contents,
     bounds: Bounds,
@@ -98,7 +99,7 @@ struct Brush {
 
 /// The brushes that have been added to one map.
 #[derive(Clone, Debug, Default)]
-pub(super) struct AddedBrushes {
+pub struct AddedBrushes {
     /// In FTE's order: the last one takes the place of one that is removed.
     list: Vec<Brush>,
     last_id: u32,

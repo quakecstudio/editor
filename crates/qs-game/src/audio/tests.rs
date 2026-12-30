@@ -10,12 +10,16 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use qs_client::Event;
-use qs_sound::{MusicStream, Output, Random, Read, Repeat};
+use qc_edict::EdictNumber;
+use qs_client::{Event, Shower, SoundEntity};
+use qs_sim::client_program::{ClientSound, Effect, Listener as ProgramListener};
+use qs_sound::{Listener, MusicStream, Output, Random, Read, Repeat, SoundRules};
+use qs_units::Vec3;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::fteqw::Hearing;
 use super::{
     Audio, BgmType, CdImage, Device, ExtMusic, MusicFiles, MusicPlace, NoMusic, Playing, Queue,
     RootMusic, TrackFile, seconds_of_samples,
@@ -201,7 +205,13 @@ fn a_track_with_no_cd_plays_its_ogg_file() {
         ("music/track02.ogg", DATA1, TONE),
         ("music/track05.ogg", DATA1, b"not ogg"),
     ]);
-    let mut audio = Audio::open(Box::new(|_: &str| None), Device::None, None, files);
+    let mut audio = Audio::open(
+        Box::new(|_: &str| None),
+        SoundRules::Id,
+        Device::None,
+        None,
+        files,
+    );
     let TrackFile::Found(stream) = audio.track_file(2) else {
         panic!("track 2's file");
     };
@@ -235,7 +245,13 @@ fn hexen2_plays_its_music_by_name() {
         ("music/casa2.ogg", DATA1, b"not ogg"),
         ("music/casa1.mp3", DATA1, TONE),
     ]);
-    let mut audio = Audio::open(Box::new(|_: &str| None), Device::None, None, files);
+    let mut audio = Audio::open(
+        Box::new(|_: &str| None),
+        SoundRules::Id,
+        Device::None,
+        None,
+        files,
+    );
     audio.set_bgmtype(BgmType::Midi, ExtMusic::On);
     let music = |audio: &mut Audio, name: &[u8]| {
         audio.handle(&[Event::Music(b"casa1".to_vec())], &mut NoRand);
@@ -259,6 +275,7 @@ fn hexen2_plays_its_music_by_name() {
 fn casa1_from(files: &[(&'static str, MusicPlace, &'static [u8])], extmusic: ExtMusic) -> Audio {
     let mut audio = Audio::open(
         Box::new(|_: &str| None),
+        SoundRules::Id,
         Device::None,
         None,
         music_files(files),
@@ -321,7 +338,13 @@ fn only_the_chosen_song_file_is_read() {
         ("music/casa1.ogg", DATA1, TONE),
         ("midi/casa1.mid", MOD, SONG),
     ]);
-    let mut audio = Audio::open(Box::new(|_: &str| None), Device::None, None, files);
+    let mut audio = Audio::open(
+        Box::new(|_: &str| None),
+        SoundRules::Id,
+        Device::None,
+        None,
+        files,
+    );
     audio.set_bgmtype(BgmType::Midi, ExtMusic::On);
     audio.handle(&[Event::Music(b"casa1".to_vec())], &mut NoRand);
     assert_eq!(audio.playing, Playing::Song);
@@ -346,6 +369,7 @@ fn midi_only_still_plays_midi() {
 fn bgmtype_cd_plays_no_midi() {
     let mut audio = Audio::open(
         Box::new(|_: &str| None),
+        SoundRules::Id,
         Device::None,
         None,
         music_files(&[("midi/casa1.mid", DATA1, SONG)]),
@@ -362,7 +386,13 @@ fn music_under(bgmtype: BgmType) -> Audio {
         ("music/track02.ogg", DATA1, TONE),
         ("music/casa1.ogg", DATA1, TONE),
     ]);
-    let mut audio = Audio::open(Box::new(|_: &str| None), Device::None, None, files);
+    let mut audio = Audio::open(
+        Box::new(|_: &str| None),
+        SoundRules::Id,
+        Device::None,
+        None,
+        files,
+    );
     audio.set_bgmtype(bgmtype, ExtMusic::On);
     audio
 }
@@ -562,6 +592,7 @@ fn short_wav() -> Vec<u8> {
 fn a_disconnect_stops_every_sound() {
     let mut audio = Audio::open(
         Box::new(|_: &str| Some(short_wav())),
+        SoundRules::Id,
         Device::None,
         None,
         Box::new(NoMusic),
@@ -576,4 +607,101 @@ fn a_disconnect_stops_every_sound() {
     assert!(playing(&audio));
     audio.handle(&[Event::StopAllSounds], &mut NoRand);
     assert!(!playing(&audio));
+}
+
+/// The sounds of a game of FTEQW's, whose file of any name is [`short_wav`].
+fn fteqw_audio() -> Audio {
+    Audio::open(
+        Box::new(|_: &str| Some(short_wav())),
+        SoundRules::Fteqw,
+        Device::None,
+        None,
+        Box::new(NoMusic),
+    )
+}
+
+const ENTITY: usize = 5;
+const CHANNEL: i32 = 1;
+
+fn blip(name: &str) -> ClientSound {
+    ClientSound {
+        entity: EdictNumber::new(ENTITY),
+        channel: CHANNEL,
+        name: name.as_bytes().to_vec(),
+        place: None,
+        velocity: Vec3::ZERO,
+        volume: 1.0,
+        attenuation: 1.0,
+        rate: 1.0,
+        flags: 0,
+        offset: 0.0,
+    }
+}
+
+// spec SND-7.8: a program changes the sound on a channel of its own entity by giving no name
+#[test]
+fn a_programs_sounds_are_not_the_servers() {
+    let mut audio = fteqw_audio();
+    let on = |audio: &Audio, entity| audio.mixer.sound_on(SoundEntity::new(entity), CHANNEL);
+    audio.hear(Shower::Program, &Effect::Sound(blip("")), &mut NoRand);
+    assert_eq!(on(&audio, -5), None);
+    audio.hear(
+        Shower::Program,
+        &Effect::Sound(blip("one.wav")),
+        &mut NoRand,
+    );
+    let one = on(&audio, -5);
+    assert!(one.is_some());
+    assert_eq!(on(&audio, 5), None);
+    audio.hear(Shower::Server, &Effect::Sound(blip("two.wav")), &mut NoRand);
+    assert!(on(&audio, 5).is_some_and(|two| Some(two) != one));
+    audio.hear(Shower::Program, &Effect::ChangeSound(blip("")), &mut NoRand);
+    assert_eq!(on(&audio, -5), one);
+    let stop = Effect::StopSound {
+        entity: EdictNumber::new(ENTITY),
+        channel: CHANNEL,
+    };
+    audio.hear(Shower::Program, &stop, &mut NoRand);
+    assert_eq!(on(&audio, -5), None);
+    assert!(on(&audio, 5).is_some());
+}
+
+// A sound that the server names late has its number, and those before it that have no name none
+#[test]
+fn a_sound_named_late_has_its_number() {
+    let mut audio = fteqw_audio();
+    audio.name_sound(3, "late.wav");
+    audio.name_sound(0, "none.wav");
+    let named: Vec<bool> = audio.precache.iter().map(Option::is_some).collect();
+    assert_eq!(named, [false, false, true]);
+}
+
+// The player hears from its eyes at its own speed, and for one frame from where a program says
+#[test]
+fn a_program_puts_the_ears_somewhere_for_a_frame() {
+    let mut audio = fteqw_audio();
+    let hearing = Hearing {
+        viewer: SoundEntity::new(1),
+        velocity: Vec3::new(0.0, 9.0, 0.0),
+        places: &|_| None,
+    };
+    let eye = Listener::default();
+    let own = Listener {
+        velocity: hearing.velocity,
+        ..eye
+    };
+    assert_eq!(audio.listen(eye, &hearing), own);
+    let there = ProgramListener {
+        seat: 0,
+        entity: EdictNumber::new(1),
+        origin: Vec3::splat(64.0),
+        velocity: Vec3::ZERO,
+        forward: Vec3::ZERO,
+        right: Vec3::ZERO,
+        up: Vec3::ZERO,
+        reverb: 0,
+    };
+    audio.hear(Shower::Program, &Effect::Listener(there), &mut NoRand);
+    assert_eq!(audio.listen(eye, &hearing).origin, Vec3::splat(64.0));
+    assert_eq!(audio.listen(eye, &hearing), own);
 }

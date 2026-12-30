@@ -16,6 +16,7 @@ use qs_units::{Axis, Vec3};
 
 use crate::models::Random;
 
+pub(crate) mod classic;
 pub(crate) mod hexen2;
 
 /// `MAX_PARTICLES` (PART-1.1).

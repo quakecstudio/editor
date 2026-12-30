@@ -504,6 +504,16 @@ enum Model {
     None,
 }
 
+/// Who draws the models of a game that are no brush models.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModelLayer {
+    /// The renderer of id's formats, by the numbers of the models.
+    #[default]
+    Here,
+    /// The layer that draws what FTEQW's client shows, by the names of the models.
+    Apart,
+}
+
 /// What the renderer needs besides the mesh to draw a client's frames.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Play {
@@ -524,6 +534,8 @@ pub struct Play {
     pub water_alpha: f32,
     /// Which game's rules the models' skins are uploaded by (H2-22.7).
     pub model_game: ModelGame,
+    /// Who draws the models that are no brush models.
+    pub model_layer: ModelLayer,
     /// `skyfog` (REND-8.1).
     pub skyfog: f32,
     /// The 2D layer's size, `vid.width` and `vid.height` (HUD-1).
@@ -680,6 +692,7 @@ impl Play {
             fog: FogState::new(fog_parse_worldspawn(entities)),
             water_alpha: 1.0,
             model_game: ModelGame::Quake,
+            model_layer: ModelLayer::Here,
             skyfog: sky.skyfog,
             screen: DEFAULT_SCREEN,
             zfix: ModelDepth::Behind,
@@ -731,6 +744,14 @@ impl Play {
         };
         self.class_models = CLASS_MODELS.map(|class| names.iter().position(|n| n == class));
         for name in names {
+            let is_apart = match self.model_layer {
+                ModelLayer::Here => false,
+                ModelLayer::Apart => !name.starts_with('*') && !name.ends_with(".bsp"),
+            };
+            if is_apart {
+                self.models.push(Model::None);
+                continue;
+            }
             let shading = Shading::of(name.as_str());
             let replacement = match self.md5_replacement(name, read, rank) {
                 Some((md5, bytes)) => {

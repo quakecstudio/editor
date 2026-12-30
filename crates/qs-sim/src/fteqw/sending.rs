@@ -31,8 +31,8 @@ const QUAKE_MULTICAST: usize = 65536;
 const QUAKEWORLD_MULTICAST: usize = 2900;
 /// `dimension_send` of a program that has no such global, or has 0 in it.
 const FIRST_DIMENSIONS: i32 = 255;
-const SVC_CGAME_PACKET: u8 = 83;
-const SVC_CGAME_PACKET_SIZED: u8 = 90;
+pub(super) const SVC_CGAME_PACKET: u8 = 83;
+pub(super) const SVC_CGAME_PACKET_SIZED: u8 = 90;
 pub(super) const SVC_TEMP_ENTITY_SIZED: u8 = 91;
 
 /// Where a client hears from.
@@ -132,6 +132,8 @@ pub(crate) struct Outbox {
     /// What each client is asked.
     pub(super) prompts: BTreeMap<ClientId, Prompt>,
     pub(super) moves: BTreeMap<ClientId, PromptMove>,
+    /// The byte that the program wrote last to one client, which may be a command.
+    pub(super) command: Option<i32>,
     /// `sv.skipbprintclient`: the client whose `ClientConnect` runs, which is told nothing that
     /// everyone is.
     pub(super) entering: Option<ClientId>,
@@ -297,6 +299,8 @@ impl ServerCall<'_, '_, '_> {
     pub(crate) fn tell_centres(&mut self) -> Result<(), RunError> {
         self.show_prompts();
         self.tell_brushes()?;
+        self.tell_statics()?;
+        self.follow_players()?;
         let centres = core::mem::take(&mut self.server.fteqw.outbox.centres);
         for (id, text) in centres {
             if !self.is_playing(id) {

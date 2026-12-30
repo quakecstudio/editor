@@ -409,6 +409,13 @@ impl ServerCall<'_, '_, '_> {
     pub(crate) fn send_client_messages(&mut self) -> Result<(), RunError> {
         self.update_to_reliable_messages();
         self.tell_centres()?;
+        let is_fteqw = match self.profile() {
+            EngineProfile::Id | EngineProfile::VkQuake => false,
+            EngineProfile::Fteqw => {
+                self.start_snapshots();
+                true
+            }
+        };
         for id in self.server.clients.max().ids() {
             let Some(slot) = self.server.clients.get(id) else {
                 continue;
@@ -454,6 +461,10 @@ impl ServerCall<'_, '_, '_> {
                 }
                 slot.sendsignon = false;
             }
+        }
+        if is_fteqw {
+            self.clear_send_flags();
+            return Ok(());
         }
         // SV_CleanupEnts.
         let count = self.vm.machine_view().edicts().num_edicts();

@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
+use qc_progs::OpcodeSet;
 use qs_sim::localization::RRE_LOC_FILE;
 use qs_vfs::zip::crc32;
 use qs_vfs::{FS_POP_PATH, FS_POP_TABLE, LoadedFile, StdFs, Vfs};
@@ -449,6 +450,7 @@ fn two_directories(files: Vec<(String, Vec<u8>, usize)>) -> GameFiles {
         rules: MdlRules::Quake,
         format: BspFormat::Quake,
         liquids: qs_render::Liquids::Quake,
+        opcodes: OpcodeSet::Game,
     }
 }
 

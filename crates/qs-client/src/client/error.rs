@@ -3,6 +3,8 @@
 
 //! Why a message could not be read (CLIENT-1).
 
+use qs_sim::fteqw_network::MessageError;
+
 use crate::particles::hexen2::Hexen2ParticleError;
 
 /// Why a message could not be read: id's `Host_Error` and `Sys_Error` texts (CLIENT-1).
@@ -58,6 +60,8 @@ pub enum ParseError {
     ServerProtocol(i32),
     /// A Hexen II effect that stops uHexen2 (H2-19.4, H2-19.6).
     Particle(Hexen2ParticleError),
+    /// A message of FTEQW's that cannot be read (FTENET-7).
+    Fteqw(MessageError),
     /// Hexen II's `CL_ParseEffect: bad type` (H2-18.10).
     Effect(i32),
     /// Hexen II's `CL_SetupIntermission: Bad intermission number <n>` (H2-18.9).
@@ -106,6 +110,7 @@ impl core::fmt::Display for ParseError {
                 "CL_ParseServerMessage: Server is protocol {v} instead of 19 or 20"
             ),
             Self::Particle(error) => write!(f, "{error}"),
+            Self::Fteqw(error) => write!(f, "{error}"),
             Self::Effect(n) => write!(f, "CL_ParseEffect: bad type ({n})"),
             Self::Intermission(n) => {
                 write!(f, "CL_SetupIntermission: Bad intermission number {n}")

@@ -188,3 +188,30 @@ WAV-2.10 where id's code prints or stops; its unit tests check each row. The sam
 read all 226 sounds in LibreQuake's `lite` `id1` (the `librequake-lite` test asset, extracted with
 `qs-vfs`) with identical `wavinfo_t` values and sample bytes. The sounds have rates from 11025 to
 64000, widths 1 and 2, one channel, and 18 with a cue loop point.
+
+## WAV-4 What FTEQW plays
+
+**Source:** `engine/client/snd_mem.c`, `GetWavinfo`, `FindNextChunk` and `S_LoadWavSound`
+(fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`).
+
+FTEQW reads more kinds of WAV files than id's engine. The preview host reads a file this way when it plays an
+FTEQW project.
+
+### Behaviour
+
+- **WAV-4.1** The chunks are found as in WAV-1, with one difference. A chunk that says it is longer than the rest of
+  the file is as long as the rest of the file.
+- **WAV-4.2** A sound has one channel or two. The samples of two channels take turns, the left one first. Another number
+  is an error. So is a rate of 0 or below, which FTE does not check.
+- **WAV-4.3** The format tag and the bits of a sample say what the samples are:
+  - Tag 1 and 8 bits: a byte whose silence is 128.
+  - Tag 1 and 9 to 16 bits: a signed number of two bytes.
+  - Tag 1 and 17 to 32 bits: a signed number of three or four bytes. Its two highest bytes are kept.
+  - Tag 3 and 32 or 64 bits: a floating-point number, times 32767, cut to a whole number and held inside 16 bits.
+
+  Any other pair is an error.
+- **WAV-4.4** Tag `0xfffe` takes the tag from the subformat of the chunk's extension. The extension must be 22 bytes or more,
+  and the subformat must be the one of tag 1 or of tag 3.
+- **WAV-4.5** A `cue ` chunk of 28 bytes or more has the loop's start. A `LIST` chunk of 24 bytes or more after it has the
+  loop's length, when it is marked `mark`. A loop that ends past the data ends with the data. A start past the end
+  of the sound is the sound's end. A start below 0 is no loop in ours. FTE reads before the samples then.

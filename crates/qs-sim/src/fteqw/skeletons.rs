@@ -102,6 +102,19 @@ pub struct Shown {
 }
 
 impl Shown {
+    pub(super) const fn new(
+        state: FrameState<'static>,
+        placed: Option<(Vec<BoneMatrix>, BoneSpace)>,
+    ) -> Self {
+        Self { state, placed }
+    }
+
+    /// Animations, and no bones that a program placed.
+    #[must_use]
+    pub const fn of(state: FrameState<'static>) -> Self {
+        Self::new(state, None)
+    }
+
     /// The animations, and the bones that the program placed itself.
     #[must_use]
     pub fn state(&self) -> FrameState<'_> {

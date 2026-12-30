@@ -369,7 +369,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `ED_Free`.
-    fn free_entity(&mut self, entity: EdictNumber) {
+    pub(super) fn free_entity(&mut self, entity: EdictNumber) {
         let now = self.server.builtins.engine().clock;
         self.as_builtin(|call| call.call().free_entity(entity, now));
     }

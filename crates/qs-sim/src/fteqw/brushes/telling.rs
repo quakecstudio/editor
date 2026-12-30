@@ -3,28 +3,35 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/gl/gl_heightmap.c, Brush_Serialise, Patch_Serialise, SV_Prespawn_Brushes, PF_brush_create, PF_brush_delete
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/gl/gl_heightmap.c, Brush_Serialise, Patch_Serialise, SV_Prespawn_Brushes, PF_brush_create, PF_brush_delete, CL_Parse_BrushEdit, Brush_DeserialiseHeader, Brush_Deserialise, Patch_DeserialiseHeader, Patch_Deserialise
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_user.c, SVQW_PreSpawn_f
 
 //! What the clients are told of the brushes that a program adds (FTEBI-45.10, FTEBI-45.11).
 
 use qc_vm::RunError;
 
-use super::patches::{COLOR, IN_TEXTURE, Patch, Pieces};
-use super::{AddedBrushes, Brush, BrushId, Face, Form};
+use qs_units::{Bounds, Vec3};
+
+use super::patches::{COLOR, Grid, IN_TEXTURE, POINT_NUMBERS, Patch, Pieces};
+use super::{AddedBrushes, Brush, BrushId, Contents, Face, FacePlane, Form, Selection};
 use crate::clients::ClientId;
 use crate::fteqw::ModelIndex;
 use crate::fteqw::sending::{Audience, Delivery, Reach};
+use crate::fteqw::server_message::MessageError;
 use crate::messages::Message;
+use crate::reading::Reader;
 use crate::server::ServerCall;
 
 /// `svcfte_brushedit`.
-const SVC_BRUSH_EDIT: i32 = 87;
+pub(in crate::fteqw) const SVC_BRUSH_EDIT: i32 = 87;
 /// `hmcmd_*`: what a message says of a brush.
 const BRUSH_DELETE: i32 = 0;
 const BRUSH_INSERT: i32 = 1;
 const PRESPAWNING: i32 = 2;
+const PRESPAWNED: i32 = 3;
 const PATCH_INSERT: i32 = 4;
+/// More faces than this are refused.
+const MOST_FACES: i32 = 8192;
 /// The numbers of a face: its plane, and the two ways that its texture lies.
 pub(super) const FACE_PARTS: usize = 12;
 
@@ -67,6 +74,22 @@ impl Face {
         });
         [a, b, c, d, e, f, g, h, i, j, k, l]
     }
+
+    /// The face whose [`numbers`](Self::numbers) come next, without its corners.
+    fn read(message: &mut Reader<'_>) -> Self {
+        let texture = message.string();
+        let mut way = || {
+            let mut part = || message.float();
+            (Vec3::new(part(), part(), part()), part())
+        };
+        let (normal, dist) = way();
+        Self {
+            texture,
+            plane: FacePlane { normal, dist },
+            axes: [way(), way()],
+            corners: Vec::new(),
+        }
+    }
 }
 
 impl Patch {
@@ -99,6 +122,46 @@ impl Patch {
             }
         }
     }
+
+    /// `Patch_Deserialise`: what [`write`](Self::write) has written. `None` for one whose points
+    /// the message does not have.
+    fn read(message: &mut Reader<'_>, coarseness: f32) -> Option<Self> {
+        let (width, height) = (message.unsigned_short(), message.unsigned_short());
+        let colored = message.byte();
+        let texture = message.string();
+        let mut count = || i16::try_from(message.short()).unwrap_or(-1);
+        let pieces = Pieces([count(), count()]);
+        let mut points = Vec::new();
+        for _ in 0..u32::from(width).checked_mul(height.into())? {
+            if message.bad() {
+                return None;
+            }
+            let mut point = [1.0; POINT_NUMBERS];
+            let (place, rest) = point.split_at_mut(COLOR);
+            let (color, in_texture) = rest.split_at_mut(IN_TEXTURE.saturating_sub(COLOR));
+            for number in place.iter_mut().chain(in_texture) {
+                *number = message.float();
+            }
+            for (n, part) in color.iter_mut().enumerate() {
+                if colored & (1 << n) != 0 {
+                    *part = message.float();
+                }
+            }
+            points.push(point);
+        }
+        let points = Grid {
+            width,
+            height,
+            points,
+        };
+        let mesh = points.curves(pieces, coarseness);
+        Some(Self {
+            texture,
+            points,
+            pieces,
+            mesh,
+        })
+    }
 }
 
 impl Brush {
@@ -124,9 +187,100 @@ impl Brush {
             Form::Patch(patch) => patch.write(message),
         }
     }
+
+    fn read(message: &mut Reader<'_>, command: i32, coarseness: f32) -> Option<Self> {
+        let id = BrushId::of_program(message.long());
+        let contents = Contents::from_bits(message.long());
+        let (form, bounds) = if command == PATCH_INSERT {
+            let patch = Patch::read(message, coarseness)?;
+            let bounds = patch.points.bounds()?;
+            (Form::Patch(patch), bounds)
+        } else {
+            let count = message.long();
+            if !(0..=MOST_FACES).contains(&count) {
+                return None;
+            }
+            let faces = (0..count).map(|_| Face::read(message)).collect();
+            (Form::Faces(faces), Bounds::at(Vec3::ZERO))
+        };
+        (!message.bad()).then_some(Self {
+            id,
+            contents,
+            bounds,
+            form,
+            selection: Selection::default(),
+        })
+    }
+}
+
+/// How the brushes that a client has of a map change.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BrushChange {
+    /// A brush is there now, unless the client has one of its number.
+    Added(Box<Brush>),
+    Deleted(BrushId),
+    /// The client is to forget them all, and is told them again.
+    Starting,
+    /// It has been told them all.
+    Told,
+}
+
+impl BrushChange {
+    /// `CL_Parse_BrushEdit`, after the number of the map's model. `coarseness` is
+    /// `r_subdivisions`.
+    pub(in crate::fteqw) fn read(
+        message: &mut Reader<'_>,
+        coarseness: f32,
+    ) -> Result<Self, MessageError> {
+        let command = message.byte();
+        Ok(match command {
+            BRUSH_DELETE => Self::Deleted(BrushId::of_program(message.long())),
+            BRUSH_INSERT | PATCH_INSERT => {
+                let brush = Brush::read(message, command, coarseness);
+                Self::Added(Box::new(brush.ok_or(MessageError::Brush)?))
+            }
+            PRESPAWNING => Self::Starting,
+            PRESPAWNED => Self::Told,
+            _ => return Err(MessageError::BrushCommand(command)),
+        })
+    }
 }
 
 impl AddedBrushes {
+    /// Makes the change that a server has told of.
+    pub fn change(&mut self, change: BrushChange) {
+        match change {
+            BrushChange::Added(brush) => {
+                if self.get(brush.id).is_some() {
+                    return;
+                }
+                let Brush {
+                    id,
+                    contents,
+                    bounds,
+                    form,
+                    ..
+                } = *brush;
+                let is_added = match form {
+                    // The server tells only of brushes that are closed.
+                    Form::Faces(faces) => self.insert(contents, faces, &mut Vec::new()).is_ok(),
+                    Form::Patch(_) => {
+                        self.add(contents, bounds, form);
+                        true
+                    }
+                };
+                if let Some(added) = self.list.last_mut().filter(|_| is_added) {
+                    added.id = id;
+                }
+            }
+            BrushChange::Deleted(id) => {
+                self.remove(id);
+            }
+            BrushChange::Starting => self.list.clear(),
+            BrushChange::Told => {}
+        }
+    }
+
     /// `brushesedited`: whether there has ever been a brush.
     const fn is_edited(&self) -> bool {
         self.last_id != 0

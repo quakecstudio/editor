@@ -9,8 +9,8 @@ use qs_units::{Bounds, Vec3};
 
 use super::{Client, DARKPLACES, Spec};
 use crate::fteqw::client_program::{
-    Access, ClothesColor, ClothesUse, Connection, Drawing, Effect, EnginesOwn, FrameChange, Length,
-    ModelTrail, Packet, Player, ScenePart, SentEntity, SentPlayer, Shifted, SolidSize,
+    Access, ClothesColor, Connection, Drawing, Effect, EnginesOwn, FrameChange, Length, ModelTrail,
+    Packet, Player, ScenePart, SentEntity, SentPlayer, Shifted, SolidSize,
 };
 
 const DEFS: &str = "
@@ -260,7 +260,7 @@ fn a_listeners_flags_leave_more_to_the_program() {
         let start = format!("deltalisten(\"*\", turned, {flags});");
         let mut client = started(source, &start, |_| {});
         let sent = moving(5, 3);
-        let first = shown(&mut client, &[sent]).0;
+        let first = shown(&mut client, core::slice::from_ref(&sent)).0;
         client.frame.entities = Some(Rc::new([sent]));
         assert!(
             client
@@ -363,7 +363,7 @@ fn a_program_asks_about_the_servers_entities() {
     let mut spec = spec(&source);
     spec.frame.entities = Some(Rc::new([SentEntity {
         second_model: 9,
-        clothes: ClothesUse::Rows,
+        render_flags: 32,
         glow_size: 11,
         glow_color: 12,
         light: [1024, 512, 0, 300],

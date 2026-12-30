@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use qc_vm::convert::{double_to_float, float_to_int};
 use qs_sim::Files;
+use qs_sim::fteqw_network::LONGEST_MESSAGE;
 use qs_sim::protocol::quakeworld::{
     MAX_CL_STATS, MAX_CLIENTS, MAX_MSGLEN, PROTOCOL_VERSION, SVC_CDTRACK, SVC_DISCONNECT,
     SVC_LIGHTSTYLE, SVC_MODELLIST, SVC_SERVERDATA, SVC_SOUNDLIST, SVC_SPAWNBASELINE,
@@ -76,6 +77,8 @@ const DEGREES: f32 = 360.0;
 pub struct QuakeWorldDemo {
     bytes: Arc<[u8]>,
     at: usize,
+    /// The longest message that it may hold.
+    longest: usize,
 }
 
 /// Whether the client is paused, `cl.paused`, which holds a timed demo's records.
@@ -134,6 +137,7 @@ impl QuakeWorldDemo {
         Self {
             bytes: bytes.into(),
             at: 0,
+            longest: MAX_MSGLEN,
         }
     }
 
@@ -169,6 +173,7 @@ impl QuakeWorldDemo {
 
     /// The record after the next time, read, and the demo moved past both.
     fn read(&mut self) -> Record {
+        let longest = self.longest;
         let rest = self.rest();
         let mut taken = WORD;
         let mut take = |count: usize| {
@@ -187,7 +192,7 @@ impl QuakeWorldDemo {
             },
             Some(DEM_READ) => match word(take(WORD)).map(i32::from_le_bytes) {
                 Some(size) => match usize::try_from(size) {
-                    Ok(size) if size > MAX_MSGLEN => Record::TooLong,
+                    Ok(size) if size > longest => Record::TooLong,
                     Ok(size) => take(size).map_or(Record::Short, |p| Record::Read(p.to_vec())),
                     // A negative size is past `MAX_MSGLEN`'s test and fails `fread`.
                     Err(_) => Record::Short,
@@ -597,6 +602,10 @@ impl QuakeWorld {
                 flush(&mut self.demos, &mut buf);
             }
         }
+        for message in &client.fteqw {
+            buf.0.extend_from_slice(message);
+            flush(&mut self.demos, &mut buf);
+        }
         // "get the client to check and download skins"
         buf.byte(i32::from(SVC_STUFFTEXT)).string(b"skins\n");
         flush(&mut self.demos, &mut buf);
@@ -693,6 +702,8 @@ struct RecordedState<'a> {
     frags: Vec<i32>,
     lightstyles: &'a [Vec<u8>],
     stats: &'a [i32],
+    /// What the client knows of FTEQW's server (FTENET-12).
+    fteqw: Vec<Vec<u8>>,
 }
 
 impl RecordedState<'_> {
@@ -816,6 +827,7 @@ impl Client {
             frags,
             lightstyles: &self.level.lightstyles,
             stats: &self.player.stats,
+            fteqw: self.fteqw_recorded(),
         };
         match &mut self.state {
             GameState::QuakeWorld(qw) => qw.write_start(&state),
@@ -893,6 +905,8 @@ impl Client {
         demo: QuakeWorldDemo,
         pace: DemoPace,
     ) -> Result<(), GameStateError> {
+        let longest = self.fteqw.as_ref().map_or(MAX_MSGLEN, |_| LONGEST_MESSAGE);
+        let demo = QuakeWorldDemo { longest, ..demo };
         let qw = self.qw_mut().ok_or(GameStateError::NotQuakeWorld)?;
         let serverdata_at = demo.at;
         qw.demos.playback = Some(Playback {

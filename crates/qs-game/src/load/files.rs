@@ -14,6 +14,7 @@ use qs_bsp::{
 };
 use qs_bytes::crc::crc_block;
 use qs_client::{ModelInfo, Models};
+use qs_mdl::animated::AnimatedModel;
 use qs_mdl::mdl::{IdLimits, Mdl, MdlRules};
 use qs_mdl::spr::Sprite;
 use qs_render::{Liquids, Look};
@@ -77,6 +78,8 @@ pub(crate) struct GameFiles {
     pub(super) format: BspFormat,
     /// Which liquids the game blends at `r_wateralpha` (REND-9.1, H2-22.14).
     pub(super) liquids: Liquids,
+    /// Whether FTEQW's engine runs the game, whose models may be of any format it reads.
+    pub(super) opcodes: OpcodeSet,
 }
 
 /// Hexen II's `strings.txt`, which its server does not start without (H2-6.1).
@@ -101,7 +104,11 @@ pub(super) fn statement_lines(search_path: &Vfs<StdFs>, progs: &Progs<'_>) -> Ve
 
 impl GameFiles {
     /// The files `search_path` finds, for `game`.
-    pub(super) fn new(search_path: &Rc<Vfs<StdFs>>, game: qc_progs::Game) -> Self {
+    pub(super) fn new(
+        search_path: &Rc<Vfs<StdFs>>,
+        game: qc_progs::Game,
+        opcodes: OpcodeSet,
+    ) -> Self {
         let read = Rc::clone(search_path);
         let rank = Rc::clone(search_path);
         Self {
@@ -116,7 +123,20 @@ impl GameFiles {
             rules: MdlRules::from(game),
             format: BspFormat::from(game),
             liquids: Liquids::from(game),
+            opcodes,
         }
+    }
+
+    /// The model `name` as FTEQW reads it, from its file `bytes`; `None` when it does not.
+    fn animated_model(&self, name: &str, bytes: &[u8]) -> Option<ModelInfo> {
+        let read = AnimatedModel::read(name, bytes, &|file| self.read(file));
+        let loaded = read
+            .inspect_err(|error| tracing::warn!(name, %error, "the model does not read"))
+            .ok()?;
+        for message in &loaded.messages {
+            tracing::warn!("{}", String::from_utf8_lossy(&message.line(name)));
+        }
+        Some(ModelInfo::animated(loaded.model, crc_block(bytes)))
     }
 
     /// The file `name` of the game's search path, `None` when it is not on it.
@@ -230,6 +250,10 @@ impl Models for GameFiles {
         let bytes = (self.read)(name)?;
         if name.ends_with(".spr") {
             return Some(ModelInfo::sprite(&Sprite::read(&bytes).ok()?));
+        }
+        match self.opcodes {
+            OpcodeSet::Fteqw => return self.animated_model(name, &bytes),
+            OpcodeSet::Game => {}
         }
         let mdl = Mdl::read_for(&bytes, IdLimits::Checked, self.rules).ok()?;
         let mut info = ModelInfo::alias(&mdl);

@@ -111,7 +111,7 @@ impl Incoming {
 
 impl Reader<'_> {
     /// `MSG_ReadBigEntity`.
-    pub(super) fn entity(&mut self) -> u32 {
+    pub fn entity(&mut self) -> u32 {
         let first = self.short().cast_unsigned();
         if first & LARGE_ENTITY == 0 {
             return first;
@@ -120,7 +120,7 @@ impl Reader<'_> {
     }
 
     /// `MSG_ReadUInt64`: the bits that the first byte starts with say how many more follow.
-    fn uint64(&mut self) -> u64 {
+    pub(in crate::fteqw) fn uint64(&mut self) -> u64 {
         let first = self.byte_u8();
         let more = first.leading_ones();
         let top = u8::MAX.checked_shr(more).unwrap_or(0) & first;
@@ -128,6 +128,22 @@ impl Reader<'_> {
             // A byte past the end is -1, all of whose bits C keeps.
             value.wrapping_shl(BYTE) | i64::from(self.byte()).cast_unsigned()
         })
+    }
+
+    /// `MSG_ReadULEB128`: seven bits to a byte, the lowest first.
+    pub(in crate::fteqw) fn uleb128(&mut self) -> usize {
+        const LOW_BITS: u8 = 0x7f;
+        const STEP: u32 = 7;
+        let mut value = 0;
+        let mut at = 0;
+        loop {
+            let byte = self.byte_u8();
+            value |= usize::from(byte & LOW_BITS).checked_shl(at).unwrap_or(0);
+            at = at.saturating_add(STEP);
+            if byte & !LOW_BITS == 0 || self.bad() {
+                return value;
+            }
+        }
     }
 
     /// `MSG_ReadInt64`.

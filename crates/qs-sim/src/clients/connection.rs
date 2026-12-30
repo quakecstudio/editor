@@ -30,6 +30,8 @@ mod netchan;
 pub(crate) const UPDATE_BACKUP: usize = 64;
 /// `UPDATE_MASK`.
 const UPDATE_MASK: u32 = 63;
+/// `client->datagram_buf` of FTEQW's server.
+const LOOPBACK_DATAGRAM: usize = 32768;
 /// `MAX_BACK_BUFFERS`, the backbuffers a reliable message may wait in.
 const MAX_BACK_BUFFERS: usize = 4;
 /// `MAX_CL_STATS`, the stats the server sends a client.
@@ -305,6 +307,13 @@ impl Link {
             driver: Driver::Modelled,
             qport,
         }
+    }
+
+    /// Has the link go over FTEQW's loopback (FTENET-6.1).
+    pub(crate) fn loop_back(&mut self) {
+        self.netchan.loop_back();
+        self.client.loop_back();
+        self.datagram = SizeBuf::new(LOOPBACK_DATAGRAM, OnOverflow::Clear);
     }
 
     /// `CL_SendCmd`'s commands (QW-11.5): `cmd` kept as the client's command of its next

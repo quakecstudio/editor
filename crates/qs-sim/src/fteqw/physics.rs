@@ -32,6 +32,8 @@ use super::routes::Routes;
 use super::sending::Outbox;
 use super::skeletons::Skeletons;
 use super::slots::Watched;
+use super::snapshot::{Gib, Viewing};
+use super::stats::ProgramStats;
 use super::tents::CustomEffect;
 use super::trace::Impact;
 use super::world::{MoveFlags, Solidity};
@@ -155,6 +157,18 @@ pub(crate) struct FteServer {
     pub(super) brushes: BTreeMap<ModelIndex, AddedBrushes>,
     /// What a client's own program knows of the game and has asked for.
     pub(super) client: Option<Box<ClientSide>>,
+    /// What each client has been told of the entities and of its player.
+    pub(crate) views: BTreeMap<ClientId, Viewing>,
+    /// `sv_staticentities`, each as a client is told of it.
+    pub(super) statics: Vec<Vec<u8>>,
+    /// `muzzletime`: the entities whose weapon fires in the frame at hand.
+    pub(crate) flashes: BTreeSet<usize>,
+    /// The models that a client that wants no gibs is not told of, once one wants none.
+    pub(super) gibs: Option<Vec<Gib>>,
+    /// `qcstats`: the numbers of the program's that the clients are told of.
+    pub(super) stats: ProgramStats,
+    /// How far up the entities go that `SendFlags` was found set of.
+    pub(super) flagged: usize,
     /// How much of them each client that has come in still has to be told.
     pub(super) untold: BTreeMap<ClientId, Told>,
 }
@@ -331,6 +345,11 @@ impl ServerCall<'_, '_, '_> {
         }
         self.server.builtins.engine_mut().clock = now;
         Ok(())
+    }
+
+    /// `sv.world.physicstime`: how far the frames have come, which the clients are told.
+    pub(super) fn sent_time(&self) -> f32 {
+        double_to_float(self.server.fteqw.ran_to.unwrap_or_else(|| self.clock()))
     }
 
     /// One of the two frames that a QuakeWorld level begins with. The clock is left as far past

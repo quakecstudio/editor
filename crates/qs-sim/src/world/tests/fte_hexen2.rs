@@ -145,6 +145,32 @@ fn an_effect_outside_hexen2s_ends_the_game() {
     }
 }
 
+// spec FTEBI-40.7: a program shows, hides and turns over 64 objectives
+#[test]
+fn a_program_changes_the_objectives() {
+    let program = "void(float number, float how) updateinfoplaque = #0;";
+    for (calls, masks) in [
+        (
+            "updateinfoplaque(0, 1); updateinfoplaque(63, 1);",
+            [1, 1 << 31],
+        ),
+        ("updateinfoplaque(1, 1); updateinfoplaque(1, 1);", [2, 0]),
+        ("updateinfoplaque(1, 0); updateinfoplaque(1, 0);", [0, 0]),
+        ("updateinfoplaque(1, 1); updateinfoplaque(1, 2);", [0, 0]),
+        ("updateinfoplaque(1, 3);", [0, 0]),
+        ("updateinfoplaque(64, 1); updateinfoplaque(-1, 1);", [0, 0]),
+    ] {
+        let spec = Spec {
+            more: program,
+            put: calls,
+            ..Spec::default()
+        };
+        let run = spec.on(&ledge());
+        let engine = run.world.server.builtins.engine();
+        assert_eq!(engine.objectives.masks(), masks, "{calls}");
+    }
+}
+
 // spec FTEBI-41.1: there is no database
 #[test]
 fn a_database_is_never_there() {

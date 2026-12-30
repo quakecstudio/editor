@@ -201,6 +201,14 @@ impl GameState {
         }
     }
 
+    /// The player's own entity, when the client predicts where that is.
+    pub(super) fn predicted_entity(&self) -> Option<usize> {
+        match self {
+            Self::QuakeWorld(qw) => Some(qw.playernum().entity()),
+            Self::Quake | Self::Hexen2(_) => None,
+        }
+    }
+
     /// Whether a QuakeWorld spectator watches with no weapon drawn, `!Cam_DrawViewModel()`
     /// (QW-19.8).
     pub(super) fn watches_without_weapon(&self) -> bool {

@@ -74,7 +74,6 @@ const ID_NUMBERS: &[(Function, u32)] = &[
     (Function::WriteString, 58),
     (Function::WriteEntity, 59),
     (Function::PrecacheFile, 68),
-    (Function::Makestatic, 69),
     (Function::Changelevel, 70),
     (Function::Centerprint, 73),
     (Function::Ambientsound, 74),

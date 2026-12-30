@@ -49,6 +49,7 @@ pub use console::{CommandLine, ConsoleName, command_words, next_line};
 pub use fteqw::client_program;
 pub use fteqw::consoles as fteqw_consoles;
 pub use fteqw::keys as fteqw_keys;
+pub use fteqw::network as fteqw_network;
 pub use fteqw::{GameFolder as FteqwFolder, Start as FteqwGameStart};
 pub use messages::{
     ClientMessages, DEFAULT_VIEWHEIGHT, GameKind, Message, NET_FAT_PVS_DISTANCE, NET_GAME_COOP,

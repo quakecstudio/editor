@@ -672,13 +672,18 @@ impl Demos {
                     match &playing.demo {
                         // H2-18: a Hexen II client stays one, of its edition.
                         Played::Quake(_) => {
-                            *client = match client.game_state() {
+                            let settings = client.fteqw_settings().cloned();
+                            let new = match client.game_state() {
                                 GameState::Hexen2(h2) => {
                                     Client::hexen2(h2.edition(), h2.mission_pack())
                                 }
                                 GameState::Quake | GameState::QuakeWorld(_) => {
                                     Client::new(client.game())
                                 }
+                            };
+                            *client = match settings {
+                                Some(settings) => new.of_fteqw(settings),
+                                None => new,
                             };
                         }
                         // QW-26.5: a QuakeWorld client of its own reads the demo from its

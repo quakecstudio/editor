@@ -25,6 +25,7 @@ use qs_units::{Axis, Vec3};
 
 use crate::client::error::ParseError;
 use crate::client::event::{Event, SoundRef, SoundStart};
+use crate::client::fteqw::Reading;
 use crate::client::intermission::{
     INTERMISSION_CUTSCENE, INTERMISSION_FINALE, INTERMISSION_LEVEL_END,
 };
@@ -45,9 +46,9 @@ use crate::message::{
     SVC_SERVERINFO, SVC_SETANGLE, SVC_SETPAUSE, SVC_SETVIEW, SVC_SIGNONNUM, SVC_SOUND,
     SVC_SPAWNBASELINE, SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_STUFFTEXT,
     SVC_TEMP_ENTITY, SVC_TIME, SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME, SVC_UPDATESTAT,
-    SVC_VERSION, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_COLORMAP, U_EFFECTS, U_FRAME, U_LONGENTITY,
-    U_MODEL, U_MOREBITS, U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_SIGNAL, U_SIGNAL_BITS, U_SKIN, U_STEP,
-    VELOCITY_STEP,
+    SVC_VERSION, StringEnd, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_COLORMAP, U_EFFECTS, U_FRAME,
+    U_LONGENTITY, U_MODEL, U_MOREBITS, U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_SIGNAL, U_SIGNAL_BITS,
+    U_SKIN, U_STEP, VELOCITY_STEP,
 };
 use crate::models::{Models, Random};
 use crate::particles::EXPLOSION_PARTICLES;
@@ -174,7 +175,9 @@ impl Client {
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
         self.player.onground = Footing::InAir;
-        let mut r = Reader::new(bytes).with_protocol(self.protocol);
+        let mut r = Reader::new(bytes)
+            .with_protocol(self.protocol)
+            .with_string_end(self.string_end(StringEnd::NulOrFf));
         let mut stuffed = Vec::new();
         loop {
             if r.bad() {
@@ -187,6 +190,9 @@ impl Client {
             let cmd = r.byte();
             if cmd & U_SIGNAL != 0 {
                 self.parse_update(&mut r, cmd & U_SIGNAL_BITS, rand)?;
+                continue;
+            }
+            if self.read_fteqw(cmd, &mut r, models, rand, events)? == Reading::Read {
                 continue;
             }
             match cmd {
@@ -480,20 +486,15 @@ impl Client {
         sound_names: Vec<String>,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
-        self.level.models = vec![None];
         self.level.model_names = vec![String::new()];
         self.level.model_names.extend(model_names.iter().cloned());
-        for name in &model_names {
-            let info = models
-                .describe(name)
-                .ok_or_else(|| ParseError::ModelNotFound(name.clone()))?;
-            self.level.models.push(Some(info));
-        }
+        self.level.models = self.describe_models(&model_names, models, events)?;
         // The world is model 1; CL_EntityNum (0) holds it.
         self.entity_num(0)?;
         if let Some(world) = self.entities.first_mut() {
             world.model = 1;
         }
+        self.name_sounds(&sound_names);
         events.push(Event::NewMap {
             level: self.level.name.clone(),
             models: model_names,

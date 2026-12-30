@@ -19,12 +19,12 @@ use super::sending::{Audience, Delivery, Reach, Shared};
 use crate::server::ServerCall;
 
 /// `svcfte_precache`.
-const SVC_PRECACHE: u8 = 77;
+pub(super) const SVC_PRECACHE: u8 = 77;
 /// `PC_SOUND`: the number after it is a sound's.
-const PRECACHE_SOUND: u16 = 0x8000;
+pub(super) const PRECACHE_SOUND: u16 = 0x8000;
 
 /// `PC_PARTICLE`: the number after it is an effect's.
-const PRECACHE_PARTICLE: u16 = 0x4000;
+pub(super) const PRECACHE_PARTICLE: u16 = 0x4000;
 /// `MAX_QPATH - 1`: the length from which a model's name is too long.
 const LONG_NAME: usize = 127;
 /// `MAX_SSPARTICLESPRE - 1`: the first effect is number 1.

@@ -765,6 +765,7 @@ impl Client {
         {
             Some(ModelKind::Sprite { frames }) => *frames,
             Some(ModelKind::Alias { frames, .. }) => frames.len(),
+            Some(ModelKind::Animated(model)) => model.animation_count(),
             Some(ModelKind::Brush) | None => 1,
         };
         Ok((

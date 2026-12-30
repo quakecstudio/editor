@@ -1266,7 +1266,8 @@ for more players on one connection, and for the files of recorded games. A progr
 - **FTEBI-40.6** `starteffect` returns 0, and `endeffect` prints "Stop effect" and the number for a developer. The effects
   are Hexen II's own assets, so the console says of each that FTE does not have it. Rain, snow and the fountain of
   colour 407 say nothing. A number outside 1 to 62 ends the game with "PF_h2starteffect: bad effect".
-- **FTEBI-40.7** `updateinfoplaque` does nothing outside Hexen II, because only its clients show objectives.
+- **FTEBI-40.7** `updateinfoplaque` changes one of 64 objectives, by its second parameter: 1 shows it, 2 hides it, 0 turns it over and 3
+  leaves it. A number that is not from 0 to 63 changes nothing. Only the clients of a Hexen II program are told of them (FTENET-5.5).
 
 ## FTEBI-41 A database
 

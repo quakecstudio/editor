@@ -2,12 +2,13 @@
 
 //! Reading what the renderer draws: the map's surfaces, the models, and where the camera stands.
 
+use qc_progs::OpcodeSet;
 use qs_bsp::wads::{wad_files, wad_key};
 use qs_bsp::{Bsp, BspLoader, ConsolePrint, FoundLit, LitChoice, PathId, mod_load_lighting};
 use qs_client::Client;
 use qs_render::{
-    Camera, Degrees, Extras, Liquid, Look, MapMesh, MeshBuilder, ModelGame, Palette, Placement,
-    Play, Surface, TextureFiles,
+    Camera, Degrees, Extras, Liquid, Look, MapMesh, MeshBuilder, ModelGame, ModelLayer, Palette,
+    Placement, Play, Surface, TextureFiles,
 };
 use qs_sim::World;
 use qs_sim::quakeworld_client::Collision;
@@ -57,6 +58,10 @@ impl GameFiles {
     ) -> Result<(), Error> {
         // H2-22.7: Hexen II's models upload their skins by their flags.
         play.model_game = ModelGame::from(client.progs_game());
+        play.model_layer = match self.opcodes {
+            OpcodeSet::Fteqw => ModelLayer::Apart,
+            OpcodeSet::Game => ModelLayer::Here,
+        };
         play.load_models(client.model_names(), &*self.read, &*self.rank)
             .map_err(|e| Error::Load(e.to_string()))?;
         // QW-14.13: the prediction clips against the level's brush models, `*n` the map's own

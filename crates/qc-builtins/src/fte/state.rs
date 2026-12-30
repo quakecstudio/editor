@@ -155,15 +155,20 @@ impl Versions {
         }
     }
 
-    /// `entity` is freed.
-    pub fn next(&mut self, entity: EdictNumber) {
+    /// The program has given `entity` a version itself.
+    pub fn set(&mut self, entity: EdictNumber, version: i32) {
         let count = entity.index().saturating_add(1);
         if self.0.len() < count {
             self.0.resize(count, Self::FIRST);
         }
-        if let Some(version) = self.0.get_mut(entity.index()) {
-            *version = version.wrapping_add(1);
+        if let Some(own) = self.0.get_mut(entity.index()) {
+            *own = version;
         }
+    }
+
+    /// `entity` is freed.
+    pub fn next(&mut self, entity: EdictNumber) {
+        self.set(entity, self.of(entity).wrapping_add(1));
     }
 }
 

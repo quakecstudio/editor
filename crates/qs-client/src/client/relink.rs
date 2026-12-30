@@ -146,6 +146,10 @@ impl Client {
                 *angle = m1 + frac * d;
             }
         }
+        if self.fteqw.is_some() {
+            self.link_fteqw(rand);
+            return;
+        }
         let bobjrotate = anglemod(CLIENT_ROTATE_SPEED * self.clock.time);
         let time = self.clock.time;
         let viewentity = self.level.viewentity;

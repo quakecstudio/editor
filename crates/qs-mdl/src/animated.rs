@@ -41,7 +41,7 @@ pub use blend::{Blend, FRAME_BLENDS, FrameState, MAX_CONTROLLERS, PlacedBones, R
 pub use bones::{Bone, BoneMatrix, BoneSpace, MAX_BONES, Pose, Skeleton};
 pub use halflife::{
     Attachment, HalfLifeBone, HalfLifeMesh, HalfLifeModel, HalfLifeTexture, Hitbox, Sequence,
-    TextureFlags,
+    TextureFlags, turn_between,
 };
 pub use messages::{Message, ModelError};
 

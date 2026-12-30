@@ -488,7 +488,12 @@ impl MapCall<'_, '_, '_> {
 
     /// `PR_RunError`: the program's run ends.
     pub(super) fn run_failure(&mut self, message: &'static str) -> RunError {
-        let fault = Fault::Run(FteError::Refused(message));
+        self.run_failure_with(FteError::Refused(message))
+    }
+
+    /// `PR_RunError` with a message that names something.
+    pub(super) fn run_failure_with(&mut self, error: FteError) -> RunError {
+        let fault = Fault::Run(error);
         self.call().run_error(BuiltinError::Fte(fault))
     }
 

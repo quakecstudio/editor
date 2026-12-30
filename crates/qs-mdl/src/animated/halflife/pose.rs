@@ -134,6 +134,12 @@ impl Turn {
     }
 }
 
+/// `QuaternionSlerp`: the turn between two, along the shorter way round.
+#[must_use]
+pub fn turn_between(from: [f32; 4], to: [f32; 4], part: f32) -> [f32; 4] {
+    Turn(from).towards(Turn(to), part).0
+}
+
 /// The two poses that a time is between, and how far it is from the first to the second.
 struct Between {
     from: i32,

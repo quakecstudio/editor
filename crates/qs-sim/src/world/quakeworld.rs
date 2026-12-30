@@ -138,6 +138,11 @@ impl World {
         self.call(progs)
             .update_to_reliable()
             .map_err(WorldError::Frame)?;
+        let profile = self.server.builtins.engine().profile;
+        match profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => self.call(progs).start_snapshots(),
+        }
         let realtime = self.server.quakeworld.realtime;
         for id in self.maxplayers().ids() {
             let Some(slot) = self.server.clients.get(id) else {
@@ -225,6 +230,10 @@ impl World {
                 }
                 self.deliver(id, packet);
             }
+        }
+        match profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => self.call(progs).clear_send_flags(),
         }
         Ok(())
     }
