@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_builtins::EngineState;
-use qc_builtins::engine_state::{EngineProfile, EngineStrings, LevelState, SetString};
+use qc_builtins::engine_state::{EngineProfile, EngineStrings, LevelState, SetString, Starting};
 use qc_builtins::fte::ProgramKind;
 use qc_builtins::fte::extensions::Logic;
 use qc_builtins::fte::system::Host;
@@ -130,6 +130,19 @@ pub struct LoadOptions {
     pub startspot: Option<String>,
     /// The files that a program under FTEQW reads and writes (FTEBI-11); none by default.
     pub system: Host,
+    /// What FTEQW's host knows of the game before the level starts.
+    pub fteqw: FteqwStart,
+}
+
+/// What FTEQW's host gives a level of the game that it found in the base directory (FS-7).
+#[derive(Clone, Debug, Default)]
+pub struct FteqwStart {
+    /// The file that the level's program is in; `progs.dat` or `qwprogs.dat` by default.
+    pub program: Option<String>,
+    /// Who gives the settings that differ from one game to the next.
+    pub starting: Starting,
+    /// The commands of the game's manifest that follow its `default.cfg`.
+    pub after_defaults: Vec<u8>,
 }
 
 /// What QuakeWorld's `Host_Init` adds after its startup text (QW-15.11).
@@ -288,8 +301,12 @@ impl World {
             EngineProfile::Id | EngineProfile::VkQuake => {}
             EngineProfile::Fteqw => {
                 let logic = Logic::of(progs, game);
+                engine.cvars.start_as(options.fteqw.starting);
                 engine.start_fteqw(ProgramKind::Server(game), game, logic);
                 engine.fte.host = options.system.clone();
+                if let Some(program) = options.fteqw.program.take() {
+                    engine.fte.program = program;
+                }
                 machine.name_builtins(progs, |name| {
                     u32::try_from(engine.fte.numbers.map_named(name)?).ok()
                 });
@@ -315,6 +332,7 @@ impl World {
         let table = options.builtins;
         let mut server = Server::new(engine, map, bsp, files, table, clients, messages);
         server.aliases = host.aliases;
+        server.fteqw.after_defaults = core::mem::take(&mut options.fteqw.after_defaults);
         Self {
             machine,
             server,

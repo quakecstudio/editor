@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Test maps: a BSP built from a spec of its planes, nodes, leaves and clipnodes.
+//! Test maps: a BSP built from a spec of its planes, nodes, leaves and clipnodes. Also [`Folder`], a
+//! game's folder on the disk.
+
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a failed test"
+)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use qs_bsp::bspx::Bspx;
 use qs_bsp::{
@@ -165,3 +175,39 @@ pub(crate) fn listed_brushes(lump: Vec<u8>) -> Vec<u8> {
     debug_assert!(written.is_ok(), "the lump is small");
     file
 }
+
+/// A folder of files on the disk, removed when the test ends.
+pub(crate) struct Folder(PathBuf);
+
+impl Folder {
+    /// The folder for the test `name`, with `files` and their text.
+    pub(crate) fn new(name: &str, files: &[(&str, &str)]) -> Self {
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let made = MADE.fetch_add(1, Ordering::Relaxed);
+        let name = format!("qs-sim-{name}-{}-{made}", std::process::id());
+        let folder = Self(std::env::temp_dir().join(name));
+        fs::create_dir_all(&folder.0).unwrap();
+        for (file, text) in files {
+            let path = folder.0.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            // A pack with no files, where the text is empty.
+            let is_pack = file.ends_with(".pak");
+            let bytes = if is_pack { EMPTY_PACK } else { text.as_bytes() };
+            fs::write(path, bytes).unwrap();
+        }
+        folder
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _gone = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A PAK with no files: its directory is after the header and has no bytes.
+const EMPTY_PACK: &[u8] = b"PACK\x0c\0\0\0\0\0\0\0";

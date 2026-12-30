@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use qc_lno::LnoFile;
-use qc_progs::Progs;
+use qc_progs::{OpcodeSet, Progs};
 use qs_bsp::{
     BSP_ENT_EXTENSION, Bsp, BspFormat, BspLoader, ConsolePrint, PathId, VisFile, VisMiss,
     companion_name, ent_file_names,
@@ -16,17 +16,18 @@ use qs_bytes::crc::crc_block;
 use qs_client::{ModelInfo, Models};
 use qs_mdl::mdl::{IdLimits, Mdl, MdlRules};
 use qs_mdl::spr::Sprite;
-use qs_render::Liquids;
+use qs_render::{Liquids, Look};
 use qs_sim::collision::LeafTree;
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::localization::{Localization, RRE_LOC_FILE};
+use qs_sim::{FteqwGameStart, HostState};
 use qs_vfs::zip::Zip;
 use qs_vfs::{Element, LoadedFile, StdFs, Vfs};
 
 use super::LevelHost;
 use crate::Error;
 use crate::args::{Args, HostGame};
-use crate::keys::host_files;
+use crate::keys::{DefaultKeys, host_files};
 
 /// QuakeSpasm's `r_nolerp_list`: the models whose animation is not interpolated
 /// (CLIENT-7.3).
@@ -315,6 +316,10 @@ impl Args {
     pub(super) fn search_path(&self, host: &LevelHost) -> Result<Vfs<StdFs>, Error> {
         let gamedir = self.quake_world_gamedir(host.kept());
         let engine = self.engine();
+        match self.opcodes {
+            OpcodeSet::Fteqw => return Ok(Vfs::fteqw(StdFs, &engine, ".")),
+            OpcodeSet::Game => {}
+        }
         match self.definition {
             qc_progs::Game::Quake => Vfs::new(StdFs, &engine, "."),
             qc_progs::Game::QuakeWorld => Vfs::quake_world(StdFs, &engine, ".", gamedir.as_deref()),
@@ -332,8 +337,29 @@ impl Args {
     }
 
     /// The progs of the map `map`: QuakeWorld's `qwprogs.dat`, or `progs.dat` without one
-    /// (QW-1.1), Hexen II's as `maplist.txt` names it (H2-2.4), or `progs.dat`.
-    pub(super) fn progs_name(&self, search_path: &Vfs<StdFs>, map: &str) -> String {
+    /// (QW-1.1), Hexen II's as `maplist.txt` names it (H2-2.4), or `progs.dat`. FTE's engine
+    /// chooses in its own way, by the settings of `host`, the last level's (FTEBI-53.6).
+    pub(super) fn progs_name(
+        &self,
+        search_path: &Vfs<StdFs>,
+        map: &str,
+        host: Option<&HostState>,
+    ) -> String {
+        match self.opcodes {
+            OpcodeSet::Fteqw => {
+                let words = self.engine();
+                let start = FteqwGameStart::new(search_path, &words);
+                let new_game = match host {
+                    Some(_) => Vec::new(),
+                    None => self.new_game_settings(self.maxplayers()),
+                };
+                let mut asked = new_game.iter().rev();
+                let deathmatch = asked.find(|(name, _)| name == "deathmatch");
+                let deathmatch = deathmatch.map(|(_, value)| value.as_str());
+                return start.program(map, host, deathmatch);
+            }
+            OpcodeSet::Game => {}
+        }
         match self.definition {
             qc_progs::Game::QuakeWorld if search_path.find(b"qwprogs.dat").is_some() => {
                 "qwprogs.dat".to_owned()
@@ -389,13 +415,21 @@ impl Args {
     /// The files as the server and its console read them, with this program's own `default.cfg`
     /// and `config.cfg` over the game's (INPUT-3.5).
     pub(super) fn server_files(&self, files: &GameFiles) -> Reader {
-        let config = self.definition.config_path();
-        host_files(
-            Rc::clone(&files.read),
-            self.drawn_look(),
-            self.definition,
-            move || config.as_ref().and_then(|path| std::fs::read(path).ok()),
-        )
+        let config = self.config_path();
+        host_files(Rc::clone(&files.read), self.default_keys(), move || {
+            config.as_ref().and_then(|path| std::fs::read(path).ok())
+        })
+    }
+
+    /// Whose keys `default.cfg` gives (INPUT-3.5, H2-26.9, FTEBI-53.2).
+    fn default_keys(&self) -> DefaultKeys {
+        match (self.opcodes, self.drawn_look()) {
+            (OpcodeSet::Fteqw, _) | (OpcodeSet::Game, Look::GlQuake) => DefaultKeys::TheGames,
+            (OpcodeSet::Game, Look::QuakeSpasm | Look::Hexen2) => match self.definition {
+                qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => DefaultKeys::Ours,
+                qc_progs::Game::Hexen2 => DefaultKeys::Both,
+            },
+        }
     }
 
     /// `com_basedir`: `-basedir`'s, or the current directory, `.` (QW-15.3).
@@ -408,6 +442,13 @@ impl Args {
     /// The game directory, id's `com_gamedir`: the base directory's last `-game` folder
     /// (FS-1.12), else `id1`.
     pub(super) fn game_dir(&self) -> PathBuf {
+        match self.opcodes {
+            OpcodeSet::Fteqw => {
+                let files = Vfs::fteqw(StdFs, &self.engine(), ".");
+                return PathBuf::from(files.game_dir());
+            }
+            OpcodeSet::Game => {}
+        }
         let base = self.basedir.clone().unwrap_or_else(|| PathBuf::from("."));
         base.join(
             self.game

@@ -114,13 +114,19 @@ impl World {
     ///
     /// # Errors
     ///
-    /// [`WorldError::Progs`] when the new progs cannot back an edict store.
+    /// [`WorldError::Progs`] when the new progs cannot back an edict store, and
+    /// [`WorldError::Added`] when the program has added others (WORLD-10.7).
     pub fn reload(
         &mut self,
         old: &Progs<'_>,
         new: &Progs<'_>,
         table: BuiltinTable,
     ) -> Result<Migration, WorldError> {
+        let added = self.machine.added_programs();
+        let added: Vec<String> = added.map(|(_, name, _)| name.to_owned()).collect();
+        if !added.is_empty() {
+            return Err(WorldError::Added(added));
+        }
         let capacity = self.machine.edicts().capacity();
         let opcodes = self.machine.edicts().layout().opcodes();
         let load = |progs: &Progs<'_>| {
@@ -129,6 +135,8 @@ impl World {
         };
         let mut machine = load(new)?;
         let start = load(old)?;
+        let numbers = &mut self.server.builtins.engine_mut().fte.numbers;
+        machine.name_builtins(new, |name| u32::try_from(numbers.map_named(name)?).ok());
         let store = self
             .machine
             .edicts()

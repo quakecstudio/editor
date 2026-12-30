@@ -9,7 +9,9 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use qc_builtins::engine_state::EngineStrings;
+use qc_builtins::engine_state::{EngineProfile, EngineStrings};
+use qc_builtins::fte::ProgramKind;
+use qc_builtins::fte::extensions::Logic;
 use qc_builtins::{EngineState, MockBuiltins};
 use qc_edict::{EdictCapacity, EdictNumber};
 use qc_progs::{Game, OpcodeSet, Progs, ReadOptions};
@@ -134,6 +136,17 @@ impl VmRunParams {
             .map_err(|e| VmRunError::Machine(e.to_string()))?;
         let mut engine = EngineState::new("vm_run", 0, SEED);
         engine.strings = EngineStrings::for_opcodes(opcodes);
+        engine.profile = EngineProfile::for_opcodes(opcodes);
+        match engine.profile {
+            EngineProfile::Id | EngineProfile::VkQuake => {}
+            EngineProfile::Fteqw => {
+                let logic = Logic::of(&program, game);
+                engine.start_fteqw(ProgramKind::Server(game), game, logic);
+                machine.name_builtins(&program, |name| {
+                    u32::try_from(engine.fte.numbers.map_named(name)?).ok()
+                });
+            }
+        }
         let mut builtins = MockBuiltins::with_engine(engine);
         for (name, value) in &self.globals {
             let (slot, etype) = named_def(&program, program.global_defs().iter(), name)

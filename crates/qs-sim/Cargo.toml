@@ -22,6 +22,8 @@ qs-bsp = { workspace = true }
 qs-mdl = { workspace = true }
 # A scenario's report, which scenario.run returns as JSON (SCN-2.4).
 serde = { workspace = true, features = ["derive"] }
+# The time of day, and the zone it is in, for the programs of a game for FTE's engine (FTEBI-14).
+jiff = { workspace = true, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 # Whether the install is the full game (FS-4.5); the sweep example reads an install with it.
 qs-vfs = { workspace = true }
 

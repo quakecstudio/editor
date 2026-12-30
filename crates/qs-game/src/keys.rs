@@ -9,9 +9,7 @@
 
 use eframe::egui;
 use qs_client::KeyDest;
-use qs_render::Look;
 
-use qc_progs::Game;
 use qs_sim::keys::{
     K_ALT, K_BACKSPACE, K_CTRL, K_DEL, K_DOWNARROW, K_END, K_ENTER, K_ESCAPE, K_F1, K_HOME, K_INS,
     K_LEFTARROW, K_MOUSE1, K_MWHEELDOWN, K_MWHEELUP, K_PGDN, K_PGUP, K_RIGHTARROW, K_SHIFT,
@@ -238,32 +236,38 @@ bind MOUSE1 +attack
 +mlook
 "#;
 
+/// Where the keys of `default.cfg` come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DefaultKeys {
+    /// The game's own file: `GLQuake`'s look, and every program for FTEQW.
+    TheGames,
+    /// [`DEFAULT_CFG`].
+    Ours,
+    /// The game's own file, then [`HEXEN2_DEFAULT_CFG`] (H2-26.9).
+    Both,
+}
+
 /// `files` as the host's console reads them (INPUT-3.5, INPUT-4.5): `config.cfg` is the
 /// host's own configuration, the text `config` gives, or nothing before the host has written
-/// one; outside GLQuake's look, `default.cfg` is [`DEFAULT_CFG`], or for Hexen II the game's
-/// own followed by [`HEXEN2_DEFAULT_CFG`] (H2-26.9); every other file is the game's.
+/// one; `default.cfg` has the keys that `keys` says; every other file is the game's.
 pub(crate) fn host_files(
     files: qs_sim::ModelFiles,
-    look: Look,
-    definition: Game,
+    keys: DefaultKeys,
     config: impl Fn() -> Option<Vec<u8>> + 'static,
 ) -> qs_sim::ModelFiles {
-    let has_default_cfg = match look {
-        Look::QuakeSpasm | Look::Hexen2 => true,
-        Look::GlQuake => false,
-    };
     std::rc::Rc::new(move |name: &str| {
         if name.eq_ignore_ascii_case("config.cfg") {
             Some(config().unwrap_or_default())
-        } else if has_default_cfg && name.eq_ignore_ascii_case("default.cfg") {
-            Some(match definition {
-                Game::Quake | Game::QuakeWorld => DEFAULT_CFG.to_vec(),
-                Game::Hexen2 => {
+        } else if name.eq_ignore_ascii_case("default.cfg") {
+            match keys {
+                DefaultKeys::TheGames => files(name),
+                DefaultKeys::Ours => Some(DEFAULT_CFG.to_vec()),
+                DefaultKeys::Both => {
                     let mut text = files(name).unwrap_or_default();
                     text.extend_from_slice(HEXEN2_DEFAULT_CFG);
-                    text
+                    Some(text)
                 }
-            })
+            }
         } else {
             files(name)
         }

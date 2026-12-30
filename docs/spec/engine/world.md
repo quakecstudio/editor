@@ -389,6 +389,10 @@ preview host loads one over the running map, keeping its state as a savegame kee
     or to a global with no name of its own. It is reported with where the value was, as in
     WORLD-10.4, and the value is 0.
   - A null pointer and a pointer to an engine string or temporary string keep their bits.
+- **WORLD-10.7** Under FTEQW the builtins that the new progs declares as 0 are found by name again
+  (FTEBI-1.4). A game whose program has added others (FTEBI-52) is not reloaded. The reload fails,
+  names the added files, and changes nothing, because the added programs hold references into the
+  old progs. The level must be started again.
 
 ## Constants
 

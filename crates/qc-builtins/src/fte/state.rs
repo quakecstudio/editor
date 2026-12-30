@@ -25,7 +25,7 @@ use super::system::Host;
 use super::threads::Threads;
 use super::value::MapPair;
 use super::{Numbers, ProgramKind};
-use crate::engine_state::{EngineState, Letters};
+use crate::engine_state::{EngineState, Letters, Starting};
 
 /// The state of a program's builtins under FTEQW's profile.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -176,11 +176,9 @@ impl EngineState {
     /// Gets the engine ready for a program of `kind` of `game`'s that runs under FTEQW: its builtin numbers
     /// (FTEBI-1) and the settings its builtins read (FTEBI-2.1).
     pub fn start_fteqw(&mut self, kind: ProgramKind, game: Game, logic: Logic) {
-        self.cvars.match_letters(Letters::AnyCase);
-        for (name, value) in SETTINGS.iter().chain(of_game(game)) {
-            self.cvars.start(name, value);
+        if !self.cvars.has_started() {
+            self.start_settings(game);
         }
-        self.cvars.join_names();
         let is_set = |name| self.cvars.value(name).is_some_and(|value| value > 0.0);
         let rules = Rules {
             logic,
@@ -210,6 +208,22 @@ impl EngineState {
                   not require pr_imitatemvdsv to be set.\n",
             );
         }
+    }
+
+    /// Makes the settings that FTEQW's builtins read. The next level and the client's programs find
+    /// them made, with what they were set to since.
+    fn start_settings(&mut self, game: Game) {
+        self.cvars.match_letters(Letters::AnyCase);
+        let of_game = match self.cvars.starting() {
+            Starting::OfTheGame => of_game(game),
+            Starting::ByTheHost => &[],
+        };
+        let is_common = |name| !of_game.iter().any(|(own, _)| *own == name);
+        let common = SETTINGS.iter().filter(|(name, _)| is_common(*name));
+        for (name, value) in common.chain(of_game) {
+            self.cvars.start(name, value);
+        }
+        self.cvars.join_names();
     }
 
     /// The program that ran under FTEQW ends, its memory still in `machine`. The files it left open

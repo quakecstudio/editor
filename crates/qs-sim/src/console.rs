@@ -849,7 +849,10 @@ impl World {
             "cmdlist" => self.cmdlist(&words),
             "echo" => self.echo(&words),
             "alias" => self.alias(&words),
-            "exec" => self.exec(&words),
+            "exec" => match self.server.builtins.engine().profile {
+                EngineProfile::Id | EngineProfile::VkQuake => self.exec(&words),
+                EngineProfile::Fteqw => self.exec_fteqw(&words),
+            },
             // PHYS-13.13: QuakeWorld's has no usage check; uHexen2's neither (H2-26.7).
             "stuffcmds" => match self.game() {
                 Game::Quake if words.argv.len() != 1 => {
@@ -1035,20 +1038,25 @@ impl World {
     }
 
     /// Whether the console says what it runs and what it cannot: always in Quake; in
-    /// QuakeWorld "`cl_warncmd.value || developer.value`" (QW-15.11).
+    /// QuakeWorld "`cl_warncmd.value || developer.value`" (QW-15.11), and under FTEQW the same in
+    /// every game (FTEBI-53.2).
     fn warns(&self) -> bool {
-        match self.game() {
-            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => true,
-            qc_progs::Game::QuakeWorld => {
-                let cvars = &self.server.builtins.engine().cvars;
-                let on = |name| cvars.value(name).is_some_and(|value| value != 0.0);
-                on("cl_warncmd") || on("developer")
-            }
+        let warns = || {
+            let cvars = &self.server.builtins.engine().cvars;
+            let on = |name| cvars.value(name).is_some_and(|value| value != 0.0);
+            on("cl_warncmd") || on("developer")
+        };
+        match self.server.builtins.engine().profile {
+            EngineProfile::Fteqw => warns(),
+            EngineProfile::Id | EngineProfile::VkQuake => match self.game() {
+                qc_progs::Game::Quake | qc_progs::Game::Hexen2 => true,
+                qc_progs::Game::QuakeWorld => warns(),
+            },
         }
     }
 
     /// `Cbuf_InsertText`: `text` before the rest of the buffer.
-    fn insert_text(&mut self, text: &[u8]) {
+    pub(crate) fn insert_text(&mut self, text: &[u8]) {
         let buffer = &mut self.server.builtins.engine_mut().command_buffer;
         let rest = core::mem::take(buffer);
         buffer.extend_from_slice(text);

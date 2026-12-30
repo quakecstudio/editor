@@ -86,7 +86,7 @@ pub use inspect::{NamedValue, QcValue};
 pub(crate) use level_change::KeptLevel;
 pub use level_change::{HostState, SpawnParms};
 pub(crate) use load::SOLID_BSP;
-pub use load::{LoadOptions, Room};
+pub use load::{FteqwStart, LoadOptions, Room};
 pub use map_entities::MapPlace;
 pub use qc_edict::Tracking;
 pub use quakeworld::{Cheats, FileRefused, Files, MemoryFiles, ServerFiles};
@@ -112,6 +112,8 @@ pub enum WorldError {
     Frame(RunError),
     /// QuakeWorld's server found no such model to check, which crashes id's (QW-13.8).
     MissingModel(&'static str),
+    /// The program has added these others, which a reload cannot carry over (WORLD-10.7).
+    Added(Vec<String>),
     /// Hexen II's level states could not be written to or read from the hub (H2-16.7).
     Hub(SaveError),
 }
@@ -128,6 +130,12 @@ impl core::fmt::Display for WorldError {
             Self::MissingModel(name) => {
                 write!(f, "QuakeWorld's server cannot start without {name}")
             }
+            Self::Added(files) => write!(
+                f,
+                "the program runs with others that it added ({}), so it cannot be reloaded: start \
+                 the level again",
+                files.join(", ")
+            ),
             Self::Hub(error) => write!(f, "{error}"),
         }
     }

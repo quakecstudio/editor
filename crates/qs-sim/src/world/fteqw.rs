@@ -65,6 +65,10 @@ impl World {
             EngineProfile::Id | EngineProfile::VkQuake => return false,
             EngineProfile::Fteqw => {}
         }
+        if words.argv.first().is_some_and(|name| name == b"cvarreset") {
+            self.cvarreset(words);
+            return true;
+        }
         let done = self.call(progs).does_command(words, line);
         done.unwrap_or_else(|error| {
             self.print(format!("{}\n", error.message()));

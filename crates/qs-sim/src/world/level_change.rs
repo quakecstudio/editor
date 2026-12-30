@@ -104,6 +104,12 @@ impl HostState {
         }
     }
 
+    /// What the setting `name` was as the last level ended.
+    #[must_use]
+    pub fn setting(&self, name: &str) -> Option<&str> {
+        self.cvars.text(name)
+    }
+
     /// The game directory QuakeWorld's `gamedir` last added, which the next level's search path
     /// has after `id1` and `qw`; `None` for QuakeWorld's own (QW-15.2).
     #[must_use]

@@ -8,6 +8,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use qc_builtins::fte::system::Host;
 use qc_progs::{Game, OpcodeSet, Progs, ReadOptions};
 use qc_project::Loader;
 use qs_bots::{Bots, Weapons};
@@ -19,7 +20,7 @@ use qs_engine::{
 };
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::scenario::{Driver, HostWords, Report, Scenario, ScenarioError, Shot};
-use qs_sim::{LoadOptions, World};
+use qs_sim::{EngineProfile, FteqwFolder, FteqwGameStart, LoadOptions, World};
 use qs_vfs::{LoadedFile, StdFs, Vfs};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -229,6 +230,10 @@ pub fn with_game<T>(
     // SCN-2.10, QW-15.1: QuakeWorld's search path, `id1`, `qw` and the gamedir; H2-8: Hexen
     // II's, `data1` and the mission pack; else Quake's, as the preview reads the game.
     let open = || {
+        match opcodes {
+            OpcodeSet::Fteqw => return Ok(Vfs::fteqw(StdFs, words, ".")),
+            OpcodeSet::Game => {}
+        }
         match game {
             Game::Quake => Vfs::new(StdFs, words, "."),
             Game::QuakeWorld => Vfs::quake_world(StdFs, words, ".", gamedir),
@@ -236,7 +241,12 @@ pub fn with_game<T>(
         }
         .map_err(|e| game_error(e.to_string()))
     };
-    let vfs = open()?;
+    let vfs = Rc::new(open()?);
+    let host = HostWords::of(words);
+    let start = match opcodes {
+        OpcodeSet::Fteqw => Some(FteqwGameStart::new(&vfs, words)),
+        OpcodeSet::Game => None,
+    };
     let read = |name: &str| -> Result<Vec<u8>, ScenarioRunError> {
         vfs.load(name.as_bytes())
             .map_err(|e| game_error(format!("{name}: {e}")))?
@@ -245,10 +255,17 @@ pub fn with_game<T>(
     };
     // SCN-2.9, QW-1.1: QuakeWorld's server reads `qwprogs.dat`, and `progs.dat` without one;
     // H2-2.4: Hexen II's the one `maplist.txt` names for the map.
-    let progs_name = match game {
-        Game::QuakeWorld if vfs.find(b"qwprogs.dat").is_some() => "qwprogs.dat".to_owned(),
-        Game::Quake | Game::QuakeWorld => "progs.dat".to_owned(),
-        Game::Hexen2 => vfs.hexen2_progs(&scenario.map),
+    // FTEBI-53.6: FTE's server chooses in its own way.
+    let progs_name = match (&start, game) {
+        (Some(start), _) => {
+            let mut settings = host.settings.iter().rev();
+            let deathmatch = settings.find(|(name, _)| name == "deathmatch");
+            let deathmatch = deathmatch.map(|(_, value)| value.as_str());
+            start.program(&scenario.map, None, deathmatch)
+        }
+        (None, Game::QuakeWorld) if vfs.find(b"qwprogs.dat").is_some() => "qwprogs.dat".to_owned(),
+        (None, Game::Quake | Game::QuakeWorld) => "progs.dat".to_owned(),
+        (None, Game::Hexen2) => vfs.hexen2_progs(&scenario.map),
     };
     let progs_bytes = read(&progs_name)?;
     let map = format!("maps/{}.bsp", scenario.map);
@@ -275,16 +292,22 @@ pub fn with_game<T>(
     });
     // SCN-2.11: id's builtin table, as DIFF-16.1 plays a route; the scenario's seed (SCN-1.3);
     // the slots and settings its engine words choose (BOT-9.2).
-    let host = HostWords::of(words);
-    let options = LoadOptions {
+    let mut options = LoadOptions {
         edition: vfs.edition(),
         seed: scenario.seed,
         maxplayers: host.maxplayers,
         settings: host.settings,
         host_strings,
+        profile: EngineProfile::for_opcodes(opcodes),
         opcodes,
         ..host_words.options(game)
     };
+    if let Some(start) = start {
+        options.startup = start.bare_text().into_bytes();
+        options.settings.splice(0..0, start.settings());
+        options.fteqw = start.options(&progs_name);
+        options.system = Host::new(Rc::new(FteqwFolder::new(Rc::clone(&vfs))));
+    }
     let mut world = World::load(&progs, &scenario.map, &bsp, reader, options)
         .map_err(|e| game_error(e.to_string()))?;
     world

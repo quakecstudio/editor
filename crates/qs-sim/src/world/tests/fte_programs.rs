@@ -3,10 +3,11 @@
 //! The programs that a server runs beside its first under FTEQW.
 
 use qc_builtins::fte::system::{Host, MemorySystem};
-use qc_progs::OpcodeSet;
+use qc_progs::{OpcodeSet, Progs};
 use std::rc::Rc;
 
 use super::{Running, compile, compile_for_fteqw, compile_texts, entity, ledge, running_from};
+use crate::rerelease::BuiltinTable;
 use crate::{EngineProfile, LoadOptions};
 
 /// What the programs here call.
@@ -441,4 +442,38 @@ fn the_engine_has_the_first_programs_globals() {
         &[],
     );
     assert_eq!(said(&run), ["6", "1"], "{}", console(&run));
+}
+
+// spec WORLD-10.7: a game whose program has added others is not reloaded, and goes on
+#[test]
+fn a_game_with_added_programs_is_not_reloaded() {
+    let added = addon("float total = 1;");
+    let source = "void() ticker = { addprogs(\"more.dat\"); };";
+    let mut run = level(source, &[("more.dat", &added)], &[]);
+    let old = Progs::read(&run.progs).unwrap();
+    let reloaded = run.world.reload(&old, &old, BuiltinTable::Id);
+    assert_eq!(
+        reloaded.unwrap_err().to_string(),
+        "the program runs with others that it added (more.dat), so it cannot be reloaded: start \
+         the level again"
+    );
+    run.frames(1, 0.05).unwrap();
+}
+
+// spec WORLD-10.7: a reloaded program has its builtins of number 0 by name
+#[test]
+fn a_reloaded_program_finds_its_builtins_by_name() {
+    let source = "string(string s) strtoupper = #0;\n\
+                  void() tick = { say(strtoupper(\"+again\")); self.nextthink = time + 0.1; };\n\
+                  void() ticker = { self.think = tick; self.nextthink = time + 0.1; };\n";
+    let mut run = level(source, &[], &[]);
+    let old = Progs::read(&run.progs).unwrap();
+    run.world.reload(&old, &old, BuiltinTable::Id).unwrap();
+    run.world.server.console_out.clear();
+    run.frames(3, 0.1).unwrap();
+    assert!(
+        said(&run).contains(&"AGAIN".to_owned()),
+        "{}",
+        console(&run)
+    );
 }

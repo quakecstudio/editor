@@ -332,6 +332,13 @@ pub struct Vfs<H> {
     fteqw: Option<Box<FteqwGame>>,
 }
 
+/// Whether a list of the files has their folders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Folders {
+    Listed,
+    Passed,
+}
+
 /// Whose engine's lookup [`Vfs::find`] follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Rules {
@@ -846,6 +853,16 @@ impl<H: HostFs> Vfs<H> {
     /// or a later duplicate in one archive) are listed too.
     #[must_use]
     pub fn files(&self) -> Vec<FileRef> {
+        self.list(Folders::Passed)
+    }
+
+    /// As [`Self::files`], with the folders of the loose files too. The name of one ends in `/`.
+    #[must_use]
+    pub fn files_and_folders(&self) -> Vec<FileRef> {
+        self.list(Folders::Listed)
+    }
+
+    fn list(&self, folders: Folders) -> Vec<FileRef> {
         let mut files = Vec::new();
         for (index, element) in self.elements.iter().enumerate() {
             match element {
@@ -860,7 +877,7 @@ impl<H: HostFs> Vfs<H> {
                 }
                 Element::Directory(directory) => {
                     if let Some(root) = directory.host_path(&self.host) {
-                        self.walk(index, &root, "", &mut files);
+                        self.walk((index, folders), &root, "", &mut files);
                     }
                 }
             }
@@ -869,7 +886,13 @@ impl<H: HostFs> Vfs<H> {
     }
 
     /// Adds the loose files under `path`, named with `prefix`, to `files`.
-    fn walk(&self, element: usize, path: &Path, prefix: &str, files: &mut Vec<FileRef>) {
+    fn walk(
+        &self,
+        (element, folders): (usize, Folders),
+        path: &Path,
+        prefix: &str,
+        files: &mut Vec<FileRef>,
+    ) {
         let Ok(mut entries) = self.host.read_dir(path) else {
             return;
         };
@@ -883,7 +906,17 @@ impl<H: HostFs> Vfs<H> {
                     name: name.into_bytes(),
                     location: Location::Loose(child),
                 }),
-                EntryKind::Dir => self.walk(element, &child, &format!("{name}/"), files),
+                EntryKind::Dir => {
+                    let name = format!("{name}/");
+                    if folders == Folders::Listed {
+                        files.push(FileRef {
+                            element,
+                            name: name.clone().into_bytes(),
+                            location: Location::Loose(child.clone()),
+                        });
+                    }
+                    self.walk((element, folders), &child, &name, files);
+                }
                 // FS-3.11: a link to a directory is not descended into.
                 EntryKind::DirLink | EntryKind::Other => {}
             }

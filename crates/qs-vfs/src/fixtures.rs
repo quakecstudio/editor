@@ -24,7 +24,7 @@ use crate::{DirEntry, EntryKind, FS_POP_TABLE, HostFs};
 
 /// A case-sensitive filesystem in memory, as on Linux. Paths are normalised lexically: `.`
 /// is dropped and `..` removes the previous component.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct MemFs {
     files: BTreeMap<Vec<String>, Vec<u8>>,
     dirs: BTreeSet<Vec<String>>,

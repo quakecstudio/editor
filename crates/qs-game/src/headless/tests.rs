@@ -39,6 +39,7 @@ mod agent {
     use serde_json::{Value, json};
 
     use crate::args::{Args, engine_style};
+    use crate::game::Game;
     use crate::game::tests::floor_file;
     use crate::headless::{Headless, Pass};
     use crate::load::{ClientLink, Startup};
@@ -256,6 +257,10 @@ void() worldspawn = {
                 GameKind::Quake | GameKind::QuakeWorld => "id1",
             };
             write(&format!("{base}/gfx/palette.lmp"), &[0; 768]);
+            // FS-7.3: the file by which FTE's engine knows Quake.
+            if spec.opcodes == qc_progs::OpcodeSet::Fteqw {
+                write("id1/quake.rc", b"");
+            }
             // FS-4.2: a registered game, which reads loose files in folders.
             let pop: Vec<u8> = qs_vfs::FS_POP_TABLE
                 .iter()
@@ -341,6 +346,12 @@ void() worldspawn = {
         fn drop(&mut self) {
             let _gone = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// The player's fields.
+    pub(super) fn player_fields(game: &Game) -> Vec<qs_sim::NamedValue> {
+        let progs = qc_progs::Progs::read_with(game.progs(), game.read_options()).unwrap();
+        game.world().edict_fields(&progs, 1).unwrap()
     }
 
     /// The headless host of `game` on the floor, its client signed on, and its command line.
@@ -444,6 +455,17 @@ void() worldspawn = {
             match field.value {
                 qs_sim::QcValue::Float(f) => f,
                 ref other => panic!("{name} is {other:?}"),
+            }
+        }
+
+        /// The player's string field `name`.
+        pub(super) fn text(&self, name: &str) -> String {
+            let game = &self.world.level.game;
+            let fields = player_fields(game);
+            let field = fields.into_iter().find(|f| f.name == name).unwrap();
+            match field.value {
+                qs_sim::QcValue::String(text) => String::from_utf8(text).unwrap(),
+                other => panic!("{name} is {other:?}"),
             }
         }
 

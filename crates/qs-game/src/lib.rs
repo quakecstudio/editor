@@ -59,7 +59,7 @@ impl args::Args {
             };
             let start = std::time::Instant::now();
             let loaded = args.load_map(LevelRequest::new(
-                args.first_level().0,
+                &args.first_level().0,
                 LevelHost::New(Startup::Bare),
             ))?;
             let line = loaded.timerefresh(start.elapsed(), Vec3::from(eye))?;

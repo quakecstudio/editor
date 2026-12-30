@@ -2,7 +2,7 @@
 
 //! Which engine's rules the builtins follow: how many there are, and how much each list and message holds.
 
-use qc_progs::Game;
+use qc_progs::{Game, OpcodeSet};
 
 use super::message::{
     BUILTIN_SIGNON_SIZE, LIMIT_MAX_DATAGRAM, MessageDest, VKQUAKE_MAX_DATAGRAM, VKQUAKE_SIGNON_SIZE,
@@ -57,6 +57,16 @@ pub enum EngineProfile {
 }
 
 impl EngineProfile {
+    /// The engine that a program with these opcodes is played as: a program for FTEQW has FTEQW's
+    /// builtins too, and any other has id's.
+    #[must_use]
+    pub const fn for_opcodes(opcodes: OpcodeSet) -> Self {
+        match opcodes {
+            OpcodeSet::Game => Self::Id,
+            OpcodeSet::Fteqw => Self::Fteqw,
+        }
+    }
+
     /// The builtin numbers the engine's table has for a progs of `game`, as
     /// [`qc_vm::Builtins::limit`] gives them (VM-14.7): QuakeWorld's 83 (QW-3.1) and Hexen II's
     /// 114 (H2-2.3) unless the engine is FTEQW, whose 1024 any game has (FTEBI-1.1), and for Quake id's 79 (LIMIT-5.1) or none for vkQuake

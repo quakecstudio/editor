@@ -5,19 +5,23 @@
 
 use std::rc::Rc;
 
-use qc_progs::{Progs, ReadOptions};
+use qc_builtins::fte::system::Host;
+use qc_progs::{OpcodeSet, Progs, ReadOptions};
 use qs_bsp::{Bsp, BspLoader, BspVersion, ConsolePrint};
 use qs_client::MissionPacks;
 use qs_sim::debug::{Debugger, Location};
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::rerelease::patch_builtins;
 use qs_sim::spawn::LoadError;
-use qs_sim::{Arrival, HostState, LoadOptions, SaveGame, SavedLevel, World, WorldError};
+use qs_sim::{
+    Arrival, EngineProfile, FteqwFolder, FteqwGameStart, FteqwStart, HostState, LoadOptions,
+    SaveGame, SavedLevel, World, WorldError,
+};
 use qs_vfs::{Element, StdFs, Vfs};
 
 use super::client::ClientLink;
 use super::files::{GameFiles, VisSearch, host_strings, required, statement_lines};
-use super::{LevelRequest, Opening};
+use super::{LevelHost, LevelRequest, Opening, Startup};
 use crate::Error;
 use crate::args::Args;
 use crate::game::{Game, HeldSpawn, Reporting};
@@ -63,7 +67,7 @@ impl Args {
     pub(super) fn start_server(
         &self,
         request: LevelRequest<'_>,
-        search_path: &Vfs<StdFs>,
+        search_path: &Rc<Vfs<StdFs>>,
         files: &GameFiles,
         (bsp, bsp_bytes): (&Bsp<'_>, &[u8]),
     ) -> Result<StartedServer, Error> {
@@ -71,11 +75,13 @@ impl Args {
         let opening = request.opening;
         let ends_on_stop = request.host.ends_on_stop();
         let gamedir = self.quake_world_gamedir(request.host.kept());
+        let fteqw_startup = self.fteqw_startup(&request.host, search_path);
         let (mut host, startup) = request.host.host_and_startup(self.definition);
+        let startup = fteqw_startup.unwrap_or(startup);
         let kept_level = kept_level(host.as_mut(), request.arrival, map)?;
         let startup = self.startup_text(host.as_ref(), gamedir.as_deref(), startup);
 
-        let progs_name = self.progs_name(search_path, map);
+        let progs_name = self.progs_name(search_path, map, host.as_ref());
         let mut progs_bytes = required(search_path, &progs_name)?;
         // RRE-4.1: QuakeSpasm gives the rerelease's named functions their builtins as it loads
         // the progs.
@@ -94,6 +100,7 @@ impl Args {
             carried: request.carried,
             startup,
             startspot: request.spot,
+            fteqw: self.fteqw_start(search_path, &progs_name),
             ..self.server_options(search_path, host)?
         };
         let mut world = World::prepare(&progs, map, bsp, self.server_files(files), options)
@@ -148,6 +155,37 @@ impl Args {
         })
     }
 
+    /// The startup commands of a new host for FTE's engine (FTEBI-53.1), or `None` for a host that
+    /// is kept and for any other engine.
+    fn fteqw_startup(&self, host: &LevelHost, search_path: &Vfs<StdFs>) -> Option<Vec<u8>> {
+        match self.opcodes {
+            OpcodeSet::Game => None,
+            OpcodeSet::Fteqw => {
+                let words = self.engine();
+                let start = FteqwGameStart::new(search_path, &words);
+                match host {
+                    LevelHost::New(Startup::Script) => Some(start.text().into_bytes()),
+                    LevelHost::New(Startup::Bare) => Some(start.bare_text().into_bytes()),
+                    LevelHost::Kept(_) => None,
+                }
+            }
+        }
+    }
+
+    fn fteqw_start(&self, search_path: &Vfs<StdFs>, program: &str) -> FteqwStart {
+        match self.opcodes {
+            OpcodeSet::Game => FteqwStart::default(),
+            OpcodeSet::Fteqw => FteqwGameStart::new(search_path, &[]).options(program),
+        }
+    }
+
+    fn fteqw_settings(&self, search_path: &Vfs<StdFs>) -> Vec<(String, String)> {
+        match self.opcodes {
+            OpcodeSet::Game => Vec::new(),
+            OpcodeSet::Fteqw => FteqwGameStart::new(search_path, &[]).settings(),
+        }
+    }
+
     /// Whether the game reports its events: to the bridge, when the command line names one.
     const fn reporting(&self) -> Reporting {
         if self.bridge.is_some() {
@@ -161,7 +199,7 @@ impl Args {
     /// slots. `host` is the last level's, `None` for a new game.
     pub(super) fn server_options(
         &self,
-        search_path: &Vfs<StdFs>,
+        search_path: &Rc<Vfs<StdFs>>,
         host: Option<HostState>,
     ) -> Result<LoadOptions, Error> {
         // NET-7.1: `-listen`'s slots; a new game of several sets `deathmatch` 1, and coop
@@ -169,7 +207,9 @@ impl Args {
         let maxplayers = self.maxplayers();
         self.check_players(maxplayers)?;
         let settings = if host.is_none() {
-            self.new_game_settings(maxplayers)
+            let mut settings = self.fteqw_settings(search_path);
+            settings.extend(self.new_game_settings(maxplayers));
+            settings
         } else {
             Vec::new()
         };
@@ -210,12 +250,16 @@ impl Args {
             // NET-6.12: what the protocol the map is played under gives.
             room: None,
             maxplayers,
-            profile: qs_sim::EngineProfile::Id,
+            profile: EngineProfile::for_opcodes(self.opcodes),
             opcodes: self.opcodes,
             // QW-15.3: `com_basedir`, `-basedir`'s or the current directory.
             basedir: self.base_dir_name(),
             // QW-18.2: `snap`'s uploads, on the disk under the working directory.
             files: qs_sim::Files::new(Rc::new(DiskFiles)),
+            system: match self.opcodes {
+                OpcodeSet::Game => Host::default(),
+                OpcodeSet::Fteqw => Host::new(Rc::new(FteqwFolder::new(Rc::clone(search_path)))),
+            },
             ..LoadOptions::default()
         })
     }
@@ -313,6 +357,7 @@ pub(crate) fn load_failure(lines: &[i32], error: &WorldError) -> String {
         WorldError::Spawn(LoadError::Spawn(_))
         | WorldError::Progs(_)
         | WorldError::MissingModel(_)
+        | WorldError::Added(_)
         | WorldError::Hub(_) => {
             return error.to_string();
         }

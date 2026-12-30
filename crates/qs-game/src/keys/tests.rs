@@ -12,12 +12,11 @@ use qs_sim::keys::{
 };
 
 use super::{
-    console_key, focus, keynum, menu_bound, modifier_keys, mouse_key, mouse_motion, runs_binding,
-    wheel_key,
+    DefaultKeys, console_key, focus, keynum, menu_bound, modifier_keys, mouse_key, mouse_motion,
+    runs_binding, wheel_key,
 };
-use crate::args::HostGame;
+use crate::args::{Args, HostGame, engine_style};
 use qc_progs::Game;
-use qs_render::Look;
 
 // spec INPUT-3.1: letters in lower case, digits and punctuation as typed, the named keys by
 // keys.h, the modifiers from egui's state, the mouse's buttons and the wheel
@@ -93,7 +92,7 @@ fn the_console_reads_the_hosts_default_and_config() {
     let game: qs_sim::ModelFiles = std::rc::Rc::new(|name: &str| {
         (name == "default.cfg" || name == "config.cfg").then(|| b"bind a +lookup\n".to_vec())
     });
-    let files = super::host_files(game.clone(), Look::QuakeSpasm, Game::Quake, || None);
+    let files = super::host_files(game.clone(), DefaultKeys::Ours, || None);
     let text = String::from_utf8(files("default.cfg").unwrap()).unwrap();
     assert_eq!(files("DEFAULT.CFG").map(|t| t.len()), Some(text.len()));
     for line in [
@@ -109,7 +108,7 @@ fn the_console_reads_the_hosts_default_and_config() {
     }
     assert_eq!(files("config.cfg").unwrap(), b"", "the game's is not read");
     assert_eq!(files("autoexec.cfg"), None);
-    let saved = super::host_files(game, Look::GlQuake, Game::Quake, || {
+    let saved = super::host_files(game, DefaultKeys::TheGames, || {
         Some(b"bind q +jump\n".to_vec())
     });
     assert_eq!(saved("config.cfg").unwrap(), b"bind q +jump\n");
@@ -154,6 +153,22 @@ fn each_game_keeps_its_own_configuration() {
     );
 }
 
+// spec FTEBI-53.9: under FTE's opcodes each mod has a configuration file of its own
+#[test]
+fn each_mod_for_fteqw_keeps_its_own_configuration() {
+    let file = |words: &[&str]| {
+        let args = [&["quakec-engine"], words].concat();
+        let args = args.into_iter().map(str::to_owned);
+        let args = <Args as clap::Parser>::try_parse_from(engine_style(args)).unwrap();
+        let path = args.config_path().unwrap();
+        path.file_name().unwrap().to_string_lossy().into_owned()
+    };
+    let fteqw = ["--opcodes", "fteqw", "-game", "Free CS"];
+    assert_eq!(file(&fteqw), "quakec-engine-fteqw-free_cs.cfg");
+    assert_eq!(file(&fteqw[..2]), "quakec-engine-fteqw-id1.cfg");
+    assert_eq!(file(&fteqw[2..]), "quakec-engine.cfg");
+}
+
 // spec H2-26.9: Hexen II's default.cfg is the game's own, then the host's movement on W, A, S
 // and D, E and Z, the space bar's jump, C's crouch and mouse look; GLQuake's look reads the
 // game's alone
@@ -162,10 +177,10 @@ fn hexen2s_default_is_the_games_then_the_hosts_bindings() {
     let game: qs_sim::ModelFiles = std::rc::Rc::new(|name: &str| {
         (name == "default.cfg").then(|| b"unbindall\nbind w +attack\n".to_vec())
     });
-    let files = super::host_files(game.clone(), Look::QuakeSpasm, Game::Hexen2, || None);
+    let files = super::host_files(game.clone(), DefaultKeys::Both, || None);
     let text = files("default.cfg").unwrap();
     // H2-28.1: uHexen2's look, Hexen II's own, takes the same bindings.
-    let uhexen2 = super::host_files(game.clone(), Look::Hexen2, Game::Hexen2, || None);
+    let uhexen2 = super::host_files(game.clone(), DefaultKeys::Both, || None);
     assert_eq!(uhexen2("default.cfg").unwrap(), text);
     let (own, added) = text.split_at(b"unbindall\nbind w +attack\n".len());
     assert_eq!(own, b"unbindall\nbind w +attack\n");
@@ -185,9 +200,9 @@ fn hexen2s_default_is_the_games_then_the_hosts_bindings() {
         assert!(added.lines().any(|l| l == line), "{line}");
     }
     let missing: qs_sim::ModelFiles = std::rc::Rc::new(|_: &str| None);
-    let files = super::host_files(missing, Look::QuakeSpasm, Game::Hexen2, || None);
+    let files = super::host_files(missing, DefaultKeys::Both, || None);
     assert_eq!(files("default.cfg").unwrap(), super::HEXEN2_DEFAULT_CFG);
-    let files = super::host_files(game, Look::GlQuake, Game::Hexen2, || None);
+    let files = super::host_files(game, DefaultKeys::TheGames, || None);
     assert_eq!(
         files("default.cfg").unwrap(),
         b"unbindall\nbind w +attack\n"

@@ -49,6 +49,7 @@ pub use console::{CommandLine, ConsoleName, command_words, next_line};
 pub use fteqw::client_program;
 pub use fteqw::consoles as fteqw_consoles;
 pub use fteqw::keys as fteqw_keys;
+pub use fteqw::{GameFolder as FteqwFolder, Start as FteqwGameStart};
 pub use messages::{
     ClientMessages, DEFAULT_VIEWHEIGHT, GameKind, Message, NET_FAT_PVS_DISTANCE, NET_GAME_COOP,
     NET_GAME_DEATHMATCH, NET_MAX_DATAGRAM, NET_MAX_FORWARD, NET_MAX_MSGLEN, NET_PACKET_SLACK,
@@ -72,10 +73,10 @@ pub use user_commands::{Words, atoi, tokenize};
 pub use world::{
     Arrival, BOT_NAMES, BarCommand, Body, BotChange, CLIENT_EDICT, Callback, Change, ChangeKind,
     Cheats, ClientCommand, EdictChange, EditError, Entity, EvalError, FIRE_MAX_SECONDS,
-    FIRE_SECONDS, FileRefused, Files, FireBy, FireError, FireOptions, FireTrace, GameBody,
-    GamestateScope, Hexen2Body, Hexen2Save, HostCommand, HostState, Hub, KeyFocus, LineHit,
-    LoadOptions, MapPlace, MemoryFiles, Migration, NamedValue, ObjectiveMasks, QcValue, RawState,
-    Reason, RestartFrom, RestoreMode, Room, SAVEGAME_VERSION, SaveError, SaveGame, SaveStamp,
-    SavedLevel, ServerFiles, Signon, Skill, SpawnParms, State, SwapError, Team, TraceEnd,
-    TraceEvent, Tracking, World, WorldError, read_state,
+    FIRE_SECONDS, FileRefused, Files, FireBy, FireError, FireOptions, FireTrace, FteqwStart,
+    GameBody, GamestateScope, Hexen2Body, Hexen2Save, HostCommand, HostState, Hub, KeyFocus,
+    LineHit, LoadOptions, MapPlace, MemoryFiles, Migration, NamedValue, ObjectiveMasks, QcValue,
+    RawState, Reason, RestartFrom, RestoreMode, Room, SAVEGAME_VERSION, SaveError, SaveGame,
+    SaveStamp, SavedLevel, ServerFiles, Signon, Skill, SpawnParms, State, SwapError, Team,
+    TraceEnd, TraceEvent, Tracking, World, WorldError, read_state,
 };

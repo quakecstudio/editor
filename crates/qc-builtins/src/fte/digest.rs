@@ -31,7 +31,8 @@ pub(crate) fn digest(name: &[u8], bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// `CalcHashInt` of the MD4 digest: its four numbers in one.
-pub(crate) fn md4_number(bytes: &[u8]) -> u32 {
+#[must_use]
+pub fn md4_number(bytes: &[u8]) -> u32 {
     let digest = md4::Md4::digest(bytes);
     let (words, _) = digest.as_chunks();
     words

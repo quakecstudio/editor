@@ -314,6 +314,12 @@ impl ServerCall<'_, '_, '_> {
             b"vstr" => self.vstr_command(words),
             b"localinfo" => self.localinfo_command(words)?,
             b"serverinfo" => self.serverinfo_command(words)?,
+            b"cvar_lockdefaults" => {
+                self.server.builtins.engine_mut().cvars.lock_defaults();
+            }
+            b"cvar_purgedefaults" => {
+                self.server.builtins.engine_mut().cvars.purge_defaults();
+            }
             b"route_reload" => self.reload_routes(),
             _ => return Ok(false),
         }

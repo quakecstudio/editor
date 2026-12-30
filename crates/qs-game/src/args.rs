@@ -275,10 +275,6 @@ pub(crate) trait HostGame {
     /// The host's own configuration file for the game, in its config directory (INPUT-4.5):
     /// each game keeps its bindings and settings apart (H2-26.2).
     fn config_file(self) -> &'static str;
-
-    /// [`Self::config_file`] in the host's config directory (`qs-paths`), or none when the
-    /// platform has no such directory.
-    fn config_path(self) -> Option<PathBuf>;
 }
 
 impl HostGame for Game {
@@ -314,12 +310,6 @@ impl HostGame for Game {
             Self::QuakeWorld => "quakec-engine-quakeworld.cfg",
             Self::Hexen2 => "quakec-engine-hexen2.cfg",
         }
-    }
-
-    fn config_path(self) -> Option<PathBuf> {
-        qs_paths::current()
-            .ok()
-            .map(|dirs| dirs.config().join(self.config_file()))
     }
 }
 
@@ -435,6 +425,26 @@ impl Args {
         }
         engine.extend(self.engine.iter().cloned());
         engine
+    }
+
+    /// The host's own configuration file, in its config directory (`qs-paths`), or none when the
+    /// platform has no such directory. Each mod for FTE's engine has one of its own, because its
+    /// `default.cfg` binds the keys that its programs need.
+    pub fn config_path(&self) -> Option<PathBuf> {
+        let file = match self.opcodes {
+            OpcodeSet::Game => self.definition.config_file().to_owned(),
+            OpcodeSet::Fteqw => {
+                let folder = self.game.last().map(String::as_str);
+                let folder = folder.unwrap_or_else(|| self.definition.base_dir());
+                let letters = folder.chars().map(|letter| match letter {
+                    'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' => letter.to_ascii_lowercase(),
+                    _ => '_',
+                });
+                format!("quakec-engine-fteqw-{}.cfg", letters.collect::<String>())
+            }
+        };
+        let dirs = qs_paths::current().ok()?;
+        Some(dirs.config().join(file))
     }
 
     /// The server's slots (NET-7.1): `-listen`'s count, `Host_FindMaxClients`' 8 for none or

@@ -3098,6 +3098,7 @@ mod fte_messages;
 mod fte_parms;
 mod fte_players;
 mod fte_programs;
+mod fte_scripts;
 mod fte_skeletons;
 mod fte_spawning;
 pub(crate) mod hexen2;

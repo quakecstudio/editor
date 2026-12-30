@@ -129,6 +129,7 @@ fn run(
         .edition();
     let options = LoadOptions {
         system: Host::default(),
+        fteqw: qs_sim::FteqwStart::default(),
         opcodes: qc_progs::OpcodeSet::Game,
         localization,
         // H2-6.1: only Hexen II loads strings.txt.

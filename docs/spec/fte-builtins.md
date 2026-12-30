@@ -1671,3 +1671,86 @@ FTEVM-24 says how a machine runs several programs.
   The function `init` of each runs once it is added, with the number of the program before it. The first program's runs after
   `fteadd.dat`, and with a Half-Life map that has `hlbsp.dat` it does not run. A first program with the function
   `AddAddonProgs` is given the names from `mod.gam` and the settings, and adds the programs itself.
+
+## FTEBI-53 How a game starts
+
+**Source:** `client/cl_main.c`, `CL_ExecInitialConfigs`; `common/common.c`, `COM_ParsePlusSets`; `common/cmd.c`,
+`Cmd_Exec_f`; `common/cvar.c`, `Cvar_LockDefaults_f`, `Cvar_PurgeDefaults_f`, `Cvar_Reset_f`; `common/fs.c`,
+`FS_ChangeGame`; `server/pr_cmds.c`, `Q_InitProgs`; `server/sv_main.c`, `SV_StartInitialMap`.
+
+FS-7 says how the game's files are found, and what its manifest gives.
+
+- **FTEBI-53.1** A new host runs these commands before its first level, in order:
+  1. `unbindall`, and the aliases `restart_ents`, `startmap_sp`, `+attack2` and `-attack2`.
+  2. `cl_warncmd 0`, then `sv_gamedir` with the game's folder.
+  3. The commands of the game's manifest.
+  4. Each `+set`, `+seta`, `-set` or `-seta` of the command line that has two words, and each `-exec` that has one.
+     FTE never reads an `-exec` whose word is the last of the command line.
+  5. The game's own files, as the list below says.
+  6. `exec frontend.cfg`, when the game has the file.
+  7. `cl_warncmd 1`, then the settings of the command line again.
+
+  The game's own files are the first of these that fits. "As near" compares how deep in the search path a file is
+  (FS-9).
+  - `quake.rc`, when it is as near as `default.cfg` and `hexen.rc`, or nearer.
+  - `hexen.rc`, when it is as near as `default.cfg`, or nearer.
+  - `default.cfg`, `config.cfg` and then `autoexec.cfg`. Without a `default.cfg` the last is not run.
+
+  FTE also runs `cvar_purgedefaults`, `cvarreset *`, `showpic_removeall` and `register_bestweapon reset`. Ours does not,
+  because a new host has nothing that they would change. FTE makes `restart` an alias of `map_restart`, and in ours it is
+  a command that does the same. A host with no window runs only the manifest's commands and the command line's.
+- **FTEBI-53.2** `exec` puts the text of a file before the commands that wait. These rules hold:
+  - A name with no such file is looked for again with `.cfg` after it. When neither is there, `couldn't exec %s` is
+    printed.
+  - A name that starts with `./` or `../`, or with `\` in place of the `/`, is refused with `%s: %s is an invalid path`.
+  - `execing %s` is printed only while `cl_warncmd`, `developer` or `dpcompat_console` is on. FTE makes the name a link.
+    Ours prints the name alone.
+  - A mark of UTF-8 at the start of the file is passed over.
+  - Quake's own `default.cfg`, known by its size and its MD4 sum, is replaced by FTE's keys. So is a missing one. Hexen
+    II's own is kept, and FTE's keys follow it.
+  - After any `default.cfg` come the manifest's commands for it, then `cvar_lockdefaults 1`.
+
+  The console tells of an unknown command only while `cl_warncmd` or `developer` is on.
+- **FTEBI-53.3** These settings say what the game is:
+  - `fs_gamename` has its title, and `com_protocolname` the name of its protocol. Both are `FTE` for a game that no
+    manifest describes.
+  - `fs_game` has its folder's name, and `fs_gamepath` where that folder is.
+  - `fs_basepath` and `fs_homepath` have the base folder, with a `/` at the end.
+- **FTEBI-53.4** A setting has the text that it goes back to. These commands use it:
+  - `cvar_lockdefaults` makes that text what the setting is now.
+  - `cvar_purgedefaults` makes it what the engine made the setting with. A setting of the game's own keeps its text.
+  - `cvarreset` sets each setting whose name fits a pattern, with `*` and `?`, to that text. Its option `-u` prints the
+    help, as `-h` does, because of a missing `break` in FTE.
+
+  FTE's `cvar_lockdefaults` passes over the settings that are cheats. Ours marks none as a cheat, so it locks them all.
+  FTE's option `-g` chooses settings by their group. Ours keeps no groups, and refuses the option.
+- **FTEBI-53.5** The files of nQuake are changed as they are run, because they are for another engine:
+  - A file that starts with `// This is nQuake's Frogbot config` is refused.
+  - A file is nQuake's when one of the comments at its head has `nQuake` or `N Q U A K E`. A `^` and the letter after it
+    become that letter in the other colour, and `exec configs/config.cfg` at the start of a line becomes
+    `exec config.cfg`. An `echo` at the end tells how many changes there were.
+  - A changed `default.cfg` is replaced by FTE's keys while `cl_warncmd` is off. A changed `quake.rc` or `autoexec.cfg` is
+    not run then.
+- **FTEBI-53.6** A level's program is in the first of these files that is there:
+  1. The one that the setting `pr_ssqc_progs` names, when it has fewer than 64 characters and does not start with `*`. A
+     name with no extension gets `.dat`.
+  2. The one that `maplist.txt` gives the map, when that file is as near as the program of step 3, or nearer. The file has
+     the number of its entries, then a map and its program on each line.
+  3. The nearer of `progs.dat` and `qwprogs.dat`. When they are as near as each other it is `qwprogs.dat` for a
+     `deathmatch` game with no `-game` on the command line, and `progs.dat` for any other.
+  4. `qwprogs.dat`, then `progs.dat`.
+
+  FTE reads the program after the commands of FTEBI-53.1. Ours reads it before them, and loads the level again when they
+  leave settings that choose another.
+- **FTEBI-53.7** A game with no map named opens on the map of the alias `startmap_sp`, or on the first of `start`, `demo1`
+  and `c0a0` that is there. The alias starts as `map start`, and the manifest may give another.
+- **FTEBI-53.8** Not FTE's: how the host of QuakeC Studio gives a program its files (FTEBI-11, FTEBI-12), since FTE's own
+  functions for files are of its engine:
+  - The files that a program reads and searches are those of the search path (FS-9). A search also finds a file that a nearer
+    one hides.
+  - A program's files are written in the folder that FS-7.6 has for new files, and nowhere else. A name is refused when one
+    of its parts is empty or starts with `.`, or has a `:` or a `\`.
+  - The clocks are the computer's, with its zone. A time in a zip that has no zone is taken for one of that zone.
+- **FTEBI-53.9** Not FTE's: the preview host has a `config.cfg` of its own for each mod, as it has for each of its other games
+  (INPUT-4.5). It is `quakec-engine-fteqw-` and the mod's folder, in small letters, with `.cfg`. A character that is no
+  letter, digit, `-` or `_` becomes `_`. `default.cfg` is the game's, so that the keys its programs need are bound.

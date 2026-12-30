@@ -27,7 +27,7 @@ mod rng;
 mod strings;
 mod temp_strings;
 
-pub use cvars::{Asked, Cvars, Letters, Maker, Registered, Setting};
+pub use cvars::{Asked, Cvars, Letters, Maker, Registered, Setting, Starting};
 pub use message::{
     BUILTIN_SIGNON_SIZE, Buffers, H2_NET_MAXMESSAGE, LIMIT_MAX_DATAGRAM, MessageDest, Overflow,
     QW_MAX_MSGLEN, QW_MAX_SIGNON_BUFFERS, QW_SIGNON_FLUSH, QuakeWorldOverflow,

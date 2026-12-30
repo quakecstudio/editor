@@ -6,15 +6,17 @@
 //! is drawn of the map. `saves` saves games and loads them. This file also chooses which level
 //! comes first, and which one follows a console command.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
+use qc_progs::OpcodeSet;
 use qs_bsp::{Bsp, BspFormat, BspLoader, ConsolePrint};
 use qs_client::{Client, DemoRecorder};
 use qs_render::{Play, SurfaceSettings};
 use qs_sim::debug::Debugger;
 use qs_sim::input::Input;
-use qs_sim::{Arrival, HostState, SaveGame, SpawnParms};
-use qs_vfs::{FS_GAMENAME, QW_GAMENAME};
+use qs_sim::{Arrival, FteqwGameStart, HostState, SaveGame, SpawnParms};
+use qs_vfs::{FS_GAMENAME, QW_GAMENAME, StdFs, Vfs};
 
 use crate::Error;
 use crate::args::{Args, HostGame};
@@ -258,13 +260,27 @@ impl Args {
     /// `demo1`'s files, as uHexen2 starts with no map and its `hexen.rc` opens the menu, or
     /// `demo1` as a new game when headless, with no menu to start one from, else Quake's
     /// `start`.
-    pub(crate) fn first_level(&self) -> (&str, Opening) {
-        match (&self.map, self.definition) {
-            (Some(map), _) => (map, Opening::Level),
-            (None, qc_progs::Game::Hexen2) if self.headless => (HEXEN2_MENU_MAP, Opening::Level),
-            (None, qc_progs::Game::Hexen2) => (HEXEN2_MENU_MAP, Opening::Menu),
-            (None, qc_progs::Game::Quake | qc_progs::Game::QuakeWorld) => {
-                (START_MAP, Opening::Level)
+    ///
+    /// A project for FTE's engine opens on the first of the maps that its server tries
+    /// (FTEBI-53.7).
+    pub(crate) fn first_level(&self) -> (Cow<'_, str>, Opening) {
+        if let Some(map) = &self.map {
+            return (map.into(), Opening::Level);
+        }
+        match self.opcodes {
+            OpcodeSet::Game => {}
+            OpcodeSet::Fteqw => {
+                let files = Vfs::fteqw(StdFs, &self.engine(), ".");
+                let map = FteqwGameStart::new(&files, &[]).first_map();
+                let map = map.map_or_else(|| START_MAP.into(), Cow::Owned);
+                return (map, Opening::Level);
+            }
+        }
+        match self.definition {
+            qc_progs::Game::Hexen2 if self.headless => (HEXEN2_MENU_MAP.into(), Opening::Level),
+            qc_progs::Game::Hexen2 => (HEXEN2_MENU_MAP.into(), Opening::Menu),
+            qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => {
+                (START_MAP.into(), Opening::Level)
             }
         }
     }
@@ -278,17 +294,19 @@ impl Args {
         let mut loaded = self.load_map(LevelRequest {
             opening,
             recorder: Some(demos.recorder()),
-            ..LevelRequest::new(map, LevelHost::New(startup))
+            ..LevelRequest::new(&map, LevelHost::New(startup))
         })?;
         // QW-15.8: what the startup printed is still shown after the level is read again.
         let host = loaded.game.world().host_state();
-        if self.reads_first_level_again(host.quake_world_gamedir()) {
+        if self.reads_first_level_again(host.quake_world_gamedir())
+            || self.starts_another_program(&map, &host)
+        {
             let printed = loaded.game.take_printed();
             demos = Demos::new();
             loaded = self.load_map(LevelRequest {
                 opening,
                 recorder: Some(demos.recorder()),
-                ..LevelRequest::new(map, LevelHost::Kept(Box::new(host)))
+                ..LevelRequest::new(&map, LevelHost::Kept(Box::new(host)))
             })?;
             for line in printed {
                 loaded.game.console_line(&String::from_utf8_lossy(&line));
@@ -459,6 +477,18 @@ impl Args {
         match self.definition {
             qc_progs::Game::QuakeWorld => left != read_through,
             qc_progs::Game::Quake | qc_progs::Game::Hexen2 => false,
+        }
+    }
+
+    /// Whether the startup text left settings by which FTE's engine runs another program for `map`
+    /// than the one that was read before it ran (FTEBI-53.6).
+    fn starts_another_program(&self, map: &str, host: &HostState) -> bool {
+        match self.opcodes {
+            OpcodeSet::Game => false,
+            OpcodeSet::Fteqw => {
+                let files = Vfs::fteqw(StdFs, &self.engine(), ".");
+                self.progs_name(&files, map, None) != self.progs_name(&files, map, Some(host))
+            }
         }
     }
 

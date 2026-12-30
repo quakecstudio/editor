@@ -12,7 +12,7 @@ use qc_project::ModuleKind;
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::qbsp::load_map_file;
 use qs_map_edit::{BSP_EXTENSION, MapGame as _, MapSource};
-use qs_sim::{Cheats, LoadOptions, Room, Skill, World};
+use qs_sim::{Cheats, EngineProfile, LoadOptions, Room, Skill, World};
 
 use crate::games::GameName;
 use crate::{GameMode, Workbench, WorkbenchError};
@@ -98,6 +98,7 @@ impl MapSpawn {
         settings.extend(mode.settings());
         let options = LoadOptions {
             settings,
+            profile: EngineProfile::for_opcodes(self.opcodes),
             opcodes: self.opcodes,
             room: self.room,
             edition: self.game.spawned_edition(),

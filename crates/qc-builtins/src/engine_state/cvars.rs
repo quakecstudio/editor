@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/cvar.c, Cvar_Set
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/cvar.c, Cvar_LockDefaults_f, Cvar_PurgeDefaults_f, Cvar_Reset_f
 
 //! The settings.
 
 use qc_progs::Game;
 
+use crate::fte::buffers::wildcmp;
 use crate::fte::settings::OTHER_NAMES;
 use crate::info::{HighChars, InfoTable, QuakeWorldInfo};
 use crate::math::q_atof;
@@ -30,6 +33,18 @@ pub struct Cvars {
     info: QuakeWorldInfo,
     /// How many times any setting has been set.
     sets: u64,
+    /// What FTEQW's settings start at.
+    starting: Starting,
+}
+
+/// Who gives FTEQW's settings the values that differ from one game to the next (FTEBI-2.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Starting {
+    /// They are those of the game that the program is for.
+    #[default]
+    OfTheGame,
+    /// The host's first commands set them, as the game's manifest says (FS-7.4).
+    ByTheHost,
 }
 
 /// One setting, `cvar_t`.
@@ -37,8 +52,12 @@ pub struct Cvars {
 pub struct Setting {
     name: String,
     text: String,
-    /// The text it was made with, `defaultstr`.
+    /// The text it goes back to, `defaultstr`: the one it was made with, until
+    /// [`Cvars::lock_defaults`].
     first: String,
+    /// The text that the engine made it with, `enginevalue`. A setting that something else made
+    /// has none.
+    engines: Option<String>,
     maker: Maker,
     /// How many times it has been set: QuakeWorld's `SV_CheckVars` notices a set by its new
     /// `string` pointer, whatever the text (QW-9.4).
@@ -89,6 +108,10 @@ impl Setting {
             name: name.to_owned(),
             text: text.to_owned(),
             first: text.to_owned(),
+            engines: match maker {
+                Maker::Engine => Some(text.to_owned()),
+                Maker::Program(_) | Maker::Player => None,
+            },
             maker,
             sets: 0,
         }
@@ -106,7 +129,7 @@ impl Setting {
         &self.text
     }
 
-    /// The text it was made with.
+    /// The text it goes back to when it is reset.
     #[must_use]
     pub fn first(&self) -> &str {
         &self.first
@@ -144,6 +167,7 @@ impl Default for Cvars {
             info_names: Vec::new(),
             info: QuakeWorldInfo::default(),
             sets: 0,
+            starting: Starting::default(),
         }
     }
 }
@@ -205,7 +229,13 @@ impl Cvars {
                 value.clone_into(&mut setting.text);
             }
             value.clone_into(&mut setting.first);
+            setting.engines = Some(value.to_owned());
         }
+    }
+
+    /// Whether FTEQW's settings have started: their names match in any case from then on.
+    pub(crate) fn has_started(&self) -> bool {
+        self.letters == Letters::AnyCase
     }
 
     /// Lets FTEQW's other names stand for their settings. A setting of id's that has one goes, and
@@ -218,6 +248,48 @@ impl Cvars {
             };
             if setting.text != setting.first {
                 let _existed = self.set(name, &setting.text);
+            }
+        }
+    }
+
+    /// Lets `starting` say what the settings start at that differ from one game to the next.
+    pub const fn start_as(&mut self, starting: Starting) {
+        self.starting = starting;
+    }
+
+    /// What [`Self::start_as`] was last given.
+    #[must_use]
+    pub const fn starting(&self) -> Starting {
+        self.starting
+    }
+
+    /// `cvar_lockdefaults`: what each setting is now is what it goes back to (FTEBI-53.4).
+    pub fn lock_defaults(&mut self) {
+        for setting in &mut self.entries {
+            setting.first.clone_from(&setting.text);
+        }
+    }
+
+    /// `cvar_purgedefaults`: each setting of the engine's goes back to what the engine made it with
+    /// (FTEBI-53.4).
+    pub fn purge_defaults(&mut self) {
+        for setting in &mut self.entries {
+            if let Some(engines) = &setting.engines {
+                setting.first.clone_from(engines);
+            }
+        }
+    }
+
+    /// `cvarreset`: the settings whose names fit `pattern`, in small letters, go back to
+    /// [`Setting::first`].
+    pub fn reset(&mut self, pattern: &[u8]) {
+        for place in 0..self.entries.len() {
+            let changed = self.entries.get(place).filter(|setting| {
+                setting.text != setting.first
+                    && wildcmp(pattern, setting.name.to_ascii_lowercase().as_bytes())
+            });
+            if let Some((name, first)) = changed.map(|had| (had.name.clone(), had.first.clone())) {
+                let _existed = self.set(&name, &first);
             }
         }
     }

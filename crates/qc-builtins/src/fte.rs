@@ -8,7 +8,7 @@
 //! Which of FTEQW's functions answers each builtin number of a program (FTEBI-1).
 
 pub mod buffers;
-pub(crate) mod digest;
+pub mod digest;
 pub(crate) mod encoding;
 mod error;
 pub mod extensions;

@@ -515,3 +515,27 @@ fn a_game_without_quakec_is_not_known() {
         "Quake"
     );
 }
+
+// spec FS-9.3: a folder or a pack that is not on the search path can be read on its own.
+#[test]
+fn another_package_is_read_alone() {
+    let host = quake()
+        .file("q/other/d.txt", b"d")
+        .file("q/other/sub/e.txt", b"e")
+        .file("q/other/more.pak", &pak(&[("f.txt", "f")]));
+    let vfs = play(host, &[]);
+    let listed = |package: &str| {
+        let other = vfs.other_package(package)?;
+        let files = other.files_and_folders().into_iter();
+        let named = files.map(|file| String::from_utf8(file.name().to_vec()).unwrap());
+        Some(named.collect::<Vec<_>>())
+    };
+    let folder = ["d.txt", "more.pak", "sub/", "sub/e.txt"].map(str::to_owned);
+    assert_eq!(listed("other").unwrap(), folder);
+    assert_eq!(listed("other/more.pak").unwrap(), ["f.txt"]);
+    let other = vfs.other_package("other/more.pak").unwrap();
+    assert_eq!(text(&other, "f.txt").as_deref(), Some("f"));
+    for missing in ["none", "other/none.pak", "other/d.txt", "../q/other", ""] {
+        assert_eq!(listed(missing), None, "{missing}");
+    }
+}

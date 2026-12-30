@@ -29,7 +29,7 @@ use qs_units::Vec3;
 use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
 
 use crate::Error;
-use crate::args::{Args, FrameFigures, HostGame, Stats};
+use crate::args::{Args, FrameFigures, Stats};
 use crate::bridge::Bridge;
 use crate::clock::{ClockSettings, FramePace, HostClock};
 use crate::contents::contents_at;
@@ -253,7 +253,7 @@ impl Viewer {
             state.clone(),
             wgpu::TextureFormat::Depth32Float,
         )));
-        let config_file = args.definition.config_path();
+        let config_file = args.config_path();
         // H2-27: Hexen II's menu, with its big font, for a Hexen II client.
         let menu = level.files.menu(&level.client);
         let mut viewer = Self {

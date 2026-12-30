@@ -142,6 +142,8 @@ pub(crate) struct FteServer {
     pub(super) waiting: Vec<Waiting>,
     /// The client that reads what the console prints: `host_client` of `RD_CLIENT`.
     pub(super) reader: Option<ClientId>,
+    /// The commands of the game's manifest that follow its `default.cfg` (FS-7.4).
+    pub(crate) after_defaults: Vec<u8>,
     /// The console commands that the program has made.
     pub(super) commands: Vec<Vec<u8>>,
     /// `pr_teamfield`: the field that takes the name of a client's team as it enters.
