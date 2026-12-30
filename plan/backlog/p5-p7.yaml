@@ -8827,3 +8827,50 @@ groups:
     - cargo xtask differential --fast
     - cargo xtask compiler-diff --fast
     - cargo xtask ci
+  - key: L-285
+    title: Run FTE's extended opcodes in the preview host
+    labels:
+    - L1-vm
+    - area:vm
+    - type:feature
+    size: L
+    reqs:
+    - ENG-2
+    - COMP-1
+    - COMP-8
+    summary: |
+      Our compiler writes programs for FTE's engine that our own preview host cannot run. Justin, 2026-12-29: "this is concerning that our engine doesn't run FTE's extended opcodes".
+
+      An opcode is one instruction of a compiled program. id's VM has 66 of them, numbered 0 to 65. FTEQW adds more, for whole numbers, 64-bit numbers, doubles, pointers, arrays and `switch`. A project that says `#pragma target fte` gets them. In a Quake or QuakeWorld game, our VM stops at the first one with `Bad opcode` (VM-3.4).
+
+      What was checked on `main` at ad8b48ba2, and how:
+
+      - FTEQW's VM has 216 opcodes past id's, numbers 66 to 281, and runs every one. `OP_NUMREALOPS` in `engine/qclib/pr_comp.h` ends them, and each has a `case` in `engine/qclib/execloop.h` (a script compared the two). The rows of `qc_progs::Op` after 281 are for the compiler only.
+      - `Instruction::decode` in `crates/qc-vm/src/hexen2/instruction.rs` knows id's opcodes, and Hexen II's 66 to 104 in a Hexen II game.
+      - `qc-progs` already reads FTE's 16-bit and 32-bit version 7 programs (PROGS-19, PROGS-20).
+      - The preview host always runs id's builtins, also for a project whose engine is FTEQW: `crates/qs-game/src/load/server.rs` sets `EngineProfile::Id`.
+      - `docs/compatibility.md` lists FreeCS and FreeHL as compiled but not compared, because the differential's VM lacks these opcodes and builtins.
+      - The source is already a porting upstream: `engine/qclib/` of `fte-team/fteqw` (`docs/porting.md`, ADR-0017).
+
+      The hardest part is pointers. An FTE pointer is an offset into one block of memory that holds strings, globals and entities (`QCPOINTER` in `execloop.h`). Our VM keeps those apart, and its pointers reach entity fields only. How to give our VM such addresses has not been tried, so the work starts there.
+
+      FTE's builtins are other work. A program that also calls them, as FreeCS and FreeHL do, still stops at the first builtin the host lacks. Which opcodes and builtins those programs use has not been counted.
+    depends: []
+    deliverable:
+    - 'docs/spec/: a section for FTE''s opcodes 66 to 281, written from `execloop.h` and `pr_exec.c`, with its test vectors'
+    - 'crates/qc-vm/src/: FTE''s opcodes, and pointers to globals, locals, strings and entity fields, with FTE''s bounds checks and errors'
+    - 'crates/qs-game/src/load/ and crates/qs-workbench/src/preview/: a project whose engine is FTEQW runs with FTE''s opcodes; every other engine keeps its own'
+    - 'The code that reads id''s opcodes alone (`Opcode::from_number` in crates/qs-differential, crates/qs-sim/src/world/fire.rs and crates/qc-codegen/src/asm.rs) read again for FTE''s, and changed where a program with them would be misread'
+    - 'oracles/: FTEQW''s VM built from `engine/qclib/` at the pinned commit, and a differential of ours against it'
+    - 'The issue for FTE''s builtins, with the count of the opcodes and builtins that FreeCS and FreeHL use'
+    acceptance:
+    - 'Each of the 216 opcodes has a test that cites its spec statement'
+    - 'The differential finds the same globals and entities as FTEQW''s VM after each statement, on programs that cover every one of the 216'
+    - 'A pointer outside the memory a program may reach gives FTE''s error, and never a panic'
+    - 'A Quake program compiled under `#pragma target fte`, with whole numbers, a pointer, an array and a `switch`, plays in the preview host when the project''s engine is FTEQW'
+    - 'The same program still stops with `Bad opcode` when the engine is id''s'
+    - 'The virtual machine is as fast on id''s programs as before, measured and recorded in the PR'
+    verify:
+    - cargo nextest run -p qc-vm
+    - cargo xtask differential --fast
+    - cargo xtask ci
