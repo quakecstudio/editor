@@ -8874,7 +8874,7 @@ groups:
     - cargo nextest run -p qc-vm
     - cargo xtask differential --fast
     - cargo xtask ci
-  - key: L-286
+  - key: L-287
     title: Run FTE's builtins in the preview host
     labels:
     - L1-vm
