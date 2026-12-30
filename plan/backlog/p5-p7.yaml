@@ -8924,3 +8924,158 @@ groups:
     verify:
     - The regression tests run in cargo xtask ci
     - cargo xtask smoke --journey generated,id
+  - key: L-288
+    title: Thread one game and engine selection through every layer
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:feature
+    size: L
+    reqs:
+    - ENG-2
+    - ENG-15
+    summary: |
+      Four types say what a project plays, and no layer sees all of them. Justin, 2026-12-30, of PR 1540 (L-285 and L-287): "there should be a single game selection and profile that is threaded through all the layers, reusing code whenever possible but still supporting vanilla (id engine), quakeworld, quakespasm, uHexen (Hexen II) and FTE". He asked for this issue, to be worked after PR 1540 lands. Key L-287 is that PR's.
+
+      What was checked on PR 1540's branch at cb66e1c58, and how. Each count is of lines outside tests, from `git grep -E` over `crates` and `apps`.
+
+      | Type | Crate and layer | Values | Lines that name a value |
+      | --- | --- | --- | --- |
+      | `Game` | `qc-progs`, L0 | Quake, QuakeWorld, Hexen2 | 588, of them 383 in `qs-sim` |
+      | `EngineProfile` | `qc-builtins`, L1 | Id, VkQuake, Fteqw | 136, of them 114 in `qs-sim` |
+      | `OpcodeSet` | `qc-progs`, L0 | Game, Fteqw | 32 |
+      | `Engine` | `qc-engines`, L3 | Vanilla, QuakeSpasm, Ironwail, VkQuake, Fteqw, DarkPlaces, Kex, QuakeWorld, Hexen2 | 17, all in `qs-workbench` |
+
+      - `Engine` is the project's choice, and it is in L3. The virtual machine, the builtins and the simulation are below it, so each has a smaller list of its own.
+      - `Engine::QuakeWorld` and `Engine::Hexen2` are games that stand as engines, and `Engine::game` gives Quake for FTEQW. So FTEQW playing Hexen II or QuakeWorld cannot be written.
+      - `EngineProfile` has no value for QuakeSpasm, QuakeWorld's server or uHexen2. They run as `Id`.
+      - The lists can disagree. `crates/qs-game/src/load/server.rs` line 213 sets `profile: qs_sim::EngineProfile::Id` for every project, and the next line passes the project's opcodes.
+      - FTE's physics is a second implementation. `crates/qs-sim/src/physics.rs` line 211 is `EngineProfile::Fteqw => return self.physics_fteqw(frametime)`. Behind it are `crates/qs-sim/src/fteqw/physics.rs` (1296 lines), `pmove.rs` (1288), `trace.rs` (811) and `world.rs` (799), beside id's `physics.rs` (973) and `pmove.rs` (921). The convention from the FTEQCC port is one implementation with named rules on a profile (ADR-0017).
+      - ADR-0033 made `Game` the one list of games, with every branch a `match` that names each game. No decision does the same for the engine.
+
+      **The selection, as it travels today.** Checked on the same branch, each with `git grep` or by reading the file named.
+
+      - A module of a project file has two keys: `game` (`qc_progs::Game`) and `target` (`qc_project::Target`: quake, quakespasm, ironwail, vkquake, rerelease, fte, dp). They are in `crates/qc-project/src/manifest.rs`.
+      - `qc_engines::Engine::of(target, game)` joins them, and loses one. For QuakeWorld and Hexen II it gives `Engine::QuakeWorld` or `Engine::Hexen2` "whatever its target" (ENGT-3.15). So a Hexen II module with `target = "fte"` is checked and played as uHexen2's.
+      - `qs-workbench` hands the preview host two flags of its own making: `--definition` for the game, and `--opcodes` from `Engine::opcodes` (`crates/qs-engine/src/launch.rs`, `crates/qs-workbench/src/build.rs`). The host has `--protocol` and `--look` besides, each with a default of its own.
+      - `qs_sim::LoadOptions` then carries three fields: the game, `profile: EngineProfile` and `opcodes: OpcodeSet` (`crates/qs-sim/src/world/load.rs`).
+      - In the code that plays, a profile is chosen in three places: `crates/qs-game/src/load/server.rs` line 213 (`Id`, always), `crates/qs-sim/examples/sweep.rs` (`Id`) and `crates/qs-sim/src/fteqw/client_program.rs` line 246 (`Fteqw`, for a client's program). Only `qs-differential` sets `VkQuake`. So a project for vkQuake plays with id's limits, and a project for FTEQW plays its server with id's builtins.
+      - `EngineProfile` decides six things, each a method: `builtin_limit`, `runaway`, `angle_bytes`, `coord_bytes`, `message_limit` and `precache_limit`. `Game` has a `runaway` and a `num_builtins` of its own, which the profile's methods overrule for some pairs.
+
+      **Design of the selection.** The names are the ones a modder already writes. An engine is called by its own name, and the pair is a `GameProfile`, after Justin's words "a single game selection and profile".
+
+      1. There is one list of engines, not two. `Engine` moves from `qc-engines` (L3) to `qc-progs` (L0), beside `Game`, with the nine values it has: `Vanilla`, `QuakeSpasm`, `Ironwail`, `VkQuake`, `Fteqw`, `DarkPlaces`, `Kex`, `QuakeWorld` and `Hexen2`. `qc-engines` keeps the builtin and extension tables, and reads the list from below. No name is new to a project file, to `project.info` or to the hover of a builtin.
+      2. Ironwail stays an engine of its own. A project that says `target = "ironwail"` is shown and played as Ironwail. Where Ironwail does what QuakeSpasm does, the two share an arm of the `match`.
+      3. `GameProfile` is a type in `qc-progs` with two private fields, the `Game` and the `Engine`. `GameProfile::new(game, engine)` is the only way to make one. It refuses a pair that no engine plays, with an error that names both. The pairs it takes:
+
+         | Game | Engines | Played as |
+         | --- | --- | --- |
+         | Quake | `Vanilla`, `QuakeSpasm`, `Ironwail`, `VkQuake`, `Fteqw` | That engine |
+         | Quake | `DarkPlaces`, `Kex` | `Vanilla`: both are compile targets only (ENG-8), as now |
+         | QuakeWorld | `QuakeWorld`, `Fteqw` | That engine. `QuakeWorld` is id's `qwsv` |
+         | Hexen II | `Hexen2`, `Fteqw` | That engine. `Hexen2` is uHexen2 |
+
+      4. Everything that depends on the pair is a method on `GameProfile`, each a `match` that names every pair it must tell apart: the opcodes, the builtin table and its length, the runaway count, the bytes of an angle and of a coordinate, the sizes of the messages and the precache lists, the default protocol and the default look. `EngineProfile` and `OpcodeSet` go. `Game::runaway`, `Game::num_builtins`, `Engine::game` and `Engine::opcodes` go too, since each needs the pair. A crate keeps its own types where CONV-17 asks for one, and makes each `From<GameProfile>`, as ADR-0033 has them `From<Game>`. `PhysicsRules` below is one of these.
+      5. It travels as one value, in this order:
+         1. The project file keeps `game` and `target`. No project changes.
+         2. `Target::engine` in `qc-project` gives the engine that a target names, in place of `Engine::from_target`.
+         3. `Engine::of(target, game)` goes, and ENGT-3.15 is withdrawn for a new statement: a module is checked against the engine of its target, and a QuakeWorld or Hexen II module with no target against its game's own. So a Hexen II module with `target = "fte"` is checked and played as FTEQW's.
+         4. `played_module` in `qs-workbench` (ADR-0034) gives the `GameProfile` of the module that Play, `project.test`, `scenario.run`, `vm.run`, a spawn in the map and the export take.
+         5. The host takes it as `--definition <game>` and a new `--engine <name>`, with the names of the project file. `--opcodes` goes. `--protocol` and `--look` stay, as overrides of the defaults that the `GameProfile` gives.
+         6. `LoadOptions` has one field, `profile: GameProfile`, in place of the game, the `EngineProfile` and the `OpcodeSet`.
+         7. `Machine::new`, `qc_edict::Layout`, `EngineState` and `qs-sim`'s `Server` each take the `GameProfile` and keep it. None of them takes a game, an engine or an opcode set beside it.
+      6. `cargo xtask conventions` treats `Engine` and `GameProfile` as it treats `Game` (ADR-0033): a comparison, a `matches!`, an `if let` or a `_` arm over one of them fails outside the type's own `impl`.
+      7. FTEQW with Hexen II and with QuakeWorld is proved as FTEQW with Quake is. `cargo xtask oracles fte-server` builds FTE's own server and records what it prints for each program of `docs/spec/vectors/fte-server/`. Every program there is Quake's today (`hexen2.qc` is "Hexen II's builtins in a program of Quake's"). This issue adds a Hexen II program and a QuakeWorld program to them, recorded the same way.
+      8. The order of work, each step a commit that builds: move `Engine` down and add `GameProfile`; move the 32 lines that read `OpcodeSet`; move the 136 that read `EngineProfile`; change the host's flags and `LoadOptions`; replace ENGT-3.15 and `Engine::of`; then the physics below.
+
+      **The physics, compared.** FTE's files at f937b9d88 were compared with id's at bf4ac424c on 2026-12-30. A script cut each file into its functions, paired a function of FTE's with id's of the same name (`WPhys_FlyMove` with `SV_FlyMove`), and counted the tokens that the two bodies share. A score of 1.00 is the same body. The score is a rough measure: it says where to read, not what differs.
+
+      | FTE's file | Functions that id also has | Their lines in FTE | Functions only FTE has | Their lines |
+      | --- | --- | --- | --- | --- |
+      | `server/sv_phys.c` against `WinQuake/sv_phys.c` | 21 | 1087 | 10 | 660 |
+      | `server/world.c` against `WinQuake/world.c` | 12 | 789 | 35 | 1125 |
+      | `common/pmove.c` against `QW/client/pmove.c` | 7 by name and 8 renamed | 862 | 5 | 126 |
+
+      Scores of the paired functions, FTE's name first:
+
+      - Nearly the same: `WPhys_WallFriction` 0.93, `WPhys_CheckStuck` 0.90, `World_HullForBox` 1.00, `World_MoveBounds` 1.00, `World_InitBoxHull` 0.99, `World_CreateAreaNode` 0.86, `PM_Accelerate` 0.98, `PM_SpectatorMove` 0.95.
+      - id's body with additions: `WPhys_FlyMove` 0.71, `SV_WalkMove` 0.68, `PM_SlideMove` 0.78 (QuakeWorld's `PM_FlyMove`), `WPhys_Push` 0.67 (QuakeWorld's `SV_Push`), `WPhys_Physics_Pusher` 0.72 against QuakeWorld's, `World_ClipToLinks` 0.62, `World_TouchLinks` 0.59.
+      - Much added: `WPhys_Physics_Toss` 0.42, `WPhys_PushEntity` 0.36, `WPhys_Physics_Step` 0.34, `World_LinkEdict` 0.48, `PM_CategorizePosition` 0.26, `World_Move` 0.13, `SV_Physics` 0.17.
+      - Only FTE has: `WPhys_PortalTransform`, `WPhys_MoveChain`, `World_Physics_Frame`, `PM_PortalTransform`, `PM_LadderMove`, the capsule and network traces, and in `world.c` Quake II's links (`WorldQ2_*`), a rigid body engine and collision meshes.
+
+      Seven functions of `sv_phys.c` were read in full. In each, FTE keeps id's rule as one branch, and chooses the branch by a setting or by the game:
+
+      - `WPhys_CheckVelocity`: with `sv_nqplayerphysics` each part of a velocity is held to `sv_maxvelocity`, which its comment calls "bound axially (like vanilla)". Otherwise the length of the velocity is held. Both set a part that is no number to 0.
+      - `WPhys_RunThink`: without `sv_gameplayfix_multiplethinks` an entity thinks once, under the comment "try and imitate nq as closeley as possible". With it, the entity thinks again while its new `nextthink` is later and still in the frame.
+      - `WPhys_AddGravity`: gravity pulls along `gravitydir`, where id's pulls down. An entity with no `gravity` takes 1, or 0.5 for `MOVETYPE_BOUNCEMISSILE`.
+      - `WPhys_PushEntity`: id's move, with more flags for the trace, a second trace out of a portal, and Hexen II's two cases, behind `MOVETYPE_H2SWIM` and `progstype == PROG_H2`.
+      - `WPhys_Physics_Step`: id's rule along `gravitydir`, a landing sound named by `sv_sound_land`, and none for a Hexen II monster.
+      - `WPhys_Impact` and `ClipVelocity`: id's, written shorter.
+
+      `sv_phys.c`, `world.c` and `pmove.c` name `progstype == PROG_H2` 4 times, `progstype == PROG_QW` 3 times, `sv_nqplayerphysics` 4 times, and 10 settings that start `sv_gameplayfix_`. So FTE is itself one implementation with named switches. That is the model to follow.
+
+      Our code does not follow it. On PR 1540's branch `qs-sim` has four physics frames:
+
+      - `physics` in `physics.rs`, id's.
+      - `physics_quakeworld` in `physics/quakeworld.rs`, with a pusher of its own.
+      - Hexen II's, as functions in `physics/hexen2.rs` that id's frame calls, such as `check_velocity_hexen2` and `push_entity_hexen2`.
+      - `physics_fteqw` in `fteqw/physics.rs`, with `pusher.rs`, `walking.rs`, `pmove.rs`, `trace.rs` and `world.rs`: 5054 lines.
+
+      The six FTE files call none of the frame's or the moves' functions in `physics.rs`, `physics/` or `pmove.rs`. From those they take constants, `MoveType` and `is_nan` alone (`rg "use crate::(physics|pmove)"` over `fteqw/`). They share `collision`'s hull types, and `fteqw/trace.rs` has a hull trace of its own. So `fly_move` and `slide`, `push_entity` and `move_to`, `check_velocity` and `bound_velocity`, `run_think` and `think` are each written twice, and the player move is written twice.
+
+      **Proposed solution.** One frame, shaped as FTE's is, with id's behaviour as the values that the id engines give.
+
+      1. A `PhysicsRules` value in `qs-sim`, made from the one game and engine selection. Each rule is an enum with a variant for each behaviour, named for what it does and citing both sources. The first rules, from the functions read above:
+
+         | Rule | Variants | Where each comes from |
+         | --- | --- | --- |
+         | Speed limit | each part, or the length | `SV_CheckVelocity`; `WPhys_CheckVelocity` |
+         | Thinks in a frame | once, or until the frame ends | `SV_RunThink`; `sv_gameplayfix_multiplethinks` |
+         | Gravity | down, or along `gravitydir` | `SV_AddGravity`; `WPhys_AddGravity` |
+         | Frame order | every entity in turn, or players by their commands | `SV_Physics` of WinQuake; of QuakeWorld |
+         | Player move | by QuakeC (`SV_Physics_Client`), or by `pmove` | `sv_nqplayerphysics`, FTEBI-21.16 |
+         | Hexen II's cases | off, or on | `progstype == PROG_H2`; `physics/hexen2.rs` |
+         | Portals | none, or FTE's | `WPhys_PortalTransform`, `World_PortalCSG` |
+
+      2. One function for each of id's: `fly_move`, `push_entity`, `physics_toss`, `physics_step`, `physics_pusher`, `run_think`, `check_velocity`, `link_edict`, `move` and the player move. Each reads the rules where the engines differ. `physics_quakeworld`, `physics_fteqw` and the `_hexen2` twins become rules of the one frame.
+      3. What only FTE has stays a module that the frame calls when its rule is on: portals, `movechain`, `customphysics`, added brushes, a model's own shape.
+      4. The trace takes FTE's content bits as the general form. id's contents are the same bits with the id rules, so `fteqw/trace.rs` and `collision` become one.
+      5. Each of FTE's settings that changes a rule (`sv_nqplayerphysics`, the ten `sv_gameplayfix_`) sets the rule's variant, so a program for FTEQW can still change it.
+
+      The proof is what exists: `cargo xtask sim-diff` for Quake, QuakeWorld and Hexen II against id's servers and uHexen2's, and `cargo xtask oracles fte` against FTEQW's. A rule given the wrong variant fails one of them.
+
+      What the work starts with, and what follows from each result:
+
+      - Read each function of the three files that was scored and not read above, before its rule is named. A function with no difference gets no rule.
+      - Try the one trace first, as a spike, and measure it with `qs-sim`'s `sweep`. When it is as fast as id's on id's maps, `collision` takes FTE's bits. When it is slower, `collision` keeps id's walk of a hull as the path for a map with id's contents, behind the same function, and FTE's bits are the path for the others.
+      - Count the lines of `crates/qs-sim/src/fteqw/` before and after. The table above gives the most that can go.
+
+      These counts are of the branch on 2026-12-30. Count them again on `main` before starting.
+    depends:
+    - L-285
+    deliverable:
+    - 'docs/adr/: the decision as this issue states it, from `docs/adr/0000-template.md`: `GameProfile` in L0, the one list of engines, what replaces `EngineProfile` and `OpcodeSet`, and the comparison of FTE''s physics with id''s, function by function, under "Verified premises"'
+    - 'crates/qc-progs/src/: `Engine`, moved from `qc-engines`, and `GameProfile`, made from a game and an engine and refusing a pair that no engine plays. What each pair decides is a method on it'
+    - 'crates/qs-game/src/args.rs and crates/qs-engine/src/launch.rs: `--engine` in place of `--opcodes`, and `LoadOptions` with the one field'
+    - 'crates/qc-vm/, crates/qc-edict/, crates/qc-builtins/, crates/qs-sim/, crates/qs-game/, crates/qs-client/ and crates/qs-workbench/: every reader of `EngineProfile` and `OpcodeSet` reads that value, and the two types are gone'
+    - 'crates/qc-engines/src/ and crates/qc-project/src/: the tables read `qc_progs::Engine`, `Target::engine` names a target''s engine, and `Engine::of` is gone. docs/spec/engine-targets.md: ENGT-3.15 withdrawn for the new statement'
+    - 'docs/spec/vectors/fte-server/: a Hexen II program and a QuakeWorld program, recorded from FTE''s server by `cargo xtask oracles fte-server --record`'
+    - 'crates/qs-sim/src/: a `PhysicsRules` value made from the selection, and one physics frame, player move and trace for every engine that read it. `physics_quakeworld`, `physics_fteqw` and the `_hexen2` functions are rules of that frame, and what only FTE has (portals, `movechain`, `customphysics`, added brushes) is a module the frame calls'
+    - 'docs/spec/: a statement for each rule, which names id''s function and FTE''s and says which engine takes which variant'
+    - 'xtask/src/: `cargo xtask conventions` fails on a branch over an engine that is not a `match` naming every engine, as it does for a game (ADR-0033)'
+    acceptance:
+    - 'A script lists every line that named `EngineProfile` or `OpcodeSet` before the change, and none is left after it'
+    - 'A project whose engine is FTEQW plays with FTE''s opcodes, builtins and physics from the one value, in a test; `load/server.rs` sets no profile of its own'
+    - 'A project for FTEQW whose game is Hexen II, and one whose game is QuakeWorld, can be written and loads'
+    - 'Our server gives what FTE''s server recorded for the Hexen II program and for the QuakeWorld program'
+    - 'A pair that no engine plays, such as QuakeSpasm with Hexen II, is refused with an error that names both, in a test'
+    - 'A project for vkQuake plays with vkQuake''s limits, in a test'
+    - '`cargo xtask sim-diff`, for Quake, `--game quakeworld` and `--game hexen2`, and `cargo xtask oracles fte` give the results they gave before the change, recorded in the PR'
+    - 'The lines of `crates/qs-sim/src/fteqw/` that repeat id''s are gone: the PR gives the count before and after'
+    - 'The virtual machine and `qs-sim`''s `sweep` are as fast on id''s programs as before, measured and recorded in the PR'
+    verify:
+    - cargo xtask conventions
+    - cargo xtask differential --fast
+    - cargo xtask oracles fte
+    - cargo xtask oracles fte-server
+    - cargo xtask ci
