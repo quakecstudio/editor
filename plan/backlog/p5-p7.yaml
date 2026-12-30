@@ -8925,7 +8925,7 @@ groups:
     - The regression tests run in cargo xtask ci
     - cargo xtask smoke --journey generated,id
   - key: L-287
-    title: Run FTE's builtins in the preview host
+    title: Play FTE's mods in the preview host as FTEQW does
     labels:
     - L1-vm
     - area:vm
@@ -8948,12 +8948,21 @@ groups:
 
       A builtin counts as called when a call names it directly. All the modules of FreeCS use 102 of FTE's 216 opcodes, and all of FreeHL's use 107. The preview host runs every one of them. It does not run a client program (CSQC) or a menu yet, and FreeCS draws its HUD with one, so this issue does both.
 
-      The branch `feat/1536-fte-opcodes` (PR 1540) holds a first port of all of this: FTE's builtins, physics, client and menu programs, materials and fonts. It added about 97,000 lines outside tests, and the two programs call about 280 of the 775 or so builtins it answers. Justin, 2026-12-30: "i'm more concerned about having cruft in our code that is never used. i want clean separation that issue 1542 will give us". So the branch is not merged. It is the source this issue takes from, in this way:
+      The goal is that a person who launches an FTE mod sees it play, as they would expect, and gets no error (Justin, 2026-12-30). So this issue is the full port, not only what FreeCS and FreeHL call: another mod can call any of FTE's builtins.
+
+      **What holds the next release.** FreeCS and FreeHL are playable in the preview host before v2027.1.1 is tagged (Justin, 2026-12-30). The rest of the port may land after that tag, and this issue stays open until it has.
+
+      **Where the code comes from.** The branch `feat/1536-fte-opcodes` (PR 1540) holds a first port of most of this: FTE's builtins, physics, client and menu programs, materials and fonts, about 97,000 lines outside tests. It is kept as the source and is not merged as it is. Justin, 2026-12-30: "i'm more concerned about having cruft in our code that is never used. i want clean separation that issue 1542 will give us". So the port moves over in this way:
 
       - The work starts after L-288, and each piece goes into its structure: a difference between engines is a rule of the one implementation.
-      - A piece is brought over when FreeCS or FreeHL needs it, and the running preview host uses it in the same PR.
-      - A builtin that neither program calls stays on the branch.
-      - There can be several PRs.
+      - It lands in several PRs. What FreeCS and FreeHL need comes first.
+      - The running preview host uses each piece in the PR that brings it. Code that only its tests reach does not land.
+
+      **What the branch showed on 2026-12-30.** FreeCS and FreeHL start, run their server and client programs and draw their level, with large areas left white. The preview host does not load their menu programs. What the branch does not have:
+
+      - Saved games in FTE's formats.
+      - Maps in Quake III's format, which some maps of Nuclide have.
+      - In the compiler: `alloca`, arrays sized while the program runs, and an assignment such as `array[i].vec_z += x`.
 
       What was read in FTEQW's source at the pinned commit:
 
@@ -8966,18 +8975,21 @@ groups:
     depends:
     - L-288
     deliverable:
-    - 'docs/spec/builtins.md: each builtin of FTE''s that FreeCS or FreeHL calls, written from `engine/server/pr_cmds.c`, `engine/common/pr_bgcmd.c` and the files they call, and how a builtin is found by its name'
+    - 'docs/spec/builtins.md: every builtin of FTE''s server, client and menu programs, written from `engine/server/pr_cmds.c`, `engine/common/pr_bgcmd.c` and the files they call, and how a builtin is found by its name'
     - 'crates/qc-builtins/src/ and crates/qs-sim/src/: those builtins, FTE''s temporary strings, and FTE''s engine profile'
     - 'crates/qs-game/src/load/: a project whose engine is FTEQW runs with that profile; every other engine keeps its own'
     - 'crates/qs-client/, crates/qs-render/ and crates/qs-game/: a client program (CSQC) and a menu program (MenuQC) loaded, run and drawn as FTEQW does, with the builtins of `engine/client/pr_csqc.c`, `engine/client/pr_clcmd.c`, `engine/client/pr_menu.c` and `engine/client/pr_skelobj.c`'
     - 'crates/qs-sim/src/: FTE''s physics, player move and trace as rules of the one physics frame of L-288, from the comparison recorded there, and docs/spec/vectors/fte-server/: programs of Quake, QuakeWorld and Hexen II recorded from FTE''s own server'
+    - 'crates/qs-sim/src/: games saved and loaded in FTE''s formats'
+    - 'crates/qs-bsp/ and crates/qs-render/: maps in Quake III''s format'
+    - 'crates/qc-codegen/src/: `alloca`, arrays sized while the program runs, and an assignment to one part of a vector in an array'
     - 'docs/porting.md: the rows for `engine/client/` and `engine/common/`, with the license read from their files'
     acceptance:
-    - 'A script lists each builtin that the programs of FreeCS and FreeHL call. Each one is answered, and has a test that cites its spec statement'
-    - 'No builtin is answered that neither program calls, but for those another engine has already'
+    - 'Every row of FTE''s three builtin tables that is not `PF_Fixme` is answered, and each has a test that cites its spec statement'
+    - 'The running preview host reaches every module this issue adds, and none is reached by its tests alone: the PR lists each with its caller'
     - 'A builtin declared with number 0 is found by its name, and one FTE does not have gives FTE''s message when it is called'
     - 'Two results of `ftos` kept by a program for FTEQW are two strings'
-    - 'FreeCS and FreeHL play in the preview host: their server, client and menu programs load and run with no builtin missing, and the client draws its HUD'
+    - 'Before v2027.1.1 is tagged, FreeCS and FreeHL are playable in the preview host: each starts from its menu, draws its level and its HUD in full, and is played by hand and by a scenario, moving, shooting and changing weapons, with no builtin missing and no error'
     - 'Our server gives what FTE''s server recorded for the programs of `docs/spec/vectors/fte-server/`'
     - 'A project for any other engine has the builtins it had before'
     verify:
@@ -9002,6 +9014,13 @@ groups:
       - Only the branch has `EngineProfile::Fteqw`, `physics_fteqw` and the rest of `crates/qs-sim/src/fteqw/`, and the `fte-server` oracle.
       - This issue does the selection, and makes one physics frame of the three on `main`. The comparison with FTE's physics decides the shape of its rules.
       - FTE's own variants of those rules, and the programs recorded from FTE's server, come with L-287.
+
+      **Launching a mod that is no project.** Checked on 2026-12-30 on `main` and on PR 1540's branch: `game.play_installed` starts a game folder that a person already has, and never gives the host FTE's opcodes. `start_installed` in `crates/qs-workbench/src/preview/installed.rs` takes only the game. So an FTE mod that a person downloaded runs with id's opcodes, and stops at the first of FTE's with `Bad opcode`. This issue finds the engine that a mod was made for from the mod itself:
+
+      - It is one function that gives the `GameProfile` of a game folder, beside the one that gives a project's module its own.
+      - A program that uses an opcode only FTE has, or FTE's extended format of `progs.dat`, is FTE's. That much is certain, because id's engine cannot run it.
+      - A program with id's opcodes alone may still need FTE, for its builtins, a `csprogs.dat` or a `menu.dat`. Which of these signs can be trusted has not been checked. The work starts by reading them in the programs of the corpus, FTE's and the others.
+      - The person sees which engine was chosen, and can choose another.
 
       What was checked on PR 1540's branch at cb66e1c58, and how. Each count is of lines outside tests, from `git grep -E` over `crates` and `apps`.
 
@@ -9126,13 +9145,16 @@ groups:
     - 'crates/qc-vm/, crates/qc-edict/, crates/qc-builtins/, crates/qs-sim/, crates/qs-game/, crates/qs-client/ and crates/qs-workbench/: every reader of `EngineProfile` and `OpcodeSet` reads that value, and the two types are gone'
     - 'crates/qc-engines/src/ and crates/qc-project/src/: the tables read `qc_progs::Engine`, `Target::engine` names a target''s engine, and `Engine::of` is gone. docs/spec/engine-targets.md: ENGT-3.15 withdrawn for the new statement'
     - 'crates/qs-sim/src/: a `PhysicsRules` value made from the selection, and one physics frame, player move and trace for every engine that read it. `physics_quakeworld` and the `_hexen2` functions are rules of that frame'
-    - 'docs/spec/: a statement for each rule, which names the function of each upstream and says which engine takes which variant'
+    - 'crates/qs-workbench/src/preview/installed.rs: `game.play_installed` finds the engine a game folder was made for, says which it chose, and takes another from its caller'
+    - 'docs/spec/: a statement for each sign that tells a mod''s engine, and for each rule of the physics, which names the function of each upstream and says which engine takes which variant'
     - 'xtask/src/: `cargo xtask conventions` fails on a branch over an engine that is not a `match` naming every engine, as it does for a game (ADR-0033)'
     acceptance:
     - 'A script lists every line that named `EngineProfile` or `OpcodeSet` before the change, and none is left after it'
     - 'A project whose engine is FTEQW plays with FTE''s opcodes from the one value, in a test; `load/server.rs` sets no profile of its own'
     - 'A project for FTEQW whose game is Hexen II, and one whose game is QuakeWorld, can be written and loads'
     - 'A pair that no engine plays, such as QuakeSpasm with Hexen II, is refused with an error that names both, in a test'
+    - 'A game folder whose program uses FTE''s opcodes, launched with `game.play_installed` and no setting, plays with FTE''s engine, in a test'
+    - 'Every program of the corpus that is not FTE''s is still launched for the engine it was before, in a recorded run'
     - 'A project for vkQuake plays with vkQuake''s limits, in a test'
     - '`cargo xtask sim-diff`, for Quake, `--game quakeworld` and `--game hexen2`, and `cargo xtask oracles fte` give the results they gave before the change, recorded in the PR'
     - '`physics_quakeworld` and the `_hexen2` functions that repeat id''s are gone: the PR gives the count of lines before and after'

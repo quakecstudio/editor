@@ -124,6 +124,16 @@ Closed, each with its gate report:
 - Phase 6, brushes and map compiler ([report](gates/p6.md)).
 - Phase 7, lighting, region compile and performance ([report](gates/p7.md)).
 
+The next release, v2027.1.1, waits for FreeCS and FreeHL to be playable in the preview host
+(Justin, 2026-12-30). They are the corpus's two mods for FTE's engine. The work is three issues,
+in order:
+
+1. [#1536](https://github.com/quakecstudio/editor/issues/1536): FTE's opcodes.
+2. [#1542](https://github.com/quakecstudio/editor/issues/1542): one selection of the game and the
+   engine, found from the mod itself when a person launches one.
+3. [#1541](https://github.com/quakecstudio/editor/issues/1541): the rest of FTE's engine. It closes
+   when the whole port is in, which may be after the release.
+
 Every gate is closed. What remains is the Post-MVP backlog; its largest piece is the Windows
 and Linux desktop checks (L-16, [#851](https://github.com/quakecstudio/editor/issues/851)).
 
