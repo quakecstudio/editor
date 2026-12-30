@@ -36,6 +36,14 @@ is id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73 `qcc/v101qc/
   the box `'-16 -16 0'` to `'16 16 56'` (`setsize (self, '-16 -16 0', '16 16 56');`). So its origin
   is at the player's feet, and the checks below use this box in a project for Hexen II. The code is
   Hexen II's own, `client.hc` of the `hexen2` codebase of the conformance corpus.
+- **START-1.5** In coop, Hexen II's `SelectSpawnPoint` takes the next `info_player_coop` of the
+  hub's entrance that has no player within 64 units (`thing = findradius(spot.origin, 64);`). When
+  there is none it resorts to the `info_player_start`, `lastspawn = find (lastspawn, classname,
+  "info_player_start");`.
+- **START-1.6** In deathmatch, Hexen II's takes the next `info_player_deathmatch` that has no player
+  within 64 units. When each has one, it takes the last one taken again, `if (spot == lastspawn)
+  return lastspawn;`. With no `info_player_deathmatch` its `loop` never ends, so the engine stops the
+  game with a runaway loop error as the first player spawns.
 
 ### Constants
 
@@ -98,6 +106,8 @@ is id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73 `qcc/v101qc/
   at the first of the eight places 64 units away (east, west, north, south, then the diagonals)
   where a player stands and telefrags none of the coop starts. When none of the eight is free, or
   the map has no `info_player_start`, the fix tries beside each coop start in turn.
+- **START-3.7** In a project for Hexen II, the issues of START-3.1 and START-3.6 say what Hexen II's
+  code does with too few starts (START-1.5, START-1.6), and quote it in place of id's.
 
 ## START-4 An entity in solid
 

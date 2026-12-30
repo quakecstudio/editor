@@ -326,6 +326,9 @@ pub(crate) const DOOR_GOLD_KEY: &str = "8";
 /// How high above a liquid's surface the edge of a pool may be for a swimming player to climb
 /// out (`client.qc`, `CheckWaterJump`), measured by the water-escape test of `qs-tests`.
 pub const CLIMB_OUT: f64 = 28.0;
+/// The same for a Hexen II player, whose `CheckWaterJump` looks for the edge lower on the
+/// player (H2-30.9), measured by the same test.
+pub const HEXEN2_CLIMB_OUT: f64 = 22.0;
 /// The lift (`plats.qc`).
 pub const PLAT: &str = "func_plat";
 /// The door (`doors.qc`).

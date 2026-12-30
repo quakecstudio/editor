@@ -612,15 +612,14 @@ fn a_towers_head_is_over_its_upper_doorway() {
     assert_eq!(rises, [layout::STOREY, layout::STOREY + layout::STOREY]);
 }
 
-// No spec statement: L-244, a stair tower's sill under its upper doorway is walked over, so
-// every face of the tower that looks up below its top is floor, none of it wall
-#[test]
-fn a_towers_sill_is_floor_on_top() {
-    let plan = layout::RoomPlan {
+/// A stair tower `half` in each half-width, its lower doorway south and its upper one a storey up
+/// in the north.
+fn tower_plan(half: f64) -> layout::RoomPlan {
+    layout::RoomPlan {
         middle: [0.0, 0.0],
         shape: RoomShape::Tower,
         floor: 0.0,
-        half: [192.0, 192.0],
+        half: [half, half],
         height: layout::STOREY + 192.0,
         turned: Side::North,
         depth: 0,
@@ -629,8 +628,11 @@ fn a_towers_sill_is_floor_on_top() {
             foot: Side::South,
             rise: layout::STOREY,
         }),
-    };
-    let wall = theme::surface("wall");
+    }
+}
+
+/// What the stair tower of `plan` is built of, standing in rock painted `wall`.
+fn built_tower(plan: &layout::RoomPlan, wall: &qs_map::Surface) -> rooms::Built {
     let paints = theme::Paints::named(
         wall.clone(),
         theme::surface("floor"),
@@ -645,12 +647,56 @@ fn a_towers_sill_is_floor_on_top() {
             DVec3::new(-384.0, -384.0, -64.0),
             DVec3::new(384.0, 384.0, 640.0),
         )],
-        &wall,
+        wall,
     )
     .unwrap();
-    let built = rooms::Room::new(&plan, rooms::Part::Way)
+    rooms::Room::new(plan, rooms::Part::Way)
         .build(&mut mass, &paints)
-        .unwrap();
+        .unwrap()
+}
+
+/// Whether `at` is inside `brush`.
+fn holds(brush: &qs_map::Brush, at: DVec3) -> bool {
+    brush.faces.iter().all(|face| {
+        let plane = face.plane().unwrap();
+        plane.normal.dot(at) < plane.dist
+    })
+}
+
+// No spec statement: L-286, a player on the landing or in a doorway of a stair tower cannot step
+// round the end of its ring wall: the corners of its box behind the ring are closed off, however
+// wide the tower
+#[test]
+fn a_towers_ring_has_no_way_behind_it() {
+    let wall = theme::surface("wall");
+    for half in [192.0, 256.0, 320.0] {
+        let plan = tower_plan(half);
+        let built = built_tower(&plan, &wall);
+        for floor in [0.0, layout::STOREY] {
+            let side = if floor == 0.0 { -1.0 } else { 1.0 };
+            // Along the box's wall, past the end of the ring's opening.
+            for across in [-1.0, 1.0] {
+                let at = DVec3::new(
+                    across * (half / 2.0 + 16.0),
+                    side * (half - 8.0),
+                    floor + 32.0,
+                );
+                assert!(
+                    built.solids.iter().any(|brush| holds(brush, at)),
+                    "a tower {half} wide is open at {at:?}"
+                );
+            }
+        }
+    }
+}
+
+// No spec statement: L-244, a stair tower's sill under its upper doorway is walked over, so
+// every face of the tower that looks up below its top is floor, none of it wall
+#[test]
+fn a_towers_sill_is_floor_on_top() {
+    let wall = theme::surface("wall");
+    let plan = tower_plan(192.0);
+    let built = built_tower(&plan, &wall);
     let mut tops = 0;
     for brush in &built.solids {
         for face in &brush.faces {

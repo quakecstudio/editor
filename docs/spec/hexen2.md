@@ -3408,6 +3408,14 @@ classes it is filled with, and where the editor finds the game's textures, are H
 - **H2-30.8** A generated level's music is a `MIDI` key (H2-13.4), one of the three songs that every
   edition has: `casa1`, `casa2` and `egyp3`, which `world.hc` lists as `demo1`'s, `demo2`'s and
   `ravdm1`'s.
+- **H2-30.9** A Hexen II player climbs out of a liquid over an edge at most 22 units above its
+  surface, where Quake's climbs over 28 (PHYS-9.5). `CheckWaterJump` (`client.hc`) needs both of
+  these ahead of the player:
+  - Something solid at "`self.origin + self.proj_ofs - '0 0 8'`". The player's `proj_ofs` is
+    `'0 0 44'`, so this is 36 above its feet.
+  - Open space at "`self.origin_z + self.proj_ofs_z + 6`", which is 50 above its feet.
+
+  A generated level's pits and lakes keep their liquid 16 under the edge, for both games.
 
 ## H2-31 Compiling maps for Hexen II
 

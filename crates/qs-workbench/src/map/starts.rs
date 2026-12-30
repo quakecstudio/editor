@@ -406,22 +406,34 @@ impl GameOptions {
         if starts.len() >= players {
             return None;
         }
-        let message = if starts.is_empty() {
-            "no info_player_deathmatch: in deathmatch id1's SelectSpawnPoint finds none \
+        let missing = players.saturating_sub(starts.len());
+        let message = match (found.player, starts.len()) {
+            (PlayerBox::Hexen2, 0) => "no info_player_deathmatch: in deathmatch Hexen II's \
+             SelectSpawnPoint looks for one until it finds it (`spot = find(spot, classname, \
+             \"info_player_deathmatch\");` in a `loop`), so the engine stops the game with a \
+             runaway loop error as the first player spawns"
+                .to_owned(),
+            (PlayerBox::Hexen2, count) => format!(
+                "{count} info_player_deathmatch for {players} players and bots: Hexen II's \
+                 SelectSpawnPoint takes the next with no player within 64 units, and the last \
+                 one taken when each has one (`if (spot == lastspawn) return lastspawn;`), so \
+                 players share a start and one spawning telefrags whoever stands on it \
+                 (`spawn_tdeath`); add {missing} more"
+            ),
+            (PlayerBox::Quake, 0) => {
+                "no info_player_deathmatch: in deathmatch id1's SelectSpawnPoint finds none \
              (`lastspawn = find(lastspawn, classname, \"info_player_deathmatch\")`) and puts \
              every player at the info_player_start (`spot = find (world, classname, \
              \"info_player_start\")`), so each one spawning telefrags the one there \
              (`spawn_tdeath`)"
-                .to_owned()
-        } else {
-            format!(
-                "{} info_player_deathmatch for {players} players and bots: id1's \
+                    .to_owned()
+            }
+            (PlayerBox::Quake, count) => format!(
+                "{count} info_player_deathmatch for {players} players and bots: id1's \
                  SelectSpawnPoint takes them in turn (`lastspawn = find(lastspawn, classname, \
                  \"info_player_deathmatch\")`), so players share a start and one spawning \
-                 telefrags whoever stands on it (`spawn_tdeath`); add {} more",
-                starts.len(),
-                players.saturating_sub(starts.len())
-            )
+                 telefrags whoever stands on it (`spawn_tdeath`); add {missing} more"
+            ),
         };
         Some(EntityProblem {
             entity: starts.first().map(|start| start.entity),
@@ -458,21 +470,36 @@ impl GameOptions {
                 angle: start.angle,
             })
         });
-        let message = if found.of_class(StartClass::Coop).next().is_none() {
-            "no info_player_coop: in coop id1's SelectSpawnPoint falls back to the \
+        let missing = players.saturating_sub(starts.len());
+        let count = starts.len();
+        let coop_starts = found.of_class(StartClass::Coop).count();
+        let message = match (found.player, coop_starts) {
+            (PlayerBox::Hexen2, 0) => "no info_player_coop: in coop Hexen II's SelectSpawnPoint \
+             resorts to the info_player_start (`lastspawn = find (lastspawn, classname, \
+             \"info_player_start\");`), so every player spawns on it and telefrags the one there \
+             (`spawn_tdeath`)"
+                .to_owned(),
+            (PlayerBox::Hexen2, _) => format!(
+                "{count} coop starts for {players} players and bots: Hexen II's SelectSpawnPoint \
+                 takes the next info_player_coop with no player within 64 units, and resorts to \
+                 the info_player_start when there is none (`lastspawn = find (lastspawn, \
+                 classname, \"info_player_start\");`), so players share it and one spawning \
+                 telefrags whoever stands on it (`spawn_tdeath`); add {missing} more"
+            ),
+            (PlayerBox::Quake, 0) => {
+                "no info_player_coop: in coop id1's SelectSpawnPoint falls back to the \
              info_player_start (`if (lastspawn == world) lastspawn = find (lastspawn, classname, \
              \"info_player_start\");`), so every player spawns on it and telefrags the one there \
              (`spawn_tdeath`)"
-                .to_owned()
-        } else {
-            format!(
-                "{} coop starts for {players} players and bots: id1's SelectSpawnPoint takes the \
+                    .to_owned()
+            }
+            (PlayerBox::Quake, _) => format!(
+                "{count} coop starts for {players} players and bots: id1's SelectSpawnPoint takes the \
                  info_player_coop and the first info_player_start in turn (`lastspawn = \
                  find(lastspawn, classname, \"info_player_coop\");`), so players share a start \
-                 and one spawning telefrags whoever stands on it (`spawn_tdeath`); add {} more",
-                starts.len(),
-                players.saturating_sub(starts.len())
-            )
+                 and one spawning telefrags whoever stands on it (`spawn_tdeath`); add {missing} \
+                 more"
+            ),
         };
         let about = first.or_else(|| starts.first());
         Some(EntityProblem {

@@ -78,8 +78,8 @@ pub struct EntitySchema {
     other_keys: BTreeMap<String, BTreeSet<String>>,
     /// The keys whose value names entities to fire, read from the code (MAP-8.8).
     targeting: BTreeSet<String>,
-    /// The keys the game's engine reads itself, in any case (MAP-8.13).
-    engine_keys: &'static [&'static str],
+    /// The game whose engine plays the map (MAP-8.13, MAP-8.15).
+    game: Game,
 }
 
 /// One problem MAP-8 finds in a map.
@@ -223,11 +223,26 @@ impl EntitySchema {
     /// The schema of a map played by `game`, whose engine reads some keys itself (MAP-8.13).
     #[must_use]
     pub const fn played_by(mut self, game: Game) -> Self {
-        self.engine_keys = match game {
-            Game::Quake | Game::QuakeWorld => &[],
-            Game::Hexen2 => &HEXEN2_ENGINE_KEYS,
-        };
+        self.game = game;
         self
+    }
+
+    /// Whether the game's engine reads `key` itself, though it is no field (MAP-8.13).
+    fn is_engine_key(&self, key: &str) -> bool {
+        match self.game {
+            Game::Quake | Game::QuakeWorld => false,
+            Game::Hexen2 => {
+                (HEXEN2_ENGINE_KEYS.iter()).any(|known| known.eq_ignore_ascii_case(key))
+            }
+        }
+    }
+
+    /// Whether `key` of `entity` is the level's title, which the engine shows the player (MAP-8.15).
+    fn is_title(&self, entity: &Entity, key: &str) -> bool {
+        match self.game {
+            Game::Quake | Game::QuakeWorld => false,
+            Game::Hexen2 => key == "netname" && entity.classname() == Some(b"worldspawn"),
+        }
     }
 
     /// Adds another module's fields, functions and classes, the first module's kept on a clash.
@@ -281,7 +296,7 @@ impl EntitySchema {
                 let value = String::from_utf8_lossy(pair.value()).into_owned();
                 if key == "targetname" {
                     targetnames.push((index, pair.line(), value.clone()));
-                } else if self.targeting.contains(&key) {
+                } else if self.targeting.contains(&key) && !self.is_title(entity, &key) {
                     targeted.insert(value.clone());
                     if !self.reads_otherwise(entity, &key) {
                         targets.push((index, pair.line(), key.clone(), value.clone()));
@@ -365,7 +380,7 @@ impl EntitySchema {
         let looked_up = key.trim_end_matches(' ');
         if looked_up.starts_with('_')
             || COMPILER_KEYS.contains(&looked_up)
-            || (self.engine_keys.iter()).any(|known| known.eq_ignore_ascii_case(key))
+            || self.is_engine_key(key)
         {
             return None;
         }

@@ -453,6 +453,8 @@ and MAP-8.10's empty classname.
 - **MAP-8.14** The flags that an engine tests on every entity are listed after a class's own, for every
   class but `worldspawn`. Quake's are the four of EDICT-8.4. Hexen II's are the ten of H2-13.8: four
   classes, three skills, deathmatch, coop and single player.
+- **MAP-8.15** In a project for Hexen II, the `netname` of `worldspawn` is not a key of MAP-8.8. The
+  engine shows it as the level's name (H2-13.5).
 
 ## MAP-9 Rooms: TrenchBroom's layers and groups
 

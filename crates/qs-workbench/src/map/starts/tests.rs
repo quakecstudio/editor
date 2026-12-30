@@ -125,6 +125,43 @@ fn a_deathmatch_map_needs_four_starts_by_default() {
     );
 }
 
+// spec START-3.7: in Hexen II the issues of too few starts say what Hexen II's code does
+// spec START-1.5: a coop player with no free coop start spawns at the info_player_start
+// spec START-1.6: a deathmatch with no deathmatch start is stopped by the engine
+#[test]
+fn hexen2s_issues_of_too_few_starts_quote_its_code() {
+    let game = |mode| GameOptions {
+        mode,
+        bots: 2,
+        ..GameOptions::default()
+    };
+    let start = ("info_player_start", [0.0, 0.0, 24.0]);
+    let coop = ("info_player_coop", [128.0, 0.0, 24.0]);
+    let deathmatch = ("info_player_deathmatch", [128.0, 0.0, 24.0]);
+    let cases = [
+        (GameMode::Deathmatch, vec![start], "runaway loop error"),
+        (
+            GameMode::Deathmatch,
+            vec![start, deathmatch],
+            "within 64 units",
+        ),
+        (
+            GameMode::Coop,
+            vec![start],
+            "resorts to the info_player_start",
+        ),
+        (GameMode::Coop, vec![start, coop], "within 64 units"),
+    ];
+    for (mode, starts, says) in cases {
+        let problems = game(mode).start_problems(&room(&starts), PlayerBox::Hexen2);
+        let short = found(&problems, "SelectSpawnPoint");
+        assert_eq!(short.len(), 1, "{mode:?} {starts:?}: {problems:?}");
+        let message = &short[0].message;
+        assert!(message.contains(says), "{mode:?} {starts:?}: {message}");
+        assert!(!message.contains("id1"), "{mode:?} {starts:?}: {message}");
+    }
+}
+
 // spec START-3.1: played as deathmatch, a map is checked for a start for each player and bot
 // spec START-1.2: with no deathmatch start every player spawns at the info_player_start
 #[test]

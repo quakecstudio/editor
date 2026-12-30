@@ -118,6 +118,24 @@ fn the_keys_an_engine_reads_itself_are_not_reported() {
     assert_eq!(found(Game::Quake), 2);
 }
 
+// spec MAP-8.15: the world's `netname` is a Hexen II level's title, not the name of an entity to fire,
+// though the code finds entities by the `netname` of others; another entity's still is one
+#[test]
+fn a_hexen2_levels_title_names_no_target() {
+    let missing = |game, map: &str| {
+        let file = MapFile::parse(map.as_bytes()).unwrap();
+        let found = schema().played_by(game).check(&file).into_iter();
+        found
+            .filter(|found| matches!(found.kind, MapDiagnosticKind::NoTarget { .. }))
+            .count()
+    };
+    let world = "{\n\"classname\" \"worldspawn\"\n\"netname\" \"The Crypt\"\n}\n";
+    assert_eq!(missing(Game::Hexen2, world), 0);
+    assert_eq!(missing(Game::Quake, world), 1);
+    let train = "{\n\"classname\" \"func_train\"\n\"netname\" \"stop\"\n}\n";
+    assert_eq!(missing(Game::Hexen2, &[world, train].concat()), 1);
+}
+
 // spec MAP-8.2: a misspelled key is reported with the closest field, one the class reads
 // first; _ keys, wad and mapversion, angle and light (read as angles and light_lev) and
 // vector components are not reported

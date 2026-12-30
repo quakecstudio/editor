@@ -8,12 +8,14 @@
 
 use qs_map::BrushError;
 use qs_map::shapes::CurveSides;
-use qs_units::DVec3;
+use qs_units::{DBounds, DVec3};
 
 use super::round::Round;
 use super::{Built, LESSER_LIGHT, LIGHT_DROP, LIGHT_LIFT, MAIN_LIGHT, Room, TOWER_STAND};
 use crate::RoomShape;
-use crate::layout::{DOOR_OPEN, DOOR_SEGMENTS, Side, Spiral, TOWER_SEGMENTS, TOWER_STEP, Turning};
+use crate::layout::{
+    DOOR_OPEN, DOOR_SEGMENTS, SEGMENT_DEGREES, Side, Spiral, TOWER_SEGMENTS, TOWER_STEP, Turning,
+};
 use crate::mass::{Coat, Mass};
 use crate::theme::Paints;
 
@@ -26,6 +28,13 @@ const TURN_CUT: f64 = 64.0;
 const RING_THICK: f64 = 32.0;
 const PILLAR_RADIUS: f64 = 48.0;
 const ROUND_GRID: f64 = 8.0;
+/// How far round from a doorway's middle the ring's opening ends: [`DOOR_SEGMENTS`] of
+/// [`SEGMENT_DEGREES`].
+const OPENING_DEGREES: f64 = SEGMENT_DEGREES + SEGMENT_DEGREES;
+const _: () = assert!(
+    DOOR_SEGMENTS == 2,
+    "the opening takes two segments each side"
+);
 /// How far out from a stair tower's middle its lights hang, over its stairs.
 const TOWER_LIGHT_OUT: f64 = 104.0;
 /// An arcade's arches: how far apart, how thick, how far the last is from each end, and the
@@ -43,7 +52,13 @@ impl Room<'_> {
     /// The point `along` toward the side the room is turned to and `over` a quarter turn
     /// anticlockwise from that, at height `z`.
     fn turned_point(&self, along: f64, over: f64, z: f64) -> DVec3 {
-        let [fx, fy] = self.plan.turned.facing();
+        self.point_toward(self.plan.turned, along, over, z)
+    }
+
+    /// The point `along` toward `side` and `over` a quarter turn anticlockwise from that, at
+    /// height `z`.
+    fn point_toward(&self, side: Side, along: f64, over: f64, z: f64) -> DVec3 {
+        let [fx, fy] = side.facing();
         self.at([fx * along - fy * over, fy * along + fx * over], z)
     }
 
@@ -112,7 +127,7 @@ impl Room<'_> {
     /// pillar in its middle and stairs round the pillar from its lower doorway, a step to a
     /// segment of the ring, then a landing round to its upper doorway. The ring opens a
     /// doorway's height at each doorway, and below the upper one it is the floor between the
-    /// landing and the doorway.
+    /// landing and the doorway. Jambs close the corners off beside each doorway.
     pub(super) fn tower(&self, mass: &mut Mass, paints: &Paints) -> Result<Built, BrushError> {
         let floor = self.plan.floor;
         let top = floor + self.plan.height;
@@ -161,6 +176,9 @@ impl Room<'_> {
                 }
             }
         }
+        for door in [tower.foot, self.plan.turned] {
+            self.jambs(door, [floor, top], paints, &mut built)?;
+        }
         let pillar = Round {
             middle,
             radius: PILLAR_RADIUS,
@@ -184,6 +202,31 @@ impl Room<'_> {
             .push((at(self.plan.turned, top - LIGHT_DROP), MAIN_LIGHT));
         built.lamps.push(at(self.plan.turned, top));
         Ok(built)
+    }
+
+    /// The solids on both sides of a stair tower's doorway in `side`, between the heights `z`. Each
+    /// fills the space between the box's wall and the end of the ring's opening. Without them a
+    /// player steps round the ring's end into the corner behind it, and falls.
+    fn jambs(
+        &self,
+        side: Side,
+        [low, high]: [f64; 2],
+        paints: &Paints,
+        built: &mut Built,
+    ) -> Result<(), BrushError> {
+        let (half, _) = self.turned();
+        // Where the ring's outer edge ends at its opening, inward to the grid of its corners.
+        let (over, along) = OPENING_DEGREES.to_radians().sin_cos();
+        let end = |part: f64| (half * part / ROUND_GRID).floor() * ROUND_GRID;
+        let (over, along) = (end(over), end(along));
+        for way in [-1.0, 1.0] {
+            let inner = self.point_toward(side, along, way * over, low);
+            let outer = self.point_toward(side, half, way * half, high);
+            if let Some(bounds) = DBounds::around(&[inner, outer]) {
+                built.solids.push(Coat::all(&paints.wall).boxed(bounds)?);
+            }
+        }
+        Ok(())
     }
 
     /// The stairs of `spiral` from the doorway at segment `foot`, from the floor `low` up to
