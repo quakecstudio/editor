@@ -8953,6 +8953,51 @@ groups:
       - FTE's physics is a second implementation. `crates/qs-sim/src/physics.rs` line 211 is `EngineProfile::Fteqw => return self.physics_fteqw(frametime)`. Behind it are `crates/qs-sim/src/fteqw/physics.rs` (1296 lines), `pmove.rs` (1288), `trace.rs` (811) and `world.rs` (799), beside id's `physics.rs` (973) and `pmove.rs` (921). The convention from the FTEQCC port is one implementation with named rules on a profile (ADR-0017).
       - ADR-0033 made `Game` the one list of games, with every branch a `match` that names each game. No decision does the same for the engine.
 
+      **The selection, as it travels today.** Checked on the same branch, each with `git grep` or by reading the file named.
+
+      - A module of a project file has two keys: `game` (`qc_progs::Game`) and `target` (`qc_project::Target`: quake, quakespasm, ironwail, vkquake, rerelease, fte, dp). They are in `crates/qc-project/src/manifest.rs`.
+      - `qc_engines::Engine::of(target, game)` joins them, and loses one. For QuakeWorld and Hexen II it gives `Engine::QuakeWorld` or `Engine::Hexen2` "whatever its target" (ENGT-3.15). So a Hexen II module with `target = "fte"` is checked and played as uHexen2's.
+      - `qs-workbench` hands the preview host two flags of its own making: `--definition` for the game, and `--opcodes` from `Engine::opcodes` (`crates/qs-engine/src/launch.rs`, `crates/qs-workbench/src/build.rs`). The host has `--protocol` and `--look` besides, each with a default of its own.
+      - `qs_sim::LoadOptions` then carries three fields: the game, `profile: EngineProfile` and `opcodes: OpcodeSet` (`crates/qs-sim/src/world/load.rs`).
+      - In the code that plays, a profile is chosen in three places: `crates/qs-game/src/load/server.rs` line 213 (`Id`, always), `crates/qs-sim/examples/sweep.rs` (`Id`) and `crates/qs-sim/src/fteqw/client_program.rs` line 246 (`Fteqw`, for a client's program). Only `qs-differential` sets `VkQuake`. So a project for vkQuake plays with id's limits, and a project for FTEQW plays its server with id's builtins.
+      - `EngineProfile` decides six things, each a method: `builtin_limit`, `runaway`, `angle_bytes`, `coord_bytes`, `message_limit` and `precache_limit`. `Game` has a `runaway` and a `num_builtins` of its own, which the profile's methods overrule for some pairs.
+
+      **Proposed design of the selection.**
+
+      1. One type in `qc-progs` (L0), beside `Game`. Its working name is `Plays`. It holds two private fields: the `Game`, and a new L0 enum of the engines that the preview host can follow, `PlayEngine`:
+
+         | `PlayEngine` | Follows | Proved against |
+         | --- | --- | --- |
+         | `Id` | The game's own engine: WinQuake, QuakeWorld's `qwsv`, or uHexen2 | id's server, `qwsv`, uHexen2's server |
+         | `QuakeSpasm` | QuakeSpasm, and Ironwail where it does the same | id's server, with the stated differences |
+         | `VkQuake` | vkQuake (BUILTIN-18) | the same |
+         | `Fteqw` | FTEQW | FTEQW's virtual machine and server |
+
+      2. `Plays::new(game, engine)` is the only way to make one, and it refuses a pair that no engine plays, with an error that names both. The pairs it takes:
+
+         | Game | Engines |
+         | --- | --- |
+         | Quake | `Id`, `QuakeSpasm`, `VkQuake`, `Fteqw` |
+         | QuakeWorld | `Id`, `Fteqw` |
+         | Hexen II | `Id`, `Fteqw` |
+
+      3. Everything that depends on the pair is a method on `Plays`, each a `match` that names every pair it must tell apart: the opcodes, the builtin table and its length, the runaway count, the bytes of an angle and of a coordinate, the sizes of the messages and the precache lists, the default protocol and the default look. `EngineProfile` and `OpcodeSet` go, and `Game::runaway` and `Game::num_builtins` move onto `Plays`. A crate keeps its own types where CONV-17 asks for one, and makes each `From<Plays>`, as ADR-0033 has them `From<Game>`. `PhysicsRules` below is one of these.
+      4. It travels as one value, in this order:
+         1. The project file keeps `game` and `target`. No project changes.
+         2. `qc_engines::Engine` (L3) keeps its nine engines for checking a program, and gains `plays(self, game) -> Result<Plays, _>`. `Engine::of` stops dropping the target for QuakeWorld and Hexen II, which withdraws ENGT-3.15 for a new statement. DarkPlaces and the rerelease are compile targets only (ENG-8) and play as `Id`, as they do now.
+         3. `played_module` in `qs-workbench` (ADR-0034) gives the `Plays` of the module that Play, `project.test`, `scenario.run`, `vm.run`, a spawn in the map and the export take.
+         4. The host takes it as `--definition <game>` and a new `--engine <name>`. `--opcodes` goes. `--protocol` and `--look` stay as overrides of the defaults that `Plays` gives.
+         5. `LoadOptions` has one field, `plays`, in place of the game, `profile` and `opcodes`.
+         6. `Machine::new`, `qc_edict::Layout`, `EngineState` and `qs-sim`'s `Server` each take the `Plays` and keep it. None of them takes a game, a profile or an opcode set beside it.
+      5. `cargo xtask conventions` treats `PlayEngine` and `Plays` as it treats `Game` (ADR-0033): a comparison, a `matches!`, an `if let` or a `_` arm over one of them fails outside the type's own `impl`.
+      6. The order of work, each step a commit that builds: add `Plays` and the conversions; move the 32 lines that read `OpcodeSet`; move the 136 that read `EngineProfile`; change the host's flags and `LoadOptions`; change `qc-engines`; then the physics below.
+
+      Not decided here, for the ADR:
+
+      - The names `Plays` and `PlayEngine`.
+      - Whether Ironwail is `QuakeSpasm` or an engine of its own. No code tells them apart when playing today.
+      - What proves FTEQW with Hexen II and with QuakeWorld. `cargo xtask oracles fte` was read for Quake's programs alone, and whether it runs the other two games was not checked.
+
       **The physics, compared.** FTE's files at f937b9d88 were compared with id's at bf4ac424c on 2026-12-30. A script cut each file into its functions, paired a function of FTE's with id's of the same name (`WPhys_FlyMove` with `SV_FlyMove`), and counted the tokens that the two bodies share. A score of 1.00 is the same body. The score is a rough measure: it says where to read, not what differs.
 
       | FTE's file | Functions that id also has | Their lines in FTE | Functions only FTE has | Their lines |
@@ -9020,7 +9065,8 @@ groups:
     - L-285
     deliverable:
     - 'docs/adr/: the decision, from `docs/adr/0000-template.md`: one value in L0 that holds the game and the engine as two separate choices, what replaces `EngineProfile` and `OpcodeSet`, and the comparison of FTE''s physics with id''s, function by function, under "Verified premises"'
-    - 'crates/qc-progs/src/: that value, with the engines vanilla, QuakeWorld''s server, the QuakeSpasm family (QuakeSpasm, Ironwail, vkQuake), uHexen2 and FTEQW, and what each decides as methods on it'
+    - 'crates/qc-progs/src/: that value, made from a game and an engine and refusing a pair that no engine plays. It covers id''s engine, QuakeWorld''s server, QuakeSpasm, vkQuake, uHexen2 and FTEQW, and what each pair decides is a method on it'
+    - 'crates/qs-game/src/args.rs and crates/qs-engine/src/launch.rs: `--engine` in place of `--opcodes`, and `LoadOptions` with the one field'
     - 'crates/qc-vm/, crates/qc-edict/, crates/qc-builtins/, crates/qs-sim/, crates/qs-game/, crates/qs-client/ and crates/qs-workbench/: every reader of `EngineProfile` and `OpcodeSet` reads that value, and the two types are gone'
     - 'crates/qc-engines/src/: `Engine` turns into that value, and the game is no longer one of its engines'
     - 'crates/qs-sim/src/: a `PhysicsRules` value made from the selection, and one physics frame, player move and trace for every engine that read it. `physics_quakeworld`, `physics_fteqw` and the `_hexen2` functions are rules of that frame, and what only FTE has (portals, `movechain`, `customphysics`, added brushes) is a module the frame calls'
@@ -9030,6 +9076,8 @@ groups:
     - 'A script lists every line that named `EngineProfile` or `OpcodeSet` before the change, and none is left after it'
     - 'A project whose engine is FTEQW plays with FTE''s opcodes, builtins and physics from the one value, in a test; `load/server.rs` sets no profile of its own'
     - 'A project for FTEQW whose game is Hexen II, and one whose game is QuakeWorld, can be written and loads'
+    - 'A pair that no engine plays, such as QuakeSpasm with Hexen II, is refused with an error that names both, in a test'
+    - 'A project for vkQuake plays with vkQuake''s limits, in a test'
     - '`cargo xtask sim-diff`, for Quake, `--game quakeworld` and `--game hexen2`, and `cargo xtask oracles fte` give the results they gave before the change, recorded in the PR'
     - 'The lines of `crates/qs-sim/src/fteqw/` that repeat id''s are gone: the PR gives the count before and after'
     - 'The virtual machine and `qs-sim`''s `sweep` are as fast on id''s programs as before, measured and recorded in the PR'
