@@ -29,6 +29,7 @@ mod stores;
 mod text;
 mod words;
 
+pub use memory::Span;
 use qc_edict::EdictNumber;
 use qc_edict::system::SysGlobal;
 use qc_progs::Game;

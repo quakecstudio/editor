@@ -359,3 +359,80 @@ A client's program has a world of its own. It has the server's map, and only the
 - **CSM-13.4** A skin goes when it has been released as often as it was made or found by its name. An entity releases the skin that
   `setcustomskin` made for it without a name when the entity goes, or when it gets another. `applycustomskin` only shows a skin, and
   does not keep it from going.
+
+## CSM-14 The sounds of a client's program
+
+**Source:** `client/pr_csqc.c`, `PF_cs_sound`, `PF_cs_pointsound`, `PF_soundupdate`, `PF_getsoundtime`, `PF_getchannellevel`;
+`client/pr_clcmd.c`, `PF_soundlength`, `PF_cl_localsound`, `PF_cl_queueaudio`; `client/snd_dma.c`, `S_UpdateSound`,
+`S_GetSoundTime`, `S_LocalSound2`.
+
+The client plays what its program asks for, in the order of the calls. The server's program and the other clients hear nothing of
+it.
+
+- **CSM-14.1** `sound` plays at the origin of the program's own entity, with the entity's `velocity`. Half of `mins` and half of `maxs`
+  are added to the place when `solid` is 4, a brush model. The channels of the program's entities are not those of the
+  server's.
+- **CSM-14.2** A pitch is in percent, and 0 stands for the sound as it was recorded. `flags` and the seconds at which the sound
+  starts are 0 when the call has none. A sound without a name is not played.
+- **CSM-14.3** `soundupdate` changes the sound that plays on the entity's channel, and gives 1. When none plays, it starts the sound and
+  gives 0. A volume below 0 stops the sound, and an empty name keeps the one that plays. `getsoundtime` and `getchannellevel`
+  give -1 when no sound plays. Our client plays a program's sounds after the call into the program has returned. So a sound that
+  was just started counts as playing, and one that was just stopped does not.
+- **CSM-14.4** `localsound` plays in the player's head. The sound is as loud wherever the player is, has no echo, and also plays while the
+  window is not in front. Its channel is 0 and its volume 1 when the call has none.
+- **CSM-14.5** `queueaudio` plays samples from the program's memory after those that it queued before, and gives 1. The type is 8 for
+  bytes without a sign, -8 for bytes with one and -16 for two bytes. Another type gives -2. The call gives -1 for each of these:
+  - The rate is below 1.
+  - There is neither one channel nor two.
+  - There are no samples.
+  - The samples are not all in the program's memory. FTE does not check this and reads address 0.
+
+## CSM-15 The effects of a client's program
+
+**Source:** `client/pr_csqc.c`, `PF_cs_particleeffectnum`, `PF_cs_particleeffectquery`, `PF_cs_pointparticles`,
+`PF_cs_trailparticles`, `PF_cs_boxparticles`, `PF_cs_particle` to `PF_cs_particle4`, `PF_cl_effect`, `PF_cl_te_gunshot` to
+`PF_cl_te_particlesnow`; `client/cl_tent.c`, `CL_TranslateParticleFromServer`; `client/p_script.c`,
+`PScript_RunParticleCube`, `PScript_RunParticleWeather`.
+
+- **CSM-15.1** The particle effects that the server names have its numbers, up to its first empty name. The program may name 1023 more,
+  which are numbered from -1 down. `particleeffectnum` gives such a number to any name, whether the client has the effect or
+  not, and 0 when the list is full.
+- **CSM-15.2** `particleeffectquery` gives the file and the name of an effect, or its script when the second parameter is not 0. It gives no
+  text for an effect that the client does not have.
+- **CSM-15.3** `pointparticles` shows an effect once, without a direction, when the call has neither a direction nor a count. A number that
+  has no effect shows nothing. In FTE the number 0 shows whichever effect was read first. This port shows nothing.
+- **CSM-15.4** `trailparticles` takes the entity and the effect in either order. The second parameter is the entity when its bits, as a
+  whole number, are from 0 to 4194302. The trail goes on from the entity's last one, except for the world. It takes as long as the
+  frame does.
+- **CSM-15.5** `boxparticles` shows an effect anywhere in a box. Without such an effect it shows the client's own for a box. The flag 128
+  makes it a trail of one second from one corner to the other. Any other flag prints a message for developers, once a second
+  at most.
+- **CSM-15.6** `particle` takes both the colour and the count from its third parameter, because FTE reads `OFS_PARM2` twice. `particle2` to
+  `particle4` show Hexen II's particles: between two velocities, in a box, or around a point. `effect` shows some frames of a
+  model, and prints a message when the game does not have the model.
+- **CSM-15.7** Each effect that starts with `te_` names the particle effects to use, and the client shows the first of them that it has. The
+  effect may also say which of id's particles to show when it has none. A spike is shown by 10 gunshots, and a strong one by 2
+  spikes or 20 gunshots. A beam takes the place of the last one of the same entity.
+- **CSM-15.8** `te_explosion`, `te_explosionquad`, `te_explosionrgb` and `te_explosion2` also have a light and the sound
+  `weapons/r_exp3.wav`. All but the last leave a mark on the walls. The setting `r_explosionlight` is from 0, for no light, to
+  1. `te_tarexplosion` has the same sound without a light. `te_wizspike` and `te_knightspike` both have the sound
+  `hknight/hit.wav`.
+- **CSM-15.9** `te_flamejet` does not look at its parameters. It reads the place, the velocity and a count from the server's message.
+
+## CSM-16 Light styles and light in a client's program
+
+**Source:** `client/pr_csqc.c`, `PF_cs_lightstyle`, `PF_getlightstyle`, `PF_getlightstylergb`, `PF_cl_getlight`;
+`gl/gl_rlight.c`, `R_BumpLightstyles`, `R_UpdateLightStyle`.
+
+- **CSM-16.1** The server and the program set the same styles, and the last to do so counts. A pattern is cut after 63 bytes. A style
+  without a pattern is white, whatever colour the call gives. A number below 0 or above 65535 changes nothing.
+- **CSM-16.2** `getlightstyle` gives the pattern, and the colour in its second parameter. A style that nobody has set has no pattern, and is
+  white when a style above it is set and black otherwise.
+- **CSM-16.3** `getlightstylergb` gives the colour times the brightness of now. The letter `a` is 0, and each letter after it is 22 more, of
+  256. A style without a pattern is as bright as `m`, and one that starts with `=` has its brightness after it. These settings
+  change it:
+  - `r_lightstylespeed`: the letters in a second, 10 by default.
+  - `r_lightstylescale`: what the brightness is multiplied by.
+  - `r_lightstylesmooth`: whether one letter goes over into the next. It does only when the two are no more than
+    `r_lightstylesmooth_limit` apart.
+- **CSM-16.4** `getlight` gives the light of the map at a place: what comes from everywhere, and half of what comes from one side.

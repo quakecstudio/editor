@@ -36,13 +36,13 @@ const BYTE: i32 = 0xff;
 const BYTE_BITS: u32 = 8;
 
 /// `MAX_NET_LIGHTSTYLES`.
-const MOST_STYLES: usize = 0x1_0000;
+pub(super) const MOST_STYLES: usize = 0x1_0000;
 /// The length from which a style's text is longer than a client of id's has room for.
 const LONG_STYLE: usize = 64;
 /// `'m' - 'a'`, how bright a light is that has no style, and what `getlightstylergb` makes of it.
-const NORMAL: i32 = 12 * NORMAL_SCALE;
-const NORMAL_SCALE: i32 = 22;
-const BRIGHTNESS_SCALE: f32 = 256.0;
+pub(super) const NORMAL: i32 = 12 * NORMAL_SCALE;
+pub(super) const NORMAL_SCALE: i32 = 22;
+pub(super) const BRIGHTNESS_SCALE: f32 = 256.0;
 const LETTERS_A_SECOND: f64 = 10.0;
 /// The last letter that `lightstylestatic` sets.
 const LAST_LETTER: i32 = 24;
@@ -152,7 +152,7 @@ impl MapCall<'_, '_, '_> {
 }
 
 /// How bright a letter of a style is: `a` is 0.
-fn brightness(letter: u8) -> i32 {
+pub(super) fn brightness(letter: u8) -> i32 {
     i32::from(letter.cast_signed()).saturating_sub(i32::from(b'a'))
 }
 

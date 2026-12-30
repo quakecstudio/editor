@@ -12,15 +12,19 @@
 //! server's entities but those that the server sends.
 
 mod answers;
+mod devices;
+mod effects;
 mod events;
 mod frame;
 mod incoming;
+mod lights;
 mod models;
 mod moves;
 mod moving;
 mod players;
 mod side;
 mod skins;
+mod sounds;
 
 #[cfg(test)]
 mod tests;
@@ -41,15 +45,22 @@ use qc_vm::{Machine, MachineError, RunError, ServerState};
 use qs_bsp::Bsp;
 use qs_units::Vec3;
 
+pub use devices::{ClientDevices, Devices, EffectText};
+pub use effects::{
+    Beam, BeamKind, Burst, Cube, Effect, Fall, Flash, ModelEffect, PlainParticles, Scatter, Spread,
+    Trail, Weather, WeatherKind,
+};
 pub use events::{Event, Going, Input, Length, Packet, ServerSound, Turn};
 pub use frame::{
     ClientFrame, ClothesColor, Connection, Cover, DEVICES, Device, Footing, Hosting, MAX_SEATS,
     MAX_STATS, Move, MoveRules, Pace, Part, Pause, Player, Screen, Seat, SentMoves, SentShape,
     SentSolid, Stats,
 };
+pub use lights::LightStyle;
 pub(super) use side::ClientSide;
 pub use side::{Access, Asked, Scores};
 pub use skins::{SkinFile, SkinLayer, SkinPart};
+pub use sounds::{ClientSound, QueuedAudio};
 
 use crate::clients::Clients;
 use crate::messages::{ProgsCrc, ServerMessages};
@@ -139,6 +150,9 @@ pub struct ClientStart<'s, 'b> {
     /// The server's lists of its models and sounds, which start with an empty name.
     pub model_names: &'s [String],
     pub sound_names: &'s [String],
+    /// The same of its particle effects.
+    pub effect_names: &'s [String],
+    pub devices: ClientDevices,
     /// Reads the game's models and its other files.
     pub models: ModelFiles,
     pub system: Host,
@@ -225,6 +239,7 @@ impl ClientProgram {
             let host = &server.builtins.engine().fte.host;
             side.palette = host.system().read(b"gfx/palette.lmp").unwrap_or_default();
             side.map_text = start.bsp.entities().to_vec();
+            side.devices = start.devices;
             side.world.name = format!("maps/{}.bsp", start.map);
         }
         for (kind, names) in [
@@ -234,6 +249,9 @@ impl ClientProgram {
             for (number, name) in names.iter().enumerate() {
                 server.learn(kind, number, name, game);
             }
+        }
+        for (number, name) in start.effect_names.iter().enumerate() {
+            server.learn_effect(number, name.as_bytes());
         }
         // The program may change the world until the map is there.
         server.run_state = ServerState::Loading;
@@ -313,6 +331,17 @@ impl ClientProgram {
     pub fn learn(&mut self, kind: Precache, number: usize, name: &str) {
         let game = self.machine.edicts().layout().game();
         self.server.learn(kind, number, name, game);
+    }
+
+    /// The server gives its particle effect of number `number` a name.
+    pub fn learn_effect(&mut self, number: usize, name: &[u8]) {
+        self.server.learn_effect(number, name);
+    }
+
+    /// The server changes a light style. What is given back is the style as it now is, `None` when
+    /// there is no style of the number.
+    pub fn set_light_style(&mut self, style: LightStyle) -> Option<LightStyle> {
+        self.server.fteqw.client.as_mut()?.set_style(style)
     }
 
     /// Tells the program of `event`: whether it has seen to it, so that the client need not.

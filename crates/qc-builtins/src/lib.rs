@@ -59,7 +59,7 @@ mod properties;
 #[cfg(test)]
 mod tests;
 
-pub use dispatch::{BaseBuiltins, INLINE_MODEL_PREFIX, MockBuiltins};
+pub use dispatch::{BaseBuiltins, INLINE_MODEL_PREFIX, MockBuiltins, Span};
 pub use engine_state::{EngineProfile, EngineState, Precache, PrecacheRoom, Unimplemented};
 pub use error::{BuiltinError, FatalError, Puzzle, RuntimeError};
 pub use table::{BUILTIN_MAX_NUMBER, Builtin, BuiltinNumber, Class};

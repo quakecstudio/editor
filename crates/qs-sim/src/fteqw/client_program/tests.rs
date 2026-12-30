@@ -18,13 +18,15 @@ use qs_bsp::Bsp;
 use qs_units::Vec3;
 
 use super::{
-    Access, ClientFrame, ClientProgram, ClientStart, ClothesColor, Connection, Event, Footing,
-    Going, Hosting, HudFunction, Input, Length, Lent, Move, Pace, Packet, Pause, Player,
-    ProgramError, Scores, Screen, Seat, SentMoves, SentShape, SentSolid, ServerSound, Turn,
+    Access, ClientDevices, ClientFrame, ClientProgram, ClientStart, ClothesColor, Connection,
+    Event, Footing, Going, Hosting, HudFunction, Input, Length, Lent, Move, Pace, Packet, Pause,
+    Player, ProgramError, Scores, Screen, Seat, SentMoves, SentShape, SentSolid, ServerSound, Turn,
 };
 use crate::fixtures::{MapSpec, bsp, plane};
 use crate::reading::Reader;
 use crate::world::tests::{bsp_file, compile_texts, ledge, sprite_file};
+
+mod effects;
 
 /// What every program of these tests starts with. A client's program may have its globals and
 /// fields in any order.
@@ -66,6 +68,8 @@ struct Spec<'a> {
     /// The server's models and sounds, when it has more than the map.
     models: &'a [&'a str],
     sounds: &'a [&'a str],
+    effects: &'a [&'a str],
+    devices: ClientDevices,
     files: Vec<(&'static str, Vec<u8>)>,
 }
 
@@ -101,6 +105,8 @@ impl Default for Spec<'_> {
             settings: &[],
             models: &[],
             sounds: &[],
+            effects: &[],
+            devices: ClientDevices::default(),
             files: Vec::new(),
         }
     }
@@ -143,7 +149,9 @@ impl Spec<'_> {
         let files = self.files;
         let mut settings = Cvars::default();
         for (name, value) in self.settings {
-            settings.create(name, value);
+            // One that still has its first value would get FTEQW's own.
+            settings.create(name, "");
+            settings.set(name, value);
         }
         let start = ClientStart {
             map: "test",
@@ -151,6 +159,8 @@ impl Spec<'_> {
             bsp: &bsp,
             model_names: &named(self.models),
             sound_names: &named(self.sounds),
+            effect_names: &named(self.effects),
+            devices: self.devices,
             models: Rc::new(move |name| {
                 let file = files.iter().find(|(known, _)| *known == name);
                 file.map(|(_, bytes)| bytes.clone())

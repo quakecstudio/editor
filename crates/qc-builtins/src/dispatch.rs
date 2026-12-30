@@ -53,6 +53,7 @@ use crate::math;
 
 mod hexen2;
 mod mock;
+pub use fte::Span;
 pub use mock::MockBuiltins;
 
 /// The builtins that need no map, and the engine state they read and write.

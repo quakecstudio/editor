@@ -13,8 +13,11 @@ use qc_edict::EdictNumber;
 use qc_types::Slot;
 use qc_vm::RunError;
 
+use super::devices::ClientDevices;
+use super::effects::Effect;
 use super::frame::{ClientFrame, MAX_SEATS, Pause, Seat};
 use super::incoming::Incoming;
+use super::lights::Style;
 use super::models::World;
 use super::skins::Skins;
 use crate::server::ServerCall;
@@ -127,6 +130,14 @@ pub(in crate::fteqw) struct ClientSide {
     /// `cl.model_csqcname`: the models that only the program has, the first of them number -1.
     pub(super) models: Vec<String>,
     pub(in crate::fteqw) skins: Skins,
+    /// `cl.particle_csname`: the particle effects that only the program has, the first of them
+    /// number -1.
+    pub(super) effects: Vec<Vec<u8>>,
+    /// When the program was last told that `boxparticles` does not know its flags.
+    pub(super) flags_warned: Option<f64>,
+    /// `cl_lightstyle`.
+    pub(super) styles: Vec<Style>,
+    pub(super) devices: ClientDevices,
     /// `csqcent`: the program's entity for each of the server's that it was told of.
     pub(super) entities: BTreeMap<EdictNumber, EdictNumber>,
     /// The keys that are down, each on its device.
@@ -156,6 +167,8 @@ pub struct Asked {
     pub centre: Vec<(usize, Vec<u8>)>,
     /// Sounds to load, before they are played.
     pub sounds: Vec<Vec<u8>>,
+    /// What to show and play, in the order that the program asked for it.
+    pub effects: Vec<Effect>,
     /// The file of another map, which the view is of from now on.
     pub world: Option<String>,
 }
@@ -168,6 +181,7 @@ impl Default for Asked {
             to_server: Vec::new(),
             centre: Vec::new(),
             sounds: Vec::new(),
+            effects: Vec::new(),
             world: None,
         }
     }
