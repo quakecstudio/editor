@@ -1,0 +1,129 @@
+whole [-3]
+zero [0]
+fraction [0.5]
+third [0.33333334]
+large [12345.67773]
+larger [10000000000]
+small [0.00012300001]
+tiny [0.0000000000000000000100000005]
+minus [-1234.5]
+id\'s way [  1.2]
+id\'s whole [2]
+vtos [\'1.000000 -2.500000 0.125000\']
+itos [-7]
+htos [000000ff]
+htos below 0 [ffffffff]
+etos [entity 0]
+stof [-25]
+hexadecimal [31]
+a character [0]
+no number [0]
+empty [0]
+stov [\'1.000000 2.000000 3.000000\']
+no quotes [\'1.000000 2.000000 3.000000\']
+two [\'1.000000 2.000000 0.000000\']
+a word [\'1.000000 0.000000 0.000000\']
+joined [\'1.000000 2.000000 3.000000\']
+tabs [\'1.000000 2.000000 3.000000\']
+a sign [\'0.000000 2.000000 3.000000\']
+stoi [-12]
+stoh [255]
+with 0x [255]
+with a sign [-16]
+no digit [0]
+only 0x [0]
+too many [-1]
+past 32 bits [1]
+itof [-3]
+bits [35]
+all bits [4294967296]
+some below 0 [15]
+utof [7]
+its bits [2]
+ftoi [-2]
+bitshift [48]
+the other way [-4]
+mod [1]
+mod below 0 [-1]
+mod by 0 [1.#NAN]
+min [1]
+min of more [1]
+max [2]
+max of more [5]
+bound [3]
+bound below [1]
+bound inside [2]
+bound backwards [1]
+pow [1414]
+log [2303]
+log of base 2 [3]
+sqrt [1414]
+sin [841]
+cos [540]
+tan [1557]
+asin [524]
+acos [1047]
+atan [464]
+atan2 [2356]
+fabs [2.5]
+rint [-3]
+inside a ball [5]
+anglemod [5.5]
+below 0 [349.75]
+a turn [0]
+no turn [0]
+anglesub [20]
+backwards [-20]
+half [180]
+half below [-180]
+angles 53301 63435 0
+straight up 90000 0 0
+straight down 270000 0 0
+along x 0 180000 0
+with a top 53301 63435 0
+on its side 0 0 270000
+up with a top 90000 270000 0
+down with a top 270000 90000 0
+crossproduct -3000 6000 -3000
+vhlen [5000]
+vlen [3000]
+normalize 333 667 667
+of nothing 0 0 0
+forward 267 535 802
+right 894 -447 0
+up -359 -717 598
+forward 0 0 1000
+right 0 -1000 0
+up -1000 0 0
+forward 0 0 -1000
+right 0 -1000 0
+up 1000 0 0
+forward 0 0 0
+right 0 0 0
+up 0 0 0
+forward 530 392 752
+right 456 616 -643
+up 715 -684 -148
+forward -337 925 -174
+right 843 215 -492
+up 418 312 853
+yaw 0 19995 5000
+pitch 19995 19995 5000
+yaw 19995 0 5000
+pitch 0 0 5000
+yaw 0 350002 5000
+pitch 350002 350002 5000
+yaw 350002 0 5000
+pitch 0 0 5000
+yaw 0 200001 5000
+pitch 200001 200001 5000
+yaw 200001 200001 5000
+pitch 200001 200001 5000
+vectoyaw [45]
+of nothing [0]
+with a plain entity [45]
+around a direction [315]
+another [207]
+around it 69994 270000 90000
+upside down 0 20001 180000
+again 0 0 180000

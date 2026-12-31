@@ -75,7 +75,7 @@ them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex
 - **FTEBI-3.2** Unless the setting `utf8_enable` is on, a character is a byte.
 - **FTEBI-3.3** `strconv` changes letters, then their colour, then the colour of digits and signs, each by its own
   number. `strtolower` and `strtoupper` change the letters a to z, and those of Quake's own character set at 0xe000
-  when the text is Quake's.
+  when the text is Quake's. Their result is cut at 8191 bytes, where FTE writes past the end of its buffer.
 - **FTEBI-3.4** `strlennocol` counts the characters that show, and `strdecolorize` gives them. What marks a colour, a
   link or a style, such as `^1`, `^x123`, `^&12`, `^m` and `^[`, does not show. `^^` shows one `^`. Marks
   that start with `&` count while the setting `ezcompat_markup` is not 0.

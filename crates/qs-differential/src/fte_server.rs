@@ -357,14 +357,72 @@ mod tests {
         );
     }
 
-    #[test]
-    fn our_server_prints_what_ftes_printed() {
+    /// Our server prints what FTE's printed for the program `name`.
+    fn prints_what_ftes_printed(name: &str) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let bsp = map(&root).unwrap();
-        for vector in Vector::all(&root).unwrap() {
-            let recorded = std::fs::read_to_string(vector.recording(&root)).unwrap();
-            let recorded: Vec<&str> = recorded.lines().collect();
-            assert_eq!(ours(&vector, &bsp).unwrap(), recorded, "{}", vector.name);
-        }
+        let mut vectors = Vector::all(&root).unwrap().into_iter();
+        let vector = vectors.find(|vector| vector.name == name).unwrap();
+        let recorded = std::fs::read_to_string(vector.recording(&root)).unwrap();
+        let recorded: Vec<&str> = recorded.lines().collect();
+        assert_eq!(ours(&vector, &bsp).unwrap(), recorded, "{name}");
+    }
+
+    #[test]
+    fn every_program_has_a_test() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let names = Vector::all(&root).unwrap().into_iter().map(|v| v.name);
+        let names: Vec<String> = names.collect();
+        assert_eq!(names, ["numbers", "server", "text", "words"]);
+    }
+
+    #[test]
+    fn ids_builtins_do_what_ftes_do() {
+        prints_what_ftes_printed("server");
+    }
+
+    // spec FTEBI-2.6: a print of more than 4094 bytes loses the rest and its line end
+    // spec FTEBI-3.1: strings are joined to 65543 bytes at most
+    // spec FTEBI-3.2: a character is a byte unless `utf8_enable` is on
+    // spec FTEBI-3.3: `strconv`'s letters and colours, and the case of Quake's own characters
+    // spec FTEBI-3.4: what `strlennocol` and `strdecolorize` leave of colours, links and styles
+    // spec FTEBI-3.5: the offsets of `strncmp` and `strncasecmp`
+    // spec FTEBI-3.6: `strpad` after a text and before it, and a text wider than asked
+    // spec FTEBI-3.7: `chr2str` in each encoding
+    // spec FTEBI-3.8: what `strreplace` and `strireplace` put in, and their longest result
+    // spec FTEBI-3.9: `infoget` and `infoadd`, and what each refuses
+    #[test]
+    fn texts_are_what_ftes_are() {
+        prints_what_ftes_printed("text");
+    }
+
+    // spec FTEBI-4.1: `ftos`'s decimal places, and id's way
+    // spec FTEBI-4.2: `vtos`'s six decimal places
+    // spec FTEBI-4.3: `stof` of a hexadecimal number and of a character
+    // spec FTEBI-4.4: `stov` with and without quotes, and of fewer than three numbers
+    // spec FTEBI-4.5: `stoh` with and without `0x`
+    // spec FTEBI-4.6: some bits of a number by `itof` and `utof`
+    // spec FTEBI-5.1: `anglemod` is not rounded
+    // spec FTEBI-5.2: `anglesub` is from -180 to 180
+    // spec FTEBI-5.3: `vectoangles` is not rounded, and its roll with a second vector
+    // spec FTEBI-5.4: `vectorvectors` of a direction, and of one straight up or down
+    // spec FTEBI-5.5: the system's vectors turned as they are
+    // spec FTEBI-5.6: `changeyaw`, `changepitch` and `vectoyaw`, with and without `gravitydir`
+    #[test]
+    fn numbers_are_what_ftes_are() {
+        prints_what_ftes_printed("numbers");
+    }
+
+    // spec FTEBI-10.1: the words of `tokenize`
+    // spec FTEBI-10.2: the words of `tokenize_console`, and `dpcompat_console`
+    // spec FTEBI-10.3: the words of `tokenizebyseparator`
+    // spec FTEBI-10.4: a word counted from the last, and one that is not there
+    // spec FTEBI-10.5: `argescape` of a text that `tokenize` reads back
+    // spec FTEBI-10.6: a result of `sprintf` is 65535 bytes at most
+    // spec FTEBI-10.7: a wrong directive ends the result and is printed
+    // spec FTEBI-10.8: widths and precisions in characters, and with `#` in bytes
+    #[test]
+    fn words_are_what_ftes_are() {
+        prints_what_ftes_printed("words");
     }
 }

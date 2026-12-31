@@ -60,10 +60,10 @@ void() formatting = {
 	text("a character", sprintf("%c%3c", 65, 66)); text("quoted", sprintf("%S %S", "a b", "a\"b")); text("not given", sprintf("%s %d|", "a"));
 	text("a bad one", sprintf("ab %y cd", 1)); text("an unfinished one", sprintf("ab %"));
 	number("long", strlen(sprintf("%5000s", "a"))); number("longer", strlen(sprintf("%70000s", "a")));
-	cvar_set("utf8_enable", "1");
+	cvar_set("utf8_enable", "1"); cvar_set("com_parseutf8", "1");
 	number("in characters", strlen(sprintf("%4s", chr2str(0xe9, 0x263a)))); number("in bytes", strlen(sprintf("%#4s", chr2str(0xe9, 0x263a))));
 	number("cut in characters", strlen(sprintf("%.1s", chr2str(0xe9, 0x263a)))); number("a wide character", strlen(sprintf("%3c", 0x263a)));
-	text("a cut character", sprintf("%-4s|", chr2str(0xe9))); text("one byte", sprintf("%#c", 65)); text("quoted characters", sprintf("%6S|", chr2str(0xe9)));
+	number("a cut character", strlen(sprintf("%-4s|", chr2str(0xe9)))); text("one byte", sprintf("%#c", 65)); number("quoted characters", strlen(sprintf("%6S|", chr2str(0xe9))));
 	cvar_set("utf8_enable", "0");
 };
 

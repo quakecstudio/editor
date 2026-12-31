@@ -1665,6 +1665,51 @@ mod bodies {
             .clear_edict(EdictNumber::new(number));
     }
 
+    // ----- FTEBI: a program that FTEQW runs -----
+
+    // spec FTEBI-4.7: `random` never gives 0 or 1, and its numbers say from where to where it goes
+    #[test]
+    fn ftes_random_gives_neither_end() {
+        // Enough draws for each of the 32768 numbers of `rand` that the result is made from.
+        const DRAWS: usize = 500_000;
+        let drawn = |numbers: &[f32], draws: usize| {
+            let argc = u16::try_from(numbers.len()).unwrap();
+            let mut f = Fixture::under(super::fteqw(), 7, argc, vec![0], 0);
+            for (n, number) in (0..).zip(numbers) {
+                f.set_parm_f(n, *number);
+            }
+            let mut ends = [f32::INFINITY, f32::NEG_INFINITY];
+            for _ in 0..draws {
+                f.run_ok(ServerState::Active);
+                let value = f.return_f();
+                ends = [ends[0].min(value), ends[1].max(value)];
+            }
+            ends
+        };
+        let [least, most] = drawn(&[], DRAWS);
+        assert!(least > 0.0 && least < 0.0001, "{least}");
+        assert!(most < 1.0 && most > 0.9999, "{most}");
+        let [least, most] = drawn(&[10.0], 1000);
+        assert!(least > 0.0 && least < 1.0 && most > 9.0 && most < 10.0);
+        let [least, most] = drawn(&[10.0, 20.0], 1000);
+        assert!(least > 10.0 && least < 11.0 && most > 19.0 && most < 20.0);
+    }
+
+    // spec FTEBI-4.8: `min` and `max` of one number end the program
+    #[test]
+    fn ftes_min_and_max_take_two_numbers() {
+        for number in [94, 95] {
+            let mut f = Fixture::under(super::fteqw(), number, 1, vec![0], 0);
+            let error = f.run(ServerState::Active).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("PF_min: must supply at least 2 floats"),
+                "{error}"
+            );
+        }
+    }
+
     // ----- BUILTIN-8: entities -----
 
     // spec BUILTIN-8.1: spawn allocates an edict and returns it.

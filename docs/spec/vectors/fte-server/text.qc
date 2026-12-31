@@ -60,12 +60,12 @@ void() basic = {
 };
 
 void() characters = {
-	bytes("chr2str", chr2str(65, 200, 255)); text("past a byte", chr2str(256, 0x263a, 65));
+	bytes("chr2str", chr2str(65, 200, 255)); bytes("past a byte", chr2str(256, 0x263a, 65));
 	bytes("one of Quake's", chr2str(0xe041, 0xe0c1)); bytes("ends at 0", chr2str(65, 0, 66));
 	cvar_set("com_parseutf8", "0");
-	text("Quake's encoding", chr2str(256, 0x263a, 0x1f600)); bytes("Quake's own", chr2str(0xe041, 0xe0c1, 0xe009));
+	bytes("Quake's encoding", chr2str(256, 0x263a, 0x1f600)); bytes("Quake's own", chr2str(0xe041, 0xe0c1, 0xe009));
 	cvar_set("com_parseutf8", "-1");
-	text("Latin", chr2str(256, 0x1f600)); bytes("Latin of Quake's", chr2str(0xe041, 0xe0c1));
+	bytes("Latin", chr2str(256, 0x1f600)); bytes("Latin of Quake's", chr2str(0xe041, 0xe0c1));
 	cvar_set("com_parseutf8", "1"); cvar_set("utf8_enable", "1");
 	bytes("UTF-8", chr2str(0xe9, 0x263a, 0x1f600));
 	number("characters", strlen(chr2str(97, 0xe9, 0x263a, 98))); number("code", str2chr(chr2str(97, 0xe9), 1));
@@ -73,7 +73,7 @@ void() characters = {
 	number("found after", strstrofs(chr2str(98, 0xe9, 98), "b", 1));
 	number("part", str2chr(substring(chr2str(0xe9, 0x263a, 98), 1, 1))); number("part has", strlen(substring(chr2str(0xe9, 0x263a, 98), -2, 9)));
 	number("compared", strncmp(chr2str(0xe9, 97), chr2str(0xe9, 98), 1)); number("differ", strncmp(chr2str(0xe9, 97), chr2str(0xe9, 98), 2));
-	cvar_set("utf8_enable", "0");
+	cvar_set("utf8_enable", "0"); number("bytes", strlen(chr2str(97, 0xe9, 0x263a, 98)));
 };
 
 void() comparing = {
@@ -98,7 +98,8 @@ void() making = {
 	for (i = 0; i < 9; i = i + 1)
 		s = strcat(s, s);
 	number("long", strlen(s)); number("replaced", strlen(strreplace("0", "0", s))); number("replaced by more", strlen(strreplace("0", "0000", s)));
-	number("lower", strlen(strtolower(s)));
+	number("doubled", strlen(strcat(s, s))); number("joined at most", strlen(strcat(strcat(s, s), strcat(s, s), strcat(s, s), strcat(s, s), strcat(s, s))));
+	number("lower", strlen(strtolower(substring(s, 0, 8191))));
 	number("strconv", strlen(strconv(0, 0, 0, s)));
 	cvar_set("dpcompat_strcat_limit", "5"); text("limited", strcat("abc", "def", "g")); cvar_set("dpcompat_strcat_limit", "");
 	text("strtolower", strtolower("aBcXyZ_0")); text("strtoupper", strtoupper("aBcXyZ_0"));
@@ -115,10 +116,10 @@ void() making = {
 
 void() marked = {
 	number("plain", strlennocol("abc")); number("colour", strlennocol("^1a^xf80b^&12c")); text("without", strdecolorize("^1a^xf80b^&12c"));
-	text("styles", strdecolorize("^ba^md^ae^hf^sg^rh^di")); text("a caret", strdecolorize("a^^b")); text("no mark", strdecolorize("a^zb^"));
+	text("styles", strdecolorize("^ba^md^ae^hf^sg^rh^di")); bytes("a caret", strdecolorize("a^^b")); bytes("no mark", strdecolorize("a^zb^"));
 	text("bad terminal", strdecolorize("^&zzb")); text("no terminal colour", strdecolorize("^&--b")); text("bad rich", strdecolorize("^xggga"));
 	text("a link", strdecolorize("a^[text\\key\\value^]b")); text("link with colour", strdecolorize("^[^1te^2xt^]b"));
-	text("no link", strdecolorize("a^]b")); text("open link", strdecolorize("a^[b\\c")); text("two links", strdecolorize("^[a^[b\\c^]d"));
+	text("no link", strdecolorize("a^]b")); text("open link", strdecolorize("a^[b\\c")); bytes("two links", strdecolorize("^[a^[b\\c^]d"));
 	text("by number", strdecolorize("^U0041^{42}^{43 ")); text("ampersands", strdecolorize("&cf80a&rb&cgggc&d"));
 	bytes("past 16 bits", strdecolorize("^{1f600}"));
 	bytes("not a character", strdecolorize("^{110000}")); bytes("UTF-8", strdecolorize(chr2str(0xc3, 0xa9))); bytes("no UTF-8", strdecolorize(chr2str(97, 0xe9, 98, 0xc3, 0xa9)));
@@ -143,11 +144,11 @@ void() information = {
 void() printing = {
 	local string s;
 	local float i;
-	s = "0123456789abcde\n";
+	s = "0123456789abcdef";
 	for (i = 0; i < 8; i = i + 1)
 		s = strcat(s, s);
 	dprint(strcat(substring(s, 0, 4080), "0123456789abcdefgh\n")); dprint("\n"); print("print", "ed\n");
 	number("joined", strlen(strpad(1, s, s)));
 };
 
-void() test = { basic(); characters(); comparing(); making(); marked(); information(); printing(); };
+void() test = { cvar_set("com_parseutf8", "1"); basic(); characters(); comparing(); making(); marked(); information(); printing(); };

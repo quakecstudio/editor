@@ -1,0 +1,70 @@
+3 [one] 0-3 [two] 5-8 [three] 9-14
+16 [a] 0-1 [{] 1-2 [b] 2-3 [}] 3-4 [(] 4-5 [c] 5-6 [)] 6-7 [[] 7-8 [d] 8-9 []] 9-10 [:] 10-11 [e] 11-12 [,] 12-13 [f] 13-14 [;] 14-15 [g] 15-16
+3 [two words] 0-11 [and these] 12-23 [x] 23-24
+2 [a\"b] 0-6 [open] 7-12
+3 [a] 0-1 [
+] 2-15 [b] 15-16
+6 [a] 0-1 [/*] 2-4 [no] 5-7 [comment] 8-15 [*/] 16-18 [b] 19-20
+0
+0
+2 [a
+b\"c] 0-10 [d] 11-12
+2 [a\\b] 0-3 [c\\d] 4-9
+2 [a\"b] 0-3 [c\"d] 4-7
+2 [] 0-2 [] 3-5
+4 [a{b}(c)] 0-7 [\'d] 8-10 [e\'] 11-13 [f,g] 14-17
+2 [a] 0-1 [b] 2-19
+1 [a] 0-1
+2 [\tA?$] 0-13 [b] 14-15
+2 [a\"b\\c\\d] 0-11 [e] 12-13
+2 [a] 0-3 [b] 3-6
+2 [a\"b] 0-6 [c] 7-8
+4 [a] 0-1 [b] 2-3 [] 4-4 [c] 5-6
+4 [a] 0-1 [] 2-2 [b] 3-4 [c] 5-6
+3 [a] 0-1 [b] 3-4 [c] 5-6
+0
+2 [] 0-0 [] 1-1
+1 [abc] 0-3
+8 [a] 0-1 [b] 2-3 [c] 4-5 [d] 6-7 [e] 8-9 [f] 10-11 [g] 12-13 [h] 14-15
+last [c]
+first from the end [a]
+too far back [1]
+outside [1]
+start [4]
+end [5]
+no start [-1]
+no end [-1]
+many words [256]
+the last [a]
+argescape [\"a b\"]
+nothing [\"\"]
+a quote [\\\"a\\\"b\"]
+a line [\\\"a\\nb\\\\c\\\'d\\$e\\tf\"]
+a backslash [\"a\\b\"]
+read back [a \"b\"
+c]
+DarkPlaces\' way [\"a\\\"b\\\\c\"]
+the longest [8191]
+sprintf [3  1.50 abc %]
+wide [   abc|abc   |ab|000042|+42]
+integers [7 0 0 0 0]
+floats [0.0001 1.234568e+04 1E+10]
+vector [1 2 3 1 2 3]
+by place [b a]
+star [   42|42   ]
+a character [A  B]
+quoted [\"a b\" \\\"a\\\"b\"]
+not given [a 0|]
+PF_sprintf: invalid format string: %y cd
+a bad one [ab ]
+PF_sprintf: invalid format string: %
+an unfinished one [ab ]
+long [5000]
+longer [65535]
+in characters [4]
+in bytes [2]
+cut in characters [1]
+a wide character [3]
+a cut character [5]
+one byte [A]
+quoted characters [7]

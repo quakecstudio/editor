@@ -109,6 +109,7 @@ NOT_GAME_TYPES = {
     ("qc-vm", "Instruction"): "an opcode the program holds; Hexen II's are only in its programs",
     ("qs-map-bsp", "Rotation"): "how a map's brushes turn; Hipnotic's entities' way is one",
     ("qs-map-bsp", "Game"): "ericw-tools' `gamedef_t`, Quake its only variant",
+    ("qs-bytes", "Encoding"): "what a text's bytes are, `Quake` its own characters",
     ("qs-vfs", "VfsError"): "an error that names a missing Hexen II file",
     ("qc-project", "Target"): "the engine a module is compiled for, not the game",
     ("qc-engines", "Layer"): "a part of an engine's builtin table, one game's engine among them",
