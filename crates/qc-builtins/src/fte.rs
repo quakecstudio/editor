@@ -24,6 +24,8 @@ pub use extensions::{Logic, Mvdsv, Offered, Rules, Taken};
 use extensions::{MVDSV, RERELEASE};
 pub use table::Function;
 
+use crate::table as builtin;
+
 /// QuakeWorld's builtin that takes a number that two builtins ask for (FTEBI-1.2).
 const VWEP_MODEL: (&str, usize) = ("precache_vwep_model", 532);
 
@@ -120,13 +122,13 @@ impl Function {
     /// QuakeSpasm (RRE-4.1, RRE-4.2).
     const fn rerelease_number(self) -> Option<u32> {
         match self {
-            Self::BprintQex => Some(23),
-            Self::SprintQex => Some(24),
-            Self::CenterprintQex => Some(73),
-            Self::FinaleFinishedQex => Some(79),
-            Self::LocalsoundQex => Some(80),
-            Self::CheckPlayerEXFlagsQex => Some(90),
-            Self::WalkpathtogoalQex => Some(91),
+            Self::BprintQex => Some(builtin::BPRINT),
+            Self::SprintQex => Some(builtin::SPRINT),
+            Self::CenterprintQex => Some(builtin::CENTERPRINT),
+            Self::FinaleFinishedQex => Some(builtin::FINALE_FINISHED),
+            Self::LocalsoundQex => Some(builtin::LOCALSOUND),
+            Self::CheckPlayerEXFlagsQex => Some(builtin::CHECK_PLAYER_EX_FLAGS),
+            Self::WalkpathtogoalQex => Some(builtin::WALK_PATH_TO_GOAL),
             _ => None,
         }
     }
@@ -146,10 +148,9 @@ pub enum Answer {
 impl Answer {
     /// What answers a call of `function` as builtin `number` in a program of `game`.
     fn of(function: Function, number: usize, game: Game) -> Self {
-        match function {
-            // id's table has nothing at the number that FTE's has for it.
-            Function::Ignore => return Self::Fte(function),
-            _ => {}
+        // id's table has nothing at the number that FTE's has for it.
+        if function == Function::Ignore {
+            return Self::Fte(function);
         }
         let rerelease = match game {
             Game::Quake => function.rerelease_number(),
