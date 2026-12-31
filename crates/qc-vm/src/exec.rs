@@ -32,6 +32,27 @@ use crate::hexen2::{Instruction, Switch};
 use crate::machine::Machine;
 use crate::ops::{self, Control};
 
+/// The games whose opcodes a statement loop runs. The loop is compiled once for each, so that
+/// id's keeps nothing of Hexen II's in registers.
+trait LoopGame {
+    /// The game that decodes the opcodes (VM-3.4, H2-3.1).
+    const GAME: Game;
+}
+
+/// Quake and QuakeWorld, which have id's opcodes alone.
+struct IdOpcodes;
+
+impl LoopGame for IdOpcodes {
+    const GAME: Game = Game::Quake;
+}
+
+/// Hexen II, which has opcodes past id's.
+struct Hexen2Opcodes;
+
+impl LoopGame for Hexen2Opcodes {
+    const GAME: Game = Game::Hexen2;
+}
+
 impl Machine {
     /// Runs QuakeC function `function`, id's `PR_ExecuteProgram` (VM-2 to VM-19).
     ///
@@ -106,14 +127,39 @@ impl Machine {
         }
         observer.run(self, function);
 
-        // VM-2.3: the run's exit depth is the depth before entering, its own runaway counter and
-        // its own cleared trace flag.
+        // VM-2.3: the run's exit depth is the depth before entering, and it clears the trace flag.
         let exit_depth = self.stack.len();
+        self.start_run(progs, function)?;
+        match self.edicts.layout().game() {
+            Game::Quake | Game::QuakeWorld => {
+                self.run_statements::<IdOpcodes>(progs, server, builtins, observer, exit_depth)
+            }
+            Game::Hexen2 => {
+                self.run_statements::<Hexen2Opcodes>(progs, server, builtins, observer, exit_depth)
+            }
+        }
+    }
+
+    /// The statement loop (VM-3): runs statements until a return brings the call depth back to
+    /// `exit_depth` (VM-16.4).
+    ///
+    /// The operations it is made of are marked `#[inline(always)]`. Left to the compiler, code
+    /// added anywhere in this crate changed which of them it inlined, and id's programs ran up to
+    /// 24% slower.
+    #[inline(never)]
+    fn run_statements<G: LoopGame>(
+        &mut self,
+        progs: &Progs<'_>,
+        server: ServerState,
+        builtins: &mut dyn Builtins,
+        observer: &mut dyn Observer,
+        exit_depth: usize,
+    ) -> Result<(), RunError> {
+        let statements = progs.statements();
+        // VM-2.3: the run's own runaway counter.
         let mut runaway = self.runaway;
-        let game = self.edicts.layout().game();
         // H2-3.10: the run's switch starts unset, its own and not a nested run's.
         let mut switch = Switch::Unset;
-        self.start_run(progs, function)?;
 
         loop {
             // VM-3.1: move to the next statement, count against runaway; the statement that
@@ -125,7 +171,6 @@ impl Machine {
             }
 
             // VM-3.3: a statement index outside 0..numstatements fails before it executes.
-            let statements = progs.statements();
             let Some(statement) = statement_at(&statements, self.xstatement) else {
                 return Err(self.divergence(
                     progs,
@@ -146,12 +191,12 @@ impl Machine {
             // Decoded here and not in a function of its own: returning the instruction with the
             // statement or an error made every program 11 to 34% slower.
             // VM-3.4: an opcode above 65 fails with Bad opcode; above 104 in Hexen II's VM (H2-3.1).
-            let Some(instruction) = Instruction::decode(statement.op, game) else {
+            let Some(instruction) = Instruction::decode(statement.op, G::GAME) else {
                 let opcode = statement.op;
                 return Err(self.run_error(progs, ErrorKind::BadOpcode { opcode }));
             };
             // H2-3.11: Hexen II's VM widens a version 6 program's operands.
-            let statement = match game {
+            let statement = match G::GAME {
                 Game::Hexen2 if !progs.format().has_fte_header() => {
                     instruction.hexen2_v6_operands(statement)
                 }

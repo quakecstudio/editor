@@ -15,6 +15,7 @@ pub(crate) const ONE: Slot = Slot::from_bits(0x3F80_0000);
 pub(super) const ZERO: Slot = Slot::ZERO;
 
 /// Reads the slot that `operand` names, bounds-checked (VM-1.3, VM-1.4).
+#[inline(always)]
 pub(crate) fn read_slot(
     machine: &Machine,
     progs: &Progs<'_>,
@@ -26,6 +27,7 @@ pub(crate) fn read_slot(
 }
 
 /// Reads the float that `operand` names, bounds-checked (VM-1.3, VM-1.4).
+#[inline(always)]
 pub(super) fn read_float(
     machine: &Machine,
     progs: &Progs<'_>,
@@ -35,6 +37,7 @@ pub(super) fn read_float(
 }
 
 /// Reads the three floats of a vector that `operand` names, in its slot and the two after it.
+#[inline(always)]
 pub(super) fn read_vec(
     machine: &Machine,
     progs: &Progs<'_>,
@@ -47,6 +50,7 @@ pub(super) fn read_vec(
 }
 
 /// Writes `value` to the slot that `operand` names, bounds-checked (VM-1.4).
+#[inline(always)]
 pub(crate) fn write_slot(
     machine: &mut Machine,
     progs: &Progs<'_>,
@@ -59,6 +63,7 @@ pub(crate) fn write_slot(
 }
 
 /// Writes a float result to the slot that `operand` names.
+#[inline(always)]
 pub(super) fn write_float(
     machine: &mut Machine,
     progs: &Progs<'_>,

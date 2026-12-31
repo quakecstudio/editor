@@ -28,6 +28,7 @@ pub(super) enum Cmp {
 
 /// `EQ_F`, `NE_F`, `LE`, `GE`, `LT`, `GT`: write `1.0` or `0.0` by the float comparison
 /// (VM-6.1, VM-6.2). All inputs read before `c` is written (VM-6.4).
+#[inline(always)]
 pub(super) fn float_cmp(
     machine: &mut Machine,
     progs: &Progs<'_>,

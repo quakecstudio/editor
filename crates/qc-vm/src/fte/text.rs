@@ -131,9 +131,9 @@ impl FteRun<'_, '_> {
         self.strcmp(a, b)
     }
 
-    /// `strcmp` of the texts of the strings `a` and `b`.
+    /// `strcmp` of the texts of the strings `a` and `b`, b's read first (FTEVM-5.4).
     pub(super) fn strcmp(&mut self, a: i32, b: i32) -> i32 {
-        let a = self.text(a);
-        strcmp(&a, &self.text(b))
+        let b = self.text(b);
+        strcmp(&self.text(a), &b)
     }
 }

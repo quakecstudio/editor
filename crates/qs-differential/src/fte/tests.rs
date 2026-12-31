@@ -192,6 +192,38 @@ fn the_call_stack_has_an_end() {
     assert_eq!(lines.last().unwrap(), "error 1 \"Stack Overflow in f1\"");
 }
 
+// spec FTEVM-5.4: of two strings that are none, a comparison warns of b
+// spec FTEVM-14.5: and a case of the switch's value
+#[test]
+fn a_statement_warns_of_the_string_it_reads_first() {
+    let globals = "globals: 100=0x80000005 101=0xc0000006\n";
+    for (code, warning) in [
+        ("  EQ_S 100 101 110\n", "invalid static string c0000006"),
+        ("  NE_S 100 101 110\n", "invalid static string c0000006"),
+        (
+            "  SWITCH_S 100 1\n  CASE 101 1\n",
+            "invalid temp string 80000005",
+        ),
+    ] {
+        let lines = lines(&format!("{globals}code:\n{code}  DONE\n"));
+        assert_eq!(
+            lines.last().unwrap(),
+            &format!("warning \"{warning}\""),
+            "{code}"
+        );
+    }
+}
+
+// spec FTEVM-18.8: a load of a slot reads zeros after the text of a new temporary string
+#[test]
+fn a_temporary_string_ends_in_zeros() {
+    let lines = lines(
+        "strings: \"E\"\nglobals: 100=i2 101=i22 110=5\nfunctions:\n  1: first=1\n  \
+         2: builtin=3\ncode:\n  STORE_S 101 4\n  CALL1 100\n  LOADP_I 1 0 110\n  DONE\n",
+    );
+    assert_eq!(lines[3], "3 LOADP_I 110=i69");
+}
+
 // spec FTEVM-18.1: the allocator's bytes before an entity's fields read as 0 and keep nothing
 #[test]
 fn the_allocator_s_bytes_are_not_there() {

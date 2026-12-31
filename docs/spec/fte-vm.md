@@ -135,6 +135,11 @@ FTE changes the statements once, when it loads the program.
 - **FTEVM-5.3** A string that the engine makes of a map key's text is a temporary string, so a pointer
   reads and writes its characters (FTEVM-11.3, FTEVM-12.4). A string made of a value set in the
   editor or carried over by a reload (WORLD-10.4) is one too.
+- **FTEVM-5.4** `OP_EQ_S` and `OP_NE_S` read the text of b before the text of a, so when neither names a
+  string the warning is of b. The C is
+  `strcmp(PR_StringToNative(&progfuncs->funcs, OPA->string),PR_StringToNative(&progfuncs->funcs, OPB->string))`
+  in `execloop.h`. C leaves the order of the two calls to the compiler, and gcc for x86-64 makes the
+  second one first.
 
 ## FTEVM-6 Arithmetic
 
@@ -333,6 +338,8 @@ FTE changes the statements once, when it loads the program.
   compare whole numbers. Each case reads the noted global again. A call or a return forgets the
   switch, and the cases then compare global 0 as a float.
 - **FTEVM-14.5** `OP_CASE` jumps by b when the noted global equals a. Strings are equal when their texts are.
+  The text of the noted global is read first, so when neither names a string the warning of FTEVM-5.2 is of
+  the noted global.
 - **FTEVM-14.6** `OP_CASERANGE` jumps by c when the noted global is from a to b, both included. A vector is when
   each of its components is.
 - **FTEVM-14.7** `OP_CASERANGE` on strings stops the program with `OP_CASERANGE type not supported`.
@@ -420,6 +427,9 @@ In these cases the C reads or writes memory that is not the program's, or stops 
   check, `fnum > pr_progs->numfunctions`, lets it through.
 - **FTEVM-18.7** Only the line of a warning is printed (FTEVM-17.2). FTE's `PR_ExecRunWarning` prints the call
   stack after it, with `PR_StackTrace`, and may then stop the program in FTE's own debugger.
+- **FTEVM-18.8** The bytes after the text of a new temporary string, up to the multiple of 4 that is its size,
+  are 0. `PR_AllocTempStringLen` in `initlib.c` does not set them. The server gives it `BZ_Malloc`
+  (`engine/common/zone.c`), which does not clear the memory, so in FTE they are what was there before.
 
 ## FTEVM-19 Number types
 

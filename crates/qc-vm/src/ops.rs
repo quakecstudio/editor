@@ -54,6 +54,7 @@ pub(crate) enum Control {
 pub(crate) const NEXT: Control = Control::Next { builtin: None };
 
 /// Executes one statement, id's `PR_ExecuteProgram` switch (VM-4 to VM-17).
+#[inline(always)]
 pub(crate) fn execute_statement(
     machine: &mut Machine,
     progs: &Progs<'_>,

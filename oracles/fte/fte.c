@@ -223,6 +223,12 @@ static void ASMCALL builtin(pubprogfuncs_t *inst, struct globalvars_s *gvars) {
 
 static builtin_t builtins[QS_NUM_BUILTINS];
 
+// FTEVM-18.8: FTE's server gives BZ_Malloc, which leaves in new memory what was there before, so the
+// bytes after a temporary string's text would differ from one run to the next.
+static void *VARGS zeroed_memory(int size) {
+    return calloc(1, (size_t)size);
+}
+
 // --- Files ---
 
 static void *PDECL read_file(const char *name, unsigned char *(PDECL *get)(void *, size_t),
@@ -373,6 +379,8 @@ int main(int argc, char **argv) {
     ext.edicts = &world_edicts;
     ext.num_edicts = &num_edicts;
     ext.edictsize = sizeof(edictrun_t);
+    ext.memalloc = zeroed_memory;
+    ext.memfree = free;
 
     vm = (progfuncs_t *)InitProgs(&ext);
     // Profiling is what keeps pr_exec.c in the loops that call the hook.

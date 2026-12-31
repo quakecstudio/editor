@@ -18,6 +18,7 @@ use crate::machine::Machine;
 
 /// `STORE_F`, `STORE_S`, `STORE_ENT`, `STORE_FLD`, `STORE_FNC` (VM-10.1, VM-10.4): copy the
 /// 32-bit pattern of `a` to `b`; `c` is unused. The type in the name is not checked.
+#[inline(always)]
 pub(super) fn store_scalar(
     machine: &mut Machine,
     progs: &Progs<'_>,
@@ -51,6 +52,7 @@ pub(super) fn store_vector(
 
 /// Resolves the entity value in `a` and the field index in `b` to an edict number and a field
 /// slot, failing with VM-11.4 when either is out of range.
+#[inline(always)]
 fn load_target(
     machine: &Machine,
     progs: &Progs<'_>,
@@ -72,6 +74,7 @@ fn load_target(
 }
 
 /// `LOAD_F`, `LOAD_S`, `LOAD_ENT`, `LOAD_FLD`, `LOAD_FNC` (VM-11.1): copy one field slot to c.
+#[inline(always)]
 pub(super) fn load_scalar(
     machine: &mut Machine,
     progs: &Progs<'_>,
@@ -116,6 +119,7 @@ pub(super) fn load_vector(
 }
 
 /// `ADDRESS` (VM-12.1, VM-12.2, VM-12.3): write a pointer to field slot b of entity a.
+#[inline(always)]
 pub(super) fn address(
     machine: &mut Machine,
     progs: &Progs<'_>,
@@ -162,6 +166,7 @@ fn pointer_target(machine: &Machine, pointer: PointerRef) -> Option<(EdictNumber
 
 /// `STOREP_F`, `STOREP_S`, `STOREP_ENT`, `STOREP_FLD`, `STOREP_FNC` (VM-12.4): copy a to the
 /// field slot the pointer in b names.
+#[inline(always)]
 pub(super) fn storep_scalar(
     machine: &mut Machine,
     progs: &Progs<'_>,

@@ -31,6 +31,8 @@ impl Machine {
 }
 
 /// Turns a [`GlobalAccessError`](crate::GlobalAccessError) into a VM-1.4 runtime error.
+#[cold]
+#[inline(never)]
 pub(crate) fn global_error(
     machine: &Machine,
     progs: &Progs<'_>,

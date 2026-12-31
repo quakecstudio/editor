@@ -290,6 +290,7 @@ impl EdictLayout {
     /// address of the field (FTEVM-2.4). Returns `None` when the slot is not below
     /// [`entityfields`](Self::entityfields) or the arithmetic overflows an `i32`.
     #[must_use]
+    #[inline(always)]
     pub fn pointer_value(&self, number: EdictNumber, field: usize) -> Option<PointerRef> {
         if field >= self.entityfields {
             return None;

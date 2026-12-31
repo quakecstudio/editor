@@ -48,7 +48,8 @@ impl FteRun<'_, '_> {
             Comparison::Vector => self.read_vector(slot)? == self.read_vector(st.a)?,
             Comparison::String => {
                 let (value, case) = (self.read(slot)?, self.read(st.a)?);
-                self.strcmp(value, case) == 0
+                // casecmp_s reads the value's text before the case's.
+                self.strcmp(case, value) == 0
             }
         })
     }
