@@ -30,8 +30,8 @@ use crate::engine_state::{EngineState, Unimplemented};
 use crate::error::{BuiltinError, RuntimeError};
 use crate::fte::{Answer, FteError, Function, Numbers};
 
-/// The most text that `PF_VarString` joins, `VARSTRINGLEN` without its ending 0.
-const LONGEST_JOINED: usize = 65536 + 8 - 1;
+/// `VARSTRINGLEN`: the text that `PF_VarString` joins, with its ending 0.
+const JOINED_SIZE: usize = 65536 + 8;
 
 /// What a builtin leaves behind: its result is in `OFS_RETURN`.
 type Outcome = Result<(), BuiltinError>;
@@ -212,8 +212,14 @@ impl Call<'_, '_, '_> {
         let mut text = Vec::new();
         for n in first..argc {
             text.extend(self.string(n)?);
+            if text.len() >= JOINED_SIZE.saturating_sub(1) {
+                self.engine.print_for_developer(format!(
+                    "VarString (builtin call ending with strings) exceeded maximum string length \
+                     of {JOINED_SIZE} chars"
+                ));
+            }
+            text.truncate(JOINED_SIZE.saturating_sub(1));
         }
-        text.truncate(LONGEST_JOINED);
         Ok(text)
     }
 

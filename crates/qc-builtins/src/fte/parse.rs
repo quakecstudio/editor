@@ -197,7 +197,6 @@ pub(super) fn c_string(text: &mut Cursor<'_>, size: usize) -> Vec<u8> {
     let mut word = Vec::new();
     while word.len() < size.saturating_sub(2) {
         let byte = match text.peek(0) {
-            0 => break,
             b'\\' => {
                 text.skip(1);
                 match text.take() {
@@ -265,8 +264,8 @@ pub(crate) fn quoted(text: &[u8], size: usize, escapes: Escapes) -> Vec<u8> {
             break;
         }
         let escape = match byte {
-            b'\n' if is_escaped => Some(b'n'),
-            b'\r' if is_escaped => Some(b'r'),
+            b'\n' => Some(b'n'),
+            b'\r' => Some(b'r'),
             b'\t' if is_escaped => Some(b't'),
             b'\'' | b'"' | b'\\' | b'$' if is_escaped => Some(*byte),
             b'"' | b'\\' if escapes == Escapes::DarkPlaces => Some(*byte),
@@ -357,6 +356,25 @@ mod tests {
                 (Some(most), count)
             );
         }
+    }
+
+    // spec FTEBI-10.1: a word that no quote ends goes to the text's end
+    // spec FTEBI-10.2: and so with DarkPlaces' escapes, where a word ends at the buffer's end too
+    #[test]
+    fn an_open_quote_ends_with_the_text() {
+        for escapes in [Escapes::None, Escapes::DarkPlaces] {
+            let read = |text: &[u8]| Words::Program.next(text, 0, escapes);
+            assert_eq!(read(b"\"open"), Some((b"open".to_vec(), 5)));
+            let long = [b"\"".to_vec(), vec![b'a'; LONGEST_WORD]].concat();
+            let (word, next) = read(&long).unwrap_or_default();
+            assert_eq!((word.len(), next), (LONGEST_WORD - 1, LONGEST_WORD));
+        }
+        // C's escapes leave room for one byte more.
+        let long = [b"\\\"".to_vec(), vec![b'a'; LONGEST_WORD]].concat();
+        let (word, _) = Words::Program
+            .next(&long, 0, Escapes::None)
+            .unwrap_or_default();
+        assert_eq!(word.len(), LONGEST_WORD - 2);
     }
 
     // spec FTEBI-10.5: what does not fit is cut, and the closing quote stays

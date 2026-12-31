@@ -150,7 +150,7 @@ impl Call<'_, '_, '_> {
             let start = unit.byte(text, start);
             text.drain(..start);
         }
-        if let (Unit::Characters(_), true) = (unit, self.argc() > 2) {
+        if let Unit::Characters(_) = unit {
             let longest = unit.byte(&a, length).max(unit.byte(&b, length));
             length = i32::try_from(longest).unwrap_or(i32::MAX);
         }

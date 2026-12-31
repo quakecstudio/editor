@@ -308,6 +308,8 @@ mod tests {
         let long: &'static str = Box::leak(long.into_boxed_str());
         assert_eq!(print("%s", &[S(long)]).len(), 1023);
         assert_eq!(print("%2000d", &[F(1.0)]).len(), 1023);
+        // A directive that has no room left is not looked at.
+        assert_eq!(print("%2000d%s", &[F(1.0), Arg::Bad]).len(), 1023);
     }
 
     // spec BUILTIN-18.8: the reader's corners: a `0` width is no width, so the flags still

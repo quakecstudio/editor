@@ -3,7 +3,7 @@
 void(string s, ...) dprint = #25;
 string(float f) ftos = #26;
 void(string name, string value) cvar_set = #72;
-float(string s) strlen = #114;
+float(string s) call_strlen = #114;
 string(string s, ...) strcat = #115;
 string(string s, float start, float length) substring = #116;
 string(string s, ...) strzone = #118;
@@ -35,7 +35,7 @@ void(string name, string s) text = { dprint(name, " [", s, "]\n"); };
 void(string name, string s) bytes = {
 	local float i, n;
 	dprint(name);
-	n = strlen(s);
+	n = call_strlen(s);
 	for (i = 0; i < n; i = i + 1)
 		dprint(" ", ftos(str2chr(s, i)));
 	dprint("\n");
@@ -43,7 +43,7 @@ void(string name, string s) bytes = {
 
 void() basic = {
 	local string s;
-	number("strlen", strlen("abc")); number("strlen of none", strlen(""));
+	number("strlen", call_strlen("abc")); number("strlen of none", call_strlen(""));
 	text("strcat", strcat("a", "", "b", "c")); text("strzone", strzone("a", "b"));
 	s = strzone("kept"); strunzone(s); text("unzoned", s);
 	text("substring", substring("abcdef", 1, 3)); text("from the end", substring("abcdef", -3, 2));
@@ -68,12 +68,12 @@ void() characters = {
 	bytes("Latin", chr2str(256, 0x1f600)); bytes("Latin of Quake's", chr2str(0xe041, 0xe0c1));
 	cvar_set("com_parseutf8", "1"); cvar_set("utf8_enable", "1");
 	bytes("UTF-8", chr2str(0xe9, 0x263a, 0x1f600));
-	number("characters", strlen(chr2str(97, 0xe9, 0x263a, 98))); number("code", str2chr(chr2str(97, 0xe9), 1));
+	number("characters", call_strlen(chr2str(97, 0xe9, 0x263a, 98))); number("code", str2chr(chr2str(97, 0xe9), 1));
 	number("last code", str2chr(chr2str(97, 0xe9, 0x263a), -1)); number("found at", strstrofs(chr2str(0xe9, 0x263a, 98), "b"));
 	number("found after", strstrofs(chr2str(98, 0xe9, 98), "b", 1));
-	number("part", str2chr(substring(chr2str(0xe9, 0x263a, 98), 1, 1))); number("part has", strlen(substring(chr2str(0xe9, 0x263a, 98), -2, 9)));
+	number("part", str2chr(substring(chr2str(0xe9, 0x263a, 98), 1, 1))); number("part has", call_strlen(substring(chr2str(0xe9, 0x263a, 98), -2, 9)));
 	number("compared", strncmp(chr2str(0xe9, 97), chr2str(0xe9, 98), 1)); number("differ", strncmp(chr2str(0xe9, 97), chr2str(0xe9, 98), 2));
-	cvar_set("utf8_enable", "0"); number("bytes", strlen(chr2str(97, 0xe9, 0x263a, 98)));
+	cvar_set("utf8_enable", "0"); number("bytes", call_strlen(chr2str(97, 0xe9, 0x263a, 98)));
 };
 
 void() comparing = {
@@ -88,19 +88,19 @@ void() comparing = {
 void() making = {
 	local string s;
 	local float i;
-	text("strpad", strpad(5, "abc")); text("before", strpad(-5, "abc")); text("as wide", strpad(3, "abc")); text("wider", strpad(2, "abc"));
+	text("strpad", strpad(5, "abc")); text("before", strpad(-5, "abc")); text("as wide", strpad(3, "abc")); text("no width", strpad(0, "abc")); text("wider", strpad(2, "abc"));
 	text("joined", strpad(6, "a", "b"));
-	s = strpad(-2, "abc"); number("wider than before", strlen(s)); text("its end", substring(s, -3, 3));
-	number("widest", strlen(strpad(9999, "abc")));
+	s = strpad(-2, "abc"); number("wider than before", call_strlen(s)); text("its end", substring(s, -3, 3));
+	number("widest", call_strlen(strpad(9999, "abc")));
 	text("strreplace", strreplace("ab", "xyz", "abcabAB")); text("any case", strireplace("ab", "-", "abcabAB")); text("empty", strreplace("", "x", "abc"));
 	text("not again", strreplace("a", "aa", "aba")); text("taken out", strreplace("b", "", "abcb"));
 	s = "0123456789abcdef";
 	for (i = 0; i < 9; i = i + 1)
 		s = strcat(s, s);
-	number("long", strlen(s)); number("replaced", strlen(strreplace("0", "0", s))); number("replaced by more", strlen(strreplace("0", "0000", s)));
-	number("doubled", strlen(strcat(s, s))); number("joined at most", strlen(strcat(strcat(s, s), strcat(s, s), strcat(s, s), strcat(s, s), strcat(s, s))));
-	number("lower", strlen(strtolower(substring(s, 0, 8191))));
-	number("strconv", strlen(strconv(0, 0, 0, s)));
+	number("long", call_strlen(s)); number("replaced", call_strlen(strreplace("0", "0", s))); number("replaced by more", call_strlen(strreplace("0", "0000", s)));
+	number("doubled", call_strlen(strcat(s, s))); number("joined at most", call_strlen(strcat(strcat(s, s), strcat(s, s), strcat(s, s), strcat(s, s), strcat(s, s))));
+	number("lower", call_strlen(strtolower(substring(s, 0, 8191))));
+	number("strconv", call_strlen(strconv(0, 0, 0, s)));
 	cvar_set("dpcompat_strcat_limit", "5"); text("limited", strcat("abc", "def", "g")); cvar_set("dpcompat_strcat_limit", "");
 	text("strtolower", strtolower("aBcXyZ_0")); text("strtoupper", strtoupper("aBcXyZ_0"));
 	cvar_set("com_parseutf8", "0");
@@ -123,9 +123,13 @@ void() marked = {
 	text("by number", strdecolorize("^U0041^{42}^{43 ")); text("ampersands", strdecolorize("&cf80a&rb&cgggc&d"));
 	bytes("past 16 bits", strdecolorize("^{1f600}"));
 	bytes("not a character", strdecolorize("^{110000}")); bytes("UTF-8", strdecolorize(chr2str(0xc3, 0xa9))); bytes("no UTF-8", strdecolorize(chr2str(97, 0xe9, 98, 0xc3, 0xa9)));
-	bytes("in UTF-8", strdecolorize("^`u8:a`=b")); bytes("KOI8", strdecolorize(strcat("=`k8:", chr2str(0xc1, 0xb3, 0x61), "`=b")));
+	bytes("in UTF-8", strdecolorize("^`u8:a`=b")); bytes("KOI8", strdecolorize(strcat("=`k8:", chr2str(0xc1, 0xb3, 0x61, 0x33), "`=b")));
 	bytes("first byte", strdecolorize(chr2str(1, 97)));
-	cvar_set("ezcompat_markup", "0"); text("ampersands are text", strdecolorize("&cf80a&rb")); cvar_set("ezcompat_markup", "1");
+	text("digits of any kind", strdecolorize("^U004A^U041g^U003z")); text("no part", strdecolorize("a=`b^`c=`k8")); bytes("the last character", strdecolorize("^{10ffff}"));
+	bytes("past a part's step", strdecolorize(strcat("^`u8:", strpad(31, "a"), chr2str(0xc3, 0xa9))));
+	number("a long part", strlennocol(strcat("^`u8:", strpad(1500, "a")))); number("cut in a part", strlennocol(strcat("^`u8:", strpad(991, "a"), chr2str(0xc3, 0xa9), "b")));
+	number("the longest", strlennocol(strcat(strpad(4095, "a"), strpad(4095, "a"), "abc"))); number("of two", strlennocol(strcat(strpad(4095, "a"), strpad(4090, "a"), "^{1f600}^{1f600}^{1f600}^{1f600}")));
+	cvar_set("ezcompat_markup", "0"); text("ampersands are text", strdecolorize("&cf80a&rb")); text("nor KOI8", strdecolorize("=`k8:a`=b")); cvar_set("ezcompat_markup", "1");
 	cvar_set("com_parseutf8", "0"); bytes("Quake's", strdecolorize(chr2str(97, 0xe1, 5, 127, 128, 0x9f, 0xa0))); number("Quake's length", strlennocol(chr2str(97, 0xe1, 5)));
 	cvar_set("com_parseutf8", "-1"); bytes("Latin", strdecolorize(chr2str(97, 0xe1, 5, 128))); cvar_set("com_parseutf8", "1");
 };
@@ -135,10 +139,14 @@ void() information = {
 	text("infoget", infoget("\\a\\1\\b\\2", "b")); text("none", infoget("\\a\\1", "c")); text("no first", infoget("a\\1\\b\\2", "a"));
 	text("infoadd", infoadd("\\a\\1", "b", "2")); text("joined", infoadd("", "b", "2", "3")); text("changed", infoadd("\\a\\1\\b\\2", "a", "3"));
 	text("taken away", infoadd("\\a\\1\\b\\2", "a", "")); text("a backslash", infoadd("\\a\\1", "b\\", "2")); text("a quote", infoadd("\\a\\1", "b", "\""));
-	bytes("low bytes", infoadd("", "a", "x\ty")); text("a key with no value", infoget("\\a", "a"));
+	bytes("low bytes", infoadd("", "a", "x\ty\rz")); text("a key with no value", infoget("\\a", "a"));
 	s = strpad(300, "k"); text("a long key", infoadd("\\a\\1", s, "2"));
 	s = strcat("\\a\\", strpad(1000, "k")); s = strcat(s, "\\b\\", strpad(1000, "k")); s = strcat(s, "\\c\\", strpad(1000, "k")); s = strcat(s, "\\d\\", strpad(1000, "k"));
-	number("full", strlen(infoadd(s, "e", strpad(200, "k")))); number("room", strlen(infoadd(s, "e", "k")));
+	number("full", call_strlen(infoadd(s, "e", strpad(200, "k")))); number("room", call_strlen(infoadd(s, "e", "k")));
+	number("changed when full", call_strlen(infoadd(s, "a", strpad(1021, "k"), strpad(300, "k")))); number("still there", call_strlen(infoget(infoadd(s, "a", strpad(1021, "k"), strpad(300, "k")), "a")));
+	s = strcat("\\*ver\\", strpad(200, "v"), s); number("the version", call_strlen(s)); number("goes first", call_strlen(infoadd(s, "a", strpad(1021, "k"))));
+	s = strcat("\\a\\", strpad(1021, "k")); number("a long value", call_strlen(infoget(strcat(s, "\\b\\2"), "a"))); text("after it", infoget(strcat(s, "\\b\\2"), "b"));
+	s = strcat(s, "k"); number("a longer value", call_strlen(infoget(strcat(s, "\\b\\2"), "a"))); text("after it", infoget(strcat(s, "\\b\\2"), "b"));
 };
 
 void() printing = {
@@ -148,7 +156,7 @@ void() printing = {
 	for (i = 0; i < 8; i = i + 1)
 		s = strcat(s, s);
 	dprint(strcat(substring(s, 0, 4080), "0123456789abcdefgh\n")); dprint("\n"); print("print", "ed\n");
-	number("joined", strlen(strpad(1, s, s)));
+	number("joined", call_strlen(strpad(1, s, s)));
 };
 
 void() test = { cvar_set("com_parseutf8", "1"); basic(); characters(); comparing(); making(); marked(); information(); printing(); };

@@ -3,9 +3,10 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_stof, PF_ftos, PF_ftou, PF_utof, PF_ftoi, PF_itof, PF_itos, PF_stoi, PF_htos, PF_stoh, PF_stov, PF_vtos, PF_Logarithm, PF_etos, PF_random, PF_bitshift, PF_min, PF_max, PF_bound, PF_mod, PF_Sin, PF_Cos, PF_Sqrt, PF_pow, PF_asin, PF_acos, PF_atan, PF_atan2, PF_tan, PF_fabs, PF_rint, PF_floor, PF_ceil, PF_anglemod, PF_anglesub, PF_vectorvectors, PF_crossproduct, PF_randomvector, PF_changeyaw, PF_changepitch, PF_vectoyaw, PF_vlen, PF_vhlen, PF_vectoangles, PF_normalize, PF_rotatevectorsbyangles, PF_rotatevectorsbymatrix
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_stof, PF_ftos, PF_ftou, PF_utof, PF_ftoi, PF_itof, PF_itos, PF_stoi, PF_htos, PF_stoh, PF_stov, PF_vtos, PF_Logarithm, PF_etos, PF_random, PF_bitshift, PF_min, PF_max, PF_bound, PF_mod, PF_Sin, PF_Cos, PF_Sqrt, PF_pow, PF_asin, PF_acos, PF_atan, PF_atan2, PF_tan, PF_anglemod, PF_anglesub, PF_vectorvectors, PF_crossproduct, PF_randomvector, PF_changeyaw, PF_changepitch, PF_vectoyaw, PF_vhlen, PF_vectoangles, PF_rotatevectorsbyangles, PF_rotatevectorsbymatrix
 
-//! The builtins that compute (FTEBI-4, FTEBI-5).
+//! The builtins that compute (FTEBI-4, FTEBI-5). `rint`, `floor`, `ceil`, `fabs`, `vlen` and
+//! `normalize` are the same as every game's own, which answers them.
 
 use qc_edict::EdictNumber;
 use qc_edict::system::{SysField, SysGlobal};
@@ -26,8 +27,8 @@ use crate::math;
 use crate::userinfo::atoi;
 use crate::vkstrings::{float_to_unsigned, modulo};
 
-/// `rand () & 0x7fff`, and one more than the most of it.
-const RANDOM_MASK: u32 = 0x7fff;
+/// The most that `rand () & 0x7fff` gives, and one more.
+const RANDOM_MOST: u32 = 0x7fff;
 const RANDOM_VALUES: f32 = 32768.0;
 /// The bits an `int` has.
 const INT_BITS: u32 = 32;
@@ -72,12 +73,8 @@ impl Call<'_, '_, '_> {
             Function::Acos => self.of_number(f64::acos),
             Function::Atan => self.of_number(f64::atan),
             Function::Tan => self.of_number(f64::tan),
-            Function::Fabs => self.of_number(f64::abs),
-            Function::Floor => self.of_number(f64::floor),
-            Function::Ceil => self.of_number(f64::ceil),
             Function::Pow => self.of_two(f64::powf),
             Function::Atan2 => self.of_two(f64::atan2),
-            Function::Rint => self.rint(),
             Function::Anglemod => self.anglemod(),
             Function::Anglesub => self.anglesub(),
             Function::Vectorvectors => self.vectorvectors(),
@@ -86,10 +83,8 @@ impl Call<'_, '_, '_> {
             Function::Changeyaw => self.changeyaw(),
             Function::Changepitch => self.changepitch(),
             Function::Vectoyaw => self.vectoyaw(),
-            Function::Vlen => self.vlen(),
             Function::Vhlen => self.vhlen(),
             Function::Vectoangles => self.vectoangles(),
-            Function::Normalize => self.normalize(),
             Function::Rotatevectorsbyangles => self.rotatevectorsbyangles(),
             Function::Rotatevectorsbymatrix => self.rotatevectorsbymatrix(),
             _ => return None,
@@ -196,7 +191,7 @@ impl Call<'_, '_, '_> {
     /// A number between 0 and 1 that is neither (FTEBI-4.7).
     fn random(&mut self) -> Outcome {
         const HALF_A_STEP: f64 = 0.5;
-        let drawn = self.engine.rng.next_rand() & RANDOM_MASK;
+        let drawn = self.engine.rng.next_rand();
         let part = int_to_float(drawn.cast_signed()) / RANDOM_VALUES;
         let value = double_to_float(f64::from(part) + HALF_A_STEP / f64::from(RANDOM_VALUES));
         let value = match self.argc() {
@@ -266,11 +261,6 @@ impl Call<'_, '_, '_> {
         self.return_float(modulo(value, by))
     }
 
-    fn rint(&mut self) -> Outcome {
-        let value = self.float(0)?;
-        self.return_float(math::rint(value))
-    }
-
     /// The angle from 0 to 360, not rounded as id's `anglemod` is (FTEBI-5.1). FTE takes 360 off
     /// again and again, which never ends for an angle too large to change.
     fn anglemod(&mut self) -> Outcome {
@@ -332,8 +322,8 @@ impl Call<'_, '_, '_> {
     fn randomvector(&mut self) -> Outcome {
         let vector = loop {
             let mut part = || {
-                let drawn = self.engine.rng.next_rand() & RANDOM_MASK;
-                double_to_float(f64::from(drawn) * (2.0 / f64::from(RANDOM_MASK)) - 1.0)
+                let drawn = self.engine.rng.next_rand();
+                double_to_float(f64::from(drawn) * (2.0 / f64::from(RANDOM_MOST)) - 1.0)
             };
             let vector = [part(), part(), part()];
             if dot(vector, vector) < 1.0 {
@@ -391,11 +381,6 @@ impl Call<'_, '_, '_> {
         self.return_float(math::vectoyaw(vector))
     }
 
-    fn vlen(&mut self) -> Outcome {
-        let vector = self.vector(0)?;
-        self.return_double(f64::from(dot(vector, vector)).sqrt())
-    }
-
     fn vhlen(&mut self) -> Outcome {
         let [x, y, _] = self.vector(0)?;
         self.return_double(f64::from(x * x + y * y).sqrt())
@@ -409,11 +394,6 @@ impl Call<'_, '_, '_> {
             None
         };
         self.return_vector(vector_angles(forward, up))
-    }
-
-    fn normalize(&mut self) -> Outcome {
-        let vector = self.vector(0)?;
-        self.return_vector(math::normalize(vector))
     }
 
     fn rotatevectorsbyangles(&mut self) -> Outcome {

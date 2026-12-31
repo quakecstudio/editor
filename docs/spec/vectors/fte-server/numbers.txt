@@ -3,6 +3,7 @@ zero [0]
 fraction [0.5]
 third [0.33333334]
 large [12345.67773]
+no places [200000000]
 larger [10000000000]
 small [0.00012300001]
 tiny [0.0000000000000000000100000005]
@@ -26,6 +27,7 @@ a word [\'1.000000 0.000000 0.000000\']
 joined [\'1.000000 2.000000 3.000000\']
 tabs [\'1.000000 2.000000 3.000000\']
 a sign [\'0.000000 2.000000 3.000000\']
+VarString (builtin call ending with strings) exceeded maximum string length of 65544 charsVarString (builtin call ending with strings) exceeded maximum string length of 65544 charsthe longest joined [1]
 stoi [-12]
 stoh [255]
 with 0x [255]
@@ -43,9 +45,10 @@ its bits [2]
 ftoi [-2]
 bitshift [48]
 the other way [-4]
-mod [1]
+mod [1.5]
 mod below 0 [-1]
-mod by 0 [1.#NAN]
+mod by zero
+mod by 0 [0]
 min [1]
 min of more [1]
 max [2]
@@ -68,6 +71,16 @@ atan2 [2356]
 fabs [2.5]
 rint [-3]
 inside a ball [5]
+from below 0 [1]
+to 1 [1]
+of two zeros [-1.#INF]
+the most [-1.#INF]
+of three [1.#INF]
+the most [1.#INF]
+bound of zeros [-1.#INF]
+from above [-1.#INF]
+from three [1.#INF]
+and above [1.#INF]
 anglemod [5.5]
 below 0 [349.75]
 a turn [0]
@@ -84,6 +97,10 @@ with a top 53301 63435 0
 on its side 0 0 270000
 up with a top 90000 270000 0
 down with a top 270000 90000 0
+a slanted top 53301 63435 143191
+another 342452 161565 289613
+up with a slanted top 90000 243435 0
+down with one 270000 63435 0
 crossproduct -3000 6000 -3000
 vhlen [5000]
 vlen [3000]
@@ -92,6 +109,9 @@ of nothing 0 0 0
 forward 267 535 802
 right 894 -447 0
 up -359 -717 598
+forward 0 447 894
+right 1000 0 0
+up 0 -894 447
 forward 0 0 1000
 right 0 -1000 0
 up -1000 0 0
@@ -119,6 +139,16 @@ yaw 0 200001 5000
 pitch 200001 200001 5000
 yaw 200001 200001 5000
 pitch 200001 200001 5000
+yaw 200001 194996 5000
+pitch 194996 194996 5000
+yaw 194996 19995 5000
+pitch 19995 19995 5000
+yaw 19995 349997 5000
+pitch 349997 349997 5000
+yaw 349997 19995 5000
+pitch 19995 19995 5000
+yaw 19995 14991 5000
+pitch 14991 14991 5000
 vectoyaw [45]
 of nothing [0]
 with a plain entity [45]
@@ -127,3 +157,75 @@ another [207]
 around it 69994 270000 90000
 upside down 0 20001 180000
 again 0 0 180000
+a step 0 200 1800
+whole 0 0 1800
+a step 0 3400 1800
+whole 0 3100 1800
+a step 0 2900 1800
+whole 0 2600 1800
+a step 0 2400 1800
+whole 0 2100 1800
+a step 0 1900 1800
+whole 0 1600 1800
+a step 0 1400 1800
+whole 0 1100 1800
+a step 0 900 1800
+whole 0 600 1800
+a step 0 400 1800
+whole 0 100 1800
+back 0 2200 1800
+its yaw [297]
+a step 3366 89 1509
+whole 3471 3512 1453
+a step 3589 3349 1433
+whole 164 3102 1467
+a step 264 2916 1536
+whole 358 2581 1713
+a step 363 2333 1860
+whole 280 1990 2047
+a step 184 1799 2123
+whole 11 1549 2167
+a step 3493 1387 2153
+whole 3336 1116 2064
+a step 3263 900 1955
+whole 3237 533 1740
+a step 3282 297 1606
+whole 3416 3599 1477
+back 318 2097 1994
+its yaw [135]
+a step 251 673 999
+whole 810 3416 1800
+a step 682 2748 2452
+whole 394 2590 2583
+a step 197 2548 2604
+whole 3501 2500 2609
+a step 3304 2464 2597
+whole 3012 2364 2524
+a step 2834 2100 2277
+whole 2918 948 1148
+a step 3108 821 1038
+whole 3403 748 995
+a step 3600 716 990
+whole 296 664 1003
+a step 492 610 1038
+whole 766 300 1323
+back 3108 2410 2562
+its yaw [324]
+a step 0 0 2700
+whole 0 0 2700
+a step 3400 0 2700
+whole 3100 0 2700
+a step 2900 0 2700
+whole 2800 1800 900
+a step 3000 1800 900
+whole 3300 1800 900
+a step 3500 1800 900
+whole 200 1800 900
+a step 400 1800 900
+whole 700 1800 900
+a step 900 1800 900
+whole 600 0 2700
+a step 400 0 2700
+whole 100 0 2700
+back 3200 1800 900
+its yaw [289]

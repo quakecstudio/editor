@@ -114,14 +114,7 @@ impl Axes {
         } else if turned < -HALF_TURN {
             turned += TURN;
         }
-        let turned = if turned > 0.0 {
-            if turned > speed { speed } else { turned }
-        } else if turned < -speed {
-            -speed
-        } else {
-            turned
-        };
-        let yaw = anglemod(seen[1] + turned);
+        let yaw = anglemod(seen[1] + at_most(turned, speed));
         let turned = Self::of_angles([0.0, yaw, 0.0]).within(self);
         (turned.mesh_angles().map(anglemod), yaw)
     }
@@ -208,18 +201,35 @@ fn direction_angles(forward: Vector, up: Option<Vector>) -> Vector {
 #[must_use]
 pub(crate) fn turn(angle: f32, ideal: f32, speed: f32) -> f32 {
     let mut turned = ideal - angle;
-    if ideal > angle {
-        if turned >= HALF_TURN {
-            turned -= TURN;
-        }
+    if turned >= HALF_TURN {
+        turned -= TURN;
     } else if turned <= -HALF_TURN {
         turned += TURN;
     }
+    at_most(turned, speed)
+}
+
+/// `turned`, or `speed` the same way when that is less.
+fn at_most(turned: f32, speed: f32) -> f32 {
     if turned > 0.0 {
-        if turned > speed { speed } else { turned }
-    } else if turned < -speed {
-        -speed
+        turned.min(speed)
     } else {
-        turned
+        turned.max(-speed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::perpendicular;
+
+    // Not a statement: FTE divides by the square of the vector's length twice, so for a vector whose
+    // length is not 1 the result is not quite at right angles to it.
+    #[test]
+    fn perpendicular_is_made_from_the_axis_least_gone_along() {
+        // x is the least part. 1 - 0.5 * 0.5 / 2.25^2, and -0.5 / 2.25^2 for y and z, made 1 long.
+        let found = perpendicular([0.5, 1.0, 1.0]);
+        for (part, expected) in found.into_iter().zip([0.98936, -0.10281, -0.10281]) {
+            assert!((part - expected).abs() < 0.0001, "{found:?}");
+        }
     }
 }

@@ -68,7 +68,11 @@ impl Call<'_, '_, '_> {
         let most = u16::try_from(MAX_SEPARATORS).unwrap_or(u16::MAX);
         let mut separators = Vec::new();
         for n in 1..=self.argc().saturating_sub(1).min(most) {
-            separators.push(self.string(n)?);
+            let separator = self.string(n)?;
+            // An empty separator would never end; FTE's fills memory.
+            if !separator.is_empty() {
+                separators.push(separator);
+            }
         }
         let tokens = &mut self.engine.tokens;
         tokens.clear();
@@ -76,13 +80,12 @@ impl Call<'_, '_, '_> {
             let (mut start, mut at) = (0_usize, 0_usize);
             while let Some(rest @ [_, ..]) = text.get(at..) {
                 match separators.iter().find(|part| rest.starts_with(part)) {
-                    // An empty separator would never end; FTE's fills memory.
-                    Some(part) if !part.is_empty() => {
+                    Some(part) => {
                         tokens.push(text.get(start..at).unwrap_or_default().to_vec(), start..at);
                         at = at.saturating_add(part.len());
                         start = at;
                     }
-                    Some(_) | None => at = at.saturating_add(1),
+                    None => at = at.saturating_add(1),
                 }
             }
             tokens.push(

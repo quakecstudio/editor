@@ -286,3 +286,87 @@ pub fn change_case(text: &[u8], case: Case, size: usize, encoding: Encoding) -> 
     out.truncate(size.saturating_sub(1));
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Case, Decoded, Encoding, LAST, QUAKE, REPLACEMENT, change_case, unicode_decode,
+        utf8_decode, utf8_encode,
+    };
+
+    #[test]
+    fn the_setting_names_an_encoding() {
+        for (value, encoding) in [
+            (-1, Encoding::Latin),
+            (0, Encoding::Quake),
+            (1, Encoding::Utf8),
+            (2, Encoding::Utf8Forced),
+            (3, Encoding::Utf8Forced),
+            (4, Encoding::Utf8),
+        ] {
+            assert_eq!(Encoding::from_setting(value), encoding, "{value}");
+        }
+    }
+
+    #[test]
+    fn each_length_of_character_is_read_and_written() {
+        for (code, bytes) in [
+            (0, &b"\xc0\x80"[..]),
+            (1, b"\x01"),
+            (0x7f, b"\x7f"),
+            (0x80, b"\xc2\x80"),
+            (0x7ff, b"\xdf\xbf"),
+            (0x800, b"\xe0\xa0\x80"),
+            (0x263a, b"\xe2\x98\xba"),
+            (0x1_0000, b"\xf0\x90\x80\x80"),
+            (LAST, b"\xf4\x8f\xbf\xbf"),
+        ] {
+            assert_eq!(utf8_encode(code), bytes, "{code:x}");
+            assert_eq!(utf8_decode(bytes), (code, bytes.len(), Decoded::Good));
+        }
+    }
+
+    #[test]
+    fn a_bad_sequence_says_what_is_wrong() {
+        for (bytes, read) in [
+            // A byte that only follows, one that starts nothing, and a sequence that stops.
+            (&b"\x80"[..], (QUAKE + 0x80, 1, Decoded::BadSequence)),
+            (b"\xff", (QUAKE + 0xff, 1, Decoded::BadSequence)),
+            (b"\xe2\x98(", (REPLACEMENT, 1, Decoded::BadSequence)),
+            // More bytes than the character needs.
+            (b"\xc1\x81", (0x41, 2, Decoded::Illegal)),
+            (b"\xe0\x80\x80", (0, 3, Decoded::Illegal)),
+            // No characters: the last two of 16 bits, and one past the last.
+            (b"\xef\xbf\xbe", (0xfffe, 3, Decoded::Illegal)),
+            (b"\xef\xbf\xbf", (0xffff, 3, Decoded::Illegal)),
+            (b"\xf4\x90\x80\x80", (LAST + 1, 4, Decoded::Illegal)),
+            // Two halves of one character, and each alone.
+            (b"\xed\xa0\xbd\xed\xb8\x80", (0x1_f600, 6, Decoded::Good)),
+            (b"\xed\xa0\xbda", (0xd83d, 3, Decoded::LoneLead)),
+            (b"\xed\xb8\x80", (0xde00, 3, Decoded::Tail)),
+        ] {
+            assert_eq!(utf8_decode(bytes), read, "{bytes:x?}");
+        }
+    }
+
+    #[test]
+    fn a_byte_is_quakes_or_latins_own() {
+        for byte in 0..=u8::MAX {
+            let code = u32::from(byte);
+            let is_plain = matches!(byte, 0 | 9 | 10 | 13 | 32..=127);
+            let quakes = if is_plain { code } else { QUAKE + code };
+            assert_eq!(unicode_decode(&[byte], Encoding::Quake), (quakes, 1));
+            assert_eq!(unicode_decode(&[byte], Encoding::Latin), (code, 1));
+        }
+    }
+
+    // spec FTEBI-3.3: Quake's own characters change their case in UTF-8 too
+    #[test]
+    fn quakes_letters_have_a_case() {
+        let (upper, lower) = (utf8_encode(QUAKE + 0x41), utf8_encode(QUAKE + 0x61));
+        let change = |text: &[u8], case| change_case(text, case, 100, Encoding::Utf8);
+        assert_eq!(change(&upper, Case::Lower), lower);
+        assert_eq!(change(&lower, Case::Upper), upper);
+        assert_eq!(change(&upper, Case::Upper), upper);
+    }
+}

@@ -12,6 +12,7 @@ b\"c] 0-10 [d] 11-12
 2 [a\\b] 0-3 [c\\d] 4-9
 2 [a\"b] 0-3 [c\"d] 4-7
 2 [] 0-2 [] 3-5
+2 [a\'\' ] 0-6 [c] 7-8
 4 [a{b}(c)] 0-7 [\'d] 8-10 [e\'] 11-13 [f,g] 14-17
 2 [a] 0-1 [b] 2-19
 1 [a] 0-1
@@ -41,6 +42,9 @@ nothing [\"\"]
 a quote [\\\"a\\\"b\"]
 a line [\\\"a\\nb\\\\c\\\'d\\$e\\tf\"]
 a backslash [\"a\\b\"]
+a tab [\"a\tb\"]
+a dollar [\"a$b\"]
+a return [\\\"a\\rb\"]
 read back [a \"b\"
 c]
 DarkPlaces\' way [\"a\\\"b\\\\c\"]

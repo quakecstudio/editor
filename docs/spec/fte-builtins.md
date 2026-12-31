@@ -71,7 +71,8 @@ them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex
 `PF_infoget`, `PF_infoadd`, `PF_strlennocol`, `PF_strdecolorize`; `common/common.c`, `COM_ParseFunString`,
 `Info_SetValueForStarKey`, `unicode_encode`, `unicode_decode`, `unicode_strtoupper`.
 
-- **FTEBI-3.1** A builtin that takes any number of strings joins them, 65543 bytes at most.
+- **FTEBI-3.1** A builtin that takes any number of strings joins them, 65543 bytes at most. A developer is told of each
+  string that makes the text as long as that.
 - **FTEBI-3.2** Unless the setting `utf8_enable` is on, a character is a byte.
 - **FTEBI-3.3** `strconv` changes letters, then their colour, then the colour of digits and signs, each by its own
   number. `strtolower` and `strtoupper` change the letters a to z, and those of Quake's own character set at 0xe000

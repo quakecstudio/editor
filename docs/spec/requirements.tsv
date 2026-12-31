@@ -2767,7 +2767,7 @@ FTEBI-1.7	fte-builtins.md	FTEBI-1	active	The game's file `fte_bimap.txt` changes
 FTEBI-2.4	fte-builtins.md	FTEBI-2	active	An error that a builtin raises itself ends the server with the message. When the setting `developer` is not 0 the message is printed instead, the call gives 0, and the program goes on.
 FTEBI-2.5	fte-builtins.md	FTEBI-2	active	`dprint` prints only when the setting `developer` is not 0.
 FTEBI-2.6	fte-builtins.md	FTEBI-2	active	One print writes at most 4094 bytes. The rest of the text is lost, its line end included.
-FTEBI-3.1	fte-builtins.md	FTEBI-3	active	A builtin that takes any number of strings joins them, 65543 bytes at most.
+FTEBI-3.1	fte-builtins.md	FTEBI-3	active	A builtin that takes any number of strings joins them, 65543 bytes at most. A developer is told of each string that makes the text as long as that.
 FTEBI-3.2	fte-builtins.md	FTEBI-3	active	Unless the setting `utf8_enable` is on, a character is a byte.
 FTEBI-3.3	fte-builtins.md	FTEBI-3	active	`strconv` changes letters, then their colour, then the colour of digits and signs, each by its own number. `strtolower` and `strtoupper` change the letters a to z, and those of Quake's own character set at 0xe000 when the text is Quake's. Their result is cut at 8191 bytes, where FTE writes past the end of its buffer.
 FTEBI-3.4	fte-builtins.md	FTEBI-3	active	`strlennocol` counts the characters that show, and `strdecolorize` gives them. What marks a colour, a link or a style, such as `^1`, `^x123`, `^&12`, `^m` and `^[`, does not show. `^^` shows one `^`. Marks that start with `&` count while the setting `ezcompat_markup` is not 0.

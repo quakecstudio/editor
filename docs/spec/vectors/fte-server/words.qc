@@ -4,7 +4,7 @@ void(string s, ...) dprint = #25;
 string(float f) ftos = #26;
 void(string name, string value) cvar_set = #72;
 string(string s, ...) strcat = #115;
-float(string s) strlen = #114;
+float(string s) call_strlen = #114;
 string(float c, ...) chr2str = #223;
 string(float pad, string s, ...) strpad = #225;
 float(string s) tokenize = #441;
@@ -29,7 +29,7 @@ void(float count) words = {
 void() cutting = {
 	words(tokenize("one  two\tthree")); words(tokenize("a{b}(c)[d]:e,f;g")); words(tokenize("\"two words\" 'and these'x")); words(tokenize("\"a\"\"b\" \"open"));
 	words(tokenize("a // a comment\nb")); words(tokenize("a /* no comment */ b")); words(tokenize("")); words(tokenize("  ")); words(tokenize("\\\"a\\nb\\\"c\" d"));
-	words(tokenize("a\\b \"c\\d\"")); words(tokenize("a\"b c\"d")); words(tokenize("'' \"\""));
+	words(tokenize("a\\b \"c\\d\"")); words(tokenize("a\"b c\"d")); words(tokenize("'' \"\"")); words(tokenize("'a''b' c"));
 	words(tokenize_console("a{b}(c) 'd e' f,g")); words(tokenize_console("a /* a comment */ b")); words(tokenize_console("a /* open")); words(tokenize_console("\\\"\\t\\x41\\q\\$\" b"));
 	cvar_set("dpcompat_console", "1"); words(tokenize("\"a\\\"b\\\\c\\d\" e")); words(tokenize("\"a\"\"b\"")); words(tokenize_console("\"a\\\"b\" c")); cvar_set("dpcompat_console", "0");
 	words(tokenizebyseparator("a,b,,c", ",")); words(tokenizebyseparator("a--b-c", "-", "--")); words(tokenizebyseparator("a--b-c", "--", "-")); words(tokenizebyseparator("", ","));
@@ -48,10 +48,10 @@ void() many = {
 };
 
 void() quoting = {
-	text("argescape", argescape("a b")); text("nothing", argescape("")); text("a quote", argescape("a\"b")); text("a line", argescape("a\nb\\c'd$e\tf")); text("a backslash", argescape("a\\b"));
+	text("argescape", argescape("a b")); text("nothing", argescape("")); text("a quote", argescape("a\"b")); text("a line", argescape("a\nb\\c'd$e\tf")); text("a backslash", argescape("a\\b")); text("a tab", argescape("a\tb")); text("a dollar", argescape("a$b")); text("a return", argescape("a\rb"));
 	tokenize(argescape("a \"b\"\nc")); text("read back", argv(0));
 	cvar_set("dpcompat_console", "1"); text("DarkPlaces' way", argescape("a\"b\\c")); cvar_set("dpcompat_console", "0");
-	number("the longest", strlen(argescape(strcat(strpad(4095, "a"), strpad(4095, "a"), strpad(4095, "a")))));
+	number("the longest", call_strlen(argescape(strcat(strpad(4095, "a"), strpad(4095, "a"), strpad(4095, "a")))));
 };
 
 void() formatting = {
@@ -59,11 +59,11 @@ void() formatting = {
 	text("floats", sprintf("%g %e %G", 0.0001, 12345.678, 100000.0 * 100000.0)); text("vector", sprintf("%v %.1v", '1 2 3', '1.25 2 3')); text("by place", sprintf("%2$s %1$s", "a", "b")); text("star", sprintf("%*d|%-*d", 5, 42, 5, 42));
 	text("a character", sprintf("%c%3c", 65, 66)); text("quoted", sprintf("%S %S", "a b", "a\"b")); text("not given", sprintf("%s %d|", "a"));
 	text("a bad one", sprintf("ab %y cd", 1)); text("an unfinished one", sprintf("ab %"));
-	number("long", strlen(sprintf("%5000s", "a"))); number("longer", strlen(sprintf("%70000s", "a")));
+	number("long", call_strlen(sprintf("%5000s", "a"))); number("longer", call_strlen(sprintf("%70000s", "a")));
 	cvar_set("utf8_enable", "1"); cvar_set("com_parseutf8", "1");
-	number("in characters", strlen(sprintf("%4s", chr2str(0xe9, 0x263a)))); number("in bytes", strlen(sprintf("%#4s", chr2str(0xe9, 0x263a))));
-	number("cut in characters", strlen(sprintf("%.1s", chr2str(0xe9, 0x263a)))); number("a wide character", strlen(sprintf("%3c", 0x263a)));
-	number("a cut character", strlen(sprintf("%-4s|", chr2str(0xe9)))); text("one byte", sprintf("%#c", 65)); number("quoted characters", strlen(sprintf("%6S|", chr2str(0xe9))));
+	number("in characters", call_strlen(sprintf("%4s", chr2str(0xe9, 0x263a)))); number("in bytes", call_strlen(sprintf("%#4s", chr2str(0xe9, 0x263a))));
+	number("cut in characters", call_strlen(sprintf("%.1s", chr2str(0xe9, 0x263a)))); number("a wide character", call_strlen(sprintf("%3c", 0x263a)));
+	number("a cut character", call_strlen(sprintf("%-4s|", chr2str(0xe9)))); text("one byte", sprintf("%#c", 65)); number("quoted characters", call_strlen(sprintf("%6S|", chr2str(0xe9))));
 	cvar_set("utf8_enable", "0");
 };
 

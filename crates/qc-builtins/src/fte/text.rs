@@ -8,6 +8,8 @@
 
 //! The text of FTE's text and number builtins, without their parameters (FTEBI-3, FTEBI-4).
 
+use core::cmp::Ordering;
+
 use qc_types::PROGS_VECTOR_SLOTS;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qs_bytes::atof::atof;
@@ -71,9 +73,7 @@ impl Pad {
                 let mut out = text.to_vec();
                 out.truncate(most);
                 let width = usize::try_from(width).unwrap_or(0).min(most);
-                if out.len() < width {
-                    out.resize(width, b' ');
-                }
+                out.resize(out.len().max(width), b' ');
                 out
             }
         }
@@ -92,9 +92,10 @@ pub(crate) fn compare_ignoring_case(a: &[u8], b: &[u8], most: i32) -> i32 {
         i8::from_ne_bytes([byte])
     };
     for at in 0..most.min(a.len().max(b.len())) {
-        let (a, b) = (upper(a, at), upper(b, at));
-        if a != b {
-            return if a > b { 1 } else { -1 };
+        match upper(a, at).cmp(&upper(b, at)) {
+            Ordering::Less => return -1,
+            Ordering::Equal => {}
+            Ordering::Greater => return 1,
         }
     }
     0
@@ -257,4 +258,16 @@ pub(crate) fn stoh(text: &[u8]) -> i32 {
     };
     let [a, b, c, d, ..] = value.to_le_bytes();
     i32::from_le_bytes([a, b, c, d])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::vtos;
+
+    // spec FTEBI-4.2: a part that is no number is written as C's `printf` writes it
+    #[test]
+    fn vtos_writes_infinities_and_no_number() {
+        let text = vtos([f32::NAN, f32::INFINITY, f32::NEG_INFINITY]);
+        assert_eq!(text, b"'nan inf -inf'");
+    }
 }
