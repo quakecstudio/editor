@@ -57,6 +57,14 @@ pub struct GpuHeld {
     pub bind_groups: isize,
 }
 
+/// The buffers that [`Offscreen::settle`] makes at once: more than twice what is held while a map
+/// loads, so that no table of them grows again. A table grows when over half full, and a map change
+/// on LibreQuake holds between 1,792 and 3,584.
+const SETTLING_BUFFERS: usize = 8192;
+
+/// The bytes of each, the least that a copy may write.
+const SETTLING_BYTES: u64 = wgpu::COPY_BUFFER_ALIGNMENT;
+
 /// A wgpu device with no window, and egui's renderer on it.
 pub struct Offscreen {
     state: RenderState,
@@ -140,6 +148,39 @@ impl Offscreen {
             buffers: counters.buffers.read(),
             bind_groups: counters.bind_groups.read(),
         }
+    }
+
+    /// Brings the device's own tables of buffers to a size that no map outgrows, for a benchmark
+    /// that counts the heap (TEST-13).
+    ///
+    /// On Vulkan, gpu-allocator keeps a hash table of the parts of each block of memory. The table
+    /// hashes with a random seed and never shrinks, so without this it doubles once, by 324 KiB,
+    /// in a round of a soak that differs from run to run. The newest block is the one filled, and
+    /// a map may add one, so a soak settles after each round that it does not count.
+    ///
+    /// # Errors
+    ///
+    /// [`OffscreenError::Poll`] when the device is lost.
+    pub fn settle(&self) -> Result<(), OffscreenError> {
+        let mut buffers: Vec<_> = core::iter::repeat_with(|| {
+            // The memory that the queue's writes take theirs from.
+            Some(self.state.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("qs-render settling"),
+                size: SETTLING_BYTES,
+                usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            }))
+        })
+        .take(SETTLING_BUFFERS)
+        .collect();
+        // Every other one first: two free parts side by side become one, and the table of free
+        // parts has to grow too.
+        for buffer in buffers.iter_mut().step_by(2) {
+            *buffer = None;
+        }
+        self.finish()?;
+        drop(buffers);
+        self.finish()
     }
 
     /// The device, its queue, the target format and egui's renderer, whose callback resources
@@ -481,6 +522,15 @@ mod tests {
 
     // A buffer written through the queue and dropped is held by the queue's pending write, and
     // freed by `free_dropped` with no frame drawn or read back, as a level's map renderer is
+    #[test]
+    fn settling_leaves_nothing_held() {
+        let offscreen = Offscreen::new(wgpu::TextureFormat::Depth32Float).unwrap();
+        offscreen.finish().unwrap();
+        let before = offscreen.held();
+        offscreen.settle().unwrap();
+        assert_eq!(offscreen.held(), before);
+    }
+
     #[test]
     fn a_dropped_buffer_is_freed_with_no_frame() {
         let offscreen = Offscreen::new(wgpu::TextureFormat::Depth32Float).unwrap();

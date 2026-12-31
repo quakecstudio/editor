@@ -125,3 +125,9 @@ step.
   the level's `spawncount`, and `begin` (QW-14.2), as the world's own bots do (BOT-1.2). Its link
   carries them, and the player enters the game in frame
   5. `start` takes effect before the first frame after the player entered. Replaces SCN-2.1.
+- **SCN-2.12** A scenario played as FTEQW starts as a preview with no script does. This holds for
+  every game:
+  - Its search path is FTE's (FS-7, FS-8), in place of the one that SCN-2.10 gives the game.
+  - Its program is the one of FTEBI-53.6.
+  - Its host runs the commands of the manifest and of the command line (FTEBI-53.1), and has the
+    settings of FTEBI-53.3.

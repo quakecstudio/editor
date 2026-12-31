@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/common.c, COM_LoadPackFile, COM_FindFile
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/fs_pak.c, FSPAK_LoadArchive
 
 //! Reads PAK archives, the files Quake keeps its game data in.
 //!
@@ -10,9 +12,10 @@
 //! file, reading only its header and directory. Both are id's `COM_LoadPackFile` with the
 //! bounds checks id's engine leaves out; malformed input is a [`PakError`], never a panic.
 //! [`Pak::find`] is the archive half of id's `COM_FindFile`, and [`Pak::entry_data`] and
-//! [`Pak::read_entry`] return an entry's bytes. [`write_pak`] writes an archive (PAK-6).
+//! [`Pak::read_entry`] return an entry's bytes. [`write_pak`] writes an archive (PAK-6), and
+//! [`Pak::read_fteqw`] reads one as FTE does (PAK-7).
 //!
-//! The format is specified in `docs/spec/pak.md` (PAK-1 to PAK-5).
+//! The format is specified in `docs/spec/pak.md` (PAK-1 to PAK-7).
 
 mod write;
 
@@ -227,7 +230,19 @@ pub struct Entry {
     pub filelen: i32,
 }
 
+/// Where `filelen` is in an entry: after the name and `filepos`.
+const FILELEN_AT: usize = PAK_NAME_SIZE + size_of::<i32>();
+
 impl Entry {
+    /// The entry of the directory's bytes `raw`, called `name`.
+    fn parse(raw: &[u8], name: &[u8]) -> Self {
+        Self {
+            name: name.to_vec(),
+            filepos: le_i32(raw, PAK_NAME_SIZE),
+            filelen: le_i32(raw, FILELEN_AT),
+        }
+    }
+
     /// The entry's name: the raw bytes of its name field before the first NUL, with no case
     /// folding or separator conversion (PAK-2.8, PAK-2.10).
     #[must_use]
@@ -314,6 +329,51 @@ impl Pak {
         Self::with_directory(header, &directory, file_len)
     }
 
+    /// Loads an archive as FTE's `FSPAK_LoadArchive` does: with any number of files, and with
+    /// only the entries that the file has when its directory is cut short.
+    ///
+    /// Implements PAK-7.
+    ///
+    /// # Errors
+    ///
+    /// [`PakError::NotAPackfile`] and [`PakError::Io`].
+    pub fn read_fteqw<R: Read + Seek>(reader: &mut R) -> Result<Self, PakError> {
+        let file_len = reader.seek(SeekFrom::End(0))?;
+        if file_len < len_u64(PAK_HEADER_SIZE) {
+            return Err(PakError::NotAPackfile);
+        }
+        reader.seek(SeekFrom::Start(0))?;
+        let mut header = [0_u8; PAK_HEADER_SIZE];
+        reader.read_exact(&mut header)?;
+        let header = Header::parse(&header)?;
+        let start = u64::try_from(header.dirofs).unwrap_or(file_len);
+        let length = u64::try_from(header.dirlen).unwrap_or_default();
+        let end = start.saturating_add(length).min(file_len);
+        let directory = read_range(reader, start.min(end)..end)?;
+        let entries = directory.as_chunks::<PAK_ENTRY_SIZE>().0;
+        let entries = entries.iter().map(|raw| {
+            let field = raw.get(..PAK_NAME_SIZE).unwrap_or_default();
+            let name = field.split(|&byte| byte == 0).next();
+            Entry::parse(raw, name.unwrap_or_default())
+        });
+        Ok(Self {
+            header,
+            entries: entries.collect(),
+            directory_crc: crc_block(&directory),
+            file_len,
+        })
+    }
+
+    /// How many entries the directory says it has and the file does not hold (PAK-7.2).
+    #[must_use]
+    pub fn missing_entries(&self) -> usize {
+        let stated = usize::try_from(self.header.dirlen).unwrap_or_default();
+        stated
+            .checked_div(PAK_ENTRY_SIZE)
+            .unwrap_or_default()
+            .saturating_sub(self.entries.len())
+    }
+
     /// Parses the `dirlen` bytes of the directory.
     fn with_directory(header: Header, directory: &[u8], file_len: u64) -> Result<Self, PakError> {
         let mut entries = Vec::new();
@@ -322,11 +382,7 @@ impl Pak {
             let Some(nul) = field.iter().position(|&byte| byte == 0) else {
                 return Err(PakError::UnterminatedName { index });
             };
-            entries.push(Entry {
-                name: field.get(..nul).unwrap_or_default().to_vec(),
-                filepos: le_i32(raw, PAK_NAME_SIZE),
-                filelen: le_i32(raw, PAK_NAME_SIZE.saturating_add(4)),
-            });
+            entries.push(Entry::parse(raw, field.get(..nul).unwrap_or_default()));
         }
         Ok(Self {
             header,

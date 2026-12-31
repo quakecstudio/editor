@@ -12,12 +12,12 @@ use qs_sim::debug::{Debugger, locate};
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::rerelease::patch_builtins;
 use qs_sim::spawn::LoadError;
-use qs_sim::{Arrival, HostState, LoadOptions, SaveGame, SavedLevel, World, WorldError};
-use qs_vfs::{Element, StdFs, Vfs};
+use qs_sim::{Arrival, FteStart, HostState, LoadOptions, SaveGame, SavedLevel, World, WorldError};
+use qs_vfs::{Element, FteqwGame, StdFs, Vfs};
 
 use super::client::ClientLink;
 use super::files::{GameFiles, VisSearch, host_strings, required, statement_lines};
-use super::{LevelRequest, Opening};
+use super::{LevelHost, LevelRequest, Opening, Startup};
 use crate::Error;
 use crate::args::Args;
 use crate::game::{Game, HeldSpawn, Reporting};
@@ -71,11 +71,24 @@ impl Args {
         let opening = request.opening;
         let ends_on_stop = request.host.ends_on_stop();
         let gamedir = self.quake_world_gamedir(request.host.kept());
+        let is_new_host = request.host.kept().is_none();
+        let words = self.engine();
+        let start = FteStart::new(search_path, &words);
+        let fte_startup = match request.host {
+            LevelHost::New(Startup::Script) => start.script(),
+            LevelHost::New(Startup::Bare) => start.bare(),
+            LevelHost::Kept(_) => String::new(),
+        };
+        let named_program = start.named_program(request.host.kept());
         let (mut host, startup) = request.host.host_and_startup(self.profile.game());
         let kept_level = kept_level(host.as_mut(), request.arrival, map)?;
-        let startup = self.startup_text(host.as_ref(), gamedir.as_deref(), startup);
+        let startup = if self.profile.starts_as_fte() {
+            fte_startup.into_bytes()
+        } else {
+            self.startup_text(host.as_ref(), gamedir.as_deref(), startup)
+        };
 
-        let progs_name = search_path.server_progs(*self.profile, map);
+        let progs_name = search_path.server_progs(*self.profile, map, named_program.as_deref());
         let mut progs_bytes = required(search_path, &progs_name)?;
         // RRE-4.1: QuakeSpasm gives the rerelease's named functions their builtins as it loads
         // the progs.
@@ -119,6 +132,12 @@ impl Args {
         let mut game = Game::new(world, progs_bytes.clone(), self.reporting());
         // BOT-9.7: the bots of a game with room for them go about in it.
         game.set_map_bsp(bsp_bytes.to_vec());
+        // FS-7.4, FS-8.5: what FTE says about the manifest and the packs, once for a new game.
+        if is_new_host {
+            for line in search_path.fteqw_game().map_or_default(FteqwGame::messages) {
+                game.console_line(&format!("{line}\n"));
+            }
+        }
         // INPUT-3.7: what the startup configuration printed, shown as the map starts.
         game.report_console();
         if let Some(line) = untranslated {
@@ -169,11 +188,13 @@ impl Args {
         // `coop` 1, which a later level keeps in its host.
         let maxplayers = self.maxplayers();
         self.check_players(maxplayers)?;
-        let settings = if host.is_none() {
-            self.new_game_settings(maxplayers)
-        } else {
-            Vec::new()
-        };
+        let mut settings = Vec::new();
+        if host.is_none() {
+            if self.profile.starts_as_fte() {
+                settings = FteStart::new(search_path, &[]).settings();
+            }
+            settings.extend(self.new_game_settings(maxplayers));
+        }
         Ok(LoadOptions {
             edition: search_path.edition(),
             host,
@@ -206,6 +227,9 @@ impl Args {
             } else {
                 qs_sim::Cheats::Refused
             },
+            after_defaults: search_path
+                .fteqw_game()
+                .map_or_default(|game| game.after_defaults().as_bytes().to_vec()),
             // PHYS-13.13: the words `stuffcmds` reads.
             command_line: qs_sim::CommandLine::new(self.engine()),
             // NET-6.12: what the protocol the map is played under gives.

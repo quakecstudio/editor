@@ -257,6 +257,10 @@ void() worldspawn = {
                 GameKind::Quake | GameKind::QuakeWorld => "id1",
             };
             write(&format!("{base}/gfx/palette.lmp"), &[0; 768]);
+            // FS-7.3: the file by which FTE's engine knows Quake.
+            if spec.engine == Some(Engine::Fteqw) && game != GameKind::Hexen2 {
+                write("id1/quake.rc", b"");
+            }
             // FS-4.2: a registered game, which reads loose files in folders.
             let pop: Vec<u8> = qs_vfs::FS_POP_TABLE
                 .iter()
@@ -1143,6 +1147,7 @@ void() PlayerPreThink = {
     mod engine_limits;
     mod find_exit;
     mod fte_opcodes;
+    mod fte_start;
     mod goto;
     mod sound;
     mod until;

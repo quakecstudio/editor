@@ -829,7 +829,6 @@ magic-number	crates/qs-mdl/src/spr.rs	mod_load_sprite_frame:3
 magic-number	crates/qs-mdl/src/spr.rs	mod_load_sprite_frame:4
 magic-number	crates/qs-pak/src/lib.rs	Header::parse:4
 magic-number	crates/qs-pak/src/lib.rs	Header::parse:8
-magic-number	crates/qs-pak/src/lib.rs	Pak::with_directory:4
 magic-number	crates/qs-render/src/alias.rs	AliasModel::read:0.5
 magic-number	crates/qs-render/src/alias.rs	AliasModel::read:3
 magic-number	crates/qs-render/src/alias.rs	Palette::skin_images:4

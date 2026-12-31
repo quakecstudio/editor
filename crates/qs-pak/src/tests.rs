@@ -617,3 +617,71 @@ proptest! {
         }
     }
 }
+
+/// Loads `bytes` as FTE does.
+fn load_fteqw(bytes: &[u8]) -> Result<Pak, PakError> {
+    Pak::read_fteqw(&mut Cursor::new(bytes))
+}
+
+// spec PAK-7.1: an archive of no files is only its header.
+#[test]
+fn fte_reads_an_archive_with_no_files() {
+    let bytes = PakSpec {
+        entries: Vec::new(),
+        ..PakSpec::default()
+    }
+    .build();
+    assert_eq!(bytes.len(), PAK_HEADER_SIZE);
+    assert!(load_fteqw(&bytes).unwrap().entries().is_empty());
+    assert!(load_fteqw(&bytes[..PAK_HEADER_SIZE - 1]).is_err());
+}
+
+// spec PAK-7.1: any number of files, and a name may fill its field.
+#[test]
+fn fte_reads_any_number_of_files_and_whole_names() {
+    let count = usize::try_from(PAK_MAX_FILES).unwrap() + 1;
+    let many = PakSpec {
+        entries: empty_entries(count),
+        ..PakSpec::default()
+    };
+    let pak = load_fteqw(&many.build()).unwrap();
+    assert_eq!(pak.entries().len(), count);
+    assert_eq!(pak.missing_entries(), 0);
+
+    let long = "n".repeat(PAK_NAME_SIZE);
+    let spec = PakSpec {
+        entries: vec![entry(&long, b"data")],
+        ..PakSpec::default()
+    };
+    let bytes = spec.build();
+    assert!(load(&bytes).is_err(), "id's engine refuses it");
+    let pak = load_fteqw(&bytes).unwrap();
+    assert_eq!(names(&pak), [long.as_bytes()]);
+    assert_eq!(contents(&bytes, &pak), [Ok(b"data".to_vec())]);
+}
+
+// spec PAK-7.2: a directory cut short gives its whole entries.
+#[test]
+fn fte_reads_a_directory_cut_short() {
+    let spec = PakSpec {
+        entries: empty_entries(3),
+        ..PakSpec::default()
+    };
+    let whole = spec.build();
+    for (cut, found) in [(0, 3), (1, 2), (PAK_ENTRY_SIZE, 2), (PAK_ENTRY_SIZE + 1, 1)] {
+        let pak = load_fteqw(&whole[..whole.len() - cut]).unwrap();
+        assert_eq!(
+            (pak.entries().len(), pak.missing_entries()),
+            (found, 3 - found)
+        );
+    }
+    let mut outside = whole;
+    patch(&mut outside, 4, i32::MAX);
+    assert_eq!(load_fteqw(&outside).unwrap().entries(), []);
+    patch(&mut outside, 4, -1);
+    assert_eq!(load_fteqw(&outside).unwrap().entries(), []);
+    patch(&mut outside, 8, -1);
+    assert_eq!(load_fteqw(&outside).unwrap().missing_entries(), 0);
+    assert_eq!(load_fteqw(b"PACK"), Err(PakError::NotAPackfile));
+    assert_eq!(load_fteqw(b"not a pak at all"), Err(PakError::NotAPackfile));
+}

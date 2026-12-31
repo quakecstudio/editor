@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use qc_edict::system::SystemDefs;
-use qc_progs::{Game, GameProfile};
+use qc_progs::{Engine, Game, GameProfile};
 use qc_project::MemoryLoader;
 use qs_sim::scenario::Scenario;
 
@@ -265,6 +265,37 @@ fn a_quakeworld_scenario_plays_in_its_gamedir() {
     );
 }
 
+// spec SCN-2.12: a scenario played as FTEQW reads FTE's search path, runs the program that the
+// manifest names, and gives it the manifest's settings.
+#[test]
+fn a_scenario_on_fteqw_starts_as_fte_does() {
+    let game = dir("fte-start");
+    let own = game.join("mine");
+    std::fs::create_dir_all(own.join("maps")).unwrap();
+    std::fs::write(own.join("maps/room.bsp"), compiled_room().bsp).unwrap();
+    let manifest = "game mine\nbasegame mine\n-set sv_progs named\n-set chosen 7\n";
+    std::fs::write(game.join("default.fmf"), manifest).unwrap();
+    let world = "float(string name) cvar = #45;\n\
+                 void(string e) error = #10;\n\
+                 void() worldspawn = {\n\
+                 if (cvar(\"chosen\") != 7) error(\"no setting\");\n\
+                 };\n";
+    std::fs::write(
+        own.join("named.dat"),
+        program_of("fte-start", SystemDefs::QUAKE, world),
+    )
+    .unwrap();
+    let words = ["-basedir".to_owned(), game.to_string_lossy().into_owned()];
+    let scenario = Scenario::parse("map room\nframes 1\n").unwrap();
+    let profile = GameProfile::new(Game::Quake, Engine::Fteqw).unwrap();
+    let error = super::play_on_game(&words, &scenario, profile).unwrap_err();
+    // Past worldspawn: the empty program has no player to run a frame for.
+    assert!(
+        error.to_string().starts_with("a server frame failed: "),
+        "{error}"
+    );
+}
+
 // spec SCN-2.10, H2-8.7: a Hexen II scenario reads Hexen II's search path, which checks Raven's
 // paks, not Quake's `gfx/pop.lmp`, and a search path that does not open says why in its words
 #[test]
@@ -296,7 +327,7 @@ fn a_hosts_words_are_read_as_the_search_path_reads_them() {
     ]
     .map(str::to_owned)
     .into();
-    let world = super::GameWords::of(&words, Game::QuakeWorld);
+    let world = super::GameWords::of(&words, GameProfile::own(Game::QuakeWorld));
     assert_eq!(world.gamedir, Some("fortress"));
     assert_eq!(world.basedir, "/first");
     // The host runs `gamedir` with it first, then QuakeWorld's warning setting, under the
@@ -305,11 +336,11 @@ fn a_hosts_words_are_read_as_the_search_path_reads_them() {
     assert_eq!(options.startup, b"gamedir \"fortress\"\n\ncl_warncmd 1\n");
     assert_eq!(options.basedir, "/first");
     for game in [Game::Quake, Game::Hexen2] {
-        let words = super::GameWords::of(&words, game);
+        let words = super::GameWords::of(&words, GameProfile::own(game));
         assert_eq!(words.gamedir, None);
         assert!(words.options(game).startup.is_empty());
     }
-    let none = super::GameWords::of(&[], Game::QuakeWorld);
+    let none = super::GameWords::of(&[], GameProfile::own(Game::QuakeWorld));
     assert_eq!((none.gamedir, none.basedir), (None, "."));
 }
 

@@ -90,6 +90,9 @@ pub struct LoadOptions {
     /// Console text a new host runs before the map's settings are read, as QuakeSpasm's
     /// `Host_Init` runs `exec quake.rc` before the first map (INPUT-3.7); empty for none.
     pub startup: Vec<u8>,
+    /// Console text that FTE runs after each `default.cfg`: its manifest's commands for it
+    /// (FTEBI-53.2); empty for none.
+    pub after_defaults: Vec<u8>,
     /// The host's command line, whose `+` commands `stuffcmds` runs (PHYS-13.13).
     pub command_line: CommandLine,
     /// The edicts (EDICT-1.10), precache lists (LIMIT-6.3) and light styles (LIMIT-6.4) the
@@ -292,6 +295,7 @@ impl World {
             local_consoles: host.local_consoles,
             client_commands: Vec::new(),
             aliases: host.aliases,
+            after_defaults: core::mem::take(&mut options.after_defaults),
             command_line: core::mem::take(&mut options.command_line),
             search_path: core::mem::take(&mut options.search_path),
             packed_files: core::mem::take(&mut options.packed_files),

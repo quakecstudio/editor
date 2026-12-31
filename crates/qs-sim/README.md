@@ -34,6 +34,7 @@ keys are not here: [`qs-game`](../qs-game/README.md) does those.
 | `collision.rs`, `collision/` | What a moving box hits |
 | `messages.rs`, `messages/`, `protocol.rs` | What each player is sent, and the numbers those messages use |
 | `console.rs`, `user_commands.rs`, `settings.rs` | The console, the commands that a player sends (`god`, `say`), and settings such as `sv_gravity` |
+| `fte_start.rs`, `console/fteqw.rs` | How FTE's engine starts a game: the commands, settings, program and first map, and the console commands for them |
 | `input.rs`, `keys.rs` | Turning keys and the mouse into a player's move |
 | `world/bots.rs`, `world/bodies.rs` | Adding and removing bots, and what a bot can read of the level |
 | `world/edit.rs`, `world/reload.rs`, `world/swap.rs`, `world/fire.rs`, `debug.rs` | What the IDE does to a running game: change an entity, load new code or a new map, set off a trigger, stop at a breakpoint |

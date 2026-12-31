@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 
 use eframe::egui::{self, RichText, Ui};
-use qc_progs::Game;
+use qc_progs::{Game, GameProfile};
 use qs_sim::ConsoleName;
 use qs_workbench::WatchName;
 use qs_workbench::debug::Location;
@@ -73,7 +73,7 @@ pub(crate) struct DebugInput {
 impl Default for DebugInput {
     fn default() -> Self {
         // The IDE plays Quake; QuakeWorld runs only in the preview host's own window.
-        let names = ConsoleName::of(Game::Quake)
+        let names = ConsoleName::of(GameProfile::own(Game::Quake))
             .into_iter()
             .map(|name| match name {
                 ConsoleName::Command(name) => Offer {

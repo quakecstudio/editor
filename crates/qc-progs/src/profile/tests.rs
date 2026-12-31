@@ -254,3 +254,19 @@ fn a_builtin_is_no_sign() {
     let own = GameProfile::own(Game::Quake);
     assert_eq!(GameProfile::of_program(Game::Quake, &progs), own);
 }
+
+// spec FTEBI-53.1, FS-7.1: FTE alone finds and starts a game in its own way, whichever game it is
+#[test]
+fn only_fte_starts_a_game_as_fte_does() {
+    for engine in Engine::ALL {
+        for game in [Game::Quake, Game::QuakeWorld, Game::Hexen2] {
+            if let Ok(profile) = GameProfile::new(game, engine) {
+                assert_eq!(
+                    profile.starts_as_fte(),
+                    engine == Engine::Fteqw,
+                    "{engine:?}"
+                );
+            }
+        }
+    }
+}

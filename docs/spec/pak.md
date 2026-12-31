@@ -259,3 +259,21 @@ so that the same files always give the same bytes.
   as PAK-2.10 reads them.
 - **PAK-6.4** At most 2048 files are written (PAK-2.4), and an archive whose length passes
   2^31 - 1 bytes, the largest value its signed 32-bit fields hold, is refused.
+
+## PAK-7 An archive as FTE reads it
+
+**Source:** `engine/common/fs_pak.c`, `FSPAK_LoadArchive`, and `engine/common/common.c`,
+`COM_CleanUpPath` (fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`).
+
+FTE reads the same archives as id's engine does (PAK-1 to PAK-3), with these differences.
+
+### Behaviour
+
+- **PAK-7.1** There is no limit on the number of files. A name that fills its 56 bytes with no NUL
+  is a name of 56 bytes.
+- **PAK-7.2** A directory that the file ends inside gives the entries that are whole. The engine
+  says how many it found: `PAK file table truncated, only found %i files out of %i`.
+- **PAK-7.3** Every name is cleaned, in this order:
+  1. Each `\` becomes `/`.
+  2. Each `..` is removed with the folder before it. A `..` with no `/` before it is removed alone.
+  3. Every `/` at the start is removed.

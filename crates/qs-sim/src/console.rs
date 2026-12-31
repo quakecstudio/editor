@@ -24,7 +24,7 @@
 
 use std::collections::BTreeMap;
 
-use qc_progs::{Game, Progs};
+use qc_progs::{Game, GameProfile, Progs};
 use qc_types::{Etype, Number, Slot, ValueType};
 use qc_vm::convert::float_to_int;
 use qs_bytes::stdio::format_f;
@@ -39,6 +39,8 @@ use crate::spawn::{ParseRules, Parser, Token};
 use crate::user_commands::{COLOR_MASK, COLOR_ROW, ClassRequest, MAX_COLOR, Words, atoi, tokenize};
 use crate::world::quakeworld::operator::USERINFO_SETTINGS;
 use crate::world::{ClientCommand, HostCommand, RawState as _, RestartFrom, World, WorldError};
+
+mod fteqw;
 
 /// `VERSION` (`WinQuake/quakedef.h`), which `version` and `status` print.
 pub(crate) const VERSION: &str = "1.09";
@@ -238,9 +240,15 @@ const QUAKEWORLD_COMMANDS: [&str; 22] = [
     "writeip",
 ];
 
-/// Every command's name `game`'s console runs, the server's and the client's (CON-6.1), in
+/// Every command's name the console of `profile` runs, the server's and the client's (CON-6.1), in
 /// `strcmp` order, as QuakeSpasm's `Cmd_AddCommand` keeps its list, each once.
-fn command_names(game: Game) -> Vec<String> {
+fn command_names(profile: GameProfile) -> Vec<String> {
+    let game = profile.game();
+    let engines = if profile.starts_as_fte() {
+        &fteqw::COMMANDS[..]
+    } else {
+        &[]
+    };
     let own: &[&str] = match game {
         Game::Quake => &[],
         // H2-16.6: Hexen II's own level command.
@@ -259,6 +267,7 @@ fn command_names(game: Game) -> Vec<String> {
         .chain(&KEY_COMMANDS)
         .chain(&DEMO_COMMANDS)
         .chain(own)
+        .chain(engines)
         .map(|name| (*name).to_owned())
         .collect();
     let buttons = match game {
@@ -294,20 +303,22 @@ impl ConsoleName {
     /// `Host_Changelevel_f`, Hexen II's `Host_Changelevel2_f`).
     pub const LEVEL_COMMANDS: [&'static str; 3] = ["map", "changelevel", "changelevel2"];
 
-    /// Every command `game`'s console runs in name order, then every setting its host
+    /// Every command the console of `profile` runs in name order, then every setting its host
     /// registers in name order: the order Tab completes in (CON-4.3). QuakeWorld's settings
     /// are its server's, the client's, its own client's and its userinfo's (QW-15.9).
     #[must_use]
-    pub fn of(game: Game) -> Vec<Self> {
-        let userinfo: &[(&str, &str)] = match game {
+    pub fn of(profile: GameProfile) -> Vec<Self> {
+        let userinfo: &[(&str, &str)] = match profile.game() {
             Game::Quake | Game::Hexen2 => &[],
             Game::QuakeWorld => &USERINFO_SETTINGS,
         };
-        let mut settings: Vec<(&'static str, &'static str)> =
-            registered_settings(game).chain(userinfo).copied().collect();
+        let mut settings: Vec<(&'static str, &'static str)> = registered_settings(profile)
+            .chain(userinfo)
+            .copied()
+            .collect();
         settings.sort_by_key(|&(name, _)| name);
         settings.dedup_by_key(|(name, _)| *name);
-        command_names(game)
+        command_names(profile)
             .into_iter()
             .map(Self::Command)
             .chain(
@@ -480,7 +491,7 @@ impl World {
         if partial.is_empty() {
             return None;
         }
-        ConsoleName::of(self.game())
+        ConsoleName::of(self.profile())
             .into_iter()
             .find(|name| name.name().starts_with(partial))
             .map(|name| name.name().to_owned())
@@ -689,7 +700,7 @@ impl World {
             .get(1)
             .map(|w| String::from_utf8_lossy(w).into_owned());
         let mut count = 0_usize;
-        for name in command_names(self.game()) {
+        for name in command_names(self.profile()) {
             if partial
                 .as_ref()
                 .is_some_and(|p| !name.starts_with(p.as_str()))
@@ -745,6 +756,9 @@ impl World {
                 .get(n)
                 .map_or_default(|w| String::from_utf8_lossy(w).into_owned())
         };
+        if self.profile().starts_as_fte() && self.fteqw_command(progs, &name, &words) {
+            return Flow::Next;
+        }
         // QW-15.7: QuakeWorld's operator commands come before Quake's of the same name, on the
         // host's console only: a client has none of the server's, and forwards `serverinfo`,
         // `Cmd_AddCommand ("serverinfo", NULL);`.
@@ -913,7 +927,7 @@ impl World {
                 }
             }
             "edictcount" => self.edict_count(),
-            "profile" => self.profile(progs),
+            "profile" => self.print_profile(progs),
             "path" => self.path(),
             "sv_protocol" => self.sv_protocol(&words),
             // VIEW-6.5: `SCR_SizeUp_f` and `SCR_SizeDown_f`.
@@ -1020,16 +1034,19 @@ impl World {
     }
 
     /// Whether the console says what it runs and what it cannot: always in Quake; in
-    /// QuakeWorld "`cl_warncmd.value || developer.value`" (QW-15.11).
+    /// QuakeWorld, and under FTE in every game, "`cl_warncmd.value || developer.value`"
+    /// (QW-15.11, FTEBI-53.2).
     fn warns(&self) -> bool {
-        match self.game() {
-            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => true,
-            qc_progs::Game::QuakeWorld => {
-                let cvars = &self.server.builtins.engine().cvars;
-                let on = |name| cvars.value(name).is_some_and(|value| value != 0.0);
-                on("cl_warncmd") || on("developer")
-            }
-        }
+        let asked = match self.game() {
+            Game::QuakeWorld => true,
+            Game::Quake | Game::Hexen2 => self.profile().starts_as_fte(),
+        };
+        !asked || self.setting_is_on("cl_warncmd") || self.setting_is_on("developer")
+    }
+
+    /// Whether the setting `name` is not 0.
+    fn setting_is_on(&self, name: &str) -> bool {
+        self.setting(name).is_some_and(|value| value != 0.0)
     }
 
     /// `Cbuf_InsertText`: `text` before the rest of the buffer.
@@ -1455,7 +1472,7 @@ impl World {
 
     /// `PR_Profile_f` (PHYS-13.7): the ten functions that ran the most statements since the
     /// last, most first, each `%7i` and its name; every count is then 0.
-    fn profile(&mut self, progs: &Progs<'_>) {
+    fn print_profile(&mut self, progs: &Progs<'_>) {
         let mut counts: Vec<(u64, usize)> = self
             .server
             .profile

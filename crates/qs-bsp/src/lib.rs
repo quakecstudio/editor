@@ -51,6 +51,7 @@ pub use lit::{
     BSP_LIT_HEADER_SIZE, BSP_LIT_MAGIC, BSP_LIT_VERSION, ConsolePrint, FoundLit, Lit, LitChoice,
     LitError, PathId, companion_name, mod_load_lighting,
 };
+pub use md4::block_checksum;
 pub use vis_file::{ExternalVis, VIS_EXTENSION, VISPATCH_HEADER_LEN, VisFile, VisMiss, VisRead};
 
 /// The version of a BSP29 file, id's `BSPVERSION` (BSP-1.2).

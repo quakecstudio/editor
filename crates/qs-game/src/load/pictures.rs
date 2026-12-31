@@ -67,6 +67,8 @@ const LMPS: [&str; 42] = [
 const HEXEN2_CONCHARS: &str = "gfx/menu/conchars.lmp";
 /// Hexen II's console background, `Draw_Init`'s `conback` (H2-23.10).
 const HEXEN2_CONBACK: &str = "gfx/menu/conback.lmp";
+/// The status bar's and the console's pictures.
+const GFX_WAD: &str = "gfx.wad";
 /// Hexen II's backtile, `Draw_Init`'s `draw_backtile` (H2-23.9).
 const HEXEN2_BACKTILE: &str = "gfx/menu/backtile.lmp";
 /// `CL_LoadPuzzleStrings`' file (H2-23.7).
@@ -83,8 +85,12 @@ pub(super) fn load_pictures(
     client: &mut Client,
 ) -> Result<Pics, Error> {
     let mut pics = Pics::new();
-    pics.add_wad(&required(search_path, "gfx.wad")?, palette)
-        .map_err(|e| Error::Load(e.to_string()))?;
+    // An FTE game may draw no picture of Quake's, and then it has no gfx.wad (FTEBI-53.9).
+    let has_wad = search_path.find(GFX_WAD.as_bytes()).is_some();
+    if has_wad || search_path.fteqw_game().is_none() {
+        pics.add_wad(&required(search_path, GFX_WAD)?, palette)
+            .map_err(|e| Error::Load(e.to_string()))?;
+    }
     for lmp in LMPS {
         if let Ok(bytes) = required(search_path, lmp) {
             pics.add_lmp(lmp, &bytes, palette)

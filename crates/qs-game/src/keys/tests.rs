@@ -11,13 +11,13 @@ use qs_sim::keys::{
     K_ALT, K_CTRL, K_ENTER, K_ESCAPE, K_F1, K_MOUSE1, K_MWHEELDOWN, K_MWHEELUP, K_SHIFT, K_UPARROW,
 };
 
+use super::DefaultKeys;
 use super::{
     console_key, focus, keynum, menu_bound, modifier_keys, mouse_key, mouse_motion, runs_binding,
     wheel_key,
 };
 use crate::args::HostGame;
 use qc_progs::Game;
-use qs_render::Look;
 
 // spec INPUT-3.1: letters in lower case, digits and punctuation as typed, the named keys by
 // keys.h, the modifiers from egui's state, the mouse's buttons and the wheel
@@ -93,7 +93,7 @@ fn the_console_reads_the_hosts_default_and_config() {
     let game: qs_sim::ModelFiles = std::rc::Rc::new(|name: &str| {
         (name == "default.cfg" || name == "config.cfg").then(|| b"bind a +lookup\n".to_vec())
     });
-    let files = super::host_files(game.clone(), Look::QuakeSpasm, Game::Quake, || None);
+    let files = super::host_files(game.clone(), DefaultKeys::Ours, || None);
     let text = String::from_utf8(files("default.cfg").unwrap()).unwrap();
     assert_eq!(files("DEFAULT.CFG").map(|t| t.len()), Some(text.len()));
     for line in [
@@ -109,7 +109,7 @@ fn the_console_reads_the_hosts_default_and_config() {
     }
     assert_eq!(files("config.cfg").unwrap(), b"", "the game's is not read");
     assert_eq!(files("autoexec.cfg"), None);
-    let saved = super::host_files(game, Look::GlQuake, Game::Quake, || {
+    let saved = super::host_files(game, DefaultKeys::TheGames, || {
         Some(b"bind q +jump\n".to_vec())
     });
     assert_eq!(saved("config.cfg").unwrap(), b"bind q +jump\n");
@@ -162,11 +162,8 @@ fn hexen2s_default_is_the_games_then_the_hosts_bindings() {
     let game: qs_sim::ModelFiles = std::rc::Rc::new(|name: &str| {
         (name == "default.cfg").then(|| b"unbindall\nbind w +attack\n".to_vec())
     });
-    let files = super::host_files(game.clone(), Look::QuakeSpasm, Game::Hexen2, || None);
+    let files = super::host_files(game.clone(), DefaultKeys::Both, || None);
     let text = files("default.cfg").unwrap();
-    // H2-28.1: uHexen2's look, Hexen II's own, takes the same bindings.
-    let uhexen2 = super::host_files(game.clone(), Look::Hexen2, Game::Hexen2, || None);
-    assert_eq!(uhexen2("default.cfg").unwrap(), text);
     let (own, added) = text.split_at(b"unbindall\nbind w +attack\n".len());
     assert_eq!(own, b"unbindall\nbind w +attack\n");
     assert_eq!(added, super::HEXEN2_DEFAULT_CFG);
@@ -185,9 +182,9 @@ fn hexen2s_default_is_the_games_then_the_hosts_bindings() {
         assert!(added.lines().any(|l| l == line), "{line}");
     }
     let missing: qs_sim::ModelFiles = std::rc::Rc::new(|_: &str| None);
-    let files = super::host_files(missing, Look::QuakeSpasm, Game::Hexen2, || None);
+    let files = super::host_files(missing, DefaultKeys::Both, || None);
     assert_eq!(files("default.cfg").unwrap(), super::HEXEN2_DEFAULT_CFG);
-    let files = super::host_files(game, Look::GlQuake, Game::Hexen2, || None);
+    let files = super::host_files(game, DefaultKeys::TheGames, || None);
     assert_eq!(
         files("default.cfg").unwrap(),
         b"unbindall\nbind w +attack\n"

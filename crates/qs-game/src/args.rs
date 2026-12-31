@@ -272,10 +272,6 @@ pub(crate) trait HostGame {
     /// The host's own configuration file for the game, in its config directory (INPUT-4.5):
     /// each game keeps its bindings and settings apart (H2-26.2).
     fn config_file(self) -> &'static str;
-
-    /// [`Self::config_file`] in the host's config directory (`qs-paths`), or none when the
-    /// platform has no such directory.
-    fn config_path(self) -> Option<PathBuf>;
 }
 
 impl HostGame for Game {
@@ -312,12 +308,6 @@ impl HostGame for Game {
             Self::Hexen2 => "quakec-engine-hexen2.cfg",
         }
     }
-
-    fn config_path(self) -> Option<PathBuf> {
-        qs_paths::current()
-            .ok()
-            .map(|dirs| dirs.config().join(self.config_file()))
-    }
 }
 
 /// `--definition` and `--engine` as they are written, before the pair is checked.
@@ -342,6 +332,12 @@ impl core::ops::Deref for ProfileArg {
 
     fn deref(&self) -> &GameProfile {
         &self.0
+    }
+}
+
+impl From<GameProfile> for ProfileArg {
+    fn from(profile: GameProfile) -> Self {
+        Self(profile)
     }
 }
 
@@ -475,6 +471,28 @@ impl Args {
         let line = core::iter::once("quakec-engine".to_owned()).chain(words);
         <Self as clap::Parser>::try_parse_from(engine_style(line))
             .map_err(|error| Error::Usage(error.to_string()))
+    }
+
+    /// The file that keeps the host's settings, in its config directory (`qs-paths`), or none when
+    /// the platform has no such directory. An FTE mod has a file of its own, named after its
+    /// folder, because its settings are its own program's (FTEBI-53.9).
+    pub(crate) fn config_path(&self) -> Option<PathBuf> {
+        let file = if self.profile.starts_as_fte() {
+            let base = || self.basedir.as_ref()?.file_name()?.to_str();
+            let folder = self.game.last().map(String::as_str).or_else(base);
+            let folder: String = folder
+                .unwrap_or_default()
+                .chars()
+                .map(|c| match c.to_ascii_lowercase() {
+                    c if c.is_ascii_alphanumeric() || c == '-' => c,
+                    _ => '_',
+                })
+                .collect();
+            format!("quakec-engine-fteqw-{folder}.cfg")
+        } else {
+            self.profile.game().config_file().to_owned()
+        };
+        Some(qs_paths::current().ok()?.config().join(file))
     }
 
     /// The engine's command line for the game filesystem: `-basedir`, `-game`, `-rogue`,

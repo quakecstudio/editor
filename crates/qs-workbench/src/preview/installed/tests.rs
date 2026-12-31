@@ -626,7 +626,7 @@ fn played(spec: &qs_engine::LaunchSpec) -> (Option<&str>, Option<&str>) {
     (definition(spec), engine.map(String::as_str))
 }
 
-// spec ENGT-6.1, ENGT-6.3, ENGT-6.5, ENGT-6.6: with no engine named, a mod plays as the game its
+// spec ENGT-6.1, ENGT-6.3, ENGT-6.5, ENGT-6.9: with no engine named, a mod plays as the game its
 // program's CRC names, wherever FTEQW finds the program: on FTEQW with FTE's opcodes, and with
 // id's alone on that game's own engine; the status names the engine
 #[test]
@@ -679,7 +679,7 @@ fn an_installed_mod_plays_on_the_engine_it_was_made_for() {
     }
 }
 
-// spec ENGT-6.5, ENGT-6.6: a folder with a program for each game plays the one that the engine
+// spec ENGT-6.5, ENGT-6.9: a folder with a program for each game plays the one that the engine
 // named loads, and Quake's with no engine named
 #[test]
 fn an_engine_named_plays_its_own_program_of_two() {

@@ -173,6 +173,10 @@ slow in a way no time budget shows (TEST-13). `cargo xtask bench` reads the tabl
   second of server frames, changes to the other of LibreQuake's `start` and `lq_e0m1` and draws a frame.
   So the count is of a level that has just begun. What a level holds later depends on what its bots have
   seen.
+
+  The Vulkan driver's memory allocator has tables that double once, in a round that differs from run
+  to run. So before the first level, and in each of the ten rounds that are not counted, 8,192 small
+  buffers are made and freed. The tables then have their last size before the count begins.
 - **`soak_open_project`:** the app with no window opens the 50,000-line project and a small one in
   turn, 200 rounds.
 - **`soak_type_undo`:** a line typed in the 50,000-line project, the check after typing taken, then

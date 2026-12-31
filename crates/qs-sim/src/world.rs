@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use qc_builtins::info::InfoString;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
-use qc_progs::{Game, Progs};
+use qc_progs::{Game, GameProfile, Progs};
 use qc_types::{EntityRef, Slot};
 use qc_vm::convert::double_to_float;
 use qc_vm::{Machine, RunError};
@@ -169,6 +169,8 @@ pub struct World {
     pub(crate) client_commands: Vec<ClientCommand>,
     /// The console's aliases, newest first (PHYS-13.12).
     pub(crate) aliases: Vec<(String, String)>,
+    /// [`LoadOptions::after_defaults`].
+    pub(crate) after_defaults: Vec<u8>,
     /// [`LoadOptions::command_line`].
     pub(crate) command_line: CommandLine,
     /// The search path the host gave, for `path` (PHYS-13.7).
@@ -674,6 +676,11 @@ impl World {
     #[must_use]
     pub fn game(&self) -> Game {
         self.machine.edicts().layout().game()
+    }
+
+    /// The game with the engine that plays it (ENGT-3.16).
+    pub(crate) fn profile(&self) -> GameProfile {
+        self.machine.edicts().layout().profile()
     }
 
     /// The format of the map it runs, which every other BSP of its level is read in (H2-10.1).

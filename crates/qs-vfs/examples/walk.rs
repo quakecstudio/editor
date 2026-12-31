@@ -35,6 +35,7 @@ use qs_bsp::{Bsp, BspLoader, ConsolePrint, FoundLit, LitChoice, PathId, mod_load
 use qs_map::MapFile;
 use qs_mdl::md5::md5_anim_path;
 use qs_mdl::{Md5Anim, Md5Mesh, Mdl, Sprite};
+use qs_pak::Pak;
 use qs_vfs::{Element, FileRef, StdFs, Vfs};
 use qs_wad::{WAD_GFX_NAME, Wad};
 use qs_wav::{s_load_sound, sound_name};
@@ -173,9 +174,9 @@ fn main() -> Result<(), String> {
             Element::Archive(archive) => println!(
                 "archive {}: {} entries, directory CRC {}, modified {}",
                 archive.name(),
-                archive.pak().entries().len(),
-                archive.pak().directory_crc(),
-                archive.pak().is_modified()
+                archive.file_count(),
+                archive.pak().map_or_default(Pak::directory_crc),
+                archive.pak().is_some_and(Pak::is_modified)
             ),
             Element::Directory(directory) => println!("directory {}", directory.name()),
         }

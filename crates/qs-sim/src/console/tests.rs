@@ -6,7 +6,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use qc_progs::{Game, Progs};
+use qc_progs::{Game, GameProfile, Progs};
 
 use super::CommandLine;
 use crate::settings::registered_settings;
@@ -583,7 +583,7 @@ fn the_console_completes_commands_then_settings() {
 // name, each setting with the default it is declared with
 #[test]
 fn the_console_lists_its_commands_then_its_settings() {
-    let names = super::ConsoleName::of(Game::Quake);
+    let names = super::ConsoleName::of(GameProfile::own(Game::Quake));
     let commands: Vec<&str> = names
         .iter()
         .take_while(|name| matches!(name, super::ConsoleName::Command(_)))
@@ -614,13 +614,13 @@ fn the_console_lists_its_commands_then_its_settings() {
 #[test]
 fn hexen2s_own_viewsize_stands_over_quakes() {
     let viewsize = |game| {
-        registered_settings(game)
+        registered_settings(GameProfile::own(game))
             .find(|(name, _)| *name == "viewsize")
             .map(|&(_, default)| default)
     };
     assert_eq!(viewsize(Game::Hexen2), Some("110"));
     assert_eq!(viewsize(Game::Quake), Some("100"));
-    let listed = super::ConsoleName::of(Game::Hexen2);
+    let listed = super::ConsoleName::of(GameProfile::own(Game::Hexen2));
     let defaults: Vec<_> = listed
         .iter()
         .filter(|name| name.name() == "viewsize")
@@ -809,7 +809,7 @@ fn the_progs_own_settings_are_registered() {
         "scratch4",
     ];
     let default = |game, name: &str| {
-        registered_settings(game)
+        registered_settings(GameProfile::own(game))
             .find(|(n, _)| *n == name)
             .map(|(_, default)| *default)
     };

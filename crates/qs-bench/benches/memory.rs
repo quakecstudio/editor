@@ -196,6 +196,7 @@ impl GpuSteady {
         assert!(counted, "wgpu counts nothing without its counters feature");
         let map = game.map();
         if self.round <= heap::WARM {
+            game.settle().expect("the device is not lost");
             self.warm.insert(map.to_owned(), held);
         } else {
             let (round, warm) = (self.round, self.warm.get(map));

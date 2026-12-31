@@ -8,18 +8,19 @@
 
 use std::rc::Rc;
 
+use qc_progs::{Game, GameProfile, Progs, ReadOptions};
 use qs_bsp::{Bsp, BspFormat, BspLoader, ConsolePrint};
 use qs_client::{Client, DemoRecorder};
 use qs_render::{Play, SurfaceSettings};
 use qs_sim::debug::Debugger;
 use qs_sim::input::Input;
-use qs_sim::{Arrival, HostState, SaveGame, SpawnParms};
-use qs_vfs::{FS_GAMENAME, QW_GAMENAME};
+use qs_sim::{Arrival, FteStart, HostState, SaveGame, SpawnParms};
+use qs_vfs::{FS_GAMENAME, LoadedFile, QW_GAMENAME, StdFs, Vfs};
 
 use crate::Error;
 use crate::args::{Args, HostGame};
 use crate::demos::{Demos, Level};
-use crate::game::{Game, HostAction, NextLevel};
+use crate::game::{Game as PlayedGame, HostAction, NextLevel};
 use crate::map_bsp::MapBsp;
 use crate::played_level::PlayedLevel;
 use crate::rand::Rand;
@@ -257,16 +258,26 @@ impl Args {
     /// The level the host opens on (H2-27.15): the map named, else Hexen II's menu over
     /// `demo1`'s files, as uHexen2 starts with no map and its `hexen.rc` opens the menu, or
     /// `demo1` as a new game when headless, with no menu to start one from, else Quake's
-    /// `start`.
-    pub(crate) fn first_level(&self) -> (&str, Opening) {
-        match (&self.map, self.profile.game()) {
-            (Some(map), _) => (map, Opening::Level),
-            (None, qc_progs::Game::Hexen2) if self.headless => (HEXEN2_MENU_MAP, Opening::Level),
-            (None, qc_progs::Game::Hexen2) => (HEXEN2_MENU_MAP, Opening::Menu),
-            (None, qc_progs::Game::Quake | qc_progs::Game::QuakeWorld) => {
-                (START_MAP, Opening::Level)
-            }
+    /// `start`. Under FTE it is the first of the maps that FTE's server tries (FTEBI-53.7).
+    pub(crate) fn first_level(&self) -> (String, Opening) {
+        if let Some(map) = &self.map {
+            return (map.clone(), Opening::Level);
         }
+        let opening = match self.profile.game() {
+            Game::Hexen2 if !self.headless => Opening::Menu,
+            Game::Hexen2 | Game::Quake | Game::QuakeWorld => Opening::Level,
+        };
+        if self.profile.starts_as_fte() {
+            let words = self.engine();
+            let files = Vfs::fteqw(StdFs, &words, ".");
+            let map = FteStart::new(&files, &words).first_map();
+            return (map.unwrap_or_else(|| START_MAP.to_owned()), opening);
+        }
+        let map = match self.profile.game() {
+            Game::Hexen2 => HEXEN2_MENU_MAP,
+            Game::Quake | Game::QuakeWorld => START_MAP,
+        };
+        (map.to_owned(), opening)
     }
 
     /// The map the host starts on, loaded as [`Args::load_map`] loads it with `startup`,
@@ -278,17 +289,19 @@ impl Args {
         let mut loaded = self.load_map(LevelRequest {
             opening,
             recorder: Some(demos.recorder()),
-            ..LevelRequest::new(map, LevelHost::New(startup))
+            ..LevelRequest::new(&map, LevelHost::New(startup))
         })?;
         // QW-15.8: what the startup printed is still shown after the level is read again.
         let host = loaded.game.world().host_state();
-        if self.reads_first_level_again(host.quake_world_gamedir()) {
+        if self.reads_first_level_again(host.quake_world_gamedir())
+            || self.starts_another_program(&map, &host)
+        {
             let printed = loaded.game.take_printed();
             demos = Demos::new();
             loaded = self.load_map(LevelRequest {
                 opening,
                 recorder: Some(demos.recorder()),
-                ..LevelRequest::new(map, LevelHost::Kept(Box::new(host)))
+                ..LevelRequest::new(&map, LevelHost::Kept(Box::new(host)))
             })?;
             for line in printed {
                 loaded.game.console_line(&String::from_utf8_lossy(&line));
@@ -319,14 +332,14 @@ impl Args {
     /// `Host_Savegame_f` and `Host_Loadgame_f` do, or the host stopped.
     pub(crate) fn act(
         &self,
-        game: &mut Game,
+        game: &mut PlayedGame,
         action: HostAction,
         (demos, client): (&mut Demos, &mut Client),
     ) -> Outcome {
         // H2-16.6: Hexen II saves and loads its levels' state itself.
         let hexen2_saves = match game.world().game() {
-            qc_progs::Game::Hexen2 => true,
-            qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => false,
+            Game::Hexen2 => true,
+            Game::Quake | Game::QuakeWorld => false,
         };
         match action {
             HostAction::Level(next) => {
@@ -378,7 +391,7 @@ impl Args {
     /// (CLIENT-11.1).
     fn next_level(
         &self,
-        game: &mut Game,
+        game: &mut PlayedGame,
         next: NextLevel,
         watched: Option<Watched>,
         recorder: &mut DemoRecorder,
@@ -404,7 +417,7 @@ impl Args {
     /// Tells the demos how a level asked for came out (CLIENT-10.8), and gives it back.
     fn tell_demos(
         mut outcome: Outcome,
-        game: &mut Game,
+        game: &mut PlayedGame,
         (demos, client): (&mut Demos, &mut Client),
     ) -> Outcome {
         let level = match &mut outcome {
@@ -417,11 +430,15 @@ impl Args {
 
     /// QuakeWorld's game directory for a level's search path (QW-15.2, QW-15.8): a new host's
     /// last `-game`, which its startup text runs as the server's `gamedir`
-    /// ([`Self::startup_text`]); a kept host's, as its console last set it. `None` for Quake.
+    /// ([`Self::startup_text`]); a kept host's, as its console last set it. `None` for Quake, and
+    /// under FTE, whose search path has the folders of the command line alone (FS-7.5).
     fn quake_world_gamedir(&self, host: Option<&HostState>) -> Option<String> {
+        if self.profile.starts_as_fte() {
+            return None;
+        }
         match self.profile.game() {
-            qc_progs::Game::QuakeWorld => {}
-            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => return None,
+            Game::QuakeWorld => {}
+            Game::Quake | Game::Hexen2 => return None,
         }
         match host {
             Some(host) => host.quake_world_gamedir().map(str::to_owned),
@@ -439,11 +456,8 @@ impl Args {
         startup: Vec<u8>,
     ) -> Vec<u8> {
         match (self.profile.game(), host) {
-            (qc_progs::Game::QuakeWorld, None) => {
-                qs_sim::LoadOptions::quake_world_startup(gamedir, &startup)
-            }
-            (qc_progs::Game::QuakeWorld, Some(_))
-            | (qc_progs::Game::Quake | qc_progs::Game::Hexen2, _) => startup,
+            (Game::QuakeWorld, None) => qs_sim::LoadOptions::quake_world_startup(gamedir, &startup),
+            (Game::QuakeWorld, Some(_)) | (Game::Quake | Game::Hexen2, _) => startup,
         }
     }
 
@@ -451,15 +465,58 @@ impl Args {
     /// `left` (QW-15.8): under QuakeWorld, when it is not the one the level was read through,
     /// as qwsv runs a `+gamedir` before its `+map`.
     fn reads_first_level_again(&self, left: Option<&str>) -> bool {
+        if self.profile.starts_as_fte() {
+            return false;
+        }
         let read_through = self
             .game
             .last()
             .map(String::as_str)
             .filter(|dir| ![FS_GAMENAME, QW_GAMENAME].contains(dir));
         match self.profile.game() {
-            qc_progs::Game::QuakeWorld => left != read_through,
-            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => false,
+            Game::QuakeWorld => left != read_through,
+            Game::Quake | Game::Hexen2 => false,
         }
+    }
+
+    /// Whether the startup text left a setting by which FTE runs another program for `map` than the
+    /// one that was read before the text ran (FTEBI-53.6).
+    fn starts_another_program(&self, map: &str, host: &HostState) -> bool {
+        if !self.profile.starts_as_fte() {
+            return false;
+        }
+        let words = self.engine();
+        let files = Vfs::fteqw(StdFs, &words, ".");
+        let start = FteStart::new(&files, &words);
+        let program = |host| {
+            let named = start.named_program(host);
+            files.server_progs(*self.profile, map, named.as_deref())
+        };
+        program(None) != program(Some(host))
+    }
+
+    /// These arguments with the game that the header of the first level's program names, under FTE
+    /// and when the header names one (FTEBI-53.10). A program that cannot be read is left for the
+    /// level's load to refuse.
+    pub(crate) fn of_its_program(&self) -> Self {
+        let mut args = self.clone();
+        if self.profile.starts_as_fte() {
+            let words = self.engine();
+            let files = Vfs::fteqw(StdFs, &words, ".");
+            let named = FteStart::new(&files, &words).named_program(None);
+            let map = self.first_level().0;
+            let name = files.server_progs(*self.profile, &map, named.as_deref());
+            let bytes = files.load(name.as_bytes()).ok().flatten();
+            let bytes = bytes.map_or_default(LoadedFile::into_bytes);
+            let program = Progs::read_with(&bytes, ReadOptions::UNCHECKED).ok();
+            let profile = program
+                .and_then(|program| program.game())
+                .and_then(|game| GameProfile::new(game, self.profile.engine()).ok());
+            if let Some(profile) = profile {
+                args.profile = profile.into();
+            }
+        }
+        args
     }
 
     /// Whether the game starts paused (BRIDGE-3.6): `--paused` with a bridge, whose client
