@@ -228,6 +228,7 @@ impl World {
             cvars.create(name, value);
             cvars.set(name, value);
         }
+        world.number_builtins(progs);
         let rules = world.game_rules(objectives);
         world.make_room(options.room, options.game_names);
         // H2-13.6: whether the Demoness may be chosen.

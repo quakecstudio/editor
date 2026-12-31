@@ -103,6 +103,8 @@ impl BaseBuiltins {
             .filter(|&i| i >= 1)
             .is_none()
         {
+            self.engine
+                .print(format!("SV_StartSound: {name} not precached\n"));
             return Ok(());
         }
         num_for_edict(context, entity)?;
@@ -158,6 +160,7 @@ impl BaseBuiltins {
         let _atten = read_parm_float(context, PARM3)?;
         let name = String::from_utf8_lossy(&samp).into_owned();
         if self.engine.precache_index(Precache::Sound, &name).is_none() {
+            self.engine.print(format!("no precache: {name}\n"));
             return Ok(());
         }
         self.write_bytes(context, MessageDest::Init, H2_AMBIENTSOUND_BYTES)

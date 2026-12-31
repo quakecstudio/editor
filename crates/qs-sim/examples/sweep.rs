@@ -12,7 +12,7 @@
 use std::io::Write as _;
 use std::rc::Rc;
 
-use qc_progs::Progs;
+use qc_progs::{GameProfile, Progs};
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::localization::{Localization, RRE_LOC_FILE};
 use qs_sim::protocol::ProtocolVersion;
@@ -55,7 +55,7 @@ fn main() -> Result<(), String> {
             .map(LoadedFile::into_bytes)
     };
     let mut progs_bytes = read("progs.dat").ok_or("progs.dat is not on the search path")?;
-    let builtins = patch_builtins(&mut progs_bytes);
+    let builtins = patch_builtins(&mut progs_bytes, GameProfile::default());
     let progs = Progs::read(&progs_bytes).map_err(|e| format!("progs.dat: {e}"))?;
     let localization = vfs
         .load_rerelease(RRE_LOC_FILE)

@@ -113,9 +113,11 @@ impl BaseBuiltins {
         let _vol = read_parm_float(context, PARM2)?;
         let _atten = read_parm_float(context, PARM3)?;
         let name = String::from_utf8_lossy(cstr(&sample)).into_owned();
-        if self.engine.played.is_none()
-            || self.engine.precache_index(Precache::Sound, &name).is_none()
-        {
+        if self.engine.precache_index(Precache::Sound, &name).is_none() {
+            self.engine.print(format!("no precache: {name}\n"));
+            return Ok(());
+        }
+        if self.engine.played.is_none() {
             return Ok(());
         }
         self.write_bytes(context, MessageDest::Init, VKQUAKE_AMBIENTSOUND_BYTES)

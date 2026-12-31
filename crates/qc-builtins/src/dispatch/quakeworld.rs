@@ -314,7 +314,8 @@ impl BaseBuiltins {
         let mut command = b"map ".to_vec();
         command.extend_from_slice(cstr(&text));
         command.push(b'\n');
-        self.engine.append_command(&command).or(Ok(()))
+        self.engine.append_command(&command);
+        Ok(())
     }
 
     /// `logfrag(killer, killed)`, QuakeWorld's `PF_logfrag` (QW-3.3): both edicts through

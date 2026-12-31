@@ -8,6 +8,7 @@ use core::fmt;
 use qc_edict::system::{SysField, SysGlobal};
 
 use crate::engine_state::{Precache, QW_MAX_MSGLEN};
+use crate::fte::FteError;
 use crate::hexen2_strings::StringsUser;
 use crate::table::BUILTIN_FIXME_MESSAGE;
 
@@ -77,6 +78,8 @@ pub enum RuntimeError {
         /// The name of the function the progs called it through.
         name: String,
     },
+    /// An error of one of FTE's own builtins (FTEBI-2.4).
+    Fte(FteError),
     /// `G_EDICT` on a value that does not name an edict (BUILTIN-2.7, DIFF-6.6).
     InvalidEntity,
     /// A string value outside the table and the engine strings (BUILTIN-2.8, DIFF-6.6).
@@ -169,6 +172,7 @@ impl fmt::Display for RuntimeError {
             Self::UnimplementedBuiltin { number, name } => {
                 write!(f, "unimplemented builtin #{number} - {name}")
             }
+            Self::Fte(error) => write!(f, "{error}"),
             Self::InvalidEntity => f.write_str("invalid entity"),
             Self::InvalidString => f.write_str("invalid string"),
             Self::InvalidField => f.write_str("invalid field"),

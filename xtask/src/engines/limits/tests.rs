@@ -7,7 +7,7 @@
 )]
 
 use super::{Bsp2Shown, Kind, LimitFile, LimitRow, Reading, check, read, render};
-use crate::engines::{Pin, load};
+use crate::engines::{Pin, Sources, load};
 
 const C: &str = "\
 #define MAX_MODELS\t\t4096 // a comment
@@ -77,7 +77,7 @@ fn pins() -> Vec<Pin> {
         .parent()
         .unwrap()
         .to_path_buf();
-    load(&root).unwrap().0
+    load(&root).unwrap().source
 }
 
 // spec ENGT-5.2: a quote matches the file's code token by token, comments dropped and a
@@ -273,7 +273,11 @@ fn the_pinned_limit_files() {
         .parent()
         .unwrap()
         .to_path_buf();
-    let (pins, files) = load(&root).unwrap();
+    let Sources {
+        source: pins,
+        limit_file: files,
+        ..
+    } = load(&root).unwrap();
     assert!(files.len() >= 14);
     for f in &files {
         check(f, &pins).unwrap();

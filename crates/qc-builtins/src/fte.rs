@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PR_ResetBuiltins, PR_EnableEBFSBuiltin, PR_SSQC_MapNamedBuiltin
+
+//! Which of FTEQW's functions answers each builtin number of a program (FTEBI-1).
+//!
+//! A program calls a builtin by its number. FTEQW gives a builtin the number that the program's game
+//! has for it, or an extension number, or one of its own for a builtin that the program declares by
+//! name alone. [`Numbers`] is the table that results.
+
+mod error;
+mod extensions;
+mod table;
+#[cfg(test)]
+mod tests;
+
+use qc_progs::{FTE_NUM_BUILTINS, Game, GameProfile};
+
+pub use error::FteError;
+pub use extensions::{Logic, Mvdsv, Offered, Rules, Taken};
+use extensions::{MVDSV, RERELEASE};
+pub use table::Function;
+
+/// QuakeWorld's builtin that takes a number that two builtins ask for (FTEBI-1.2).
+const VWEP_MODEL: (&str, usize) = ("precache_vwep_model", 532);
+
+/// What FTE prints when a program gets MVDSV's builtins (FTEBI-1.6).
+const MVDSV_ENABLED: &str = "Be aware that MVDSV does not follow standards. Please encourage mod developers to not require pr_imitatemvdsv to be set.\n";
+
+/// What FTE prints when one of MVDSV's numbers is taken (FTEBI-1.6).
+const MVDSV_FAILED: &str = "Failed to register all MVDSV builtins\n";
+
+/// One row of `BuiltinList`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Row {
+    name: &'static str,
+    /// `None` for `PF_Fixme`: a builtin the server does not have.
+    function: Option<Function>,
+    /// `nqnum`, `qwnum` and `h2num`: its number in each game's own table, 0 for none.
+    quake: usize,
+    quakeworld: usize,
+    hexen2: usize,
+    /// `ebfsnum`: its number where the game's own table has nothing, 0 for none.
+    extension: usize,
+    standing: Standing,
+}
+
+/// Whether FTE still offers a row's builtin by its extension number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    Current,
+    /// `obsolete`: the number is the row's only when no current row has it.
+    Obsolete,
+}
+
+impl Row {
+    /// A row with its numbers in the source's order.
+    const fn server(
+        name: &'static str,
+        function: Option<Function>,
+        [quake, quakeworld, hexen2, extension]: [usize; 4],
+    ) -> Self {
+        Self {
+            name,
+            function,
+            quake,
+            quakeworld,
+            hexen2,
+            extension,
+            standing: Standing::Current,
+        }
+    }
+
+    const fn obsolete(mut self) -> Self {
+        self.standing = Standing::Obsolete;
+        self
+    }
+
+    /// The row's number in the own table of `game`.
+    const fn game_number(&self, game: Game) -> usize {
+        match game {
+            Game::Quake => self.quake,
+            Game::QuakeWorld => self.quakeworld,
+            Game::Hexen2 => self.hexen2,
+        }
+    }
+
+    /// Whether the own table of `game` has the row at a number that this project's builtins of the
+    /// game reach.
+    fn is_games(&self, game: Game) -> bool {
+        let limit = GameProfile::own(game).num_builtins();
+        let number = u32::try_from(self.game_number(game)).unwrap_or(u32::MAX);
+        number != 0 && limit.is_none_or(|limit| number < limit)
+    }
+
+    /// The first row with the name `name` and a function.
+    fn named(name: &[u8]) -> Option<&'static Self> {
+        let mut rows = table::SERVER.iter();
+        rows.find(|row| row.function.is_some() && row.name.as_bytes() == name)
+    }
+}
+
+impl Function {
+    /// The first name that FTE's table has for the function.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        let mut rows = table::SERVER.iter();
+        rows.find(|row| row.function == Some(self))
+            .map_or("", |row| row.name)
+    }
+}
+
+/// What answers a call of a builtin number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// The builtin of this number in the own table of the program's game.
+    Game(u32),
+    /// A function that the game's own engine does not have.
+    Fte(Function),
+    /// `PF_Fixme`: nothing.
+    Missing,
+}
+
+/// Why a builtin that a program declares by name has no number (FTEBI-1.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unnamed {
+    /// FTE has no builtin of the name.
+    Unknown,
+    /// Every number has a builtin.
+    NoNumber,
+}
+
+/// The function of each builtin number, FTE's `pr_builtin` (FTEBI-1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Numbers {
+    /// The game whose program it is.
+    game: Game,
+    /// By number; `None` is `PF_Fixme`.
+    functions: Vec<Option<Function>>,
+}
+
+impl Numbers {
+    /// The numbers of a program of `game` that is being loaded: none has a builtin.
+    #[must_use]
+    pub fn new(game: Game) -> Self {
+        Self {
+            game,
+            functions: (0..FTE_NUM_BUILTINS).map(|_| None).collect(),
+        }
+    }
+
+    /// `PR_ResetBuiltins`: gives builtins the numbers that a program of the game starts with
+    /// (FTEBI-1.2, FTEBI-1.6). The builtins that the program declares by name have theirs by now.
+    /// Returns what FTE prints, nothing for most programs.
+    pub fn reset(&mut self, rules: Rules) -> &'static str {
+        for row in table::SERVER {
+            self.set(row.game_number(self.game), row.function);
+        }
+        let game = self.game;
+        let mut enable = |&(name, number): &(&str, usize)| self.enable(name, number, rules.taken);
+        let printed = match game {
+            Game::QuakeWorld => {
+                let _enabled = enable(&VWEP_MODEL);
+                match rules.mvdsv {
+                    Mvdsv::Not => "",
+                    // FTE goes no further than the first one that fails.
+                    Mvdsv::Imitated if MVDSV.iter().all(&mut enable) => MVDSV_ENABLED,
+                    Mvdsv::Imitated => MVDSV_FAILED,
+                }
+            }
+            Game::Quake | Game::Hexen2 => "",
+        };
+        match rules.logic {
+            Logic::Rerelease => {
+                for builtin in &RERELEASE {
+                    let _enabled = enable(builtin);
+                }
+            }
+            Logic::Original => {}
+        }
+        match (rules.logic, rules.offered) {
+            (Logic::Rerelease, _) => {}
+            (Logic::Original, Offered::Asked) => {}
+            (Logic::Original, Offered::AtStart) => self.enable_extensions(),
+        }
+        printed
+    }
+
+    /// Gives each extension number that nothing has yet to the one current row that asks for it, or
+    /// to an obsolete row when no current one does (FTEBI-1.2).
+    fn enable_extensions(&mut self) {
+        // `builtincount`: the current rows that ask for each number.
+        let mut askers = vec![0_usize; self.functions.len()];
+        for row in table::SERVER {
+            if row.standing == Standing::Current
+                && row.function.is_some()
+                && let Some(count) = askers.get_mut(row.extension)
+            {
+                *count = count.saturating_add(1);
+            }
+        }
+        for row in table::SERVER {
+            let alone = match row.standing {
+                Standing::Current => 1,
+                Standing::Obsolete => 0,
+            };
+            if self.function(row.extension).is_none() && askers.get(row.extension) == Some(&alone) {
+                self.set(row.extension, row.function);
+            }
+        }
+    }
+
+    /// `PR_EnableEBFSBuiltin`: gives the builtin `name` the number `number`. Whether it has it now.
+    fn enable(&mut self, name: &str, number: usize, taken: Taken) -> bool {
+        let Some(row) = Row::named(name.as_bytes()) else {
+            return false;
+        };
+        match (taken, self.function(number)) {
+            (Taken::Kept, Some(function)) => row.function == Some(function),
+            (Taken::Kept, None) | (Taken::Replaced, _) => {
+                self.set(number, row.function);
+                true
+            }
+        }
+    }
+
+    /// Number 0 is no builtin's: a row has it for a number it lacks.
+    fn set(&mut self, number: usize, function: Option<Function>) {
+        if number != 0
+            && let Some(slot) = self.functions.get_mut(number)
+        {
+            *slot = function;
+        }
+    }
+
+    /// The function of builtin `number`; `None` when the engine has none.
+    fn function(&self, number: usize) -> Option<Function> {
+        self.functions.get(number).copied().flatten()
+    }
+
+    /// What answers a call of builtin `number`.
+    #[must_use]
+    pub fn answer(&self, number: u32) -> Answer {
+        let called = usize::try_from(number).unwrap_or(usize::MAX);
+        let Some(function) = self.function(called) else {
+            return Answer::Missing;
+        };
+        let mut rows = table::SERVER
+            .iter()
+            .filter(|row| row.function == Some(function) && row.is_games(self.game));
+        // The game may have a function at several numbers.
+        let first = rows.clone().next();
+        let row = rows
+            .find(|row| row.game_number(self.game) == called)
+            .or(first);
+        row.and_then(|row| u32::try_from(row.game_number(self.game)).ok())
+            .map_or(Answer::Fte(function), Answer::Game)
+    }
+
+    /// Gives `number` the builtin `name`, as a line of `fte_bimap.txt` asks (FTEBI-1.7). `fixme` takes
+    /// away the one that the number has. Whether FTE has the builtin.
+    ///
+    /// FTE writes past its table for a number that it does not have. Here the line does nothing.
+    pub fn remap(&mut self, number: i32, name: &[u8]) -> bool {
+        let function = match Row::named(name) {
+            Some(row) => row.function,
+            None if table::SERVER
+                .first()
+                .is_some_and(|row| row.name.as_bytes() == name) =>
+            {
+                None
+            }
+            None => return false,
+        };
+        if let Ok(number) = usize::try_from(number) {
+            self.set(number, function);
+        }
+        true
+    }
+
+    /// `PR_SSQC_MapNamedBuiltin`: gives the builtin `name` the highest number that is free and
+    /// returns it (FTEBI-1.4).
+    ///
+    /// # Errors
+    ///
+    /// [`Unnamed`] when the engine has no such builtin, or no number is free.
+    pub fn map_named(&mut self, name: &[u8]) -> Result<u32, Unnamed> {
+        let row = Row::named(name).ok_or(Unnamed::Unknown)?;
+        let number = self
+            .functions
+            .iter()
+            .rposition(Option::is_none)
+            .filter(|number| *number != 0)
+            .ok_or(Unnamed::NoNumber)?;
+        self.set(number, row.function);
+        u32::try_from(number).map_err(|_| Unnamed::NoNumber)
+    }
+
+    /// The names of the rows whose extension number is `number`, up to the first row whose function
+    /// is `NULL` (FTEBI-1.5).
+    pub(crate) fn listed(number: u32) -> impl Iterator<Item = &'static str> {
+        let number = usize::try_from(number).unwrap_or(0);
+        let rows = table::SERVER.iter();
+        rows.filter(move |row| number != 0 && row.extension == number)
+            .map(|row| row.name)
+    }
+}

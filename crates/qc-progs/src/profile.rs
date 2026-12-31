@@ -45,6 +45,9 @@ pub const VKQUAKE_RUNAWAY: u32 = 0x0100_0001;
 /// in `PR_ExecuteCode` (FTEVM-15.7).
 pub const FTE_RUNAWAY: u32 = 100_000_000;
 
+/// The builtin numbers FTE's server has, 0 included: `builtin_t pr_builtin[1024];` (FTEBI-1.1).
+pub const FTE_NUM_BUILTINS: u32 = 1024;
+
 /// A game with the engine that plays it (ENGT-3.16): the one value that says what a program is
 /// run as.
 ///
@@ -226,18 +229,18 @@ impl GameProfile {
 
     /// The entries in the engine's builtin table, which a builtin number must be below
     /// (VM-14.7): 79 for id's (LIMIT-5.1), 83 for QuakeWorld's (QW-3.1), 114 for Hexen II's
-    /// (H2-2.3), and `None` for vkQuake, where every number reaches the dispatch
-    /// (BUILTIN-18.1). The host answers FTEQW's builtins with the game's own.
+    /// (H2-2.3), 1024 for FTEQW's (FTEBI-1.1), and `None` for vkQuake, where every number
+    /// reaches the dispatch (BUILTIN-18.1).
     #[must_use]
     pub const fn num_builtins(self) -> Option<u32> {
         match self.engine {
             Engine::VkQuake => None,
+            Engine::Fteqw => Some(FTE_NUM_BUILTINS),
             Engine::Vanilla
             | Engine::QuakeSpasm
             | Engine::Ironwail
             | Engine::DarkPlaces
             | Engine::Kex
-            | Engine::Fteqw
             | Engine::QuakeWorld
             | Engine::Hexen2 => Some(match self.game {
                 Game::Quake => LIMIT_NUM_BUILTINS,

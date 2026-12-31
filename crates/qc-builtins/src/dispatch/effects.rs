@@ -79,13 +79,14 @@ impl BaseBuiltins {
         }
         let samp = self.engine.read_parm_string(context, PARM2)?;
         let name = String::from_utf8_lossy(&samp).into_owned();
-        // BUILTIN-12.2: not precached (from entry 1) is a console message, then return.
         if self
             .engine
             .precache_index(Precache::Sound, &name)
             .filter(|&i| i >= 1)
             .is_none()
         {
+            self.engine
+                .print(format!("SV_StartSound: {name} not precacheed\n"));
             return Ok(());
         }
         // BUILTIN-12.2: e goes through NUM_FOR_EDICT after these checks.
@@ -109,6 +110,7 @@ impl BaseBuiltins {
         let _atten = read_parm_float(context, PARM3)?;
         let name = String::from_utf8_lossy(&samp).into_owned();
         if self.engine.precache_index(Precache::Sound, &name).is_none() {
+            self.engine.print(format!("no precache: {name}\n"));
             return Ok(());
         }
         self.write_bytes(context, MessageDest::Init, BUILTIN_AMBIENTSOUND_BYTES)

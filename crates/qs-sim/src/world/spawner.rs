@@ -71,7 +71,10 @@ impl SpawnHost for Spawner<'_, '_> {
     fn find_field(&self, name: &[u8]) -> Option<FieldDef> {
         let def = self.progs.ed_find_field(name)?;
         let slot = usize::try_from(def.ofs).ok()?;
-        let kind = self.world.engine_type(def.def_type());
+        let kind = self
+            .world
+            .edict_printer(self.progs)
+            .value_type(def.def_type());
         Some(FieldDef { slot, kind })
     }
 

@@ -140,7 +140,7 @@ the tables above give.
 - **QW-3.4** Not id's: the mock engine's profiles (BUILTIN-18) extend Quake's table only. A
   QuakeWorld progs runs QuakeWorld's table, its 83 entries and its `PF_Fixme` at #48, under any
   profile, and its gaps fail as the profile's `PF_Fixme` does (BUILTIN-1.2, BUILTIN-18.2), or
-  return 0 in the compiler differential (DIFF-12.26).
+  return 0 in the compiler differential (DIFF-12.26). FTEQW has a table of its own (FTEBI-1).
 - **QW-3.5** **Withdrawn** 2026-12-02: the simulation runs QuakeWorld's server, so a
   QuakeWorld progs makes a world; replaced by QW-7.1.
 - **QW-3.6** `setmodel(e, m)` fails for a model not precached and sets `model` and

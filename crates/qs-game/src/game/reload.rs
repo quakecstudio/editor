@@ -30,7 +30,7 @@ impl Game {
             .to_owned();
         let mut bytes = self.read_file(&path)?;
         // RRE-4.1: the rerelease's named builtins, as the progs was patched when loaded.
-        let table = patch_builtins(&mut bytes);
+        let table = patch_builtins(&mut bytes, self.world.profile());
         let new = Progs::read_with(&bytes, self.read_options())
             .map_err(|e| RpcError::new(ErrorCode::InvalidParams, format!("{path}: {e}")))?;
         // BRIDGE-4.11: a dry run migrates a copy of the world and changes nothing.

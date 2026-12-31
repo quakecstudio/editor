@@ -9,6 +9,8 @@
 //! The 2021 rerelease's builtins: the functions its progs names that the engine gives builtin
 //! numbers when it loads the progs, and the numbers the rerelease's table adds (RRE-4).
 
+use qc_progs::GameProfile;
+
 /// `exbuiltins`: each function name, the `first_statement` it must have, and the one it is
 /// given, `-N` for builtin `N` (RRE-4.1).
 const EX_BUILTINS: [(&str, i32, i32); 21] = [
@@ -57,12 +59,17 @@ pub enum BuiltinTable {
 /// The size of a function record, `dfunction_t` (PROGS-6).
 const FUNCTION_SIZE: usize = 36;
 
-/// `PR_PatchRereleaseBuiltins` on the bytes of a progs (RRE-4.1): for each row of the table,
+/// `PR_PatchRereleaseBuiltins` on the bytes of a progs that `profile` runs (RRE-4.1): for each row of the table,
 /// the first function of the name, `ED_FindFunction`'s, is given the row's builtin when its
 /// `first_statement` is the row's. Returns the table the progs then runs with: the
-/// rerelease's when any function was patched, else id's. A progs whose header or function
-/// table cannot be read is left as it is.
-pub fn patch_builtins(bytes: &mut [u8]) -> BuiltinTable {
+/// rerelease's when any function was patched, else id's. Two are left as they are:
+///
+/// - a progs whose header or function table cannot be read;
+/// - a progs that FTEQW runs, which finds the functions by name itself (FTEBI-1.4).
+pub fn patch_builtins(bytes: &mut [u8], profile: GameProfile) -> BuiltinTable {
+    if profile.runs_fte_vm() {
+        return BuiltinTable::Id;
+    }
     let (table, patches) = {
         let Ok(progs) = qc_progs::Progs::read(bytes) else {
             return BuiltinTable::Id;

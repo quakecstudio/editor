@@ -92,7 +92,7 @@ impl Args {
         let mut progs_bytes = required(search_path, &progs_name)?;
         // RRE-4.1: QuakeSpasm gives the rerelease's named functions their builtins as it loads
         // the progs.
-        let builtins = patch_builtins(&mut progs_bytes);
+        let builtins = patch_builtins(&mut progs_bytes, *self.profile);
         let progs = Progs::read_with(&progs_bytes, ReadOptions::of(self.profile.game()))
             .map_err(|e| Error::Load(format!("{progs_name}: {e}")))?;
         let lines = statement_lines(search_path, &progs);

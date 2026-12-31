@@ -36,7 +36,7 @@ impl FteRun<'_, '_> {
             ));
             return Ok(false);
         }
-        let Some(callee) = function_at(self.progs, function) else {
+        let Some(callee) = self.callee(function) else {
             self.builtins
                 .warn("PR_ExecuteProgram: NULL function from exe\n");
             return Ok(false);
@@ -59,6 +59,18 @@ impl FteRun<'_, '_> {
                 error
             })?;
         Ok(true)
+    }
+
+    /// Function `function`, with the number its name was given for a builtin (FTEVM-15.8).
+    fn callee(&self, function: i32) -> Option<Function> {
+        let mut callee = function_at(self.progs, function)?;
+        if callee.first_statement == 0
+            && let Some(fte) = &self.machine.fte
+            && let Some(number) = fte.named.get(&function)
+        {
+            callee.first_statement = number.cast_signed().wrapping_neg();
+        }
+        Some(callee)
     }
 
     /// The builtin `number` when the engine's table has it, `i < externs->numglobalbuiltins`.
@@ -104,7 +116,7 @@ impl FteRun<'_, '_> {
         let function: i32 = self.read(st.a)?;
 
         let callee = if function.cast_unsigned() & PROGS_INDEX == 0 {
-            function_at(self.progs, function)
+            self.callee(function)
         } else {
             None
         };

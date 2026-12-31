@@ -1858,3 +1858,45 @@ fn hexen2_endeffect() {
         assert_eq!(f.engine().buffers.reliable, 2);
     }
 }
+
+// spec H2-4.11, H2-4.12, H2-4.16: a builtin that does nothing for what it was given says so on the
+// console, as `Con_Printf` does
+#[test]
+fn a_builtin_says_what_is_wrong_on_the_console() {
+    // Each builtin, the parameter that has the name, how many it has, and its message.
+    let cases = [
+        (8, 2, 5, "SV_StartSound: x.wav not precached\n"),
+        (74, 1, 4, "no precache: x.wav\n"),
+        (66, 1, 2, "tried to change class of a non-client\n"),
+        (
+            87,
+            1,
+            2,
+            "NO PRECACHE FOR PUZZLE PIECE: models/puzzle/x.wav.mdl\n",
+        ),
+    ];
+    for (number, parm, argc, message) in cases {
+        let mut f = Fixture::new(number, argc, &["x.wav"], 1);
+        f.parm_s(parm, 0);
+        f.run(ServerState::Loading).unwrap();
+        let printed = String::from_utf8_lossy(&f.engine().console).into_owned();
+        assert_eq!(printed, message, "builtin {number}");
+    }
+}
+
+// spec H2-4.3: `remove` says which edict it would not remove to a developer alone
+#[test]
+fn remove_tells_a_developer_what_it_refused() {
+    for (number, refused) in [(0, "the world"), (1, "a client")] {
+        let mut f = Fixture::new(15, 1, &[], 1);
+        let value = f.machine.edicts().edict_num(number).unwrap();
+        f.parm(0, Slot::from(value));
+        f.run(ServerState::Active).unwrap();
+        assert_eq!(f.engine().console, b"");
+        f.engine().cvars.create("developer", "1");
+        f.engine().cvars.set("developer", "1");
+        f.run(ServerState::Active).unwrap();
+        let printed = String::from_utf8_lossy(&f.engine().console).into_owned();
+        assert_eq!(printed, format!("Tried to remove {refused} at  in !\n"));
+    }
+}

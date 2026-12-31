@@ -88,7 +88,7 @@ fn only_fteqw_runs_ftes_vm() {
     holds(GameProfile::runs_fte_vm, false, &fte);
 }
 
-// spec LIMIT-5.1, QW-3.1, H2-2.3, BUILTIN-18.1: the builtin numbers of each table
+// spec LIMIT-5.1, QW-3.1, H2-2.3, BUILTIN-18.1, FTEBI-1.1: the builtin numbers of each table
 #[test]
 fn builtin_tables() {
     holds(
@@ -97,9 +97,10 @@ fn builtin_tables() {
         &[
             (VKQUAKE, None),
             (QWSV, Some(83)),
-            (FTE_QW, Some(83)),
             (UHEXEN2, Some(114)),
-            (FTE_H2, Some(114)),
+            (FTE_QUAKE, Some(1024)),
+            (FTE_QW, Some(1024)),
+            (FTE_H2, Some(1024)),
         ],
     );
 }

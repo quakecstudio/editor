@@ -9,7 +9,7 @@
 
 use std::borrow::Cow;
 
-use qc_edict::{FteMemory, FtePlace};
+use qc_edict::{FTE_HEAP, FteMemory, FtePlace};
 use qc_progs::{Progs, Statement};
 use qc_types::Slot;
 
@@ -32,6 +32,11 @@ impl Machine {
             // The local stack is as long as it has been written; the rest of it is zeros.
             FtePlace::Local(slot) => self.localstack.get(slot).copied(),
             FtePlace::Field(number, field) => self.edicts.field(number, field),
+            FtePlace::Heap(offset) => self
+                .fte
+                .as_ref()
+                .and_then(|fte| fte.heap.bytes.get(offset..)?.first_chunk())
+                .map(|bytes| Slot::from_le_bytes(*bytes)),
             FtePlace::Between => None,
         }
         .unwrap_or(Slot::ZERO)
@@ -48,9 +53,21 @@ impl Machine {
         }
     }
 
+    /// One past the last address of the part of memory that `address` is in: the heap, or all that
+    /// is below it, `prinst.addressableused` (FTEVM-2.5, FTEVM-2.8). A program that allocated
+    /// nothing has no heap.
+    pub(super) fn end_of(&self, memory: &FteMemory, address: u32) -> u32 {
+        let heap = self.fte.as_ref().map_or(0, |fte| fte.heap.len());
+        if address < FTE_HEAP || heap == 0 {
+            memory.used(self.edicts.num_edicts())
+        } else {
+            FTE_HEAP.saturating_add(heap)
+        }
+    }
+
     /// The bytes from `address` of `memory` to the first 0, which the end of memory counts as.
     pub(super) fn text_at(&self, memory: &FteMemory, address: u32) -> Vec<u8> {
-        (address..memory.used(self.edicts.num_edicts()))
+        (address..self.end_of(memory, address))
             .map(|at| self.byte(memory, at))
             .take_while(|byte| *byte != 0)
             .collect()
@@ -92,15 +109,14 @@ impl Machine {
             return progs.string(value).map(Cow::Borrowed);
         };
         let address = value.cast_unsigned();
-        (address < memory.used(self.edicts.num_edicts()))
-            .then(|| Cow::Owned(self.text_at(memory, address)))
+        (address < self.end_of(memory, address)).then(|| Cow::Owned(self.text_at(memory, address)))
     }
 }
 
 impl FteRun<'_, '_> {
-    /// `prinst.addressableused` (FTEVM-2.5).
-    pub(super) fn used(&self) -> u32 {
-        self.memory.used(self.machine.edicts.num_edicts())
+    /// One past the last address of the part of memory that `address` is in.
+    pub(super) fn end_of(&self, address: u32) -> u32 {
+        self.machine.end_of(&self.memory, address)
     }
 
     /// The four bytes at `address`, which is a multiple of 4.
@@ -130,6 +146,16 @@ impl FteRun<'_, '_> {
             FtePlace::Field(number, field) => {
                 // `place` names only the slots an entity has.
                 let _written = self.machine.edicts.set_field(number, field, value);
+            }
+            FtePlace::Heap(offset) => {
+                if let Some(bytes) = self
+                    .machine
+                    .fte
+                    .as_mut()
+                    .and_then(|fte| fte.heap.bytes.get_mut(offset..)?.first_chunk_mut())
+                {
+                    *bytes = value.to_le_bytes();
+                }
             }
             // FTEVM-18.1: nothing the program can see is there.
             FtePlace::Between => {}

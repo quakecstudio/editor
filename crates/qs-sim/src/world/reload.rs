@@ -154,8 +154,11 @@ impl World {
         }
         // What the migration wrote is no change of the game's.
         drop(machine.edicts_mut().take_events());
+        // WORLD-10.6: the blocks of memory that the old program allocated are the new one's.
+        machine.keep_heap(&self.machine);
         self.machine = machine;
         self.server.table = table;
+        self.number_builtins(new);
         self.server.profile.clear();
         self.set_debugger(None);
         Ok(migration)
@@ -575,6 +578,8 @@ impl Reload<'_, '_> {
                 let found = self.strings.get(&text).copied().map(Slot::from_i32);
                 (ChangeKind::Global, UNNAMED.to_owned(), found)
             }
+            // A block of memory keeps its address (`Machine::keep_heap`).
+            FtePlace::Heap(_) => return Some(value),
             FtePlace::Local(_) | FtePlace::Between => {
                 (ChangeKind::Global, UNNAMED.to_owned(), None)
             }

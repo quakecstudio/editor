@@ -40,7 +40,7 @@ impl BaseBuiltins {
     fn print_to_client(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let client = read_parm_edictnum(context, PARM0)?;
         if !context.machine().edicts().is_client(client) {
-            // BUILTIN-11.2: a console message, then return; not an error.
+            self.engine.print("tried to sprint to a non-client\n");
             return Ok(());
         }
         // The joined text from PARM1 is read and checked; the reliable message is not kept.
@@ -49,7 +49,7 @@ impl BaseBuiltins {
     }
 
     /// `dprint(s)` (BUILTIN-11.3): console only when `developer` is set. This reads and checks
-    /// the text; `qs-sim`, which has the console, prints it.
+    /// the text; `qs-sim`, which knows whether a user command's reply takes it, prints it.
     pub(super) fn b_dprint(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let _text = self.engine.var_string(context, 0)?;
         Ok(())
@@ -70,8 +70,8 @@ impl BaseBuiltins {
     /// a console message and `s` is dropped, no error.
     pub(super) fn b_localcmd(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let text = self.engine.read_parm_string(context, PARM0)?;
-        // The overflow is silent (BUILTIN-11.5): the text is dropped and the call succeeds.
-        self.engine.append_command(&text).or(Ok(()))
+        self.engine.append_command(&text);
+        Ok(())
     }
 
     /// `changelevel(s)` (BUILTIN-11.6): once per map; records it and appends `changelevel <s>`
@@ -89,8 +89,8 @@ impl BaseBuiltins {
         let mut command = b"changelevel ".to_vec();
         command.extend_from_slice(&text);
         command.push(b'\n');
-        // As localcmd, an overflow drops the command silently (BUILTIN-11.5).
-        self.engine.append_command(&command).or(Ok(()))
+        self.engine.append_command(&command);
+        Ok(())
     }
 
     /// `cvar(s)` (BUILTIN-11.7): the value of setting `s`, or 0 when there is none.
@@ -108,12 +108,16 @@ impl BaseBuiltins {
         let val_bytes = self.engine.read_parm_string(context, PARM1)?;
         let var = String::from_utf8_lossy(&var_bytes).into_owned();
         let val = String::from_utf8_lossy(&val_bytes).into_owned();
-        // An unknown name is a console message, not an error (BUILTIN-11.8); QW-9.4: a
-        // serverinfo setting's set looks its key up in a buffer QuakeC may hold and is sent.
-        let _existed = self
+        // QW-9.4: a serverinfo setting's set looks its key up in a buffer QuakeC may hold and is
+        // sent.
+        let existed = self
             .engine
             .cvar_set(&var, &val)
             .map_err(BuiltinError::from)?;
+        if !existed {
+            self.engine
+                .print(format!("Cvar_Set: variable {var} not found\n"));
+        }
         Ok(())
     }
 }

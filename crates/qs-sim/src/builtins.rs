@@ -23,7 +23,7 @@ use qc_edict::EdictNumber;
 use qc_progs::{Game, QW_LIMIT_MAX_CLIENTS};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot};
 use qc_vm::convert::{double_to_float, float_to_int};
-use qc_vm::{Builtins, Context, ErrorKind, RunError};
+use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError};
 use qs_bsp::{Bsp, BspLoader};
 use qs_mdl::mdl::{IdLimits, MdlRules};
 use qs_mdl::{Mdl, Sprite};
@@ -128,6 +128,249 @@ const H2_SETCLASS: u32 = 66;
 const DROP_DEPTH: f32 = 256.0;
 
 impl Server {
+    /// Answers builtin `number` of the program's own game.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match over the builtins the world intercepts reads best whole"
+    )]
+    fn game_builtin(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
+        if self.table == BuiltinTable::Rerelease && number >= FINALE_FINISHED {
+            return self.rerelease_call(number, context);
+        }
+        // QW-3.9: QuakeWorld's message builtins write to its own buffers and clients, which
+        // Quake's message mirrors do not model: `qc-builtins` checks and counts them, and what they
+        // send each client is sized after (QW-13.3, QW-13.4).
+        let game = Vm::Builtin(context).machine_view().edicts().layout().game();
+        let quake_world = match game {
+            Game::QuakeWorld => true,
+            Game::Quake | Game::Hexen2 => false,
+        };
+        // QW-9.9: a serverinfo setting's change, which `qc-builtins` counts, is written.
+        if quake_world && number == CVAR_SET {
+            let before = self.builtins.engine().buffers.reliable;
+            self.builtins.call(number, context)?;
+            let mut call = ServerCall::in_builtin(context, self);
+            let key = call.string_text(call.vm.parm_raw(PARM0));
+            let value = call.string_text(call.vm.parm_raw(PARM1));
+            call.serverinfo_change_quakeworld(&key, &value, before);
+            return Ok(());
+        }
+        // QW-20.1: `qc-builtins` reads the parameters; the server keeps the frag.
+        if quake_world && number == LOGFRAG {
+            self.builtins.call(number, context)?;
+            return ServerCall::in_builtin(context, self).logfrag();
+        }
+        if quake_world
+            && matches!(
+                number,
+                SOUND
+                    | AMBIENTSOUND
+                    | PARTICLE
+                    | LIGHTSTYLE
+                    | BPRINT
+                    | SPRINT
+                    | CENTERPRINT
+                    | STUFFCMD
+                    | DPRINT
+                    | MULTICAST
+                    | WRITE_BYTE..=WRITE_ENTITY
+            )
+        {
+            let signon = self.builtins.engine().buffers.signon;
+            self.builtins.call(number, context)?;
+            return ServerCall::in_builtin(context, self).quake_world_message(number, signon);
+        }
+        let hexen2 = match game {
+            Game::Hexen2 => true,
+            Game::Quake | Game::QuakeWorld => false,
+        };
+        if let Some(result) = self.vkquake_call(number, context) {
+            return result;
+        }
+        if hexen2 && let Some(result) = self.hexen2_message(number, context) {
+            return result;
+        }
+        if hexen2 && let Some(result) = self.hexen2_model(number, context) {
+            return result;
+        }
+        // H2-29.3: `qc-builtins` sets the edict's class; the server's slot takes it and is told.
+        if hexen2 && number == H2_SETCLASS {
+            self.builtins.call(number, context)?;
+            ServerCall::in_builtin(context, self).hexen2_setclass();
+            return Ok(());
+        }
+        match number {
+            // WORLD-8.1: `qc-builtins` sets the fields; the world links.
+            SETORIGIN | SETSIZE => {
+                self.builtins.call(number, context)?;
+                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
+                ServerCall::in_builtin(context, self).link(ent)
+            }
+            SETMODEL => {
+                self.builtins.call(number, context)?;
+                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
+                ServerCall::in_builtin(context, self).link_set_model(ent)
+            }
+            // QW-2.2: ED_Alloc unlinks an edict it steps on; any other edict it takes is free,
+            // which ED_Free left unlinked, so unlinking the edict spawn returns is always right.
+            // H2-5.2: ED_Alloc_Temp frees the temporary edict it takes over, which unlinks it.
+            SPAWN | H2_SPAWN_TEMP if number == SPAWN || hexen2 => {
+                self.builtins.call(number, context)?;
+                let view = Vm::Builtin(context);
+                let value = view
+                    .machine_view()
+                    .global(i32::from(PROGS_OFS_RETURN))
+                    .map_or(0, Slot::as_i32);
+                if let Some(ent) = view
+                    .machine_view()
+                    .edicts()
+                    .edict_number(EntityRef::from_bits(value))
+                {
+                    self.collision.unlink(ent.index());
+                }
+                Ok(())
+            }
+            // WORLD-8.3: ED_Free unlinks; H2-4.3: Hexen II's remove refuses the world and the
+            // clients, which ED_Free never sees and stay linked.
+            REMOVE => {
+                self.builtins.call(number, context)?;
+                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
+                let freed = Vm::Builtin(context)
+                    .machine_view()
+                    .edicts()
+                    .is_free(EdictNumber::new(ent))
+                    == Some(true);
+                if freed {
+                    self.collision.unlink(ent);
+                    // NET-6.8: ED_Free resets the alpha.
+                    self.messages.set_alpha(ent, EntAlpha::DEFAULT);
+                }
+                Ok(())
+            }
+            MAKESTATIC => {
+                // NET-5.1: the static's bytes are read before `qc-builtins` frees the edict.
+                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
+                let mut call = ServerCall::in_builtin(context, self);
+                let bytes = match call.game() {
+                    Game::QuakeWorld => call.static_bytes_quakeworld(ent)?,
+                    Game::Hexen2 => call.hexen2_static_bytes()?,
+                    Game::Quake => call.static_bytes()?,
+                };
+                let before = self.builtins.engine().buffers.signon;
+                self.builtins.call(number, context)?;
+                if self.builtins.engine().buffers.signon != before {
+                    if quake_world {
+                        ServerCall::in_builtin(context, self).signon_write_quakeworld(&bytes);
+                    } else {
+                        self.messages.signon.write_bytes(&bytes);
+                    }
+                }
+                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
+                self.collision.unlink(ent);
+                self.messages.set_alpha(ent, EntAlpha::DEFAULT);
+                Ok(())
+            }
+            PRECACHE_MODEL | PRECACHE_MODEL2 => self.precache_model(number, context),
+            // NET-5.1: the bytes of the builtins that write to the client, beside the
+            // counts `qc-builtins` keeps; a count that did not grow had the write dropped or refused.
+            SOUND => {
+                let before = self.builtins.engine().buffers.unreliable;
+                self.builtins.call(number, context)?;
+                if self.builtins.engine().buffers.unreliable > before {
+                    ServerCall::in_builtin(context, self).mirror_sound();
+                }
+                Ok(())
+            }
+            AMBIENTSOUND => {
+                let before = self.builtins.engine().buffers.signon;
+                self.builtins.call(number, context)?;
+                if self.builtins.engine().buffers.signon > before {
+                    ServerCall::in_builtin(context, self).mirror_ambientsound();
+                }
+                Ok(())
+            }
+            PARTICLE => {
+                let before = self.builtins.engine().buffers.unreliable;
+                self.builtins.call(number, context)?;
+                if self.builtins.engine().buffers.unreliable > before {
+                    ServerCall::in_builtin(context, self).mirror_particle();
+                }
+                Ok(())
+            }
+            LIGHTSTYLE => {
+                self.builtins.call(number, context)?;
+                ServerCall::in_builtin(context, self).mirror_lightstyle();
+                Ok(())
+            }
+            BPRINT => {
+                self.builtins.call(number, context)?;
+                ServerCall::in_builtin(context, self).mirror_bprint();
+                Ok(())
+            }
+            SPRINT => {
+                self.builtins.call(number, context)?;
+                ServerCall::in_builtin(context, self).mirror_client_print(SVC_PRINT);
+                Ok(())
+            }
+            CENTERPRINT => {
+                self.builtins.call(number, context)?;
+                ServerCall::in_builtin(context, self).mirror_client_print(SVC_CENTERPRINT);
+                Ok(())
+            }
+            DPRINT => {
+                self.builtins.call(number, context)?;
+                let mut call = ServerCall::in_builtin(context, self);
+                let text = call.joined_text(0);
+                call.con_dprintf(&text)
+            }
+            STUFFCMD => {
+                self.builtins.call(number, context)?;
+                ServerCall::in_builtin(context, self).mirror_stuffcmd();
+                Ok(())
+            }
+            WRITE_BYTE..=WRITE_ENTITY => {
+                let before = self.builtins.engine().buffers;
+                self.builtins.call(number, context)?;
+                // A MSG_ONE write is not counted by `qc-builtins`: mirror it on success.
+                let to = float_to_int(Vm::Builtin(context).parm_float(PARM0));
+                if to == 1 || self.builtins.engine().buffers != before {
+                    ServerCall::in_builtin(context, self).mirror_write(number);
+                }
+                Ok(())
+            }
+            SETSPAWNPARMS => {
+                self.builtins.call(number, context)?;
+                ServerCall::in_builtin(context, self).set_spawn_parms();
+                Ok(())
+            }
+            CLIENTTYPE => {
+                self.builtins.call(number, context)?;
+                ServerCall::in_builtin(context, self).mark_bot_type()
+            }
+            TRACELINE => ServerCall::in_builtin(context, self).traceline(),
+            H2_TRACEAREA if hexen2 => ServerCall::in_builtin(context, self).hexen2_tracearea(),
+            H2_MOVESTEP if hexen2 => ServerCall::in_builtin(context, self).hexen2_movestep(),
+            CHECKCLIENT => ServerCall::in_builtin(context, self).checkclient(),
+            AIM => ServerCall::in_builtin(context, self).aim(),
+            DROPTOFLOOR => ServerCall::in_builtin(context, self).droptofloor(),
+            WALKMOVE => ServerCall::in_builtin(context, self).walkmove(),
+            MOVETOGOAL => ServerCall::in_builtin(context, self).move_to_goal(),
+            CHECKBOTTOM => {
+                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
+                let mut call = ServerCall::in_builtin(context, self);
+                let bottom = call.bottom(ent)?;
+                call.set_return(if bottom { 1.0 } else { 0.0 })
+            }
+            POINTCONTENTS => {
+                let p = Vm::Builtin(context).parm_vector(PARM0);
+                let mut call = ServerCall::in_builtin(context, self);
+                let contents = call.point_contents(Vec3::from(p))?;
+                call.set_return(f32::from(i16::try_from(contents).unwrap_or(i16::MIN)))
+            }
+            _ => self.builtins.call(number, context),
+        }
+    }
+
     /// A builtin that may add a model to the precache list, then the model it added loaded
     /// (WORLD-8.2, H2-10.5).
     fn precache_model(
@@ -390,246 +633,22 @@ impl Builtins for Server {
             .echo(&self.quakeworld.files, message.as_bytes());
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one match over the builtins the world intercepts reads best whole"
-    )]
     fn call(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
-        if self.table == BuiltinTable::Rerelease && number >= FINALE_FINISHED {
-            return self.rerelease_call(number, context);
-        }
-        // QW-3.9: QuakeWorld's message builtins write to its own buffers and clients, which
-        // Quake's message mirrors do not model: `qc-builtins` checks and counts them, and what they
-        // send each client is sized after (QW-13.3, QW-13.4).
-        let game = Vm::Builtin(context).machine_view().edicts().layout().game();
-        let quake_world = match game {
-            Game::QuakeWorld => true,
-            Game::Quake | Game::Hexen2 => false,
+        let answered = match self.builtins.answer_fte(number, context) {
+            Ok(Some(number)) => self.game_builtin(number, context),
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
         };
-        // QW-9.9: a serverinfo setting's change, which `qc-builtins` counts, is written.
-        if quake_world && number == CVAR_SET {
-            let before = self.builtins.engine().buffers.reliable;
-            self.builtins.call(number, context)?;
-            let mut call = ServerCall::in_builtin(context, self);
-            let key = call.string_text(call.vm.parm_raw(PARM0));
-            let value = call.string_text(call.vm.parm_raw(PARM1));
-            call.serverinfo_change_quakeworld(&key, &value, before);
-            return Ok(());
+        let printed = core::mem::take(&mut self.builtins.engine_mut().console);
+        if !printed.is_empty() {
+            let echoed = ServerCall::in_builtin(context, self).con_printf(&printed);
+            return answered.and(echoed);
         }
-        // QW-20.1: `qc-builtins` reads the parameters; the server keeps the frag.
-        if quake_world && number == LOGFRAG {
-            self.builtins.call(number, context)?;
-            return ServerCall::in_builtin(context, self).logfrag();
-        }
-        if quake_world
-            && matches!(
-                number,
-                SOUND
-                    | AMBIENTSOUND
-                    | PARTICLE
-                    | LIGHTSTYLE
-                    | BPRINT
-                    | SPRINT
-                    | CENTERPRINT
-                    | STUFFCMD
-                    | DPRINT
-                    | MULTICAST
-                    | WRITE_BYTE..=WRITE_ENTITY
-            )
-        {
-            let signon = self.builtins.engine().buffers.signon;
-            self.builtins.call(number, context)?;
-            return ServerCall::in_builtin(context, self).quake_world_message(number, signon);
-        }
-        let hexen2 = match game {
-            Game::Hexen2 => true,
-            Game::Quake | Game::QuakeWorld => false,
-        };
-        if let Some(result) = self.vkquake_call(number, context) {
-            return result;
-        }
-        if hexen2 && let Some(result) = self.hexen2_message(number, context) {
-            return result;
-        }
-        if hexen2 && let Some(result) = self.hexen2_model(number, context) {
-            return result;
-        }
-        // H2-29.3: `qc-builtins` sets the edict's class; the server's slot takes it and is told.
-        if hexen2 && number == H2_SETCLASS {
-            self.builtins.call(number, context)?;
-            ServerCall::in_builtin(context, self).hexen2_setclass();
-            return Ok(());
-        }
-        match number {
-            // WORLD-8.1: `qc-builtins` sets the fields; the world links.
-            SETORIGIN | SETSIZE => {
-                self.builtins.call(number, context)?;
-                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                ServerCall::in_builtin(context, self).link(ent)
-            }
-            SETMODEL => {
-                self.builtins.call(number, context)?;
-                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                ServerCall::in_builtin(context, self).link_set_model(ent)
-            }
-            // QW-2.2: ED_Alloc unlinks an edict it steps on; any other edict it takes is free,
-            // which ED_Free left unlinked, so unlinking the edict spawn returns is always right.
-            // H2-5.2: ED_Alloc_Temp frees the temporary edict it takes over, which unlinks it.
-            SPAWN | H2_SPAWN_TEMP if number == SPAWN || hexen2 => {
-                self.builtins.call(number, context)?;
-                let view = Vm::Builtin(context);
-                let value = view
-                    .machine_view()
-                    .global(i32::from(PROGS_OFS_RETURN))
-                    .map_or(0, Slot::as_i32);
-                if let Some(ent) = view
-                    .machine_view()
-                    .edicts()
-                    .edict_number(EntityRef::from_bits(value))
-                {
-                    self.collision.unlink(ent.index());
-                }
-                Ok(())
-            }
-            // WORLD-8.3: ED_Free unlinks; H2-4.3: Hexen II's remove refuses the world and the
-            // clients, which ED_Free never sees and stay linked.
-            REMOVE => {
-                self.builtins.call(number, context)?;
-                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                let freed = Vm::Builtin(context)
-                    .machine_view()
-                    .edicts()
-                    .is_free(EdictNumber::new(ent))
-                    == Some(true);
-                if freed {
-                    self.collision.unlink(ent);
-                    // NET-6.8: ED_Free resets the alpha.
-                    self.messages.set_alpha(ent, EntAlpha::DEFAULT);
-                }
-                Ok(())
-            }
-            MAKESTATIC => {
-                // NET-5.1: the static's bytes are read before `qc-builtins` frees the edict.
-                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                let mut call = ServerCall::in_builtin(context, self);
-                let bytes = match call.game() {
-                    Game::QuakeWorld => call.static_bytes_quakeworld(ent)?,
-                    Game::Hexen2 => call.hexen2_static_bytes()?,
-                    Game::Quake => call.static_bytes()?,
-                };
-                let before = self.builtins.engine().buffers.signon;
-                self.builtins.call(number, context)?;
-                if self.builtins.engine().buffers.signon != before {
-                    if quake_world {
-                        ServerCall::in_builtin(context, self).signon_write_quakeworld(&bytes);
-                    } else {
-                        self.messages.signon.write_bytes(&bytes);
-                    }
-                }
-                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                self.collision.unlink(ent);
-                self.messages.set_alpha(ent, EntAlpha::DEFAULT);
-                Ok(())
-            }
-            PRECACHE_MODEL | PRECACHE_MODEL2 => self.precache_model(number, context),
-            // NET-5.1: the bytes of the builtins that write to the client, beside the
-            // counts `qc-builtins` keeps; a count that did not grow had the write dropped or refused.
-            SOUND => {
-                let before = self.builtins.engine().buffers.unreliable;
-                self.builtins.call(number, context)?;
-                if self.builtins.engine().buffers.unreliable > before {
-                    ServerCall::in_builtin(context, self).mirror_sound();
-                }
-                Ok(())
-            }
-            AMBIENTSOUND => {
-                let before = self.builtins.engine().buffers.signon;
-                self.builtins.call(number, context)?;
-                if self.builtins.engine().buffers.signon > before {
-                    ServerCall::in_builtin(context, self).mirror_ambientsound();
-                }
-                Ok(())
-            }
-            PARTICLE => {
-                let before = self.builtins.engine().buffers.unreliable;
-                self.builtins.call(number, context)?;
-                if self.builtins.engine().buffers.unreliable > before {
-                    ServerCall::in_builtin(context, self).mirror_particle();
-                }
-                Ok(())
-            }
-            LIGHTSTYLE => {
-                self.builtins.call(number, context)?;
-                ServerCall::in_builtin(context, self).mirror_lightstyle();
-                Ok(())
-            }
-            BPRINT => {
-                self.builtins.call(number, context)?;
-                ServerCall::in_builtin(context, self).mirror_bprint();
-                Ok(())
-            }
-            SPRINT => {
-                self.builtins.call(number, context)?;
-                ServerCall::in_builtin(context, self).mirror_client_print(SVC_PRINT);
-                Ok(())
-            }
-            CENTERPRINT => {
-                self.builtins.call(number, context)?;
-                ServerCall::in_builtin(context, self).mirror_client_print(SVC_CENTERPRINT);
-                Ok(())
-            }
-            DPRINT => {
-                self.builtins.call(number, context)?;
-                let mut call = ServerCall::in_builtin(context, self);
-                let text = call.joined_text(0);
-                call.con_dprintf(&text)
-            }
-            STUFFCMD => {
-                self.builtins.call(number, context)?;
-                ServerCall::in_builtin(context, self).mirror_stuffcmd();
-                Ok(())
-            }
-            WRITE_BYTE..=WRITE_ENTITY => {
-                let before = self.builtins.engine().buffers;
-                self.builtins.call(number, context)?;
-                // A MSG_ONE write is not counted by `qc-builtins`: mirror it on success.
-                let to = float_to_int(Vm::Builtin(context).parm_float(PARM0));
-                if to == 1 || self.builtins.engine().buffers != before {
-                    ServerCall::in_builtin(context, self).mirror_write(number);
-                }
-                Ok(())
-            }
-            SETSPAWNPARMS => {
-                self.builtins.call(number, context)?;
-                ServerCall::in_builtin(context, self).set_spawn_parms();
-                Ok(())
-            }
-            CLIENTTYPE => {
-                self.builtins.call(number, context)?;
-                ServerCall::in_builtin(context, self).mark_bot_type()
-            }
-            TRACELINE => ServerCall::in_builtin(context, self).traceline(),
-            H2_TRACEAREA if hexen2 => ServerCall::in_builtin(context, self).hexen2_tracearea(),
-            H2_MOVESTEP if hexen2 => ServerCall::in_builtin(context, self).hexen2_movestep(),
-            CHECKCLIENT => ServerCall::in_builtin(context, self).checkclient(),
-            AIM => ServerCall::in_builtin(context, self).aim(),
-            DROPTOFLOOR => ServerCall::in_builtin(context, self).droptofloor(),
-            WALKMOVE => ServerCall::in_builtin(context, self).walkmove(),
-            MOVETOGOAL => ServerCall::in_builtin(context, self).move_to_goal(),
-            CHECKBOTTOM => {
-                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                let mut call = ServerCall::in_builtin(context, self);
-                let bottom = call.bottom(ent)?;
-                call.set_return(if bottom { 1.0 } else { 0.0 })
-            }
-            POINTCONTENTS => {
-                let p = Vm::Builtin(context).parm_vector(PARM0);
-                let mut call = ServerCall::in_builtin(context, self);
-                let contents = call.point_contents(Vec3::from(p))?;
-                call.set_return(f32::from(i16::try_from(contents).unwrap_or(i16::MIN)))
-            }
-            _ => self.builtins.call(number, context),
-        }
+        answered
+    }
+
+    fn run_ended(&mut self, machine: &Machine) {
+        self.builtins.run_ended(machine);
     }
 
     fn engine_string(&self, value: i32) -> Option<&[u8]> {
