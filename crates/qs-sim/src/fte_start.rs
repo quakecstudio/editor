@@ -7,16 +7,16 @@
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/common.c, COM_ParsePlusSets
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_main.c, SV_StartInitialMap
 
-//! [`Start`]: how FTE's engine starts the game that it found in the base directory (FTEBI-53): the
+//! [`FteStart`]: how FTE's engine starts the game that it found in the base directory (FTEBI-53): the
 //! commands it runs, the settings that say which game it is, and the map it opens on.
 
-use qs_sim::{HostState, ParseRules, tokenize};
 use qs_vfs::{BaseFolders, FteqwGame, HostFs, Vfs};
 
-use super::{LevelHost, Startup};
+use crate::world::HostState;
+use crate::{ParseRules, tokenize};
 
-/// The setting that names the server's program.
-const PROGRAM_SETTING: &str = "sv_progs";
+/// The two names of the setting that names the server's program.
+const PROGRAM_SETTINGS: [&str; 2] = ["sv_progs", "progs"];
 
 /// The files that start a game, by which FTE knows whose it is.
 const QUAKE_START: &str = "quake.rc";
@@ -29,14 +29,15 @@ const START_ALIAS: &str = "startmap_sp";
 /// The maps a game may open on, in the order FTE tries them: Quake's, Hexen II's and Half-Life's.
 const FIRST_MAPS: [&str; 3] = ["start", "demo1", "c0a0"];
 
-/// What starts a game: its search path, and the words of the command line.
-pub(super) struct Start<'a, H> {
+/// What starts a game under FTE's engine: its search path, and the words of the command line.
+pub struct FteStart<'a, H> {
     files: &'a Vfs<H>,
     words: &'a [String],
 }
 
-impl<'a, H: HostFs> Start<'a, H> {
-    pub(super) const fn new(files: &'a Vfs<H>, words: &'a [String]) -> Self {
+impl<'a, H: HostFs> FteStart<'a, H> {
+    #[must_use]
+    pub const fn new(files: &'a Vfs<H>, words: &'a [String]) -> Self {
         Self { files, words }
     }
 
@@ -68,7 +69,7 @@ impl<'a, H: HostFs> Start<'a, H> {
         commands.collect()
     }
 
-    /// [`Start::plus_sets`] as the console reads them, a line each.
+    /// [`FteStart::plus_sets`] as the console reads them, a line each.
     fn plus_text(&self) -> String {
         let mut text = String::new();
         for (command, words) in self.plus_sets() {
@@ -81,20 +82,18 @@ impl<'a, H: HostFs> Start<'a, H> {
         text
     }
 
-    /// The commands that `host` runs before its first level (FTEBI-53.1); none for a kept one.
-    pub(super) fn startup(&self, host: &LevelHost) -> String {
-        match host {
-            LevelHost::New(Startup::Script) => self.script(),
-            LevelHost::New(Startup::Bare) => {
-                let (commands, sets) = (self.commands(), self.plus_text());
-                format!("cl_warncmd 0\n{commands}\ncl_warncmd 1\n{sets}")
-            }
-            LevelHost::Kept(_) => String::new(),
-        }
+    /// The commands that a new host runs before its first level when it starts on a map with no
+    /// script: the manifest's and the command line's (FTEBI-53.1).
+    #[must_use]
+    pub fn bare(&self) -> String {
+        let (commands, sets) = (self.commands(), self.plus_text());
+        format!("cl_warncmd 0\n{commands}\ncl_warncmd 1\n{sets}")
     }
 
-    /// `CL_ExecInitialConfigs`.
-    fn script(&self) -> String {
+    /// `CL_ExecInitialConfigs`: the commands that a new host runs before its first level, with the
+    /// game's own files (FTEBI-53.1).
+    #[must_use]
+    pub fn script(&self) -> String {
         // A file that is missing is the deepest.
         let depth = |name: &str| {
             let depth = self.files.depth(name.as_bytes(), BaseFolders::Counted);
@@ -123,7 +122,8 @@ impl<'a, H: HostFs> Start<'a, H> {
     }
 
     /// The settings that say what the game is and where (FTEBI-53.3), each name with its other one.
-    pub(super) fn settings(&self) -> Vec<(String, String)> {
+    #[must_use]
+    pub fn settings(&self) -> Vec<(String, String)> {
         let game_dir = self.files.game_dir();
         let (base, folder) = game_dir.rsplit_once('/').unwrap_or(("", game_dir));
         let game = self.files.fteqw_game();
@@ -145,18 +145,24 @@ impl<'a, H: HostFs> Start<'a, H> {
 
     /// The program that the setting `sv_progs` names as the level loads (FTEBI-53.6): the last
     /// level's `host` knows it, and for a new one the command line and the manifest do.
-    pub(super) fn named_program(&self, host: Option<&HostState>) -> Option<String> {
+    #[must_use]
+    pub fn named_program(&self, host: Option<&HostState>) -> Option<String> {
         if let Some(host) = host {
-            return host.setting(PROGRAM_SETTING).map(str::to_owned);
+            return PROGRAM_SETTINGS
+                .iter()
+                .find_map(|name| host.setting(name).filter(|text| !text.is_empty()))
+                .map(str::to_owned);
         }
         let sets = self.plus_sets();
         let given = sets.iter().rev().find_map(|(_, words)| match words {
-            [name, text] if name == PROGRAM_SETTING => Some(text.clone()),
+            [name, text] if PROGRAM_SETTINGS.contains(&name.as_str()) => Some(text.clone()),
             _ => None,
         });
         given.or_else(|| {
             self.last_line(|words| match words {
-                [set, name, text] if set.starts_with("set") && name == PROGRAM_SETTING => {
+                [set, name, text]
+                    if set.starts_with("set") && PROGRAM_SETTINGS.contains(&name.as_str()) =>
+                {
                     Some(text.clone())
                 }
                 _ => None,
@@ -178,7 +184,8 @@ impl<'a, H: HostFs> Start<'a, H> {
 
     /// `SV_StartInitialMap`: the map that a game with none named opens on (FTEBI-53.7), `None` when
     /// it has none of them.
-    pub(super) fn first_map(&self) -> Option<String> {
+    #[must_use]
+    pub fn first_map(&self) -> Option<String> {
         let alias = self.last_line(|words| match words {
             [alias, name, command] if alias == "alias" && name == START_ALIAS => {
                 command.strip_prefix("map ").map(str::to_owned)

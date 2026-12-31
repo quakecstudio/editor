@@ -250,7 +250,7 @@ impl InstalledPlay {
             .map_or_else(|| GameProfile::new(game, engine), Ok)
     }
 
-    /// The program of `run_root` that the server of `loads` loads (ENGT-6.6); `None` without
+    /// The program of `run_root` that the server of `loads` loads (ENGT-6.9); `None` without
     /// one.
     fn program(
         &self,

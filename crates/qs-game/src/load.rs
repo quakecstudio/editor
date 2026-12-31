@@ -14,7 +14,7 @@ use qs_client::{Client, DemoRecorder};
 use qs_render::{Play, SurfaceSettings};
 use qs_sim::debug::Debugger;
 use qs_sim::input::Input;
-use qs_sim::{Arrival, HostState, SaveGame, SpawnParms};
+use qs_sim::{Arrival, FteStart, HostState, SaveGame, SpawnParms};
 use qs_vfs::{FS_GAMENAME, LoadedFile, QW_GAMENAME, StdFs, Vfs};
 
 use crate::Error;
@@ -33,7 +33,6 @@ mod pictures;
 mod saves;
 mod server;
 mod sound;
-mod start;
 #[cfg(test)]
 mod tests;
 
@@ -47,7 +46,6 @@ use client::printed_text;
 use files::required;
 use pictures::load_pictures;
 use server::StartedServer;
-use start::Start;
 
 /// The map the host opens on with none named: Quake's `start`, and for Hexen II the first
 /// level's, whose files are read behind the menu (H2-27.15).
@@ -268,7 +266,7 @@ impl Args {
         if self.profile.starts_as_fte() {
             let words = self.engine();
             let files = Vfs::fteqw(StdFs, &words, ".");
-            let map = Start::new(&files, &words).first_map();
+            let map = FteStart::new(&files, &words).first_map();
             return (map.unwrap_or_else(|| START_MAP.to_owned()), Opening::Level);
         }
         match self.profile.game() {
@@ -485,7 +483,7 @@ impl Args {
         }
         let words = self.engine();
         let files = Vfs::fteqw(StdFs, &words, ".");
-        let start = Start::new(&files, &words);
+        let start = FteStart::new(&files, &words);
         let program = |host| {
             let named = start.named_program(host);
             files.server_progs(*self.profile, map, named.as_deref())
@@ -501,7 +499,7 @@ impl Args {
         if self.profile.starts_as_fte() {
             let words = self.engine();
             let files = Vfs::fteqw(StdFs, &words, ".");
-            let named = Start::new(&files, &words).named_program(None);
+            let named = FteStart::new(&files, &words).named_program(None);
             let map = self.first_level().0;
             let name = files.server_progs(*self.profile, &map, named.as_deref());
             let bytes = files.load(name.as_bytes()).ok().flatten();

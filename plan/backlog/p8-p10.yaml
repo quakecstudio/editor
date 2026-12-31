@@ -471,18 +471,17 @@ groups:
 
           - `crates/qs-vfs/src/fteqw`
           - `crates/qs-vfs/src/zip/fteqw.rs`
-          - `crates/qs-sim/src/fteqw/game_folder.rs`
           - `crates/qs-sim/src/fteqw/start.rs`
-          - `crates/qs-sim/src/fteqw/states.rs`
+          - `crates/qs-sim/src/fteqw/scripts.rs`
 
-          **The spec.** FS-7, FS-8, FTEBI-49 and FTEBI-53, in `docs/spec/`, on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FS-7 to FS-9, PAK-7 and FTEBI-53 without FTEBI-53.8, in `docs/spec/`, on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends: []
         deliverable:
           - 'crates/qs-vfs/src/: the code above, in the structure of Phase 8'
-          - 'crates/qs-game/src/load/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FS-7, FS-8, FTEBI-49 and FTEBI-53, in `docs/spec/`,'
+          - 'crates/qs-sim/src/ and crates/qs-game/src/load/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FS-7 to FS-9, PAK-7 and FTEBI-53 without FTEBI-53.8'
         acceptance:
           - FreeCS and FreeHL start in the preview host as far as their first call of a builtin that ours lacks, recorded in the PR
           - Each statement of the spec has a test that cites it
@@ -633,8 +632,11 @@ groups:
           - `crates/qc-builtins/src/dispatch/fte/memory.rs`
           - `crates/qc-builtins/src/dispatch/fte/files.rs`
           - `crates/qc-builtins/src/dispatch/fte/search.rs`
+          - `crates/qs-sim/src/fteqw/game_folder.rs`
+          - `crates/qs-vfs/src/zip/fteqw.rs`, the times of the files in a zip
+          - `crates/qs-vfs/src/fteqw.rs`, the lists of files and of packs
 
-          **The spec.** FTEBI-6 to FTEBI-9, FTEBI-11 and FTEBI-12 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEBI-6 to FTEBI-9, FTEBI-11, FTEBI-12 and FTEBI-53.8, with the times of FS-8.5, on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
@@ -642,7 +644,7 @@ groups:
         deliverable:
           - 'crates/qc-builtins/src/: the code above, in the structure of Phase 8'
           - 'crates/qs-game/src/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FTEBI-6 to FTEBI-9, FTEBI-11 and FTEBI-12'
+          - 'docs/spec/: FTEBI-6 to FTEBI-9, FTEBI-11, FTEBI-12, FTEBI-53.8 and the times of FS-8.5'
         acceptance:
           - Every builtin of the six sections is answered
           - A program cannot read or write outside the game's folders, in a test for each way it could try
@@ -789,14 +791,14 @@ groups:
           - `crates/qs-sim/src/fteqw/hooks.rs`
           - `crates/qs-sim/src/fteqw/spawning.rs`
 
-          **The spec.** FTEBI-21, the parts on players and on entering, on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEBI-21, the parts on players and on entering, and FTEBI-49, on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
           - P9-08
         deliverable:
           - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FTEBI-21, the parts'
+          - 'docs/spec/: FTEBI-21, the parts on players and on entering, and FTEBI-49'
         acceptance:
           - The player movement of QuakeWorld and FTE is one implementation, with the differences as rules
           - A player in FreeCS walks, jumps, crouches and climbs a ladder, in a scenario
@@ -947,11 +949,13 @@ groups:
           - `crates/qs-sim/src/fteqw/stats.rs`
           - `crates/qs-sim/src/fteqw/sent.rs`
           - `crates/qs-sim/src/fteqw/wire.rs`
+          - `crates/qs-sim/src/fteqw/states.rs`
+          - `crates/qs-vfs/src/fteqw.rs`, the folder that other computers are told of
           - `crates/qs-client/src/client/fteqw/link.rs`
           - `crates/qs-client/src/client/fteqw/effects.rs`
           - `crates/qs-client/src/client/quakeworld/fteqw.rs`
 
-          **The spec.** FTENET-1 to FTENET-10 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTENET-1 to FTENET-10, and the folder of FS-7.6 that other computers are told of, on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:

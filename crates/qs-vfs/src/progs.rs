@@ -47,7 +47,7 @@ impl<H: HostFs> Vfs<H> {
         }
     }
 
-    /// The program file that the server of `profile` loads for the map `map` (ENGT-6.6). `named` is
+    /// The program file that the server of `profile` loads for the map `map` (ENGT-6.9). `named` is
     /// FTE's setting `sv_progs`, which no other engine reads.
     #[must_use]
     pub fn server_progs(&self, profile: GameProfile, map: &str, named: Option<&str>) -> String {

@@ -7,6 +7,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
+use qc_progs::{Engine, Game, GameProfile};
 use qs_bsp::PathId;
 
 use super::games::GAMES;
@@ -78,7 +79,7 @@ fn options_choose_the_game_and_add_folders() {
         ],
     );
     assert_eq!(names(&vfs)[..4], ["q/three", "q/two", "q/one", "q/id1"]);
-    assert_eq!(vfs.fteqw_game().unwrap().title(), "Quake");
+    assert_eq!(vfs.fteqw_game().unwrap().title(), "NetQuake");
     let vfs = play(quake(), &["-hipnotic", "-basegame", "more"]);
     let folders = ["q/more", "q/fte", "q/hipnotic", "q/qw", "q/id1"];
     assert_eq!(names(&vfs)[..5], folders);
@@ -503,4 +504,86 @@ fn a_game_without_quakec_is_not_known() {
         play(quake(), &["-quake3"]).fteqw_game().unwrap().title(),
         "Quake"
     );
+}
+
+/// The program that FTE's server runs on `map`, playing `game` with the mod `mod` in a folder with
+/// `files`, and with `sv_progs` naming `named`.
+fn program(files: &[(&str, &str)], game: Game, map: &str, named: Option<&str>) -> String {
+    let quake = MemFs::default().file("q/id1/pak0.pak", &pak(&[]));
+    let host = files.iter().fold(quake, |host, (name, text)| {
+        host.file(&format!("q/{name}"), text.as_bytes())
+    });
+    let profile = GameProfile::new(game, Engine::Fteqw).unwrap();
+    let vfs = Vfs::for_profile(host, profile, &["-game", "mod"], "q", None).unwrap();
+    vfs.server_progs(profile, map, named)
+}
+
+// spec FTEBI-53.6: the nearer of the two programs runs, and of two as near the game's own.
+#[test]
+fn the_nearer_program_runs() {
+    let quakes = [("qw/qwprogs.dat", ""), ("mod/progs.dat", "")];
+    let quake_worlds = [("id1/progs.dat", ""), ("mod/qwprogs.dat", "")];
+    let both = [("mod/progs.dat", ""), ("mod/qwprogs.dat", "")];
+    for game in [Game::Quake, Game::QuakeWorld] {
+        assert_eq!(program(&quakes, game, "start", None), "progs.dat");
+        assert_eq!(program(&quake_worlds, game, "start", None), "qwprogs.dat");
+        assert_eq!(program(&[], game, "start", None), "progs.dat");
+    }
+    assert_eq!(program(&both, Game::Quake, "start", None), "progs.dat");
+    let own = program(&both, Game::QuakeWorld, "start", None);
+    assert_eq!(own, "qwprogs.dat");
+}
+
+// spec FTEBI-53.6: `maplist.txt` gives a map its program, when it is as near as the usual one.
+#[test]
+fn a_list_gives_maps_their_programs() {
+    let list = "2\nDemo1 one.dat\nstart two.dat\n";
+    let programs = [
+        ("id1/maplist.txt", list),
+        ("id1/progs.dat", ""),
+        ("id1/one.dat", ""),
+        ("id1/two.dat", ""),
+    ];
+    let run = |files: &[(&str, &str)], map| program(files, Game::Quake, map, None);
+    assert_eq!(run(&programs, "demo1"), "one.dat");
+    assert_eq!(run(&programs, "start"), "two.dat");
+    assert_eq!(run(&programs, "other"), "progs.dat");
+    let nearer = [&programs[..], &[("mod/progs.dat", "")]].concat();
+    assert_eq!(run(&nearer, "start"), "progs.dat");
+}
+
+// spec FTEBI-53.6: the setting `sv_progs` comes first, and a file that is missing gives way.
+#[test]
+fn a_setting_names_the_program() {
+    let files = [
+        ("id1/progs.dat", ""),
+        ("id1/mine.dat", ""),
+        ("id1/sub.d/mine.dat", ""),
+    ];
+    let named = |name: &str| program(&files, Game::Quake, "start", Some(name));
+    assert_eq!(named("mine"), "mine.dat");
+    assert_eq!(named("mine.dat"), "mine.dat");
+    assert_eq!(named("sub.d/mine"), "sub.d/mine.dat");
+    assert_eq!(named("missing"), "progs.dat");
+    assert_eq!(named(""), "progs.dat");
+    let only = [("id1/qwprogs.dat", "")];
+    let missing = program(&only, Game::Quake, "start", Some("missing"));
+    assert_eq!(missing, "qwprogs.dat");
+}
+
+// spec FTEBI-53.6: a name that starts with `*`, or that has 64 bytes or more, is passed over.
+#[test]
+fn some_names_are_no_programs() {
+    let (longest, too_long) = ("m".repeat(63), "m".repeat(64));
+    let files = [
+        ("id1/progs.dat".to_owned(), ""),
+        ("id1/*mine.dat".to_owned(), ""),
+        (format!("id1/{longest}.dat"), ""),
+        (format!("id1/{too_long}.dat"), ""),
+    ];
+    let files = files.each_ref().map(|(name, text)| (name.as_str(), *text));
+    let named = |name: &str| program(&files, Game::Quake, "start", Some(name));
+    assert_eq!(named("*mine"), "progs.dat");
+    assert_eq!(named(&longest), format!("{longest}.dat"));
+    assert_eq!(named(&too_long), "progs.dat");
 }

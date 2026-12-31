@@ -12,13 +12,12 @@ use qs_sim::debug::{Debugger, locate};
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::rerelease::patch_builtins;
 use qs_sim::spawn::LoadError;
-use qs_sim::{Arrival, HostState, LoadOptions, SaveGame, SavedLevel, World, WorldError};
+use qs_sim::{Arrival, FteStart, HostState, LoadOptions, SaveGame, SavedLevel, World, WorldError};
 use qs_vfs::{Element, FteqwGame, StdFs, Vfs};
 
 use super::client::ClientLink;
 use super::files::{GameFiles, VisSearch, host_strings, required, statement_lines};
-use super::start::Start;
-use super::{LevelRequest, Opening};
+use super::{LevelHost, LevelRequest, Opening, Startup};
 use crate::Error;
 use crate::args::Args;
 use crate::game::{Game, HeldSpawn, Reporting};
@@ -74,8 +73,12 @@ impl Args {
         let gamedir = self.quake_world_gamedir(request.host.kept());
         let is_new_host = request.host.kept().is_none();
         let words = self.engine();
-        let start = Start::new(search_path, &words);
-        let fte_startup = start.startup(&request.host);
+        let start = FteStart::new(search_path, &words);
+        let fte_startup = match request.host {
+            LevelHost::New(Startup::Script) => start.script(),
+            LevelHost::New(Startup::Bare) => start.bare(),
+            LevelHost::Kept(_) => String::new(),
+        };
         let named_program = start.named_program(request.host.kept());
         let (mut host, startup) = request.host.host_and_startup(self.profile.game());
         let kept_level = kept_level(host.as_mut(), request.arrival, map)?;
@@ -188,7 +191,7 @@ impl Args {
         let mut settings = Vec::new();
         if host.is_none() {
             if self.profile.starts_as_fte() {
-                settings = Start::new(search_path, &[]).settings();
+                settings = FteStart::new(search_path, &[]).settings();
             }
             settings.extend(self.new_game_settings(maxplayers));
         }

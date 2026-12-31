@@ -384,7 +384,7 @@ impl Args {
     }
 
     /// Whose keys `default.cfg` gives (INPUT-3.5, H2-26.9, FTEBI-53.9).
-    fn default_keys(&self) -> DefaultKeys {
+    pub(super) fn default_keys(&self) -> DefaultKeys {
         if self.profile.starts_as_fte() {
             return DefaultKeys::TheGames;
         }

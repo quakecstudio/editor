@@ -40,6 +40,10 @@ impl Root {
         Self(dir)
     }
 
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
     fn write(&self, path: &str, bytes: &[u8]) -> PathBuf {
         let path = self.0.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -340,6 +344,85 @@ fn the_first_level_follows_the_game_and_the_map_given() {
         args(&["--definition", "hexen2", "keep1"]).first_level(),
         ("keep1".to_owned(), Opening::Level)
     );
+}
+
+/// A folder that FTE knows as Quake's, with `files`.
+fn quake(name: &str, files: &[(&str, &[u8])]) -> Root {
+    let root = Root::new(name);
+    root.write("id1/pak0.pak", b"");
+    for (path, bytes) in files {
+        root.write(path, bytes);
+    }
+    root
+}
+
+/// The arguments of FTE's engine playing `root`'s game, with `more`.
+fn fte_args(root: &Root, more: &[&str]) -> Args {
+    let base = root.path().to_str().unwrap();
+    args(&[&["--engine", "fteqw", "-basedir", base], more].concat())
+}
+
+// spec FTEBI-53.7: with no map given FTE opens on the first of its maps that is there, and on
+// `start`, which then fails, when it has none.
+#[test]
+fn ftes_first_level_is_one_that_is_there() {
+    let files: [(&str, &[u8]); 1] = [("id1/maps/c0a0.bsp", b"")];
+    let level = |root: &Root, more: &[&str]| fte_args(root, more).first_level().0;
+    let root = quake("fte-first", &files);
+    assert_eq!(level(&root, &[]), "c0a0");
+    assert_eq!(level(&root, &["mine"]), "mine");
+    assert_eq!(level(&quake("fte-none", &[]), &[]), "start");
+}
+
+// spec FTEBI-53.9: under FTE `default.cfg` is the game's own, as under GLQuake's look; Quake's
+// other looks have the host's keys, and Hexen II's have both.
+// spec H2-28.1: uHexen2's look, Hexen II's own, takes the same bindings.
+#[test]
+fn each_engine_and_look_has_its_default_keys() {
+    use crate::keys::DefaultKeys;
+    let keys = |words: &[&str]| args(words).default_keys();
+    assert_eq!(keys(&["--engine", "fteqw"]), DefaultKeys::TheGames);
+    assert_eq!(keys(&["--look", "glquake"]), DefaultKeys::TheGames);
+    assert_eq!(keys(&[]), DefaultKeys::Ours);
+    let hexen2 = ["--definition", "hexen2"];
+    assert_eq!(keys(&hexen2), DefaultKeys::Both);
+    let look = [&hexen2[..], &["--look", "quakespasm"]].concat();
+    assert_eq!(keys(&look), DefaultKeys::Both);
+}
+
+// spec FTEBI-53.9: each mod of FTE's keeps its settings in a file of its own.
+#[test]
+fn each_fte_mod_keeps_its_own_settings() {
+    let file = |words: &[&str]| {
+        let path = args(words).config_path().unwrap();
+        path.file_name().unwrap().to_str().unwrap().to_owned()
+    };
+    let fte = ["--engine", "fteqw", "-basedir", "/games/My Quake"];
+    let with = |more: &[&str]| file(&[&fte[..], more].concat());
+    assert_eq!(with(&[]), "quakec-engine-fteqw-my_quake.cfg");
+    let two = ["-game", "one", "-game", "Two.5"];
+    assert_eq!(with(&two), "quakec-engine-fteqw-two_5.cfg");
+    assert_eq!(file(&["-game", "one"]), "quakec-engine.cfg");
+}
+
+// spec FTEBI-53.10: the program's header says which game it is, whatever `--definition` says, and
+// only under FTE.
+#[test]
+fn a_programs_header_names_its_game() {
+    use qc_progs::Game;
+    let progs = crate::game::tests::quake_world_progs();
+    let root = quake("fte-header", &[("mod/progs.dat", &progs)]);
+    let args = fte_args(&root, &["-game", "mod"]);
+    assert_eq!(args.profile.game(), Game::Quake);
+    let told = args.of_its_program();
+    assert_eq!(told.profile.game(), Game::QuakeWorld);
+    assert_eq!(told.profile.engine(), args.profile.engine());
+
+    let base = root.path().to_str().unwrap();
+    let own = self::args(&["-basedir", base, "-game", "mod"]);
+    assert_eq!(own.of_its_program().profile, own.profile);
+    let missing = fte_args(&root, &[]);
+    assert_eq!(missing.of_its_program().profile, missing.profile);
 }
 
 // spec H2-27.15: a headless Hexen II host, with no menu to pick a class from, starts demo1 as

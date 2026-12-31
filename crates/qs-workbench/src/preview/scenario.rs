@@ -19,8 +19,8 @@ use qs_engine::{
 };
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::scenario::{Driver, HostWords, Report, Scenario, ScenarioError, Shot};
-use qs_sim::{LoadOptions, World};
-use qs_vfs::{LoadedFile, StdFs, Vfs};
+use qs_sim::{FteStart, LoadOptions, World};
+use qs_vfs::{FteqwGame, LoadedFile, StdFs, Vfs};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -217,7 +217,7 @@ pub fn with_game<T>(
 ) -> Result<T, ScenarioRunError> {
     let game = profile.game();
     let game_error = |why: String| ScenarioRunError::Game(why);
-    let host_words = GameWords::of(words, game);
+    let host_words = GameWords::of(words, profile);
     let gamedir = host_words.gamedir;
     // SCN-2.10: the search path is the one that the preview reads the game through.
     let open = || {
@@ -231,7 +231,9 @@ pub fn with_game<T>(
             .ok_or_else(|| game_error(format!("{name} is not on the game's search path")))
     };
     // SCN-2.9: the program is the file the game's server loads.
-    let progs_name = vfs.server_progs(profile, &scenario.map, None);
+    let fte = profile.starts_as_fte().then(|| FteStart::new(&vfs, words));
+    let named = fte.as_ref().and_then(|start| start.named_program(None));
+    let progs_name = vfs.server_progs(profile, &scenario.map, named.as_deref());
     let progs_bytes = read(&progs_name)?;
     let map = format!("maps/{}.bsp", scenario.map);
     let bsp_bytes = read(&map)?;
@@ -258,7 +260,7 @@ pub fn with_game<T>(
     // SCN-2.11: id's builtin table, as DIFF-16.1 plays a route; the scenario's seed (SCN-1.3);
     // the slots and settings its engine words choose (BOT-9.2).
     let host = HostWords::of(words);
-    let options = LoadOptions {
+    let mut options = LoadOptions {
         edition: vfs.edition(),
         seed: scenario.seed,
         maxplayers: host.maxplayers,
@@ -267,6 +269,13 @@ pub fn with_game<T>(
         profile,
         ..host_words.options(game)
     };
+    // SCN-2.12: FTE's host starts from the manifest and the command line.
+    if let Some(start) = fte {
+        options.startup = start.bare().into_bytes();
+        options.settings.splice(0..0, start.settings());
+        let after = vfs.fteqw_game().map_or_default(FteqwGame::after_defaults);
+        options.after_defaults = after.as_bytes().to_vec();
+    }
     let mut world = World::load(&progs, &scenario.map, &bsp, reader, options)
         .map_err(|e| game_error(e.to_string()))?;
     world
@@ -296,8 +305,8 @@ struct GameWords<'w> {
 }
 
 impl<'w> GameWords<'w> {
-    /// The words of `words` for a host of `game`.
-    fn of(words: &'w [String], game: Game) -> Self {
+    /// The words of `words` for a host of `profile`.
+    fn of(words: &'w [String], profile: GameProfile) -> Self {
         let values = |flag: &'w str| {
             words.windows(2).filter_map(move |pair| match pair {
                 [word, value] if word == flag => Some(value.as_str()),
@@ -305,9 +314,9 @@ impl<'w> GameWords<'w> {
             })
         };
         Self {
-            gamedir: match game {
-                Game::QuakeWorld => values("-game").next_back(),
-                Game::Quake | Game::Hexen2 => None,
+            gamedir: match profile.game() {
+                Game::QuakeWorld if !profile.starts_as_fte() => values("-game").next_back(),
+                Game::Quake | Game::QuakeWorld | Game::Hexen2 => None,
             },
             basedir: values("-basedir").next().unwrap_or("."),
         }

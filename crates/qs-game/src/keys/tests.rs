@@ -11,13 +11,13 @@ use qs_sim::keys::{
     K_ALT, K_CTRL, K_ENTER, K_ESCAPE, K_F1, K_MOUSE1, K_MWHEELDOWN, K_MWHEELUP, K_SHIFT, K_UPARROW,
 };
 
+use super::DefaultKeys;
 use super::{
     console_key, focus, keynum, menu_bound, modifier_keys, mouse_key, mouse_motion, runs_binding,
     wheel_key,
 };
 use crate::args::HostGame;
 use qc_progs::Game;
-use qs_render::Look;
 
 // spec INPUT-3.1: letters in lower case, digits and punctuation as typed, the named keys by
 // keys.h, the modifiers from egui's state, the mouse's buttons and the wheel
@@ -164,9 +164,6 @@ fn hexen2s_default_is_the_games_then_the_hosts_bindings() {
     });
     let files = super::host_files(game.clone(), DefaultKeys::Both, || None);
     let text = files("default.cfg").unwrap();
-    // H2-28.1: uHexen2's look, Hexen II's own, takes the same bindings.
-    let uhexen2 = super::host_files(game.clone(), DefaultKeys::Both, || None);
-    assert_eq!(uhexen2("default.cfg").unwrap(), text);
     let (own, added) = text.split_at(b"unbindall\nbind w +attack\n".len());
     assert_eq!(own, b"unbindall\nbind w +attack\n");
     assert_eq!(added, super::HEXEN2_DEFAULT_CFG);

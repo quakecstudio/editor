@@ -642,23 +642,19 @@ in `engine/server/pr_cmds.c` and `engine/common/fs.c` of
   - The game that the program's header CRC names, when the engine plays it. So a QuakeWorld mod in a
     Quake install plays as QuakeWorld.
   - The install's game. An engine that does not play it is refused (ENGT-3.16).
-- **ENGT-6.6** The server's program file is the one that the engine loads:
-  - For Hexen II it is the one of H2-2.4.
-  - For Quake and QuakeWorld on FTEQW it is `progs.dat` or `qwprogs.dat`, whichever is in the game
-    directory searched first. `Q_InitProgs` compares their depths: `if (d1 < d2) //progs.dat is
-    closer to the gamedir`.
-  - When one directory has both, FTEQW's is the game's own (QW-1.1): `qwprogs.dat` for QuakeWorld.
-    `Q_InitProgs` takes `progs.dat` there, except in a deathmatch without `-game`, and the setting
-    `pr_ssqc_progs` names another. The host is always told which game it plays, so it needs no such
-    setting.
-  - For Quake and QuakeWorld on any other engine it is the game's own (QW-1.1), and
-    `progs.dat` when there is none.
-
-  ENGT-6.1 reads the program that FTEQW loads for the install's game, and ENGT-6.5 the one that the
-  engine named loads.
+- **ENGT-6.6** **Withdrawn** 2026-12-31: it had FTEQW choose only between `progs.dat` and
+  `qwprogs.dat`, and read the setting for the program by a wrong name; replaced by ENGT-6.9.
 - **ENGT-6.7** These are no sign of an engine, because programs that id's engine plays have them, or
   because several engines read them: the builtins that a program declares or calls, a `csprogs.dat`
   and a `menu.dat`.
 - **ENGT-6.8** The app offers a person these engines for a game folder, because the host has rules of
   each one's own: id's, vkQuake, FTEQW and QuakeWorld for Quake, and Hexen II's and FTEQW for Hexen
   II. It leaves out QuakeSpasm, Ironwail, DarkPlaces and KEX, which the host plays as id's engine.
+- **ENGT-6.9** The server's program file is the one that the engine loads:
+  - On FTEQW it is the one of FTEBI-53.6, for every game.
+  - For Hexen II on its own engine it is the one of H2-2.4.
+  - For Quake and QuakeWorld on any other engine it is the game's own (QW-1.1), and
+    `progs.dat` when there is none.
+
+  ENGT-6.1 reads the program that FTEQW loads for the install's game, and ENGT-6.5 the one that the
+  engine named loads.
