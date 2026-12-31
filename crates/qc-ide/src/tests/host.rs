@@ -320,6 +320,40 @@ fn a_changed_target_checks_the_modules_again() {
     assert_eq!(missing("rerelease"), 0);
 }
 
+// spec ENGT-3.17: the server's modules are given in the order declared, each with its game and
+// engine, and the client's are not among them
+#[test]
+fn the_server_modules_have_their_engines() {
+    let module = |kind: &str, output: &str, target: &str| {
+        format!(
+            "[[module]]\nkind = \"{kind}\"\nsrc = \"progs.src\"\noutput = \"{output}\"\n\
+             target = \"{target}\"\n\n"
+        )
+    };
+    let manifest = [
+        module("ssqc", "hard.dat", "vkquake"),
+        module("csqc", "csprogs.dat", "fte"),
+        module("ssqc", "progs.dat", "quake"),
+    ]
+    .concat();
+    let host = host(&ProjectSpec {
+        files: &[("a.qc", "float x;\n")],
+        extra: &[("quakec.toml", &manifest)],
+        ..ProjectSpec::default()
+    });
+    let modules: Vec<_> = host
+        .server_modules()
+        .map(|(name, profile)| (name.to_owned(), profile.engine()))
+        .collect();
+    assert_eq!(
+        modules,
+        [
+            ("hard.dat".to_owned(), qc_progs::Engine::VkQuake),
+            ("progs.dat".to_owned(), qc_progs::Engine::Vanilla)
+        ]
+    );
+}
+
 // spec PRJ-5.1: the lines that may be directives are read after a byte order mark, with a `\`
 // joining the next line; PRJ-5.3: every line of an `#includelist` names files
 #[test]

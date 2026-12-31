@@ -522,6 +522,18 @@ fn dropclient_drops_a_bot() {
     assert!(!run.world.is_spawned(id(1)));
 }
 
+// spec BUILTIN-18.45: the bot builtins are vkQuake's; id's engine stops at their numbers
+#[test]
+fn ids_engine_has_no_bot_builtins() {
+    for call in ["spawnclient();", "dropclient(nextent(world));"] {
+        let more = format!(
+            "{BOT_BUILTINS}entity(entity e) nextent = #47;\nvoid() StartFrame = {{ {call} }};\n"
+        );
+        let mut run = server(2, "", &more, Engine::Vanilla);
+        assert!(run.frames(1, FRAME).is_err(), "{call}");
+    }
+}
+
 /// The progs global `name`'s value.
 pub(super) fn global(run: &Running, name: &str) -> QcValue {
     let progs = Progs::read(&run.progs).unwrap();

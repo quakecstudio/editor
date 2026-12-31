@@ -1526,6 +1526,10 @@ fn a_large_sound_is_sent_as_a_short() {
     assert_eq!(&fitz[at + 2..at + 6], [(1 << 3) | 1, 0, 44, 1]);
     let id = next_datagram(&mut many_sounds(pre, Protocol::NETQUAKE));
     assert!(!id.windows(2).any(|w| w == [6, 0]), "no svc_sound");
+    let last = "sound(self, 1, \"s255.wav\", 1, 1);";
+    let id = next_datagram(&mut many_sounds(last, Protocol::NETQUAKE));
+    let sent = [6, 0, (1 << 3) | 1, 0, 255];
+    assert!(id.windows(sent.len()).any(|w| w == sent), "255 is a byte");
 }
 
 // spec NET-6.5: under 666 an ambient sound past 255 is svc_spawnstaticsound2 with the sound as

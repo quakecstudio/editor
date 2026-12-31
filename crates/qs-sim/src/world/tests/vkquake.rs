@@ -90,13 +90,18 @@ fn server(body: &str, spec: Spec) -> Running {
     run
 }
 
-/// The ledge with the pit's side a leaf of its own, which the floor's side cannot see.
+/// The ledge with the pit's side leaf 10, which the floor's side, leaf 1, cannot see: the bit of
+/// leaf 10 is in the second byte of a row. A row's zero is followed by how many there are.
 fn two_rooms() -> MapSpec {
+    let mut leafs = vec![CONTENTS_EMPTY; 11];
+    leafs[0] = CONTENTS_SOLID;
+    let mut visofs = vec![-1; 11];
+    (visofs[1], visofs[10]) = (0, 3);
     MapSpec {
-        nodes: vec![node(0, [2, 1]), node(1, [-2, -1]), node(2, [-3, -1])],
-        leafs: vec![CONTENTS_SOLID, CONTENTS_EMPTY, CONTENTS_EMPTY],
-        visibility: vec![0b01, 0b10],
-        visofs: vec![-1, 0, 1],
+        nodes: vec![node(0, [2, 1]), node(1, [-2, -1]), node(2, [-11, -1])],
+        leafs,
+        visibility: vec![0b01, 0, 1, 0, 1, 0b10],
+        visofs,
         ..ledge()
     }
 }
@@ -210,14 +215,14 @@ fn a_coordinate_counts_as_the_protocols() {
     assert_eq!(run.world.server.messages.datagram.len(), 1000);
 }
 
-/// The clients of two that `multicast('0 0 40', to)` of the bytes 201 to 203 reaches: the first
-/// in the origin's room, the second, whom `msg_entity` names, in the room it cannot see.
-fn reached(to: i32) -> Vec<usize> {
+/// The clients of two that `multicast(org, to)` of the bytes 201 to 203 reaches: the first at
+/// 0 0 40, the second, whom `msg_entity` names, at 200 0 40, which neither can see from there.
+fn reached(org: &str, to: i32) -> Vec<usize> {
     let body = format!(
         "setorigin(nextent(world), '0 0 40'); msg_entity = nextent(nextent(world)); \
          setorigin(msg_entity, '200 0 40'); \
          WriteByte(4, 201); WriteByte(5, 202); WriteByte(4, 203); \
-         multicast('0 0 40', {to}); ran = 1;"
+         multicast({org}, {to}); ran = 1;"
     );
     let mut run = server(
         &body,
@@ -259,7 +264,10 @@ fn a_multicast_reaches_the_clients_it_names() {
         (-1, vec![]),
     ];
     for (to, clients) in cases {
-        assert_eq!(reached(to), clients, "{to}");
+        assert_eq!(reached("'0 0 40'", to), clients, "{to}");
+    }
+    for to in [2, 5] {
+        assert_eq!(reached("'200 0 40'", to), [1], "{to}");
     }
 }
 
@@ -287,6 +295,61 @@ fn a_multicast_to_init_is_kept_for_clients() {
     );
     go(&mut nobody);
     assert!(!holds(&sent(&mut nobody, id(0)), &[201, 202]));
+}
+
+// spec BUILTIN-18.48: while the map loads MULTICAST_INIT is only kept in the signon buffer, and
+// the other kinds are sent as ever
+#[test]
+fn a_multicast_while_the_map_loads() {
+    let loading = |to: i32| {
+        let options = LoadOptions {
+            profile: quake_on(Engine::VkQuake),
+            ..LoadOptions::default()
+        };
+        let more = format!(
+            "{VKQUAKE_BUILTINS}void() worldspawn = {{ precache_model(\"progs/player.mdl\"); \
+             WriteByte(4, 201); multicast('0 0 0', {to}); }};\n"
+        );
+        let progs = player_progs("", "", &more);
+        let run = running_from(&ledge(), progs, "", Vec::new(), options);
+        let messages = &run.world.server.messages;
+        (
+            messages.signon.bytes().contains(&201),
+            messages.reliable_datagram.bytes().contains(&201),
+        )
+    };
+    assert_eq!(loading(8), (true, false));
+    assert_eq!(loading(3), (false, true));
+}
+
+// spec BUILTIN-18.48: a client's own datagram goes in a packet that has more room than it
+// takes, and holds as many bytes as the protocol's datagrams
+#[test]
+fn a_clients_own_datagram_fits_its_packet() {
+    let packet = |bytes: usize| {
+        let mut run = server(
+            &format!(
+                "msg_entity = nextent(world); local float i; i = 0; \
+                 while (i < {bytes}) {{ WriteByte(4, 201); i = i + 1; }} multicast('0 0 0', 6);"
+            ),
+            Spec {
+                protocol: ProtocolVersion::NetQuake,
+                ..Spec::default()
+            },
+        );
+        go(&mut run);
+        sent(&mut run, id(0)).len()
+    };
+    let empty = packet(0);
+    let room = 1024 - empty;
+    assert_eq!(packet(room - 1), 1023);
+    assert_eq!(packet(room), empty, "no room to spare");
+    let run = server("", Spec::default());
+    let slot = run.world.server.clients.get(id(0)).unwrap();
+    assert_eq!(
+        slot.datagram.max(),
+        run.world.server.messages.datagram.max()
+    );
 }
 
 // spec BUILTIN-18.48: a client's own datagram that overflows is not sent, and the next is

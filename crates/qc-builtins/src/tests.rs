@@ -1327,7 +1327,7 @@ mod bodies {
         EngineState, MessageDest, Overflow, PlayedProtocol, PlayedServer, Precache, Unimplemented,
     };
     use crate::tokenize::TokenIndex;
-    use crate::userinfo::ClientSlot;
+    use crate::userinfo::{ClientInfo, ClientSlot};
     use crate::{BaseBuiltins, MockBuiltins, math};
     use qc_edict::system::{SYSTEM_GLOBALS, SystemDefs};
     use qc_edict::{EDICT_SYS_GLOBALS_END, EdictNumber};
@@ -3002,6 +3002,7 @@ mod bodies {
         engine.buffers.signon = 31_450;
         run(&mut engine, 8.0).unwrap();
         assert_eq!(engine.buffers.signon, 100, "a new signon buffer");
+        assert_eq!(engine.reserve_signon(31_400), Ok(()), "it fills the last");
         assert_eq!(engine.buffers.extra_signon_buffers, 1);
         assert_eq!(engine.buffers.multicast, 0);
         engine.buffers.multicast = 100;
@@ -3116,6 +3117,66 @@ mod bodies {
             statics.machine.edicts().is_free(EdictNumber::new(1)),
             Some(true)
         );
+    }
+
+    // spec BUILTIN-18.47: on a played server an ambient sound counts 17 bytes of the signon buffer
+    // and a static entity 28, the most either sends; a sample not precached counts none
+    #[test]
+    fn a_played_servers_signon_counts_ambient_sounds_and_statics() {
+        let played = |number, parms, strings| {
+            let mut f = Fixture::new(number, parms, strings, 0);
+            let engine = f.builtins.engine_mut();
+            engine.profile = vkquake();
+            engine.played = Some(PlayedServer {
+                datagram: 1024,
+                signon: 8192,
+                protocol: PlayedProtocol::NetQuake,
+                game_names: Vec::new(),
+            });
+            f
+        };
+        let ambient = |precached: &str| {
+            let (strings, offsets) = string_table(&["a.wav"]);
+            let mut f = played(74, 4, strings);
+            f.builtins
+                .engine_mut()
+                .sound_precache
+                .push(precached.to_owned());
+            f.set_parm_i(1, offsets[0]);
+            f.run_ok(ServerState::Active);
+            f.engine().buffers.signon
+        };
+        assert_eq!(ambient("a.wav"), 17);
+        assert_eq!(ambient("b.wav"), 0);
+        let mut statics = played(69, 1, vec![0]);
+        _ = statics.machine.edicts_mut().alloc(1.0).unwrap();
+        let value = statics.machine.edicts().edict_num(1).unwrap();
+        statics.set_parm_i(0, value.bits());
+        statics.run_ok(ServerState::Active);
+        assert_eq!(statics.engine().buffers.signon, 28);
+    }
+
+    // spec BUILTIN-18.50: the server's name and colours take the place of the info's; the same
+    // ones again leave what else the info holds alone
+    #[test]
+    fn a_players_name_and_colours_are_the_servers() {
+        let mut info = ClientInfo::default();
+        info.set_played(b"ranger", 0x4d, 0.25);
+        assert_eq!(
+            (info.name(), info.colors(), info.ping()),
+            (&b"ranger"[..], 0x4d, 0.25)
+        );
+        let set = b"\\name\\ranger\\topcolor\\4\\bottomcolor\\13";
+        assert_eq!(info.userinfo(), set);
+        info.set_played(b"ranger", 0x4e, 0.0);
+        assert!(info.userinfo().ends_with(b"\\bottomcolor\\14"));
+        info.set_played(b"grunt", 0x4e, 0.0);
+        assert_eq!(info.name(), b"grunt");
+        _ = info.update(b"topcolor", b"99").unwrap();
+        let (kept, colors) = (info.userinfo().to_vec(), info.colors());
+        info.set_played(b"grunt", colors, 0.5);
+        assert_eq!(info.userinfo(), kept, "topcolor stays 99");
+        assert_eq!(info.ping(), 0.5);
     }
 
     // spec BUILTIN-18.42: tracebox sets a start or end holding a NaN to 0 0 0 in its parameter
