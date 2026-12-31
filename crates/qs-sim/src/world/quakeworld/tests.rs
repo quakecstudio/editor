@@ -100,6 +100,7 @@ pub(crate) fn settled_with(
         files,
         LoadOptions {
             maxplayers: MaxPlayers::new(players),
+            profile: qc_progs::GameProfile::own(Game::QuakeWorld),
             ..options
         },
     )
@@ -190,7 +191,11 @@ fn a_level_without_a_checked_model_does_not_load() {
     ] {
         let files: crate::ModelFiles =
             Rc::new(move |name: &str| (name == present).then(|| name.as_bytes().to_vec()));
-        let result = World::load(&progs, "room", &map, files, LoadOptions::default());
+        let options = LoadOptions {
+            profile: qc_progs::GameProfile::own(Game::QuakeWorld),
+            ..LoadOptions::default()
+        };
+        let result = World::load(&progs, "room", &map, files, options);
         assert!(
             matches!(result, Err(WorldError::MissingModel(name)) if name == missing),
             "{missing}"
@@ -598,6 +603,7 @@ fn a_serverinfo_setting_is_sent_once_the_level_spawns() {
         checked_models(),
         LoadOptions {
             maxplayers: MaxPlayers::new(1),
+            profile: qc_progs::GameProfile::own(Game::QuakeWorld),
             ..LoadOptions::default()
         },
     )

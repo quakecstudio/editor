@@ -80,6 +80,7 @@ fn next_level(world: &mut World, progs: &Progs<'_>) -> World {
         files(),
         LoadOptions {
             maxplayers: world.maxplayers(),
+            profile: qc_progs::GameProfile::own(qc_progs::Game::QuakeWorld),
             carried: Some(parms),
             host: Some(world.host_state()),
             ..LoadOptions::default()

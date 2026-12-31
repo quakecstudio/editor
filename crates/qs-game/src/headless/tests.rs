@@ -29,7 +29,7 @@ mod agent {
     use std::path::PathBuf;
 
     use qc_edict::system::SystemDefs;
-    use qc_progs::{Definitions, Game as GameKind, OpcodeSet, ReadOptions};
+    use qc_progs::{Definitions, Engine, Game as GameKind, ReadOptions};
     use qc_sema::{Db, FileId, ModuleInput};
     use qc_types::Etype;
     use qs_bridge::{Answer, Host as _, Id};
@@ -85,10 +85,11 @@ void() PutClientInServer = {
         /// The definition of `setup`, which `PutClientInServer` runs last, and any other
         /// definitions it needs; the names it defines get no empty entry point.
         pub(super) setup: &'static str,
-        /// `#pragma target fte`, for a program with FTE's opcodes; nothing for the game's own.
+        /// `#pragma target fte`, or `fteh2` for Hexen II, for a program with FTE's opcodes; nothing
+        /// for the game's own.
         pub(super) pragma: &'static str,
-        /// The opcodes the host runs the program with, `--opcodes`.
-        pub(super) opcodes: OpcodeSet,
+        /// The engine the host plays the game as, `--engine`; the game's own for `None`.
+        pub(super) engine: Option<Engine>,
     }
 
     impl HostSpec {
@@ -99,7 +100,7 @@ void() PutClientInServer = {
             listen: None,
             setup: NO_SETUP,
             pragma: "",
-            opcodes: OpcodeSet::Game,
+            engine: None,
         };
     }
 
@@ -132,8 +133,8 @@ void() worldspawn = {
         }
         // H2-3.3: Hexen II's calls pass their first two arguments in the CALL's operands.
         let target = match definitions.game() {
-            GameKind::Hexen2 => "#pragma target hexen2\n",
-            GameKind::Quake | GameKind::QuakeWorld => pragma,
+            GameKind::Hexen2 if pragma.is_empty() => "#pragma target hexen2\n",
+            GameKind::Hexen2 | GameKind::Quake | GameKind::QuakeWorld => pragma,
         };
         let files = [
             ("defs.qc", format!("{target}{}", defs.defs_source())),
@@ -322,8 +323,6 @@ void() worldspawn = {
                 &base,
                 "--definition",
                 definition,
-                "--opcodes",
-                spec.opcodes.name(),
                 "--headless",
                 "-bridge",
                 "unused.sock",
@@ -331,6 +330,7 @@ void() worldspawn = {
             .into_iter()
             .chain(pack.as_deref())
             .chain(spec.listen.into_iter().flat_map(|slots| ["-listen", slots]))
+            .chain(spec.engine.into_iter().flat_map(|e| ["--engine", e.id()]))
             .chain(["floor"])
             .map(str::to_owned);
             <Args as clap::Parser>::try_parse_from(engine_style(line)).unwrap()
@@ -1140,6 +1140,7 @@ void() PlayerPreThink = {
         }
     }
 
+    mod engine_limits;
     mod find_exit;
     mod fte_opcodes;
     mod goto;

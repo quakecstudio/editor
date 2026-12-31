@@ -1159,16 +1159,11 @@ fn hexen2_server_limits() {
     assert_eq!(h2.max_edicts(), 600);
     assert_eq!(h2.max_clients(), 16);
     assert_eq!(h2.client_slots(4), 4);
-    assert_eq!(h2.num_builtins(), 114);
     assert_eq!(H2_LIMIT_NUM_BUILTINS, 114);
     assert_eq!(h2.progs_files(), ["progs.dat"]);
     assert_eq!(
         Game::ALL.map(Game::max_stack_depth),
         [32, 32, crate::H2_LIMIT_MAX_STACK_DEPTH]
-    );
-    assert_eq!(
-        Game::ALL.map(Game::runaway),
-        [100_000, 100_000, crate::H2_LIMIT_RUNAWAY]
     );
     assert_eq!(
         (crate::H2_LIMIT_MAX_STACK_DEPTH, crate::H2_LIMIT_RUNAWAY),

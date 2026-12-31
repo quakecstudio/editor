@@ -161,8 +161,10 @@ what happened listed in order.
 - **FIRE-5.2** `map.fire` and `map.logic_issues` change nothing: not the map, not a game that is
   playing it. They need a project whose server program builds.
 - **FIRE-5.3** The issues of `map.logic_issues` join `map.issues` once it has run, each with the
-  entity it is about, until the map or the project's sources change: a file's path or text,
-  an unsaved edit included.
+  entity it is about, until one of these changes:
+  - the map;
+  - the project's sources: a file's path or text, an unsaved edit included;
+  - the server module that the map spawns with, its game or its engine (PRJ-3.13).
 - **FIRE-5.4** A `.map` is spawned in the world id's qbsp compiles from it, compiled in memory with
   nothing written. So each brush entity has the model its `model` key names in the entity lump
   (MAP-6.2). A map that does not compile is spawned in the BSP beside it. With no such BSP it is

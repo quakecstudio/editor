@@ -171,20 +171,20 @@ impl Preview {
     ///
     /// # Errors
     ///
-    /// [`PreviewError`] when the project does not build, its target now takes other opcodes than the
-    /// running game's, or the host refuses the reload.
+    /// [`PreviewError`] when the project does not build, it is now for another game or engine than
+    /// the running one's, or the host refuses the reload.
     pub fn reload<L: Loader>(
         &mut self,
         workbench: &mut Workbench<L>,
         on_loss: OnLoss,
     ) -> Result<Option<Value>, PreviewError> {
-        let Some(opcodes) = self.live.as_ref().map(|live| live.opcodes) else {
+        let Some(profile) = self.live.as_ref().map(|live| live.profile) else {
             return Ok(None);
         };
         let saved = workbench.take_saved_at();
         let built = workbench.built_program()?;
-        if built.opcodes != opcodes {
-            return Err(PreviewError::OtherOpcodes);
+        if built.profile != profile {
+            return Err(PreviewError::OtherProfile);
         }
         let progs = built.progs;
         let path = progs.to_string_lossy().into_owned();

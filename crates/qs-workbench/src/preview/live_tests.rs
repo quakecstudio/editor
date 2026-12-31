@@ -599,7 +599,10 @@ fn a_play_starts_the_game_in_the_apps_own_window_when_it_shows_it() {
         let counts = counts.borrow();
         let spec = &counts.0[0];
         assert_eq!(spec.map.as_deref(), Some("start"));
-        assert_eq!(spec.extra, ["--nosound", "--definition", "quake"]);
+        assert_eq!(
+            spec.extra,
+            ["--nosound", "--definition", "quake", "--engine", "vanilla"]
+        );
         assert_eq!(spec.host, PathBuf::new(), "no host program is looked for");
     }
     shown.stop();
@@ -620,7 +623,14 @@ fn a_play_starts_the_game_in_the_apps_own_window_when_it_shows_it() {
     assert_eq!(shown.state(), PlayState::Paused);
     assert_eq!(
         counts.borrow().0[1].extra,
-        ["--nosound", "--definition", "quake", "--paused"]
+        [
+            "--nosound",
+            "--definition",
+            "quake",
+            "--engine",
+            "vanilla",
+            "--paused"
+        ]
     );
     shown.stop();
     let _gone = std::fs::remove_dir_all(&dir);
@@ -824,7 +834,16 @@ fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
     let spec = &counts.0[0];
     assert_eq!(
         spec.extra,
-        ["-listen", "8", "--bots", "3", "--definition", "quake"]
+        [
+            "-listen",
+            "8",
+            "--bots",
+            "3",
+            "--definition",
+            "quake",
+            "--engine",
+            "vanilla"
+        ]
     );
     let words = spec.extra.join(" ");
     assert!(!words.contains("--rules"), "deathmatch is -listen's own");
@@ -859,10 +878,34 @@ fn a_play_starts_the_host_at_the_skill_given() {
     assert_eq!(
         extra,
         [
-            ["--skill", "0", "--definition", "quake"].as_slice(),
-            ["--skill", "2", "--definition", "quake"].as_slice(),
-            ["--skill", "2", "--definition", "quake"].as_slice(),
-            ["--definition", "quake"].as_slice(),
+            [
+                "--skill",
+                "0",
+                "--definition",
+                "quake",
+                "--engine",
+                "vanilla"
+            ]
+            .as_slice(),
+            [
+                "--skill",
+                "2",
+                "--definition",
+                "quake",
+                "--engine",
+                "vanilla"
+            ]
+            .as_slice(),
+            [
+                "--skill",
+                "2",
+                "--definition",
+                "quake",
+                "--engine",
+                "vanilla"
+            ]
+            .as_slice(),
+            ["--definition", "quake", "--engine", "vanilla"].as_slice(),
         ]
     );
 }
@@ -887,8 +930,8 @@ fn the_reload_status_is_cleared_by_the_next_action() {
     }
 }
 
-// spec FTEVM-1.1: a project whose target changed to FTEQW while its game runs is not reloaded into
-// that game, which keeps its own opcodes, and the message says to play it again
+// spec ENGT-3.17: a project whose target changed to FTEQW while its game runs is not reloaded into
+// that game, which keeps its own engine, and the message says to play it again
 #[test]
 fn a_reload_for_another_engine_asks_for_a_restart() {
     use crate::preview::{OnLoss, PreviewError};
@@ -907,7 +950,7 @@ fn a_reload_for_another_engine_asks_for_a_restart() {
     let mut workbench = Workbench::new(FsLoader, crate::Config::default());
     workbench.open_project(&dir.join("project")).unwrap();
     let error = preview.reload(&mut workbench, OnLoss::Reload).unwrap_err();
-    assert!(matches!(error, PreviewError::OtherOpcodes), "{error}");
+    assert!(matches!(error, PreviewError::OtherProfile), "{error}");
     assert!(error.to_string().contains("play it again"));
 }
 
@@ -1189,13 +1232,17 @@ fn a_quakeworld_program_plays_as_quakeworld() {
     assert_eq!(definition(&spec.unwrap()), Some("quake"));
 }
 
-// spec FTEVM-1.1: the host is asked for FTE's opcodes when the project's engine is FTEQW, and is
-// not told of opcodes for any other
+// spec ENGT-3.17, FTEVM-1.1: the host is told the project's engine, so a project for FTEQW plays
+// with FTE's opcodes and one for vkQuake with vkQuake's limits; DarkPlaces is told by its own name
 #[test]
-fn only_a_project_for_fteqw_plays_with_ftes_opcodes() {
-    let words = ["--opcodes".to_owned(), "fteqw".to_owned()];
-    for (target, asks) in [("fte", true), ("quake", false), ("dp", false)] {
-        let name = format!("opcodes-{target}");
+fn the_host_is_told_the_projects_engine() {
+    for (target, engine) in [
+        ("fte", "fteqw"),
+        ("quake", "vanilla"),
+        ("vkquake", "vkquake"),
+        ("dp", "darkplaces"),
+    ] {
+        let name = format!("engine-{target}");
         let dir = game_project(&name, &system_defs(), "progs.dat", Some("quake"), "id1");
         let manifest = dir.join("project/quakec.toml");
         let text = std::fs::read_to_string(&manifest).unwrap();
@@ -1204,8 +1251,8 @@ fn only_a_project_for_fteqw_plays_with_ftes_opcodes() {
         let (played, spec) = play_project(&dir);
         played.unwrap();
         let extra = spec.unwrap().extra;
-        assert_eq!(extra.windows(2).any(|pair| pair == words), asks, "{target}");
-        assert_eq!(extra.contains(&words[0]), asks, "{target}");
+        let words = ["--definition", "quake", "--engine", engine];
+        assert!(extra.windows(4).any(|told| told == words), "{extra:?}");
     }
 }
 
@@ -1243,9 +1290,12 @@ fn each_module_plays_its_own_game_from_the_mods_folder() {
     .unwrap();
     let mut workbench = Workbench::new(FsLoader, Config::default());
     workbench.open_project(&project).unwrap();
-    assert_eq!(workbench.module_game("lan"), qc_progs::Game::Quake);
     assert_eq!(
-        workbench.module_game("qw"),
+        workbench.module_profile("lan").game(),
+        qc_progs::Game::Quake
+    );
+    assert_eq!(
+        workbench.module_profile("qw").game(),
         qc_progs::Game::QuakeWorld,
         "by its output"
     );

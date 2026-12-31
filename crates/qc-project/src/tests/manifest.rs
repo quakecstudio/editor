@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use qc_progs::{Engine, Game, GameProfile};
+
 use super::loader;
 use crate::module::{PRJ_CSQC_OUTPUT, PRJ_MENUQC_OUTPUT, PRJ_SSQC_OUTPUT};
 use crate::{
@@ -161,6 +163,48 @@ fn every_dialect_and_target() {
                 format!("[project]\ndialect = \"{text}\"\ntarget = \"{ttext}\"\n{ONE_MODULE}");
             let project = open_manifest(&manifest, &[]).unwrap();
             assert_eq!((project.dialect, project.target), (dialect, target));
+        }
+    }
+}
+
+// spec ENGT-3.5, ENGT-3.6: each target names an engine, and every engine of Quake is some
+// target's
+#[test]
+fn every_target_names_its_engine() {
+    let engines = [
+        (Target::Quake, Engine::Vanilla),
+        (Target::QuakeSpasm, Engine::QuakeSpasm),
+        (Target::Ironwail, Engine::Ironwail),
+        (Target::VkQuake, Engine::VkQuake),
+        (Target::Rerelease, Engine::Kex),
+        (Target::Fte, Engine::Fteqw),
+        (Target::Dp, Engine::DarkPlaces),
+    ];
+    assert_eq!(engines.map(|(target, _)| target), Target::ALL);
+    for (target, engine) in engines {
+        assert_eq!(target.engine(), engine);
+    }
+    for profile in GameProfile::of_game(Game::Quake) {
+        assert!(Target::ALL.iter().any(|t| t.engine() == profile.engine()));
+    }
+}
+
+// spec ENGT-3.17: a module is its game on its target's engine, or on the game's own engine when
+// the target's does not play the game
+#[test]
+fn a_module_runs_on_its_targets_engine_when_it_plays_the_game() {
+    for target in Target::ALL {
+        let quake = target.profile(Game::Quake);
+        assert_eq!(
+            (quake.game(), quake.engine()),
+            (Game::Quake, target.engine())
+        );
+    }
+    for game in [Game::QuakeWorld, Game::Hexen2] {
+        let fte = Target::Fte.profile(game);
+        assert_eq!((fte.game(), fte.engine()), (game, Engine::Fteqw));
+        for target in Target::ALL.into_iter().filter(|t| *t != Target::Fte) {
+            assert_eq!(target.profile(game), GameProfile::own(game));
         }
     }
 }

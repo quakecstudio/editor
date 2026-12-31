@@ -42,11 +42,12 @@ const TOP_SHIFT: u32 = 4;
 const SETINFO_WORDS: usize = 3;
 
 /// One client's info string and what vkQuake decodes from it (BUILTIN-18.27).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ClientInfo {
     userinfo: Vec<u8>,
     name: Vec<u8>,
     colors: u8,
+    ping: f32,
 }
 
 impl Default for ClientInfo {
@@ -57,6 +58,7 @@ impl Default for ClientInfo {
             userinfo: b"\\name\\player\\topcolor\\0\\bottomcolor\\0".to_vec(),
             name: b"player".to_vec(),
             colors: 0,
+            ping: 0.0,
         }
     }
 }
@@ -81,6 +83,31 @@ impl ClientInfo {
     #[must_use]
     pub const fn colors(&self) -> u8 {
         self.colors
+    }
+
+    /// The average of the client's `ping_times`, in seconds; 0 for a program run on its own.
+    #[must_use]
+    pub const fn ping(&self) -> f32 {
+        self.ping
+    }
+
+    /// The name, the colours and the ping a played server has for the client, in place of these
+    /// and of the info's keys for them (BUILTIN-18.50).
+    pub fn set_played(&mut self, name: &[u8], colors: u8, ping: f32) {
+        self.ping = ping;
+        if self.name == name && self.colors == colors {
+            return;
+        }
+        let (top, bottom) = (colors >> TOP_SHIFT, i32::from(colors) & COLOR_MASK);
+        for (key, value) in [
+            (b"name".as_slice(), name.to_vec()),
+            (b"topcolor", top.to_string().into_bytes()),
+            (b"bottomcolor", bottom.to_string().into_bytes()),
+        ] {
+            info_set_key(&mut self.userinfo, SERVER_INFO_STRING_SIZE, key, &value);
+        }
+        self.name = name.to_vec();
+        self.colors = colors;
     }
 
     /// `SV_DropClient`'s `host_client->name[0] = 0;`: the name emptied, the info kept.
@@ -151,7 +178,7 @@ impl ClientSlot {
 }
 
 /// Every client's info, by slot from 0; a slot not here has [`ClientInfo::default`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Clients {
     slots: BTreeMap<usize, ClientInfo>,
 }

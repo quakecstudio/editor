@@ -13,9 +13,9 @@ rerelease.
 ## What you can ask
 
 - **Which builtins does an engine have?** A builtin is a function of the engine, which QuakeC declares by number, as
-  `= #25`. `Engine::builtins` lists them for server, client or menu code. An engine that has no list for a kind of
-  code is not checked.
-- **Does this module call one that its engine lacks?** `Engine::missing_builtins` gives the warning `W0311` for each
+  `= #25`. `EngineBuiltins::list` gives them for a game on an engine (`GameProfile`), for server, client or
+  menu code. An engine that has no list for a kind of code is not checked.
+- **Does this module call one that its engine lacks?** `EngineBuiltins::missing` gives the warning `W0311` for each
   call.
 - **How much can a map or a model hold?** `limits.rs` and `model_limits.rs` have each limit, and what the engine does
   past it.
@@ -24,12 +24,12 @@ rerelease.
 
 | Place | What is there |
 | --- | --- |
-| `lib.rs` | `Engine` and `Builtin` |
+| `lib.rs` | `EngineBuiltins` and `Builtin` |
 | `layer.rs` | The lists that each engine's own list is made of |
 | `unloadable.rs` | Whether an engine can load a program at all |
 | `tables.rs` | The lists of builtins. A program writes this file, so do not edit it |
 | `games.rs` | The builtins of QuakeWorld and Hexen II |
-| `check.rs` | `missing_builtins`, and which builtin a name in the code stands for |
+| `check.rs` | `EngineBuiltins::missing`, and which builtin a name in the code stands for |
 | `limits.rs`, `model_limits.rs` | The limits for maps and for models |
 
 ## Where the lists come from

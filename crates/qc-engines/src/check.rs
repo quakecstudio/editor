@@ -13,12 +13,12 @@ use std::collections::HashMap;
 
 use qc_diag::{Code, Span};
 use qc_lexer::Dialect;
-use qc_project::ModuleKind;
+use qc_progs::GameProfile;
 use qc_sema::{DefKind, FileDiagnostic, FileId, ModuleIndex};
 use qc_syntax::Parse;
 use qc_syntax::ast::{self, AstNode as _};
 
-use crate::{Builtin, BuiltinKey, Engine};
+use crate::{Builtin, BuiltinKey, EngineBuiltins};
 
 /// How a module's source names a builtin (ENGT-4.12, ENGT-4.17): its number, or the engine
 /// name of `#0:NAME`, `#"NAME"` or `:NAME`.
@@ -31,29 +31,29 @@ pub enum BuiltinRef {
 }
 
 impl BuiltinRef {
-    /// The engine's entry for this builtin in its table for `kind`, if it has one (ENGT-4.1).
+    /// The engine's entry for this builtin in its table, if it has one (ENGT-4.1).
     #[must_use]
-    pub fn lookup(&self, engine: Engine, kind: ModuleKind) -> Option<Builtin> {
+    pub fn lookup(&self, builtins: EngineBuiltins) -> Option<Builtin> {
         match self {
-            Self::Number(number) => engine.builtin(kind, BuiltinKey::Number(*number)),
-            Self::Name(name) => engine.builtin_named(kind, name),
+            Self::Number(number) => builtins.get(BuiltinKey::Number(*number)),
+            Self::Name(name) => builtins.named(name),
         }
     }
 
     /// `NAME is builtin #N, which ENGINE does not have` (ENGT-4.1), or `#0:ENGINE_NAME` for a
     /// builtin looked up by name (ENGT-4.17), with the extensions of the first engine whose table
-    /// for `kind` lists the key with some (ENGT-4.8).
-    fn message(&self, name: &str, engine: Engine, kind: ModuleKind) -> String {
+    /// for the kind lists the key with some (ENGT-4.8).
+    fn message(&self, name: &str, builtins: EngineBuiltins) -> String {
         let shown = match self {
             BuiltinRef::Number(number) => number.to_string(),
             BuiltinRef::Name(engine_name) => format!("0:{engine_name}"),
         };
         let mut message = format!(
             "{name} is builtin #{shown}, which {} does not have",
-            engine.name()
+            builtins.profile.engine().name()
         );
-        let extensions = Engine::ALL.into_iter().find_map(|other| {
-            self.lookup(other, kind)
+        let extensions = GameProfile::all().find_map(|other| {
+            self.lookup(EngineBuiltins::new(other, builtins.kind))
                 .map(|b| b.extensions)
                 .filter(|e| !e.is_empty())
         });
@@ -66,32 +66,30 @@ impl BuiltinRef {
     }
 }
 
-impl Engine {
-    /// The `W0311` warnings for a module of `kind` checked against the engine (ENGT-4.1,
-    /// ENGT-4.8).
+impl EngineBuiltins {
+    /// The `W0311` warnings for a module checked against the engine (ENGT-4.1, ENGT-4.8).
     ///
     /// `files` are the module's files in compilation order, each with its parse in `dialect`, and
     /// `index` is the module resolved from them ([`qc_sema::resolve_module`]). Returns one
-    /// warning per call of a builtin the engine's table for `kind` lacks, in file and then source
-    /// order; none when the engine has no table for `kind` ([`Engine::has_table`]).
+    /// warning per call of a builtin the engine's table lacks, in file and then source order; none
+    /// when the engine has no table for the module's kind ([`Self::exist`]).
     ///
     /// Only the references to a builtin the engine lacks are looked up in their file's tree, so a
     /// module that declares none costs one pass over its declarations, not over every call.
     #[must_use]
-    pub fn missing_builtins(
+    pub fn missing(
         self,
-        kind: ModuleKind,
         files: &[(FileId, &Parse)],
         index: &ModuleIndex,
         dialect: Dialect,
     ) -> Vec<FileDiagnostic> {
-        if !self.has_table(kind) {
+        if !self.exist() {
             return Vec::new();
         }
         let keys = declared_builtins(files.iter().map(|&(_, parse)| parse), dialect);
         let missing: HashMap<&str, &BuiltinRef> = keys
             .iter()
-            .filter(|(_, key)| key.lookup(self, kind).is_none())
+            .filter(|(_, key)| key.lookup(self).is_none())
             .map(|(name, key)| (name.as_str(), key))
             .collect();
         if missing.is_empty() {
@@ -119,7 +117,7 @@ impl Engine {
             out.push(FileDiagnostic::new(
                 Code::W0311,
                 location,
-                key.message(&def.name, self, kind),
+                key.message(&def.name, self),
             ));
         }
         out.sort_by_key(|d| (d.file, d.diagnostic.span));

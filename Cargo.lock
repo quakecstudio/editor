@@ -3981,6 +3981,7 @@ version = "2026.12.1"
 dependencies = [
  "interprocess",
  "qc-edict",
+ "qc-progs",
  "qs-bridge",
  "qs-install",
  "qs-vfs",

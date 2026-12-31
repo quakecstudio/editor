@@ -94,8 +94,8 @@ Code uses these names, never the bare numbers. Implemented by `qc-progs` (LIMIT-
   own counter, not the outer one.
 - **LIMIT-4.3** An engine with another limit starts each run's counter from its own count instead.
   LIMIT-4.1's rule is unchanged: a run executes at most one statement fewer than the count.
-  vkQuake's is BUILTIN-18.26. id's code has one count, so the choice is the mock's engine profile
-  (BUILTIN-18). A count of 0 is taken as 1, which no engine has.
+  vkQuake's is BUILTIN-18.26. id's code has one count, so the choice is the engine's in the
+  `GameProfile` (ENGT-3.16). A count of 0 is taken as 1, which no engine has.
 
 ### Constants
 

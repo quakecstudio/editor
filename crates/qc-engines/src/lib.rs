@@ -6,7 +6,7 @@
 //! number is the only link between the progs and the engine, and which numbers an engine has
 //! differs from engine to engine and, within one engine, from module kind to module kind
 //! (server, client and menu QuakeC). This crate holds builtin tables and extension lists for
-//! seven engines ([`Engine`]), one per module kind a fact source covers, so the editor, the
+//! the engines of [`qc_progs::Engine`], one per module kind a fact source covers, so the editor, the
 //! compiler and the agent know what a target supports (LANG-6, AGT-9), and [`check`] reports
 //! a call of a builtin the target lacks (PRIN-8).
 //!
@@ -43,8 +43,8 @@ pub use limits::{Applies, Bound, Bsp2, LimitFact, MapFormat, MapLimit, Measure, 
 pub use model_limits::{ModelBound, ModelLimit, ModelLimitFact, SkinWidthCheck};
 pub use tables::{LIMIT_SOURCES, SOURCES};
 
-use qc_progs::{Game, OpcodeSet};
-use qc_project::{ModuleKind, Target};
+use qc_progs::{Engine, Game, GameProfile};
+use qc_project::ModuleKind;
 
 /// How a progs names a builtin to the engine (ENGT-2.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -94,208 +94,90 @@ pub struct Source {
     pub release: Option<&'static str>,
 }
 
-/// An engine a project can target (ENGT-3.14), written by its id (ENGT-3.13).
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    schemars::JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum Engine {
-    /// id's engine.
-    Vanilla,
-    /// QuakeSpasm.
-    QuakeSpasm,
-    /// Ironwail.
-    Ironwail,
-    /// vkQuake.
-    VkQuake,
-    /// FTEQW.
-    Fteqw,
-    /// `DarkPlaces`.
-    DarkPlaces,
-    /// The 2021 KEX rerelease engine.
-    Kex,
-    /// id's QuakeWorld server, `qwsv` (QW-3).
-    #[serde(rename = "quakeworld")]
-    QuakeWorld,
-    /// Hexen II's engine, as uHexen2 builds it (H2-4).
-    #[serde(rename = "hexen2")]
-    Hexen2,
+impl Source {
+    /// The release `engine`'s limits were read at (ENGT-1.6): its pinned source's, as
+    /// `sources.toml` gives it; none for id's, read from the source of the pinned commit, and
+    /// for KEX.
+    #[must_use]
+    pub fn release_of(engine: Engine) -> Option<&'static str> {
+        SOURCES
+            .iter()
+            .find(|source| source.id == engine.id())
+            .and_then(|source| source.release)
+    }
 }
 
-impl Engine {
-    /// Every engine, in the order of ENGT-3.14.
-    pub const ALL: [Self; 9] = [
-        Self::Vanilla,
-        Self::QuakeSpasm,
-        Self::Ironwail,
-        Self::VkQuake,
-        Self::Fteqw,
-        Self::DarkPlaces,
-        Self::Kex,
-        Self::QuakeWorld,
-        Self::Hexen2,
-    ];
+/// The builtins an engine has for modules of one kind, of the game it plays: what the
+/// database says a program may call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EngineBuiltins {
+    profile: GameProfile,
+    kind: ModuleKind,
+}
 
-    /// The display name, such as `Ironwail` (ENGT-3.13).
+impl EngineBuiltins {
+    /// The builtins of `profile`'s engine for modules of `kind`.
     #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Vanilla => "Vanilla",
-            Self::QuakeSpasm => "QuakeSpasm",
-            Self::Ironwail => "Ironwail",
-            Self::VkQuake => "vkQuake",
-            Self::Fteqw => "FTEQW",
-            Self::DarkPlaces => "DarkPlaces",
-            Self::Kex => "KEX",
-            Self::QuakeWorld => "QuakeWorld",
-            Self::Hexen2 => "Hexen II",
-        }
+    pub const fn new(profile: GameProfile, kind: ModuleKind) -> Self {
+        Self { profile, kind }
     }
 
-    /// The id, such as `ironwail` (ENGT-3.13).
-    #[must_use]
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::Vanilla => "vanilla",
-            Self::QuakeSpasm => "quakespasm",
-            Self::Ironwail => "ironwail",
-            Self::VkQuake => "vkquake",
-            Self::Fteqw => "fteqw",
-            Self::DarkPlaces => "darkplaces",
-            Self::Kex => "kex",
-            Self::QuakeWorld => "quakeworld",
-            Self::Hexen2 => "hexen2",
-        }
-    }
-
-    /// The engine with the id `id`, if any (ENGT-3.13); the tests read it.
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|engine| engine.id() == id)
-    }
-
-    /// The engine a project file's target selects (ENGT-3.5, ENGT-3.6).
-    #[must_use]
-    pub const fn from_target(target: Target) -> Self {
-        match target {
-            Target::Quake => Self::Vanilla,
-            Target::QuakeSpasm => Self::QuakeSpasm,
-            Target::Ironwail => Self::Ironwail,
-            Target::VkQuake => Self::VkQuake,
-            Target::Rerelease => Self::Kex,
-            Target::Fte => Self::Fteqw,
-            Target::Dp => Self::DarkPlaces,
-        }
-    }
-
-    /// The engine a module is checked against (ENGT-3.15): its game's own, QuakeWorld's or
-    /// Hexen II's, whatever its target; for Quake, the engine its target selects.
-    #[must_use]
-    pub const fn of(target: Target, game: Game) -> Self {
-        match game {
-            Game::Quake => Self::from_target(target),
-            Game::QuakeWorld => Self::QuakeWorld,
-            Game::Hexen2 => Self::Hexen2,
-        }
-    }
-
-    /// The game whose programs it runs (ENGT-3.15).
-    #[must_use]
-    pub const fn game(self) -> Game {
-        match self {
-            Self::Vanilla
-            | Self::QuakeSpasm
-            | Self::Ironwail
-            | Self::VkQuake
-            | Self::Fteqw
-            | Self::DarkPlaces
-            | Self::Kex => Game::Quake,
-            Self::QuakeWorld => Game::QuakeWorld,
-            Self::Hexen2 => Game::Hexen2,
-        }
-    }
-
-    /// The opcodes that a program built for it is run with here: FTEQW's own (FTEVM-1.1), and the
-    /// game's for every other engine.
-    #[must_use]
-    pub const fn opcodes(self) -> OpcodeSet {
-        match self {
-            Self::Fteqw => OpcodeSet::Fteqw,
-            Self::Vanilla
-            | Self::QuakeSpasm
-            | Self::Ironwail
-            | Self::VkQuake
-            | Self::DarkPlaces
-            | Self::Kex
-            | Self::QuakeWorld
-            | Self::Hexen2 => OpcodeSet::Game,
-        }
-    }
-
-    /// The engines of `game`, in [`Engine::ALL`] order.
-    pub fn of_game(game: Game) -> impl Iterator<Item = Self> {
-        Self::ALL
-            .into_iter()
-            .filter(move |engine| engine.game() == game)
-    }
-
-    /// The layers of this engine's table for `kind`, first first; none when the engine has no
-    /// table for that kind (ENGT-3.14, ENGT-3.11).
-    const fn layers(self, kind: ModuleKind) -> &'static [Layer] {
-        match (self, kind) {
-            (Self::Vanilla, ModuleKind::Ssqc) => &[Layer::Vanilla],
-            (Self::QuakeSpasm, ModuleKind::Ssqc) => &[
+    /// The layers of the table, first first; none when the engine has no table for the kind
+    /// (ENGT-3.14, ENGT-3.11, ENGT-3.18).
+    const fn layers(self) -> &'static [Layer] {
+        match (self.profile.engine(), self.kind) {
+            (Engine::Vanilla, ModuleKind::Ssqc) => &[Layer::Vanilla],
+            (Engine::QuakeSpasm, ModuleKind::Ssqc) => &[
                 Layer::Vanilla,
                 Layer::QuakeSpasm,
                 Layer::QuakeSpasmRerelease,
             ],
-            (Self::Ironwail, ModuleKind::Ssqc) => &[Layer::Vanilla, Layer::Ironwail],
-            (Self::Ironwail, ModuleKind::Csqc) => &[Layer::IronwailCsqc],
-            (Self::VkQuake, ModuleKind::Ssqc) => {
+            (Engine::Ironwail, ModuleKind::Ssqc) => &[Layer::Vanilla, Layer::Ironwail],
+            (Engine::Ironwail, ModuleKind::Csqc) => &[Layer::IronwailCsqc],
+            (Engine::VkQuake, ModuleKind::Ssqc) => {
                 &[Layer::VkQuakeExt, Layer::Vanilla, Layer::VkQuake]
             }
-            (Self::VkQuake, ModuleKind::Csqc) => &[Layer::VkQuakeExtCsqc, Layer::VkQuakeCsqc],
-            (Self::Fteqw, ModuleKind::Ssqc) => &[Layer::Fteqw],
-            (Self::Fteqw, ModuleKind::Csqc) => &[Layer::FteqwCsqc],
-            (Self::Fteqw, ModuleKind::Menuqc) => &[Layer::FteqwMenuqc],
-            (Self::DarkPlaces, ModuleKind::Ssqc) => &[Layer::Vanilla, Layer::DarkPlaces],
-            (Self::DarkPlaces, ModuleKind::Csqc) => &[Layer::DarkPlacesCsqc],
-            (Self::DarkPlaces, ModuleKind::Menuqc) => &[Layer::DarkPlacesMenuqc],
-            (Self::Kex, ModuleKind::Ssqc) => &[Layer::Rerelease],
-            (Self::QuakeWorld, ModuleKind::Ssqc) => &[Layer::QuakeWorld],
-            (Self::Hexen2, ModuleKind::Ssqc) => &[Layer::Hexen2],
+            (Engine::VkQuake, ModuleKind::Csqc) => &[Layer::VkQuakeExtCsqc, Layer::VkQuakeCsqc],
+            (Engine::Fteqw, ModuleKind::Ssqc) => match self.profile.game() {
+                Game::Quake => &[Layer::Fteqw],
+                Game::QuakeWorld => &[Layer::QuakeWorld, Layer::Fteqw],
+                Game::Hexen2 => &[Layer::Hexen2, Layer::Fteqw],
+            },
+            (Engine::Fteqw, ModuleKind::Csqc) => &[Layer::FteqwCsqc],
+            (Engine::Fteqw, ModuleKind::Menuqc) => &[Layer::FteqwMenuqc],
+            (Engine::DarkPlaces, ModuleKind::Ssqc) => &[Layer::Vanilla, Layer::DarkPlaces],
+            (Engine::DarkPlaces, ModuleKind::Csqc) => &[Layer::DarkPlacesCsqc],
+            (Engine::DarkPlaces, ModuleKind::Menuqc) => &[Layer::DarkPlacesMenuqc],
+            (Engine::Kex, ModuleKind::Ssqc) => &[Layer::Rerelease],
+            (Engine::QuakeWorld, ModuleKind::Ssqc) => &[Layer::QuakeWorld],
+            (Engine::Hexen2, ModuleKind::Ssqc) => &[Layer::Hexen2],
             (
-                Self::Vanilla | Self::QuakeSpasm | Self::Kex | Self::QuakeWorld | Self::Hexen2,
+                Engine::Vanilla
+                | Engine::QuakeSpasm
+                | Engine::Kex
+                | Engine::QuakeWorld
+                | Engine::Hexen2,
                 ModuleKind::Csqc | ModuleKind::Menuqc,
             )
-            | (Self::Ironwail | Self::VkQuake, ModuleKind::Menuqc) => &[],
+            | (Engine::Ironwail | Engine::VkQuake, ModuleKind::Menuqc) => &[],
         }
     }
 
-    /// Whether the database has a builtin table of this engine for modules of `kind`: every
-    /// engine has one for server QuakeC, Ironwail, vkQuake, FTEQW and DarkPlaces for client
-    /// QuakeC, and only FTEQW and DarkPlaces for menu QuakeC (ENGT-3.11).
+    /// Whether the database has the table: every engine has one for server QuakeC, Ironwail,
+    /// vkQuake, FTEQW and DarkPlaces for client QuakeC, and only FTEQW and DarkPlaces for menu
+    /// QuakeC (ENGT-3.11).
     #[must_use]
-    pub const fn has_table(self, kind: ModuleKind) -> bool {
-        !self.layers(kind).is_empty()
+    pub const fn exist(self) -> bool {
+        !self.layers().is_empty()
     }
 
-    /// The engine's builtin table for modules of `kind`: each key once, the first layer that
-    /// has it giving the entry, in layer and then source order (ENGT-3.14, ENGT-3.11). Empty
-    /// when the engine has no table for that kind; `engine.builtins` lists it (P4-03).
+    /// Every builtin: each key once, the first layer that has it giving the entry, in layer and
+    /// then source order (ENGT-3.14, ENGT-3.11). Empty when the engine has no table for the
+    /// kind; `engine.builtins` lists it (P4-03).
     #[must_use]
-    pub fn builtins(self, kind: ModuleKind) -> Vec<Builtin> {
+    pub fn list(self) -> Vec<Builtin> {
         let mut table: Vec<Builtin> = Vec::new();
-        for layer in self.layers(kind) {
+        for layer in self.layers() {
             for builtin in layer.builtins() {
                 if !table.iter().any(|b| b.key == builtin.key) {
                     table.push(builtin);
@@ -305,41 +187,44 @@ impl Engine {
         table
     }
 
-    /// The engine's entry for `key` in its table for modules of `kind`, if it has one
-    /// (ENGT-3.14, ENGT-3.11).
+    /// The entry for `key`, if there is one (ENGT-3.14, ENGT-3.11).
     #[must_use]
-    pub fn builtin(self, kind: ModuleKind, key: BuiltinKey) -> Option<Builtin> {
-        self.layers(kind).iter().find_map(|layer| layer.find(key))
+    pub fn get(self, key: BuiltinKey) -> Option<Builtin> {
+        self.layers().iter().find_map(|layer| layer.find(key))
     }
 
-    /// The engine's entry for the engine name `name` in its table for modules of `kind`, if it
-    /// has one: [`Self::builtin`] of the [`BuiltinKey::Name`] `name` (ENGT-3.14, ENGT-4.17).
+    /// The entry for the engine name `name`, if there is one: [`Self::get`] of the
+    /// [`BuiltinKey::Name`] `name` (ENGT-3.14, ENGT-4.17).
     #[must_use]
-    pub(crate) fn builtin_named(self, kind: ModuleKind, name: &str) -> Option<Builtin> {
-        self.layers(kind)
+    pub(crate) fn named(self, name: &str) -> Option<Builtin> {
+        self.layers()
             .iter()
             .find_map(|layer| layer.find_named(name))
     }
 
-    /// The extension names the engine declares for modules of `kind` (ENGT-3.10).
+    /// The extension names the engine declares for modules of the kind (ENGT-3.10).
     #[must_use]
-    pub const fn extensions(self, kind: ModuleKind) -> &'static [&'static str] {
-        match (self, kind) {
-            (Self::Fteqw, ModuleKind::Ssqc) => tables::FTEQW_SSQC_EXTENSIONS,
-            (Self::Fteqw, ModuleKind::Csqc) => tables::FTEQW_CSQC_EXTENSIONS,
-            (Self::Fteqw, ModuleKind::Menuqc) => tables::FTEQW_MENUQC_EXTENSIONS,
-            (Self::DarkPlaces, ModuleKind::Ssqc) => tables::DARKPLACES_SSQC_EXTENSIONS,
-            (Self::DarkPlaces, ModuleKind::Csqc) => tables::DARKPLACES_CLIENT_CSQC_EXTENSIONS,
-            (Self::DarkPlaces, ModuleKind::Menuqc) => tables::DARKPLACES_MENU_MENUQC_EXTENSIONS,
-            (Self::Kex, ModuleKind::Ssqc) => tables::RERELEASE_SSQC_EXTENSIONS,
-            (Self::VkQuake, ModuleKind::Ssqc) => tables::VKQUAKE_EXT_SSQC_EXTENSIONS,
-            (Self::VkQuake, ModuleKind::Csqc) => tables::VKQUAKE_EXT_CSQC_EXTENSIONS,
+    pub const fn extensions(self) -> &'static [&'static str] {
+        match (self.profile.engine(), self.kind) {
+            (Engine::Fteqw, ModuleKind::Ssqc) => tables::FTEQW_SSQC_EXTENSIONS,
+            (Engine::Fteqw, ModuleKind::Csqc) => tables::FTEQW_CSQC_EXTENSIONS,
+            (Engine::Fteqw, ModuleKind::Menuqc) => tables::FTEQW_MENUQC_EXTENSIONS,
+            (Engine::DarkPlaces, ModuleKind::Ssqc) => tables::DARKPLACES_SSQC_EXTENSIONS,
+            (Engine::DarkPlaces, ModuleKind::Csqc) => tables::DARKPLACES_CLIENT_CSQC_EXTENSIONS,
+            (Engine::DarkPlaces, ModuleKind::Menuqc) => tables::DARKPLACES_MENU_MENUQC_EXTENSIONS,
+            (Engine::Kex, ModuleKind::Ssqc) => tables::RERELEASE_SSQC_EXTENSIONS,
+            (Engine::VkQuake, ModuleKind::Ssqc) => tables::VKQUAKE_EXT_SSQC_EXTENSIONS,
+            (Engine::VkQuake, ModuleKind::Csqc) => tables::VKQUAKE_EXT_CSQC_EXTENSIONS,
             (
-                Self::Vanilla | Self::QuakeSpasm | Self::Ironwail | Self::QuakeWorld | Self::Hexen2,
+                Engine::Vanilla
+                | Engine::QuakeSpasm
+                | Engine::Ironwail
+                | Engine::QuakeWorld
+                | Engine::Hexen2,
                 _,
             )
-            | (Self::VkQuake | Self::Kex, ModuleKind::Menuqc)
-            | (Self::Kex, ModuleKind::Csqc) => &[],
+            | (Engine::VkQuake | Engine::Kex, ModuleKind::Menuqc)
+            | (Engine::Kex, ModuleKind::Csqc) => &[],
         }
     }
 }

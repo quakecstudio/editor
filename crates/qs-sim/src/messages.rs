@@ -17,7 +17,7 @@
 use std::borrow::Cow;
 
 use qc_builtins::FatalError;
-use qc_builtins::engine_state::{MessageDest, Precache};
+use qc_builtins::engine_state::{MessageDest, PlayedProtocol, PlayedServer, Precache};
 use qc_progs::Game;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins as _, ErrorKind, RunError};
@@ -114,6 +114,8 @@ pub(crate) struct ServerMessages {
     pub(crate) datagram: Message,
     pub(crate) reliable_datagram: Message,
     pub(crate) signon: Message,
+    /// vkQuake's `sv.multicast`, which `multicast` sends (BUILTIN-18.48).
+    pub(crate) multicast: Message,
     /// QuakeWorld's own buffers (QW-3.10).
     pub(crate) quake_world: quakeworld::QuakeWorldBuffers,
     pub(crate) baselines: Vec<Baseline>,
@@ -186,6 +188,7 @@ impl ServerMessages {
             datagram: Message::new(NET_MAX_DATAGRAM, Overflow::Fatal),
             reliable_datagram: Message::new(NET_MAX_DATAGRAM, Overflow::Fatal),
             signon: Message::new(NET_SIGNON_SIZE, Overflow::Fatal),
+            multicast: Message::new(NET_MAX_DATAGRAM, Overflow::Fatal),
             quake_world: quakeworld::QuakeWorldBuffers::default(),
             baselines: Vec::new(),
             vis: Vis::new(bsp, game),
@@ -229,6 +232,30 @@ impl ServerMessages {
         self.datagram = self.message(sizes.datagram, Overflow::Fatal);
         self.reliable_datagram = self.message(sizes.datagram, Overflow::Fatal);
         self.signon = self.message(sizes.signon, Overflow::Fatal);
+        self.multicast = self.message(sizes.datagram, Overflow::Fatal);
+    }
+
+    /// The server as vkQuake's builtins are told of it, with the game folders `game_names`
+    /// (BUILTIN-18.47); `None` in Hexen II's protocol, which vkQuake does not speak.
+    pub(crate) fn played_server(&self, game_names: Vec<String>) -> Option<PlayedServer> {
+        let protocol = match self.protocol.version() {
+            ProtocolVersion::NetQuake => PlayedProtocol::NetQuake,
+            ProtocolVersion::FitzQuake => PlayedProtocol::FitzQuake,
+            ProtocolVersion::Rmq => PlayedProtocol::Rmq,
+            ProtocolVersion::Hexen2 => return None,
+        };
+        let sizes = self.sizes();
+        Some(PlayedServer {
+            datagram: sizes.datagram,
+            signon: sizes.signon,
+            protocol,
+            game_names,
+        })
+    }
+
+    /// A client's own datagram at the protocol's size (BUILTIN-18.48).
+    pub(crate) fn new_client_datagram(&self) -> Message {
+        self.message(self.sizes().datagram, Overflow::Allowed)
     }
 
     /// A client's reliable message at the protocol's size, which may overflow

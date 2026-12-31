@@ -9,6 +9,7 @@
 
 use std::sync::OnceLock;
 
+use qc_progs::{Game, GameProfile};
 use qs_bsp::{MipLevels, Texture};
 use qs_bytes::crc::crc_block;
 use qs_client::{BarLayout, ConsoleHold, Layout, ViewSize};
@@ -529,12 +530,13 @@ fn uhexen2s_view_widens_with_the_image() {
 // in QuakeSpasm's (REND-13.1)
 #[test]
 fn each_game_has_its_own_default_look() {
-    assert_eq!(Look::default_for(qc_progs::Game::Quake), Look::QuakeSpasm);
-    assert_eq!(
-        Look::default_for(qc_progs::Game::QuakeWorld),
-        Look::QuakeSpasm
-    );
-    assert_eq!(Look::default_for(qc_progs::Game::Hexen2), Look::Hexen2);
+    for profile in GameProfile::all() {
+        let look = match profile.game() {
+            Game::Quake | Game::QuakeWorld => Look::QuakeSpasm,
+            Game::Hexen2 => Look::Hexen2,
+        };
+        assert_eq!(Look::default_for(profile), look, "{profile:?}");
+    }
 }
 
 // spec H2-28.5: only uHexen2's console background carries the engine's version

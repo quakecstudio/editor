@@ -26,7 +26,7 @@ use crate::scenario::DIFF_DEFAULT_SEED;
 use qc_builtins::engine_state::Rng;
 use qc_edict::{EdictCapacity, EdictNumber};
 use qc_progs::{
-    Def, Format, Function, Game, Op, OpcodeSet, Progs, ProgsFile, ReadError, ReadOptions,
+    Def, Engine, Format, Function, GameProfile, Op, Progs, ProgsFile, ReadError, ReadOptions,
     Statement, write,
 };
 use qc_trace::{Changes, Record, Trace as TraceData};
@@ -283,8 +283,10 @@ impl Program {
         let bytes = self.progs()?;
         let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).map_err(Refused::Read)?;
         let capacity = EdictCapacity::at_least_ids(MAX_EDICTS);
-        let mut machine = Machine::with_opcodes(&progs, 0, capacity, OpcodeSet::Fteqw)
-            .map_err(Refused::Machine)?;
+        // FTEVM-1.1: FTEQW's opcodes, on the first game that FTEQW plays.
+        let profile = GameProfile::first_of(Engine::Fteqw);
+        let mut machine =
+            Machine::with_profile(&progs, 0, capacity, profile).map_err(Refused::Machine)?;
         machine
             .edicts_mut()
             .set_num_edicts(usize::try_from(self.edicts).unwrap_or(MAX_EDICTS));
@@ -412,7 +414,7 @@ impl Builtins for Stubs {
             .next()
     }
 
-    fn limit(&self, _game: Game) -> Option<u32> {
+    fn limit(&self) -> Option<u32> {
         Some(LIMIT_NUM_BUILTINS)
     }
 

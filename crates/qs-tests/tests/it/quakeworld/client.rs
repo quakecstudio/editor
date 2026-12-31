@@ -22,7 +22,7 @@ use qs_sim::quakeworld_client::Collision;
 use qs_sim::{ClientId, Files, LoadOptions, MemoryFiles, NetAdr, QcValue, UserCmd, World};
 
 use super::server::{
-    TIC, checked_models, compiled, quake_world, read, settled, source, two_players,
+    TIC, checked_models, compiled, options, quake_world, read, settled, source, two_players,
 };
 use crate::navigation::{over, room};
 use crate::play_from_here::map;
@@ -256,14 +256,7 @@ fn a_client_follows_the_server_to_the_next_level() {
             .contains(&name)
             .then(|| name.as_bytes().to_vec())
     });
-    let mut world = World::load(
-        &progs,
-        "room",
-        &bsp,
-        Rc::clone(&files),
-        LoadOptions::default(),
-    )
-    .unwrap();
+    let mut world = World::load(&progs, "room", &bsp, Rc::clone(&files), options()).unwrap();
     world.settle(&progs).unwrap();
     let (id, mut client) = connected(&mut world, bsp.map_checksums().checksum2);
     until_active(&mut world, &progs, (id, &mut client), ("", 200));
@@ -283,7 +276,7 @@ fn a_client_follows_the_server_to_the_next_level() {
         LoadOptions {
             carried: Some(parms),
             host: Some(world.host_state()),
-            ..LoadOptions::default()
+            ..options()
         },
     )
     .unwrap();
@@ -496,7 +489,7 @@ fn a_snap_is_uploaded_to_the_servers_file() {
     let files = Rc::new(MemoryFiles::default());
     let options = LoadOptions {
         files: Files::new(files.clone()),
-        ..LoadOptions::default()
+        ..options()
     };
     let mut world = World::load(&progs, "room", &bsp, checked_models(), options).unwrap();
     world.settle(&progs).unwrap();

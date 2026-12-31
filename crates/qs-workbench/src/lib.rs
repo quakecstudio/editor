@@ -62,6 +62,7 @@ pub use qc_ide::{
     Code, Completion, Config, DefKind, Diagnostic, FileEdit, FileRange, Highlight, HighlightKind,
     Hover, Modifier, Modifiers, RenameError, Severity, Span, Symbol, SymbolKind, SyntaxClass,
 };
+use qc_progs::{Engine, GameProfile};
 pub use qc_project::{Dialect, FsLoader, Loader, Target};
 // The map seam's types, for the workbench's own modules; dependants import them from
 // qs_map_edit.
@@ -281,12 +282,37 @@ impl<L: Loader> Workbench<L> {
         &self.symbols
     }
 
-    /// The engine the project's first module targets (ENGT-3.5), `None` with no project.
-    pub fn engine(&mut self) -> Option<qc_engines::Engine> {
+    /// The server module a map of the project spawns with, its name, its game and its engine
+    /// (PRJ-3.13, ENGT-3.17): the one played, else the first of the server's; `None` with none.
+    pub(crate) fn spawned_module(&self) -> Option<(&str, GameProfile)> {
+        let played = self.played_module();
         self.host
-            .project_modules()
-            .first()
-            .map(|module| module.engine)
+            .server_modules()
+            .min_by_key(|(name, _)| played.as_deref() != Some(*name))
+    }
+
+    /// The game and the engine of the project: its [`Self::spawned_module`]'s, else its first
+    /// module's; `None` with no project.
+    pub(crate) fn project_profile(&self) -> Option<GameProfile> {
+        self.spawned_module()
+            .map(|(_, profile)| profile)
+            .or_else(|| {
+                let (_, profile, _) = self.host.module_games().next()?;
+                Some(profile)
+            })
+    }
+
+    /// The engines a budget is made for: the project's, then id's when it is another
+    /// (BUDGET-1.2).
+    pub(crate) fn budget_engines(&self) -> Vec<Engine> {
+        let mut engines: Vec<Engine> = self
+            .project_profile()
+            .map(GameProfile::engine)
+            .into_iter()
+            .chain([Engine::Vanilla])
+            .collect();
+        engines.dedup();
+        engines
     }
 
     /// The map open in the map view.

@@ -87,14 +87,14 @@ impl Args {
                     read: Rc::clone(&files.read),
                     rank: Rc::clone(&files.rank),
                     path_ids: search_path.path_ids(),
-                    root: RootMusic::open(self.definition, &base),
+                    root: RootMusic::open(self.profile.game(), &base),
                 })
             }
         };
         let read = Rc::clone(&files.read);
         let audio = Audio::open(Box::new(move |name: &str| read(name)), output, cd, music);
         // H2-18.16: only Hexen II plays MIDI songs, on the SoundFont read while the map loads.
-        match self.definition {
+        match self.profile.game() {
             qc_progs::Game::Hexen2 => {
                 if let Err(error) = qs_sound::MidiStream::prepare() {
                     tracing::debug!(%error, "the SoundFont is read with the first song");

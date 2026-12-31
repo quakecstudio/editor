@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use qc_progs::{Game, OpcodeSet};
+use qc_progs::{Engine, Game, GameProfile};
 use qc_project::{FsLoader, MemoryLoader};
 use qs_commands::{Registry, Session};
 use qs_sim::scenario::{Check, Report};
@@ -191,13 +191,14 @@ void() double_it = { big = big + big; };\n"
 
     let built = workbench.build().unwrap().remove(0).output;
     let bytes = std::fs::read(&built).unwrap();
+    let profile = GameProfile::new(Game::Quake, Engine::Fteqw).unwrap();
     let call = |big: serde_json::Value| {
         let params = VmRunParams {
             function: "double_it".to_owned(),
             globals: [("big".to_owned(), big)].into(),
             ..VmRunParams::default()
         };
-        params.run(built.clone(), &bytes, Game::Quake, OpcodeSet::Fteqw)
+        params.run(built.clone(), &bytes, profile)
     };
     let ran = call(json!(4_294_967_297_i64)).unwrap();
     assert_eq!(ran.error, None);

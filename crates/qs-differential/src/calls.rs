@@ -22,8 +22,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use qc_builtins::info::InfoTable;
-use qc_builtins::{EngineProfile, MockBuiltins, Unimplemented};
-use qc_progs::{Def, Game, Progs, ReadOptions};
+use qc_builtins::{MockBuiltins, Unimplemented};
+use qc_progs::{Def, GameProfile, Progs, ReadOptions};
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::trace::Detail;
 use qc_vm::{ErrorKind, Machine, Observer, RunError};
@@ -301,23 +301,21 @@ impl CodebaseReport {
     }
 }
 
-/// The engine the two progs run on: whose builtin rules the mock follows, the game whose
-/// definition both are read under, and for QuakeWorld the game directory its server was given
-/// (DIFF-12.31).
+/// The engine the two progs run on: the game and engine they are read and called as, and for
+/// QuakeWorld the game directory its server was given (DIFF-12.31).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Engine {
-    /// Whose builtin rules the mock follows (BUILTIN-18).
-    pub profile: EngineProfile,
-    /// The game whose definition both progs are read under (QW-1.2).
-    pub game: Game,
+    /// The game whose definition both progs are read under (QW-1.2), and the engine whose
+    /// builtin rules the mock follows (BUILTIN-18).
+    pub profile: GameProfile,
     /// The game directory QuakeWorld's `gamedir` command set, in the serverinfo as `*gamedir`
     /// (QW-15.3); none by default.
     pub gamedir: Option<String>,
 }
 
-impl From<EngineProfile> for Engine {
-    /// Quake's engine under `profile`'s rules.
-    fn from(profile: EngineProfile) -> Self {
+impl From<GameProfile> for Engine {
+    /// `profile`'s engine, given no game directory.
+    fn from(profile: GameProfile) -> Self {
         Self {
             profile,
             ..Self::default()
@@ -328,7 +326,7 @@ impl From<EngineProfile> for Engine {
 impl Engine {
     /// The progs of `bytes`, read under the game's definition (QW-1.2).
     fn read<'b>(&self, bytes: &'b [u8]) -> Result<Progs<'b>, CallsError> {
-        Progs::read_with(bytes, ReadOptions::of(self.game))
+        Progs::read_with(bytes, ReadOptions::of(self.profile.game()))
             .map_err(|e| CallsError::Refused(RunRefused::Progs(e.to_string())))
     }
 }
@@ -1212,11 +1210,10 @@ impl<'a, 'p, 's> World<'a, 'p, 's> {
         entities: &[u8],
         engine: &Engine,
     ) -> Result<Self, CallsError> {
-        let profile = engine.profile;
         // The setup's records are read for the statements that ran alone, and a call's are
         // never read, so no change set is found.
-        let mut host = Host::new(scenario, progs, Detail::Steps).map_err(CallsError::Refused)?;
-        host.builtins.engine_mut().profile = profile;
+        let mut host = Host::new(scenario, progs, engine.profile, Detail::Steps)
+            .map_err(CallsError::Refused)?;
         // DIFF-12.31: QuakeWorld's `gamedir` command, `Info_SetValueForStarKey (svs.info,
         // "*gamedir", dir, MAX_SERVERINFO_STRING);` (QW-15.3), before the map starts.
         if let Some(dir) = &engine.gamedir {
@@ -1227,9 +1224,6 @@ impl<'a, 'p, 's> World<'a, 'p, 's> {
                 .set_value_for_star_key(InfoTable::Server, b"*gamedir", dir.as_bytes(), high)
                 .map_err(|e| CallsError::Setup(format!("*gamedir {dir}: {e:?}")))?;
         }
-        // LIMIT-4.3: the engine's runaway count while the world is set up, so a mod's long loop
-        // runs as it does there.
-        host.machine.set_runaway(profile.runaway());
         // DIFF-12.26: a builtin the profile lacks does nothing here, so a function a mod
         // compiles for another engine runs to its end.
         host.builtins.engine_mut().unimplemented = Unimplemented::ReturnsZero;

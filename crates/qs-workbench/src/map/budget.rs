@@ -25,7 +25,9 @@ use qs_sim::{Room, Skill, WorldError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub use qc_engines::{Bsp2, Engine, MapLimit, Past};
+pub use qc_engines::{Bsp2, MapLimit, Past};
+pub use qc_progs::Engine;
+use qc_progs::GameProfile;
 
 use crate::GameMode;
 use crate::map::logic::SourceKey;
@@ -381,7 +383,7 @@ impl Measured {
         let count = |count| Used::Count { count, skill: None };
         match limit.measured_by() {
             Measure::Spawn => match &self.spawned {
-                Ok(spawned) => match spawned.of(limit, engine.bound(limit, self.format)) {
+                Ok(spawned) => match spawned.of(limit, Bound::of(engine, limit, self.format)) {
                     Some(found) => found.used(),
                     None => not(&Unmeasured::RanOut(spawned.ran_out.unwrap_or(limit))),
                 },
@@ -396,7 +398,17 @@ impl Measured {
                     MapLimit::Lighting | MapLimit::Visibility if source == LumpSource::Compile => {
                         not(&Unmeasured::NotLit)
                     }
-                    MapLimit::FaceExtent if engine == Engine::Vanilla => count(lumps.face_extent),
+                    MapLimit::FaceExtent => count(match engine {
+                        Engine::Vanilla => lumps.face_extent,
+                        Engine::QuakeSpasm
+                        | Engine::Ironwail
+                        | Engine::VkQuake
+                        | Engine::Fteqw
+                        | Engine::DarkPlaces
+                        | Engine::Kex
+                        | Engine::QuakeWorld
+                        | Engine::Hexen2 => lumps.fitz_face_extent,
+                    }),
                     _ => count(lump_count(&lumps, limit)),
                 }
             }
@@ -413,7 +425,7 @@ impl Measured {
         EngineBudget {
             engine,
             name: engine.name().to_owned(),
-            bsp2: engine.bsp2(),
+            bsp2: Bsp2::of(engine),
             lines,
         }
     }
@@ -449,7 +461,7 @@ const fn lump_count(lumps: &BspCounts, limit: MapLimit) -> usize {
 
 /// The line of `limit` for `engine`, the map using `used` (BUDGET-1.2, BUDGET-1.3).
 fn line(engine: Engine, limit: MapLimit, used: Used, format: MapFormat) -> BudgetLine {
-    let bound = engine.bound(limit, format);
+    let bound = Bound::of(engine, limit, format);
     let (share, standing) = match (bound, used.count()) {
         (Bound::At(fact), Some(count)) => {
             let (share, standing) = Standing::of(count, fact.most);
@@ -567,7 +579,7 @@ impl EngineBudget {
         }
         if let Some(Written::Bsp2 { lump }) = format {
             let name = engine.name();
-            let reads = match engine.bsp2() {
+            let reads = match Bsp2::of(engine) {
                 Bsp2::Reads => format!("which {name} reads"),
                 Bsp2::DoesNotRead => format!("which {name} does not read: it will not load"),
                 Bsp2::Unknown => format!("and whether {name} reads BSP2 is not known"),
@@ -630,7 +642,7 @@ fn largest(engines: &[Engine], limit: MapLimit) -> usize {
     engines
         .iter()
         .chain(&[Engine::Vanilla])
-        .filter_map(|engine| match engine.bound(limit, MapFormat::Bsp2) {
+        .filter_map(|&engine| match Bound::of(engine, limit, MapFormat::Bsp2) {
             Bound::At(fact) => Some(fact.most),
             Bound::Unlimited | Bound::Unknown => None,
         })
@@ -778,7 +790,7 @@ impl<L: crate::Loader> Workbench<L> {
     /// made with others, of the same map, is stale.
     pub(crate) fn budget_inputs(&mut self) -> BudgetInputs {
         BudgetInputs {
-            target: self.engine(),
+            target: self.project_profile().map(GameProfile::engine),
             sources: self.source_key(),
         }
     }
@@ -813,12 +825,7 @@ impl<L: crate::Loader> Workbench<L> {
                 None => (Err(Unmeasured::NotCompiled), None),
             },
         };
-        let target = self.engine().unwrap_or(Engine::Vanilla);
-        let engines = if target == Engine::Vanilla {
-            vec![target]
-        } else {
-            vec![target, Engine::Vanilla]
-        };
+        let engines = self.budget_engines();
         let spawn = self
             .map_spawn()
             .map(|spawn| spawn.with_room(room(&engines)))

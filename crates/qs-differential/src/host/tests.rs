@@ -486,7 +486,13 @@ fn cvar_lines_make_and_replace_settings() {
         .collect();
     let bytes = progs_with_spawn("worldspawn");
     let progs = qc_progs::Progs::read(&bytes).expect("a progs");
-    let host = super::Host::new(&scn, &progs, Detail::Changes).expect("a host");
+    let host = super::Host::new(
+        &scn,
+        &progs,
+        qc_progs::GameProfile::default(),
+        Detail::Changes,
+    )
+    .expect("a host");
     let cvars = &host.builtins.engine().cvars;
     assert_eq!(cvars.text("skill"), Some("3"));
     assert_eq!(cvars.text("scratch3"), Some("4"));

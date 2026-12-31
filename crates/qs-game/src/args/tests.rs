@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use super::{Args, engine_style};
-use qc_progs::OpcodeSet;
+use qc_progs::{Engine, GameProfile};
 use qs_sim::protocol::ProtocolVersion;
 use qs_units::Vec3;
 
@@ -235,21 +235,62 @@ fn the_local_players_are_one_to_four() {
 fn quakeworld_has_its_eight_slots() {
     let args = parse(&["--definition", "quakeworld", "start"]).unwrap();
     assert_eq!(args.maxplayers().get(), 8);
-    assert_eq!(args.definition, qc_progs::Game::QuakeWorld);
+    assert_eq!(args.profile.game(), qc_progs::Game::QuakeWorld);
     let args = parse(&["--definition", "quakeworld", "-listen", "4", "start"]).unwrap();
     assert_eq!(args.maxplayers().get(), 4);
-    assert_eq!(parse(&["start"]).unwrap().definition, qc_progs::Game::Quake);
+    assert_eq!(
+        parse(&["start"]).unwrap().profile.game(),
+        qc_progs::Game::Quake
+    );
 }
 
-// spec FTEVM-1.1: `--opcodes fteqw` asks for FTE's opcodes, and without it the game's own run
+// spec ENGT-3.16: `--engine` names the engine the game is played as, and without it the game's own
+// plays it
 #[test]
-fn opcodes_are_the_games_unless_asked_for() {
-    assert_eq!(parse(&["start"]).unwrap().opcodes, OpcodeSet::Game);
-    let args = parse(&["--opcodes", "fteqw", "start"]).unwrap();
-    assert_eq!(args.opcodes, OpcodeSet::Fteqw);
-    let args = parse(&["--opcodes", "game", "start"]).unwrap();
-    assert_eq!(args.opcodes, OpcodeSet::Game);
-    assert!(parse(&["--opcodes", "darkplaces", "start"]).is_err());
+fn the_games_own_engine_plays_it_unless_another_is_named() {
+    use super::HostGame;
+    let engine = |words: &[&str]| parse(words).unwrap().profile.engine();
+    assert_eq!(engine(&["start"]), Engine::Vanilla);
+    assert_eq!(engine(&["--definition", "quakeworld"]), Engine::QuakeWorld);
+    assert_eq!(engine(&["--definition", "hexen2"]), Engine::Hexen2);
+    for profile in GameProfile::all() {
+        let args = parse(&[
+            "--definition",
+            profile.game().value_name(),
+            "--engine",
+            profile.engine().id(),
+        ])
+        .unwrap();
+        assert_eq!(*args.profile, profile);
+    }
+    assert!(parse(&["--engine", "zdoom", "start"]).is_err());
+}
+
+// spec ENGT-3.16: a game with an engine that does not play it is refused, naming both
+#[test]
+fn an_engine_that_does_not_play_the_game_is_refused() {
+    let error = parse(&["--definition", "hexen2", "--engine", "quakespasm"]).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("the QuakeSpasm engine does not play Hexen II"),
+        "{error}"
+    );
+}
+
+// spec NET-6.11, H2-28.1: --protocol and --look win over what the engine starts with
+#[test]
+fn the_protocol_and_the_look_are_chosen_apart_from_the_engine() {
+    use qs_render::Look;
+    let engine = ["--definition", "hexen2", "--engine", "fteqw"];
+    let plain = parse(&engine).unwrap();
+    assert_eq!(plain.drawn_look(), Look::Hexen2);
+    assert_eq!(plain.protocol.version(), ProtocolVersion::FitzQuake);
+    let chosen = [&engine[..], &["--look", "glquake", "--protocol", "15"]].concat();
+    let chosen = parse(&chosen).unwrap();
+    assert_eq!(chosen.drawn_look(), Look::GlQuake);
+    assert_eq!(chosen.protocol.version(), ProtocolVersion::NetQuake);
+    assert_eq!(*chosen.profile, *plain.profile);
 }
 
 // spec H2-28.1: --look uhexen2 chooses uHexen2's look for any game; with no --look the game's
@@ -284,7 +325,7 @@ fn definition_takes_each_games_name() {
     use super::HostGame;
     for game in qc_progs::Game::ALL {
         let args = parse(&["--definition", game.value_name()]).unwrap();
-        assert_eq!(args.definition, game);
+        assert_eq!(args.profile.game(), game);
     }
     assert!(parse(&["--definition", "quake2"]).is_err());
     let help = <super::Args as clap::CommandFactory>::command()

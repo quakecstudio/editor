@@ -172,7 +172,12 @@ fn reloading_keeps_unchanged_modules() {
     let mut host = one("float a;\nvoid() f = { a = 1; };\n");
     let before = host.diagnostics(&path("a.qc"));
     assert!(before.is_empty());
+    // A second text parsed, so the count of a database made anew would be lower.
+    host.set_overlay(&path("a.qc"), b"float a;\nvoid() f = { a = 2; };\n")
+        .unwrap();
+    assert!(host.diagnostics(&path("a.qc")).is_empty());
     let parses = host.modules[0].db.counts().parse;
+    assert!(parses > 1);
     host.reload().unwrap();
     assert!(host.diagnostics(&path("a.qc")).is_empty());
     // The kept database parsed nothing again.
@@ -282,6 +287,71 @@ fn a_project_files_target_wins_over_the_editors() {
     };
     assert_eq!(w0311(&[]), 0, "a bare project takes the editor's target");
     assert_eq!(w0311(NAMES_NO_TARGET), 1, "the project file's default wins");
+}
+
+// spec PRJ-2.9, QC-12.5: a target changed in the project file checks the project's modules again
+// against the new target's engine, both ways
+#[test]
+fn a_changed_target_checks_the_modules_again() {
+    let manifest = |target: &str| {
+        format!(
+            "[project]\ndialect = \"fteqcc\"\ntarget = \"{target}\"\n\n[[module]]\n\
+             kind = \"ssqc\"\nsrc = \"progs.src\"\n"
+        )
+    };
+    let mut host = host(&ProjectSpec {
+        files: &[(
+            "a.qc",
+            "void() print_it = #0:ex_bprint;\nvoid() f = { print_it(); };\n",
+        )],
+        extra: &[("quakec.toml", &manifest("rerelease"))],
+        ..ProjectSpec::default()
+    });
+    let mut missing = |target: &str| {
+        host.set_overlay(&path("quakec.toml"), manifest(target).as_bytes())
+            .unwrap();
+        host.diagnostics(&path("a.qc"))
+            .iter()
+            .filter(|d| d.code == qc_diag::Code::W0311)
+            .count()
+    };
+    assert_eq!(missing("rerelease"), 0);
+    assert_eq!(missing("quake"), 1);
+    assert_eq!(missing("rerelease"), 0);
+}
+
+// spec ENGT-3.17: the server's modules are given in the order declared, each with its game and
+// engine, and the client's are not among them
+#[test]
+fn the_server_modules_have_their_engines() {
+    let module = |kind: &str, output: &str, target: &str| {
+        format!(
+            "[[module]]\nname = \"{output}\"\nkind = \"{kind}\"\nsrc = \"progs.src\"\noutput = \"{output}\"\n\
+             target = \"{target}\"\n\n"
+        )
+    };
+    let manifest = [
+        module("ssqc", "hard.dat", "vkquake"),
+        module("csqc", "csprogs.dat", "fte"),
+        module("ssqc", "progs.dat", "quake"),
+    ]
+    .concat();
+    let host = host(&ProjectSpec {
+        files: &[("a.qc", "float x;\n")],
+        extra: &[("quakec.toml", &manifest)],
+        ..ProjectSpec::default()
+    });
+    let modules: Vec<_> = host
+        .server_modules()
+        .map(|(name, profile)| (name.to_owned(), profile.engine()))
+        .collect();
+    assert_eq!(
+        modules,
+        [
+            ("hard.dat".to_owned(), qc_progs::Engine::VkQuake),
+            ("progs.dat".to_owned(), qc_progs::Engine::Vanilla)
+        ]
+    );
 }
 
 // spec PRJ-5.1: the lines that may be directives are read after a byte order mark, with a `\`
@@ -396,7 +466,7 @@ fn editing_a_gmqcc_settings_file_reads_the_project_again() {
     assert_eq!(codes(&mut host, "a.qc"), []);
 }
 
-// spec ENGT-3.15, PRJ-3.15: a QuakeWorld project's module is checked against QuakeWorld's table,
+// spec ENGT-3.17, PRJ-3.15: a QuakeWorld project's module is checked against QuakeWorld's table,
 // so multicast (#82) is no W0311 there, whether the project file names the game or the module
 // declares qwprogs.dat; a Quake project's is checked against its target's, which lacks it
 #[test]
@@ -426,6 +496,74 @@ fn a_quakeworld_module_is_checked_against_quakeworlds_table() {
     assert_eq!(w0311(&[]), (1, qc_progs::Game::Quake));
     assert_eq!(w0311(NAMES_QW), (0, qc_progs::Game::QuakeWorld));
     assert_eq!(w0311(DECLARES_QW), (0, qc_progs::Game::QuakeWorld));
+}
+
+// spec ENGT-3.17, ENGT-3.18: a QuakeWorld or Hexen II project for FTEQW is checked against FTEQW's
+// table for the game, which has both the game's builtins and FTEQW's; for a target whose engine
+// does not play the game, against the game's own, which has no FTEQW builtin
+#[test]
+fn a_project_for_fteqw_is_checked_against_fteqws_table_for_its_game() {
+    let missing = |game: &str, target: &str| {
+        let manifest = format!(
+            "[project]\ngame = \"{game}\"\ntarget = \"{target}\"\n\n[[module]]\nkind = \"ssqc\"\n\
+             src = \"progs.src\"\n"
+        );
+        let mut host = host(&ProjectSpec {
+            files: &[(
+                "a.qc",
+                "void(vector where, float set) own = #82;\n\
+                 float(float size, float type) hash = #287;\n\
+                 void() f = { own('0 0 0', 1); hash(1, 0); };\n",
+            )],
+            extra: &[("quakec.toml", &manifest)],
+            ..ProjectSpec::default()
+        });
+        host.diagnostics(&path("a.qc"))
+            .iter()
+            .filter(|d| d.code == qc_diag::Code::W0311)
+            .count()
+    };
+    assert_eq!(missing("quakeworld", "fte"), 0);
+    assert_eq!(missing("hexen2", "fte"), 0);
+    assert_eq!(missing("quakeworld", "ironwail"), 1, "FTEQW's #287");
+    assert_eq!(missing("hexen2", "ironwail"), 1, "FTEQW's #287");
+}
+
+// spec ENGT-3.19, QCD-7.126: a target whose engine does not play the game is a warning on the
+// project file that names the engine used instead; a target that does, and `quake`, give none
+#[test]
+fn a_target_that_does_not_play_the_game_is_a_warning() {
+    let found = |game: &str, target: &str| {
+        let manifest = format!(
+            "[project]\ngame = \"{game}\"\ntarget = \"{target}\"\n\n[[module]]\nkind = \"ssqc\"\n\
+             src = \"progs.src\"\n"
+        );
+        let mut host = host(&ProjectSpec {
+            files: &[("a.qc", "void() f = {};\n")],
+            extra: &[("quakec.toml", &manifest)],
+            ..ProjectSpec::default()
+        });
+        host.diagnostics(&path("quakec.toml"))
+            .iter()
+            .map(|d| (d.code, d.message.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        found("hexen2", "quakespasm"),
+        [(
+            qc_diag::Code::W0404,
+            "the QuakeSpasm engine does not play Hexen II; the Hexen II engine is used instead"
+                .to_owned()
+        )]
+    );
+    assert!(!qc_diag::Code::W0404.is_error());
+    for (game, target) in [
+        ("hexen2", "fte"),
+        ("hexen2", "quake"),
+        ("quake", "quakespasm"),
+    ] {
+        assert_eq!(found(game, target), [], "{game} for {target}");
+    }
 }
 
 /// A program header naming the system definitions whose CRC is `crc`, as a built program's.
@@ -464,7 +602,7 @@ fn a_built_programs_header_gives_its_modules_game() {
     let games = |host: &mut AnalysisHost<qc_project::FsLoader>| {
         host.project_modules()
             .iter()
-            .map(|module| module.engine.game())
+            .map(|module| module.profile.game())
             .collect::<Vec<_>>()
     };
     assert_eq!(host.project_mod(), Some("fort"));
@@ -509,7 +647,7 @@ fn a_modules_own_game_wins_over_the_projects_and_its_build() {
     let games = |host: &mut AnalysisHost<qc_project::FsLoader>| {
         host.project_modules()
             .iter()
-            .map(|module| module.engine.game())
+            .map(|module| module.profile.game())
             .collect::<Vec<_>>()
     };
     let stated = [qc_progs::Game::Quake, qc_progs::Game::QuakeWorld];

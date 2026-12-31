@@ -10,7 +10,8 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use qc_engines::{Bound, Bsp2, Engine, MapFormat, MapLimit, Measure, Past};
+use qc_engines::{Bound, Bsp2, MapFormat, MapLimit, Measure, Past};
+use qc_progs::Engine;
 use qc_project::FsLoader;
 use qs_bsp::LumpId;
 use qs_bsp::write::BspCounts;
@@ -27,6 +28,7 @@ use super::{
 use crate::map::compile::MAP_COMPILE;
 use crate::map::compile::tests::Context;
 use crate::preview::{Preview, PreviewConfig};
+use crate::tools::CHOOSE_MODULE;
 use crate::vm_run::tests::system_defs;
 use crate::{Config, OPEN_PROJECT, Workbench, register, register_preview};
 use qs_sim::Skill;
@@ -403,7 +405,7 @@ fn a_program_that_does_not_build() {
 fn each_limit_at_and_above_its_bound() {
     for engine in Engine::ALL {
         for limit in MapLimit::ALL {
-            let Bound::At(fact) = engine.bound(limit, MapFormat::Bsp29) else {
+            let Bound::At(fact) = Bound::of(engine, limit, MapFormat::Bsp29) else {
                 continue;
             };
             let at = (measured(fact.most, MapFormat::Bsp29)).engine_budget(engine);
@@ -698,6 +700,65 @@ fn a_new_target_drops_the_issues() {
     let found: Option<MapBudget> =
         serde_json::from_value(session.execute(MAP_BUDGET_FOUND, json!({})).unwrap()).unwrap();
     assert!(found.is_none(), "a budget of another target is not found");
+}
+
+// spec BUDGET-1.2, BUDGET-2.3, BUDGET-3.3, FIRE-5.3: the budget is the played module's, its spawn
+// and its engine; choosing another module drops the budget and the issues of the one before
+#[test]
+fn the_budget_is_the_played_modules() {
+    let (mut session, dir) = open_session(&ProjectSpec {
+        name: "played",
+        ..ProjectSpec::default()
+    });
+    let module = |name: &str, target: &str| {
+        format!(
+            "[[module]]\nname = \"{name}\"\nkind = \"ssqc\"\ntarget = \"{target}\"\n\
+             src = \"{name}/progs.src\"\noutput = \"build/{name}/progs.dat\"\n"
+        )
+    };
+    let more = CODE.replace(
+        "void() info_thing = {",
+        "entity() spawn = #14;\nvoid() info_thing = { spawn();",
+    );
+    for (name, code) in [("base", CODE), ("hard", more.as_str())] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+        std::fs::write(dir.join(name).join("world.qc"), code).unwrap();
+        std::fs::write(
+            dir.join(name).join("progs.src"),
+            "progs.dat\n../defs.qc\nworld.qc\n",
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        dir.join("quakec.toml"),
+        format!(
+            "[project]\ndialect = \"vanilla\"\n\n{}{}",
+            module("base", "vkquake"),
+            module("hard", "quake")
+        ),
+    )
+    .unwrap();
+    session
+        .execute(OPEN_PROJECT, json!({ "path": dir }))
+        .unwrap();
+    session
+        .execute(MAP_OPEN, json!({ "path": dir.join("maps/test.map") }))
+        .unwrap();
+    let measured = |found: &MapBudget| {
+        let engines: Vec<Engine> = found.engines.iter().map(|budget| budget.engine).collect();
+        (engines, count(line(&found.engines[0], MapLimit::Edicts)))
+    };
+    let (engines, base) = measured(&budget(&mut session));
+    assert_eq!(engines, [Engine::VkQuake, Engine::Vanilla]);
+    session
+        .execute(CHOOSE_MODULE, json!({ "module": "hard" }))
+        .unwrap();
+    let found: Option<MapBudget> =
+        serde_json::from_value(session.execute(MAP_BUDGET_FOUND, json!({})).unwrap()).unwrap();
+    assert!(found.is_none(), "a budget of another module is not found");
+    let (engines, hard) = measured(&budget(&mut session));
+    assert_eq!(engines, [Engine::Vanilla]);
+    assert_eq!(hard, base + 1, "the entity the module's info_thing spawns");
 }
 
 // spec BUDGET-1.1: with answer later, map.budget answers null and map.budget_found gives the

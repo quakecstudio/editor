@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use qc_codegen::compile_module;
-use qc_progs::{Definitions, Game, Progs, ReadOptions};
+use qc_progs::{Definitions, Game, GameProfile, Progs, ReadOptions};
 use qc_sema::{Db, FileId, ModuleInput};
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
@@ -283,7 +283,10 @@ fn climbs_out(swimmer: &Swimmer, liquid: &str, rim: f64) -> bool {
         "pool",
         &bsp,
         Rc::new(|_: &str| None),
-        LoadOptions::default(),
+        LoadOptions {
+            profile: GameProfile::own(swimmer.game),
+            ..LoadOptions::default()
+        },
     )
     .unwrap();
     world.settle(&progs).unwrap();

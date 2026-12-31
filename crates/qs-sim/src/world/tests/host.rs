@@ -5,10 +5,10 @@
 
 use qc_builtins::engine_state::Rng;
 use qc_builtins::math::random;
-use qc_progs::OpcodeSet;
+use qc_progs::Engine;
 use qc_vm::convert::float_to_int;
 
-use super::{P, Running, compile_for_fteqw, entity, ledge, player, run_on, running_from};
+use super::{P, Running, compile_for_fteqw, entity, ledge, player, quake_on, run_on, running_from};
 use crate::{LoadOptions, UserCmd};
 
 /// The frame `Host_FilterTime` runs at most often, 1/72 of a second.
@@ -31,7 +31,7 @@ fn on_ftes_opcodes(source: &str) -> Running {
 /// [`on_ftes_opcodes`], the ticker's entity having the keys `keys` too.
 fn with_keys(source: &str, keys: &str) -> Running {
     let options = LoadOptions {
-        opcodes: OpcodeSet::Fteqw,
+        profile: quake_on(Engine::Fteqw),
         ..LoadOptions::default()
     };
     let entities = entity("ticker", "0 0 0", keys);

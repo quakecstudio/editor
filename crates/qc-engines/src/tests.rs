@@ -11,14 +11,16 @@ use std::path::Path;
 
 use qc_builtins::table::BUILTINS;
 use qc_diag::{Code, Severity, Span};
-use qc_progs::{Game, OpcodeSet};
+use qc_progs::{Engine, Game, GameProfile};
 use qc_project::{MemoryLoader, ModuleKind, Target, open_dir};
 use qc_sema::lower::lower_file;
 use qc_sema::{FileDiagnostic, FileId, ModuleIndex, ResolveOptions, resolve_module};
 use qc_syntax::{Dialect, Parse};
 
 use crate::check::builtin_number;
-use crate::{BuiltinKey, BuiltinRef, Engine, SOURCES, declared_builtins, tables};
+use crate::{
+    BuiltinKey, BuiltinRef, EngineBuiltins, SOURCES, Unloadable, declared_builtins, tables,
+};
 
 /// A module made of `files`, in compilation order and in `dialect`: its parses and its
 /// resolved index.
@@ -40,6 +42,11 @@ fn module(dialect: Dialect, files: &[&str]) -> (Vec<Parse>, ModuleIndex) {
     (parses, index)
 }
 
+/// The builtins `engine` has for modules of `kind`, of the first game it plays.
+fn builtins_of(engine: Engine, kind: ModuleKind) -> EngineBuiltins {
+    EngineBuiltins::new(GameProfile::first_of(engine), kind)
+}
+
 /// Each of `parses` with its file, in order.
 fn files_of(parses: &[Parse]) -> Vec<(FileId, &Parse)> {
     parses
@@ -53,8 +60,8 @@ fn files_of(parses: &[Parse]) -> Vec<(FileId, &Parse)> {
 /// `engine`.
 fn check_kind(engine: Engine, kind: ModuleKind, files: &[&str]) -> Vec<String> {
     let (parses, index) = module(Dialect::Fteqcc, files);
-    engine
-        .missing_builtins(kind, &files_of(&parses), &index, Dialect::Fteqcc)
+    builtins_of(engine, kind)
+        .missing(&files_of(&parses), &index, Dialect::Fteqcc)
         .into_iter()
         .map(|d| d.diagnostic.message)
         .collect()
@@ -64,7 +71,7 @@ fn check_kind(engine: Engine, kind: ModuleKind, files: &[&str]) -> Vec<String> {
 /// `engine`.
 fn check_in(dialect: Dialect, engine: Engine, files: &[&str]) -> Vec<FileDiagnostic> {
     let (parses, index) = module(dialect, files);
-    engine.missing_builtins(ModuleKind::Ssqc, &files_of(&parses), &index, dialect)
+    builtins_of(engine, ModuleKind::Ssqc).missing(&files_of(&parses), &index, dialect)
 }
 
 /// The `W0311` warnings for vanilla `files` checked against `engine`.
@@ -138,8 +145,8 @@ fn the_tables_record_their_sources() {
 // `builtin` agrees with `builtins`
 #[test]
 fn vanilla_is_ids_table() {
-    let numbers: Vec<BuiltinKey> = Engine::Vanilla
-        .builtins(ModuleKind::Ssqc)
+    let numbers: Vec<BuiltinKey> = builtins_of(Engine::Vanilla, ModuleKind::Ssqc)
+        .list()
         .iter()
         .map(|b| b.key)
         .collect();
@@ -153,15 +160,19 @@ fn vanilla_is_ids_table() {
         BuiltinKey::Number(79),
         BuiltinKey::Name("ex_bprint"),
     ] {
-        assert!(Engine::Vanilla.builtin(ModuleKind::Ssqc, key).is_none());
+        assert!(
+            builtins_of(Engine::Vanilla, ModuleKind::Ssqc)
+                .get(key)
+                .is_none()
+        );
     }
     for engine in Engine::ALL {
-        let table = engine.builtins(ModuleKind::Ssqc);
+        let table = builtins_of(engine, ModuleKind::Ssqc).list();
         let keys: HashSet<BuiltinKey> = table.iter().map(|b| b.key).collect();
         assert_eq!(keys.len(), table.len(), "{} repeats a key", engine.name());
         for builtin in &table {
             assert_eq!(
-                engine.builtin(ModuleKind::Ssqc, builtin.key),
+                builtins_of(engine, ModuleKind::Ssqc).get(builtin.key),
                 Some(*builtin)
             );
         }
@@ -190,8 +201,8 @@ fn the_lineage_has_every_id_number() {
     }
     for engine in [Engine::QuakeSpasm, Engine::Ironwail] {
         assert_eq!(
-            engine.builtin(ModuleKind::Ssqc, BuiltinKey::Number(23)),
-            Engine::Vanilla.builtin(ModuleKind::Ssqc, BuiltinKey::Number(23))
+            builtins_of(engine, ModuleKind::Ssqc).get(BuiltinKey::Number(23)),
+            builtins_of(Engine::Vanilla, ModuleKind::Ssqc).get(BuiltinKey::Number(23))
         );
     }
 }
@@ -200,7 +211,7 @@ fn the_lineage_has_every_id_number() {
 // it implements and the rerelease's `ex_` names it patches to an implemented number
 #[test]
 fn quakespasm_is_its_own_table() {
-    let has = |key| Engine::QuakeSpasm.builtin(ModuleKind::Ssqc, key);
+    let has = |key| builtins_of(Engine::QuakeSpasm, ModuleKind::Ssqc).get(key);
     let finale = has(BuiltinKey::Number(79)).unwrap();
     assert_eq!((finale.name, finale.signature), ("PF_finalefinished", ""));
     for number in [80, 90, 91] {
@@ -232,7 +243,7 @@ fn quakespasm_is_its_own_table() {
 // by number and the rest by name, with each row's extension
 #[test]
 fn ironwail_is_its_own_table() {
-    let has = |key| Engine::Ironwail.builtin(ModuleKind::Ssqc, key);
+    let has = |key| builtins_of(Engine::Ironwail, ModuleKind::Ssqc).get(key);
     let stof = has(BuiltinKey::Number(81)).unwrap();
     assert_eq!((stof.name, stof.extensions), ("stof", &["FRIK_FILE"][..]));
     assert_eq!(has(BuiltinKey::Number(114)).unwrap().name, "strlen");
@@ -252,7 +263,7 @@ fn ironwail_is_its_own_table() {
 // array, so an extension builtin with a documented number takes that number's place
 #[test]
 fn vkquake_is_its_own_table() {
-    let has = |key| Engine::VkQuake.builtin(ModuleKind::Ssqc, key);
+    let has = |key| builtins_of(Engine::VkQuake, ModuleKind::Ssqc).get(key);
     let angles = has(BuiltinKey::Number(51)).unwrap();
     assert_eq!(
         (angles.name, angles.signature),
@@ -261,7 +272,7 @@ fn vkquake_is_its_own_table() {
     assert_eq!(has(BuiltinKey::Number(80)).unwrap().name, "infokey");
     assert_eq!(
         has(BuiltinKey::Number(23)),
-        Engine::Vanilla.builtin(ModuleKind::Ssqc, BuiltinKey::Number(23))
+        builtins_of(Engine::Vanilla, ModuleKind::Ssqc).get(BuiltinKey::Number(23))
     );
     assert_eq!(
         has(BuiltinKey::Number(79)).unwrap().name,
@@ -276,8 +287,8 @@ fn vkquake_is_its_own_table() {
     assert!(has(BuiltinKey::Number(534)).is_none());
     assert!(has(BuiltinKey::Number(287)).is_none());
     assert!(
-        Engine::VkQuake
-            .builtin(ModuleKind::Csqc, BuiltinKey::Number(534))
+        builtins_of(Engine::VkQuake, ModuleKind::Csqc)
+            .get(BuiltinKey::Number(534))
             .is_some()
     );
 }
@@ -286,35 +297,35 @@ fn vkquake_is_its_own_table() {
 // own file's
 #[test]
 fn fteqw_and_darkplaces_tables() {
-    let hash = Engine::Fteqw
-        .builtin(ModuleKind::Ssqc, BuiltinKey::Number(287))
+    let hash = builtins_of(Engine::Fteqw, ModuleKind::Ssqc)
+        .get(BuiltinKey::Number(287))
         .unwrap();
     assert_eq!(hash.name, "hash_createtab");
     assert_eq!(hash.extensions, ["FTE_QC_HASHTABLES"]);
     assert!(
-        Engine::Fteqw
-            .builtin(ModuleKind::Ssqc, BuiltinKey::Number(1))
+        builtins_of(Engine::Fteqw, ModuleKind::Ssqc)
+            .get(BuiltinKey::Number(1))
             .is_some()
     );
     assert!(
-        Engine::Fteqw
-            .builtin(ModuleKind::Ssqc, BuiltinKey::Name("removeinstant"))
+        builtins_of(Engine::Fteqw, ModuleKind::Ssqc)
+            .get(BuiltinKey::Name("removeinstant"))
             .is_some()
     );
-    let strlen = Engine::DarkPlaces
-        .builtin(ModuleKind::Ssqc, BuiltinKey::Number(114))
+    let strlen = builtins_of(Engine::DarkPlaces, ModuleKind::Ssqc)
+        .get(BuiltinKey::Number(114))
         .unwrap();
     assert_eq!(
         (strlen.name, strlen.signature),
         ("strlen", "float(string s)")
     );
     assert_eq!(
-        Engine::DarkPlaces.builtin(ModuleKind::Ssqc, BuiltinKey::Number(1)),
-        Engine::Vanilla.builtin(ModuleKind::Ssqc, BuiltinKey::Number(1))
+        builtins_of(Engine::DarkPlaces, ModuleKind::Ssqc).get(BuiltinKey::Number(1)),
+        builtins_of(Engine::Vanilla, ModuleKind::Ssqc).get(BuiltinKey::Number(1))
     );
     assert!(
-        Engine::DarkPlaces
-            .builtin(ModuleKind::Ssqc, BuiltinKey::Number(287))
+        builtins_of(Engine::DarkPlaces, ModuleKind::Ssqc)
+            .get(BuiltinKey::Number(287))
             .is_none()
     );
 }
@@ -325,22 +336,22 @@ fn fteqw_and_darkplaces_tables() {
 fn kex_is_the_rerelease_defs() {
     for number in [23, 24, 73] {
         assert!(
-            Engine::Kex
-                .builtin(ModuleKind::Ssqc, BuiltinKey::Number(number))
+            builtins_of(Engine::Kex, ModuleKind::Ssqc)
+                .get(BuiltinKey::Number(number))
                 .is_none(),
             "#{number}"
         );
     }
     for name in ["ex_bprint", "ex_sprint", "ex_centerprint"] {
         assert!(
-            Engine::Kex
-                .builtin(ModuleKind::Ssqc, BuiltinKey::Name(name))
+            builtins_of(Engine::Kex, ModuleKind::Ssqc)
+                .get(BuiltinKey::Name(name))
                 .is_some(),
             "{name}"
         );
     }
-    let makevectors = Engine::Kex
-        .builtin(ModuleKind::Ssqc, BuiltinKey::Number(1))
+    let makevectors = builtins_of(Engine::Kex, ModuleKind::Ssqc)
+        .get(BuiltinKey::Number(1))
         .unwrap();
     assert_eq!(makevectors.signature, "void(vector ang)");
 }
@@ -349,23 +360,26 @@ fn kex_is_the_rerelease_defs() {
 // declare none
 #[test]
 fn extensions_per_engine() {
-    let vkquake = Engine::VkQuake.extensions(ModuleKind::Ssqc);
+    let vkquake = builtins_of(Engine::VkQuake, ModuleKind::Ssqc).extensions();
     assert!(vkquake.contains(&"FRIK_FILE") && vkquake.contains(&"DP_QC_SINCOSSQRTPOW"));
     assert!(!vkquake.contains(&"FTE_QC_HASHTABLES"));
-    assert_eq!(vkquake, Engine::VkQuake.extensions(ModuleKind::Csqc));
+    assert_eq!(
+        vkquake,
+        builtins_of(Engine::VkQuake, ModuleKind::Csqc).extensions()
+    );
     assert!(
-        Engine::Fteqw
-            .extensions(ModuleKind::Ssqc)
+        builtins_of(Engine::Fteqw, ModuleKind::Ssqc)
+            .extensions()
             .contains(&"FTE_QC_HASHTABLES")
     );
     assert!(
-        Engine::DarkPlaces
-            .extensions(ModuleKind::Ssqc)
+        builtins_of(Engine::DarkPlaces, ModuleKind::Ssqc)
+            .extensions()
             .contains(&"DP_QC_SINCOSSQRTPOW")
     );
     assert!(
-        !Engine::DarkPlaces
-            .extensions(ModuleKind::Ssqc)
+        !builtins_of(Engine::DarkPlaces, ModuleKind::Ssqc)
+            .extensions()
             .contains(&"FTE_QC_HASHTABLES")
     );
     for engine in [
@@ -375,110 +389,42 @@ fn extensions_per_engine() {
         Engine::Kex,
     ] {
         assert!(
-            engine.extensions(ModuleKind::Ssqc).is_empty(),
+            builtins_of(engine, ModuleKind::Ssqc)
+                .extensions()
+                .is_empty(),
             "{}",
             engine.name()
         );
     }
 }
 
-// spec ENGT-3.13: each engine has a display name and an id, and an unknown id gives none
+// spec ENGT-3.18: FTEQW's server table for QuakeWorld and for Hexen II is the game's own builtins,
+// then FTEQW's at the numbers the game leaves empty
 #[test]
-fn names_and_ids() {
-    let names: Vec<&str> = Engine::ALL.map(Engine::name).to_vec();
-    assert_eq!(
-        names,
-        [
-            "Vanilla",
-            "QuakeSpasm",
-            "Ironwail",
-            "vkQuake",
-            "FTEQW",
-            "DarkPlaces",
-            "KEX",
-            "QuakeWorld",
-            "Hexen II"
-        ]
-    );
-    let ids: Vec<&str> = Engine::ALL.map(Engine::id).to_vec();
-    assert_eq!(
-        ids,
-        [
-            "vanilla",
-            "quakespasm",
-            "ironwail",
-            "vkquake",
-            "fteqw",
-            "darkplaces",
-            "kex",
-            "quakeworld",
-            "hexen2"
-        ]
-    );
-    for engine in Engine::ALL {
-        assert_eq!(Engine::from_id(engine.id()), Some(engine));
+fn fteqws_table_starts_with_the_games_own_builtins() {
+    for game in [Game::QuakeWorld, Game::Hexen2] {
+        let own = EngineBuiltins::new(GameProfile::own(game), ModuleKind::Ssqc);
+        let profile = GameProfile::new(game, Engine::Fteqw).unwrap();
+        let fteqw = EngineBuiltins::new(profile, ModuleKind::Ssqc);
+        let table = fteqw.list();
+        let games = own.list();
+        assert_eq!(table[..games.len()], games);
+        for builtin in &table[games.len()..] {
+            assert_eq!(own.get(builtin.key), None);
+            assert_eq!(
+                builtins_of(Engine::Fteqw, ModuleKind::Ssqc).get(builtin.key),
+                Some(*builtin),
+                "{:?}",
+                builtin.key
+            );
+        }
+        let hash = fteqw.get(BuiltinKey::Number(287)).unwrap();
+        assert_eq!(hash.name, "hash_createtab");
     }
-    for unknown in ["", "Ironwail", "quake", "fte"] {
-        assert_eq!(Engine::from_id(unknown), None);
-    }
-}
-
-// spec ENGT-3.5: a project file's target selects an engine
-#[test]
-fn project_targets_select_engines() {
-    assert_eq!(Engine::from_target(Target::Quake), Engine::Vanilla);
-    assert_eq!(Engine::from_target(Target::Rerelease), Engine::Kex);
-    assert_eq!(Engine::from_target(Target::Fte), Engine::Fteqw);
-    assert_eq!(Engine::from_target(Target::Dp), Engine::DarkPlaces);
-}
-
-// spec FTEVM-1.1: only FTEQW's programs run with FTE's opcodes
-#[test]
-fn only_fteqw_runs_ftes_opcodes() {
-    let with_ftes = Engine::ALL.map(|engine| engine.opcodes() == OpcodeSet::Fteqw);
-    assert_eq!(with_ftes, Engine::ALL.map(|engine| engine == Engine::Fteqw));
-}
-
-// spec ENGT-3.6: quakespasm, ironwail and vkquake select their engines, and every engine of
-// Quake is some target's
-#[test]
-fn every_engine_is_some_targets() {
-    assert_eq!(Engine::from_target(Target::QuakeSpasm), Engine::QuakeSpasm);
-    assert_eq!(Engine::from_target(Target::Ironwail), Engine::Ironwail);
-    assert_eq!(Engine::from_target(Target::VkQuake), Engine::VkQuake);
-    let reached: Vec<Engine> = Target::ALL.map(Engine::from_target).to_vec();
-    let quake: Vec<Engine> = Engine::of_game(Game::Quake).collect();
-    assert_eq!(quake.len(), 7);
-    for engine in quake {
-        assert!(reached.contains(&engine), "{}", engine.name());
-    }
-}
-
-// spec ENGT-3.15: a Quake project's module is checked against its target's engine, and a
-// QuakeWorld or Hexen II project's against its game's whatever the target
-#[test]
-fn a_module_is_checked_against_its_games_engine() {
-    for target in Target::ALL {
-        assert_eq!(Engine::of(target, Game::Quake), Engine::from_target(target));
-        assert_eq!(Engine::of(target, Game::QuakeWorld), Engine::QuakeWorld);
-        assert_eq!(Engine::of(target, Game::Hexen2), Engine::Hexen2);
-        assert!(
-            !Target::ALL
-                .iter()
-                .any(|t| Engine::from_target(*t) == Engine::Hexen2)
-        );
-    }
-    assert_eq!(
-        Engine::of_game(Game::QuakeWorld).collect::<Vec<_>>(),
-        [Engine::QuakeWorld]
-    );
-    assert_eq!(
-        Engine::of_game(Game::Hexen2).collect::<Vec<_>>(),
-        [Engine::Hexen2]
-    );
-    for engine in Engine::ALL {
-        assert!(Engine::of_game(engine.game()).any(|e| e == engine));
-    }
+    // `particle`, #48, which QuakeWorld's own table leaves out.
+    let quakeworld = GameProfile::new(Game::QuakeWorld, Engine::Fteqw).unwrap();
+    let particle = EngineBuiltins::new(quakeworld, ModuleKind::Ssqc).get(BuiltinKey::Number(48));
+    assert_eq!(particle.unwrap().name, "particle");
 }
 
 // spec ENGT-3.6, ENGT-4.1: a quakec.toml targeting ironwail opens, and calling an FTE_ builtin
@@ -502,7 +448,7 @@ fn an_ironwail_project_reports_an_fte_builtin() {
         .collect();
     assert_eq!(paths, [Path::new("proj/world.qc")]);
     assert_eq!(
-        messages(Engine::from_target(module.target), &[HASH_CALL]),
+        messages(module.target.engine(), &[HASH_CALL]),
         ["hash_createtab is builtin #287, which Ironwail does not have (FTE_QC_HASHTABLES)"]
     );
 }
@@ -1009,42 +955,49 @@ const GETMOUSEPOS_CALL: &str = "vector() getmousepos = #66;\nvoid() w = { getmou
 // with CSQC and MENU defined, which differ from its server table
 #[test]
 fn fteqw_has_client_and_menu_tables() {
-    let csqc = Engine::Fteqw.builtins(ModuleKind::Csqc);
-    let menu = Engine::Fteqw.builtins(ModuleKind::Menuqc);
+    let csqc = builtins_of(Engine::Fteqw, ModuleKind::Csqc).list();
+    let menu = builtins_of(Engine::Fteqw, ModuleKind::Menuqc).list();
     assert!(!csqc.is_empty() && !menu.is_empty());
-    let clearscene = Engine::Fteqw
-        .builtin(ModuleKind::Csqc, BuiltinKey::Number(300))
+    let clearscene = builtins_of(Engine::Fteqw, ModuleKind::Csqc)
+        .get(BuiltinKey::Number(300))
         .unwrap();
     assert_eq!(clearscene.name, "clearscene");
     assert!(
-        Engine::Fteqw
-            .builtin(ModuleKind::Ssqc, BuiltinKey::Number(300))
+        builtins_of(Engine::Fteqw, ModuleKind::Ssqc)
+            .get(BuiltinKey::Number(300))
             .is_none()
     );
     assert!(
-        Engine::Fteqw
-            .builtin(ModuleKind::Csqc, BuiltinKey::Number(78))
+        builtins_of(Engine::Fteqw, ModuleKind::Csqc)
+            .get(BuiltinKey::Number(78))
             .is_none()
     );
-    let menu_bprint = Engine::Fteqw
-        .builtin(ModuleKind::Menuqc, BuiltinKey::Number(5))
+    let menu_bprint = builtins_of(Engine::Fteqw, ModuleKind::Menuqc)
+        .get(BuiltinKey::Number(5))
         .unwrap();
     assert_eq!(menu_bprint.name, "bprint");
-    let server_five = Engine::Fteqw
-        .builtin(ModuleKind::Ssqc, BuiltinKey::Number(5))
+    let server_five = builtins_of(Engine::Fteqw, ModuleKind::Ssqc)
+        .get(BuiltinKey::Number(5))
         .unwrap();
     assert_eq!(server_five.name, "lightstylestatic");
     for kind in [ModuleKind::Csqc, ModuleKind::Menuqc] {
-        let table = Engine::Fteqw.builtins(kind);
+        let table = builtins_of(Engine::Fteqw, kind).list();
         let keys: HashSet<BuiltinKey> = table.iter().map(|b| b.key).collect();
         assert_eq!(keys.len(), table.len());
         for builtin in &table {
-            assert_eq!(Engine::Fteqw.builtin(kind, builtin.key), Some(*builtin));
+            assert_eq!(
+                builtins_of(Engine::Fteqw, kind).get(builtin.key),
+                Some(*builtin)
+            );
         }
     }
-    let csqc_extensions = Engine::Fteqw.extensions(ModuleKind::Csqc);
+    let csqc_extensions = builtins_of(Engine::Fteqw, ModuleKind::Csqc).extensions();
     assert!(csqc_extensions.contains(&"FTE_QC_HASHTABLES"));
-    assert!(!Engine::Fteqw.extensions(ModuleKind::Menuqc).is_empty());
+    assert!(
+        !builtins_of(Engine::Fteqw, ModuleKind::Menuqc)
+            .extensions()
+            .is_empty()
+    );
 }
 
 // spec ENGT-3.11: Ironwail, vkQuake, FTEQW and DarkPlaces have client QuakeC tables, only FTEQW
@@ -1052,7 +1005,11 @@ fn fteqw_has_client_and_menu_tables() {
 #[test]
 fn which_engines_have_client_and_menu_tables() {
     for engine in Engine::ALL {
-        assert!(engine.has_table(ModuleKind::Ssqc), "{}", engine.name());
+        assert!(
+            builtins_of(engine, ModuleKind::Ssqc).exist(),
+            "{}",
+            engine.name()
+        );
         for kind in [ModuleKind::Csqc, ModuleKind::Menuqc] {
             let other = match kind {
                 ModuleKind::Csqc => matches!(
@@ -1063,11 +1020,28 @@ fn which_engines_have_client_and_menu_tables() {
                     matches!(engine, Engine::Fteqw | Engine::DarkPlaces)
                 }
             };
-            assert_eq!(engine.has_table(kind), other, "{}", engine.name());
+            assert_eq!(
+                builtins_of(engine, kind).exist(),
+                other,
+                "{}",
+                engine.name()
+            );
             if !other {
-                assert!(engine.builtins(kind).is_empty(), "{}", engine.name());
-                assert!(engine.builtin(kind, BuiltinKey::Number(1)).is_none());
-                assert!(engine.extensions(kind).is_empty(), "{}", engine.name());
+                assert!(
+                    builtins_of(engine, kind).list().is_empty(),
+                    "{}",
+                    engine.name()
+                );
+                assert!(
+                    builtins_of(engine, kind)
+                        .get(BuiltinKey::Number(1))
+                        .is_none()
+                );
+                assert!(
+                    builtins_of(engine, kind).extensions().is_empty(),
+                    "{}",
+                    engine.name()
+                );
             }
         }
     }
@@ -1116,8 +1090,8 @@ void() w = { stuffcmdflags(world, 0, \"x\"); };
     let shader = "void() shaderforname = #238;\nvoid() w = { shaderforname(); };\n";
     assert!(check_kind(Engine::Fteqw, ModuleKind::Csqc, &[shader]).is_empty());
     assert_eq!(
-        Engine::Fteqw
-            .builtin(ModuleKind::Csqc, BuiltinKey::Number(238))
+        builtins_of(Engine::Fteqw, ModuleKind::Csqc)
+            .get(BuiltinKey::Number(238))
             .unwrap()
             .extensions,
         ["FTE_FORCESHADER"]
@@ -1129,7 +1103,7 @@ void() w = { stuffcmdflags(world, 0, \"x\"); };
 fn a_kind_without_a_table_is_not_checked() {
     for engine in Engine::ALL {
         for kind in [ModuleKind::Csqc, ModuleKind::Menuqc] {
-            if engine.has_table(kind) {
+            if builtins_of(engine, kind).exist() {
                 continue;
             }
             for source in [HASH_CALL, CLEARSCENE_CALL, SETSPAWNPARMS_CALL] {
@@ -1153,48 +1127,48 @@ const CHR_CALL: &str = "string(float ascii) chr = #78;\nvoid() w = { chr(65); };
 // menudefs.qc's, each from #1 with no layer of id's table, with their own extension names
 #[test]
 fn darkplaces_has_client_and_menu_tables() {
-    let client = Engine::DarkPlaces.builtins(ModuleKind::Csqc);
-    let menu = Engine::DarkPlaces.builtins(ModuleKind::Menuqc);
+    let client = builtins_of(Engine::DarkPlaces, ModuleKind::Csqc).list();
+    let menu = builtins_of(Engine::DarkPlaces, ModuleKind::Menuqc).list();
     assert_eq!(client[0].key, BuiltinKey::Number(1));
     assert_eq!(client[0].name, "makevectors");
     assert_eq!(menu[0].key, BuiltinKey::Number(1));
     assert_eq!(menu[0].name, "checkextension");
-    let server_six = Engine::DarkPlaces
-        .builtin(ModuleKind::Ssqc, BuiltinKey::Number(6))
+    let server_six = builtins_of(Engine::DarkPlaces, ModuleKind::Ssqc)
+        .get(BuiltinKey::Number(6))
         .unwrap();
-    let client_six = Engine::DarkPlaces
-        .builtin(ModuleKind::Csqc, BuiltinKey::Number(6))
+    let client_six = builtins_of(Engine::DarkPlaces, ModuleKind::Csqc)
+        .get(BuiltinKey::Number(6))
         .unwrap();
     assert_eq!(server_six.name, "break");
     assert_eq!(client_six.name, "break_to_debugger");
     assert!(
-        Engine::DarkPlaces
-            .builtin(ModuleKind::Csqc, BuiltinKey::Number(78))
+        builtins_of(Engine::DarkPlaces, ModuleKind::Csqc)
+            .get(BuiltinKey::Number(78))
             .is_none()
     );
-    let chr = Engine::DarkPlaces
-        .builtin(ModuleKind::Menuqc, BuiltinKey::Number(78))
+    let chr = builtins_of(Engine::DarkPlaces, ModuleKind::Menuqc)
+        .get(BuiltinKey::Number(78))
         .unwrap();
     assert_eq!((chr.name, chr.signature), ("chr", "string(float ascii)"));
-    let particles = Engine::DarkPlaces
-        .builtin(ModuleKind::Csqc, BuiltinKey::Number(522))
+    let particles = builtins_of(Engine::DarkPlaces, ModuleKind::Csqc)
+        .get(BuiltinKey::Number(522))
         .unwrap();
     assert_eq!(particles.extensions, ["DP_CSQC_SPAWNPARTICLE"]);
     for kind in [ModuleKind::Csqc, ModuleKind::Menuqc] {
-        let table = Engine::DarkPlaces.builtins(kind);
+        let table = builtins_of(Engine::DarkPlaces, kind).list();
         let keys: HashSet<BuiltinKey> = table.iter().map(|b| b.key).collect();
         assert_eq!(keys.len(), table.len());
         for builtin in &table {
             assert_eq!(
-                Engine::DarkPlaces.builtin(kind, builtin.key),
+                builtins_of(Engine::DarkPlaces, kind).get(builtin.key),
                 Some(*builtin)
             );
         }
     }
-    let client_extensions = Engine::DarkPlaces.extensions(ModuleKind::Csqc);
+    let client_extensions = builtins_of(Engine::DarkPlaces, ModuleKind::Csqc).extensions();
     assert!(client_extensions.contains(&"DP_CSQC_SPAWNPARTICLE"));
     assert!(client_extensions.contains(&"DP_CSQC_ENTITYTRANSPARENTSORTING_OFFSET"));
-    let menu_extensions = Engine::DarkPlaces.extensions(ModuleKind::Menuqc);
+    let menu_extensions = builtins_of(Engine::DarkPlaces, ModuleKind::Menuqc).extensions();
     assert!(menu_extensions.contains(&"DP_QC_URI_GET"));
     assert_ne!(client_extensions, menu_extensions);
 }
@@ -1264,11 +1238,7 @@ fn a_dp_project_client_module_reports_an_fte_builtin() {
     assert_eq!(module.target, Target::Dp);
     assert_eq!(module.kind, ModuleKind::Csqc);
     assert_eq!(
-        check_kind(
-            Engine::from_target(module.target),
-            module.kind,
-            &[HASH_CALL]
-        ),
+        check_kind(module.target.engine(), module.kind, &[HASH_CALL]),
         ["hash_createtab is builtin #287, which DarkPlaces does not have (FTE_QC_HASHTABLES)"]
     );
 }
@@ -1470,16 +1440,17 @@ fn declared_builtins_key_each_name() {
         Some(&BuiltinRef::Name("ex_centerprint".to_owned()))
     );
     assert_eq!(keys.get("c"), None);
-    let bprint = BuiltinRef::Number(23).lookup(Engine::Vanilla, ModuleKind::Ssqc);
+    let bprint = BuiltinRef::Number(23).lookup(builtins_of(Engine::Vanilla, ModuleKind::Ssqc));
     assert_eq!(bprint.map(|b| b.name), Some("bprint"));
     assert_eq!(
         BuiltinRef::Name("ex_centerprint".to_owned())
-            .lookup(Engine::Kex, ModuleKind::Ssqc)
+            .lookup(builtins_of(Engine::Kex, ModuleKind::Ssqc))
             .map(|b| b.key),
         Some(BuiltinKey::Name("ex_centerprint"))
     );
     assert_eq!(
-        BuiltinRef::Name("ex_centerprint".to_owned()).lookup(Engine::Vanilla, ModuleKind::Ssqc),
+        BuiltinRef::Name("ex_centerprint".to_owned())
+            .lookup(builtins_of(Engine::Vanilla, ModuleKind::Ssqc)),
         None
     );
 }
@@ -1489,7 +1460,6 @@ fn declared_builtins_key_each_name() {
 // other engine is held to it
 #[test]
 fn kex_loads_only_what_the_rereleases_build_makes() {
-    use crate::Unloadable;
     use qc_progs::{Format, ProgsFile, Statement};
     use qc_types::Slot;
     let progs = |format: Format, globals: usize, ops: &[u32]| ProgsFile {
@@ -1505,30 +1475,30 @@ fn kex_loads_only_what_the_rereleases_build_makes() {
         ..ProgsFile::default()
     };
     assert_eq!(
-        Engine::Kex.unloadable(&progs(Format::V6, 32_768, &[0, 31, 65])),
+        Unloadable::of(Engine::Kex, &progs(Format::V6, 32_768, &[0, 31, 65])),
         None
     );
     assert_eq!(
-        Engine::Kex.unloadable(&progs(Format::Fte32, 10, &[0])),
+        Unloadable::of(Engine::Kex, &progs(Format::Fte32, 10, &[0])),
         Some(Unloadable::Version(7))
     );
     assert_eq!(
-        Engine::Kex.unloadable(&progs(Format::V6, 32_769, &[0])),
+        Unloadable::of(Engine::Kex, &progs(Format::V6, 32_769, &[0])),
         Some(Unloadable::Globals(32_769))
     );
     assert_eq!(
-        Engine::Kex.unloadable(&progs(Format::V6, 10, &[1, 66, 70])),
+        Unloadable::of(Engine::Kex, &progs(Format::V6, 10, &[1, 66, 70])),
         Some(Unloadable::Opcode {
             statement: 1,
             opcode: 66
         })
     );
     assert_eq!(
-        Engine::Vanilla.unloadable(&progs(Format::Fte32, 10, &[99])),
+        Unloadable::of(Engine::Vanilla, &progs(Format::Fte32, 10, &[99])),
         None
     );
     assert_eq!(
-        Engine::Fteqw.unloadable(&progs(Format::Fte32, 10, &[99])),
+        Unloadable::of(Engine::Fteqw, &progs(Format::Fte32, 10, &[99])),
         None
     );
     assert_eq!(
@@ -1553,8 +1523,8 @@ fn kex_loads_only_what_the_rereleases_build_makes() {
 // stof and multicast at 79 to 82, with no client or menu table and no extension
 #[test]
 fn quakeworld_has_ids_table_but_48_and_its_own_four() {
-    let table = Engine::QuakeWorld.builtins(ModuleKind::Ssqc);
-    let at = |n: u32| Engine::QuakeWorld.builtin(ModuleKind::Ssqc, BuiltinKey::Number(n));
+    let table = builtins_of(Engine::QuakeWorld, ModuleKind::Ssqc).list();
+    let at = |n: u32| builtins_of(Engine::QuakeWorld, ModuleKind::Ssqc).get(BuiltinKey::Number(n));
     assert_eq!(table.len(), BUILTINS.len() - 1 + 4);
     assert_eq!(at(48), None, "particle is a PF_Fixme in QuakeWorld");
     for builtin in BUILTINS.iter().filter(|b| b.number.get() != 48) {
@@ -1572,16 +1542,20 @@ fn quakeworld_has_ids_table_but_48_and_its_own_four() {
         assert_eq!(own.signature, "", "a positional C entry has no prototype");
     }
     assert_eq!(at(83), None);
-    assert!(Engine::QuakeWorld.extensions(ModuleKind::Ssqc).is_empty());
-    assert!(!Engine::QuakeWorld.has_table(ModuleKind::Csqc));
-    assert!(!Engine::QuakeWorld.has_table(ModuleKind::Menuqc));
+    assert!(
+        builtins_of(Engine::QuakeWorld, ModuleKind::Ssqc)
+            .extensions()
+            .is_empty()
+    );
+    assert!(!builtins_of(Engine::QuakeWorld, ModuleKind::Csqc).exist());
+    assert!(!builtins_of(Engine::QuakeWorld, ModuleKind::Menuqc).exist());
 }
 
 // spec ENGT-3.14, H2-4.1: Hexen II's table keeps id's builtin at the numbers H2-4.1 lists under
 // id's name, has its own at the others it lists, and none at its PF_Fixme slots
 #[test]
 fn hexen2_keeps_ids_builtins_where_h2_4_1_says() {
-    let at = |n: u32| Engine::Hexen2.builtin(ModuleKind::Ssqc, BuiltinKey::Number(n));
+    let at = |n: u32| builtins_of(Engine::Hexen2, ModuleKind::Ssqc).get(BuiltinKey::Number(n));
     let id = |n: u32| BUILTINS.iter().find(|b| b.number.get() == n).unwrap().name;
     for n in [1, 4, 6, 32, 34, 41, 43, 49, 51, 59, 67, 70, 72, 74, 77, 78] {
         assert_eq!(at(n).unwrap().name, id(n), "#{n}");
@@ -1604,7 +1578,7 @@ fn hexen2_keeps_ids_builtins_where_h2_4_1_says() {
     for n in [0, 39, 107, 113] {
         assert_eq!(at(n), None, "#{n} is a PF_Fixme");
     }
-    let table = Engine::Hexen2.builtins(ModuleKind::Ssqc);
+    let table = builtins_of(Engine::Hexen2, ModuleKind::Ssqc).list();
     assert_eq!(table.len(), 105, "1 to 106 but 39");
     let numbers: Vec<u32> = table
         .iter()
@@ -1617,5 +1591,5 @@ fn hexen2_keeps_ids_builtins_where_h2_4_1_says() {
         numbers.windows(2).all(|pair| pair[0] < pair[1]),
         "in number order"
     );
-    assert!(!Engine::Hexen2.has_table(ModuleKind::Csqc));
+    assert!(!builtins_of(Engine::Hexen2, ModuleKind::Csqc).exist());
 }

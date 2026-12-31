@@ -24,7 +24,7 @@ the files agree with it:
   `conventions:clippy-deny` markers, must list exactly the lints that are `deny`. The command
   also checks the rules that are not single values: CalVer, the exact toolchain, pinned
   workspace dependencies, inherited package fields and lints, and reasons on cargo-deny skips,
-  then the code rules: CONV-17's, and [branches on a game](#branches-on-a-game) through
+  then the code rules: CONV-17's, and [branches on a game or an engine](#branches-on-a-game-or-an-engine) through
   `scripts/game-seam.py --check`, which needs ast-grep 0.51 or later.
 
 Change this document and the configuration in the same PR.
@@ -553,15 +553,16 @@ let quals: Vec<Qualifier> = qualifiers(decl);
 let redefinable = quals.iter().any(|q| q.is_redefinable());
 ```
 
-### Branches on a game
+### Branches on a game or an engine
 
-A branch on a game type (`qc_progs::Game`, and each crate's own: `BspFormat`, `Look`, `GameState`
+A branch on a game type (`qc_progs::Game`, `Engine` and `GameProfile`, and each crate's own: `BspFormat`, `Look`, `GameState`
 and the rest `scripts/game-seam.py` lists in `GAME_TYPES`) outside that type's own `impl` is a
 `match` that names every variant, or a call of a method whose own `match` does (ADR-0033). A new
-game is then a list of compile errors, one at each place that has to answer for it. The branches a
-new game would pass silently are refused: These are comparisons on a game:
+game or engine is then a list of compile errors, one at each place that has to answer for it. The branches a
+new game or engine would pass silently are refused. These are comparisons on a game or an engine:
 
-- `==` or `!=` against a variant;
+- `==` or `!=` against a variant, or against a `GameProfile` made in place, such as
+  `GameProfile::default()`;
 - `matches!`, `if let`, `while let` and `let ... else` on one;
 - a `match` with an arm that takes any value (`_` or a binding, guarded or not);
 - a read of a per-game `Option` (`OPTION_FIELDS`, and accessors such as `quake_world()` that hand

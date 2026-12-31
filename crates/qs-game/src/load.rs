@@ -186,12 +186,12 @@ impl Args {
         let look = self.drawn_look();
 
         let search_path = Rc::new(self.search_path(&request.host)?);
-        let mut files = GameFiles::new(&search_path, self.definition);
+        let mut files = GameFiles::new(&search_path, self.profile.game());
         let palette = self.palette(&search_path)?;
         let bsp_name = format!("maps/{map}.bsp");
         let bsp_bytes = required(&search_path, &bsp_name)?;
         // H2-10.1: Hexen II's maps are BSP29 with eight hulls in each model.
-        let format = BspFormat::from(self.definition);
+        let format = BspFormat::from(self.profile.game());
         let bsp = Bsp::read_format(&bsp_bytes, BspLoader::default(), format, &[])
             .map_err(|e| Error::Load(e.message(&bsp_name)))?;
 
@@ -259,7 +259,7 @@ impl Args {
     /// `demo1` as a new game when headless, with no menu to start one from, else Quake's
     /// `start`.
     pub(crate) fn first_level(&self) -> (&str, Opening) {
-        match (&self.map, self.definition) {
+        match (&self.map, self.profile.game()) {
             (Some(map), _) => (map, Opening::Level),
             (None, qc_progs::Game::Hexen2) if self.headless => (HEXEN2_MENU_MAP, Opening::Level),
             (None, qc_progs::Game::Hexen2) => (HEXEN2_MENU_MAP, Opening::Menu),
@@ -419,7 +419,7 @@ impl Args {
     /// last `-game`, which its startup text runs as the server's `gamedir`
     /// ([`Self::startup_text`]); a kept host's, as its console last set it. `None` for Quake.
     fn quake_world_gamedir(&self, host: Option<&HostState>) -> Option<String> {
-        match self.definition {
+        match self.profile.game() {
             qc_progs::Game::QuakeWorld => {}
             qc_progs::Game::Quake | qc_progs::Game::Hexen2 => return None,
         }
@@ -438,7 +438,7 @@ impl Args {
         gamedir: Option<&str>,
         startup: Vec<u8>,
     ) -> Vec<u8> {
-        match (self.definition, host) {
+        match (self.profile.game(), host) {
             (qc_progs::Game::QuakeWorld, None) => {
                 qs_sim::LoadOptions::quake_world_startup(gamedir, &startup)
             }
@@ -456,7 +456,7 @@ impl Args {
             .last()
             .map(String::as_str)
             .filter(|dir| ![FS_GAMENAME, QW_GAMENAME].contains(dir));
-        match self.definition {
+        match self.profile.game() {
             qc_progs::Game::QuakeWorld => left != read_through,
             qc_progs::Game::Quake | qc_progs::Game::Hexen2 => false,
         }

@@ -14,12 +14,11 @@
 use qc_edict::system::{SysField, SysGlobal, SystemDefs};
 use qc_edict::{EdictCapacity, EdictNumber};
 use qc_progs::limits::LIMIT_MAX_EDICTS;
-use qc_progs::{H2_PROGS_V111_CRC, Op, OpcodeSet, Progs, ReadOptions};
+use qc_progs::{Engine, FTE_RUNAWAY, Game, GameProfile, H2_PROGS_V111_CRC, Op, Progs, ReadOptions};
 use qc_types::Slot;
 
 use super::harness::{Func, ProgsBuilder, Stmt};
-use crate::exec::{NoBuiltins, NoObserver, ServerState};
-use crate::fte::FTE_RUNAWAY;
+use crate::exec::{Builtins, Context, NoBuiltins, NoObserver, ServerState};
 use crate::{ErrorKind, Machine, RunError, StringValue};
 
 /// A statement of one of FTE's opcodes.
@@ -27,10 +26,15 @@ fn fte(op: Op, a: i16, b: i16, c: i16) -> Stmt {
     Stmt::raw(op.statement_number(), a, b, c)
 }
 
-/// The machine of `progs` on the opcodes of `opcodes`.
-fn machine(progs: &Progs<'_>, opcodes: OpcodeSet) -> Machine {
+/// Quake on FTEQW.
+fn fteqw() -> GameProfile {
+    GameProfile::new(Game::Quake, Engine::Fteqw).unwrap()
+}
+
+/// The machine of `progs` run as `profile`.
+fn machine(progs: &Progs<'_>, profile: GameProfile) -> Machine {
     let capacity = EdictCapacity::at_least_ids(LIMIT_MAX_EDICTS);
-    Machine::with_opcodes(progs, 1, capacity, opcodes).unwrap()
+    Machine::with_profile(progs, 1, capacity, profile).unwrap()
 }
 
 /// Runs function 1.
@@ -57,11 +61,11 @@ fn the_host_chooses_the_opcodes() {
     );
     let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
 
-    let mut ftes = machine(&progs, OpcodeSet::Fteqw);
+    let mut ftes = machine(&progs, fteqw());
     run(&mut ftes, &progs).unwrap();
     assert_eq!(ftes.global(101).unwrap().as_i32(), 42);
 
-    let mut ids = machine(&progs, OpcodeSet::Game);
+    let mut ids = machine(&progs, GameProfile::default());
     let error = run(&mut ids, &progs).unwrap_err();
     assert_eq!(error.message(), "Bad opcode 116");
 }
@@ -81,8 +85,8 @@ fn a_statement_is_given_as_it_runs() {
         &[],
     );
     let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
-    let ftes = machine(&progs, OpcodeSet::Fteqw);
-    let ids = machine(&progs, OpcodeSet::Game);
+    let ftes = machine(&progs, fteqw());
+    let ids = machine(&progs, GameProfile::default());
     let statement = |machine: &Machine, number| {
         let statement = machine.statement(&progs, number).unwrap();
         (statement.op, statement.a, statement.b, statement.c)
@@ -120,7 +124,7 @@ fn a_string_value_says_where_its_text_is() {
 fn count_from(count: u32, statements: &[Stmt]) -> Result<(), RunError> {
     let bytes = build(statements, &[(100, 0x3F80_0000)]);
     let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
-    let mut machine = machine(&progs, OpcodeSet::Fteqw);
+    let mut machine = machine(&progs, fteqw());
     machine.set_runaway(count);
     run(&mut machine, &progs)
 }
@@ -153,9 +157,19 @@ fn only_jumps_calls_and_returns_count() {
 // spec FTEVM-16.1: a frame of Hexen II is half as long as one of Quake
 #[test]
 fn a_frame_lasts_as_long_as_the_game_s() {
-    for (crc, defs, nextthink) in [
-        (qc_progs::PROGS_HEADER_CRC, SystemDefs::QUAKE, 10.1_f32),
-        (H2_PROGS_V111_CRC, SystemDefs::HEXEN2_V111, 10.05),
+    for (game, crc, defs, nextthink) in [
+        (
+            Game::Quake,
+            qc_progs::PROGS_HEADER_CRC,
+            SystemDefs::QUAKE,
+            10.1_f32,
+        ),
+        (
+            Game::Hexen2,
+            H2_PROGS_V111_CRC,
+            SystemDefs::HEXEN2_V111,
+            10.05,
+        ),
     ] {
         let time = defs.global_slot(SysGlobal::Time).unwrap();
         let this = defs.global_slot(SysGlobal::SelfEntity).unwrap();
@@ -167,7 +181,8 @@ fn a_frame_lasts_as_long_as_the_game_s() {
             .globals_init(&[(time, 10.0_f32.to_bits()), (this, 1), (191, 1)])
             .build();
         let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
-        let mut machine = machine(&progs, OpcodeSet::Fteqw);
+        let profile = GameProfile::new(game, Engine::Fteqw).unwrap();
+        let mut machine = machine(&progs, profile);
         run(&mut machine, &progs).unwrap();
         let field = |field| {
             let slot = defs.field_slot(field).unwrap();
@@ -188,7 +203,7 @@ fn a_string_is_text_in_memory() {
         .globals_init(&[(100, u32::from(b'x')), (101, 1), (102, 0x0079_7978)])
         .build();
     let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
-    let mut machine = machine(&progs, OpcodeSet::Fteqw);
+    let mut machine = machine(&progs, fteqw());
     assert_eq!(machine.string(&progs, 1).as_deref(), Some(&b"abc"[..]));
     run(&mut machine, &progs).unwrap();
     assert_eq!(machine.string(&progs, 1).as_deref(), Some(&b"xbc"[..]));
@@ -202,9 +217,96 @@ fn a_string_is_text_in_memory() {
     assert_eq!(machine.string(&progs, i32::MIN), None);
 
     // id's opcodes read the program's own table.
-    let ids = self::machine(&progs, OpcodeSet::Game);
+    let ids = self::machine(&progs, GameProfile::default());
     assert_eq!(ids.string(&progs, 1).as_deref(), Some(&b"abc"[..]));
     assert_eq!(ids.string(&progs, global), None);
+}
+
+/// A table of `BUILTINS` builtins that notes the numbers called and the warnings printed.
+#[derive(Default)]
+struct Noted {
+    called: Vec<u32>,
+    warnings: Vec<String>,
+}
+
+/// The builtins of [`Noted`]'s table, number 0 included.
+const BUILTINS: u32 = 10;
+
+impl Builtins for Noted {
+    fn call(&mut self, number: u32, _context: &mut Context<'_, '_>) -> Result<(), RunError> {
+        self.called.push(number);
+        Ok(())
+    }
+
+    fn engine_string(&self, _value: i32) -> Option<&[u8]> {
+        None
+    }
+
+    fn limit(&self) -> Option<u32> {
+        Some(BUILTINS)
+    }
+
+    fn warn(&mut self, message: &str) {
+        self.warnings.push(message.to_owned());
+    }
+}
+
+// spec FTEVM-15.1, FTEVM-15.4: a builtin the engine's table has is called by its number, from the
+// program and from the engine; the first number past the table stops the program, and is only a
+// message when the engine calls it
+#[test]
+fn a_builtin_is_one_of_the_engines_table() {
+    let runs = |number: i32| {
+        let bytes = ProgsBuilder::default()
+            .functions(vec![
+                Func {
+                    first_statement: 1,
+                    ..Func::default()
+                },
+                Func {
+                    first_statement: number.wrapping_neg(),
+                    ..Func::default()
+                },
+            ])
+            .statements(&[fte(Op::Call0, 100, 0, 0), fte(Op::Done, 0, 0, 0)])
+            .globals_init(&[(100, 2)])
+            .build();
+        let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+        [1, 2].map(|function| {
+            let mut builtins = Noted::default();
+            let run = machine(&progs, fteqw()).execute_program(
+                &progs,
+                ServerState::Active,
+                &mut builtins,
+                &mut NoObserver,
+                function,
+            );
+            (
+                run.map_err(|error| error.message()),
+                builtins.called,
+                builtins.warnings,
+            )
+        })
+    };
+    assert_eq!(
+        runs(9),
+        [(Ok(()), vec![9], vec![]), (Ok(()), vec![9], vec![])]
+    );
+    assert_eq!(
+        runs(10),
+        [
+            (
+                Err("Bad builtin call number - 10".to_owned()),
+                vec![],
+                vec![]
+            ),
+            (
+                Ok(()),
+                vec![],
+                vec!["Bad builtin call number 10 (from exe)\n".to_owned()]
+            ),
+        ]
+    );
 }
 
 // spec FTEVM-15.6, FTEVM-17.1: after an error no function is active and nothing is pushed, so
@@ -221,7 +323,7 @@ fn an_error_frees_what_was_pushed() {
         &[(100, 5)],
     );
     let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
-    let mut machine = machine(&progs, OpcodeSet::Fteqw);
+    let mut machine = machine(&progs, fteqw());
     run(&mut machine, &progs).unwrap_err();
     assert_eq!(machine.depth(), 0);
     let first = machine.global(101).unwrap();
@@ -250,7 +352,7 @@ fn a_snapshot_has_fte_s_state() {
         .globals_init(&[(100, u32::from(b'x')), (101, 1)])
         .build();
     let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
-    let snapshot = machine(&progs, OpcodeSet::Fteqw);
+    let snapshot = machine(&progs, fteqw());
     let mut changed = snapshot.clone();
     run(&mut changed, &progs).unwrap_err();
     assert_ne!(format!("{changed:?}"), format!("{snapshot:?}"));

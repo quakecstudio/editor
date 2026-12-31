@@ -4,8 +4,8 @@
 //! at the first two NULs after a leading byte that picks the profile: bit 0 the FTEQCC
 //! profile, bit 1 autoprototyping, bit 2 `-Fcaseinsens` (FTEF-19.33) and bit 3 `-Fno-qcfuncs`
 //! (FTEF-19.28), the last two as the command line and as the resolver's options. The module is resolved as written (`Db::module_index`) and
-//! through the preprocessor (`Db::analyze_module`), and checked against every engine for
-//! missing builtins (`qc_engines::Engine::missing_builtins`). Fails on a panic, on a definition,
+//! through the preprocessor (`Db::analyze_module`), and checked against every
+//! engine for missing builtins (`qc_engines::EngineBuiltins::missing`). Fails on a panic, on a definition,
 //! reference or diagnostic outside the bytes of its file, and when editing each file in turn
 //! and re-resolving gives another index than resolving the edited files from scratch.
 
@@ -14,8 +14,9 @@
 use std::path::PathBuf;
 
 use libfuzzer_sys::fuzz_target;
-use qc_engines::Engine;
+use qc_engines::EngineBuiltins;
 use qc_preproc::CommandLine;
+use qc_progs::GameProfile;
 use qc_project::ModuleKind;
 use qc_sema::lower::lower_file;
 use qc_sema::{Db, FileId, Location, ModuleIndex, ModuleInput, ResolveOptions, resolve_module};
@@ -122,9 +123,9 @@ fuzz_target!(|data: &[u8]| {
         .enumerate()
         .map(|(index, parse)| (FileId::new(index), parse))
         .collect();
-    for engine in Engine::ALL {
+    for profile in GameProfile::all() {
         for kind in [ModuleKind::Ssqc, ModuleKind::Csqc, ModuleKind::Menuqc] {
-            for d in engine.missing_builtins(kind, &parsed, &resolved, dialect) {
+            for d in EngineBuiltins::new(profile, kind).missing(&parsed, &resolved, dialect) {
                 let at = Location {
                     file: d.file,
                     span: d.diagnostic.span,

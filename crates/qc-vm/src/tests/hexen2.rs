@@ -16,7 +16,7 @@
 use qc_edict::EdictNumber;
 use qc_edict::system::{Hexen2Global, SysField, SysGlobal, SystemDefs};
 use qc_progs::hexen2_opcode::Hexen2Opcode;
-use qc_progs::{Game, H2_PROGS_V111_CRC, Progs, ReadOptions};
+use qc_progs::{Game, GameProfile, H2_PROGS_V111_CRC, Progs, ReadOptions};
 use qc_types::Slot;
 
 use super::harness::{Func, ProgsBuilder, Stmt};
@@ -76,8 +76,8 @@ impl Builtins for Engine {
         None
     }
 
-    fn limit(&self, game: Game) -> Option<u32> {
-        Some(game.num_builtins())
+    fn limit(&self) -> Option<u32> {
+        GameProfile::own(Game::Hexen2).num_builtins()
     }
 
     fn rand(&mut self) -> Option<u32> {
@@ -330,7 +330,6 @@ fn hexen2_runs_longer_and_deeper() {
     });
     assert_eq!(hexen2 - id, 32);
     assert_eq!(Game::Hexen2.max_stack_depth(), 64);
-    assert_eq!(Game::Hexen2.runaway(), qc_progs::H2_LIMIT_RUNAWAY);
 }
 
 // spec H2-3.2: a bad builtin number is printed, and a full local stack names EnterFunction
@@ -685,7 +684,7 @@ fn hexen2_random_numbers() {
         fn engine_string(&self, _value: i32) -> Option<&[u8]> {
             None
         }
-        fn limit(&self, _game: Game) -> Option<u32> {
+        fn limit(&self) -> Option<u32> {
             None
         }
     }
@@ -965,7 +964,7 @@ fn hexen2_nested_run_has_its_own_switch() {
         fn engine_string(&self, _value: i32) -> Option<&[u8]> {
             None
         }
-        fn limit(&self, _game: Game) -> Option<u32> {
+        fn limit(&self) -> Option<u32> {
             None
         }
     }

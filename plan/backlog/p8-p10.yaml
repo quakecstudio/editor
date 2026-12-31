@@ -618,6 +618,8 @@ groups:
         summary: |
           These are string buffers, hash tables, settings, memory, files, and searches for files. A program reads and writes only the folders FTE lets it.
 
+          **vkQuake's files.** A program played under vkQuake's rules stops at `fopen`, `fclose`, `fgets`, `fputs` and `whichpack`, and `checkextension("FRIK_FILE")` is 0 (BUILTIN-18.49). The server gets the same files here, so those builtins read and write them.
+
           **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
 
           - `crates/qc-builtins/src/fte/buffers.rs`
@@ -646,6 +648,7 @@ groups:
           - A program cannot read or write outside the game's folders, in a test for each way it could try
           - Each statement of the spec has a test that cites it
           - The PR names what in the running preview host calls each new module
+          - Under vkQuake's rules a program reads back in a later game the file it wrote, and FRIK_FILE is answered, in a test
         verify:
           - cargo nextest run -p qc-builtins -p qs-sim
           - cargo xtask ci

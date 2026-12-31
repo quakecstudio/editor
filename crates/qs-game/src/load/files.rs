@@ -315,7 +315,7 @@ impl Args {
     pub(super) fn search_path(&self, host: &LevelHost) -> Result<Vfs<StdFs>, Error> {
         let gamedir = self.quake_world_gamedir(host.kept());
         let engine = self.engine();
-        match self.definition {
+        match self.profile.game() {
             qc_progs::Game::Quake => Vfs::new(StdFs, &engine, "."),
             qc_progs::Game::QuakeWorld => Vfs::quake_world(StdFs, &engine, ".", gamedir.as_deref()),
             // H2-8.11: Hexen II reads one `-game`, so a second would go unsearched.
@@ -334,7 +334,7 @@ impl Args {
     /// The progs of the map `map`: QuakeWorld's `qwprogs.dat`, or `progs.dat` without one
     /// (QW-1.1), Hexen II's as `maplist.txt` names it (H2-2.4), or `progs.dat`.
     pub(super) fn progs_name(&self, search_path: &Vfs<StdFs>, map: &str) -> String {
-        match self.definition {
+        match self.profile.game() {
             qc_progs::Game::QuakeWorld if search_path.find(b"qwprogs.dat").is_some() => {
                 "qwprogs.dat".to_owned()
             }
@@ -389,11 +389,11 @@ impl Args {
     /// The files as the server and its console read them, with this program's own `default.cfg`
     /// and `config.cfg` over the game's (INPUT-3.5).
     pub(super) fn server_files(&self, files: &GameFiles) -> Reader {
-        let config = self.definition.config_path();
+        let config = self.profile.game().config_path();
         host_files(
             Rc::clone(&files.read),
             self.drawn_look(),
-            self.definition,
+            self.profile.game(),
             move || config.as_ref().and_then(|path| std::fs::read(path).ok()),
         )
     }
@@ -412,7 +412,7 @@ impl Args {
         base.join(
             self.game
                 .last()
-                .map_or_else(|| self.definition.base_dir(), String::as_str),
+                .map_or_else(|| self.profile.game().base_dir(), String::as_str),
         )
     }
 

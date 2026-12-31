@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use qc_engines::Engine;
+use qc_progs::GameProfile;
 use qc_project::{Dialect, Loader, ModuleKind, normalize};
 use qc_sema::{Db, ModuleInput};
 
@@ -56,9 +56,10 @@ pub struct ModuleBuild<'a> {
     pub input: &'a ModuleInput,
     /// The name of each of its files, `names[i]` being `FileId::new(i)`'s.
     pub names: Vec<String>,
-    /// The engine its target selects (ENGT-3.5), which its program must load (ENGT-3.12).
-    pub engine: Engine,
-    /// Where its game, the engine's, comes from (PRJ-3.15).
+    /// Its game and the engine it is built for (ENGT-3.17), which its program must load
+    /// (ENGT-3.12).
+    pub profile: GameProfile,
+    /// Where its game comes from (PRJ-3.15).
     pub game_source: GameSource,
     /// Its kind: server, client or menu QuakeC.
     pub kind: ModuleKind,
@@ -83,15 +84,27 @@ impl<L: Loader> AnalysisHost<L> {
             .filter_map(|module| module.output.as_ref().map(|output| output.name.as_str()))
     }
 
-    /// The project's modules' names, in the order declared or found, each with the engine it
-    /// is checked against, whose game it plays, and where that game comes from (PRJ-3.15).
-    pub fn module_games(&self) -> impl Iterator<Item = (&str, Engine, GameSource)> {
+    /// The project's modules' names, in the order declared or found, each with its
+    /// game and engine (ENGT-3.17), and where that game comes from (PRJ-3.15).
+    pub fn module_games(&self) -> impl Iterator<Item = (&str, GameProfile, GameSource)> {
         self.modules.iter().filter_map(|module| {
             module
                 .output
                 .as_ref()
-                .map(|output| (output.name.as_str(), module.engine, output.game))
+                .map(|output| (output.name.as_str(), module.profile, output.game))
         })
+    }
+
+    /// The project's server modules' names, in the order declared or found, each with its game
+    /// and engine (ENGT-3.17).
+    pub fn server_modules(&self) -> impl Iterator<Item = (&str, GameProfile)> {
+        self.modules
+            .iter()
+            .filter(|module| module.kind == ModuleKind::Ssqc)
+            .filter_map(|module| {
+                let output = module.output.as_ref()?;
+                Some((output.name.as_str(), module.profile))
+            })
     }
 
     /// The project's modules, in the order declared or found, each as the build compiles it.
@@ -135,7 +148,7 @@ impl<L: Loader> AnalysisHost<L> {
                 db: &mut module.db,
                 input: &module.input,
                 names,
-                engine: module.engine,
+                profile: module.profile,
                 game_source: output.game,
                 kind: module.kind,
                 dialect: module.dialect,

@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use qc_progs::{Progs, ReadOptions};
+use qc_progs::{GameProfile, Progs, ReadOptions};
 use qc_trace::{Record, Trace};
 use qc_types::{Number, Slot};
 use qs_bsp::{Bsp, BspFormat, BspLoader};
@@ -263,6 +263,7 @@ impl Game {
             Server::Quake | Server::QuakeWorld => HostStrings::default(),
         };
         let options = LoadOptions {
+            profile: GameProfile::own(self.server.progs_game()),
             edition: self.vfs.edition(),
             maxplayers,
             settings: host.settings,

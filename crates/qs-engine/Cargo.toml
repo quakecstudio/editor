@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+qc-progs = { workspace = true }
 # The bridge's socket or named pipe (BRIDGE-1.1), as the host serves it.
 interprocess = { workspace = true }
 # An entity's number, as `field/set` names it.

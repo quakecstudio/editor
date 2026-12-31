@@ -14,7 +14,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use qc_progs::{Game, OpcodeSet, Progs};
+use qc_progs::{GameProfile, Progs};
 use qs_sim::scenario::{HostWords, Moment, Scenario, Step};
 use qs_sim::{ClientId, QcValue, World};
 use qs_workbench::scenario::with_game;
@@ -217,8 +217,7 @@ impl Match {
         with_game(
             words,
             scenario,
-            Game::Quake,
-            OpcodeSet::Game,
+            GameProfile::default(),
             |world, progs, driver| {
                 scenario.play(world, progs, driver, |moment, frame, world| {
                     if matches!(moment, Moment::Frame) {

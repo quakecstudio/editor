@@ -16,7 +16,9 @@ use qs_mdl::mdl::{
 };
 
 use crate::limits::Past;
-use crate::{Engine, tables};
+use qc_progs::Engine;
+
+use crate::tables;
 
 /// A limit of an engine that an alias model can reach (ENGT-5.10).
 #[derive(
@@ -108,7 +110,62 @@ const D_IFACE_H: &str = "WinQuake/d_iface.h";
 /// The source of id's own limits, which are this project's statements of id's code.
 const ID: &str = "id";
 
+impl SkinWidthCheck {
+    /// What `engine`'s loader does with a skin width that is not a multiple of 4 (MDL-1.12). id's
+    /// software clients refuse it: Quake's in `WinQuake/model.c` and QuakeWorld's in
+    /// `QW/client/model.c`, the client a QuakeWorld mod's models are loaded by, as `qwsv` reads
+    /// no skin. GLQuake's lineage, QuakeSpasm, Ironwail and vkQuake, and DarkPlaces and FTEQW
+    /// do not check it at their pinned commits; nor do uHexen2's loaders (H2-10.9). KEX has no
+    /// source.
+    #[must_use]
+    pub const fn of(engine: Engine) -> Self {
+        match engine {
+            Engine::Vanilla | Engine::QuakeWorld => Self::Refused,
+            Engine::Kex => Self::Unknown,
+            Engine::QuakeSpasm
+            | Engine::Ironwail
+            | Engine::VkQuake
+            | Engine::Fteqw
+            | Engine::DarkPlaces
+            | Engine::Hexen2 => Self::Loaded,
+        }
+    }
+}
+
+impl ModelBound {
+    /// `engine`'s bound on `limit` (ENGT-5.12): the least of the facts of that limit;
+    /// [`ModelBound::Unlimited`] when its source states none; [`ModelBound::Unknown`] for an
+    /// engine whose limits are not read ([`ModelLimitFact::of`]).
+    #[must_use]
+    pub fn of(engine: Engine, limit: ModelLimit) -> Self {
+        let Some(facts) = ModelLimitFact::of(engine) else {
+            return Self::Unknown;
+        };
+        facts
+            .iter()
+            .filter(|fact| fact.limit == limit)
+            .min_by_key(|fact| fact.most)
+            .map_or(Self::Unlimited, |fact| Self::At(*fact))
+    }
+}
+
 impl ModelLimitFact {
+    /// The model limits `engine`'s source states (ENGT-5.11): id's for Vanilla, the generated
+    /// tables for the five engines with sources, and none where
+    /// [`LimitFact::of`](crate::LimitFact) has none.
+    #[must_use]
+    fn of(engine: Engine) -> Option<&'static [Self]> {
+        match engine {
+            Engine::Vanilla => Some(VANILLA_MODEL_LIMITS.as_slice()),
+            Engine::QuakeSpasm => Some(tables::QUAKESPASM_MODEL_LIMITS),
+            Engine::Ironwail => Some(tables::IRONWAIL_MODEL_LIMITS),
+            Engine::VkQuake => Some(tables::VKQUAKE_MODEL_LIMITS),
+            Engine::Fteqw => Some(tables::FTEQW_MODEL_LIMITS),
+            Engine::DarkPlaces => Some(tables::DARKPLACES_MODEL_LIMITS),
+            Engine::Kex | Engine::QuakeWorld | Engine::Hexen2 => None,
+        }
+    }
+
     /// A limit of id's, from an MDL constant of `docs/spec/mdl.md`.
     const fn id(limit: ModelLimit, most: usize, past: Past, path: &'static str) -> Self {
         Self {
@@ -159,67 +216,6 @@ static VANILLA_MODEL_LIMITS: LazyLock<[ModelLimitFact; 5]> = LazyLock::new(|| {
         ),
     ]
 });
-
-impl Engine {
-    /// What its loader does with a skin width that is not a multiple of 4 (MDL-1.12). id's
-    /// software clients refuse it: Quake's in `WinQuake/model.c` and QuakeWorld's in
-    /// `QW/client/model.c`, the client a QuakeWorld mod's models are loaded by, as `qwsv` reads
-    /// no skin. GLQuake's lineage, QuakeSpasm, Ironwail and vkQuake, and DarkPlaces and FTEQW
-    /// do not check it at their pinned commits; nor do uHexen2's loaders (H2-10.9). KEX has no
-    /// source.
-    #[must_use]
-    pub const fn skin_width_check(self) -> SkinWidthCheck {
-        match self {
-            Self::Vanilla | Self::QuakeWorld => SkinWidthCheck::Refused,
-            Self::Kex => SkinWidthCheck::Unknown,
-            Self::QuakeSpasm
-            | Self::Ironwail
-            | Self::VkQuake
-            | Self::Fteqw
-            | Self::DarkPlaces
-            | Self::Hexen2 => SkinWidthCheck::Loaded,
-        }
-    }
-
-    /// The model limits its source states (ENGT-5.11): id's for Vanilla, the generated tables
-    /// for the five engines with sources, none for KEX.
-    #[must_use]
-    fn model_limit_facts(self) -> &'static [ModelLimitFact] {
-        match self {
-            Self::Vanilla => VANILLA_MODEL_LIMITS.as_slice(),
-            Self::QuakeSpasm => tables::QUAKESPASM_MODEL_LIMITS,
-            Self::Ironwail => tables::IRONWAIL_MODEL_LIMITS,
-            Self::VkQuake => tables::VKQUAKE_MODEL_LIMITS,
-            Self::Fteqw => tables::FTEQW_MODEL_LIMITS,
-            Self::DarkPlaces => tables::DARKPLACES_MODEL_LIMITS,
-            Self::Kex | Self::QuakeWorld | Self::Hexen2 => &[],
-        }
-    }
-
-    /// Its bound on `limit` (ENGT-5.12): the least of the facts of that limit;
-    /// [`ModelBound::Unlimited`] when its source states none; [`ModelBound::Unknown`] for KEX.
-    #[must_use]
-    pub fn model_bound(self, limit: ModelLimit) -> ModelBound {
-        if self.limits_unknown() {
-            return ModelBound::Unknown;
-        }
-        self.model_limit_facts()
-            .iter()
-            .filter(|fact| fact.limit == limit)
-            .min_by_key(|fact| fact.most)
-            .map_or(ModelBound::Unlimited, |fact| ModelBound::At(*fact))
-    }
-
-    /// The release its limits were read at (ENGT-1.6): its pinned source's, as `sources.toml`
-    /// gives it; none for id's, read from the source of the pinned commit, and for KEX.
-    #[must_use]
-    pub fn release(self) -> Option<&'static str> {
-        tables::SOURCES
-            .iter()
-            .find(|source| source.id == self.id())
-            .and_then(|source| source.release)
-    }
-}
 
 #[cfg(test)]
 mod tests;

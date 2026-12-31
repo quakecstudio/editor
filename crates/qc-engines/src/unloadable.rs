@@ -3,9 +3,7 @@
 //! Whether an engine can load a program at all.
 
 use qc_progs::opcode::Opcode;
-use qc_progs::{PROGS_VERSION, ProgsFile};
-
-use super::Engine;
+use qc_progs::{Engine, PROGS_VERSION, ProgsFile};
 
 /// Why an engine cannot load a program (ENGT-3.12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,28 +44,40 @@ impl core::fmt::Display for Unloadable {
 /// The globals a version 6 statement's signed 16-bit operand reaches (FTE-24.2).
 const GLOBALS_REACHED: usize = 32_768;
 
-impl Engine {
-    /// Why the engine cannot load `progs`; `None` when it can (ENGT-3.12). Only KEX, which the
+impl Unloadable {
+    /// Why `engine` cannot load `progs`; `None` when it can (ENGT-3.12). Only KEX, which the
     /// IDE cannot run, is held to the rerelease's own build: every engine the preview host or
     /// a launch runs reports its own errors.
     #[must_use]
-    pub fn unloadable(self, progs: &ProgsFile) -> Option<Unloadable> {
-        if self != Self::Kex {
-            return None;
+    pub fn of(engine: Engine, progs: &ProgsFile) -> Option<Self> {
+        match engine {
+            Engine::Kex => Self::for_rerelease(progs),
+            Engine::Vanilla
+            | Engine::QuakeSpasm
+            | Engine::Ironwail
+            | Engine::VkQuake
+            | Engine::Fteqw
+            | Engine::DarkPlaces
+            | Engine::QuakeWorld
+            | Engine::Hexen2 => None,
         }
+    }
+
+    /// Why the KEX rerelease cannot load `progs`; `None` when it can.
+    fn for_rerelease(progs: &ProgsFile) -> Option<Self> {
         let version = progs.format.version();
         if version != PROGS_VERSION {
-            return Some(Unloadable::Version(version));
+            return Some(Self::Version(version));
         }
         if progs.globals.len() > GLOBALS_REACHED {
-            return Some(Unloadable::Globals(progs.globals.len()));
+            return Some(Self::Globals(progs.globals.len()));
         }
         progs
             .statements
             .iter()
             .enumerate()
             .find(|(_, s)| Opcode::from_number(s.op).is_none())
-            .map(|(statement, s)| Unloadable::Opcode {
+            .map(|(statement, s)| Self::Opcode {
                 statement,
                 opcode: s.op,
             })

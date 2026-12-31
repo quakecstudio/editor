@@ -7,14 +7,16 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use qc_progs::{OpcodeSet, Progs};
+use qc_progs::{Engine, Progs};
 
 use super::{
     Callback, FIRE_MAX_SECONDS, FireBy, FireError, FireOptions, FireTrace, TraceEnd, TraceEvent,
 };
 use crate::LoadOptions;
 use crate::scenario::{SCN_FRAMETIME, Seconds};
-use crate::world::tests::{Running, compile_for_fteqw, entity, ledge, running, running_from};
+use crate::world::tests::{
+    Running, compile_for_fteqw, entity, ledge, quake_on, running, running_from,
+};
 use crate::world::{CLIENT_EDICT, HostCommand, QcValue};
 
 /// A program with id's way of firing targets (`subs.qc`, `SUB_UseTargets`) and a class for
@@ -118,7 +120,7 @@ fn fired(entities: &str, n: usize, options: FireOptions) -> (Running, FireTrace)
 /// [`fired`]'s trace of the same map and program built for FTEQW and run with its opcodes.
 fn fired_with_ftes(entities: &str, n: usize) -> FireTrace {
     let options = LoadOptions {
-        opcodes: OpcodeSet::Fteqw,
+        profile: quake_on(Engine::Fteqw),
         ..LoadOptions::default()
     };
     let bytes = compile_for_fteqw(TRIGGERS);

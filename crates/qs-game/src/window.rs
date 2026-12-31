@@ -253,7 +253,7 @@ impl Viewer {
             state.clone(),
             wgpu::TextureFormat::Depth32Float,
         )));
-        let config_file = args.definition.config_path();
+        let config_file = args.profile.game().config_path();
         // H2-27: Hexen II's menu, with its big font, for a Hexen II client.
         let menu = level.files.menu(&level.client);
         let mut viewer = Self {
@@ -530,7 +530,7 @@ impl Viewer {
                     since: self.started.elapsed().as_secs_f64(),
                 };
             } else {
-                let to_game = action.removes_console(self.args.definition);
+                let to_game = action.removes_console(self.args.profile.game());
                 match self.args.act(
                     &mut self.level.game,
                     action,

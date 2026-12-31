@@ -22,7 +22,9 @@ use std::sync::LazyLock;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Engine, tables};
+use qc_progs::Engine;
+
+use crate::tables;
 
 /// A limit of an engine that a map can reach (ENGT-5.4).
 #[derive(
@@ -270,7 +272,60 @@ const MODEL_C: &str = "WinQuake/model.c";
 /// The source of id's own limits, which are this project's statements of id's code.
 const ID: &str = "id";
 
+impl Bound {
+    /// `engine`'s bound on `limit` for a map of `format` (ENGT-5.7): the least of the facts that
+    /// read that format; [`Bound::Unlimited`] when its source states none; [`Bound::Unknown`]
+    /// for an engine whose limits are not read ([`LimitFact::of`]).
+    #[must_use]
+    pub fn of(engine: Engine, limit: MapLimit, format: MapFormat) -> Self {
+        let Some(facts) = LimitFact::of(engine) else {
+            return Self::Unknown;
+        };
+        facts
+            .iter()
+            .filter(|fact| fact.limit == limit)
+            .filter(|fact| match (fact.applies, format) {
+                (Applies::AllFormats, _) | (Applies::Bsp29, MapFormat::Bsp29) => true,
+                (Applies::Bsp29, MapFormat::Bsp2) => false,
+            })
+            .min_by_key(|fact| fact.most)
+            .map_or(Self::Unlimited, |fact| Self::At(*fact))
+    }
+}
+
+impl Bsp2 {
+    /// Whether `engine` reads BSP2 (ENGT-5.6).
+    #[must_use]
+    pub const fn of(engine: Engine) -> Self {
+        match engine {
+            Engine::Vanilla => Self::DoesNotRead,
+            Engine::QuakeSpasm => tables::QUAKESPASM_BSP2,
+            Engine::Ironwail => tables::IRONWAIL_BSP2,
+            Engine::VkQuake => tables::VKQUAKE_BSP2,
+            Engine::Fteqw => tables::FTEQW_BSP2,
+            Engine::DarkPlaces => tables::DARKPLACES_BSP2,
+            Engine::Kex | Engine::QuakeWorld | Engine::Hexen2 => Self::Unknown,
+        }
+    }
+}
+
 impl LimitFact {
+    /// The limits `engine`'s source states (ENGT-5.7): id's for Vanilla, the generated tables
+    /// for the five engines with sources. None for KEX, which has no source, and for QuakeWorld's
+    /// and Hexen II's engines, whose limits are not read from theirs (ENGT-5.14).
+    #[must_use]
+    pub(crate) fn of(engine: Engine) -> Option<&'static [Self]> {
+        match engine {
+            Engine::Vanilla => Some(VANILLA_LIMITS.as_slice()),
+            Engine::QuakeSpasm => Some(tables::QUAKESPASM_LIMITS),
+            Engine::Ironwail => Some(tables::IRONWAIL_LIMITS),
+            Engine::VkQuake => Some(tables::VKQUAKE_LIMITS),
+            Engine::Fteqw => Some(tables::FTEQW_LIMITS),
+            Engine::DarkPlaces => Some(tables::DARKPLACES_LIMITS),
+            Engine::Kex | Engine::QuakeWorld | Engine::Hexen2 => None,
+        }
+    }
+
     /// A limit of id's, from the constants of BSP-16 and LIMIT-6.
     const fn id(limit: MapLimit, most: usize, past: Past, path: &'static str) -> Self {
         Self {
@@ -394,71 +449,6 @@ static VANILLA_LIMITS: LazyLock<[LimitFact; 22]> = LazyLock::new(|| {
         ),
     ]
 });
-
-impl Engine {
-    /// The limits its source states (ENGT-5.7): id's for Vanilla, the generated tables for
-    /// the five engines with sources, none for KEX.
-    #[must_use]
-    pub(crate) fn limit_facts(self) -> &'static [LimitFact] {
-        match self {
-            Self::Vanilla => VANILLA_LIMITS.as_slice(),
-            Self::QuakeSpasm => tables::QUAKESPASM_LIMITS,
-            Self::Ironwail => tables::IRONWAIL_LIMITS,
-            Self::VkQuake => tables::VKQUAKE_LIMITS,
-            Self::Fteqw => tables::FTEQW_LIMITS,
-            Self::DarkPlaces => tables::DARKPLACES_LIMITS,
-            Self::Kex | Self::QuakeWorld | Self::Hexen2 => &[],
-        }
-    }
-
-    /// Its bound on `limit` for a map of `format` (ENGT-5.7): the least of the facts that read
-    /// that format; [`Bound::Unlimited`] when its source states none; [`Bound::Unknown`] for
-    /// KEX.
-    #[must_use]
-    pub fn bound(self, limit: MapLimit, format: MapFormat) -> Bound {
-        if self.limits_unknown() {
-            return Bound::Unknown;
-        }
-        self.limit_facts()
-            .iter()
-            .filter(|fact| fact.limit == limit)
-            .filter(|fact| match (fact.applies, format) {
-                (Applies::AllFormats, _) | (Applies::Bsp29, MapFormat::Bsp29) => true,
-                (Applies::Bsp29, MapFormat::Bsp2) => false,
-            })
-            .min_by_key(|fact| fact.most)
-            .map_or(Bound::Unlimited, |fact| Bound::At(*fact))
-    }
-
-    /// Whether it reads BSP2 (ENGT-5.6).
-    #[must_use]
-    pub const fn bsp2(self) -> Bsp2 {
-        match self {
-            Self::Vanilla => Bsp2::DoesNotRead,
-            Self::QuakeSpasm => tables::QUAKESPASM_BSP2,
-            Self::Ironwail => tables::IRONWAIL_BSP2,
-            Self::VkQuake => tables::VKQUAKE_BSP2,
-            Self::Fteqw => tables::FTEQW_BSP2,
-            Self::DarkPlaces => tables::DARKPLACES_BSP2,
-            Self::Kex | Self::QuakeWorld | Self::Hexen2 => Bsp2::Unknown,
-        }
-    }
-
-    /// Whether every limit of it is unknown: KEX's, whose engine has no source (ENGT-5.7), and
-    /// QuakeWorld's and Hexen II's, whose limits are not read from any source
-    /// (ENGT-5.14).
-    pub(crate) const fn limits_unknown(self) -> bool {
-        match self {
-            Self::Kex | Self::QuakeWorld | Self::Hexen2 => true,
-            Self::Vanilla
-            | Self::QuakeSpasm
-            | Self::Ironwail
-            | Self::VkQuake
-            | Self::Fteqw
-            | Self::DarkPlaces => false,
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests;

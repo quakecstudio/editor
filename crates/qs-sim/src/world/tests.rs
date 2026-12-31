@@ -18,7 +18,7 @@ use qc_builtins::engine_state::Rng;
 use qc_builtins::hexen2_strings::HostStrings;
 use qc_codegen::compile_module;
 use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS};
-use qc_progs::{OpcodeSet, Progs};
+use qc_progs::{Engine, Game, GameProfile, Progs};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::{Etype, Slot};
 use qs_bsp::{Bsp, BspLoader, ClipNode};
@@ -98,20 +98,24 @@ pub(crate) fn compile(source: &str) -> Vec<u8> {
 
 /// [`compile`]'s progs built for FTEQW, `#pragma target fte`, which holds FTE's opcodes.
 pub(crate) fn compile_for_fteqw(source: &str) -> Vec<u8> {
-    compile_files(source, OpcodeSet::Fteqw).0
+    compile_files(source, qc_sema::Dialect::Fteqcc, "#pragma target fte\n").0
 }
 
 /// [`compile`]'s progs and the source line of each statement, from the `.lno` (LNO-1); the
 /// source is the file `t.qc`, its first line line 1.
 pub(crate) fn compile_with_lines(source: &str) -> (Vec<u8>, Vec<i32>) {
-    compile_files(source, OpcodeSet::Game)
+    compile_files(source, qc_sema::Dialect::default(), "")
 }
 
-fn compile_files(source: &str, opcodes: OpcodeSet) -> (Vec<u8>, Vec<i32>) {
-    let (dialect, mut defs) = match opcodes {
-        OpcodeSet::Game => (qc_sema::Dialect::default(), String::new()),
-        OpcodeSet::Fteqw => (qc_sema::Dialect::Fteqcc, "#pragma target fte\n".to_owned()),
-    };
+/// Quake played by `engine`.
+pub(crate) fn quake_on(engine: Engine) -> GameProfile {
+    GameProfile::new(Game::Quake, engine).unwrap()
+}
+
+/// The progs and its statements' lines for `source`, read in `dialect`, its definitions after
+/// `pragmas`.
+fn compile_files(source: &str, dialect: qc_sema::Dialect, pragmas: &str) -> (Vec<u8>, Vec<i32>) {
+    let mut defs = pragmas.to_owned();
     for var in SYSTEM_GLOBALS {
         writeln!(defs, "{} {};", type_name(var.etype), var.name).unwrap();
     }
@@ -324,10 +328,15 @@ pub(crate) fn running_from(
     progs_bytes: Vec<u8>,
     entities: &str,
     files: Vec<(String, Vec<u8>)>,
-    options: LoadOptions,
+    mut options: LoadOptions,
 ) -> Running {
-    // Each game's progs is read as its own engine reads it, by its header CRC (H2-1.1).
+    // Each game's progs is read as its own engine reads it, by its header CRC (H2-1.1), and run
+    // as its game unless the options have an engine of it.
     let progs = Progs::read_with(&progs_bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    let game = qc_edict::EdictLayout::for_progs(&progs).unwrap().game();
+    if options.profile.game() != game {
+        options.profile = GameProfile::own(game);
+    }
     let lump = format!("{{\n\"classname\" \"worldspawn\"\n}}\n{entities}");
     let mut map = bsp(spec);
     map.entity_lump = Box::leak(lump.into_bytes().into_boxed_slice());
@@ -3074,6 +3083,7 @@ pub(crate) mod hexen2;
 mod host;
 mod hub;
 mod moves;
+mod vkquake;
 
 // spec QW-2.2: spawn's edict is unlinked, as ED_Alloc unlinks the edict it steps on: here an
 // edict freed behind the world's back, still linked, is taken again by spawn and leaves the

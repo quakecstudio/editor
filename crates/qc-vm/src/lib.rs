@@ -24,7 +24,7 @@
 //! VM oracle statement by statement.
 //!
 //! A program that FTEQW runs has FTE's opcodes and FTE's memory, in a loop of their own
-//! ([`qc_progs::OpcodeSet::Fteqw`], `docs/spec/fte-vm.md`).
+//! ([`qc_progs::GameProfile::runs_fte_vm`], `docs/spec/fte-vm.md`).
 //!
 //! Implements `docs/spec/vm.md` (VM-1 to VM-19) and the VM limits of `docs/spec/limits.md`
 //! (LIMIT-2 to LIMIT-5). The file format, opcode numbers and value encodings are in

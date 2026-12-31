@@ -154,6 +154,15 @@ impl Vm<'_, '_, '_> {
         })
     }
 
+    /// Sets parameter `n` to the vector `value`.
+    pub(crate) fn set_parm_vector(&mut self, n: u16, value: Vec3) {
+        let first = ofs_parm(n).map_or(0, i32::from);
+        for (at, component) in (first..).zip(<[f32; 3]>::from(value)) {
+            // A parameter's slots are in every program's globals (PROGS-18).
+            let _set = self.machine().set_global(at, Slot::from_f32(component));
+        }
+    }
+
     /// Parameter `n` as an edict, `G_EDICT`: an error for a value that is not one.
     pub(crate) fn parm_edict(&self, n: u16) -> Result<usize, RunError> {
         let value = self.parm(n).as_i32();

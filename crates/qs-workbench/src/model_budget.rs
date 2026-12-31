@@ -8,7 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
-use qc_engines::{Engine, ModelBound, ModelLimit, ModelLimitFact, Past, SkinWidthCheck};
+use qc_engines::{ModelBound, ModelLimit, ModelLimitFact, Past, SkinWidthCheck, Source};
+use qc_progs::Engine;
 use qs_commands::{Access, Command, Outcome};
 use qs_mdl::mdl::{IdLimits, Mdl, MdlFrameEntry};
 use schemars::JsonSchema;
@@ -143,7 +144,7 @@ impl From<ModelBound> for LineBound {
 impl ModelBudgetLine {
     /// The line of `limit` for `engine`, the model using `used` (BUDGET-4.1).
     fn of(engine: Engine, limit: ModelLimit, used: usize) -> Self {
-        let bound = engine.model_bound(limit);
+        let bound = ModelBound::of(engine, limit);
         let (share, standing) = match bound {
             ModelBound::At(fact) => {
                 let (share, standing) = Standing::of(used, fact.most);
@@ -235,7 +236,7 @@ impl ModelBudget {
                 EngineModelBudget {
                     engine,
                     name: engine.name().to_owned(),
-                    release: engine.release().map(str::to_owned),
+                    release: Source::release_of(engine).map(str::to_owned),
                     lines,
                 }
             })
@@ -250,7 +251,7 @@ impl ModelBudget {
             issues.extend(
                 engines
                     .iter()
-                    .filter(|engine| engine.engine.skin_width_check() == SkinWidthCheck::Refused)
+                    .filter(|engine| SkinWidthCheck::of(engine.engine) == SkinWidthCheck::Refused)
                     .map(|engine| {
                         format!(
                             "a skin {width} wide is no multiple of 4: {} refuses the model \
@@ -297,13 +298,7 @@ impl<L: Loader> Workbench<L> {
                 path: path.to_path_buf(),
                 error,
             })?;
-        let target = self.engine().unwrap_or(Engine::Vanilla);
-        let engines = if target == Engine::Vanilla {
-            vec![target]
-        } else {
-            vec![target, Engine::Vanilla]
-        };
-        Ok(ModelBudget::of(&mdl, &engines))
+        Ok(ModelBudget::of(&mdl, &self.budget_engines()))
     }
 }
 

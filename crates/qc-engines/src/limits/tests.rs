@@ -7,11 +7,11 @@
 )]
 
 use super::*;
-use crate::LIMIT_SOURCES;
+use crate::{LIMIT_SOURCES, ModelBound, Source};
 
 /// The bound's most, `None` when it is not [`Bound::At`].
 fn most(engine: Engine, limit: MapLimit, format: MapFormat) -> Option<usize> {
-    match engine.bound(limit, format) {
+    match Bound::of(engine, limit, format) {
         Bound::At(fact) => Some(fact.most),
         Bound::Unlimited | Bound::Unknown => None,
     }
@@ -19,7 +19,7 @@ fn most(engine: Engine, limit: MapLimit, format: MapFormat) -> Option<usize> {
 
 /// The past of the bound.
 fn past(engine: Engine, limit: MapLimit) -> Past {
-    match engine.bound(limit, MapFormat::Bsp29) {
+    match Bound::of(engine, limit, MapFormat::Bsp29) {
         Bound::At(fact) => fact.past,
         Bound::Unlimited | Bound::Unknown => panic!("{engine:?} {limit:?} has no bound"),
     }
@@ -50,7 +50,7 @@ fn vanilla_has_ids_limits() {
     // Every limit of ENGT-5.4 has one of id's.
     for limit in MapLimit::ALL {
         assert!(
-            matches!(v.bound(limit, MapFormat::Bsp29), Bound::At(_)),
+            matches!(Bound::of(v, limit, MapFormat::Bsp29), Bound::At(_)),
             "{limit:?}"
         );
     }
@@ -61,10 +61,10 @@ fn vanilla_has_ids_limits() {
 fn kex_limits_are_unknown() {
     for limit in MapLimit::ALL {
         for format in [MapFormat::Bsp29, MapFormat::Bsp2] {
-            assert_eq!(Engine::Kex.bound(limit, format), Bound::Unknown);
+            assert_eq!(Bound::of(Engine::Kex, limit, format), Bound::Unknown);
         }
     }
-    assert!(Engine::Kex.limit_facts().is_empty());
+    assert!(LimitFact::of(Engine::Kex).is_none());
 }
 
 // spec ENGT-5.8: the limits each engine's pinned source gives
@@ -143,15 +143,15 @@ fn the_pinned_limits() {
     }
     // ENGT-5.7: a limit an engine's source checks nothing for is none of its own.
     assert_eq!(
-        Engine::Fteqw.bound(MapLimit::FaceExtent, MapFormat::Bsp29),
+        Bound::of(Engine::Fteqw, MapLimit::FaceExtent, MapFormat::Bsp29),
         Bound::Unlimited
     );
     assert_eq!(
-        Engine::DarkPlaces.bound(MapLimit::Clipnodes, MapFormat::Bsp29),
+        Bound::of(Engine::DarkPlaces, MapLimit::Clipnodes, MapFormat::Bsp29),
         Bound::Unlimited
     );
     assert_eq!(
-        Engine::QuakeSpasm.bound(MapLimit::EntityText, MapFormat::Bsp29),
+        Bound::of(Engine::QuakeSpasm, MapLimit::EntityText, MapFormat::Bsp29),
         Bound::Unlimited
     );
 }
@@ -164,7 +164,7 @@ fn a_bsp29_check_does_not_bound_bsp2() {
         Some(32767)
     );
     assert_eq!(
-        Engine::QuakeSpasm.bound(MapLimit::Clipnodes, MapFormat::Bsp2),
+        Bound::of(Engine::QuakeSpasm, MapLimit::Clipnodes, MapFormat::Bsp2),
         Bound::Unlimited
     );
     assert_eq!(
@@ -187,17 +187,17 @@ fn which_engines_read_bsp2() {
         Engine::Fteqw,
         Engine::DarkPlaces,
     ] {
-        assert_eq!(engine.bsp2(), Bsp2::Reads, "{engine:?}");
+        assert_eq!(Bsp2::of(engine), Bsp2::Reads, "{engine:?}");
     }
-    assert_eq!(Engine::Vanilla.bsp2(), Bsp2::DoesNotRead);
-    assert_eq!(Engine::Kex.bsp2(), Bsp2::Unknown);
+    assert_eq!(Bsp2::of(Engine::Vanilla), Bsp2::DoesNotRead);
+    assert_eq!(Bsp2::of(Engine::Kex), Bsp2::Unknown);
 }
 
 // spec ENGT-5.1: every generated limit names a file of LIMIT_SOURCES, the source's commit
 #[test]
 fn every_generated_limit_names_a_pinned_file() {
     for engine in Engine::ALL {
-        for fact in engine.limit_facts() {
+        for fact in LimitFact::of(engine).unwrap_or_default() {
             if engine == Engine::Vanilla {
                 assert_eq!(fact.source, "id");
                 continue;
@@ -241,7 +241,7 @@ fn where_each_limit_is_measured() {
 // spec ENGT-5.7: the bound is the least of the limits that apply
 #[test]
 fn the_least_limit_bounds() {
-    let facts = Engine::QuakeSpasm.limit_facts();
+    let facts = LimitFact::of(Engine::QuakeSpasm).unwrap();
     for limit in MapLimit::ALL {
         let least = facts
             .iter()
@@ -280,14 +280,14 @@ fn quakeworld_and_hexen2_limits_are_unknown() {
     for engine in [Engine::QuakeWorld, Engine::Hexen2] {
         for limit in MapLimit::ALL {
             for format in [MapFormat::Bsp29, MapFormat::Bsp2] {
-                assert_eq!(engine.bound(limit, format), Bound::Unknown);
+                assert_eq!(Bound::of(engine, limit, format), Bound::Unknown);
             }
         }
         for limit in crate::ModelLimit::ALL {
-            assert_eq!(engine.model_bound(limit), crate::ModelBound::Unknown);
+            assert_eq!(ModelBound::of(engine, limit), ModelBound::Unknown);
         }
-        assert!(engine.limit_facts().is_empty());
-        assert_eq!(engine.bsp2(), Bsp2::Unknown);
-        assert_eq!(engine.release(), None);
+        assert!(LimitFact::of(engine).is_none());
+        assert_eq!(Bsp2::of(engine), Bsp2::Unknown);
+        assert_eq!(Source::release_of(engine), None);
     }
 }

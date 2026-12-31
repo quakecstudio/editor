@@ -17,7 +17,8 @@ use crate::LoadOptions;
 use crate::protocol::EntAlpha;
 use crate::world::tests::field_slot;
 use crate::world::tests::{
-    PLAYER_SIZE, Running, compile_for_fteqw, ledge, player_from, player_progs, running_from,
+    PLAYER_SIZE, Running, compile_for_fteqw, ledge, player_from, player_progs, quake_on,
+    running_from,
 };
 
 /// A progs whose player keeps a counter across saves, with a saved global and a thing spawned.
@@ -287,7 +288,7 @@ fn an_alpha_is_saved_when_the_progs_has_no_field() {
 #[test]
 fn a_saved_game_keeps_ftes_numbers() {
     let options = || LoadOptions {
-        opcodes: qc_progs::OpcodeSet::Fteqw,
+        profile: quake_on(qc_progs::Engine::Fteqw),
         ..LoadOptions::default()
     };
     let bytes = compile_for_fteqw(&format!(

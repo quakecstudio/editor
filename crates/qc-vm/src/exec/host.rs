@@ -3,8 +3,6 @@
 //! What the VM asks of the program that runs it: the engine's functions, and an observer to tell of each
 //! instruction.
 
-use qc_progs::Game;
-
 use super::context::Context;
 use crate::error::RunError;
 #[cfg(test)]
@@ -56,7 +54,7 @@ pub trait Builtins {
     /// cannot silently fall back to `None` and fail every comparison of one at run time.
     fn engine_string(&self, value: i32) -> Option<&[u8]>;
 
-    /// The builtin numbers the engine's table has for a progs of `game`, id's
+    /// The builtin numbers the engine's table has, id's
     /// `pr_numbuiltins`: a call of a number not below it fails with `Bad builtin call number`;
     /// `None` when every number reaches [`Builtins::call`], as vkQuake sends a number past its
     /// table to `PF_Fixme` (VM-14.7). id's table has
@@ -64,7 +62,7 @@ pub trait Builtins {
     ///
     /// Required, as [`Builtins::engine_string`] is, so a dispatch that wraps another passes its
     /// limit on rather than falling back to id's.
-    fn limit(&self, game: Game) -> Option<u32>;
+    fn limit(&self) -> Option<u32>;
 
     /// One draw of the engine's C `rand()`, from 0 to
     /// [`H2_RAND_MAX`](crate::H2_RAND_MAX), which Hexen II's `RAND` opcodes take (H2-3.7);
@@ -109,7 +107,7 @@ impl Builtins for NoBuiltins {
     }
 
     /// id's table (VM-14.7).
-    fn limit(&self, _game: Game) -> Option<u32> {
+    fn limit(&self) -> Option<u32> {
         Some(crate::LIMIT_NUM_BUILTINS)
     }
 }

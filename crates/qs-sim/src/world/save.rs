@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use crate::offsets::FieldOffset;
 use qc_builtins::hexen2_effects::EffectsFileError;
 use qc_edict::EdictNumber;
-use qc_progs::{Game, OpcodeSet, Progs};
+use qc_progs::{Game, Progs};
 use qc_types::{DefType, EntityRef, Etype, Number, Slot, ValueType};
 
 use qc_vm::ServerState;
@@ -450,9 +450,10 @@ impl World {
     /// What the engine this world is of takes a value of type `def` for: id's knows no type past
     /// its eight, and FTE's knows its number types (FTEVM-19.1).
     pub(crate) fn engine_type(&self, def: DefType) -> ValueType {
-        match (def, self.machine.edicts().layout().opcodes()) {
-            (DefType::Unknown(number), OpcodeSet::Game) => ValueType::Other(number),
-            (DefType::Known(_), OpcodeSet::Game) | (_, OpcodeSet::Fteqw) => def.into(),
+        let fte = self.machine.edicts().layout().profile().runs_fte_vm();
+        match def {
+            DefType::Unknown(number) if !fte => ValueType::Other(number),
+            DefType::Known(_) | DefType::Unknown(_) => def.into(),
         }
     }
 
@@ -582,11 +583,11 @@ impl World {
                 }
                 text.into_bytes()
             }
-            Etype::Pointer => match self.machine.edicts().layout().opcodes() {
-                OpcodeSet::Game => b"bad type 7".to_vec(),
-                // FTEVM-19.3: `%#x`, of a pointer that is not 0.
-                OpcodeSet::Fteqw => format!("{:#x}", first.bits()).into_bytes(),
-            },
+            // FTEVM-19.3: `%#x`, of a pointer that is not 0.
+            Etype::Pointer if self.machine.edicts().layout().profile().runs_fte_vm() => {
+                format!("{:#x}", first.bits()).into_bytes()
+            }
+            Etype::Pointer => b"bad type 7".to_vec(),
         })
     }
 }

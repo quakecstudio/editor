@@ -14,7 +14,7 @@
 
 use std::path::PathBuf;
 
-use qc_progs::Game;
+use qc_progs::{Game, GameProfile};
 use qs_commands::{Command, NoParams, Outcome, RegisterError, Registry};
 use qs_engine::{MISSION_PACK_OPTION, RunRoot};
 use qs_install::{GameBase, GameDir, Install, Release, Title, is_published};
@@ -266,7 +266,7 @@ impl Preview {
             run_root,
             (play.map_name(), GameStart::Running),
             words,
-            (plays, Played::Install),
+            (GameProfile::own(plays), Played::Install),
             &name,
         )?;
         self.refresh()

@@ -36,14 +36,14 @@ pub use quakeworld::INLINE_MODEL_PREFIX;
 
 use qc_edict::EdictNumber;
 use qc_edict::system::{SysField, SysGlobal};
-use qc_progs::Game;
+use qc_progs::GameProfile;
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins, Context, ErrorKind, RunError};
 
 use crate::engine_state::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_FLY, BUILTIN_FL_NOTARGET, BUILTIN_FL_ONGROUND,
-    BUILTIN_FL_SWIM, EngineProfile, EngineState, Precache, Unimplemented,
+    BUILTIN_FL_SWIM, BuiltinSet, EngineState, Precache, Unimplemented,
 };
 use crate::error::{BuiltinError, FatalError, RuntimeError};
 use crate::math;
@@ -65,7 +65,7 @@ pub struct BaseBuiltins {
 impl Default for BaseBuiltins {
     fn default() -> Self {
         Self {
-            engine: EngineState::new("test", 0, 1),
+            engine: EngineState::new(GameProfile::default(), "test", 0, 1),
         }
     }
 }
@@ -88,29 +88,18 @@ impl BaseBuiltins {
 
     /// Dispatches one builtin, returning a [`BuiltinError`] the caller maps to a [`RunError`].
     fn dispatch(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        // QW-3.2: the game decides the table; a profile only extends Quake's.
-        match context.machine_view().edicts().layout().game() {
-            Game::QuakeWorld => {
-                return match self.quake_world_builtin(number, context) {
-                    Some(result) => result,
-                    None => self.shared_builtin(number, context),
-                };
-            }
+        let own = match BuiltinSet::from(self.engine.profile) {
+            BuiltinSet::Id => None,
+            BuiltinSet::VkQuake => self.vkquake_extension(number, context),
+            // QW-3.2: id's table but for the entries that are QuakeWorld's.
+            BuiltinSet::QuakeWorld => self.quake_world_builtin(number, context),
             // H2-4.1: Hexen II's table, which keeps id's builtin where it is id's.
-            Game::Hexen2 => {
-                return match self.hexen2_builtin(number, context) {
-                    Some(result) => result,
-                    None => self.shared_builtin(number, context),
-                };
-            }
-            Game::Quake => {}
+            BuiltinSet::Hexen2 => self.hexen2_builtin(number, context),
+        };
+        match own {
+            Some(result) => result,
+            None => self.shared_builtin(number, context),
         }
-        if self.engine.profile == EngineProfile::VkQuake
-            && let Some(result) = self.vkquake_extension(number, context)
-        {
-            return result;
-        }
-        self.shared_builtin(number, context)
     }
 
     /// The builtin `number` of the table Quake and QuakeWorld share, id's `pr_builtin`, with a
@@ -195,15 +184,23 @@ impl BaseBuiltins {
     /// `PF_Fixme`, a table entry with no builtin (BUILTIN-1.2); vkQuake's names the number and
     /// the function (BUILTIN-18.2). The compiler differential has it do nothing and return 0
     /// (DIFF-12.26).
-    fn fixme(&self, number: u32, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        match (self.engine.unimplemented, self.engine.profile) {
+    pub(super) fn fixme(
+        &self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Result<(), BuiltinError> {
+        match (
+            self.engine.unimplemented,
+            BuiltinSet::from(self.engine.profile),
+        ) {
             (Unimplemented::ReturnsZero, _) => {
                 write_return_vector(context, [0.0; qc_types::PROGS_VECTOR_SLOTS])
             }
-            (Unimplemented::Error, EngineProfile::Id) => {
-                Err(BuiltinError::from(RuntimeError::Unimplemented))
-            }
-            (Unimplemented::Error, EngineProfile::VkQuake) => {
+            (
+                Unimplemented::Error,
+                BuiltinSet::Id | BuiltinSet::QuakeWorld | BuiltinSet::Hexen2,
+            ) => Err(BuiltinError::from(RuntimeError::Unimplemented)),
+            (Unimplemented::Error, BuiltinSet::VkQuake) => {
                 Err(BuiltinError::from(RuntimeError::UnimplementedBuiltin {
                     number,
                     name: called_name(context),
@@ -222,8 +219,8 @@ impl Builtins for BaseBuiltins {
     }
 
     /// The engine profile's builtin numbers (VM-14.7, BUILTIN-18.1).
-    fn limit(&self, game: qc_progs::Game) -> Option<u32> {
-        self.engine.profile.builtin_limit(game)
+    fn limit(&self) -> Option<u32> {
+        self.engine.profile.num_builtins()
     }
 
     /// The text of the engine-allocated string `value`, or `None` (EDICT-13.1,

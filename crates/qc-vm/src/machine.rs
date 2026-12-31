@@ -11,10 +11,10 @@
 //! opcode reaches a global slot, and the error on a slot outside the globals).
 
 use qc_edict::{EdictStore, LayoutError};
-use qc_progs::{OpcodeSet, Progs};
+use qc_progs::{GameProfile, Progs};
 use qc_types::Slot;
 
-use crate::fte::{FTE_GLOBAL_SLACK, FTE_RUNAWAY, FteState};
+use crate::fte::{FTE_GLOBAL_SLACK, FteState};
 
 /// One frame of the call stack, id's `prstack_t`: the statement to return to and the function
 /// it belongs to (VM-1.1, VM-15.1).
@@ -151,7 +151,8 @@ impl Machine {
     /// The globals start with the progs' values (PROGS-12), the edict store is set up from
     /// the progs' field and global counts and its game's array (EDICT-1.8, QW-2.1), and the
     /// stacks are empty. `maxclients` is the client slot count (EDICT-5.1); the VM test
-    /// environment uses 0.
+    /// environment uses 0. The game the progs was compiled for is played by its own engine
+    /// (ENGT-3.16); [`Machine::with_profile`] takes any other.
     ///
     /// # Errors
     ///
@@ -171,31 +172,31 @@ impl Machine {
         maxclients: usize,
         capacity: qc_edict::EdictCapacity,
     ) -> Result<Self, MachineError> {
-        Self::with_opcodes(progs, maxclients, capacity, OpcodeSet::Game)
+        let built_for = qc_edict::EdictLayout::for_progs(progs)?.game();
+        Self::with_profile(progs, maxclients, capacity, GameProfile::own(built_for))
     }
 
-    /// [`Machine::with_capacity`] for a program that runs on the opcodes of `opcodes`: its
-    /// game's own, or FTE's with FTE's memory (FTEVM-1.1, FTEVM-2).
+    /// [`Machine::with_capacity`] for a progs run as `profile`: on its game's own opcodes, or
+    /// on FTE's with FTE's memory (FTEVM-1.1, FTEVM-2), and with its engine's runaway count
+    /// (LIMIT-4.3).
     ///
     /// # Errors
     ///
-    /// As [`Machine::new`].
-    pub fn with_opcodes(
+    /// As [`Machine::new`], and [`LayoutError::OtherGame`] when the progs is another game's.
+    pub fn with_profile(
         progs: &Progs<'_>,
         maxclients: usize,
         capacity: qc_edict::EdictCapacity,
-        opcodes: OpcodeSet,
+        profile: GameProfile,
     ) -> Result<Self, MachineError> {
-        let layout = qc_edict::EdictLayout::for_opcodes(progs, opcodes)?;
+        let layout = qc_edict::EdictLayout::for_profile(progs, profile)?;
         let edicts = EdictStore::with_capacity(layout, maxclients, capacity)?;
         let mut globals: Vec<Slot> = progs.globals().iter().collect();
         let memory = edicts.layout().fte_memory().copied();
-        // LIMIT-4.1: id's count; one more for Hexen II (H2-3.2). FTE's counts jumps, calls and
-        // returns alone (FTEVM-15.7).
-        let (slack, runaway) = if memory.is_some() {
-            (FTE_GLOBAL_SLACK, FTE_RUNAWAY)
+        let slack = if memory.is_some() {
+            FTE_GLOBAL_SLACK
         } else {
-            (GLOBAL_SLACK, edicts.layout().game().runaway())
+            GLOBAL_SLACK
         };
         globals.extend(std::iter::repeat_n(Slot::ZERO, slack));
         let fte = memory.map(|memory| Box::new(FteState::load(progs, memory, &mut globals)));
@@ -215,7 +216,7 @@ impl Machine {
             xstatement: 0,
             argc: 0,
             trace_flag: false,
-            runaway,
+            runaway: profile.runaway(),
             slack,
             fte,
         })

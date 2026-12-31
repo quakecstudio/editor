@@ -339,7 +339,7 @@ impl<L: qc_project::Loader> Workbench<L> {
         for (index, (name, output)) in outputs.iter().enumerate() {
             let preferred = preferred.as_deref() == Some(name.as_str());
             let file = if preferred {
-                let game = self.module_game(name);
+                let game = self.module_profile(name).game();
                 placed_program(&root, &mod_name, output, game)
                     .file_name()
                     .unwrap_or_default()

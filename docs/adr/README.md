@@ -49,6 +49,7 @@ index below lists every ADR, in order, with the title and status its file states
 | [0034](0034-one-place-for-what-a-project-plays.md) | State each module's game, keep one install per title, and play one module everywhere | Accepted |
 | [0035](0035-undo-history-limit.md) | Keep undo histories without a limit, as Zed does | Accepted |
 | [0036](0036-one-navigation-system.md) | Give bots and the player one navigation system, built as Quake III's | Accepted |
+| [0037](0037-game-profile.md) | Carry the game and its engine through every layer as one GameProfile | Accepted |
 <!-- /adr:index -->
 
 A `type:decision` issue reserves the ADR number its deliverable names in `plan/backlog/`;

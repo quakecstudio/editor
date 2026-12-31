@@ -355,7 +355,7 @@ fn a_headless_hexen2_host_with_no_map_starts_demo1() {
 #[test]
 fn a_hexen2_host_runs_hexen2s_progs() {
     let hexen2 = args(&["--definition", "hexen2"]);
-    assert_eq!(hexen2.definition, qc_progs::Game::Hexen2);
+    assert_eq!(hexen2.profile.game(), qc_progs::Game::Hexen2);
     assert_eq!(hexen2.maxplayers(), qs_sim::MaxPlayers::SINGLE);
     let listen = args(&["--definition", "hexen2", "-listen", "4"]);
     assert_eq!(listen.maxplayers().get(), 4);

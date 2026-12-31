@@ -21,6 +21,7 @@
 
 mod cvars;
 mod message;
+mod played;
 mod precache;
 mod profile;
 mod rng;
@@ -32,12 +33,15 @@ pub use message::{
     QW_MAX_MSGLEN, QW_MAX_SIGNON_BUFFERS, QW_SIGNON_FLUSH, QuakeWorldOverflow,
     VKQUAKE_MAX_DATAGRAM,
 };
+pub use played::{Delivery, Multicast, PlayedProtocol, PlayedServer, Receivers};
 pub use precache::{H2_MAX_MODELS, H2_MAX_SOUNDS, ModelBounds, Precache, PrecacheRoom};
-pub use profile::{EngineProfile, Unimplemented};
+pub use profile::{BuiltinSet, Unimplemented};
 pub use rng::Rng;
 pub use strings::{EngineStrings, SetString, StaticBuffer};
 
 use std::collections::BTreeSet;
+
+use qc_progs::GameProfile;
 
 use crate::error::FatalError;
 use crate::files::Files;
@@ -110,11 +114,13 @@ pub struct EngineState {
     pub server_active: bool,
     /// QuakeWorld's `sv.state` as a serverinfo setting's change reads it (QW-9.4).
     pub level: LevelState,
-    /// Whose rules the builtins follow (BUILTIN-18); id's unless the caller chooses another.
-    pub profile: EngineProfile,
+    /// The game and the engine the program is run as, whose rules the builtins follow.
+    pub profile: GameProfile,
     /// Precache lists of more entries than the profile's, for counting a map's precaches
     /// past them (LIMIT-6.3); `None`, the profile's.
     pub precache_room: Option<PrecacheRoom>,
+    /// The server the program is played on (BUILTIN-18.47); `None` for a program run on its own.
+    pub played: Option<PlayedServer>,
     /// What a builtin number with no implementation does; the engine's error unless the
     /// caller chooses otherwise (DIFF-12.26).
     pub unimplemented: Unimplemented,
@@ -223,13 +229,14 @@ impl EngineState {
             .map_err(|overflow| overflow.fatal(len))
     }
 
-    /// The state for a map, before any spawn function runs (DIFF-3.2, DIFF-3.3).
+    /// The state for a map of a program run as `profile`, before any spawn function runs
+    /// (DIFF-3.2, DIFF-3.3).
     ///
     /// The sound list holds entry 0; the model list holds entry 0, `maps/<map>.bsp` and the
     /// `submodels` names `*1`..`*n`. The lightstyles are empty, the buffers empty, the
     /// `changelevel` flag clear, and the random source is seeded.
     #[must_use]
-    pub fn new(map: &str, submodels: usize, seed: u32) -> Self {
+    pub fn new(profile: GameProfile, map: &str, submodels: usize, seed: u32) -> Self {
         let mut model_precache = vec![String::new(), format!("maps/{map}.bsp")];
         for n in 1..=submodels {
             model_precache.push(format!("*{n}"));
@@ -244,13 +251,14 @@ impl EngineState {
             command_buffer: Vec::new(),
             buffers: Buffers::default(),
             rng: Rng::new(seed),
-            strings: EngineStrings::default(),
+            strings: EngineStrings::new(profile),
             checkclient: CheckClient::default(),
             clients_active: Vec::new(),
             server_active: false,
             level: LevelState::Dead,
-            profile: EngineProfile::Id,
+            profile,
             precache_room: None,
+            played: None,
             unimplemented: Unimplemented::Error,
             tokens: Tokens::default(),
             clients: Clients::default(),

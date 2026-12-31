@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use qc_codegen::compile_module;
-use qc_progs::{OpcodeSet, Progs, ReadOptions};
+use qc_progs::{GameProfile, Progs, ReadOptions};
 use qc_project::ModuleKind;
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::qbsp::load_map_file;
@@ -21,8 +21,9 @@ use crate::{GameMode, Workbench, WorkbenchError};
 /// memory, the entity lump, and the BSP it spawns in.
 pub(crate) struct MapSpawn {
     program: Vec<u8>,
-    /// The opcodes the program is run with, its module's engine's.
-    opcodes: OpcodeSet,
+    /// The game and the engine the program's module is for (ENGT-3.17): the format its maps are
+    /// in (H2-31.4) and the header its programs have (H2-1.1).
+    profile: GameProfile,
     entities: Vec<u8>,
     /// The compiled map, `None` for a `.map` that does not compile and has no BSP beside it,
     /// which spawns in an empty world.
@@ -34,9 +35,6 @@ pub(crate) struct MapSpawn {
     /// The room `map.budget` gives, to count the map past an engine's limits (BUDGET-2.4);
     /// `None` for the game's own (NET-6.12).
     room: Option<Room>,
-    /// The played game: the format its maps are in (H2-31.4) and the header its programs
-    /// have (H2-1.1).
-    game: GameName,
 }
 
 impl MapSpawn {
@@ -63,7 +61,12 @@ impl MapSpawn {
         let Some(bytes) = &self.compiled else {
             return Ok(Bsp::empty(&self.entities));
         };
-        let bsp = Bsp::read_format(bytes, BspLoader::default(), self.game.maps(), &[]);
+        let bsp = Bsp::read_format(
+            bytes,
+            BspLoader::default(),
+            GameName::of(self.profile).maps(),
+            &[],
+        );
         bsp.map_err(|error| {
             let path = self.path.clone();
             crate::MapEditError::Bsp { path, error }.into()
@@ -84,7 +87,7 @@ impl MapSpawn {
         mode: GameMode,
         with: impl FnOnce(&Progs<'_>, World) -> Result<T, WorkbenchError>,
     ) -> Result<T, WorkbenchError> {
-        let header = ReadOptions::of(self.game.game());
+        let header = ReadOptions::of(self.profile.game());
         let progs =
             Progs::read_with(&self.program, header).map_err(|_| WorkbenchError::NotBuilt)?;
         let mut bsp = self.bsp()?;
@@ -98,9 +101,9 @@ impl MapSpawn {
         settings.extend(mode.settings());
         let options = LoadOptions {
             settings,
-            opcodes: self.opcodes,
+            profile: self.profile,
             room: self.room,
-            edition: self.game.spawned_edition(),
+            edition: GameName::of(self.profile).spawned_edition(),
             // The player that plays a map to check it asks for `god` (BOT-12.2).
             cheats: Cheats::Allowed,
             ..LoadOptions::default()
@@ -176,25 +179,24 @@ impl<L: crate::Loader> Workbench<L> {
         if self.root().is_none() {
             return Err(WorkbenchError::NoProject);
         }
-        let mut program = None;
-        let mut opcodes = OpcodeSet::Game;
-        for module in self.host.project_modules() {
-            if module.kind != ModuleKind::Ssqc {
-                continue;
-            }
-            opcodes = module.engine.opcodes();
-            let names = module.names;
-            let compiled = compile_module(module.db, module.input, |id| {
-                names.get(id.index()).cloned().unwrap_or_default()
-            });
-            program = compiled
-                .ok()
-                .and_then(|compiled| qc_progs::write(&compiled.progs).ok());
-            break;
-        }
-        let program = program.ok_or(WorkbenchError::NotBuilt)?;
-        let game = self.played_game();
-        let maps = game.maps();
+        let spawned = self.spawned_module().map(|(name, _)| name.to_owned());
+        let module = self
+            .host
+            .project_modules()
+            .into_iter()
+            .find(|module| {
+                module.kind == ModuleKind::Ssqc && spawned.as_deref() == Some(module.name)
+            })
+            .ok_or(WorkbenchError::NotBuilt)?;
+        let profile = module.profile;
+        let names = module.names;
+        let program = compile_module(module.db, module.input, |id| {
+            names.get(id.index()).cloned().unwrap_or_default()
+        })
+        .ok()
+        .and_then(|compiled| qc_progs::write(&compiled.progs).ok())
+        .ok_or(WorkbenchError::NotBuilt)?;
+        let maps = GameName::of(profile).maps();
         let root = self.root().map(Path::to_path_buf);
         let document = self.map().ok_or(WorkbenchError::NoMap)?;
         let path = document.path().to_path_buf();
@@ -236,14 +238,13 @@ impl<L: crate::Loader> Workbench<L> {
         };
         Ok(MapSpawn {
             program,
-            opcodes,
+            profile,
             entities,
             compiled,
             places,
             path,
             root,
             room: None,
-            game,
         })
     }
 }

@@ -33,8 +33,9 @@ compile.
   `map.budget_found` then answers the budget once it is made. After that it answers the one kept
   (BUDGET-3.3) while it is current. It answers null while one is being made or none is kept. A
   budget made later is the one made at once.
-- **BUDGET-1.2** It answers for the project's target engine (ENGT-3.5, ENGT-3.6), and then for id's,
-  Vanilla, when the target is another; with no project open, for Vanilla alone. For each engine it
+- **BUDGET-1.2** It answers for the project's engine, and then for id's, Vanilla, when that is
+  another; with no project open, for Vanilla alone. The project's engine is that of the server
+  module the spawn runs (BUDGET-2.3), by ENGT-3.17. For each engine it
   gives whether it reads BSP2 (ENGT-5.6) and a line for each limit of ENGT-5.4:
   - the limit;
   - what the map uses;
@@ -72,7 +73,8 @@ compile.
   (QBSP-14.4), BSP29 otherwise, and the BSP's own for a map opened from one; BSP29 before a
   compile.
 - **BUDGET-2.3** The edicts, precached models, precached sounds and light styles are measured by
-  spawning the map with the project's server program as `map.entities_removed_by_skill` spawns it.
+  spawning the map with the project's server program as `map.entities_removed_by_skill` spawns it:
+  the module played (PRJ-3.13), else the first server module.
   That is done on each skill 0 to 3 in single player, and runs the two frames that settle a started
   game:
   - The edicts are `num_edicts` (EDICT-1.4), the world and the client slots among them.
@@ -113,10 +115,14 @@ compile.
   compiled as BSP2, which <Engine> reads`; with one that does not, `the <lump> are too many
   for BSP29, so the map is compiled as BSP2, which <Engine> does not read: it will not load`;
   with KEX, `..., and whether KEX reads BSP2 is not known`.
-- **BUDGET-3.3** The issues and the budget are those of the last `map.budget`, kept while the map's
-  text, the project's target engine and its sources are those it was made of. A change to any of
-  them leaves no issue and no budget kept, as a change to the map or the sources does to
-  `map.logic_issues`' (FIRE-5.3).
+- **BUDGET-3.3** The issues and the budget are those of the last `map.budget`, kept while each of
+  these is what it was made of:
+  - the map's text;
+  - the server module spawned, its game and its engine;
+  - the project's sources.
+
+  A change to any of them leaves no issue and no budget kept, as it does to `map.logic_issues`'
+  (FIRE-5.3).
 
 ## BUDGET-4 A model's budget
 

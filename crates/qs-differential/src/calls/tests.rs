@@ -19,22 +19,26 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use qc_builtins::EngineProfile;
 use qc_codegen::compile_module;
 use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS, SystemDefs};
 use qc_progs::opcode::Opcode;
-use qc_progs::{Definitions, Progs};
+use qc_progs::{Definitions, GameProfile, Progs};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::Etype;
 use qc_vm::{ErrorKind, ServerState};
 
 use super::draw::{Draw, Drawer, Name, NameKind, Pools, Rng};
 use super::{
-    COVERAGE_BAR, CallsError, CodebaseReport, Difference, Oracle, Report, Value, World, coverage,
-    run_calls, run_codebase,
+    COVERAGE_BAR, CallsError, CodebaseReport, Difference, Engine, Oracle, Report, Value, World,
+    coverage, run_calls, run_codebase,
 };
 use crate::runner::scenarios;
 use crate::scenario::{self, Scenario};
+
+/// Quake on vkQuake.
+fn vkquake() -> GameProfile {
+    GameProfile::new(qc_progs::Game::Quake, qc_progs::Engine::VkQuake).unwrap()
+}
 
 /// The type `defs.qc` declares a system variable with.
 fn type_name(etype: Etype) -> &'static str {
@@ -181,7 +185,7 @@ fn run(theirs: &[u8], ours: &[u8], rounds: u32) -> Report {
         &scenario(),
         WORLD,
         rounds,
-        EngineProfile::Id,
+        GameProfile::default(),
     )
     .unwrap()
 }
@@ -253,7 +257,7 @@ fn what_agreed_is_compared_again_once_it_is_written() {
     let progs = compile("float x;\nstring s;\n");
     let progs = Progs::read(&progs).unwrap();
     let scenario = scenario();
-    let world = || World::new(&progs, &scenario, WORLD, &EngineProfile::Id.into()).unwrap();
+    let world = || World::new(&progs, &scenario, WORLD, &Engine::default()).unwrap();
     let (mut a, b) = (world(), world());
     let pair = super::Pair::new(Oracle::Qcc, &a, &b);
     let globals = pair.globals.as_deref().unwrap();
@@ -511,7 +515,7 @@ fn the_setup_runs_the_scenarios_frames() {
         &framed,
         WORLD,
         1,
-        EngineProfile::Id,
+        GameProfile::default(),
     )
     .unwrap();
     assert!(report.divergences.is_empty(), "{report:?}");
@@ -523,7 +527,7 @@ fn the_setup_runs_the_scenarios_frames() {
         &framed,
         WORLD,
         1,
-        EngineProfile::Id,
+        GameProfile::default(),
     )
     .unwrap();
     assert_eq!(report.calls, 0);
@@ -545,7 +549,7 @@ fn the_setup_runs_the_scenarios_frames() {
         &none,
         WORLD,
         1,
-        EngineProfile::Id,
+        GameProfile::default(),
     )
     .unwrap();
     assert!(
@@ -560,7 +564,7 @@ fn the_setup_runs_the_scenarios_frames() {
         &framed,
         WORLD,
         1,
-        EngineProfile::Id,
+        GameProfile::default(),
     );
     assert!(matches!(setup, Err(CallsError::Setup(_))), "{setup:?}");
     // Both ending in the same error agree, with nothing to call; two different errors do not.
@@ -571,7 +575,7 @@ fn the_setup_runs_the_scenarios_frames() {
         &framed,
         WORLD,
         1,
-        EngineProfile::Id,
+        GameProfile::default(),
     )
     .unwrap();
     assert_eq!((report.calls, report.divergences.len()), (0, 0));
@@ -584,7 +588,7 @@ fn the_setup_runs_the_scenarios_frames() {
         &framed,
         WORLD,
         1,
-        EngineProfile::Id,
+        GameProfile::default(),
     );
     assert!(matches!(setup, Err(CallsError::Setup(_))), "{setup:?}");
 }
@@ -600,7 +604,7 @@ fn a_refused_progs_or_a_failed_setup_is_an_error() {
         &scenario(),
         WORLD,
         1,
-        EngineProfile::Id,
+        GameProfile::default(),
     );
     assert!(
         matches!(refused, Err(CallsError::Refused(_))),
@@ -613,7 +617,7 @@ fn a_refused_progs_or_a_failed_setup_is_an_error() {
         &scenario(),
         WORLD,
         1,
-        EngineProfile::Id,
+        GameProfile::default(),
     );
     assert!(
         matches!(refused, Err(CallsError::Refused(_))),
@@ -627,7 +631,7 @@ fn a_refused_progs_or_a_failed_setup_is_an_error() {
         &scenario(),
         WORLD,
         1,
-        EngineProfile::Id,
+        GameProfile::default(),
     );
     assert!(matches!(setup, Err(CallsError::Setup(_))), "{setup:?}");
     let entering = compile("void() PutClientInServer = { error(\"x\"); };\n");
@@ -638,7 +642,7 @@ fn a_refused_progs_or_a_failed_setup_is_an_error() {
         &scenario(),
         WORLD,
         1,
-        EngineProfile::Id,
+        GameProfile::default(),
     );
     assert!(matches!(setup, Err(CallsError::Setup(_))), "{setup:?}");
     for error in [
@@ -750,7 +754,7 @@ fn a_codebase_runs_every_scenario() {
         &progs,
         &folded,
         2,
-        EngineProfile::Id,
+        GameProfile::default(),
         &progress,
     )
     .unwrap();
@@ -777,7 +781,7 @@ fn a_codebase_runs_every_scenario() {
             b"",
             &folded,
             1,
-            EngineProfile::Id,
+            GameProfile::default(),
             &|_, _, _| {}
         )
         .is_err()
@@ -833,7 +837,7 @@ fn with_drawer_of(source: &str, test: impl FnOnce(&Drawer<'_, '_>, &Progs<'_>)) 
     let bytes = compile(source);
     let progs = Progs::read(&bytes).unwrap();
     let scenario = scenario();
-    let world = World::new(&progs, &scenario, WORLD, &EngineProfile::Id.into()).unwrap();
+    let world = World::new(&progs, &scenario, WORLD, &Engine::default()).unwrap();
     let drawer = Drawer::new(&world);
     test(&drawer, &progs);
 }
@@ -1143,7 +1147,7 @@ fn entities_and_fields_read_by_edict_and_name() {
     let progs = compile("entity e;\n.float f;\n");
     let progs = Progs::read(&progs).unwrap();
     let scenario = scenario();
-    let mut world = World::new(&progs, &scenario, WORLD, &EngineProfile::Id.into()).unwrap();
+    let mut world = World::new(&progs, &scenario, WORLD, &Engine::default()).unwrap();
     let size = world.host.machine.edicts().layout().edict_size();
     let entity = |world: &World<'_, '_, '_>| {
         world
@@ -1196,7 +1200,7 @@ fn against(oracle: Oracle, theirs: &str, ours: &str) -> Vec<Difference> {
         &scenario(),
         WORLD,
         4,
-        EngineProfile::Id,
+        GameProfile::default(),
     )
     .unwrap()
     .divergences
@@ -1293,7 +1297,7 @@ fn a_struct_typed_global_is_not_compared() {
             &scenario(),
             WORLD,
             4,
-            EngineProfile::Id,
+            GameProfile::default(),
         )
         .unwrap()
         .divergences
@@ -1354,7 +1358,7 @@ fn a_context_clears_the_slots_past_its_parameters() {
     let progs = compile("float x;\n");
     let progs = Progs::read(&progs).unwrap();
     let scenario = scenario();
-    let mut world = World::new(&progs, &scenario, WORLD, &EngineProfile::Id.into()).unwrap();
+    let mut world = World::new(&progs, &scenario, WORLD, &Engine::default()).unwrap();
     for slot in 4..28 {
         world
             .host
@@ -1408,7 +1412,7 @@ fn the_setup_functions_are_those_the_setups_run() {
         "float n;\nvoid() helper = { n = 1; };\nvoid() worldspawn = { helper(); };\n\
          void() PutClientInServer = { n = 2; };\nvoid() unused = { n = 3; };\n",
     );
-    let names = super::setup_functions("", &bytes, EngineProfile::Id).unwrap();
+    let names = super::setup_functions("", &bytes, GameProfile::default()).unwrap();
     for name in ["worldspawn", "helper", "PutClientInServer"] {
         assert!(names.contains(name.as_bytes()), "{name}: {names:?}");
     }
@@ -1447,7 +1451,7 @@ fn a_function_is_owned_by_the_edicts_that_hold_it() {
         compile("void() f = {};\nvoid() g = {};\nvoid() worldspawn = { self.think = f; };\n");
     let progs = Progs::read(&bytes).unwrap();
     let scenario = scenario();
-    let world = World::new(&progs, &scenario, WORLD, &EngineProfile::Id.into()).unwrap();
+    let world = World::new(&progs, &scenario, WORLD, &Engine::default()).unwrap();
     let first = |name: &str| {
         progs
             .functions()
@@ -1475,7 +1479,7 @@ fn a_partly_covered_function_gets_one_more_batch() {
             &scenario(),
             WORLD,
             8,
-            EngineProfile::Id,
+            GameProfile::default(),
         )
         .unwrap()
         .calls
@@ -1495,7 +1499,7 @@ fn against_fteqcc(theirs: &str, ours: &str) -> Vec<Difference> {
         &scenario(),
         WORLD,
         4,
-        EngineProfile::Id,
+        GameProfile::default(),
     )
     .unwrap()
     .divergences
@@ -1924,8 +1928,8 @@ fn debug_replay() {
     let scenario = scenario::read(text.as_bytes(), Path::new(".")).unwrap();
     let entities = spec.entities.unwrap_or_default();
     let profile = match std::env::var("ENGINE").as_deref() {
-        Ok("vkquake") => EngineProfile::VkQuake,
-        _ => EngineProfile::Id,
+        Ok("vkquake") => vkquake(),
+        _ => GameProfile::default(),
     };
     let mut tw = World::new(&tp, &scenario, &entities, &profile.into()).unwrap();
     let mut ow = World::new(&op, &scenario, &entities, &profile.into()).unwrap();
@@ -2237,7 +2241,7 @@ fn a_vkquake_world_runs_past_ids_runaway() {
     );
     let progs = Progs::read(&progs).unwrap();
     let scenario = scenario();
-    let vkquake = World::new(&progs, &scenario, WORLD, &EngineProfile::VkQuake.into());
+    let vkquake = World::new(&progs, &scenario, WORLD, &vkquake().into());
     assert!(vkquake.is_ok(), "{:?}", vkquake.err());
     let mut world = vkquake.unwrap();
     let spin = (0_i32..)
@@ -2260,8 +2264,7 @@ fn a_vkquake_world_runs_past_ids_runaway() {
         "{:?}",
         outcome.error
     );
-    let Err(CallsError::Setup(message)) =
-        World::new(&progs, &scenario, WORLD, &EngineProfile::Id.into())
+    let Err(CallsError::Setup(message)) = World::new(&progs, &scenario, WORLD, &Engine::default())
     else {
         panic!("id's runaway ends the setup");
     };
@@ -2310,14 +2313,13 @@ fn a_quakeworld_world_has_its_game_directory() {
         "void() worldspawn = { if (infokey(world, \"*gamedir\") != \"fortress\") \
          error(\"no gamedir\"); };\n",
     );
-    let engine = |gamedir: Option<&str>| super::Engine {
-        profile: EngineProfile::Id,
-        game: qc_progs::Game::QuakeWorld,
+    let engine = |gamedir: Option<&str>| Engine {
+        profile: GameProfile::own(qc_progs::Game::QuakeWorld),
         gamedir: gamedir.map(str::to_owned),
     };
     let progs = engine(None).read(&bytes).unwrap();
     assert!(
-        super::Engine::from(EngineProfile::Id).read(&bytes).is_err(),
+        Engine::default().read(&bytes).is_err(),
         "a QuakeWorld progs is refused under Quake's definition"
     );
     let scenario = scenario();

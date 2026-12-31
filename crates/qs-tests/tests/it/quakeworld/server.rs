@@ -14,7 +14,7 @@
 use qs_units::{DBounds, DVec3};
 use std::rc::Rc;
 
-use qc_progs::{Definitions, Game, Progs, ReadOptions};
+use qc_progs::{Definitions, Game, GameProfile, Progs, ReadOptions};
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_sim::{ClientId, LoadOptions, MaxPlayers, QcValue, UserCmd, World, WorldError};
@@ -99,10 +99,22 @@ pub(super) fn checked_models() -> qs_sim::ModelFiles {
     })
 }
 
+/// The options a QuakeWorld world loads with.
+pub(super) fn options() -> LoadOptions {
+    options_of(Game::QuakeWorld)
+}
+
+/// The options a world of `game` loads with, on the game's own engine.
+fn options_of(game: Game) -> LoadOptions {
+    LoadOptions {
+        profile: GameProfile::own(game),
+        ..LoadOptions::default()
+    }
+}
+
 /// A QuakeWorld world of `progs` on `bsp`, loaded and settled.
 pub(super) fn settled(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
-    let mut world =
-        World::load(progs, "room", bsp, checked_models(), LoadOptions::default()).unwrap();
+    let mut world = World::load(progs, "room", bsp, checked_models(), options()).unwrap();
     world.settle(progs).unwrap();
     world
 }
@@ -116,7 +128,7 @@ pub(super) fn two_players(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
         checked_models(),
         LoadOptions {
             maxplayers: MaxPlayers::new(2),
-            ..LoadOptions::default()
+            ..options()
         },
     )
     .unwrap();
@@ -518,7 +530,9 @@ fn currents_stay_currents() {
         let bytes = progs_with(definitions, &text);
         let game = definitions.game();
         let progs = Progs::read_with(&bytes, ReadOptions::of(game)).unwrap();
-        let world = settled(&progs, &bsp);
+        let mut world =
+            World::load(&progs, "room", &bsp, checked_models(), options_of(game)).unwrap();
+        world.settle(&progs).unwrap();
         assert_eq!(float(&global(&world, &progs, "pc")), contents, "{game:?}");
     }
 }
@@ -569,14 +583,7 @@ fn the_baselines_need_the_players_model() {
     let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
     let bytes = progs_with(Definitions::QuakeWorld, "");
     let progs = read(&bytes);
-    let mut world = World::load(
-        &progs,
-        "room",
-        &bsp,
-        checked_models(),
-        LoadOptions::default(),
-    )
-    .unwrap();
+    let mut world = World::load(&progs, "room", &bsp, checked_models(), options()).unwrap();
     let Err(WorldError::Frame(error)) = world.settle(&progs) else {
         panic!("the baselines fail");
     };
@@ -692,7 +699,7 @@ fn the_next_level_carries_the_clocks_and_counts_its_spawn() {
         checked_models(),
         LoadOptions {
             host: Some(first.host_state()),
-            ..LoadOptions::default()
+            ..options()
         },
     )
     .unwrap();
@@ -1353,14 +1360,8 @@ fn the_signon_has_eight_buffers() {
         );
         let bytes = quake_world(&source("", &rest));
         let progs = read(&bytes);
-        World::load(
-            &progs,
-            "room",
-            &bsp,
-            checked_models(),
-            LoadOptions::default(),
-        )
-        .and_then(|mut world| world.settle(&progs))
+        World::load(&progs, "room", &bsp, checked_models(), options())
+            .and_then(|mut world| world.settle(&progs))
     };
     load(6, false).unwrap();
     // QW-3.10: 930 bytes stay after the last spawn function; the world's baseline of 16 bytes
