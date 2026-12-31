@@ -9,7 +9,7 @@ allowed-tools: Bash(python3 plan/status.py *) Bash(gh run list *) Bash(gh issue 
 
 Phase and track: $ARGUMENTS (track defaults to `agents`, which is everything an agent may close).
 
-You are the coordinator, and you work every issue yourself: no subagents, forks or teammates for issue work, fixes or reviews (Justin, 2026-10-29). They cost tokens out of proportion to what they deliver and repeat context this session already has. Readiness reviews and gates still need a reviewer who did not write the code, which this session cannot be; see step 3.
+You are the coordinator, and you work every issue yourself: no subagents, forks or teammates for issue work or fixes (Justin, 2026-10-29). The one exception is the `code-review` skill on a PR, which starts agents of its own (Justin, 2026-12-31). They cost tokens out of proportion to what they deliver and repeat context this session already has. Readiness reviews and gates still need a reviewer who did not write the code, which this session cannot be; see step 3.
 
 ## Loop
 
