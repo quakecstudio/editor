@@ -346,7 +346,7 @@ fn quakespasms_pack_comes_after_the_first() {
     // Naming the folder again leaves it as it was.
     let again = quake()
         .file("q/quakespasm.pak", &pak(&[]))
-        .file("q/default.fmf", b"game quake\nbasegame /id1\nbasegame /id1");
+        .file("q/default.fmf", b"game quake\nbasegame /id1\nbasegame id1");
     assert_eq!(names(&play(again, &[])), order);
     assert_eq!(text(&vfs, "a.txt").as_deref(), Some("spasm"));
     assert_eq!(text(&vfs, "b.txt").as_deref(), Some("pak1"));

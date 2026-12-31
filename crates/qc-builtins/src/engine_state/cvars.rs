@@ -184,10 +184,7 @@ impl Cvars {
         if self.text(name).is_some() {
             return;
         }
-        self.entries.push(Setting {
-            text: String::new(),
-            ..Setting::engines(name, value)
-        });
+        self.entries.push(Setting::engines(name, value));
         self.info_names.push(name.to_owned());
         let _existed = self.set(name, value);
     }
