@@ -188,7 +188,7 @@ impl Signs {
             opcodes,
             declared,
             called,
-            found: GameProfile::of_program(game.unwrap_or_default(), &progs).engine(),
+            found: GameProfile::of_program(Game::default(), &progs).engine(),
         })
     }
 

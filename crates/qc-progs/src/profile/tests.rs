@@ -179,6 +179,19 @@ fn found(crc: i32, format: Format, op: u32) -> (Game, Engine) {
     (profile.game(), profile.engine())
 }
 
+// spec ENGT-6.8: the engines the host has rules for, the others playing as id's
+#[test]
+fn engines_with_play_of_their_own() {
+    let as_ids = [
+        Engine::QuakeSpasm,
+        Engine::Ironwail,
+        Engine::DarkPlaces,
+        Engine::Kex,
+    ]
+    .map(|engine| ((Game::Quake, engine), false));
+    holds(GameProfile::has_own_play, true, &as_ids);
+}
+
 // spec ENGT-6.1, ENGT-6.2: a program in either of FTE's formats is FTEQW's with id's opcodes
 // alone, as the game its CRC names; uHexen2's version 7 is no sign
 #[test]
@@ -195,7 +208,7 @@ fn ftes_format_is_a_sign() {
     }
     for format in [Format::V6, Format::Uhexen2] {
         assert_eq!(found(quake, format, 0), (Game::Quake, Engine::Vanilla));
-        assert_eq!(found(hexen2, format, 0), (Game::Quake, Engine::Vanilla));
+        assert_eq!(found(hexen2, format, 0), UHEXEN2);
     }
 }
 
@@ -207,10 +220,10 @@ fn an_opcode_past_the_games_own_is_a_sign() {
     assert_eq!(found(quake, Format::V6, 65), own);
     assert_eq!(found(quake, Format::V6, 66), FTE_QUAKE);
     let quake_world = Definitions::QuakeWorld.header_crc();
-    assert_eq!(found(quake_world, Format::V6, 65), own);
+    assert_eq!(found(quake_world, Format::V6, 65), QWSV);
     assert_eq!(found(quake_world, Format::V6, 66), FTE_QW);
     let hexen2 = Definitions::Hexen2V112.header_crc();
-    assert_eq!(found(hexen2, Format::V6, 104), own);
+    assert_eq!(found(hexen2, Format::V6, 104), UHEXEN2);
     assert_eq!(found(hexen2, Format::V6, 105), FTE_H2);
 }
 

@@ -102,10 +102,18 @@ impl InstalledGame {
         games
     }
 
-    /// Whether `engine` plays its game (ENGT-3.16).
+    /// Whether a person is offered `engine` for its game folders (ENGT-6.8): it plays a game
+    /// that they may hold, by rules of its own.
     #[must_use]
-    pub fn plays_on(&self, engine: Engine) -> bool {
-        GameProfile::new(game_of(self.release), engine).is_ok()
+    pub fn offers(&self, engine: Engine) -> bool {
+        let games: &[Game] = match self.release {
+            Release::Original | Release::Rerelease => &[Game::Quake, Game::QuakeWorld],
+            Release::Hexen2 => &[Game::Hexen2],
+        };
+        games
+            .iter()
+            .filter_map(|&game| GameProfile::new(game, engine).ok())
+            .any(GameProfile::has_own_play)
     }
 
     /// Each game `install` holds, the original game before the rerelease.
@@ -216,10 +224,16 @@ impl InstalledPlay {
     /// be read is the game's own engine's, and the host says why it does not play.
     fn profile(&self, run_root: &RunRoot, words: &[String]) -> Result<GameProfile, NotPlayed> {
         let game = game_of(self.release);
-        let bytes = self.program(run_root, words).unwrap_or_else(|error| {
-            tracing::warn!(%error, "the program's engine could not be found");
-            None
-        });
+        // ENGT-6.1: with no engine asked for, the program is the one FTEQW finds.
+        let engine = self.engine.unwrap_or(Engine::Fteqw);
+        let loads =
+            GameProfile::new(game, engine).unwrap_or_else(|_| GameProfile::first_of(engine));
+        let bytes = self
+            .program(loads, run_root, words)
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "the program's engine could not be found");
+                None
+            });
         let progs = bytes
             .as_deref()
             .and_then(|bytes| Progs::read_with(bytes, ReadOptions::UNCHECKED).ok());
@@ -229,16 +243,21 @@ impl InstalledPlay {
                 |progs| GameProfile::of_program(game, &progs),
             ));
         };
-        // ENGT-6.5: a QuakeWorld mod beside `id1` plays as QuakeWorld where the engine can.
+        // ENGT-6.5: a QuakeWorld mod beside `id1` is QuakeWorld's where the engine plays that.
         progs
             .and_then(|progs| progs.game())
             .and_then(|stated| GameProfile::new(stated, engine).ok())
             .map_or_else(|| GameProfile::new(game, engine), Ok)
     }
 
-    /// The server's program that `run_root` holds, as FTEQW finds it (ENGT-6.6); `None` without
+    /// The program of `run_root` that the server of `loads` loads (ENGT-6.6); `None` without
     /// one.
-    fn program(&self, run_root: &RunRoot, words: &[String]) -> Result<Option<Vec<u8>>, VfsError> {
+    fn program(
+        &self,
+        loads: GameProfile,
+        run_root: &RunRoot,
+        words: &[String],
+    ) -> Result<Option<Vec<u8>>, VfsError> {
         let base = run_root.path.to_string_lossy();
         let mut args = vec!["-basedir".to_owned(), base.into_owned()];
         args.extend(run_root.game_words());
@@ -247,11 +266,8 @@ impl InstalledPlay {
             Title::Quake => Vfs::new(StdFs, &args, "."),
             Title::Hexen2 => Vfs::hexen2(StdFs, &args, "."),
         }?;
-        let Ok(fteqw) = GameProfile::new(game_of(self.release), Engine::Fteqw) else {
-            return Ok(None);
-        };
         let map = self.map_name().unwrap_or_default();
-        let name = vfs.server_progs(fteqw, &map);
+        let name = vfs.server_progs(loads, &map);
         Ok(vfs.load(name.as_bytes())?.map(LoadedFile::into_bytes))
     }
 
@@ -346,7 +362,8 @@ pub struct PlayInstalledParams {
     #[serde(default)]
     pub map: Option<String>,
     /// The engine to play it as, by its id, such as `fteqw`. When absent, a mod whose program
-    /// only FTEQW plays has FTEQW, and any other the game's own engine.
+    /// only FTEQW plays has FTEQW, and any other the engine of the game its program is for.
+    /// `quakespasm`, `ironwail`, `darkplaces` and `kex` play as `vanilla` does.
     #[serde(default)]
     pub engine: Option<Engine>,
     /// The game: single player, coop or deathmatch, the players on this machine and the bots;

@@ -40,7 +40,7 @@ pub(crate) struct Start {
 }
 
 impl Start {
-    /// Draws the engine picker, which offers each engine that plays one of `games`.
+    /// Draws the engine picker, with each engine that one of `games` offers (ENGT-6.8).
     fn engine_picker(&mut self, ui: &mut Ui, games: &[InstalledGame]) {
         let label = Text::PlayInstalledEngine.get();
         ui.label(label);
@@ -50,7 +50,7 @@ impl Start {
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.engine, None, made_for);
                 for engine in Engine::ALL {
-                    if games.iter().any(|game| game.plays_on(engine)) {
+                    if games.iter().any(|game| game.offers(engine)) {
                         ui.selectable_value(&mut self.engine, Some(engine), engine.name());
                     }
                 }
@@ -104,8 +104,8 @@ impl Theme {
     /// The dialog's body: why it is there, then each of `games` by name with its base
     /// directory, a button for the game itself, one for each mission pack and add-on, named as
     /// published, and one for each other mod, by its folder's name; the map to start on; the
-    /// engine to play it as; and Cancel. A game the engine chosen does not play has its buttons
-    /// disabled. A click on a button returns what it asks for.
+    /// engine to play it as; and Cancel. A game that does not offer the engine chosen has its
+    /// buttons disabled. A click on a button returns what it asks for.
     pub(crate) fn installed_body(
         &self,
         ui: &mut Ui,
@@ -139,7 +139,7 @@ impl Theme {
                         .small()
                         .color(muted),
                 );
-                let playable = start.engine.is_none_or(|engine| game.plays_on(engine));
+                let playable = start.engine.is_none_or(|engine| game.offers(engine));
                 ui.push_id(&game.base, |ui| {
                     if !playable {
                         ui.disable();

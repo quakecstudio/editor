@@ -2303,7 +2303,7 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "The engine to play it as, by its id, such as `fteqw`. When absent, a mod whose program\nonly FTEQW plays has FTEQW, and any other the game's own engine."
+      "description": "The engine to play it as, by its id, such as `fteqw`. When absent, a mod whose program\nonly FTEQW plays has FTEQW, and any other the engine of the game its program is for.\n`quakespasm`, `ironwail`, `darkplaces` and `kex` play as `vanilla` does."
     },
     "folder": {
       "default": null,

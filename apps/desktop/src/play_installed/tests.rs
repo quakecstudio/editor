@@ -158,8 +158,8 @@ fn only_a_published_add_on_is_named_as_published() {
     assert!(harness.query_by_label(Text::AddOnRogue.get()).is_none());
 }
 
-// spec ENGT-6.5: the dialog says each game plays as the engine it was made for, and offers the
-// engines that play Quake and no other; a mod then plays as the one chosen
+// spec ENGT-6.5, ENGT-6.8: the dialog says each game plays as the engine it was made for, and
+// offers the engines with rules of their own that play one; a mod then plays as the one chosen
 #[test]
 fn a_person_chooses_the_engine() {
     let dir = install("engine");
@@ -170,7 +170,10 @@ fn a_person_chooses_the_engine() {
         .click();
     harness.run();
     harness.get_by_label(Text::PlayInstalledEngineMadeFor.get());
-    assert!(harness.query_by_label(Engine::Hexen2.name()).is_none());
+    harness.get_by_label(Engine::QuakeWorld.name());
+    for engine in [Engine::Hexen2, Engine::DarkPlaces] {
+        assert!(harness.query_by_label(engine.name()).is_none());
+    }
     harness.get_by_label(Engine::Fteqw.name()).click();
     harness.run();
     assert_eq!(harness.state().0.engine, Some(Engine::Fteqw));
@@ -188,7 +191,7 @@ fn a_person_chooses_the_engine() {
     );
 }
 
-// spec ENGT-3.16: a game that the engine chosen does not play cannot be clicked
+// spec ENGT-6.8: a game that does not offer the engine chosen cannot be clicked
 #[test]
 fn a_game_the_engine_does_not_play_is_disabled() {
     let dir = install("disabled");

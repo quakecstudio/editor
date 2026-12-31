@@ -131,17 +131,33 @@ impl GameProfile {
         Self { game, engine }
     }
 
-    /// `game` on the engine that `progs`, the program its game folder has, was made for
-    /// (ENGT-6.1): FTEQW for a program only it plays, the game's own engine for any other.
+    /// The game that `progs`, the program of a game folder, is for, `game` when its header names
+    /// none (ENGT-6.5), on the engine it was made for (ENGT-6.1): FTEQW for a program only it
+    /// plays, the game's own engine for any other.
     #[must_use]
     pub fn of_program(game: Game, progs: &Progs<'_>) -> Self {
+        let game = progs.game().unwrap_or(game);
         if progs.only_fte_plays() {
             Self {
-                game: progs.game().unwrap_or(game),
+                game,
                 engine: Engine::Fteqw,
             }
         } else {
             Self::own(game)
+        }
+    }
+
+    /// Whether the preview host has rules of the engine's own (ENGT-6.8). It plays any other
+    /// engine's game as id's engine does.
+    #[must_use]
+    pub const fn has_own_play(self) -> bool {
+        match self.engine {
+            Engine::Vanilla
+            | Engine::VkQuake
+            | Engine::Fteqw
+            | Engine::QuakeWorld
+            | Engine::Hexen2 => true,
+            Engine::QuakeSpasm | Engine::Ironwail | Engine::DarkPlaces | Engine::Kex => false,
         }
     }
 

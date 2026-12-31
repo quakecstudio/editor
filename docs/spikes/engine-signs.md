@@ -7,8 +7,8 @@ files. P8-07 (#1551) uses the rule below, which ENGT-6 of
 
 ## The rule
 
-A server program is FTEQW's when any one of these holds. Any other program is its game's own
-engine's, as it was before.
+A server program is FTEQW's when any one of these holds. Any other program is for the engine of the
+game that its header CRC names.
 
 - Its format is one of FTE's: version 7 with 16-bit or with 32-bit statements.
 - Its header CRC is Quake's or QuakeWorld's, and it has an opcode past 65, id's last.
@@ -52,6 +52,8 @@ gets the engine that it had before this work, but crmod7, whose program id's eng
 
 No sign in the files separates these from a mod for id's engine. So the launch says which engine
 it chose, and a person can choose another in the dialog, or with `engine` in `game.play_installed`.
+The dialog lists only the engines that the preview host has rules for (ENGT-6.8). For now it plays a
+DarkPlaces or KEX mod as id's engine does, whichever way it is started.
 
 ## The table
 

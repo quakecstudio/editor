@@ -399,20 +399,32 @@ fn an_installs_games_list_their_add_ons_then_their_mods() {
     );
 }
 
-// spec ENGT-3.16: an installed Quake is offered the engines that play Quake, and no others
+// spec ENGT-6.8: an install offers the engines that play a game its folders may hold, by rules of
+// their own, and no others
 #[test]
-fn an_installed_game_plays_on_its_games_engines() {
+fn an_installed_game_offers_the_engines_with_play_of_their_own() {
     let dir = Scratch::new("plays-on");
     let install = dir.0.join("Quake");
     quake_install(&install);
     let found = Title::Quake.examine_folder(&install).unwrap();
-    let game = InstalledGame::of(&found).remove(0);
-    for engine in [Engine::Vanilla, Engine::VkQuake, Engine::Fteqw] {
-        assert!(game.plays_on(engine), "{engine:?}");
-    }
-    for engine in [Engine::QuakeWorld, Engine::Hexen2] {
-        assert!(!game.plays_on(engine), "{engine:?}");
-    }
+    let mut game = InstalledGame::of(&found).remove(0);
+    let offered = |game: &InstalledGame| -> Vec<Engine> {
+        Engine::ALL
+            .into_iter()
+            .filter(|&engine| game.offers(engine))
+            .collect()
+    };
+    let quakes = [
+        Engine::Vanilla,
+        Engine::VkQuake,
+        Engine::Fteqw,
+        Engine::QuakeWorld,
+    ];
+    assert_eq!(offered(&game), quakes);
+    game.release = Release::Rerelease;
+    assert_eq!(offered(&game), quakes);
+    game.release = Release::Hexen2;
+    assert_eq!(offered(&game), [Engine::Fteqw, Engine::Hexen2]);
 }
 
 // No spec statement: L-247, PRJ-3.14, PLAT-8: game.installed lists the install chosen for Play,
@@ -614,9 +626,9 @@ fn played(spec: &qs_engine::LaunchSpec) -> (Option<&str>, Option<&str>) {
     (definition(spec), engine.map(String::as_str))
 }
 
-// spec ENGT-6.1, ENGT-6.3, ENGT-6.6: with no engine named, a mod whose program has FTE's opcodes
-// plays on FTEQW as the game its CRC names, wherever FTEQW finds the program, and one with id's
-// alone plays on id's engine; the status names the engine
+// spec ENGT-6.1, ENGT-6.3, ENGT-6.5, ENGT-6.6: with no engine named, a mod plays as the game its
+// program's CRC names, wherever FTEQW finds the program: on FTEQW with FTE's opcodes, and with
+// id's alone on that game's own engine; the status names the engine
 #[test]
 fn an_installed_mod_plays_on_the_engine_it_was_made_for() {
     let quake = Definitions::Quake;
@@ -643,6 +655,13 @@ fn an_installed_mod_plays_on_the_engine_it_was_made_for() {
             ("quake", "vanilla"),
             "Playing mymod on the Vanilla engine",
         ),
+        (
+            "ids-qw",
+            "qwprogs.dat",
+            program(quake_world, 0),
+            ("quakeworld", "quakeworld"),
+            "Playing mymod on the QuakeWorld engine",
+        ),
     ] {
         let dir = Scratch::new(name);
         let install = dir.0.join("Quake");
@@ -657,6 +676,31 @@ fn an_installed_mod_plays_on_the_engine_it_was_made_for() {
         assert_eq!(answer["status"], status);
         let (game, engine) = expected;
         assert_eq!(played(&counts.borrow().0[0]), (Some(game), Some(engine)));
+    }
+}
+
+// spec ENGT-6.5, ENGT-6.6: a folder with a program for each game plays the one that the engine
+// named loads, and Quake's with no engine named
+#[test]
+fn an_engine_named_plays_its_own_program_of_two() {
+    let dir = Scratch::new("two-programs");
+    let install = dir.0.join("Quake");
+    install_with(&install, "progs.dat", &program(Definitions::Quake, 0));
+    let quake_world = program(Definitions::QuakeWorld, 0);
+    write(&install, &[("mymod/qwprogs.dat", &quake_world)]);
+    let (mut session, counts, _) = session();
+    for (engine, expected) in [
+        (Value::Null, ("quake", "vanilla")),
+        (json!("quakeworld"), ("quakeworld", "quakeworld")),
+        (json!("fteqw"), ("quake", "fteqw")),
+    ] {
+        let play = json!({
+            "install": install, "release": "original", "folder": "mymod", "engine": engine,
+        });
+        session.execute(PLAY_INSTALLED, play).unwrap();
+        let counts = counts.borrow();
+        let (game, engine) = expected;
+        assert_eq!(played(counts.0.last().unwrap()), (Some(game), Some(engine)));
     }
 }
 

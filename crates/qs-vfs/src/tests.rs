@@ -1087,7 +1087,7 @@ fn path_ids_double_per_game_directory() {
 }
 
 // spec ENGT-6.6: Quake loads progs.dat and QuakeWorld qwprogs.dat first, wherever they are; on
-// FTEQW either loads the one in the nearer game directory, progs.dat when one has both, and with
+// FTEQW either loads the one in the nearer game directory, its own when one has both, and with
 // neither progs.dat is named
 #[test]
 fn a_server_loads_its_engines_program() {
@@ -1108,7 +1108,6 @@ fn a_server_loads_its_engines_program() {
     for game in [Game::Quake, Game::QuakeWorld] {
         assert_eq!(loaded(&nearer_quake, fte(game)), "progs.dat");
         assert_eq!(loaded(&nearer_quake_world, fte(game)), "qwprogs.dat");
-        assert_eq!(loaded(&both, fte(game)), "progs.dat");
         assert_eq!(loaded(&[], fte(game)), "progs.dat");
         assert_eq!(loaded(&[], own(game)), "progs.dat");
     }
@@ -1116,6 +1115,8 @@ fn a_server_loads_its_engines_program() {
         assert_eq!(loaded(&files, own(Game::Quake)), "progs.dat");
         assert_eq!(loaded(&files, own(Game::QuakeWorld)), "qwprogs.dat");
     }
+    assert_eq!(loaded(&both, fte(Game::Quake)), "progs.dat");
+    assert_eq!(loaded(&both, fte(Game::QuakeWorld)), "qwprogs.dat");
     let only = ["./mymod/progs.dat"];
     assert_eq!(loaded(&only, own(Game::QuakeWorld)), "progs.dat");
 }
