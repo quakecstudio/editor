@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_phys.c, SV_Physics, SV_RunThink, SV_Physics_None, SV_Physics_Noclip, SV_PushEntity, SV_Physics_Toss, SV_CheckWaterTransition, SV_Physics_Step, SV_Impact, ClipVelocity, SV_CheckVelocity, SV_AddGravity, SV_FlyMove, SV_Physics_Client
@@ -235,7 +236,11 @@ impl ServerCall<'_, '_, '_> {
                 if let Some(chain) = chain {
                     self.move_chain(n, chain)?;
                 }
-                self.mark_send_interval(n);
+                match order {
+                    FrameOrder::EveryEdict => self.mark_send_interval(n),
+                    // Only the datagram of Quake's own protocols reads it (NET-6.9).
+                    FrameOrder::ClientsByPacket => {}
+                }
             }
             n = n.saturating_add(1);
         }

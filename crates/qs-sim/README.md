@@ -68,7 +68,7 @@ QuakeWorld's frame is different, and is in `world/quakeworld.rs`.
 | A console command | The table in `console.rs`, or `user_commands.rs` when a player sends it to the server |
 | A setting | `settings.rs` |
 | Something that the IDE does to a running game | A file of its own in `world/` |
-| A way for an entity to move | `MoveType` and `physics` in `physics.rs` |
+| A way for an entity to move | `MoveType` and `move_entity` in `physics.rs` |
 | A way in which one game moves things differently | A rule in `physics/rules.rs` |
 
 **Spec:** [the world](../../docs/spec/engine/world.md), [physics](../../docs/spec/engine/physics.md),
