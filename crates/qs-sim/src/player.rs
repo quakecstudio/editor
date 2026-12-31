@@ -28,6 +28,7 @@ use qs_units::{Axis, Vec3};
 
 use self::motion::STEP_HEIGHT;
 use crate::collision::{CONTENTS_WATER, MoveKind, Solid, Trace, test_entity_position};
+use crate::physics::rules::Flight;
 use crate::physics::{BLOCKED_STUCK, BLOCKED_WALL, FLOOR_NORMAL, MoveType};
 use crate::protocol::Protocol;
 use crate::server::{FL_ONGROUND, ServerCall};
@@ -586,10 +587,7 @@ impl ServerCall<'_, '_, '_> {
         frametime: f64,
         sv_player: usize,
     ) -> Result<(), RunError> {
-        let hexen2 = match self.game() {
-            Game::Hexen2 => true,
-            Game::Quake | Game::QuakeWorld => false,
-        };
+        let flight = self.server.rules.flight;
         let value = self.value_of(ent);
         self.set_time(self.clock());
         self.set_global("self", Slot::from_i32(value));
@@ -598,13 +596,13 @@ impl ServerCall<'_, '_, '_> {
         self.check_velocity(ent);
         let movetype = float_to_int(self.float(ent, "movetype"));
         let t = double_to_float(frametime);
-        match MoveType::from_float(int_to_float(movetype)) {
-            MoveType::None => {
+        match (MoveType::from_float(int_to_float(movetype)), flight) {
+            (MoveType::None, _) => {
                 if !self.run_think(ent, frametime)? {
                     return Ok(());
                 }
             }
-            MoveType::Walk => {
+            (MoveType::Walk, _) => {
                 if !self.run_think(ent, frametime)? {
                     return Ok(());
                 }
@@ -614,14 +612,14 @@ impl ServerCall<'_, '_, '_> {
                 self.check_stuck(ent)?;
                 self.walk_move(ent, frametime)?;
             }
-            MoveType::Toss | MoveType::Bounce => self.physics_toss(ent, frametime)?,
-            MoveType::Fly if !hexen2 => {
+            (MoveType::Toss | MoveType::Bounce, _) => self.physics_toss(ent, frametime)?,
+            (MoveType::Fly, Flight::Slides) => {
                 if !self.run_think(ent, frametime)? {
                     return Ok(());
                 }
                 self.fly_move(ent, t, &mut None)?;
             }
-            MoveType::Fly | MoveType::Swim if hexen2 => {
+            (MoveType::Fly | MoveType::Swim, Flight::Hovers) => {
                 if !self.run_think(ent, frametime)? {
                     return Ok(());
                 }
@@ -629,7 +627,7 @@ impl ServerCall<'_, '_, '_> {
                 self.fly_move(ent, t, &mut None)?;
                 self.fly_extras(ent, sv_player);
             }
-            MoveType::Noclip => {
+            (MoveType::Noclip, _) => {
                 if !self.run_think(ent, frametime)? {
                     return Ok(());
                 }
@@ -637,12 +635,11 @@ impl ServerCall<'_, '_, '_> {
                 let origin = self.vector(ent, "origin") + velocity * t;
                 self.set_vector(ent, "origin", origin);
             }
-            _ => {
+            (_, Flight::Slides | Flight::Hovers) => {
                 // H2-12.6: uHexen2 names the function as it is spelled.
-                let function = if hexen2 {
-                    "SV_Physics_Client"
-                } else {
-                    "SV_Physics_client"
+                let function = match flight {
+                    Flight::Slides => "SV_Physics_client",
+                    Flight::Hovers => "SV_Physics_Client",
                 };
                 return Err(self.vm.run_error(ErrorKind::Fatal {
                     message: format!("{function}: bad movetype {movetype}"),

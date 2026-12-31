@@ -3,7 +3,8 @@
 //
 // The Hexen II server oracle's harness: uHexen2's server (engine/hexen2's sv_*, world and
 // engine/h2shared's pr_*, sv_model, common, cmd, cvar, zone and quakefs, compiled whole from the
-// pinned commit with SERVERONLY, as its dedicated server h2ded is built) driven headless. It plays
+// pinned commit as its dedicated server h2ded is built, with SERVERONLY, but for the places where
+// the listen game plays differently: HEXEN2_LISTEN of xtask/src/oracles.rs) driven headless. It plays
 // the host: the memory, the clock, the console, the command line, the network as local clients
 // whose messages come from a script, and what the listen game does that h2ded does not. Everything
 // here is this project's code; what uHexen2's server/host.c does that the server relies on is
@@ -26,6 +27,8 @@
 #include <unistd.h>
 
 #include "oracle.h"
+
+#include "extracted.h"
 #include "rand.h"
 
 // One block holds the hunk. uHexen2's engine strings are indices into its own table
@@ -50,6 +53,14 @@ cvar_t coop = {.name = "coop", .string = "0", .flags = CVAR_NONE};
 cvar_t deathmatch = {.name = "deathmatch", .string = "0", .flags = CVAR_NONE};
 cvar_t randomclass = {.name = "randomclass", .string = "0", .flags = CVAR_NONE};
 cvar_t pausable = {.name = "pausable", .string = "1", .flags = CVAR_NONE};
+
+// The listen game's, which pr_edict.c built as the listen game builds it reads: the class
+// setting (cl_main.c), which picks the entities a single player's level has, and the loading
+// bar, which is not drawn here.
+cvar_t cl_playerclass = {.name = "_cl_playerclass", .string = "1", .flags = CVAR_ARCHIVE};
+int current_loading_size;
+int entity_file_size;
+void D_ShowLoadingSize(void) {}
 
 // net_main.c's, which the server reads.
 cvar_t hostname = {.name = "hostname", .string = "UNNAMED", .flags = CVAR_NONE};
@@ -310,6 +321,22 @@ static void send_command(int client, const char *text) {
     sizebuf_t *message = new_message(client);
     MSG_WriteByte(message, clc_stringcmd);
     MSG_WriteString(message, text);
+}
+
+// ---- the listen game's `playerclass`, whose console side h2ded's leaves out ----
+
+struct connection cls;
+
+// menu.c's.
+const char *ClassNames[MAX_PLAYER_CLASS] = {"Paladin", "Crusader", "Necromancer", "Assassin",
+                                            "Demoness"};
+
+// cl_cmd.c's: the command the console ran, sent as the first client's.
+void Cmd_ForwardToServer(void) {
+    char text[1024];
+    snprintf(text, sizeof(text), "%s%s%s", Cmd_Argv(0), Cmd_Argc() > 1 ? " " : "",
+             Cmd_Argc() > 1 ? Cmd_Args() : "");
+    send_command(0, text);
 }
 
 typedef struct {
@@ -603,6 +630,31 @@ static void wrap_setpuzzlemodel(void) {
     original_builtin(QS_SETPUZZLEMODEL);
 }
 
+// ---- the listen game's light styles, which only its client animates ----
+
+struct animated_client cl;
+lightstyle_t cl_lightstyle[MAX_LIGHTSTYLES];
+int d_lightstylevalue[256];
+
+#define QS_LIGHTSTYLEVALUE 71
+
+// PF_lightstylevalue of the listen game, whose d_lightstylevalue is the client's: the value
+// R_AnimateLight gives the style, from the server's own styles at the server's clock
+// (hexen2.md H2-4.18). h2ded has only the values `lightstylestatic` set.
+static void wrap_lightstylevalue(void) {
+    int style = (int)G_FLOAT(OFS_PARM0);
+    if (style < 0 || style >= MAX_LIGHTSTYLES) {
+        G_FLOAT(OFS_RETURN) = 0;
+        return;
+    }
+    const char *map = sv.lightstyles[style] ? sv.lightstyles[style] : "";
+    q_strlcpy(cl_lightstyle[style].map, map, MAX_STYLESTRING);
+    cl_lightstyle[style].length = (int)strlen(cl_lightstyle[style].map);
+    cl.time = sv.time;
+    R_AnimateLight();
+    G_FLOAT(OFS_RETURN) = (int)((float)d_lightstylevalue[style] / 22.0);
+}
+
 static void wrap_builtins(void) {
     if (pr_numbuiltins > (int)(sizeof(wrapped) / sizeof(wrapped[0])))
         Sys_Error("hexen2-oracle: %d builtins", pr_numbuiltins);
@@ -615,6 +667,7 @@ static void wrap_builtins(void) {
     wrapped[QS_PRECACHE_PUZZLE_MODEL] = wrap_precache_puzzle_model;
     wrapped[QS_PRECACHE_MODEL3] = wrap_precache_model3;
     wrapped[QS_PRECACHE_MODEL4] = wrap_precache_model4;
+    wrapped[QS_LIGHTSTYLEVALUE] = wrap_lightstylevalue;
     pr_builtins = wrapped;
 }
 
@@ -624,6 +677,8 @@ static void wrap_builtins(void) {
 // or the slots `-listen [n]` gives, 8 for fewer than 2, at most MAX_CLIENTS, the list at least
 // 4 long, and deathmatch 1 for more than one slot, else 0.
 static void init_local(void) {
+    // The first of a name is kept, so the listen game's replaces h2ded's.
+    Cmd_AddCommand("playerclass", Listen_Class_f);
     Host_InitCommands();
     Cvar_RegisterVariable(&developer);
     Cvar_RegisterVariable(&teamplay);
@@ -634,6 +689,7 @@ static void init_local(void) {
     Cvar_RegisterVariable(&randomclass);
     Cvar_RegisterVariable(&pausable);
     Cvar_RegisterVariable(&hostname);
+    Cvar_RegisterVariable(&cl_playerclass);
     svs.maxclients = 1;
     int i = COM_CheckParm("-listen");
     if (i) {
@@ -647,18 +703,6 @@ static void init_local(void) {
     svs.clients = (client_t *)Hunk_AllocName(svs.maxclientslimit * sizeof(client_t), "clients");
     Cvar_SetQuick(&deathmatch, svs.maxclients > 1 ? "1" : "0");
 }
-
-// The class the client signs on as: `+_cl_playerclass <n>` on the command line, else the
-// listen game's default, 1 (cl_main.c, `cl_playerclass`).
-static int player_class(int argc, char **argv) {
-    int class = 1;
-    for (int i = 1; i + 1 < argc; i++)
-        if (strcmp(argv[i], "+_cl_playerclass") == 0)
-            class = atoi(argv[i + 1]);
-    return class;
-}
-
-static int signon_class = 1;
 
 // CL_SignonReply's answers of client `client`, each in the frame after the server's signon
 // message that asks for it: prespawn in frame 2; the name, Hexen II's `playerclass %i` and the
@@ -675,7 +719,7 @@ static void signon_reply(int client, unsigned frame) {
         else
             snprintf(text, sizeof(text), "name \"player%d\"\n", client + 1);
         send_command(client, text);
-        snprintf(text, sizeof(text), "playerclass %i\n", signon_class);
+        snprintf(text, sizeof(text), "playerclass %i\n", cl_playerclass.integer);
         send_command(client, text);
         send_command(client, "color 0 0\n");
         send_command(client, "spawn ");
@@ -735,7 +779,6 @@ static void start(int argc, char **argv, const char *map, const char *trace_path
     parms.argv = argv;
     parms.memsize = QS_MEMORY;
     parms.membase = qs_memory;
-    signon_class = player_class(argc, argv);
     Memory_Init(parms.membase, parms.memsize);
     Cbuf_Init();
     Cmd_Init();
@@ -760,6 +803,8 @@ static void start(int argc, char **argv, const char *map, const char *trace_path
     Cbuf_Execute();
     if (!sv.active)
         refuse(line, "the map did not load");
+    // Host_Map_f's `connect local`.
+    cls.state = ca_connected;
     if (!qs_trace_open(trace_path)) {
         fprintf(stderr, "hexen2-oracle: %s: cannot write\n", trace_path);
         exit(QS_EXIT_IO);

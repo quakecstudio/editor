@@ -154,9 +154,10 @@ const QWSV_HARNESS: [&str; 3] = [
     "oracles/trace/trace.c",
 ];
 
-/// uHexen2's server, compiled whole with SERVERONLY: the files of h2ded's makefile
-/// (`engine/hexen2/server/Makefile`) but for `server/host.c`, the network's and `sys_unix.c`,
-/// which the harness stands in for (L-91, `oracles/README.md`, "The Hexen II server oracle").
+/// uHexen2's server, compiled whole with SERVERONLY, but for the files of [`HEXEN2_LISTEN`]: those
+/// of h2ded's makefile (`engine/hexen2/server/Makefile`) without `server/host.c`, the network's and
+/// `sys_unix.c`, which the harness stands in for (L-91, `oracles/README.md`, "The Hexen II server
+/// oracle").
 const HEXEN2_FILES: [&str; 28] = [
     "common/q_endian.c",
     "common/strlcat.c",
@@ -186,6 +187,26 @@ const HEXEN2_FILES: [&str; 28] = [
     "engine/hexen2/sv_user.c",
     "engine/hexen2/world.c",
     "engine/hexen2/server/host_cmd.c",
+];
+
+/// What h2ded's makefile defines, for each of [`HEXEN2_FILES`] but those of [`HEXEN2_LISTEN`].
+const HEXEN2_DEDICATED: [&str; 1] = ["SERVERONLY"];
+
+/// The files of [`HEXEN2_FILES`] whose dedicated build plays differently from the listen game, and
+/// what each is compiled with instead of [`HEXEN2_DEDICATED`]:
+///
+/// - `pr_edict.c` as the listen game compiles it. Only there does `ED_LoadFromFile` leave out a
+///   single player's entities by class, and `PR_LoadProgs` give the progs its `cl_playerclass`
+///   (H2-13.8, H2-13.19).
+/// - `sv_model.c` with its `Mod_PointInLeaf` under another name, so that the listen game's from
+///   `model.c` is linked. The dedicated server's takes a point on a plane to be in front of it, and
+///   the listen game's takes it to be behind (BSP-21.1).
+const HEXEN2_LISTEN: [(&str, &[&str]); 2] = [
+    ("engine/h2shared/pr_edict.c", &[]),
+    (
+        "engine/h2shared/sv_model.c",
+        &["SERVERONLY", "Mod_PointInLeaf=Dedicated_PointInLeaf"],
+    ),
 ];
 
 /// The Hexen II server oracle's own files, compiled with every warning an error; it shares the
@@ -1288,9 +1309,9 @@ fn compile_qwsv(
 }
 
 /// The Hexen II server oracle's objects: [`HEXEN2_FILES`] from uHexen2's tree with SERVERONLY,
-/// as h2ded's makefile builds them, each given `oracles/hexen2/compat.h` (rand and RAND_MAX),
-/// the functions extracted
-/// for it, and [`HEXEN2_HARNESS`], over uHexen2's headers.
+/// as h2ded's makefile builds them, but for those of [`HEXEN2_LISTEN`], each given
+/// `oracles/hexen2/compat.h` (rand and RAND_MAX), the functions extracted for it, and
+/// [`HEXEN2_HARNESS`], over uHexen2's headers.
 fn compile_hexen2(
     root: &Path,
     sources: &Sources,
@@ -1318,6 +1339,10 @@ fn compile_hexen2(
     let mut built = Vec::new();
     for (source, code) in upstream.chain(ours) {
         let object = objects.join(format!("hexen2_{}.o", stem(&source)));
+        let defines = HEXEN2_LISTEN
+            .iter()
+            .find(|(file, _)| source.ends_with(file))
+            .map_or(HEXEN2_DEDICATED.as_slice(), |&(_, defines)| defines);
         let forced_include = match code {
             Code::Upstream | Code::UpstreamCommon => Some(compat.as_path()),
             Code::Ours => None,
@@ -1327,7 +1352,7 @@ fn compile_hexen2(
                 source: &source,
                 code,
                 includes: &includes,
-                defines: &["SERVERONLY"],
+                defines,
                 forced_include,
             },
             &object,

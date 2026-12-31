@@ -503,6 +503,24 @@ functions = [
   "Host_ShutdownServer", "Host_ClearMemory",
 ]
 
+# How the listen game's client animates a light style, which its `lightstylevalue` answers with.
+[[extract]]
+oracle = "hexen2"
+file = "engine/h2shared/r_light.c"
+functions = ["R_AnimateLight"]
+
+# The listen game's `playerclass`, which at the console sets the class and is forwarded (H2-13.18).
+[[extract]]
+oracle = "hexen2"
+file = "engine/hexen2/host_cmd.c"
+functions = ["Host_Class_f"]
+
+# Which leaf the listen game finds a point in: a point on a plane is behind it (BSP-21.1).
+[[extract]]
+oracle = "hexen2"
+file = "engine/h2shared/model.c"
+functions = ["Mod_PointInLeaf"]
+
 # The FTE oracle's functions of FTEQW's server, which the virtual machine calls for `OP_STATE` and
 # its kin (progexterns_t's stateop and the rest).
 [[extract]]

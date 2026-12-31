@@ -102,7 +102,7 @@ impl World {
         self.check_log();
         if !self.server.paused {
             self.call(progs)
-                .physics_quakeworld()
+                .physics(frametime, &[])
                 .map_err(WorldError::Frame)?;
         }
         // SV_ReadPackets: the packets sent from outside the world's links, then each client's

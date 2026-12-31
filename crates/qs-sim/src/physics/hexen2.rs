@@ -3,10 +3,10 @@
 // Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_phys.c, SV_Physics, SV_CheckVelocity, SV_PushEntity, SV_PushRotate, SV_FlyExtras
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_phys.c, SV_Physics, SV_PushRotate, SV_FlyExtras
 
-//! Hexen II's server frame where it is not Quake's (H2-12): move chains, the velocity bound,
-//! phased and swimming pushes, rotating pushers and the hover of a flying player.
+//! What only Hexen II's server frame has (H2-12): move chains, how a pusher that turns carries an
+//! entity, and the hover of a flying player.
 
 use qc_builtins::hexen2_math::Axes;
 use qc_types::Slot;
@@ -14,10 +14,9 @@ use qc_vm::RunError;
 use qc_vm::convert::double_to_float;
 use qs_units::{Axis, Vec3};
 
-use super::{MoveType, is_nan};
-use crate::collision::{FL_MONSTER, MoveKind, Solid, Trace, test_entity_position};
+use super::pusher::PushMove;
+use super::rules::Chain;
 use crate::server::{FL_ONGROUND, ServerCall};
-use crate::settings::Setting;
 
 /// `SOLID_PHASE`: "won't slow down when hitting entities flagged as FL_MONSTER" (H2-12.4).
 pub(super) const H2_SOLID_PHASE: f32 = 5.0;
@@ -52,9 +51,53 @@ pub(super) struct ChainStart {
     angles: [f32; 3],
 }
 
+/// The turn of a pusher with an angular velocity in one frame (H2-12.5).
+pub(super) struct Turn {
+    /// `amove`, how far it turns on each angle.
+    amove: [f32; 3],
+    /// The vectors of the turn undone.
+    back: Axes,
+}
+
+impl Turn {
+    /// The turn that `avelocity` makes in `movetime`; `None` when it is 0 on every angle.
+    pub(super) fn new(avelocity: [f32; 3], movetime: f32) -> Option<Self> {
+        avelocity.iter().any(|&v| v != 0.0).then(|| {
+            let amove = avelocity.map(|v| v * movetime);
+            Self {
+                amove,
+                back: Axes::of_angles(amove.map(|a| -a)),
+            }
+        })
+    }
+
+    /// `angles` with the whole turn, as the pusher's are.
+    pub(super) fn applied_to(&self, angles: [f32; 3]) -> [f32; 3] {
+        (Vec3::from(angles) + Vec3::from(self.amove)).get()
+    }
+
+    /// How far the turn is on yaw, the one angle that an entity it carries is turned on.
+    fn yaw(&self) -> f32 {
+        self.amove.get(YAW).copied().unwrap_or(0.0)
+    }
+
+    /// `angles` with the turn's yaw taken off again.
+    pub(super) fn yaw_undone(&self, mut angles: [f32; 3]) -> [f32; 3] {
+        if let Some(yaw) = angles.get_mut(YAW) {
+            *yaw -= self.yaw();
+        }
+        angles
+    }
+}
+
 impl ServerCall<'_, '_, '_> {
-    /// The start of `ent`'s move chain, `None` when its `movechain` is the world (H2-12.2).
+    /// The start of `ent`'s move chain, `None` when its `movechain` is the world (H2-12.2) and in
+    /// an engine with no chains.
     pub(super) fn chain_start(&self, ent: usize) -> Option<ChainStart> {
+        match self.server.rules.chain {
+            Chain::None => return None,
+            Chain::Moves => {}
+        }
         let chain = self.entity(ent, "movechain");
         (chain != 0).then(|| ChainStart {
             chain,
@@ -107,148 +150,16 @@ impl ServerCall<'_, '_, '_> {
         Ok(())
     }
 
-    /// Hexen II's `SV_CheckVelocity` (H2-12.3): a NaN component of the velocity or the origin
-    /// made 0, then a velocity longer than `sv_maxvelocity` scaled down to it.
-    pub(super) fn check_velocity_hexen2(&mut self, ent: usize) {
-        let velocity = self
-            .vector(ent, "velocity")
-            .map(|v| if is_nan(v) { 0.0 } else { v });
-        let origin = self
-            .vector(ent, "origin")
-            .map(|v| if is_nan(v) { 0.0 } else { v });
-        let max = self.setting(Setting::MaxVelocity);
-        // `VectorLength`, the square root of the float dot product taken in double.
-        let length = velocity.length();
-        let velocity = if length > max {
-            let scale = max / length;
-            velocity * scale
-        } else {
-            velocity
-        };
-        self.set_vector(ent, "velocity", velocity);
-        self.set_vector(ent, "origin", origin);
-    }
-
-    /// Hexen II's `SV_PushEntity` (H2-12.4): a bouncing missile is traced as a missile and a
-    /// swimmer kept in water; a bouncer that starts in solid stays put; a phased entity passes
-    /// through a monster or a walker, touching it on the way.
-    pub(super) fn push_entity_hexen2(&mut self, ent: usize, push: Vec3) -> Result<Trace, RunError> {
-        let origin = self.vector(ent, "origin");
-        let end = origin + push;
-        let movetype = self.movetype(ent);
-        let solid = self.solid(ent);
-        let kind = if matches!(movetype, MoveType::FlyMissile | MoveType::BounceMissile) {
-            MoveKind::Missile
-        } else if !solid.clips() {
-            MoveKind::NoMonsters
-        } else if movetype == MoveType::Swim {
-            MoveKind::Water
-        } else {
-            MoveKind::Normal
-        };
-        let (mins, maxs) = (self.vector(ent, "mins"), self.vector(ent, "maxs"));
-        let mut trace = self.trace((origin, mins, maxs, end), kind, ent)?;
-        if solid != Solid::Other(H2_SOLID_PHASE) {
-            if movetype == MoveType::Bounce && (trace.allsolid || trace.startsolid) {
-                trace.fraction = 0.0;
-                return Ok(trace);
-            }
-            self.set_vector(ent, "origin", trace.endpos);
-        } else {
-            match trace.ent {
-                Some(hit)
-                    if self.flags(hit) & FL_MONSTER != 0
-                        || self.movetype(hit) == MoveType::Walk =>
-                {
-                    let impact = trace.endpos;
-                    trace = self.trace((origin, mins, maxs, end), MoveKind::Phase, ent)?;
-                    self.set_vector(ent, "origin", impact);
-                    self.impact(ent, hit)?;
-                    self.set_vector(ent, "origin", trace.endpos);
-                }
-                Some(_) | None => self.set_vector(ent, "origin", trace.endpos),
-            }
-        }
-        self.link_and_touch(ent)?;
-        if let Some(hit) = trace.ent {
-            self.impact(ent, hit)?;
-        }
-        Ok(trace)
-    }
-
-    /// `SV_PushRotate` (H2-12.5): a pusher with an angular velocity turns as it moves, and
-    /// each entity it carries or meets is pushed by the move and the turn about the pusher's
-    /// origin, trying twelve other pushes before it blocks.
-    pub(super) fn push_rotate(&mut self, pusher: usize, movetime: f32) -> Result<(), RunError> {
-        let amove = self.angles(pusher, "avelocity").map(|v| v * movetime);
-        let step = self.vector(pusher, "velocity") * movetime;
-        let mins = self.vector(pusher, "absmin") + step;
-        let maxs = self.vector(pusher, "absmax") + step;
-        let back = Axes::of_angles(amove.map(|a| -a));
-        let pushorig = self.vector(pusher, "origin");
-        let pushorigangles = self.angles(pusher, "angles");
-        self.set_vector(pusher, "origin", pushorig + step);
-        let turned = Vec3::from(pushorigangles) + Vec3::from(amove);
-        self.set_angles(pusher, "angles", turned.get());
-        let ltime = self.float(pusher, "ltime");
-        self.set_float(pusher, "ltime", ltime + movetime);
-        self.link(pusher)?;
-        let mut moved: Vec<(usize, Vec3)> = Vec::new();
-        let mut check = 1;
-        while check < self.vm.machine_view().edicts().num_edicts() {
-            let n = check;
-            check = check.saturating_add(1);
-            if self.is_free(n)
-                || matches!(
-                    self.movetype(n),
-                    MoveType::Push | MoveType::None | MoveType::Follow | MoveType::Noclip
-                )
-            {
-                continue;
-            }
-            let riding =
-                self.flags(n) & FL_ONGROUND != 0 && self.entity(n, "groundentity") == pusher;
-            if !riding {
-                let (absmin, absmax) = (self.vector(n, "absmin"), self.vector(n, "absmax"));
-                let apart = Axis::ALL.iter().any(|&axis| absmin[axis] >= maxs[axis])
-                    || Axis::ALL.iter().any(|&axis| absmax[axis] <= mins[axis]);
-                if apart || !test_entity_position(self, n).map_err(|e| self.error(e))? {
-                    continue;
-                }
-            }
-            if self.movetype(n) != MoveType::Walk {
-                let flags = self.flags(n) & !FL_ONGROUND;
-                self.set_flags(n, flags);
-            }
-            let entorig = self.vector(n, "origin");
-            moved.push((n, entorig));
-            if self.rotate_entity(pusher, n, (step, amove), (&back, movetime))? {
-                self.block_rotation(pusher, n, (entorig, pushorig, pushorigangles), movetime)?;
-                for (m, from) in moved {
-                    self.set_vector(m, "origin", from);
-                    let mut angles = self.angles(m, "angles");
-                    if let Some(yaw) = angles.get_mut(YAW) {
-                        *yaw -= amove.get(YAW).copied().unwrap_or(0.0);
-                    }
-                    self.set_angles(m, "angles", angles);
-                    self.link(m)?;
-                }
-                return Ok(());
-            }
-        }
-        Ok(())
-    }
-
-    /// One entity of `SV_PushRotate` (H2-12.5): the push that carries `n` with the move `step`
-    /// and the turn `amove`, `back` the vectors of the turn undone; whether every try left it
-    /// in solid. A corpse, or a point, that stays in solid does not block.
-    fn rotate_entity(
+    /// One entity of `SV_PushRotate` (H2-12.5): carries `n` with the pusher's move and the turn
+    /// about the pusher's origin, trying twelve other pushes; whether every try left it in solid.
+    pub(super) fn rotate_entity(
         &mut self,
         pusher: usize,
         n: usize,
-        (step, amove): (Vec3, [f32; 3]),
-        (back, movetime): (&Axes, f32),
+        push: &PushMove,
+        turn: &Turn,
     ) -> Result<bool, RunError> {
+        let (step, movetime, back) = (push.step, push.movetime, &turn.back);
         // "Use center of model, like in QUAKE!!!!", from the box before the push.
         let (absmin, absmax) = (self.vector(n, "absmin"), self.vector(n, "absmax"));
         let center = (absmin + absmax).map(|c| c / 2.0);
@@ -298,62 +209,17 @@ impl ServerCall<'_, '_, '_> {
                 self.push_entity(n, move3)?;
                 let mut angles = self.angles(n, "angles");
                 if let Some(yaw) = angles.get_mut(YAW) {
-                    *yaw += amove.get(YAW).copied().unwrap_or(0.0);
+                    *yaw += turn.yaw();
                 }
                 self.set_angles(n, "angles", angles);
                 self.set_float(pusher, "solid", solid);
             }
-            blocked = test_entity_position(self, n).map_err(|e| self.error(e))?;
+            blocked = self.stuck(n)?;
             if !blocked {
                 break;
             }
         }
-        if !blocked {
-            return Ok(false);
-        }
-        let (mins, maxs) = (self.vector(n, "mins"), self.vector(n, "maxs"));
-        #[expect(
-            clippy::float_cmp,
-            reason = "spec H2-12.5: id compares mins[0] == maxs[0] as floats"
-        )]
-        let point = mins.x() == maxs.x();
-        if point {
-            return Ok(false);
-        }
-        if !self.solid(n).clips() {
-            // "corpse"
-            let flat = Vec3::new(0.0, 0.0, mins.z());
-            self.set_vector(n, "mins", flat);
-            self.set_vector(n, "maxs", flat);
-            return Ok(false);
-        }
-        Ok(true)
-    }
-
-    /// `SV_PushRotate`'s failed move (H2-12.5): `n` goes back to `entorig`, the pusher to where
-    /// and how it was and its time back, and its `blocked` runs.
-    fn block_rotation(
-        &mut self,
-        pusher: usize,
-        n: usize,
-        (entorig, pushorig, pushorigangles): (Vec3, Vec3, [f32; 3]),
-        movetime: f32,
-    ) -> Result<(), RunError> {
-        self.set_vector(n, "origin", entorig);
-        self.link_and_touch(n)?;
-        self.set_vector(pusher, "origin", pushorig);
-        self.set_angles(pusher, "angles", pushorigangles);
-        self.link(pusher)?;
-        let ltime = self.float(pusher, "ltime");
-        self.set_float(pusher, "ltime", ltime - movetime);
-        let blocked = self.function(pusher, "blocked");
-        if blocked != 0 {
-            let (p, o) = (self.value_of(pusher), self.value_of(n));
-            self.set_global("self", Slot::from_i32(p));
-            self.set_global("other", Slot::from_i32(o));
-            self.run(blocked)?;
-        }
-        Ok(())
+        Ok(blocked)
     }
 
     /// `SV_FlyExtras` (H2-12.6): a flying or swimming player is on the ground, hovers up and

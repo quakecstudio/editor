@@ -68,6 +68,8 @@ GAME_TYPES = {
     ("qs-sim", "GameBody"): "rule",
     ("qs-sim", "SwimScale"): "rule",
     ("qs-sim", "ProtocolVersion"): "rule",
+    ("qs-sim", "MoveTypes"): "rule",
+    ("qs-sim", "MoverSounds"): "rule",
     ("qs-client", "RefdefBounds"): "look",
     ("qs-client", "Dialect"): "look",
     ("qs-client", "CrossPixmap"): "look",

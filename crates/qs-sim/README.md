@@ -27,7 +27,8 @@ keys are not here: [`qs-game`](../qs-game/README.md) does those.
 | `world/level_change.rs`, `world/save.rs`, `world/hub.rs` | What goes to the next level, saved games, and Hexen II's levels that you can come back to |
 | `server.rs`, `server/call.rs` | `Server` and `ServerCall` |
 | `builtins.rs` | What the engine does when QuakeC calls it, such as `traceline` or `setorigin` |
-| `physics.rs` | How each kind of entity moves: doors, grenades, falling items |
+| `physics.rs`, `physics/pusher.rs` | How each kind of entity moves: grenades and falling items, and doors and lifts |
+| `physics/rules.rs` | The rules in which Quake, QuakeWorld and Hexen II move things differently |
 | `player.rs`, `pmove.rs` | How a player moves, and how a QuakeWorld player moves |
 | `monster_move.rs` | How a monster walks |
 | `collision.rs`, `collision/` | What a moving box hits |
@@ -67,8 +68,10 @@ QuakeWorld's frame is different, and is in `world/quakeworld.rs`.
 | A console command | The table in `console.rs`, or `user_commands.rs` when a player sends it to the server |
 | A setting | `settings.rs` |
 | Something that the IDE does to a running game | A file of its own in `world/` |
-| A way for an entity to move | `MoveType` and `physics` in `physics.rs` |
+| A way for an entity to move | `MoveType` and `move_entity` in `physics.rs` |
+| A way in which one game moves things differently | A rule in `physics/rules.rs` |
 
 **Spec:** [the world](../../docs/spec/engine/world.md), [physics](../../docs/spec/engine/physics.md),
+[the games' physics rules](../../docs/spec/engine/physics-rules.md),
 [monsters' moves](../../docs/spec/engine/move.md), [messages](../../docs/spec/engine/net.md),
 [QuakeWorld](../../docs/spec/quakeworld.md) and [Hexen II](../../docs/spec/hexen2.md).

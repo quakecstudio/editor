@@ -17,6 +17,7 @@ use crate::debug::Debugger;
 use crate::messages::{ServerMessages, Vis};
 use crate::physics::Sound;
 use crate::physics::quakeworld::QuakeWorldServer;
+use crate::physics::rules::PhysicsRules;
 use crate::protocol::Protocol;
 use crate::rerelease::BuiltinTable;
 use crate::world::Tracer;
@@ -70,6 +71,8 @@ pub struct Server {
     pub(crate) loaded: bool,
     /// QuakeWorld's server clocks and movement settings (QW-5, QW-6), unread under Quake's.
     pub(crate) quakeworld: QuakeWorldServer,
+    /// The rules by which the server's engine moves things.
+    pub(crate) rules: PhysicsRules,
 }
 
 impl Server {
@@ -84,6 +87,7 @@ impl Server {
         clients: Clients,
         messages: ServerMessages,
     ) -> Self {
+        let rules = PhysicsRules::from(engine.profile);
         let mut builtins = BaseBuiltins::with_engine(engine);
         builtins
             .engine_mut()
@@ -106,6 +110,7 @@ impl Server {
             console_out: Vec::new(),
             loaded: false,
             quakeworld: QuakeWorldServer::default(),
+            rules,
         }
     }
 
