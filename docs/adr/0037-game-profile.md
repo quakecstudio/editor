@@ -39,6 +39,123 @@ Run on main at `254c336b0`.
 | How many places name a value of the two types that go | `git grep -E "EngineProfile::"` and `git grep -E "OpcodeSet::"` over `crates`, `apps`, `xtask` and `fuzz` | 146 lines in 15 files, and 85 lines in 33 files |
 | `Engine` can move to L0 | The move, then `cargo xtask layers` | It passes. `Engine` depends on nothing |
 
+### The engines' physics, function by function
+
+For [#1552](https://github.com/quakecstudio/editor/issues/1552). Each function of three files of
+FTEQW was read beside the function that id's source has for it, at the commits that
+[`docs/spec/engine/physics-rules.md`](../spec/engine/physics-rules.md) names. id's functions are
+those of WinQuake. Where only one of the others has the function, it is QuakeWorld's or uHexen2's.
+A rule is a statement of that file. "Same in every engine" means that no rule is needed.
+
+FTEQW's `server/sv_phys.c`:
+
+| FTEQW's | id's | Rule |
+| --- | --- | --- |
+| `WPhys_Init` | none | registers the settings, no rule |
+| `SV_CheckAllEnts` | `SV_CheckAllEnts` | commented out in FTEQW |
+| `WPhys_CheckVelocity` | `SV_CheckVelocity` | PRULE-1.1, PRULE-2.2 |
+| `WPhys_RunThink` | `SV_RunThink` | PRULE-1.2, PRULE-2.3 |
+| `WPhys_Impact` | `SV_Impact` | same in every engine |
+| `ClipVelocity` | `ClipVelocity` | same in every engine |
+| `WPhys_PortalTransform` | none | PRULE-2.19 |
+| `WPhys_FlyMove` | `SV_FlyMove` | PRULE-1.19, PRULE-2.11 |
+| `WPhys_AddGravity` | `SV_AddGravity` | PRULE-1.3, PRULE-2.4 |
+| `WPhys_PushEntity` | `SV_PushEntity` | PRULE-1.11, PRULE-2.17 |
+| `WPhys_PushAngles` | `SV_PushRotate` | PRULE-1.8, PRULE-2.10 |
+| `WPhys_Push` | `SV_Push` | PRULE-1.6, PRULE-2.8 |
+| `WPhys_PushMove` | `SV_PushMove` | PRULE-1.6, PRULE-2.8 |
+| `WPhys_Physics_Pusher` | `SV_Physics_Pusher` | PRULE-1.7, PRULE-2.9 |
+| `WPhys_Physics_Follow` | none | PRULE-2.16 |
+| `WPhys_Physics_Noclip` | `SV_Physics_Noclip` | PRULE-2.19, else the same |
+| `WPhys_CheckWaterTransition` | `SV_CheckWaterTransition` | PRULE-1.13, PRULE-2.12 |
+| `WPhys_Physics_Toss` | `SV_Physics_Toss` | PRULE-1.4, PRULE-2.5, PRULE-2.6, PRULE-2.7 |
+| `WPhys_Physics_Step` | `SV_Physics_Step` | PRULE-1.13, PRULE-2.5, PRULE-2.12 |
+| `SV_ProgStartFrame` | `SV_ProgStartFrame` | same in every engine |
+| `WPhys_CheckStuck` | `SV_CheckStuck` | same in every engine |
+| `WPhys_CheckWater` | `SV_CheckWater` | PRULE-2.14 |
+| `WPhys_WallFriction` | `SV_WallFriction` | same in every engine |
+| `SV_TryUnstick` | `SV_TryUnstick` | PRULE-2.13, commented out in FTEQW |
+| `SV_WalkMove` | `SV_WalkMove` | not compiled in FTEQW |
+| `WPhys_SetOnGround` | none | commented out in FTEQW |
+| `WPhys_WalkMove` | `SV_WalkMove` | PRULE-2.13 |
+| `WPhys_MoveChain` | none | PRULE-1.12, PRULE-2.18 |
+| `WPhys_RunEntity` | `SV_RunEntity` | PRULE-1.10, PRULE-2.16 |
+| `WPhys_RunNewmis` | `SV_RunNewmis` | PRULE-1.5, PRULE-2.15 |
+| `WPhys_Trace_Toss` | `SV_Trace_Toss` | a builtin's, no part of the frame |
+| `World_Physics_Frame` | `SV_Physics` | PRULE-2.15 |
+| `SV_Physics` | `SV_Physics` | PRULE-1.5, PRULE-2.15 |
+| `SV_SetMoveVars` | `SV_SetMoveVars` | PRULE-1.3, PRULE-2.27 |
+
+FTEQW's `server/world.c`, built with its grid of cells:
+
+| FTEQW's | id's | Rule |
+| --- | --- | --- |
+| `World_InitBoxHull` | `SV_InitBoxHull` | same in every engine |
+| `World_HullForBox` | `SV_HullForBox` | same in every engine |
+| `World_BoxTrace` | none | only FTEQW has it, for a capsule |
+| `World_CapsuleTrace` | none | only FTEQW has it, for a capsule |
+| `World_CapsuleForBox` | none | only FTEQW has it, for a capsule |
+| `World_CreateAreaNode` | `SV_CreateAreaNode` | PRULE-2.24 |
+| `World_ClearWorld_Nodes` | `SV_ClearWorld` | PRULE-2.24 |
+| `World_ClearWorld_AreaGrid` | `SV_ClearWorld` | PRULE-2.24 |
+| `World_ClearWorld` | `SV_ClearWorld` | PRULE-2.24 |
+| `World_UnlinkEdict` | `SV_UnlinkEdict` | PRULE-2.24 |
+| `World_TouchLinks` | `SV_TouchLinks` | PRULE-1.20, PRULE-2.25, not compiled with the grid |
+| `World_TouchAllLinks` | `SV_TouchLinks` | PRULE-2.25 |
+| `World_LinkEdict` | `SV_LinkEdict` | PRULE-1.16, PRULE-2.23, PRULE-2.24 |
+| `WorldQ2_UnlinkEdict` | none | Quake II's |
+| `WorldQ2_LinkEdict` | none | Quake II's |
+| `WorldQ2_AreaEdicts_r` | none | Quake II's |
+| `WorldQ2_AreaEdicts` | none | Quake II's |
+| `WorldQ2_ModelForEntity` | none | Quake II's |
+| `WorldQ2_ClipMoveToEntities` | none | Quake II's |
+| `WorldQ2_Move` | none | Quake II's |
+| `World_PointContentsWorldOnly` | `SV_PointContents` | PRULE-1.14 |
+| `World_PointContentsAllBSPs` | none | PRULE-2.14 |
+| `World_TestEntityPosition` | `SV_TestEntityPosition` | PRULE-2.20 |
+| `World_TransformedTrace` | `SV_RecursiveHullCheck` | PRULE-1.18, PRULE-2.23 |
+| `World_ClipMoveToEntity` | `SV_ClipMoveToEntity` | PRULE-1.15, PRULE-2.20, PRULE-2.22, PRULE-2.23 |
+| `World_AreaEdicts_r` | none | only FTEQW has it, lists the edicts in a box |
+| `World_AreaEdicts` | none | only FTEQW has it, lists the edicts in a box |
+| `World_PortalCSG` | none | PRULE-2.19 |
+| `World_ClipToEverything` | none | only FTEQW has it, for `MOVE_EVERYTHING` |
+| `World_ClipToLinks` | `SV_ClipToLinks` | PRULE-1.17, PRULE-2.21 |
+| `World_ClipToAllLinks` | `SV_ClipToLinks` | PRULE-2.24 |
+| `World_ContentsOfLinks` | none | PRULE-2.14 |
+| `World_ContentsOfAllLinks` | none | PRULE-2.14 |
+| `World_ClipToNetwork` | none | only FTEQW has it, for a client's program |
+| `World_MoveBounds` | `SV_MoveBounds` | same in every engine |
+| `SV_AntiKnockBack` | none | only FTEQW has it, with `sv_antilag` 3 |
+| `World_Move` | `SV_Move` | PRULE-2.20, PRULE-2.22 |
+
+The rest of that file is FTEQW's rigid body engine, for `MOVETYPE_PHYSICS`, which no other engine
+has: `World_RegisterPhysicsEngine`, `World_RBE_Shutdown`, `World_UnregisterPhysicsEngine`, `World_RBE_Start`, `World_Destroy`, `GenerateCollisionMesh_BSP`, `GenerateCollisionMesh_Alias`, `CollisionMesh_CleanupMesh`, `World_GenerateCollisionMesh`, `World_ReleaseCollisionMesh`.
+
+FTEQW's `common/pmove.c`, with the functions of QuakeWorld's client:
+
+| FTEQW's | id's | Rule |
+| --- | --- | --- |
+| `PM_Init` | `Pmove_Init` | same in every engine |
+| `PM_AddTouchedEnt` | none | keeps a repeat out of the list, no rule |
+| `PM_ClipVelocity` | `PM_ClipVelocity` | same in every engine |
+| `PM_PortalTransform` | none | PRULE-2.19 |
+| `PM_PlayerTracePortals` | none | PRULE-2.19 |
+| `PM_SlideMove` | `PM_FlyMove` | PRULE-2.19, PRULE-2.27 |
+| `PM_StepSlideMove` | `PM_GroundMove` | PRULE-2.26, PRULE-2.27 |
+| `PM_Friction` | `PM_Friction` | PRULE-2.26, PRULE-2.27 |
+| `PM_Accelerate` | `PM_Accelerate` | same in every engine |
+| `PM_AirAccelerate` | `PM_AirAccelerate` | PRULE-2.27 |
+| `PM_WaterMove` | `PM_WaterMove` | PRULE-2.26, PRULE-2.27 |
+| `PM_FlyMove` | none | PRULE-2.26 |
+| `PM_LadderMove` | none | PRULE-2.26 |
+| `PM_AirMove` | `PM_AirMove` | PRULE-2.26, PRULE-2.27 |
+| `PM_CategorizePosition` | `PM_CatagorizePosition` | PRULE-2.26 |
+| `PM_CheckJump` | `JumpButton` | PRULE-2.26, PRULE-2.27 |
+| `PM_CheckWaterJump` | `CheckWaterJump` | PRULE-2.26 |
+| `PM_NudgePosition` | `NudgePosition` | PRULE-2.26 |
+| `PM_SpectatorMove` | `SpectatorMove` | PRULE-2.26 |
+| `PM_PlayerMove` | `PlayerMove` | PRULE-1.9, PRULE-2.26 |
+
 ## Options
 
 | Option | Consequences |

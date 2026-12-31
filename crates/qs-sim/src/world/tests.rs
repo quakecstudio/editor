@@ -1315,6 +1315,7 @@ pub(crate) fn run_on(spec: &MapSpec, source: &str, entities: &str) -> Running {
 // spec PHYS-1.3: then the server's time advances by the frame
 // spec PHYS-2.1: a think runs when nextthink is within the frame, at nextthink or, when that
 // is past, now; nextthink 0 never thinks
+// spec PRULE-1.2: Quake's thinks once in a frame
 #[test]
 fn thinks_run_on_time() {
     let source = "float starts; float started_at;\n\
@@ -1362,6 +1363,7 @@ fn force_retouch_touches_every_frame() {
 }
 
 // spec PHYS-1.2: a movetype no entity may have is id's Sys_Error, the movetype as an int
+// spec PRULE-1.10: Quake's stops at a movetype it does not know
 #[test]
 fn a_bad_movetype_stops_the_server() {
     for (movetype, message) in [("3", "bad movetype 3"), ("1.5", "bad movetype 1")] {
@@ -1375,6 +1377,7 @@ fn a_bad_movetype_stops_the_server() {
 
 // spec PHYS-1.2: an entity spawned during the frame moves in the same frame
 // spec PHYS-2.3: noclip moves by velocity and turns by avelocity, linking
+// spec PRULE-1.5: Quake's runs every edict in turn in each host frame
 #[test]
 fn noclip_and_entities_spawned_mid_frame() {
     let source = "void() mover = { self.movetype = 8; self.velocity = '100 0 0'; \
@@ -1399,6 +1402,7 @@ fn noclip_and_entities_spawned_mid_frame() {
 // spec PHYS-4.2: else gravity pulls it and it is pushed by its velocity
 // spec PHYS-4.3: on a floor it lands, its velocity cleared
 // spec PHYS-6.4: gravity is 800, scaled by the progs' gravity field when it is not 0
+// spec PRULE-1.3, PRULE-1.4: Quake's gravity is scaled, and what lies on the ground stays
 #[test]
 fn tossed_entities_fall_and_land() {
     let source = format!(
@@ -1446,6 +1450,7 @@ fn bouncers_bounce() {
 
 // spec PHYS-4.2: a flyer feels no gravity
 // spec PHYS-6.3: velocity is bounded to 2000 on each axis
+// spec PRULE-1.1: Quake's bounds each part of the velocity
 #[test]
 fn flyers_ignore_gravity_and_speed_is_bounded() {
     let source = "void() dart = { self.movetype = 5; self.velocity = '3000 0 0'; };\n";
@@ -1674,6 +1679,7 @@ fn lift_of(
 // spec PHYS-3.2: it moves by velocity times the move's time
 // spec PHYS-3.3: what stands on it moves with it
 // spec PHYS-3.4: a moved entity loses FL_ONGROUND and is pushed by the same move
+// spec PRULE-1.6: Quake's pusher moves its rider by a trace
 #[test]
 fn a_lift_carries_its_rider() {
     let mut run = lift(&ledge(), "0 0 100", "0.3", "200", "");
@@ -2226,6 +2232,7 @@ fn water_jumps() {
 
 // spec PHYS-8.1: a connected client runs PlayerPreThink, has its velocity bounded, moves,
 // touches triggers and runs PlayerPostThink, each think with self the client and time now
+// spec PRULE-1.9: Quake's moves the player in the frame
 #[test]
 fn the_client_thinks_around_its_move() {
     let more = "void() PlayerPostThink = { self.armorvalue = self.origin * '1 0 0'; \
@@ -2662,6 +2669,7 @@ fn a_slow_bounce_lands() {
 // spec PHYS-4.4: going into liquid from empty, or out of it, makes the splash; staying makes
 // none
 // spec PHYS-5.1: a stepping monster checks the water every frame
+// spec PRULE-1.13: Quake's splash
 #[test]
 fn one_splash_going_in() {
     let source = format!(
@@ -2681,6 +2689,7 @@ fn one_splash_going_in() {
 
 // spec PHYS-5.1: flying or swimming monsters do not fall; landing makes the sound only from a
 // fall faster than 80, and only on landing
+// spec PRULE-1.13: Quake's landing
 #[test]
 fn falls_and_their_sound() {
     let source = format!(

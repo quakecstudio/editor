@@ -6,7 +6,7 @@
 use crate::limits::{
     LIMIT_MAX_DATAGRAM, LIMIT_MAX_MODELS, LIMIT_MAX_SOUNDS, LIMIT_NUM_BUILTINS, LIMIT_RUNAWAY,
 };
-use crate::{Engine, Game, H2_LIMIT_NUM_BUILTINS, H2_LIMIT_RUNAWAY, QW_LIMIT_NUM_BUILTINS};
+use crate::{Engine, Game, H2_LIMIT_NUM_BUILTINS, H2_LIMIT_RUNAWAY, Progs, QW_LIMIT_NUM_BUILTINS};
 
 /// The size of id's signon buffer, 8192 (BUILTIN-13.3).
 pub const BUILTIN_SIGNON_SIZE: usize = 8192;
@@ -129,6 +129,36 @@ impl GameProfile {
             Game::Hexen2 => Engine::Hexen2,
         };
         Self { game, engine }
+    }
+
+    /// The game that `progs`, the program of a game folder, is for, `game` when its header names
+    /// none (ENGT-6.5), on the engine it was made for (ENGT-6.1): FTEQW for a program only it
+    /// plays, the game's own engine for any other.
+    #[must_use]
+    pub fn of_program(game: Game, progs: &Progs<'_>) -> Self {
+        let game = progs.game().unwrap_or(game);
+        if progs.only_fte_plays() {
+            Self {
+                game,
+                engine: Engine::Fteqw,
+            }
+        } else {
+            Self::own(game)
+        }
+    }
+
+    /// Whether the preview host has rules of the engine's own (ENGT-6.8). It plays any other
+    /// engine's game as id's engine does.
+    #[must_use]
+    pub const fn has_own_play(self) -> bool {
+        match self.engine {
+            Engine::Vanilla
+            | Engine::VkQuake
+            | Engine::Fteqw
+            | Engine::QuakeWorld
+            | Engine::Hexen2 => true,
+            Engine::QuakeSpasm | Engine::Ironwail | Engine::DarkPlaces | Engine::Kex => false,
+        }
     }
 
     /// The first game `engine` plays, in [`Game::ALL`] order: Quake for FTEQW.

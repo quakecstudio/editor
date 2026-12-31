@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 
+use qc_progs::{Engine, Game, GameProfile};
 use qs_pak::PakError;
 use qs_wad::WadError;
 
@@ -1083,4 +1084,39 @@ fn path_ids_double_per_game_directory() {
     );
     assert!(first.admits_companion_from(first.next()));
     assert!(!first.next().admits_companion_from(first));
+}
+
+// spec ENGT-6.6: Quake loads progs.dat and QuakeWorld qwprogs.dat first, wherever they are; on
+// FTEQW either loads the one in the nearer game directory, its own when one has both, and with
+// neither progs.dat is named
+#[test]
+fn a_server_loads_its_engines_program() {
+    let own = GameProfile::own;
+    let fte = |game| GameProfile::new(game, Engine::Fteqw).unwrap();
+    let loaded = |files: &[&str], profile| {
+        let tree = files.iter().fold(quake_world_tree("."), |tree, file| {
+            tree.file(file, b"progs")
+        });
+        let words = ["-game", "mymod"];
+        Vfs::quake_world(tree, &words, ".", Some("mymod"))
+            .unwrap()
+            .server_progs(profile, "e1m1")
+    };
+    let nearer_quake = ["./qw/qwprogs.dat", "./mymod/progs.dat"];
+    let nearer_quake_world = ["./id1/progs.dat", "./mymod/qwprogs.dat"];
+    let both = ["./mymod/progs.dat", "./mymod/qwprogs.dat"];
+    for game in [Game::Quake, Game::QuakeWorld] {
+        assert_eq!(loaded(&nearer_quake, fte(game)), "progs.dat");
+        assert_eq!(loaded(&nearer_quake_world, fte(game)), "qwprogs.dat");
+        assert_eq!(loaded(&[], fte(game)), "progs.dat");
+        assert_eq!(loaded(&[], own(game)), "progs.dat");
+    }
+    for files in [nearer_quake, nearer_quake_world, both] {
+        assert_eq!(loaded(&files, own(Game::Quake)), "progs.dat");
+        assert_eq!(loaded(&files, own(Game::QuakeWorld)), "qwprogs.dat");
+    }
+    assert_eq!(loaded(&both, fte(Game::Quake)), "progs.dat");
+    assert_eq!(loaded(&both, fte(Game::QuakeWorld)), "qwprogs.dat");
+    let only = ["./mymod/progs.dat"];
+    assert_eq!(loaded(&only, own(Game::QuakeWorld)), "progs.dat");
 }

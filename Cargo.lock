@@ -4384,6 +4384,7 @@ version = "2026.12.1"
 dependencies = [
  "miniz_oxide 0.9.1",
  "proptest",
+ "qc-progs",
  "qs-bsp",
  "qs-bytes",
  "qs-map",
@@ -6709,6 +6710,7 @@ dependencies = [
  "qc-codegen",
  "qc-diag",
  "qc-edict",
+ "qc-engines",
  "qc-entities",
  "qc-ide",
  "qc-lexer",

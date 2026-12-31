@@ -331,18 +331,6 @@ impl Args {
         .map_err(|e| Error::Load(e.to_string()))
     }
 
-    /// The progs of the map `map`: QuakeWorld's `qwprogs.dat`, or `progs.dat` without one
-    /// (QW-1.1), Hexen II's as `maplist.txt` names it (H2-2.4), or `progs.dat`.
-    pub(super) fn progs_name(&self, search_path: &Vfs<StdFs>, map: &str) -> String {
-        match self.profile.game() {
-            qc_progs::Game::QuakeWorld if search_path.find(b"qwprogs.dat").is_some() => {
-                "qwprogs.dat".to_owned()
-            }
-            qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => "progs.dat".to_owned(),
-            qc_progs::Game::Hexen2 => search_path.hexen2_progs(map),
-        }
-    }
-
     /// The rerelease's strings for `progs`, none without the file, and the line that tells of the
     /// keys `progs` prints that have no text (RRE-1.11).
     pub(super) fn localization_of(

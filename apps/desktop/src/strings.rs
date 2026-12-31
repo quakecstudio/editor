@@ -616,6 +616,10 @@ pub enum Text {
     PlayInstalledMap,
     /// The field's hint: what an empty field does.
     PlayInstalledMapHint,
+    /// The dialog's picker of the engine to play a game as.
+    PlayInstalledEngine,
+    /// The picker's first choice: the engine that each game's program was made for (ENGT-6).
+    PlayInstalledEngineMadeFor,
     /// What the dialog says when no install was found.
     PlayInstalledNone,
     /// What a project built on an add-on starts from and plays over.
@@ -1443,7 +1447,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 685] = [
+    pub const ALL: [Self; 687] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1675,6 +1679,8 @@ impl Text {
         Self::PlayInstalledMods,
         Self::PlayInstalledMap,
         Self::PlayInstalledMapHint,
+        Self::PlayInstalledEngine,
+        Self::PlayInstalledEngineMadeFor,
         Self::PlayInstalledNone,
         Self::AddOnFrom,
         Self::NewProjectChoose,
@@ -2442,6 +2448,8 @@ impl Text {
             Self::PlayInstalledMods => "Mods",
             Self::PlayInstalledMap => "Start on map",
             Self::PlayInstalledMapHint => "The game's own first map when empty",
+            Self::PlayInstalledEngine => "Play as engine",
+            Self::PlayInstalledEngineMadeFor => "The one the game was made for",
             Self::PlayInstalledNone => {
                 "No install of Quake or Hexen II was found. Set up Quake's files first, from \
                  the Welcome page or File, Quake Files."

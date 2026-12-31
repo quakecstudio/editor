@@ -7,12 +7,14 @@
 
 use std::path::{Path, PathBuf};
 
+use eframe::egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use qc_progs::Engine;
 use qs_install::{Release, Title};
 use qs_workbench::{InstalledGame, InstalledPlay};
 
-use super::Chosen;
+use super::{Chosen, Start};
 use crate::strings::Text;
 use crate::theme::{Mode, Theme};
 
@@ -51,15 +53,21 @@ fn games(folder: &Path) -> Vec<InstalledGame> {
 }
 
 /// The dialog's body drawn over `games`, with `map` typed, the last click's choice kept.
-fn drawn(games: Vec<InstalledGame>, map: &str) -> Harness<'static, (String, Option<Chosen>)> {
+fn drawn(games: Vec<InstalledGame>, map: &str) -> Harness<'static, (Start, Option<Chosen>)> {
     let theme = Theme::load(Mode::Dark).unwrap();
     let mut harness = theme.harness().build_ui_state(
-        move |ui, (map, chosen): &mut (String, Option<Chosen>)| {
-            if let Some(clicked) = theme.installed_body(ui, &games, map) {
+        move |ui, (start, chosen): &mut (Start, Option<Chosen>)| {
+            if let Some(clicked) = theme.installed_body(ui, &games, start) {
                 *chosen = Some(clicked);
             }
         },
-        (map.to_owned(), None),
+        (
+            Start {
+                map: map.to_owned(),
+                engine: None,
+            },
+            None,
+        ),
     );
     harness.run();
     harness
@@ -105,6 +113,7 @@ fn a_click_plays_the_folder_on_the_map_typed() {
             release: Release::Original,
             folder: Some("mymod".to_owned()),
             map: Some("e1m1".to_owned()),
+            engine: None,
         }))
     );
     let mut harness = drawn(games(&dir.0), "");
@@ -117,6 +126,7 @@ fn a_click_plays_the_folder_on_the_map_typed() {
             release: Release::Original,
             folder: None,
             map: None,
+            engine: None,
         }))
     );
     harness.get_by_label(Text::PaletteCancel.get()).click();
@@ -146,4 +156,49 @@ fn only_a_published_add_on_is_named_as_published() {
     let harness = drawn(games(&dir.0), "");
     harness.get_by_label("rogue");
     assert!(harness.query_by_label(Text::AddOnRogue.get()).is_none());
+}
+
+// spec ENGT-6.5, ENGT-6.8: the dialog says each game plays as the engine it was made for, and
+// offers the engines with rules of their own that play one; a mod then plays as the one chosen
+#[test]
+fn a_person_chooses_the_engine() {
+    let dir = install("engine");
+    let mut harness = drawn(games(&dir.0), "");
+    let picker = Text::PlayInstalledEngine.get();
+    harness
+        .get_by_role_and_label(Role::ComboBox, picker)
+        .click();
+    harness.run();
+    harness.get_by_label(Text::PlayInstalledEngineMadeFor.get());
+    harness.get_by_label(Engine::QuakeWorld.name());
+    for engine in [Engine::Hexen2, Engine::DarkPlaces] {
+        assert!(harness.query_by_label(engine.name()).is_none());
+    }
+    harness.get_by_label(Engine::Fteqw.name()).click();
+    harness.run();
+    assert_eq!(harness.state().0.engine, Some(Engine::Fteqw));
+    harness.get_by_label("mymod").click();
+    harness.run();
+    assert_eq!(
+        harness.state().1,
+        Some(Chosen::Play(InstalledPlay {
+            install: dir.0.clone(),
+            release: Release::Original,
+            folder: Some("mymod".to_owned()),
+            map: None,
+            engine: Some(Engine::Fteqw),
+        }))
+    );
+}
+
+// spec ENGT-6.8: a game that does not offer the engine chosen cannot be clicked
+#[test]
+fn a_game_the_engine_does_not_play_is_disabled() {
+    let dir = install("disabled");
+    let mut harness = drawn(games(&dir.0), "");
+    harness.state_mut().0.engine = Some(Engine::Hexen2);
+    harness.run();
+    harness.get_by_label("mymod").click();
+    harness.run();
+    assert_eq!(harness.state().1, None);
 }

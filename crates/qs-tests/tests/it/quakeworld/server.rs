@@ -222,6 +222,7 @@ fn a_quake_world_world_runs_its_physics_on_its_own_clock() {
 // again when the loop reaches it
 // spec QW-5.5: newmis runs at once with a twentieth of a second, which the edicts after it keep
 // spec QW-7.1: StartFrame runs before the map's entities spawn, with the clock at 1
+// spec PRULE-1.5: QuakeWorld's runs an edict once for a value of its own clock
 #[test]
 fn newmis_runs_at_once_and_the_rest_of_the_run_keeps_its_time() {
     let bsp_bytes = compiled(&map());
@@ -266,6 +267,7 @@ fn newmis_runs_at_once_and_the_rest_of_the_run_keeps_its_time() {
 }
 
 // spec QW-5.4: a walking edict, MOVETYPE_WALK, is a bad movetype to the server's physics
+// spec PRULE-1.10: QuakeWorld's stops at a movetype it does not know
 #[test]
 fn a_walking_edict_is_a_bad_movetype() {
     let bsp_bytes = compiled(&map());
@@ -282,6 +284,7 @@ fn a_walking_edict_is_a_bad_movetype() {
 
 // spec QW-6.1: a think runs again while its next think falls in the frame, and a think that
 // frees its entity stops the entity's move
+// spec PRULE-1.2: QuakeWorld's thinks again in the frame
 #[test]
 fn thinks_run_until_the_next_is_past_the_frame() {
     let bsp_bytes = compiled(&map());
@@ -308,6 +311,7 @@ fn thinks_run_until_the_next_is_past_the_frame() {
 // spec QW-6.2: gravity is the level's movevars, read once when it spawns, with no scale per entity
 // spec QW-6.3: a tossed entity moving up leaves the ground and moves
 // spec QW-7.3: the movement settings are read into movevars after the entities spawn
+// spec PRULE-1.3, PRULE-1.4: QuakeWorld's gravity has no scale, and what rises leaves the floor
 #[test]
 fn tossed_entities_fall_by_the_levels_gravity() {
     let bsp_bytes = compiled(&map());
@@ -394,6 +398,7 @@ fn boxed(solid: u8) -> String {
 // spec QW-6.4: an entity a pusher cannot move out of its way blocks it: the pusher goes back and
 // its blocked runs with other the blocker
 // spec QW-6.5: a blocked pusher's ltime does not move on
+// spec PRULE-1.6: QuakeWorld's ltime waits for a push that was not blocked
 #[test]
 fn a_pusher_is_blocked_by_what_it_cannot_move() {
     let bsp_bytes = compiled(&room_with_pushers());
@@ -466,6 +471,7 @@ fn a_pusher_with_no_brush_model_stays_as_solid_as_it_was() {
 }
 
 // spec QW-6.4: an entity standing on a pusher moves with it, by its origin
+// spec PRULE-1.6: QuakeWorld's pusher adds to its rider's origin
 #[test]
 fn a_pusher_carries_its_rider() {
     let bsp_bytes = compiled(&room_with_pushers());
@@ -490,6 +496,7 @@ fn a_pusher_carries_its_rider() {
 }
 
 // spec QW-6.6: a pusher's think that moves it pushes its rider along that move
+// spec PRULE-1.7: QuakeWorld's pushes along a think's move
 #[test]
 fn a_pusher_think_that_moves_it_pushes() {
     let bsp_bytes = compiled(&room_with_pushers());
@@ -514,6 +521,7 @@ fn a_pusher_think_that_moves_it_pushes() {
 }
 
 // spec QW-6.7: pointcontents reads a current as itself in QuakeWorld, where Quake's reads water
+// spec PRULE-1.14: QuakeWorld's keeps a current
 #[test]
 fn currents_stay_currents() {
     const CONTENTS_EMPTY: i32 = -1;

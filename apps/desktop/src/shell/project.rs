@@ -82,12 +82,14 @@ impl Shell {
                 release,
                 folder,
                 map,
+                engine,
             } = play;
             let params = PlayInstalledParams {
                 install,
                 release,
                 folder,
                 map,
+                engine,
                 game: None,
             };
             let _: Option<PreviewStatus> = self.run(PLAY_INSTALLED, &params);

@@ -5,10 +5,10 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// An engine a project can target (ENGT-3.14), written by its id (ENGT-3.13).
-///
-/// An engine is not a game: FTEQW plays Quake, QuakeWorld and Hexen II.
-/// [`GameProfile`](crate::GameProfile) is a game with the engine that plays it.
+// ENGT-3.14, and ENGT-3.13 for the ids. The descriptions below are read in the app, so they cite
+// nothing. `GameProfile` is a game with the engine that plays it.
+/// An engine a project can target, written by its id. An engine is not a game: FTEQW plays Quake,
+/// QuakeWorld and Hexen II.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {
@@ -26,9 +26,9 @@ pub enum Engine {
     DarkPlaces,
     /// The 2021 KEX rerelease engine.
     Kex,
-    /// id's QuakeWorld server, `qwsv` (QW-3).
+    /// id's QuakeWorld server, `qwsv`.
     QuakeWorld,
-    /// Hexen II's engine, as uHexen2 builds it (H2-4).
+    /// Hexen II's engine, as uHexen2 builds it.
     Hexen2,
 }
 

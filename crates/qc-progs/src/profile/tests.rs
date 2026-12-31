@@ -6,7 +6,7 @@
 )]
 
 use super::GameProfile;
-use crate::{Engine, Game};
+use crate::{Definitions, Engine, Format, Game, Progs, ProgsFile, ReadOptions, Statement, write};
 
 fn profile(game: Game, engine: Engine) -> GameProfile {
     GameProfile::new(game, engine).unwrap()
@@ -156,4 +156,101 @@ fn an_engines_first_game() {
         let first = GameProfile::all().find(|profile| profile.engine() == engine);
         assert_eq!(Some(GameProfile::first_of(engine)), first);
     }
+}
+
+/// The header CRC of a program whose system definitions are no game's.
+const NO_GAMES_CRC: i32 = 1;
+
+/// The game and engine of a Quake folder whose program has the header CRC `crc`, the format
+/// `format` and one statement of the opcode `op`.
+fn found(crc: i32, format: Format, op: u32) -> (Game, Engine) {
+    let bytes = write(&ProgsFile {
+        format,
+        crc,
+        statements: vec![Statement {
+            op,
+            ..Statement::default()
+        }],
+        ..ProgsFile::default()
+    })
+    .unwrap();
+    let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+    let profile = GameProfile::of_program(Game::Quake, &progs);
+    (profile.game(), profile.engine())
+}
+
+// spec ENGT-6.8: the engines the host has rules for, the others playing as id's
+#[test]
+fn engines_with_play_of_their_own() {
+    let as_ids = [
+        Engine::QuakeSpasm,
+        Engine::Ironwail,
+        Engine::DarkPlaces,
+        Engine::Kex,
+    ]
+    .map(|engine| ((Game::Quake, engine), false));
+    holds(GameProfile::has_own_play, true, &as_ids);
+}
+
+// spec ENGT-6.1, ENGT-6.2: a program in either of FTE's formats is FTEQW's with id's opcodes
+// alone, as the game its CRC names; uHexen2's version 7 is no sign
+#[test]
+fn ftes_format_is_a_sign() {
+    let quake = Definitions::Quake.header_crc();
+    let hexen2 = Definitions::Hexen2V112.header_crc();
+    for format in [Format::Fte16, Format::Fte32] {
+        assert_eq!(found(quake, format, 0), FTE_QUAKE);
+        assert_eq!(
+            found(Definitions::QuakeWorld.header_crc(), format, 0),
+            FTE_QW
+        );
+        assert_eq!(found(NO_GAMES_CRC, format, 0), FTE_QUAKE);
+    }
+    for format in [Format::V6, Format::Uhexen2] {
+        assert_eq!(found(quake, format, 0), (Game::Quake, Engine::Vanilla));
+        assert_eq!(found(hexen2, format, 0), UHEXEN2);
+    }
+}
+
+// spec ENGT-6.3: the first opcode past a game's own is a sign, and its last is none
+#[test]
+fn an_opcode_past_the_games_own_is_a_sign() {
+    let own = (Game::Quake, Engine::Vanilla);
+    let quake = Definitions::Quake.header_crc();
+    assert_eq!(found(quake, Format::V6, 65), own);
+    assert_eq!(found(quake, Format::V6, 66), FTE_QUAKE);
+    let quake_world = Definitions::QuakeWorld.header_crc();
+    assert_eq!(found(quake_world, Format::V6, 65), QWSV);
+    assert_eq!(found(quake_world, Format::V6, 66), FTE_QW);
+    let hexen2 = Definitions::Hexen2V112.header_crc();
+    assert_eq!(found(hexen2, Format::V6, 104), UHEXEN2);
+    assert_eq!(found(hexen2, Format::V6, 105), FTE_H2);
+}
+
+// spec ENGT-6.4: with a CRC of no game, as HexenWorld's programs have, Hexen II's opcodes are no
+// sign
+#[test]
+fn hexen_worlds_opcodes_are_no_sign() {
+    let own = (Game::Quake, Engine::Vanilla);
+    for op in [66, 104] {
+        assert_eq!(found(NO_GAMES_CRC, Format::V6, op), own);
+    }
+    assert_eq!(found(NO_GAMES_CRC, Format::V6, 105), FTE_QUAKE);
+}
+
+// spec ENGT-6.7: a program that declares a builtin past id's, as Arcane Dimensions does, is id's
+#[test]
+fn a_builtin_is_no_sign() {
+    let bytes = write(&ProgsFile {
+        functions: vec![crate::Function {
+            first_statement: -400,
+            ..crate::Function::default()
+        }],
+        strings: vec![0],
+        ..ProgsFile::default()
+    })
+    .unwrap();
+    let progs = Progs::read(&bytes).unwrap();
+    let own = GameProfile::own(Game::Quake);
+    assert_eq!(GameProfile::of_program(Game::Quake, &progs), own);
 }

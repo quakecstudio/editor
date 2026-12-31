@@ -9,6 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The game and engine whose program file the search path is asked for.
+qc-progs = { workspace = true }
 miniz_oxide = { workspace = true, features = ["with-alloc"] }
 # QuakeSpasm's path ids, which decide whether a map's companion files are taken (BSP-18.4).
 qs-bsp = { workspace = true }

@@ -107,6 +107,7 @@ fn pick(size: Bounds, mover: &Mover) -> Result<([f32; 3], [f32; 3]), CollisionEr
 
 // spec H2-11.2: a box's size picks Hexen II's hull 0, 4 (in a world whose first spawnflag is
 // set), 3, 1 or 5
+// spec PRULE-1.15: Hexen II's picks one of six hulls by size
 #[test]
 fn hexen2_picks_a_hull_by_size() {
     let mover = Mover::default();
@@ -237,6 +238,7 @@ fn on_the_edge() -> [f32; 3] {
 }
 
 // spec H2-11.3: Hexen II places a point against a general plane in doubles
+// spec PRULE-1.18: Hexen II's takes the distance in double
 #[test]
 fn hexen2_places_points_in_double() {
     let spec = MapSpec {
@@ -399,6 +401,7 @@ fn hexen2_clips_each_entity_for_its_own_move_ent() {
 }
 
 // spec H2-11.4: the touch and clip walks go down an area node's back before its front
+// spec PRULE-1.17: Hexen II's goes down the back child first
 #[test]
 fn hexen2_walks_area_nodes_back_first() {
     let triggers = vec![
@@ -473,6 +476,7 @@ fn hexen2_names_a_trigger_in_the_clip_list() {
 }
 
 // spec H2-11.5: a turned brush model links with a box it fills at any angle
+// spec PRULE-1.16: Hexen II's links a turned brush model by its turned box
 #[test]
 fn hexen2_links_a_turned_brush_model_with_room_to_turn() {
     let lopsided = Body {
@@ -521,6 +525,7 @@ fn through_turned(format: BspFormat, angles: [f32; 3], (from, to): (Vec3, Vec3))
 
 // spec H2-11.5: a brush model turned more than a degree on some axis clips the move in its own
 // frame, and turns the end and the plane back
+// spec PRULE-1.16: Hexen II's clips in the brush model's frame
 #[test]
 fn hexen2_clips_a_turned_brush_model_in_its_frame() {
     // Rolled over, the floor faces down: a move up from below hits it from beneath.
@@ -692,6 +697,7 @@ fn hexen2_phase_moves_pass_monsters() {
     assert_eq!(skimmed.fraction, 1.0);
 }
 
+// spec PRULE-1.20: Hexen II's touch loop goes on past an unlinked trigger
 // spec H2-11.7: a touch that unlinks the next trigger moves the walk on past it, unless the
 // touch linked an entity with its triggers first
 #[test]

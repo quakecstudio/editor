@@ -80,6 +80,8 @@ toml = { workspace = true, features = ["parse", "serde", "std"] }
 tracing = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
+# The pak of an installed game that the launch reads the program of.
+qs-vfs = { workspace = true, features = ["testing"] }
 # The map fixtures the map compile tests share with the map editor's.
 qs-map-edit = { workspace = true, features = ["testing"] }
 # A fake preview host for the engine tools' tests, as qs-engine's tests serve one.

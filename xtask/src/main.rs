@@ -98,6 +98,7 @@ mod conventions;
 mod corpus;
 mod differential;
 mod download;
+mod engine_signs;
 mod engines;
 mod entity_corpus;
 mod evals;
@@ -189,6 +190,8 @@ enum Task {
     Corpus(corpus::Args),
     /// The VM differential suite.
     Differential(differential::Args),
+    /// What in each program tells which engine it was made for, a table row a program (P8-06).
+    EngineSigns(engine_signs::Args),
     /// Write or check the engine-target tables.
     Engines(engines::Args),
     /// A scenario played in qs-sim on a game, repeated, each result the same (SCN-2.5).
@@ -290,6 +293,7 @@ fn run(root: &Path, task: &Task, ci_steps: &[ci::Step]) -> bool {
         Task::CompilerDiff(args) => ("compiler-diff", compiler_diff::main(root, args)),
         Task::Corpus(args) => ("corpus", corpus::main(root, args)),
         Task::Differential(args) => ("differential", differential::main(root, args)),
+        Task::EngineSigns(args) => ("engine-signs", engine_signs::main(root, args)),
         Task::Engines(args) => ("engines", engines::main(root, args)),
         Task::FteqccProfile(args) => ("fteqcc-profile", fteqcc_profile::main(root, args)),
         Task::Fuzz(args) => ("fuzz", fuzz::main(root, args)),

@@ -106,6 +106,17 @@ Click one to play it. Type a map name under the list to start on that map; with 
 starts on its own first map. The game runs where Play's game runs: in the Game tab or in its own
 window.
 
+The dialog reads the mod's program to choose the engine:
+
+- A mod whose program only FTEQW can run plays on FTEQW.
+- A mod for QuakeWorld plays on QuakeWorld's own engine.
+- Any other mod plays on id's engine, or on Hexen II's.
+
+Some mods need another engine and do not say so in their files, such as a mod made for vkQuake.
+Choose the engine under **Play as engine**. The status names the engine that the game plays on. The
+list has no DarkPlaces, QuakeSpasm, Ironwail or KEX, because QuakeC Studio has no rules of theirs
+yet and would play the mod as id's engine does.
+
 The game is started with your install as its base directory and the folder you chose as its mod
 folder, the same as `-basedir` and `-game` on an engine's command line. Hexen II's mission pack is
 given with `-portals`, as Hexen II takes it. The IDE builds nothing, copies nothing and writes

@@ -193,6 +193,7 @@ fn a_box_is_a_hull_of_six_clipnodes() {
 
 // spec WORLD-1.4: a brush entity's hull is chosen by the box's width, its offset is the
 // hull's box less the moving box plus the origin; other entities are a box grown by it
+// spec PRULE-1.15: Quake's picks a hull by the box's width
 #[test]
 fn hull_for_entity_picks_by_width() {
     let collision = Collision::new(&bsp(&MapSpec::default()));
@@ -350,6 +351,7 @@ fn general_planes_use_the_dot_product() {
 }
 
 // spec WORLD-2.2: SV_PointContents reads a current as water; SV_TruePointContents keeps it
+// spec PRULE-1.14: Quake's reads a current as water
 #[test]
 fn currents_read_as_water() {
     let contents = |value: i32| {

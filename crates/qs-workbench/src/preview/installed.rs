@@ -14,11 +14,11 @@
 
 use std::path::PathBuf;
 
-use qc_progs::{Game, GameProfile};
+use qc_progs::{Engine, Game, GameProfile, NotPlayed, Progs, ReadOptions};
 use qs_commands::{Command, NoParams, Outcome, RegisterError, Registry};
 use qs_engine::{MISSION_PACK_OPTION, RunRoot};
 use qs_install::{GameBase, GameDir, Install, Release, Title, is_published};
-use qs_vfs::{H2_HEXENWORLD, H2_MISSION_PACK};
+use qs_vfs::{H2_HEXENWORLD, H2_MISSION_PACK, LoadedFile, StdFs, Vfs, VfsError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -102,6 +102,20 @@ impl InstalledGame {
         games
     }
 
+    /// Whether a person is offered `engine` for its game folders (ENGT-6.8): it plays a game
+    /// that they may hold, by rules of its own.
+    #[must_use]
+    pub fn offers(&self, engine: Engine) -> bool {
+        let games: &[Game] = match self.release {
+            Release::Original | Release::Rerelease => &[Game::Quake, Game::QuakeWorld],
+            Release::Hexen2 => &[Game::Hexen2],
+        };
+        games
+            .iter()
+            .filter_map(|&game| GameProfile::new(game, engine).ok())
+            .any(GameProfile::has_own_play)
+    }
+
     /// Each game `install` holds, the original game before the rerelease.
     #[must_use]
     pub fn of(install: &Install) -> Vec<Self> {
@@ -145,6 +159,14 @@ impl FolderKind {
     }
 }
 
+/// The game the host plays for `release`.
+const fn game_of(release: Release) -> Game {
+    match release {
+        Release::Original | Release::Rerelease => Game::Quake,
+        Release::Hexen2 => Game::Hexen2,
+    }
+}
+
 /// What `game.play_installed` starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstalledPlay {
@@ -156,6 +178,8 @@ pub struct InstalledPlay {
     pub folder: Option<String>,
     /// The map to start on; the host's own first map when `None`.
     pub map: Option<String>,
+    /// The engine to play it as; the one its program was made for when `None`.
+    pub engine: Option<Engine>,
 }
 
 impl InstalledPlay {
@@ -195,12 +219,56 @@ impl InstalledPlay {
         }
     }
 
-    /// The game the host plays.
-    const fn game(&self) -> Game {
-        match self.release {
-            Release::Original | Release::Rerelease => Game::Quake,
-            Release::Hexen2 => Game::Hexen2,
-        }
+    /// The game and engine that `run_root`'s program plays as, `words` naming Hexen II's
+    /// mission pack: on the engine asked for, or the one ENGT-6 finds. A program that cannot
+    /// be read is the game's own engine's, and the host says why it does not play.
+    fn profile(&self, run_root: &RunRoot, words: &[String]) -> Result<GameProfile, NotPlayed> {
+        let game = game_of(self.release);
+        // ENGT-6.1: with no engine asked for, the program is the one FTEQW finds.
+        let engine = self.engine.unwrap_or(Engine::Fteqw);
+        let loads =
+            GameProfile::new(game, engine).unwrap_or_else(|_| GameProfile::first_of(engine));
+        let bytes = self
+            .program(loads, run_root, words)
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "the program's engine could not be found");
+                None
+            });
+        let progs = bytes
+            .as_deref()
+            .and_then(|bytes| Progs::read_with(bytes, ReadOptions::UNCHECKED).ok());
+        let Some(engine) = self.engine else {
+            return Ok(progs.map_or_else(
+                || GameProfile::own(game),
+                |progs| GameProfile::of_program(game, &progs),
+            ));
+        };
+        // ENGT-6.5: a QuakeWorld mod beside `id1` is QuakeWorld's where the engine plays that.
+        progs
+            .and_then(|progs| progs.game())
+            .and_then(|stated| GameProfile::new(stated, engine).ok())
+            .map_or_else(|| GameProfile::new(game, engine), Ok)
+    }
+
+    /// The program of `run_root` that the server of `loads` loads (ENGT-6.6); `None` without
+    /// one.
+    fn program(
+        &self,
+        loads: GameProfile,
+        run_root: &RunRoot,
+        words: &[String],
+    ) -> Result<Option<Vec<u8>>, VfsError> {
+        let base = run_root.path.to_string_lossy();
+        let mut args = vec!["-basedir".to_owned(), base.into_owned()];
+        args.extend(run_root.game_words());
+        args.extend_from_slice(words);
+        let vfs = match self.title() {
+            Title::Quake => Vfs::new(StdFs, &args, "."),
+            Title::Hexen2 => Vfs::hexen2(StdFs, &args, "."),
+        }?;
+        let map = self.map_name().unwrap_or_default();
+        let name = vfs.server_progs(loads, &map);
+        Ok(vfs.load(name.as_bytes())?.map(LoadedFile::into_bytes))
     }
 
     /// The map to start on as the game's `map` command takes it, as Play names it: a name, or
@@ -222,8 +290,9 @@ impl Preview {
     /// # Errors
     ///
     /// [`PreviewError::NoGame`] when the install holds no game of the release,
-    /// [`PreviewError::NoGameFolder`] when it has no folder of the name, and the errors of a
-    /// launch.
+    /// [`PreviewError::NoGameFolder`] when it has no folder of the name,
+    /// [`PreviewError::NotPlayed`] when the engine asked for does not play the game, and the
+    /// errors of a launch.
     pub fn play_installed(
         &mut self,
         play: &InstalledPlay,
@@ -243,7 +312,7 @@ impl Preview {
     ) -> Result<(), PreviewError> {
         let mut words = game.host_words().map_err(PreviewError::GameOptions)?;
         let (base, folder) = play.resolve()?;
-        let plays = play.game();
+        let plays = game_of(play.release);
         let name = folder
             .as_ref()
             .map_or_else(|| play.title().name().to_owned(), |dir| dir.name.clone());
@@ -255,19 +324,22 @@ impl Preview {
             }
             (_, dir) => dir.map(|dir| dir.name),
         };
-        self.stop();
         let run_root = RunRoot {
             path: base.path,
             game: game_dir,
             base: None,
             kpf: None,
         };
+        let profile = play
+            .profile(&run_root, &words)
+            .map_err(PreviewError::NotPlayed)?;
+        self.stop();
         self.launch(
             run_root,
             (play.map_name(), GameStart::Running),
             words,
-            (GameProfile::own(plays), Played::Install),
-            &name,
+            (profile, Played::Install),
+            &format!("{name} on the {} engine", profile.engine().name()),
         )?;
         self.refresh()
     }
@@ -289,6 +361,11 @@ pub struct PlayInstalledParams {
     /// first map when absent.
     #[serde(default)]
     pub map: Option<String>,
+    /// The engine to play it as, by its id, such as `fteqw`. When absent, a mod whose program
+    /// only FTEQW plays has FTEQW, and any other the engine of the game its program is for.
+    /// `quakespasm`, `ironwail`, `darkplaces` and `kex` play as `vanilla` does.
+    #[serde(default)]
+    pub engine: Option<Engine>,
     /// The game: single player, coop or deathmatch, the players on this machine and the bots;
     /// the one `preview.set_game` chose when absent.
     #[serde(default)]
@@ -315,6 +392,7 @@ impl<C: HasPreview + 'static> Command<C> for PlayInstalledCommand {
             release,
             folder,
             map,
+            engine,
             game,
         }: PlayInstalledParams,
     ) -> Result<Outcome<PreviewStatus, C>, PreviewError> {
@@ -325,6 +403,7 @@ impl<C: HasPreview + 'static> Command<C> for PlayInstalledCommand {
             release,
             folder,
             map,
+            engine,
         };
         preview.play_installed(&play, game)?;
         Ok(Outcome::outside_history(PreviewStatus::of(preview)))
