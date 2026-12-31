@@ -3,7 +3,8 @@
 //
 // The Hexen II server oracle's harness: uHexen2's server (engine/hexen2's sv_*, world and
 // engine/h2shared's pr_*, sv_model, common, cmd, cvar, zone and quakefs, compiled whole from the
-// pinned commit with SERVERONLY, as its dedicated server h2ded is built) driven headless. It plays
+// pinned commit as its dedicated server h2ded is built, with SERVERONLY, but for the places where
+// the listen game plays differently: HEXEN2_LISTEN of xtask/src/oracles.rs) driven headless. It plays
 // the host: the memory, the clock, the console, the command line, the network as local clients
 // whose messages come from a script, and what the listen game does that h2ded does not. Everything
 // here is this project's code; what uHexen2's server/host.c does that the server relies on is
@@ -320,6 +321,22 @@ static void send_command(int client, const char *text) {
     sizebuf_t *message = new_message(client);
     MSG_WriteByte(message, clc_stringcmd);
     MSG_WriteString(message, text);
+}
+
+// ---- the listen game's `playerclass`, whose console side h2ded's leaves out ----
+
+struct connection cls;
+
+// menu.c's.
+const char *ClassNames[MAX_PLAYER_CLASS] = {"Paladin", "Crusader", "Necromancer", "Assassin",
+                                            "Demoness"};
+
+// cl_cmd.c's: the command the console ran, sent as the first client's.
+void Cmd_ForwardToServer(void) {
+    char text[1024];
+    snprintf(text, sizeof(text), "%s%s%s", Cmd_Argv(0), Cmd_Argc() > 1 ? " " : "",
+             Cmd_Argc() > 1 ? Cmd_Args() : "");
+    send_command(0, text);
 }
 
 typedef struct {
@@ -660,6 +677,8 @@ static void wrap_builtins(void) {
 // or the slots `-listen [n]` gives, 8 for fewer than 2, at most MAX_CLIENTS, the list at least
 // 4 long, and deathmatch 1 for more than one slot, else 0.
 static void init_local(void) {
+    // The first of a name is kept, so the listen game's replaces h2ded's.
+    Cmd_AddCommand("playerclass", Listen_Class_f);
     Host_InitCommands();
     Cvar_RegisterVariable(&developer);
     Cvar_RegisterVariable(&teamplay);
@@ -784,6 +803,8 @@ static void start(int argc, char **argv, const char *map, const char *trace_path
     Cbuf_Execute();
     if (!sv.active)
         refuse(line, "the map did not load");
+    // Host_Map_f's `connect local`.
+    cls.state = ca_connected;
     if (!qs_trace_open(trace_path)) {
         fprintf(stderr, "hexen2-oracle: %s: cannot write\n", trace_path);
         exit(QS_EXIT_IO);

@@ -154,9 +154,10 @@ const QWSV_HARNESS: [&str; 3] = [
     "oracles/trace/trace.c",
 ];
 
-/// uHexen2's server, compiled whole with SERVERONLY: the files of h2ded's makefile
-/// (`engine/hexen2/server/Makefile`) but for `server/host.c`, the network's and `sys_unix.c`,
-/// which the harness stands in for (L-91, `oracles/README.md`, "The Hexen II server oracle").
+/// uHexen2's server, compiled whole with SERVERONLY, but for the files of [`HEXEN2_LISTEN`]: those
+/// of h2ded's makefile (`engine/hexen2/server/Makefile`) without `server/host.c`, the network's and
+/// `sys_unix.c`, which the harness stands in for (L-91, `oracles/README.md`, "The Hexen II server
+/// oracle").
 const HEXEN2_FILES: [&str; 28] = [
     "common/q_endian.c",
     "common/strlcat.c",

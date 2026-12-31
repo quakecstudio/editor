@@ -509,6 +509,12 @@ oracle = "hexen2"
 file = "engine/h2shared/r_light.c"
 functions = ["R_AnimateLight"]
 
+# The listen game's `playerclass`, which at the console sets the class and is forwarded (H2-13.18).
+[[extract]]
+oracle = "hexen2"
+file = "engine/hexen2/host_cmd.c"
+functions = ["Host_Class_f"]
+
 # Which leaf the listen game finds a point in: a point on a plane is behind it (BSP-21.1).
 [[extract]]
 oracle = "hexen2"
