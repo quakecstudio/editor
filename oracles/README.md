@@ -381,6 +381,18 @@ route's moves (DIFF-16.9). uHexen2's `SV_SpawnServer` reads alias and sprite mod
 client; the host loads each precached model's bounds the way the listen game's `Mod_ForName`
 does, so `setmodel` sizes an entity as the game does (H2-10.5).
 
+h2ded plays differently from the listen game in three more places. The oracle takes the listen
+game's side in each:
+
+- `pr_edict.c` is compiled without `SERVERONLY`. Only then are a single player's entities left out
+  by class (H2-13.8), and the progs given `cl_playerclass` (H2-13.19).
+- `lightstylevalue` answers with the client's animated light, from `R_AnimateLight` of `r_light.c`.
+- `Mod_PointInLeaf` is `model.c`'s. A point on a plane is behind it there, and in front of it in
+  h2ded's `sv_model.c` (BSP-21.1).
+
+`sim-diff` compares one level. A route that walks through an exit fails at the frame that loads the
+next level: `demo1.route` on `meso1` does so at frame 274.
+
 [`hexen2/compat.h`](hexen2/compat.h), included before each of uHexen2's files, sends `rand` to
 the VM oracle's generator (DIFF-6.2) and makes `RAND_MAX` that generator's 0x7fff: uHexen2 scales
 each draw by the C library's `RAND_MAX`, 0x7fff on the Windows Raven built the game on and
