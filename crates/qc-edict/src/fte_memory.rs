@@ -283,6 +283,12 @@ mod tests {
         assert_eq!(memory.place(0x7FFF_FFFF), FtePlace::Heap(0x3FFF_FFFC));
         assert_eq!(memory.fields(EdictNumber::new(usize::MAX)), None);
         assert_eq!(memory.fields(EdictNumber::new(5_000_000)), None);
+        // As many bytes of strings as put the first entity's fields just below the heap, and on it.
+        let first = memory.fields(EdictNumber::new(1)).unwrap();
+        let room = usize::try_from(0x4000_0000 - first).unwrap();
+        let field_of_first = |strings| self::memory(strings).fields(EdictNumber::new(1));
+        assert_eq!(field_of_first(room - 3), Some(0x3FFF_FFFC));
+        assert_eq!(field_of_first(room + 1), None);
         assert!(FteMemory::new(usize::MAX, 100, 105).is_none());
         assert!(FteMemory::new(0x3FFF_FFFF, 100, 105).is_none());
     }

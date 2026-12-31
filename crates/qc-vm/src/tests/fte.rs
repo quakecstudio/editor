@@ -251,6 +251,48 @@ impl Builtins for Noted {
     }
 }
 
+// spec FTEVM-2.5: the first address past the memory in use holds no string and no local
+#[test]
+fn memory_ends_after_the_last_entity() {
+    // The program compares the string `string`, and its one local is global slot `local`.
+    let run_with = |string: u32, local: i32| {
+        let bytes = ProgsBuilder::default()
+            .statements(&[fte(Op::EqS, 100, 101, 102), fte(Op::Done, 0, 0, 0)])
+            .globals_init(&[(100, string), (101, 1)])
+            .functions(vec![
+                Func::default(),
+                Func {
+                    first_statement: 1,
+                    parm_start: local,
+                    locals: 1,
+                    ..Func::default()
+                },
+            ])
+            .build();
+        let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+        let mut machine = machine(&progs, fteqw());
+        let memory = *machine.edicts().layout().fte_memory().unwrap();
+        let end = memory.used(machine.edicts().num_edicts());
+        let slots = (end - memory.globals())
+            .checked_div(4)
+            .unwrap()
+            .cast_signed();
+        let mut noted = Noted::default();
+        let active = ServerState::Active;
+        let ran = machine.execute_program(&progs, active, &mut noted, &mut NoObserver, 1);
+        (end, slots, noted.warnings, ran.map_err(|error| error.kind))
+    };
+    let (end, slots, ..) = run_with(0, 100);
+    let (_, _, warnings, ran) = run_with(end - 1, slots - 1);
+    assert_eq!((warnings, ran), (vec![], Ok(())));
+    let (_, _, warnings, _) = run_with(end, slots - 1);
+    let printed = warnings.concat();
+    assert!(printed.contains("invalid string offset"), "{printed}");
+    let (.., ran) = run_with(0, slots);
+    let past = crate::Divergence::GlobalOutOfRange { slot: slots };
+    assert_eq!(ran, Err(ErrorKind::Divergence(past)));
+}
+
 // spec FTEVM-15.1, FTEVM-15.4: a builtin the engine's table has is called by its number, from the
 // program and from the engine; the first number past the table stops the program, and is only a
 // message when the engine calls it

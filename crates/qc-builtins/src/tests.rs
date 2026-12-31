@@ -1340,10 +1340,12 @@ mod bodies {
     use crate::userinfo::{ClientInfo, ClientSlot};
     use crate::{BaseBuiltins, MockBuiltins, math};
     use qc_edict::system::{SYSTEM_GLOBALS, SystemDefs};
-    use qc_edict::{EDICT_SYS_GLOBALS_END, EdictNumber};
+    use qc_edict::{EDICT_SYS_GLOBALS_END, EdictCapacity, EdictNumber};
     use qc_progs::opcode::Opcode;
     use qc_progs::{Function, Game, GameProfile, Progs, ProgsFile, Statement, write};
-    use qc_types::{Etype, PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, Slot};
+    use qc_types::{
+        DefType, Etype, PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, Slot, ValueType,
+    };
     use qc_vm::{Builtins as _, ErrorKind, Machine, NoObserver, RunError, ServerState};
 
     /// A global slot holding the function value the entry's `CALL` calls: the first slot past
@@ -1442,10 +1444,22 @@ mod bodies {
     impl Fixture {
         /// A fixture for builtin `number`, `argc` args, a string table, and `maxclients`.
         fn new(number: u32, argc: u16, strings: Vec<u8>, maxclients: usize) -> Self {
+            Self::under(GameProfile::default(), number, argc, strings, maxclients)
+        }
+
+        /// [`Self::new`] for a program that `profile` runs.
+        fn under(
+            profile: GameProfile,
+            number: u32,
+            argc: u16,
+            strings: Vec<u8>,
+            maxclients: usize,
+        ) -> Self {
             let progs_bytes = build_progs(number, argc, strings);
             let progs = Progs::read(&progs_bytes).unwrap();
-            let machine = Machine::new(&progs, maxclients).unwrap();
-            let mut engine = EngineState::new(GameProfile::default(), "test", 0, 1);
+            let capacity = EdictCapacity::ID;
+            let machine = Machine::with_profile(&progs, maxclients, capacity, profile).unwrap();
+            let mut engine = EngineState::new(profile, "test", 0, 1);
             engine.clients_active = vec![true; maxclients];
             Self {
                 machine,
@@ -1949,6 +1963,107 @@ mod bodies {
         f.set_parm_i(0, offsets[0]);
         f.run_ok(ServerState::Active);
         assert_eq!(f.engine().command_buffer, b"quit\n");
+    }
+
+    // spec FTEVM-20.2: when the program returns to the engine, a text it no longer names is freed
+    #[test]
+    fn a_text_is_freed_when_the_program_returns() {
+        let mut f = Fixture::under(super::fteqw(), 26, 1, vec![0; 4], 1);
+        let mut values = Vec::new();
+        for _ in 0..600 {
+            f.run_ok(ServerState::Active);
+            values.push(f.return_i());
+        }
+        assert_eq!(f.engine().strings.text(values[0]), None);
+        assert_eq!(f.engine().strings.text(values[599]), Some(&b"0"[..]));
+    }
+
+    // spec FTEBI-9.1: `memrealloc` of address 0 is `memalloc`
+    #[test]
+    fn a_resize_of_no_block_is_a_new_block() {
+        let mut f = Fixture::under(super::fteqw(), 500, 2, vec![0; 4], 1);
+        let numbers = f.builtins.engine_mut().fte_numbers.as_mut().unwrap();
+        assert!(numbers.remap(500, b"memrealloc"));
+        f.set_parm_i(1, 8);
+        f.run_ok(ServerState::Active);
+        assert_eq!(f.printed(), "");
+        let first = f.return_i();
+        assert!(first > 0);
+        f.set_parm_i(0, first);
+        f.run_ok(ServerState::Active);
+        assert_ne!(f.return_i(), first, "a new block takes the old one's bytes");
+    }
+
+    // spec FTEBI-9.1: what `memfree` prints for an address that is not a block's
+    // spec FTEVM-25.3: the 8 bytes before the address are in memory or not
+    #[test]
+    fn memfree_says_what_is_wrong_with_an_address() {
+        let mut f = Fixture::under(super::fteqw(), 385, 1, b"\0ab\0\0\0\0\0".to_vec(), 1);
+        let used = f.machine.memory_end(0);
+        let double = "PR_memfree: pointer lacks marker - double-freed?\n".to_owned();
+        let outside = |address, end| {
+            format!("PF_memfree: pointer invalid - out of range ({address:x} >= {end:x})\n")
+        };
+        let empty = "PF_memfree: unable to free the non-null empty string constant at 4\n";
+        let mut free = |address: u32| {
+            f.set_parm_i(0, address.cast_signed());
+            f.run_ok(ServerState::Active);
+            f.printed()
+        };
+        assert_eq!(free(0), "");
+        assert_eq!(free(1), outside(1, used));
+        assert_eq!(free(4), empty);
+        assert_eq!(free(used + 7), double);
+        assert_eq!(free(used + 8), outside(used + 8, used));
+        assert_eq!(free(0x4000_0010), outside(0x4000_0010, used), "no heap yet");
+        f.machine.allocate(1).unwrap();
+        assert_eq!(f.machine.memory_end(0), used);
+        assert_eq!(f.machine.memory_end(0x4000_0010), 0x4000_0000 + 64 + 4);
+    }
+
+    // spec BUILTIN-16.5: `eprint` of a freed edict prints that it is free
+    #[test]
+    fn eprint_of_a_free_edict() {
+        let mut f = Fixture::new(31, 1, vec![0; 4], 1);
+        let edict = f.machine.edicts().edict_num(1).unwrap();
+        f.set_parm(0, Slot::from(edict));
+        f.run_ok(ServerState::Active);
+        assert_eq!(f.printed(), "\nEDICT 1:\n");
+        f.machine.edicts_mut().free(EdictNumber::new(1), 1.0);
+        f.run_ok(ServerState::Active);
+        assert_eq!(f.printed(), "FREE\n");
+    }
+
+    // spec FTEVM-19.1: FTE's number types are types to FTE alone
+    #[test]
+    fn a_number_type_of_ftes_is_no_type_of_ids() {
+        for (profile, wanted) in [
+            (GameProfile::default(), ValueType::Other(8)),
+            (super::fteqw(), ValueType::from(DefType::Unknown(8))),
+        ] {
+            let f = Fixture::under(profile, 31, 1, vec![0; 4], 1);
+            let progs = Progs::read(&f.progs_bytes).unwrap();
+            let printer = crate::EdictPrinter {
+                machine: &f.machine,
+                progs: &progs,
+                strings: &f.engine().strings,
+            };
+            assert_eq!(printer.value_type(DefType::Unknown(8)), wanted);
+        }
+        assert_ne!(ValueType::from(DefType::Unknown(8)), ValueType::Other(8));
+    }
+
+    // spec QW-3.9: QuakeWorld's changelevel adds a `map` command, once a level
+    #[test]
+    fn quakeworlds_changelevel_is_a_map_command() {
+        let (strings, offsets) = string_table(&["e1m2"]);
+        let mut f = Fixture::new(70, 1, strings, 1);
+        let quakeworld = GameProfile::own(Game::QuakeWorld);
+        f.builtins = MockBuiltins::with_engine(EngineState::new(quakeworld, "test", 0, 1));
+        f.set_parm_i(0, offsets[0]);
+        f.run_ok(ServerState::Active);
+        f.run_ok(ServerState::Active);
+        assert_eq!(f.engine().command_buffer, b"map e1m2\n");
     }
 
     // spec BUILTIN-11.6: changelevel records it and appends; a second one does nothing.

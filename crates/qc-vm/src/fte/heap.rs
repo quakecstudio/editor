@@ -159,6 +159,7 @@ mod tests {
         assert_eq!(heap.bytes.get(64..128), Some(&[0; 64][..]));
         assert_eq!(heap.bytes.get(128), Some(&7));
         assert_eq!(heap.alloc(56), Some(FIRST + 128));
+        assert_eq!(HEAP_MOST, 0x4000_0000);
         assert_eq!(heap.alloc(HEAP_MOST), None);
         assert_eq!(heap.alloc(u32::MAX), None);
     }
