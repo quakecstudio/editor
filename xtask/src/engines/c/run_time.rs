@@ -10,8 +10,8 @@ mod tests;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use super::super::eval;
 use super::{Tok, ident, integer, lex, row, show, split_commas, string};
+use crate::engines::eval;
 
 /// The array each of FTE's three programs has its builtins in.
 const ARRAY: &str = "BuiltinList";
