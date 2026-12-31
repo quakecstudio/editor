@@ -701,6 +701,8 @@ pub enum Code {
     W0402,
     /// What GMQCC says of its settings file, which it calls an error and builds on (QCD-7.122).
     W0403,
+    /// "the ENGINE engine does not play GAME; the OTHER engine is used instead" (QCD-7.126).
+    W0404,
 }
 }
 

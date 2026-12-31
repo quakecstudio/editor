@@ -3,7 +3,7 @@
 //! The compiler a module is written for, and the engine it runs on.
 
 use qc_preproc::FileRules;
-use qc_progs::{Engine, Game, GameProfile};
+use qc_progs::{Engine, Game, GameProfile, NotPlayed};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -135,5 +135,23 @@ impl Target {
     #[must_use]
     pub fn profile(self, game: Game) -> GameProfile {
         GameProfile::new(game, self.engine()).unwrap_or_else(|_| GameProfile::own(game))
+    }
+
+    /// Why a module of `game` for this target runs on another engine, if it does (ENGT-3.19).
+    /// `quake` is the target of a project that names none, so it asks for the game's own engine.
+    #[must_use]
+    pub const fn not_played(self, game: Game) -> Option<NotPlayed> {
+        match self {
+            Self::Quake => None,
+            Self::QuakeSpasm
+            | Self::Ironwail
+            | Self::VkQuake
+            | Self::Rerelease
+            | Self::Fte
+            | Self::Dp => match GameProfile::new(game, self.engine()) {
+                Ok(_) => None,
+                Err(why) => Some(why),
+            },
+        }
     }
 }

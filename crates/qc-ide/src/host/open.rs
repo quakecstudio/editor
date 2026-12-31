@@ -4,8 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
-use qc_progs::Game;
-use qc_progs::GameProfile;
+use qc_diag::Code;
+use qc_progs::{Game, GameProfile};
 use qc_project::{Dialect, Loader, ModuleKind, Project, ProjectError, Target, normalize};
 use qc_sema::{Db, FileId, ModuleInput};
 
@@ -252,6 +252,19 @@ impl<L: Loader> AnalysisHost<L> {
             state
                 .graph_diagnostics
                 .clone_from(&module.graph.diagnostics);
+            if let Some(manifest) = &project.manifest
+                && let Some(why) = target.not_played(game)
+            {
+                state.graph_diagnostics.push(qc_project::Diagnostic {
+                    code: Code::W0404,
+                    message: format!(
+                        "{why}; the {} engine is used instead",
+                        profile.engine().name()
+                    ),
+                    file: manifest.clone(),
+                    line: 0,
+                });
+            }
             state.output = Some(Output {
                 name: module.name.clone(),
                 path: module.output.clone(),

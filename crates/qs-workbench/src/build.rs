@@ -306,11 +306,11 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
     }
     // COMP-2: the graph's errors are the build's, so a module whose `progs.src` names a file
     // that cannot be read is not compiled without it.
+    done.problems.extend(graph.iter().map(|d| {
+        let place = Place::of(&d.path, &d.text, d.diagnostic.span);
+        Reported::of(&d.diagnostic, Some(place))
+    }));
     if graph.iter().any(|d| d.diagnostic.is_error()) {
-        done.problems.extend(graph.iter().map(|d| {
-            let place = Place::of(&d.path, &d.text, d.diagnostic.span);
-            Reported::of(&d.diagnostic, Some(place))
-        }));
         return Ok(done);
     }
     let compiled = compile_module(db, input, |id| {

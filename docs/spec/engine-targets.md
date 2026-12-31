@@ -306,6 +306,11 @@ own builtin tables are fact sources, so its table is what its source implements.
   `engine/server/pr_cmds.c` of `fte-team/fteqw`. It first installs each builtin that has a number of
   the game, and then each extension whose number is still empty.
 
+- **ENGT-3.19** A project whose `quakec.toml` gives a target whose engine does not play the project's
+  game has the warning `W0404` (QCD-7.126) on that file, for the module the target is for. The
+  target `quake` gives no warning. It is what a project that names no target has, and means the
+  game's own engine.
+
 ## ENGT-4 Missing builtins
 
 **Source:** this project, for PRIN-8: "warn ... when an engine lacks a builtin".

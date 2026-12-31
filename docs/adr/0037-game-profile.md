@@ -60,8 +60,8 @@ Option A.
 - A crate that needs a type of its own makes it `From<GameProfile>`, as `BuiltinSet` in qc-builtins.
 - A module's profile is its game on its target's engine. When that engine does not play the game,
   it is the game on the game's own engine (ENGT-3.17). Justin accepted this on the condition that
-  the game runs as the user intended. So a project whose written target does not play its game says
-  so, and names the engine that is used instead.
+  the game runs as the user intended. So a project whose target does not play its game has a
+  warning that names the engine used instead (ENGT-3.19).
 - The host is given `--definition <game>` and `--engine <engine>`. The engine is named by its id
   (ENGT-3.13). A project file's `target` has no name for QuakeWorld's server or uHexen2, so its
   names would not do.

@@ -459,6 +459,43 @@ fn a_project_for_fteqw_is_checked_against_fteqws_table_for_its_game() {
     assert_eq!(missing("hexen2", "ironwail"), 1, "FTEQW's #287");
 }
 
+// spec ENGT-3.19, QCD-7.126: a target whose engine does not play the game is a warning on the
+// project file that names the engine used instead; a target that does, and `quake`, give none
+#[test]
+fn a_target_that_does_not_play_the_game_is_a_warning() {
+    let found = |game: &str, target: &str| {
+        let manifest = format!(
+            "[project]\ngame = \"{game}\"\ntarget = \"{target}\"\n\n[[module]]\nkind = \"ssqc\"\n\
+             src = \"progs.src\"\n"
+        );
+        let mut host = host(&ProjectSpec {
+            files: &[("a.qc", "void() f = {};\n")],
+            extra: &[("quakec.toml", &manifest)],
+            ..ProjectSpec::default()
+        });
+        host.diagnostics(&path("quakec.toml"))
+            .iter()
+            .map(|d| (d.code, d.message.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        found("hexen2", "quakespasm"),
+        [(
+            qc_diag::Code::W0404,
+            "the QuakeSpasm engine does not play Hexen II; the Hexen II engine is used instead"
+                .to_owned()
+        )]
+    );
+    assert!(!qc_diag::Code::W0404.is_error());
+    for (game, target) in [
+        ("hexen2", "fte"),
+        ("hexen2", "quake"),
+        ("quake", "quakespasm"),
+    ] {
+        assert_eq!(found(game, target), [], "{game} for {target}");
+    }
+}
+
 /// A program header naming the system definitions whose CRC is `crc`, as a built program's.
 fn header(crc: i32) -> Vec<u8> {
     let mut bytes = vec![0; qc_progs::PROGS_HEADER_SIZE];
