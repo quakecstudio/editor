@@ -264,6 +264,29 @@ fn packs_are_added_in_ftes_order() {
     assert_eq!(text(&vfs, "t.txt").as_deref(), Some("in a folder"));
 }
 
+// spec FS-8.3: `pak.lst` names packs in the folder and in the folders under it, and none outside.
+#[test]
+fn a_pack_list_stays_in_its_folder() {
+    let one = pak(&[("a", "")]);
+    let list = b"sub/in.pak sub\\in.pk3dir ../out.pak sub/../../out.pak /q/out.pak \
+        ../out.pk3dir ..\\out.pk3dir q:out.pak .hidden.pak";
+    let host = quake()
+        .file("q/mod/pak.lst", list)
+        .file("q/mod/sub/in.pak", &one)
+        .file("q/mod/sub/in.pk3dir/in.txt", b"in")
+        .file("q/mod/.hidden.pak", &one)
+        .file("q/out.pak", &one)
+        .file("q/out.pk3dir/out.txt", b"out");
+    let vfs = play(host, &["-netquake", "-game", "mod"]);
+    assert_eq!(
+        names(&vfs)[..3],
+        ["q/mod", "q/mod/sub/in.pk3dir", "q/mod/sub/in.pak"]
+    );
+    assert!(names(&vfs).iter().all(|name| !name.contains("out")));
+    assert_eq!(text(&vfs, "in.txt").as_deref(), Some("in"));
+    assert_eq!(text(&vfs, "out.txt"), None);
+}
+
 // spec FS-8.3: a pack may hold packs, and a folder in place of a pack may too.
 // spec FS-8.6: a pack that holds itself comes to an end.
 #[test]

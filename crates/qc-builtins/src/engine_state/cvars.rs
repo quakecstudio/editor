@@ -246,7 +246,7 @@ impl Cvars {
         &self.saved
     }
 
-    /// `cvar_lockdefaults`: what each setting is now is what [`Cvars::reset`] gives back
+    /// `cvar_lockdefaults`: what each setting is now is what [`Cvars::resets`] gives back
     /// (FTEBI-53.4).
     pub fn lock_defaults(&mut self) {
         for setting in &mut self.entries {
@@ -255,7 +255,7 @@ impl Cvars {
     }
 
     /// `cvar_purgedefaults`: what the engine made each of its settings with is what
-    /// [`Cvars::reset`] gives back (FTEBI-53.4).
+    /// [`Cvars::resets`] gives back (FTEBI-53.4).
     pub fn purge_defaults(&mut self) {
         for setting in &mut self.entries {
             if let Maker::Engine(value) = &setting.maker {

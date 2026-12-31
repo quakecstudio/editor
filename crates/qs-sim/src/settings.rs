@@ -663,17 +663,22 @@ impl World {
             Game::QuakeWorld => &QUAKEWORLD_ARCHIVED,
         };
         let listed = || ARCHIVED.iter().chain(own);
-        let line = |command: &str, name: &str| {
+        let archived = listed().filter_map(|name| {
             let text = cvars.text(name)?;
-            Some(format!("{command}{name} \"{text}\"\n"))
-        };
+            Some(format!("{name} \"{text}\"\n"))
+        });
         let saved = cvars.saved().iter();
         // FTEBI-53.11: `seta` makes the setting again when the host next starts.
         let saved = saved.filter(|name| !listed().any(|listed| listed == name));
-        listed()
-            .filter_map(|name| line("", name))
-            .chain(saved.filter_map(|name| line("seta ", name)))
-            .collect()
+        let saved = saved.filter_map(|name| {
+            let text = cvars.text(name)?;
+            Some(if text.contains('"') {
+                format!("seta {name} {text}\n")
+            } else {
+                format!("seta {name} \"{text}\"\n")
+            })
+        });
+        archived.chain(saved).collect()
     }
 
     /// `Cvar_SetValue`: the setting `name` to `value`, written as C's `%f` writes it, through

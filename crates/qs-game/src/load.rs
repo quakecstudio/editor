@@ -263,17 +263,21 @@ impl Args {
         if let Some(map) = &self.map {
             return (map.clone(), Opening::Level);
         }
+        let opening = match self.profile.game() {
+            Game::Hexen2 if !self.headless => Opening::Menu,
+            Game::Hexen2 | Game::Quake | Game::QuakeWorld => Opening::Level,
+        };
         if self.profile.starts_as_fte() {
             let words = self.engine();
             let files = Vfs::fteqw(StdFs, &words, ".");
             let map = FteStart::new(&files, &words).first_map();
-            return (map.unwrap_or_else(|| START_MAP.to_owned()), Opening::Level);
+            return (map.unwrap_or_else(|| START_MAP.to_owned()), opening);
         }
-        match self.profile.game() {
-            Game::Hexen2 if self.headless => (HEXEN2_MENU_MAP.to_owned(), Opening::Level),
-            Game::Hexen2 => (HEXEN2_MENU_MAP.to_owned(), Opening::Menu),
-            Game::Quake | Game::QuakeWorld => (START_MAP.to_owned(), Opening::Level),
-        }
+        let map = match self.profile.game() {
+            Game::Hexen2 => HEXEN2_MENU_MAP,
+            Game::Quake | Game::QuakeWorld => START_MAP,
+        };
+        (map.to_owned(), opening)
     }
 
     /// The map the host starts on, loaded as [`Args::load_map`] loads it with `startup`,

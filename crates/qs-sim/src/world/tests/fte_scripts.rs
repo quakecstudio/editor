@@ -213,7 +213,7 @@ fn seta_is_saved() {
     let mut run = game(&[]);
     console(
         &mut run,
-        "set passing 1\nseta kept some words\nkept \"now two\"\n",
+        "set passing 1\nseta kept some words\nkept \"now two\"\nseta said he said \"no\" twice\n",
     );
     let saved = run.world.archived_settings();
     assert!(saved.contains("seta kept \"now two\"\n"), "{saved}");
@@ -221,6 +221,7 @@ fn seta_is_saved() {
     let mut next = started(&[], "", &saved);
     console(&mut next, "");
     assert_eq!(setting(&next, "kept"), "now two");
+    assert_eq!(setting(&next, "said"), "he said \"no\" twice");
 }
 
 // spec FTEBI-53.2: the commands are FTE's alone, and Quake's own engine runs id's `exec`.

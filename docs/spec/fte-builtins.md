@@ -86,7 +86,8 @@ FS-7 says how the game's files are found, and what its manifest gives.
 - **FTEBI-53.7** A game with no map named opens on the map of the alias `startmap_sp`, or on the first of `start`, `demo1`
   and `c0a0` that is there. The alias starts as `map start`, and the manifest may give another. FTE
   tries two more aliases before it, `dedicated_start` on a server with no player of its own and `startmap_dm` for a
-  deathmatch. Ours reads neither.
+  deathmatch. Ours reads neither. Hexen II in a window opens its menu over that map (H2-27.15),
+  because the player picks a class there.
 - **FTEBI-53.9** Not FTE's: the preview host has a `config.cfg` of its own for each mod, as it has for each of its other games
   (INPUT-4.5). It is `quakec-engine-fteqw-` and the last `-game` folder, in small letters, with `.cfg`. With no `-game` it
   has the name of the base folder. A character that is no letter, digit, `-` or `_` becomes `_`. `default.cfg` is the game's, so that the keys its programs need are bound.
@@ -103,5 +104,6 @@ FS-7 says how the game's files are found, and what its manifest gives.
   - The text is the third word when that word is in quotes.
   - Any other text is the rest of the line, up to a `//`, without the white space at its end.
   - With no name or no text, `%s %s <value>` is printed with the command and the name, or `<var>` for no name.
-  - A setting that `seta` has set is saved in the host's `config.cfg`, as a line of `seta`.
+  - A setting that `seta` has set is saved in the host's `config.cfg`, as a line of `seta`. Its text
+    is in quotes, unless the text has a quote in it.
   - A `$` in the text stays as it is. FTE puts the text of the setting that it names there.

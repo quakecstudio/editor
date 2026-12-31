@@ -375,6 +375,24 @@ fn ftes_first_level_is_one_that_is_there() {
     assert_eq!(level(&quake("fte-none", &[]), &[]), "start");
 }
 
+// spec FTEBI-53.7: Hexen II opens its menu over FTE's first map, unless a map is named or there is
+// no window for a menu.
+#[test]
+fn hexen2_under_fte_opens_its_menu() {
+    use super::Opening;
+    let root = Root::new("fte-hexen2");
+    root.write("data1/pak0.pak", b"");
+    root.write("data1/maps/demo1.bsp", b"");
+    let opening = |more: &[&str]| {
+        let words = [&["--definition", "hexen2"], more].concat();
+        fte_args(&root, &words).first_level()
+    };
+    assert_eq!(opening(&[]), ("demo1".to_owned(), Opening::Menu));
+    assert_eq!(opening(&["keep1"]), ("keep1".to_owned(), Opening::Level));
+    let headless = opening(&["--headless", "-bridge", "b.sock"]);
+    assert_eq!(headless, ("demo1".to_owned(), Opening::Level));
+}
+
 // spec FTEBI-53.9: under FTE `default.cfg` is the game's own, as under GLQuake's look; Quake's
 // other looks have the host's keys, and Hexen II's have both.
 // spec H2-28.1: uHexen2's look, Hexen II's own, takes the same bindings.

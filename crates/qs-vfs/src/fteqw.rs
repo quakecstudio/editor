@@ -399,7 +399,7 @@ impl<H: HostFs> Vfs<H> {
         let element = match (kind, holder) {
             (PackKind::Folder, Element::Directory(directory)) => {
                 let mut components = directory.components.clone();
-                components.push(name.to_owned());
+                components.extend(name.split('/').map(str::to_owned));
                 let folder = Directory {
                     name: full,
                     root: directory.root.clone(),
@@ -634,7 +634,8 @@ enum Added {
     No,
 }
 
-/// The names in `pak.lst`: words, or text in quotes, with comments passed over.
+/// The names in `pak.lst`: words, or text in quotes, with comments passed over. A name that a game
+/// could not open a file by is left out, so no list reaches outside its folder (FS-8.3).
 fn pack_names(list: &str) -> Vec<String> {
     list.lines()
         .flat_map(|line| {
@@ -646,7 +647,8 @@ fn pack_names(list: &str) -> Vec<String> {
                     Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
                     None => rest.split_once(char::is_whitespace).unwrap_or((rest, "")),
                 };
-                names.push(name.to_owned());
+                let clean = clean_path(name.as_bytes());
+                names.extend(clean.and_then(|name| String::from_utf8(name).ok()));
                 rest = after.trim_start();
             }
             names

@@ -618,7 +618,8 @@ What is added later is searched first, as in id's engine (FS-1).
   packs of its folder. This is the other way round from id's engine.
 - **FS-8.3** The packs of a folder are added in this order, each once:
   1. The packs that the file `pak.lst` names, in its order. They are words, or names in double quotes,
-     and `//` starts a comment.
+     and `//` starts a comment. A name that FS-9.2 refuses is passed over. This is not FTE's: there
+     a list can name a pack outside the folder, as `../x.pak` does.
   2. For each kind of pack, `pak0`, `pak1` and so on, until one is missing or cannot be read.
   3. For each kind of pack, all the others in the order of their letters, in any case. One that could
      not be read in step 2 is tried again here.
