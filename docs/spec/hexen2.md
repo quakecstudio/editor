@@ -391,7 +391,8 @@ its system globals and fields where H2-1 puts them.
   `SND_OVERFLOW` and the number less 256, in the same 13 bytes at most. The server's
   datagram, reliable datagram and signon buffer each hold `NET_MAXMESSAGE` (16384) bytes,
   where id's datagrams hold 1024 and its signon 8192; the tests for room in the datagram
-  still subtract from `MAX_DATAGRAM`, 1024.
+  still subtract from `MAX_DATAGRAM`, 1024. A sample that is not precached is the console message
+  `SV_StartSound: %s not precached` (BUILTIN-3.4).
 - **H2-4.13** `changelevel(s1, s2)` (70), `PF_changelevel`, takes a second argument, the spot
   to start at. It marks the change issued before reading either string, and appends
   `changelevel s1 s2` and a newline when `serverflags` has `SFL_NEW_UNIT` (16) or

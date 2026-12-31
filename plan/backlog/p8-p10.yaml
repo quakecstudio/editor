@@ -548,7 +548,15 @@ groups:
           - `crates/qc-vm/src/fte/host.rs`
           - `crates/qs-sim/src/fteqw/named.rs`
 
-          **The spec.** FTEBI-1, FTEBI-2, FTEBI-23, FTEVM-19 and FTEVM-20 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** These are on the same branch:
+
+          - the server's part of FTEBI-1
+          - FTEBI-2.4 and FTEBI-2.5
+          - FTEBI-9.1, for `memalloc`, `memrealloc` and `memfree`
+          - FTEVM-2.8, FTEVM-15.8 and FTEVM-20
+          - FTEVM-19, which lands as FTEVM-25, because FTEVM-19 is about number types
+
+          Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
@@ -556,7 +564,7 @@ groups:
         deliverable:
           - 'crates/qc-builtins/src/: the code above, in the structure of Phase 8'
           - 'crates/qc-vm/src/fte/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FTEBI-1, FTEBI-2, FTEBI-23, FTEVM-19 and FTEVM-20'
+          - 'docs/spec/: the server''s part of FTEBI-1, FTEBI-2.4, FTEBI-2.5, FTEBI-9.1, FTEVM-2.8, FTEVM-15.8, FTEVM-20 and FTEVM-25'
         acceptance:
           - A builtin declared with number 0 is found by its name, and one FTE does not have gives FTE's message when it is called
           - Two results of `ftos` kept by a program for FTEQW are two strings
@@ -592,14 +600,14 @@ groups:
           - `crates/qc-builtins/src/dispatch/fte/numbers.rs`
           - `crates/qc-builtins/src/dispatch/fte/words.rs`
 
-          **The spec.** FTEBI-3, FTEBI-4, FTEBI-5 and FTEBI-10 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEBI-2.6, FTEBI-3, FTEBI-4, FTEBI-5 and FTEBI-10 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
           - P9-03
         deliverable:
           - 'crates/qc-builtins/src/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FTEBI-3, FTEBI-4, FTEBI-5 and FTEBI-10'
+          - 'docs/spec/: FTEBI-2.6, FTEBI-3, FTEBI-4, FTEBI-5 and FTEBI-10'
         acceptance:
           - Every builtin of the four sections is answered
           - Each statement of the spec has a test that cites it
@@ -639,7 +647,7 @@ groups:
           - `crates/qs-vfs/src/zip/fteqw.rs`, the times of the files in a zip
           - `crates/qs-vfs/src/fteqw.rs`, the lists of files and of packs
 
-          **The spec.** FTEBI-6 to FTEBI-9, FTEBI-11, FTEBI-12 and FTEBI-53.8, with the times of FS-8.5, on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEBI-2.1, FTEBI-2.7 to FTEBI-2.9, FTEBI-6 to FTEBI-8, the rest of FTEBI-9, FTEBI-11, FTEBI-12 and FTEBI-53.8, with the times of FS-8.5, on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
@@ -647,7 +655,7 @@ groups:
         deliverable:
           - 'crates/qc-builtins/src/: the code above, in the structure of Phase 8'
           - 'crates/qs-game/src/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FTEBI-6 to FTEBI-9, FTEBI-11, FTEBI-12, FTEBI-53.8 and the times of FS-8.5'
+          - 'docs/spec/: FTEBI-2.1, FTEBI-2.7 to FTEBI-2.9, FTEBI-6 to FTEBI-9, FTEBI-11, FTEBI-12, FTEBI-53.8 and the times of FS-8.5'
         acceptance:
           - Every builtin of the six sections is answered
           - A program cannot read or write outside the game's folders, in a test for each way it could try
@@ -683,7 +691,7 @@ groups:
           - `crates/qs-sim/src/fteqw/translating.rs`
           - `crates/qs-sim/src/fteqw/setting_values.rs`
 
-          **The spec.** FTEBI-14, FTEBI-15, FTEBI-16, FTEBI-19, FTEBI-36 and FTEBI-51 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEBI-14, FTEBI-15, FTEBI-16, FTEBI-19, FTEBI-36 and FTEBI-51 on the same branch. With `pr_compatabilitytest` on, a builtin gets its extension number when the program asks for an extension that has it (FTEBI-1.6). Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
@@ -835,7 +843,7 @@ groups:
           - `crates/qs-sim/src/fteqw/sending.rs`
           - `crates/qs-sound/src/fteqw.rs`
 
-          **The spec.** FTEBI-24 to FTEBI-32 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEBI-2.2, FTEBI-2.3 and FTEBI-23 to FTEBI-32 on the same branch. FTEBI-2.2 is the room for models and sounds, and FTEBI-23 the names added late, which clients are told of. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
@@ -845,7 +853,7 @@ groups:
           - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
           - 'crates/qs-client/src/: the code above, in the structure of Phase 8'
           - 'crates/qs-sound/src/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FTEBI-24 to FTEBI-32'
+          - 'docs/spec/: FTEBI-2.2, FTEBI-2.3 and FTEBI-23 to FTEBI-32'
         acceptance:
           - Every builtin of the sections is answered
           - A sound and an effect that a program starts are heard and seen in the preview host, recorded in the PR
@@ -1002,7 +1010,7 @@ groups:
           - `crates/qs-sim/src/fteqw/client_program/locations.rs`
           - `crates/qs-client/src/client/fteqw/telling.rs`
 
-          **The spec.** CSM-6 to CSM-11, CSM-25, CSM-29, FTEVM-23, FTENET-13 and FTENET-14 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** The client's part of FTEBI-1, CSM-6 to CSM-11, CSM-25, CSM-29, FTEVM-23, FTENET-13 and FTENET-14 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
@@ -1010,7 +1018,7 @@ groups:
         deliverable:
           - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
           - 'crates/qs-game/src/client_program/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: CSM-6 to CSM-11, CSM-25, CSM-29, FTEVM-23, FTENET-13 and FTENET-14'
+          - 'docs/spec/: the client''s part of FTEBI-1, CSM-6 to CSM-11, CSM-25, CSM-29, FTEVM-23, FTENET-13 and FTENET-14'
         acceptance:
           - FreeCS's client program starts in the preview host and runs for a minute with no error, in a scenario
           - An error in it is reported with its function and line, as the server program's is
@@ -1274,7 +1282,7 @@ groups:
           - `crates/qs-sim/src/fteqw/client_program/server_list.rs`
           - `crates/qc-builtins/src/dispatch/fte/menu.rs`
 
-          **The spec.** CSM-26, CSM-30 and CSM-31 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** The menu's part of FTEBI-1, CSM-26, CSM-30 and CSM-31 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
@@ -1283,7 +1291,7 @@ groups:
         deliverable:
           - 'crates/qs-game/src/: the code above, in the structure of Phase 8'
           - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: CSM-26, CSM-30 and CSM-31'
+          - 'docs/spec/: the menu''s part of FTEBI-1, CSM-26, CSM-30 and CSM-31'
         acceptance:
           - FreeHL starts at its own menu, and a new game is started from it with the mouse, in a recorded run
           - A game with no menu program has the menu it had before

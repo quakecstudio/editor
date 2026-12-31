@@ -269,6 +269,7 @@ mod tests {
     }
 
     // spec FTEVM-2.5: the memory in use ends after the last entity's block
+    // spec FTEVM-2.6: a program too large to fit is refused
     // spec FTEVM-2.8: the entities end where allocated memory starts
     #[test]
     fn memory_grows_with_the_entities() {

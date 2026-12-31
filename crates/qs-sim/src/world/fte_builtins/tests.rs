@@ -222,6 +222,17 @@ fn a_bad_pointer_is_reported_and_the_program_goes_on() {
     assert!(printed.contains("count            7.0\n"), "{printed}");
 }
 
+// spec FTEBI-2.5: `dprint` prints for a developer only
+#[test]
+fn dprint_is_for_a_developer() {
+    let source = worldspawn("void(string s) dprint = #25;", "dprint(\"here\\n\");");
+    let printed = |settings: &[(&str, &str)]| {
+        console(&level(Engine::Fteqw, &source, &[], settings)).contains("here\n")
+    };
+    assert!(!printed(&[]));
+    assert!(printed(&[("developer", "1")]));
+}
+
 // spec FTEBI-9.1: too large a block ends the program, or for a developer gives address 0
 // spec FTEBI-2.4: what an error of a builtin does
 #[test]

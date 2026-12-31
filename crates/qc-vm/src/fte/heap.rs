@@ -144,6 +144,7 @@ mod tests {
 
     // spec FTEVM-25.1: blocks of a multiple of 64 bytes with 8 before them, zeroed, each the first
     // free one that is long enough
+    // spec FTEVM-2.6: no block ends past the last address
     #[test]
     fn a_block_is_the_first_that_is_long_enough() {
         let mut heap = Heap::default();

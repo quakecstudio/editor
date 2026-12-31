@@ -2,14 +2,15 @@
 
 The engine's functions that a QuakeC program calls, such as `spawn`, `random` and `traceline`. They are called
 **builtins**, and a program calls one by its number. The crate has those of Quake, QuakeWorld and Hexen II, and the
-ones that vkQuake adds.
+ones that vkQuake adds. It also has FTEQW's table, which finds a program's builtins by number and by name.
 
 - **Layer:** L1 VM.
 - **Spec sections:** [`builtins.md`](../../docs/spec/builtins.md) but for BUILTIN-17, RRE-1 of
   [`rerelease.md`](../../docs/spec/engine/rerelease.md), DIFF-6 and DIFF-7 of
   [`differential.md`](../../docs/spec/differential.md), QW-3 and QW-9 of
-  [`quakeworld.md`](../../docs/spec/quakeworld.md), and H2-4, H2-6, H2-7 and H2-15 of
-  [`hexen2.md`](../../docs/spec/hexen2.md).
+  [`quakeworld.md`](../../docs/spec/quakeworld.md), H2-4, H2-6, H2-7 and H2-15 of
+  [`hexen2.md`](../../docs/spec/hexen2.md), FTEBI-1, FTEBI-2 and FTEBI-9 of
+  [`fte-builtins.md`](../../docs/spec/fte-builtins.md), and FTEVM-20 of [`fte-vm.md`](../../docs/spec/fte-vm.md).
 
 ## The three types
 
@@ -39,9 +40,12 @@ and the game does not use those rules.
 | `dispatch/` | Those functions for Quake: `numbers`, `entity`, `placing`, `precache`, `console`, `effects`, `message` and `debug` |
 | `dispatch/parms.rs`, `dispatch/engine_vars.rs` | Reading a builtin's arguments and writing its result, and the variables that the engine itself uses |
 | `dispatch/quakeworld.rs`, `dispatch/hexen2.rs`, `dispatch/vkquake.rs` | The table of each of these engines, with a folder for its functions where there are many |
+| `fte.rs` | `Numbers`: which of FTEQW's builtins each number of a program is. `fte/table.rs` is FTE's own list, which `cargo xtask engines` writes, so do not edit it |
+| `dispatch/fte.rs` | What FTEQW does with a call: one of the game's builtins, one of its own, or an error |
 | `dispatch/mock.rs` | `MockBuiltins` |
-| `engine_state.rs` | `EngineState`. Its folder has the parts: `cvars`, `message`, `precache`, `profile`, `rng` and `strings` |
+| `engine_state.rs` | `EngineState`. Its folder has the parts: `cvars`, `message`, `precache`, `profile`, `rng`, `strings` and `temp_strings` |
 | `math.rs`, `hexen2_math.rs` | The sums behind the builtins that only compute, such as `normalize` |
+| `edict_text.rs` | An entity and its fields as text, as `eprint` and the console's `edict` print them |
 | `error.rs` | The errors, each with id's message |
 | `localization.rs` | The rerelease's texts, which a program names by a key |
 | `info.rs`, `userinfo.rs` | The settings that a player sends, such as a name and colours, in QuakeWorld and in vkQuake |

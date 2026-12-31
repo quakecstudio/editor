@@ -388,6 +388,8 @@ preview host loads one over the running map, keeping its state as a savegame kee
   - A pointer to what the new progs lacks is a lost reference, and so is one to a function's local
     or to a global with no name of its own. It is reported with where the value was, as in
     WORLD-10.4, and the value is 0.
+  - A pointer into memory that the program allocated (FTEVM-25) keeps its bits. The blocks stay where
+    they are, with what is in them.
   - A null pointer and a pointer to an engine string or temporary string keep their bits.
 
 ## Constants
