@@ -164,7 +164,8 @@ mod tests {
     fn no_description_cites_our_spec() {
         let reference = reference().unwrap();
         for ours in [
-            "(AGPLAY-", "(BOT-", "(EDICT-", "(L-", "(MAP-", "(P7-", "(PRJ-", "::",
+            "(AGPLAY-", "(BOT-", "(EDICT-", "(ENGT-", "(H2-", "(L-", "(MAP-", "(P7-", "(PRJ-",
+            "(QW-", "::",
         ] {
             assert!(!reference.contains(ours), "{ours}");
         }

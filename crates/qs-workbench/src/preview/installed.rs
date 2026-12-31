@@ -170,7 +170,7 @@ pub struct InstalledPlay {
     pub folder: Option<String>,
     /// The map to start on; the host's own first map when `None`.
     pub map: Option<String>,
-    /// The engine to play it as; the one its program was made for when `None` (ENGT-6).
+    /// The engine to play it as; the one its program was made for when `None`.
     pub engine: Option<Engine>,
 }
 

@@ -1129,6 +1129,25 @@ fn hexen2_alias_models_are_sized_by_their_frames() {
     }
 }
 
+// spec PRULE-1.19: a slide with no velocity ends before it traces, so nothing blocks an entity that
+// is all in solid
+#[test]
+fn a_slide_with_no_velocity_is_not_blocked() {
+    let source = "void() stone = { self.solid = 2; };\n";
+    let buried = entity("stone", "0 0 -500", "");
+    let slides = [
+        (hexen2_run(source, &buried), FIRST),
+        (run_on(&ledge(), source, &buried), 2),
+    ];
+    for (mut run, stone) in slides {
+        let progs = Progs::read_with(&run.progs, ReadOptions::UNCHECKED).unwrap();
+        run.world.with_call(&progs, |call| {
+            assert!(crate::collision::test_entity_position(call, stone).unwrap());
+            assert_eq!(call.fly_move(stone, 0.1, &mut None).unwrap(), 0);
+        });
+    }
+}
+
 // spec H2-12.10: a think that sets its next think inside the frame waits for the next frame
 // spec PRULE-1.2: Hexen II's thinks once in a frame
 #[test]

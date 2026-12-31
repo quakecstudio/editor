@@ -746,9 +746,9 @@ impl ServerCall<'_, '_, '_> {
         let mut time_left = time;
         for _ in 0..BUMPS {
             let velocity = self.vector(ent, "velocity");
-            // QW-6: QuakeWorld's traces on with no velocity, which no program sees.
+            // PRULE-1.19: QuakeWorld's traces on with no velocity.
             match self.game() {
-                Game::Quake if velocity.is_zero() => break,
+                Game::Quake | Game::Hexen2 if velocity.is_zero() => break,
                 Game::Quake | Game::QuakeWorld | Game::Hexen2 => {}
             }
             let origin = self.vector(ent, "origin");

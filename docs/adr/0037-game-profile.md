@@ -58,7 +58,7 @@ FTEQW's `server/sv_phys.c`:
 | `WPhys_Impact` | `SV_Impact` | same in every engine |
 | `ClipVelocity` | `ClipVelocity` | same in every engine |
 | `WPhys_PortalTransform` | none | PRULE-2.19 |
-| `WPhys_FlyMove` | `SV_FlyMove` | PRULE-2.11 |
+| `WPhys_FlyMove` | `SV_FlyMove` | PRULE-1.19, PRULE-2.11 |
 | `WPhys_AddGravity` | `SV_AddGravity` | PRULE-1.3, PRULE-2.4 |
 | `WPhys_PushEntity` | `SV_PushEntity` | PRULE-1.11, PRULE-2.17 |
 | `WPhys_PushAngles` | `SV_PushRotate` | PRULE-1.8, PRULE-2.10 |
@@ -100,7 +100,7 @@ FTEQW's `server/world.c`, built with its grid of cells:
 | `World_ClearWorld_AreaGrid` | `SV_ClearWorld` | PRULE-2.24 |
 | `World_ClearWorld` | `SV_ClearWorld` | PRULE-2.24 |
 | `World_UnlinkEdict` | `SV_UnlinkEdict` | PRULE-2.24 |
-| `World_TouchLinks` | `SV_TouchLinks` | PRULE-2.25, not compiled with the grid |
+| `World_TouchLinks` | `SV_TouchLinks` | PRULE-1.20, PRULE-2.25, not compiled with the grid |
 | `World_TouchAllLinks` | `SV_TouchLinks` | PRULE-2.25 |
 | `World_LinkEdict` | `SV_LinkEdict` | PRULE-1.16, PRULE-2.23, PRULE-2.24 |
 | `WorldQ2_UnlinkEdict` | none | Quake II's |

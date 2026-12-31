@@ -697,6 +697,7 @@ fn hexen2_phase_moves_pass_monsters() {
     assert_eq!(skimmed.fraction, 1.0);
 }
 
+// spec PRULE-1.20: Hexen II's touch loop goes on past an unlinked trigger
 // spec H2-11.7: a touch that unlinks the next trigger moves the walk on past it, unless the
 // touch linked an entity with its triggers first
 #[test]

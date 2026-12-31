@@ -2122,7 +2122,7 @@ Parameters:
 {
   "$defs": {
     "Engine": {
-      "description": "An engine a project can target (ENGT-3.14), written by its id (ENGT-3.13).\n\nAn engine is not a game: FTEQW plays Quake, QuakeWorld and Hexen II.\n[`GameProfile`](crate::GameProfile) is a game with the engine that plays it.",
+      "description": "An engine a project can target, written by its id. An engine is not a game: FTEQW plays Quake,\nQuakeWorld and Hexen II.",
       "oneOf": [
         {
           "const": "vanilla",
@@ -2161,12 +2161,12 @@ Parameters:
         },
         {
           "const": "quakeworld",
-          "description": "id's QuakeWorld server, `qwsv` (QW-3).",
+          "description": "id's QuakeWorld server, `qwsv`.",
           "type": "string"
         },
         {
           "const": "hexen2",
-          "description": "Hexen II's engine, as uHexen2 builds it (H2-4).",
+          "description": "Hexen II's engine, as uHexen2 builds it.",
           "type": "string"
         }
       ]

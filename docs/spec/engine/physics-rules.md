@@ -76,7 +76,8 @@ game and engine pair (ENGT-3.16):
   water (WORLD-2.2). QuakeWorld's keeps it (QW-6.7).
 - **PRULE-1.15** The hull of a brush model, `SV_HullForEntity`. Quake's and QuakeWorld's pick one of
   three by the box's width (WORLD-1.4). Hexen II's picks one of six by its size, or the one that the
-  mover's `hull` names (H2-11.2).
+  mover's `hull` names (H2-11.2). Its `SV_ClipToLinks` gives the entity that is hit as the mover, so
+  there the hull is the one that the brush model's own `hull` names (H2-11.4).
 - **PRULE-1.16** A brush model with angles, `SV_LinkEdict` and `SV_ClipMoveToEntity`. Hexen II's
   links it with a box that holds it at any angle, and clips a move in its frame (H2-11.5). Quake's
   and QuakeWorld's take no account of its angles (WORLD-4.1, WORLD-6.2).
@@ -85,7 +86,13 @@ game and engine pair (ENGT-3.16):
   one first (H2-11.4).
 - **PRULE-1.18** The distance of a point from a plane that is not axial, `SV_HullPointContents` and
   `SV_RecursiveHullCheck`. Quake's and QuakeWorld's take it in `float` (WORLD-2.1). Hexen II's takes
-  it in `double` (H2-11.3).
+  it in `double` (H2-11.3). The normal of a plane hit from behind then has -0 where Quake's has +0.
+- **PRULE-1.19** A slide with no velocity, `SV_FlyMove`. Quake's and Hexen II's end before the
+  first trace, so nothing blocks them (PHYS-7.1). QuakeWorld's traces from where the entity stands.
+  One that is all in solid is then blocked, 3.
+- **PRULE-1.20** A touch that unlinks the next trigger, `SV_TouchLinks`. Hexen II's goes on to the
+  trigger after that one (H2-11.7). Quake's and QuakeWorld's follow the cleared link, which is
+  undefined, and ours ends that list there (WORLD-6.7).
 
 ## PRULE-2 FTEQW's variants
 
@@ -138,7 +145,7 @@ setting that picks another.
 
   In a program for the rerelease the pusher does not turn.
 - **PRULE-2.11** A slide, `WPhys_FlyMove`. It differs from Quake's (PHYS-7) in these:
-  - No velocity does not end it before its first trace.
+  - No velocity does not end it before its first trace, as in QuakeWorld's (PRULE-1.19).
   - A plane within 0.01 of the first one is passed over.
   - The crease of two planes is normalized.
 - **PRULE-2.12** A stepping entity, `WPhys_Physics_Step`. One with `FL_SWIM` falls while its
