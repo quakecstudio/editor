@@ -15,11 +15,13 @@
 //! progs.dat loader and the VM build on it.
 
 mod etype;
+mod number;
 mod reference;
 mod slot;
 mod value;
 
 pub use etype::{DefType, Etype, PROGS_TYPE_COUNT};
+pub use number::{Number, NumberType, ValueType};
 pub use reference::{EntityRef, FieldRef, FunctionRef, PointerRef, StringRef};
 pub use slot::Slot;
 pub use value::{TooFewSlots, Value};

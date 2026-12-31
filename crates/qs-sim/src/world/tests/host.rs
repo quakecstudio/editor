@@ -25,11 +25,16 @@ fn printed(run: &mut Running, text: &[u8]) -> bool {
 
 /// `source`'s ticker, built for FTEQW and run with its opcodes for a frame.
 fn on_ftes_opcodes(source: &str) -> Running {
+    with_keys(source, "")
+}
+
+/// [`on_ftes_opcodes`], the ticker's entity having the keys `keys` too.
+fn with_keys(source: &str, keys: &str) -> Running {
     let options = LoadOptions {
         opcodes: OpcodeSet::Fteqw,
         ..LoadOptions::default()
     };
-    let entities = entity("ticker", "0 0 0", "");
+    let entities = entity("ticker", "0 0 0", keys);
     let mut run = running_from(
         &ledge(),
         compile_for_fteqw(source),
@@ -66,6 +71,33 @@ fn a_pointer_reaches_a_builtins_string() {
         "string(float value) ftos = #26;\n\
          void() ticker = { string text = ftos(7); int *at = (int *)text; self.frags = *at; \
          *at = 57i; if (text == \"9\") self.health = 1; };\n",
+    );
+    assert_eq!(run.world.float(2, "frags"), f32::from(b'7'));
+    assert_eq!(run.world.float(2, "health"), 1.0);
+}
+
+// spec FTEVM-19.2: a map key sets a field of each of FTE's number types
+#[test]
+fn a_map_key_sets_ftes_numbers() {
+    let run = with_keys(
+        ".int amount; .__int64 big; .__double exact;\n\
+         void() ticker = { if (self.amount == 12i) self.frags = 1; \
+         if (self.big == 4294967297ll) self.health = 1; \
+         if (self.exact > 0.4 && self.exact < 0.6) self.armorvalue = 1; };\n",
+        "\"amount\" \"12\"\n\"big\" \"4294967297\"\n\"exact\" \"0.5\"\n",
+    );
+    for field in ["frags", "health", "armorvalue"] {
+        assert_eq!(run.world.float(2, field), 1.0, "{field}");
+    }
+}
+
+// spec FTEVM-5.3: a pointer reads and writes the characters of a map key's text
+#[test]
+fn a_pointer_reaches_a_map_keys_text() {
+    let run = with_keys(
+        "void() ticker = { int *at = (int *)self.target; self.frags = *at; \
+         *at = 57i; if (self.target == \"9\") self.health = 1; };\n",
+        "\"target\" \"7\"\n",
     );
     assert_eq!(run.world.float(2, "frags"), f32::from(b'7'));
     assert_eq!(run.world.float(2, "health"), 1.0);

@@ -6199,6 +6199,10 @@ opcodes.rs`, the rows of `pr_opcodes[]` in order) and picks as FTEQCC picks
   is `OP_NE_F` against 0: `bb = (_Bool)vf();` of a `void() vf` is that warning, then on the id
   target three "ftoi emulation". Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GenerateLogicalTruth`.
+- **FTEF-23.12** `<` of two `__uint64` values is `OP_LT_U64`. FTEQCC's table spells `OP_LE_U64`'s row
+  `<` too, and `qsort` decides which of the two is taken (DIFF-14.14). The semantic model never takes
+  `OP_LE_U64` for a `<`. No `__uint64` row is spelled `<=`. So `<=` takes the row of another type by
+  FTEF-23.4, as FTEQCC's does.
 
 ## FTEF-24 Member access as FTEQCC types it
 
@@ -7086,6 +7090,17 @@ The semantic model checks assignments in `crates/qc-sema/src/check/assign.rs`.
   A target without the opcode stores through the field's address (FTE-6.4). Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_StoreSRefToRef`.
+- **FTEF-29.28** A number of another type is converted before it is stored to a double or a 64-bit
+  integer, whatever holds the target: a definition, a struct's member, an array's element, a field or
+  what a pointer points at. `QCC_StoreSRefToRef` converts first (`source =
+  QCC_SupplyConversion(source, dest->cast->type, true);`), then picks the store by the reference's
+  kind. So `d = 0.5` of a `__double` stores the double 0.5, whose words are 0 and 0x3fe00000, and
+  `d = x` of a float is `CONV_FD x, d`. A signed and an unsigned 64-bit integer take each other's
+  words as they are (`src.cast = cast; //fine, just treat it as-is`). The assignment's value is the
+  source stored, or the target where the store was folded (`QCC_CollapseStore`: "if readable, returns
+  source (or dest if the store was folded)"). Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_StoreSRefToRef`, `QCC_TryEvaluateCast`, `QCC_CollapseStore`.
 - **FTEF-29.21** `QCC_StoreSRefToRef` converts a number it stores whose type, or a parent's,
   is not the target's by `typecmp_lax`: to the target's type
   (`QCC_SupplyConversion(source, dest->cast->type, true)`), and to a truth value by its

@@ -9,10 +9,9 @@ use std::collections::{HashMap, HashSet};
 
 use qc_edict::{EdictNumber, FtePlace};
 use qc_progs::{Def, Progs};
-use qc_types::{EntityRef, Etype, Slot};
+use qc_types::{EntityRef, Etype, Slot, ValueType};
 use qc_vm::{Machine, StringValue};
 
-use super::save::known;
 use super::{World, WorldError};
 use crate::rerelease::BuiltinTable;
 
@@ -71,9 +70,9 @@ pub enum Reason {
     /// Both have it, of these types: its values are not carried.
     TypeChanged {
         /// Its type in the old progs.
-        from: Etype,
+        from: ValueType,
         /// Its type in the new progs.
-        to: Etype,
+        to: ValueType,
     },
     /// A value at this place named it, and the new progs lacks it: the value is 0.
     Referenced(String),
@@ -85,12 +84,7 @@ impl core::fmt::Display for Reason {
             Self::Removed => f.write_str("removed"),
             Self::Added => f.write_str("added"),
             Self::TypeChanged { from, to } => {
-                write!(
-                    f,
-                    "type changed from {} to {}",
-                    from.name().trim_start_matches("ev_"),
-                    to.name().trim_start_matches("ev_")
-                )
+                write!(f, "type changed from {from} to {to}")
             }
             Self::Referenced(place) => write!(f, "removed, and {place} named it: now 0"),
         }
@@ -100,8 +94,8 @@ impl core::fmt::Display for Reason {
 /// A definition both progs name, by its name: its type and first slot in each.
 struct Pair {
     name: String,
-    old: (Etype, usize),
-    new: (Etype, usize),
+    old: (ValueType, usize),
+    new: (ValueType, usize),
 }
 
 impl World {
@@ -155,7 +149,7 @@ impl World {
         migration.lost.extend(lost);
         // Each string the old progs held that the new one lacks is an engine string now.
         for (place, text) in made {
-            let value = self.make_string(text);
+            let value = self.make_entity_text(text);
             place.write(&mut machine, Slot::from_i32(value));
         }
         // What the migration wrote is no change of the game's.
@@ -196,14 +190,14 @@ impl Place {
 /// One progs' definitions as a reload pairs them, each looked up once (WORLD-10.2).
 struct Defs {
     /// Every named global but a vector's components, a local and a repeated name included.
-    all: Vec<(String, Etype, usize)>,
+    all: Vec<(String, ValueType, usize)>,
     /// The named globals but the functions' locals, a vector's components and any name given
     /// to more than one, in definition order, with their types and first slots.
-    globals: Vec<(String, Etype, usize)>,
+    globals: Vec<(String, ValueType, usize)>,
     /// The names given to more than one global.
     repeated: HashSet<String>,
     /// The named fields, but a vector's components, in definition order.
-    fields: Vec<(String, Etype, usize)>,
+    fields: Vec<(String, ValueType, usize)>,
     /// Each function's index by its name.
     functions: HashMap<Vec<u8>, i32>,
     /// Each field's first slot by its name.
@@ -306,17 +300,27 @@ const UNNAMED: &str = "(no name)";
 const SLOT_BYTES: u32 = 4;
 
 /// The last of `defs` that starts at `slot` or before it, with the slots from its first to
-/// `slot`.
-fn last_before(defs: &[(String, Etype, usize)], slot: usize) -> Option<(&str, usize)> {
+/// `slot`; `None` when its value ends before `slot`, so that no named definition holds it. A
+/// structure's definition does not say its size, so one holds each slot up to the next definition.
+fn last_before(defs: &[(String, ValueType, usize)], slot: usize) -> Option<(&str, usize)> {
     defs.iter()
         .filter(|(_, _, first)| *first <= slot)
         .max_by_key(|(_, _, first)| *first)
+        .filter(|(_, kind, first)| match kind {
+            ValueType::Id(_) | ValueType::Number(_) => {
+                slot.saturating_sub(*first) < kind.slot_count()
+            }
+            ValueType::Other(_) => true,
+        })
         .map(|(name, _, first)| (name.as_str(), slot.saturating_sub(*first)))
 }
 
 /// The named definitions of `defs`, each with its type and first slot, but a vector's
 /// components: a name ending in `_x`, `_y` or `_z` whose stem is a vector's.
-fn definitions(progs: &Progs<'_>, defs: impl Iterator<Item = Def>) -> Vec<(String, Etype, usize)> {
+fn definitions(
+    progs: &Progs<'_>,
+    defs: impl Iterator<Item = Def>,
+) -> Vec<(String, ValueType, usize)> {
     let mut all = Vec::new();
     for def in defs {
         let Some(name) = progs.string(def.s_name).filter(|n| !n.is_empty()) else {
@@ -325,15 +329,12 @@ fn definitions(progs: &Progs<'_>, defs: impl Iterator<Item = Def>) -> Vec<(Strin
         let Ok(first) = usize::try_from(def.ofs) else {
             continue;
         };
-        let etype = match def.def_type() {
-            qc_types::DefType::Known(etype) => etype,
-            unknown @ qc_types::DefType::Unknown(_) => known(unknown),
-        };
-        all.push((String::from_utf8_lossy(name).into_owned(), etype, first));
+        let kind = ValueType::from(def.def_type());
+        all.push((String::from_utf8_lossy(name).into_owned(), kind, first));
     }
     let vectors: HashSet<String> = all
         .iter()
-        .filter(|(_, etype, _)| *etype == Etype::Vector)
+        .filter(|(_, etype, _)| *etype == ValueType::Id(Etype::Vector))
         .map(|(name, _, _)| name.clone())
         .collect();
     all.retain(|(name, _, _)| {
@@ -403,14 +404,15 @@ impl Reload<'_, '_> {
             .union(&self.new_defs.repeated)
             .cloned()
             .collect();
-        let keep = |list: &[(String, Etype, usize)]| -> Vec<(String, Etype, usize)> {
+        let keep = |list: &[(String, ValueType, usize)]| -> Vec<(String, ValueType, usize)> {
             list.iter()
                 .filter(|(name, _, _)| !repeated.contains(name))
                 .cloned()
                 .collect()
         };
         let (old, new) = (keep(&self.old_defs.globals), keep(&self.new_defs.globals));
-        let reported = |etype: Etype| !matches!(etype, Etype::Function | Etype::Field);
+        let reported =
+            |kind: ValueType| !matches!(kind, ValueType::Id(Etype::Function | Etype::Field));
         let mut carried = 0_usize;
         for pair in migration.pairs(&old, &new, ChangeKind::Global, &reported) {
             let (etype, from) = pair.old;
@@ -474,10 +476,16 @@ impl Reload<'_, '_> {
     /// progs: an entity by its edict, a string by its text, a field and a function by name;
     /// any other value as it is. A field or function the new progs lacks is a reference lost
     /// at `at`, and the value 0.
-    fn carry(&mut self, etype: Etype, values: &[Slot], place: &dyn Fn(usize) -> Place, at: &str) {
+    fn carry(
+        &mut self,
+        kind: ValueType,
+        values: &[Slot],
+        place: &dyn Fn(usize) -> Place,
+        at: &str,
+    ) {
         let first = values.first().copied().unwrap_or(Slot::ZERO);
-        let one = match etype {
-            Etype::Entity => {
+        let one = match kind {
+            ValueType::Id(Etype::Entity) => {
                 let edict = self
                     .from
                     .edicts()
@@ -489,7 +497,7 @@ impl Reload<'_, '_> {
                     .map_or(Slot::ZERO, |e| Slot::from_i32(e.bits()));
                 Some(value)
             }
-            Etype::String if first.as_i32() >= 0 => {
+            ValueType::Id(Etype::String) if first.as_i32() >= 0 => {
                 let text = self.old_text(first.as_i32());
                 if let Some(&ofs) = self.strings.get(&text) {
                     Some(Slot::from_i32(ofs))
@@ -498,14 +506,14 @@ impl Reload<'_, '_> {
                     return;
                 }
             }
-            Etype::Field => {
+            ValueType::Id(Etype::Field) => {
                 let name = u32::try_from(first.as_i32())
                     .ok()
                     .and_then(|ofs| self.old.ed_field_at_ofs(ofs))
                     .and_then(|def| self.old.string(def.s_name).map(<[u8]>::to_vec));
                 Some(self.reference(name, ChangeKind::Field, at))
             }
-            Etype::Function => {
+            ValueType::Id(Etype::Function) => {
                 let name = usize::try_from(first.as_i32())
                     .ok()
                     .filter(|&i| i > 0)
@@ -513,8 +521,10 @@ impl Reload<'_, '_> {
                     .and_then(|f| self.old.string(f.s_name).map(<[u8]>::to_vec));
                 Some(self.reference(name, ChangeKind::Function, at))
             }
-            Etype::Pointer => self.pointer(first, at),
-            Etype::Void | Etype::Float | Etype::Vector | Etype::String => None,
+            ValueType::Id(Etype::Pointer) => self.pointer(first, at),
+            ValueType::Id(Etype::Void | Etype::Float | Etype::Vector | Etype::String)
+            | ValueType::Number(_)
+            | ValueType::Other(_) => None,
         };
         match one {
             Some(value) => place(0).write(self.to, value),
@@ -612,12 +622,12 @@ impl Migration {
     /// types, reported as `kind` when `reported` says its type is.
     fn pairs(
         &mut self,
-        old: &[(String, Etype, usize)],
-        new: &[(String, Etype, usize)],
+        old: &[(String, ValueType, usize)],
+        new: &[(String, ValueType, usize)],
         kind: ChangeKind,
-        reported: &dyn Fn(Etype) -> bool,
+        reported: &dyn Fn(ValueType) -> bool,
     ) -> Vec<Pair> {
-        let by_name: HashMap<&str, (Etype, usize)> = new
+        let by_name: HashMap<&str, (ValueType, usize)> = new
             .iter()
             .map(|(name, etype, first)| (name.as_str(), (*etype, *first)))
             .collect();

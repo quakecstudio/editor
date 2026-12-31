@@ -25,7 +25,7 @@
 use std::collections::BTreeMap;
 
 use qc_progs::{Game, Progs};
-use qc_types::{DefType, Etype, Slot};
+use qc_types::{Etype, Number, Slot, ValueType};
 use qc_vm::convert::float_to_int;
 use qs_bytes::stdio::format_f;
 
@@ -1367,12 +1367,9 @@ impl World {
             if name.len() >= 2 && name.get(name.len().saturating_sub(2)) == Some(&b'_') {
                 continue;
             }
-            let size = match def.def_type() {
-                DefType::Known(Etype::Vector) => Etype::Vector.slot_count(),
-                _ => 1,
-            };
+            let kind = self.engine_type(def.def_type());
             let first = usize::try_from(def.ofs).unwrap_or(usize::MAX);
-            let slots: Vec<Slot> = (0..size)
+            let slots: Vec<Slot> = (0..kind.slot_count())
                 .map(|i| self.slot_of(n, FieldOffset::new(first.saturating_add(i))))
                 .collect();
             if slots.iter().all(|s| s.as_i32() == 0) {
@@ -1382,20 +1379,20 @@ impl World {
             while line.len() < EDICT_NAME_COLUMN {
                 line.push(b' ');
             }
-            line.extend_from_slice(&self.value_string(progs, def.def_type(), &slots));
+            line.extend_from_slice(&self.value_string(progs, kind, &slots));
             line.push(b'\n');
             self.print(line);
         }
     }
 
     /// `PR_ValueString` (PHYS-13.7).
-    fn value_string(&self, progs: &Progs<'_>, def_type: DefType, slots: &[Slot]) -> Vec<u8> {
+    fn value_string(&self, progs: &Progs<'_>, kind: ValueType, slots: &[Slot]) -> Vec<u8> {
         let first = slots.first().copied().unwrap_or(Slot::ZERO);
         let name_of = |offset: i32| progs.string(offset).map_or_default(<[u8]>::to_vec);
-        match def_type {
-            DefType::Known(Etype::String) => self.string_value(progs, first).unwrap_or_default(),
-            DefType::Known(Etype::Entity) => format!("entity {}", self.entity(first)).into_bytes(),
-            DefType::Known(Etype::Function) => {
+        match kind {
+            ValueType::Id(Etype::String) => self.string_value(progs, first).unwrap_or_default(),
+            ValueType::Id(Etype::Entity) => format!("entity {}", self.entity(first)).into_bytes(),
+            ValueType::Id(Etype::Function) => {
                 let mut text = usize::try_from(first.as_i32())
                     .ok()
                     .and_then(|i| progs.functions().get(i))
@@ -1403,7 +1400,7 @@ impl World {
                 text.extend_from_slice(b"()");
                 text
             }
-            DefType::Known(Etype::Field) => {
+            ValueType::Id(Etype::Field) => {
                 let mut text = b".".to_vec();
                 text.extend(
                     u32::try_from(first.as_i32())
@@ -1413,14 +1410,15 @@ impl World {
                 );
                 text
             }
-            DefType::Known(Etype::Void) => b"void".to_vec(),
-            DefType::Known(Etype::Float) => float_text(first.as_f32()).into_bytes(),
-            DefType::Known(Etype::Vector) => {
+            ValueType::Id(Etype::Void) => b"void".to_vec(),
+            ValueType::Id(Etype::Float) => float_text(first.as_f32()).into_bytes(),
+            ValueType::Id(Etype::Vector) => {
                 let parts: Vec<String> = slots.iter().map(|s| float_text(s.as_f32())).collect();
                 format!("'{}'", parts.join(" ")).into_bytes()
             }
-            DefType::Known(Etype::Pointer) => b"pointer".to_vec(),
-            DefType::Unknown(raw) => format!("bad type {raw}").into_bytes(),
+            ValueType::Id(Etype::Pointer) => b"pointer".to_vec(),
+            ValueType::Number(kind) => Number::from_slots(kind, slots).to_string().into_bytes(),
+            ValueType::Other(raw) => format!("bad type {raw}").into_bytes(),
         }
     }
 

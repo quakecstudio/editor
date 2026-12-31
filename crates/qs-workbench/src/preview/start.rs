@@ -159,6 +159,9 @@ impl Preview {
             (plays, Played::Project),
             &mod_name,
         )?;
+        if let Some(live) = &mut self.live {
+            live.opcodes = opcodes;
+        }
         let sounds: Vec<String> = self
             .missing
             .iter()
@@ -244,6 +247,7 @@ impl Preview {
             client,
             host,
             played,
+            opcodes: OpcodeSet::Game,
             map: None,
             classnames: Vec::new(),
             step: Step::Unchecked,

@@ -280,6 +280,7 @@ fn player_floats(world: &World, progs: &Progs<'_>) -> BTreeMap<String, f32> {
             | QcValue::Entity(_)
             | QcValue::Field(_)
             | QcValue::Function(_)
+            | QcValue::Number(_)
             | QcValue::Void => None,
         })
         .collect()
@@ -536,6 +537,7 @@ impl MapSpawn {
                     | QcValue::Entity(_)
                     | QcValue::Field(_)
                     | QcValue::Function(_)
+                    | QcValue::Number(_)
                     | QcValue::Void => None,
                 })
                 .collect();
@@ -667,6 +669,7 @@ fn float_field(world: &World, progs: &Progs<'_>, edict: usize, name: &str) -> f3
             | QcValue::Entity(_)
             | QcValue::Field(_)
             | QcValue::Function(_)
+            | QcValue::Number(_)
             | QcValue::Void => None,
         })
         .unwrap_or(0.0)

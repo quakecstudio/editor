@@ -716,3 +716,89 @@ fn a_hexen2_bit_clear_has_the_cleared_definition_for_its_value() {
         ]
     );
 }
+
+/// The low and high words of the double 0.5.
+const HALF: [u32; 2] = [0, 0x3fe0_0000];
+
+// spec FTEF-29.28: a float stored to a double is converted first, whatever holds the double, and
+// the value of the assignment is the value stored
+#[test]
+fn a_float_is_made_a_double_before_it_is_stored() {
+    use qc_progs::Op;
+    let p = fte_progs(
+        "#pragma target fte\nentity self;\n.__double fd;\nvoid end_sys_fields;\n\
+         struct st { float a; __double m; };\nst s;\n__double g;\n__double h;\n__double k[4];\n\
+         __double *p;\nfloat x;\n\
+         void t() {\n\tg = 0.5;\n\ts.m = 0.5;\n\tk[1] = 0.5;\n\t*p = 0.5;\n\tself.fd = 0.5;\n\
+         \th = g = 0.5;\n\tg = x;\n\tk[x] = 0.5;\n}\n",
+    );
+    let number = |op: Op| u32::try_from(op.number()).unwrap();
+    let statements = body(&p, "t");
+    let g = global(&p, "g");
+    for (at, op) in [Op::StoreI64, Op::StoreI64, Op::StoreI64, Op::StorepI64]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(statements[at].op, number(op), "statement {at}");
+        assert_eq!(words(&p, statements[at].a, 2), HALF, "statement {at}");
+    }
+    assert_eq!(statements[4].op, number(Op::StorefI64));
+    assert_eq!(words(&p, statements[4].c, 2), HALF);
+    assert_eq!(
+        (
+            statements[5].a,
+            statements[5].b,
+            statements[6].a,
+            statements[6].b
+        ),
+        (statements[0].a, g, statements[0].a, global(&p, "h"))
+    );
+    assert_eq!(
+        (statements[7].op, statements[7].a, statements[7].c),
+        (number(Op::ConvFd), global(&p, "x"), g)
+    );
+    let element = statements[8..]
+        .iter()
+        .find(|statement| statement.op == number(Op::StorepI64))
+        .unwrap();
+    assert_eq!(words(&p, element.a, 2), HALF);
+}
+
+// spec FTEF-29.28: a signed 64-bit constant is an unsigned one's words as they are
+#[test]
+fn a_signed_wide_constant_is_stored_to_an_unsigned() {
+    let p = fte_progs("#pragma target fte\n__uint64 g;\nvoid t() {\n\tg = 4294967301ll;\n}\n");
+    let statements = body(&p, "t");
+    assert_eq!(statements[0].b, global(&p, "g"));
+    assert_eq!(words(&p, statements[0].a, 2), [5, 1]);
+}
+
+// spec FTEF-29.20: a compound assignment to a 64-bit field stores both of its words
+#[test]
+fn an_updated_wide_field_is_stored_whole() {
+    use qc_progs::Op;
+    for ty in ["__int64", "__uint64", "__double"] {
+        let p = fte_progs(&format!(
+            "#pragma target fte\nentity self;\n.{ty} q;\nvoid end_sys_fields;\n\
+             void t() {{\n\tself.q += 3;\n}}\n"
+        ));
+        let store = body(&p, "t")[2];
+        assert_eq!(
+            store.op,
+            u32::try_from(Op::StorefI64.number()).unwrap(),
+            "{ty}"
+        );
+        assert_eq!(store.b, global(&p, "q"), "{ty}");
+    }
+}
+
+// spec FTEF-23.12: `<` of unsigned 64-bit values is "less than", not "at most"
+// spec DIFF-14.14: ours takes `OP_LT_U64`, as the fixed FTEQCC does
+#[test]
+fn less_than_of_wide_unsigned_values_is_less_than() {
+    let p = fte_progs(
+        "#pragma target fte\n__uint64 a;\n__uint64 b;\nint r;\nvoid t() {\n\tr = a < b;\n}\n",
+    );
+    let less = u32::try_from(qc_progs::Op::LtU64.number()).unwrap();
+    assert_eq!(body(&p, "t")[0].op, less);
+}

@@ -195,6 +195,15 @@ impl EngineStrings {
         value
     }
 
+    /// Makes a new string holding `text` of a map's or a tool's, id's `ED_NewString`. FTE gives
+    /// one a temporary string, which a pointer reads and writes (FTEVM-5.3).
+    pub fn make_entity_text(&mut self, text: Vec<u8>) -> i32 {
+        let value = self.next_value(StringValue::Temporary);
+        let text = self.temporary(text);
+        self.entries.push((Zone::Kept, text));
+        value
+    }
+
     /// Makes a new engine string holding `text` that [`Self::unzone`] may free, `strzone`'s
     /// (BUILTIN-18.9).
     pub fn zone(&mut self, text: Vec<u8>) -> i32 {

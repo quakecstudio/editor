@@ -132,6 +132,10 @@ FTE changes the statements once, when it loads the program.
 
   A statement warns once. A second value of the same statement that names no string says nothing.
 
+- **FTEVM-5.3** A string that the engine makes of a map key's text is a temporary string, so a pointer
+  reads and writes its characters (FTEVM-11.3, FTEVM-12.4). A string made of a value set in the
+  editor or carried over by a reload (WORLD-10.4) is one too.
+
 ## FTEVM-6 Arithmetic
 
 **Source:** `execloop.h`.
@@ -416,6 +420,30 @@ In these cases the C reads or writes memory that is not the program's, or stops 
   check, `fnum > pr_progs->numfunctions`, lets it through.
 - **FTEVM-18.7** Only the line of a warning is printed (FTEVM-17.2). FTE's `PR_ExecRunWarning` prints the call
   stack after it, with `PR_StackTrace`, and may then stop the program in FTE's own debugger.
+
+## FTEVM-19 Number types
+
+**Source:** `engine/qclib/progslib.h`, `etype_t`; `engine/qclib/pr_edict.c`, `ED_ParseEval`,
+`PR_UglyValueString`, `ED_WriteGlobals`.
+
+- **FTEVM-19.1** A definition may have one of five types past id's eight. Each has a number and a size
+  in slots:
+  - 8, `ev_integer`, an `int`: 1 slot;
+  - 9, `ev_uint`, an `unsigned int`: 1 slot;
+  - 10, `ev_int64`, a `long`: 2 slots, the low half first;
+  - 11, `ev_uint64`, an `unsigned long`: 2 slots, the low half first;
+  - 12, `ev_double`, a `double`: 2 slots, the low half first.
+- **FTEVM-19.2** A map key or a saved game's value for a field or global of these types is read as C reads
+  a number:
+  - `ev_integer` with `strtol`, `ev_uint` with `strtoul`, `ev_int64` with `strtoll` and `ev_uint64` with
+    `strtoull`, each in base 0. So `0x10` is 16 and `010` is 8. A number past the range of a `long`
+    is the nearest one in it, and the 32-bit types keep the low 32 bits;
+  - `ev_double` with `atof`.
+- **FTEVM-19.3** A saved game holds the globals marked `DEF_SAVEGLOBAL` of these types, and the fields. A whole
+  number is written in decimal. A double that equals its whole part is written as `%lli`, and another
+  as `%f`. A pointer in a field is written as `%#x`, and is not read back.
+- **FTEVM-19.4** A map key or a saved game's value for a field or global whose type is neither one of these
+  nor one of id's is not read.
 
 ## The opcodes
 

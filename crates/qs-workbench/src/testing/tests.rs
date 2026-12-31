@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 
+use qc_progs::{Game, OpcodeSet};
 use qc_project::{FsLoader, MemoryLoader};
 use qs_commands::{Registry, Session};
 use qs_sim::scenario::{Check, Report};
@@ -19,6 +20,7 @@ use super::{
 };
 use crate::map::compile::tests::Context;
 use crate::preview::{Preview, PreviewConfig};
+use crate::vm_run::VmRunParams;
 use crate::vm_run::tests::system_defs;
 use crate::{Config, OPEN_PROJECT, Workbench, register, register_preview};
 
@@ -131,12 +133,14 @@ fn unit_tests_are_found_and_judged() {
     );
 }
 
+/// A project of one server program for FTEQW.
+const FTEQW: &str = "[project]\ndialect = \"fteqcc\"\ntarget = \"fte\"\n\n\
+    [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
+
 // spec FTEVM-1.1: a test runs with its project's engine's opcodes: a program with FTE's passes for
 // FTEQW, and stops at the first of them for id's engine
 #[test]
 fn unit_tests_run_with_the_projects_opcodes() {
-    const FTEQW: &str = "[project]\ndialect = \"fteqcc\"\ntarget = \"fte\"\n\n\
-        [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
     const IDS: &str = "[project]\ndialect = \"fteqcc\"\ntarget = \"quake\"\n\n\
         [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
     let run_for = |name: &str, manifest: &'static str| {
@@ -163,6 +167,46 @@ void() test_text = { string s = ftos(7); if (s != \"7\") error(s); };\n"
     let run = run_for("opcodes-ids", IDS);
     let message = run.tests[0].message.as_deref().unwrap();
     assert!(message.contains("Bad opcode"), "{message}");
+}
+
+// spec QCT-4.1, FTEVM-17.2: a unit test answers each line that the VM warned with, and passes
+// spec BRIDGE-5.1, FTEVM-19.1: `vm.run` sets and answers FTE's numbers
+#[test]
+fn a_program_for_fteqw_answers_its_warnings_and_numbers() {
+    let spec = ProjectSpec {
+        code: "#pragma target fte\nvoid(string e) error = #10;\nint bits; __int64 big;\n\
+void() test_warns = { bits = -2147418113i; string *at = (string *)&bits; \
+if (*at == \"x\") error(\"x\"); };\n\
+void() double_it = { big = big + big; };\n"
+            .to_owned(),
+        manifest: Some(FTEQW),
+        ..ProjectSpec::default()
+    };
+    let (_, mut workbench) = project("warnings-fteqw", &spec);
+    let run = workbench
+        .run_tests(&RunTestsParams::default(), &crate::Installs::default())
+        .unwrap();
+    assert!(run.passed, "{:?}", run.tests);
+    assert_eq!(run.tests[0].warnings, ["invalid temp string 8000ffff"]);
+
+    let built = workbench.build().unwrap().remove(0).output;
+    let bytes = std::fs::read(&built).unwrap();
+    let call = |big: serde_json::Value| {
+        let params = VmRunParams {
+            function: "double_it".to_owned(),
+            globals: [("big".to_owned(), big)].into(),
+            ..VmRunParams::default()
+        };
+        params.run(built.clone(), &bytes, Game::Quake, OpcodeSet::Fteqw)
+    };
+    let ran = call(json!(4_294_967_297_i64)).unwrap();
+    assert_eq!(ran.error, None);
+    let change = ran.changes.iter().find(|c| c.place == "global big");
+    assert_eq!(
+        change.unwrap().after,
+        json!({ "type": "int64", "value": 8_589_934_594_i64 })
+    );
+    assert!(call(json!(1.5)).is_err());
 }
 
 // spec QCT-1.3: a filter keeps the tests whose name contains it
@@ -475,6 +519,7 @@ fn the_command_answers_the_same() {
             name: "test_adds".to_owned(),
             verdict: Verdict::Passed,
             message: None,
+            warnings: Vec::new(),
         }]
     );
     assert!(session.execute(RUN_TESTS, json!({ "x": 1 })).is_err());

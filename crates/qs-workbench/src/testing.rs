@@ -82,6 +82,9 @@ pub struct TestResult {
     pub verdict: Verdict,
     /// Why it failed or was skipped.
     pub message: Option<String>,
+    /// Each line that the VM warned with in a unit test, in order (FTEVM-17.2).
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 /// What `project.test` answers (QCT-4.1).
@@ -206,18 +209,20 @@ fn unit_result(
         function: name.clone(),
         ..VmRunParams::default()
     };
-    let (verdict, message) = match params.run(progs.to_path_buf(), bytes, game, opcodes) {
-        Ok(ran) => match ran.error {
-            None => (Verdict::Passed, None),
-            Some(error) => (Verdict::Failed, Some(error)),
-        },
-        Err(error) => (Verdict::Failed, Some(error.to_string())),
+    let (message, warnings) = match params.run(progs.to_path_buf(), bytes, game, opcodes) {
+        Ok(ran) => (ran.error, ran.warnings),
+        Err(error) => (Some(error.to_string()), Vec::new()),
+    };
+    let verdict = match message {
+        None => Verdict::Passed,
+        Some(_) => Verdict::Failed,
     };
     TestResult {
         kind: TestKind::Unit,
         name,
         verdict,
         message,
+        warnings,
     }
 }
 
@@ -347,6 +352,7 @@ impl PlayedOver<'_> {
             name,
             verdict,
             message,
+            warnings: Vec::new(),
         };
         let skip_all = |why: String| {
             scenarios

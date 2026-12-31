@@ -8,6 +8,8 @@
 use std::collections::BTreeMap;
 
 use crate::ids::Edict;
+use qc_types::NumberType;
+use qs_bridge::{number_from_json, number_to_json};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -361,7 +363,11 @@ pub fn parse_value(kind: &str, text: &str) -> Option<Value> {
             json!(number.parse::<u32>().ok()?)
         }
         "function" | "field" if !text.is_empty() => json!(text),
-        _ => return None,
+        _ => {
+            let kind = NumberType::ALL.into_iter().find(|n| n.name() == kind)?;
+            let value = serde_json::from_str(text).ok()?;
+            return number_from_json(kind, &value).map(number_to_json);
+        }
     };
     Some(json!({ "type": kind, "value": value }))
 }

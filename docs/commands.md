@@ -14045,7 +14045,7 @@ Parameters:
     "globals": {
       "additionalProperties": true,
       "default": {},
-      "description": "Named globals set before the call: a number for a float, three for a vector.",
+      "description": "Named globals set before the call: a number for a float or for one of FTE's\nnumber types, three for a vector.",
       "type": "object"
     },
     "self_fields": {

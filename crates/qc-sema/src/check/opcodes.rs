@@ -797,11 +797,14 @@ impl Class {
 }
 
 /// The opcodes a binary operator spelled `spelling` may be given, in table order
-/// (FTEF-23.1).
+/// (FTEF-23.1), without `OP_LE_U64`, whose row upstream spells `<` as `OP_LT_U64`'s
+/// (FTEF-23.12).
 pub(crate) fn candidates(spelling: &str) -> Vec<Op> {
     let mut out = Vec::new();
     for row in &OPCODES {
-        if row.name == spelling && row.class.is_binary() && row.assoc == Assoc::Left {
+        let misspelled = row.op == Op::LeU64;
+        if row.name == spelling && row.class.is_binary() && row.assoc == Assoc::Left && !misspelled
+        {
             out.push(row.op);
         }
     }

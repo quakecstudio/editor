@@ -6,6 +6,7 @@
 //! Implements AGPLAY-3.3 and AGPLAY-3.4.
 
 use qc_progs::Progs;
+use qc_types::Number;
 use qs_bots::Mode;
 use qs_bridge::{FieldValue, Place, Until};
 use qs_client::Client;
@@ -61,6 +62,16 @@ fn holds(field: &QcValue, value: &FieldValue) -> bool {
         (QcValue::Entity(e), FieldValue::Number(n)) => {
             u32::try_from(*e).is_ok_and(|e| f64::from(e) == *n)
         }
+        (QcValue::Number(number), FieldValue::Number(n)) => {
+            let held = match *number {
+                Number::Integer(value) => f64::from(value),
+                Number::Uint(value) => f64::from(value),
+                Number::Double(value) => value,
+                // A condition's number is a double, which holds not every whole number of 64 bits.
+                Number::Int64(_) | Number::Uint64(_) => return number.to_string() == n.to_string(),
+            };
+            held == *n
+        }
         (QcValue::Vector(v), FieldValue::Vector(w)) => {
             v.iter().zip(w).all(|(a, b)| *a == f64_to_f32(*b))
         }
@@ -73,6 +84,7 @@ fn holds(field: &QcValue, value: &FieldValue) -> bool {
             | QcValue::Entity(_)
             | QcValue::Field(_)
             | QcValue::Function(_)
+            | QcValue::Number(_)
             | QcValue::Void,
             FieldValue::Number(_) | FieldValue::Vector(_) | FieldValue::Text(_),
         ) => false,

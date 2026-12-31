@@ -10,9 +10,10 @@ use proptest::prelude::*;
 use proptest::sample::select;
 
 use super::{
-    DefType, EntityRef, Etype, FieldRef, FunctionRef, LIMIT_MAX_PARMS, PROGS_OFS_NULL,
-    PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, PROGS_RESERVED_OFS, PROGS_TYPE_COUNT,
-    PROGS_VECTOR_SLOTS, PointerRef, Slot, StringRef, TooFewSlots, Value, c_int, ofs_parm,
+    DefType, EntityRef, Etype, FieldRef, FunctionRef, LIMIT_MAX_PARMS, Number, NumberType,
+    PROGS_OFS_NULL, PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, PROGS_RESERVED_OFS,
+    PROGS_TYPE_COUNT, PROGS_VECTOR_SLOTS, PointerRef, Slot, StringRef, TooFewSlots, Value,
+    ValueType, c_int, ofs_parm,
 };
 
 fn any_etype() -> impl Strategy<Value = Etype> {
@@ -328,4 +329,72 @@ fn c_int_keeps_the_low_32_bits() {
     assert_eq!(c_int(-1), -1);
     assert_eq!(c_int(i64::from(i32::MAX) + 1), i32::MIN);
     assert_eq!(c_int(0x1_0000_0002), 2);
+}
+
+// spec FTEVM-19.1: FTE's five number types, their numbers and their sizes
+#[test]
+fn ftes_number_types_have_numbers_and_sizes() {
+    let table: Vec<_> = (0..16)
+        .map(|n| ValueType::from(DefType::from_number(n)))
+        .filter_map(|kind| match kind {
+            ValueType::Number(number) => Some((number.number(), number.name(), kind.slot_count())),
+            ValueType::Id(_) | ValueType::Other(_) => None,
+        })
+        .collect();
+    assert_eq!(
+        table,
+        [
+            (8, "integer", 1),
+            (9, "uint", 1),
+            (10, "int64", 2),
+            (11, "uint64", 2),
+            (12, "double", 2)
+        ]
+    );
+    assert_eq!(ValueType::from(DefType::from_number(3)).slot_count(), 3);
+    assert_eq!(
+        ValueType::from(DefType::from_number(14)),
+        ValueType::Other(14)
+    );
+    let names = [3, 10, 14].map(|n| ValueType::from(DefType::from_number(n)).to_string());
+    assert_eq!(names, ["vector", "int64", "type 14"]);
+}
+
+// spec FTEVM-19.1: the low half of a number of 64 bits is in the first slot
+#[test]
+fn a_numbers_low_half_is_first() {
+    let slots = [Slot(0x89AB_CDEF), Slot(0x0123_4567)];
+    let wide = Number::from_slots(NumberType::Uint64, &slots);
+    assert_eq!(wide, Number::Uint64(0x0123_4567_89AB_CDEF));
+    assert_eq!(wide.slots(), slots);
+    for kind in NumberType::ALL {
+        let number = Number::from_slots(kind, &slots);
+        assert_eq!(
+            (number.kind(), number.slots().len()),
+            (kind, kind.slot_count())
+        );
+        assert_eq!(number.slots(), slots[..kind.slot_count()]);
+    }
+}
+
+// spec FTEVM-19.3: a whole number in decimal, a double with no fraction as a whole number, and
+// another with six decimals
+#[test]
+fn numbers_are_written_as_fte_writes_them() {
+    for (number, text) in [
+        (Number::Integer(-5), "-5"),
+        (Number::Uint(u32::MAX), "4294967295"),
+        (Number::Int64(i64::MIN), "-9223372036854775808"),
+        (Number::Uint64(u64::MAX), "18446744073709551615"),
+        (Number::Double(3.0), "3"),
+        (Number::Double(-0.0), "0"),
+        (Number::Double(0.1), "0.100000"),
+        (Number::Double(-2.0_f64.powi(63)), "-9223372036854775808"),
+        (
+            Number::Double(2.0_f64.powi(64)),
+            "18446744073709551616.000000",
+        ),
+    ] {
+        assert_eq!(number.to_string(), text);
+    }
 }

@@ -4,6 +4,8 @@
 //! back for `field/set`.
 
 use crate::AXES;
+use qc_types::NumberType;
+use qs_bridge::{number_from_json, number_to_json};
 use qs_sim::{NamedValue, QcValue};
 use serde_json::{Value, json};
 
@@ -18,6 +20,7 @@ pub(crate) fn to_json(value: &QcValue) -> Value {
         QcValue::Entity(n) => json!({ "type": "entity", "value": n }),
         QcValue::Field(name) => json!({ "type": "field", "value": name }),
         QcValue::Function(name) => json!({ "type": "function", "value": name }),
+        QcValue::Number(number) => number_to_json(*number),
         QcValue::Void => json!({ "type": "void" }),
     }
 }
@@ -52,7 +55,12 @@ pub(crate) fn from_json(value: &Value) -> Option<QcValue> {
         "field" => QcValue::Field(inner?.as_str()?.to_owned()),
         "function" => QcValue::Function(inner?.as_str()?.to_owned()),
         "void" => QcValue::Void,
-        _ => return None,
+        name => {
+            let kind = NumberType::ALL
+                .into_iter()
+                .find(|kind| kind.name() == name)?;
+            QcValue::Number(number_from_json(kind, inner?)?)
+        }
     })
 }
 

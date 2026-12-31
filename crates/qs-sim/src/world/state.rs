@@ -8,7 +8,7 @@ use crate::offsets::{FieldOffset, GlobalOffset};
 use qc_edict::EdictNumber;
 use qc_progs::Progs;
 use qc_types::PROGS_VECTOR_SLOTS;
-use qc_types::{Etype, Slot};
+use qc_types::{Etype, Number, Slot, ValueType};
 
 use super::inspect::{NamedValue, QcValue, named};
 
@@ -53,16 +53,16 @@ pub(super) fn read_globals(progs: &Progs<'_>, raw: &impl RawState) -> Vec<NamedV
         .global_defs()
         .iter()
         .filter_map(|def| {
-            let (name, etype, first) = named(progs, def)?;
-            if matches!(etype, Etype::Function | Etype::Field) {
+            let (name, kind, first) = named(progs, def)?;
+            if matches!(kind, ValueType::Id(Etype::Function | Etype::Field)) {
                 return None;
             }
-            let slots: Vec<Slot> = (0..etype.slot_count())
+            let slots: Vec<Slot> = (0..kind.slot_count())
                 .map(|i| raw.global(GlobalOffset::new(first.saturating_add(i))))
                 .collect();
             Some(NamedValue {
                 name,
-                value: typed_value(progs, raw, etype, &slots),
+                value: typed_value(progs, raw, kind, &slots),
             })
         })
         .collect()
@@ -75,8 +75,8 @@ fn read_fields(progs: &Progs<'_>, raw: &impl RawState, n: usize) -> Vec<NamedVal
         .iter()
         .skip(1)
         .filter_map(|def| {
-            let (name, etype, first) = named(progs, def)?;
-            let slots: Vec<Slot> = (0..etype.slot_count())
+            let (name, kind, first) = named(progs, def)?;
+            let slots: Vec<Slot> = (0..kind.slot_count())
                 .map(|i| {
                     raw.field(
                         EdictNumber::new(n),
@@ -86,17 +86,17 @@ fn read_fields(progs: &Progs<'_>, raw: &impl RawState, n: usize) -> Vec<NamedVal
                 .collect();
             Some(NamedValue {
                 name,
-                value: typed_value(progs, raw, etype, &slots),
+                value: typed_value(progs, raw, kind, &slots),
             })
         })
         .collect()
 }
 
-/// The value `slots` hold as `etype`, read through `raw` for entities and strings.
+/// The value `slots` hold as `kind`, read through `raw` for entities and strings.
 pub(super) fn typed_value(
     progs: &Progs<'_>,
     raw: &impl RawState,
-    etype: Etype,
+    kind: ValueType,
     slots: &[Slot],
 ) -> QcValue {
     let first = slots.first().copied().unwrap_or(Slot::ZERO);
@@ -104,6 +104,11 @@ pub(super) fn typed_value(
         progs
             .string(offset)
             .map_or_default(|bytes| String::from_utf8_lossy(bytes).into_owned())
+    };
+    let etype = match kind {
+        ValueType::Id(etype) => etype,
+        ValueType::Number(kind) => return QcValue::Number(Number::from_slots(kind, slots)),
+        ValueType::Other(_) => return QcValue::Float(first.as_f32()),
     };
     match etype {
         Etype::Float => QcValue::Float(first.as_f32()),

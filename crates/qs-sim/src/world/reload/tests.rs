@@ -7,6 +7,7 @@
 
 use crate::world::Tracking;
 use qc_progs::{OpcodeSet, Progs};
+use qc_types::Number;
 use qc_types::{Etype, Slot};
 
 use super::{Change, ChangeKind, Migration, Reason};
@@ -171,8 +172,8 @@ fn a_changed_field_type_is_reported() {
             kind: ChangeKind::Field,
             name: "mark".to_owned(),
             reason: Reason::TypeChanged {
-                from: Etype::Float,
-                to: Etype::String,
+                from: Etype::Float.into(),
+                to: Etype::String.into(),
             },
         }]
     );
@@ -397,4 +398,50 @@ fn a_pointer_to_nothing_now_is_lost() {
             "{change:?}: {migration:?}"
         );
     }
+}
+
+// spec WORLD-10.2, FTEVM-19.1: a reload carries both halves of a number of 64 bits
+#[test]
+fn a_reload_carries_whole_numbers_of_64_bits() {
+    let source = |before: &str| {
+        format!(
+            "{before}__int64 big; __double exact; .__int64 own;\n\
+             void() tick = {{ self.nextthink = time + 0.1; }};\n\
+             void() ticker = {{ big = 4294967297ll; exact = 0.1; self.own = 8589934593ll; \
+             self.think = tick; self.nextthink = time + 0.05; }};\n"
+        )
+    };
+    let mut run = running_fteqw(&source(""));
+    let held = |run: &Running| {
+        [
+            global(run, "big"),
+            global(run, "exact"),
+            field(run, 2, "own"),
+        ]
+    };
+    let before = held(&run);
+    assert_eq!(before[0], QcValue::Number(Number::Int64(4_294_967_297)));
+    assert_eq!(before[2], QcValue::Number(Number::Int64(8_589_934_593)));
+    let migration = reload_with(
+        &mut run,
+        compile_for_fteqw(&source("float a; .vector b;\n")),
+    );
+    assert!(migration.lost.is_empty(), "{migration:?}");
+    assert_eq!(held(&run), before);
+}
+
+// spec WORLD-10.6: a pointer past the end of a named global names no global, so it is lost
+#[test]
+fn a_pointer_past_a_global_is_lost() {
+    let source = "float last; float *past;\n\
+        void() tick = { self.nextthink = time + 0.1; };\n\
+        void() ticker = { past = &last + 40; self.think = tick; self.nextthink = time + 0.05; };\n";
+    let mut run = running_fteqw(source);
+    let migration = reload_with(&mut run, compile_for_fteqw(source));
+    let lost: Vec<_> = migration.lost.iter().map(|change| &change.reason).collect();
+    assert_eq!(
+        lost,
+        [&Reason::Referenced("global past".to_owned())],
+        "{migration:?}"
+    );
 }

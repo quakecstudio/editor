@@ -16,7 +16,9 @@ use super::{SaveError, SaveGame, next_block};
 use crate::LoadOptions;
 use crate::protocol::EntAlpha;
 use crate::world::tests::field_slot;
-use crate::world::tests::{Running, ledge, player_from, player_progs, running_from};
+use crate::world::tests::{
+    PLAYER_SIZE, Running, compile_for_fteqw, ledge, player_from, player_progs, running_from,
+};
 
 /// A progs whose player keeps a counter across saves, with a saved global and a thing spawned.
 fn progs() -> Vec<u8> {
@@ -278,4 +280,50 @@ fn an_alpha_is_saved_when_the_progs_has_no_field() {
         .messages
         .set_alpha(1, EntAlpha::encode(0.5));
     assert!(!String::from_utf8_lossy(&save(&field)).contains("\"alpha\""));
+}
+
+// spec FTEVM-19.3: a saved game holds globals and fields of FTE's number types, whole, and reads
+// them back; a pointer in a field is written in hexadecimal
+#[test]
+fn a_saved_game_keeps_ftes_numbers() {
+    let options = || LoadOptions {
+        opcodes: qc_progs::OpcodeSet::Fteqw,
+        ..LoadOptions::default()
+    };
+    let bytes = compile_for_fteqw(&format!(
+        "__int64 big; __double exact; .int amount; .__int64 own; .float *at;\n\
+         void() PutClientInServer = {{ self.health = 100; self.solid = 3; self.movetype = 3; \
+         self.view_ofs = '0 0 22'; {PLAYER_SIZE} big = 4294967297ll; exact = 0.5; \
+         self.amount = -7i; self.own = 4294967298ll; self.at = &self.health; }};\n"
+    ));
+    let run = player_from(&ledge(), bytes, options());
+    let text = save(&run);
+    let written = lines(&text);
+    for pair in [
+        "\"big\" \"4294967297\"",
+        "\"exact\" \"0.500000\"",
+        "\"amount\" \"-7\"",
+        "\"own\" \"4294967298\"",
+    ] {
+        assert!(written.contains(&pair.to_owned()), "{pair}: {written:?}");
+    }
+    assert!(written.iter().any(|line| line.starts_with("\"at\" \"0x")));
+    assert!(!written.iter().any(|line| line.contains("bad type")));
+    let mut back = running_from(&ledge(), run.progs.clone(), "", Vec::new(), options());
+    let progs = Progs::read(&run.progs).unwrap();
+    back.world
+        .restore(&progs, &SaveGame::read(&text).unwrap())
+        .unwrap();
+    let globals = |run: &Running| -> Vec<_> {
+        let mut named = run.world.named_globals(&progs);
+        named.retain(|global| ["big", "exact"].contains(&global.name.as_str()));
+        named
+    };
+    assert_eq!(globals(&back), globals(&run));
+    for field in ["amount", "own"] {
+        assert_eq!(
+            back.world.edict_field(&progs, 1, field),
+            run.world.edict_field(&progs, 1, field)
+        );
+    }
 }

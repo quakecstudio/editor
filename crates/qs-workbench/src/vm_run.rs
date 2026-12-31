@@ -13,8 +13,9 @@ use qc_builtins::engine_state::EngineStrings;
 use qc_builtins::{EngineState, MockBuiltins};
 use qc_edict::{EdictCapacity, EdictNumber};
 use qc_progs::{Game, OpcodeSet, Progs, ReadOptions};
-use qc_types::{DefType, EntityRef, Etype, Slot};
+use qc_types::{EntityRef, Etype, Number, Slot, ValueType};
 use qc_vm::{Machine, NoObserver, ServerState};
+use qs_bridge::{number_from_json, number_to_json};
 use qs_sim::{FieldOffset, GlobalOffset, NamedValue, QcValue, RawState, State, read_state};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -34,7 +35,8 @@ pub(crate) const VM_RUN: &str = "vm.run";
 pub struct VmRunParams {
     /// The function to call, by name.
     pub function: String,
-    /// Named globals set before the call: a number for a float, three for a vector.
+    /// Named globals set before the call: a number for a float or for one of FTE's
+    /// number types, three for a vector.
     #[serde(default)]
     pub globals: BTreeMap<String, Value>,
     /// Fields of a fresh edict that `self` names during the call, set the same way; with
@@ -61,6 +63,8 @@ pub struct VmRun {
     pub progs: PathBuf,
     /// The run error the call stopped with, if it did not return.
     pub error: Option<String>,
+    /// Each line that the VM warned with, in order (FTEVM-17.2).
+    pub warnings: Vec<String>,
     /// Every global and edict field whose value the call changed, globals first.
     pub changes: Vec<VmChange>,
 }
@@ -76,7 +80,7 @@ pub enum VmRunError {
     Progs(String),
     /// No function has the name.
     NoFunction(String),
-    /// A global or field named in the parameters is not one, or its value is not a float or
+    /// A global or field named in the parameters is not one, or its value is not a number or
     /// a vector of that type.
     Bad(String),
     /// The VM could not be set up.
@@ -136,9 +140,9 @@ impl VmRunParams {
         engine.strings = EngineStrings::for_opcodes(opcodes);
         let mut builtins = MockBuiltins::with_engine(engine);
         for (name, value) in &self.globals {
-            let (slot, etype) = named_def(&program, program.global_defs().iter(), name)
+            let (slot, kind) = named_def(&program, program.global_defs().iter(), name)
                 .ok_or_else(|| VmRunError::Bad(format!("no global is named {name}")))?;
-            for (i, part) in slots(etype, value, name)?.into_iter().enumerate() {
+            for (i, part) in slots(kind, value, name)?.into_iter().enumerate() {
                 let at = i32::try_from(slot.saturating_add(i)).map_err(|_| bad_slot(name))?;
                 machine.set_global(at, part).map_err(|_| bad_slot(name))?;
             }
@@ -150,9 +154,9 @@ impl VmRunParams {
                 .map_err(|e| VmRunError::Machine(e.to_string()))?
                 .number();
             for (name, value) in &self.self_fields {
-                let (slot, etype) = named_def(&program, program.field_defs().iter(), name)
+                let (slot, kind) = named_def(&program, program.field_defs().iter(), name)
                     .ok_or_else(|| VmRunError::Bad(format!("no field is named {name}")))?;
-                for (i, part) in slots(etype, value, name)?.into_iter().enumerate() {
+                for (i, part) in slots(kind, value, name)?.into_iter().enumerate() {
                     machine
                         .edicts_mut()
                         .set_field(edict, slot.saturating_add(i), part)
@@ -185,6 +189,7 @@ impl VmRunParams {
         Ok(VmRun {
             progs,
             error,
+            warnings: builtins.take_warnings(),
             changes: VmChange::between(&before, &after),
         })
     }
@@ -248,21 +253,22 @@ fn named_def(
     program: &Progs<'_>,
     mut defs: impl Iterator<Item = qc_progs::Def>,
     name: &str,
-) -> Option<(usize, Etype)> {
+) -> Option<(usize, ValueType)> {
     let def = defs.find(|def| program.string(def.s_name) == Some(name.as_bytes()))?;
-    let DefType::Known(etype) = def.def_type() else {
-        return None;
-    };
-    Some((usize::try_from(def.ofs).ok()?, etype))
+    Some((usize::try_from(def.ofs).ok()?, def.def_type().into()))
 }
 
-/// The slots `value` sets for a definition of `etype`: a float's one, a vector's three.
-fn slots(etype: Etype, value: &Value, name: &str) -> Result<Vec<Slot>, VmRunError> {
+/// The slots `value` sets for a definition of type `kind`: a float's one, a vector's three, and
+/// those of one of FTE's numbers.
+fn slots(kind: ValueType, value: &Value, name: &str) -> Result<Vec<Slot>, VmRunError> {
     let float = |v: &Value| v.as_f64().map(f64_to_f32);
     let wrong = || VmRunError::Bad(format!("{name} takes a value of its type"));
-    match etype {
-        Etype::Float => Ok(vec![Slot::from_f32(float(value).ok_or_else(wrong)?)]),
-        Etype::Vector => {
+    match kind {
+        ValueType::Id(Etype::Float) => Ok(vec![Slot::from_f32(float(value).ok_or_else(wrong)?)]),
+        ValueType::Number(kind) => number_from_json(kind, value)
+            .map(Number::slots)
+            .ok_or_else(wrong),
+        ValueType::Id(Etype::Vector) => {
             let parts: Option<Vec<Slot>> = value
                 .as_array()
                 .filter(|parts| parts.len() == VECTOR_SLOTS)
@@ -326,6 +332,7 @@ fn bridge_value(value: &QcValue) -> Value {
         QcValue::Entity(e) => json!({ "type": "entity", "value": e }),
         QcValue::Field(f) => json!({ "type": "field", "value": f }),
         QcValue::Function(f) => json!({ "type": "function", "value": f }),
+        QcValue::Number(number) => number_to_json(*number),
         QcValue::Void => json!({ "type": "void" }),
     }
 }
