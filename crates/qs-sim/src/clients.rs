@@ -24,7 +24,7 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 pub(crate) use self::connection::{Connection, Driver, Link, NO_PING, Phase};
 use crate::builtins::PARM0;
 use crate::messages::hexen2::{ClientDatagram, EntityFrames, SentView};
-use crate::messages::{Message, NET_MAX_MSGLEN, Overflow};
+use crate::messages::{Message, NET_MAX_DATAGRAM, NET_MAX_MSGLEN, Overflow};
 use crate::player::UserCmd;
 use crate::pmove::MoveCmd;
 use crate::protocol::{SVC_DISCONNECT, SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME};
@@ -178,6 +178,9 @@ pub(crate) struct ClientSlot {
     pub(crate) old_frags: i32,
     /// Its reliable message, which may overflow (BUILTIN-13.4).
     pub(crate) message: Message,
+    /// vkQuake's `client->datagram`: what `multicast` sent it alone this frame, "simply ignored
+    /// on overflow" (BUILTIN-18.48).
+    pub(crate) datagram: Message,
     /// The packets sent to it, oldest first, until the host takes them.
     pub(crate) outbox: Vec<Vec<u8>>,
     /// The last `svc_setangle` sent to it, as its client reads it (NET-4.3).
@@ -354,6 +357,7 @@ impl Default for ClientSlot {
             colors: 0,
             old_frags: 0,
             message: Message::new(NET_MAX_MSGLEN, Overflow::Allowed),
+            datagram: Message::new(NET_MAX_DATAGRAM, Overflow::Allowed),
             outbox: Vec::new(),
             set_angle: None,
             cmd: UserCmd::default(),
@@ -513,11 +517,17 @@ impl ClientSlot {
     /// `Host_Ping_f`'s figure (NET-7.6): the 16 ping times summed in order, divided by 16, in
     /// milliseconds, truncated as `(int)` truncates.
     pub(crate) fn mean_ping_ms(&self) -> i32 {
+        float_to_int(self.average_ping() * MS_PER_SECOND)
+    }
+
+    /// The 16 ping times summed in order and divided by 16, in seconds (NET-7.6), which
+    /// vkQuake's `infokey` gives as `ping` (BUILTIN-18.50).
+    pub(crate) fn average_ping(&self) -> f32 {
         let mut total = 0.0_f32;
         for ping in self.ping_times {
             total += ping;
         }
-        float_to_int(total / PING_COUNT * MS_PER_SECOND)
+        total / PING_COUNT
     }
 
     /// A packet of its own sent to it: a local client's datagram (NET-1.5).
@@ -663,6 +673,7 @@ impl ServerCall<'_, '_, '_> {
             *active = true;
         }
         let message = self.server.messages.new_client_message();
+        let datagram = self.server.messages.new_client_datagram();
         let Some(slot) = self.server.clients.get_mut(id) else {
             return Ok(());
         };
@@ -686,6 +697,7 @@ impl ServerCall<'_, '_, '_> {
             kind,
             commands,
             message,
+            datagram,
             name: UNCONNECTED.to_vec(),
             ..ClientSlot::default()
         };

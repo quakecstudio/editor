@@ -1184,6 +1184,70 @@ profile (DIFF-12.19); everything else runs under id's.
 - **BUILTIN-18.46** `dropclient(e)` (#453) is `PF_dropclient`: for an active client slot's edict
   `SV_DropClient (false)` (NET-7.9) with `host_client` the slot, put back after; anything else
   is passed over. The server simulation drops the slot so under vkQuake's profile.
+- **BUILTIN-18.47** The statements above say what the mock answers, for a program run on its own. A
+  program played on the server simulation under vkQuake's profile is told of that server, and
+  BUILTIN-18.48 to BUILTIN-18.51 change its answers. Its messages are the server's (NET-1.2,
+  NET-6.5):
+  - The datagrams and the multicast buffer hold the protocol's size when that is less than
+    vkQuake's 64000 bytes.
+  - There is one signon buffer, of the protocol's size. A write that does not fit in it is
+    `SZ_GetSpace`'s fatal error, not a new buffer.
+  - The bytes used are those the server has written, so a coordinate or an angle counts as many
+    as the protocol sends.
+
+  The effects of BUILTIN-18.41 go in those messages. This differs from vkQuake, which keeps them for
+  each client. Every client here is sent the same ones:
+  - `sound` goes in the unreliable datagram as BUILTIN-12.3 and NET-6.7 write it. It is dropped when
+    the datagram has less than 22 bytes left ("`client->datagram.maxsize - 22`"). A channel of 8 or
+    more sets `SND_LARGEENTITY` ("`if (ent >= 8192 || channel >= 8)`"), so protocol 15 does not
+    send it.
+  - `particle` is dropped when the datagram has less than 18 bytes left.
+  - `ambientsound` and `makestatic` go in the signon buffer, as BUILTIN-12.4 and BUILTIN-12.8 write
+    them for id's engine.
+- **BUILTIN-18.48** `multicast(org, to)` on a played server is `SV_Multicast`. `to` is a
+  `multicast_t`:
+  - `MULTICAST_ALL_U` (0) and `MULTICAST_PHS_U` (1) go in the unreliable datagram, for every client.
+    vkQuake sends the PHS kinds to all: "we don't support phs".
+  - `MULTICAST_PVS_U` (2) goes in the datagram of each active client that can see the origin. Those
+    are the clients whose leaf is in the PVS of the origin's leaf, and those in leaf 0.
+  - `MULTICAST_ALL_R` (3), `MULTICAST_PHS_R` (4) and `MULTICAST_PVS_R` (5) are the same three in the
+    reliable messages.
+  - `MULTICAST_ONE_U` (6) and `MULTICAST_ONE_R` (7) go to the active client that `msg_entity` names,
+    in its datagram or its reliable message. For any other edict nothing is sent.
+  - `MULTICAST_INIT` (8) goes in the signon buffer. Once the map has loaded it goes to every client's
+    reliable message too ("and send to players that are already on").
+  - Any other number sends nothing.
+
+  Every kind then empties the multicast buffer. A client's own datagram is "simply ignored on
+  overflow". It follows the server's datagram in the client's packet when it fits there, and it is
+  emptied every frame.
+- **BUILTIN-18.49** On a played server `checkextension` is 1 only for an extension whose whole
+  behaviour the server has. This differs from vkQuake, which has all of BUILTIN-18.14's. The setting
+  `pr_ext_NAME` still turns one off. The extensions are:
+  - `DP_QC_CVAR_STRING`, `DP_QC_MINMAXBOUND`, `DP_QC_MULTIPLETEMPSTRINGS`, `DP_QC_SPRINTF`,
+    `DP_QC_STRING_CASE_FUNCTIONS`, `DP_QC_TOKENIZEBYSEPARATOR`, `DP_QC_TRACEBOX`,
+    `DP_QC_URI_ESCAPE`, `DP_REGISTERCVAR`, `DP_SV_BOTCLIENT`, `DP_SV_DROPCLIENT`,
+    `FTE_FORCEINFOKEY`, `FTE_QC_INFOKEY` and `FTE_QC_MULTICAST`.
+  - `DP_ENT_ALPHA` under protocols 666 and 999.
+  - `DP_ENT_SCALE` under protocol 999.
+
+  The server has no files for a program to write. So `fopen`, `fclose`, `fgets`, `fputs` and
+  `whichpack` are its error for a builtin with no function (BUILTIN-18.2), and a mod does not lose
+  what it saves without being told.
+- **BUILTIN-18.50** On a played server a client's info is the server's. It is read before `infokey`,
+  `forceinfokey` and `clientcommand` run:
+  - `name`, `topcolor`, `bottomcolor` and `team` are from the client's name and colours as the player
+    set them.
+  - `ping` is `%f` of its average ping in seconds, the sum of its 16 ping times divided by 16.
+  - `protocol` is `quake` for 15, `fitz666` for 666 and `rmq999` for 999.
+
+  A name or a colour that `forceinfokey` or `setinfo` changes is the client's from then on. Every
+  active client is sent `svc_updatename` or `svc_updatecolors`, as `SV_UpdateInfo` sends them, and
+  only when it changed. `cvar_string("game")` is `COM_GetGameNames (true)`: `id1`, then each game
+  folder in the order added, joined by `;`.
+- **BUILTIN-18.51** On a played server `tracebox` traces the box through the map and its entities,
+  as `traceline` traces a point (BUILTIN-14.1), and sets the trace globals (BUILTIN-14.2). A NaN in
+  the start or the end makes it 0 0 0 as in BUILTIN-18.42.
 
 ## Test vectors
 

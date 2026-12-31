@@ -29,6 +29,7 @@ mod server;
 mod settings;
 pub mod spawn;
 mod user_commands;
+mod vkquake;
 mod world;
 
 use qs_units::Vec3;

@@ -115,6 +115,7 @@ impl Server {
         self.messages.set_protocol(protocol);
         for slot in self.clients.iter_mut() {
             slot.message = self.messages.new_client_message();
+            slot.datagram = self.messages.new_client_datagram();
         }
     }
 

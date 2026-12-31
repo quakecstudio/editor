@@ -21,6 +21,7 @@
 
 mod cvars;
 mod message;
+mod played;
 mod precache;
 mod profile;
 mod rng;
@@ -32,6 +33,7 @@ pub use message::{
     QW_MAX_MSGLEN, QW_MAX_SIGNON_BUFFERS, QW_SIGNON_FLUSH, QuakeWorldOverflow,
     VKQUAKE_MAX_DATAGRAM,
 };
+pub use played::{Delivery, Multicast, PlayedProtocol, PlayedServer, Receivers};
 pub use precache::{H2_MAX_MODELS, H2_MAX_SOUNDS, ModelBounds, Precache, PrecacheRoom};
 pub use profile::{BuiltinSet, Unimplemented};
 pub use rng::Rng;
@@ -117,6 +119,8 @@ pub struct EngineState {
     /// Precache lists of more entries than the profile's, for counting a map's precaches
     /// past them (LIMIT-6.3); `None`, the profile's.
     pub precache_room: Option<PrecacheRoom>,
+    /// The server the program is played on (BUILTIN-18.47); `None` for a program run on its own.
+    pub played: Option<PlayedServer>,
     /// What a builtin number with no implementation does; the engine's error unless the
     /// caller chooses otherwise (DIFF-12.26).
     pub unimplemented: Unimplemented,
@@ -254,6 +258,7 @@ impl EngineState {
             level: LevelState::Dead,
             profile,
             precache_room: None,
+            played: None,
             unimplemented: Unimplemented::Error,
             tokens: Tokens::default(),
             clients: Clients::default(),

@@ -212,6 +212,7 @@ impl Args {
             room: None,
             maxplayers,
             profile: *self.profile,
+            game_names: search_path.game_names().to_vec(),
             // QW-15.3: `com_basedir`, `-basedir`'s or the current directory.
             basedir: self.base_dir_name(),
             // QW-18.2: `snap`'s uploads, on the disk under the working directory.

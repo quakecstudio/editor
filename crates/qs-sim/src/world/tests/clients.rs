@@ -22,13 +22,13 @@ const SVC_DISCONNECT: u8 = 2;
 const BOT_BUILTINS: &str = "entity() spawnclient = #454;\n\
     float(entity e) clienttype = #455;\nvoid(entity e) dropclient = #453;\n";
 
-fn id(slot: usize) -> ClientId {
+pub(super) fn id(slot: usize) -> ClientId {
     ClientId::new(slot).unwrap()
 }
 
 /// A world of `slots` client slots running the player progs with `put` and `more`, on
 /// `engine`, with no client connected.
-fn server(slots: i32, put: &str, more: &str, engine: Engine) -> Running {
+pub(super) fn server(slots: i32, put: &str, more: &str, engine: Engine) -> Running {
     let options = LoadOptions {
         maxplayers: MaxPlayers::new(slots),
         profile: quake_on(engine),
@@ -52,17 +52,17 @@ fn players(slots: i32, count: usize, put: &str, more: &str) -> Running {
     run
 }
 
-fn connect(run: &mut Running) -> Option<ClientId> {
+pub(super) fn connect(run: &mut Running) -> Option<ClientId> {
     let progs = Progs::read(&run.progs).unwrap();
     run.world.connect(&progs).unwrap()
 }
 
 /// Every packet client `id` was sent since the last call, joined.
-fn sent(run: &mut Running, id: ClientId) -> Vec<u8> {
+pub(super) fn sent(run: &mut Running, id: ClientId) -> Vec<u8> {
     run.world.take_messages(id).packets.concat()
 }
 
-fn holds(bytes: &[u8], text: &[u8]) -> bool {
+pub(super) fn holds(bytes: &[u8], text: &[u8]) -> bool {
     bytes.windows(text.len()).any(|w| w == text)
 }
 
@@ -523,7 +523,7 @@ fn dropclient_drops_a_bot() {
 }
 
 /// The progs global `name`'s value.
-fn global(run: &Running, name: &str) -> QcValue {
+pub(super) fn global(run: &Running, name: &str) -> QcValue {
     let progs = Progs::read(&run.progs).unwrap();
     run.world
         .named_globals(&progs)
@@ -533,7 +533,7 @@ fn global(run: &Running, name: &str) -> QcValue {
         .unwrap()
 }
 
-fn global_float(run: &Running, name: &str) -> f32 {
+pub(super) fn global_float(run: &Running, name: &str) -> f32 {
     match global(run, name) {
         QcValue::Float(value) => value,
         other => panic!("{name} is {other:?}"),

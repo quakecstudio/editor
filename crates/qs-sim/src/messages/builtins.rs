@@ -37,7 +37,7 @@ const LOCALSOUND_BYTES: usize = 4;
 const PARTICLE_DIR_SCALE: f32 = 16.0;
 /// The first entity a sound's short cannot carry beside its channel, `ent >= 8192` (NET-6.7).
 const LARGE_SOUND_ENTITY: i32 = 8192;
-/// The channels a sound's short carries, `channel >= 8` (NET-6.7).
+/// The channels a sound's short carries, `channel >= 8` (BUILTIN-18.47).
 const SOUND_CHANNELS: i32 = 8;
 
 impl ServerCall<'_, '_, '_> {
@@ -193,7 +193,8 @@ impl ServerCall<'_, '_, '_> {
         let ent = self.edict_of(self.vm.parm_raw(PARM0));
         let channel = float_to_int(self.vm.parm_float(PARM1));
         let sample = self.string_text(self.vm.parm_raw(PARM2));
-        let volume = float_to_int(self.vm.parm_float(PARM3) * VOLUME_SCALE);
+        // BUILTIN-18.41: vkQuake plays a louder sound at 255; the others refuse it.
+        let volume = float_to_int(self.vm.parm_float(PARM3) * VOLUME_SCALE).min(i32::from(u8::MAX));
         let attenuation = self.vm.parm_float(PARM4);
         let name = String::from_utf8_lossy(&sample).into_owned();
         let Some(sound_num) = self
@@ -219,15 +220,16 @@ impl ServerCall<'_, '_, '_> {
             field_mask |= SND_ATTENUATION;
         }
         let number = i32::try_from(ent).unwrap_or(0);
-        // NET-6.7: FitzQuake's large entity and sound, which 15 does not send at all.
+        // NET-6.7: FitzQuake's large entity and sound, which 15 does not send at all. Only
+        // vkQuake accepts a channel past 7, whose byte `SND_LARGEENTITY` adds (BUILTIN-18.47).
         let netquake = self.server.messages.protocol.is_netquake();
-        if number >= LARGE_SOUND_ENTITY {
+        if number >= LARGE_SOUND_ENTITY || channel >= SOUND_CHANNELS {
             if netquake {
                 return;
             }
             field_mask |= SND_LARGEENTITY;
         }
-        if sound_num > i32::from(u8::MAX) || channel >= SOUND_CHANNELS {
+        if sound_num > i32::from(u8::MAX) {
             if netquake {
                 return;
             }
@@ -403,7 +405,7 @@ impl ServerCall<'_, '_, '_> {
         Ok(out.take())
     }
 
-    /// The buffer a `Write*` builtin's PARM0 names (BUILTIN-13.1), `None` for an edict that is
+    /// The buffer a `Write*` builtin's PARM0 names (BUILTIN-13.1, BUILTIN-18.40), `None` for an edict that is
     /// no client slot.
     pub(super) fn write_dest(&mut self) -> Option<&mut Message> {
         let to = float_to_int(self.vm.parm_float(PARM0));
@@ -418,6 +420,9 @@ impl ServerCall<'_, '_, '_> {
                 .map(|client| &mut client.message),
             2 => Some(&mut messages.reliable_datagram),
             3 => Some(&mut messages.signon),
+            // BUILTIN-18.40: `MSG_EXT_MULTICAST` and `MSG_EXT_ENTITY`, which `qc-builtins`
+            // refuses under any other engine.
+            4 | 5 => Some(&mut messages.multicast),
             _ => None,
         }
     }

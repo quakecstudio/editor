@@ -1323,7 +1323,9 @@ mod bodies {
     )]
 
     use super::vkquake;
-    use crate::engine_state::{EngineState, MessageDest, Precache, Unimplemented};
+    use crate::engine_state::{
+        EngineState, MessageDest, Overflow, PlayedProtocol, PlayedServer, Precache, Unimplemented,
+    };
     use crate::tokenize::TokenIndex;
     use crate::userinfo::ClientSlot;
     use crate::{BaseBuiltins, MockBuiltins, math};
@@ -2919,6 +2921,63 @@ mod bodies {
         );
         assert_eq!(engine.append_message(MessageDest::Init, 31_500), Ok(()));
         assert_eq!(engine.append_message(MessageDest::Init, 1), Err(Overflow));
+    }
+
+    // spec BUILTIN-18.47: a played server's buffers are the smaller of the protocol's and the
+    // engine's, and it has one signon buffer
+    // spec BUILTIN-18.48: a multicast to everyone counts in the server's datagrams
+    #[test]
+    fn a_played_servers_messages_are_its_own_size() {
+        let played = |datagram, signon| {
+            let mut engine = EngineState::new(vkquake(), "test", 0, 1);
+            engine.played = Some(PlayedServer {
+                datagram,
+                signon,
+                protocol: PlayedProtocol::NetQuake,
+                game_names: Vec::new(),
+            });
+            engine
+        };
+        let mut engine = played(1024, 8192);
+        for (dest, size) in [
+            (MessageDest::Broadcast, 1024),
+            (MessageDest::All, 1024),
+            (MessageDest::Multicast, 1024),
+            (MessageDest::Init, 8192),
+        ] {
+            assert_eq!(engine.append_message(dest, size), Ok(()));
+            assert_eq!(engine.append_message(dest, 1), Err(Overflow));
+        }
+        assert_eq!(engine.reserve_signon(1), Ok(()));
+        assert_eq!(engine.buffers.extra_signon_buffers, 0, "one buffer");
+        let large = played(100_000, 100_000);
+        assert_eq!(
+            (large.datagram_size(), large.signon_size()),
+            (64_000, 31_500)
+        );
+
+        let sent = |to: f32, state| {
+            let mut f = Fixture::new(82, 2, vec![0], 0);
+            let engine = f.builtins.engine_mut();
+            *engine = played(1024, 8192);
+            engine.server_active = state;
+            engine.buffers.multicast = 7;
+            f.set_parm_f(1, to);
+            f.run(ServerState::Active).unwrap();
+            let buffers = &f.builtins.engine().buffers;
+            (
+                buffers.unreliable,
+                buffers.reliable,
+                buffers.signon,
+                buffers.multicast,
+            )
+        };
+        assert_eq!(sent(0.0, true), (7, 0, 0, 0));
+        assert_eq!(sent(2.0, true), (0, 0, 0, 0), "in the clients' own");
+        assert_eq!(sent(3.0, true), (0, 7, 0, 0));
+        assert_eq!(sent(7.0, true), (0, 0, 0, 0));
+        assert_eq!(sent(8.0, true), (0, 7, 7, 0));
+        assert_eq!(sent(8.0, false), (0, 0, 7, 0), "while the map loads");
     }
 
     // spec BUILTIN-18.40: multicast reads msg_entity through NUM_FOR_EDICT; MULTICAST_INIT puts

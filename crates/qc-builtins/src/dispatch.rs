@@ -184,7 +184,11 @@ impl BaseBuiltins {
     /// `PF_Fixme`, a table entry with no builtin (BUILTIN-1.2); vkQuake's names the number and
     /// the function (BUILTIN-18.2). The compiler differential has it do nothing and return 0
     /// (DIFF-12.26).
-    fn fixme(&self, number: u32, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+    pub(super) fn fixme(
+        &self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Result<(), BuiltinError> {
         match (
             self.engine.unimplemented,
             BuiltinSet::from(self.engine.profile),

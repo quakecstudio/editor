@@ -97,6 +97,10 @@ const VKQUAKE_EXTENSIONS: [&str; 71] = [
     "ZQ_QC_STRINGS",
 ];
 
+/// The builtins that read or write a game's files, `fopen`, `fclose`, `fgets`, `fputs` and
+/// `whichpack`, which a played server does not answer yet (BUILTIN-18.49).
+const PLAYED_WITHOUT: [u32; 5] = [110, 111, 112, 113, 503];
+
 impl BaseBuiltins {
     /// The extension builtin `number` under vkQuake's profile, when it is ported
     /// (BUILTIN-18.1); `None` sends the number on to id's table. `clientstat` (232) and
@@ -108,6 +112,10 @@ impl BaseBuiltins {
         number: u32,
         context: &mut Context<'_, '_>,
     ) -> Option<Result<(), BuiltinError>> {
+        // BUILTIN-18.49: a played server has no files for a program yet.
+        if self.engine.played.is_some() && PLAYED_WITHOUT.contains(&number) {
+            return Some(self.fixme(number, context));
+        }
         match number {
             8 => Some(self.b_vk_sound(context)),
             48 => Some(self.b_vk_particle(context)),
@@ -199,7 +207,12 @@ impl BaseBuiltins {
         let name = String::from_utf8_lossy(&name);
         let text = match self.engine.cvars.text(&name) {
             Some(text) => Some(text.as_bytes().to_vec()),
-            None if name == "game" => Some(b"id1".to_vec()),
+            None if name == "game" => Some(
+                self.engine
+                    .played
+                    .as_ref()
+                    .map_or_else(|| b"id1".to_vec(), |server| server.game().into_bytes()),
+            ),
             None => None,
         };
         let value = match text {
@@ -220,11 +233,17 @@ impl BaseBuiltins {
     }
 
     /// `checkextension(name)`, vkQuake's `PF_checkextension` (BUILTIN-18.14): 1 for a name of
-    /// [`VKQUAKE_EXTENSIONS`] whose `pr_ext_NAME` setting, made with 1 if missing, is not 0.
+    /// [`VKQUAKE_EXTENSIONS`] whose `pr_ext_NAME` setting, made with 1 if missing, is not 0; on
+    /// a played server only for one it does everything of (BUILTIN-18.49).
     fn b_checkextension(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let name = self.engine.read_parm_string(context, PARM0)?;
         let name = String::from_utf8_lossy(&name);
-        let found = if VKQUAKE_EXTENSIONS.contains(&name.as_ref()) {
+        let answered = self
+            .engine
+            .played
+            .as_ref()
+            .is_none_or(|server| server.has_extension(&name));
+        let found = if answered && VKQUAKE_EXTENSIONS.contains(&name.as_ref()) {
             let setting = format!("pr_ext_{}", name.to_ascii_lowercase());
             self.engine.cvars.create(&setting, "1");
             self.engine.cvars.text(&setting).map_or(0.0, math::q_atof) != 0.0

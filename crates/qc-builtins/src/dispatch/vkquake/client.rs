@@ -16,6 +16,7 @@ use crate::dispatch::parms::{
     PARM0, PARM1, PARM2, cstr, invalid_entity, read_parm_edictnum, write_return_float,
     write_return_string,
 };
+use crate::engine_state::PlayedProtocol;
 use crate::error::BuiltinError;
 use crate::userinfo::{ClientCommand, ClientSlot};
 
@@ -45,8 +46,15 @@ impl BaseBuiltins {
         } else if active {
             match cstr(&key) {
                 b"ip" => Some(b"LOCAL".to_vec()),
-                b"ping" => Some(b"0.000000".to_vec()),
-                b"protocol" => Some(b"rmq999".to_vec()),
+                b"ping" => Some(format!("{:.6}", client.ping()).into_bytes()),
+                b"protocol" => Some(
+                    self.engine
+                        .played
+                        .as_ref()
+                        .map_or(PlayedProtocol::Rmq, |server| server.protocol)
+                        .name()
+                        .into(),
+                ),
                 b"name" => Some(client.name().to_vec()),
                 b"topcolor" => Some(format!("{}", colors >> 4).into_bytes()),
                 b"bottomcolor" => Some(format!("{}", colors & 15).into_bytes()),

@@ -2,7 +2,7 @@
 
 //! The network messages: how many bytes each one holds so far.
 
-use qc_progs::{GameProfile, VKQUAKE_SIGNON_SIZE};
+use qc_progs::VKQUAKE_SIGNON_SIZE;
 
 use super::EngineState;
 use crate::error::FatalError;
@@ -98,24 +98,12 @@ pub enum MessageDest {
     Multicast,
 }
 
-impl MessageDest {
-    /// The bytes the buffer holds under `profile`; `None` for a client's reliable message, which
-    /// [`EngineState`] does not keep (BUILTIN-13.3, H2-4.12, BUILTIN-18.40).
-    #[must_use]
-    pub const fn limit(self, profile: GameProfile) -> Option<usize> {
-        match self {
-            Self::One => None,
-            Self::Broadcast | Self::All | Self::Multicast => Some(profile.max_datagram()),
-            Self::Init => Some(profile.signon_size()),
-        }
-    }
-}
-
 impl EngineState {
     /// Appends `len` bytes to message buffer `dest` (DIFF-6.5).
     ///
     /// `dest` is 0 (`MSG_BROADCAST`, the unreliable datagram), 2 (`MSG_ALL`, the reliable
-    /// datagram) or 3 (`MSG_INIT`, the signon buffer); a client's reliable message
+    /// datagram) or 3 (`MSG_INIT`, the signon buffer), each of the engine's size
+    /// (BUILTIN-13.3, H2-4.12, BUILTIN-18.40) or the played server's (BUILTIN-18.47); a client's reliable message
     /// (`MSG_ONE`) is not kept and never overflows (DIFF-6.5).
     ///
     /// # Errors
@@ -123,14 +111,12 @@ impl EngineState {
     /// [`Overflow`] when the bytes do not fit, id's `SZ_GetSpace: overflow` (BUILTIN-13.3); the
     /// size is not changed.
     pub fn append_message(&mut self, dest: MessageDest, len: usize) -> Result<(), Overflow> {
-        let Some(limit) = dest.limit(self.profile) else {
-            return Ok(());
-        };
-        let used = match dest {
-            MessageDest::Broadcast => &mut self.buffers.unreliable,
-            MessageDest::All => &mut self.buffers.reliable,
-            MessageDest::Init => &mut self.buffers.signon,
-            MessageDest::Multicast => &mut self.buffers.multicast,
+        let (datagram, signon) = (self.datagram_size(), self.signon_size());
+        let (used, limit) = match dest {
+            MessageDest::Broadcast => (&mut self.buffers.unreliable, datagram),
+            MessageDest::All => (&mut self.buffers.reliable, datagram),
+            MessageDest::Init => (&mut self.buffers.signon, signon),
+            MessageDest::Multicast => (&mut self.buffers.multicast, datagram),
             MessageDest::One => return Ok(()),
         };
         match used.checked_add(len) {
@@ -211,14 +197,16 @@ impl EngineState {
 
     /// vkQuake's `SV_ReserveSignonSpace (bytes)` (BUILTIN-18.40): a new, empty signon buffer
     /// when the bytes do not fit in the last, at most [`VKQUAKE_MAX_SIGNON_BUFFERS`]; the write
-    /// that follows is [`Self::append_message`]'s.
+    /// that follows is [`Self::append_message`]'s. A played server has one buffer
+    /// (BUILTIN-18.47), so the write is what fails there.
     ///
     /// # Errors
     ///
     /// [`Overflow`] when a new buffer is needed and there are already 256, vkQuake's
     /// `SV_AddSignonBuffer overflow`.
     pub fn reserve_signon(&mut self, bytes: usize) -> Result<(), Overflow> {
-        if self.buffers.signon.saturating_add(bytes) > VKQUAKE_SIGNON_SIZE {
+        if self.played.is_none() && self.buffers.signon.saturating_add(bytes) > VKQUAKE_SIGNON_SIZE
+        {
             if self.buffers.extra_signon_buffers.saturating_add(1) >= VKQUAKE_MAX_SIGNON_BUFFERS {
                 return Err(Overflow);
             }

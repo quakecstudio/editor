@@ -339,6 +339,10 @@ impl World {
             // moves, then the physics, then the messages.
             call.set_global("frametime", Slot::from_f32(double_to_float(frametime)));
             call.server.messages.datagram.clear();
+            for client in call.server.clients.iter_mut() {
+                client.datagram.clear();
+                client.datagram.reset_overflow();
+            }
             // `qc-builtins` counts the datagram's bytes beside the sim's (NET-5.1): it
             // empties with it.
             call.server.builtins.engine_mut().buffers.unreliable = 0;

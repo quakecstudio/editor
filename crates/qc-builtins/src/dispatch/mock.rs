@@ -12,9 +12,8 @@
 //! entity (DIFF-7), and it is always 1970-01-01 (BUILTIN-18.7). [`BaseBuiltins`] answers every
 //! other builtin, as it does in the game.
 //!
-//! The game's server answers the ones that need the map itself, with two exceptions: vkQuake's
-//! `tracebox` and `strftime` have no real answer yet, so a server under vkQuake's rules refuses
-//! them.
+//! The game's server answers the ones that need the map itself, with one exception: vkQuake's
+//! `strftime` has no real answer yet, so a server under vkQuake's rules refuses it.
 
 use super::*;
 use crate::dispatch::engine_vars::checked_self;

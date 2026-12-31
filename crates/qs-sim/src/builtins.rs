@@ -14,7 +14,7 @@
 
 use qc_builtins::INLINE_MODEL_PREFIX;
 use qc_builtins::engine_state::{
-    BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, BuiltinSet, ModelBounds, Precache,
+    BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, ModelBounds, Precache,
 };
 use qc_builtins::info::InfoTable;
 use qc_builtins::userinfo::ClientSlot;
@@ -130,14 +130,6 @@ const H2_SETCLASS: u32 = 66;
 const DROP_DEPTH: f32 = 256.0;
 
 impl Server {
-    /// Whether the program's engine has the bot builtins, as vkQuake does (BUILTIN-18.45).
-    fn has_bot_builtins(&self) -> bool {
-        match BuiltinSet::from(self.builtins.engine().profile) {
-            BuiltinSet::VkQuake => true,
-            BuiltinSet::Id | BuiltinSet::QuakeWorld | BuiltinSet::Hexen2 => false,
-        }
-    }
-
     /// A builtin that may add a model to the precache list, then the model it added loaded
     /// (WORLD-8.2, H2-10.5).
     fn precache_model(
@@ -442,6 +434,9 @@ impl Builtins for Server {
             Game::Hexen2 => true,
             Game::Quake | Game::QuakeWorld => false,
         };
+        if let Some(result) = self.vkquake_call(number, context) {
+            return result;
+        }
         if hexen2 && let Some(result) = self.hexen2_message(number, context) {
             return result;
         }
@@ -593,10 +588,10 @@ impl Builtins for Server {
                 Ok(())
             }
             // BUILTIN-18.45, BUILTIN-18.46: the bot builtins act on the world's slots.
-            SPAWNCLIENT if self.has_bot_builtins() => {
+            SPAWNCLIENT if self.runs_vkquakes_builtins() => {
                 ServerCall::in_builtin(context, self).spawn_client()
             }
-            DROPCLIENT if self.has_bot_builtins() => {
+            DROPCLIENT if self.runs_vkquakes_builtins() => {
                 ServerCall::in_builtin(context, self).drop_client_builtin()
             }
             CLIENTTYPE => {

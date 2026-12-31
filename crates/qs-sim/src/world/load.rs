@@ -106,6 +106,9 @@ pub struct LoadOptions {
     /// (ENGT-3.16), which a reload keeps: Quake on id's by default. A progs built for another
     /// game is refused.
     pub profile: GameProfile,
+    /// The game folders added after `id1`, in the order added, which a program run as vkQuake's
+    /// reads as the setting `game` (BUILTIN-18.50); none by default.
+    pub game_names: Vec<String>,
     /// The host's base directory, `com_basedir`, under which QuakeWorld's `gamedir` names its
     /// game directory (QW-15.3); empty by default.
     pub basedir: String,
@@ -223,7 +226,7 @@ impl World {
             cvars.set(name, value);
         }
         let rules = world.game_rules(objectives);
-        world.make_room(options.room);
+        world.make_room(options.room, options.game_names);
         // H2-13.6: whether the Demoness may be chosen.
         world.server.messages.hexen2.mission_pack = options.edition.mission_pack();
         world.map_text = world.entity_text(bsp, options.external_entities.as_deref());
@@ -413,8 +416,9 @@ impl World {
     }
 
     /// Makes room for the edicts and the precache lists, in the protocol the level is played
-    /// under (EDICT-1.10, LIMIT-6.3): nothing has been spawned or precached yet.
-    fn make_room(&mut self, room: Option<Room>) {
+    /// under (EDICT-1.10, LIMIT-6.3), and tells the builtins of the server (BUILTIN-18.47):
+    /// nothing has been spawned or precached yet.
+    fn make_room(&mut self, room: Option<Room>, game_names: Vec<String>) {
         // NET-6.11: `SV_SpawnServer`'s `sv.protocol = sv_protocol;`; H2-13.1: a Hexen II
         // server speaks only its own.
         let protocol = match self.game() {
@@ -424,7 +428,9 @@ impl World {
         self.server.set_protocol(protocol);
         let room = room.unwrap_or_else(|| self.engine_room());
         self.machine.edicts_mut().grow(room.edicts);
+        let played = self.server.messages.played_server(game_names);
         let engine = self.server.builtins.engine_mut();
+        engine.played = played;
         engine.precache_room = room.precaches;
         if let Some(styles) = room.light_styles {
             engine.set_lightstyle_room(styles);

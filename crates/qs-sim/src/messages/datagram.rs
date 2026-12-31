@@ -84,6 +84,13 @@ impl ServerCall<'_, '_, '_> {
         if msg.len().saturating_add(datagram.len()) < msg.max() {
             msg.write_bytes(datagram.bytes());
         }
+        // BUILTIN-18.48: then vkQuake's `client->datagram`, when it fits.
+        if let Some(own) = self.server.clients.get(id).map(|slot| &slot.datagram)
+            && !own.overflowed()
+            && msg.len().saturating_add(own.len()) < msg.max()
+        {
+            msg.write_bytes(own.bytes());
+        }
         // H2-13.17: then Hexen II's own datagram, if there is room, which is emptied.
         if let Some(hexen2) =
             self.server
