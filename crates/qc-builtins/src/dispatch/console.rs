@@ -48,8 +48,8 @@ impl BaseBuiltins {
         Ok(())
     }
 
-    /// `dprint(s)` (BUILTIN-11.3): console only when `developer` is set; there is no
-    /// console here, so it only reads and checks the text.
+    /// `dprint(s)` (BUILTIN-11.3): console only when `developer` is set. This reads and checks
+    /// the text; `qs-sim`, which has the console, prints it.
     pub(super) fn b_dprint(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let _text = self.engine.var_string(context, 0)?;
         Ok(())

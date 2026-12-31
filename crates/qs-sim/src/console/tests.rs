@@ -1066,3 +1066,19 @@ fn fog_is_the_clients_command() {
         [ClientCommand::Fog(vec![b"fog".to_vec()])]
     );
 }
+
+// spec BUILTIN-11.3: dprint's joined text is on the console with `developer` set, and nothing
+// is without it
+#[test]
+fn dprint_prints_only_for_a_developer() {
+    let source = "void(string a, string b) dprint = #25;\n\
+        void() StartFrame = { dprint(\"two\", \" parts\\n\"); };\n";
+    let mut run = player(&ledge(), "", "", source);
+    run.connect();
+    printed(&mut run);
+    run.frames(1, 0.1).unwrap();
+    assert!(printed(&mut run).is_empty());
+    console(&mut run, "developer 1\n");
+    run.frames(1, 0.1).unwrap();
+    assert_eq!(printed(&mut run), ["two parts"]);
+}

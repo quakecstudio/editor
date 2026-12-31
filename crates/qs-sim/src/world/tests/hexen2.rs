@@ -1338,3 +1338,33 @@ fn a_bot_reads_a_hexen2_player() {
         "the world is no client"
     );
 }
+
+// spec H2-4.15: dprintf and dprintv print to the developer console, the first parameter the
+// format and the number or the vector its one argument
+// spec BUILTIN-11.3: nothing is printed without `developer`
+#[test]
+fn hexen2_prints_numbers_for_a_developer() {
+    let source = "void(string s, float f) dprintf = #60;\n\
+        void(string s, vector v) dprintv = #64;\n\
+        void() StartFrame = { dprintf(\"whole %s.\\n\", 3); dprintf(\"part %s\\n\", 2.5);\n\
+          dprintv(\"%s\\n\", '1 2.5 -30'); dprintf(\"no number\\n\", 3); };\n";
+    let mut run = hexen2_run(source, "");
+    run.connect();
+    drop(run.world.take_console_output());
+    run.frames(1, 0.1).unwrap();
+    assert!(run.world.take_console_output().is_empty());
+    run.world.console("developer 1\n");
+    let bytes = run.progs.clone();
+    let progs = qc_progs::Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    run.world.execute_console(&progs);
+    run.frames(1, 0.1).unwrap();
+    assert_eq!(
+        run.world.take_console_output(),
+        [
+            &b"whole 3."[..],
+            b"part   2.5",
+            b"'  1.0   2.5 -30.0'",
+            b"no number"
+        ]
+    );
+}
