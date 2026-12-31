@@ -112,6 +112,7 @@ fn box_ent(origin: Vec3, mins: Vec3, maxs: Vec3, info: usize) -> PhysEnt {
 
 // spec QW-10.1: a player at rest on the ground takes the command's angles and stays where it
 // stands, on the ground
+// spec PRULE-1.9: QuakeWorld's moves the player by its command
 #[test]
 fn a_player_takes_the_commands_angles() {
     let pm = with_move(

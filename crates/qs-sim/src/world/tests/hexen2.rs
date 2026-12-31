@@ -79,6 +79,7 @@ pub(crate) fn hexen2_run(source: &str, entities: &str) -> Running {
 // MOVETYPE_SWIM, and stops at MOVETYPE_FOLLOW as at any bad movetype; Quake stops at all four
 // spec H2-12.7: a bouncing missile feels no gravity, leaves a floor at twice its speed into
 // it and does not land; a swimmer feels no gravity
+// spec PRULE-1.10: Hexen II's moves three movetypes that stop Quake's
 #[test]
 fn hexen2_movetypes() {
     let source = format!(
@@ -125,6 +126,7 @@ fn hexen2_movetypes() {
 // spec H2-12.2: what an entity moves or turns, its chain of up to ten moves and, flagged
 // FL_MOVECHAIN_ANGLE, turns by; chainmoved runs only when it moved, with self the chained
 // entity and other the mover
+// spec PRULE-1.12: Hexen II's moves a chain
 #[test]
 fn hexen2_move_chains() {
     let source = "void() moved = { self.frags = self.frags + 1; self.enemy = other; };\n\
@@ -155,6 +157,7 @@ fn hexen2_move_chains() {
 
 // spec H2-12.3: Hexen II scales a velocity longer than sv_maxvelocity down to it, keeping its
 // direction, where Quake bounds each axis
+// spec PRULE-1.1: Hexen II's bounds the length of the velocity
 #[test]
 fn hexen2_bounds_the_speed_not_each_axis() {
     let source = "void() dart = { self.movetype = 5; self.velocity = '3000 4000 0'; };\n";
@@ -169,6 +172,7 @@ fn hexen2_bounds_the_speed_not_each_axis() {
 
 // spec H2-12.4: a SOLID_PHASE missile goes through a monster, touching it, where another stops
 // at it; a bouncer that starts in solid stays where it is
+// spec PRULE-1.11: Hexen II's lets a phased missile through
 #[test]
 fn hexen2_phased_missiles_pass_monsters() {
     let source = format!(
@@ -280,6 +284,7 @@ fn turntable(avelocity: &str, rider_x: &str, rider: &str) -> Running {
 
 // spec H2-12.5: a pusher with an angular velocity turns, and what rides it is carried round
 // its origin and turned on yaw with it
+// spec PRULE-1.8: Hexen II's turns a pusher
 #[test]
 fn hexen2_turning_pushers_carry_their_riders() {
     let mut run = turntable("0 90 0", "310", "");
@@ -350,6 +355,7 @@ fn hexen2_pushers_with_no_brush_model_stay_as_solid_as_they_were() {
 }
 
 // spec H2-12.8: Hexen II's splash is misc/hith2o.wav
+// spec PRULE-1.13: Hexen II's splash
 #[test]
 fn hexen2_splashes_with_its_own_sound() {
     let source = format!(
@@ -371,6 +377,7 @@ fn hexen2_splashes_with_its_own_sound() {
 }
 
 // spec H2-12.9: Hexen II lands with fx/thngland.wav, and a monster lands without it
+// spec PRULE-1.13: Hexen II's landing
 #[test]
 fn hexen2_lands_with_its_own_sound() {
     let source = format!(
@@ -431,6 +438,7 @@ fn hexen2_player(movetype: &str, pre: &str) -> Running {
 // spec H2-12.6: a flying player is on the ground; slow, it hovers, turning back at 6 either
 // way by 0.4; fast, it slows by a tenth of sv_player's vertical speed; a bad movetype names
 // SV_Physics_Client
+// spec PRULE-1.9: Hexen II's adds to a flying player's move
 #[test]
 fn hexen2_flying_players_hover() {
     let mut run = hexen2_player("5", "self.velocity = '0 0 4'; self.hoverz = 0;");
@@ -1122,6 +1130,7 @@ fn hexen2_alias_models_are_sized_by_their_frames() {
 }
 
 // spec H2-12.10: a think that sets its next think inside the frame waits for the next frame
+// spec PRULE-1.2: Hexen II's thinks once in a frame
 #[test]
 fn hexen2_thinks_once_a_frame() {
     let source = "void() thought = { self.health = self.health + 1; \

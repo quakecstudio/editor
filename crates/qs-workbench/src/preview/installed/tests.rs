@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use qc_progs::{Definitions, ProgsFile, Statement};
+use qc_progs::{Definitions, Engine, ProgsFile, Statement};
 use qc_project::FsLoader;
 use qs_commands::{CommandError, Precondition, Registry, Session};
 use qs_engine::Flavour;
@@ -397,6 +397,22 @@ fn an_installs_games_list_their_add_ons_then_their_mods() {
             ],
         }]
     );
+}
+
+// spec ENGT-3.16: an installed Quake is offered the engines that play Quake, and no others
+#[test]
+fn an_installed_game_plays_on_its_games_engines() {
+    let dir = Scratch::new("plays-on");
+    let install = dir.0.join("Quake");
+    quake_install(&install);
+    let found = Title::Quake.examine_folder(&install).unwrap();
+    let game = InstalledGame::of(&found).remove(0);
+    for engine in [Engine::Vanilla, Engine::VkQuake, Engine::Fteqw] {
+        assert!(game.plays_on(engine), "{engine:?}");
+    }
+    for engine in [Engine::QuakeWorld, Engine::Hexen2] {
+        assert!(!game.plays_on(engine), "{engine:?}");
+    }
 }
 
 // No spec statement: L-247, PRJ-3.14, PLAT-8: game.installed lists the install chosen for Play,
