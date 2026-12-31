@@ -13,9 +13,14 @@
 
 mod error;
 mod extensions;
+pub(crate) mod funstring;
+pub(crate) mod info;
+pub(crate) mod parse;
 mod table;
 #[cfg(test)]
 mod tests;
+pub(crate) mod text;
+pub(crate) mod vectors;
 
 use qc_progs::{FTE_NUM_BUILTINS, Game, GameProfile};
 
@@ -116,10 +121,13 @@ impl Function {
 /// What answers a call of a builtin number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
-    /// The builtin of this number in the own table of the program's game.
-    Game(u32),
-    /// A function that the game's own engine does not have.
-    Fte(Function),
+    /// A builtin of FTE's.
+    Function {
+        /// Which it is.
+        function: Function,
+        /// Its number in the own table of the program's game, when the game's own engine has it.
+        game: Option<u32>,
+    },
     /// `PF_Fixme`: nothing.
     Missing,
 }
@@ -133,8 +141,10 @@ impl Answer {
         // The game may have a function at several numbers.
         let first = rows.clone().next();
         let row = rows.find(|row| row.game_number(game) == number).or(first);
-        row.and_then(|row| u32::try_from(row.game_number(game)).ok())
-            .map_or(Self::Fte(function), Self::Game)
+        Self::Function {
+            function,
+            game: row.and_then(|row| u32::try_from(row.game_number(game)).ok()),
+        }
     }
 }
 

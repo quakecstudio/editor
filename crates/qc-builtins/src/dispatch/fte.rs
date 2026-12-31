@@ -4,25 +4,42 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_Fixme
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PR_BIError
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PR_BIError, PF_VarString
 
 //! The builtins of a program that FTEQW runs, which their numbers are looked up for (FTEBI-1).
+//!
+//! A [`Call`] answers one call. Each group of functions is a module that reads its parameters and
+//! gives its result through the call.
 
 mod memory;
+mod numbers;
+mod text;
+mod words;
 
+use qc_edict::EdictNumber;
 use qc_types::PROGS_VECTOR_SLOTS;
-use qc_vm::{Context, RunError};
+use qc_vm::convert::float_to_int;
+use qc_vm::{Context, RunError, StringValue};
 
-use super::parms::write_return_vector;
+use super::parms::{
+    entity_num_for, read_parm_float, read_parm_int, read_parm_raw, read_parm_vector,
+    write_return_float, write_return_int, write_return_vector,
+};
 use super::{BaseBuiltins, called_name, to_run_error};
-use crate::engine_state::Unimplemented;
+use crate::engine_state::{EngineState, Unimplemented};
 use crate::error::{BuiltinError, RuntimeError};
 use crate::fte::{Answer, FteError, Function, Numbers};
 
+/// The most text that `PF_VarString` joins, `VARSTRINGLEN` without its ending 0.
+const LONGEST_JOINED: usize = 65536 + 8 - 1;
+
+/// What a builtin leaves behind: its result is in `OFS_RETURN`.
+type Outcome = Result<(), BuiltinError>;
+
 impl BaseBuiltins {
     /// Finds what builtin `number` is in FTE's table and answers a call of it (FTEBI-1). Gives the
-    /// number that the program's own game has for it when it is one of the game's, which the caller
-    /// answers. On another engine that is `number` itself.
+    /// number that the program's own game has for it when FTE's own is not here and the game has
+    /// one, which the caller answers. On another engine that is `number` itself.
     ///
     /// # Errors
     ///
@@ -35,39 +52,44 @@ impl BaseBuiltins {
         let Some(numbers) = &self.engine.fte_numbers else {
             return Ok(Some(number));
         };
-        let answered = match numbers.answer(number) {
-            Answer::Game(number) => return Ok(Some(number)),
-            Answer::Fte(function) => self.fte_function(number, function, context),
-            Answer::Missing => self.fte_fixme(number, context),
+        let answer = numbers.answer(number);
+        let mut call = Call {
+            engine: &mut self.engine,
+            context,
+        };
+        let answered = match answer {
+            Answer::Missing => call.fixme(number),
+            Answer::Function { function, game } => match (call.function(function), game) {
+                (Some(outcome), _) => outcome,
+                (None, Some(number)) => return Ok(Some(number)),
+                (None, None) => call.no_builtin(FteError::NotPorted { number, function }),
+            },
         };
         answered
             .map(|()| None)
             .map_err(|error| to_run_error(context, error))
     }
+}
 
-    /// Answers a call of `function`, which the program called as builtin `number`.
-    fn fte_function(
-        &mut self,
-        number: u32,
-        function: Function,
-        context: &mut Context<'_, '_>,
-    ) -> Result<(), BuiltinError> {
-        match function {
-            Function::Memalloc => self.b_fte_memalloc(context),
-            Function::Memrealloc => self.b_fte_memrealloc(context),
-            Function::Memfree => self.b_fte_memfree(context),
-            _ => self.no_builtin(FteError::NotPorted { number, function }, context),
-        }
+/// A call of a builtin: its parameters, its result and the engine.
+struct Call<'c, 'm, 'p> {
+    engine: &'c mut EngineState,
+    context: &'c mut Context<'m, 'p>,
+}
+
+impl Call<'_, '_, '_> {
+    /// Answers a call of `function`; `None` when FTE's own is not here.
+    fn function(&mut self, function: Function) -> Option<Outcome> {
+        self.text(function)
+            .or_else(|| self.numbers(function))
+            .or_else(|| self.words(function))
+            .or_else(|| self.memory(function))
     }
 
     /// `PF_Fixme` (FTEBI-1.5): prints the builtins that have the number as their extension number,
     /// and ends the program.
-    fn fte_fixme(
-        &mut self,
-        number: u32,
-        context: &mut Context<'_, '_>,
-    ) -> Result<(), BuiltinError> {
-        let function = called_name(context);
+    fn fixme(&mut self, number: u32) -> Outcome {
+        let function = called_name(self.context);
         let mut names = Numbers::listed(number).peekable();
         if names.peek().is_some() {
             self.engine.print(format!(
@@ -81,40 +103,138 @@ impl BaseBuiltins {
         }
         self.engine.print("\n");
         let game = self.engine.profile.game();
-        self.no_builtin(
-            FteError::NotImplemented {
-                number,
-                function,
-                game,
-            },
-            context,
-        )
+        self.no_builtin(FteError::NotImplemented {
+            number,
+            function,
+            game,
+        })
     }
 
     /// `error`, that there is no builtin to answer; the compiler differential has the call give 0
     /// (DIFF-12.26).
-    fn no_builtin(
-        &self,
-        error: FteError,
-        context: &mut Context<'_, '_>,
-    ) -> Result<(), BuiltinError> {
+    fn no_builtin(&mut self, error: FteError) -> Outcome {
         match self.engine.unimplemented {
             Unimplemented::Error => Err(BuiltinError::from(RuntimeError::Fte(error))),
-            Unimplemented::ReturnsZero => write_return_vector(context, [0.0; PROGS_VECTOR_SLOTS]),
+            Unimplemented::ReturnsZero => self.return_vector([0.0; PROGS_VECTOR_SLOTS]),
         }
     }
 
     /// `PR_BIError` (FTEBI-2.4): `error` ends the program, or for a developer is printed, and the
     /// call gives 0.
-    fn fte_refuse(
-        &mut self,
-        error: FteError,
-        context: &mut Context<'_, '_>,
-    ) -> Result<(), BuiltinError> {
+    fn refuse(&mut self, error: FteError) -> Outcome {
         if !self.engine.is_developer() {
             return Err(BuiltinError::from(RuntimeError::Fte(error)));
         }
         self.engine.print(format!("{error}\n"));
-        write_return_vector(context, [0.0; PROGS_VECTOR_SLOTS])
+        self.return_vector([0.0; PROGS_VECTOR_SLOTS])
+    }
+
+    /// `prinst->callargc`: how many parameters the program gave.
+    fn argc(&self) -> u16 {
+        u16::try_from(self.context.machine_view().argc()).unwrap_or(u16::MAX)
+    }
+
+    /// `G_FLOAT` of parameter `n`.
+    fn float(&mut self, n: u16) -> Result<f32, BuiltinError> {
+        read_parm_float(self.context, n)
+    }
+
+    /// A float parameter that C stores in an `int`.
+    fn whole(&mut self, n: u16) -> Result<i32, BuiltinError> {
+        read_parm_int(self.context, n)
+    }
+
+    /// As [`Self::whole`], or `without` when the program gave fewer parameters.
+    fn whole_or(&mut self, n: u16, without: i32) -> Result<i32, BuiltinError> {
+        if self.argc() > n {
+            self.whole(n)
+        } else {
+            Ok(without)
+        }
+    }
+
+    /// `G_INT` of parameter `n`.
+    fn int(&mut self, n: u16) -> Result<i32, BuiltinError> {
+        read_parm_raw(self.context, n)
+    }
+
+    /// `G_VECTOR` of parameter `n`.
+    fn vector(&mut self, n: u16) -> Result<[f32; 3], BuiltinError> {
+        read_parm_vector(self.context, n)
+    }
+
+    /// `G_EDICTNUM` of parameter `n`.
+    fn edict(&mut self, n: u16) -> Result<EdictNumber, BuiltinError> {
+        let value = self.int(n)?;
+        entity_num_for(self.context, value)
+    }
+
+    /// `PR_StringToNative`: the text of the string `value`, empty and with a warning for a value
+    /// that names none (FTEVM-5.2).
+    fn text_of(&mut self, value: i32) -> Vec<u8> {
+        let kind = StringValue::of(value);
+        let text = match kind {
+            StringValue::Address => {
+                let machine = self.context.machine_view();
+                machine.string(self.context.progs(), value)
+            }
+            StringValue::Temporary | StringValue::Static => {
+                self.engine.strings.text(value).map(Into::into)
+            }
+        };
+        if let Some(text) = text {
+            return text.into_owned();
+        }
+        let warning = match kind {
+            StringValue::Address => "invalid string offset",
+            StringValue::Temporary => "invalid temp string",
+            StringValue::Static => "invalid static string",
+        };
+        self.engine.print(format!("{warning} {value:x}\n"));
+        Vec::new()
+    }
+
+    /// `PR_GetStringOfs`: the text of parameter `n`.
+    fn string(&mut self, n: u16) -> Result<Vec<u8>, BuiltinError> {
+        let value = self.int(n)?;
+        Ok(self.text_of(value))
+    }
+
+    /// `PF_VarString`: the text of the parameters from `first` on, joined (FTEBI-3.1).
+    fn var_string(&mut self, first: u16) -> Result<Vec<u8>, BuiltinError> {
+        let argc = self.argc();
+        if argc.checked_sub(first) == Some(1) {
+            return self.string(first);
+        }
+        let mut text = Vec::new();
+        for n in first..argc {
+            text.extend(self.string(n)?);
+        }
+        text.truncate(LONGEST_JOINED);
+        Ok(text)
+    }
+
+    fn return_float(&mut self, value: f32) -> Outcome {
+        write_return_float(self.context, value)
+    }
+
+    /// `G_INT(OFS_RETURN) = value`.
+    fn return_int(&mut self, value: i32) -> Outcome {
+        write_return_int(self.context, value)
+    }
+
+    fn return_vector(&mut self, value: [f32; 3]) -> Outcome {
+        write_return_vector(self.context, value)
+    }
+
+    /// `RETURN_TSTRING`: a new temporary string.
+    fn return_string(&mut self, text: Vec<u8>) -> Outcome {
+        let value = self.engine.strings.set_temp(text);
+        self.return_int(value)
+    }
+
+    /// The value of a setting as an `int`, `ival`: 0 when there is none.
+    fn setting(&self, name: &str) -> i32 {
+        float_to_int(self.engine.cvars.value(name).unwrap_or(0.0))
     }
 }

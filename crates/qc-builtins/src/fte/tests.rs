@@ -13,6 +13,22 @@ use super::{Answer, Function, Logic, Mvdsv, Numbers, Offered, Rules, Taken, Unna
 use crate::engine_state::Cvars;
 use crate::table;
 
+/// The builtin of the program's own game that `answer` names, by its number.
+fn games(answer: Answer) -> Option<u32> {
+    match answer {
+        Answer::Function { game, .. } => game,
+        Answer::Missing => None,
+    }
+}
+
+/// FTE's `function`, which the program's own game does not have.
+fn ftes(function: Function) -> Answer {
+    Answer::Function {
+        function,
+        game: None,
+    }
+}
+
 /// The numbers of a program of `game` that names no builtin.
 fn numbers(game: Game, rules: Rules) -> Numbers {
     let mut numbers = Numbers::new(game);
@@ -25,17 +41,17 @@ fn numbers(game: Game, rules: Rules) -> Numbers {
 fn a_games_own_builtins_keep_their_numbers() {
     let quake = numbers(Game::Quake, Rules::default());
     for number in (1..=table::BUILTIN_MAX_NUMBER).filter(|n| !table::is_fixme(*n)) {
-        assert_eq!(quake.answer(number), Answer::Game(number));
+        assert_eq!(games(quake.answer(number)), Some(number));
     }
     // `logfrag`, `infokey`, `stof` and `multicast` are QuakeWorld's 79 to 82.
     let quakeworld = numbers(Game::QuakeWorld, Rules::default());
     for number in 79..=82 {
-        assert_eq!(quakeworld.answer(number), Answer::Game(number));
+        assert_eq!(games(quakeworld.answer(number)), Some(number));
     }
     let hexen2 = numbers(Game::Hexen2, Rules::default());
     // `SpawnTemp`
-    assert_eq!(hexen2.answer(93), Answer::Game(93));
-    assert_eq!(quake.answer(93), Answer::Fte(Function::Registercvar));
+    assert_eq!(games(hexen2.answer(93)), Some(93));
+    assert_eq!(quake.answer(93), ftes(Function::Registercvar));
 }
 
 // spec FTEBI-1.2: a number that no game's table has is the builtin that asks for it as an extension
@@ -44,13 +60,13 @@ fn a_games_own_builtins_keep_their_numbers() {
 fn the_other_numbers_are_the_extensions() {
     for game in Game::ALL {
         let numbers = numbers(game, Rules::default());
-        assert_eq!(numbers.answer(384), Answer::Fte(Function::Memalloc));
+        assert_eq!(numbers.answer(384), ftes(Function::Memalloc));
         assert_eq!(numbers.answer(0), Answer::Missing);
         assert_eq!(numbers.answer(1024), Answer::Missing);
         assert_eq!(numbers.answer(u32::MAX), Answer::Missing);
     }
     let quake = numbers(Game::Quake, Rules::default());
-    assert_eq!(quake.answer(98), Answer::Fte(Function::FindFloat));
+    assert_eq!(quake.answer(98), ftes(Function::FindFloat));
 }
 
 // spec FTEBI-1.2: two builtins ask for 532, so neither has it, but in QuakeWorld it is
@@ -60,10 +76,7 @@ fn a_number_that_two_ask_for_is_neithers() {
     let quake = numbers(Game::Quake, Rules::default());
     assert_eq!(quake.answer(532), Answer::Missing);
     let quakeworld = numbers(Game::QuakeWorld, Rules::default());
-    assert_eq!(
-        quakeworld.answer(532),
-        Answer::Fte(Function::PrecacheVwepModel)
-    );
+    assert_eq!(quakeworld.answer(532), ftes(Function::PrecacheVwepModel));
 }
 
 // spec FTEBI-1.6: with `pr_compatabilitytest` a program has only its game's numbers
@@ -74,7 +87,7 @@ fn extensions_may_wait_until_the_program_asks() {
         ..Rules::default()
     };
     let numbers = numbers(Game::Quake, rules);
-    assert_eq!(numbers.answer(1), Answer::Game(1));
+    assert_eq!(games(numbers.answer(1)), Some(1));
     assert_eq!(numbers.answer(98), Answer::Missing);
 }
 
@@ -89,10 +102,10 @@ fn a_quakeworld_program_may_have_mvdsvs_builtins() {
     let mut quakeworld = Numbers::new(Game::QuakeWorld);
     let printed = quakeworld.reset(rules);
     assert!(printed.starts_with("Be aware that MVDSV does not follow standards."));
-    assert_eq!(quakeworld.answer(98), Answer::Fte(Function::Strstr));
+    assert_eq!(quakeworld.answer(98), ftes(Function::Strstr));
     let mut quake = Numbers::new(Game::Quake);
     assert_eq!(quake.reset(rules), "");
-    assert_eq!(quake.answer(98), Answer::Fte(Function::FindFloat));
+    assert_eq!(quake.answer(98), ftes(Function::FindFloat));
 }
 
 // spec FTEBI-1.6: a number that is taken goes to MVDSV's builtin, and with `pr_overridebuiltins` 0 it
@@ -112,11 +125,11 @@ fn a_taken_number_may_be_kept() {
         (numbers, printed)
     };
     let (numbers, _) = taken(rules(Taken::Replaced));
-    assert_eq!(numbers.answer(90), Answer::Fte(Function::Strlen));
+    assert_eq!(numbers.answer(90), ftes(Function::Strlen));
     let (numbers, printed) = taken(rules(Taken::Kept));
     assert_eq!(printed, "Failed to register all MVDSV builtins\n");
-    assert_eq!(numbers.answer(89), Answer::Fte(Function::Strcat));
-    assert_eq!(numbers.answer(90), Answer::Fte(Function::Memalloc));
+    assert_eq!(numbers.answer(89), ftes(Function::Strcat));
+    assert_eq!(numbers.answer(90), ftes(Function::Memalloc));
     assert_eq!(numbers.answer(91), Answer::Missing);
 }
 
@@ -134,7 +147,9 @@ fn a_program_for_the_rerelease_has_its_builtins() {
     assert_ne!(rerelease.answer(90), own.answer(90));
     let same = Function::name(Function::Traceboxdp);
     assert_eq!(same, "tracebox");
-    assert!(matches!(rerelease.answer(90), Answer::Fte(f) if f != Function::Traceboxdp));
+    assert!(
+        matches!(rerelease.answer(90), Answer::Function { function, .. } if function != Function::Traceboxdp)
+    );
 }
 
 // spec FTEBI-1.4: a builtin that a program names takes the highest free number, before the game's
@@ -149,8 +164,8 @@ fn a_named_builtin_takes_the_highest_free_number() {
     assert_eq!(numbers.map_named(b"findchainflags"), Ok(1021));
     assert_eq!(numbers.map_named(b"fixme"), Err(Unnamed::Unknown));
     numbers.reset(Rules::default());
-    assert_eq!(numbers.answer(1023), Answer::Fte(Function::Memalloc));
-    assert_eq!(numbers.answer(1022), Answer::Fte(Function::Memfree));
+    assert_eq!(numbers.answer(1023), ftes(Function::Memalloc));
+    assert_eq!(numbers.answer(1022), ftes(Function::Memfree));
 }
 
 // spec FTEBI-1.4: with every number taken a name has none
@@ -170,7 +185,7 @@ fn a_named_builtin_of_the_games_is_the_games() {
     let mut numbers = Numbers::new(Game::Quake);
     let number = numbers.map_named(b"bprint").unwrap();
     numbers.reset(Rules::default());
-    assert_eq!(numbers.answer(number), Answer::Game(23));
+    assert_eq!(games(numbers.answer(number)), Some(23));
 }
 
 // spec FTEBI-1.7: a line of `fte_bimap.txt` gives a number to a builtin, `fixme` takes it away, and a
@@ -179,11 +194,11 @@ fn a_named_builtin_of_the_games_is_the_games() {
 fn a_game_may_change_the_numbers() {
     let mut numbers = numbers(Game::Quake, Rules::default());
     assert!(numbers.remap(5, b"memalloc"));
-    assert_eq!(numbers.answer(5), Answer::Fte(Function::Memalloc));
+    assert_eq!(numbers.answer(5), ftes(Function::Memalloc));
     assert!(numbers.remap(1, b"fixme"));
     assert_eq!(numbers.answer(1), Answer::Missing);
     assert!(!numbers.remap(2, b"nothing_known"));
-    assert_eq!(numbers.answer(2), Answer::Game(2));
+    assert_eq!(games(numbers.answer(2)), Some(2));
     let before = numbers.clone();
     for number in [-1, 0, 1024] {
         assert!(numbers.remap(number, b"memalloc"));

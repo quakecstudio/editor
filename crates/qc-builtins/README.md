@@ -9,7 +9,7 @@ ones that vkQuake adds. It also has FTEQW's table, which finds a program's built
   [`rerelease.md`](../../docs/spec/engine/rerelease.md), DIFF-6 and DIFF-7 of
   [`differential.md`](../../docs/spec/differential.md), QW-3 and QW-9 of
   [`quakeworld.md`](../../docs/spec/quakeworld.md), H2-4, H2-6, H2-7 and H2-15 of
-  [`hexen2.md`](../../docs/spec/hexen2.md), FTEBI-1, FTEBI-2 and FTEBI-9 of
+  [`hexen2.md`](../../docs/spec/hexen2.md), FTEBI-1 to FTEBI-5, FTEBI-9 and FTEBI-10 of
   [`fte-builtins.md`](../../docs/spec/fte-builtins.md), and FTEVM-20 of [`fte-vm.md`](../../docs/spec/fte-vm.md).
 
 ## The three types
@@ -42,6 +42,8 @@ and the game does not use those rules.
 | `dispatch/quakeworld.rs`, `dispatch/hexen2.rs`, `dispatch/vkquake.rs` | The table of each of these engines, with a folder for its functions where there are many |
 | `fte.rs` | `Numbers`: which of FTEQW's builtins each number of a program is. `fte/table.rs` is FTE's own list, which `cargo xtask engines` writes, so do not edit it |
 | `dispatch/fte.rs` | What FTEQW does with a call: one of the game's builtins, one of its own, or an error |
+| `dispatch/fte/` | FTEQW's own functions: `text`, `numbers`, `words` and `memory` |
+| `fte/` | What those functions work out: `funstring` reads the marks of a text's colours and links, `text` compares and changes texts, `info` changes an info string, `parse` cuts a text into words, and `vectors` turns vectors and angles |
 | `dispatch/mock.rs` | `MockBuiltins` |
 | `engine_state.rs` | `EngineState`. Its folder has the parts: `cvars`, `message`, `precache`, `profile`, `rng`, `strings` and `temp_strings` |
 | `math.rs`, `hexen2_math.rs` | The sums behind the builtins that only compute, such as `normalize` |
@@ -51,7 +53,7 @@ and the game does not use those rules.
 | `info.rs`, `userinfo.rs` | The settings that a player sends, such as a name and colours, in QuakeWorld and in vkQuake |
 | `hexen2_effects.rs` | Hexen II's effects, such as rain: the ones that are running, what each sends, and saving them |
 | `hexen2_frames.rs`, `hexen2_objectives.rs`, `hexen2_strings.rs` | The rest of Hexen II's |
-| `printf.rs` | vkQuake's `sprintf`: reading the format, then writing each part |
+| `printf.rs` | `sprintf`, vkQuake's and FTEQW's: reading the format, then writing each part |
 | `tokenize.rs`, `strbuf.rs`, `vkstrings.rs`, `strconv.rs`, `cstring.rs`, `strftime.rs`, `files.rs` | The rest of vkQuake's, mostly for text |
 
 On FTEQW (`GameProfile`) a program can read and write a builtin's text through a pointer. So

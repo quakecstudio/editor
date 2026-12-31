@@ -7,6 +7,9 @@ those lines by hand.
 | File | What it is |
 | --- | --- |
 | [`room.map`](room.map) | The map every program runs on |
+| [`text.qc`](text.qc) | Texts: their characters, encodings, colours, comparisons and info strings |
+| [`numbers.qc`](numbers.qc) | Numbers, vectors and angles, and entities that turn |
+| [`words.qc`](words.qc) | Texts cut into words, and `sprintf` |
 | [`server.qc`](server.qc) | The builtins that FTE has by id's numbers: numbers, vectors, contents, traces, entities and settings |
 
 `cargo test -p qs-differential` runs every program in our server and compares it with the recording.

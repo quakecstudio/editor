@@ -60,6 +60,68 @@ them, a kind at a time.
 - **FTEBI-2.4** An error that a builtin raises itself ends the server with the message. When the setting `developer`
   is not 0 the message is printed instead, the call gives 0, and the program goes on.
 - **FTEBI-2.5** `dprint` prints only when the setting `developer` is not 0.
+- **FTEBI-2.6** One print writes at most 4094 bytes. The rest of the text is lost, its line end included.
+
+## FTEBI-3 Text
+
+**Source:** `common/pr_bgcmd.c`, `PF_VarString`, `PF_strconv` and its `chrconv_` functions, `PF_strncmp`,
+`PF_strncasecmp`, `PF_strpad`, `PF_strtrim`, `PF_chr2str`, `PF_str2chr`, `PF_strreplace`, `PF_strireplace`,
+`PF_infoget`, `PF_infoadd`, `PF_strlennocol`, `PF_strdecolorize`; `common/common.c`, `COM_ParseFunString`,
+`Info_SetValueForStarKey`, `unicode_encode`, `unicode_decode`, `unicode_strtoupper`.
+
+- **FTEBI-3.1** A builtin that takes any number of strings joins them, 65543 bytes at most.
+- **FTEBI-3.2** Unless the setting `utf8_enable` is on, a character is a byte.
+- **FTEBI-3.3** `strconv` changes letters, then their colour, then the colour of digits and signs, each by its own
+  number. `strtolower` and `strtoupper` change the letters a to z, and those of Quake's own character set at 0xe000
+  when the text is Quake's.
+- **FTEBI-3.4** `strlennocol` counts the characters that show, and `strdecolorize` gives them. What marks a colour, a
+  link or a style, such as `^1`, `^x123`, `^&12`, `^m` and `^[`, does not show. `^^` shows one `^`. Marks
+  that start with `&` count while the setting `ezcompat_markup` is not 0.
+- **FTEBI-3.5** `strncmp` with offsets starts in its first string at the first offset. It does not read the second
+  offset of its second string, but `strncasecmp` does.
+- **FTEBI-3.6** `strpad` puts spaces after the text until it is as wide as the number, or before it for a number below
+  0. A text already wider than a number below 0 is given 4095 spaces instead, which leave no room for the text.
+- **FTEBI-3.7** `chr2str` gives one byte for a number up to 255. A larger one is written in the text's encoding. Quake's
+  has no place for most of them, so they are written as `^U` and four hexadecimal digits.
+- **FTEBI-3.8** `strreplace` and `strireplace` look from left to right and do not look again at what they put in. The
+  result has at most 4095 bytes. Looking for an empty text changes nothing.
+- **FTEBI-3.9** `infoget` and `infoadd` read and change a text of `\key\value` pairs. A new value goes to the end, an
+  empty value takes the pair away, and a key or value with a `\` or a `"` changes nothing and prints a message.
+
+## FTEBI-4 Numbers
+
+**Source:** `common/pr_bgcmd.c`, `PF_ftos`, `PF_vtos`, `PF_stof`, `PF_stov`, `PF_stoh`, `PF_utof`, `PF_itof`,
+`PF_random`, `PF_min`, `PF_max`; `common/common.c`, `Q_ftoa`.
+
+- **FTEBI-4.1** `ftos` writes a whole number as one. It writes any other with as many decimal places as its size needs
+  and without the zeros at the end, unless the setting `pr_brokenfloatconvert` asks for id's way.
+- **FTEBI-4.2** `vtos` writes three numbers with six decimal places each, between single quotes.
+- **FTEBI-4.3** `stof` reads a number as id's `Q_atof` does: hexadecimal after `0x`, and a character after `'`.
+- **FTEBI-4.4** `stov` reads up to three numbers, with or without the first quote, and stops at the second quote or at
+  something that is no number. The rest are 0.
+- **FTEBI-4.5** `stoh` reads hexadecimal digits, with or without `0x`, up to the first character that is none.
+- **FTEBI-4.6** `itof` and `utof` with a shift and a count give that many bits of the number from that bit on.
+- **FTEBI-4.7** `random` never gives 0 or 1. With one number it goes up to that number, and with two it goes from the
+  first to the second.
+  This is the builtin. FTEQCC compiles a call written `random(...)` to an opcode, which can give the first value.
+- **FTEBI-4.8** `min` and `max` take two numbers or more, and raise an error for fewer.
+
+## FTEBI-5 Vectors and angles
+
+**Source:** `common/pr_bgcmd.c`, `PF_anglemod`, `PF_anglesub`, `PF_vectorvectors`, `PF_vectoangles`,
+`PF_rotatevectorsbyangles`, `PF_rotatevectorsbymatrix`, `PF_changepitch`, `PF_vectoyaw`; `common/mathlib.c`,
+`VectorVectors`, `VectorAngles`; `server/sv_move.c`, `World_GetEntGravityAxis`, `World_changeyaw`.
+
+- **FTEBI-5.1** `anglemod` adds or takes 360 until the angle is at least 0 and below 360. It does not round the angle.
+- **FTEBI-5.2** `anglesub` gives the first angle less the second, from -180 to 180.
+- **FTEBI-5.3** `vectoangles` gives whole precision, where id's gives whole degrees. With a second vector it also gives
+  the roll that points the top along that vector.
+- **FTEBI-5.4** `vectorvectors` gives the direction itself as `v_forward`, a level `v_right` and the `v_up` at right
+  angles to both. For a direction straight up or down `v_right` is `'0 -1 0'`.
+- **FTEBI-5.5** `rotatevectorsbyangle` and `rotatevectorsbyvectors` turn `v_forward`, `v_right` and `v_up` as they are.
+- **FTEBI-5.6** `changeyaw` turns `self` towards `ideal_yaw` by at most `yaw_speed`. An entity with a `gravitydir`
+  turns around that direction, and `vectoyaw` with an entity measures around it too. `changepitch` does the same for
+  the pitch with `idealpitch` and `pitch_speed`.
 
 ## FTEBI-9 Memory
 
@@ -76,6 +138,30 @@ them, a kind at a time.
   - `pointer lacks marker - double-freed?`, when no block in use starts there;
   - `pointer invalid - out of range`, when the 8 bytes before the address are not in memory;
   - `unable to free the non-null empty string constant`, when the same is so and an empty string is at the address.
+
+## FTEBI-10 Words and formats
+
+**Source:** `common/pr_bgcmd.c`, `PF_ArgC`, `tokenizeqc`, `PF_Tokenize`, `PF_tokenize_console`,
+`PF_tokenizebyseparator`, `PF_argv_start_index`, `PF_argv_end_index`, `PF_ArgV`, `PF_argescape`,
+`PF_sprintf_internal`; `common/common.c`, `COM_StringParse`, `COM_ParseCString`, `COM_QuotedString`, `unicode_strpad`.
+
+- **FTEBI-10.1** `tokenize` cuts a text at its spaces, and any byte up to 32 is a space. Each of `{}()[]:,;` is a word
+  of its own. A text in `"` or in `'` is one word, and `""` between two `"` is one `"`. `//` starts a comment, and the
+  end of the comment's line is a word. A text may have any number of words.
+- **FTEBI-10.2** `tokenize_console` cuts as the console does. Only spaces part its words, `'` is a letter, and `/*`
+  starts a comment too. After `\"` the word has C's escapes. When the setting `dpcompat_console` is not 0, `\"` and `\\`
+  between quotes are one `"` and one `\`, and this holds for `tokenize` too.
+- **FTEBI-10.3** `tokenizebyseparator` cuts at any of up to 7 texts, and the first given that matches is the one used.
+  Two separators in a row have an empty word between them. An empty text has no words. An empty separator is never
+  found, where FTE would add words until its memory ends.
+- **FTEBI-10.4** A word below 0 counts from the last. A word that is not there is the null string for `argv`, and -1 for
+  `argv_start_index` and `argv_end_index`.
+- **FTEBI-10.5** `argescape` puts a text in quotes, so that `tokenize` makes one word of it. A text with a `"` or a line
+  end is written with C's escapes after `\"`. The result is at most 8191 bytes.
+- **FTEBI-10.6** `sprintf` reads a format as BUILTIN-18 says. Its result has up to 65535 bytes.
+- **FTEBI-10.7** A directive that is wrong ends the result, and the console gets the rest of the format from its `%`.
+- **FTEBI-10.8** When texts are in UTF-8, the width and the precision of `%s`, `%S` and `%c` count characters. With `#`
+  they count bytes, and `%c` writes one byte.
 
 ## FTEBI-53 How a game starts
 
