@@ -26,6 +26,8 @@
 //!   .lno.
 //! - `cargo xtask oracles fte [--record]` builds them and runs FTE's opcodes in our VM and in
 //!   FTEQW's (`oracles/fte.rs`).
+//! - `cargo xtask oracles fte-server [--record] [--only <name>]` builds them and runs small programs
+//!   in our server and in FTEQW's (`oracles/fte_server.rs`).
 //! - `cargo xtask oracles scenarios [<name>...]` builds them and runs only the scenario tests of
 //!   `oracles/scenarios.rs`, or the ones named.
 //! - `cargo xtask oracles fuzz <scenario | init | progs | all> [--time <seconds>]` builds the
@@ -46,6 +48,7 @@ mod engine;
 pub(crate) use engine::Game;
 mod extract;
 pub(crate) mod fte;
+pub(crate) mod fte_server;
 mod fuzz;
 mod gmqcc;
 mod grammar;
@@ -542,6 +545,8 @@ pub(crate) struct Oracles<'a> {
     pub(crate) fteqcc_fixed: PathBuf,
     /// FTEQW's virtual machine running one program (`oracles/fte/`, FTEVM); not built on Windows.
     pub(crate) fte: PathBuf,
+    /// FTEQW's dedicated server; not built on Windows.
+    pub(crate) fte_server: PathBuf,
     pub(crate) work: PathBuf,
     pub(crate) rerelease: PathBuf,
     /// What runs them: the system, or a test's fake.
@@ -553,7 +558,7 @@ pub(crate) struct Oracles<'a> {
 /// ```text
 /// [--recorded | build | scenarios [<name>...] | fuzz <target>... [--time <s>]
 ///  | builtins [--record | --recorded] | codegen [--record] | grammar [--record | --recorded]
-///  | fte [--record] | id101 <codebase directory> | rerelease <directory of codebases>
+///  | fte [--record] | fte-server [--record] [--only <name>] | id101 <codebase directory> | rerelease <directory of codebases>
 ///  | engine <script> <trace> | json <trace>]
 /// ```
 #[derive(clap::Parser, Debug)]
@@ -581,6 +586,8 @@ enum OracleCommand {
     Grammar(Recording),
     /// FTE's opcodes in our VM against FTEQW's own virtual machine (FTEVM).
     Fte(fte::Args),
+    /// Small programs in our server against FTEQW's own dedicated server.
+    FteServer(fte_server::Args),
     /// Fuzz the VM oracle's targets.
     Fuzz(fuzz::Args),
     /// The VM vectors' scenarios, every one when none is named.
@@ -703,6 +710,7 @@ fn run(
             grammar::check(root, &build()?, *record)
         }
         OracleCommand::Fte(options) => fte::check(root, &build()?, options),
+        OracleCommand::FteServer(options) => fte_server::check(root, &build()?, options),
         OracleCommand::Fuzz(options) => fuzz::run(root, options, exec, net),
         OracleCommand::Scenarios { names } => {
             let oracles = build()?;
@@ -718,6 +726,7 @@ fn run(
             if !cfg!(windows) {
                 println!("oracles: hexen2-oracle at {}", oracles.hexen2.display());
                 println!("oracles: fte-oracle at {}", oracles.fte.display());
+                println!("oracles: fte-server at {}", oracles.fte_server.display());
             }
             println!("oracles: fteqcc at {}", oracles.fteqcc.display());
             println!(
@@ -898,6 +907,7 @@ fn stamp(root: &Path, compiler: &Compiler) -> Result<String, String> {
         sha256::hex_digest(include_str!("oracles/extract.rs").as_bytes()),
         sha256::hex_digest(include_str!("oracles/compile.rs").as_bytes()),
         sha256::hex_digest(include_str!("oracles/defects.rs").as_bytes()),
+        sha256::hex_digest(include_str!("oracles/fte_server.rs").as_bytes()),
     ];
     let mut files = Vec::new();
     collect_files(&root.join("oracles"), &mut files)?;
@@ -947,6 +957,7 @@ fn locate<'a>(root: &Path, exec: &'a dyn Exec) -> Oracles<'a> {
         fteqcc: bin.join(Compiler::executable("fteqcc")),
         fteqcc_fixed: bin.join(Compiler::executable("fteqcc-fixed")),
         fte: bin.join(Compiler::executable("fte-oracle")),
+        fte_server: bin.join(Compiler::executable("fte-server")),
         work: out.join("work"),
         rerelease: out.join("rerelease"),
         exec,
@@ -1002,7 +1013,8 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
             || oracles.view.is_file()
                 && oracles.hexen2.is_file()
                 && oracles.hexen2_view.is_file()
-                && oracles.fte.is_file())
+                && oracles.fte.is_file()
+                && oracles.fte_server.is_file())
         && oracles.fteqcc.is_file()
         && oracles.fteqcc_fixed.is_file()
         && fs::read_to_string(&stamp_file).is_ok_and(|s| s.trim() == stamp_now)
@@ -1073,6 +1085,8 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
         compiler.link(&hexen2_view_objects, &oracles.hexen2_view)?;
         let fte_objects = compile_fte(root, &sources, &cache, &objects, &compiler)?;
         compiler.link(&fte_objects, &oracles.fte)?;
+        let fte_server_objects = fte_server::compile(&cache, &objects, &compiler)?;
+        compiler.link(&fte_server_objects, &oracles.fte_server)?;
     }
     // DIFF-14.12: the same FTEQCC with its defects fixed, from a copy of the tree whose
     // `qcc_pr_comp.c` has every fix of `defects::FIXES` applied.
@@ -1094,7 +1108,7 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
         .map_err(|e| format!("{}: {e}", stamp_file.display()))?;
     println!(
         "oracles: built qcc, vm-oracle, engine-oracle, qwsv-oracle, view-oracle, hexen2-oracle, \
-         hexen2-view-oracle, fte-oracle, fteqcc and fteqcc-fixed in {}",
+         hexen2-view-oracle, fte-oracle, fte-server, fteqcc and fteqcc-fixed in {}",
         bin.display()
     );
     Ok(oracles)

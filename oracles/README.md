@@ -15,6 +15,7 @@ exist (ARCH-2: the Rust side talks to them through files and their exit status).
 | View oracle | id's whole engine, `WinQuake/` with the software renderer, the client and the mixer, headless with our system, video and sound drivers (`engine/view_host.c`), playing a view script and writing its shots and sound (VIEWDIFF) | `target/oracles/bin/view-oracle` |
 | Hexen II view oracle | uHexen2's whole engine, its software renderer, client, server and mixer, headless with our system, video and sound drivers (`hexen2/view_host.c`), playing a view script and writing its shots and sound (VIEWDIFF-7) | `target/oracles/bin/hexen2-view-oracle` |
 | FTE oracle | FTEQW's virtual machine, the rest of `engine/qclib/` of fte-team/fteqw, unchanged, running one program and writing what each statement changed (FTEVM) | `target/oracles/bin/fte-oracle` |
+| FTE server | FTEQW's own dedicated server, unchanged, running a small program on a map and printing what its builtins did | `target/oracles/bin/fte-server` |
 | FTEQCC | The command-line compiler in `engine/qclib/` of fte-team/fteqw, built unchanged without zlib | `target/oracles/bin/fteqcc` |
 
 The map tool oracles (below) are built apart from these, by `cargo xtask oracles maps`.
@@ -66,6 +67,7 @@ cargo xtask oracles                 # build all three, then run every VM vector,
 cargo xtask oracles build           # build only; prints where the binaries are
 cargo xtask oracles builtins [--record] # build, then run only the builtin differential (FTEQCC and the rerelease, below); --record writes its fixture
 cargo xtask oracles fte [--record]  # build, then run FTE's opcodes in FTEQW's virtual machine and in ours (The FTE oracle, below); --record writes its vectors
+cargo xtask oracles fte-server [--record] # build, then run small programs in FTEQW's own server and in ours (The FTE server, below); --record writes what FTE's printed
 cargo xtask oracles scenarios [<name>...] # build, then run only the scenario tests, or the ones named
 cargo xtask oracles fuzz <target | all> [--time <s>] # build and run the libFuzzer targets (Fuzzing, below)
 cargo xtask oracles id101 <dir>     # also compile id's QuakeC 1.01 with qcc and trace it
@@ -467,6 +469,28 @@ compares what each statement changed in FTEQW's machine and in ours, on two kind
 - the vectors of [`docs/spec/vectors/fte-vm/`](../docs/spec/vectors/fte-vm/README.md);
 - random programs, some of which use pointers and indexes that are wrong. FTE itself crashes on a
   few of those, and they are left out.
+
+`cargo xtask differential` runs it too.
+
+## The FTE server
+
+```text
+cargo xtask oracles fte-server [--record] [--only <name>]
+```
+
+FTEQW's own dedicated server: the C files that `FILES` in `xtask/src/oracles/fte_server.rs` lists,
+compiled unchanged with `SERVERONLY`, as its Makefile builds it. `NO_ZLIB` and `NO_GNUTLS` leave out
+what needs a library. We add no file of our own to it. It is not built on Windows.
+
+The command runs the `fte-server-differential` program of `crates/qs-differential`. For each program
+of [`docs/spec/vectors/fte-server/`](../docs/spec/vectors/fte-server/README.md), it does these steps
+in order:
+
+1. It compiles the program and the map with our compilers.
+2. It runs both in FTE's server, in a folder under `target/oracles/work/fte-server`. That server
+   opens no connection: `net_enabled` is 0 and `sv_public` is -1.
+3. It compares what FTE's server printed with the recording, or writes the recording with `--record`.
+4. It runs both in our server, played as FTE, and compares what that printed with FTE's.
 
 `cargo xtask differential` runs it too.
 

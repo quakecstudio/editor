@@ -168,6 +168,8 @@ fn the_oracles_are_built_once_from_the_files_fetched() {
                 + FTE_FILES.len()
                 + FTE_HARNESS.len()
                 + 1
+                + fte_server::FILES.len()
+                + 1
         };
     assert_eq!(compiles, sources + 6);
     assert!(

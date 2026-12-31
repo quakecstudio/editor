@@ -1,0 +1,21 @@
+rint 3
+rint -3
+floor -3
+ceil -2
+vlen 5
+normalize 0 0 32
+yaw 270
+angles 2880 0 0
+open -1
+solid -2
+water -3
+gravity 800
+fraction 39005
+end 2048 2048 1
+normal 0 0 32
+wall end 8191 9216 2048
+wall hit 1
+absmin 2656 2656 -32
+absmax 3744 3744 1824
+size 1024 1024 1792
+next 0
