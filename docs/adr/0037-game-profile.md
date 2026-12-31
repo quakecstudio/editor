@@ -1,8 +1,8 @@
 # ADR-0037: Carry the game and its engine through every layer as one GameProfile
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-30
-- **Decided by:** pending
+- **Decided by:** Justin Plock, 2026-12-30, choosing option A
 - **Issue:** [#1542](https://github.com/quakecstudio/editor/issues/1542) (L-288); carried out with [#1545](https://github.com/quakecstudio/editor/issues/1545) to [#1549](https://github.com/quakecstudio/editor/issues/1549) (P8-01 to P8-05)
 - **Requirements:** ENG-2, ENG-15
 
@@ -49,7 +49,7 @@ Run on main at `254c336b0`.
 
 ## Decision
 
-Proposed: option A.
+Option A.
 
 - `qc_progs::Engine` is the one list of engines, beside `qc_progs::Game`, the one list of games.
 - `qc_progs::GameProfile` has one of each. `GameProfile::new` refuses a pair that no engine plays,
@@ -59,7 +59,9 @@ Proposed: option A.
   coordinate, a message and a precache list.
 - A crate that needs a type of its own makes it `From<GameProfile>`, as `BuiltinSet` in qc-builtins.
 - A module's profile is its game on its target's engine. When that engine does not play the game,
-  it is the game on the game's own engine (ENGT-3.17).
+  it is the game on the game's own engine (ENGT-3.17). Justin accepted this on the condition that
+  the game runs as the user intended. So a project whose written target does not play its game says
+  so, and names the engine that is used instead.
 - The host is given `--definition <game>` and `--engine <engine>`. The engine is named by its id
   (ENGT-3.13). A project file's `target` has no name for QuakeWorld's server or uHexen2, so its
   names would not do.
