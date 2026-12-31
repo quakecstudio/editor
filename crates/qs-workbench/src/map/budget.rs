@@ -790,7 +790,7 @@ impl<L: crate::Loader> Workbench<L> {
     /// made with others, of the same map, is stale.
     pub(crate) fn budget_inputs(&mut self) -> BudgetInputs {
         BudgetInputs {
-            target: self.first_profile().map(GameProfile::engine),
+            target: self.project_profile().map(GameProfile::engine),
             sources: self.source_key(),
         }
     }

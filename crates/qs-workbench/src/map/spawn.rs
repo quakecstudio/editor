@@ -179,14 +179,14 @@ impl<L: crate::Loader> Workbench<L> {
         if self.root().is_none() {
             return Err(WorkbenchError::NoProject);
         }
-        // PRJ-3.13: the module played, else the first of the server's.
-        let played = self.played_module();
+        let spawned = self.spawned_module().map(|(name, _)| name.to_owned());
         let module = self
             .host
             .project_modules()
             .into_iter()
-            .filter(|module| module.kind == ModuleKind::Ssqc)
-            .min_by_key(|module| played.as_deref() != Some(module.name))
+            .find(|module| {
+                module.kind == ModuleKind::Ssqc && spawned.as_deref() == Some(module.name)
+            })
             .ok_or(WorkbenchError::NotBuilt)?;
         let profile = module.profile;
         let names = module.names;

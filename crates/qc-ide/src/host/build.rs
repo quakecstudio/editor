@@ -95,6 +95,18 @@ impl<L: Loader> AnalysisHost<L> {
         })
     }
 
+    /// The project's server modules' names, in the order declared or found, each with its game
+    /// and engine (ENGT-3.17).
+    pub fn server_modules(&self) -> impl Iterator<Item = (&str, GameProfile)> {
+        self.modules
+            .iter()
+            .filter(|module| module.kind == ModuleKind::Ssqc)
+            .filter_map(|module| {
+                let output = module.output.as_ref()?;
+                Some((output.name.as_str(), module.profile))
+            })
+    }
+
     /// The project's modules, in the order declared or found, each as the build compiles it.
     pub fn project_modules(&mut self) -> Vec<ModuleBuild<'_>> {
         let mut graphs = Vec::with_capacity(self.modules.len());

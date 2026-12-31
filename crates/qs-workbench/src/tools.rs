@@ -581,7 +581,7 @@ impl<C: HasWorkbench + 'static> Command<C> for EngineBuiltinsCommand {
         context: &mut C,
         params: EngineBuiltinsParams,
     ) -> Result<Outcome<EngineBuiltins, C>, EngineBuiltinsError> {
-        let project = context.workbench().first_profile();
+        let project = context.workbench().project_profile();
         let profile = match params.engine {
             Some(id) => {
                 let engine = Engine::from_id(&id).ok_or(EngineBuiltinsError::UnknownEngine(id))?;

@@ -287,8 +287,9 @@ pub(crate) struct LogicFound {
     problems: Vec<EntityProblem>,
 }
 
-/// What the project's sources were: a hash of each file's path and text, open text included,
-/// so it changes with any change to the code from any source, and with nothing else.
+/// What the project's sources were and which module a map spawned with: a hash of that module
+/// and of each file's path and text, open text included. It changes with any change to the code
+/// from any source or to the module, and with nothing else.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SourceKey(u64);
 
@@ -676,10 +677,11 @@ impl Finder<'_, '_, '_> {
 }
 
 impl<L: crate::Loader> Workbench<L> {
-    /// What the project's sources are now (FIRE-5.3).
+    /// What the project's sources and the module a map spawns with are now (FIRE-5.3).
     pub(crate) fn source_key(&mut self) -> SourceKey {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::hash::DefaultHasher::new();
+        self.spawned_module().hash(&mut hasher);
         for path in self.host.files() {
             path.hash(&mut hasher);
             self.host.text(&path).hash(&mut hasher);

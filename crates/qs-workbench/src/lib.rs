@@ -282,20 +282,31 @@ impl<L: Loader> Workbench<L> {
         &self.symbols
     }
 
-    /// The game and the engine of the project's first module (ENGT-3.17), `None` with no
-    /// project.
-    pub fn first_profile(&self) -> Option<GameProfile> {
+    /// The server module a map of the project spawns with, its name, its game and its engine
+    /// (PRJ-3.13, ENGT-3.17): the one played, else the first of the server's; `None` with none.
+    pub(crate) fn spawned_module(&self) -> Option<(&str, GameProfile)> {
+        let played = self.played_module();
         self.host
-            .module_games()
-            .next()
-            .map(|(_, profile, _)| profile)
+            .server_modules()
+            .min_by_key(|(name, _)| played.as_deref() != Some(*name))
     }
 
-    /// The engines a budget is made for: the first module's, then id's when it is another
+    /// The game and the engine of the project: its [`Self::spawned_module`]'s, else its first
+    /// module's; `None` with no project.
+    pub(crate) fn project_profile(&self) -> Option<GameProfile> {
+        self.spawned_module()
+            .map(|(_, profile)| profile)
+            .or_else(|| {
+                let (_, profile, _) = self.host.module_games().next()?;
+                Some(profile)
+            })
+    }
+
+    /// The engines a budget is made for: the project's, then id's when it is another
     /// (BUDGET-1.2).
     pub(crate) fn budget_engines(&self) -> Vec<Engine> {
         let mut engines: Vec<Engine> = self
-            .first_profile()
+            .project_profile()
             .map(GameProfile::engine)
             .into_iter()
             .chain([Engine::Vanilla])
