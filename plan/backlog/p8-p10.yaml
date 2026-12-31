@@ -758,7 +758,7 @@ groups:
           - `crates/qs-sim/src/fteqw/pusher.rs`
           - `crates/qs-sim/src/fteqw/placing.rs`
 
-          **The spec.** FTEBI-21 and FTEBI-22 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEBI-21 and FTEBI-22 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands. FTEBI-21 also needs a statement for a move that is given the world to ignore. In FTE it ignores nothing (`World_Move`). In id's engine it ignores all that the world owns.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
