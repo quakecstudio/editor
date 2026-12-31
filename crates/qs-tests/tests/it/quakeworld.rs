@@ -248,8 +248,9 @@ fn quake_worlds_48_is_unimplemented() {
     run_in(Definitions::Quake, source).result.unwrap();
 }
 
-// spec QW-3.4: on FTEQW QuakeWorld's #48 is still PF_Fixme and #83 is still past the table; the
-// compiler differential's mode returns 0
+// spec QW-3.4: QuakeWorld's #48 is still PF_Fixme and #83 is still past the table on every engine but
+// FTEQW; the compiler differential's mode returns 0
+// spec FTEBI-1.2: FTEQW gives #48 to `particle`, which asks for it as an extension
 #[test]
 fn quake_worlds_table_holds_under_every_profile() {
     let source = "void(vector o, vector d, float c, float n) b = #48;\n\
@@ -258,6 +259,10 @@ fn quake_worlds_table_holds_under_every_profile() {
         let run =
             |source: &str| run_with(Definitions::QuakeWorld, source, builtins_of(profile)).result;
         let failed = run(source).unwrap_err();
+        if profile.runs_fte_vm() {
+            assert!(failed.message().contains("builtin 48, particle, "));
+            continue;
+        }
         assert_eq!(failed.message(), "unimplemented bulitin", "{profile:?}");
         let past = run(&calling(83)).map_err(|e| e.kind);
         assert_eq!(past, Err(ErrorKind::BadBuiltin), "{profile:?}");
