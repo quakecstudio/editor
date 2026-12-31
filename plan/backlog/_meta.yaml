@@ -18,7 +18,10 @@ milestones:
   - {key: P5, title: "Phase 5: map entity editing", gate: "Entities in existing maps are edited with QuakeC-derived definitions and appear live in the running game"}
   - {key: P6, title: "Phase 6: brushes and map compiler", gate: "A new map is built from brushes, compiled by our tools and plays, matching id's tools on the map corpus"}
   - {key: P7, title: "Phase 7: lighting, region compile and performance", gate: "Final coloured lighting, region compile and background full compile meet the performance budgets"}
-  - {key: LATER, title: "Post-MVP backlog", gate: "Scheduled into a phase by an ADR before work starts"}
+  - {key: P8, title: "Phase 8: one game and engine selection", gate: "Every layer reads the game and the engine from one value, an installed FTE mod is launched with FTE's engine, and one physics frame serves id's engine, QuakeWorld and Hexen II"}
+  - {key: P9, title: "Phase 9: FreeCS and FreeHL play", gate: "FreeCS and FreeHL are playable in the preview host, each from its menu, with no error; v2027.1.1 waits for it"}
+  - {key: P10, title: "Phase 10: the rest of FTE's engine", gate: "Every builtin of FTE's is answered, its saved games and Quake III's maps load, and the preview host uses every part"}
+  - {key: LATER, title: "Post-MVP backlog", gate: "Scheduled into a phase by Justin before work starts"}
 
 labels:
   layer:

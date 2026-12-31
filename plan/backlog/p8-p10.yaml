@@ -1,0 +1,1835 @@
+# Phases 8 to 10: FTE's engine, chosen by one game and engine selection (Justin, 2026-12-30).
+groups:
+  - milestone: P8
+    issues:
+      - key: L-285
+        title: Run FTE's extended opcodes in the preview host
+        labels:
+          - L1-vm
+          - area:vm
+          - type:feature
+        size: L
+        reqs:
+          - ENG-2
+          - COMP-1
+          - COMP-8
+        summary: |
+          Our compiler writes programs for FTE's engine that our own preview host cannot run. Justin, 2026-12-29: "this is concerning that our engine doesn't run FTE's extended opcodes".
+
+          An opcode is one instruction of a compiled program. id's VM has 66 of them, numbered 0 to 65. FTEQW adds more, for whole numbers, 64-bit numbers, doubles, pointers, arrays and `switch`. A project that says `#pragma target fte` gets them. In a Quake or QuakeWorld game, our VM stops at the first one with `Bad opcode` (VM-3.4).
+
+          What was checked on `main` at ad8b48ba2, and how:
+
+          - FTEQW's VM has 216 opcodes past id's, numbers 66 to 281, and runs every one. `OP_NUMREALOPS` in `engine/qclib/pr_comp.h` ends them, and each has a `case` in `engine/qclib/execloop.h` (a script compared the two). The rows of `qc_progs::Op` after 281 are for the compiler only.
+          - `Instruction::decode` in `crates/qc-vm/src/hexen2/instruction.rs` knows id's opcodes, and Hexen II's 66 to 104 in a Hexen II game.
+          - `qc-progs` already reads FTE's 16-bit and 32-bit version 7 programs (PROGS-19, PROGS-20).
+          - The preview host always runs id's builtins, also for a project whose engine is FTEQW: `crates/qs-game/src/load/server.rs` sets `EngineProfile::Id`.
+          - `docs/compatibility.md` lists FreeCS and FreeHL as compiled but not compared, because the differential's VM lacks these opcodes and builtins.
+          - The source is already a porting upstream: `engine/qclib/` of `fte-team/fteqw` (`docs/porting.md`, ADR-0017).
+
+          The hardest part is pointers. An FTE pointer is an offset into one block of memory that holds strings, globals and entities (`QCPOINTER` in `execloop.h`). Our VM keeps those apart, and its pointers reach entity fields only. How to give our VM such addresses has not been tried, so the work starts there.
+
+          FTE's builtins are other work. A program that also calls them, as FreeCS and FreeHL do, still stops at the first builtin the host lacks. Which opcodes and builtins those programs use has not been counted.
+        depends: []
+        deliverable:
+          - 'docs/spec/: a section for FTE''s opcodes 66 to 281, written from `execloop.h` and `pr_exec.c`, with its test vectors'
+          - 'crates/qc-vm/src/: FTE''s opcodes, and pointers to globals, locals, strings and entity fields, with FTE''s bounds checks and errors'
+          - 'crates/qs-game/src/load/ and crates/qs-workbench/src/preview/: a project whose engine is FTEQW runs with FTE''s opcodes; every other engine keeps its own'
+          - The code that reads id's opcodes alone (`Opcode::from_number` in crates/qs-differential, crates/qs-sim/src/world/fire.rs and crates/qc-codegen/src/asm.rs) read again for FTE's, and changed where a program with them would be misread
+          - 'oracles/: FTEQW''s VM built from `engine/qclib/` at the pinned commit, and a differential of ours against it'
+          - The issue for FTE's builtins, with the count of the opcodes and builtins that FreeCS and FreeHL use
+        acceptance:
+          - Each of the 216 opcodes has a test that cites its spec statement
+          - The differential finds the same globals and entities as FTEQW's VM after each statement, on programs that cover every one of the 216
+          - A pointer outside the memory a program may reach gives FTE's error, and never a panic
+          - A Quake program compiled under `#pragma target fte`, with whole numbers, a pointer, an array and a `switch`, plays in the preview host when the project's engine is FTEQW
+          - The same program still stops with `Bad opcode` when the engine is id's
+          - The virtual machine is as fast on id's programs as before, measured and recorded in the PR
+        verify:
+          - cargo nextest run -p qc-vm
+          - cargo xtask differential --fast
+          - cargo xtask ci
+      - key: L-288
+        title: Add one list of engines and the game and engine pair that every layer reads
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - ENG-15
+        summary: |
+          Four types say what a project plays, and no layer sees all of them. Justin, 2026-12-30, of PR 1540 (L-285 and L-287): "there should be a single game selection and profile that is threaded through all the layers, reusing code whenever possible but still supporting vanilla (id engine), quakeworld, quakespasm, uHexen (Hexen II) and FTE". He asked for this issue. He then chose, on 2026-12-30, to land only the opcodes (L-285) first, to work this next, and to bring the rest of PR 1540 over afterwards, in pieces (Phases 9 and 10).
+
+          So `main` has less than the text below describes. It was written from PR 1540's branch, `feat/1536-fte-opcodes`, which is kept and not merged:
+
+          - `main` has `OpcodeSet`, `EngineProfile` with `Id` and `VkQuake`, and the three physics frames of id, QuakeWorld and Hexen II.
+          - Only the branch has `EngineProfile::Fteqw`, `physics_fteqw` and the rest of `crates/qs-sim/src/fteqw/`, and the `fte-server` oracle.
+          - Phase 8 does the selection, and makes one physics frame of the three on `main`. This issue is its first step.
+          - FTE's own variants of those rules, and the programs recorded from FTE's server, come with Phase 9.
+
+          What was checked on PR 1540's branch at cb66e1c58, and how. Each count is of lines outside tests, from `git grep -E` over `crates` and `apps`.
+
+          | Type | Crate and layer | Values | Lines that name a value |
+          | --- | --- | --- | --- |
+          | `Game` | `qc-progs`, L0 | Quake, QuakeWorld, Hexen2 | 588, of them 383 in `qs-sim` |
+          | `EngineProfile` | `qc-builtins`, L1 | Id, VkQuake, Fteqw | 136, of them 114 in `qs-sim` |
+          | `OpcodeSet` | `qc-progs`, L0 | Game, Fteqw | 32 |
+          | `Engine` | `qc-engines`, L3 | Vanilla, QuakeSpasm, Ironwail, VkQuake, Fteqw, DarkPlaces, Kex, QuakeWorld, Hexen2 | 17, all in `qs-workbench` |
+
+          - `Engine` is the project's choice, and it is in L3. The virtual machine, the builtins and the simulation are below it, so each has a smaller list of its own.
+          - `Engine::QuakeWorld` and `Engine::Hexen2` are games that stand as engines, and `Engine::game` gives Quake for FTEQW. So FTEQW playing Hexen II or QuakeWorld cannot be written.
+          - `EngineProfile` has no value for QuakeSpasm, QuakeWorld's server or uHexen2. They run as `Id`.
+          - The lists can disagree. `crates/qs-game/src/load/server.rs` line 213 sets `profile: qs_sim::EngineProfile::Id` for every project, and the next line passes the project's opcodes.
+          - FTE's physics is a second implementation. `crates/qs-sim/src/physics.rs` line 211 is `EngineProfile::Fteqw => return self.physics_fteqw(frametime)`. Behind it are `crates/qs-sim/src/fteqw/physics.rs` (1296 lines), `pmove.rs` (1288), `trace.rs` (811) and `world.rs` (799), beside id's `physics.rs` (973) and `pmove.rs` (921). The convention from the FTEQCC port is one implementation with named rules on a profile (ADR-0017).
+          - ADR-0033 made `Game` the one list of games, with every branch a `match` that names each game. No decision does the same for the engine.
+
+          **The selection, as it travels today.** Checked on the same branch, each with `git grep` or by reading the file named.
+
+          - A module of a project file has two keys: `game` (`qc_progs::Game`) and `target` (`qc_project::Target`: quake, quakespasm, ironwail, vkquake, rerelease, fte, dp). They are in `crates/qc-project/src/manifest.rs`.
+          - `qc_engines::Engine::of(target, game)` joins them, and loses one. For QuakeWorld and Hexen II it gives `Engine::QuakeWorld` or `Engine::Hexen2` "whatever its target" (ENGT-3.15). So a Hexen II module with `target = "fte"` is checked and played as uHexen2's.
+          - `qs-workbench` hands the preview host two flags of its own making: `--definition` for the game, and `--opcodes` from `Engine::opcodes` (`crates/qs-engine/src/launch.rs`, `crates/qs-workbench/src/build.rs`). The host has `--protocol` and `--look` besides, each with a default of its own.
+          - `qs_sim::LoadOptions` then carries three fields: the game, `profile: EngineProfile` and `opcodes: OpcodeSet` (`crates/qs-sim/src/world/load.rs`).
+          - In the code that plays, a profile is chosen in three places: `crates/qs-game/src/load/server.rs` line 213 (`Id`, always), `crates/qs-sim/examples/sweep.rs` (`Id`) and `crates/qs-sim/src/fteqw/client_program.rs` line 246 (`Fteqw`, for a client's program). Only `qs-differential` sets `VkQuake`. So a project for vkQuake plays with id's limits, and a project for FTEQW plays its server with id's builtins.
+          - `EngineProfile` decides six things, each a method: `builtin_limit`, `runaway`, `angle_bytes`, `coord_bytes`, `message_limit` and `precache_limit`. `Game` has a `runaway` and a `num_builtins` of its own, which the profile's methods overrule for some pairs.
+
+          **Design of the selection.** The names are the ones a modder already writes. An engine is called by its own name, and the pair is a `GameProfile`, after Justin's words "a single game selection and profile".
+
+          1. There is one list of engines, not two. `Engine` moves from `qc-engines` (L3) to `qc-progs` (L0), beside `Game`, with the nine values it has: `Vanilla`, `QuakeSpasm`, `Ironwail`, `VkQuake`, `Fteqw`, `DarkPlaces`, `Kex`, `QuakeWorld` and `Hexen2`. `qc-engines` keeps the builtin and extension tables, and reads the list from below. No name is new to a project file, to `project.info` or to the hover of a builtin.
+          2. Ironwail stays an engine of its own. A project that says `target = "ironwail"` is shown and played as Ironwail. Where Ironwail does what QuakeSpasm does, the two share an arm of the `match`.
+          3. `GameProfile` is a type in `qc-progs` with two private fields, the `Game` and the `Engine`. `GameProfile::new(game, engine)` is the only way to make one. It refuses a pair that no engine plays, with an error that names both. The pairs it takes:
+
+             | Game | Engines | Played as |
+             | --- | --- | --- |
+             | Quake | `Vanilla`, `QuakeSpasm`, `Ironwail`, `VkQuake`, `Fteqw` | That engine |
+             | Quake | `DarkPlaces`, `Kex` | `Vanilla`: both are compile targets only (ENG-8), as now |
+             | QuakeWorld | `QuakeWorld`, `Fteqw` | That engine. `QuakeWorld` is id's `qwsv` |
+             | Hexen II | `Hexen2`, `Fteqw` | That engine. `Hexen2` is uHexen2 |
+
+          4. Everything that depends on the pair is a method on `GameProfile`, each a `match` that names every pair it must tell apart: the opcodes, the builtin table and its length, the runaway count, the bytes of an angle and of a coordinate, the sizes of the messages and the precache lists, the default protocol and the default look. `EngineProfile` and `OpcodeSet` go. `Game::runaway`, `Game::num_builtins`, `Engine::game` and `Engine::opcodes` go too, since each needs the pair. A crate keeps its own types where CONV-17 asks for one, and makes each `From<GameProfile>`, as ADR-0033 has them `From<Game>`. `PhysicsRules` below is one of these.
+          5. It travels as one value, in this order:
+             1. The project file keeps `game` and `target`. No project changes.
+             2. `Target::engine` in `qc-project` gives the engine that a target names, in place of `Engine::from_target`.
+             3. `Engine::of(target, game)` goes, and ENGT-3.15 is withdrawn for a new statement: a module is checked against the engine of its target, and a QuakeWorld or Hexen II module with no target against its game's own. So a Hexen II module with `target = "fte"` is checked and played as FTEQW's.
+             4. `played_module` in `qs-workbench` (ADR-0034) gives the `GameProfile` of the module that Play, `project.test`, `scenario.run`, `vm.run`, a spawn in the map and the export take.
+             5. The host takes it as `--definition <game>` and a new `--engine <name>`, with the names of the project file. `--opcodes` goes. `--protocol` and `--look` stay, as overrides of the defaults that the `GameProfile` gives.
+             6. `LoadOptions` has one field, `profile: GameProfile`, in place of the game, the `EngineProfile` and the `OpcodeSet`.
+             7. `Machine::new`, `qc_edict::Layout`, `EngineState` and `qs-sim`'s `Server` each take the `GameProfile` and keep it. None of them takes a game, an engine or an opcode set beside it.
+          6. `cargo xtask conventions` treats `Engine` and `GameProfile` as it treats `Game` (ADR-0033): a comparison, a `matches!`, an `if let` or a `_` arm over one of them fails outside the type's own `impl`.
+          7. FTEQW with Hexen II and with QuakeWorld is proved as FTEQW with Quake is. `cargo xtask oracles fte-server` builds FTE's own server and records what it prints for each program of `docs/spec/vectors/fte-server/`. Every program there is Quake's today (`hexen2.qc` is "Hexen II's builtins in a program of Quake's"). This issue adds a Hexen II program and a QuakeWorld program to them, recorded the same way.
+          8. The order of work is the issues of Phase 8: this one adds the types, P8-01 to P8-05 move the readers over, P8-06 and P8-07 find the engine of a mod that is launched, and P8-08 to P8-10 make one physics frame.
+        depends:
+          - L-285
+        deliverable:
+          - 'crates/qc-progs/src/: `Engine`, moved from `qc-engines`, and `GameProfile`, made from a game and an engine and refusing a pair that no engine plays. What each pair decides is a method on it'
+          - 'docs/adr/: the decision as this issue states it, from `docs/adr/0000-template.md`: `GameProfile` in L0, the one list of engines, and what replaces `EngineProfile` and `OpcodeSet`'
+        acceptance:
+          - A pair that no engine plays, such as QuakeSpasm with Hexen II, is refused with an error that names both, in a test
+          - '`qc-engines` has no list of engines of its own'
+          - Each pair of the table gives the values its engine has today, in a test for each method
+        verify:
+          - cargo nextest run -p qc-progs -p qc-engines
+          - cargo xtask layers
+          - cargo xtask ci
+      - key: P8-01
+        title: Read the opcodes from the game and engine pair
+        labels:
+          - L1-vm
+          - area:vm
+          - type:feature
+        size: S
+        reqs:
+          - ENG-2
+        summary: |
+          `OpcodeSet` says which opcodes a machine runs, beside the game. With `GameProfile` (L-288) the pair says it, so the type goes. `git grep OpcodeSet` lists the sites; put the list in the PR.
+        depends:
+          - L-288
+        deliverable:
+          - 'crates/qc-vm/, crates/qc-edict/, crates/qs-sim/ and crates/qs-workbench/: every reader of `OpcodeSet` reads the `GameProfile`, and `OpcodeSet` is gone'
+        acceptance:
+          - '`git grep OpcodeSet` finds nothing'
+          - '`cargo xtask oracles fte` gives the result it gave before'
+          - The virtual machine is as fast on id's programs as before, measured and recorded in the PR
+        verify:
+          - cargo xtask oracles fte
+          - cargo xtask differential --fast
+          - cargo xtask ci
+      - key: P8-02
+        title: Read each engine's limits from the game and engine pair
+        labels:
+          - L1-vm
+          - area:vm
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - ENG-15
+        summary: |
+          `EngineProfile` decides six things: `builtin_limit`, `runaway`, `angle_bytes`, `coord_bytes`, `message_limit` and `precache_limit`. `Game` has a `runaway` and a `num_builtins` of its own. A project for vkQuake plays with id's limits today, because `crates/qs-game/src/load/server.rs` sets `EngineProfile::Id` for every project. These become methods of `GameProfile` (L-288).
+        depends:
+          - L-288
+        deliverable:
+          - 'crates/qc-builtins/, crates/qs-sim/ and crates/qs-differential/: every reader of `EngineProfile` reads the `GameProfile`, and `EngineProfile`, `Game::runaway` and `Game::num_builtins` are gone'
+        acceptance:
+          - '`git grep EngineProfile` finds nothing'
+          - A project for vkQuake plays with vkQuake's limits, in a test
+          - '`cargo xtask sim-diff` for Quake, `--game quakeworld` and `--game hexen2` gives the results it gave before, recorded in the PR'
+        verify:
+          - cargo xtask differential --fast
+          - cargo xtask ci
+      - key: P8-03
+        title: Give the preview host its game and engine as one value
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: S
+        reqs:
+          - ENG-2
+        summary: |
+          The IDE gives the preview host `--definition` for the game and `--opcodes` for the opcodes, and `LoadOptions` has a field for each. One `GameProfile` replaces them.
+        depends:
+          - P8-01
+          - P8-02
+        deliverable:
+          - 'crates/qs-game/src/args.rs and crates/qs-engine/src/launch.rs: `--engine <name>` in place of `--opcodes`'
+          - 'crates/qs-sim/src/world/load.rs: `LoadOptions` has one field, `profile: GameProfile`'
+        acceptance:
+          - A project whose engine is FTEQW plays with FTE's opcodes from the one value, in a test; `load/server.rs` sets no profile of its own
+          - '`--protocol` and `--look` still override what the pair gives, in a test'
+        verify:
+          - cargo xtask ci
+      - key: P8-04
+        title: Check and play a module for its target's engine, whatever its game
+        labels:
+          - L3-semantics
+          - area:language
+          - type:feature
+        size: S
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          `qc_engines::Engine::of(target, game)` gives uHexen2 for every Hexen II module "whatever its target" (ENGT-3.15), and QuakeWorld's engine for every QuakeWorld module. So a Hexen II module with `target = "fte"` is checked and played as uHexen2's. The design is point 5 of L-288.
+        depends:
+          - P8-03
+        deliverable:
+          - 'crates/qc-project/src/ and crates/qc-engines/src/: `Target::engine`, and `Engine::of` is gone'
+          - 'docs/spec/engine-targets.md: ENGT-3.15 withdrawn for the new statement'
+        acceptance:
+          - A project for FTEQW whose game is Hexen II, and one whose game is QuakeWorld, can be written and loads, in a test
+          - A QuakeWorld or Hexen II module with no target is checked against the engine it was before, in a test
+        verify:
+          - cargo xtask ci
+      - key: P8-05
+        title: Fail the conventions check on a branch that leaves out an engine
+        labels:
+          - repo
+          - area:process
+          - type:chore
+        size: S
+        reqs:
+          - QA-1
+        summary: |
+          ADR-0033 has `cargo xtask conventions` fail on a branch over a `Game` that does not name every game. This does the same for `Engine` and `GameProfile`, so that a new engine cannot be forgotten somewhere.
+        depends:
+          - P8-04
+        deliverable:
+          - 'xtask/src/ and scripts/game-seam.py: the check, for the two types'
+        acceptance:
+          - A comparison, a `matches!`, an `if let` and a `_` arm over each type fail the check outside its own `impl`, each in a test
+          - The whole workspace passes it, with no exception list
+        verify:
+          - cargo xtask ci
+      - key: P8-06
+        title: Find what in a mod's files tells which engine it was made for
+        labels:
+          - L0-formats
+          - area:preview
+          - type:spike
+        size: S
+        reqs:
+          - ENG-2
+        summary: |
+          **Launching a mod that is no project.** Checked on 2026-12-30 on `main` and on PR 1540's branch: `game.play_installed` starts a game folder that a person already has, and never gives the host FTE's opcodes. `start_installed` in `crates/qs-workbench/src/preview/installed.rs` takes only the game. So an FTE mod that a person downloaded runs with id's opcodes, and stops at the first of FTE's with `Bad opcode`. This issue finds the engine that a mod was made for from the mod itself:
+
+          - It is one function that gives the `GameProfile` of a game folder, beside the one that gives a project's module its own.
+          - A program that uses an opcode only FTE has, or FTE's extended format of `progs.dat`, is FTE's. That much is certain, because id's engine cannot run it.
+          - A program with id's opcodes alone may still need FTE, for its builtins, a `csprogs.dat` or a `menu.dat`. Which of these signs can be trusted has not been checked. The work starts by reading them in the programs of the corpus, FTE's and the others.
+          - The person sees which engine was chosen, and can choose another.
+
+          This issue reads the signs and writes down which can be trusted. P8-07 uses them.
+        depends:
+          - L-288
+        deliverable:
+          - 'docs/spikes/: the signs read from every program of the corpus, FTE''s and the others: the opcodes, the format of `progs.dat`, the builtins declared and called, `csprogs.dat`, `menu.dat` and an FTE manifest'
+        acceptance:
+          - The report has a table with a row for each program of the corpus and a column for each sign, and says how it was made
+          - It names the rule to use, and lists each program the rule would get wrong
+        verify:
+          - cargo xtask ci
+      - key: P8-07
+        title: Launch an installed mod with the engine it was made for
+        labels:
+          - L5-commands
+          - area:preview
+          - type:feature
+        size: S
+        reqs:
+          - ENG-2
+          - PLAT-8
+        summary: |
+          `game.play_installed` never gives the host FTE's opcodes, so an FTE mod that a person downloaded stops with `Bad opcode`. It takes the rule that P8-06 found.
+        depends:
+          - P8-03
+          - P8-06
+        deliverable:
+          - 'docs/spec/: a statement for each sign'
+          - 'crates/qc-progs/src/ and crates/qs-workbench/src/preview/installed.rs: one function that gives the `GameProfile` of a game folder, and `game.play_installed` with an engine that its caller may name'
+          - 'apps/desktop/src/: the launch says which engine was chosen, and a person can choose another'
+        acceptance:
+          - A game folder whose program uses FTE's opcodes, launched with no setting, plays with FTE's engine, in a test
+          - Every program of the corpus that is not FTE's is still launched for the engine it was before, in a recorded run
+          - An engine that the caller names is used in place of the one found, in a test
+        verify:
+          - cargo xtask ci
+      - key: P8-08
+        title: Write down each rule in which the engines' physics differ
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:spec
+        size: M
+        reqs:
+          - ENG-15
+        summary: |
+          `qs-sim` moves things in three separate ways: for id's engine in `physics.rs`, for QuakeWorld in `physics/quakeworld.rs`, and for Hexen II in the `_hexen2` functions of `physics/hexen2.rs`. PR 1540's branch adds a fourth, for FTE. This issue names the rules in which they differ, so that P8-09 and P8-10 can make one of them. It changes no code.
+
+          The text below was written of PR 1540's branch on 2026-12-30.
+
+          **The physics, compared.** FTE's files at f937b9d88 were compared with id's at bf4ac424c on 2026-12-30. A script cut each file into its functions, paired a function of FTE's with id's of the same name (`WPhys_FlyMove` with `SV_FlyMove`), and counted the tokens that the two bodies share. A score of 1.00 is the same body. The score is a rough measure: it says where to read, not what differs.
+
+          | FTE's file | Functions that id also has | Their lines in FTE | Functions only FTE has | Their lines |
+          | --- | --- | --- | --- | --- |
+          | `server/sv_phys.c` against `WinQuake/sv_phys.c` | 21 | 1087 | 10 | 660 |
+          | `server/world.c` against `WinQuake/world.c` | 12 | 789 | 35 | 1125 |
+          | `common/pmove.c` against `QW/client/pmove.c` | 7 by name and 8 renamed | 862 | 5 | 126 |
+
+          Scores of the paired functions, FTE's name first:
+
+          - Nearly the same: `WPhys_WallFriction` 0.93, `WPhys_CheckStuck` 0.90, `World_HullForBox` 1.00, `World_MoveBounds` 1.00, `World_InitBoxHull` 0.99, `World_CreateAreaNode` 0.86, `PM_Accelerate` 0.98, `PM_SpectatorMove` 0.95.
+          - id's body with additions: `WPhys_FlyMove` 0.71, `SV_WalkMove` 0.68, `PM_SlideMove` 0.78 (QuakeWorld's `PM_FlyMove`), `WPhys_Push` 0.67 (QuakeWorld's `SV_Push`), `WPhys_Physics_Pusher` 0.72 against QuakeWorld's, `World_ClipToLinks` 0.62, `World_TouchLinks` 0.59.
+          - Much added: `WPhys_Physics_Toss` 0.42, `WPhys_PushEntity` 0.36, `WPhys_Physics_Step` 0.34, `World_LinkEdict` 0.48, `PM_CategorizePosition` 0.26, `World_Move` 0.13, `SV_Physics` 0.17.
+          - Only FTE has: `WPhys_PortalTransform`, `WPhys_MoveChain`, `World_Physics_Frame`, `PM_PortalTransform`, `PM_LadderMove`, the capsule and network traces, and in `world.c` Quake II's links (`WorldQ2_*`), a rigid body engine and collision meshes.
+
+          Seven functions of `sv_phys.c` were read in full. In each, FTE keeps id's rule as one branch, and chooses the branch by a setting or by the game:
+
+          - `WPhys_CheckVelocity`: with `sv_nqplayerphysics` each part of a velocity is held to `sv_maxvelocity`, which its comment calls "bound axially (like vanilla)". Otherwise the length of the velocity is held. Both set a part that is no number to 0.
+          - `WPhys_RunThink`: without `sv_gameplayfix_multiplethinks` an entity thinks once, under the comment "try and imitate nq as closeley as possible". With it, the entity thinks again while its new `nextthink` is later and still in the frame.
+          - `WPhys_AddGravity`: gravity pulls along `gravitydir`, where id's pulls down. An entity with no `gravity` takes 1, or 0.5 for `MOVETYPE_BOUNCEMISSILE`.
+          - `WPhys_PushEntity`: id's move, with more flags for the trace, a second trace out of a portal, and Hexen II's two cases, behind `MOVETYPE_H2SWIM` and `progstype == PROG_H2`.
+          - `WPhys_Physics_Step`: id's rule along `gravitydir`, a landing sound named by `sv_sound_land`, and none for a Hexen II monster.
+          - `WPhys_Impact` and `ClipVelocity`: id's, written shorter.
+
+          `sv_phys.c`, `world.c` and `pmove.c` name `progstype == PROG_H2` 4 times, `progstype == PROG_QW` 3 times, `sv_nqplayerphysics` 4 times, and 10 settings that start `sv_gameplayfix_`. So FTE is itself one implementation with named switches. That is the model to follow.
+
+          Our code does not follow it. On PR 1540's branch `qs-sim` has four physics frames:
+
+          - `physics` in `physics.rs`, id's.
+          - `physics_quakeworld` in `physics/quakeworld.rs`, with a pusher of its own.
+          - Hexen II's, as functions in `physics/hexen2.rs` that id's frame calls, such as `check_velocity_hexen2` and `push_entity_hexen2`.
+          - `physics_fteqw` in `fteqw/physics.rs`, with `pusher.rs`, `walking.rs`, `pmove.rs`, `trace.rs` and `world.rs`: 5054 lines.
+
+          The six FTE files call none of the frame's or the moves' functions in `physics.rs`, `physics/` or `pmove.rs`. From those they take constants, `MoveType` and `is_nan` alone (`rg "use crate::(physics|pmove)"` over `fteqw/`). They share `collision`'s hull types, and `fteqw/trace.rs` has a hull trace of its own. So `fly_move` and `slide`, `push_entity` and `move_to`, `check_velocity` and `bound_velocity`, `run_think` and `think` are each written twice, and the player move is written twice.
+
+          **Proposed solution.** One frame, shaped as FTE's is, with id's behaviour as the values that the id engines give.
+
+          1. A `PhysicsRules` value in `qs-sim`, made from the one game and engine selection. Each rule is an enum with a variant for each behaviour, named for what it does and citing both sources. The first rules, from the functions read above:
+
+             | Rule | Variants | Where each comes from |
+             | --- | --- | --- |
+             | Speed limit | each part, or the length | `SV_CheckVelocity`; `WPhys_CheckVelocity` |
+             | Thinks in a frame | once, or until the frame ends | `SV_RunThink`; `sv_gameplayfix_multiplethinks` |
+             | Gravity | down, or along `gravitydir` | `SV_AddGravity`; `WPhys_AddGravity` |
+             | Frame order | every entity in turn, or players by their commands | `SV_Physics` of WinQuake; of QuakeWorld |
+             | Player move | by QuakeC (`SV_Physics_Client`), or by `pmove` | `sv_nqplayerphysics`, FTEBI-21.16 |
+             | Hexen II's cases | off, or on | `progstype == PROG_H2`; `physics/hexen2.rs` |
+             | Portals | none, or FTE's | `WPhys_PortalTransform`, `World_PortalCSG` |
+
+          2. One function for each of id's: `fly_move`, `push_entity`, `physics_toss`, `physics_step`, `physics_pusher`, `run_think`, `check_velocity`, `link_edict`, `move` and the player move. Each reads the rules where the engines differ. `physics_quakeworld`, `physics_fteqw` and the `_hexen2` twins become rules of the one frame.
+          3. What only FTE has stays a module that the frame calls when its rule is on: portals, `movechain`, `customphysics`, added brushes, a model's own shape.
+          4. The trace takes FTE's content bits as the general form. id's contents are the same bits with the id rules, so `fteqw/trace.rs` and `collision` become one.
+          5. Each of FTE's settings that changes a rule (`sv_nqplayerphysics`, the ten `sv_gameplayfix_`) sets the rule's variant, so a program for FTEQW can still change it.
+
+          The proof is what exists: `cargo xtask sim-diff` for Quake, QuakeWorld and Hexen II against id's servers and uHexen2's, and `cargo xtask oracles fte` against FTEQW's. A rule given the wrong variant fails one of them.
+
+          **What is left to do.** Read each function that was scored and not read. A function with no difference gets no rule.
+        depends:
+          - L-288
+        deliverable:
+          - 'docs/spec/: a statement for each rule, which names the function of each upstream and says which engine takes which variant'
+          - 'docs/adr/: the comparison under "Verified premises", in the ADR of L-288 or one of its own'
+        acceptance:
+          - Every function of the table is read and is listed with its rule, or as the same in every engine
+          - Each statement cites the file and function it was read from, and `cargo xtask citations` passes
+        verify:
+          - cargo xtask citations
+          - cargo xtask ci
+      - key: P8-09
+        title: Move id's and QuakeWorld's things in one physics frame
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - ENG-15
+        summary: |
+          `physics` and `physics_quakeworld` become one frame that reads a `PhysicsRules` value, made from the `GameProfile`. The rules are those P8-08 wrote down. Work one function at a time, and run `sim-diff` after each.
+        depends:
+          - P8-02
+          - P8-08
+        deliverable:
+          - 'crates/qs-sim/src/physics.rs and crates/qs-sim/src/physics/: `PhysicsRules`, and `physics_quakeworld` and its pusher as rules of the one frame'
+        acceptance:
+          - '`cargo xtask sim-diff` for Quake and `--game quakeworld` gives the results it gave before, recorded in the PR'
+          - '`physics_quakeworld` is gone, and the PR gives the count of lines before and after'
+          - '`qs-sim`''s `sweep` is as fast as before, measured and recorded in the PR'
+        verify:
+          - cargo xtask ci
+      - key: P8-10
+        title: Move Hexen II's things in the same physics frame
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: S
+        reqs:
+          - ENG-2
+          - ENG-15
+        summary: |
+          The functions of `physics/hexen2.rs` that repeat id's, such as `check_velocity_hexen2` and `push_entity_hexen2`, become rules of the frame of P8-09.
+        depends:
+          - P8-09
+        deliverable:
+          - 'crates/qs-sim/src/physics/hexen2.rs: only what no other engine has is left in it'
+        acceptance:
+          - '`cargo xtask sim-diff --game hexen2` gives the results it gave before, recorded in the PR'
+          - No `_hexen2` function repeats one of id's, and the PR gives the count of lines before and after
+        verify:
+          - cargo xtask ci
+      - key: P8-11
+        title: Phase 8 gate review
+        labels:
+          - repo
+          - area:process
+          - type:gate
+        size: S
+        reqs:
+          - MVP-2
+          - ENG-2
+        summary: |
+          One value says which game and which engine is played, and one physics frame plays them.
+        depends:
+          - L-285
+          - L-288
+          - P8-01
+          - P8-02
+          - P8-03
+          - P8-04
+          - P8-05
+          - P8-06
+          - P8-07
+          - P8-08
+          - P8-09
+          - P8-10
+        deliverable:
+          - docs/gates/p8.md
+        acceptance:
+          - 'Gate met: every layer reads the game and the engine from one value, an installed FTE mod is launched with FTE''s engine, and one physics frame moves things for id''s engine, QuakeWorld and Hexen II'
+          - 'No stragglers: every issue in the phase milestone on GitHub is closed, including follow-ups filed during the phase, none was deferred to a later phase, and no PR linked to the phase is open'
+        verify:
+          - The gate report merged with `Closes`, with the recorded runs; the reviewer's closing comment lists the phase's issues, all closed
+  - milestone: P9
+    issues:
+      - key: P9-01
+        title: Start an FTE game from its own files and settings
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          FTE finds a game's files, its manifest and its first settings in its own way. A mod for FTE that has no `gfx.wad` or no `quake.rc` does not start without this.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-vfs/src/fteqw`
+          - `crates/qs-vfs/src/zip/fteqw.rs`
+          - `crates/qs-sim/src/fteqw/game_folder.rs`
+          - `crates/qs-sim/src/fteqw/start.rs`
+          - `crates/qs-sim/src/fteqw/states.rs`
+
+          **The spec.** FS-7, FS-8, FTEBI-49 and FTEBI-53, in `docs/spec/`, on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends: []
+        deliverable:
+          - 'crates/qs-vfs/src/: the code above, in the structure of Phase 8'
+          - 'crates/qs-game/src/load/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FS-7, FS-8, FTEBI-49 and FTEBI-53, in `docs/spec/`,'
+        acceptance:
+          - FreeCS and FreeHL start in the preview host as far as their first call of a builtin that ours lacks, recorded in the PR
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-02
+        title: Compare our server with FTE's own on small programs
+        labels:
+          - c-tools
+          - area:vm
+          - type:feature
+        size: S
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          This builds FTE's server from its source and records what it prints for each program of `docs/spec/vectors/fte-server/`. Our server runs the same programs. It is the proof for the server's builtins and physics of this phase, so it comes first. A program whose builtins are not here yet comes with their issue.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `docs/spec/vectors/fte-server/`
+          - `crates/qs-differential/src/fte_server.rs`
+          - `crates/qs-differential/src/bin/fte-server-differential.rs`
+
+          **The spec.** The programs of `docs/spec/vectors/fte-server/` on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-01
+        deliverable:
+          - 'oracles/: the code above, in the structure of Phase 8'
+          - 'crates/qs-differential/src/: the code above, in the structure of Phase 8'
+          - 'xtask/src/oracles/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: The programs of `docs/spec/vectors/fte-server/`'
+        acceptance:
+          - '`cargo xtask oracles fte-server` compares at least one program, and fails when our answer is changed by hand'
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-03
+        title: Find FTE's builtins by number and by name
+        labels:
+          - L1-vm
+          - area:vm
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          A builtin is a function of the engine that a program calls. This brings FTE's table of them, the search by name, FTE's temporary strings and the memory a program allocates. A builtin whose port has not landed gives an error that names it.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qc-builtins/src/fte/table.rs`
+          - `crates/qc-builtins/src/fte/state.rs`
+          - `crates/qc-builtins/src/fte/error.rs`
+          - `crates/qc-builtins/src/fte/extensions.rs`
+          - `crates/qc-vm/src/fte/heap.rs`
+          - `crates/qc-vm/src/fte/host.rs`
+          - `crates/qs-sim/src/fteqw/named.rs`
+
+          **The spec.** FTEBI-1, FTEBI-2, FTEBI-23, FTEVM-19 and FTEVM-20 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-01
+        deliverable:
+          - 'crates/qc-builtins/src/: the code above, in the structure of Phase 8'
+          - 'crates/qc-vm/src/fte/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEBI-1, FTEBI-2, FTEBI-23, FTEVM-19 and FTEVM-20'
+        acceptance:
+          - A builtin declared with number 0 is found by its name, and one FTE does not have gives FTE's message when it is called
+          - Two results of `ftos` kept by a program for FTEQW are two strings
+          - A call of a builtin that is not ported yet names it in the error
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo nextest run -p qc-builtins -p qs-sim
+          - cargo xtask oracles fte
+          - cargo xtask ci
+      - key: P9-04
+        title: Answer FTE's builtins for text, numbers and vectors
+        labels:
+          - L1-vm
+          - area:vm
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          These work on values alone, and touch nothing of the game.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qc-builtins/src/fte/text.rs`
+          - `crates/qc-builtins/src/fte/value.rs`
+          - `crates/qc-builtins/src/fte/vectors.rs`
+          - `crates/qc-builtins/src/fte/funstring.rs`
+          - `crates/qc-builtins/src/fte/parse.rs`
+          - `crates/qc-builtins/src/dispatch/fte/text.rs`
+          - `crates/qc-builtins/src/dispatch/fte/numbers.rs`
+          - `crates/qc-builtins/src/dispatch/fte/words.rs`
+
+          **The spec.** FTEBI-3, FTEBI-4, FTEBI-5 and FTEBI-10 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-03
+        deliverable:
+          - 'crates/qc-builtins/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEBI-3, FTEBI-4, FTEBI-5 and FTEBI-10'
+        acceptance:
+          - Every builtin of the four sections is answered
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo nextest run -p qc-builtins -p qs-sim
+          - cargo xtask ci
+      - key: P9-05
+        title: Answer FTE's builtins for files, settings and stores
+        labels:
+          - L1-vm
+          - area:vm
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          These are string buffers, hash tables, settings, memory, files, and searches for files. A program reads and writes only the folders FTE lets it.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qc-builtins/src/fte/buffers.rs`
+          - `crates/qc-builtins/src/fte/hash.rs`
+          - `crates/qc-builtins/src/fte/settings.rs`
+          - `crates/qc-builtins/src/fte/files.rs`
+          - `crates/qc-builtins/src/fte/search.rs`
+          - `crates/qc-builtins/src/fte/guarded.rs`
+          - `crates/qc-builtins/src/dispatch/fte/stores.rs`
+          - `crates/qc-builtins/src/dispatch/fte/settings.rs`
+          - `crates/qc-builtins/src/dispatch/fte/memory.rs`
+          - `crates/qc-builtins/src/dispatch/fte/files.rs`
+          - `crates/qc-builtins/src/dispatch/fte/search.rs`
+
+          **The spec.** FTEBI-6 to FTEBI-9, FTEBI-11 and FTEBI-12 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-03
+        deliverable:
+          - 'crates/qc-builtins/src/: the code above, in the structure of Phase 8'
+          - 'crates/qs-game/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEBI-6 to FTEBI-9, FTEBI-11 and FTEBI-12'
+        acceptance:
+          - Every builtin of the six sections is answered
+          - A program cannot read or write outside the game's folders, in a test for each way it could try
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo nextest run -p qc-builtins -p qs-sim
+          - cargo xtask ci
+      - key: P9-06
+        title: Answer FTE's builtins for entities and the engine
+        labels:
+          - L1-vm
+          - area:vm
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          These read and write entities and their fields as text, call a program's functions by name, and tell what the engine has.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qc-builtins/src/dispatch/fte/entities.rs`
+          - `crates/qc-builtins/src/dispatch/fte/entity_text.rs`
+          - `crates/qc-builtins/src/dispatch/fte/programs.rs`
+          - `crates/qc-builtins/src/dispatch/fte/engine.rs`
+          - `crates/qc-builtins/src/dispatch/fte/extensions.rs`
+          - `crates/qc-builtins/src/fte/loaded.rs`
+          - `crates/qc-builtins/src/fte/system.rs`
+          - `crates/qc-builtins/src/fte/translation.rs`
+          - `crates/qs-sim/src/fteqw/translating.rs`
+          - `crates/qs-sim/src/fteqw/setting_values.rs`
+
+          **The spec.** FTEBI-14, FTEBI-15, FTEBI-16, FTEBI-19, FTEBI-36 and FTEBI-51 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-03
+        deliverable:
+          - 'crates/qc-builtins/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEBI-14, FTEBI-15, FTEBI-16, FTEBI-19, FTEBI-36 and FTEBI-51'
+        acceptance:
+          - Every builtin of the sections is answered
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo nextest run -p qc-builtins -p qs-sim
+          - cargo xtask ci
+      - key: P9-07
+        title: Trace a move through FTE's contents and Half-Life's maps
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - ENG-15
+        summary: |
+          A trace finds what a moving thing hits. FTE's has more kinds of contents than id's, movers of any size, and the hulls of Half-Life's maps. Try one trace for every engine first, and measure it with `qs-sim`'s `sweep`. When it is as fast as id's on id's maps, `collision` takes FTE's bits. When it is slower, `collision` keeps id's walk as the path for a map with id's contents, behind the same function.
+
+          On 2026-12-30 the test `fteqw::solids::tests::the_tree_misses_nothing` failed on the branch. Its case is in `crates/qs-sim/proptest-regressions/`.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-sim/src/fteqw/trace.rs`
+          - `crates/qs-sim/src/fteqw/contents.rs`
+          - `crates/qs-sim/src/fteqw/solids.rs`
+          - `crates/qs-sim/src/fteqw/map.rs`
+          - `crates/qs-sim/src/fteqw/world.rs`
+          - `crates/qs-sim/proptest-regressions/`
+
+          **The spec.** FTEBI-20, FTEBI-47 and FTEBI-48 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-02
+        deliverable:
+          - 'crates/qs-sim/src/collision/ and crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEBI-20, FTEBI-47 and FTEBI-48'
+        acceptance:
+          - The failing case named above passes
+          - A player walks through a Half-Life map without falling out of it, in a test
+          - '`sweep` on id''s maps is as fast as before, measured and recorded in the PR'
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-08
+        title: Move things by FTE's physics
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - ENG-15
+        summary: |
+          FTE's physics is the rules of the one frame (P8-09) with their FTE variants. FTE's settings, such as `sv_nqplayerphysics` and the ten `sv_gameplayfix_`, choose a variant. Portals and chains of movers are modules that the frame calls when their rule is on.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-sim/src/fteqw/physics.rs`
+          - `crates/qs-sim/src/fteqw/walking.rs`
+          - `crates/qs-sim/src/fteqw/pusher.rs`
+          - `crates/qs-sim/src/fteqw/placing.rs`
+
+          **The spec.** FTEBI-21 and FTEBI-22 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-07
+        deliverable:
+          - 'crates/qs-sim/src/physics/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEBI-21 and FTEBI-22'
+        acceptance:
+          - '`cargo xtask oracles fte-server` gives what FTE''s server recorded for the programs that move things'
+          - '`cargo xtask sim-diff` for the other three games gives the results it gave before'
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-09
+        title: Move a player by FTE's player movement
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - ENG-15
+        summary: |
+          FTE moves a player by the commands a client sends, or by the program. It also has what a program does at a player's entry and frames.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-sim/src/fteqw/pmove`
+          - `crates/qs-sim/src/fteqw/player.rs`
+          - `crates/qs-sim/src/fteqw/entering.rs`
+          - `crates/qs-sim/src/fteqw/hooks.rs`
+          - `crates/qs-sim/src/fteqw/spawning.rs`
+
+          **The spec.** FTEBI-21, the parts on players and on entering, on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-08
+        deliverable:
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEBI-21, the parts'
+        acceptance:
+          - The player movement of QuakeWorld and FTE is one implementation, with the differences as rules
+          - A player in FreeCS walks, jumps, crouches and climbs a ladder, in a scenario
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-10
+        title: Send FTE's messages, sounds and effects
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          These are what a server's program sends to its clients: messages it writes, texts, sounds, effects, pictures, light, and the lists of names that both sides use.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-sim/src/fteqw/server_message`
+          - `crates/qs-sim/src/fteqw/writing.rs`
+          - `crates/qs-sim/src/fteqw/sounds.rs`
+          - `crates/qs-sim/src/fteqw/effects.rs`
+          - `crates/qs-sim/src/fteqw/pics.rs`
+          - `crates/qs-sim/src/fteqw/lights.rs`
+          - `crates/qs-sim/src/fteqw/precaching.rs`
+          - `crates/qs-sim/src/fteqw/tents.rs`
+          - `crates/qs-sim/src/fteqw/sending.rs`
+          - `crates/qs-sound/src/fteqw.rs`
+
+          **The spec.** FTEBI-24 to FTEBI-32 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-06
+          - P9-08
+        deliverable:
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'crates/qs-client/src/: the code above, in the structure of Phase 8'
+          - 'crates/qs-sound/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEBI-24 to FTEBI-32'
+        acceptance:
+          - Every builtin of the sections is answered
+          - A sound and an effect that a program starts are heard and seen in the preview host, recorded in the PR
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-11
+        title: Answer FTE's builtins for players, their data and commands
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          These are the clients' slots, the info strings, the server's own work, the commands that a program hears and gives, and what a client carries to the next level.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-sim/src/fteqw/slots.rs`
+          - `crates/qs-sim/src/fteqw/client_slot.rs`
+          - `crates/qs-sim/src/fteqw/info.rs`
+          - `crates/qc-builtins/src/fte/info.rs`
+          - `crates/qs-sim/src/fteqw/serving.rs`
+          - `crates/qs-sim/src/fteqw/commands.rs`
+          - `crates/qs-sim/src/fteqw/command.rs`
+          - `crates/qs-sim/src/fteqw/client_commands.rs`
+          - `crates/qs-sim/src/fteqw/telling.rs`
+
+          **The spec.** FTEBI-33, FTEBI-34, FTEBI-35, FTEBI-38, FTEBI-39 and FTEBI-50 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-06
+        deliverable:
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEBI-33, FTEBI-34, FTEBI-35, FTEBI-38, FTEBI-39 and FTEBI-50'
+        acceptance:
+          - Every builtin of the sections is answered
+          - A change of level in FreeCS keeps what the player carried, in a test
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-12
+        title: Load the models that FreeCS and FreeHL use, with their bones
+        labels:
+          - L0-formats
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          First list the formats of the models that the two mods load, from their own files. Those formats come here, with animations, skeletons and tags, and the move that meets a model itself. The other formats are P10-05.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-mdl/src/animated/`
+          - `crates/qs-sim/src/fteqw/animations.rs`
+          - `crates/qs-sim/src/fteqw/skeletons.rs`
+          - `crates/qs-sim/src/fteqw/models.rs`
+          - `crates/qs-sim/src/fteqw/model_hits.rs`
+
+          **The spec.** FTEMDL-1 to FTEMDL-5 and the sections of the formats, FTEBI-43, FTEBI-44 and FTEBI-46 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-06
+        deliverable:
+          - 'crates/qs-mdl/src/: the code above, in the structure of Phase 8'
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEMDL-1 to FTEMDL-5 and the sections of the formats, FTEBI-43, FTEBI-44 and FTEBI-46'
+        acceptance:
+          - The PR lists every model of the two mods with its format, and each loads
+          - A model of each format is drawn in the preview host, with a picture in the PR
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-13
+        title: Tell clients of entities as FTE does
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          The server tells each client which entities there are and how they look, with what a program chose to send of its own. The client places and draws them.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-sim/src/fteqw/linking.rs`
+          - `crates/qs-sim/src/fteqw/snapshot.rs`
+          - `crates/qs-sim/src/fteqw/deltas.rs`
+          - `crates/qs-sim/src/fteqw/program_entities.rs`
+          - `crates/qs-sim/src/fteqw/stats.rs`
+          - `crates/qs-sim/src/fteqw/sent.rs`
+          - `crates/qs-sim/src/fteqw/wire.rs`
+          - `crates/qs-client/src/client/fteqw/link.rs`
+          - `crates/qs-client/src/client/fteqw/effects.rs`
+          - `crates/qs-client/src/client/quakeworld/fteqw.rs`
+
+          **The spec.** FTENET-1 to FTENET-10 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-10
+          - P9-12
+        deliverable:
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'crates/qs-client/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTENET-1 to FTENET-10'
+        acceptance:
+          - What the client reads is what the server wrote, in a property test over random entities
+          - Quake, QuakeWorld and Hexen II send the bytes they sent before
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-14
+        title: Run a client program beside the server's
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          A client program (CSQC, in `csprogs.dat`) runs on the player's side and draws the HUD. This loads it, runs its frame, tells it what happens and answers what it asks of the players and the server.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-game/src/client_program`
+          - `crates/qs-sim/src/fteqw/client_program.rs`
+          - `crates/qs-sim/src/fteqw/client_program/hosted.rs`
+          - `crates/qs-sim/src/fteqw/client_program/side.rs`
+          - `crates/qs-sim/src/fteqw/client_program/frame.rs`
+          - `crates/qs-sim/src/fteqw/client_program/events.rs`
+          - `crates/qs-sim/src/fteqw/client_program/answers.rs`
+          - `crates/qs-sim/src/fteqw/client_program/incoming.rs`
+          - `crates/qs-sim/src/fteqw/client_program/players.rs`
+          - `crates/qs-sim/src/fteqw/client_program/locations.rs`
+          - `crates/qs-client/src/client/fteqw/telling.rs`
+
+          **The spec.** CSM-6 to CSM-11, CSM-25, CSM-29, FTEVM-23, FTENET-13 and FTENET-14 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-13
+        deliverable:
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'crates/qs-game/src/client_program/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: CSM-6 to CSM-11, CSM-25, CSM-29, FTEVM-23, FTENET-13 and FTENET-14'
+        acceptance:
+          - FreeCS's client program starts in the preview host and runs for a minute with no error, in a scenario
+          - An error in it is reported with its function and line, as the server program's is
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-15
+        title: Answer a client program's builtins for its own world
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          A client program has entities, models, skins, moves, sounds, effects and light of its own.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-sim/src/fteqw/client_program/entities.rs`
+          - `crates/qs-sim/src/fteqw/client_program/models.rs`
+          - `crates/qs-sim/src/fteqw/client_program/skins.rs`
+          - `crates/qs-sim/src/fteqw/client_program/moves.rs`
+          - `crates/qs-sim/src/fteqw/client_program/moving.rs`
+          - `crates/qs-sim/src/fteqw/client_program/sounds.rs`
+          - `crates/qs-sim/src/fteqw/client_program/effects.rs`
+          - `crates/qs-sim/src/fteqw/client_program/lights.rs`
+          - `crates/qs-sim/src/fteqw/client_program/properties.rs`
+
+          **The spec.** CSM-12 to CSM-16 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-14
+        deliverable:
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: CSM-12 to CSM-16'
+        acceptance:
+          - Every builtin of the five sections is answered
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-16
+        title: Give a client program the keys, the mouse and the console
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          A client program reads input before the game does, and can own the mouse. It also reads and draws the console.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-sim/src/fteqw/keys.rs`
+          - `crates/qs-sim/src/fteqw/input_line.rs`
+          - `crates/qs-sim/src/fteqw/consoles.rs`
+          - `crates/qs-sim/src/fteqw/client_program/input.rs`
+          - `crates/qs-sim/src/fteqw/client_program/devices.rs`
+          - `crates/qs-sim/src/fteqw/client_program/consoles.rs`
+          - `crates/qs-sim/src/fteqw/client_program/console_view.rs`
+          - `crates/qs-sim/src/fteqw/client_program/console_links.rs`
+
+          **The spec.** CSM-23, CSM-24 and CSM-28 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-14
+        deliverable:
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'crates/qs-game/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: CSM-23, CSM-24 and CSM-28'
+        acceptance:
+          - The buy menu or the team menu of FreeCS is used with the mouse, in a recorded run
+          - The keys of the other games do what they did before
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-17
+        title: Run several programs in one machine
+        labels:
+          - L1-vm
+          - area:vm
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          FreeCS and FreeHL each start more than one program: `addprogs` loads another beside the first, and each calls the other's functions.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qc-vm/src/fte/programs.rs`
+          - `crates/qs-sim/src/fteqw/programs.rs`
+
+          **The spec.** FTEVM-24 and FTEBI-52 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-06
+        deliverable:
+          - 'crates/qc-vm/src/fte/: the code above, in the structure of Phase 8'
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEVM-24 and FTEBI-52'
+        acceptance:
+          - A game rule of FreeCS that is a program of its own is loaded and called, in a test
+          - The virtual machine is as fast on id's programs as before, measured and recorded in the PR
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask oracles fte
+          - cargo xtask ci
+      - key: P9-18
+        title: Read FTE's materials and draw surfaces with them
+        labels:
+          - L7-ui
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          A material is a script that says how a surface or a picture is drawn: its pictures, its passes and how they blend.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-render/src/material`
+          - `crates/qs-render/src/images.rs`
+          - `crates/qs-render/src/painter/surface.rs`
+          - `crates/qs-render/src/painter/waves.rs`
+          - `crates/qs-render/src/painter/pixels.rs`
+
+          **The spec.** FTEMAT-1 to FTEMAT-6 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-01
+        deliverable:
+          - 'crates/qs-render/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEMAT-1 to FTEMAT-6'
+        acceptance:
+          - Every material script of the two mods is read, and the PR lists what each word that is not drawn would do
+          - A surface with each kind of blend is drawn, with a picture in the PR
+          - 'The other games are drawn as before: `cargo xtask view-diff` gives the results it gave before'
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-19
+        title: Draw a program's pictures and text
+        labels:
+          - L7-ui
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          This draws the HUD: pictures, text in the fonts a program names, and the size of the screen.
+
+          A game with no palette of its own needs one. FTE's, `default_quakepal`, has the bytes of Quake's own `gfx/palette.lmp`, which this repository does not bundle. So `crates/qs-render/assets/palette.lmp` was left off the branch, and a palette of our own is made here.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-render/src/fonts`
+          - `crates/qs-render/src/painter.rs`
+          - `crates/qs-sim/src/fteqw/client_program/pictures.rs`
+          - `crates/qs-sim/src/fteqw/client_program/text.rs`
+
+          **The spec.** CSM-21, CSM-22 and CSM-32 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-14
+          - P9-18
+        deliverable:
+          - 'crates/qs-render/src/: the code above, in the structure of Phase 8'
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: CSM-21, CSM-22 and CSM-32'
+        acceptance:
+          - The HUD of FreeCS shows its health, its ammunition and its icons, with a picture in the PR
+          - The palette for a game with none is not Quake's, and `ATTRIBUTION.md` says how it was made
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-20
+        title: Draw the scene that a client program asks for
+        labels:
+          - L7-ui
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          A client program chooses the view, adds entities, polygons and lights to a scene, and has it drawn, with the weapon in the hand.
+
+          On 2026-12-30 both mods drew their level on the branch with large white areas. The cause was not found. Find it first, with one small map.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-sim/src/fteqw/client_program/view.rs`
+          - `crates/qs-sim/src/fteqw/client_program/scene.rs`
+          - `crates/qs-sim/src/fteqw/client_program/polygons.rs`
+          - `crates/qs-sim/src/fteqw/client_program/dynamic_lights.rs`
+          - `crates/qs-sim/src/fteqw/client_program/matrix.rs`
+          - `crates/qs-render/src/painter/scenes.rs`
+          - `crates/qs-render/src/painter/view.rs`
+          - `crates/qs-render/src/painter/batches.rs`
+          - `crates/qs-client/src/client/fteqw/program_scene.rs`
+          - `crates/qs-client/src/client/fteqw/weapon.rs`
+
+          **The spec.** CSM-17 to CSM-20 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-15
+          - P9-19
+        deliverable:
+          - 'crates/qs-render/src/: the code above, in the structure of Phase 8'
+          - 'crates/qs-client/src/: the code above, in the structure of Phase 8'
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: CSM-17 to CSM-20'
+        acceptance:
+          - The first level of each mod is drawn with no white area, with the pictures before and after in the PR
+          - The weapon is drawn in the hand
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-21
+        title: Show and use a mod's own menu
+        labels:
+          - L7-ui
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          A menu program (MenuQC, in `menu.dat`) draws the menu a mod starts with. On the branch only tests run one: no code of the preview host loads it.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-sim/src/fteqw/client_program/menu.rs`
+          - `crates/qs-sim/src/fteqw/client_program/menu_builtins.rs`
+          - `crates/qs-sim/src/fteqw/client_program/server_list.rs`
+          - `crates/qc-builtins/src/dispatch/fte/menu.rs`
+
+          **The spec.** CSM-26, CSM-30 and CSM-31 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P9-16
+          - P9-19
+        deliverable:
+          - 'crates/qs-game/src/: the code above, in the structure of Phase 8'
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: CSM-26, CSM-30 and CSM-31'
+        acceptance:
+          - FreeHL starts at its own menu, and a new game is started from it with the mouse, in a recorded run
+          - A game with no menu program has the menu it had before
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P9-22
+        title: Play FreeCS from its menu to the end of a round
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:test
+        size: S
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          This is the first of the two mods that hold the next release (Justin, 2026-12-30). A bug found here is fixed here when it is small, or gets an issue of its own in this phase.
+        depends:
+          - P9-11
+          - P9-17
+          - P9-20
+          - P9-21
+        deliverable:
+          - 'xtask/fixtures/scenarios/: a scenario that plays FreeCS'
+          - 'docs/compatibility.md and corpus/compatibility.toml: how FreeCS plays'
+        acceptance:
+          - Started with `game.play_installed` and as a project, it shows its menu, a level and its HUD in full
+          - By hand and in the scenario, a player buys a weapon, moves, shoots, changes weapon and ends a round, with no builtin missing and no error in the log
+        verify:
+          - cargo xtask ci
+      - key: P9-23
+        title: Play FreeHL from its menu through its first levels
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:test
+        size: S
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          This is the second of the two mods that hold the next release (Justin, 2026-12-30). A bug found here is fixed here when it is small, or gets an issue of its own in this phase. Which maps it can play without Half-Life's own files is to be checked first.
+        depends:
+          - P9-11
+          - P9-17
+          - P9-20
+          - P9-21
+        deliverable:
+          - 'xtask/fixtures/scenarios/: a scenario that plays FreeHL'
+          - 'docs/compatibility.md and corpus/compatibility.toml: how FreeHL plays'
+        acceptance:
+          - Started with `game.play_installed` and as a project, it shows its menu, a level and its HUD in full
+          - By hand and in the scenario, a player moves, shoots, changes weapon, uses a door and goes on to a second level, with no builtin missing and no error in the log
+        verify:
+          - cargo xtask ci
+      - key: P9-24
+        title: Phase 9 gate review
+        labels:
+          - repo
+          - area:process
+          - type:gate
+        size: S
+        reqs:
+          - MVP-2
+          - ENG-2
+          - COMP-8
+        summary: |
+          This gate holds the next release: v2027.1.1 is not tagged before it closes (Justin, 2026-12-30). Tagging stays Justin's.
+        depends:
+          - P9-01
+          - P9-02
+          - P9-03
+          - P9-04
+          - P9-05
+          - P9-06
+          - P9-07
+          - P9-08
+          - P9-09
+          - P9-10
+          - P9-11
+          - P9-12
+          - P9-13
+          - P9-14
+          - P9-15
+          - P9-16
+          - P9-17
+          - P9-18
+          - P9-19
+          - P9-20
+          - P9-21
+          - P9-22
+          - P9-23
+        deliverable:
+          - docs/gates/p9.md
+        acceptance:
+          - 'Gate met: FreeCS and FreeHL are playable in the preview host, each from its menu, by hand and by a scenario, with no error'
+          - 'No stragglers: every issue in the phase milestone on GitHub is closed, including follow-ups filed during the phase, none was deferred to a later phase, and no PR linked to the phase is open'
+        verify:
+          - The gate report merged with `Closes`, with the recorded runs; the reviewer's closing comment lists the phase's issues, all closed
+  - milestone: P10
+    issues:
+      - key: P10-01
+        title: Answer FTE's builtins for digests, JSON and threads
+        labels:
+          - L1-vm
+          - area:vm
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          These are digests and encodings, JSON, threads, and a watched word of memory. One that FreeCS or FreeHL calls moves to Phase 9.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qc-builtins/src/fte/digest.rs`
+          - `crates/qc-builtins/src/fte/encoding.rs`
+          - `crates/qc-builtins/src/fte/threads.rs`
+          - `crates/qc-builtins/src/dispatch/fte/encoding.rs`
+          - `crates/qc-builtins/src/dispatch/fte/json.rs`
+          - `crates/qc-vm/src/fte/thread.rs`
+          - `crates/qc-vm/src/fte/watch.rs`
+
+          **The spec.** FTEBI-13, FTEBI-17, FTEBI-18, FTEVM-21 and FTEVM-22 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends: []
+        deliverable:
+          - 'crates/qc-builtins/src/: the code above, in the structure of Phase 8'
+          - 'crates/qc-vm/src/fte/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEBI-13, FTEBI-17, FTEBI-18, FTEVM-21 and FTEVM-22'
+        acceptance:
+          - Every builtin of the sections is answered
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P10-02
+        title: Answer MVDSV's, Hexen II's and the database builtins under FTE
+        labels:
+          - L1-vm
+          - area:vm
+          - type:feature
+        size: S
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          FTE also answers builtins that other engines had first.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qc-builtins/src/dispatch/fte/mvdsv.rs`
+          - `crates/qc-builtins/src/dispatch/fte/sql.rs`
+          - `crates/qs-sim/src/fteqw/hexen2.rs`
+
+          **The spec.** FTEBI-37, FTEBI-40 and FTEBI-41 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends: []
+        deliverable:
+          - 'crates/qc-builtins/src/: the code above, in the structure of Phase 8'
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEBI-37, FTEBI-40 and FTEBI-41'
+        acceptance:
+          - Every builtin of the three sections is answered
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P10-03
+        title: Find the way to a place by a map's waypoints
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: S
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          A program asks for the way from one place to another, along the waypoints that a map's file names.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-sim/src/fteqw/waypoints.rs`
+          - `crates/qs-sim/src/fteqw/routes.rs`
+          - `crates/qs-sim/src/fteqw/tracks.rs`
+
+          **The spec.** FTEBI-42 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends: []
+        deliverable:
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEBI-42'
+        acceptance:
+          - A program gets the way that FTE's server gave, in `cargo xtask oracles fte-server`
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P10-04
+        title: Add brushes and patches to a level while it runs
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          A program can add solid shapes to the level, which are met, drawn and sent to clients.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-sim/src/fteqw/brushes`
+          - `crates/qs-sim/src/fteqw/surfaces.rs`
+
+          **The spec.** FTEBI-45 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends: []
+        deliverable:
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'crates/qs-client/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEBI-45'
+        acceptance:
+          - A brush that a program adds is met and drawn, with a picture in the PR
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P10-05
+        title: Load the rest of FTE's model formats
+        labels:
+          - L0-formats
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          P9-12 brings the formats that FreeCS and FreeHL use. These are the others.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-mdl/src/animated/`
+
+          **The spec.** FTEMDL-6 to FTEMDL-14 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends: []
+        deliverable:
+          - 'crates/qs-mdl/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTEMDL-6 to FTEMDL-14'
+        acceptance:
+          - A model of each format loads and is drawn, and a damaged file of each gives an error and never a panic
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P10-06
+        title: 'Answer the rest of a client''s builtins: videos and the computer'
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: S
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          These are videos on a surface and what a program asks of the player's computer.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-sim/src/fteqw/client_program/videos.rs`
+          - `crates/qs-sim/src/fteqw/client_program/computer.rs`
+
+          **The spec.** CSM-25 and CSM-27 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends: []
+        deliverable:
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: CSM-25 and CSM-27'
+        acceptance:
+          - Every builtin of the sections is answered
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P10-07
+        title: Run FTE's console scripts
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          FTE's console has `if` and settings written with `$` inside a command. PR 1540's branch has neither: there a setting written with `$` works only in the name of a place. The source is `Cmd_ExecuteString`, `Cmd_ExpandString` and `If_Token` in `engine/common/cmd.c`. Check the names there with `cargo xtask citations`.
+        depends: []
+        deliverable:
+          - 'docs/spec/: a section for the scripts, written from the source'
+          - 'crates/qs-sim/src/ and crates/qs-game/src/: the scripts, for a game of FTEQW alone'
+        acceptance:
+          - A configuration file with `if` and `$` does what FTE's does, in a test for each form
+          - The console of the other games is unchanged
+        verify:
+          - cargo xtask ci
+      - key: P10-08
+        title: Save and load FTE's games
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          PR 1540's branch does not save a game of FTE's. Write the formats down from FTE's source first.
+        depends: []
+        deliverable:
+          - 'docs/spec/: a section for FTE''s saved games'
+          - 'crates/qs-sim/src/world/: the formats, written and read'
+        acceptance:
+          - A game of FreeHL saved and loaded goes on as it was, in a test
+          - A damaged file gives an error and never a panic
+        verify:
+          - cargo xtask ci
+      - key: P10-09
+        title: Load maps in Quake III's format
+        labels:
+          - L0-formats
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+        summary: |
+          Some maps of Nuclide are in this format. On 2026-12-30 the preview host refused `maps/demo.bsp` with "wrong version number (1347633734 should be 29)". This issue reads the file and moves things in it. Drawing it is P10-10.
+        depends: []
+        deliverable:
+          - 'docs/spec/: a section for the format, written from FTE''s source'
+          - 'crates/qs-bsp/src/ and crates/qs-sim/src/collision/: the format read, and moves traced through it'
+        acceptance:
+          - Every such map of Nuclide loads, and a damaged file gives an error and never a panic
+          - A player walks across one in a test
+        verify:
+          - cargo xtask ci
+      - key: P10-10
+        title: Draw maps in Quake III's format
+        labels:
+          - L7-ui
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+        summary: |
+          P10-09 loads the maps. This draws them, with their curved patches, their light and their materials.
+        depends:
+          - P10-09
+        deliverable:
+          - 'crates/qs-render/src/: the surfaces, patches and light of the format'
+        acceptance:
+          - The `demo` map of Nuclide is drawn in full, with a picture in the PR
+        verify:
+          - cargo xtask ci
+      - key: P10-11
+        title: Compile `alloca`, arrays sized while the program runs, and vector parts in arrays
+        labels:
+          - L4-bridges
+          - area:compiler
+          - type:feature
+        size: M
+        reqs:
+          - COMP-1
+          - COMP-8
+        summary: |
+          Our compiler does not write three things that FTEQCC does: `alloca`, an array whose size is known only when the program runs, and an assignment to one part of a vector in an array, such as `array[i].vec_z += x`. The virtual machine already runs what FTEQCC writes for them.
+        depends: []
+        deliverable:
+          - 'crates/qc-codegen/src/ and crates/qc-sema/src/: the three'
+          - 'docs/spec/: a statement for each, which names FTEQCC''s function'
+        acceptance:
+          - A program with each gives what FTEQCC's gives, in the compiler differential
+        verify:
+          - cargo xtask compiler-diff --fast
+          - cargo xtask ci
+      - key: P10-12
+        title: Play QuakeWorld and Hexen II as FTE does, against FTE's server
+        labels:
+          - c-tools
+          - area:vm
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+          - ENG-15
+        summary: |
+          FTE plays QuakeWorld's and Hexen II's programs too. The programs that PR 1540's branch recorded from FTE's server are all of Quake.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `docs/spec/vectors/fte-server/`
+          - `crates/qs-differential/src/fte_server.rs`
+
+          **The spec.** The programs of `docs/spec/vectors/fte-server/` on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends:
+          - P10-02
+        deliverable:
+          - 'docs/spec/vectors/fte-server/: the code above, in the structure of Phase 8'
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: The programs of `docs/spec/vectors/fte-server/`'
+        acceptance:
+          - Our server gives what FTE's recorded for a QuakeWorld program and for a Hexen II program
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: P10-13
+        title: Play a demo that starts in the middle of a level
+        labels:
+          - L4-bridges
+          - area:preview
+          - type:feature
+        size: S
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          FTE can start a recording while a level runs. Playing one needs what was sent before it began.
+
+          **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
+
+          - `crates/qs-sim/src/fteqw/server_message/recorded.rs`
+
+          **The spec.** FTENET-12 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+
+          **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
+        depends: []
+        deliverable:
+          - 'crates/qs-client/src/: the code above, in the structure of Phase 8'
+          - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
+          - 'docs/spec/: FTENET-12'
+        acceptance:
+          - A demo of FreeHL that starts in the middle of a level plays, in a test
+          - Each statement of the spec has a test that cites it
+          - The PR names what in the running preview host calls each new module
+        verify:
+          - cargo xtask ci
+      - key: L-287
+        title: Answer every builtin that FTE's engine has
+        labels:
+          - L1-vm
+          - area:vm
+          - type:test
+        size: S
+        reqs:
+          - ENG-2
+          - COMP-8
+        summary: |
+          A project for FTEQW plays in the preview host with FTE's opcodes (L-285), but still with id's builtins. A builtin is a function of the engine that a program calls, such as `traceline`. A program that calls one of FTE's own stops at the first of them.
+
+          FreeCS and FreeHL are the corpus's two programs of this kind. What they use was counted on 2026-12-29 from the programs our compiler writes for them in the `freecs-tree` corpus tree:
+
+          | Program | Statements | Opcodes past id's | Statements with them | Builtins called | Of those, past id's 78 | Of those, called by name |
+          | --- | --- | --- | --- | --- | --- | --- |
+          | FreeCS, server | 127235 | 94 | 33998 | 173 | 127 | 27 |
+          | FreeHL, server | 123929 | 94 | 33527 | 171 | 126 | 27 |
+          | FreeCS, client | 76949 | 101 | 21108 | 205 | 173 | 28 |
+          | FreeHL, client | 71677 | 101 | 19913 | 202 | 171 | 28 |
+
+          A builtin counts as called when a call names it directly. All the modules of FreeCS use 102 of FTE's 216 opcodes, and all of FreeHL's use 107. The preview host runs every one of them. It does not run a client program (CSQC) or a menu yet, and FreeCS draws its HUD with one, so this issue does both.
+
+          The goal is that a person who launches an FTE mod sees it play, as they would expect, and gets no error (Justin, 2026-12-30). So this issue is the full port, not only what FreeCS and FreeHL call: another mod can call any of FTE's builtins.
+
+          This issue is the last check of that port. The port itself is the issues of Phase 9, which FreeCS and FreeHL need, and of Phase 10. A script reads FTE's three builtin tables and finds what is still missing. A missing builtin is ported here when it is small, or in an issue of its own in this phase.
+
+          Justin, 2026-12-30: "i'm more concerned about having cruft in our code that is never used". So the script also finds a module that only its tests reach.
+
+          What was read in FTEQW's source at the pinned commit:
+
+          - `BuiltinList` in `engine/server/pr_cmds.c` has 886 rows, counted by a script. 335 of them are `PF_Fixme`, a builtin the server does not have. The others name 498 different functions.
+          - `BuiltinList` in `engine/client/pr_csqc.c` names 506 functions, 227 of them not the server's. The one in `engine/client/pr_menu.c` names 356, 51 of them in neither of the others.
+          - A builtin with no number is found by its name when the program loads: `PR_SSQC_MapNamedBuiltin` in `engine/server/pr_cmds.c` looks for it in `BuiltinList` and gives it a free number.
+          - `PF_ftos` in `engine/common/pr_bgcmd.c` returns a new temporary string each time, with `RETURN_TSTRING`. Ours has one buffer that each call writes over, as id's engine does.
+        depends:
+          - P10-01
+          - P10-02
+          - P10-03
+          - P10-04
+          - P10-05
+          - P10-06
+          - P10-07
+          - P10-08
+          - P10-09
+          - P10-10
+          - P10-11
+          - P10-12
+          - P10-13
+        deliverable:
+          - 'xtask/src/: a check that reads FTE''s three `BuiltinList` tables at the pinned commit and lists each row that ours does not answer'
+          - 'crates/qc-builtins/ and crates/qs-sim/: the builtins it finds missing'
+        acceptance:
+          - Every row of FTE's three builtin tables that is not `PF_Fixme` is answered, and each has a test that cites its spec statement
+          - 'The running preview host reaches every module of FTE''s, and none is reached by its tests alone: the PR lists each with its caller'
+          - A project for any other engine has the builtins it had before
+        verify:
+          - cargo nextest run -p qc-builtins -p qs-sim
+          - cargo xtask ci
+      - key: P10-14
+        title: Phase 10 gate review
+        labels:
+          - repo
+          - area:process
+          - type:gate
+        size: S
+        reqs:
+          - MVP-2
+          - ENG-2
+          - COMP-8
+        summary: |
+          The full port of FTE's engine is in, and the running preview host uses all of it.
+        depends:
+          - P10-01
+          - P10-02
+          - P10-03
+          - P10-04
+          - P10-05
+          - P10-06
+          - P10-07
+          - P10-08
+          - P10-09
+          - P10-10
+          - P10-11
+          - P10-12
+          - P10-13
+          - L-287
+        deliverable:
+          - docs/gates/p10.md
+        acceptance:
+          - 'Gate met: every builtin of FTE''s is answered, its saved games and Quake III''s maps load, and no module of FTE''s is reached by tests alone'
+          - 'No stragglers: every issue in the phase milestone on GitHub is closed, including follow-ups filed during the phase, none was deferred to a later phase, and no PR linked to the phase is open'
+        verify:
+          - The gate report merged with `Closes`, with the recorded runs; the reviewer's closing comment lists the phase's issues, all closed

@@ -63,6 +63,7 @@ Phases run in order. Each ends with a gate review issue, and every issue in a ph
 flowchart LR
   P0["P0 decisions and spikes"] --> P1["P1 foundations"] --> P2["P2 language core and editor"] --> P3["P3 live preview"] --> P4["P4 agent and MVP"]
   P4 --> P5["P5 map entities"] --> P6["P6 brushes and map compiler"] --> P7["P7 lighting and performance"]
+  P7 --> P8["P8 one game and engine selection"] --> P9["P9 FreeCS and FreeHL play"] --> P10["P10 the rest of FTE's engine"]
   P4 --> LATER["Post-MVP backlog"]
 ```
 
@@ -76,7 +77,10 @@ flowchart LR
 | **5. Map entity editing** | Entity definitions derived from QuakeC, the map view with entity editing, live entity updates, agent map tools, reading Half-Life's BSP version 30 and WAD3 | Entities in existing maps are edited with QuakeC-derived definitions and appear live in the game |
 | **6. Brushes and map compiler** | Specs and ports of id's tools as our qs-map-bsp, qs-map-vis and fast qs-map-light, checked against id's tools and ericw-tools; brush tools, 2D views, texture browser and PNG texture import, leak diagnostics, play from here | A new map built from brushes compiles with our tools and plays, matching id's tools on the map corpus |
 | **7. Lighting and performance** | Full coloured lighting, background full compile, region compile, compile performance | Lighting, region compile and background compile meet the performance budgets |
-| **Post-MVP** | GMQCC, CSQC and MenuQC, full FTEQCC code generation, optimizations, the embedded game view, a web build, advanced lighting | Each item is scheduled into a phase by an ADR first |
+| **8. One game and engine selection** | FTE's opcodes; one value for the game and the engine, read by every layer; finding the engine of a mod that is launched; one physics frame for id's engine, QuakeWorld and Hexen II | Every layer reads the one value, and an installed FTE mod is launched with FTE's engine |
+| **9. FreeCS and FreeHL play** | The parts of FTE's engine that the two mods need: files, builtins, physics, models, messages, client programs, materials, text, menus | Both mods are playable from their menus with no error; v2027.1.1 is tagged after it |
+| **10. The rest of FTE's engine** | The other builtins and model formats, saved games, console scripts, Quake III's maps, and what our compiler lacks of FTEQCC's | Every builtin is answered, and the preview host uses every part |
+| **Post-MVP** | GMQCC, CSQC and MenuQC, full FTEQCC code generation, optimizations, the embedded game view, a web build, advanced lighting | Justin schedules each item into a phase first |
 
 The [project board](https://github.com/orgs/quakecstudio/projects/1) has the live state; its Roadmap view groups the issues by phase.
 
@@ -103,7 +107,7 @@ Phase 0 was mostly documents and decisions. Phase 1 is the first phase of ported
 | 5. Map entity editing | 11 (6 / 4 / 1) | 42 | 31 | 2 | none planned | 2026-11-02 | 2027-11-09 |
 | 6. Brushes and map compiler | 21 (12 / 5 / 4) | 89 | 38 | 2 | none planned | 2026-11-05 | 2027-12-31 |
 | 7. Lighting and performance | 9 (4 / 4 / 1) | 38 | 19 | 1 | none planned | 2026-11-07 | 2028-01-27 |
-| Post-MVP | 13 (1 / 5 / 7) | 97 | 30 | 0 | | scheduled by ADR | |
+| Post-MVP | 13 (1 / 5 / 7) | 97 | 30 | 0 | | scheduled by Justin | |
 
 Each phase starts when the previous gate closes, so a slip in one phase moves every date after it. The `needs:human` steps are the likeliest cause of a slip in the target dates. Phases 2 to 4 each need Justin at the reference machines.
 
@@ -124,7 +128,13 @@ Closed, each with its gate report:
 - Phase 6, brushes and map compiler ([report](gates/p6.md)).
 - Phase 7, lighting, region compile and performance ([report](gates/p7.md)).
 
-Every gate is closed. What remains is the Post-MVP backlog; its largest piece is the Windows
+Phase 8 is next. The next release, v2027.1.1, waits for Phase 9's gate: FreeCS and FreeHL, the
+corpus's two mods for FTE's engine, are playable in the preview host (Justin, 2026-12-30).
+
+A first version of FTE's engine is on the branch `feat/1536-fte-opcodes` (PR 1540). It is kept as
+the source of Phases 9 and 10 and is not merged. Each issue names the files to take from it.
+
+After Phase 10 comes the Post-MVP backlog. Its largest piece is the Windows
 and Linux desktop checks (L-16, [#851](https://github.com/quakecstudio/editor/issues/851)).
 
 ## Working an issue

@@ -56,7 +56,7 @@ DESIGN_HASH_KEY = "design_doc_sha256"
 RISK_STATUSES = {"Open", "Mitigating", "Mitigated", "Retired"}
 ISSUE_URL = r"https://github\.com/quakecstudio/editor/issues/\d+"
 ADR_FILE = re.compile(r"docs/adr/(?!0000-)(\d{4}|00NN)-[a-z0-9-]+\.md")
-PHASE_ORDER = ["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "LATER"]
+PHASE_ORDER = ["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P10", "LATER"]
 
 
 def load_requirements() -> dict[str, dict]:

@@ -157,7 +157,7 @@ def goal_command(phase: str, track: str = "agents") -> str:
 
 def readme_block(phase: str | None, titles: dict[str, str], gate_number: int | None) -> str:
     if phase in (None, "LATER"):
-        body = "Every phase gate is closed. Post-MVP work is scheduled into a phase by an ADR before it starts."
+        body = "Every phase gate is closed. Post-MVP work is scheduled into a phase by Justin before it starts."
     else:
         gate = f" (gate #{gate_number})" if gate_number else ""
         body = (f"**Now:** {titles[phase]}{gate}.\n\n"

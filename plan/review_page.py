@@ -208,7 +208,7 @@ let phase = "";
 function renderPhases() {
   $("#phases").innerHTML = D.milestones.map((m) => {
     const n = D.issues.filter((i) => i.milestone === m.key).length;
-    return `<button class="phase" aria-pressed="${phase === m.key}" data-k="${m.key}"><span class="k">${m.key}</span><span class="t">${esc(m.title.replace(/^Phase \d: /, ""))}</span><span class="n">${n} issues</span></button>`;
+    return `<button class="phase" aria-pressed="${phase === m.key}" data-k="${m.key}"><span class="k">${m.key}</span><span class="t">${esc(m.title.replace(/^Phase \d+: /, ""))}</span><span class="n">${n} issues</span></button>`;
   }).join("");
   const m = D.milestones.find((x) => x.key === phase);
   $("#gatebox").hidden = !m;
