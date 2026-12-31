@@ -1055,6 +1055,7 @@ impl QcValue {
             QcValue::String(bytes) => format!("\"{}\"", String::from_utf8_lossy(bytes)),
             QcValue::Entity(n) => format!("#{n}"),
             QcValue::Field(name) | QcValue::Function(name) => name.clone(),
+            QcValue::Number(number) => number.to_string(),
             QcValue::Void => "void".to_owned(),
         }
     }

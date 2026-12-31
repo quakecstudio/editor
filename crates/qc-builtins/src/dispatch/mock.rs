@@ -53,6 +53,9 @@ const FACING_ABOVE: f32 = 315.0;
 #[derive(Clone, Debug, Default)]
 pub struct MockBuiltins {
     base: BaseBuiltins,
+    /// Each line the VM warned with since they were last taken, without its line feed
+    /// (FTEVM-17.2).
+    warnings: Vec<String>,
 }
 
 impl MockBuiltins {
@@ -61,7 +64,13 @@ impl MockBuiltins {
     pub const fn with_engine(engine: EngineState) -> Self {
         Self {
             base: BaseBuiltins::with_engine(engine),
+            warnings: Vec::new(),
         }
+    }
+
+    /// The lines the VM warned with since the last call, in order (FTEVM-17.2).
+    pub fn take_warnings(&mut self) -> Vec<String> {
+        core::mem::take(&mut self.warnings)
     }
 
     /// The engine state, for reading what a builtin wrote.
@@ -314,6 +323,15 @@ impl Builtins for MockBuiltins {
 
     fn rand(&mut self) -> Option<u32> {
         self.base.rand()
+    }
+
+    fn engine_buffer(&mut self, value: i32) -> Option<&mut Vec<u8>> {
+        self.base.engine_buffer(value)
+    }
+
+    fn warn(&mut self, message: &str) {
+        self.warnings
+            .push(message.trim_end_matches('\n').to_owned());
     }
 }
 

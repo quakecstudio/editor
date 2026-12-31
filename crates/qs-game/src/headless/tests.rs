@@ -29,7 +29,7 @@ mod agent {
     use std::path::PathBuf;
 
     use qc_edict::system::SystemDefs;
-    use qc_progs::{Definitions, Game as GameKind, ReadOptions};
+    use qc_progs::{Definitions, Game as GameKind, OpcodeSet, ReadOptions};
     use qc_sema::{Db, FileId, ModuleInput};
     use qc_types::Etype;
     use qs_bridge::{Answer, Host as _, Id};
@@ -85,17 +85,22 @@ void() PutClientInServer = {
         /// The definition of `setup`, which `PutClientInServer` runs last, and any other
         /// definitions it needs; the names it defines get no empty entry point.
         pub(super) setup: &'static str,
+        /// `#pragma target fte`, for a program with FTE's opcodes; nothing for the game's own.
+        pub(super) pragma: &'static str,
+        /// The opcodes the host runs the program with, `--opcodes`.
+        pub(super) opcodes: OpcodeSet,
     }
 
-    impl Default for HostSpec {
-        fn default() -> Self {
-            Self {
-                game: GameKind::Quake,
-                pack: None,
-                listen: None,
-                setup: NO_SETUP,
-            }
-        }
+    impl HostSpec {
+        /// Quake alone, for one player, with nothing more to set up.
+        pub(super) const QUAKE: Self = Self {
+            game: GameKind::Quake,
+            pack: None,
+            listen: None,
+            setup: NO_SETUP,
+            pragma: "",
+            opcodes: OpcodeSet::Game,
+        };
     }
 
     /// `worldspawn`: the player's model precached, which Quake's and QuakeWorld's baselines
@@ -112,7 +117,7 @@ void() worldspawn = {
 
     /// The progs of `definitions` with [`PLAYER`]'s functions and an empty one for every other
     /// entry point.
-    fn progs(definitions: Definitions, setup: &str) -> Vec<u8> {
+    fn progs(definitions: Definitions, setup: &str, pragma: &str) -> Vec<u8> {
         let defs = SystemDefs::of(definitions);
         let mut bodies = PLAYER.to_owned();
         bodies.push_str(setup);
@@ -128,7 +133,7 @@ void() worldspawn = {
         // H2-3.3: Hexen II's calls pass their first two arguments in the CALL's operands.
         let target = match definitions.game() {
             GameKind::Hexen2 => "#pragma target hexen2\n",
-            GameKind::Quake | GameKind::QuakeWorld => "",
+            GameKind::Quake | GameKind::QuakeWorld => pragma,
         };
         let files = [
             ("defs.qc", format!("{target}{}", defs.defs_source())),
@@ -136,7 +141,7 @@ void() worldspawn = {
         ];
         let names = files.each_ref().map(|(name, _)| (*name).to_owned());
         let mut db = Db::new();
-        if definitions.game() == GameKind::Hexen2 {
+        if !target.is_empty() {
             // The pragma is FTEQCC's.
             db.set_dialect(qc_sema::Dialect::Fteqcc);
         }
@@ -266,7 +271,7 @@ void() worldspawn = {
             }
             write(
                 &format!("{folder}/{progs_name}"),
-                &progs(definitions, spec.setup),
+                &progs(definitions, spec.setup, spec.pragma),
             );
             if let Some(pack) = spec.pack {
                 write(&format!("{pack}/gfx/palette.lmp"), &[0; 768]);
@@ -317,6 +322,8 @@ void() worldspawn = {
                 &base,
                 "--definition",
                 definition,
+                "--opcodes",
+                spec.opcodes.name(),
                 "--headless",
                 "-bridge",
                 "unused.sock",
@@ -351,7 +358,7 @@ void() worldspawn = {
         pub(super) fn new(game: GameKind) -> Self {
             Self::of(HostSpec {
                 game,
-                ..HostSpec::default()
+                ..HostSpec::QUAKE
             })
         }
 
@@ -798,6 +805,7 @@ void() monster_thing = {
                 pack: None,
                 listen: None,
                 setup: QUAKE_SETUP,
+                ..HostSpec::QUAKE
             },
         ),
         (
@@ -807,6 +815,7 @@ void() monster_thing = {
                 pack: None,
                 listen: None,
                 setup: RERELEASE_SETUP,
+                ..HostSpec::QUAKE
             },
         ),
         (
@@ -816,6 +825,7 @@ void() monster_thing = {
                 pack: Some("hipnotic"),
                 listen: None,
                 setup: HIPNOTIC_SETUP,
+                ..HostSpec::QUAKE
             },
         ),
         (
@@ -825,6 +835,7 @@ void() monster_thing = {
                 pack: Some("rogue"),
                 listen: None,
                 setup: ROGUE_SETUP,
+                ..HostSpec::QUAKE
             },
         ),
         (
@@ -834,6 +845,7 @@ void() monster_thing = {
                 pack: None,
                 listen: None,
                 setup: QUAKEWORLD_SETUP,
+                ..HostSpec::QUAKE
             },
         ),
         (
@@ -843,6 +855,7 @@ void() monster_thing = {
                 pack: None,
                 listen: None,
                 setup: HEXEN2_SETUP,
+                ..HostSpec::QUAKE
             },
         ),
     ];
@@ -973,7 +986,7 @@ void() PlayerPreThink = {
                 game,
                 listen: Some("4"),
                 setup: SCORES_LATER,
-                ..HostSpec::default()
+                ..HostSpec::QUAKE
             });
             host.world.level.game.world_mut().console("addbot 1 Ash\n");
             host.call("advance", &json!({ "frames": 432 }));
@@ -988,7 +1001,7 @@ void() PlayerPreThink = {
             assert_eq!(rows[1]["frags"], 0, "{game:?}: {scores}");
             assert_eq!(rows[1]["you"], true, "{game:?}: {scores}");
         }
-        let alone = state(&mut settled_as(HostSpec::default()))["scores"].clone();
+        let alone = state(&mut settled_as(HostSpec::QUAKE))["scores"].clone();
         assert_eq!(alone, json!([]));
     }
 
@@ -1128,6 +1141,7 @@ void() PlayerPreThink = {
     }
 
     mod find_exit;
+    mod fte_opcodes;
     mod goto;
     mod sound;
     mod until;

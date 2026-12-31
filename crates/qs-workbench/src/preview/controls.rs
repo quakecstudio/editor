@@ -171,17 +171,22 @@ impl Preview {
     ///
     /// # Errors
     ///
-    /// [`PreviewError`] when the project does not build or the host refuses the reload.
+    /// [`PreviewError`] when the project does not build, its target now takes other opcodes than the
+    /// running game's, or the host refuses the reload.
     pub fn reload<L: Loader>(
         &mut self,
         workbench: &mut Workbench<L>,
         on_loss: OnLoss,
     ) -> Result<Option<Value>, PreviewError> {
-        if self.live.is_none() {
+        let Some(opcodes) = self.live.as_ref().map(|live| live.opcodes) else {
             return Ok(None);
-        }
+        };
         let saved = workbench.take_saved_at();
-        let progs = workbench.built_program()?.progs;
+        let built = workbench.built_program()?;
+        if built.opcodes != opcodes {
+            return Err(PreviewError::OtherOpcodes);
+        }
+        let progs = built.progs;
         let path = progs.to_string_lossy().into_owned();
         if on_loss == OnLoss::Ask {
             // P3-10: the host's own migration, run over a copy of the world, says what the

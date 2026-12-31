@@ -15,6 +15,7 @@
 //! `qc-builtins` checks the call and counts its bytes; a `mirror_` function here then writes them.
 
 use qc_builtins::engine_state::Precache;
+use qc_progs::OpcodeSet;
 use qc_vm::RunError;
 use qc_vm::convert::float_to_int;
 
@@ -153,12 +154,18 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// QuakeSpasm's `G_EDICTNUM` (RRE-2.4): the entity's byte offset divided by the edict size,
-    /// truncated as C's `/` is, with no check that it falls on an edict; a number below 0 or at
+    /// truncated as C's `/` is, with no check that it falls on an edict, or its number with FTE's
+    /// opcodes (FTEVM-2.7); a number below 0 or at
     /// or past `num_edicts` is the host error `NUM_FOR_EDICT: bad pointer`.
     fn num_for_edict(&self, value: i32) -> Result<usize, RunError> {
         let edicts = self.vm.machine_view().edicts();
+        let layout = edicts.layout();
+        let step = match layout.opcodes() {
+            OpcodeSet::Game => layout.edict_size(),
+            OpcodeSet::Fteqw => 1,
+        };
         value
-            .checked_div(edicts.layout().edict_size())
+            .checked_div(step)
             .and_then(|n| usize::try_from(n).ok())
             .filter(|&n| n < edicts.num_edicts())
             .ok_or_else(|| {

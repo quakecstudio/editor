@@ -9,7 +9,7 @@
 
 use qc_edict::{Allocation, EdictNumber};
 use qc_progs::{Definitions, Game, Progs};
-use qc_types::{DefType, Etype, Slot};
+use qc_types::Slot;
 use qc_vm::{NoObserver, Observer, RunError, ServerState};
 
 use super::World;
@@ -71,11 +71,8 @@ impl SpawnHost for Spawner<'_, '_> {
     fn find_field(&self, name: &[u8]) -> Option<FieldDef> {
         let def = self.progs.ed_find_field(name)?;
         let slot = usize::try_from(def.ofs).ok()?;
-        let etype = match def.def_type() {
-            DefType::Known(etype) => etype,
-            DefType::Unknown(_) => Etype::Float,
-        };
-        Some(FieldDef { slot, etype })
+        let kind = self.world.engine_type(def.def_type());
+        Some(FieldDef { slot, kind })
     }
 
     fn find_function(&self, name: &[u8]) -> Option<i32> {
@@ -99,7 +96,7 @@ impl SpawnHost for Spawner<'_, '_> {
     }
 
     fn make_string(&mut self, text: Vec<u8>) -> i32 {
-        self.world.make_string(text)
+        self.world.make_entity_text(text)
     }
 
     fn spawnflags(&self, edict: EdictNumber) -> f32 {

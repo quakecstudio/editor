@@ -28,6 +28,8 @@ qc-edict = { workspace = true }
 qc-lno = { workspace = true }
 qc-progs = { workspace = true }
 qc-vm = { workspace = true }
+# FTE's numbers, which the bridge's values hold.
+qc-types = { workspace = true }
 qs-bridge = { workspace = true }
 qs-bots = { workspace = true }
 # How the player goes to a place, and the places that it sees (NAV).
@@ -55,7 +57,6 @@ raw-window-handle = { workspace = true }
 # A world for the bridge's conformance tests: a progs compiled from QuakeC and a floor.
 qc-codegen = { workspace = true }
 qc-sema = { workspace = true }
-qc-types = { workspace = true }
 # Hexen II's demo pak, which its search path takes for an install, for the agent's play in
 # each game (AGPLAY-1).
 qs-vfs = { workspace = true, features = ["testing"] }

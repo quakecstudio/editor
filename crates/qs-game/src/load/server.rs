@@ -211,6 +211,7 @@ impl Args {
             room: None,
             maxplayers,
             profile: qs_sim::EngineProfile::Id,
+            opcodes: self.opcodes,
             // QW-15.3: `com_basedir`, `-basedir`'s or the current directory.
             basedir: self.base_dir_name(),
             // QW-18.2: `snap`'s uploads, on the disk under the working directory.

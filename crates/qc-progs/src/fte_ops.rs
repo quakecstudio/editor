@@ -521,6 +521,12 @@ impl Op {
         self as usize
     }
 
+    /// Its number as a 16-bit statement stores it; FTE's table has far fewer rows than that.
+    #[must_use]
+    pub const fn statement_number(self) -> u16 {
+        self as u16
+    }
+
     /// Whether it is a jump on its first operand, `OP_IF_*` or `OP_IFNOT_*`, whose second is
     /// where it goes.
     #[must_use]
@@ -553,6 +559,14 @@ impl Op {
         self.number() >= Self::Numrealops.number()
     }
 
+    /// The opcode a program's statement numbers `number`: one FTE's VM has a case for, below
+    /// `OP_NUMREALOPS` (FTEVM-3.1); `None` for any other.
+    #[must_use]
+    pub fn from_number(number: u32) -> Option<Self> {
+        let op = Self::ALL.get(usize::try_from(number).ok()?).copied()?;
+        (!op.is_internal()).then_some(op)
+    }
+
     /// The first opcode whose `opname` is `name`, compared exactly (`STRCMP`).
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
@@ -570,6 +584,11 @@ impl Op {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a failed test"
+    )]
+
     use super::Op;
 
     // spec FTEF-23.1: one opcode for each row of pr_opcodes[], in order, named by its row
@@ -586,6 +605,18 @@ mod tests {
         assert_eq!(Op::named("add_f"), None);
         assert!(!Op::ConvFu64.is_internal());
         assert!(Op::Numrealops.is_internal());
+    }
+
+    // spec FTEVM-3.1: a statement names each of FTE's 282 opcodes, 0 to 281, and no more
+    #[test]
+    fn a_statement_names_the_real_opcodes() {
+        const REAL_OPS: u32 = 282;
+        for number in 0..REAL_OPS {
+            let op = Op::from_number(number).unwrap();
+            assert_eq!(u32::try_from(op.number()).unwrap(), number);
+        }
+        assert_eq!(Op::from_number(REAL_OPS), None);
+        assert_eq!(Op::from_number(u32::MAX), None);
     }
 
     // No spec statement: L-269, the six stores id's opcodes have, and none of the rest

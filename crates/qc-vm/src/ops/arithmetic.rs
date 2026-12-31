@@ -17,6 +17,7 @@ use crate::machine::Machine;
 
 /// `c = f(a, b)` for the float binary opcodes (VM-4.1, VM-4.4): both operands read before `c`
 /// is written.
+#[inline(always)]
 pub(super) fn float_binop(
     machine: &mut Machine,
     progs: &Progs<'_>,
@@ -33,6 +34,7 @@ pub(super) fn float_binop(
 
 /// `ADD_V` and `SUB_V`: `c[i] = f(a[i], b[i])` for i = 0, 1, 2 in order, each component read
 /// after the previous one's result is written (VM-5.1).
+#[inline(always)]
 pub(super) fn vector_binop(
     machine: &mut Machine,
     progs: &Progs<'_>,

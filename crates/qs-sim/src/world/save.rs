@@ -9,11 +9,13 @@
 //! (PHYS-10.5): the header, the light styles, the globals the progs marks to save and every
 //! edict's fields that are not zero.
 
+use std::borrow::Cow;
+
 use crate::offsets::FieldOffset;
 use qc_builtins::hexen2_effects::EffectsFileError;
 use qc_edict::EdictNumber;
-use qc_progs::{Game, PROGS_DEF_SAVEGLOBAL, Progs};
-use qc_types::{DefType, EntityRef, Etype, Slot};
+use qc_progs::{Game, OpcodeSet, Progs};
+use qc_types::{DefType, EntityRef, Etype, Number, Slot, ValueType};
 
 use qc_vm::ServerState;
 use qs_bytes::stdio::format_f;
@@ -324,7 +326,7 @@ impl World {
             };
             let field = FieldDef {
                 slot: usize::try_from(def.ofs).unwrap_or(usize::MAX),
-                etype: known(def.def_type()),
+                kind: self.engine_type(def.def_type()),
             };
             let mut spawner = Spawner {
                 world: self,
@@ -378,15 +380,21 @@ impl World {
             if !def.is_save_global() {
                 continue;
             }
-            // Only a type that is ev_string, ev_float or ev_entity is written.
-            let etype = match def.def_type() {
-                DefType::Known(etype @ (Etype::String | Etype::Float | Etype::Entity)) => etype,
-                DefType::Known(_) | DefType::Unknown(_) => continue,
-            };
+            // Only a type that is ev_string, ev_float or ev_entity is written, and of FTE's its
+            // number types (FTEVM-19.3).
+            let kind = self.engine_type(def.def_type());
+            match kind {
+                ValueType::Id(Etype::String | Etype::Float | Etype::Entity)
+                | ValueType::Number(_) => {}
+                ValueType::Id(_) | ValueType::Other(_) => continue,
+            }
             let name = progs.string(def.s_name).unwrap_or_default();
-            let slot = i32::try_from(def.ofs).unwrap_or(i32::MAX);
-            let value = self.machine.global(slot).unwrap_or(Slot::ZERO);
-            let text = self.ugly_value(progs, etype, &[value], name, References::Kept)?;
+            let first = i32::try_from(def.ofs).unwrap_or(i32::MAX);
+            let values: Vec<Slot> = (first..)
+                .take(kind.slot_count())
+                .map(|slot| self.machine.global(slot).unwrap_or(Slot::ZERO))
+                .collect();
+            let text = self.ugly_value(progs, kind, &values, name, References::Kept)?;
             write_pair(out, name, &text);
         }
         out.extend_from_slice(b"}\n");
@@ -419,25 +427,14 @@ impl World {
                     continue;
                 }
                 let first = usize::try_from(def.ofs).unwrap_or(usize::MAX);
-                // A type id's tables do not have: one slot, written `bad type <n>`.
-                let (etype, slots) = match def.def_type() {
-                    DefType::Known(etype) => (Some(etype), etype.slot_count()),
-                    DefType::Unknown(_) => (None, 1),
-                };
-                let values: Vec<Slot> = (0..slots)
+                let kind = self.engine_type(def.def_type());
+                let values: Vec<Slot> = (0..kind.slot_count())
                     .map(|i| self.slot_of(n, FieldOffset::new(first.saturating_add(i))))
                     .collect();
                 if values.iter().all(|v| v.bits() == 0) {
                     continue;
                 }
-                let text = match etype {
-                    Some(etype) => {
-                        self.ugly_value(progs, etype, &values, name, References::Removed)?
-                    }
-                    None => {
-                        format!("bad type {}", def.type_bits & !PROGS_DEF_SAVEGLOBAL).into_bytes()
-                    }
-                };
+                let text = self.ugly_value(progs, kind, &values, name, References::Removed)?;
                 write_pair(out, name, &text);
             }
             // NET-6.8: "save entity alpha manually when progs.dat doesn't know about alpha".
@@ -448,6 +445,15 @@ impl World {
         }
         out.extend_from_slice(b"}\n");
         Ok(())
+    }
+
+    /// What the engine this world is of takes a value of type `def` for: id's knows no type past
+    /// its eight, and FTE's knows its number types (FTEVM-19.1).
+    pub(crate) fn engine_type(&self, def: DefType) -> ValueType {
+        match (def, self.machine.edicts().layout().opcodes()) {
+            (DefType::Unknown(number), OpcodeSet::Game) => ValueType::Other(number),
+            (DefType::Known(_), OpcodeSet::Game) | (_, OpcodeSet::Fteqw) => def.into(),
+        }
     }
 
     /// Field slot `slot` of edict `n`, 0 past the fields.
@@ -477,7 +483,7 @@ impl World {
     pub(crate) fn string_value(&self, progs: &Progs<'_>, value: Slot) -> Option<Vec<u8>> {
         let value = value.as_i32();
         if value >= 0 {
-            return progs.string(value).map(<[u8]>::to_vec);
+            return self.machine.string(progs, value).map(Cow::into_owned);
         }
         self.server
             .builtins
@@ -495,12 +501,12 @@ impl World {
     fn ugly_value(
         &self,
         progs: &Progs<'_>,
-        etype: Etype,
+        kind: ValueType,
         values: &[Slot],
         name: &[u8],
         references: References,
     ) -> Result<Vec<u8>, SaveError> {
-        let mut text = self.ugly_text(progs, etype, values, name, references)?;
+        let mut text = self.ugly_text(progs, kind, values, name, references)?;
         match self.game() {
             Game::Hexen2 => {
                 text.truncate(HEXEN2_VALUE_LINE);
@@ -514,7 +520,7 @@ impl World {
     fn ugly_text(
         &self,
         progs: &Progs<'_>,
-        etype: Etype,
+        kind: ValueType,
         values: &[Slot],
         name: &[u8],
         references: References,
@@ -522,6 +528,14 @@ impl World {
         let first = values.first().copied().unwrap_or(Slot::ZERO);
         let bad = || SaveError::BadValue {
             name: String::from_utf8_lossy(name).into_owned(),
+        };
+        let etype = match kind {
+            ValueType::Id(etype) => etype,
+            ValueType::Number(kind) => {
+                return Ok(Number::from_slots(kind, values).to_string().into_bytes());
+            }
+            // A type the engine's tables do not have.
+            ValueType::Other(raw) => return Ok(format!("bad type {raw}").into_bytes()),
         };
         Ok(match etype {
             Etype::String => self.string_value(progs, first).ok_or_else(bad)?,
@@ -568,7 +582,11 @@ impl World {
                 }
                 text.into_bytes()
             }
-            Etype::Pointer => b"bad type 7".to_vec(),
+            Etype::Pointer => match self.machine.edicts().layout().opcodes() {
+                OpcodeSet::Game => b"bad type 7".to_vec(),
+                // FTEVM-19.3: `%#x`, of a pointer that is not 0.
+                OpcodeSet::Fteqw => format!("{:#x}", first.bits()).into_bytes(),
+            },
         })
     }
 }
@@ -583,14 +601,6 @@ enum References {
 
 /// `char line[512]`: the most bytes Hexen II's `PR_UglyValueString` writes (H2-16.3).
 const HEXEN2_VALUE_LINE: usize = 511;
-
-/// A definition's type, `ev_float` for an unknown one as the spawner reads it.
-pub(super) fn known(def: DefType) -> Etype {
-    match def {
-        DefType::Known(etype) => etype,
-        DefType::Unknown(_) => Etype::Float,
-    }
-}
 
 /// `fprintf (f,"\"%s\" ",name); fprintf (f,"\"%s\"\n", value);`
 fn write_pair(out: &mut Vec<u8>, name: &[u8], value: &[u8]) {

@@ -49,6 +49,10 @@ Rules that are easy to miss:
   control flow and CONV-17 throughout; one implementation with dialect profiles; the oracle
   differentials stay as the proof. Its copyright line is `Copyright (c) 2004-2025 FTE's team
   and its contributors`.
+  FTEQW's virtual machine (the rest of `engine/qclib/`) and what `engine/server/pr_cmds.c` does
+  for its opcodes are portable the same way. An opcode of `execloop.h` is cited as `pr_exec.c`'s
+  `PR_ExecuteCode16` and `PR_ExecuteCode32`, which include it. A port of `pr_cmds.c` keeps id's
+  line above FTE's.
 - FTEQW's model converter (`fte-team/fteqw`, `iqm/`) is portable for model import under the
   same policy (ADR-0030). It is Lee Salzman's IQM exporter under the MIT license with FTE's
   changes: a port keeps `Copyright (c) 2010-2016 Lee Salzman` and FTE's line above ours, and

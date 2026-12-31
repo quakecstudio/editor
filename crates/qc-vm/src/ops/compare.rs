@@ -28,6 +28,7 @@ pub(super) enum Cmp {
 
 /// `EQ_F`, `NE_F`, `LE`, `GE`, `LT`, `GT`: write `1.0` or `0.0` by the float comparison
 /// (VM-6.1, VM-6.2). All inputs read before `c` is written (VM-6.4).
+#[inline(always)]
 pub(super) fn float_cmp(
     machine: &mut Machine,
     progs: &Progs<'_>,
@@ -158,7 +159,7 @@ pub(super) fn string_cmp(
 
 /// id's `strcmp` reduced to the byte difference VM-7.2 fixes: 0 when equal, else the first
 /// differing byte of `a` minus that of `b` as unsigned bytes, the shorter string's NUL as 0.
-fn strcmp(a: &[u8], b: &[u8]) -> i32 {
+pub(crate) fn strcmp(a: &[u8], b: &[u8]) -> i32 {
     let mut i = 0_usize;
     loop {
         let ca = a.get(i).copied();

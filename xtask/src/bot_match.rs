@@ -14,7 +14,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use qc_progs::{Game, Progs};
+use qc_progs::{Game, OpcodeSet, Progs};
 use qs_sim::scenario::{HostWords, Moment, Scenario, Step};
 use qs_sim::{ClientId, QcValue, World};
 use qs_workbench::scenario::with_game;
@@ -214,16 +214,23 @@ impl Match {
             .filter(|&id| id != ClientId::FIRST)
             .collect();
         let mut bots = Self::of_bots(slots.len());
-        with_game(words, scenario, Game::Quake, |world, progs, driver| {
-            scenario.play(world, progs, driver, |moment, frame, world| {
-                if matches!(moment, Moment::Frame) {
-                    let seen: Vec<_> = slots.iter().map(|&id| Seen::of(world, progs, id)).collect();
-                    let player = Seen::of(world, progs, ClientId::FIRST);
-                    bots.see(frame, world.time(), player, &seen);
-                }
-                Ok::<bool, !>(!bots.missing().is_empty())
-            })
-        })
+        with_game(
+            words,
+            scenario,
+            Game::Quake,
+            OpcodeSet::Game,
+            |world, progs, driver| {
+                scenario.play(world, progs, driver, |moment, frame, world| {
+                    if matches!(moment, Moment::Frame) {
+                        let seen: Vec<_> =
+                            slots.iter().map(|&id| Seen::of(world, progs, id)).collect();
+                        let player = Seen::of(world, progs, ClientId::FIRST);
+                        bots.see(frame, world.time(), player, &seen);
+                    }
+                    Ok::<bool, !>(!bots.missing().is_empty())
+                })
+            },
+        )
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
         Ok(bots)

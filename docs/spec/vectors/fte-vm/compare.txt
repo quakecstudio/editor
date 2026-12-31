@@ -1,0 +1,351 @@
+# Comparisons and logic, FTEVM-8, and strings, FTEVM-5.
+# The expect: lines are recorded from FTEQW's virtual machine: cargo xtask oracles fte --record.
+
+== floats_compare_to_a_float
+spec: FTEVM-8.2, FTEVM-8.4
+globals: 100=1 101=2 102=nan 103=0 104=0x80000000
+code:
+  EQ_F 100 100 110
+  NE_F 100 101 111
+  LE_F 100 101 112
+  GE_F 101 100 113
+  LT_F 100 101 114
+  GT_F 101 100 115
+  EQ_F 102 102 110
+  NE_F 102 102 116
+  EQ_F 103 104 117
+  LE_F 102 100 112
+  DONE
+expect:
+  run 1
+  1 EQ_F 110=1
+  2 NE_F 111=1
+  3 LE_F 112=1
+  4 GE_F 113=1
+  5 LT_F 114=1
+  6 GT_F 115=1
+  7 EQ_F 110=0
+  8 NE_F 116=1
+  9 EQ_F 117=1
+  10 LE_F 112=0
+  11 DONE
+  exit
+
+== vectors_compare_to_a_float
+spec: FTEVM-8.2
+globals: 100=1 101=2 102=3 103=1 104=2 105=4 106=0 107=0x80000000 108=0
+code:
+  EQ_V 100 100 110
+  EQ_V 100 103 111
+  NE_V 100 103 112
+  NE_V 100 100 113
+  NOT_V 106 0 114
+  NOT_V 100 0 115
+  DONE
+expect:
+  run 1
+  1 EQ_V 110=1
+  2 EQ_V
+  3 NE_V 112=1
+  4 NE_V
+  5 NOT_V 114=1
+  6 NOT_V
+  7 DONE
+  exit
+
+== entities_and_functions_compare_to_a_float
+spec: FTEVM-8.2, FTEVM-8.5
+globals: 100=e1 101=e2 102=e0 103=i1 104=0x01000000
+code:
+  EQ_E 100 100 110
+  NE_E 100 101 111
+  EQ_FNC 103 103 112
+  NE_FNC 103 104 113
+  NOT_ENT 102 0 114
+  NOT_ENT 100 0 115
+  NOT_FNC 104 0 116
+  NOT_FNC 103 0 117
+  DONE
+expect:
+  run 1
+  1 EQ_E 110=1
+  2 NE_E 111=1
+  3 EQ_FNC 112=1
+  4 NE_FNC 113=1
+  5 NOT_ENT 114=1
+  6 NOT_ENT
+  7 NOT_FNC 116=1
+  8 NOT_FNC
+  9 DONE
+  exit
+
+== a_float_is_true_by_its_bits
+spec: FTEVM-8.1
+globals: 100=0x80000000 101=0x00000001 102=0 103=i1
+code:
+  NOT_F 100 0 110
+  NOT_F 101 0 111
+  AND_F 101 103 112
+  AND_F 100 103 113
+  OR_F 100 102 114
+  OR_F 102 101 115
+  DONE
+expect:
+  run 1
+  1 NOT_F 110=1
+  2 NOT_F
+  3 AND_F 112=1
+  4 AND_F
+  5 OR_F
+  6 OR_F 115=1
+  7 DONE
+  exit
+
+== whole_numbers_compare_to_a_whole_number
+spec: FTEVM-8.3
+globals: 100=i-1 101=i1 102=i0
+code:
+  EQ_I 100 100 110
+  NE_I 100 101 111
+  LE_I 100 101 112
+  GE_I 100 101 113
+  LT_I 100 101 114
+  GT_I 101 100 115
+  LE_U 100 101 116
+  LE_U 101 100 117
+  LT_U 101 100 118
+  LT_U 100 101 119
+  AND_I 100 101 120
+  AND_I 100 102 121
+  OR_I 102 101 122
+  OR_I 102 102 123
+  NOT_I 102 0 124
+  NOT_I 101 0 125
+  DONE
+expect:
+  run 1
+  1 EQ_I 110=i1
+  2 NE_I 111=i1
+  3 LE_I 112=i1
+  4 GE_I
+  5 LT_I 114=i1
+  6 GT_I 115=i1
+  7 LE_U
+  8 LE_U 117=i1
+  9 LT_U 118=i1
+  10 LT_U
+  11 AND_I 120=i1
+  12 AND_I
+  13 OR_I 122=i1
+  14 OR_I
+  15 NOT_I 124=i1
+  16 NOT_I
+  17 DONE
+  exit
+
+== a_whole_number_compares_with_a_float
+spec: FTEVM-8.3, FTEVM-8.4
+globals: 100=i2 101=2 102=2.5 103=i0 104=0x80000000 105=i16777217 106=16777216
+code:
+  EQ_IF 100 101 110
+  NE_IF 100 102 111
+  LE_IF 100 101 112
+  GE_IF 100 101 113
+  LT_IF 100 102 114
+  GT_IF 100 102 115
+  EQ_FI 101 100 116
+  NE_FI 102 100 117
+  LE_FI 102 100 118
+  GE_FI 102 100 119
+  LT_FI 102 100 120
+  GT_FI 102 100 121
+  EQ_IF 105 106 122
+  DONE
+expect:
+  run 1
+  1 EQ_IF 110=i1
+  2 NE_IF 111=i1
+  3 LE_IF 112=i1
+  4 GE_IF 113=i1
+  5 LT_IF 114=i1
+  6 GT_IF
+  7 EQ_FI 116=i1
+  8 NE_FI 117=i1
+  9 LE_FI
+  10 GE_FI 119=i1
+  11 LT_FI
+  12 GT_FI 121=i1
+  13 EQ_IF 122=i1
+  14 DONE
+  exit
+
+== logic_of_a_whole_number_and_a_float
+spec: FTEVM-8.3
+globals: 100=i2 101=2 102=i0 103=0 104=0x80000000
+code:
+  AND_IF 100 101 110
+  AND_IF 100 104 111
+  OR_IF 102 101 112
+  OR_IF 102 104 113
+  AND_FI 101 100 114
+  AND_FI 104 100 115
+  OR_FI 103 100 116
+  OR_FI 104 102 117
+  DONE
+expect:
+  run 1
+  1 AND_IF 110=i1
+  2 AND_IF
+  3 OR_IF 112=i1
+  4 OR_IF
+  5 AND_FI 114=i1
+  6 AND_FI
+  7 OR_FI 116=i1
+  8 OR_FI
+  9 DONE
+  exit
+
+== long_numbers_and_doubles_compare_to_a_whole_number
+spec: FTEVM-8.3, FTEVM-8.4
+globals: 100=l-1 102=l4294967295 104=d1.5 106=d2.5
+code:
+  EQ_I64 100 100 110
+  EQ_I64 100 102 111
+  NE_I64 100 102 112
+  LE_I64 100 102 113
+  LT_I64 102 100 114
+  LE_U64 100 102 115
+  LT_U64 102 100 116
+  EQ_D 104 104 117
+  NE_D 104 106 118
+  LE_D 104 106 119
+  LT_D 106 104 120
+  DONE
+expect:
+  run 1
+  1 EQ_I64 110=i1
+  2 EQ_I64
+  3 NE_I64 112=i1
+  4 LE_I64 113=i1
+  5 LT_I64
+  6 LE_U64
+  7 LT_U64 116=i1
+  8 EQ_D 117=i1
+  9 NE_D 118=i1
+  10 LE_D 119=i1
+  11 LT_D
+  12 DONE
+  exit
+
+== strings_compare
+spec: FTEVM-8.6, FTEVM-8.7
+strings: "ab" "ab" "b"
+globals: 100=i22 101=i25 102=i28 103=i0 104=i24
+code:
+  EQ_S 100 100 110
+  EQ_S 100 101 111
+  EQ_S 100 102 112
+  EQ_S 103 104 113
+  EQ_S 103 100 114
+  EQ_S 100 103 115
+  NE_S 100 101 116
+  NE_S 103 100 117
+  NE_S 100 103 118
+  NE_S 103 104 119
+  NOT_S 103 0 120
+  NOT_S 104 0 121
+  NOT_S 100 0 122
+  DONE
+expect:
+  run 1
+  1 EQ_S 110=1
+  2 EQ_S 111=1
+  3 EQ_S
+  4 EQ_S 113=1
+  5 EQ_S
+  6 EQ_S
+  7 NE_S
+  8 NE_S 117=1
+  9 NE_S 118=1
+  10 NE_S
+  11 NOT_S 120=1
+  12 NOT_S 121=1
+  13 NOT_S
+  14 DONE
+  exit
+
+== ne_s_gives_what_strcmp_does
+spec: FTEVM-8.7
+strings: "a" "b"
+globals: 100=i22 101=i24
+code:
+  NE_S 100 101 110
+  NE_S 101 100 111
+  DONE
+expect:
+  run 1
+  1 NE_S 110=-1
+  2 NE_S 111=1
+  3 DONE
+  exit
+
+== a_string_may_be_anywhere_in_memory
+spec: FTEVM-5.1
+strings: "ABC"
+globals: 100=i22 101=g110 102=p1.60 110=0x00434241
+fields: e1.60=0x00434241
+code:
+  EQ_S 100 101 111
+  EQ_S 100 102 112
+  DONE
+expect:
+  run 1
+  1 EQ_S 111=1
+  2 EQ_S 112=1
+  3 DONE
+  exit
+
+== a_temporary_string_is_a_string
+spec: FTEVM-5.1
+strings: "AB"
+globals: 100=i2 101=i22
+functions:
+  1: first=1
+  2: builtin=3
+code:
+  STORE_S 101 4
+  CALL1 100
+  EQ_S 1 101 110
+  NOT_S 1 0 111
+  DONE
+expect:
+  run 1
+  1 STORE_S 4=i22
+  2 CALL1 builtin=3 1=0x80000000
+  3 EQ_S 110=1
+  4 NOT_S
+  5 DONE 1=0
+  exit
+
+== a_value_that_is_no_string_is_an_empty_one
+spec: FTEVM-5.2, FTEVM-17.2
+strings: "AB"
+globals: 100=0x7fffffff 101=0x80000005 102=0xc0000005 103=i22
+code:
+  NOT_S 100 0 110
+  NOT_S 101 0 111
+  NOT_S 102 0 112
+  EQ_S 100 103 114
+  DONE
+expect:
+  run 1
+  1 NOT_S 110=1
+  2 NOT_S 111=1
+  3 NOT_S 112=1
+  4 EQ_S
+  5 DONE
+  exit
+  warning "invalid string offset 7fffffff"
+  warning "invalid temp string 80000005"
+  warning "invalid static string c0000005"
+  warning "invalid string offset 7fffffff"

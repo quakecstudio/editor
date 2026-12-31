@@ -15,7 +15,7 @@
 
 use qc_edict::{Allocation, EdictNumber};
 use qc_progs::{Definitions, Progs};
-use qc_types::{DefType, Slot};
+use qc_types::{DefType, Slot, ValueType};
 
 use qs_sim::spawn::{EdictPlace, FieldDef, SpawnError, SpawnHost};
 use qs_sim::{FieldOffset, GlobalOffset};
@@ -66,13 +66,13 @@ impl SpawnHost for Spawner<'_, '_, '_> {
     fn find_field(&self, name: &[u8]) -> Option<FieldDef> {
         let def = self.progs.ed_find_field(name)?;
         let slot = usize::try_from(def.ofs).ok()?;
-        // The field's declared type decides the value conversion (EDICT-8.2); an unknown type
-        // number names no conversion, so the pair is applied as a plain float slot.
-        let etype = match def.def_type() {
-            DefType::Known(etype) => etype,
-            DefType::Unknown(_) => qc_types::Etype::Float,
+        // The field's declared type decides the value conversion (EDICT-8.2). id's engine knows no
+        // type past its eight, and `ED_ParseEpair` writes nothing for one.
+        let kind = match def.def_type() {
+            DefType::Known(etype) => ValueType::Id(etype),
+            DefType::Unknown(number) => ValueType::Other(number),
         };
-        Some(FieldDef { slot, etype })
+        Some(FieldDef { slot, kind })
     }
 
     fn find_function(&self, name: &[u8]) -> Option<i32> {

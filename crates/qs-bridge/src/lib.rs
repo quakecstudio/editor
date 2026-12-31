@@ -10,6 +10,7 @@ mod base64;
 mod framing;
 mod input;
 mod message;
+mod number;
 mod schemas;
 mod session;
 
@@ -20,6 +21,7 @@ pub use input::{
     PlayerButton, PlayerInput, Until, UntilError, ViewTurn,
 };
 pub use message::{Applied, BreakpointId, ErrorCode, Id, Message, RpcError};
+pub use number::{number_from_json, number_to_json};
 pub use session::{
     Answer, BRIDGE_PROTOCOL_VERSION, Capabilities, Host, HostInfo, Reply, Session, check_schema,
     event, is_flagged,

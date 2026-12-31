@@ -8,7 +8,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use qc_progs::{Game, Progs, ReadOptions};
+use qc_progs::{Game, OpcodeSet, Progs, ReadOptions};
 use qc_project::Loader;
 use qs_bots::{Bots, Weapons};
 use qs_bsp::{Bsp, BspFormat, BspLoader};
@@ -25,6 +25,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::HasPreview;
+use super::start::opcode_words;
 use super::start::socket_path;
 use super::{Preview, PreviewError, game_base, place_played, refuse_another_game};
 use crate::Workbench;
@@ -139,7 +140,8 @@ impl Preview {
             built.base.as_deref(),
         )
         .map_err(ScenarioRunError::RunRoot)?;
-        let report = play_on_game(&engine_words(&run_root, &scenario), &scenario, built.game)?;
+        let words = engine_words(&run_root, &scenario);
+        let report = play_on_game(&words, &scenario, built.game, built.opcodes)?;
         let mut images = Vec::new();
         if report.screenshots.is_empty() {
             return Ok(ScenarioRun { report, images });
@@ -147,16 +149,18 @@ impl Preview {
         let Ok(host) = locate_host(self.config.host.as_deref(), &self.config.app) else {
             return Ok(ScenarioRun { report, images });
         };
+        let mut extra = vec![
+            LaunchSpec::HEADLESS.to_owned(),
+            LaunchSpec::DEFINITION.to_owned(),
+            built.game.name().to_owned(),
+        ];
+        extra.extend(opcode_words(built.opcodes));
         let spec = LaunchSpec {
             host,
             run_root,
             map: Some(scenario.map),
             socket: socket_path(),
-            extra: vec![
-                LaunchSpec::HEADLESS.to_owned(),
-                LaunchSpec::DEFINITION.to_owned(),
-                built.game.name().to_owned(),
-            ],
+            extra,
         };
         let mut running = spec
             .launch("QuakeC Studio")
@@ -185,9 +189,9 @@ pub(crate) fn engine_words(run_root: &RunRoot, scenario: &Scenario) -> Vec<Strin
     words
 }
 
-/// The scenario played in `qs-sim` as `game` on the game the engine command line `words` names,
-/// its progs and map read from that game's search path as `game`'s server reads them (SCN-2.11,
-/// SCN-2.9, SCN-2.10): what `scenario.run` plays once the project is built, and what
+/// The scenario played in `qs-sim` as `game`, its program run with `opcodes`. The engine command
+/// line `words` names the game it plays on. Its progs and map are read from that game's search
+/// path as `game`'s server reads them (SCN-2.11, SCN-2.9, SCN-2.10): what `scenario.run` plays once the project is built, and what
 /// `cargo xtask scenario` plays on a test game.
 ///
 /// # Errors
@@ -198,8 +202,9 @@ pub fn play_on_game(
     words: &[String],
     scenario: &Scenario,
     game: Game,
+    opcodes: OpcodeSet,
 ) -> Result<Report, ScenarioRunError> {
-    with_game(words, scenario, game, |world, progs, bots| {
+    with_game(words, scenario, game, opcodes, |world, progs, bots| {
         scenario.run(world, progs, bots)
     })
 }
@@ -214,6 +219,7 @@ pub fn with_game<T>(
     words: &[String],
     scenario: &Scenario,
     game: Game,
+    opcodes: OpcodeSet,
     play: impl FnOnce(&mut World, &Progs<'_>, &mut dyn Driver) -> T,
 ) -> Result<T, ScenarioRunError> {
     let game_error = |why: String| ScenarioRunError::Game(why);
@@ -275,6 +281,7 @@ pub fn with_game<T>(
         maxplayers: host.maxplayers,
         settings: host.settings,
         host_strings,
+        opcodes,
         ..host_words.options(game)
     };
     let mut world = World::load(&progs, &scenario.map, &bsp, reader, options)

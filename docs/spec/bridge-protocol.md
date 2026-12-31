@@ -393,7 +393,8 @@ A command is a request from the client, answered with a result on success or an 
 ### Behaviour
 
 - **BRIDGE-5.1** A QuakeC value is an object with its `type`, one of `float`, `vector`, `string`,
-  `entity`, `field`, `function` and `void`, and its `value` (`bridge-schema/value.json`). The
+  `entity`, `field`, `function`, `integer`, `uint`, `int64`, `uint64`, `double` and `void`, and its
+  `value` (`bridge-schema/value.json`). The
   `value` is:
   - a number for a float;
   - an array of three numbers for a vector;
@@ -401,6 +402,7 @@ A command is a request from the client, answered with a result on success or an 
   - an edict number for an entity;
   - a field's name for a field;
   - a function's name for a function;
+  - a number for `integer`, `uint`, `int64`, `uint64` and `double`, FTE's number types (FTEVM-19.1);
   - nothing for `void`.
 - **BRIDGE-5.2** The other values are:
   - An edict is its number, 0 the world.

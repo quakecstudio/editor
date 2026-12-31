@@ -188,7 +188,10 @@ impl SpawnHost for RecordingHost {
         self.fields
             .iter()
             .find(|(n, _, _)| *n == name)
-            .map(|&(_, slot, etype)| FieldDef { slot, etype })
+            .map(|&(_, slot, etype)| FieldDef {
+                slot,
+                kind: etype.into(),
+            })
     }
     fn find_function(&self, name: &[u8]) -> Option<i32> {
         self.functions
@@ -551,4 +554,60 @@ fn classes_are_given_in_turn() {
         4,
         "the last slot wraps"
     );
+}
+
+// spec FTEVM-19.2: each number type is read as C reads a number in base 0, held to a long's range,
+// and a type with no value is not read
+#[test]
+fn ftes_numbers_are_read_as_c_reads_them() {
+    use super::number;
+    use qc_types::{Number, NumberType};
+    for (kind, text, value) in [
+        (NumberType::Integer, " -12x", Number::Integer(-12)),
+        (NumberType::Integer, "0x10", Number::Integer(16)),
+        (NumberType::Integer, "010", Number::Integer(8)),
+        (NumberType::Integer, "", Number::Integer(0)),
+        (NumberType::Integer, "2147483648", Number::Integer(i32::MIN)),
+        (
+            NumberType::Integer,
+            "99999999999999999999",
+            Number::Integer(-1),
+        ),
+        (NumberType::Uint, "-1", Number::Uint(u32::MAX)),
+        (NumberType::Uint, "+4294967295", Number::Uint(u32::MAX)),
+        (
+            NumberType::Int64,
+            "9223372036854775808",
+            Number::Int64(i64::MAX),
+        ),
+        (
+            NumberType::Int64,
+            "-9223372036854775809",
+            Number::Int64(i64::MIN),
+        ),
+        (
+            NumberType::Uint64,
+            "18446744073709551616",
+            Number::Uint64(u64::MAX),
+        ),
+        (NumberType::Uint64, "-1", Number::Uint64(u64::MAX)),
+        (NumberType::Double, "0.1", Number::Double(0.1)),
+    ] {
+        assert_eq!(number(kind, text.as_bytes()), value, "{kind:?} {text:?}");
+    }
+}
+
+// spec FTEVM-19.4: a value for a type with no value, a structure's, is not read
+#[test]
+fn a_structures_key_is_not_read() {
+    use super::parse_value;
+    use qc_types::ValueType;
+    let mut host = RecordingHost::default();
+    let field = FieldDef {
+        slot: 40,
+        kind: ValueType::Other(14),
+    };
+    let mut written = Vec::new();
+    parse_value(&mut host, field, b"5", &mut |_, slot, _| written.push(slot)).expect("passed over");
+    assert!(written.is_empty(), "{written:?}");
 }

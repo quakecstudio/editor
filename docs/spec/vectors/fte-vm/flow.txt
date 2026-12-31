@@ -1,0 +1,428 @@
+# Jumps, switches, calls and returns, FTEVM-14 and FTEVM-15.
+# The expect: lines are recorded from FTEQW's virtual machine: cargo xtask oracles fte --record.
+
+== jumps
+spec: FTEVM-14.1
+code:
+  GOTO 3
+  DONE
+  DONE
+  GOTO -2
+expect:
+  run 1
+  1 GOTO
+  4 GOTO
+  2 DONE
+  exit
+
+== a_float_is_tested_by_its_bits
+spec: FTEVM-14.2, FTEVM-8.1
+globals: 100=0x80000000 101=1 102=0
+code:
+  IF 100 2
+  DONE
+  IFNOT 100 2
+  IF_F 100 2
+  IF_F 101 2
+  DONE
+  IFNOT_F 100 2
+  DONE
+  IFNOT_F 101 2
+  IFNOT 102 2
+  DONE
+  DONE
+expect:
+  run 1
+  1 IF
+  3 IFNOT
+  4 IF_F
+  5 IF_F
+  7 IFNOT_F
+  9 IFNOT_F
+  10 IFNOT
+  12 DONE
+  exit
+
+== a_string_is_tested_for_being_one
+spec: FTEVM-14.3
+strings: ""
+globals: 100=i22 101=i0 102=0x80000005
+code:
+  IFS 100 2
+  DONE
+  IFS 101 2
+  IFNOTS 100 2
+  IFNOTS 101 2
+  DONE
+  IFS 102 2
+  DONE
+  IFNOTS 102 2
+  DONE
+expect:
+  run 1
+  1 IFS
+  3 IFS
+  4 IFNOTS
+  5 IFNOTS
+  7 IFS
+  9 IFNOTS
+  10 DONE
+  exit
+  warning "invalid temp string 80000005"
+  warning "invalid temp string 80000005"
+
+== a_switch_on_a_float
+spec: FTEVM-14.4, FTEVM-14.5, FTEVM-14.6
+globals: 100=2.5 101=2 102=3 103=2.5
+code:
+  SWITCH_F 100 4
+  DONE
+  DONE
+  DONE
+  CASE 101 3
+  CASERANGE 102 102 3
+  CASERANGE 101 102 2
+  DONE
+  CASE 103 2
+  DONE
+  DONE
+expect:
+  run 1
+  1 SWITCH_F
+  5 CASE
+  6 CASERANGE
+  7 CASERANGE
+  9 CASE
+  11 DONE
+  exit
+
+== a_switch_on_a_vector
+spec: FTEVM-14.4, FTEVM-14.5, FTEVM-14.6
+globals: 100=1 101=2 102=3 103=1 104=2 105=4 106=0 107=0 108=0
+code:
+  SWITCH_V 100 1
+  CASE 103 5
+  CASERANGE 103 103 4
+  CASERANGE 106 103 2
+  DONE
+  CASE 100 2
+  DONE
+  DONE
+expect:
+  run 1
+  1 SWITCH_V
+  2 CASE
+  3 CASERANGE
+  4 CASERANGE
+  6 CASE
+  8 DONE
+  exit
+
+== a_switch_on_a_string
+spec: FTEVM-14.4, FTEVM-14.5
+strings: "ab" "ab" "" "b"
+globals: 100=i22 101=i25 102=i29 103=i0 104=i28
+code:
+  SWITCH_S 100 1
+  CASE 102 4
+  CASE 101 2
+  DONE
+  SWITCH_S 103 1
+  CASE 104 2
+  DONE
+  DONE
+expect:
+  run 1
+  1 SWITCH_S
+  2 CASE
+  3 CASE
+  5 SWITCH_S
+  6 CASE
+  8 DONE
+  exit
+
+== a_switch_on_a_whole_number
+spec: FTEVM-14.4, FTEVM-14.5, FTEVM-14.6
+globals: 100=i5 101=i4 102=i6 103=e1 104=i1
+code:
+  SWITCH_I 100 1
+  CASE 101 6
+  CASERANGE 101 102 2
+  DONE
+  SWITCH_E 103 1
+  CASE 104 2
+  DONE
+  SWITCH_FNC 104 1
+  CASE 104 2
+  DONE
+  DONE
+expect:
+  run 1
+  1 SWITCH_I
+  2 CASE
+  3 CASERANGE
+  5 SWITCH_E
+  6 CASE
+  8 SWITCH_FNC
+  9 CASE
+  11 DONE
+  exit
+
+== a_range_of_strings_is_an_error
+spec: FTEVM-14.7
+globals: 100=i0
+code:
+  SWITCH_S 100 1
+  CASERANGE 100 100 1
+  DONE
+expect:
+  run 1
+  1 SWITCH_S
+  error 2 "OP_CASERANGE type not supported"
+
+== a_call_ends_the_switch
+spec: FTEVM-14.4
+globals: 0=0 100=i5 101=i5 102=0 103=i2
+functions:
+  1: first=1
+  2: builtin=7
+code:
+  SWITCH_I 100 1
+  CALL0 103
+  CASE 101 3
+  CASE 102 2
+  DONE
+  DONE
+expect:
+  run 1
+  1 SWITCH_I
+  2 CALL0 builtin=7
+  3 CASE
+  4 CASE
+  6 DONE
+  exit
+
+== a_case_reads_the_switched_global_again
+spec: FTEVM-14.4
+globals: 100=i5 101=i6
+code:
+  SWITCH_I 100 1
+  STORE_I 101 100
+  CASE 101 2
+  DONE
+  DONE
+expect:
+  run 1
+  1 SWITCH_I
+  2 STORE_I 100=i6
+  3 CASE
+  5 DONE
+  exit
+
+== arguments_in_the_parameter_slots
+spec: FTEVM-15.2, FTEVM-15.4
+globals: 100=i2 101=1.5
+functions:
+  1: first=1
+  2: builtin=7
+code:
+  STORE_F 101 4
+  CALL0 100
+  CALL1 100
+  CALL2 100
+  CALL3 100
+  CALL4 100
+  CALL5 100
+  CALL6 100
+  CALL7 100
+  CALL8 100
+  DONE
+expect:
+  run 1
+  1 STORE_F 4=1.5
+  2 CALL0 builtin=7 2=1.5
+  3 CALL1 builtin=7 1=1
+  4 CALL2 builtin=7 1=2
+  5 CALL3 builtin=7 1=3
+  6 CALL4 builtin=7 1=4
+  7 CALL5 builtin=7 1=5
+  8 CALL6 builtin=7 1=6
+  9 CALL7 builtin=7 1=7
+  10 CALL8 builtin=7 1=8
+  11 DONE 1=0 2=0
+  exit
+
+== arguments_in_the_call
+spec: FTEVM-15.3
+globals: 100=i2 101=1 102=2 103=3 104=4 105=5 106=6 107=7 108=8 109=9
+functions:
+  1: first=1
+  2: builtin=7
+code:
+  CALL1H 100 101
+  CALL2H 100 101 104
+  CALL3H 100 104 107
+  CALL4H 100 101 104
+  CALL5H 100 104 107
+  CALL6H 100 101 104
+  CALL7H 100 104 107
+  CALL8H 100 101 104
+  DONE
+expect:
+  run 1
+  1 CALL1H builtin=7 1=1 2=1 4=1 5=2 6=3
+  2 CALL2H builtin=7 1=2 7=4 8=5 9=6
+  3 CALL3H builtin=7 1=3 2=4 4=4 5=5 6=6 7=7 8=8 9=9
+  4 CALL4H builtin=7 1=4 2=1 4=1 5=2 6=3 7=4 8=5 9=6
+  5 CALL5H builtin=7 1=5 2=4 4=4 5=5 6=6 7=7 8=8 9=9
+  6 CALL6H builtin=7 1=6 2=1 4=1 5=2 6=3 7=4 8=5 9=6
+  7 CALL7H builtin=7 1=7 2=4 4=4 5=5 6=6 7=7 8=8 9=9
+  8 CALL8H builtin=7 1=8 2=1 4=1 5=2 6=3 7=4 8=5 9=6
+  9 DONE 1=0 2=0
+  exit
+
+== a_function_gets_its_parameters_and_keeps_its_locals
+spec: FTEVM-15.5, FTEVM-15.6
+globals: 100=i2 101=1 102=2 103=3 110=7 111=8 112=9 113=10 114=11
+functions:
+  1: first=1
+  2: first=5 parm_start=110 locals=5 parms=1,3
+code:
+  STORE_V 101 4
+  STORE_V 101 7
+  CALL2 100
+  DONE
+  STORE_F 101 114
+  RETURN 111
+expect:
+  run 1
+  1 STORE_V 4=1 5=2 6=3
+  2 STORE_V 7=1 8=2 9=3
+  3 CALL2 110=1 111=1 112=2 113=3
+  5 STORE_F 114=1
+  6 RETURN 1=1 2=2 3=3 110=7 111=8 112=9 113=10 114=11
+  4 DONE 1=0 2=0 3=0
+  exit
+
+== no_function_to_call
+spec: FTEVM-15.2, FTEVM-17.1
+code:
+  CALL0 100
+  DONE
+expect:
+  run 1
+  error 1 "NULL function from qc (inside f1)."
+
+== a_function_that_does_not_exist
+spec: FTEVM-15.2
+globals: 100=i77
+functions:
+  1: first=1 name=main
+code:
+  CALL0 100
+  DONE
+expect:
+  run 1
+  error 1 "OP_CALL references invalid function in main"
+
+== a_function_of_another_program
+spec: FTEVM-15.2
+globals: 100=0x01000001
+code:
+  CALL0 100
+  DONE
+expect:
+  run 1
+  error 1 "OP_CALL references invalid function in f1"
+
+== a_builtin_past_the_table
+spec: FTEVM-15.4
+globals: 100=i2
+functions:
+  1: first=1
+  2: builtin=79
+code:
+  CALL0 100
+  DONE
+expect:
+  run 1
+  error 1 "Bad builtin call number - 79"
+
+== a_function_that_never_returns_overflows
+spec: FTEVM-15.5
+numglobals: 32768
+globals: 100=i1
+functions:
+  1: first=1 locals=32767 parm_start=0
+code:
+  CALL0 100
+  DONE
+expect:
+  run 1
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  1 CALL0
+  error 1 "PR_ExecuteProgram: locals stack overflow"
+
+== a_run_inside_a_builtin
+spec: FTEVM-15.1, FTEVM-15.6
+globals: 100=i2 101=i3 102=1.5
+functions:
+  1: first=1
+  2: builtin=2
+  3: first=4
+code:
+  STORE_FNC 101 4
+  CALL1 100
+  DONE
+  RETURN 102
+expect:
+  run 1
+  1 STORE_FNC 4=i3
+  run 3
+  4 RETURN 1=1.5
+  exit
+  2 CALL1 builtin=2
+  3 DONE 1=0
+  exit
+
+== a_run_of_a_builtin
+spec: FTEVM-15.1
+globals: 4=2.5
+functions:
+  1: first=1
+entry: 0
+code:
+  DONE
+expect:
+  run 0
+  exit
+  warning "PR_ExecuteProgram: NULL function from exe"

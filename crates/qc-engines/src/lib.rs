@@ -43,7 +43,7 @@ pub use limits::{Applies, Bound, Bsp2, LimitFact, MapFormat, MapLimit, Measure, 
 pub use model_limits::{ModelBound, ModelLimit, ModelLimitFact, SkinWidthCheck};
 pub use tables::{LIMIT_SOURCES, SOURCES};
 
-use qc_progs::Game;
+use qc_progs::{Game, OpcodeSet};
 use qc_project::{ModuleKind, Target};
 
 /// How a progs names a builtin to the engine (ENGT-2.4).
@@ -221,6 +221,23 @@ impl Engine {
             | Self::Kex => Game::Quake,
             Self::QuakeWorld => Game::QuakeWorld,
             Self::Hexen2 => Game::Hexen2,
+        }
+    }
+
+    /// The opcodes that a program built for it is run with here: FTEQW's own (FTEVM-1.1), and the
+    /// game's for every other engine.
+    #[must_use]
+    pub const fn opcodes(self) -> OpcodeSet {
+        match self {
+            Self::Fteqw => OpcodeSet::Fteqw,
+            Self::Vanilla
+            | Self::QuakeSpasm
+            | Self::Ironwail
+            | Self::VkQuake
+            | Self::DarkPlaces
+            | Self::Kex
+            | Self::QuakeWorld
+            | Self::Hexen2 => OpcodeSet::Game,
         }
     }
 

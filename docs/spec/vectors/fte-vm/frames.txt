@@ -1,0 +1,117 @@
+# Frames, think times and random numbers, FTEVM-16.
+# The expect: lines are recorded from FTEQW's virtual machine: cargo xtask oracles fte --record.
+
+== a_frame_and_the_next_think
+spec: FTEVM-16.1
+globals: 28=e1 31=10 100=5 101=i1
+code:
+  STATE 100 101
+  DONE
+expect:
+  run 1
+  1 STATE e1.30=5 e1.44=i1 e1.46=10.1
+  2 DONE
+  exit
+
+== a_frame_of_an_entity_there_can_be_none_of
+spec: FTEVM-16.2
+globals: 28=i600 31=10 100=5 101=i1
+code:
+  STATE 100 101
+  DONE
+expect:
+  run 1
+  1 STATE e0.30=5 e0.44=i1 e0.46=10.1
+  2 DONE
+  exit
+  warning "Bad entity index 600"
+
+== frames_that_go_round
+spec: FTEVM-16.3
+defs: 90=float:cycle_wrapped
+globals: 28=e1 31=10 100=3 101=5 102=1
+fields: e1.30=9
+code:
+  CSTATE 100 101
+  CSTATE 100 101
+  CSTATE 100 101
+  CSTATE 100 101
+  CSTATE 101 100
+  CSTATE 101 100
+  CSTATE 101 100
+  CSTATE 101 100
+  DONE
+expect:
+  run 1
+  1 CSTATE e1.30=3 e1.44=i1 e1.46=10.1
+  2 CSTATE e1.30=4
+  3 CSTATE e1.30=5
+  4 CSTATE 90=1 e1.30=3
+  5 CSTATE e1.30=5
+  6 CSTATE 90=0 e1.30=4
+  7 CSTATE e1.30=3
+  8 CSTATE 90=1 e1.30=5
+  9 DONE
+  exit
+
+== weapon_frames_that_go_round
+spec: FTEVM-16.3
+globals: 28=e2 31=10 100=3 101=4
+code:
+  CWSTATE 100 101
+  CWSTATE 100 101
+  CWSTATE 100 101
+  DONE
+expect:
+  run 1
+  1 CWSTATE e2.44=i1 e2.46=10.1 e2.52=3
+  2 CWSTATE e2.52=4
+  3 CWSTATE e2.52=3
+  4 DONE
+  exit
+
+== a_think_time
+spec: FTEVM-16.4
+globals: 31=10 100=e1 101=2.5
+code:
+  THINKTIME 100 101
+  DONE
+expect:
+  run 1
+  1 THINKTIME e1.46=12.5
+  2 DONE
+  exit
+
+== random_numbers
+spec: FTEVM-16.5
+globals: 100=10 101=20
+code:
+  RAND0 0 0 110
+  RAND1 100 0 111
+  RAND2 100 101 112
+  RAND2 101 100 113
+  DONE
+expect:
+  run 1
+  1 RAND0 110=0.513855
+  2 RAND1 111=1.7572021
+  3 RAND2 112=13.086243
+  4 RAND2 113=14.654846
+  5 DONE
+  exit
+
+== random_vectors
+spec: FTEVM-16.6
+globals: 100=10 101=20 102=30 103=20 104=30 105=40
+code:
+  RANDV0 0 0 110
+  RANDV1 100 0 113
+  RANDV2 100 103 116
+  DONE
+expect:
+  run 1
+  1 RANDV0 110=0x3f038d07 111=0x3e33f168 112=0.3086337
+  2 RANDV1 113=5.345317 114=18.952604 115=5.1518297
+  3 RANDV2 116=17.022308 117=22.264168 118=34.947662
+  4 DONE
+  exit

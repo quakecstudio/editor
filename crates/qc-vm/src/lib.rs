@@ -23,6 +23,9 @@
 //! ([`qc_trace`], `trace.md`), so the differential runner can compare this VM against the id
 //! VM oracle statement by statement.
 //!
+//! A program that FTEQW runs has FTE's opcodes and FTE's memory, in a loop of their own
+//! ([`qc_progs::OpcodeSet::Fteqw`], `docs/spec/fte-vm.md`).
+//!
 //! Implements `docs/spec/vm.md` (VM-1 to VM-19) and the VM limits of `docs/spec/limits.md`
 //! (LIMIT-2 to LIMIT-5). The file format, opcode numbers and value encodings are in
 //! [`qc_progs`] and [`qc_types`]; the edict store is [`qc_edict`].
@@ -30,6 +33,7 @@
 pub mod convert;
 mod error;
 mod exec;
+mod fte;
 mod hexen2;
 mod machine;
 mod ops;
@@ -40,6 +44,7 @@ mod tests;
 
 pub use error::{Divergence, ErrorKind, FieldFault, RunError, StackEntry};
 pub use exec::{Builtins, Context, NoObserver, Observer, ServerState};
+pub use fte::{Access, FteFault, PointerFault, StringValue};
 pub use hexen2::H2_RAND_MAX;
 pub use machine::{GlobalAccessError, Machine, MachineError};
 

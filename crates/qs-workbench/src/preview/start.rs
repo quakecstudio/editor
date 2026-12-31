@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use qc_ide::Precached;
-use qc_progs::Game;
+use qc_progs::{Game, OpcodeSet};
 use qc_project::Loader;
 use qs_commands::{Command, Outcome, Precondition};
 use qs_engine::{LaunchSpec, RunRoot, locate_host, prepare_run_root};
@@ -21,6 +21,15 @@ use super::run_files::{level_name, place_project_assets, place_project_map};
 use super::{GameStart, HasPreview, Host, Live, PlayState, Played, Preview, Step};
 use crate::Workbench;
 use crate::precaches::MissingFileFound;
+
+/// The host's words that run a program with `opcodes`: none for the game's own, which the host
+/// runs without being told.
+pub(super) fn opcode_words(opcodes: OpcodeSet) -> Vec<String> {
+    match opcodes {
+        OpcodeSet::Game => Vec::new(),
+        OpcodeSet::Fteqw => vec![LaunchSpec::OPCODES.to_owned(), opcodes.name().to_owned()],
+    }
+}
 
 impl Preview {
     /// Builds the open project and starts the host on its first program, on `map` or the
@@ -123,7 +132,7 @@ impl Preview {
         start: GameStart,
         game: GameOptions,
     ) -> Result<(), PreviewError> {
-        let words = game.host_words().map_err(PreviewError::GameOptions)?;
+        let mut words = game.host_words().map_err(PreviewError::GameOptions)?;
         let BuiltProgram {
             project,
             progs,
@@ -131,7 +140,9 @@ impl Preview {
             base: built_on,
             flavour,
             game: plays,
+            opcodes,
         } = built;
+        words.extend(opcode_words(opcodes));
         refuse_another_game(&progs, plays)?;
         self.stop();
         place_project_assets(&project, &mod_name, map.as_deref())?;
@@ -148,6 +159,9 @@ impl Preview {
             (plays, Played::Project),
             &mod_name,
         )?;
+        if let Some(live) = &mut self.live {
+            live.opcodes = opcodes;
+        }
         let sounds: Vec<String> = self
             .missing
             .iter()
@@ -233,6 +247,7 @@ impl Preview {
             client,
             host,
             played,
+            opcodes: OpcodeSet::Game,
             map: None,
             classnames: Vec::new(),
             step: Step::Unchecked,

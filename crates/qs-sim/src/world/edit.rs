@@ -6,7 +6,7 @@
 
 use qc_edict::EdictNumber;
 use qc_progs::Progs;
-use qc_types::{DefType, Etype, Slot};
+use qc_types::{Etype, Slot, ValueType};
 use qc_vm::ServerState;
 use qs_units::{Axis, Vec3};
 
@@ -124,12 +124,7 @@ impl World {
         let def = progs
             .ed_find_field(name.as_bytes())
             .ok_or_else(|| EditError::NoSuchField(name.to_owned()))?;
-        let DefType::Known(etype) = def.def_type() else {
-            return Err(EditError::BadValue(format!(
-                "{name} has a type no value has"
-            )));
-        };
-        if !value.matches_type(etype) {
+        if !value.matches_type(def.def_type().into()) {
             return Err(EditError::BadValue(format!("{name} is not of that type")));
         }
         // A string is made only when written; every other value resolves here.
@@ -142,7 +137,7 @@ impl World {
     /// The slots `value` is stored in, a string made for a string.
     fn slots_of(&mut self, progs: &Progs<'_>, value: &QcValue) -> Result<Vec<Slot>, EditError> {
         match value {
-            QcValue::String(text) => Ok(vec![Slot::from_i32(self.make_string(text.clone()))]),
+            QcValue::String(text) => Ok(vec![Slot::from_i32(self.make_entity_text(text.clone()))]),
             other => self.resolve(progs, other),
         }
     }
@@ -153,6 +148,7 @@ impl World {
         Ok(match value {
             QcValue::Float(f) => vec![Slot::from_f32(*f)],
             QcValue::Vector(v) => v.map(Slot::from_f32).to_vec(),
+            QcValue::Number(number) => number.slots(),
             QcValue::Void | QcValue::String(_) => Vec::new(),
             QcValue::Entity(n) => {
                 let number = i32::try_from(*n).map_err(|_| bad("edict"))?;
@@ -476,8 +472,13 @@ pub struct LineHit {
 }
 
 impl QcValue {
-    /// Whether this value is of the type `etype` holds.
-    pub(crate) fn matches_type(&self, etype: Etype) -> bool {
+    /// Whether this value is of the type `kind` holds.
+    pub(crate) fn matches_type(&self, kind: ValueType) -> bool {
+        let etype = match (kind, self) {
+            (ValueType::Id(etype), _) => etype,
+            (ValueType::Number(kind), QcValue::Number(number)) => return number.kind() == kind,
+            (ValueType::Number(_) | ValueType::Other(_), _) => return false,
+        };
         matches!(
             (etype, self),
             (Etype::Float, QcValue::Float(_))

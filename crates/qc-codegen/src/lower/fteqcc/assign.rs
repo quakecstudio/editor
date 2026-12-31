@@ -286,14 +286,21 @@ impl Fteqcc<'_, '_> {
     /// each store's size (FTEF-27.21). One read or stored through an address is not covered
     /// yet.
     fn struct_assign(&mut self, node: &Node, (target, value): (&Node, &Node)) -> Lowered<Name> {
+        let value = self.unparenthesised(value)?;
+        // `QCC_StoreSRefToRef` makes a value of another type the target's number before it is
+        // stored, whatever holds the target (FTEF-29.28).
+        let number = target
+            .typed
+            .etype
+            .filter(|to| matches!(to, Etype::Double | Etype::Int64 | Etype::Uint64));
         if self.through_pointer(target)? {
-            return self.pointer_store(node, (target, value), None);
+            return self.pointer_store(node, (target, value), number);
         }
         if self.by_address(target)? {
-            return self.indexed_store(node, (target, value), None);
+            return self.indexed_store(node, (target, value), number);
         }
         if self.by_global_number(target)? {
-            return self.global_store(node, (target, value), None);
+            return self.global_store(node, (target, value), number);
         }
         let words = self
             .element_type(self.unparenthesised(target)?)
@@ -352,6 +359,13 @@ impl Fteqcc<'_, '_> {
             .unwrap_or(0);
         let from = if null {
             None
+        } else if number.is_some() && number != value.typed.etype {
+            let read = self.converted_value(node, value, number)?;
+            if let Some(made) = self.collapsed(read, stored) {
+                made.c = Some(to);
+                return Ok(to);
+            }
+            Some(read)
         } else if self.is_field(value)?
             || self.through_pointer(value)?
             || self.indexed_by_value(value)?
@@ -409,7 +423,8 @@ impl Fteqcc<'_, '_> {
                 ..BodyStatement::bare(op)
             });
         }
-        Ok(to)
+        // `QCC_CollapseStore`: "if readable, returns source (or dest if the store was folded)".
+        Ok(from.unwrap_or(to))
     }
 
     /// The words of a struct `node` names with no statement: a definition, or an element of
@@ -418,6 +433,7 @@ impl Fteqcc<'_, '_> {
         match node.kind {
             Kind::Expr(Expr::Index) => self.element(node),
             Kind::Expr(Expr::Paren) => self.struct_place(self.only_child(node)?),
+            Kind::Expr(Expr::Member) => self.struct_member(node, Gap::Store),
             _ => self.place(node),
         }
     }

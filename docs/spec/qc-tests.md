@@ -83,7 +83,7 @@ id's own way of stopping on a broken invariant, the `error` builtin.
 - **QCT-4.1** `project.test` builds the project once. When no module builds, it fails with the
   build's problems instead of answering tests. Otherwise it answers:
   - each test with its kind (`unit` or `scenario`), its name, its verdict (`passed`, `failed` or
-    `skipped`) and its message;
+    `skipped`), its message and, for a unit test, each line that the VM warned with (FTEVM-17.2);
   - how many tests had each verdict;
   - `passed`, which is true when no test failed. So a project with no tests passes.
 - **QCT-4.2** The same project and parameters give the same result from the command line

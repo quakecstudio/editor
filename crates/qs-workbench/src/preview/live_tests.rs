@@ -887,6 +887,30 @@ fn the_reload_status_is_cleared_by_the_next_action() {
     }
 }
 
+// spec FTEVM-1.1: a project whose target changed to FTEQW while its game runs is not reloaded into
+// that game, which keeps its own opcodes, and the message says to play it again
+#[test]
+fn a_reload_for_another_engine_asks_for_a_restart() {
+    use crate::preview::{OnLoss, PreviewError};
+    let (mut preview, _) = playing_test();
+    let dir = game_project(
+        "reload-engine",
+        &system_defs(),
+        "progs.dat",
+        Some("quake"),
+        "id1",
+    );
+    let manifest = dir.join("project/quakec.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let fte = text.replace("[project]\n", "[project]\ntarget = \"fte\"\n");
+    std::fs::write(&manifest, fte).unwrap();
+    let mut workbench = Workbench::new(FsLoader, crate::Config::default());
+    workbench.open_project(&dir.join("project")).unwrap();
+    let error = preview.reload(&mut workbench, OnLoss::Reload).unwrap_err();
+    assert!(matches!(error, PreviewError::OtherOpcodes), "{error}");
+    assert!(error.to_string().contains("play it again"));
+}
+
 // No spec statement: L-147: a save is what the next reload measures from, once; a reload with
 // no save since measures from none
 #[test]
@@ -1163,6 +1187,26 @@ fn a_quakeworld_program_plays_as_quakeworld() {
     let (played, spec) = play_project(&plain);
     played.unwrap();
     assert_eq!(definition(&spec.unwrap()), Some("quake"));
+}
+
+// spec FTEVM-1.1: the host is asked for FTE's opcodes when the project's engine is FTEQW, and is
+// not told of opcodes for any other
+#[test]
+fn only_a_project_for_fteqw_plays_with_ftes_opcodes() {
+    let words = ["--opcodes".to_owned(), "fteqw".to_owned()];
+    for (target, asks) in [("fte", true), ("quake", false), ("dp", false)] {
+        let name = format!("opcodes-{target}");
+        let dir = game_project(&name, &system_defs(), "progs.dat", Some("quake"), "id1");
+        let manifest = dir.join("project/quakec.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        let project = format!("[project]\ntarget = \"{target}\"\n");
+        std::fs::write(&manifest, text.replace("[project]\n", &project)).unwrap();
+        let (played, spec) = play_project(&dir);
+        played.unwrap();
+        let extra = spec.unwrap().extra;
+        assert_eq!(extra.windows(2).any(|pair| pair == words), asks, "{target}");
+        assert_eq!(extra.contains(&words[0]), asks, "{target}");
+    }
 }
 
 // spec PRJ-3.15, PRJ-3.7: each module has its own game, as Team Fortress builds Quake and

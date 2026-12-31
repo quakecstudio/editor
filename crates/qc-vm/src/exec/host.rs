@@ -72,6 +72,19 @@ pub trait Builtins {
     fn rand(&mut self) -> Option<u32> {
         None
     }
+
+    /// The bytes of the engine's temporary string `value`, for a pointer into it to read, write
+    /// and lengthen (FTEVM-11.3, FTEVM-12.4): the text and the zeros after it. `None`, the
+    /// default, when `value` is not one, as for every value of a host that gives strings no
+    /// room a pointer can write to.
+    fn engine_buffer(&mut self, _value: i32) -> Option<&mut Vec<u8>> {
+        None
+    }
+
+    /// Prints `message` on the engine's console, `externs->Printf`: an opcode of FTE's that
+    /// carries on after a mistake says so (FTEVM-17.2). A host with no console drops it, which
+    /// is the default.
+    fn warn(&mut self, _message: &str) {}
 }
 
 /// A [`Builtins`] that has no builtins: every call fails as `Bad builtin call number` would be

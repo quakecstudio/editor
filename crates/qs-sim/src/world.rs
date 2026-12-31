@@ -21,7 +21,7 @@ use qc_builtins::info::InfoString;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
 use qc_progs::{Game, Progs};
-use qc_types::Slot;
+use qc_types::{EntityRef, Slot};
 use qc_vm::convert::double_to_float;
 use qc_vm::{Machine, RunError};
 use qs_bsp::Bsp;
@@ -624,6 +624,15 @@ impl World {
         ServerCall::in_frame(&mut self.machine, progs, &mut self.server)
     }
 
+    /// A new string holding the text of a map's key, an edit or a reload (FTEVM-5.3).
+    fn make_entity_text(&mut self, text: Vec<u8>) -> i32 {
+        self.server
+            .builtins
+            .engine_mut()
+            .strings
+            .make_entity_text(text)
+    }
+
     fn make_string(&mut self, text: Vec<u8>) -> i32 {
         self.server.builtins.engine_mut().strings.make(text)
     }
@@ -687,10 +696,10 @@ impl World {
 
     /// The entity value of edict `edict`, id's `EDICT_TO_PROG` (EDICT-1.5).
     fn entity_value(&self, edict: usize) -> i32 {
-        let size = self.machine.edicts().layout().edict_size();
-        i32::try_from(edict)
-            .ok()
-            .and_then(|n| n.checked_mul(size))
-            .unwrap_or(0)
+        self.machine
+            .edicts()
+            .layout()
+            .entity_value(EdictNumber::new(edict))
+            .map_or(0, EntityRef::bits)
     }
 }

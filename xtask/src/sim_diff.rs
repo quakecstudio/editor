@@ -17,7 +17,7 @@ use std::rc::Rc;
 
 use qc_progs::{Progs, ReadOptions};
 use qc_trace::{Record, Trace};
-use qc_types::Slot;
+use qc_types::{Number, Slot};
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_sim::scenario::{HostWords, Moment, NoDriver, Scenario, SignonSchedule};
 use qs_sim::{
@@ -477,6 +477,7 @@ fn zero_of(value: &QcValue) -> QcValue {
         QcValue::Entity(_) => QcValue::Entity(0),
         QcValue::Field(_) => QcValue::Field(String::new()),
         QcValue::Function(_) => QcValue::Function(String::new()),
+        QcValue::Number(number) => QcValue::Number(Number::from_slots(number.kind(), &[])),
         QcValue::Void => QcValue::Void,
     }
 }

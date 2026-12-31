@@ -378,6 +378,17 @@ preview host loads one over the running map, keeping its state as a savegame kee
 - **WORLD-10.5** The report counts the values carried and lists each change as its kind
   (`global`, `field` or `function`), its name and the reason: `removed`, `added`, `type changed
   from T to U`, or `removed, and PLACE named it: now 0`.
+- **WORLD-10.6** With FTE's opcodes (FTEVM-1.1) a value of a pointer's type is translated too,
+  instead of keeping its bits as WORLD-10.4 has it. The pointer then names the same thing in the
+  new progs' memory:
+  - A pointer into a named global, or into an edict's named field, is one to the global or field of
+    that name, as far from its start.
+  - A pointer to the start of a string of the old progs' table is one to the string of the new
+    table with its text.
+  - A pointer to what the new progs lacks is a lost reference, and so is one to a function's local
+    or to a global with no name of its own. It is reported with where the value was, as in
+    WORLD-10.4, and the value is 0.
+  - A null pointer and a pointer to an engine string or temporary string keep their bits.
 
 ## Constants
 

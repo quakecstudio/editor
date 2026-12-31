@@ -1186,6 +1186,11 @@ The oracle is the pinned FTEQCC (`docs/porting.md`); the comparison is DIFF-12's
   which leaves `serverflags` 4 where Raven's `hcc` clears the bit. The fix sets `var_c` to the
   cleared target before the `break`, so the statement is `BITCLRSTORE_F 4, serverflags, serverflags`
   and the store writes `serverflags` back to itself; ours compiles the same.
+- **DIFF-14.14** FTEQCC defect: two rows of `pr_opcodes[]` for `__uint64` are spelled `<`:
+  `{7, "<", "LE_U64", ...}` and `{7, "<", "LT_U64", ...}`. Both cost the same, so the one that
+  `qsort` puts first is taken (FTEF-23.1). Where that is `OP_LE_U64`, `a < b` is true of two equal
+  values. The fix gives `OP_LE_U64`'s row a spelling that no program can write. So a `<` takes
+  `OP_LT_U64`, as ours does (FTEF-23.12). A `<=` has no `__uint64` row, and the fix adds none.
 
 ## DIFF-15 The per-function differential
 

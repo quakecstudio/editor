@@ -367,6 +367,18 @@ impl Builtins for Server {
         self.builtins.rand()
     }
 
+    fn engine_buffer(&mut self, value: i32) -> Option<&mut Vec<u8>> {
+        self.builtins.engine_buffer(value)
+    }
+
+    /// `externs->Printf` (FTEVM-17.2): the warning is on the console and in `qconsole.log`.
+    fn warn(&mut self, message: &str) {
+        self.console_out.extend_from_slice(message.as_bytes());
+        self.quakeworld
+            .log
+            .echo(&self.quakeworld.files, message.as_bytes());
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one match over the builtins the world intercepts reads best whole"

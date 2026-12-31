@@ -685,7 +685,14 @@ impl<'t> Fteqcc<'t, '_> {
         (entity, field): (Name, Name),
         value: Name,
     ) {
-        if let Some(op) = field_storef(etype).filter(|&op| target.valid(op)) {
+        // FTEF-29.20: a value of 64 bits is one `OP_STOREF_I64`.
+        let wide = matches!(etype, Some(Etype::Int64 | Etype::Uint64 | Etype::Double));
+        let storef = if wide {
+            Some(Op::StorefI64)
+        } else {
+            field_storef(etype)
+        };
+        if let Some(op) = storef.filter(|&op| target.valid(op)) {
             self.push(BodyStatement {
                 op,
                 a: Some(entity),

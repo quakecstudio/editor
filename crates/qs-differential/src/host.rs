@@ -28,7 +28,7 @@ use qc_builtins::{EngineState, MockBuiltins};
 use qc_edict::EdictNumber;
 use qc_edict::system::{SysField, SysGlobal, SystemDefs};
 use qc_progs::Progs;
-use qc_types::Slot;
+use qc_types::{EntityRef, Slot};
 use qc_vm::trace::Detail;
 use qc_vm::{Machine, RunError, ServerState};
 
@@ -533,11 +533,11 @@ impl<'s> Host<'s> {
 
     /// The entity value of edict `edict`, id's `EDICT_TO_PROG` (EDICT-1.5).
     pub(crate) fn entity_value(&self, edict: usize) -> i32 {
-        let size = self.machine.edicts().layout().edict_size();
-        i32::try_from(edict)
-            .ok()
-            .and_then(|n| n.checked_mul(size))
-            .unwrap_or(0)
+        self.machine
+            .edicts()
+            .layout()
+            .entity_value(EdictNumber::new(edict))
+            .map_or(0, EntityRef::bits)
     }
 }
 

@@ -65,11 +65,105 @@ pub fn double_to_float(value: f64) -> f32 {
     float
 }
 
+/// 2 to the power of 63, one more than the largest `i64`.
+#[expect(
+    clippy::lossy_float_literal,
+    reason = "the digits are 2^63 exactly, which a double holds"
+)]
+const LONG_END: f64 = 9_223_372_036_854_775_808.0;
+
+/// `(long long)value` for a `double`: truncation toward zero, and the smallest `i64` for a NaN,
+/// an infinity or a value outside the range, as x86-64's `cvttsd2si` answers (FTEVM-7.5).
+#[must_use]
+pub fn double_to_long(value: f64) -> i64 {
+    let truncated = value.trunc();
+    // Both bounds are exact in f64, so the range test is exact; a NaN fails it.
+    if (-LONG_END..LONG_END).contains(&truncated) {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "spec FTEVM-7.5: an integral value in range converts exactly"
+        )]
+        let long = truncated as i64;
+        long
+    } else {
+        i64::MIN
+    }
+}
+
+/// `(unsigned long long)value` for a `double`, as gcc compiles it for x86-64: a value of 2^63 or
+/// more is converted 2^63 lower and its top bit turned over, and any other as
+/// [`double_to_long`] (FTEVM-7.6).
+#[must_use]
+pub fn double_to_ulong(value: f64) -> u64 {
+    if value >= LONG_END {
+        (double_to_long(value - LONG_END) ^ i64::MIN).cast_unsigned()
+    } else {
+        double_to_long(value).cast_unsigned()
+    }
+}
+
+/// `(unsigned int)value` for a `float`, as gcc compiles it for x86-64: the low 32 bits of the
+/// value as a 64-bit whole number (FTEVM-7.7).
+#[must_use]
+pub fn float_to_uint(value: f32) -> u32 {
+    qc_types::c_int(double_to_long(f64::from(value))).cast_unsigned()
+}
+
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::lossy_float_literal,
+        reason = "test code: the literals are the numbers at the edges, some of which round"
+    )]
+
     use super::{
-        VM_FLOAT_TO_INT_INVALID, double_to_float, double_to_int, float_to_int, int_to_float,
+        VM_FLOAT_TO_INT_INVALID, double_to_float, double_to_int, double_to_long, double_to_ulong,
+        float_to_int, float_to_uint, int_to_float,
     };
+
+    // spec FTEVM-7.5: a double or a float becomes the whole number nearest to it on the side of
+    // zero, and the smallest one when it is out of range
+    #[test]
+    fn double_to_long_truncates_toward_zero() {
+        assert_eq!(double_to_long(-1.9), -1);
+        assert_eq!(double_to_long(1.9), 1);
+        assert_eq!(double_to_long(4_294_967_296.5), 4_294_967_296);
+        assert_eq!(double_to_long(-9_223_372_036_854_775_808.0), i64::MIN);
+        // The largest double below 2^63.
+        assert_eq!(
+            double_to_long(9_223_372_036_854_774_784.0),
+            9_223_372_036_854_774_784
+        );
+        for value in [f64::NAN, f64::INFINITY, 9_223_372_036_854_775_808.0, -1e19] {
+            assert_eq!(double_to_long(value), i64::MIN, "{value}");
+        }
+    }
+
+    // spec FTEVM-7.6: from 2^63 up to 2^64 has a value of its own; below 0 it wraps
+    #[test]
+    fn double_to_ulong_reaches_the_upper_half() {
+        assert_eq!(double_to_ulong(7.9), 7);
+        assert_eq!(double_to_ulong(-1.0), u64::MAX);
+        assert_eq!(
+            double_to_ulong(9_223_372_036_854_775_808.0),
+            9_223_372_036_854_775_808
+        );
+        assert_eq!(
+            double_to_ulong(18_446_744_073_709_549_568.0),
+            18_446_744_073_709_549_568
+        );
+        assert_eq!(double_to_ulong(f64::INFINITY), 0);
+        assert_eq!(double_to_ulong(f64::NAN), 9_223_372_036_854_775_808);
+    }
+
+    // spec FTEVM-7.7: a float up to 2^32 has a value of its own; below 0 it wraps
+    #[test]
+    fn float_to_uint_keeps_the_low_bits() {
+        assert_eq!(float_to_uint(3_000_000_000.0), 3_000_000_000);
+        assert_eq!(float_to_uint(-1.0), u32::MAX);
+        assert_eq!(float_to_uint(4_294_967_296.0), 0);
+        assert_eq!(float_to_uint(f32::NAN), 0);
+    }
 
     // spec VM-9.1: (int) truncates toward zero
     // spec BUILTIN-2.1: 1.9 is 1 and -1.9 is -1

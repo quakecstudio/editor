@@ -468,6 +468,7 @@ impl EdictStore {
     /// # Errors
     ///
     /// [`EdictError::BadPointer`] for a value that names no edict below `num_edicts`.
+    #[inline(always)]
     pub fn num_for_edict(&self, value: EntityRef) -> Result<EdictNumber, EdictError> {
         let number = self.edict_number(value).ok_or(EdictError::BadPointer)?;
         if number.index() >= self.num_edicts {

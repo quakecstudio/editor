@@ -2,6 +2,9 @@
 
 //! The texts that the engine makes, such as the one that `ftos` gives, and the number that names each.
 
+use qc_progs::OpcodeSet;
+use qc_vm::StringValue;
+
 use crate::userinfo::ClientSlot;
 
 /// Hexen II's `STRINGTEMP_BUFFERS`, the ring of buffers `ftos` and `vtos` write (H2-4.5).
@@ -14,16 +17,21 @@ pub(super) const H2_STRINGTEMP_BUFFERS: usize = 16;
 /// comparison compares their text, not their numbers (EDICT-13.3, DIFF-9.4). `ftos` and `vtos`
 /// share one buffer value, so each call overwrites the previous text (BUILTIN-7.4).
 ///
+/// For a program run with FTE's opcodes the values are those of FTE's temporary and static
+/// strings, which a pointer opcode tells apart ([`EngineStrings::for_opcodes`], FTEVM-5.1).
+///
 /// It also notes when the buffer's text changes, so the differential host can write a string
 /// record for it (TRACE-4.10, DIFF-3.9), as the oracle's `qs_engine_string_touched` marks the
 /// buffer for its next change-carrying record ([`EngineStrings::take_temp_change`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EngineStrings {
+    /// The opcodes of the program the strings are for, which decide their values.
+    opcodes: OpcodeSet,
     /// The `ftos`/`vtos` buffer value, once allocated (BUILTIN-7.4).
     temp_value: Option<i32>,
     /// Every engine string's text and whether it may be or was freed, in the order made: the
     /// string -1 first, so a value finds its entry without a search. The temp buffer's text is
-    /// updated in place.
+    /// updated in place. A temporary string of FTE's has the zeros after its text too.
     entries: Vec<(Zone, Vec<u8>)>,
     /// Whether the buffer was allocated or given a different text since the last
     /// `take_temp_change` (DIFF-3.9).
@@ -80,7 +88,19 @@ enum Zone {
     Freed(usize),
 }
 
+/// The multiple of bytes a temporary string's size is in FTE's virtual machine (FTEVM-11.3).
+const FTE_TEMP_ALIGN: usize = 4;
+
 impl EngineStrings {
+    /// The strings of the engine that runs a program with `opcodes`: none yet.
+    #[must_use]
+    pub fn for_opcodes(opcodes: OpcodeSet) -> Self {
+        Self {
+            opcodes,
+            ..Self::default()
+        }
+    }
+
     /// QuakeWorld's `PR_SetString (s)` of the buffer `set` (QW-4.2): its index found again,
     /// `for (i = 0; i <= num_prstr; i++) if (pr_strtbl[i] == s) break; if (i < num_prstr)
     /// return -i;`, which misses the newest entry, else the next entry given to it.
@@ -108,13 +128,14 @@ impl EngineStrings {
         let value = match self.temp_value {
             Some(value) => value,
             None => {
-                let value = self.next_value();
+                let value = self.next_value(StringValue::Temporary);
                 self.temp_value = Some(value);
                 self.entries.push((Zone::Kept, Vec::new()));
                 self.temp_changed = true;
                 value
             }
         };
+        let text = self.temporary(text);
         if let Some(entry) = self.entry_mut(value)
             && entry.1 != text
         {
@@ -131,7 +152,7 @@ impl EngineStrings {
         let value = match self.static_value(buffer) {
             Some(value) => value,
             None => {
-                let value = self.next_value();
+                let value = self.next_value(StringValue::Static);
                 self.entries.push((Zone::Kept, Vec::new()));
                 self.statics.push((buffer, value));
                 value
@@ -169,7 +190,16 @@ impl EngineStrings {
     ///
     /// Used for `mapname`, `netname` and the world's `model`; its value never changes.
     pub fn make(&mut self, text: Vec<u8>) -> i32 {
-        let value = self.next_value();
+        let value = self.next_value(StringValue::Static);
+        self.entries.push((Zone::Kept, text));
+        value
+    }
+
+    /// Makes a new string holding `text` of a map's or a tool's, id's `ED_NewString`. FTE gives
+    /// one a temporary string, which a pointer reads and writes (FTEVM-5.3).
+    pub fn make_entity_text(&mut self, text: Vec<u8>) -> i32 {
+        let value = self.next_value(StringValue::Temporary);
+        let text = self.temporary(text);
         self.entries.push((Zone::Kept, text));
         value
     }
@@ -177,7 +207,8 @@ impl EngineStrings {
     /// Makes a new engine string holding `text` that [`Self::unzone`] may free, `strzone`'s
     /// (BUILTIN-18.9).
     pub fn zone(&mut self, text: Vec<u8>) -> i32 {
-        let value = self.next_value();
+        let value = self.next_value(StringValue::Temporary);
+        let text = self.temporary(text);
         self.entries.push((Zone::Zoned, text));
         value
     }
@@ -212,25 +243,64 @@ impl EngineStrings {
     /// The text of the engine string `value`, or `None` when no engine string has it.
     #[must_use]
     pub fn text(&self, value: i32) -> Option<&[u8]> {
-        let (zone, text) = self.entries.get(Self::index(value)?)?;
-        match zone {
-            Zone::Kept | Zone::Zoned => Some(text.as_slice()),
-            Zone::Freed(_) => None,
+        let (zone, text) = self.entries.get(self.index(value)?)?;
+        match (zone, self.opcodes) {
+            (Zone::Freed(_), _) => None,
+            (Zone::Kept | Zone::Zoned, OpcodeSet::Game) => Some(text.as_slice()),
+            (Zone::Kept | Zone::Zoned, OpcodeSet::Fteqw) => text.split(|byte| *byte == 0).next(),
         }
     }
 
-    /// Where the entry of the engine string `value` is: -1's first (EDICT-13.3).
-    fn index(value: i32) -> Option<usize> {
-        usize::try_from(value.checked_neg()?.checked_sub(1)?).ok()
+    /// The bytes of the temporary string `value` and the zeros after them, for a pointer of FTE's
+    /// to read, write and lengthen (FTEVM-11.3, FTEVM-12.4); `None` for any other string.
+    pub fn buffer(&mut self, value: i32) -> Option<&mut Vec<u8>> {
+        let (OpcodeSet::Fteqw, StringValue::Temporary) = (self.opcodes, StringValue::of(value))
+        else {
+            return None;
+        };
+        match self.entry_mut(value)? {
+            (Zone::Kept | Zone::Zoned, text) => Some(text),
+            (Zone::Freed(_), _) => None,
+        }
+    }
+
+    /// `text` as a temporary string holds it: FTE's `PR_AllocTempStringLen` ends it with a zero
+    /// and rounds its size up (FTEVM-11.3).
+    fn temporary(&self, mut text: Vec<u8>) -> Vec<u8> {
+        match self.opcodes {
+            OpcodeSet::Game => {}
+            OpcodeSet::Fteqw => {
+                let size = text.len().saturating_add(1);
+                text.resize(size.next_multiple_of(FTE_TEMP_ALIGN), 0);
+            }
+        }
+        text
+    }
+
+    /// Where the entry of the engine string `value` is: -1's first (EDICT-13.3), or number 0's
+    /// under FTE's opcodes.
+    fn index(&self, value: i32) -> Option<usize> {
+        match self.opcodes {
+            OpcodeSet::Game => usize::try_from(value.checked_neg()?.checked_sub(1)?).ok(),
+            OpcodeSet::Fteqw => usize::try_from(StringValue::number(value)?).ok(),
+        }
     }
 
     /// The entry of the engine string `value`, freed or not.
     fn entry_mut(&mut self, value: i32) -> Option<&mut (Zone, Vec<u8>)> {
-        self.entries.get_mut(Self::index(value)?)
+        let index = self.index(value)?;
+        self.entries.get_mut(index)
     }
 
-    /// The next free engine-string value: -1, then -2, and so on (EDICT-13.3).
-    fn next_value(&mut self) -> i32 {
+    /// The next free engine-string value: -1, then -2, and so on (EDICT-13.3), or the next
+    /// number of the kind `kind` under FTE's opcodes (FTEVM-5.1).
+    fn next_value(&self, kind: StringValue) -> i32 {
+        match self.opcodes {
+            OpcodeSet::Game => {}
+            OpcodeSet::Fteqw => {
+                return kind.value(u32::try_from(self.entries.len()).unwrap_or(u32::MAX));
+            }
+        }
         let next = self
             .entries
             .len()

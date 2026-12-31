@@ -1825,3 +1825,52 @@ fn hexen2_alloc_temp() {
     let mut quake = EdictStore::new(layout_105(), 1).unwrap();
     assert_eq!(quake.alloc_temp(5.0), None);
 }
+
+// ---- FTEVM: the layout FTE's virtual machine uses ----
+
+/// The layout FTE's opcodes use for a program whose entities have [`FIELDS_105`] fields.
+fn fte_layout() -> EdictLayout {
+    let bytes = qc_progs::write(&qc_progs::ProgsFile {
+        entityfields: i32::try_from(FIELDS_105).unwrap(),
+        global_defs: vec![qc_progs::Def::default()],
+        field_defs: vec![qc_progs::Def::default()],
+        functions: vec![qc_progs::Function::default()],
+        statements: vec![qc_progs::Statement::default()],
+        strings: vec![0],
+        globals: vec![Slot::ZERO; GLOBALS_128],
+        ..qc_progs::ProgsFile::default()
+    })
+    .unwrap();
+    let progs = qc_progs::Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    EdictLayout::for_opcodes(&progs, qc_progs::OpcodeSet::Fteqw).unwrap()
+}
+
+// spec FTEVM-2.7: an entity value is the entity's number
+// spec FTEVM-2.4: a pointer to a field is its address, and only a field's address is one
+#[test]
+fn fte_numbers_entities_and_addresses_fields() {
+    let layout = fte_layout();
+    assert_eq!(layout.opcodes(), qc_progs::OpcodeSet::Fteqw);
+    assert_eq!(layout_105().opcodes(), qc_progs::OpcodeSet::Game);
+    assert_eq!(layout_105().fte_memory(), None);
+    let three = EdictNumber::new(3);
+    assert_eq!(layout.entity_value(three), Some(EntityRef::from_bits(3)));
+    assert_eq!(layout.multiple_of_edict(EntityRef::from_bits(3)), Some(3));
+    assert_eq!(layout.multiple_of_edict(EntityRef::from_bits(-1)), None);
+
+    let memory = *layout.fte_memory().unwrap();
+    let address = i32::try_from(memory.fields(three).unwrap()).unwrap();
+    let pointer = layout.pointer_value(three, 46).unwrap();
+    assert_eq!(pointer, PointerRef::from_bits(address + 4 * 46));
+    assert_eq!(layout.pointer_slot(pointer), Some((three, 46)));
+    assert_eq!(layout.pointer_value(three, FIELDS_105), None);
+    assert_eq!(layout.pointer_value(EdictNumber::new(usize::MAX), 0), None);
+    let global = i32::try_from(memory.globals()).unwrap();
+    for other in [address + 1, address - 4, global, 0, -1] {
+        assert_eq!(
+            layout.pointer_slot(PointerRef::from_bits(other)),
+            None,
+            "{other}"
+        );
+    }
+}

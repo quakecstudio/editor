@@ -5,11 +5,10 @@
 
 use qc_edict::EdictNumber;
 use qc_progs::{Def, Progs};
-use qc_types::{DefType, EntityRef, Etype, Slot};
+use qc_types::{EntityRef, Number, Slot, ValueType};
 use qc_vm::convert::float_to_int;
 
 use super::World;
-use super::save::known;
 use super::state::{RawState, State, read_globals, read_state, typed_value};
 use crate::messages::ServerCounts;
 use crate::offsets::{FieldOffset, GlobalOffset};
@@ -30,6 +29,8 @@ pub enum QcValue {
     Field(String),
     /// A function's name; one naming no function is empty.
     Function(String),
+    /// A number of one of FTE's number types (FTEVM-19.1).
+    Number(Number),
     /// Nothing.
     Void,
 }
@@ -99,26 +100,28 @@ impl World {
         let own = || {
             let mut defs = progs.field_defs().iter().skip(1);
             let def = defs.find(|def| progs.string(def.s_name) == Some(name.as_bytes()))?;
-            let (_, etype, first) = named(progs, def)?;
-            Some((etype, first))
+            let (_, kind, first) = named(progs, def)?;
+            Some((kind, first))
         };
         let system = self.defs().field_by_name(name);
-        let (etype, first) = system.map(|var| (var.etype, var.slot)).or_else(own)?;
+        let (kind, first) = system
+            .map(|var| (ValueType::from(var.etype), var.slot))
+            .or_else(own)?;
         let slot = |i| self.slot_of(n, FieldOffset::new(first.saturating_add(i)));
         let slots = [slot(0), slot(1), slot(2)];
-        let held = slots.get(..etype.slot_count())?;
-        Some(self.value(progs, etype, held))
+        let held = slots.get(..kind.slot_count())?;
+        Some(self.value(progs, kind, held))
     }
 
     /// Field `def` of edict `n` with its value, `None` for a definition [`named`] skips.
     pub(super) fn field_value(&self, progs: &Progs<'_>, n: usize, def: Def) -> Option<NamedValue> {
-        let (name, etype, first) = named(progs, def)?;
-        let slots: Vec<Slot> = (0..etype.slot_count())
+        let (name, kind, first) = named(progs, def)?;
+        let slots: Vec<Slot> = (0..kind.slot_count())
             .map(|i| self.slot_of(n, FieldOffset::new(first.saturating_add(i))))
             .collect();
         Some(NamedValue {
             name,
-            value: self.value(progs, etype, &slots),
+            value: self.value(progs, kind, &slots),
         })
     }
 
@@ -136,9 +139,9 @@ impl World {
         String::from_utf8_lossy(&self.string_value(progs, value).unwrap_or_default()).into_owned()
     }
 
-    /// The value `slots` hold as `etype`.
-    fn value(&self, progs: &Progs<'_>, etype: Etype, slots: &[Slot]) -> QcValue {
-        typed_value(progs, self, etype, slots)
+    /// The value `slots` hold as `kind`.
+    fn value(&self, progs: &Progs<'_>, kind: ValueType, slots: &[Slot]) -> QcValue {
+        typed_value(progs, self, kind, slots)
     }
 
     /// The whole state, every edict below `num_edicts` included, free or not (P3-25).
@@ -178,18 +181,18 @@ impl RawState for World {
 
 /// A definition's name, type and first slot, `None` for one with no name or a vector's
 /// component.
-pub(super) fn named(progs: &Progs<'_>, def: Def) -> Option<(String, Etype, usize)> {
+pub(super) fn named(progs: &Progs<'_>, def: Def) -> Option<(String, ValueType, usize)> {
     let name = progs.string(def.s_name).filter(|n| !n.is_empty())?;
     let components = [&b"_x"[..], b"_y", b"_z"];
     if components.iter().any(|c| name.ends_with(c)) {
         return None;
     }
-    let etype = match def.def_type() {
-        DefType::Known(etype) => etype,
-        DefType::Unknown(_) => known(def.def_type()),
-    };
     let first = usize::try_from(def.ofs).ok()?;
-    Some((String::from_utf8_lossy(name).into_owned(), etype, first))
+    Some((
+        String::from_utf8_lossy(name).into_owned(),
+        def.def_type().into(),
+        first,
+    ))
 }
 
 #[cfg(test)]

@@ -316,11 +316,12 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
 
     /// The entity value of edict `n`, id's `EDICT_TO_PROG`.
     pub(crate) fn value_of(&self, n: usize) -> i32 {
-        let size = self.vm.machine_view().edicts().layout().edict_size();
-        i32::try_from(n)
-            .ok()
-            .and_then(|n| n.checked_mul(size))
-            .unwrap_or(0)
+        self.vm
+            .machine_view()
+            .edicts()
+            .layout()
+            .entity_value(EdictNumber::new(n))
+            .map_or(0, EntityRef::bits)
     }
 
     /// Sets a float field.

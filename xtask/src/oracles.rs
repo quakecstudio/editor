@@ -24,6 +24,8 @@
 //! - `cargo xtask oracles rerelease <dir>` builds them and compiles the six rerelease codebases
 //!   under `<dir>` with FTEQCC into `target/oracles/rerelease/`, checking each progs.dat and
 //!   .lno.
+//! - `cargo xtask oracles fte [--record]` builds them and runs FTE's opcodes in our VM and in
+//!   FTEQW's (`oracles/fte.rs`).
 //! - `cargo xtask oracles scenarios [<name>...]` builds them and runs only the scenario tests of
 //!   `oracles/scenarios.rs`, or the ones named.
 //! - `cargo xtask oracles fuzz <scenario | init | progs | all> [--time <seconds>]` builds the
@@ -43,6 +45,7 @@ mod defects;
 mod engine;
 pub(crate) use engine::Game;
 mod extract;
+pub(crate) mod fte;
 mod fuzz;
 mod gmqcc;
 mod grammar;
@@ -78,6 +81,8 @@ const VM_UPSTREAM: &str = "quake";
 const ENGINE_UPSTREAM: &str = "quake-engine";
 /// The upstream of uHexen2's files the Hexen II server oracle compiles.
 const HEXEN2_UPSTREAM: &str = "uhexen2";
+/// The upstream of FTEQW's files, which FTEQCC and the FTE oracle compile.
+const FTE_UPSTREAM: &str = "fteqcc";
 pub(crate) const OUT: &str = "target/oracles";
 
 /// When this environment variable is set and not empty, our harness files are built with
@@ -425,6 +430,33 @@ const FTEQCC_FILES: [&str; 10] = [
     "engine/qclib/qcctui.c",
 ];
 
+/// The files of FTEQW's virtual machine, compiled unchanged: `engine/qclib`'s, the compiler's among
+/// them, because `pr_exec.c`'s debugger and `initlib.c` call it (`oracles/README.md`, "The FTE
+/// oracle").
+const FTE_FILES: [&str; 13] = [
+    "engine/qclib/initlib.c",
+    "engine/qclib/pr_edict.c",
+    "engine/qclib/pr_exec.c",
+    "engine/qclib/pr_multi.c",
+    "engine/qclib/hash.c",
+    "engine/qclib/qcd_main.c",
+    "engine/qclib/qcc_cmdlib.c",
+    "engine/qclib/comprout.c",
+    "engine/qclib/qccmain.c",
+    "engine/qclib/qcc_pr_comp.c",
+    "engine/qclib/qcc_pr_lex.c",
+    "engine/qclib/decomp.c",
+    "engine/qclib/packager.c",
+];
+
+/// The FTE oracle's own files, compiled with every warning an error; it shares the trace writer
+/// and the random generator.
+const FTE_HARNESS: [&str; 3] = [
+    "oracles/fte/fte.c",
+    "oracles/engine/rand.c",
+    "oracles/trace/trace.c",
+];
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Sources {
@@ -463,6 +495,8 @@ enum Target {
     /// The Hexen II server oracle, over uHexen2's `quakedef.h` and
     /// `oracles/hexen2/extracted.h`.
     Hexen2,
+    /// The FTE oracle, over `oracles/fte/quakedef.h`.
+    Fte,
 }
 
 /// Where the built oracles are.
@@ -485,6 +519,8 @@ pub(crate) struct Oracles<'a> {
     /// FTEQCC with the defects of [`defects::FIXES`] fixed, which proves a divergence an
     /// FTEQCC defect (DIFF-14.12).
     pub(crate) fteqcc_fixed: PathBuf,
+    /// FTEQW's virtual machine running one program (`oracles/fte/`, FTEVM); not built on Windows.
+    pub(crate) fte: PathBuf,
     pub(crate) work: PathBuf,
     pub(crate) rerelease: PathBuf,
     /// What runs them: the system, or a test's fake.
@@ -496,7 +532,7 @@ pub(crate) struct Oracles<'a> {
 /// ```text
 /// [--recorded | build | scenarios [<name>...] | fuzz <target>... [--time <s>]
 ///  | builtins [--record | --recorded] | codegen [--record] | grammar [--record | --recorded]
-///  | id101 <codebase directory> | rerelease <directory of codebases>
+///  | fte [--record] | id101 <codebase directory> | rerelease <directory of codebases>
 ///  | engine <script> <trace> | json <trace>]
 /// ```
 #[derive(clap::Parser, Debug)]
@@ -522,6 +558,8 @@ enum OracleCommand {
     },
     /// The grammar differential.
     Grammar(Recording),
+    /// FTE's opcodes in our VM against FTEQW's own virtual machine (FTEVM).
+    Fte(fte::Args),
     /// Fuzz the VM oracle's targets.
     Fuzz(fuzz::Args),
     /// The VM vectors' scenarios, every one when none is named.
@@ -643,6 +681,7 @@ fn run(
         OracleCommand::Grammar(Recording { record, .. }) => {
             grammar::check(root, &build()?, *record)
         }
+        OracleCommand::Fte(options) => fte::check(root, &build()?, options),
         OracleCommand::Fuzz(options) => fuzz::run(root, options, exec, net),
         OracleCommand::Scenarios { names } => {
             let oracles = build()?;
@@ -657,6 +696,7 @@ fn run(
             println!("oracles: qwsv-oracle at {}", oracles.qwsv.display());
             if !cfg!(windows) {
                 println!("oracles: hexen2-oracle at {}", oracles.hexen2.display());
+                println!("oracles: fte-oracle at {}", oracles.fte.display());
             }
             println!("oracles: fteqcc at {}", oracles.fteqcc.display());
             println!(
@@ -803,7 +843,7 @@ fn generate(
             stem.to_ascii_uppercase(),
             match target {
                 Target::Engine | Target::Hexen2 => "#include \"extracted.h\"\n",
-                Target::Vm => "",
+                Target::Vm | Target::Fte => "",
             }
         );
         for name in &entry.functions {
@@ -819,6 +859,7 @@ fn generate(
             Target::Engine => "engine_id",
             Target::Hexen2 => "hexen2_id",
             Target::Vm => "id",
+            Target::Fte => "fte",
         };
         let file = out.join(format!("{prefix}_{stem}.c"));
         fs::write(&file, c).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -884,6 +925,7 @@ fn locate<'a>(root: &Path, exec: &'a dyn Exec) -> Oracles<'a> {
         hexen2_view: bin.join(Compiler::executable("hexen2-view-oracle")),
         fteqcc: bin.join(Compiler::executable("fteqcc")),
         fteqcc_fixed: bin.join(Compiler::executable("fteqcc-fixed")),
+        fte: bin.join(Compiler::executable("fte-oracle")),
         work: out.join("work"),
         rerelease: out.join("rerelease"),
         exec,
@@ -936,7 +978,10 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
         && oracles.engine.is_file()
         && oracles.qwsv.is_file()
         && (cfg!(windows)
-            || oracles.view.is_file() && oracles.hexen2.is_file() && oracles.hexen2_view.is_file())
+            || oracles.view.is_file()
+                && oracles.hexen2.is_file()
+                && oracles.hexen2_view.is_file()
+                && oracles.fte.is_file())
         && oracles.fteqcc.is_file()
         && oracles.fteqcc_fixed.is_file()
         && fs::read_to_string(&stamp_file).is_ok_and(|s| s.trim() == stamp_now)
@@ -974,7 +1019,7 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
     // FTEQCC, unchanged, without zlib: it then cannot read or write compressed archives, which
     // compiling a progs.src never needs. `qcc_pr_comp.c` calls the POSIX `strcasecmp`, which
     // the Windows C runtime names `_stricmp`.
-    let fteqcc_dir = cache.join("fteqcc");
+    let fteqcc_dir = cache.join(FTE_UPSTREAM);
     let fteqcc_defines: &[&str] = if cfg!(windows) {
         &["NO_ZLIB", "strcasecmp=_stricmp"]
     } else {
@@ -1005,6 +1050,8 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
         compiler.link(&hexen2_objects, &oracles.hexen2)?;
         let hexen2_view_objects = compile_hexen2_view(root, &cache, &objects, &compiler)?;
         compiler.link(&hexen2_view_objects, &oracles.hexen2_view)?;
+        let fte_objects = compile_fte(root, &sources, &cache, &objects, &compiler)?;
+        compiler.link(&fte_objects, &oracles.fte)?;
     }
     // DIFF-14.12: the same FTEQCC with its defects fixed, from a copy of the tree whose
     // `qcc_pr_comp.c` has every fix of `defects::FIXES` applied.
@@ -1026,7 +1073,7 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
         .map_err(|e| format!("{}: {e}", stamp_file.display()))?;
     println!(
         "oracles: built qcc, vm-oracle, engine-oracle, qwsv-oracle, view-oracle, hexen2-oracle, \
-         hexen2-view-oracle, fteqcc and fteqcc-fixed in {}",
+         hexen2-view-oracle, fte-oracle, fteqcc and fteqcc-fixed in {}",
         bin.display()
     );
     Ok(oracles)
@@ -1374,6 +1421,50 @@ fn compile_hexen2_view(
                 code,
                 includes: &includes,
                 defines: if client { &["QS_CLIENT_RAND"] } else { &[] },
+                forced_include,
+            },
+            &object,
+        )?;
+        built.push(object);
+    }
+    Ok(built)
+}
+
+/// The FTE oracle's objects: [`FTE_FILES`] from FTE's tree, each given `oracles/fte/compat.h`, the
+/// functions extracted for it, and [`FTE_HARNESS`]. SEPARATEINCLUDES has `pr_exec.c` include our
+/// `execloop16d.h` and `execloop32d.h`, which watch each statement.
+fn compile_fte(
+    root: &Path,
+    sources: &Sources,
+    cache: &Path,
+    objects: &Path,
+    compiler: &Compiler,
+) -> Result<Vec<PathBuf>, String> {
+    let fteqw = cache.join(FTE_UPSTREAM);
+    let includes = vec![
+        root.join("oracles/fte"),
+        root.join("oracles/engine"),
+        fteqw.join("engine/qclib"),
+    ];
+    let compat = root.join("oracles/fte/compat.h");
+    let whole = FTE_FILES
+        .iter()
+        .map(|file| (fteqw.join(file), Code::Upstream, Some(compat.as_path())));
+    let extracted = generate(sources, cache, objects, Target::Fte)?
+        .into_iter()
+        .map(|source| (source, Code::Upstream, None));
+    let ours = FTE_HARNESS
+        .iter()
+        .map(|file| (root.join(file), Code::Ours, None));
+    let mut built = Vec::new();
+    for (source, code, forced_include) in whole.chain(extracted).chain(ours) {
+        let object = objects.join(format!("fte_{}.o", stem(&source)));
+        compiler.object(
+            &Unit {
+                source: &source,
+                code,
+                includes: &includes,
+                defines: &["SEPARATEINCLUDES", "NO_ZLIB"],
                 forced_include,
             },
             &object,

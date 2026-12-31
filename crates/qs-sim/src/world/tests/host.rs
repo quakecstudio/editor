@@ -5,10 +5,11 @@
 
 use qc_builtins::engine_state::Rng;
 use qc_builtins::math::random;
+use qc_progs::OpcodeSet;
 use qc_vm::convert::float_to_int;
 
-use super::{P, Running, entity, ledge, player, run_on};
-use crate::UserCmd;
+use super::{P, Running, compile_for_fteqw, entity, ledge, player, run_on, running_from};
+use crate::{LoadOptions, UserCmd};
 
 /// The frame `Host_FilterTime` runs at most often, 1/72 of a second.
 const FRAME: f64 = 1.0 / 72.0;
@@ -20,6 +21,86 @@ fn printed(run: &mut Running, text: &[u8]) -> bool {
         .packets
         .iter()
         .any(|packet| packet.windows(text.len()).any(|w| w == text))
+}
+
+/// `source`'s ticker, built for FTEQW and run with its opcodes for a frame.
+fn on_ftes_opcodes(source: &str) -> Running {
+    with_keys(source, "")
+}
+
+/// [`on_ftes_opcodes`], the ticker's entity having the keys `keys` too.
+fn with_keys(source: &str, keys: &str) -> Running {
+    let options = LoadOptions {
+        opcodes: OpcodeSet::Fteqw,
+        ..LoadOptions::default()
+    };
+    let entities = entity("ticker", "0 0 0", keys);
+    let mut run = running_from(
+        &ledge(),
+        compile_for_fteqw(source),
+        &entities,
+        Vec::new(),
+        options,
+    );
+    run.frames(1, 0.1).unwrap();
+    run
+}
+
+// spec FTEVM-17.2, FTEVM-18.7: a warning is a line of the server's console, and the program carries on
+#[test]
+fn a_warning_is_on_the_console() {
+    let run = on_ftes_opcodes(
+        "int bits;\n\
+         void() ticker = { bits = -2147418113i; string *at = (string *)&bits; \
+         if (*at != \"x\") self.frags = 1; };\n",
+    );
+    assert_eq!(run.world.float(2, "frags"), 1.0);
+    let console = String::from_utf8_lossy(&run.world.server.console_out);
+    assert!(
+        console.contains("invalid temp string 8000ffff\n"),
+        "{console}"
+    );
+    assert_eq!(console.matches("ticker").count(), 0, "no call stack");
+}
+
+// spec FTEVM-11.3, FTEVM-12.4: a pointer into a builtin's temporary string reads and writes its
+// text
+#[test]
+fn a_pointer_reaches_a_builtins_string() {
+    let run = on_ftes_opcodes(
+        "string(float value) ftos = #26;\n\
+         void() ticker = { string text = ftos(7); int *at = (int *)text; self.frags = *at; \
+         *at = 57i; if (text == \"9\") self.health = 1; };\n",
+    );
+    assert_eq!(run.world.float(2, "frags"), f32::from(b'7'));
+    assert_eq!(run.world.float(2, "health"), 1.0);
+}
+
+// spec FTEVM-19.2: a map key sets a field of each of FTE's number types
+#[test]
+fn a_map_key_sets_ftes_numbers() {
+    let run = with_keys(
+        ".int amount; .__int64 big; .__double exact;\n\
+         void() ticker = { if (self.amount == 12i) self.frags = 1; \
+         if (self.big == 4294967297ll) self.health = 1; \
+         if (self.exact > 0.4 && self.exact < 0.6) self.armorvalue = 1; };\n",
+        "\"amount\" \"12\"\n\"big\" \"4294967297\"\n\"exact\" \"0.5\"\n",
+    );
+    for field in ["frags", "health", "armorvalue"] {
+        assert_eq!(run.world.float(2, field), 1.0, "{field}");
+    }
+}
+
+// spec FTEVM-5.3: a pointer reads and writes the characters of a map key's text
+#[test]
+fn a_pointer_reaches_a_map_keys_text() {
+    let run = with_keys(
+        "void() ticker = { int *at = (int *)self.target; self.frags = *at; \
+         *at = 57i; if (self.target == \"9\") self.health = 1; };\n",
+        "\"target\" \"7\"\n",
+    );
+    assert_eq!(run.world.float(2, "frags"), f32::from(b'7'));
+    assert_eq!(run.world.float(2, "health"), 1.0);
 }
 
 // spec MOVE-6.1: the random source starts at state 1

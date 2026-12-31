@@ -7,7 +7,7 @@ use crate::offsets::GlobalOffset;
 use std::fmt;
 
 use qc_progs::Progs;
-use qc_types::{Etype, Slot};
+use qc_types::{Slot, ValueType};
 
 use super::World;
 use super::inspect::{QcValue, named};
@@ -93,7 +93,7 @@ impl World {
             .map(|f| (f.parm_start, f.parm_start.saturating_add(f.locals)));
         let mut global = None;
         for def in progs.global_defs().iter() {
-            let Some((def_name, etype, first)) = named(progs, def) else {
+            let Some((def_name, kind, first)) = named(progs, def) else {
                 continue;
             };
             if def_name != name {
@@ -102,7 +102,7 @@ impl World {
             let ofs = i32::try_from(first).unwrap_or(i32::MAX);
             let local = range.is_some_and(|(start, end)| ofs >= start && ofs < end);
             if local {
-                return Ok(self.global_value(progs, etype, first));
+                return Ok(self.global_value(progs, kind, first));
             }
             // Another function's local is not a global.
             let anyones_local = progs
@@ -110,19 +110,19 @@ impl World {
                 .iter()
                 .any(|f| ofs >= f.parm_start && ofs < f.parm_start.saturating_add(f.locals));
             if global.is_none() && !anyones_local {
-                global = Some((etype, first));
+                global = Some((kind, first));
             }
         }
         global
-            .map(|(etype, first)| self.global_value(progs, etype, first))
+            .map(|(kind, first)| self.global_value(progs, kind, first))
             .ok_or_else(|| EvalError::Unknown(name.to_owned()))
     }
 
-    fn global_value(&self, progs: &Progs<'_>, etype: Etype, first: usize) -> QcValue {
-        let slots: Vec<Slot> = (0..etype.slot_count())
+    fn global_value(&self, progs: &Progs<'_>, kind: ValueType, first: usize) -> QcValue {
+        let slots: Vec<Slot> = (0..kind.slot_count())
             .map(|i| RawState::global(self, GlobalOffset::new(first.saturating_add(i))))
             .collect();
-        typed_value(progs, self, etype, &slots)
+        typed_value(progs, self, kind, &slots)
     }
 }
 

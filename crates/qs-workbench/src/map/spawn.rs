@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use qc_codegen::compile_module;
-use qc_progs::{Progs, ReadOptions};
+use qc_progs::{OpcodeSet, Progs, ReadOptions};
 use qc_project::ModuleKind;
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::qbsp::load_map_file;
@@ -21,6 +21,8 @@ use crate::{GameMode, Workbench, WorkbenchError};
 /// memory, the entity lump, and the BSP it spawns in.
 pub(crate) struct MapSpawn {
     program: Vec<u8>,
+    /// The opcodes the program is run with, its module's engine's.
+    opcodes: OpcodeSet,
     entities: Vec<u8>,
     /// The compiled map, `None` for a `.map` that does not compile and has no BSP beside it,
     /// which spawns in an empty world.
@@ -96,6 +98,7 @@ impl MapSpawn {
         settings.extend(mode.settings());
         let options = LoadOptions {
             settings,
+            opcodes: self.opcodes,
             room: self.room,
             edition: self.game.spawned_edition(),
             // The player that plays a map to check it asks for `god` (BOT-12.2).
@@ -174,10 +177,12 @@ impl<L: crate::Loader> Workbench<L> {
             return Err(WorkbenchError::NoProject);
         }
         let mut program = None;
+        let mut opcodes = OpcodeSet::Game;
         for module in self.host.project_modules() {
             if module.kind != ModuleKind::Ssqc {
                 continue;
             }
+            opcodes = module.engine.opcodes();
             let names = module.names;
             let compiled = compile_module(module.db, module.input, |id| {
                 names.get(id.index()).cloned().unwrap_or_default()
@@ -231,6 +236,7 @@ impl<L: crate::Loader> Workbench<L> {
         };
         Ok(MapSpawn {
             program,
+            opcodes,
             entities,
             compiled,
             places,

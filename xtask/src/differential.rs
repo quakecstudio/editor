@@ -15,6 +15,9 @@
 //! - `cargo xtask differential --full` runs every oracle-built codebase, the nightly corpus,
 //!   enforcing zero divergences and reporting statement coverage (DIFF-11, ADR-0013).
 //!
+//! Both also run FTE's opcodes against FTEQW's own virtual machine, as `cargo xtask oracles fte`
+//! does (FTEVM).
+//!
 //! The corpus progs must be built first (`cargo xtask corpus build`); the asset cache is
 //! `$QS_TEST_ASSETS` (the same default as `cargo xtask corpus`).
 
@@ -64,7 +67,9 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
         .arg(&assets)
         .status()
         .map_err(|e| format!("cannot run the differential suite: {e}"))?;
-    Ok(status.success())
+    // FTE's opcodes against FTEQW's own virtual machine: a minute at most, so in both modes.
+    let fte = oracles::fte::check(root, &oracles, &oracles::fte::Args::default())?;
+    Ok(status.success() && fte)
 }
 
 /// The asset cache root (`$QS_TEST_ASSETS`, else the default under the cache directory), where

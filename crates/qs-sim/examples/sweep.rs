@@ -127,6 +127,7 @@ fn run(
         .map_err(|e| format!("{e:?}"))?
         .edition();
     let options = LoadOptions {
+        opcodes: qc_progs::OpcodeSet::Game,
         localization,
         // H2-6.1: only Hexen II loads strings.txt.
         host_strings: HostStrings::default(),

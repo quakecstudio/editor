@@ -50,7 +50,10 @@ impl Fteqcc<'_, '_> {
         if opcodes.is_empty() {
             // FTEF-19.55: a number made a vector is multiplied by `'1 1 1'`, a null too.
             let scale = match (from, to) {
-                (Etype::Integer | Etype::Uint, Etype::Integer | Etype::Uint) => return Ok(value),
+                (Etype::Integer | Etype::Uint, Etype::Integer | Etype::Uint)
+                | (Etype::Int64 | Etype::Uint64, Etype::Int64 | Etype::Uint64) => {
+                    return Ok(value);
+                }
                 // FTEF-19.31, FTEF-22.2: the casts "acceptable but probably an error", pointers,
                 // strings, integers and functions among themselves, an integer to an entity and
                 // back, and with `qccx` a float to an entity or a string and back, keep the word.

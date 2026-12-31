@@ -61,10 +61,10 @@ impl World {
         // The field definition, as [`named`] lists them, that holds each slot.
         let mut owner: Vec<Option<usize>> = Vec::new();
         for (index, def) in defs.iter().enumerate() {
-            let Some((_, etype, first)) = named(progs, def) else {
+            let Some((_, kind, first)) = named(progs, def) else {
                 continue;
             };
-            for slot in first..first.saturating_add(etype.slot_count()) {
+            for slot in first..first.saturating_add(kind.slot_count()) {
                 if owner.len() <= slot {
                     owner.resize(slot.saturating_add(1), None);
                 }

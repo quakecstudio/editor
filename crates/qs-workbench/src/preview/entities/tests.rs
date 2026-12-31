@@ -155,6 +155,13 @@ fn typed_values_are_read_by_kind() {
         parse_value("function", "think").unwrap()["type"],
         "function"
     );
+    // spec BRIDGE-5.1: one of FTE's numbers is typed whole, past what a double holds
+    assert_eq!(
+        parse_value("int64", " -9007199254740993 ").unwrap()["value"],
+        json!(-9_007_199_254_740_993_i64)
+    );
+    assert_eq!(parse_value("uint", "-1"), None);
+    assert_eq!(parse_value("integer", "1.5"), None);
     assert_eq!(parse_value("float", "x"), None);
     assert_eq!(parse_value("function", ""), None);
     assert_eq!(parse_value("pointer", "1"), None);

@@ -21,8 +21,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use qc_progs::Progs;
-use qc_progs::opcode::Opcode;
+use qc_progs::{Op, Progs};
 use qc_sema::{Db, FileId};
 use qc_syntax::ast::{AstNode as _, Initializer};
 
@@ -498,7 +497,7 @@ fn is_whole_block(text: &[u8]) -> bool {
 }
 
 /// The functions each function of `progs` calls by name (DIFF-15.8): for each body, the
-/// functions whose index the global a `CALL0` to `CALL8` of it calls holds; a call through a
+/// functions whose index the global a call of it names holds, `CALL1H` to `CALL8H` included; a call through a
 /// variable or field, whose global holds no function, adds none.
 fn calls(progs: &Progs<'_>) -> BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>> {
     let functions = progs.functions();
@@ -513,8 +512,7 @@ fn calls(progs: &Progs<'_>) -> BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>> {
     for (range, name) in body_ranges(progs) {
         let callees = graph.entry(name).or_default();
         for statement in range.filter_map(|s| progs.statements().get(s)) {
-            let is_call = Opcode::from_number(statement.op)
-                .is_some_and(|op| (Opcode::Call0..=Opcode::Call8).contains(&op));
+            let is_call = Op::from_number(statement.op).is_some_and(|op| op.call().is_some());
             let held = usize::try_from(statement.a)
                 .ok()
                 .and_then(|a| progs.globals().get(a));

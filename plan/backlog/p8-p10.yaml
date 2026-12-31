@@ -1654,7 +1654,7 @@ groups:
         verify:
           - cargo xtask ci
       - key: P10-11
-        title: Compile `alloca`, arrays sized while the program runs, and vector parts in arrays
+        title: Compile `alloca`, arrays sized while the program runs, vector parts in arrays and the 64-bit updates left
         labels:
           - L4-bridges
           - area:compiler
@@ -1664,10 +1664,10 @@ groups:
           - COMP-1
           - COMP-8
         summary: |
-          Our compiler does not write three things that FTEQCC does: `alloca`, an array whose size is known only when the program runs, and an assignment to one part of a vector in an array, such as `array[i].vec_z += x`. The virtual machine already runs what FTEQCC writes for them.
+          Our compiler does not write four things that FTEQCC does: `alloca`, an array whose size is known only when the program runs, and an assignment to one part of a vector in an array, such as `array[i].vec_z += x`. The fourth is a group of updates of doubles and 64-bit integers: `d += x` of a `__double`, `*p += x` through a pointer, `f++` of a field, `&` and `|` of a double, and `c ? a : b` whose two values have different types. The virtual machine already runs what FTEQCC writes for them.
         depends: []
         deliverable:
-          - 'crates/qc-codegen/src/ and crates/qc-sema/src/: the three'
+          - 'crates/qc-codegen/src/ and crates/qc-sema/src/: the four'
           - 'docs/spec/: a statement for each, which names FTEQCC''s function'
         acceptance:
           - A program with each gives what FTEQCC's gives, in the compiler differential

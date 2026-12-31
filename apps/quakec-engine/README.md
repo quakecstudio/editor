@@ -25,6 +25,7 @@ The last word is the map. Without one, Quake starts on `start`, and Hexen II sho
 | --- | --- |
 | A mod | `-game <the mod's folder>` |
 | QuakeWorld | `--definition quakeworld` |
+| A mod made for FTEQW with `#pragma target fte` | `--opcodes fteqw` |
 | A deathmatch against three bots | `-listen 4 --bots 3` |
 | The levels together with a bot | `-listen 2 --rules coop --bots 1` |
 | With a second person on this computer | `-listen 2 --players 2`, which opens a window for each |

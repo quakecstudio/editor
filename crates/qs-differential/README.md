@@ -6,14 +6,19 @@ It is only for tests, and is never part of the app.
 
 - **Layer:** tests.
 - **Spec sections:** [`differential.md`](../../docs/spec/differential.md), with the trace of
-  [`trace.md`](../../docs/spec/trace.md).
+  [`trace.md`](../../docs/spec/trace.md), and [`fte-vm.md`](../../docs/spec/fte-vm.md).
 
-## Two comparisons
+## Three comparisons
 
 **The machine that runs QuakeC.** One program runs in id's own code and in our [`qc-vm`](../qc-vm/README.md). Each
 writes a **trace**, a list of every statement and what it did. The two must be the same.
 
 `cargo xtask differential`
+
+**The machine that runs FTE's instructions.** Recorded and random programs run in FTEQW's own virtual machine and in
+ours. What each statement changed must be the same.
+
+`cargo xtask oracles fte`
 
 **The compiler.** One source is compiled by the original compiler, which is id's `qcc` or FTEQCC, and by our
 [`qc-codegen`](../qc-codegen/README.md). The two programs need not be the same, but they must do the same. So each
@@ -39,8 +44,9 @@ has them.
 | `compare.rs` | Comparing two traces |
 | `suite.rs`, `runner.rs`, `runner/` | All the scenarios over all the test programs |
 | `calls.rs`, `calls/draw.rs` | Comparing two compilers, and the made-up values |
+| `fte.rs`, `fte/` | Comparing FTE's virtual machine with ours: the recorded programs, and the random ones |
 | `generate.rs`, `source.rs` | Making random programs: compiled ones, and source |
 | `bin/differential.rs`, `bin/compiler-diff.rs` | The two programs that `cargo xtask` runs |
 
-Both comparisons must find no difference before a change can land. Where a difference is right, for example because id's
+All the comparisons must find no difference before a change can land. Where a difference is right, for example because id's
 code does something undefined, `differential.md` lists it.

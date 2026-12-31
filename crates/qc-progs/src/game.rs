@@ -283,6 +283,38 @@ impl Game {
     }
 }
 
+/// Whose virtual machine runs a program, which says what the opcodes it holds do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum OpcodeSet {
+    /// The program's own game's: id's 66 opcodes (VM-3.4), or Hexen II's 105 (H2-3.1).
+    #[default]
+    Game,
+    /// FTEQW's 282, whatever the game (FTEVM-1.1).
+    Fteqw,
+}
+
+impl OpcodeSet {
+    /// The name the preview host's `--opcodes` gives it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Game => "game",
+            Self::Fteqw => "fteqw",
+        }
+    }
+
+    /// Every set's [`OpcodeSet::name`], the game's own first.
+    pub const NAMES: [&'static str; 2] = [Self::Game.name(), Self::Fteqw.name()];
+
+    /// The set [`OpcodeSet::name`] gives as `name`, if any.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Game, Self::Fteqw]
+            .into_iter()
+            .find(|set| set.name() == name)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![expect(
