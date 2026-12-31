@@ -301,3 +301,6 @@ fn wildcmp(pattern: &[u8], text: &[u8]) -> bool {
     }
     wild.iter().all(|byte| *byte == b'*')
 }
+
+#[cfg(test)]
+mod tests;

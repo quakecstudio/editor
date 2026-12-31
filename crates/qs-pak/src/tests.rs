@@ -623,6 +623,19 @@ fn load_fteqw(bytes: &[u8]) -> Result<Pak, PakError> {
     Pak::read_fteqw(&mut Cursor::new(bytes))
 }
 
+// spec PAK-7.1: an archive of no files is only its header.
+#[test]
+fn fte_reads_an_archive_with_no_files() {
+    let bytes = PakSpec {
+        entries: Vec::new(),
+        ..PakSpec::default()
+    }
+    .build();
+    assert_eq!(bytes.len(), PAK_HEADER_SIZE);
+    assert!(load_fteqw(&bytes).unwrap().entries().is_empty());
+    assert!(load_fteqw(&bytes[..PAK_HEADER_SIZE - 1]).is_err());
+}
+
 // spec PAK-7.1: any number of files, and a name may fill its field.
 #[test]
 fn fte_reads_any_number_of_files_and_whole_names() {

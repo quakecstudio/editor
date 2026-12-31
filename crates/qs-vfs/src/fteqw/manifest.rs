@@ -102,10 +102,7 @@ enum Line {
 impl Manifest {
     /// The manifest of a game that has none: what FTE knows of `game`.
     pub(super) fn of_game(game: &Game) -> Self {
-        let mut manifest = Self {
-            game: Some(game.name.to_owned()),
-            ..Self::default()
-        };
+        let mut manifest = Self::default();
         manifest.fill_in(game);
         manifest
     }

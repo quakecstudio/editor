@@ -140,6 +140,18 @@ fn a_manifest_describes_the_game() {
     assert_eq!(names(&vfs), ["q/fteh2", "q/portals", "q/data1"]);
 }
 
+// spec FS-7.4: a manifest may give the name of its protocol and all its commands, and the text after
+// a line's first word keeps the comment that follows that word.
+#[test]
+fn a_manifest_gives_its_protocol_and_commands() {
+    let manifest = b"game quake\nprotocolname Mine\ndefaultexec \"set one 1\"\n\
+        -set /* why */ two 2\n";
+    let vfs = play(quake().file("q/default.fmf", manifest), &[]);
+    let game = vfs.fteqw_game().unwrap();
+    assert_eq!(game.protocol(), "Mine");
+    assert_eq!(game.commands(), "set one 1set /* why */ two 2\n");
+}
+
 // spec FS-7.4: a manifest of version 1 with a line nobody knows is no manifest; one of version 2
 // loses the line. The option for a game takes the manifest beside it only when it is that game's.
 #[test]
@@ -177,6 +189,11 @@ fn folders_with_bad_names_are_refused() {
         let vfs = play(quake(), &["-netquake", "-game", name]);
         assert_eq!(names(&vfs)[0], "q/id1", "{name}");
         assert_eq!(vfs.fteqw_game().unwrap().messages().len(), 1, "{name}");
+    }
+    for name in ["", ".", ".."] {
+        let vfs = play(quake(), &["-netquake", "-game", name]);
+        let said = vfs.fteqw_game().unwrap().messages();
+        assert_eq!(said, [format!("Illegal path specified: {name}")]);
     }
     let vfs = play(quake(), &["-netquake", "-game", "ID1"]);
     assert_eq!(names(&vfs)[0], "q/id1", "the folder is there already");
@@ -326,6 +343,11 @@ fn quakespasms_pack_comes_after_the_first() {
         "q/id1/pak0.pak",
     ];
     assert_eq!(names(&vfs), order);
+    // Naming the folder again leaves it as it was.
+    let again = quake()
+        .file("q/quakespasm.pak", &pak(&[]))
+        .file("q/default.fmf", b"game quake\nbasegame /id1\nbasegame /id1");
+    assert_eq!(names(&play(again, &[])), order);
     assert_eq!(text(&vfs, "a.txt").as_deref(), Some("spasm"));
     assert_eq!(text(&vfs, "b.txt").as_deref(), Some("pak1"));
 }
@@ -426,6 +448,18 @@ fn links_are_followed() {
     assert_eq!(through("link.txt", "nowhere.txt"), None);
     let itself = through("link.txt", "link.txt");
     assert_eq!(itself.as_deref(), Some("link.txt"), "the text of the link");
+    let chain = ["a", "b", "c", "d", "e"]
+        .windows(2)
+        .fold(quake(), |host, pair| {
+            let pack = format!("q/mod/{}.pk3", pair[0]);
+            host.file(&pack, &linked(pair[0], pair[1]))
+        });
+    let last = |target: &str| {
+        let host = chain.clone().file("q/mod/e.pk3", &linked("e", target));
+        text(&play(host, &["-game", "mod"]), "a")
+    };
+    let fifth = last("real/file.txt");
+    assert_eq!(fifth.as_deref(), Some("real/file.txt"), "the fifth link");
     let long = "x".repeat(128);
     assert_eq!(
         through("link.txt", &long),
