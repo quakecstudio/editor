@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-use qc_progs::{Game, Progs};
+use qc_progs::{Game, GameProfile, Progs};
 use qs_units::Vec3;
 use serde::Serialize;
 
@@ -750,7 +750,7 @@ impl HostWords {
     /// commands.
     #[must_use]
     pub fn unread(words: &[String], game: Game) -> Option<&str> {
-        let names = ConsoleName::of(game);
+        let names = ConsoleName::of(GameProfile::own(game));
         words.iter().enumerate().find_map(|(at, word)| {
             let name = word.strip_prefix('+')?;
             let value = words.get(at.saturating_add(1));

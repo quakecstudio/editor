@@ -8,9 +8,7 @@
 //! the folders the mod is built on (QW-15.13), then the game directory `COM_Gamedir` sets,
 //! which the server's `gamedir` command chooses.
 
-use std::path::PathBuf;
-
-use crate::{FS_GAMENAME, HostFs, MissionPack, Vfs, VfsError, com_check_parm, value};
+use crate::{FS_GAMENAME, HostFs, Rules, Vfs, VfsError, com_check_parm, value};
 
 /// The directory QuakeWorld's `COM_InitFilesystem` adds after `id1`.
 pub const QW_GAMENAME: &str = "qw";
@@ -54,19 +52,7 @@ impl<H: HostFs> Vfs<H> {
             .and_then(|index| value(&args, index))
             .unwrap_or(default_basedir)
             .to_owned();
-        let mut vfs = Self {
-            host,
-            elements: Vec::new(),
-            game_dir: String::new(),
-            game_names: Vec::new(),
-            basedir: PathBuf::from(&basedir),
-            modified: false,
-            proghack: false,
-            registered: true,
-            rules: crate::Rules::Quake,
-            edition: None,
-            mission_pack: MissionPack::Absent,
-        };
+        let mut vfs = Self::empty(host, &basedir, Rules::Quake);
         vfs.com_add_game_directory(&basedir, FS_GAMENAME)?;
         vfs.com_add_game_directory(&basedir, QW_GAMENAME)?;
         let games: Vec<&str> = args

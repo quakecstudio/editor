@@ -96,7 +96,8 @@ impl Md4 {
 /// `Com_BlockChecksum (buffer, length)` (QW-7.5): the MD4 digest of `data`, `MD4Init`,
 /// `MD4Update` and `MD4Final`, its four little-endian words exclusive-ored, `val = digest[0] ^
 /// digest[1] ^ digest[2] ^ digest[3];`.
-pub(crate) fn block_checksum(data: &[u8]) -> u32 {
+#[must_use]
+pub fn block_checksum(data: &[u8]) -> u32 {
     let mut md4 = Md4(INIT);
     let (blocks, rest) = data.as_chunks::<BLOCK>();
     for block in blocks {

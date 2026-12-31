@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use qc_lno::LnoFile;
-use qc_progs::Progs;
+use qc_progs::{Game, Progs};
 use qs_bsp::{
     BSP_ENT_EXTENSION, Bsp, BspFormat, BspLoader, ConsolePrint, PathId, VisFile, VisMiss,
     companion_name, ent_file_names,
@@ -16,7 +16,7 @@ use qs_bytes::crc::crc_block;
 use qs_client::{ModelInfo, Models};
 use qs_mdl::mdl::{IdLimits, Mdl, MdlRules};
 use qs_mdl::spr::Sprite;
-use qs_render::Liquids;
+use qs_render::{Liquids, Look};
 use qs_sim::collision::LeafTree;
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::localization::{Localization, RRE_LOC_FILE};
@@ -26,7 +26,7 @@ use qs_vfs::{Element, LoadedFile, StdFs, Vfs};
 use super::LevelHost;
 use crate::Error;
 use crate::args::{Args, HostGame};
-use crate::keys::host_files;
+use crate::keys::{DefaultKeys, host_files};
 
 /// QuakeSpasm's `r_nolerp_list`: the models whose animation is not interpolated
 /// (CLIENT-7.3).
@@ -100,7 +100,7 @@ pub(super) fn statement_lines(search_path: &Vfs<StdFs>, progs: &Progs<'_>) -> Ve
 
 impl GameFiles {
     /// The files `search_path` finds, for `game`.
-    pub(super) fn new(search_path: &Rc<Vfs<StdFs>>, game: qc_progs::Game) -> Self {
+    pub(super) fn new(search_path: &Rc<Vfs<StdFs>>, game: Game) -> Self {
         let read = Rc::clone(search_path);
         let rank = Rc::clone(search_path);
         Self {
@@ -260,14 +260,14 @@ pub(crate) enum EntSearch {
     Lump,
 }
 
-impl From<qc_progs::Game> for EntSearch {
+impl From<Game> for EntSearch {
     /// Whose search `game`'s server makes: QuakeSpasm's for Quake (BSP-19.1), uHexen2's for
     /// Hexen II (H2-10.4), and none for QuakeWorld.
-    fn from(game: qc_progs::Game) -> Self {
+    fn from(game: Game) -> Self {
         match game {
-            qc_progs::Game::Quake => Self::QuakeSpasm,
-            qc_progs::Game::QuakeWorld => Self::Lump,
-            qc_progs::Game::Hexen2 => Self::Hexen2,
+            Game::Quake => Self::QuakeSpasm,
+            Game::QuakeWorld => Self::Lump,
+            Game::Hexen2 => Self::Hexen2,
         }
     }
 }
@@ -311,24 +311,24 @@ pub(crate) struct VisSearch {
 
 impl Args {
     /// The folders and paks a level on `host` reads its files from: QuakeWorld's with its game
-    /// directory (QW-15.1), Hexen II's `data1` and mission pack (H2-8), or Quake's.
+    /// directory (QW-15.1), Hexen II's `data1` and mission pack (H2-8), FTE's (FS-7) or Quake's.
     pub(super) fn search_path(&self, host: &LevelHost) -> Result<Vfs<StdFs>, Error> {
         let gamedir = self.quake_world_gamedir(host.kept());
-        let engine = self.engine();
-        match self.profile.game() {
-            qc_progs::Game::Quake => Vfs::new(StdFs, &engine, "."),
-            qc_progs::Game::QuakeWorld => Vfs::quake_world(StdFs, &engine, ".", gamedir.as_deref()),
-            // H2-8.11: Hexen II reads one `-game`, so a second would go unsearched.
-            qc_progs::Game::Hexen2 if self.game.len() > 1 => {
-                return Err(Error::Usage(format!(
-                    "Hexen II takes one -game folder, not {}: give the mission pack with \
-                     -portals and the mod with -game",
-                    self.game.join(" and ")
-                )));
-            }
-            qc_progs::Game::Hexen2 => Vfs::hexen2(StdFs, &engine, "."),
+        let folders = match self.profile.game() {
+            Game::Hexen2 if !self.profile.starts_as_fte() => self.game.len(),
+            Game::Quake | Game::QuakeWorld | Game::Hexen2 => 0,
+        };
+        // H2-8.11: Hexen II reads one `-game`, so a second would go unsearched.
+        if folders > 1 {
+            return Err(Error::Usage(format!(
+                "Hexen II takes one -game folder, not {}: give the mission pack with -portals and \
+                 the mod with -game",
+                self.game.join(" and ")
+            )));
         }
-        .map_err(|e| Error::Load(e.to_string()))
+        let engine = self.engine();
+        Vfs::for_profile(StdFs, *self.profile, &engine, ".", gamedir.as_deref())
+            .map_err(|e| Error::Load(e.to_string()))
     }
 
     /// The rerelease's strings for `progs`, none without the file, and the line that tells of the
@@ -377,13 +377,22 @@ impl Args {
     /// The files as the server and its console read them, with this program's own `default.cfg`
     /// and `config.cfg` over the game's (INPUT-3.5).
     pub(super) fn server_files(&self, files: &GameFiles) -> Reader {
-        let config = self.profile.game().config_path();
-        host_files(
-            Rc::clone(&files.read),
-            self.drawn_look(),
-            self.profile.game(),
-            move || config.as_ref().and_then(|path| std::fs::read(path).ok()),
-        )
+        let config = self.config_path();
+        host_files(Rc::clone(&files.read), self.default_keys(), move || {
+            config.as_ref().and_then(|path| std::fs::read(path).ok())
+        })
+    }
+
+    /// Whose keys `default.cfg` gives (INPUT-3.5, H2-26.9, FTEBI-53.9).
+    fn default_keys(&self) -> DefaultKeys {
+        if self.profile.starts_as_fte() {
+            return DefaultKeys::TheGames;
+        }
+        match (self.drawn_look(), self.profile.game()) {
+            (Look::GlQuake, _) => DefaultKeys::TheGames,
+            (Look::QuakeSpasm | Look::Hexen2, Game::Quake | Game::QuakeWorld) => DefaultKeys::Ours,
+            (Look::QuakeSpasm | Look::Hexen2, Game::Hexen2) => DefaultKeys::Both,
+        }
     }
 
     /// `com_basedir`: `-basedir`'s, or the current directory, `.` (QW-15.3).
@@ -394,8 +403,12 @@ impl Args {
     }
 
     /// The game directory, id's `com_gamedir`: the base directory's last `-game` folder
-    /// (FS-1.12), else `id1`.
+    /// (FS-1.12), else `id1`. FTE's is the last folder of its search path (FS-7.6).
     pub(super) fn game_dir(&self) -> PathBuf {
+        if self.profile.starts_as_fte() {
+            let files = Vfs::fteqw(StdFs, &self.engine(), ".");
+            return PathBuf::from(files.game_dir());
+        }
         let base = self.basedir.clone().unwrap_or_else(|| PathBuf::from("."));
         base.join(
             self.game

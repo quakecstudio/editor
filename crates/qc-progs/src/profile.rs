@@ -207,6 +207,23 @@ impl GameProfile {
         }
     }
 
+    /// Whether the host finds and starts the game as FTE does: its search path and program
+    /// (FS-7 to FS-9), its first commands, and what its console does with them (FTEBI-53).
+    #[must_use]
+    pub const fn starts_as_fte(self) -> bool {
+        match self.engine {
+            Engine::Fteqw => true,
+            Engine::Vanilla
+            | Engine::QuakeSpasm
+            | Engine::Ironwail
+            | Engine::VkQuake
+            | Engine::DarkPlaces
+            | Engine::Kex
+            | Engine::QuakeWorld
+            | Engine::Hexen2 => false,
+        }
+    }
+
     /// The entries in the engine's builtin table, which a builtin number must be below
     /// (VM-14.7): 79 for id's (LIMIT-5.1), 83 for QuakeWorld's (QW-3.1), 114 for Hexen II's
     /// (H2-2.3), and `None` for vkQuake, where every number reaches the dispatch

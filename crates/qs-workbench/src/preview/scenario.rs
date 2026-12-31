@@ -219,15 +219,9 @@ pub fn with_game<T>(
     let game_error = |why: String| ScenarioRunError::Game(why);
     let host_words = GameWords::of(words, game);
     let gamedir = host_words.gamedir;
-    // SCN-2.10, QW-15.1: QuakeWorld's search path, `id1`, `qw` and the gamedir; H2-8: Hexen
-    // II's, `data1` and the mission pack; else Quake's, as the preview reads the game.
+    // SCN-2.10: the search path is the one that the preview reads the game through.
     let open = || {
-        match game {
-            Game::Quake => Vfs::new(StdFs, words, "."),
-            Game::QuakeWorld => Vfs::quake_world(StdFs, words, ".", gamedir),
-            Game::Hexen2 => Vfs::hexen2(StdFs, words, "."),
-        }
-        .map_err(|e| game_error(e.to_string()))
+        Vfs::for_profile(StdFs, profile, words, ".", gamedir).map_err(|e| game_error(e.to_string()))
     };
     let vfs = open()?;
     let read = |name: &str| -> Result<Vec<u8>, ScenarioRunError> {
@@ -237,7 +231,7 @@ pub fn with_game<T>(
             .ok_or_else(|| game_error(format!("{name} is not on the game's search path")))
     };
     // SCN-2.9: the program is the file the game's server loads.
-    let progs_name = vfs.server_progs(profile, &scenario.map);
+    let progs_name = vfs.server_progs(profile, &scenario.map, None);
     let progs_bytes = read(&progs_name)?;
     let map = format!("maps/{}.bsp", scenario.map);
     let bsp_bytes = read(&map)?;

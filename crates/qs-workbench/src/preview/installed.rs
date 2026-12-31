@@ -263,11 +263,12 @@ impl InstalledPlay {
         args.extend(run_root.game_words());
         args.extend_from_slice(words);
         let vfs = match self.title() {
-            Title::Quake => Vfs::new(StdFs, &args, "."),
-            Title::Hexen2 => Vfs::hexen2(StdFs, &args, "."),
-        }?;
+            _ if loads.starts_as_fte() => Vfs::fteqw(StdFs, &args, "."),
+            Title::Quake => Vfs::new(StdFs, &args, ".")?,
+            Title::Hexen2 => Vfs::hexen2(StdFs, &args, ".")?,
+        };
         let map = self.map_name().unwrap_or_default();
-        let name = vfs.server_progs(loads, &map);
+        let name = vfs.server_progs(loads, &map, None);
         Ok(vfs.load(name.as_bytes())?.map(LoadedFile::into_bytes))
     }
 

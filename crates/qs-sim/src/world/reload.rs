@@ -115,7 +115,7 @@ impl World {
         table: BuiltinTable,
     ) -> Result<Migration, WorldError> {
         let capacity = self.machine.edicts().capacity();
-        let profile = self.machine.edicts().layout().profile();
+        let profile = self.profile();
         let load = |progs: &Progs<'_>| {
             Machine::with_profile(progs, self.maxplayers().get(), capacity, profile)
                 .map_err(|e| WorldError::Progs(e.to_string()))

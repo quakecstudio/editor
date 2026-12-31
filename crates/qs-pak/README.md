@@ -5,12 +5,13 @@ such as `maps/e1m1.bsp`.
 
 - **Layer:** L0 formats.
 - **Spec sections:** [`pak.md`](../../docs/spec/pak.md).
-- **Ported from:** id's `common.c`.
+- **Ported from:** id's `common.c` and FTE's `fs_pak.c`.
 
 ## Reading
 
 - `Pak::read` reads an archive that is in memory.
 - `Pak::read_from` reads one from disk. It reads only the list of files, and gets a file's bytes when you ask.
+- `Pak::read_fteqw` reads one from disk as FTE's engine does, which takes some that id's refuses.
 - `Pak::find` finds a file by name.
 
 A bad archive gives a `PakError`. Which archive wins when two hold the same name is decided in

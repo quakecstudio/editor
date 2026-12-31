@@ -13,14 +13,14 @@
 use core::fmt;
 use std::collections::BTreeSet;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[cfg(test)]
 mod tests;
 
 use qs_pak::{Header, PAK_HEADER_SIZE, PAK_MAX_FILES, Pak, PakError};
 
-use crate::host::{components, resolve};
+use crate::host::resolve;
 use crate::{
     Archive, Directory, Element, EntryKind, FS_POP_PATH, FS_POP_SIZE, FS_POP_TABLE, HostFs, Rules,
     Vfs, VfsError, com_check_parm, value,
@@ -320,19 +320,8 @@ impl<H: HostFs> Vfs<H> {
             None => default_basedir,
         };
         let basedir = basedir.trim_end_matches(['/', '\\']).to_owned();
-        let mut vfs = Self {
-            host,
-            elements: Vec::new(),
-            game_dir: String::new(),
-            game_names: Vec::new(),
-            basedir: PathBuf::from(&basedir),
-            modified: false,
-            proghack: false,
-            registered: false,
-            rules: Rules::Hexen2,
-            edition: None,
-            mission_pack: MissionPack::Absent,
-        };
+        let mut vfs = Self::empty(host, &basedir, Rules::Hexen2);
+        vfs.registered = false;
         let mut flags = Flags::default();
         vfs.fs_add_game_directory(&basedir, H2_GAMENAME, Checked::Base, &mut flags)?;
         let edition = flags.edition()?;
@@ -395,17 +384,8 @@ impl<H: HostFs> Vfs<H> {
         checked: Checked,
         flags: &mut Flags,
     ) -> Result<(), VfsError> {
-        let name = format!("{basedir}/{game}");
-        let root = if basedir.is_empty() {
-            PathBuf::from("/")
-        } else {
-            PathBuf::from(basedir)
-        };
-        let directory = Directory {
-            name: name.clone(),
-            root,
-            components: components(game).map(str::to_owned).collect(),
-        };
+        let directory = Directory::game(basedir, game);
+        let name = directory.name.clone();
         let resolved = directory.host_path(&self.host);
         self.game_dir.clone_from(&name);
         self.game_names.push(game.to_owned());
@@ -420,7 +400,9 @@ impl<H: HostFs> Vfs<H> {
                     continue;
                 };
                 flags.0.insert(match checked {
-                    Checked::Base => known_release(number, game, &archive.pak),
+                    Checked::Base => archive
+                        .pak()
+                        .map_or(Release::Modified, |pak| known_release(number, game, pak)),
                     Checked::Later => Release::Modified,
                 });
                 self.elements.insert(0, Element::Archive(archive));
@@ -456,11 +438,7 @@ impl<H: HostFs> Vfs<H> {
             return Ok(None);
         }
         match Pak::read_from(&mut file) {
-            Ok(pak) => Ok(Some(Archive {
-                name: name.to_owned(),
-                path: path.to_path_buf(),
-                pak,
-            })),
+            Ok(pak) => Ok(Some(Archive::pak_on_disk(name, path, pak))),
             Err(PakError::DirectoryOutOfBounds { .. } | PakError::Io(_)) => {
                 Err(Hexen2Error::ErrorReading {
                     path: name.to_owned(),
@@ -479,21 +457,27 @@ impl<H: HostFs> Vfs<H> {
     /// does not read, or names no program for the map.
     #[must_use]
     pub fn hexen2_progs(&self, map: &str) -> String {
+        self.listed_progs(map, DEFAULT_PROGS)
+    }
+
+    /// The program file `maplist.txt` names for `map`, or `usual` when it names none or is in a
+    /// game directory of lower priority than `usual`.
+    pub(crate) fn listed_progs(&self, map: &str, usual: &str) -> String {
         let Some(list) = self.find(MAPLIST.as_bytes()) else {
-            return DEFAULT_PROGS.to_owned();
+            return usual.to_owned();
         };
         let ids = self.path_ids();
         let id = |file: &crate::FileRef| ids.get(file.element()).copied();
         // `else if (FS_FileExists(def_progname, &id0) && id1 < id0)`.
-        if let Some(progs) = self.find(DEFAULT_PROGS.as_bytes())
+        if let Some(progs) = self.find(usual.as_bytes())
             && id(&list) < id(&progs)
         {
-            return DEFAULT_PROGS.to_owned();
+            return usual.to_owned();
         }
         let Ok(bytes) = self.read(&list) else {
-            return DEFAULT_PROGS.to_owned();
+            return usual.to_owned();
         };
-        maplist_progs(&bytes, map).unwrap_or_else(|| DEFAULT_PROGS.to_owned())
+        maplist_progs(&bytes, map).unwrap_or_else(|| usual.to_owned())
     }
 
     /// `CheckRegistered` (H2-8.7): `gfx/pop.lmp` holds Quake's table.

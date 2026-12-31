@@ -94,8 +94,16 @@ impl From<io::Error> for ZipError {
 
 /// One member of a zip's central directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Member {
+pub(crate) struct Member {
     name: String,
+    /// The name's bytes, as the archive has them.
+    stored_name: Vec<u8>,
+    /// The bytes of the extra field.
+    extra: Vec<u8>,
+    /// The system the archive was made on, and the version of the format, `version made by`.
+    made_by: u16,
+    /// What the system the archive was made on kept about the file.
+    attributes: u32,
     method: u16,
     flags: u16,
     compressed: u64,
@@ -108,6 +116,12 @@ struct Member {
 #[derive(Debug)]
 pub struct Zip<R> {
     source: R,
+    index: Index,
+}
+
+/// A zip archive's central directory, without the source that its members are read from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Index {
     members: Vec<Member>,
 }
 
@@ -130,6 +144,7 @@ const EOCD_CD_OFFSET: usize = 16;
 /// A central directory header's fields, by offset (APPNOTE 4.3.12): the flags, the method,
 /// the CRC, the sizes, the name's, extra field's and comment's lengths, the local header's
 /// offset and the name.
+const CD_MADE_BY: usize = 4;
 const CD_FLAGS: usize = 8;
 const CD_METHOD: usize = 10;
 const CD_CRC: usize = 16;
@@ -138,6 +153,7 @@ const CD_SIZE: usize = 24;
 const CD_NAME_LEN: usize = 28;
 const CD_EXTRA_LEN: usize = 30;
 const CD_COMMENT_LEN: usize = 32;
+const CD_ATTRIBUTES: usize = 38;
 const CD_OFFSET: usize = 42;
 const CD_NAME: usize = 46;
 /// A local header's name and extra field lengths, by offset (APPNOTE 4.3.7).
@@ -162,13 +178,9 @@ const ENCRYPTED: u16 = 1;
 const PATCH: u16 = 1 << 5;
 const STRONG: u16 = 1 << 6;
 
-impl<R: Read + Seek> Zip<R> {
+impl Index {
     /// Reads the central directory of the zip `source` holds.
-    ///
-    /// # Errors
-    ///
-    /// [`ZipError`] when the source cannot be read or holds no zip this reads.
-    pub fn open(mut source: R) -> Result<Self, ZipError> {
+    pub(crate) fn open<R: Read + Seek>(source: &mut R) -> Result<Self, ZipError> {
         let len = source.seek(SeekFrom::End(0))?;
         if len < u64::try_from(EOCD_SIZE).unwrap_or(u64::MAX) {
             return Err(ZipError::NotZip);
@@ -176,7 +188,7 @@ impl<R: Read + Seek> Zip<R> {
         let tail_len = len.min(u64::try_from(EOCD_SIZE.saturating_add(MAX_COMMENT)).unwrap_or(len));
         source.seek(SeekFrom::Start(len.saturating_sub(tail_len)))?;
         let mut tail = Vec::new();
-        (&mut source).take(tail_len).read_to_end(&mut tail)?;
+        source.take(tail_len).read_to_end(&mut tail)?;
         let at = (0..=tail.len().saturating_sub(EOCD_SIZE))
             .rev()
             .find(|&i| u32_at(&tail, i) == Some(EOCD))
@@ -200,9 +212,7 @@ impl<R: Read + Seek> Zip<R> {
         }
         source.seek(SeekFrom::Start(u64::from(cd_offset)))?;
         let mut cd = Vec::new();
-        (&mut source)
-            .take(u64::from(cd_size))
-            .read_to_end(&mut cd)?;
+        source.take(u64::from(cd_size)).read_to_end(&mut cd)?;
         let mut members = Vec::new();
         let mut at = 0_usize;
         for _ in 0..count {
@@ -210,7 +220,8 @@ impl<R: Read + Seek> Zip<R> {
             if u32_at(&cd, at) != Some(CENTRAL) {
                 return Err(bad());
             }
-            let flags = u16_at(&cd, at.saturating_add(CD_FLAGS)).ok_or_else(bad)?;
+            let word = |field: usize| u16_at(&cd, at.saturating_add(field)).ok_or_else(bad);
+            let flags = word(CD_FLAGS)?;
             let method = u16_at(&cd, at.saturating_add(CD_METHOD)).ok_or_else(bad)?;
             let crc = u32_at(&cd, at.saturating_add(CD_CRC)).ok_or_else(bad)?;
             let compressed = u32_at(&cd, at.saturating_add(CD_COMPRESSED)).ok_or_else(bad)?;
@@ -226,11 +237,17 @@ impl<R: Read + Seek> Zip<R> {
             let name = cd
                 .get(name_at..name_at.saturating_add(name_len))
                 .ok_or_else(bad)?;
+            let extra_at = name_at.saturating_add(name_len);
+            let extra = cd.get(extra_at..extra_at.saturating_add(extra_len));
             if [compressed, size, offset].contains(&u32::MAX) {
                 return Err(ZipError::Zip64);
             }
             members.push(Member {
                 name: String::from_utf8_lossy(name).into_owned(),
+                stored_name: name.to_vec(),
+                extra: extra.unwrap_or_default().to_vec(),
+                made_by: word(CD_MADE_BY)?,
+                attributes: u32_at(&cd, at.saturating_add(CD_ATTRIBUTES)).ok_or_else(bad)?,
                 method,
                 flags,
                 compressed: u64::from(compressed),
@@ -243,12 +260,38 @@ impl<R: Read + Seek> Zip<R> {
                 .saturating_add(extra_len)
                 .saturating_add(comment_len);
         }
-        Ok(Self { source, members })
+        Ok(Self { members })
+    }
+
+    /// Every member, in the central directory's order.
+    pub(crate) fn members(&self) -> &[Member] {
+        &self.members
+    }
+
+    /// The member [`Zip::read`] reads as `name`.
+    fn find(&self, name: &str) -> Option<&Member> {
+        let mut exact = self.members.iter();
+        exact.find(|m| m.name == name).or_else(|| {
+            let mut any_case = self.members.iter();
+            any_case.find(|m| m.name.eq_ignore_ascii_case(name))
+        })
+    }
+}
+
+impl<R: Read + Seek> Zip<R> {
+    /// Reads the central directory of the zip `source` holds.
+    ///
+    /// # Errors
+    ///
+    /// [`ZipError`] when the source cannot be read or holds no zip this reads.
+    pub fn open(mut source: R) -> Result<Self, ZipError> {
+        let index = Index::open(&mut source)?;
+        Ok(Self { source, index })
     }
 
     /// Every member's name, in the central directory's order, directories included.
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.members.iter().map(|member| member.name.as_str())
+        self.index.members.iter().map(|member| member.name.as_str())
     }
 
     /// The bytes of the member called `name`, or `None` when the archive has no such member:
@@ -260,44 +303,43 @@ impl<R: Read + Seek> Zip<R> {
     /// [`ZipError`] when the member cannot be read or inflated, is not its stated size or CRC,
     /// or is encrypted or patch data.
     pub fn read(&mut self, name: &str) -> Result<Option<Vec<u8>>, ZipError> {
-        let found = self.members.iter().find(|m| m.name == name).or_else(|| {
-            self.members
-                .iter()
-                .find(|m| m.name.eq_ignore_ascii_case(name))
-        });
-        let Some(member) = found else {
-            return Ok(None);
-        };
+        let member = self.index.find(name);
+        member
+            .map(|member| member.read(&mut self.source))
+            .transpose()
+    }
+}
+
+impl Member {
+    /// Its bytes, read from the archive that `source` holds.
+    pub(crate) fn read<R: Read + Seek>(&self, source: &mut R) -> Result<Vec<u8>, ZipError> {
         // "A directory or zero length file": miniz returns it, empty, before any other check.
-        if member.compressed == 0 {
-            return Ok(Some(Vec::new()));
+        if self.compressed == 0 {
+            return Ok(Vec::new());
         }
-        if member.flags & ENCRYPTED != 0 || member.flags & STRONG != 0 {
+        if self.flags & ENCRYPTED != 0 || self.flags & STRONG != 0 {
             return Err(ZipError::Encrypted);
         }
-        if member.flags & PATCH != 0 {
+        if self.flags & PATCH != 0 {
             return Err(ZipError::Patch);
         }
-        self.source.seek(SeekFrom::Start(member.offset))?;
+        source.seek(SeekFrom::Start(self.offset))?;
         let mut local = [0_u8; LOCAL_SIZE];
-        self.source.read_exact(&mut local)?;
+        source.read_exact(&mut local)?;
         if u32_at(&local, 0) != Some(LOCAL) {
             return Err(ZipError::LocalHeader);
         }
         let skip = u16_at(&local, LOCAL_NAME_LEN)
             .zip(u16_at(&local, LOCAL_EXTRA_LEN))
             .map_or_default(|(n, e)| u64::from(n).saturating_add(u64::from(e)));
-        self.source
-            .seek(SeekFrom::Current(i64::try_from(skip).unwrap_or_default()))?;
+        source.seek(SeekFrom::Current(i64::try_from(skip).unwrap_or_default()))?;
         let mut data = Vec::new();
-        (&mut self.source)
-            .take(member.compressed)
-            .read_to_end(&mut data)?;
-        if u64::try_from(data.len()).ok() != Some(member.compressed) {
+        source.take(self.compressed).read_to_end(&mut data)?;
+        if u64::try_from(data.len()).ok() != Some(self.compressed) {
             return Err(ZipError::Truncated);
         }
-        let size = usize::try_from(member.size).map_err(|_| ZipError::TooLarge)?;
-        let bytes = match member.method {
+        let size = usize::try_from(self.size).map_err(|_| ZipError::TooLarge)?;
+        let bytes = match self.method {
             STORED => data,
             DEFLATED => decompress_to_vec_with_limit(&data, size).map_err(|e| match e.status {
                 TINFLStatus::HasMoreOutput => ZipError::Larger,
@@ -308,10 +350,10 @@ impl<R: Read + Seek> Zip<R> {
         if bytes.len() != size {
             return Err(ZipError::Size);
         }
-        if crc32(&bytes) != member.crc {
+        if crc32(&bytes) != self.crc {
             return Err(ZipError::Crc);
         }
-        Ok(Some(bytes))
+        Ok(bytes)
     }
 }
 
@@ -341,6 +383,7 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
     read_array(bytes, at).map(u32::from_le_bytes)
 }
 
+mod fteqw;
 mod write;
 
 pub use write::{NewMember, ZipWriteError, write_zip};

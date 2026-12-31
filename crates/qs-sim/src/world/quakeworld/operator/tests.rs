@@ -6,7 +6,7 @@
 )]
 
 use qc_builtins::info::InfoTable;
-use qc_progs::{Game, Progs, ReadOptions};
+use qc_progs::{Game, GameProfile, Progs, ReadOptions};
 
 use super::super::tests::{
     REPLY_FRAMES, checked_models, first, frames, quake_world_progs, quake_world_progs_with, second,
@@ -528,12 +528,12 @@ fn quakeworlds_console_completes_its_own_names() {
     assert_eq!(world.complete("noai").as_deref(), Some("noaim"));
     assert_eq!(world.complete("+showt").as_deref(), Some("+showteamscores"));
     assert_eq!(world.complete("rco").as_deref(), Some("rcon"));
-    let names = crate::ConsoleName::of(Game::QuakeWorld);
+    let names = crate::ConsoleName::of(GameProfile::own(Game::QuakeWorld));
     assert!(names.contains(&crate::ConsoleName::Setting {
         name: "rate",
         default: "2500"
     }));
-    let quake = crate::ConsoleName::of(Game::Quake);
+    let quake = crate::ConsoleName::of(GameProfile::own(Game::Quake));
     assert!(!quake.iter().any(|name| name.name() == "setmaster"));
     assert!(!quake.iter().any(|name| name.name() == "filterban"));
     let listed = run(&mut world, &progs, "cmdlist addip");

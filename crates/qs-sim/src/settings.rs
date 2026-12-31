@@ -5,7 +5,7 @@
 //! the engine's own code reads them by [`Setting`], and a host by [`World::setting`].
 
 use qc_builtins::math::q_atof;
-use qc_progs::{Game, Progs};
+use qc_progs::{Game, GameProfile, Progs};
 
 use crate::clients::ClientId;
 use crate::world::{World, WorldError};
@@ -560,18 +560,34 @@ pub(crate) const fn server_settings(game: Game) -> &'static [(&'static str, &'st
 /// A list of settings, each with its default.
 type Settings = &'static [(&'static str, &'static str)];
 
-/// Every setting `game`'s host registers, with the default each is declared with: its own
-/// client's first, so that a default of its own stands over the one it shares (H2-25.15), then
-/// its server's and the client's (PHYS-12.1, VIEW-6.2, QW-14.9, H2-20.4).
+/// The settings that FTE's host has whatever the game, which its console and its choice of a
+/// program read (FTEBI-53.2, FTEBI-53.6).
+const FTE_SETTINGS: [(&str, &str); 3] = [
+    ("cl_warncmd", "1"),
+    ("dpcompat_console", "0"),
+    ("sv_progs", ""),
+];
+
+/// Every setting the host of `profile` registers, with the default each is declared with: its own
+/// engine's and its own client's first, so that a default of its own stands over the one it shares
+/// (H2-25.15), then its server's and the client's (PHYS-12.1, VIEW-6.2, QW-14.9, H2-20.4).
 pub(crate) fn registered_settings(
-    game: Game,
+    profile: GameProfile,
 ) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    let game = profile.game();
+    let engines: Settings = if profile.starts_as_fte() {
+        &FTE_SETTINGS
+    } else {
+        &[]
+    };
     let (client, own): (Settings, Settings) = match game {
         Game::Quake => (&QUAKE_VIEW_SETTINGS, &[]),
         Game::Hexen2 => (&QUAKE_VIEW_SETTINGS, &HEXEN2_CLIENT_SETTINGS),
         Game::QuakeWorld => (&QUAKEWORLD_CLIENT_SETTINGS, &[]),
     };
-    own.iter()
+    engines
+        .iter()
+        .chain(own)
         .chain(server_settings(game))
         .chain(&CLIENT_SETTINGS)
         .chain(client)
@@ -646,10 +662,17 @@ impl World {
             Game::Hexen2 => &HEXEN2_ARCHIVED,
             Game::QuakeWorld => &QUAKEWORLD_ARCHIVED,
         };
-        ARCHIVED
-            .iter()
-            .chain(own)
-            .filter_map(|name| cvars.text(name).map(|text| format!("{name} \"{text}\"\n")))
+        let listed = || ARCHIVED.iter().chain(own);
+        let line = |command: &str, name: &str| {
+            let text = cvars.text(name)?;
+            Some(format!("{command}{name} \"{text}\"\n"))
+        };
+        let saved = cvars.saved().iter();
+        // FTEBI-53.11: `seta` makes the setting again when the host next starts.
+        let saved = saved.filter(|name| !listed().any(|listed| listed == name));
+        listed()
+            .filter_map(|name| line("", name))
+            .chain(saved.filter_map(|name| line("seta ", name)))
             .collect()
     }
 

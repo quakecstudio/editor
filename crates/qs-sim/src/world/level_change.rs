@@ -81,7 +81,7 @@ impl HostState {
             }
             Game::Quake | Game::Hexen2 => {}
         }
-        for (name, value) in registered_settings(game) {
+        for (name, value) in registered_settings(options.profile) {
             cvars.create(name, value);
         }
         Self {
@@ -100,6 +100,12 @@ impl HostState {
             hub: Hub::default(),
             objectives: None,
         }
+    }
+
+    /// The text of the setting `name`, `None` when there is none.
+    #[must_use]
+    pub fn setting(&self, name: &str) -> Option<&str> {
+        self.cvars.text(name)
     }
 
     /// The game directory QuakeWorld's `gamedir` last added, which the next level's search path

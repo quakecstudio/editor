@@ -326,16 +326,19 @@ fn the_first_level_follows_the_game_and_the_map_given() {
     use super::Opening;
     assert_eq!(
         args(&["--definition", "hexen2"]).first_level(),
-        ("demo1", Opening::Menu)
+        ("demo1".to_owned(), Opening::Menu)
     );
-    assert_eq!(args(&[]).first_level(), ("start", Opening::Level));
+    assert_eq!(
+        args(&[]).first_level(),
+        ("start".to_owned(), Opening::Level)
+    );
     assert_eq!(
         args(&["--definition", "quakeworld"]).first_level(),
-        ("start", Opening::Level)
+        ("start".to_owned(), Opening::Level)
     );
     assert_eq!(
         args(&["--definition", "hexen2", "keep1"]).first_level(),
-        ("keep1", Opening::Level)
+        ("keep1".to_owned(), Opening::Level)
     );
 }
 
@@ -346,7 +349,7 @@ fn a_headless_hexen2_host_with_no_map_starts_demo1() {
     use super::Opening;
     assert_eq!(
         args(&["--definition", "hexen2", "--headless", "-bridge", "b.sock"]).first_level(),
-        ("demo1", Opening::Level)
+        ("demo1".to_owned(), Opening::Level)
     );
 }
 
