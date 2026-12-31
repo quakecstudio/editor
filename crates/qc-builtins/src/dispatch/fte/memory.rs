@@ -10,8 +10,8 @@
 
 use qc_vm::{Context, HeapError};
 
-use super::super::BaseBuiltins;
-use super::super::parms::{PARM0, PARM1, read_parm_raw, write_return_int};
+use crate::dispatch::BaseBuiltins;
+use crate::dispatch::parms::{PARM0, PARM1, read_parm_raw, write_return_int};
 use crate::error::BuiltinError;
 use crate::fte::FteError;
 
