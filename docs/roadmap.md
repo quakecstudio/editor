@@ -127,8 +127,9 @@ Closed, each with its gate report:
 - Phase 5, map entity editing ([report](gates/p5.md)).
 - Phase 6, brushes and map compiler ([report](gates/p6.md)).
 - Phase 7, lighting, region compile and performance ([report](gates/p7.md)).
+- Phase 8, one game and engine selection ([report](gates/p8.md)).
 
-Phase 8 is next. The next release, v2027.1.1, waits for Phase 9's gate: FreeCS and FreeHL, the
+Phase 9 is next. The next release, v2027.1.1, waits for Phase 9's gate: FreeCS and FreeHL, the
 corpus's two mods for FTE's engine, are playable in the preview host (Justin, 2026-12-30).
 
 A first version of FTE's engine is on the branch `feat/1536-fte-opcodes` (PR 1540). It is kept as
