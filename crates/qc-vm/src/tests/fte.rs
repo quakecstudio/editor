@@ -259,15 +259,12 @@ fn memory_ends_after_the_last_entity() {
         let bytes = ProgsBuilder::default()
             .statements(&[fte(Op::EqS, 100, 101, 102), fte(Op::Done, 0, 0, 0)])
             .globals_init(&[(100, string), (101, 1)])
-            .functions(vec![
-                Func::default(),
-                Func {
-                    first_statement: 1,
-                    parm_start: local,
-                    locals: 1,
-                    ..Func::default()
-                },
-            ])
+            .functions(vec![Func {
+                first_statement: 1,
+                parm_start: local,
+                locals: 1,
+                ..Func::default()
+            }])
             .build();
         let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
         let mut machine = machine(&progs, fteqw());
