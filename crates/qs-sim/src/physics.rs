@@ -393,13 +393,14 @@ impl ServerCall<'_, '_, '_> {
         let end = origin + push;
         let (mins, maxs) = (self.vector(ent, "mins"), self.vector(ent, "maxs"));
         let (movetype, solid) = (self.movetype(ent), self.solid(ent));
-        let kind = match (movetype, movetypes) {
-            (MoveType::FlyMissile, _) | (MoveType::BounceMissile, MoveTypes::Hexen2) => {
-                MoveKind::Missile
-            }
-            _ if !solid.clips() => MoveKind::NoMonsters,
-            (MoveType::Swim, MoveTypes::Hexen2) => MoveKind::Water,
-            _ => MoveKind::Normal,
+        let kind = match movetypes {
+            MoveTypes::Hexen2 if movetype == MoveType::BounceMissile => MoveKind::Missile,
+            MoveTypes::Hexen2 if movetype == MoveType::Swim && solid.clips() => MoveKind::Water,
+            MoveTypes::Hexen2 | MoveTypes::Id => match movetype {
+                MoveType::FlyMissile => MoveKind::Missile,
+                _ if !solid.clips() => MoveKind::NoMonsters,
+                _ => MoveKind::Normal,
+            },
         };
         let mut trace = self.trace((origin, mins, maxs, end), kind, ent)?;
         match movetypes {
