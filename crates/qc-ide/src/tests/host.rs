@@ -326,7 +326,7 @@ fn a_changed_target_checks_the_modules_again() {
 fn the_server_modules_have_their_engines() {
     let module = |kind: &str, output: &str, target: &str| {
         format!(
-            "[[module]]\nkind = \"{kind}\"\nsrc = \"progs.src\"\noutput = \"{output}\"\n\
+            "[[module]]\nname = \"{output}\"\nkind = \"{kind}\"\nsrc = \"progs.src\"\noutput = \"{output}\"\n\
              target = \"{target}\"\n\n"
         )
     };
