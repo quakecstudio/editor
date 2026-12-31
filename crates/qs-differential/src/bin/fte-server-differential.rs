@@ -77,6 +77,9 @@ fn run(args: &Args) -> Result<bool, Box<dyn Error>> {
         agreed &= same(&vector.name, ("ours", &ours(vector, &bsp)?), &theirs);
         lines = lines.saturating_add(theirs.len());
     }
+    if lines == 0 {
+        return Err(format!("no program's name starts with `{}`", args.only).into());
+    }
     println!("{lines} lines of FTE's server compared");
     Ok(agreed)
 }

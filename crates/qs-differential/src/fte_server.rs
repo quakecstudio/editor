@@ -4,7 +4,7 @@
 //!
 //! A vector is a QuakeC file of `docs/spec/vectors/fte-server/` that defines `test`, and beside
 //! it a text file with what FTE's server printed while `test` ran. Both servers run the same
-//! `progs.dat` on the same map. [`oracle`] runs FTE's server, and [`ours`] ours.
+//! `progs.dat` on the same map. [`Oracle`] runs FTE's server, and [`ours`] ours.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
