@@ -8,7 +8,7 @@
 )]
 
 use qc_edict::system::SystemDefs;
-use qc_progs::{Game, Progs, ReadOptions};
+use qc_progs::{Game, GameProfile, Progs, ReadOptions};
 use qc_vm::ErrorKind;
 use qs_bsp::BspFormat;
 use qs_units::Vec3;
@@ -20,6 +20,8 @@ use super::{
 use crate::LoadOptions;
 use crate::collision::test_entity_position;
 use crate::fixtures::{MapSpec, node};
+use crate::physics::rules::PhysicsRules;
+use crate::physics::{BLOCKED_FLOOR, BLOCKED_WALL};
 use crate::scenario::{NoDriver, Scenario};
 use crate::world::WorldError;
 
@@ -1131,7 +1133,7 @@ fn hexen2_alias_models_are_sized_by_their_frames() {
 }
 
 // spec PRULE-1.19: a slide with no velocity ends before it traces, so nothing blocks an entity that
-// is all in solid
+// is all in solid; QuakeWorld's traces, and is blocked
 #[test]
 fn a_slide_with_no_velocity_is_not_blocked() {
     let source = "void() stone = { self.solid = 2; };\n";
@@ -1145,6 +1147,11 @@ fn a_slide_with_no_velocity_is_not_blocked() {
         run.world.with_call(&progs, |call| {
             assert!(test_entity_position(call, stone).unwrap());
             assert_eq!(call.fly_move(stone, 0.1, &mut None).unwrap(), 0);
+            call.server.rules = PhysicsRules::from(GameProfile::own(Game::QuakeWorld));
+            assert_eq!(
+                call.fly_move(stone, 0.1, &mut None).unwrap(),
+                BLOCKED_FLOOR | BLOCKED_WALL
+            );
         });
     }
 }
