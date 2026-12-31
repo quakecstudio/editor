@@ -9,7 +9,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cmd.c, Cbuf_Execute, Cbuf_InsertText, Cmd_ExecuteString, Cmd_Wait_f, Cmd_Echo_f, Cmd_Alias_f, Cmd_Exec_f, Cmd_StuffCmds_f, Cmd_ForwardToServer
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cvar.c, Cvar_Command, Cvar_SetValue
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/host_cmd.c, Host_Status_f, Host_Version_f, Host_Name_f, Host_Color_f, Host_PreSpawn_f, Host_Spawn_f, Host_Begin_f, Host_Map_f, Host_Changelevel_f, Host_Restart_f, Host_Savegame_f, Host_Loadgame_f, Host_Quit_f
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_edict.c, ED_Print, ED_PrintEdicts, ED_PrintEdict_f, ED_Count, PR_ValueString
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_edict.c, ED_PrintEdicts, ED_PrintEdict_f, ED_Count
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_exec.c, PR_Profile_f
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/common.c, COM_Path_f
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_screen.c, SCR_SizeUp_f, SCR_SizeDown_f
@@ -24,21 +24,21 @@
 
 use std::collections::BTreeMap;
 
+use qc_edict::EdictNumber;
 use qc_progs::{Game, GameProfile, Progs};
-use qc_types::{Etype, Number, Slot, ValueType};
+use qc_types::Slot;
 use qc_vm::convert::float_to_int;
 use qs_bytes::stdio::format_f;
 
 use crate::clients::{ClientId, SlotKind};
 use crate::input::Button;
-use crate::offsets::FieldOffset;
 use crate::physics::MoveType;
 use crate::protocol::ProtocolVersion;
 use crate::settings::{MAX_EDICTS, QUAKEWORLD_SERVER_SETTINGS, registered_settings};
 use crate::spawn::{ParseRules, Parser, Token};
 use crate::user_commands::{COLOR_MASK, COLOR_ROW, ClassRequest, MAX_COLOR, Words, atoi, tokenize};
 use crate::world::quakeworld::operator::USERINFO_SETTINGS;
-use crate::world::{ClientCommand, HostCommand, RawState as _, RestartFrom, World, WorldError};
+use crate::world::{ClientCommand, HostCommand, RestartFrom, World, WorldError};
 
 mod fteqw;
 
@@ -405,8 +405,6 @@ impl Words {
 
 /// `newName[15] = 0`: a name's most characters (PHYS-11.7).
 const NAME_LENGTH: usize = 15;
-/// `ED_Print`'s column for a field's value (PHYS-13.7).
-const EDICT_NAME_COLUMN: usize = 15;
 /// `PR_Profile_f`'s lines: the ten functions run most (PHYS-13.7).
 const PROFILE_LINES: usize = 10;
 
@@ -446,14 +444,6 @@ pub fn next_line(text: &[u8]) -> (&[u8], &[u8]) {
         }
     }
     (text, &[])
-}
-
-/// C's `%5.1f`, as `PR_ValueString` prints a float.
-fn float_text(value: f32) -> String {
-    if value.is_nan() {
-        return "  nan".to_owned();
-    }
-    format!("{value:5.1}")
 }
 
 impl World {
@@ -920,11 +910,8 @@ impl World {
             "quit" => return Flow::Host(HostCommand::Quit),
             "edict" => self.print_edict_command(progs, &words),
             "edicts" => {
-                let count = self.num_edicts();
-                self.print(format!("{count} entities\n"));
-                for n in 0..count {
-                    self.print_edict(progs, n);
-                }
+                let text = self.edict_printer(progs).edicts();
+                self.print(text);
             }
             "edictcount" => self.edict_count(),
             "profile" => self.print_profile(progs),
@@ -1362,80 +1349,11 @@ impl World {
     fn print_edict_command(&mut self, progs: &Progs<'_>, words: &Words) {
         let n = words.argv.get(1).map_or(0, |w| atoi(w));
         match usize::try_from(n) {
-            Ok(n) if n < self.num_edicts() => self.print_edict(progs, n),
+            Ok(n) if n < self.num_edicts() => {
+                let text = self.edict_printer(progs).edict(EdictNumber::new(n));
+                self.print(text);
+            }
             _ => self.print("Bad edict number\n"),
-        }
-    }
-
-    /// `ED_Print` (PHYS-13.7): `FREE`, or the edict's number and each field whose slots are
-    /// not all zero, its name padded to 15 and its `PR_ValueString`.
-    fn print_edict(&mut self, progs: &Progs<'_>, n: usize) {
-        if !self.in_use(n) {
-            self.print("FREE\n");
-            return;
-        }
-        self.print(format!("\nEDICT {n}:\n"));
-        let defs: Vec<_> = progs.field_defs().iter().skip(1).collect();
-        for def in defs {
-            let Some(name) = progs.string(def.s_name).map(<[u8]>::to_vec) else {
-                continue;
-            };
-            // "skip _x, _y, _z vars": any name whose second last byte is `_`.
-            if name.len() >= 2 && name.get(name.len().saturating_sub(2)) == Some(&b'_') {
-                continue;
-            }
-            let kind = self.engine_type(def.def_type());
-            let first = usize::try_from(def.ofs).unwrap_or(usize::MAX);
-            let slots: Vec<Slot> = (0..kind.slot_count())
-                .map(|i| self.slot_of(n, FieldOffset::new(first.saturating_add(i))))
-                .collect();
-            if slots.iter().all(|s| s.as_i32() == 0) {
-                continue;
-            }
-            let mut line = name;
-            while line.len() < EDICT_NAME_COLUMN {
-                line.push(b' ');
-            }
-            line.extend_from_slice(&self.value_string(progs, kind, &slots));
-            line.push(b'\n');
-            self.print(line);
-        }
-    }
-
-    /// `PR_ValueString` (PHYS-13.7).
-    fn value_string(&self, progs: &Progs<'_>, kind: ValueType, slots: &[Slot]) -> Vec<u8> {
-        let first = slots.first().copied().unwrap_or(Slot::ZERO);
-        let name_of = |offset: i32| progs.string(offset).map_or_default(<[u8]>::to_vec);
-        match kind {
-            ValueType::Id(Etype::String) => self.string_value(progs, first).unwrap_or_default(),
-            ValueType::Id(Etype::Entity) => format!("entity {}", self.entity(first)).into_bytes(),
-            ValueType::Id(Etype::Function) => {
-                let mut text = usize::try_from(first.as_i32())
-                    .ok()
-                    .and_then(|i| progs.functions().get(i))
-                    .map_or_default(|f| name_of(f.s_name));
-                text.extend_from_slice(b"()");
-                text
-            }
-            ValueType::Id(Etype::Field) => {
-                let mut text = b".".to_vec();
-                text.extend(
-                    u32::try_from(first.as_i32())
-                        .ok()
-                        .and_then(|ofs| progs.ed_field_at_ofs(ofs))
-                        .map_or_default(|d| name_of(d.s_name)),
-                );
-                text
-            }
-            ValueType::Id(Etype::Void) => b"void".to_vec(),
-            ValueType::Id(Etype::Float) => float_text(first.as_f32()).into_bytes(),
-            ValueType::Id(Etype::Vector) => {
-                let parts: Vec<String> = slots.iter().map(|s| float_text(s.as_f32())).collect();
-                format!("'{}'", parts.join(" ")).into_bytes()
-            }
-            ValueType::Id(Etype::Pointer) => b"pointer".to_vec(),
-            ValueType::Number(kind) => Number::from_slots(kind, slots).to_string().into_bytes(),
-            ValueType::Other(raw) => format!("bad type {raw}").into_bytes(),
         }
     }
 

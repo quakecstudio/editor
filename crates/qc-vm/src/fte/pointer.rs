@@ -47,14 +47,18 @@ impl FteRun<'_, '_> {
     /// `QCPOINTERREADFAIL (p, sz)`: whether `size` bytes cannot be read at `address`
     /// (FTEVM-11.1).
     fn read_fails(&self, address: i32, size: u32) -> bool {
-        address.cast_unsigned() >= self.used().saturating_sub(size)
+        let address = address.cast_unsigned();
+        address >= self.end_of(address).saturating_sub(size)
     }
 
     /// `QCPOINTERWRITEFAIL (p, sz)`: whether `size` bytes cannot be written at `address`, which
     /// address 0 never can (FTEVM-12.1).
     fn write_fails(&self, address: i32, size: u32) -> bool {
         address.cast_unsigned().wrapping_sub(1)
-            >= self.used().saturating_sub(1).saturating_sub(size)
+            >= self
+                .end_of(address.cast_unsigned())
+                .saturating_sub(1)
+                .saturating_sub(size)
     }
 
     /// The `N` bytes `offset` bytes past `pointer`, or the error `fault` makes of the address
@@ -111,7 +115,7 @@ impl FteRun<'_, '_> {
         if self.write_temporary(pointer, offset, bytes).is_some() || address == DROPPED {
             return Ok(());
         }
-        let used = self.used();
+        let used = self.end_of(address.cast_unsigned());
         Err(self.pointer_fault(fault(address, used)))
     }
 
@@ -140,7 +144,7 @@ impl FteRun<'_, '_> {
         if self.write_fails(pointer, slots.saturating_mul(SLOT_BYTES)) {
             return Err(self.pointer_fault(PointerFault::Write {
                 address: pointer,
-                used: self.used(),
+                used: self.end_of(pointer.cast_unsigned()),
             }));
         }
         Ok(pointer.cast_unsigned())

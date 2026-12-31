@@ -62,7 +62,7 @@ case is a `Divergence`, and the spec says why.
 | `hexen2/instruction.rs` | Turning an instruction's number into the instruction, for either VM |
 | `fte.rs` | Running a program as FTEQW does: its memory, and its loop |
 | `fte/execute.rs` | Which function carries out each of FTE's instructions |
-| `fte/` | Those functions, one file for each kind of instruction. `program.rs` changes the statements when a program loads, `memory.rs` and `pointer.rs` say what an address reaches, and `text.rs` what a string value is |
+| `fte/` | Those functions, one file for each kind of instruction. `program.rs` changes the statements when a program loads, `memory.rs` and `pointer.rs` say what an address reaches, `heap.rs` has the memory a program allocates, `host.rs` is what the engine calls, and `text.rs` says what a string value is |
 | `convert.rs` | Turning a float into a whole number as id's build does. Other crates use it too |
 | `error.rs` | `RunError`, and the stack trace |
 | `trace.rs` | An observer that records a run as a [`qc-trace`](../qc-trace/README.md) |

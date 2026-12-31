@@ -26,6 +26,7 @@ mod precache;
 mod profile;
 mod rng;
 mod strings;
+mod temp_strings;
 
 pub use cvars::Cvars;
 pub use message::{
@@ -41,10 +42,12 @@ pub use strings::{EngineStrings, SetString, StaticBuffer};
 
 use std::collections::BTreeSet;
 
-use qc_progs::GameProfile;
+use qc_progs::{GameProfile, Progs};
+use qc_vm::Machine;
 
 use crate::error::FatalError;
 use crate::files::Files;
+use crate::fte::{Numbers, Rules, Unnamed};
 use crate::hexen2_effects::Effects;
 use crate::hexen2_objectives::Objectives;
 use crate::hexen2_strings::HostStrings;
@@ -112,6 +115,12 @@ pub struct EngineState {
     /// `false` while the map loads (DIFF-3.2) and `true` from the settle frames on (DIFF-3.6);
     /// it decides whether `cvar_set` broadcasts and whether `lightstyle` sends.
     pub server_active: bool,
+    /// The builtin numbers of a program that FTEQW runs, FTE's `pr_builtin` (FTEBI-1); `None` on
+    /// another engine, whose table is fixed.
+    pub fte_numbers: Option<Numbers>,
+    /// What the builtins printed on the console since the host took it, `Con_Printf`
+    /// (BUILTIN-3.4).
+    pub console: Vec<u8>,
     /// QuakeWorld's `sv.state` as a serverinfo setting's change reads it (QW-9.4).
     pub level: LevelState,
     /// The game and the engine the program is run as, whose rules the builtins follow.
@@ -255,6 +264,12 @@ impl EngineState {
             checkclient: CheckClient::default(),
             clients_active: Vec::new(),
             server_active: false,
+            fte_numbers: profile.runs_fte_vm().then(|| {
+                let mut numbers = Numbers::new(profile.game());
+                numbers.reset(Rules::default());
+                numbers
+            }),
+            console: Vec::new(),
             level: LevelState::Dead,
             profile,
             precache_room: None,
@@ -271,6 +286,54 @@ impl EngineState {
             effects: Effects::default(),
             clock: 1.0,
         }
+    }
+
+    /// Gives the builtins of `progs`, which `machine` has just loaded, their numbers, when FTEQW
+    /// runs it (FTEBI-1.2, FTEBI-1.4, FTEBI-1.6).
+    pub fn number_builtins(&mut self, progs: &Progs<'_>, machine: &mut Machine) {
+        if !self.profile.runs_fte_vm() {
+            return;
+        }
+        let game = self.profile.game();
+        let mut numbers = Numbers::new(game);
+        machine.name_builtins(progs, |name| {
+            let unnamed = match numbers.map_named(name) {
+                Ok(number) => return Some(number),
+                Err(unnamed) => unnamed,
+            };
+            let name = String::from_utf8_lossy(name);
+            match unnamed {
+                Unnamed::Unknown => {}
+                Unnamed::NoNumber => {
+                    self.print(format!("No more builtin slots to allocate for {name}\n"));
+                }
+            }
+            self.print_for_developer(format!("Unknown ssqc builtin: {name}\n"));
+            None
+        });
+        let printed = numbers.reset(Rules::of(progs, game, &self.cvars));
+        self.print(printed);
+        self.fte_numbers = Some(numbers);
+    }
+
+    /// `Con_Printf`: `text` is on the console (BUILTIN-3.4).
+    pub fn print(&mut self, text: impl AsRef<[u8]>) {
+        self.console.extend_from_slice(text.as_ref());
+    }
+
+    /// `Con_DPrintf`: [`Self::print`] when the setting `developer` is not 0.
+    pub fn print_for_developer(&mut self, text: impl AsRef<[u8]>) {
+        if self.is_developer() {
+            self.print(text);
+        }
+    }
+
+    /// `developer.value`.
+    #[must_use]
+    pub fn is_developer(&self) -> bool {
+        self.cvars
+            .value("developer")
+            .is_some_and(|value| value != 0.0)
     }
 
     /// Whether client slot `number` (1 to `maxclients`) has a player (DIFF-4.2).
@@ -301,13 +364,10 @@ impl EngineState {
         }
     }
 
-    /// Appends `text` to the command buffer `localcmd` and `changelevel` use (BUILTIN-11.5).
-    ///
-    /// # Errors
-    ///
-    /// [`Overflow`] when the contents plus `text` would reach [`BUILTIN_CMD_TEXT_SIZE`]; `text`
-    /// is dropped (BUILTIN-11.5).
-    pub fn append_command(&mut self, text: &[u8]) -> Result<(), Overflow> {
+    /// `Cbuf_AddText`: appends `text` to the command buffer `localcmd` and `changelevel` use. Text
+    /// that would bring the contents to [`BUILTIN_CMD_TEXT_SIZE`] is dropped, with a message
+    /// (BUILTIN-11.5).
+    pub fn append_command(&mut self, text: &[u8]) {
         let fits = self
             .command_buffer
             .len()
@@ -315,9 +375,8 @@ impl EngineState {
             .is_some_and(|total| total < BUILTIN_CMD_TEXT_SIZE);
         if fits {
             self.command_buffer.extend_from_slice(text);
-            Ok(())
         } else {
-            Err(Overflow)
+            self.print("Cbuf_AddText: overflow\n");
         }
     }
 }

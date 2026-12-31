@@ -6,6 +6,79 @@ vkQuake's functions. The sections of this file land one by one in Phase 9, so th
 
 **Upstream:** `fte-team/fteqw` at the commit in [`porting.md`](../porting.md#upstreams). Paths are under `engine/`.
 
+## FTEBI-1 Which function a number is
+
+**Source:** `server/pr_cmds.c`, `BuiltinList`, `PR_ResetBuiltins`, `PR_EnableEBFSBuiltin`, `PR_SSQC_MapNamedBuiltin`,
+`PR_CheckForQEx`, `PF_Fixme`.
+
+FTE lists its builtins in a table for each kind of program. This section has the server's, `BuiltinList` in
+`server/pr_cmds.c`. `cargo xtask engines` writes it to `crates/qc-builtins/src/fte/table.rs` from the source, as FTE's
+standard build compiles it. A row whose function is `PF_Fixme` is a builtin that the server does not have.
+
+- **FTEBI-1.1** A server's program has builtin numbers 1 to 1023.
+- **FTEBI-1.2** The builtins get their numbers in this order. A number that a later step gives again goes to the later
+  one, except in step 4:
+  1. Those that the program declares by name, as FTEBI-1.4 says.
+  2. Each row has the number of the program's own game, `nqnum`, `qwnum` or `h2num`, when it is not 0.
+  3. For a QuakeWorld program `precache_vwep_model` has its extension number, 532.
+  4. Each row has its extension number, `ebfsnum`, when no builtin has that number yet and one of these holds:
+     - the row is current, and no other current row with a function has the number;
+     - the row is obsolete, and no current row with a function has the number.
+- **FTEBI-1.4** A function the program declares as builtin 0 is found by its name when the program loads (FTEVM-15.8).
+  The first row with that name and a function is given the highest number that has no builtin. No other builtin has a
+  number yet, so the first name has 1023, the next 1022, and so on. A name the table does not have stays builtin 0, and
+  a developer reads `Unknown ssqc builtin: ` and the name.
+- **FTEBI-1.5** A call of a number with no builtin ends the program with `Builtin N:name not implemented.` and
+  `Mod is not compatible.`. The name is that of the program's function. For a QuakeWorld program the second line for
+  the numbers 83 to 104 is `Mods designed for mvdsv may need pr_imitatemvdsv to be enabled.` instead. When FTE lists
+  builtins with that extension number, their names are printed first, after
+  `Mod forgot to ensure support for builtin N:name`.
+- **FTEBI-1.6** Three things change the numbers that a program starts with:
+  - `pr_imitatemvdsv` above 0 gives a QuakeWorld program MVDSV's builtins at MVDSV's numbers, 83 to 103. The engine
+    prints a line that says so.
+  - `pr_compatabilitytest` other than 0 leaves out step 4 of FTEBI-1.2.
+  - A Quake program for the re-release has the re-release's builtins at 79 to 92, `checkextension` at 99, and no other
+    extension number. It is one for the re-release when it has a function `ex_centerprint` and none called
+    `centerprint`, or when it declares a function as builtin 90 and every one it declares so has `centerprint` in
+    its name.
+
+  MVDSV's builtins, and the re-release's, take a number that another builtin has. When `pr_overridebuiltins` is 0 the
+  other builtin keeps it. MVDSV's then stop at the first number that another has, and
+  `Failed to register all MVDSV builtins` is printed.
+- **FTEBI-1.7** The game's file `fte_bimap.txt` changes the numbers last. It has pairs of words, a number and the name of
+  a builtin, which has that number from then on. The name `fixme` leaves the number with no builtin. For a name the
+  table does not have, `Failed to map builtin %s to %i specified in fte_bimap.txt` is printed.
+
+  FTE writes outside its table for a number that is not 0 to 1023. Ours passes over the pair.
+
+A builtin of FTE's that this project does not have yet ends the program with an error that names it. Phase 9 brings
+them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex_finaleFinished`,
+`ex_CheckPlayerEXFlags` and `ex_walkpathtogoal` do what QuakeSpasm's do (RRE-4).
+
+## FTEBI-2 The engine around them
+
+**Source:** `common/pr_bgcmd.c`, `PR_BIError`, `PF_dprint`; `common/common.c`, `Con_DPrintf`.
+
+- **FTEBI-2.4** An error that a builtin raises itself ends the server with the message. When the setting `developer`
+  is not 0 the message is printed instead, the call gives 0, and the program goes on.
+- **FTEBI-2.5** `dprint` prints only when the setting `developer` is not 0.
+
+## FTEBI-9 Memory
+
+**Source:** `common/pr_bgcmd.c`, `PF_memalloc`, `PF_memrealloc`, `PF_memfree`; `qclib/initlib.c`, `PR_memfree`,
+`PR_memrealloc`.
+
+[`fte-vm.md`](fte-vm.md) has the memory itself (FTEVM-25).
+
+- **FTEBI-9.1** `memalloc` gives bytes that are 0, one at least and 16777216 at most. `memrealloc` keeps the bytes the
+  block had, and for address 0 it is `memalloc`. Either raises an error when it gets no memory (FTEBI-2.4).
+
+  `memfree` gives a block back, and for address 0 it does nothing. For an address that is no block's it prints one of
+  these, and the program goes on. `memrealloc` prints the same, and gets no memory:
+  - `pointer lacks marker - double-freed?`, when no block in use starts there;
+  - `pointer invalid - out of range`, when the 8 bytes before the address are not in memory;
+  - `unable to free the non-null empty string constant`, when the same is so and an empty string is at the address.
+
 ## FTEBI-53 How a game starts
 
 **Source:** `client/cl_main.c`, `CL_ExecInitialConfigs`; `common/common.c`, `COM_ParsePlusSets`; `common/cmd.c`,

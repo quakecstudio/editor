@@ -59,6 +59,9 @@ globals, the local stack, the world's fields, and the fields of each other entit
   string or a string of the engine's (FTEVM-5.1). A program too large to fit is refused.
 - **FTEVM-2.7** An entity value is the entity's number: 0 for the world, 1 for the first entity. id's
   is an offset in bytes (PROGS-17.4).
+- **FTEVM-2.8** The memory the program allocates (FTEVM-25) starts at address 0x40000000, and the entities end
+  before it. It ends before 0x80000000. FTE puts an allocated block among the entities' blocks instead, wherever
+  memory ends at the time. Which address a block has is all that differs.
 
 ### Constants
 
@@ -373,6 +376,9 @@ FTE changes the statements once, when it loads the program.
 - **FTEVM-15.7** A run counts each of these: a call, a return, `OP_GOTO`, each `OP_IF_*` and `OP_IFNOT_*`
   whether it jumps or not, `OP_SWITCH_*`, and an `OP_CASE` or `OP_CASERANGE` that jumps. Number `FTEVM_RUNAWAY`
   stops the program with `runaway loop error`. id's counts every statement (VM-2.3).
+- **FTEVM-15.8** When a program loads, each function it declares as builtin 0 is looked for by its name among the
+  engine's builtins, and is that builtin from then on. Function 0 is not looked for. One the engine has not got
+  stays builtin 0, and calling it is an error of the engine's (FTEBI-1.5).
 
 ## FTEVM-16 Frames and random numbers
 
@@ -454,6 +460,37 @@ In these cases the C reads or writes memory that is not the program's, or stops 
   as `%f`. A pointer in a field is written as `%#x`, and is not read back.
 - **FTEVM-19.4** A map key or a saved game's value for a field or global whose type is neither one of these
   nor one of id's is not read.
+
+## FTEVM-20 Temporary strings
+
+**Source:** `initlib.c`, `PR_AllocTempStringLen`, `PR_AllocTempString`, `PR_QCGC_Mark`, `PR_QCGC_Sweep`, `PR_RunGC`;
+`pr_exec.c`, `PR_ExecuteProgram`.
+
+- **FTEVM-20.1** Every text a builtin makes is a temporary string of its own, so an earlier result keeps its text. The
+  string has the first number that is free from the last one given on, and then from 0. Its size is the text and a
+  0, rounded up to a multiple of 4 bytes.
+- **FTEVM-20.2** When a function the engine called returns, and no other is running, FTE may free temporary strings.
+  It does so when both of these hold:
+  - at least half of the numbers there is room for have a string;
+  - the last number given is in the second half.
+
+  It frees every string that no word of the program's memory has the value of, whatever the word is for. When half
+  the numbers still have a string, the room doubles. When every number has one, the room doubles and grows by 1024.
+
+## FTEVM-25 Allocated memory
+
+**Source:** `initlib.c`, `PR_memalloc`, `PRAddressableExtend`, `PR_memfree`, `PR_memrealloc`.
+
+- **FTEVM-25.1** An allocation of n bytes is a block of n + 8 bytes, rounded up to a multiple of 64. The first free
+  block that is long enough is used, and what it has left over is a free block. When none is, memory grows. The
+  bytes of a new block are 0, and its address is the one after its first 8.
+  Memory ends 4 bytes after the last block, so a pointer reaches the last bytes of a block (FTEVM-2.5).
+- **FTEVM-25.2** To resize a block FTE allocates a new one, copies as many of the old one's bytes as fit, and frees
+  the old one.
+- **FTEVM-25.3** A block is freed by its address, and joins the free blocks beside it. An address that no block in use
+  starts at frees nothing. FTE says which of these is wrong:
+  - the 8 bytes before the address are not in memory;
+  - no block in use starts there, as after it was freed.
 
 ## The opcodes
 

@@ -306,10 +306,19 @@ impl MockBuiltins {
 
 impl Builtins for MockBuiltins {
     fn call(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
+        // No host takes what the builtins print.
+        self.base.engine.console.clear();
+        let Some(number) = self.base.answer_fte(number, context)? else {
+            return Ok(());
+        };
         match self.mocked(number, context) {
             Some(result) => result.map_err(|error| to_run_error(context, error)),
             None => self.base.call(number, context),
         }
+    }
+
+    fn run_ended(&mut self, machine: &Machine) {
+        self.base.run_ended(machine);
     }
 
     fn limit(&self) -> Option<u32> {

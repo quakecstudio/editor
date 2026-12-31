@@ -12,7 +12,7 @@ use crate::messages::{GameKind, Overflow};
 use crate::rerelease::{BuiltinTable, patch_builtins};
 use crate::world::tests::{player_from, player_progs, player_with_options};
 use qc_builtins::localization::Localization;
-use qc_progs::Progs;
+use qc_progs::{GameProfile, Progs};
 use qc_vm::convert::{double_to_float, float_to_int};
 use qs_bytes::crc::crc_block;
 use qs_units::Vec3;
@@ -1183,7 +1183,7 @@ fn a_patched_progs_runs_the_rereleases_builtins() {
     let more = format!("void(entity e, string s) ex_localsound = #80;\n{TWO_SOUNDS}");
     let mut progs = player_progs("", "ex_localsound(self, \"misc/a.wav\");", &more);
     as_named_builtin(&mut progs, "ex_localsound");
-    let builtins = patch_builtins(&mut progs);
+    let builtins = patch_builtins(&mut progs, GameProfile::default());
     assert_eq!(builtins, BuiltinTable::Rerelease);
     let options = LoadOptions {
         builtins,

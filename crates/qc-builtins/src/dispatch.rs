@@ -2,7 +2,7 @@
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_cmds.c, pr_builtin, PF_Fixme, PF_break, PF_coredump, PF_eprint
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_cmds.c, pr_builtin, PF_Fixme
 
 //! [`BaseBuiltins`]: the builtins a QuakeC program calls, all but the ones that need a map.
 //!
@@ -22,6 +22,7 @@ mod debug;
 mod effects;
 mod engine_vars;
 mod entity;
+mod fte;
 mod message;
 mod numbers;
 mod parms;
@@ -36,16 +37,16 @@ pub use quakeworld::INLINE_MODEL_PREFIX;
 
 use qc_edict::EdictNumber;
 use qc_edict::system::{SysField, SysGlobal};
-use qc_progs::GameProfile;
+use qc_progs::{Function, GameProfile};
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
-use qc_vm::{Builtins, Context, ErrorKind, RunError};
+use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError};
 
 use crate::engine_state::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_FLY, BUILTIN_FL_NOTARGET, BUILTIN_FL_ONGROUND,
     BUILTIN_FL_SWIM, BuiltinSet, EngineState, Precache, Unimplemented,
 };
-use crate::error::{BuiltinError, FatalError, RuntimeError};
+use crate::error::{BuiltinError, RuntimeError};
 use crate::math;
 use crate::strftime;
 
@@ -164,12 +165,11 @@ impl BaseBuiltins {
             58 => self.b_write_string(context),
             59 => self.b_write_entity(context),
             // --- class pure: errors and debugging (BUILTIN-16) ---
-            6 => Err(BuiltinError::from(FatalError::BreakStatement)),
+            6 => self.b_break(),
             10 => self.b_error(context),
             11 => self.b_objerror(context),
-            // coredump, eprint: console only; eprint's e goes through NUM_FOR_EDICT (BUILTIN-16.5).
-            28 => Ok(()),
-            31 => read_parm_edictnum(context, PARM0).map(|_| ()),
+            28 => self.b_coredump(context),
+            31 => self.b_eprint(context),
             29 => self.b_traceon(context),
             30 => self.b_traceoff(context),
             // 49 ChangeYaw is a pure movement builtin handled with movement.
@@ -189,24 +189,23 @@ impl BaseBuiltins {
         number: u32,
         context: &mut Context<'_, '_>,
     ) -> Result<(), BuiltinError> {
-        match (
-            self.engine.unimplemented,
-            BuiltinSet::from(self.engine.profile),
-        ) {
-            (Unimplemented::ReturnsZero, _) => {
-                write_return_vector(context, [0.0; qc_types::PROGS_VECTOR_SLOTS])
+        match self.engine.unimplemented {
+            Unimplemented::ReturnsZero => {
+                return write_return_vector(context, [0.0; qc_types::PROGS_VECTOR_SLOTS]);
             }
-            (
-                Unimplemented::Error,
-                BuiltinSet::Id | BuiltinSet::QuakeWorld | BuiltinSet::Hexen2,
-            ) => Err(BuiltinError::from(RuntimeError::Unimplemented)),
-            (Unimplemented::Error, BuiltinSet::VkQuake) => {
-                Err(BuiltinError::from(RuntimeError::UnimplementedBuiltin {
+            Unimplemented::Error => {}
+        }
+        Err(BuiltinError::from(
+            match BuiltinSet::from(self.engine.profile) {
+                BuiltinSet::Id | BuiltinSet::QuakeWorld | BuiltinSet::Hexen2 => {
+                    RuntimeError::Unimplemented
+                }
+                BuiltinSet::VkQuake => RuntimeError::UnimplementedBuiltin {
                     number,
                     name: called_name(context),
-                }))
-            }
-        }
+                },
+            },
+        ))
     }
 }
 
@@ -240,6 +239,10 @@ impl Builtins for BaseBuiltins {
     fn engine_buffer(&mut self, value: i32) -> Option<&mut Vec<u8>> {
         self.engine.strings.buffer(value)
     }
+
+    fn run_ended(&mut self, machine: &Machine) {
+        self.engine.strings.collect(machine);
+    }
 }
 
 /// The name of the function the current `CALL` statement called, as vkQuake's `PF_Fixme` reads
@@ -254,6 +257,18 @@ fn called_name(context: &Context<'_, '_>) -> String {
         .and_then(|function| usize::try_from(function.as_i32()).ok())
         .and_then(|index| progs.functions().get(index))
         .and_then(|function| progs.string(function.s_name));
+    String::from_utf8_lossy(name.unwrap_or_default()).into_owned()
+}
+
+/// `pr_xfunction`: the function that called the builtin.
+fn running_function(context: &Context<'_, '_>) -> Option<Function> {
+    let index = usize::try_from(context.machine_view().current_function()).ok()?;
+    context.progs().functions().get(index)
+}
+
+/// `PR_GetString(pr_xfunction->s_name)`.
+fn running_name(context: &Context<'_, '_>) -> String {
+    let name = running_function(context).and_then(|f| context.progs().string(f.s_name));
     String::from_utf8_lossy(name.unwrap_or_default()).into_owned()
 }
 

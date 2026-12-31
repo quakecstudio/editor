@@ -7,7 +7,7 @@
     reason = "test code: a failed unwrap is a failed test"
 )]
 
-use qc_progs::{Function, Progs, ProgsFile};
+use qc_progs::{Engine, Function, Game, GameProfile, Progs, ProgsFile};
 
 use super::{BuiltinTable, patch_builtins};
 
@@ -52,15 +52,31 @@ fn named_builtins_are_patched_to_their_numbers() {
         ("ex_bot_followentity", 0),
         ("other", 0),
     ]);
-    assert_eq!(patch_builtins(&mut bytes), BuiltinTable::Rerelease);
+    assert_eq!(
+        patch_builtins(&mut bytes, GameProfile::default()),
+        BuiltinTable::Rerelease
+    );
     assert_eq!(first_statements(&bytes), [0, -23, -80, -23, -24, 5, -92, 0]);
+}
+
+// spec FTEBI-1.4: a program that FTEQW runs keeps its functions as builtin 0, for FTEQW finds them by
+// name itself
+#[test]
+fn a_program_of_ftes_is_not_patched() {
+    let mut bytes = progs(&[("", 0), ("ex_sprint", 0)]);
+    let fteqw = GameProfile::new(Game::Quake, Engine::Fteqw).unwrap();
+    assert_eq!(patch_builtins(&mut bytes, fteqw), BuiltinTable::Id);
+    assert_eq!(first_statements(&bytes), [0, 0]);
 }
 
 // spec RRE-4.1: ED_FindFunction finds the first function of a name, so only it is patched
 #[test]
 fn only_the_first_function_of_a_name_is_patched() {
     let mut bytes = progs(&[("", 0), ("ex_sprint", 7), ("ex_sprint", 0)]);
-    assert_eq!(patch_builtins(&mut bytes), BuiltinTable::Id);
+    assert_eq!(
+        patch_builtins(&mut bytes, GameProfile::default()),
+        BuiltinTable::Id
+    );
     assert_eq!(first_statements(&bytes), [0, 7, 0]);
 }
 
@@ -68,6 +84,9 @@ fn only_the_first_function_of_a_name_is_patched() {
 #[test]
 fn bytes_that_are_no_progs_are_left_alone() {
     let mut bytes = vec![1, 2, 3];
-    assert_eq!(patch_builtins(&mut bytes), BuiltinTable::Id);
+    assert_eq!(
+        patch_builtins(&mut bytes, GameProfile::default()),
+        BuiltinTable::Id
+    );
     assert_eq!(bytes, [1, 2, 3]);
 }

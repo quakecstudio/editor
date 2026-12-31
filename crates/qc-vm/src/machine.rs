@@ -260,6 +260,12 @@ impl Machine {
         self.xstatement
     }
 
+    /// The function being executed, id's `pr_xfunction`: during a builtin, the one that called it.
+    #[must_use]
+    pub const fn current_function(&self) -> i32 {
+        self.xfunction
+    }
+
     /// The current QC call depth, id's `pr_depth`: the number of active QC frames (LIMIT-2.1).
     #[must_use]
     pub const fn depth(&self) -> usize {

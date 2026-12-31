@@ -29,7 +29,6 @@ use qc_vm::Context;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_units::{Bounds, Vec3};
 
-use crate::dispatch::BaseBuiltins;
 use crate::dispatch::engine_vars::{
     checked_self, read_field, read_field_float, read_field_vector, read_system_global,
     write_field_float, write_field_int, write_field_vector, write_system_vector,
@@ -38,6 +37,7 @@ use crate::dispatch::parms::{
     PARM0, PARM1, read_parm_edict, read_parm_edictnum, read_parm_float, read_parm_int,
     read_parm_vector, write_return_float, write_return_string, write_return_vector,
 };
+use crate::dispatch::{BaseBuiltins, running_function, running_name};
 use crate::engine_state::{LIMIT_MAX_DATAGRAM, MessageDest, Precache};
 use crate::error::{BuiltinError, FatalError, RuntimeError};
 use crate::hexen2_effects::{EffectArguments, EffectSend, H2_END_EFFECT_BYTES};
@@ -254,8 +254,18 @@ impl BaseBuiltins {
     /// developer message, every other edict freed.
     fn h2_remove(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let number = read_parm_edictnum(context, PARM0)?;
-        if number == EdictNumber::WORLD || number.index() <= context.machine().edicts().maxclients()
-        {
+        let refused = if number == EdictNumber::WORLD {
+            Some("the world")
+        } else {
+            (number.index() <= context.machine().edicts().maxclients()).then_some("a client")
+        };
+        if let Some(refused) = refused {
+            let file = running_function(context).and_then(|f| context.progs().string(f.s_file));
+            let file = String::from_utf8_lossy(file.unwrap_or_default());
+            self.engine.print_for_developer(format!(
+                "Tried to remove {refused} at {} in {file}!\n",
+                running_name(context)
+            ));
             return Ok(());
         }
         let now = self.engine.clock;
@@ -347,8 +357,8 @@ impl BaseBuiltins {
     fn h2_setclass(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let number = read_parm_edictnum(context, PARM0)?;
         let class = read_parm_float(context, PARM1)?;
-        if number == EdictNumber::WORLD || number.index() > context.machine().edicts().maxclients()
-        {
+        if !context.machine().edicts().is_client(number) {
+            self.engine.print("tried to change class of a non-client\n");
             return Ok(());
         }
         context
@@ -416,7 +426,8 @@ impl BaseBuiltins {
         command.push(b' ');
         command.extend_from_slice(cstr(&start));
         command.push(b'\n');
-        self.engine.append_command(&command).or(Ok(()))
+        self.engine.append_command(&command);
+        Ok(())
     }
 }
 

@@ -413,3 +413,14 @@ limits = [
   { limit = "model_skins", quote = "BOUNDI(loadmodel->numskins,0,65536);", at = "65536", reading = "below", past = "refused" },
   { limit = "model_skin_height", quote = "BOUNDI(skinheight,0,65536);", at = "65536", reading = "below", past = "refused" },
 ]
+
+# FTEQW's table of the server's builtins as its engine reads it when it runs a program (FTEBI-1), for
+# crates/qc-builtins/src/fte/table.rs. `defines` are the macros of FTE's standard build that the
+# table tests: engine/common/config_fteqw.h, engine/common/bothdefs.h and engine/qclib/progslib.h.
+# Pins recorded on 2026-12-31.
+[run_time]
+source = "fteqw"
+defines = ["CL_MASTER", "ENGINE_ROUTING", "HAVE_LEGACY", "HAVE_MEDIA_DECODER", "HEXEN2", "MVD_RECORDING", "NETPREPARSE", "PACKAGEMANAGER", "QCGC", "TERRAIN", "USERBE"]
+tables = [
+  { name = "SERVER", path = "engine/server/pr_cmds.c", sha256 = "2bd90c0efb94e35247cde061d8d1d2f06d9d2fea4370fb0b0aa499dac544ff59", numbers = 4 },
+]

@@ -3,8 +3,9 @@
 //! The texts that the engine makes, such as the one that `ftos` gives, and the number that names each.
 
 use qc_progs::GameProfile;
-use qc_vm::StringValue;
+use qc_vm::{Machine, StringValue};
 
+use super::temp_strings::TempStrings;
 use crate::userinfo::ClientSlot;
 
 /// Hexen II's `STRINGTEMP_BUFFERS`, the ring of buffers `ftos` and `vtos` write (H2-4.5).
@@ -17,7 +18,8 @@ pub(super) const H2_STRINGTEMP_BUFFERS: usize = 16;
 /// comparison compares their text, not their numbers (EDICT-13.3, DIFF-9.4). `ftos` and `vtos`
 /// share one buffer value, so each call overwrites the previous text (BUILTIN-7.4).
 ///
-/// For a program run with FTE's opcodes the values are those of FTE's temporary and static
+/// For a program run with FTE's opcodes each text that a builtin gives is a string of its own
+/// ([`TempStrings`], FTEVM-20). The values are those of FTE's temporary and static
 /// strings, which a pointer opcode tells apart ([`EngineStrings::new`], FTEVM-5.1).
 ///
 /// It also notes when the buffer's text changes, so the differential host can write a string
@@ -31,8 +33,10 @@ pub struct EngineStrings {
     temp_value: Option<i32>,
     /// Every engine string's text and whether it may be or was freed, in the order made: the
     /// string -1 first, so a value finds its entry without a search. The temp buffer's text is
-    /// updated in place. A temporary string of FTE's has the zeros after its text too.
+    /// updated in place.
     entries: Vec<(Zone, Vec<u8>)>,
+    /// The temporary strings of a program run with FTE's opcodes.
+    temporaries: TempStrings,
     /// Whether the buffer was allocated or given a different text since the last
     /// `take_temp_change` (DIFF-3.9).
     temp_changed: bool,
@@ -88,9 +92,6 @@ enum Zone {
     Freed(usize),
 }
 
-/// The multiple of bytes a temporary string's size is in FTE's virtual machine (FTEVM-11.3).
-const FTE_TEMP_ALIGN: usize = 4;
-
 impl EngineStrings {
     /// The strings of the engine that runs a program as `profile`: none yet.
     #[must_use]
@@ -124,18 +125,22 @@ impl EngineStrings {
     ///
     /// The first call allocates the value -1; later calls overwrite its text and return the
     /// same value, so an earlier result's text changes (BUILTIN-7.4).
+    ///
+    /// Under FTE's opcodes each call gives a new string (FTEVM-20.1).
     pub fn set_temp(&mut self, text: Vec<u8>) -> i32 {
+        if self.profile.runs_fte_vm() {
+            return self.temporaries.add(text);
+        }
         let value = match self.temp_value {
             Some(value) => value,
             None => {
-                let value = self.next_value(StringValue::Temporary);
+                let value = self.next_value();
                 self.temp_value = Some(value);
                 self.entries.push((Zone::Kept, Vec::new()));
                 self.temp_changed = true;
                 value
             }
         };
-        let text = self.temporary(text);
         if let Some(entry) = self.entry_mut(value)
             && entry.1 != text
         {
@@ -152,7 +157,7 @@ impl EngineStrings {
         let value = match self.static_value(buffer) {
             Some(value) => value,
             None => {
-                let value = self.next_value(StringValue::Static);
+                let value = self.next_value();
                 self.entries.push((Zone::Kept, Vec::new()));
                 self.statics.push((buffer, value));
                 value
@@ -164,6 +169,15 @@ impl EngineStrings {
         value
     }
 
+    /// `text` as a string that a builtin returns from the fixed buffer `buffer` of the game's own
+    /// engine. FTE returns a new string from the same builtin (FTEVM-20.1).
+    pub fn set_returned(&mut self, buffer: StaticBuffer, text: Vec<u8>) -> i32 {
+        if self.profile.runs_fte_vm() {
+            return self.temporaries.add(text);
+        }
+        self.set_static(buffer, text)
+    }
+
     /// Writes `text` to the next of Hexen II's [`H2_STRINGTEMP_BUFFERS`] buffers and returns
     /// its value, `PR_GetTempString`'s `pr_string_temp[(STRINGTEMP_BUFFERS-1) &
     /// ++pr_string_tempindex]` (H2-4.5): buffer 1 first, the byte index wrapping, so the
@@ -171,7 +185,7 @@ impl EngineStrings {
     pub fn set_temp_ring(&mut self, text: Vec<u8>) -> i32 {
         self.temp_ring = self.temp_ring.wrapping_add(1);
         let mask = H2_STRINGTEMP_BUFFERS.saturating_sub(1);
-        self.set_static(
+        self.set_returned(
             StaticBuffer::TempRing(usize::from(self.temp_ring) & mask),
             text,
         )
@@ -190,7 +204,7 @@ impl EngineStrings {
     ///
     /// Used for `mapname`, `netname` and the world's `model`; its value never changes.
     pub fn make(&mut self, text: Vec<u8>) -> i32 {
-        let value = self.next_value(StringValue::Static);
+        let value = self.next_value();
         self.entries.push((Zone::Kept, text));
         value
     }
@@ -198,17 +212,19 @@ impl EngineStrings {
     /// Makes a new string holding `text` of a map's or a tool's, id's `ED_NewString`. FTE gives
     /// one a temporary string, which a pointer reads and writes (FTEVM-5.3).
     pub fn make_entity_text(&mut self, text: Vec<u8>) -> i32 {
-        let value = self.next_value(StringValue::Temporary);
-        let text = self.temporary(text);
-        self.entries.push((Zone::Kept, text));
-        value
+        if self.profile.runs_fte_vm() {
+            return self.temporaries.add(text);
+        }
+        self.make(text)
     }
 
     /// Makes a new engine string holding `text` that [`Self::unzone`] may free, `strzone`'s
     /// (BUILTIN-18.9).
     pub fn zone(&mut self, text: Vec<u8>) -> i32 {
-        let value = self.next_value(StringValue::Temporary);
-        let text = self.temporary(text);
+        if self.profile.runs_fte_vm() {
+            return self.temporaries.add(text);
+        }
+        let value = self.next_value();
         self.entries.push((Zone::Zoned, text));
         value
     }
@@ -244,6 +260,9 @@ impl EngineStrings {
     /// when no engine string has it.
     #[must_use]
     pub fn text(&self, value: i32) -> Option<&[u8]> {
+        if self.is_temporary(value) {
+            return self.temporaries.text(value);
+        }
         let (zone, text) = self.entries.get(self.index(value)?)?;
         match zone {
             Zone::Freed(_) => None,
@@ -254,30 +273,32 @@ impl EngineStrings {
     /// The bytes of the temporary string `value` and the zeros after them, for a pointer of FTE's
     /// to read, write and lengthen (FTEVM-11.3, FTEVM-12.4); `None` for any other string.
     pub fn buffer(&mut self, value: i32) -> Option<&mut Vec<u8>> {
-        if !self.profile.runs_fte_vm() || StringValue::of(value) != StringValue::Temporary {
-            return None;
-        }
-        match self.entry_mut(value)? {
-            (Zone::Kept | Zone::Zoned, text) => Some(text),
-            (Zone::Freed(_), _) => None,
+        if self.is_temporary(value) {
+            self.temporaries.buffer(value)
+        } else {
+            None
         }
     }
 
-    /// `text` as a temporary string holds it: FTE's `PR_AllocTempStringLen` ends it with a zero
-    /// and rounds its size up (FTEVM-11.3).
-    fn temporary(&self, mut text: Vec<u8>) -> Vec<u8> {
-        if self.profile.runs_fte_vm() {
-            let size = text.len().saturating_add(1);
-            text.resize(size.next_multiple_of(FTE_TEMP_ALIGN), 0);
-        }
-        text
+    /// Frees the temporary strings of FTE's that `machine`'s program no longer names
+    /// (FTEVM-20.2).
+    pub fn collect(&mut self, machine: &Machine) {
+        self.temporaries.collect(machine);
+    }
+
+    /// Whether `value` is one of the values of FTE's temporary strings.
+    fn is_temporary(&self, value: i32) -> bool {
+        self.profile.runs_fte_vm() && StringValue::of(value) == StringValue::Temporary
     }
 
     /// Where the entry of the engine string `value` is: -1's first (EDICT-13.3), or number 0's
-    /// under FTE's opcodes.
+    /// under FTE's opcodes, whose temporary strings are kept apart.
     fn index(&self, value: i32) -> Option<usize> {
         if self.profile.runs_fte_vm() {
-            usize::try_from(StringValue::number(value)?).ok()
+            match StringValue::of(value) {
+                StringValue::Static => usize::try_from(StringValue::number(value)?).ok(),
+                StringValue::Address | StringValue::Temporary => None,
+            }
         } else {
             usize::try_from(value.checked_neg()?.checked_sub(1)?).ok()
         }
@@ -290,10 +311,11 @@ impl EngineStrings {
     }
 
     /// The next free engine-string value: -1, then -2, and so on (EDICT-13.3), or the next
-    /// number of the kind `kind` under FTE's opcodes (FTEVM-5.1).
-    fn next_value(&self, kind: StringValue) -> i32 {
+    /// number of a string the engine keeps under FTE's opcodes (FTEVM-5.1).
+    fn next_value(&self) -> i32 {
         if self.profile.runs_fte_vm() {
-            return kind.value(u32::try_from(self.entries.len()).unwrap_or(u32::MAX));
+            return StringValue::Static
+                .value(u32::try_from(self.entries.len()).unwrap_or(u32::MAX));
         }
         let next = self
             .entries

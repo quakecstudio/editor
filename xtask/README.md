@@ -38,7 +38,7 @@ even if one fails. `STEPS` in `ci.rs` is the list. [`docs/ci.md`](../docs/ci.md)
 | Command | What it writes |
 | --- | --- |
 | `commands`, `keymap` | [`docs/commands.md`](../docs/commands.md) and [`docs/keymap.md`](../docs/keymap.md) |
-| `engines` | What each engine can do, in `crates/qc-engines/src/tables.rs` |
+| `engines` | What each engine can do, in `crates/qc-engines/src/tables.rs`, and FTEQW's builtins, in `crates/qc-builtins/src/fte/table.rs` |
 
 `layers --write`, `compatibility` and `level-study --write` write documents too.
 

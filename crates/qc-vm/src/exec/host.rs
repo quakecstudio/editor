@@ -79,6 +79,10 @@ pub trait Builtins {
         None
     }
 
+    /// The program returned to the engine, from a run no other run is waiting for: when the
+    /// engine may free the temporary strings that `machine` no longer has (FTEVM-20.2).
+    fn run_ended(&mut self, _machine: &Machine) {}
+
     /// Prints `message` on the engine's console, `externs->Printf`: an opcode of FTE's that
     /// carries on after a mistake says so (FTEVM-17.2). A host with no console drops it, which
     /// is the default.

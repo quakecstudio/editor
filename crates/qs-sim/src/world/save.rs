@@ -9,13 +9,12 @@
 //! (PHYS-10.5): the header, the light styles, the globals the progs marks to save and every
 //! edict's fields that are not zero.
 
-use std::borrow::Cow;
-
 use crate::offsets::FieldOffset;
+use qc_builtins::EdictPrinter;
 use qc_builtins::hexen2_effects::EffectsFileError;
 use qc_edict::EdictNumber;
 use qc_progs::{Game, Progs};
-use qc_types::{DefType, EntityRef, Etype, Number, Slot, ValueType};
+use qc_types::{EntityRef, Etype, Number, Slot, ValueType};
 
 use qc_vm::ServerState;
 use qs_bytes::stdio::format_f;
@@ -326,7 +325,7 @@ impl World {
             };
             let field = FieldDef {
                 slot: usize::try_from(def.ofs).unwrap_or(usize::MAX),
-                kind: self.engine_type(def.def_type()),
+                kind: self.edict_printer(progs).value_type(def.def_type()),
             };
             let mut spawner = Spawner {
                 world: self,
@@ -382,7 +381,7 @@ impl World {
             }
             // Only a type that is ev_string, ev_float or ev_entity is written, and of FTE's its
             // number types (FTEVM-19.3).
-            let kind = self.engine_type(def.def_type());
+            let kind = self.edict_printer(progs).value_type(def.def_type());
             match kind {
                 ValueType::Id(Etype::String | Etype::Float | Etype::Entity)
                 | ValueType::Number(_) => {}
@@ -427,7 +426,7 @@ impl World {
                     continue;
                 }
                 let first = usize::try_from(def.ofs).unwrap_or(usize::MAX);
-                let kind = self.engine_type(def.def_type());
+                let kind = self.edict_printer(progs).value_type(def.def_type());
                 let values: Vec<Slot> = (0..kind.slot_count())
                     .map(|i| self.slot_of(n, FieldOffset::new(first.saturating_add(i))))
                     .collect();
@@ -447,13 +446,12 @@ impl World {
         Ok(())
     }
 
-    /// What the engine this world is of takes a value of type `def` for: id's knows no type past
-    /// its eight, and FTE's knows its number types (FTEVM-19.1).
-    pub(crate) fn engine_type(&self, def: DefType) -> ValueType {
-        let fte = self.machine.edicts().layout().profile().runs_fte_vm();
-        match def {
-            DefType::Unknown(number) if !fte => ValueType::Other(number),
-            DefType::Known(_) | DefType::Unknown(_) => def.into(),
+    /// What reads and prints the world's edicts.
+    pub(crate) fn edict_printer<'a>(&'a self, progs: &'a Progs<'_>) -> EdictPrinter<'a> {
+        EdictPrinter {
+            machine: &self.machine,
+            progs,
+            strings: &self.server.builtins.engine().strings,
         }
     }
 
@@ -482,16 +480,7 @@ impl World {
 
     /// The text of the string value `value`: a string-table offset, or an engine string.
     pub(crate) fn string_value(&self, progs: &Progs<'_>, value: Slot) -> Option<Vec<u8>> {
-        let value = value.as_i32();
-        if value >= 0 {
-            return self.machine.string(progs, value).map(Cow::into_owned);
-        }
-        self.server
-            .builtins
-            .engine()
-            .strings
-            .text(value)
-            .map(<[u8]>::to_vec)
+        self.edict_printer(progs).string(value)
     }
 
     /// `PR_UglyValueString`: a string's text, an entity's edict number, a function's or a

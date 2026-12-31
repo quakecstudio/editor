@@ -48,6 +48,7 @@ mod commands;
 mod edit;
 mod evaluate;
 mod fire;
+mod fte_builtins;
 mod hub;
 mod inspect;
 mod level_change;
@@ -679,7 +680,8 @@ impl World {
     }
 
     /// The game with the engine that plays it (ENGT-3.16).
-    pub(crate) fn profile(&self) -> GameProfile {
+    #[must_use]
+    pub fn profile(&self) -> GameProfile {
         self.machine.edicts().layout().profile()
     }
 

@@ -58,6 +58,9 @@ from [`qc-builtins`](../qc-builtins/README.md).
 To change the lists, change `sources.toml` and run `cargo xtask engines`. CI runs it with `--check`, which fails when
 `tables.rs` is not what the sources give.
 
+The same command writes `crates/qc-builtins/src/fte/table.rs`, the list that FTEQW looks its builtins up in as a game
+runs. Its source is the `[run_time]` table of `sources.toml`, and `--check` covers it too.
+
 ## What it does not know
 
 The C files of QuakeSpasm, Ironwail and vkQuake do not give everything. So some of their own builtins have the C

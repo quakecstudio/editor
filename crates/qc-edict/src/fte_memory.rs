@@ -40,7 +40,10 @@ pub const FTE_LOCALSTACK_SIZE: u32 = 1_048_576;
 /// The first address that is no longer one: from here up a string value is a temporary string's
 /// (`STRING_TEMP`) or an engine's (`STRING_STATIC`), and `PR_Configure` gives a program no more
 /// memory, `if (addressable_size > 0x80000000) addressable_size = 0x80000000;` (FTEVM-2.6).
-const ADDRESS_END: u32 = 0x8000_0000;
+pub const FTE_ADDRESS_END: u32 = 0x8000_0000;
+
+/// Where the memory a program allocates starts, above the entities (FTEVM-2.8).
+pub const FTE_HEAP: u32 = 0x4000_0000;
 
 /// What the 4 bytes around an address hold (FTEVM-2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +56,8 @@ pub enum FtePlace {
     Local(usize),
     /// A field slot of an entity.
     Field(EdictNumber, usize),
+    /// Bytes of the memory the program allocated, from this offset in it.
+    Heap(usize),
     /// Bytes FTE's allocator keeps between the entities, which no value lives in.
     Between,
 }
@@ -76,7 +81,7 @@ pub struct FteMemory {
 
 impl FteMemory {
     /// The memory of a program with `numstrings` bytes of strings, `numglobals` globals and
-    /// `entityfields` field slots; `None` when the world does not fit below the last address.
+    /// `entityfields` field slots; `None` when the world does not fit below the heap.
     pub(crate) fn new(numstrings: usize, numglobals: usize, entityfields: usize) -> Option<Self> {
         let slots = |count: usize| u32::try_from(count).ok()?.checked_mul(SLOT_BYTES);
         let field_bytes = slots(entityfields)?;
@@ -95,7 +100,7 @@ impl FteMemory {
             .checked_add(BLOCK_HEADER)?
             .checked_next_multiple_of(BLOCK_ALIGN)?
             .checked_add(EXTEND_PAD)?;
-        (entities < ADDRESS_END).then_some(Self {
+        (entities < FTE_HEAP).then_some(Self {
             globals,
             localstack,
             world,
@@ -123,7 +128,8 @@ impl FteMemory {
         self.localstack
     }
 
-    /// The address of field slot 0 of entity `number`; `None` past the last address.
+    /// The address of field slot 0 of entity `number`; `None` when it is past the last address below
+    /// the heap.
     #[must_use]
     pub fn fields(&self, number: EdictNumber) -> Option<u32> {
         let Some(before) = number.index().checked_sub(1) else {
@@ -134,18 +140,18 @@ impl FteMemory {
             .checked_mul(self.entity_stride)?
             .checked_add(self.entities)?
             .checked_add(BLOCK_HEADER)
-            .filter(|address| *address < ADDRESS_END)
+            .filter(|address| *address < FTE_HEAP)
     }
 
-    /// `prinst.addressableused` with `num_edicts` entities, one past the last address a pointer
-    /// may name (FTEVM-2.5).
+    /// `prinst.addressableused` with `num_edicts` entities, one past the last address below the
+    /// heap that a pointer may name (FTEVM-2.5).
     #[must_use]
     pub fn used(&self, num_edicts: usize) -> u32 {
         u32::try_from(num_edicts.saturating_sub(1))
             .unwrap_or(u32::MAX)
             .saturating_mul(self.entity_stride)
             .saturating_add(self.entities)
-            .min(ADDRESS_END)
+            .min(FTE_HEAP)
     }
 
     /// What the 4 bytes that hold address `address` are (FTEVM-2).
@@ -155,7 +161,9 @@ impl FteMemory {
             let within = address.checked_sub(from)?.checked_div(SLOT_BYTES)?;
             usize::try_from(within).ok()
         };
-        let place = if address < self.globals {
+        let place = if address >= FTE_HEAP {
+            slot(FTE_HEAP).map(|word| FtePlace::Heap(word.saturating_mul(size_of::<u32>())))
+        } else if address < self.globals {
             slot(0).map(|word| FtePlace::Strings(word.saturating_mul(size_of::<u32>())))
         } else if address < self.localstack {
             slot(self.globals).map(FtePlace::Global)
@@ -262,17 +270,26 @@ mod tests {
     }
 
     // spec FTEVM-2.5: the memory in use ends after the last entity's block
-    // spec FTEVM-2.6: no address is 0x80000000 or more
+    // spec FTEVM-2.6: a program too large to fit is refused
+    // spec FTEVM-2.8: the entities end where allocated memory starts
     #[test]
     fn memory_grows_with_the_entities() {
         let memory = memory(1);
         let entities = memory.fields(EdictNumber::new(1)).unwrap() - 8;
         assert_eq!(memory.used(1), entities);
         assert_eq!(memory.used(3), entities + 2 * 452);
-        assert_eq!(memory.used(usize::MAX), 0x8000_0000);
+        assert_eq!(memory.used(usize::MAX), 0x4000_0000);
+        assert_eq!(memory.place(0x4000_0005), FtePlace::Heap(4));
+        assert_eq!(memory.place(0x7FFF_FFFF), FtePlace::Heap(0x3FFF_FFFC));
         assert_eq!(memory.fields(EdictNumber::new(usize::MAX)), None);
         assert_eq!(memory.fields(EdictNumber::new(5_000_000)), None);
+        // As many bytes of strings as put the first entity's fields just below the heap, and on it.
+        let first = memory.fields(EdictNumber::new(1)).unwrap();
+        let room = usize::try_from(0x4000_0000 - first).unwrap();
+        let field_of_first = |strings| self::memory(strings).fields(EdictNumber::new(1));
+        assert_eq!(field_of_first(room - 3), Some(0x3FFF_FFFC));
+        assert_eq!(field_of_first(room + 1), None);
         assert!(FteMemory::new(usize::MAX, 100, 105).is_none());
-        assert!(FteMemory::new(0x7FFF_FFFF, 100, 105).is_none());
+        assert!(FteMemory::new(0x3FFF_FFFF, 100, 105).is_none());
     }
 }

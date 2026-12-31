@@ -20,12 +20,13 @@ use qc_vm::{H2_RAND_MAX, Machine, NoObserver, ServerState};
 use qs_units::{Bounds, Vec3};
 
 use qc_edict::EdictNumber;
-use qc_progs::{Game, GameProfile, ReadOptions};
+use qc_progs::{Engine, Game, GameProfile, ReadOptions};
 
 use crate::engine_state::{
     Cvars, EngineState, EngineStrings, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_NET_MAXMESSAGE,
     MessageDest, Precache, StaticBuffer,
 };
+use crate::fte::Answer;
 use crate::hexen2_effects::{
     EFFECT_ARGUMENTS, Effect, EffectArguments, EffectParams, EffectSend, Effects, H2_MAX_EFFECTS,
 };
@@ -586,6 +587,59 @@ fn hexen2_findradius_squares() {
     assert_eq!(f.ret().as_i32(), entity(&f, unknown));
     assert_eq!(f.field(unknown, "chain", 0).as_i32(), entity(&f, near));
     assert_eq!(f.field(near, "chain", 0).as_i32(), 0);
+}
+
+// spec FTEVM-20.1: FTE returns a new string where Hexen II's and QuakeWorld's own engines return
+// one of their buffers
+#[test]
+fn a_returned_text_is_a_string_of_its_own_on_fteqw() {
+    let profile = GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap();
+    let mut strings = EngineStrings::new(profile);
+    let first = strings.set_temp_ring(b"first".to_vec());
+    for _ in 0..16 {
+        strings.set_temp_ring(b"later".to_vec());
+    }
+    assert_eq!(strings.text(first).unwrap(), b"first");
+    let profile = GameProfile::new(Game::QuakeWorld, Engine::Fteqw).unwrap();
+    let mut strings = EngineStrings::new(profile);
+    let first = strings.set_returned(StaticBuffer::InfoKeyOther, b"first".to_vec());
+    strings.set_returned(StaticBuffer::InfoKeyOther, b"later".to_vec());
+    assert_eq!(strings.text(first).unwrap(), b"first");
+}
+
+// Not a statement: on FTEQW a number that is answered as Hexen II's own is not a gap of its table.
+#[test]
+fn no_number_is_answered_by_a_gap_of_hexen_iis_table() {
+    let numbers = EngineState::new(
+        GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap(),
+        "test",
+        0,
+        1,
+    )
+    .fte_numbers
+    .unwrap();
+    for number in 1..=1023 {
+        let Answer::Game(own) = numbers.answer(number) else {
+            continue;
+        };
+        let bytes = program(own, H2_PROGS_V111_CRC);
+        let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+        let engine = EngineState::new(GameProfile::own(Game::Hexen2), "test", 0, 1);
+        let ran = Machine::new(&progs, 1).unwrap().execute_program(
+            &progs,
+            ServerState::Active,
+            &mut MockBuiltins::with_engine(engine),
+            &mut NoObserver,
+            1,
+        );
+        if let Err(error) = ran {
+            assert_ne!(
+                error.message(),
+                "unimplemented bulitin",
+                "{number} is {own}"
+            );
+        }
+    }
 }
 
 // spec H2-4.5: ftos and vtos write the next of 16 buffers, buffer 1 first, so a result keeps
@@ -1856,5 +1910,47 @@ fn hexen2_endeffect() {
         f.parm(1, Slot::from_f32(outside));
         f.run(ServerState::Active).unwrap();
         assert_eq!(f.engine().buffers.reliable, 2);
+    }
+}
+
+// spec H2-4.11, H2-4.12, H2-4.16: a builtin that does nothing for what it was given says so on the
+// console, as `Con_Printf` does
+#[test]
+fn a_builtin_says_what_is_wrong_on_the_console() {
+    // Each builtin, the parameter that has the name, how many it has, and its message.
+    let cases = [
+        (8, 2, 5, "SV_StartSound: x.wav not precached\n"),
+        (74, 1, 4, "no precache: x.wav\n"),
+        (66, 1, 2, "tried to change class of a non-client\n"),
+        (
+            87,
+            1,
+            2,
+            "NO PRECACHE FOR PUZZLE PIECE: models/puzzle/x.wav.mdl\n",
+        ),
+    ];
+    for (number, parm, argc, message) in cases {
+        let mut f = Fixture::new(number, argc, &["x.wav"], 1);
+        f.parm_s(parm, 0);
+        f.run(ServerState::Loading).unwrap();
+        let printed = String::from_utf8_lossy(&f.engine().console).into_owned();
+        assert_eq!(printed, message, "builtin {number}");
+    }
+}
+
+// spec H2-4.3: `remove` says which edict it would not remove to a developer alone
+#[test]
+fn remove_tells_a_developer_what_it_refused() {
+    for (number, refused) in [(0, "the world"), (1, "a client")] {
+        let mut f = Fixture::new(15, 1, &[], 1);
+        let value = f.machine.edicts().edict_num(number).unwrap();
+        f.parm(0, Slot::from(value));
+        f.run(ServerState::Active).unwrap();
+        assert_eq!(f.engine().console, b"");
+        f.engine().cvars.create("developer", "1");
+        f.engine().cvars.set("developer", "1");
+        f.run(ServerState::Active).unwrap();
+        let printed = String::from_utf8_lossy(&f.engine().console).into_owned();
+        assert_eq!(printed, format!("Tried to remove {refused} at  in !\n"));
     }
 }

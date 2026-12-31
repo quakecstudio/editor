@@ -57,6 +57,8 @@ impl BaseBuiltins {
                 .map_err(|Overflow| {
                     BuiltinError::from(RuntimeError::Hexen2PuzzleOverflow(Puzzle::Set))
                 })?;
+            self.engine
+                .print(format!("NO PRECACHE FOR PUZZLE PIECE: {path}\n"));
         }
         let index = self
             .engine
