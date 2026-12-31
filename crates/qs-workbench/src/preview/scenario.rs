@@ -236,13 +236,8 @@ pub fn with_game<T>(
             .map(LoadedFile::into_bytes)
             .ok_or_else(|| game_error(format!("{name} is not on the game's search path")))
     };
-    // SCN-2.9, QW-1.1: QuakeWorld's server reads `qwprogs.dat`, and `progs.dat` without one;
-    // H2-2.4: Hexen II's the one `maplist.txt` names for the map.
-    let progs_name = match game {
-        Game::QuakeWorld if vfs.find(b"qwprogs.dat").is_some() => "qwprogs.dat".to_owned(),
-        Game::Quake | Game::QuakeWorld => "progs.dat".to_owned(),
-        Game::Hexen2 => vfs.hexen2_progs(&scenario.map),
-    };
+    // SCN-2.9: the program is the file the game's server loads.
+    let progs_name = vfs.server_progs(profile, &scenario.map);
     let progs_bytes = read(&progs_name)?;
     let map = format!("maps/{}.bsp", scenario.map);
     let bsp_bytes = read(&map)?;

@@ -212,7 +212,7 @@ fn print_lowering(
 
 /// A database holding `module`'s files in `dialect`, and the input that compiles it. `Err` when
 /// a file cannot be read.
-fn database(
+pub(crate) fn database(
     module: &Module,
     dialect: Dialect,
     autoproto: bool,
@@ -229,7 +229,7 @@ fn database(
 
 /// Compiles `module`, whose files and settings `db` and `input` hold: the compiled program, or
 /// why it did not compile.
-fn compiled(
+pub(crate) fn compiled(
     module: &Module,
     db: &mut Db,
     input: &ModuleInput,

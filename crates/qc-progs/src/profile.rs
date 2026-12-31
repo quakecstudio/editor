@@ -6,7 +6,7 @@
 use crate::limits::{
     LIMIT_MAX_DATAGRAM, LIMIT_MAX_MODELS, LIMIT_MAX_SOUNDS, LIMIT_NUM_BUILTINS, LIMIT_RUNAWAY,
 };
-use crate::{Engine, Game, H2_LIMIT_NUM_BUILTINS, H2_LIMIT_RUNAWAY, QW_LIMIT_NUM_BUILTINS};
+use crate::{Engine, Game, H2_LIMIT_NUM_BUILTINS, H2_LIMIT_RUNAWAY, Progs, QW_LIMIT_NUM_BUILTINS};
 
 /// The size of id's signon buffer, 8192 (BUILTIN-13.3).
 pub const BUILTIN_SIGNON_SIZE: usize = 8192;
@@ -129,6 +129,20 @@ impl GameProfile {
             Game::Hexen2 => Engine::Hexen2,
         };
         Self { game, engine }
+    }
+
+    /// `game` on the engine that `progs`, the program its game folder has, was made for
+    /// (ENGT-6.1): FTEQW for a program only it plays, the game's own engine for any other.
+    #[must_use]
+    pub fn of_program(game: Game, progs: &Progs<'_>) -> Self {
+        if progs.only_fte_plays() {
+            Self {
+                game: progs.game().unwrap_or(game),
+                engine: Engine::Fteqw,
+            }
+        } else {
+            Self::own(game)
+        }
     }
 
     /// The first game `engine` plays, in [`Game::ALL`] order: Quake for FTEQW.

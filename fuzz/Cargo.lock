@@ -661,6 +661,7 @@ name = "qs-vfs"
 version = "2026.12.1"
 dependencies = [
  "miniz_oxide",
+ "qc-progs",
  "qs-bsp",
  "qs-bytes",
  "qs-pak",

@@ -616,3 +616,40 @@ taken from them, as from the builtin sources. The KEX rerelease's engine has no 
 - **ENGT-5.14** Every map and model limit of QuakeWorld's and Hexen II's engines is unknown, as
   KEX's is (ENGT-5.7, ENGT-5.12): no limit file reads their sources, so none is guessed, and a
   map or model measured against them is past no bound.
+
+## ENGT-6 The engine a game folder was made for
+
+**Source:** this project, for a mod that a person has as a folder of files and no project. The signs
+come from the programs of the corpus, read in
+[`docs/spikes/engine-signs.md`](../spikes/engine-signs.md). `Q_InitProgs` and `FS_FLocateFile` are
+in `engine/server/pr_cmds.c` and `engine/common/fs.c` of
+`fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e`.
+
+### Behaviour
+
+- **ENGT-6.1** A game folder with no project plays on FTEQW when its server's program has the sign of
+  ENGT-6.2, ENGT-6.3 or ENGT-6.4. Any other plays on its game's own engine (ENGT-3.16). So does a
+  folder whose program is missing or cannot be read.
+- **ENGT-6.2** A program in FTE's 16-bit or 32-bit version 7 format (PROGS-19, PROGS-20) is FTEQW's.
+  uHexen2's own version 7 (H2-1.2) is not this sign.
+- **ENGT-6.3** A program whose header CRC is a game's is FTEQW's when it has a statement whose opcode
+  that game's own engine lacks. id's opcodes are numbered up to 65 and Hexen II's up to 104.
+- **ENGT-6.4** A version 6 program whose header CRC is no game's is FTEQW's when it has an opcode past
+  104. An opcode from 66 to 104 is no sign there, because HexenWorld's programs have such a CRC and
+  use Hexen II's opcodes, whose numbers FTE's also use.
+- **ENGT-6.5** A person or a command may name another engine, which is then used in place of the one
+  found. The game played is chosen in this order:
+  - The game that the program's header CRC names, when the engine plays it and either a person named
+    the engine or the program is FTEQW's.
+  - The install's game. An engine that does not play it is refused (ENGT-3.16).
+- **ENGT-6.6** The server's program file is the one that the engine loads:
+  - For Hexen II it is the one of H2-2.4.
+  - For Quake and QuakeWorld on FTEQW it is `progs.dat` or `qwprogs.dat`, whichever is in the game
+    directory searched first, and `progs.dat` when one directory has both. `Q_InitProgs` compares
+    their depths: `if (d1 < d2) //progs.dat is closer to the gamedir`. ENGT-6.1 reads the
+    program that this choice gives.
+  - For Quake and QuakeWorld on any other engine it is the game's own (QW-1.1), and
+    `progs.dat` when there is none.
+- **ENGT-6.7** These are no sign of an engine, because programs that id's engine plays have them, or
+  because several engines read them: the builtins that a program declares or calls, a `csprogs.dat`
+  and a `menu.dat`.

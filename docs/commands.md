@@ -2121,6 +2121,56 @@ Parameters:
 ```json
 {
   "$defs": {
+    "Engine": {
+      "description": "An engine a project can target (ENGT-3.14), written by its id (ENGT-3.13).\n\nAn engine is not a game: FTEQW plays Quake, QuakeWorld and Hexen II.\n[`GameProfile`](crate::GameProfile) is a game with the engine that plays it.",
+      "oneOf": [
+        {
+          "const": "vanilla",
+          "description": "id's engine.",
+          "type": "string"
+        },
+        {
+          "const": "quakespasm",
+          "description": "QuakeSpasm.",
+          "type": "string"
+        },
+        {
+          "const": "ironwail",
+          "description": "Ironwail.",
+          "type": "string"
+        },
+        {
+          "const": "vkquake",
+          "description": "vkQuake.",
+          "type": "string"
+        },
+        {
+          "const": "fteqw",
+          "description": "FTEQW.",
+          "type": "string"
+        },
+        {
+          "const": "darkplaces",
+          "description": "`DarkPlaces`.",
+          "type": "string"
+        },
+        {
+          "const": "kex",
+          "description": "The 2021 KEX rerelease engine.",
+          "type": "string"
+        },
+        {
+          "const": "quakeworld",
+          "description": "id's QuakeWorld server, `qwsv` (QW-3).",
+          "type": "string"
+        },
+        {
+          "const": "hexen2",
+          "description": "Hexen II's engine, as uHexen2 builds it (H2-4).",
+          "type": "string"
+        }
+      ]
+    },
     "GameMode": {
       "description": "The kind of game a Play starts and a map is spawned for: the `coop` and `deathmatch`\nsettings.",
       "oneOf": [
@@ -2243,6 +2293,18 @@ Parameters:
   "additionalProperties": false,
   "description": "The parameters of `game.play_installed`.",
   "properties": {
+    "engine": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Engine"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The engine to play it as, by its id, such as `fteqw`. When absent, a mod whose program\nonly FTEQW plays has FTEQW, and any other the game's own engine."
+    },
     "folder": {
       "default": null,
       "description": "The game folder to play, by name: a mission pack, an add-on or a mod. The base game\nalone when absent.",

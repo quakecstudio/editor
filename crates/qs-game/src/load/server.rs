@@ -75,7 +75,7 @@ impl Args {
         let kept_level = kept_level(host.as_mut(), request.arrival, map)?;
         let startup = self.startup_text(host.as_ref(), gamedir.as_deref(), startup);
 
-        let progs_name = self.progs_name(search_path, map);
+        let progs_name = search_path.server_progs(*self.profile, map);
         let mut progs_bytes = required(search_path, &progs_name)?;
         // RRE-4.1: QuakeSpasm gives the rerelease's named functions their builtins as it loads
         // the progs.

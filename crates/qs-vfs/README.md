@@ -36,6 +36,7 @@ The disk is behind the trait `HostFs`. `StdFs` is the real one, and the tests us
 | --- | --- |
 | `lib.rs` | `Vfs`, and Quake's search path |
 | `quakeworld.rs`, `hexen2.rs` | The other games' |
+| `progs.rs` | Which program file a game's server loads on each engine |
 | `host.rs` | `HostFs`, and finding a name in any case |
 | `zip.rs`, `zip/write.rs` | Reading a zip, and writing one for a mod that is exported |
 | `testing.rs` | What other crates' tests build a game folder with |

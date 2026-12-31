@@ -20,12 +20,14 @@ use std::collections::HashMap;
 
 use qc_types::Slot;
 
+use crate::hexen2_opcode::Hexen2Opcode;
 use crate::limits::LIMIT_MAX_PARMS;
+use crate::opcode::Opcode;
 use crate::records::{
     Def, Format, Function, Header, PROGS_HEADER_SIZE, PROGS_VERSION, Record, Statement,
 };
 use crate::records::{FteHeader, PROGS_FTE_HEADER_SIZE, PROGS_VERSION_FTE};
-use crate::{Game, Layout, LayoutTable, TableId};
+use crate::{Definitions, Game, Layout, LayoutTable, TableId};
 use qs_bytes::crc::crc_block;
 
 #[cfg(test)]
@@ -245,6 +247,33 @@ impl<'a> Progs<'a> {
     #[must_use]
     pub fn statements(&self) -> Table<'a, Statement> {
         self.table(&self.extents.statements)
+    }
+
+    /// The game whose system definitions the header CRC names (PROGS-3.2, QW-1.2, H2-1.1);
+    /// `None` for a program whose definitions are no game's.
+    #[must_use]
+    pub fn game(&self) -> Option<Game> {
+        Definitions::of_header_crc(self.header().crc).map(Definitions::game)
+    }
+
+    /// Whether the program has a sign of ENGT-6.2 or ENGT-6.3: FTE's format, or an opcode that
+    /// is FTE's and not its game's.
+    pub(crate) fn only_fte_plays(&self) -> bool {
+        match self.format() {
+            Format::Fte16 | Format::Fte32 => return true,
+            Format::V6 | Format::Uhexen2 => {}
+        }
+        let game = self.game();
+        self.statements().into_iter().any(|statement| {
+            let ids = Opcode::from_number(statement.op).is_some();
+            match game {
+                Some(Game::Quake | Game::QuakeWorld) => !ids,
+                // ENGT-6.4: HexenWorld's programs have Hexen II's opcodes and their own CRC.
+                Some(Game::Hexen2) | None => {
+                    !ids && Hexen2Opcode::from_number(statement.op).is_none()
+                }
+            }
+        })
     }
 
     /// The global definitions (PROGS-9).

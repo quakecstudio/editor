@@ -15,6 +15,7 @@ qc-builtins = { workspace = true }
 qc-diag = { workspace = true }
 qc-codegen = { workspace = true }
 qc-edict = { workspace = true }
+qc-engines = { workspace = true }
 miniz_oxide = { workspace = true, features = ["with-alloc"] }
 qc-lexer = { workspace = true }
 qc-lno = { workspace = true }

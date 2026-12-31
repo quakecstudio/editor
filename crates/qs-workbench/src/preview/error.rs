@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use qc_progs::Game;
+use qc_progs::{Game, NotPlayed};
 use qs_engine::{ClientError, LaunchError, RunRootError};
 use qs_install::Title;
 use qs_units::DVec3;
@@ -46,6 +46,8 @@ pub enum PreviewError {
         /// The install's base directory looked in.
         base: PathBuf,
     },
+    /// The engine asked for does not play the install's game (ENGT-3.16).
+    NotPlayed(NotPlayed),
     /// No game was found, or the folder given holds none.
     NoGame {
         /// The folder given, if any.
@@ -158,6 +160,7 @@ impl core::fmt::Display for PreviewError {
             Self::NoGameFolder { folder, base } => {
                 write!(f, "{}: no game folder {folder} here", base.display())
             }
+            Self::NotPlayed(error) => error.fmt(f),
             Self::NoGame {
                 folder: Some(path),
                 title,

@@ -23,6 +23,7 @@
 
 mod hexen2;
 mod host;
+mod progs;
 mod quakeworld;
 pub mod zip;
 

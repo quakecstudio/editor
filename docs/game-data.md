@@ -103,7 +103,10 @@ Under each install it lists these, in order:
   name. A map pack unpacked into its own folder there is listed here.
 
 Click one to play it. Type a map name under the list to start on that map; with no map, the game
-starts on its own first map. The game runs where Play's game runs: in the Game tab or in its own
+starts on its own first map. The dialog plays each game on the engine it was made for. A mod whose
+program only FTEQW can run plays on FTEQW, and any other on its game's own engine. A mod made for
+another engine, such as vkQuake or DarkPlaces, does not say so in its files. Choose its engine under
+**Play as engine**. The status then names the engine that the game plays on. The game runs where Play's game runs: in the Game tab or in its own
 window.
 
 The game is started with your install as its base directory and the folder you chose as its mod

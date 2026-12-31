@@ -11,10 +11,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use qc_progs::{Definitions, ProgsFile, Statement};
 use qc_project::FsLoader;
 use qs_commands::{CommandError, Precondition, Registry, Session};
 use qs_engine::Flavour;
 use qs_install::{Release, Title};
+use qs_vfs::testing::pak_with_extra;
+use qs_vfs::{FS_POP_PATH, FS_POP_TABLE};
 use serde_json::{Value, json};
 
 use super::{
@@ -170,7 +173,7 @@ fn an_installed_mod_plays_with_no_project_and_the_install_is_left_as_it_was() {
         )
         .unwrap();
     assert_eq!(status["state"], "playing");
-    assert_eq!(status["status"], "Playing mymod");
+    assert_eq!(status["status"], "Playing mymod on the Vanilla engine");
     {
         let counts = counts.borrow();
         let spec = &counts.0[0];
@@ -201,7 +204,7 @@ fn the_base_game_plays_alone_and_an_add_on_with_its_folder() {
             json!({ "install": install, "release": "original", "map": "e1m1" }),
         )
         .unwrap();
-    assert_eq!(status["status"], "Playing Quake");
+    assert_eq!(status["status"], "Playing Quake on the Vanilla engine");
     session
         .execute(
             PLAY_INSTALLED,
@@ -454,6 +457,7 @@ fn installed(
         release,
         folder: folder.map(str::to_owned),
         map: map.map(str::to_owned),
+        engine: None,
     }
 }
 
@@ -543,4 +547,135 @@ fn hexenworlds_folder_is_not_offered() {
         "{error}"
     );
     assert!(counts.borrow().0.is_empty());
+}
+
+/// A program of `game`'s with one statement of the opcode `op`.
+fn program(game: Definitions, op: u32) -> Vec<u8> {
+    qc_progs::write(&ProgsFile {
+        crc: game.header_crc(),
+        statements: vec![Statement {
+            op,
+            ..Statement::default()
+        }],
+        ..ProgsFile::default()
+    })
+    .unwrap()
+}
+
+/// FTE's first opcode past id's (ENGT-6.3).
+const FTE_OPCODE: u32 = 66;
+
+/// A Quake install at `root` with the game folder `mymod`, whose `file` is `program`.
+fn install_with(root: &Path, file: &str, program: &[u8]) {
+    // FS-4.2: the table that makes the game registered, which a `-game` needs.
+    let pop: Vec<u8> = FS_POP_TABLE
+        .into_iter()
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    let id1 = pak_with_extra(
+        &[
+            (b"progs.dat".as_slice(), b"id's".as_slice()),
+            (FS_POP_PATH.as_bytes(), pop.as_slice()),
+        ],
+        &[],
+    );
+    let file = format!("mymod/{file}");
+    // FS-6.1: a maps folder makes a folder with `qwprogs.dat` alone a game directory.
+    write(
+        root,
+        &[
+            ("id1/pak0.pak", &id1),
+            (&file, program),
+            ("mymod/maps/mymap.bsp", b"not a map"),
+        ],
+    );
+}
+
+/// The words of a launch after `--definition` and `--engine`.
+fn played(spec: &qs_engine::LaunchSpec) -> (Option<&str>, Option<&str>) {
+    let at = spec.extra.iter().position(|word| word == "--engine");
+    let engine = at.and_then(|at| spec.extra.get(at.checked_add(1)?));
+    (definition(spec), engine.map(String::as_str))
+}
+
+// spec ENGT-6.1, ENGT-6.3, ENGT-6.6: with no engine named, a mod whose program has FTE's opcodes
+// plays on FTEQW as the game its CRC names, wherever FTEQW finds the program, and one with id's
+// alone plays on id's engine; the status names the engine
+#[test]
+fn an_installed_mod_plays_on_the_engine_it_was_made_for() {
+    let quake = Definitions::Quake;
+    let quake_world = Definitions::QuakeWorld;
+    for (name, file, program, expected, status) in [
+        (
+            "fte-quake",
+            "progs.dat",
+            program(quake, FTE_OPCODE),
+            ("quake", "fteqw"),
+            "Playing mymod on the FTEQW engine",
+        ),
+        (
+            "fte-qw",
+            "qwprogs.dat",
+            program(quake_world, FTE_OPCODE),
+            ("quakeworld", "fteqw"),
+            "Playing mymod on the FTEQW engine",
+        ),
+        (
+            "ids",
+            "progs.dat",
+            program(quake, 0),
+            ("quake", "vanilla"),
+            "Playing mymod on the Vanilla engine",
+        ),
+    ] {
+        let dir = Scratch::new(name);
+        let install = dir.0.join("Quake");
+        install_with(&install, file, &program);
+        let (mut session, counts, _) = session();
+        let answer = session
+            .execute(
+                PLAY_INSTALLED,
+                json!({ "install": install, "release": "original", "folder": "mymod" }),
+            )
+            .unwrap();
+        assert_eq!(answer["status"], status);
+        let (game, engine) = expected;
+        assert_eq!(played(&counts.borrow().0[0]), (Some(game), Some(engine)));
+    }
+}
+
+// spec ENGT-6.5: an engine named is used in place of the one found, as the game the program's CRC
+// names when it plays that; one that plays neither is refused, and a game running goes on
+#[test]
+fn an_engine_named_is_used_in_place_of_the_one_found() {
+    let dir = Scratch::new("named");
+    let install = dir.0.join("Quake");
+    install_with(
+        &install,
+        "progs.dat",
+        &program(Definitions::QuakeWorld, FTE_OPCODE),
+    );
+    let (mut session, counts, _) = session();
+    let play = |engine: &str| {
+        json!({
+            "install": install, "release": "original", "folder": "mymod", "engine": engine,
+        })
+    };
+    for (engine, game) in [
+        ("vanilla", "quake"),
+        ("vkquake", "quake"),
+        ("fteqw", "quakeworld"),
+        ("quakeworld", "quakeworld"),
+    ] {
+        session.execute(PLAY_INSTALLED, play(engine)).unwrap();
+        let counts = counts.borrow();
+        let last = counts.0.last().unwrap();
+        assert_eq!(played(last), (Some(game), Some(engine)));
+    }
+    assert_eq!(
+        refused(&mut session, play("hexen2")),
+        "the Hexen II engine does not play Quake"
+    );
+    assert_eq!(counts.borrow().0.len(), 4);
+    assert!(session.context().preview.live.is_some());
 }
