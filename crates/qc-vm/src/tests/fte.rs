@@ -18,7 +18,7 @@ use qc_progs::{Engine, FTE_RUNAWAY, Game, GameProfile, H2_PROGS_V111_CRC, Op, Pr
 use qc_types::Slot;
 
 use super::harness::{Func, ProgsBuilder, Stmt};
-use crate::exec::{NoBuiltins, NoObserver, ServerState};
+use crate::exec::{Builtins, Context, NoBuiltins, NoObserver, ServerState};
 use crate::{ErrorKind, Machine, RunError, StringValue};
 
 /// A statement of one of FTE's opcodes.
@@ -220,6 +220,93 @@ fn a_string_is_text_in_memory() {
     let ids = self::machine(&progs, GameProfile::default());
     assert_eq!(ids.string(&progs, 1).as_deref(), Some(&b"abc"[..]));
     assert_eq!(ids.string(&progs, global), None);
+}
+
+/// A table of `BUILTINS` builtins that notes the numbers called and the warnings printed.
+#[derive(Default)]
+struct Noted {
+    called: Vec<u32>,
+    warnings: Vec<String>,
+}
+
+/// The builtins of [`Noted`]'s table, number 0 included.
+const BUILTINS: u32 = 10;
+
+impl Builtins for Noted {
+    fn call(&mut self, number: u32, _context: &mut Context<'_, '_>) -> Result<(), RunError> {
+        self.called.push(number);
+        Ok(())
+    }
+
+    fn engine_string(&self, _value: i32) -> Option<&[u8]> {
+        None
+    }
+
+    fn limit(&self) -> Option<u32> {
+        Some(BUILTINS)
+    }
+
+    fn warn(&mut self, message: &str) {
+        self.warnings.push(message.to_owned());
+    }
+}
+
+// spec FTEVM-15.1, FTEVM-15.4: a builtin the engine's table has is called by its number, from the
+// program and from the engine; the first number past the table stops the program, and is only a
+// message when the engine calls it
+#[test]
+fn a_builtin_is_one_of_the_engines_table() {
+    let runs = |number: i32| {
+        let bytes = ProgsBuilder::default()
+            .functions(vec![
+                Func {
+                    first_statement: 1,
+                    ..Func::default()
+                },
+                Func {
+                    first_statement: number.wrapping_neg(),
+                    ..Func::default()
+                },
+            ])
+            .statements(&[fte(Op::Call0, 100, 0, 0), fte(Op::Done, 0, 0, 0)])
+            .globals_init(&[(100, 2)])
+            .build();
+        let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+        [1, 2].map(|function| {
+            let mut builtins = Noted::default();
+            let run = machine(&progs, fteqw()).execute_program(
+                &progs,
+                ServerState::Active,
+                &mut builtins,
+                &mut NoObserver,
+                function,
+            );
+            (
+                run.map_err(|error| error.message()),
+                builtins.called,
+                builtins.warnings,
+            )
+        })
+    };
+    assert_eq!(
+        runs(9),
+        [(Ok(()), vec![9], vec![]), (Ok(()), vec![9], vec![])]
+    );
+    assert_eq!(
+        runs(10),
+        [
+            (
+                Err("Bad builtin call number - 10".to_owned()),
+                vec![],
+                vec![]
+            ),
+            (
+                Ok(()),
+                vec![],
+                vec!["Bad builtin call number 10 (from exe)\n".to_owned()]
+            ),
+        ]
+    );
 }
 
 // spec FTEVM-15.6, FTEVM-17.1: after an error no function is active and nothing is pushed, so

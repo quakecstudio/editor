@@ -240,16 +240,14 @@ impl EngineStrings {
         Some((value, self.text(value)?.to_vec()))
     }
 
-    /// The text of the engine string `value`, or `None` when no engine string has it.
+    /// The text of the engine string `value`, which ends at its first zero as C's do, or `None`
+    /// when no engine string has it.
     #[must_use]
     pub fn text(&self, value: i32) -> Option<&[u8]> {
         let (zone, text) = self.entries.get(self.index(value)?)?;
         match zone {
             Zone::Freed(_) => None,
-            Zone::Kept | Zone::Zoned if self.profile.runs_fte_vm() => {
-                text.split(|byte| *byte == 0).next()
-            }
-            Zone::Kept | Zone::Zoned => Some(text.as_slice()),
+            Zone::Kept | Zone::Zoned => text.split(|byte| *byte == 0).next(),
         }
     }
 

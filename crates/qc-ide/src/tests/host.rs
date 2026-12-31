@@ -172,7 +172,12 @@ fn reloading_keeps_unchanged_modules() {
     let mut host = one("float a;\nvoid() f = { a = 1; };\n");
     let before = host.diagnostics(&path("a.qc"));
     assert!(before.is_empty());
+    // A second text parsed, so the count of a database made anew would be lower.
+    host.set_overlay(&path("a.qc"), b"float a;\nvoid() f = { a = 2; };\n")
+        .unwrap();
+    assert!(host.diagnostics(&path("a.qc")).is_empty());
     let parses = host.modules[0].db.counts().parse;
+    assert!(parses > 1);
     host.reload().unwrap();
     assert!(host.diagnostics(&path("a.qc")).is_empty());
     // The kept database parsed nothing again.
@@ -282,6 +287,37 @@ fn a_project_files_target_wins_over_the_editors() {
     };
     assert_eq!(w0311(&[]), 0, "a bare project takes the editor's target");
     assert_eq!(w0311(NAMES_NO_TARGET), 1, "the project file's default wins");
+}
+
+// spec PRJ-2.9, QC-12.5: a target changed in the project file checks the project's modules again
+// against the new target's engine, both ways
+#[test]
+fn a_changed_target_checks_the_modules_again() {
+    let manifest = |target: &str| {
+        format!(
+            "[project]\ndialect = \"fteqcc\"\ntarget = \"{target}\"\n\n[[module]]\n\
+             kind = \"ssqc\"\nsrc = \"progs.src\"\n"
+        )
+    };
+    let mut host = host(&ProjectSpec {
+        files: &[(
+            "a.qc",
+            "void() print_it = #0:ex_bprint;\nvoid() f = { print_it(); };\n",
+        )],
+        extra: &[("quakec.toml", &manifest("rerelease"))],
+        ..ProjectSpec::default()
+    });
+    let mut missing = |target: &str| {
+        host.set_overlay(&path("quakec.toml"), manifest(target).as_bytes())
+            .unwrap();
+        host.diagnostics(&path("a.qc"))
+            .iter()
+            .filter(|d| d.code == qc_diag::Code::W0311)
+            .count()
+    };
+    assert_eq!(missing("rerelease"), 0);
+    assert_eq!(missing("quake"), 1);
+    assert_eq!(missing("rerelease"), 0);
 }
 
 // spec PRJ-5.1: the lines that may be directives are read after a byte order mark, with a `\`
