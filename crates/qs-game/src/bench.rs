@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use qs_render::{GpuHeld, Offscreen};
+use qs_render::{GpuHeld, Offscreen, OffscreenError};
 use serde_json::json;
 
 use crate::args::Args;
@@ -46,9 +46,12 @@ impl BenchGame {
         };
         let drawer = match drawn {
             Drawn::No => None,
-            Drawn::Offscreen => Some(Drawer::new(
-                Offscreen::new(DEPTH).map_err(|error| Error::Draw(error.to_string()))?,
-            )),
+            Drawn::Offscreen => {
+                let failed = |error: OffscreenError| Error::Draw(error.to_string());
+                let offscreen = Offscreen::new(DEPTH).map_err(failed)?;
+                offscreen.settle().map_err(failed)?;
+                Some(Drawer::new(offscreen))
+            }
         };
         let mut world = Headless::new(args.first_map(Startup::Bare)?, drawer.as_ref());
         world.seat_players(Vec::new(), ClientLink::Connected);
@@ -121,6 +124,20 @@ impl BenchGame {
         self.drawer
             .as_mut()
             .map_or(Ok(()), |drawer| self.world.draw(drawer).map(drop))
+    }
+
+    /// Brings the GPU device's own tables to the size they keep, as [`Offscreen::settle`] does;
+    /// nothing for a game that is not drawn.
+    ///
+    /// # Errors
+    ///
+    /// That the device was lost.
+    pub fn settle(&self) -> Result<(), Error> {
+        let Some(drawer) = &self.drawer else {
+            return Ok(());
+        };
+        let settled = drawer.offscreen().settle();
+        settled.map_err(|error| Error::Draw(error.to_string()))
     }
 
     /// The GPU resources held once what was dropped is freed; `None` for a game that is not drawn.
