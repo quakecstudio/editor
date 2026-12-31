@@ -39,7 +39,8 @@ standard build compiles it. A row whose function is `PF_Fixme` is a builtin that
   - `pr_compatabilitytest` other than 0 leaves out step 4 of FTEBI-1.2.
   - A Quake program for the re-release has the re-release's builtins at 79 to 92, `checkextension` at 99, and no other
     extension number. It is one for the re-release when it has a function `ex_centerprint` and none called
-    `centerprint`, or when the first function that it declares as builtin 90 has `centerprint` in its name.
+    `centerprint`, or when it declares a function as builtin 90 and every one it declares so has `centerprint` in
+    its name.
 
   MVDSV's builtins, and the re-release's, take a number that another builtin has. When `pr_overridebuiltins` is 0 the
   other builtin keeps it. MVDSV's then stop at the first number that another has, and
@@ -51,7 +52,8 @@ standard build compiles it. A row whose function is `PF_Fixme` is a builtin that
   FTE writes outside its table for a number that is not 0 to 1023. Ours passes over the pair.
 
 A builtin of FTE's that this project does not have yet ends the program with an error that names it. Phase 9 brings
-them, a kind at a time.
+them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex_finaleFinished`,
+`ex_CheckPlayerEXFlags` and `ex_walkpathtogoal` do what QuakeSpasm's do (RRE-4).
 
 ## FTEBI-2 The engine around them
 

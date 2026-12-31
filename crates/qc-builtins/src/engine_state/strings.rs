@@ -169,6 +169,15 @@ impl EngineStrings {
         value
     }
 
+    /// `text` as a string that a builtin returns from the fixed buffer `buffer` of the game's own
+    /// engine. FTE returns a new string from the same builtin (FTEVM-20.1).
+    pub fn set_returned(&mut self, buffer: StaticBuffer, text: Vec<u8>) -> i32 {
+        if self.profile.runs_fte_vm() {
+            return self.temporaries.add(text);
+        }
+        self.set_static(buffer, text)
+    }
+
     /// Writes `text` to the next of Hexen II's [`H2_STRINGTEMP_BUFFERS`] buffers and returns
     /// its value, `PR_GetTempString`'s `pr_string_temp[(STRINGTEMP_BUFFERS-1) &
     /// ++pr_string_tempindex]` (H2-4.5): buffer 1 first, the byte index wrapping, so the
@@ -176,7 +185,7 @@ impl EngineStrings {
     pub fn set_temp_ring(&mut self, text: Vec<u8>) -> i32 {
         self.temp_ring = self.temp_ring.wrapping_add(1);
         let mask = H2_STRINGTEMP_BUFFERS.saturating_sub(1);
-        self.set_static(
+        self.set_returned(
             StaticBuffer::TempRing(usize::from(self.temp_ring) & mask),
             text,
         )

@@ -89,8 +89,12 @@ impl Row {
     }
 
     /// Whether the own table of `game` has the row at a number that this project's builtins of the
-    /// game reach.
+    /// game reach. The game's own engine has no builtin at an obsolete row's number.
     fn is_games(&self, game: Game) -> bool {
+        match self.standing {
+            Standing::Current => {}
+            Standing::Obsolete => return false,
+        }
         let limit = GameProfile::own(game).num_builtins();
         let number = u32::try_from(self.game_number(game)).unwrap_or(u32::MAX);
         number != 0 && limit.is_none_or(|limit| number < limit)
@@ -111,12 +115,27 @@ impl Function {
         rows.find(|row| row.function == Some(self))
             .map_or("", |row| row.name)
     }
+
+    /// The number of a re-release builtin in the table that a re-release program has on
+    /// QuakeSpasm (RRE-4.1, RRE-4.2).
+    const fn rerelease_number(self) -> Option<u32> {
+        match self {
+            Self::BprintQex => Some(23),
+            Self::SprintQex => Some(24),
+            Self::CenterprintQex => Some(73),
+            Self::FinaleFinishedQex => Some(79),
+            Self::LocalsoundQex => Some(80),
+            Self::CheckPlayerEXFlagsQex => Some(90),
+            Self::WalkpathtogoalQex => Some(91),
+            _ => None,
+        }
+    }
 }
 
 /// What answers a call of a builtin number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
-    /// The builtin of this number in the own table of the program's game.
+    /// The builtin of this number in the own table of the program's game, or of the re-release.
     Game(u32),
     /// A function that the game's own engine does not have.
     Fte(Function),
@@ -127,6 +146,18 @@ pub enum Answer {
 impl Answer {
     /// What answers a call of `function` as builtin `number` in a program of `game`.
     fn of(function: Function, number: usize, game: Game) -> Self {
+        match function {
+            // id's table has nothing at the number that FTE's has for it.
+            Function::Ignore => return Self::Fte(function),
+            _ => {}
+        }
+        let rerelease = match game {
+            Game::Quake => function.rerelease_number(),
+            Game::QuakeWorld | Game::Hexen2 => None,
+        };
+        if let Some(number) = rerelease {
+            return Self::Game(number);
+        }
         let mut rows = table::SERVER
             .iter()
             .filter(|row| row.function == Some(function) && row.is_games(game));

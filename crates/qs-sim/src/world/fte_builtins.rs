@@ -3,11 +3,10 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PR_SSQC_MapNamedBuiltin, PR_ResetBuiltins
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PR_ResetBuiltins
 
 //! The builtin numbers of a program that FTEQW runs, set as the program loads (FTEBI-1).
 
-use qc_builtins::fte::{Numbers, Rules, Unnamed};
 use qc_progs::Progs;
 
 use super::World;
@@ -20,29 +19,14 @@ const BUILTIN_MAP: &str = "fte_bimap.txt";
 impl World {
     /// Gives the builtins of `progs`, which has just been loaded, their numbers, when FTEQW runs it.
     pub(super) fn number_builtins(&mut self, progs: &Progs<'_>) {
-        let profile = self.profile();
-        if !profile.runs_fte_vm() {
+        if !self.profile().runs_fte_vm() {
             return;
         }
         let engine = self.server.builtins.engine_mut();
-        let mut numbers = Numbers::new(profile.game());
-        self.machine.name_builtins(progs, |name| {
-            let unnamed = match numbers.map_named(name) {
-                Ok(number) => return Some(number),
-                Err(unnamed) => unnamed,
-            };
-            let name = String::from_utf8_lossy(name);
-            match unnamed {
-                Unnamed::Unknown => {}
-                Unnamed::NoNumber => {
-                    engine.print(format!("No more builtin slots to allocate for {name}\n"));
-                }
-            }
-            engine.print_for_developer(format!("Unknown ssqc builtin: {name}\n"));
-            None
-        });
-        engine.print(numbers.reset(Rules::of(progs, profile.game(), &engine.cvars)));
-        if let Some(map) = (self.server.files)(BUILTIN_MAP) {
+        engine.number_builtins(progs, &mut self.machine);
+        if let Some(map) = (self.server.files)(BUILTIN_MAP)
+            && let Some(mut numbers) = engine.fte_numbers.take()
+        {
             let mut words = Parser::new(&map, ParseRules::QuakeWorld);
             while let Token::Word(number) = words.next_token() {
                 let number = atoi(&number);
@@ -57,8 +41,8 @@ impl World {
                     ));
                 }
             }
+            engine.fte_numbers = Some(numbers);
         }
-        engine.fte_numbers = Some(numbers);
         let printed = core::mem::take(&mut engine.console);
         self.print(printed);
     }

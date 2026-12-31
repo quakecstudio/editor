@@ -134,7 +134,8 @@ impl VmRunParams {
             .ok_or_else(|| VmRunError::NoFunction(self.function.clone()))?;
         let mut machine = Machine::with_profile(&program, 1, EdictCapacity::ID, profile)
             .map_err(|e| VmRunError::Machine(e.to_string()))?;
-        let engine = EngineState::new(profile, "vm_run", 0, SEED);
+        let mut engine = EngineState::new(profile, "vm_run", 0, SEED);
+        engine.number_builtins(&program, &mut machine);
         let mut builtins = MockBuiltins::with_engine(engine);
         for (name, value) in &self.globals {
             let (slot, kind) = named_def(&program, program.global_defs().iter(), name)

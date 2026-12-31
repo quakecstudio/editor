@@ -134,13 +134,18 @@ impl Server {
         reason = "one match over the builtins the world intercepts reads best whole"
     )]
     fn game_builtin(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
-        if self.table == BuiltinTable::Rerelease && number >= FINALE_FINISHED {
-            return self.rerelease_call(number, context);
-        }
         // QW-3.9: QuakeWorld's message builtins write to its own buffers and clients, which
         // Quake's message mirrors do not model: `qc-builtins` checks and counts them, and what they
         // send each client is sized after (QW-13.3, QW-13.4).
         let game = Vm::Builtin(context).machine_view().edicts().layout().game();
+        // On FTEQW a Quake program's number past id's table is a re-release builtin's.
+        let on_fteqw = match game {
+            Game::Quake => self.builtins.engine().profile.runs_fte_vm(),
+            Game::QuakeWorld | Game::Hexen2 => false,
+        };
+        if number >= FINALE_FINISHED && (on_fteqw || self.table == BuiltinTable::Rerelease) {
+            return self.rerelease_call(number, context);
+        }
         let quake_world = match game {
             Game::QuakeWorld => true,
             Game::Quake | Game::Hexen2 => false,

@@ -53,6 +53,7 @@ impl BaseBuiltins {
         context: &mut Context<'_, '_>,
     ) -> Result<(), BuiltinError> {
         match function {
+            Function::Ignore => write_return_vector(context, [0.0; PROGS_VECTOR_SLOTS]),
             Function::Memalloc => self.b_fte_memalloc(context),
             Function::Memrealloc => self.b_fte_memrealloc(context),
             Function::Memfree => self.b_fte_memfree(context),

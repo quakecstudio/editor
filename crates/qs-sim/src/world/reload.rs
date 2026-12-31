@@ -500,6 +500,8 @@ impl Reload<'_, '_> {
                     .map_or(Slot::ZERO, |e| Slot::from_i32(e.bits()));
                 Some(value)
             }
+            // WORLD-10.6: a string in a block of memory that the program allocated stays there.
+            ValueType::Id(Etype::String) if self.is_allocated(first) => None,
             ValueType::Id(Etype::String) if first.as_i32() >= 0 => {
                 let text = self.old_text(first.as_i32());
                 if let Some(&ofs) = self.strings.get(&text) {
@@ -537,6 +539,15 @@ impl Reload<'_, '_> {
                 }
             }
         }
+    }
+
+    /// Whether `value` is an address in memory that the program allocated (FTEVM-25).
+    fn is_allocated(&self, value: Slot) -> bool {
+        self.from
+            .edicts()
+            .layout()
+            .fte_memory()
+            .is_some_and(|memory| matches!(memory.place(value.bits()), FtePlace::Heap(_)))
     }
 
     /// The text of the string value `value` in the old program's memory.
