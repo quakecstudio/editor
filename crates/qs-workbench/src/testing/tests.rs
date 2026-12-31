@@ -210,6 +210,33 @@ void() double_it = { big = big + big; };\n"
     assert!(call(json!(1.5)).is_err());
 }
 
+// spec FTEBI-1.4: a builtin that a program for FTEQW declares by name is found in `vm.run` too
+#[test]
+fn vm_run_finds_a_builtin_by_its_name() {
+    let spec = ProjectSpec {
+        code: "#pragma target fte\nfloat(float f) fabs = #0;\nfloat measured;\n\
+void() measure = { measured = fabs(-3); };\n"
+            .to_owned(),
+        manifest: Some(FTEQW),
+        ..ProjectSpec::default()
+    };
+    let (_, mut workbench) = project("named-fteqw", &spec);
+    let built = workbench.build().unwrap().remove(0).output;
+    let bytes = std::fs::read(&built).unwrap();
+    let profile = GameProfile::new(Game::Quake, Engine::Fteqw).unwrap();
+    let params = VmRunParams {
+        function: "measure".to_owned(),
+        ..VmRunParams::default()
+    };
+    let ran = params.run(built, &bytes, profile).unwrap();
+    assert_eq!(ran.error, None);
+    let change = ran.changes.iter().find(|c| c.place == "global measured");
+    assert_eq!(
+        change.unwrap().after,
+        json!({ "type": "float", "value": 3.0 })
+    );
+}
+
 // spec QCT-1.3: a filter keeps the tests whose name contains it
 #[test]
 fn a_filter_keeps_some_tests() {

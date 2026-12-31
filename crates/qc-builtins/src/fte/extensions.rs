@@ -39,9 +39,11 @@ impl Logic {
         let has = |wanted: &[u8]| functions().any(|function| name(function.s_name) == wanted);
         let is_newer = has(b"ex_centerprint") && !has(CENTERPRINT);
         let is_older = || {
-            functions()
-                .find(|function| function.first_statement == RERELEASE_CENTERPRINT)
-                .is_some_and(|function| {
+            let mut declared = functions()
+                .filter(|function| function.first_statement == RERELEASE_CENTERPRINT)
+                .peekable();
+            declared.peek().is_some()
+                && declared.all(|function| {
                     name(function.s_name)
                         .to_ascii_lowercase()
                         .windows(CENTERPRINT.len())

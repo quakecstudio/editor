@@ -127,6 +127,25 @@ fn a_builtin_not_ported_yet_is_named() {
     );
 }
 
+// Not a statement: the re-release's builtins do what they do on QuakeSpasm (RRE-4.2), and
+// `getsoundtime`, which FTE's server ignores, gives 0.
+#[test]
+fn the_rereleases_builtins_are_answered() {
+    let source = each_frame(
+        "void(string s) ex_bprint = #0;\nvoid(entity e, string s) ex_centerprint = #0;\n\
+         float() ex_finaleFinished = #0;\nfloat(entity e, vector v) ex_walkpathtogoal = #0;\n\
+         float(entity e, float channel) getsoundtime = #533;\n",
+        "ex_bprint(\"hello\\n\"); marker.count = 5 + ex_finaleFinished() \
+         + ex_walkpathtogoal(marker, '0 0 0') + getsoundtime(marker, 1); eprint(marker);",
+    )
+    .replace(
+        "void() StartFrame",
+        "void(entity e) eprint = #31;\nvoid() StartFrame",
+    );
+    let printed = frame(&mut level(Engine::Fteqw, &source, &[], &[]));
+    assert!(printed.contains("count            5.0\n"), "{printed}");
+}
+
 // spec FTEVM-20.1: two results of `ftos` that a program keeps are two strings, where id's engine has
 // one buffer for both
 #[test]
@@ -263,25 +282,33 @@ fn too_large_a_block_is_an_error() {
 }
 
 // spec WORLD-10.6: a block that the program allocated keeps its address and what is in it when the
-// program is loaded again, and the new program's builtins are found by name too
+// program is loaded again, a string in the block stays there, and the new program's builtins are found
+// by name too
 #[test]
 fn allocated_memory_stays_when_the_program_is_loaded_again() {
     let source = |defs: &str| {
         each_frame(
             &format!(
                 "{defs}__variant*(int size) memalloc = #0;\nvoid(entity e) eprint = #0;\n\
-                 float *kept;"
+                 int *kept; string text;"
             ),
-            "if (!kept) { kept = memalloc(4); kept[0] = 9; } marker.count = kept[0]; eprint(marker);",
+            // The block's second word is the text `1`, then `2`.
+            "if (!kept) { kept = memalloc(8); kept[0] = 9i; text = (string)&kept[1]; } \
+             kept[1] = 0x31i + reloaded; marker.message = text; marker.count = kept[0]; \
+             eprint(marker);",
         )
     };
-    let mut run = level(Engine::Fteqw, &source(""), &[], &[]);
-    let _printed = frame(&mut run);
-    let new = compile_for_fteqw(&source("string more = \"more text\"; float another;\n"));
+    let mut run = level(Engine::Fteqw, &source("int reloaded;\n"), &[], &[]);
+    let printed = frame(&mut run);
+    assert!(printed.contains("message        1\n"), "{printed}");
+    let new = compile_for_fteqw(&source(
+        "string more = \"more text\"; float another; int reloaded = 1i;\n",
+    ));
     let old = core::mem::replace(&mut run.progs, new);
     let old = Progs::read(&old).unwrap();
     let new = Progs::read(&run.progs).unwrap();
     let _migration = run.world.reload(&old, &new, BuiltinTable::Id).unwrap();
     let printed = frame(&mut run);
     assert!(printed.contains("count            9.0\n"), "{printed}");
+    assert!(printed.contains("message        2\n"), "{printed}");
 }

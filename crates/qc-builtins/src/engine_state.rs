@@ -42,11 +42,12 @@ pub use strings::{EngineStrings, SetString, StaticBuffer};
 
 use std::collections::BTreeSet;
 
-use qc_progs::GameProfile;
+use qc_progs::{GameProfile, Progs};
+use qc_vm::Machine;
 
 use crate::error::FatalError;
 use crate::files::Files;
-use crate::fte::{Numbers, Rules};
+use crate::fte::{Numbers, Rules, Unnamed};
 use crate::hexen2_effects::Effects;
 use crate::hexen2_objectives::Objectives;
 use crate::hexen2_strings::HostStrings;
@@ -285,6 +286,34 @@ impl EngineState {
             effects: Effects::default(),
             clock: 1.0,
         }
+    }
+
+    /// Gives the builtins of `progs`, which `machine` has just loaded, their numbers, when FTEQW
+    /// runs it (FTEBI-1.2, FTEBI-1.4, FTEBI-1.6).
+    pub fn number_builtins(&mut self, progs: &Progs<'_>, machine: &mut Machine) {
+        if !self.profile.runs_fte_vm() {
+            return;
+        }
+        let game = self.profile.game();
+        let mut numbers = Numbers::new(game);
+        machine.name_builtins(progs, |name| {
+            let unnamed = match numbers.map_named(name) {
+                Ok(number) => return Some(number),
+                Err(unnamed) => unnamed,
+            };
+            let name = String::from_utf8_lossy(name);
+            match unnamed {
+                Unnamed::Unknown => {}
+                Unnamed::NoNumber => {
+                    self.print(format!("No more builtin slots to allocate for {name}\n"));
+                }
+            }
+            self.print_for_developer(format!("Unknown ssqc builtin: {name}\n"));
+            None
+        });
+        let printed = numbers.reset(Rules::of(progs, game, &self.cvars));
+        self.print(printed);
+        self.fte_numbers = Some(numbers);
     }
 
     /// `Con_Printf`: `text` is on the console (BUILTIN-3.4), as much of it as the engine writes at

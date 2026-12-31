@@ -54,6 +54,34 @@ fn a_games_own_builtins_keep_their_numbers() {
     assert_eq!(quake.answer(93), ftes(Function::Registercvar));
 }
 
+// Not a statement: a number that is answered as the game's own is one that the game's own table has a
+// builtin at, and `PF_Ignore`'s is not, whose number 39 is a gap of id's.
+#[test]
+fn no_number_is_answered_by_a_gap_of_the_games_table() {
+    let rerelease = Rules {
+        logic: Logic::Rerelease,
+        ..Rules::default()
+    };
+    for (game, rules) in [
+        (Game::Quake, Rules::default()),
+        (Game::Quake, rerelease),
+        (Game::QuakeWorld, Rules::default()),
+    ] {
+        let numbers = numbers(game, rules);
+        for number in 1..=1023 {
+            if let Some(own) = games(numbers.answer(number)) {
+                assert!(!table::is_fixme(own), "{game:?} {number} is {own}");
+            }
+        }
+    }
+    let quake = numbers(Game::Quake, Rules::default());
+    // `setsize` as the Quake of 1996's test release numbers it, and `getsoundtime`.
+    assert_eq!(games(quake.answer(5)), Some(4));
+    for number in [39, 533, 534, 666] {
+        assert_eq!(quake.answer(number), ftes(Function::Ignore));
+    }
+}
+
 // spec FTEBI-1.2: a number that no game's table has is the builtin that asks for it as an extension
 // spec FTEBI-1.1: the numbers are 1 to 1023
 #[test]
@@ -147,9 +175,10 @@ fn a_program_for_the_rerelease_has_its_builtins() {
     assert_ne!(rerelease.answer(90), own.answer(90));
     let same = Function::name(Function::Traceboxdp);
     assert_eq!(same, "tracebox");
-    assert!(
-        matches!(rerelease.answer(90), Answer::Function { function, .. } if function != Function::Traceboxdp)
-    );
+    // `centerprint`, `bprint` and `sprint` are 73, 23 and 24 in id's table.
+    for (number, own) in [(79, 79), (80, 80), (90, 73), (91, 23), (92, 24)] {
+        assert_eq!(games(rerelease.answer(number)), Some(own));
+    }
 }
 
 // spec FTEBI-1.4: a builtin that a program names takes the highest free number, before the game's
@@ -231,10 +260,10 @@ fn logic(game: Game, functions: &[(&str, i32)]) -> Logic {
 }
 
 // spec FTEBI-1.6: a Quake program is the re-release's when it has `ex_centerprint` and no
-// `centerprint`, or when the first function that is builtin 90 has `centerprint` in its name
+// `centerprint`, or when every function that is builtin 90 has `centerprint` in its name
 #[test]
 fn a_rerelease_program_is_known_by_its_centerprint() {
-    let cases: [(&[(&str, i32)], Logic); 7] = [
+    let cases: [(&[(&str, i32)], Logic); 8] = [
         (&[("ex_centerprint", 0)], Logic::Rerelease),
         (
             &[("ex_centerprint", 0), ("centerprint", -73)],
@@ -244,7 +273,11 @@ fn a_rerelease_program_is_known_by_its_centerprint() {
         (&[("centerprint", -90)], Logic::Rerelease),
         (&[("my_CenterPrint2", -90)], Logic::Rerelease),
         (&[("tracebox", -90), ("centerprint", -90)], Logic::Original),
-        (&[("centerprint", -90), ("tracebox", -90)], Logic::Rerelease),
+        (&[("centerprint", -90), ("tracebox", -90)], Logic::Original),
+        (
+            &[("centerprint", -90), ("centerprint2", -90)],
+            Logic::Rerelease,
+        ),
     ];
     for (functions, wanted) in cases {
         assert_eq!(logic(Game::Quake, functions), wanted, "{functions:?}");

@@ -254,7 +254,7 @@ impl BaseBuiltins {
             },
             Some(_) => (StaticBuffer::Empty, Vec::new()),
         };
-        let value = self.engine.strings.set_static(buffer, text);
+        let value = self.engine.strings.set_returned(buffer, text);
         self.engine.strings.pr_set_string(SetString::Static(buffer));
         self.engine.sync_info_buffers();
         write_return_string(context, value)

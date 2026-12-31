@@ -18,6 +18,10 @@ use qc_builtins::engine_state::{
 };
 use qc_builtins::info::InfoTable;
 use qc_builtins::math;
+use qc_builtins::table::{
+    BPRINT, CENTERPRINT, CHECK_PLAYER_EX_FLAGS, FINALE_FINISHED, LOCALSOUND, SPRINT,
+    WALK_PATH_TO_GOAL,
+};
 use qc_builtins::userinfo::ClientSlot;
 use qc_edict::EdictNumber;
 use qc_progs::{Game, QW_LIMIT_MAX_CLIENTS};
@@ -78,10 +82,6 @@ const MAKESTATIC: u32 = 69;
 pub(crate) const SOUND: u32 = 8;
 /// `stuffcmd` (BUILTIN-11.4).
 pub(crate) const STUFFCMD: u32 = 21;
-/// `bprint` (BUILTIN-11.1).
-pub(crate) const BPRINT: u32 = 23;
-/// `sprint` (BUILTIN-11.2).
-pub(crate) const SPRINT: u32 = 24;
 /// `lightstyle` (BUILTIN-12.6).
 pub(crate) const LIGHTSTYLE: u32 = 35;
 /// `particle` (BUILTIN-12.5).
@@ -96,8 +96,6 @@ pub(crate) const PARM2: u16 = 2;
 pub(crate) const PARM3: u16 = 3;
 pub(crate) const PARM4: u16 = 4;
 pub(crate) const PARM5: u16 = 5;
-/// `centerprint` (BUILTIN-11.2).
-pub(crate) const CENTERPRINT: u32 = 73;
 /// `dprint`, a console print, which a user command's redirect sends its client (QW-13.2).
 pub(crate) const DPRINT: u32 = 25;
 /// `logfrag`, QuakeWorld's (QW-20.1).
@@ -134,13 +132,18 @@ impl Server {
         reason = "one match over the builtins the world intercepts reads best whole"
     )]
     fn game_builtin(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
-        if self.table == BuiltinTable::Rerelease && number >= FINALE_FINISHED {
-            return self.rerelease_call(number, context);
-        }
         // QW-3.9: QuakeWorld's message builtins write to its own buffers and clients, which
         // Quake's message mirrors do not model: `qc-builtins` checks and counts them, and what they
         // send each client is sized after (QW-13.3, QW-13.4).
         let game = Vm::Builtin(context).machine_view().edicts().layout().game();
+        // On FTEQW a Quake program's number past id's table is a re-release builtin's.
+        let on_fteqw = match game {
+            Game::Quake => self.builtins.engine().profile.runs_fte_vm(),
+            Game::QuakeWorld | Game::Hexen2 => false,
+        };
+        if number >= FINALE_FINISHED && (on_fteqw || self.table == BuiltinTable::Rerelease) {
+            return self.rerelease_call(number, context);
+        }
         let quake_world = match game {
             Game::QuakeWorld => true,
             Game::Quake | Game::Hexen2 => false,
@@ -598,15 +601,6 @@ const H2_DPRINTV: u32 = 64;
 const H2_TRACEAREA: u32 = 33;
 /// Hexen II's `movestep` (H2-14.6).
 const H2_MOVESTEP: u32 = 82;
-
-/// `finaleFinished`, the first of the rerelease's builtins (RRE-4.2).
-const FINALE_FINISHED: u32 = 79;
-/// `localsound` (RRE-2.1).
-const LOCALSOUND: u32 = 80;
-/// `CheckPlayerEXFlags` (RRE-4.2).
-const CHECK_PLAYER_EX_FLAGS: u32 = 90;
-/// `walkpathtogoal` (RRE-4.2).
-const WALK_PATH_TO_GOAL: u32 = 91;
 
 impl Builtins for Server {
     fn limit(&self) -> Option<u32> {

@@ -20,12 +20,13 @@ use qc_vm::{H2_RAND_MAX, Machine, NoObserver, ServerState};
 use qs_units::{Bounds, Vec3};
 
 use qc_edict::EdictNumber;
-use qc_progs::{Game, GameProfile, ReadOptions};
+use qc_progs::{Engine, Game, GameProfile, ReadOptions};
 
 use crate::engine_state::{
     Cvars, EngineState, EngineStrings, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_NET_MAXMESSAGE,
     MessageDest, Precache, StaticBuffer,
 };
+use crate::fte::Answer;
 use crate::hexen2_effects::{
     EFFECT_ARGUMENTS, Effect, EffectArguments, EffectParams, EffectSend, Effects, H2_MAX_EFFECTS,
 };
@@ -586,6 +587,62 @@ fn hexen2_findradius_squares() {
     assert_eq!(f.ret().as_i32(), entity(&f, unknown));
     assert_eq!(f.field(unknown, "chain", 0).as_i32(), entity(&f, near));
     assert_eq!(f.field(near, "chain", 0).as_i32(), 0);
+}
+
+// spec FTEVM-20.1: FTE returns a new string where Hexen II's and QuakeWorld's own engines return
+// one of their buffers
+#[test]
+fn a_returned_text_is_a_string_of_its_own_on_fteqw() {
+    let profile = GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap();
+    let mut strings = EngineStrings::new(profile);
+    let first = strings.set_temp_ring(b"first".to_vec());
+    for _ in 0..16 {
+        strings.set_temp_ring(b"later".to_vec());
+    }
+    assert_eq!(strings.text(first).unwrap(), b"first");
+    let profile = GameProfile::new(Game::QuakeWorld, Engine::Fteqw).unwrap();
+    let mut strings = EngineStrings::new(profile);
+    let first = strings.set_returned(StaticBuffer::InfoKeyOther, b"first".to_vec());
+    strings.set_returned(StaticBuffer::InfoKeyOther, b"later".to_vec());
+    assert_eq!(strings.text(first).unwrap(), b"first");
+}
+
+// Not a statement: on FTEQW a number that is answered as Hexen II's own is not a gap of its table.
+#[test]
+fn no_number_is_answered_by_a_gap_of_hexen_iis_table() {
+    let numbers = EngineState::new(
+        GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap(),
+        "test",
+        0,
+        1,
+    )
+    .fte_numbers
+    .unwrap();
+    for number in 1..=1023 {
+        let Answer::Function {
+            game: Some(own), ..
+        } = numbers.answer(number)
+        else {
+            continue;
+        };
+        let bytes = program(own, H2_PROGS_V111_CRC);
+        let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+        let engine = EngineState::new(GameProfile::own(Game::Hexen2), "test", 0, 1);
+        let ran = Machine::new(&progs, 1).unwrap().execute_program(
+            &progs,
+            ServerState::Active,
+            &mut MockBuiltins::with_engine(engine),
+            &mut NoObserver,
+            1,
+        );
+        if let Err(error) = ran {
+            assert_ne!(
+                error.message(),
+                "unimplemented bulitin",
+                "{number} is {own}"
+            );
+        }
+    }
 }
 
 // spec H2-4.5: ftos and vtos write the next of 16 buffers, buffer 1 first, so a result keeps

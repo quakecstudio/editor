@@ -729,11 +729,9 @@ impl ServerCall<'_, '_, '_> {
         number: u32,
         signon_before: usize,
     ) -> Result<(), RunError> {
-        use crate::builtins::{
-            AMBIENTSOUND, BPRINT, CENTERPRINT, DPRINT, LIGHTSTYLE, MULTICAST, SOUND, SPRINT,
-            STUFFCMD,
-        };
+        use crate::builtins::{AMBIENTSOUND, DPRINT, LIGHTSTYLE, MULTICAST, SOUND, STUFFCMD};
         use crate::messages::{WRITE_BYTE, WRITE_ENTITY};
+        use qc_builtins::table::{BPRINT, CENTERPRINT, SPRINT};
         match number {
             BPRINT => {
                 let level = float_to_int(self.vm.parm_float(PARM0));

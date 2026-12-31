@@ -29,6 +29,8 @@ pub use extensions::{Logic, Mvdsv, Offered, Rules, Taken};
 use extensions::{MVDSV, RERELEASE};
 pub use table::Function;
 
+use crate::table as builtin;
+
 /// QuakeWorld's builtin that takes a number that two builtins ask for (FTEBI-1.2).
 const VWEP_MODEL: (&str, usize) = ("precache_vwep_model", 532);
 
@@ -94,8 +96,12 @@ impl Row {
     }
 
     /// Whether the own table of `game` has the row at a number that this project's builtins of the
-    /// game reach.
+    /// game reach. The game's own engine has no builtin at an obsolete row's number.
     fn is_games(&self, game: Game) -> bool {
+        match self.standing {
+            Standing::Current => {}
+            Standing::Obsolete => return false,
+        }
         let limit = GameProfile::own(game).num_builtins();
         let number = u32::try_from(self.game_number(game)).unwrap_or(u32::MAX);
         number != 0 && limit.is_none_or(|limit| number < limit)
@@ -116,6 +122,21 @@ impl Function {
         rows.find(|row| row.function == Some(self))
             .map_or("", |row| row.name)
     }
+
+    /// The number of a re-release builtin in the table that a re-release program has on
+    /// QuakeSpasm (RRE-4.1, RRE-4.2).
+    const fn rerelease_number(self) -> Option<u32> {
+        match self {
+            Self::BprintQex => Some(builtin::BPRINT),
+            Self::SprintQex => Some(builtin::SPRINT),
+            Self::CenterprintQex => Some(builtin::CENTERPRINT),
+            Self::FinaleFinishedQex => Some(builtin::FINALE_FINISHED),
+            Self::LocalsoundQex => Some(builtin::LOCALSOUND),
+            Self::CheckPlayerEXFlagsQex => Some(builtin::CHECK_PLAYER_EX_FLAGS),
+            Self::WalkpathtogoalQex => Some(builtin::WALK_PATH_TO_GOAL),
+            _ => None,
+        }
+    }
 }
 
 /// What answers a call of a builtin number.
@@ -125,7 +146,7 @@ pub enum Answer {
     Function {
         /// Which it is.
         function: Function,
-        /// Its number in the own table of the program's game, when the game's own engine has it.
+        /// Its number in the own table of the program's game, or of the re-release, when that has it.
         game: Option<u32>,
     },
     /// `PF_Fixme`: nothing.
@@ -135,16 +156,26 @@ pub enum Answer {
 impl Answer {
     /// What answers a call of `function` as builtin `number` in a program of `game`.
     fn of(function: Function, number: usize, game: Game) -> Self {
-        let mut rows = table::SERVER
-            .iter()
-            .filter(|row| row.function == Some(function) && row.is_games(game));
         // The game may have a function at several numbers.
-        let first = rows.clone().next();
-        let row = rows.find(|row| row.game_number(game) == number).or(first);
-        Self::Function {
-            function,
-            game: row.and_then(|row| u32::try_from(row.game_number(game)).ok()),
-        }
+        let own = || {
+            let mut rows = table::SERVER
+                .iter()
+                .filter(|row| row.function == Some(function) && row.is_games(game));
+            let first = rows.clone().next();
+            let row = rows.find(|row| row.game_number(game) == number).or(first);
+            row.and_then(|row| u32::try_from(row.game_number(game)).ok())
+        };
+        let rerelease = match game {
+            Game::Quake => function.rerelease_number(),
+            Game::QuakeWorld | Game::Hexen2 => None,
+        };
+        // id's table has nothing at the number that FTE's has for `PF_Ignore`.
+        let game = if function == Function::Ignore {
+            None
+        } else {
+            rerelease.or_else(own)
+        };
+        Self::Function { function, game }
     }
 }
 

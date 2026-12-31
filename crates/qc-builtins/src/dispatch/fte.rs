@@ -80,6 +80,9 @@ struct Call<'c, 'm, 'p> {
 impl Call<'_, '_, '_> {
     /// Answers a call of `function`; `None` when FTE's own is not here.
     fn function(&mut self, function: Function) -> Option<Outcome> {
+        if function == Function::Ignore {
+            return Some(self.return_int(0));
+        }
         self.text(function)
             .or_else(|| self.numbers(function))
             .or_else(|| self.words(function))

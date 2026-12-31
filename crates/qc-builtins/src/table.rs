@@ -75,6 +75,21 @@ pub struct Builtin {
 /// The highest vanilla builtin number, id's `pr_numbuiltins - 1` (BUILTIN-1.1, LIMIT-5.1).
 pub const BUILTIN_MAX_NUMBER: u32 = 78;
 
+/// `bprint` (BUILTIN-11.1).
+pub const BPRINT: u32 = 23;
+/// `sprint` (BUILTIN-11.2).
+pub const SPRINT: u32 = 24;
+/// `centerprint` (BUILTIN-11.2).
+pub const CENTERPRINT: u32 = 73;
+/// `finaleFinished`, the first of the rerelease's builtins (RRE-4.2).
+pub const FINALE_FINISHED: u32 = 79;
+/// `localsound` (RRE-2.1).
+pub const LOCALSOUND: u32 = 80;
+/// `CheckPlayerEXFlags` (RRE-4.2).
+pub const CHECK_PLAYER_EX_FLAGS: u32 = 90;
+/// `walkpathtogoal` (RRE-4.2).
+pub const WALK_PATH_TO_GOAL: u32 = 91;
+
 /// The error text id's `PF_Fixme` gives, including id's spelling (BUILTIN-1.2).
 ///
 /// `BUILTIN_FIXME_MESSAGE` for the runtime error of a call to one of the numbers that hold
