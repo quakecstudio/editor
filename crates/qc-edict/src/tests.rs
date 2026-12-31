@@ -30,7 +30,7 @@ use crate::{
     EDICT_SYS_GLOBALS_END, EdictError, EdictEvent, EdictLayout, EdictStore, LayoutError,
     QW_EDICT_MAX_FIELDS,
 };
-use qc_progs::{Definitions, Game, H2_MAX_TEMP_EDICTS};
+use qc_progs::{Definitions, Engine, Game, GameProfile, H2_MAX_TEMP_EDICTS};
 
 /// The id 1.01 field count the spec's vectors use: 105 system fields, no mod fields.
 const FIELDS_105: usize = 105;
@@ -1828,9 +1828,14 @@ fn hexen2_alloc_temp() {
 
 // ---- FTEVM: the layout FTE's virtual machine uses ----
 
-/// The layout FTE's opcodes use for a program whose entities have [`FIELDS_105`] fields.
-fn fte_layout() -> EdictLayout {
-    let bytes = qc_progs::write(&qc_progs::ProgsFile {
+/// Quake on FTEQW.
+fn fteqw() -> GameProfile {
+    GameProfile::new(Game::Quake, Engine::Fteqw).unwrap()
+}
+
+/// A program of Quake's whose entities have [`FIELDS_105`] fields.
+fn program_105() -> Vec<u8> {
+    qc_progs::write(&qc_progs::ProgsFile {
         entityfields: i32::try_from(FIELDS_105).unwrap(),
         global_defs: vec![qc_progs::Def::default()],
         field_defs: vec![qc_progs::Def::default()],
@@ -1840,9 +1845,26 @@ fn fte_layout() -> EdictLayout {
         globals: vec![Slot::ZERO; GLOBALS_128],
         ..qc_progs::ProgsFile::default()
     })
-    .unwrap();
+    .unwrap()
+}
+
+// spec ENGT-3.16: a program is not run as another game than the one it was built for
+#[test]
+fn a_program_is_not_run_as_another_game() {
+    let bytes = program_105();
     let progs = qc_progs::Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
-    EdictLayout::for_opcodes(&progs, qc_progs::OpcodeSet::Fteqw).unwrap()
+    let error = EdictLayout::for_profile(&progs, GameProfile::own(Game::Hexen2)).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "progs.dat is a program for Quake, not for Hexen II"
+    );
+}
+
+/// The layout FTE's opcodes use for a program whose entities have [`FIELDS_105`] fields.
+fn fte_layout() -> EdictLayout {
+    let bytes = program_105();
+    let progs = qc_progs::Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    EdictLayout::for_profile(&progs, fteqw()).unwrap()
 }
 
 // spec FTEVM-2.7: an entity value is the entity's number
@@ -1850,8 +1872,8 @@ fn fte_layout() -> EdictLayout {
 #[test]
 fn fte_numbers_entities_and_addresses_fields() {
     let layout = fte_layout();
-    assert_eq!(layout.opcodes(), qc_progs::OpcodeSet::Fteqw);
-    assert_eq!(layout_105().opcodes(), qc_progs::OpcodeSet::Game);
+    assert_eq!(layout.profile(), fteqw());
+    assert_eq!(layout_105().profile(), GameProfile::default());
     assert_eq!(layout_105().fte_memory(), None);
     let three = EdictNumber::new(3);
     assert_eq!(layout.entity_value(three), Some(EntityRef::from_bits(3)));

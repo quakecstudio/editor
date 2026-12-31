@@ -2,7 +2,8 @@
 
 //! Hover.
 
-use qc_engines::{BuiltinRef, Engine};
+use qc_engines::BuiltinRef;
+use qc_progs::{Engine, Game, GameProfile};
 use qc_project::{ModuleKind, Target};
 
 use super::{ProjectSpec, host, nth, one, path};
@@ -63,7 +64,7 @@ fn hover_of_functions_parameters_and_locals() {
     assert!(host.hover(&path("a.qc"), nth(text, "{", 0)).is_none());
 }
 
-// spec ENGT-3.14, ENGT-3.15: the hover of a builtin names the engines of the project's game whose
+// spec ENGT-3.14, ENGT-3.17: the hover of a builtin names the engines of the project's game whose
 // table has it, and the target's entry
 #[test]
 fn hover_of_a_builtin_names_its_engines() {
@@ -83,10 +84,12 @@ fn hover_of_a_builtin_names_its_engines() {
     assert_eq!(info.target, Engine::Kex);
     assert_eq!(info.on_target().map(|b| b.name), Some("setorigin"));
     assert_eq!(info.engines.len(), 7, "Quake's engines alone");
-    assert!(
-        info.engines
-            .iter()
-            .all(|(engine, _)| engine.game() == qc_progs::Game::Quake)
+    let quake: Vec<Engine> = GameProfile::of_game(Game::Quake)
+        .map(GameProfile::engine)
+        .collect();
+    assert_eq!(
+        info.engines.iter().map(|(e, _)| *e).collect::<Vec<_>>(),
+        quake
     );
     assert!(info.engines.iter().all(|(_, b)| b.is_some()));
     let named = host.hover(&path("a.qc"), nth(text, "print_it", 0)).unwrap();
@@ -121,12 +124,16 @@ fn hover_of_a_client_builtin_reads_the_client_tables() {
         .builtin
         .unwrap();
     assert_eq!(info.kind, ModuleKind::Csqc);
-    assert!(
-        info.engines
-            .iter()
-            .all(|(e, _)| e.has_table(ModuleKind::Csqc))
+    let engines: Vec<Engine> = info.engines.iter().map(|(engine, _)| *engine).collect();
+    assert_eq!(
+        engines,
+        [
+            Engine::Ironwail,
+            Engine::VkQuake,
+            Engine::Fteqw,
+            Engine::DarkPlaces
+        ]
     );
-    assert!(!info.engines.iter().any(|(e, _)| *e == Engine::Vanilla));
 }
 
 // spec QC-11.5: a function's documentation is the comment of the declaration with its body, over

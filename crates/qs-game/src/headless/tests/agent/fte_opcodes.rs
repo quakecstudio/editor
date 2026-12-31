@@ -2,7 +2,7 @@
 
 //! A program built for FTEQW, played by the host with FTE's opcodes and with its game's own.
 
-use qc_progs::OpcodeSet;
+use qc_progs::{Engine, Game};
 
 use super::{Host, HostSpec, Install};
 use crate::load::Startup;
@@ -31,28 +31,38 @@ void() setup = {
 };
 ";
 
-fn spec(opcodes: OpcodeSet) -> HostSpec {
+fn spec(engine: Engine) -> HostSpec {
     HostSpec {
         setup: SETUP,
         pragma: "#pragma target fte\n",
-        opcodes,
+        engine: Some(engine),
         ..HostSpec::QUAKE
     }
 }
 
-// spec FTEVM-1.1: a program with whole numbers, a pointer, an array and a `switch` plays when the
-// host runs FTE's opcodes
+// spec FTEVM-1.1, ENGT-3.16: a program of each game with whole numbers, a pointer, an array and a
+// `switch` plays when the host plays that game as FTEQW
 #[test]
 fn a_program_built_for_fteqw_plays_with_ftes_opcodes() {
-    let host = Host::of(spec(OpcodeSet::Fteqw));
-    let read = ["whole", "pointed", "element", "chosen"].map(|name| host.float(name));
-    assert_eq!(read, [1.0, 114.0, 21.0, 110.0]);
+    for (game, pragma) in [
+        (Game::Quake, "#pragma target fte\n"),
+        (Game::QuakeWorld, "#pragma target fte\n"),
+        (Game::Hexen2, "#pragma target fteh2\n"),
+    ] {
+        let host = Host::of(HostSpec {
+            game,
+            pragma,
+            ..spec(Engine::Fteqw)
+        });
+        let read = ["whole", "pointed", "element", "chosen"].map(|name| host.float(name));
+        assert_eq!(read, [1.0, 114.0, 21.0, 110.0], "{game:?}");
+    }
 }
 
-// spec FTEVM-1.1: the same program stops with `Bad opcode` when the host runs id's
+// spec FTEVM-1.1: the same program stops with `Bad opcode` when the host plays it as id's engine
 #[test]
 fn a_program_built_for_fteqw_stops_with_ids_opcodes() {
-    let spec = spec(OpcodeSet::Game);
+    let spec = spec(Engine::Vanilla);
     let install = Install::new(spec);
     let refused = install.args(spec).first_map(Startup::Bare).map(drop);
     assert_eq!(

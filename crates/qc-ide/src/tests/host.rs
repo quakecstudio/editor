@@ -396,7 +396,7 @@ fn editing_a_gmqcc_settings_file_reads_the_project_again() {
     assert_eq!(codes(&mut host, "a.qc"), []);
 }
 
-// spec ENGT-3.15, PRJ-3.15: a QuakeWorld project's module is checked against QuakeWorld's table,
+// spec ENGT-3.17, PRJ-3.15: a QuakeWorld project's module is checked against QuakeWorld's table,
 // so multicast (#82) is no W0311 there, whether the project file names the game or the module
 // declares qwprogs.dat; a Quake project's is checked against its target's, which lacks it
 #[test]
@@ -426,6 +426,37 @@ fn a_quakeworld_module_is_checked_against_quakeworlds_table() {
     assert_eq!(w0311(&[]), (1, qc_progs::Game::Quake));
     assert_eq!(w0311(NAMES_QW), (0, qc_progs::Game::QuakeWorld));
     assert_eq!(w0311(DECLARES_QW), (0, qc_progs::Game::QuakeWorld));
+}
+
+// spec ENGT-3.17, ENGT-3.18: a QuakeWorld or Hexen II project for FTEQW is checked against FTEQW's
+// table for the game, which has both the game's builtins and FTEQW's; for a target whose engine
+// does not play the game, against the game's own, which has no FTEQW builtin
+#[test]
+fn a_project_for_fteqw_is_checked_against_fteqws_table_for_its_game() {
+    let missing = |game: &str, target: &str| {
+        let manifest = format!(
+            "[project]\ngame = \"{game}\"\ntarget = \"{target}\"\n\n[[module]]\nkind = \"ssqc\"\n\
+             src = \"progs.src\"\n"
+        );
+        let mut host = host(&ProjectSpec {
+            files: &[(
+                "a.qc",
+                "void(vector where, float set) own = #82;\n\
+                 float(float size, float type) hash = #287;\n\
+                 void() f = { own('0 0 0', 1); hash(1, 0); };\n",
+            )],
+            extra: &[("quakec.toml", &manifest)],
+            ..ProjectSpec::default()
+        });
+        host.diagnostics(&path("a.qc"))
+            .iter()
+            .filter(|d| d.code == qc_diag::Code::W0311)
+            .count()
+    };
+    assert_eq!(missing("quakeworld", "fte"), 0);
+    assert_eq!(missing("hexen2", "fte"), 0);
+    assert_eq!(missing("quakeworld", "ironwail"), 1, "FTEQW's #287");
+    assert_eq!(missing("hexen2", "ironwail"), 1, "FTEQW's #287");
 }
 
 /// A program header naming the system definitions whose CRC is `crc`, as a built program's.
@@ -464,7 +495,7 @@ fn a_built_programs_header_gives_its_modules_game() {
     let games = |host: &mut AnalysisHost<qc_project::FsLoader>| {
         host.project_modules()
             .iter()
-            .map(|module| module.engine.game())
+            .map(|module| module.profile.game())
             .collect::<Vec<_>>()
     };
     assert_eq!(host.project_mod(), Some("fort"));
@@ -509,7 +540,7 @@ fn a_modules_own_game_wins_over_the_projects_and_its_build() {
     let games = |host: &mut AnalysisHost<qc_project::FsLoader>| {
         host.project_modules()
             .iter()
-            .map(|module| module.engine.game())
+            .map(|module| module.profile.game())
             .collect::<Vec<_>>()
     };
     let stated = [qc_progs::Game::Quake, qc_progs::Game::QuakeWorld];

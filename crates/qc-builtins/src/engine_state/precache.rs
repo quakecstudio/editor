@@ -6,14 +6,12 @@
 
 //! The sounds and models that a map names before it starts.
 
+use qc_progs::GameProfile;
+
 use super::EngineState;
 use super::message::Overflow;
 
-/// Hexen II's `MAX_MODELS`, its model precache list (H2-4.8).
-pub const H2_MAX_MODELS: usize = 512;
-
-/// Hexen II's `MAX_SOUNDS` under its default protocol, 19, `MAX_SOUNDS_H2MP` (H2-4.8).
-pub const H2_MAX_SOUNDS: usize = 512;
+pub use qc_progs::{H2_MAX_MODELS, H2_MAX_SOUNDS};
 
 /// The entries of each precache list when a caller gives more than the profile's (LIMIT-6.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +40,17 @@ pub enum Precache {
     Sound,
     /// The model list, `precache_model`.
     Model,
+}
+
+impl Precache {
+    /// The entries the list holds under `profile` (LIMIT-6.2, H2-4.8, BUILTIN-18.3).
+    #[must_use]
+    pub const fn limit(self, profile: GameProfile) -> usize {
+        match self {
+            Self::Sound => profile.max_sounds(),
+            Self::Model => profile.max_models(),
+        }
+    }
 }
 
 /// The bounds of a model list entry, for `setmodel` (BUILTIN-9.4, DIFF-6.3).
@@ -81,34 +90,15 @@ impl EngineState {
     ///
     /// # Errors
     ///
-    /// [`Overflow`] when the list already has [`EngineProfile::precache_limit`] entries
+    /// [`Overflow`] when the list already has [`Precache::limit`] entries
     /// (LIMIT-6.2, BUILTIN-18.3).
     pub fn precache(&mut self, kind: Precache, name: &str) -> Result<(), Overflow> {
-        let limit = self.profile.precache_limit(kind);
-        self.precache_up_to(kind, name, limit)
-    }
-
-    /// Appends `name` to precache list `kind` as [`Self::precache`] does, with Hexen II's
-    /// lists, [`H2_MAX_SOUNDS`] and [`H2_MAX_MODELS`] entries (H2-4.8).
-    ///
-    /// # Errors
-    ///
-    /// [`Overflow`] when the list is full.
-    pub fn precache_hexen2(&mut self, kind: Precache, name: &str) -> Result<(), Overflow> {
-        let limit = match kind {
-            Precache::Sound => H2_MAX_SOUNDS,
-            Precache::Model => H2_MAX_MODELS,
-        };
-        self.precache_up_to(kind, name, limit)
-    }
-
-    /// Appends `name` to list `kind` unless it is there, refusing it when the list has `limit`
-    /// entries, or the room [`Self::precache_room`] gives in place of `limit`.
-    fn precache_up_to(&mut self, kind: Precache, name: &str, limit: usize) -> Result<(), Overflow> {
         if self.precache_index(kind, name).is_some() {
             return Ok(());
         }
-        let limit = self.precache_room.map_or(limit, |room| room.entries(kind));
+        let limit = self
+            .precache_room
+            .map_or_else(|| kind.limit(self.profile), |room| room.entries(kind));
         let list = match kind {
             Precache::Sound => &mut self.sound_precache,
             Precache::Model => &mut self.model_precache,

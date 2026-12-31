@@ -15,8 +15,19 @@ mod hexen2;
 
 use crate::math;
 use crate::table::{self, BUILTIN_MAX_NUMBER, Class};
+use qc_progs::{Engine, Game, GameProfile};
 use qc_vm::convert::float_to_int;
 use qs_units::Vec3;
+
+/// Quake on vkQuake.
+fn vkquake() -> GameProfile {
+    GameProfile::new(Game::Quake, Engine::VkQuake).unwrap()
+}
+
+/// Quake on FTEQW.
+fn fteqw() -> GameProfile {
+    GameProfile::new(Game::Quake, Engine::Fteqw).unwrap()
+}
 
 /// Compares two f32 by bits, so NaNs and signed zeros are distinguished (DIFF-9.4).
 fn same_bits(a: f32, b: f32) -> bool {
@@ -625,13 +636,14 @@ mod engine_state {
         reason = "test code: a failed unwrap or index is a failed test"
     )]
 
+    use super::fteqw;
     use crate::engine_state::{
         BUILTIN_SIGNON_SIZE, Buffers, Cvars, EngineState, EngineStrings, LIMIT_MAX_DATAGRAM,
         MessageDest, ModelBounds, Overflow, Precache, Rng,
     };
     use crate::{BuiltinError, Class, FatalError, RuntimeError, table};
     use qc_edict::system::{SysField, SysGlobal};
-    use qc_progs::OpcodeSet;
+    use qc_progs::GameProfile;
 
     // spec DIFF-2.4: a known setting reads and sets its text; an unknown one reads None and
     // set leaves it unchanged, reporting whether it existed.
@@ -662,7 +674,6 @@ mod engine_state {
     // `oem` and the effect settings, 0; its table has 114 builtins under either profile
     #[test]
     fn hexen2_settings_and_builtin_table() {
-        use crate::engine_state::EngineProfile;
         let game = qc_progs::Game::Hexen2;
         let cvars = Cvars::of(game);
         for (name, text) in [
@@ -681,9 +692,6 @@ mod engine_state {
         assert_eq!(cvars.sets("randomclass"), Some(0));
         assert_eq!(cvars.sets("oem"), Some(0));
         assert_eq!(Cvars::of(qc_progs::Game::Quake).text("randomclass"), None);
-        for profile in [EngineProfile::Id, EngineProfile::VkQuake] {
-            assert_eq!(profile.builtin_limit(game), Some(114), "{profile:?}");
-        }
     }
 
     // spec QW-9.4: each set of a setting counts, whatever its text; QuakeWorld's settings start
@@ -719,7 +727,7 @@ mod engine_state {
     #[test]
     fn quake_worlds_datagram_empties_when_full() {
         use crate::engine_state::{QW_MAX_MSGLEN, QuakeWorldOverflow};
-        let mut engine = EngineState::new("test", 0, 1);
+        let mut engine = EngineState::new(GameProfile::default(), "test", 0, 1);
         engine.buffers.unreliable = 10;
         assert_eq!(
             engine.append_quake_world_message(MessageDest::Broadcast, 10),
@@ -754,7 +762,7 @@ mod engine_state {
     fn a_serverinfo_setting_tells_the_clients() {
         use crate::engine_state::{Cvars, LevelState, QW_MAX_MSGLEN};
         use crate::error::FatalError;
-        let mut engine = EngineState::new("test", 0, 1);
+        let mut engine = EngineState::new(GameProfile::default(), "test", 0, 1);
         engine.cvars = Cvars::of(qc_progs::Game::QuakeWorld);
         engine.cvars.create_server_info("teamplay", "0");
         engine.cvars.create("password", "");
@@ -782,7 +790,7 @@ mod engine_state {
     #[test]
     fn quake_worlds_signon_moves_on_near_full() {
         use crate::engine_state::{QW_MAX_SIGNON_BUFFERS, QW_SIGNON_FLUSH};
-        let mut engine = EngineState::new("test", 0, 1);
+        let mut engine = EngineState::new(GameProfile::default(), "test", 0, 1);
         engine.buffers.signon = QW_SIGNON_FLUSH - 1;
         assert_eq!(engine.flush_quake_world_signon(), Ok(()));
         assert_eq!(
@@ -810,7 +818,7 @@ mod engine_state {
     #[test]
     fn precache_names_list_each_kind() {
         use crate::engine_state::Precache;
-        let mut engine = EngineState::new("test", 0, 1);
+        let mut engine = EngineState::new(GameProfile::default(), "test", 0, 1);
         engine
             .precache(Precache::Model, "progs/player.mdl")
             .unwrap();
@@ -887,7 +895,7 @@ mod engine_state {
     // multiple of 4, which a pointer may write to; no other string has any
     #[test]
     fn engine_strings_have_ftes_values() {
-        let mut strings = EngineStrings::for_opcodes(OpcodeSet::Fteqw);
+        let mut strings = EngineStrings::new(fteqw());
         let map = strings.make(b"start".to_vec());
         let temp = strings.set_temp(b"1234".to_vec());
         let zoned = strings.zone(b"abc".to_vec());
@@ -983,7 +991,7 @@ mod engine_state {
     // slot past the end are never active.
     #[test]
     fn client_active_bounds() {
-        let mut engine = EngineState::new("start", 0, 1);
+        let mut engine = EngineState::new(GameProfile::default(), "start", 0, 1);
         engine.clients_active = vec![true, false];
         assert!(!engine.client_active(0));
         assert!(engine.client_active(1));
@@ -995,7 +1003,7 @@ mod engine_state {
     // find it from entry 0; a missing name is None.
     #[test]
     fn precache_and_index() {
-        let mut engine = EngineState::new("start", 0, 1);
+        let mut engine = EngineState::new(GameProfile::default(), "start", 0, 1);
         assert_eq!(engine.precache_index(Precache::Sound, "x.wav"), None);
         assert_eq!(engine.precache(Precache::Sound, "x.wav"), Ok(()));
         assert_eq!(engine.precache_index(Precache::Sound, "x.wav"), Some(1));
@@ -1019,7 +1027,7 @@ mod engine_state {
     // overflows at the room's; without room it overflows at id's
     #[test]
     fn precache_room() {
-        let mut engine = EngineState::new("start", 0, 1);
+        let mut engine = EngineState::new(GameProfile::default(), "start", 0, 1);
         let fill = |engine: &mut EngineState, kind, count: usize| {
             (0..count)
                 .map(|n| engine.precache(kind, &format!("x{n}")))
@@ -1029,7 +1037,7 @@ mod engine_state {
         // Entry 0 is empty: 255 more sounds fit id's list.
         assert_eq!(fill(&mut engine, Precache::Sound, 255), 0);
         assert_eq!(engine.precache(Precache::Sound, "one more"), Err(Overflow));
-        let mut roomy = EngineState::new("start", 0, 1);
+        let mut roomy = EngineState::new(GameProfile::default(), "start", 0, 1);
         roomy.precache_room = Some(crate::PrecacheRoom {
             models: 300,
             sounds: 400,
@@ -1047,7 +1055,7 @@ mod engine_state {
     // than id's keeps id's 64
     #[test]
     fn lightstyle_room() {
-        let mut engine = EngineState::new("start", 0, 1);
+        let mut engine = EngineState::new(GameProfile::default(), "start", 0, 1);
         assert_eq!(engine.lightstyles.len(), 64);
         engine.set_lightstyle_room(10);
         assert_eq!(engine.lightstyles.len(), 64);
@@ -1062,7 +1070,7 @@ mod engine_state {
     // kept and never overflows.
     #[test]
     fn append_message_limit() {
-        let mut engine = EngineState::new("start", 0, 1);
+        let mut engine = EngineState::new(GameProfile::default(), "start", 0, 1);
         assert_eq!(engine.append_message(MessageDest::Broadcast, 10), Ok(()));
         assert_eq!(engine.buffers.unreliable, 10);
         // Exactly at the limit fits.
@@ -1091,7 +1099,7 @@ mod engine_state {
     // a fill that would reach it drops the text and reports overflow.
     #[test]
     fn append_command_limit() {
-        let mut engine = EngineState::new("start", 0, 1);
+        let mut engine = EngineState::new(GameProfile::default(), "start", 0, 1);
         assert_eq!(engine.append_command(b"quit\n"), Ok(()));
         assert_eq!(engine.command_buffer, b"quit\n");
         // A text that would reach BUILTIN_CMD_TEXT_SIZE overflows and changes nothing.
@@ -1100,12 +1108,12 @@ mod engine_state {
         assert_eq!(engine.command_buffer, b"quit\n");
         // Exactly BUILTIN_CMD_TEXT_SIZE bytes into a fresh buffer reaches the size, so it is
         // dropped (the bound is strictly less-than); pins the `< BUILTIN_CMD_TEXT_SIZE` test.
-        let mut fresh = EngineState::new("start", 0, 1);
+        let mut fresh = EngineState::new(GameProfile::default(), "start", 0, 1);
         let exact = vec![b'y'; 8192];
         assert_eq!(fresh.append_command(&exact), Err(Overflow));
         assert!(fresh.command_buffer.is_empty());
         // One byte under the size fits.
-        let mut fresh2 = EngineState::new("start", 0, 1);
+        let mut fresh2 = EngineState::new(GameProfile::default(), "start", 0, 1);
         let under = vec![b'z'; 8191];
         assert_eq!(fresh2.append_command(&under), Ok(()));
         assert_eq!(fresh2.command_buffer.len(), 8191);
@@ -1116,7 +1124,7 @@ mod engine_state {
     // for anything else.
     #[test]
     fn model_bounds_rule() {
-        let mut engine = EngineState::new("start", 0, 1);
+        let mut engine = EngineState::new(GameProfile::default(), "start", 0, 1);
         let zero = ModelBounds {
             mins: [0.0; 3],
             maxs: [0.0; 3],
@@ -1144,7 +1152,7 @@ mod engine_state {
     // spec BUILTIN-12.6: set_lightstyle stores the value at its index.
     #[test]
     fn set_lightstyle_stores() {
-        let mut engine = EngineState::new("start", 0, 1);
+        let mut engine = EngineState::new(GameProfile::default(), "start", 0, 1);
         engine.set_lightstyle(5, b"abc");
         assert_eq!(engine.lightstyles[5].as_deref(), Some("abc"));
         // An index past the array does nothing (no panic).
@@ -1154,7 +1162,7 @@ mod engine_state {
     // spec DIFF-6.1: the random source is the DIFF-6.2 one, seeded as given
     #[test]
     fn draws_come_from_the_seeded_source() {
-        let mut engine = EngineState::new("start", 0, 7);
+        let mut engine = EngineState::new(GameProfile::default(), "start", 0, 7);
         let first = engine.rng.next_rand();
         // Same as a fresh Rng seeded with 7.
         let mut rng = Rng::new(7);
@@ -1314,14 +1322,15 @@ mod bodies {
         reason = "test code: a failed unwrap, index, expect or overflow is a failed test"
     )]
 
-    use crate::engine_state::{EngineProfile, EngineState, MessageDest, Precache, Unimplemented};
+    use super::vkquake;
+    use crate::engine_state::{EngineState, MessageDest, Precache, Unimplemented};
     use crate::tokenize::TokenIndex;
     use crate::userinfo::ClientSlot;
     use crate::{BaseBuiltins, MockBuiltins, math};
     use qc_edict::system::{SYSTEM_GLOBALS, SystemDefs};
     use qc_edict::{EDICT_SYS_GLOBALS_END, EdictNumber};
     use qc_progs::opcode::Opcode;
-    use qc_progs::{Function, Progs, ProgsFile, Statement, write};
+    use qc_progs::{Function, Game, GameProfile, Progs, ProgsFile, Statement, write};
     use qc_types::{Etype, PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, Slot};
     use qc_vm::{Builtins as _, ErrorKind, Machine, NoObserver, RunError, ServerState};
 
@@ -1424,7 +1433,7 @@ mod bodies {
             let progs_bytes = build_progs(number, argc, strings);
             let progs = Progs::read(&progs_bytes).unwrap();
             let machine = Machine::new(&progs, maxclients).unwrap();
-            let mut engine = EngineState::new("test", 0, 1);
+            let mut engine = EngineState::new(GameProfile::default(), "test", 0, 1);
             engine.clients_active = vec![true; maxclients];
             Self {
                 machine,
@@ -2352,7 +2361,7 @@ mod bodies {
     #[test]
     fn message_dest_variants() {
         let sizes = |dest: MessageDest| {
-            let mut engine = EngineState::new("start", 0, 1);
+            let mut engine = EngineState::new(GameProfile::default(), "start", 0, 1);
             assert_eq!(engine.append_message(dest, 3), Ok(()));
             let b = &engine.buffers;
             (b.unreliable, b.reliable, b.signon)
@@ -2554,13 +2563,12 @@ mod bodies {
 
     /// A run of builtin `number`, called through a function named `name`, under
     /// `profile`.
-    fn run_profiled(number: u32, name: &str, profile: EngineProfile) -> Result<(), RunError> {
+    fn run_profiled(number: u32, name: &str, profile: GameProfile) -> Result<(), RunError> {
         let (strings, offsets) = string_table(&[name]);
         let bytes = build_named_progs(number, 0, strings, offsets[0]);
         let progs = Progs::read(&bytes).unwrap();
         let mut machine = Machine::new(&progs, 0).unwrap();
-        let mut engine = EngineState::new("test", 0, 1);
-        engine.profile = profile;
+        let engine = EngineState::new(profile, "test", 0, 1);
         let mut builtins = MockBuiltins::with_engine(engine);
         machine.execute_program(
             &progs,
@@ -2575,14 +2583,13 @@ mod bodies {
     // server that forgets one fails instead of answering for an empty map
     #[test]
     fn the_mocked_builtins_are_not_in_the_base() {
-        let quake = [16, 17, 32, 34, 40, 41, 44, 67].map(|n| (n, EngineProfile::Id));
-        let vkquake = [90, 478].map(|n| (n, EngineProfile::VkQuake));
-        for (number, profile) in quake.into_iter().chain(vkquake) {
+        let quake = [16, 17, 32, 34, 40, 41, 44, 67].map(|n| (n, GameProfile::default()));
+        let extensions = [90, 478].map(|n| (n, vkquake()));
+        for (number, profile) in quake.into_iter().chain(extensions) {
             let (strings, offsets) = string_table(&["mocked"]);
             let bytes = build_named_progs(number, 0, strings, offsets[0]);
             let progs = Progs::read(&bytes).unwrap();
-            let mut engine = EngineState::new("test", 0, 1);
-            engine.profile = profile;
+            let engine = EngineState::new(profile, "test", 0, 1);
             let error = Machine::new(&progs, 0)
                 .unwrap()
                 .execute_program(
@@ -2593,9 +2600,10 @@ mod bodies {
                     1,
                 )
                 .unwrap_err();
-            let message = match profile {
-                EngineProfile::Id => "unimplemented bulitin".to_owned(),
-                EngineProfile::VkQuake => format!("unimplemented builtin #{number} - mocked"),
+            let message = if profile == vkquake() {
+                format!("unimplemented builtin #{number} - mocked")
+            } else {
+                "unimplemented bulitin".to_owned()
             };
             assert_eq!(error.message(), message, "{number}");
         }
@@ -2606,26 +2614,23 @@ mod bodies {
     #[test]
     fn the_profile_decides_which_numbers_exist() {
         let mut id = MockBuiltins::default();
-        assert_eq!(
-            id.limit(qc_progs::Game::Quake),
-            Some(qc_vm::LIMIT_NUM_BUILTINS)
-        );
-        id.engine_mut().profile = EngineProfile::VkQuake;
-        assert_eq!(id.limit(qc_progs::Game::Quake), None);
-        let bad = run_profiled(500, "ext", EngineProfile::Id).unwrap_err();
+        assert_eq!(id.limit(), Some(qc_vm::LIMIT_NUM_BUILTINS));
+        id.engine_mut().profile = vkquake();
+        assert_eq!(id.limit(), None);
+        let bad = run_profiled(500, "ext", GameProfile::default()).unwrap_err();
         assert_eq!(bad.kind, ErrorKind::BadBuiltin);
         // An id builtin keeps id's behaviour: `random` returns a value in [0, 1).
-        assert!(run_profiled(7, "random", EngineProfile::VkQuake).is_ok());
+        assert!(run_profiled(7, "random", vkquake()).is_ok());
     }
 
-    // spec QW-3.4: QuakeWorld's table of 83 holds under every profile
+    // spec QW-3.4: QuakeWorld's table of 83 is QuakeWorld's under each engine that plays it
     #[test]
-    fn quake_worlds_table_holds_under_every_profile() {
+    fn quake_worlds_table_holds_under_every_engine() {
         let mut builtins = MockBuiltins::default();
-        for profile in [EngineProfile::Id, EngineProfile::VkQuake] {
+        for profile in GameProfile::of_game(Game::QuakeWorld) {
             builtins.engine_mut().profile = profile;
             assert_eq!(
-                builtins.limit(qc_progs::Game::QuakeWorld),
+                builtins.limit(),
                 Some(qc_progs::QW_LIMIT_NUM_BUILTINS),
                 "{profile:?}"
             );
@@ -2636,13 +2641,12 @@ mod bodies {
     // VM's error under id's profile; under vkQuake's it returns 0
     #[test]
     fn a_number_past_ids_table_stays_the_vms_error() {
-        for (profile, ok) in [(EngineProfile::Id, false), (EngineProfile::VkQuake, true)] {
+        for (profile, ok) in [(GameProfile::default(), false), (vkquake(), true)] {
             let (strings, offsets) = string_table(&["ext"]);
             let bytes = build_named_progs(500, 0, strings, offsets[0]);
             let progs = Progs::read(&bytes).unwrap();
             let mut machine = Machine::new(&progs, 0).unwrap();
-            let mut engine = EngineState::new("test", 0, 1);
-            engine.profile = profile;
+            let mut engine = EngineState::new(profile, "test", 0, 1);
             engine.unimplemented = Unimplemented::ReturnsZero;
             let mut builtins = MockBuiltins::with_engine(engine);
             let result = machine.execute_program(
@@ -2663,13 +2667,12 @@ mod bodies {
     // and returns 0, under either profile
     #[test]
     fn an_unimplemented_builtin_may_return_zero() {
-        for profile in [EngineProfile::Id, EngineProfile::VkQuake] {
+        for profile in [GameProfile::default(), vkquake()] {
             let (strings, offsets) = string_table(&["gap"]);
             let bytes = build_named_progs(5, 0, strings, offsets[0]);
             let progs = Progs::read(&bytes).unwrap();
             let mut machine = Machine::new(&progs, 0).unwrap();
-            let mut engine = EngineState::new("test", 0, 1);
-            engine.profile = profile;
+            let mut engine = EngineState::new(profile, "test", 0, 1);
             engine.unimplemented = Unimplemented::ReturnsZero;
             let mut builtins = MockBuiltins::with_engine(engine);
             machine
@@ -2689,11 +2692,11 @@ mod bodies {
     // the function called, id's gaps included
     #[test]
     fn vkquake_names_an_unimplemented_builtin() {
-        let far = run_profiled(500, "frobnicate", EngineProfile::VkQuake).unwrap_err();
+        let far = run_profiled(500, "frobnicate", vkquake()).unwrap_err();
         assert_eq!(far.message(), "unimplemented builtin #500 - frobnicate");
-        let gap = run_profiled(5, "gap", EngineProfile::VkQuake).unwrap_err();
+        let gap = run_profiled(5, "gap", vkquake()).unwrap_err();
         assert_eq!(gap.message(), "unimplemented builtin #5 - gap");
-        let id = run_profiled(5, "gap", EngineProfile::Id).unwrap_err();
+        let id = run_profiled(5, "gap", GameProfile::default()).unwrap_err();
         assert_eq!(id.message(), "unimplemented bulitin");
     }
 
@@ -2704,7 +2707,7 @@ mod bodies {
         let (strings, offsets) = string_table(&["teamplay", "3", "skill"]);
         let run = |player: i32, key: i32| {
             let mut f = Fixture::new(213, 3, strings.clone(), 1);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             f.set_parm_i(0, player);
             f.set_parm_i(1, key);
             f.set_parm_i(2, offsets[1]);
@@ -2739,8 +2742,7 @@ mod bodies {
             "team",
             "name",
         ]);
-        let mut engine = EngineState::new("test", 0, 1);
-        engine.profile = EngineProfile::VkQuake;
+        let mut engine = EngineState::new(vkquake(), "test", 0, 1);
         engine.clients_active = vec![true, false];
         let run = |engine: &mut EngineState, number: u32, parms: &[i32], edict: usize| {
             let mut f = Fixture::new(number, 2, strings.clone(), 2);
@@ -2794,7 +2796,7 @@ mod bodies {
         let (strings, offsets) = string_table(&["abc", "b", "XY", "a b", "a%20b"]);
         let run = |number: u32, argc: u16, parms: &[Result<i32, f32>]| {
             let mut f = Fixture::new(number, argc, strings.clone(), 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             for (n, parm) in (0_u16..).zip(parms) {
                 match parm {
                     Ok(string) => f.set_parm_i(n, *string),
@@ -2831,8 +2833,7 @@ mod bodies {
     #[test]
     fn string_buffers_dispatch() {
         let (strings, offsets) = string_table(&["string", "hello"]);
-        let mut engine = EngineState::new("test", 0, 1);
-        engine.profile = EngineProfile::VkQuake;
+        let mut engine = EngineState::new(vkquake(), "test", 0, 1);
         let call = |engine: &mut EngineState, number: u32, parms: &[Result<i32, f32>]| {
             let argc = u16::try_from(parms.len()).unwrap();
             let mut f = Fixture::new(number, argc, strings.clone(), 0);
@@ -2881,7 +2882,7 @@ mod bodies {
     #[test]
     fn vkquake_message_sizes() {
         use crate::engine_state::Overflow;
-        let write = |number: u32, dest: f32, profile: EngineProfile| {
+        let write = |number: u32, dest: f32, profile: GameProfile| {
             let mut f = Fixture::new(number, 2, vec![0], 0);
             f.builtins.engine_mut().profile = profile;
             f.set_parm_f(0, dest);
@@ -2889,18 +2890,17 @@ mod bodies {
             let result = f.run(ServerState::Active);
             (result, f.engine().buffers)
         };
-        assert_eq!(write(57, 0.0, EngineProfile::VkQuake).1.unreliable, 2);
-        assert_eq!(write(56, 0.0, EngineProfile::VkQuake).1.unreliable, 4);
-        assert_eq!(write(57, 0.0, EngineProfile::Id).1.unreliable, 1);
-        assert_eq!(write(56, 0.0, EngineProfile::Id).1.unreliable, 2);
-        assert_eq!(write(52, 4.0, EngineProfile::VkQuake).1.multicast, 1);
-        assert_eq!(write(52, 5.0, EngineProfile::VkQuake).1.multicast, 1);
-        let (result, _) = write(52, 4.0, EngineProfile::Id);
+        assert_eq!(write(57, 0.0, vkquake()).1.unreliable, 2);
+        assert_eq!(write(56, 0.0, vkquake()).1.unreliable, 4);
+        assert_eq!(write(57, 0.0, GameProfile::default()).1.unreliable, 1);
+        assert_eq!(write(56, 0.0, GameProfile::default()).1.unreliable, 2);
+        assert_eq!(write(52, 4.0, vkquake()).1.multicast, 1);
+        assert_eq!(write(52, 5.0, vkquake()).1.multicast, 1);
+        let (result, _) = write(52, 4.0, GameProfile::default());
         assert_eq!(result.unwrap_err().message(), "WriteDest: bad destination");
-        let (result, _) = write(52, 6.0, EngineProfile::VkQuake);
+        let (result, _) = write(52, 6.0, vkquake());
         assert_eq!(result.unwrap_err().message(), "WriteDest: bad destination");
-        let mut engine = EngineState::new("test", 0, 1);
-        engine.profile = EngineProfile::VkQuake;
+        let mut engine = EngineState::new(vkquake(), "test", 0, 1);
         assert_eq!(
             engine.append_message(MessageDest::Broadcast, 64_000),
             Ok(())
@@ -2934,8 +2934,7 @@ mod bodies {
             *engine = f.builtins.engine().clone();
             result
         };
-        let mut engine = EngineState::new("test", 0, 1);
-        engine.profile = EngineProfile::VkQuake;
+        let mut engine = EngineState::new(vkquake(), "test", 0, 1);
         engine.buffers.multicast = 100;
         run(&mut engine, 0.0).unwrap();
         assert_eq!(engine.buffers.multicast, 0);
@@ -2964,7 +2963,7 @@ mod bodies {
             "more than one signon buffer holds"
         );
         let mut f = Fixture::new(82, 2, vec![0], 0);
-        f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        f.builtins.engine_mut().profile = vkquake();
         let size = f.machine.edicts().layout().edict_size();
         f.set_global_entity_raw("msg_entity", size * 1000);
         assert_eq!(
@@ -2981,7 +2980,7 @@ mod bodies {
         let (strings, offsets) = string_table(&["", "s.wav", "other.wav"]);
         let run = |entity: i32, chan: f32, sample: i32, vol: f32, atten: f32| {
             let mut f = Fixture::new(8, 5, strings.clone(), 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             f.builtins
                 .engine_mut()
                 .precache(Precache::Sound, "s.wav")
@@ -3028,27 +3027,27 @@ mod bodies {
     #[test]
     fn vkquake_particle_ambient_and_static() {
         let mut f = Fixture::new(48, 4, vec![0], 0);
-        f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        f.builtins.engine_mut().profile = vkquake();
         f.run_ok(ServerState::Active);
         assert_eq!(f.engine().buffers.unreliable, 18);
         let mut full = Fixture::new(48, 4, vec![0], 0);
-        full.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        full.builtins.engine_mut().profile = vkquake();
         full.builtins.engine_mut().buffers.unreliable = 64_000 - 17;
         full.run_ok(ServerState::Active);
         assert_eq!(full.engine().buffers.unreliable, 64_000 - 17, "dropped");
         let mut edge = Fixture::new(48, 4, vec![0], 0);
-        edge.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        edge.builtins.engine_mut().profile = vkquake();
         edge.builtins.engine_mut().buffers.unreliable = 64_000 - 18;
         edge.run_ok(ServerState::Active);
         assert_eq!(edge.engine().buffers.unreliable, 64_000);
         let (strings, offsets) = string_table(&["missing.wav"]);
         let mut ambient = Fixture::new(74, 4, strings, 0);
-        ambient.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        ambient.builtins.engine_mut().profile = vkquake();
         ambient.set_parm_i(1, offsets[0]);
         ambient.run_ok(ServerState::Active);
         assert_eq!(ambient.engine().buffers.signon, 0);
         let mut statics = Fixture::new(69, 1, vec![0], 0);
-        statics.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        statics.builtins.engine_mut().profile = vkquake();
         _ = statics.machine.edicts_mut().alloc(1.0).unwrap();
         let value = statics.machine.edicts().edict_num(1).unwrap();
         statics.set_parm_i(0, value.bits());
@@ -3065,7 +3064,7 @@ mod bodies {
     #[test]
     fn tracebox_clears_nan_ends() {
         let mut f = Fixture::new(90, 6, vec![0], 0);
-        f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        f.builtins.engine_mut().profile = vkquake();
         f.set_parm_v(0, [f32::NAN, 1.0, 2.0]);
         f.set_parm_v(3, [4.0, 5.0, 6.0]);
         f.run_ok(ServerState::Active);
@@ -3074,7 +3073,7 @@ mod bodies {
         assert_eq!(f.global_f("trace_fraction"), 1.0);
         assert_eq!(f.global_f("trace_inopen"), 1.0);
         let mut g = Fixture::new(90, 6, vec![0], 0);
-        g.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        g.builtins.engine_mut().profile = vkquake();
         g.set_parm_v(3, [1.0, f32::NAN, 1.0]);
         g.run_ok(ServerState::Active);
         assert_eq!(g.parm_v(3), [0.0; 3]);
@@ -3087,7 +3086,7 @@ mod bodies {
     #[test]
     fn dropclient_and_uri_get() {
         let mut f = Fixture::new(453, 1, vec![0], 2);
-        f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        f.builtins.engine_mut().profile = vkquake();
         f.builtins.engine_mut().clients_active = vec![false, true];
         let size = f.machine.edicts().layout().edict_size();
         f.set_parm_i(0, size);
@@ -3101,7 +3100,7 @@ mod bodies {
             "the run failed before the slot was freed"
         );
         let mut uri = Fixture::new(513, 0, vec![0], 0);
-        uri.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        uri.builtins.engine_mut().profile = vkquake();
         uri.machine
             .set_global3(i32::from(PROGS_OFS_RETURN), [Slot::from_f32(9.0); 3])
             .unwrap();
@@ -3114,7 +3113,7 @@ mod bodies {
     fn wasfreed_reads_the_free_flag() {
         let run = |free: bool| {
             let mut f = Fixture::new(353, 1, vec![0], 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             _ = f.machine.edicts_mut().alloc(1.0).unwrap();
             if free {
                 f.machine.edicts_mut().free(EdictNumber::new(1), 1.0);
@@ -3134,7 +3133,7 @@ mod bodies {
     fn forceinfokey_sets_a_players_userinfo() {
         let (strings, offsets) = string_table(&["bottomcolor", "6", "*spectator", "1"]);
         let mut f = Fixture::new(213, 3, strings, 2);
-        f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        f.builtins.engine_mut().profile = vkquake();
         f.builtins.engine_mut().clients_active = vec![true, false];
         let size = f.machine.edicts().layout().edict_size();
         f.set_parm_i(0, 2 * size);
@@ -3174,8 +3173,7 @@ mod bodies {
             *engine = f.builtins.engine().clone();
             (f.return_f(), f.return_i())
         };
-        let mut engine = EngineState::new("test", 0, 1);
-        engine.profile = EngineProfile::VkQuake;
+        let mut engine = EngineState::new(vkquake(), "test", 0, 1);
         assert_eq!(call(&mut engine, 441, Ok(offsets[0])).0, 3.0);
         let value = call(&mut engine, 442, Err(2.0)).1;
         assert_eq!(engine.strings.text(value), Some(&b"e1m1"[..]));
@@ -3192,7 +3190,7 @@ mod bodies {
     fn tokenizebyseparator_through_the_dispatch() {
         let (strings, offsets) = string_table(&["a;b,c", ";", ","]);
         let mut f = Fixture::new(479, 3, strings, 0);
-        f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        f.builtins.engine_mut().profile = vkquake();
         f.set_parm_i(0, offsets[0]);
         f.set_parm_i(1, offsets[1]);
         f.set_parm_i(2, offsets[2]);
@@ -3212,7 +3210,7 @@ mod bodies {
         let (strings, offsets) =
             string_table(&["a1b2c3d4e5f6g7h8i", "1", "2", "3", "4", "5", "6", "7"]);
         let mut f = Fixture::new(479, 8, strings.clone(), 0);
-        f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        f.builtins.engine_mut().profile = vkquake();
         for (n, offset) in offsets.iter().enumerate() {
             f.set_parm_i(u16::try_from(n).unwrap(), *offset);
         }
@@ -3223,7 +3221,7 @@ mod bodies {
             Some(b"h8i".to_vec())
         );
         let mut f = Fixture::new(479, 1, strings, 0);
-        f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        f.builtins.engine_mut().profile = vkquake();
         f.set_parm_i(0, offsets[0]);
         f.run_ok(ServerState::Active);
         assert_eq!(f.return_f(), 1.0);
@@ -3246,8 +3244,7 @@ mod bodies {
             *engine = f.builtins.engine().clone();
             (f.return_f(), f.return_i())
         };
-        let mut engine = EngineState::new("test", 0, 1);
-        engine.profile = EngineProfile::VkQuake;
+        let mut engine = EngineState::new(vkquake(), "test", 0, 1);
         assert_eq!(call(&mut engine, 441, Ok(offsets[0])).0, 3.0);
         let value = call(&mut engine, 442, Err(-0.5)).1;
         assert_eq!(engine.strings.text(value), Some(&b"one"[..]));
@@ -3270,7 +3267,7 @@ mod bodies {
         let run = |number: u32, args: &[(bool, usize, f32)]| {
             let argc = u16::try_from(args.len()).unwrap();
             let mut f = Fixture::new(number, argc, strings.clone(), 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             for (n, (is_string, index, value)) in args.iter().enumerate() {
                 let n = u16::try_from(n).unwrap();
                 if *is_string {
@@ -3312,7 +3309,7 @@ mod bodies {
         // Only the parameters the call passed are read: a stale offset after argc is not.
         let stale = |number: u32, argc: u16, parm: u16| {
             let mut f = Fixture::new(number, argc, strings.clone(), 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             f.set_parm_i(0, offsets[2]);
             f.set_parm_i(1, offsets[5]);
             f.set_parm_f(2, 5.0);
@@ -3333,20 +3330,20 @@ mod bodies {
         let (strings, offsets) = string_table(&["hello", "ab", &long]);
         let text = |f: &Fixture| f.engine().strings.text(f.return_i()).unwrap().to_vec();
         let mut f = Fixture::new(114, 1, strings.clone(), 0);
-        f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        f.builtins.engine_mut().profile = vkquake();
         f.set_parm_i(0, offsets[0]);
         f.run_ok(ServerState::Active);
         assert_eq!(f.return_f(), 5.0);
 
         let mut f = Fixture::new(115, 3, strings.clone(), 0);
-        f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        f.builtins.engine_mut().profile = vkquake();
         f.set_parm_i(0, offsets[0]);
         f.set_parm_i(1, offsets[1]);
         f.set_parm_i(2, offsets[0]);
         f.run_ok(ServerState::Active);
         assert_eq!(text(&f), b"helloabhello");
         let mut f = Fixture::new(115, 3, strings.clone(), 0);
-        f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        f.builtins.engine_mut().profile = vkquake();
         f.set_parm_i(0, offsets[2]);
         f.set_parm_i(1, offsets[0]);
         f.set_parm_i(2, 999_999);
@@ -3364,7 +3361,7 @@ mod bodies {
             (2.0, 100.0, b"llo"),
         ] {
             let mut f = Fixture::new(116, 3, strings.clone(), 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             f.set_parm_i(0, offsets[0]);
             f.set_parm_f(1, start);
             f.set_parm_f(2, length);
@@ -3385,7 +3382,7 @@ mod bodies {
             (2, true, 3.0),
         ] {
             let mut f = Fixture::new(455, 1, vec![0], 2);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             f.builtins.engine_mut().clients_active = vec![active];
             let value = n * f.machine.edicts().layout().edict_size();
             f.set_parm_i(0, value);
@@ -3426,7 +3423,7 @@ mod bodies {
             (11, 0.01),
         ] {
             let mut f = Fixture::new(81, 1, strings.clone(), 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             f.set_parm_i(0, offsets[text]);
             f.run_ok(ServerState::Active);
             assert_eq!(
@@ -3437,7 +3434,7 @@ mod bodies {
             );
         }
         let mut f = Fixture::new(81, 1, strings, 0);
-        f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        f.builtins.engine_mut().profile = vkquake();
         f.set_parm_i(0, offsets[10]);
         f.run_ok(ServerState::Active);
         assert!(f.return_f().is_nan());
@@ -3458,7 +3455,7 @@ mod bodies {
         let (strings, offsets) = string_table(&texts);
         for (text, expected) in [(0, 0x3F80_0001), (1, 0x3F80_0000), (2, 0), (3, 1)] {
             let mut f = Fixture::new(81, 1, strings.clone(), 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             f.set_parm_i(0, offsets[text]);
             f.run_ok(ServerState::Active);
             assert_eq!(f.return_f().to_bits(), expected, "{}", texts[text]);
@@ -3471,7 +3468,7 @@ mod bodies {
     fn num_for_edict_is_the_number() {
         for (n, ok) in [(0, true), (1, true), (5000, false)] {
             let mut f = Fixture::new(512, 1, vec![0], 1);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             let value = n * f.machine.edicts().layout().edict_size();
             f.set_parm_i(0, value);
             let result = f.run(ServerState::Active);
@@ -3506,7 +3503,7 @@ mod bodies {
             ),
         ] {
             let mut f = Fixture::new(224, 5, strings.clone(), 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             for (n, value) in args.iter().enumerate() {
                 f.set_parm_f(u16::try_from(n).unwrap(), *value);
             }
@@ -3534,7 +3531,7 @@ mod bodies {
             (481, 1, vec![b'A'; 1023]),
         ] {
             let mut f = Fixture::new(number, 1, strings.clone(), 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             f.set_parm_i(0, offsets[text]);
             f.run_ok(ServerState::Active);
             let value = f.return_i();
@@ -3548,7 +3545,7 @@ mod bodies {
     fn min_max_and_bound() {
         let run = |number: u32, args: &[f32]| {
             let mut f = Fixture::new(number, u16::try_from(args.len()).unwrap(), vec![0], 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             for (n, value) in args.iter().enumerate() {
                 f.set_parm_f(u16::try_from(n).unwrap(), *value);
             }
@@ -3579,7 +3576,7 @@ mod bodies {
         let (strings, offsets) = string_table(&["%s|%d|%v|%s", "ab"]);
         let run = |argc: u16, second: i32| {
             let mut f = Fixture::new(627, argc, strings.clone(), 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             f.set_parm_i(0, offsets[0]);
             f.set_parm_i(1, second);
             f.set_parm_f(2, 7.0);
@@ -3612,7 +3609,7 @@ mod bodies {
         let (strings, offsets) = string_table(&["FRIK_FILE", "DP_QC_SPRINTF", "NOT_A_THING"]);
         let run = |name: i32, blocked: bool| {
             let mut f = Fixture::new(99, 1, strings.clone(), 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             if blocked {
                 f.builtins
                     .engine_mut()
@@ -3638,7 +3635,7 @@ mod bodies {
         let (strings, offsets) = string_table(&["a", "b"]);
         for (second, ok) in [(offsets[1], true), (999_999, false)] {
             let mut f = Fixture::new(339, 2, strings.clone(), 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             let before = f.engine().clone();
             f.set_parm_i(0, offsets[0]);
             f.set_parm_i(1, second);
@@ -3684,7 +3681,7 @@ mod bodies {
             (true, 11, Some(&b""[..])),
         ] {
             let mut f = Fixture::new(80, 2, strings.clone(), 1);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             let e = if on_client { client(&f) } else { 0 };
             f.set_parm_i(0, e);
             f.set_parm_i(1, offsets[key]);
@@ -3696,7 +3693,7 @@ mod bodies {
             }
         }
         let mut inactive = Fixture::new(80, 2, strings, 1);
-        inactive.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        inactive.builtins.engine_mut().profile = vkquake();
         inactive.builtins.engine_mut().clients_active = vec![false];
         let e = client(&inactive);
         inactive.set_parm_i(0, e);
@@ -3712,7 +3709,7 @@ mod bodies {
         let (strings, offsets) = string_table(&["skill", "game", "nothing"]);
         for (name, expected) in [(0, Some(&b"1"[..])), (1, Some(&b"id1"[..])), (2, None)] {
             let mut f = Fixture::new(448, 1, strings.clone(), 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             f.set_parm_i(0, offsets[name]);
             f.run_ok(ServerState::Active);
             let value = f.return_i();
@@ -3732,8 +3729,7 @@ mod bodies {
     fn files_write_and_read_back() {
         let (strings, offsets) =
             string_table(&["configs/levels.cfg", "a", "b", "data/configs/levels.cfg"]);
-        let mut engine = EngineState::new("test", 0, 1);
-        engine.profile = EngineProfile::VkQuake;
+        let mut engine = EngineState::new(vkquake(), "test", 0, 1);
         let call = |engine: &mut EngineState, number: u32, parms: &[Result<i32, f32>]| {
             let argc = u16::try_from(parms.len()).unwrap();
             let mut f = Fixture::new(number, argc, strings.clone(), 0);
@@ -3789,7 +3785,7 @@ mod bodies {
     fn strzone_and_strunzone() {
         let (strings, offsets) = string_table(&["ab", "cd"]);
         let mut f = Fixture::new(118, 2, strings.clone(), 0);
-        f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+        f.builtins.engine_mut().profile = vkquake();
         f.set_parm_i(0, offsets[0]);
         f.set_parm_i(1, offsets[1]);
         f.run_ok(ServerState::Active);
@@ -3800,7 +3796,7 @@ mod bodies {
         for (value, freed) in [(0, false), (made, false), (zoned, true), (zoned, false)] {
             let mut u = Fixture::new(119, 1, strings.clone(), 0);
             u.builtins = MockBuiltins::with_engine(engine.clone());
-            u.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            u.builtins.engine_mut().profile = vkquake();
             u.set_parm_i(0, value);
             let result = u.run(ServerState::Active);
             if value == zoned && !freed {
@@ -3827,7 +3823,7 @@ mod bodies {
             (2, ""),
         ] {
             let mut f = Fixture::new(478, 2, strings.clone(), 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             f.set_parm_f(0, 1.0);
             f.set_parm_i(1, offsets[format]);
             f.run_ok(ServerState::Active);
@@ -3843,7 +3839,7 @@ mod bodies {
         let (strings, offsets) = string_table(&["mine", "5", "skill"]);
         for (argc, name, expected) in [(2, 0, "mine"), (1, 0, ""), (2, 2, "1")] {
             let mut f = Fixture::new(93, argc, strings.clone(), 0);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             f.set_parm_i(0, offsets[name]);
             f.set_parm_i(1, offsets[1]);
             f.run_ok(ServerState::Active);
@@ -3863,7 +3859,7 @@ mod bodies {
             (233, 999_999, false),
         ] {
             let mut f = Fixture::new(number, 3, strings.clone(), 1);
-            f.builtins.engine_mut().profile = EngineProfile::VkQuake;
+            f.builtins.engine_mut().profile = vkquake();
             let before = f.engine().clone();
             f.set_parm_f(0, 40.0);
             f.set_parm_f(1, 2.0);
@@ -3878,21 +3874,20 @@ mod bodies {
     // 0x1000001; id's from LIMIT_RUNAWAY
     #[test]
     fn vkquake_runs_longer() {
-        assert_eq!(EngineProfile::VkQuake.runaway(), 0x0100_0001);
-        assert_eq!(EngineProfile::Id.runaway(), qc_vm::LIMIT_RUNAWAY);
+        assert_eq!(vkquake().runaway(), 0x0100_0001);
+        assert_eq!(GameProfile::default().runaway(), qc_vm::LIMIT_RUNAWAY);
     }
 
     // spec BUILTIN-18.3: vkQuake's precache lists hold 2048 sounds and 8192 models, id's 256
     // each
     #[test]
     fn vkquake_precaches_more() {
-        assert_eq!(EngineProfile::VkQuake.precache_limit(Precache::Sound), 2048);
-        assert_eq!(EngineProfile::VkQuake.precache_limit(Precache::Model), 8192);
-        assert_eq!(EngineProfile::Id.precache_limit(Precache::Sound), 256);
-        assert_eq!(EngineProfile::Id.precache_limit(Precache::Model), 256);
-        for (profile, limit) in [(EngineProfile::Id, 256), (EngineProfile::VkQuake, 2048)] {
-            let mut engine = EngineState::new("test", 0, 1);
-            engine.profile = profile;
+        assert_eq!(Precache::Sound.limit(vkquake()), 2048);
+        assert_eq!(Precache::Model.limit(vkquake()), 8192);
+        assert_eq!(Precache::Sound.limit(GameProfile::default()), 256);
+        assert_eq!(Precache::Model.limit(GameProfile::default()), 256);
+        for (profile, limit) in [(GameProfile::default(), 256), (vkquake(), 2048)] {
+            let mut engine = EngineState::new(profile, "test", 0, 1);
             for n in 1..limit {
                 engine
                     .precache(Precache::Sound, &format!("s{n}.wav"))

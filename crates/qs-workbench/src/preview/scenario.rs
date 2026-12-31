@@ -8,7 +8,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use qc_progs::{Game, OpcodeSet, Progs, ReadOptions};
+use qc_progs::{Game, GameProfile, Progs, ReadOptions};
 use qc_project::Loader;
 use qs_bots::{Bots, Weapons};
 use qs_bsp::{Bsp, BspFormat, BspLoader};
@@ -25,7 +25,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::HasPreview;
-use super::start::opcode_words;
 use super::start::socket_path;
 use super::{Preview, PreviewError, game_base, place_played, refuse_another_game};
 use crate::Workbench;
@@ -119,7 +118,7 @@ impl Preview {
         let scenario = Scenario::parse(&text)
             .map_err(|error| ScenarioRunError::Parse(path.to_path_buf(), error))?;
         let built = workbench.built_program()?;
-        refuse_another_game(&built.progs, built.game)?;
+        refuse_another_game(&built.progs, built.profile.game())?;
         let beside = workbench.beside_open_map(&scenario.map);
         place_played(
             &built.project,
@@ -141,7 +140,7 @@ impl Preview {
         )
         .map_err(ScenarioRunError::RunRoot)?;
         let words = engine_words(&run_root, &scenario);
-        let report = play_on_game(&words, &scenario, built.game, built.opcodes)?;
+        let report = play_on_game(&words, &scenario, built.profile)?;
         let mut images = Vec::new();
         if report.screenshots.is_empty() {
             return Ok(ScenarioRun { report, images });
@@ -149,12 +148,8 @@ impl Preview {
         let Ok(host) = locate_host(self.config.host.as_deref(), &self.config.app) else {
             return Ok(ScenarioRun { report, images });
         };
-        let mut extra = vec![
-            LaunchSpec::HEADLESS.to_owned(),
-            LaunchSpec::DEFINITION.to_owned(),
-            built.game.name().to_owned(),
-        ];
-        extra.extend(opcode_words(built.opcodes));
+        let mut extra = vec![LaunchSpec::HEADLESS.to_owned()];
+        extra.extend(LaunchSpec::profile_words(built.profile));
         let spec = LaunchSpec {
             host,
             run_root,
@@ -189,10 +184,10 @@ pub(crate) fn engine_words(run_root: &RunRoot, scenario: &Scenario) -> Vec<Strin
     words
 }
 
-/// The scenario played in `qs-sim` as `game`, its program run with `opcodes`. The engine command
-/// line `words` names the game it plays on. Its progs and map are read from that game's search
-/// path as `game`'s server reads them (SCN-2.11, SCN-2.9, SCN-2.10): what `scenario.run` plays once the project is built, and what
-/// `cargo xtask scenario` plays on a test game.
+/// The scenario played in `qs-sim` as `profile`. The engine command line `words` names the game
+/// folder it plays on. Its progs and map are read from that folder's search path as the game's
+/// server reads them (SCN-2.11, SCN-2.9, SCN-2.10). `scenario.run` plays this once the project is
+/// built, and `cargo xtask scenario` on a test game.
 ///
 /// # Errors
 ///
@@ -201,10 +196,9 @@ pub(crate) fn engine_words(run_root: &RunRoot, scenario: &Scenario) -> Vec<Strin
 pub fn play_on_game(
     words: &[String],
     scenario: &Scenario,
-    game: Game,
-    opcodes: OpcodeSet,
+    profile: GameProfile,
 ) -> Result<Report, ScenarioRunError> {
-    with_game(words, scenario, game, opcodes, |world, progs, bots| {
+    with_game(words, scenario, profile, |world, progs, bots| {
         scenario.run(world, progs, bots)
     })
 }
@@ -218,10 +212,10 @@ pub fn play_on_game(
 pub fn with_game<T>(
     words: &[String],
     scenario: &Scenario,
-    game: Game,
-    opcodes: OpcodeSet,
+    profile: GameProfile,
     play: impl FnOnce(&mut World, &Progs<'_>, &mut dyn Driver) -> T,
 ) -> Result<T, ScenarioRunError> {
+    let game = profile.game();
     let game_error = |why: String| ScenarioRunError::Game(why);
     let host_words = GameWords::of(words, game);
     let gamedir = host_words.gamedir;
@@ -281,7 +275,7 @@ pub fn with_game<T>(
         maxplayers: host.maxplayers,
         settings: host.settings,
         host_strings,
-        opcodes,
+        profile,
         ..host_words.options(game)
     };
     let mut world = World::load(&progs, &scenario.map, &bsp, reader, options)

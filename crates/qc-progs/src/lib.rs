@@ -12,12 +12,14 @@
 //! The format is specified in `docs/spec/progs.md` and its limits in `docs/spec/limits.md`;
 //! [`limits`] names them all.
 
+mod engine;
 pub mod fte_ops;
 pub mod fte_target;
 mod game;
 pub mod hexen2_opcode;
 pub mod limits;
 pub mod opcode;
+mod profile;
 mod read;
 mod records;
 mod write;
@@ -25,12 +27,18 @@ mod write;
 #[cfg(test)]
 mod fixtures;
 
+pub use engine::Engine;
 pub use fte_ops::{CallPassing, Op};
 pub use fte_target::{OpcodeTarget, Revision, TargetFormat};
 pub use game::{
     Definitions, Game, H2_LIMIT_MAX_STACK_DEPTH, H2_LIMIT_NUM_BUILTINS, H2_LIMIT_RUNAWAY,
-    H2_MAX_TEMP_EDICTS, H2_PROGS_V103_CRC, H2_PROGS_V111_CRC, H2_PROGS_V112_CRC, OpcodeSet,
+    H2_MAX_TEMP_EDICTS, H2_PROGS_V103_CRC, H2_PROGS_V111_CRC, H2_PROGS_V112_CRC,
     QW_LIMIT_MAX_CLIENTS, QW_LIMIT_MAX_EDICTS, QW_LIMIT_NUM_BUILTINS, QW_PROGS_HEADER_CRC,
+};
+pub use profile::{
+    BUILTIN_SIGNON_SIZE, FTE_RUNAWAY, GameProfile, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_NET_MAXMESSAGE,
+    NotPlayed, QW_MAX_MSGLEN, VKQUAKE_MAX_DATAGRAM, VKQUAKE_MAX_MODELS, VKQUAKE_MAX_SOUNDS,
+    VKQUAKE_RUNAWAY, VKQUAKE_SIGNON_SIZE,
 };
 pub use read::{HeaderCrc, Progs, ReadError, ReadOptions, StringSite, Table, TableIter};
 pub use records::{

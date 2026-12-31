@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""List every place a crate branches on the game, for docs/audits/game-seam.md (L-127).
+"""List every place a crate branches on the game or its engine, for docs/audits/game-seam.md (L-127).
 
     scripts/game-seam.py [--rows] [--dropped] [--candidates] [--check] [<root>]
 
-A game type is an enum outside test code that tells the games or their mission packs apart, listed
-in GAME_TYPES; `--candidates` lists every enum with a variant named after one, which GAME_TYPES and
+A game type is an enum outside test code that tells the games, their mission packs or their engines
+apart, listed in GAME_TYPES. It is also the struct in PROFILE, a game with its engine: a value one
+of its constructors makes, and a pattern of its fields, count as its variants.
+`--candidates` lists every enum with a variant named after one, which GAME_TYPES and
 NOT_GAME_TYPES between them must cover; it fails on one neither lists. An accessor in ACCESSORS
 hands out one game's state as an `Option`. A branch is a `match` with an arm on a game type's
 variant, an `if let`, `while let` or `let ... else` on one, `==` or `!=` against one, a `matches!`
@@ -17,7 +19,7 @@ ast-grep 0.51 or later on the path.
 
 Prints the summary tables; with --rows every site as a Markdown table row too, and with
 --dropped the candidate sites that named no game type's variant. With --check it prints
-nothing but the branches a new game would pass silently (ADR-0033) and fails if there is one:
+nothing but the branches a new game or engine would pass silently (ADR-0033) and fails if there is one:
 any site outside its type's own impl that is not a `match`, a `match` with an arm that takes
 any value (`_`, a binding or `x @ ...`, guarded or not), and an
 enum `--candidates` would refuse. `cargo xtask conventions` runs it. A crate of GAME_TYPES that
@@ -43,8 +45,11 @@ GAME_TYPES = {
     ("qs-mdl", "MdlRules"): "rule",
     ("qc-progs", "Definitions"): "rule",
     ("qc-progs", "Game"): {"qs-game": "choice", "*": "rule"},
+    ("qc-progs", "Engine"): "rule",
+    ("qc-progs", "GameProfile"): "rule",
     ("qc-progs", "TargetFormat"): "rule",
     ("qc-progs", "Format"): "rule",
+    ("qc-builtins", "BuiltinSet"): "rule",
     ("qs-vfs", "Rules"): "choice",
     ("qs-vfs", "GameEdition"): "choice",
     ("qs-vfs", "MissionPack"): {"qs-sim": "rule", "qs-client": "look", "qs-render": "look",
@@ -92,6 +97,9 @@ GAME_TYPES = {
     ("qs-game", "EntSearch"): "choice",
 }
 
+# The game type that is a struct, a game with the engine it runs on.
+PROFILE = ("qc-progs", "GameProfile")
+
 # Enums whose variants name a game but which choose no game's behaviour, and why.
 NOT_GAME_TYPES = {
     ("quakec-ide", "TemplateArg"): "a starter project's name",
@@ -101,7 +109,6 @@ NOT_GAME_TYPES = {
     ("qs-map-bsp", "Game"): "ericw-tools' `gamedef_t`, Quake its only variant",
     ("qs-vfs", "VfsError"): "an error that names a missing Hexen II file",
     ("qc-project", "Target"): "the engine a module is compiled for, not the game",
-    ("qc-engines", "Engine"): "the engine a module is checked against; its game is `Engine::game`",
     ("qc-engines", "Layer"): "a part of an engine's builtin table, one game's engine among them",
     ("qc-lexer", "Output"): "how a string literal is written, `Quake` its plain form",
     ("qs-client", "EffectRun"): "a Hexen II effect; the earthquake is named `Quake`",
@@ -139,7 +146,8 @@ DECLARED_IN = {("qs-bsp", "BspFormat"): "crates/qs-bsp/src/lib.rs"}
 CRATE_CLASS = {"qs-sim": "rule", "qs-client": "look", "qs-render": "look", "qs-game": "choice"}
 
 GAME_VARIANT = r"^(Quake|QuakeWorld|Hexen2|Hexen2V1\d\d|Uhexen2|Hipnotic|Rogue)$"
-SCOPED = r"(^|[^\w])(\w+::)*[A-Z]\w*::[A-Z]\w*"
+SCOPED = (r"(^|[^\w])(\w+::)*[A-Z]\w*::[A-Z]\w*"
+          rf"|\b{PROFILE[1]}\s*\{{|\b({PROFILE[1]}|Self)::[a-z]\w*")
 # An arm's pattern that takes every value, guarded or not: `_`, a binding, or `x @ ...`.
 CATCH_ALL = r"^(_|(ref\s+)?(mut\s+)?[a-z_]\w*(\s*@[\s\S]*)?)(\s+if\b[\s\S]*)?$"
 NOT_TEST = {"not": {"inside": {"kind": "mod_item", "stopBy": "end",
@@ -230,6 +238,9 @@ def variants(root):
     for crate, name in GAME_TYPES:
         if not (root / "crates" / crate).is_dir():
             continue
+        if (crate, name) == PROFILE:
+            found[PROFILE] = constructors(root)
+            continue
         bodies = {}
         for source in sorted((root / "crates" / crate / "src").rglob("*.rs")):
             body = re.search(rf"\benum {name}\b[^{{]*\{{\n(.*?)\n\}}", source.read_text(encoding="utf-8"), re.S)
@@ -243,6 +254,17 @@ def variants(root):
             sys.exit(f"no enum {name} in {declared or crate}")
         found[(crate, name)] = set(re.findall(r"^    (\w+)\b", body, re.M))
     return found
+
+
+def constructors(root):
+    """The functions of the profile's impls that make one from no other: `new`, `default`."""
+    crate, name = PROFILE
+    text = "\n".join(source.read_text(encoding="utf-8")
+                     for source in sorted((root / "crates" / crate / "src").rglob("*.rs")))
+    impls = re.findall(rf"^impl(?: [\w:]+ for)? {name} \{{\n(.*?)\n\}}", text, re.M | re.S)
+    made = {function for body in impls for function in re.findall(
+        r"\bfn (\w+)\((?!&?self)[^)]*\) -> (?:Result<)?Self\b", body)}
+    return made or sys.exit(f"no constructor of {name} in {crate}")
 
 
 def own_arguments(call):
@@ -331,6 +353,9 @@ class Inventory:
                     and (through is None or k[0] == through)]
             if len(keys) == 1:
                 read.add(keys[0])
+        if re.search(rf"\b{PROFILE[1]}\s*\{{", text) or (
+                owner == PROFILE and re.search(r"\bSelf\s*\{", text)):
+            read.add(PROFILE)
         return read
 
     def declares_other(self, file, key):
@@ -475,7 +500,7 @@ class Inventory:
 
 
 def silent(inventory, hits):
-    """Each branch a new game would pass silently, as `file:line kind reads`."""
+    """Each branch a new game or engine would pass silently, as `file:line kind reads`."""
     rows, _ = inventory.sites(hits)
     # A `match` in another's scrutinee starts on its line: the line is reported once.
     wild = {(file, line) for kind, file, line, _, _ in hits if kind == "wild"}
@@ -501,7 +526,7 @@ def main():
         found = list(silent(inventory, hits))
         print(*found, sep="\n")
         if found:
-            sys.exit(f"{len(found)} branches on a game a new game would pass silently: make each "
+            sys.exit(f"{len(found)} branches that a new game or engine would pass silently: make each "
                      "a `match` naming every variant, or a method on the type (ADR-0033)")
         return
     if "--candidates" in sys.argv:

@@ -3,6 +3,7 @@
 //! The compiler a module is written for, and the engine it runs on.
 
 use qc_preproc::FileRules;
+use qc_progs::{Engine, Game, GameProfile};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -114,4 +115,25 @@ impl Target {
         Self::Fte,
         Self::Dp,
     ];
+
+    /// The engine it names (ENGT-3.5, ENGT-3.6).
+    #[must_use]
+    pub const fn engine(self) -> Engine {
+        match self {
+            Self::Quake => Engine::Vanilla,
+            Self::QuakeSpasm => Engine::QuakeSpasm,
+            Self::Ironwail => Engine::Ironwail,
+            Self::VkQuake => Engine::VkQuake,
+            Self::Rerelease => Engine::Kex,
+            Self::Fte => Engine::Fteqw,
+            Self::Dp => Engine::DarkPlaces,
+        }
+    }
+
+    /// What a module of `game` for this target is checked, built and run as (ENGT-3.17): the
+    /// game on the target's engine, or on its own when the target's does not play it.
+    #[must_use]
+    pub fn profile(self, game: Game) -> GameProfile {
+        GameProfile::new(game, self.engine()).unwrap_or_else(|_| GameProfile::own(game))
+    }
 }

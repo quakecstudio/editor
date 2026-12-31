@@ -62,6 +62,7 @@ pub use qc_ide::{
     Code, Completion, Config, DefKind, Diagnostic, FileEdit, FileRange, Highlight, HighlightKind,
     Hover, Modifier, Modifiers, RenameError, Severity, Span, Symbol, SymbolKind, SyntaxClass,
 };
+use qc_progs::{Engine, GameProfile};
 pub use qc_project::{Dialect, FsLoader, Loader, Target};
 // The map seam's types, for the workbench's own modules; dependants import them from
 // qs_map_edit.
@@ -281,12 +282,26 @@ impl<L: Loader> Workbench<L> {
         &self.symbols
     }
 
-    /// The engine the project's first module targets (ENGT-3.5), `None` with no project.
-    pub fn engine(&mut self) -> Option<qc_engines::Engine> {
+    /// The game and the engine of the project's first module (ENGT-3.17), `None` with no
+    /// project.
+    pub fn first_profile(&self) -> Option<GameProfile> {
         self.host
-            .project_modules()
-            .first()
-            .map(|module| module.engine)
+            .module_games()
+            .next()
+            .map(|(_, profile, _)| profile)
+    }
+
+    /// The engines a budget is made for: the first module's, then id's when it is another
+    /// (BUDGET-1.2).
+    pub(crate) fn budget_engines(&self) -> Vec<Engine> {
+        let mut engines: Vec<Engine> = self
+            .first_profile()
+            .map(GameProfile::engine)
+            .into_iter()
+            .chain([Engine::Vanilla])
+            .collect();
+        engines.dedup();
+        engines
     }
 
     /// The map open in the map view.

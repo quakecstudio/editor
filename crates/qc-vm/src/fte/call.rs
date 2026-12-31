@@ -63,7 +63,7 @@ impl FteRun<'_, '_> {
 
     /// The builtin `number` when the engine's table has it, `i < externs->numglobalbuiltins`.
     fn builtin_in_table(&self, number: i32) -> Option<u32> {
-        let limit = self.builtins.limit(self.machine.edicts.layout().game());
+        let limit = self.builtins.limit();
         u32::try_from(number)
             .ok()
             .filter(|number| limit.is_none_or(|limit| *number < limit))

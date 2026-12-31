@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use qc_codegen::{CompileError, Compiled, compile_module};
 use qc_engines::Unloadable;
 use qc_ide::ModuleBuild;
-use qc_progs::{Game, OpcodeSet};
+use qc_progs::{Game, GameProfile};
 use qc_project::{Loader, ModuleKind};
 use qc_sema::FileDiagnostic;
 use qs_commands::{Command, NoParams, Outcome, Precondition};
@@ -194,25 +194,15 @@ impl<L: Loader> Workbench<L> {
         self.host.game()
     }
 
-    /// The game of the module called `name` (PRJ-3.15), which Play, `project.test`,
-    /// `scenario.run` and `vm.run` play its program as; the project's for a name it has not.
-    pub fn module_game(&mut self, name: &str) -> Game {
-        let game = self.host.game();
+    /// The game of the module called `name` and the engine it is for (ENGT-3.17), as which
+    /// Play, `project.test`, `scenario.run` and `vm.run` play its program; the project's game on
+    /// its own engine for a name the project has not.
+    pub fn module_profile(&mut self, name: &str) -> GameProfile {
+        let project = GameProfile::own(self.host.game());
         self.host
-            .project_modules()
-            .iter()
-            .find(|module| module.name == name)
-            .map_or(game, |module| module.engine.game())
-    }
-
-    /// The opcodes that the program of the module called `name` is run with, its engine's
-    /// (FTEVM-1.1); the game's own for a name the project has not.
-    pub(crate) fn module_opcodes(&mut self, name: &str) -> OpcodeSet {
-        self.host
-            .project_modules()
-            .iter()
-            .find(|module| module.name == name)
-            .map_or(OpcodeSet::Game, |module| module.engine.opcodes())
+            .module_games()
+            .find(|(module, _, _)| *module == name)
+            .map_or(project, |(_, profile, _)| profile)
     }
 
     /// Every problem of the open project, as the Problems panel lists them.
@@ -250,7 +240,7 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
         db,
         input,
         names,
-        engine,
+        profile,
         dialect,
         graph,
         ..
@@ -346,7 +336,7 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
     match compiled {
         Ok(compiled) => {
             done.problems.extend(compiled.warnings.iter().map(report));
-            match engine.unloadable(&compiled.progs) {
+            match Unloadable::of(profile.engine(), &compiled.progs) {
                 // ENGT-3.12: a program its engine cannot load is not written.
                 Some(why) => done.problems.push(Reported::of_module(
                     Gravity::Error,

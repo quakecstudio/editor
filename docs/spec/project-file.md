@@ -396,7 +396,8 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
   - Quake.
 
   A game written in `quakec.toml` is never changed by a build. The project's game is its first
-  server module's. Each module is checked against its game's engine (ENGT-3.15). `project.info`
+  server module's. Each module is checked, built and run as its game
+  on its target's engine (ENGT-3.17). `project.info`
   names each module's game and where it comes from:
   - The game is `quake`, `quake_rerelease` (a Quake module whose target is the rerelease's engine,
     ENGT-3.5), `quakeworld` or `hexen2`.

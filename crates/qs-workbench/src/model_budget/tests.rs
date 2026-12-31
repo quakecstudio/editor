@@ -8,7 +8,8 @@
     reason = "test code: a failed unwrap, index or panic is a failed test, and the sizes are small"
 )]
 
-use qc_engines::{Engine, ModelLimit, Past};
+use qc_engines::{ModelLimit, Past};
+use qc_progs::Engine;
 use qc_project::FsLoader;
 use qs_mdl::mdl::{IdLimits, Mdl};
 

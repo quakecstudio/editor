@@ -16,7 +16,7 @@
 
 use core::fmt;
 
-use qc_progs::{Definitions, Game, OpcodeSet, Progs};
+use qc_progs::{Definitions, Game, GameProfile, Progs};
 use qc_types::{EntityRef, PointerRef};
 
 use crate::fte_memory::{FteMemory, FtePlace};
@@ -54,6 +54,14 @@ pub enum LayoutError {
         /// The game's most.
         most: usize,
     },
+    /// The progs was compiled against another game's system definitions than the game it is to
+    /// be run as (ENGT-3.16).
+    OtherGame {
+        /// The game its header CRC names.
+        built_for: Game,
+        /// The game it is to be run as.
+        run_as: Game,
+    },
     /// The program does not fit in the memory FTE's virtual machine gives one (FTEVM-2.6).
     MemoryTooLarge,
 }
@@ -75,6 +83,12 @@ impl fmt::Display for LayoutError {
                 f,
                 "progs.dat has {fields} field slots, more than the {most} an entity value can \
                  address"
+            ),
+            Self::OtherGame { built_for, run_as } => write!(
+                f,
+                "progs.dat is a program for {}, not for {}",
+                built_for.title(),
+                run_as.title()
             ),
             Self::MemoryTooLarge => {
                 f.write_str("progs.dat does not fit in the memory of FTE's virtual machine")
@@ -104,6 +118,8 @@ pub struct EdictLayout {
     /// The system definitions the progs was compiled against, whose game sets the edict
     /// array's own rules (QW-2, H2-1).
     definitions: Definitions,
+    /// The game and the engine the progs is run as.
+    profile: GameProfile,
 }
 
 impl EdictLayout {
@@ -163,6 +179,7 @@ impl EdictLayout {
             entity_step: edict_size,
             fte: None,
             definitions,
+            profile: GameProfile::own(definitions.game()),
         })
     }
 
@@ -192,30 +209,38 @@ impl EdictLayout {
         Self::new(entityfields, numglobals, definitions)
     }
 
-    /// [`EdictLayout::for_progs`] for the virtual machine that `opcodes` names: FTE's numbers its
+    /// [`EdictLayout::for_progs`] for a progs run as `profile`: FTE's virtual machine numbers its
     /// entities and lays its memory out in its own way (FTEVM-2).
     ///
     /// # Errors
     ///
-    /// As [`EdictLayout::for_progs`], and [`LayoutError::MemoryTooLarge`] for FTE's.
-    pub fn for_opcodes(progs: &Progs<'_>, opcodes: OpcodeSet) -> Result<Self, LayoutError> {
-        let layout = Self::for_progs(progs)?;
-        match opcodes {
-            OpcodeSet::Game => Ok(layout),
-            OpcodeSet::Fteqw => {
-                let memory = FteMemory::new(
-                    progs.strings().len(),
-                    progs.globals().len(),
-                    layout.entityfields,
-                )
-                .ok_or(LayoutError::MemoryTooLarge)?;
-                Ok(Self {
-                    entity_step: 1,
-                    fte: Some(memory),
-                    ..layout
-                })
-            }
+    /// As [`EdictLayout::for_progs`], [`LayoutError::OtherGame`] when the progs is another
+    /// game's, and [`LayoutError::MemoryTooLarge`] for FTE's.
+    pub fn for_profile(progs: &Progs<'_>, profile: GameProfile) -> Result<Self, LayoutError> {
+        let layout = Self {
+            profile,
+            ..Self::for_progs(progs)?
+        };
+        if layout.game() != profile.game() {
+            return Err(LayoutError::OtherGame {
+                built_for: layout.game(),
+                run_as: profile.game(),
+            });
         }
+        if !profile.runs_fte_vm() {
+            return Ok(layout);
+        }
+        let memory = FteMemory::new(
+            progs.strings().len(),
+            progs.globals().len(),
+            layout.entityfields,
+        )
+        .ok_or(LayoutError::MemoryTooLarge)?;
+        Ok(Self {
+            entity_step: 1,
+            fte: Some(memory),
+            ..layout
+        })
     }
 
     /// Where FTE's virtual machine keeps the program's memory; `None` when the game's own runs
@@ -225,13 +250,10 @@ impl EdictLayout {
         self.fte.as_ref()
     }
 
-    /// The opcodes the layout is for.
+    /// The game and the engine the progs is run as.
     #[must_use]
-    pub const fn opcodes(&self) -> OpcodeSet {
-        match self.fte {
-            Some(_) => OpcodeSet::Fteqw,
-            None => OpcodeSet::Game,
-        }
+    pub const fn profile(&self) -> GameProfile {
+        self.profile
     }
 
     /// The game whose system definitions the progs was compiled against (QW-1.2, H2-1.1).

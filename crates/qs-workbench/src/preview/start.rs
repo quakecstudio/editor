@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use qc_ide::Precached;
-use qc_progs::{Game, OpcodeSet};
+use qc_progs::{Game, GameProfile};
 use qc_project::Loader;
 use qs_commands::{Command, Outcome, Precondition};
 use qs_engine::{LaunchSpec, RunRoot, locate_host, prepare_run_root};
@@ -21,15 +21,6 @@ use super::run_files::{level_name, place_project_assets, place_project_map};
 use super::{GameStart, HasPreview, Host, Live, PlayState, Played, Preview, Step};
 use crate::Workbench;
 use crate::precaches::MissingFileFound;
-
-/// The host's words that run a program with `opcodes`: none for the game's own, which the host
-/// runs without being told.
-pub(super) fn opcode_words(opcodes: OpcodeSet) -> Vec<String> {
-    match opcodes {
-        OpcodeSet::Game => Vec::new(),
-        OpcodeSet::Fteqw => vec![LaunchSpec::OPCODES.to_owned(), opcodes.name().to_owned()],
-    }
-}
 
 impl Preview {
     /// Builds the open project and starts the host on its first program, on `map` or the
@@ -132,18 +123,16 @@ impl Preview {
         start: GameStart,
         game: GameOptions,
     ) -> Result<(), PreviewError> {
-        let mut words = game.host_words().map_err(PreviewError::GameOptions)?;
+        let words = game.host_words().map_err(PreviewError::GameOptions)?;
         let BuiltProgram {
             project,
             progs,
             mod_name,
             base: built_on,
             flavour,
-            game: plays,
-            opcodes,
+            profile,
         } = built;
-        words.extend(opcode_words(opcodes));
-        refuse_another_game(&progs, plays)?;
+        refuse_another_game(&progs, profile.game())?;
         self.stop();
         place_project_assets(&project, &mod_name, map.as_deref())?;
         // ADR-0008: the project's own game, the rerelease's files for a rerelease project.
@@ -156,12 +145,9 @@ impl Preview {
             run_root,
             (map, start),
             words,
-            (plays, Played::Project),
+            (profile, Played::Project),
             &mod_name,
         )?;
-        if let Some(live) = &mut self.live {
-            live.opcodes = opcodes;
-        }
         let sounds: Vec<String> = self
             .missing
             .iter()
@@ -181,15 +167,15 @@ impl Preview {
     }
 
     /// Starts the host in `run_root` on the map, or the host's own first map, running or
-    /// paused as the start says, with `words` after the configured extra words, playing the
-    /// game `plays`; the status then says it plays `name`. A host already running must have
+    /// paused as the start says, with `words` after the configured extra words, playing `profile`'s
+    /// game as its engine; the status then says it plays `name`. A host already running must have
     /// been stopped.
     pub(super) fn launch(
         &mut self,
         run_root: RunRoot,
         (map, start): (Option<String>, GameStart),
         words: Vec<String>,
-        (plays, played): (Game, Played),
+        (profile, played): (GameProfile, Played),
         name: &str,
     ) -> Result<(), PreviewError> {
         // A game embedded in the app's window needs no host program.
@@ -202,8 +188,7 @@ impl Preview {
         };
         let mut extra = self.config.extra.clone();
         extra.extend(words);
-        // QW-1.2, H2-1: the host plays the game `plays`, the project's or the install's.
-        extra.extend([LaunchSpec::DEFINITION.to_owned(), plays.name().to_owned()]);
+        extra.extend(LaunchSpec::profile_words(profile));
         if start == GameStart::Paused {
             extra.push(LaunchSpec::PAUSED.to_owned());
         }
@@ -217,7 +202,7 @@ impl Preview {
         }
         self.dock.1 = None;
         // H2-27.15: Hexen II with no map and a window opens at its menu, no level running.
-        let opens_at_menu = match plays {
+        let opens_at_menu = match profile.game() {
             Game::Hexen2 => true,
             Game::Quake | Game::QuakeWorld => false,
         };
@@ -247,7 +232,7 @@ impl Preview {
             client,
             host,
             played,
-            opcodes: OpcodeSet::Game,
+            profile,
             map: None,
             classnames: Vec::new(),
             step: Step::Unchecked,

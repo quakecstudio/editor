@@ -3,13 +3,12 @@
 //! Several client slots: connecting, the messages each client is sent, the commands that
 //! reach other clients, a level change, dropping and the bot builtins (NET-7).
 
-use qc_builtins::engine_state::EngineProfile;
-use qc_progs::Progs;
+use qc_progs::{Engine, Progs};
 use qc_types::Slot;
 use qc_vm::convert::float_to_int;
 use qs_units::Vec3;
 
-use super::{Running, ledge, player_progs, running_from};
+use super::{Running, ledge, player_progs, quake_on, running_from};
 use crate::{ClientId, LoadOptions, MaxPlayers, QcValue, SaveError, SlotKind, UserCmd};
 
 /// The frame `Host_FilterTime` runs at most often, 1/72 of a second.
@@ -27,12 +26,12 @@ fn id(slot: usize) -> ClientId {
     ClientId::new(slot).unwrap()
 }
 
-/// A world of `slots` client slots running the player progs with `put` and `more`, under
-/// `profile`, with no client connected.
-fn server(slots: i32, put: &str, more: &str, profile: EngineProfile) -> Running {
+/// A world of `slots` client slots running the player progs with `put` and `more`, on
+/// `engine`, with no client connected.
+fn server(slots: i32, put: &str, more: &str, engine: Engine) -> Running {
     let options = LoadOptions {
         maxplayers: MaxPlayers::new(slots),
-        profile,
+        profile: quake_on(engine),
         ..LoadOptions::default()
     };
     running_from(
@@ -46,7 +45,7 @@ fn server(slots: i32, put: &str, more: &str, profile: EngineProfile) -> Running 
 
 /// [`server`] with `count` local clients connected, each in its own slot.
 fn players(slots: i32, count: usize, put: &str, more: &str) -> Running {
-    let mut run = server(slots, put, more, EngineProfile::Id);
+    let mut run = server(slots, put, more, Engine::Vanilla);
     for n in 0..count {
         assert_eq!(connect(&mut run), Some(id(n)), "the first free slot");
     }
@@ -85,7 +84,7 @@ fn the_slots_are_one_to_sixteen() {
     assert_eq!(MaxPlayers::new(16).get(), 16);
     assert_eq!(MaxPlayers::new(17).get(), 16);
     assert_eq!(MaxPlayers::default(), MaxPlayers::SINGLE);
-    let run = server(4, "", "", EngineProfile::Id);
+    let run = server(4, "", "", Engine::Vanilla);
     assert_eq!(run.world.maxplayers().get(), 4);
 }
 
@@ -101,7 +100,7 @@ fn slot_i_is_edict_i_plus_one() {
     assert_eq!(ClientId::of_edict(16), Some(id(15)));
     assert_eq!(ClientId::of_edict(17), None);
     assert_eq!(ClientId::new(16), None);
-    let run = server(4, "", "", EngineProfile::Id);
+    let run = server(4, "", "", Engine::Vanilla);
     assert_eq!(run.world.machine.edicts().num_edicts(), 5, "maxclients + 1");
 }
 
@@ -314,7 +313,7 @@ fn kick_drops_another_client() {
         run.world.is_spawned(ClientId::FIRST),
         "0.5 - 1 truncates to slot 0, the sender"
     );
-    let mut dm = server(4, "", "", EngineProfile::Id);
+    let mut dm = server(4, "", "", Engine::Vanilla);
     dm.set_raw_global("deathmatch", 1.0_f32.to_bits().cast_signed());
     assert_eq!(connect(&mut dm), Some(ClientId::FIRST));
     assert_eq!(connect(&mut dm), Some(id(1)));
@@ -446,7 +445,7 @@ fn spawnclient_makes_a_bot() {
          bot.v_angle = '0 90 0'; bot.movetype = 3; bot.health = 100; bot.dmg_take = 5; botkind = clienttype(bot); \
          realkind = clienttype(world); }} }};\n"
     );
-    let mut run = server(3, "", &more, EngineProfile::VkQuake);
+    let mut run = server(3, "", &more, Engine::VkQuake);
     assert_eq!(connect(&mut run), Some(ClientId::FIRST));
     run.frames(2, FRAME).unwrap();
     assert_eq!(global_entity(&run, "bot"), 3, "the last slot");
@@ -474,7 +473,7 @@ fn spawnclient_makes_a_bot() {
         "{BOT_BUILTINS}entity got;\n\
          void() StartFrame = {{ if (!got) got = spawnclient(); }};\n"
     );
-    let mut alone = server(1, "", &full, EngineProfile::VkQuake);
+    let mut alone = server(1, "", &full, Engine::VkQuake);
     connect(&mut alone);
     alone.frames(1, FRAME).unwrap();
     assert_eq!(
@@ -497,7 +496,7 @@ fn a_mods_own_bot_is_not_turned() {
          void() StartFrame = {{ if (!bot) bot = spawnclient(); \
          bot.fixangle = 1; bot.angles = '0 90 0'; }};\n"
     );
-    let mut run = server(2, "", &more, EngineProfile::VkQuake);
+    let mut run = server(2, "", &more, Engine::VkQuake);
     connect(&mut run);
     run.frames(3, FRAME).unwrap();
     let bot = global_entity(&run, "bot");
@@ -516,7 +515,7 @@ fn dropclient_drops_a_bot() {
          void() StartFrame = {{ if (!bot) bot = spawnclient(); \
          else if (!done) {{ dropclient(bot); dropclient(bot); dropclient(world); done = 1; }} }};\n"
     );
-    let mut run = server(2, "", &more, EngineProfile::VkQuake);
+    let mut run = server(2, "", &more, Engine::VkQuake);
     connect(&mut run);
     run.frames(3, FRAME).unwrap();
     assert_eq!(global_float(&run, "gone"), 1.0, "dropped once");
@@ -562,7 +561,7 @@ fn slot_kind(run: &Running, id: ClientId) -> Option<SlotKind> {
 #[test]
 fn a_bot_made_while_settling_writes_no_baselines() {
     let signon = |more: &str| {
-        let mut run = server(2, "", more, EngineProfile::VkQuake);
+        let mut run = server(2, "", more, Engine::VkQuake);
         let progs = Progs::read(&run.progs).unwrap();
         run.world.settle(&progs).unwrap();
         run.world.server.messages.signon.bytes().to_vec()
@@ -578,7 +577,7 @@ fn a_bot_made_while_settling_writes_no_baselines() {
 #[test]
 fn a_client_its_command_drops_stops() {
     let more = format!("{BOT_BUILTINS}void() ClientKill = {{ dropclient(self); }};\n");
-    let mut run = server(3, "", &more, EngineProfile::VkQuake);
+    let mut run = server(3, "", &more, Engine::VkQuake);
     for _ in 0..2 {
         connect(&mut run);
     }
@@ -638,7 +637,7 @@ fn a_bot_in_a_loaded_game_keeps_the_saved_parms() {
          void() SetNewParms = {{ fresh = fresh + 1; }};\n\
          void() StartFrame = {{ if (!bot) bot = spawnclient(); }};\n"
     );
-    let mut run = server(2, "", &more, EngineProfile::VkQuake);
+    let mut run = server(2, "", &more, Engine::VkQuake);
     run.world.server.loaded = true;
     let saved = Slot::from_f32(9.0);
     run.world.server.clients.get_mut(id(1)).unwrap().spawn_parms[0] = saved;
@@ -978,7 +977,7 @@ fn clienttype_answers_bot_for_a_host_bot() {
         "float kind;",
         "entity(entity e) nextent = #47;\nfloat kind;",
     );
-    let mut run = server(2, "", &more, EngineProfile::VkQuake);
+    let mut run = server(2, "", &more, Engine::VkQuake);
     connect(&mut run);
     typed(&mut run, "addbot\n");
     run.frames(1, FRAME).unwrap();
@@ -991,7 +990,7 @@ fn clienttype_answers_bot_for_a_host_bot() {
         "{BOT_BUILTINS}entity(entity e) nextent = #47;\nfloat kind;\n\
          void() StartFrame = {{ kind = clienttype(nextent(nextent(world))); }};\n"
     );
-    let mut run = server(2, "", &bot_kind, EngineProfile::VkQuake);
+    let mut run = server(2, "", &bot_kind, Engine::VkQuake);
     connect(&mut run);
     typed(&mut run, "addbot\n");
     run.frames(1, FRAME).unwrap();

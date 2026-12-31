@@ -55,7 +55,7 @@ pub use hints::ParameterHint;
 pub use host::{AnalysisHost, Config, GameSource, ModFiles, ModuleBuild, StateGamesError};
 pub use hover::{BuiltinInfo, Hover};
 pub use qc_diag::{Code, Diagnostic, Severity, Span};
-pub use qc_engines::{Builtin, BuiltinRef, Engine};
+pub use qc_engines::{Builtin, BuiltinRef};
 pub use qc_sema::DefKind;
 pub use rename::{Caution, EngineBinding, FileEdit, Rename, RenameError};
 pub use symbols::{Symbol, SymbolKind};

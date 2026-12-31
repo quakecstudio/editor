@@ -4,8 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
-use qc_engines::Engine;
 use qc_progs::Game;
+use qc_progs::GameProfile;
 use qc_project::{Dialect, Loader, ModuleKind, Project, ProjectError, Target, normalize};
 use qc_sema::{Db, FileId, ModuleInput};
 
@@ -67,7 +67,7 @@ impl<L: Loader> AnalysisHost<L> {
 
     /// Reads each server module's game again from its built program when its files name none
     /// (PRJ-3.15), as after a build wrote it; a game that changed reads the project again, so
-    /// each module is checked against its game's engine (ENGT-3.15).
+    /// each module is checked as that game (ENGT-3.17).
     ///
     /// # Errors
     ///
@@ -80,7 +80,7 @@ impl<L: Loader> AnalysisHost<L> {
             .filter_map(|state| {
                 let output = state.output.as_ref()?;
                 (output.game == GameSource::Built)
-                    .then(|| (output.path.clone(), state.engine.game()))
+                    .then(|| (output.path.clone(), state.profile.game()))
             })
             .collect();
         let changed = built
@@ -229,11 +229,11 @@ impl<L: Loader> AnalysisHost<L> {
                 .map(|f| normalize(&f.path))
                 .collect();
             let input = ModuleInput::from_module(module);
-            let engine = Engine::of(target, game);
+            let profile = target.profile(game);
             let same = old.iter().position(|m| {
                 m.origin == Origin::Project
                     && m.kind == module.kind
-                    && m.engine == engine
+                    && m.profile == profile
                     && m.dialect == qc_syntax::Dialect::from(dialect)
                     && m.autoproto == self.config.autoproto
                     && m.files == files
@@ -246,7 +246,7 @@ impl<L: Loader> AnalysisHost<L> {
                     state
                 }
                 None => {
-                    self.module_state(module.kind, dialect, engine, files, input, Origin::Project)
+                    self.module_state(module.kind, dialect, profile, files, input, Origin::Project)
                 }
             };
             state
@@ -275,11 +275,11 @@ impl<L: Loader> AnalysisHost<L> {
             compiled: vec![FileId::new(0)],
             ..ModuleInput::default()
         };
-        let engine = Engine::of(target, self.facts.game);
+        let profile = target.profile(self.facts.game);
         let state = self.module_state(
             ModuleKind::Ssqc,
             dialect,
-            engine,
+            profile,
             vec![path],
             input,
             Origin::Unlisted,
@@ -310,7 +310,7 @@ impl<L: Loader> AnalysisHost<L> {
         &mut self,
         kind: ModuleKind,
         dialect: Dialect,
-        engine: Engine,
+        profile: GameProfile,
         files: Vec<PathBuf>,
         input: ModuleInput,
         origin: Origin,
@@ -329,7 +329,7 @@ impl<L: Loader> AnalysisHost<L> {
         }
         ModuleState {
             kind,
-            engine,
+            profile,
             dialect: dialect.into(),
             files,
             input,

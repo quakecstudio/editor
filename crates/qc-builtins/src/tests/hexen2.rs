@@ -20,7 +20,7 @@ use qc_vm::{H2_RAND_MAX, Machine, NoObserver, ServerState};
 use qs_units::{Bounds, Vec3};
 
 use qc_edict::EdictNumber;
-use qc_progs::{Game, ReadOptions};
+use qc_progs::{Game, GameProfile, ReadOptions};
 
 use crate::engine_state::{
     Cvars, EngineState, EngineStrings, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_NET_MAXMESSAGE,
@@ -121,7 +121,12 @@ impl Call {
                 self.parms[1],
             );
         }
-        let mut builtins = MockBuiltins::with_engine(EngineState::new("test", 0, self.seed));
+        let mut builtins = MockBuiltins::with_engine(EngineState::new(
+            machine.edicts().layout().profile(),
+            "test",
+            0,
+            self.seed,
+        ));
         machine
             .execute_program(
                 &progs,
@@ -394,7 +399,7 @@ impl Fixture {
         .unwrap();
         let progs = Progs::read_with(&bytes, ReadOptions::of(Game::Hexen2)).unwrap();
         let machine = Machine::new(&progs, maxclients).unwrap();
-        let mut engine = EngineState::new("test", 0, 1);
+        let mut engine = EngineState::new(GameProfile::own(Game::Hexen2), "test", 0, 1);
         engine.cvars = Cvars::of(Game::Hexen2);
         Self {
             machine,
@@ -727,20 +732,16 @@ fn hexen2_precache_sets() {
         assert_eq!(f.ret().as_i32(), f.strings[0]);
     }
 
-    let mut engine = EngineState::new("test", 0, 1);
+    let mut engine = EngineState::new(GameProfile::own(Game::Hexen2), "test", 0, 1);
     for n in engine.precache_names(Precache::Model).len()..H2_MAX_MODELS {
-        engine
-            .precache_hexen2(Precache::Model, &format!("m{n}"))
-            .unwrap();
+        engine.precache(Precache::Model, &format!("m{n}")).unwrap();
     }
-    assert!(engine.precache_hexen2(Precache::Model, "m1000").is_err());
-    assert!(engine.precache_hexen2(Precache::Model, "m300").is_ok());
+    assert!(engine.precache(Precache::Model, "m1000").is_err());
+    assert!(engine.precache(Precache::Model, "m300").is_ok());
     for n in 1..H2_MAX_SOUNDS {
-        engine
-            .precache_hexen2(Precache::Sound, &format!("s{n}"))
-            .unwrap();
+        engine.precache(Precache::Sound, &format!("s{n}")).unwrap();
     }
-    assert!(engine.precache_hexen2(Precache::Sound, "s1000").is_err());
+    assert!(engine.precache(Precache::Sound, "s1000").is_err());
 }
 
 // spec H2-4.9: setmodel of a model not precached is no precache: m, with no newline
@@ -865,21 +866,21 @@ fn hexen2_sound() {
         "SZ_GetSpace: overflow without allowoverflow set"
     );
 
-    let mut engine = EngineState::new("test", 0, 1);
+    let mut engine = EngineState::new(GameProfile::own(Game::Hexen2), "test", 0, 1);
     assert!(
         engine
-            .append_hexen2_message(MessageDest::Init, H2_NET_MAXMESSAGE)
+            .append_message(MessageDest::Init, H2_NET_MAXMESSAGE)
             .is_ok()
     );
-    assert!(engine.append_hexen2_message(MessageDest::Init, 1).is_err());
+    assert!(engine.append_message(MessageDest::Init, 1).is_err());
     assert!(
         engine
-            .append_hexen2_message(MessageDest::All, H2_NET_MAXMESSAGE)
+            .append_message(MessageDest::All, H2_NET_MAXMESSAGE)
             .is_ok()
     );
     assert!(
         engine
-            .append_hexen2_message(MessageDest::One, H2_NET_MAXMESSAGE + 1)
+            .append_message(MessageDest::One, H2_NET_MAXMESSAGE + 1)
             .is_ok()
     );
 }
@@ -1486,7 +1487,12 @@ fn hexen2_mocked_builtins_are_not_in_the_base() {
             .execute_program(
                 &progs,
                 ServerState::Active,
-                &mut BaseBuiltins::default(),
+                &mut BaseBuiltins::with_engine(EngineState::new(
+                    GameProfile::own(Game::Hexen2),
+                    "test",
+                    0,
+                    1,
+                )),
                 &mut NoObserver,
                 1,
             )

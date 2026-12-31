@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use qc_engines::{BuiltinRef, Engine};
+use qc_engines::{BuiltinRef, EngineBuiltins};
+use qc_progs::GameProfile;
 use qc_project::{Dialect, ModuleKind};
 use qc_sema::{Db, FileId, ModuleAnalysis, ModuleInput};
 use qc_syntax::Parse;
@@ -19,8 +20,8 @@ use crate::actions::editor_diagnostics;
 pub(crate) struct ModuleState {
     /// The module's kind, which selects the engine table (ENGT-3.11).
     pub(crate) kind: ModuleKind,
-    /// The engine it targets.
-    pub(crate) engine: Engine,
+    /// The game it is for and the engine it is checked against (ENGT-3.17).
+    pub(crate) profile: GameProfile,
     /// The dialect it is read in.
     pub(crate) dialect: qc_syntax::Dialect,
     /// Its files, `FileId::new(i)` being `files[i]`, as the file graph orders them.
@@ -89,6 +90,11 @@ impl ModuleState {
         self.files.get(file.index()).map(PathBuf::as_path)
     }
 
+    /// The builtins its engine has for its kind.
+    pub(crate) const fn engine_builtins(&self) -> EngineBuiltins {
+        EngineBuiltins::new(self.profile, self.kind)
+    }
+
     /// The derived data, computed if an edit invalidated it.
     pub(super) fn ensure(&mut self) -> &ModuleData {
         let data = self.data.take().unwrap_or_else(|| {
@@ -102,9 +108,9 @@ impl ModuleState {
                 .enumerate()
                 .map(|(index, parse)| (FileId::new(index), parse))
                 .collect();
-            let missing =
-                self.engine
-                    .missing_builtins(self.kind, &files, &analysis.index, self.dialect);
+            let missing = self
+                .engine_builtins()
+                .missing(&files, &analysis.index, self.dialect);
             let editor = editor_diagnostics(&analysis.index, &parses);
             ModuleData {
                 analysis,

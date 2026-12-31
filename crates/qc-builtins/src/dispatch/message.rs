@@ -13,7 +13,7 @@ use qc_vm::Context;
 use super::BaseBuiltins;
 use super::engine_vars::read_system_global_entity;
 use super::parms::{PARM0, PARM1, entity_num_for, read_parm, read_parm_int, read_parm_raw};
-use crate::engine_state::{EngineProfile, MessageDest, Overflow};
+use crate::engine_state::{BuiltinSet, MessageDest, Overflow};
 use crate::error::{BuiltinError, FatalError, RuntimeError};
 
 /// The bytes `WriteLong` puts in a message, `MSG_WriteLong`'s 32 bits (BUILTIN-13.2).
@@ -39,7 +39,12 @@ impl BaseBuiltins {
             }
             2 => Ok(MessageDest::All),
             3 => Ok(MessageDest::Init),
-            4 | 5 if self.engine.profile == EngineProfile::VkQuake => Ok(MessageDest::Multicast),
+            4 | 5 => match BuiltinSet::from(self.engine.profile) {
+                BuiltinSet::VkQuake => Ok(MessageDest::Multicast),
+                BuiltinSet::Id | BuiltinSet::QuakeWorld | BuiltinSet::Hexen2 => {
+                    Err(BuiltinError::from(RuntimeError::WriteDestBad))
+                }
+            },
             _ => Err(BuiltinError::from(RuntimeError::WriteDestBad)),
         }
     }
@@ -60,8 +65,7 @@ impl BaseBuiltins {
                     .append_quake_world_message(dest, len)
                     .map_err(|overflow| BuiltinError::from(overflow.fatal(len)));
             }
-            Game::Hexen2 => self.engine.append_hexen2_message(dest, len),
-            Game::Quake => self.engine.append_message(dest, len),
+            Game::Quake | Game::Hexen2 => self.engine.append_message(dest, len),
         };
         appended.map_err(|Overflow| BuiltinError::from(FatalError::MessageOverflow))
     }

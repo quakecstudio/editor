@@ -187,7 +187,7 @@ impl Args {
     pub(crate) fn saves(&self) -> [Option<Vec<u8>>; MENU_SAVEGAMES] {
         let dir = self.game_dir();
         core::array::from_fn(|n| {
-            let file = match self.definition {
+            let file = match self.profile.game() {
                 // H2-27.7: Hexen II's `M_ScanSaves` reads `s<n>/info.dat`.
                 qc_progs::Game::Hexen2 => dir.join(format!("s{n}")).join(HEXEN2_INFO),
                 qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => dir.join(format!("s{n}.sav")),

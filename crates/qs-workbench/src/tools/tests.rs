@@ -9,7 +9,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use qc_engines::Engine;
+use qc_progs::GameProfile;
 use qc_project::{MemoryLoader, ModuleKind};
 use qs_commands::{Registry, Session};
 use serde_json::{Value, json};
@@ -114,13 +114,13 @@ fn engine_builtins_lists_the_table() {
     assert!(!menu["builtins"].as_array().unwrap().is_empty());
 }
 
-// No spec statement: P4-03, every engine's server table answers with its builtins
+// spec ENGT-3.18: every pair's server table answers with its builtins
 #[test]
-fn every_engine_has_a_server_table() {
-    for engine in Engine::ALL {
-        let table = builtins_of(engine, ModuleKind::Ssqc);
-        assert_eq!(table.engine, engine.id());
-        assert!(!table.builtins.is_empty(), "{}", engine.id());
+fn every_profile_has_a_server_table() {
+    for profile in GameProfile::all() {
+        let table = builtins_of(profile, ModuleKind::Ssqc);
+        assert_eq!(table.engine, profile.engine().id());
+        assert!(!table.builtins.is_empty(), "{profile:?}");
     }
 }
 

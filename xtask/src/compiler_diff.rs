@@ -72,7 +72,7 @@ fn engine(id: &str) -> &'static str {
     if VKQUAKE_MODS.contains(&id) {
         "vkquake"
     } else {
-        "id"
+        "vanilla"
     }
 }
 
@@ -275,7 +275,7 @@ fn generated(root: &Path, count: u64, seed: u64) -> Result<bool, String> {
             "--oracle",
             "fteqcc",
             "--engine",
-            "id",
+            "vanilla",
         ],
     )?;
     let forms = fs::read_to_string(dir.join("forms.tsv"))
@@ -730,7 +730,7 @@ mod tests {
             let expected = if VKQUAKE_MODS.contains(&id) {
                 "vkquake"
             } else {
-                "id"
+                "vanilla"
             };
             assert_eq!(engine(id), expected, "{id}");
         }

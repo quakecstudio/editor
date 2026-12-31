@@ -90,18 +90,18 @@ impl MockBuiltins {
         number: u32,
         context: &mut Context<'_, '_>,
     ) -> Option<Result<(), BuiltinError>> {
-        let own = match context.machine_view().edicts().layout().game() {
-            Game::Quake => match (self.base.engine.profile, number) {
-                (EngineProfile::VkQuake, 90) => Some(Self::b_tracebox(context)),
-                (EngineProfile::VkQuake, 478) => Some(self.b_strftime(context)),
-                (EngineProfile::VkQuake | EngineProfile::Id, _) => None,
+        let own = match BuiltinSet::from(self.base.engine.profile) {
+            BuiltinSet::VkQuake => match number {
+                90 => Some(Self::b_tracebox(context)),
+                478 => Some(self.b_strftime(context)),
+                _ => None,
             },
-            Game::Hexen2 => match number {
+            BuiltinSet::Hexen2 => match number {
                 33 => Some(h2_tracearea(context)),
                 82 => Some(h2_movestep(context)),
                 _ => None,
             },
-            Game::QuakeWorld => None,
+            BuiltinSet::Id | BuiltinSet::QuakeWorld => None,
         };
         if own.is_some() {
             return own;
@@ -313,8 +313,8 @@ impl Builtins for MockBuiltins {
         }
     }
 
-    fn limit(&self, game: Game) -> Option<u32> {
-        self.base.limit(game)
+    fn limit(&self) -> Option<u32> {
+        self.base.limit()
     }
 
     fn engine_string(&self, value: i32) -> Option<&[u8]> {

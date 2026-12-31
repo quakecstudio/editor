@@ -284,10 +284,27 @@ own builtin tables are fact sources, so its table is what its source implements.
   An entry of QuakeWorld's or Hexen II's own has no prototype, as their engines' tables are
   positional C arrays. Neither has a client or menu QuakeC table or an extension name. Replaces
   ENGT-3.9.
-- **ENGT-3.15** A module is checked against the engine of its target (ENGT-3.5, ENGT-3.6) when
-  the project's game (PRJ-3.15) is Quake, and against its game's engine, QuakeWorld or Hexen II,
-  otherwise, whatever its target. The hover of a builtin names the engines of the project's game
-  whose table for the module's kind has it.
+- **ENGT-3.15** **Withdrawn** (#1548): it checked a QuakeWorld or Hexen II module against its game's
+  own engine whatever the target, so a mod of either game for FTEQW was checked against another
+  engine. Replaced by ENGT-3.17.
+- **ENGT-3.16** An engine plays these games, and no other pair of a game and an engine can be made:
+  - Vanilla, QuakeSpasm, Ironwail, vkQuake, DarkPlaces and KEX play Quake.
+  - QuakeWorld plays QuakeWorld.
+  - Hexen II plays Hexen II.
+  - FTEQW plays all three.
+
+  Each game has an engine of its own: Vanilla for Quake, QuakeWorld for QuakeWorld and Hexen II for
+  Hexen II. A pair that cannot be made is refused with a message that names both, such as "the
+  QuakeSpasm engine does not play Hexen II".
+- **ENGT-3.17** A module is checked, built and run as the project's game (PRJ-3.15) on the engine of
+  its target (ENGT-3.5, ENGT-3.6). When that engine does not play the game (ENGT-3.16), it is the
+  game on the game's own engine. The hover of a builtin names the engines that play the project's
+  game and whose table for the module's kind has the builtin. Replaces ENGT-3.15.
+- **ENGT-3.18** FTEQW's server QuakeC table for QuakeWorld is QuakeWorld's builtins and then
+  FTEQW's. Its table for Hexen II is Hexen II's builtins and then FTEQW's. A number that the game's
+  own table has keeps the game's builtin. **Source:** `PR_ResetBuiltins` in
+  `engine/server/pr_cmds.c` of `fte-team/fteqw`. It first installs each builtin that has a number of
+  the game, and then each extension whose number is still empty.
 
 ## ENGT-4 Missing builtins
 

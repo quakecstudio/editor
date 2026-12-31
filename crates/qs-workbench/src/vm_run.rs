@@ -9,10 +9,9 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use qc_builtins::engine_state::EngineStrings;
 use qc_builtins::{EngineState, MockBuiltins};
 use qc_edict::{EdictCapacity, EdictNumber};
-use qc_progs::{Game, OpcodeSet, Progs, ReadOptions};
+use qc_progs::{GameProfile, Progs, ReadOptions};
 use qc_types::{EntityRef, Etype, Number, Slot, ValueType};
 use qc_vm::{Machine, NoObserver, ServerState};
 use qs_bridge::{number_from_json, number_to_json};
@@ -107,8 +106,8 @@ const SEED: u32 = 1;
 const VECTOR_SLOTS: usize = 3;
 
 impl VmRunParams {
-    /// Runs `params.function` in the program `bytes`, read from `progs` as a program of `game`
-    /// (PRJ-3.15) and run with `opcodes`.
+    /// Runs `params.function` in the program `bytes`, read from `progs` and run as `profile`
+    /// (ENGT-3.17).
     ///
     /// # Errors
     ///
@@ -119,10 +118,9 @@ impl VmRunParams {
         &self,
         progs: PathBuf,
         bytes: &[u8],
-        game: Game,
-        opcodes: OpcodeSet,
+        profile: GameProfile,
     ) -> Result<VmRun, VmRunError> {
-        let program = Progs::read_with(bytes, ReadOptions::of(game))
+        let program = Progs::read_with(bytes, ReadOptions::of(profile.game()))
             .map_err(|e| VmRunError::Progs(e.to_string()))?;
         let function = (0..program.functions().len())
             .find(|&n| {
@@ -134,10 +132,9 @@ impl VmRunParams {
             })
             .and_then(|n| i32::try_from(n).ok())
             .ok_or_else(|| VmRunError::NoFunction(self.function.clone()))?;
-        let mut machine = Machine::with_opcodes(&program, 1, EdictCapacity::ID, opcodes)
+        let mut machine = Machine::with_profile(&program, 1, EdictCapacity::ID, profile)
             .map_err(|e| VmRunError::Machine(e.to_string()))?;
-        let mut engine = EngineState::new("vm_run", 0, SEED);
-        engine.strings = EngineStrings::for_opcodes(opcodes);
+        let engine = EngineState::new(profile, "vm_run", 0, SEED);
         let mut builtins = MockBuiltins::with_engine(engine);
         for (name, value) in &self.globals {
             let (slot, kind) = named_def(&program, program.global_defs().iter(), name)
@@ -221,14 +218,13 @@ impl<C: HasWorkbench + 'static> Command<C> for VmRunCommand {
             .ok_or(VmRunError::NothingBuilt)?;
         let bytes = std::fs::read(&built.output)
             .map_err(|e| VmRunError::Progs(format!("{}: {e}", built.output.display())))?;
-        let game = context.workbench().module_game(&built.name);
-        let opcodes = context.workbench().module_opcodes(&built.name);
-        refuse_another_game(&built.output, game).map_err(|e| VmRunError::Progs(e.to_string()))?;
+        let profile = context.workbench().module_profile(&built.name);
+        refuse_another_game(&built.output, profile.game())
+            .map_err(|e| VmRunError::Progs(e.to_string()))?;
         Ok(Outcome::outside_history(params.run(
             built.output,
             &bytes,
-            game,
-            opcodes,
+            profile,
         )?))
     }
 }

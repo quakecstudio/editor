@@ -43,10 +43,6 @@ use crate::exec::{Builtins, Observer, ServerState};
 use crate::machine::Machine;
 use crate::ops::Control;
 
-/// The count a run's runaway counter starts from, `runaway = 100000000;` in `PR_ExecuteCode`
-/// (FTEVM-15.7).
-pub(crate) const FTE_RUNAWAY: u32 = 100_000_000;
-
 /// The zeros after the last global that an operand may name, `numglobals+3` in
 /// `PR_CleanUpStatements16` and 32 (FTEVM-3.3).
 pub(crate) const FTE_GLOBAL_SLACK: usize = 3;

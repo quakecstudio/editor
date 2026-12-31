@@ -6,7 +6,8 @@
 
 use std::path::PathBuf;
 
-use qc_engines::{BuiltinKey, Engine};
+use qc_engines::BuiltinKey;
+use qc_progs::{Engine, GameProfile};
 use qc_project::{Dialect, ModuleKind};
 use qs_commands::params::ValueSource;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
@@ -129,10 +130,10 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
                 dialect: module.named_dialect,
                 read_as: Some(Dialect::from(module.dialect))
                     .filter(|read| *read != module.named_dialect),
-                engine: module.engine.id().to_owned(),
-                engine_name: module.engine.name().to_owned(),
+                engine: module.profile.engine().id().to_owned(),
+                engine_name: module.profile.engine().name().to_owned(),
                 output: module.output.to_path_buf(),
-                game: GameName::of(module.engine),
+                game: GameName::of(module.profile),
                 game_from: module.game_source,
             })
             .collect();
@@ -580,15 +581,15 @@ impl<C: HasWorkbench + 'static> Command<C> for EngineBuiltinsCommand {
         context: &mut C,
         params: EngineBuiltinsParams,
     ) -> Result<Outcome<EngineBuiltins, C>, EngineBuiltinsError> {
-        let engine = match params.engine {
-            Some(id) => Engine::ALL
-                .into_iter()
-                .find(|engine| engine.id() == id)
-                .ok_or(EngineBuiltinsError::UnknownEngine(id))?,
-            None => context
-                .workbench()
-                .engine()
-                .ok_or(EngineBuiltinsError::NoEngine)?,
+        let project = context.workbench().first_profile();
+        let profile = match params.engine {
+            Some(id) => {
+                let engine = Engine::from_id(&id).ok_or(EngineBuiltinsError::UnknownEngine(id))?;
+                project
+                    .and_then(|project| GameProfile::new(project.game(), engine).ok())
+                    .unwrap_or_else(|| GameProfile::first_of(engine))
+            }
+            None => project.ok_or(EngineBuiltinsError::NoEngine)?,
         };
         let kind = match params.kind.as_deref() {
             None | Some("ssqc") => ModuleKind::Ssqc,
@@ -596,14 +597,14 @@ impl<C: HasWorkbench + 'static> Command<C> for EngineBuiltinsCommand {
             Some("menuqc") => ModuleKind::Menuqc,
             Some(other) => return Err(EngineBuiltinsError::UnknownKind(other.to_owned())),
         };
-        Ok(Outcome::outside_history(builtins_of(engine, kind)))
+        Ok(Outcome::outside_history(builtins_of(profile, kind)))
     }
 }
 
-/// `engine`'s builtins for `kind`, as `engine.builtins` answers them.
-fn builtins_of(engine: Engine, kind: ModuleKind) -> EngineBuiltins {
-    let builtins = engine
-        .builtins(kind)
+/// The builtins of `profile`'s engine for `kind`, as `engine.builtins` answers them.
+fn builtins_of(profile: GameProfile, kind: ModuleKind) -> EngineBuiltins {
+    let builtins = qc_engines::EngineBuiltins::new(profile, kind)
+        .list()
         .into_iter()
         .map(|builtin| {
             let (number, engine_name) = match builtin.key {
@@ -620,7 +621,7 @@ fn builtins_of(engine: Engine, kind: ModuleKind) -> EngineBuiltins {
         })
         .collect();
     EngineBuiltins {
-        engine: engine.id().to_owned(),
+        engine: profile.engine().id().to_owned(),
         builtins,
     }
 }

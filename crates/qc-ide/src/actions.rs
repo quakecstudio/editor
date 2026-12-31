@@ -186,8 +186,8 @@ impl<L: Loader> AnalysisHost<L> {
         let &(module, _) = self.modules_of(path).first()?;
         let state = self.modules.get(module)?;
         let builtin = state
-            .engine
-            .builtins(state.kind)
+            .engine_builtins()
+            .list()
             .into_iter()
             .find(|b| b.name == name && !b.signature.is_empty())?;
         let key = match builtin.key {

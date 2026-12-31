@@ -25,9 +25,9 @@
 
 use qc_builtins::engine_state::ModelBounds as MockModelBounds;
 use qc_builtins::{EngineState, MockBuiltins};
-use qc_edict::EdictNumber;
 use qc_edict::system::{SysField, SysGlobal, SystemDefs};
-use qc_progs::Progs;
+use qc_edict::{EdictCapacity, EdictNumber};
+use qc_progs::{GameProfile, Progs};
 use qc_types::{EntityRef, Slot};
 use qc_vm::trace::Detail;
 use qc_vm::{Machine, RunError, ServerState};
@@ -140,7 +140,7 @@ pub fn run_scenario(
 ) -> Result<RunOutput, RunRefused> {
     // DIFF-3.1: load the progs with the header CRC checked (PROGS-3).
     let progs = Progs::read(progs_bytes).map_err(|e| RunRefused::Progs(e.to_string()))?;
-    let mut host = Host::new(scenario, &progs, Detail::Changes)?;
+    let mut host = Host::new(scenario, &progs, GameProfile::default(), Detail::Changes)?;
     let ended = host.run(&progs, entities);
     Ok(RunOutput {
         trace: host.trace.finish(),
@@ -149,7 +149,7 @@ pub fn run_scenario(
 }
 
 impl<'s> Host<'s> {
-    /// The server for `scenario` with `progs` loaded, before the map (DIFF-3.1, DIFF-3.2): the
+    /// The server for `scenario` with `progs` loaded as `profile`, before the map (DIFF-3.1, DIFF-3.2): the
     /// VM, the trace header and the mock engine with the scenario's models and settings.
     ///
     /// # Errors
@@ -158,17 +158,18 @@ impl<'s> Host<'s> {
     pub(crate) fn new(
         scenario: &'s Scenario,
         progs: &Progs<'_>,
+        profile: GameProfile,
         detail: Detail,
     ) -> Result<Self, RunRefused> {
         let maxclients = usize::try_from(scenario.maxclients).unwrap_or(0);
-        let machine =
-            Machine::new(progs, maxclients).map_err(|e| RunRefused::Edict(e.to_string()))?;
+        let machine = Machine::with_profile(progs, maxclients, EdictCapacity::ID, profile)
+            .map_err(|e| RunRefused::Edict(e.to_string()))?;
         // DIFF-3.2: the trace header, written after loading and before the first run (TRACE-1.3).
         let trace = TraceBuilder::new(&machine, progs, detail)
             .map_err(|e| RunRefused::Trace(e.to_string()))?;
 
         let submodels = usize::try_from(scenario.submodels).unwrap_or(0);
-        let mut engine = EngineState::new(&scenario.map, submodels, scenario.seed);
+        let mut engine = EngineState::new(profile, &scenario.map, submodels, scenario.seed);
         for model in &scenario.models {
             if let Ok(name) = core::str::from_utf8(&model.name) {
                 engine.model_bounds.push((

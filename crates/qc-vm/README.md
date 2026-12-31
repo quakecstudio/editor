@@ -31,13 +31,14 @@ A mistake in the program gives a `RunError`. It says what went wrong and which f
 
 ## Two virtual machines
 
-Whoever makes a `Machine` says which instructions it runs, with an `OpcodeSet`:
+Whoever makes a `Machine` says which game it runs on which engine, with a `GameProfile`. The engine decides the
+instructions:
 
-- `Game` is the game's own: id's for Quake and QuakeWorld, or Hexen II's.
-- `Fteqw` is FTEQW's. It has whole numbers, pointers, arrays and more, and it lays out memory in its own way. A
-  program compiled with `#pragma target fte` needs it.
+- FTEQW has its own, for every game. They have whole numbers, pointers, arrays and more, and FTEQW lays out memory in
+  its own way. A program compiled with `#pragma target fte` needs them.
+- Every other engine has the game's own: id's for Quake and QuakeWorld, or Hexen II's.
 
-With `Fteqw`, a pointer to memory that is not the program's stops the program with FTE's message.
+On FTEQW, a pointer to memory that is not the program's stops the program with FTE's message.
 
 ## Where id's engine has no answer
 

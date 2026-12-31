@@ -50,8 +50,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use qc_builtins::EngineProfile;
-use qc_progs::Game;
+use qc_progs::{Game, GameProfile};
 
 use qs_differential::calls::{
     CodebaseReport, Engine, FAST_ROUNDS, FULL_ROUNDS, FUNCTION_ROUNDS, Oracle,
@@ -97,9 +96,9 @@ struct Flags {
     /// The compiler that wrote the oracle's progs.
     #[arg(long, default_value = "qcc", value_parser = oracle)]
     oracle: Oracle,
-    /// Whose engine rules the mock follows (BUILTIN-18).
-    #[arg(long, default_value = "id", value_parser = engine)]
-    engine: EngineProfile,
+    /// The engine whose rules the mock follows (BUILTIN-18), the game's own when not given.
+    #[arg(long, value_parser = engine)]
+    engine: Option<qc_progs::Engine>,
     /// The game whose definition both progs are read under (DIFF-12.31).
     #[arg(long, default_value = "quake", value_parser = game)]
     game: Game,
@@ -159,13 +158,9 @@ fn oracle(text: &str) -> Result<Oracle, String> {
     }
 }
 
-/// The engine `--engine` names.
-fn engine(text: &str) -> Result<EngineProfile, String> {
-    match text {
-        "id" => Ok(EngineProfile::Id),
-        "vkquake" => Ok(EngineProfile::VkQuake),
-        other => Err(format!("--engine takes id or vkquake, not {other:?}")),
-    }
+/// The engine `--engine` names, by its id (ENGT-3.13).
+fn engine(text: &str) -> Result<qc_progs::Engine, String> {
+    qc_progs::Engine::from_id(text).ok_or_else(|| format!("--engine takes no engine {text:?}"))
 }
 
 /// The game `--game` names.
@@ -249,7 +244,7 @@ impl Flags {
             mode: rounds,
             codebase,
             oracle,
-            engine: profile,
+            engine: played_on,
             game,
             gamedir,
             summary,
@@ -267,11 +262,11 @@ impl Flags {
         if gamedir.is_some() && game != Game::QuakeWorld {
             return Err("--gamedir needs --game quakeworld".to_owned());
         }
-        let engine = Engine {
-            profile,
-            game,
-            gamedir,
+        let profile = match played_on {
+            Some(engine) => GameProfile::new(game, engine).map_err(|e| e.to_string())?,
+            None => GameProfile::own(game),
         };
+        let engine = Engine { profile, gamedir };
         if let Some(dir) = generate {
             return Ok(Run::Generate(Generate {
                 dir,
@@ -663,11 +658,16 @@ mod tests {
     use std::collections::BTreeSet;
     use std::path::PathBuf;
 
-    use qc_builtins::EngineProfile;
-    use qc_progs::Game;
-    use qs_differential::calls::{CodebaseReport, FULL_ROUNDS, Oracle};
+    use qc_progs::{Game, GameProfile};
+    use qs_differential::calls::{CodebaseReport, Engine, FULL_ROUNDS, Oracle};
 
     use super::{Calls, Generate, Options, Outcome, Run, add_row, parse};
+
+    /// Quake on vkQuake.
+    fn vkquake() -> Engine {
+        let engine = qc_progs::Engine::VkQuake;
+        GameProfile::new(Game::Quake, engine).unwrap().into()
+    }
 
     // spec DIFF-12.30: each pair compared adds its row to the results table, after the rows
     // already there.
@@ -681,7 +681,7 @@ mod tests {
             rounds: 1,
             codebase: "rerelease".to_owned(),
             oracle: Oracle::Fteqcc,
-            engine: EngineProfile::Id.into(),
+            engine: Engine::default(),
             summary: Some(summary.clone()),
             uncovered: None,
             theirs: PathBuf::from("x/oracle.dat"),
@@ -733,7 +733,7 @@ mod tests {
                 assert_eq!(file, PathBuf::from("p.tsv"));
                 assert_eq!(rounds, FULL_ROUNDS);
                 assert_eq!(oracle, Oracle::Fteqcc);
-                assert_eq!(engine, EngineProfile::Id.into());
+                assert_eq!(engine, Engine::default());
             }
             Run::Pairs { .. } | Run::Suite(_) | Run::Generate(_) | Run::SetupFunctions { .. } => {
                 unreachable!("not a pairs run")
@@ -759,7 +759,7 @@ mod tests {
             } => {
                 assert_eq!(file, PathBuf::from("f.tsv"));
                 assert_eq!(executed, PathBuf::from("e.tsv"));
-                assert_eq!(engine, EngineProfile::VkQuake.into());
+                assert_eq!(engine, vkquake());
             }
             Run::Pairs { .. } | Run::Suite(_) | Run::Generate(_) | Run::SetupFunctions { .. } => {
                 unreachable!("not a function-pairs run")
@@ -784,7 +784,7 @@ mod tests {
             } => {
                 assert_eq!(codebase, "crmod7");
                 assert_eq!(progs, PathBuf::from("w.dat"));
-                assert_eq!(engine, EngineProfile::VkQuake.into());
+                assert_eq!(engine, vkquake());
             }
             Run::Pairs { .. } | Run::Suite(_) | Run::Generate(_) => {
                 unreachable!("not a setup-functions run")
@@ -812,12 +812,11 @@ mod tests {
             "--gamedir",
             "fortress",
         ]);
-        assert_eq!(quakeworld.game, Game::QuakeWorld);
+        assert_eq!(quakeworld.profile, GameProfile::own(Game::QuakeWorld));
         assert_eq!(quakeworld.gamedir.as_deref(), Some("fortress"));
-        assert_eq!(quakeworld.profile, EngineProfile::Id);
         let quake = engine(&["--pairs", "p.tsv", "--game", "quake"]);
-        assert_eq!(quake.game, Game::Quake);
-        assert_eq!(engine(&["--pairs", "p.tsv"]), EngineProfile::Id.into());
+        assert_eq!(quake.profile, GameProfile::own(Game::Quake));
+        assert_eq!(engine(&["--pairs", "p.tsv"]), Engine::default());
         let err = parse(&args(&["--pairs", "p.tsv", "--game", "hexen2"]))
             .err()
             .unwrap();

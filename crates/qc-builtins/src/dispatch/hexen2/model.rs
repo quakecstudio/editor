@@ -53,7 +53,7 @@ impl BaseBuiltins {
         let path = puzzle_path(&name);
         if self.engine.precache_index(Precache::Model, &path).is_none() {
             self.engine
-                .precache_hexen2(Precache::Model, &path)
+                .precache(Precache::Model, &path)
                 .map_err(|Overflow| {
                     BuiltinError::from(RuntimeError::Hexen2PuzzleOverflow(Puzzle::Set))
                 })?;
@@ -107,7 +107,7 @@ impl BaseBuiltins {
         }
         let path = puzzle_path(&text);
         self.engine
-            .precache_hexen2(Precache::Model, &path)
+            .precache(Precache::Model, &path)
             .map_err(|Overflow| {
                 BuiltinError::from(RuntimeError::Hexen2PuzzleOverflow(Puzzle::Precache))
             })
@@ -142,14 +142,12 @@ impl BaseBuiltins {
             return Err(BuiltinError::from(RuntimeError::BadString));
         }
         let name = String::from_utf8_lossy(&text).into_owned();
-        self.engine
-            .precache_hexen2(kind, &name)
-            .map_err(|Overflow| {
-                BuiltinError::from(match kind {
-                    Precache::Sound => RuntimeError::SoundPrecacheOverflow,
-                    Precache::Model => RuntimeError::ModelPrecacheOverflow,
-                })
+        self.engine.precache(kind, &name).map_err(|Overflow| {
+            BuiltinError::from(match kind {
+                Precache::Sound => RuntimeError::SoundPrecacheOverflow,
+                Precache::Model => RuntimeError::ModelPrecacheOverflow,
             })
+        })
     }
 }
 

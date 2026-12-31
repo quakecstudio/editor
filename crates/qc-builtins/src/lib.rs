@@ -59,6 +59,6 @@ mod properties;
 mod tests;
 
 pub use dispatch::{BaseBuiltins, INLINE_MODEL_PREFIX, MockBuiltins};
-pub use engine_state::{EngineProfile, EngineState, Precache, PrecacheRoom, Unimplemented};
+pub use engine_state::{BuiltinSet, EngineState, Precache, PrecacheRoom, Unimplemented};
 pub use error::{BuiltinError, FatalError, Puzzle, RuntimeError};
 pub use table::{BUILTIN_MAX_NUMBER, Builtin, BuiltinNumber, Class};

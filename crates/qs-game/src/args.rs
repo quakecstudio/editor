@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use crate::Error;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
-use qc_progs::{Game, OpcodeSet};
+use qc_progs::{Engine, Game, GameProfile};
 use qs_render::Look;
 use qs_sim::protocol::ProtocolVersion;
 use qs_sim::{LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MaxPlayers, Skill};
@@ -80,12 +80,9 @@ pub struct Args {
     /// The rules of a new game.
     #[arg(long, value_enum)]
     pub rules: Option<Rules>,
-    /// Which game to play.
-    #[arg(long, value_parser = DefinitionParser, default_value = "quake")]
-    pub definition: Game,
-    /// Which opcodes the program may use: its game's own, or those of the FTEQW engine.
-    #[arg(long, value_parser = opcode_set_parser(), default_value = OpcodeSet::Game.name())]
-    pub opcodes: OpcodeSet,
+    /// The game and the engine it is played as.
+    #[command(flatten)]
+    pub profile: ProfileArg,
     /// How many people play on this computer, 1 to 4. Each gets a window of their own. The game
     /// needs a place for each (`-listen`).
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=i64::from(MAX_LOCAL_PLAYERS)))]
@@ -323,6 +320,78 @@ impl HostGame for Game {
     }
 }
 
+/// `--definition` and `--engine` as they are written, before the pair is checked.
+#[derive(clap::Args)]
+struct ProfileWords {
+    /// Which game to play.
+    #[arg(long, value_parser = DefinitionParser, default_value = "quake")]
+    definition: Game,
+    /// The engine to play the game as. It decides what the mod's program may do and how much a map
+    /// may hold. Without it, Quake plays as id's engine, QuakeWorld as id's server, and Hexen II
+    /// as uHexen2.
+    #[arg(id = "played_engine", long = "engine", value_parser = engine_parser())]
+    engine: Option<Engine>,
+}
+
+/// The game and the engine that `--definition` and `--engine` name, a pair of ENGT-3.16.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProfileArg(GameProfile);
+
+impl core::ops::Deref for ProfileArg {
+    type Target = GameProfile;
+
+    fn deref(&self) -> &GameProfile {
+        &self.0
+    }
+}
+
+impl TryFrom<ProfileWords> for ProfileArg {
+    type Error = clap::Error;
+
+    /// The game on its own engine when `--engine` is not given.
+    fn try_from(words: ProfileWords) -> Result<Self, clap::Error> {
+        let ProfileWords { definition, engine } = words;
+        let profile = match engine {
+            Some(engine) => GameProfile::new(definition, engine),
+            None => Ok(GameProfile::own(definition)),
+        };
+        profile.map(Self).map_err(|error| {
+            clap::Error::raw(
+                clap::error::ErrorKind::ValueValidation,
+                format!("{error}\n"),
+            )
+        })
+    }
+}
+
+impl clap::FromArgMatches for ProfileArg {
+    fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
+        ProfileWords::from_arg_matches(matches)?.try_into()
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
+}
+
+impl clap::Args for ProfileArg {
+    fn augment_args(cmd: clap::Command) -> clap::Command {
+        ProfileWords::augment_args(cmd)
+    }
+
+    fn augment_args_for_update(cmd: clap::Command) -> clap::Command {
+        ProfileWords::augment_args_for_update(cmd)
+    }
+}
+
+/// What `--engine` takes: an engine by its [`Engine::id`] (ENGT-3.13).
+fn engine_parser() -> impl TypedValueParser<Value = Engine> {
+    PossibleValuesParser::new(Engine::ALL.map(Engine::id)).try_map(|id| {
+        Engine::from_id(&id).ok_or_else(|| Error::Usage(format!("no engine is named {id}")))
+    })
+}
+
 /// What `--definition` takes: a game by its [`HostGame::value_name`] (QW-1.2).
 #[derive(Clone, Copy, Debug)]
 struct DefinitionParser;
@@ -351,12 +420,6 @@ impl clap::builder::TypedValueParser for DefinitionParser {
             clap::builder::PossibleValue::new(game.value_name()).help(game.value_help())
         })))
     }
-}
-
-/// What `--opcodes` takes: a set by its [`OpcodeSet::name`] (FTEVM-1.1).
-fn opcode_set_parser() -> impl TypedValueParser<Value = OpcodeSet> {
-    PossibleValuesParser::new(OpcodeSet::NAMES)
-        .map(|name| OpcodeSet::named(&name).unwrap_or_default())
 }
 
 /// What `--bot-skill` (BOT-1.4) and `--skill` take.
@@ -441,7 +504,7 @@ impl Args {
     /// fewer than 1, else one; with `--definition quakeworld` and no `-listen`, QuakeWorld's
     /// server's `maxclients`, `cvar_t maxclients = {"maxclients","8", false, true};` (QW-14.9).
     pub fn maxplayers(&self) -> MaxPlayers {
-        let unset = match self.definition {
+        let unset = match self.profile.game() {
             Game::Quake | Game::Hexen2 => MaxPlayers::SINGLE,
             Game::QuakeWorld => MaxPlayers::new(QW_MAXCLIENTS),
         };
@@ -454,7 +517,7 @@ impl Args {
     #[must_use]
     pub fn drawn_look(&self) -> Look {
         self.look
-            .map_or_else(|| Look::default_for(self.definition), LookArg::look)
+            .map_or_else(|| Look::default_for(*self.profile), LookArg::look)
     }
 
     /// Whether `maxplayers` slots hold `--players` local players.

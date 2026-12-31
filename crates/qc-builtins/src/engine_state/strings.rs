@@ -2,7 +2,7 @@
 
 //! The texts that the engine makes, such as the one that `ftos` gives, and the number that names each.
 
-use qc_progs::OpcodeSet;
+use qc_progs::GameProfile;
 use qc_vm::StringValue;
 
 use crate::userinfo::ClientSlot;
@@ -18,15 +18,15 @@ pub(super) const H2_STRINGTEMP_BUFFERS: usize = 16;
 /// share one buffer value, so each call overwrites the previous text (BUILTIN-7.4).
 ///
 /// For a program run with FTE's opcodes the values are those of FTE's temporary and static
-/// strings, which a pointer opcode tells apart ([`EngineStrings::for_opcodes`], FTEVM-5.1).
+/// strings, which a pointer opcode tells apart ([`EngineStrings::new`], FTEVM-5.1).
 ///
 /// It also notes when the buffer's text changes, so the differential host can write a string
 /// record for it (TRACE-4.10, DIFF-3.9), as the oracle's `qs_engine_string_touched` marks the
 /// buffer for its next change-carrying record ([`EngineStrings::take_temp_change`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EngineStrings {
-    /// The opcodes of the program the strings are for, which decide their values.
-    opcodes: OpcodeSet,
+    /// What the program the strings are for is run as, which decides their values.
+    profile: GameProfile,
     /// The `ftos`/`vtos` buffer value, once allocated (BUILTIN-7.4).
     temp_value: Option<i32>,
     /// Every engine string's text and whether it may be or was freed, in the order made: the
@@ -92,11 +92,11 @@ enum Zone {
 const FTE_TEMP_ALIGN: usize = 4;
 
 impl EngineStrings {
-    /// The strings of the engine that runs a program with `opcodes`: none yet.
+    /// The strings of the engine that runs a program as `profile`: none yet.
     #[must_use]
-    pub fn for_opcodes(opcodes: OpcodeSet) -> Self {
+    pub fn new(profile: GameProfile) -> Self {
         Self {
-            opcodes,
+            profile,
             ..Self::default()
         }
     }
@@ -244,20 +244,21 @@ impl EngineStrings {
     #[must_use]
     pub fn text(&self, value: i32) -> Option<&[u8]> {
         let (zone, text) = self.entries.get(self.index(value)?)?;
-        match (zone, self.opcodes) {
-            (Zone::Freed(_), _) => None,
-            (Zone::Kept | Zone::Zoned, OpcodeSet::Game) => Some(text.as_slice()),
-            (Zone::Kept | Zone::Zoned, OpcodeSet::Fteqw) => text.split(|byte| *byte == 0).next(),
+        match zone {
+            Zone::Freed(_) => None,
+            Zone::Kept | Zone::Zoned if self.profile.runs_fte_vm() => {
+                text.split(|byte| *byte == 0).next()
+            }
+            Zone::Kept | Zone::Zoned => Some(text.as_slice()),
         }
     }
 
     /// The bytes of the temporary string `value` and the zeros after them, for a pointer of FTE's
     /// to read, write and lengthen (FTEVM-11.3, FTEVM-12.4); `None` for any other string.
     pub fn buffer(&mut self, value: i32) -> Option<&mut Vec<u8>> {
-        let (OpcodeSet::Fteqw, StringValue::Temporary) = (self.opcodes, StringValue::of(value))
-        else {
+        if !self.profile.runs_fte_vm() || StringValue::of(value) != StringValue::Temporary {
             return None;
-        };
+        }
         match self.entry_mut(value)? {
             (Zone::Kept | Zone::Zoned, text) => Some(text),
             (Zone::Freed(_), _) => None,
@@ -267,12 +268,9 @@ impl EngineStrings {
     /// `text` as a temporary string holds it: FTE's `PR_AllocTempStringLen` ends it with a zero
     /// and rounds its size up (FTEVM-11.3).
     fn temporary(&self, mut text: Vec<u8>) -> Vec<u8> {
-        match self.opcodes {
-            OpcodeSet::Game => {}
-            OpcodeSet::Fteqw => {
-                let size = text.len().saturating_add(1);
-                text.resize(size.next_multiple_of(FTE_TEMP_ALIGN), 0);
-            }
+        if self.profile.runs_fte_vm() {
+            let size = text.len().saturating_add(1);
+            text.resize(size.next_multiple_of(FTE_TEMP_ALIGN), 0);
         }
         text
     }
@@ -280,9 +278,10 @@ impl EngineStrings {
     /// Where the entry of the engine string `value` is: -1's first (EDICT-13.3), or number 0's
     /// under FTE's opcodes.
     fn index(&self, value: i32) -> Option<usize> {
-        match self.opcodes {
-            OpcodeSet::Game => usize::try_from(value.checked_neg()?.checked_sub(1)?).ok(),
-            OpcodeSet::Fteqw => usize::try_from(StringValue::number(value)?).ok(),
+        if self.profile.runs_fte_vm() {
+            usize::try_from(StringValue::number(value)?).ok()
+        } else {
+            usize::try_from(value.checked_neg()?.checked_sub(1)?).ok()
         }
     }
 
@@ -295,11 +294,8 @@ impl EngineStrings {
     /// The next free engine-string value: -1, then -2, and so on (EDICT-13.3), or the next
     /// number of the kind `kind` under FTE's opcodes (FTEVM-5.1).
     fn next_value(&self, kind: StringValue) -> i32 {
-        match self.opcodes {
-            OpcodeSet::Game => {}
-            OpcodeSet::Fteqw => {
-                return kind.value(u32::try_from(self.entries.len()).unwrap_or(u32::MAX));
-            }
+        if self.profile.runs_fte_vm() {
+            return kind.value(u32::try_from(self.entries.len()).unwrap_or(u32::MAX));
         }
         let next = self
             .entries

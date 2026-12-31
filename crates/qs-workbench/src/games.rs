@@ -6,9 +6,8 @@
 
 use std::path::PathBuf;
 
-use qc_engines::Engine;
 pub use qc_ide::GameSource;
-use qc_progs::Game;
+use qc_progs::{Engine, Game, GameProfile};
 use qc_project::Dialect;
 use qs_bsp::BspFormat;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
@@ -46,19 +45,23 @@ pub enum GameName {
 }
 
 impl GameName {
-    /// The game of a module checked against `engine` (ENGT-3.15).
+    /// The game of a module of `profile` (ENGT-3.17).
     #[must_use]
-    pub const fn of(engine: Engine) -> Self {
-        match engine {
-            Engine::Kex => Self::QuakeRerelease,
-            Engine::QuakeWorld => Self::QuakeWorld,
-            Engine::Hexen2 => Self::Hexen2,
-            Engine::Vanilla
-            | Engine::QuakeSpasm
-            | Engine::Ironwail
-            | Engine::VkQuake
-            | Engine::Fteqw
-            | Engine::DarkPlaces => Self::Quake,
+    pub const fn of(profile: GameProfile) -> Self {
+        match profile.game() {
+            Game::Quake => match profile.engine() {
+                Engine::Kex => Self::QuakeRerelease,
+                Engine::Vanilla
+                | Engine::QuakeSpasm
+                | Engine::Ironwail
+                | Engine::VkQuake
+                | Engine::Fteqw
+                | Engine::DarkPlaces
+                | Engine::QuakeWorld
+                | Engine::Hexen2 => Self::Quake,
+            },
+            Game::QuakeWorld => Self::QuakeWorld,
+            Game::Hexen2 => Self::Hexen2,
         }
     }
 
@@ -178,9 +181,9 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
     pub fn module_games(&self) -> Vec<ModuleGame> {
         self.host
             .module_games()
-            .map(|(name, engine, source)| ModuleGame {
+            .map(|(name, profile, source)| ModuleGame {
                 name: name.to_owned(),
-                game: GameName::of(engine),
+                game: GameName::of(profile),
                 from: source,
             })
             .collect()
@@ -278,7 +281,7 @@ mod tests {
 
     use std::path::{Path, PathBuf};
 
-    use qc_progs::Game;
+    use qc_progs::{Game, GameProfile};
     use qc_project::FsLoader;
     use qs_commands::{Registry, Session};
     use serde_json::{Value, json};
@@ -460,10 +463,8 @@ mod tests {
     // for in quakec.toml
     #[test]
     fn each_game_has_its_name_and_its_key() {
-        use qc_engines::Engine;
-        let named: Vec<_> = Engine::ALL
-            .iter()
-            .map(|engine| GameName::of(*engine).label())
+        let named: Vec<_> = GameProfile::all()
+            .map(|profile| GameName::of(profile).label())
             .collect();
         assert_eq!(
             named,
@@ -476,6 +477,8 @@ mod tests {
                 "Quake",
                 "Quake rerelease",
                 "QuakeWorld",
+                "QuakeWorld",
+                "Hexen II",
                 "Hexen II"
             ]
         );

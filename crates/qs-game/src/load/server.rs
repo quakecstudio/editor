@@ -71,7 +71,7 @@ impl Args {
         let opening = request.opening;
         let ends_on_stop = request.host.ends_on_stop();
         let gamedir = self.quake_world_gamedir(request.host.kept());
-        let (mut host, startup) = request.host.host_and_startup(self.definition);
+        let (mut host, startup) = request.host.host_and_startup(self.profile.game());
         let kept_level = kept_level(host.as_mut(), request.arrival, map)?;
         let startup = self.startup_text(host.as_ref(), gamedir.as_deref(), startup);
 
@@ -80,12 +80,13 @@ impl Args {
         // RRE-4.1: QuakeSpasm gives the rerelease's named functions their builtins as it loads
         // the progs.
         let builtins = patch_builtins(&mut progs_bytes);
-        let progs = Progs::read_with(&progs_bytes, ReadOptions::of(self.definition))
+        let progs = Progs::read_with(&progs_bytes, ReadOptions::of(self.profile.game()))
             .map_err(|e| Error::Load(format!("{progs_name}: {e}")))?;
         let lines = statement_lines(search_path, &progs);
 
         let bsp_name = format!("maps/{map}.bsp");
-        let entities = files.external_entities(self.definition.into(), &bsp_name, bsp.entity_lump);
+        let entities =
+            files.external_entities(self.profile.game().into(), &bsp_name, bsp.entity_lump);
         let (localization, untranslated) = self.localization_of(search_path, &progs)?;
         let options = LoadOptions {
             external_entities: entities.text,
@@ -177,7 +178,7 @@ impl Args {
             edition: search_path.edition(),
             host,
             // H2-6.1: only Hexen II's server loads `strings.txt`.
-            host_strings: match self.definition {
+            host_strings: match self.profile.game() {
                 qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => HostStrings::default(),
                 qc_progs::Game::Hexen2 => host_strings(search_path)?,
             },
@@ -210,8 +211,7 @@ impl Args {
             // NET-6.12: what the protocol the map is played under gives.
             room: None,
             maxplayers,
-            profile: qs_sim::EngineProfile::Id,
-            opcodes: self.opcodes,
+            profile: *self.profile,
             // QW-15.3: `com_basedir`, `-basedir`'s or the current directory.
             basedir: self.base_dir_name(),
             // QW-18.2: `snap`'s uploads, on the disk under the working directory.
@@ -229,7 +229,7 @@ impl Args {
         bsp_name: &str,
         (files, game_dir): (&GameFiles, &str),
     ) -> Result<VisSearch, Error> {
-        let reads_vis = match self.definition {
+        let reads_vis = match self.profile.game() {
             qc_progs::Game::Quake => bsp.version == BspVersion::Bsp29,
             qc_progs::Game::QuakeWorld | qc_progs::Game::Hexen2 => false,
         };

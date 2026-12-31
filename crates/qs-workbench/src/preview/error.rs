@@ -78,9 +78,9 @@ pub enum PreviewError {
     Bridge(ClientError),
     /// The command needs a running host.
     NotRunning,
-    /// The project's target was changed while its game runs, and takes other opcodes than the
-    /// game's (FTEVM-1.1).
-    OtherOpcodes,
+    /// The project's game or target was changed while its game runs, and the host keeps the game
+    /// and the engine it was started with (ENGT-3.17).
+    OtherProfile,
     /// Fields are edited only while the game is paused.
     NotPaused,
     /// The selected edict has no such field, or nothing is selected.
@@ -201,8 +201,8 @@ impl core::fmt::Display for PreviewError {
             Self::RunRoot(error) => write!(f, "{error}"),
             Self::Launch(error) => write!(f, "{error}"),
             Self::Bridge(error) => write!(f, "{error}"),
-            Self::OtherOpcodes => f.write_str(
-                "the project is now for another engine than the running game; stop the game and play it again",
+            Self::OtherProfile => f.write_str(
+                "the project is now for another game or engine than the running game; stop the game and play it again",
             ),
             Self::NotRunning => f.write_str("the game is not running"),
             Self::NotPaused => f.write_str("pause the game to edit its fields"),

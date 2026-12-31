@@ -11,6 +11,8 @@ use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use qc_progs::GameProfile;
+
 use crate::client::{Client, ClientError};
 use crate::run_root::RunRoot;
 
@@ -151,11 +153,23 @@ impl LaunchSpec {
     /// The extra word, followed by a game's name (`quake`, `quakeworld` or `hexen2`), that
     /// plays that game (QW-1.2, H2-1).
     pub const DEFINITION: &'static str = "--definition";
-    /// The extra word, followed by a set's name (`game` or `fteqw`), that runs the program with
-    /// those opcodes (FTEVM-1.1).
-    pub const OPCODES: &'static str = "--opcodes";
+    /// The extra word, followed by an engine's id such as `fteqw`, that plays the game as that
+    /// engine (ENGT-3.16).
+    pub const ENGINE: &'static str = "--engine";
     /// The extra word that starts the game paused, before a frame runs after the map loads.
     pub const PAUSED: &'static str = "--paused";
+
+    /// The extra words that play `profile`'s game as its engine (ENGT-3.16).
+    #[must_use]
+    pub fn profile_words(profile: GameProfile) -> [String; 4] {
+        [
+            Self::DEFINITION,
+            profile.game().name(),
+            Self::ENGINE,
+            profile.engine().id(),
+        ]
+        .map(str::to_owned)
+    }
 
     /// The command that starts the host (ADR-0008): `-basedir`, `-game` when there is a mod,
     /// `-kpf` when the run root passes the file, `-bridge`, then the extra words and the map.

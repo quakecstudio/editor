@@ -50,7 +50,7 @@ and the game does not use those rules.
 | `printf.rs` | vkQuake's `sprintf`: reading the format, then writing each part |
 | `tokenize.rs`, `strbuf.rs`, `vkstrings.rs`, `strconv.rs`, `cstring.rs`, `strftime.rs`, `files.rs` | The rest of vkQuake's, mostly for text |
 
-With FTE's instructions (`OpcodeSet::Fteqw`) a program can read and write a builtin's text through a pointer. So
+On FTEQW (`GameProfile`) a program can read and write a builtin's text through a pointer. So
 `EngineStrings` then numbers its strings as FTE does and keeps room after the text (FTEVM-5.1).
 
 ## Adding a builtin

@@ -194,7 +194,7 @@ impl Builtins for Unlimited {
         None
     }
 
-    fn limit(&self, _game: qc_progs::Game) -> Option<u32> {
+    fn limit(&self) -> Option<u32> {
         None
     }
 }
@@ -235,7 +235,7 @@ fn the_dispatch_decides_which_builtin_numbers_exist() {
     assert_eq!(bad.kind, ErrorKind::BadBuiltin);
     assert!(call_builtin(78, &mut harness::StubBuiltins).is_ok());
     assert_eq!(
-        harness::StubBuiltins.limit(qc_progs::Game::Quake),
+        harness::StubBuiltins.limit(),
         Some(crate::LIMIT_NUM_BUILTINS)
     );
     for number in [79, 233, 1_000_000] {
@@ -377,7 +377,7 @@ fn nested_run_clears_trace_flag() {
         after_nested: Option<bool>,
     }
     impl Builtins for TraceThenNest {
-        fn limit(&self, _game: qc_progs::Game) -> Option<u32> {
+        fn limit(&self) -> Option<u32> {
             Some(crate::LIMIT_NUM_BUILTINS)
         }
 

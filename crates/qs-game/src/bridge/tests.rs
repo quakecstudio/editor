@@ -279,7 +279,11 @@ fn quake_world_connected() -> (Game, Client) {
             .contains(&name)
             .then(|| name.as_bytes().to_vec())
     });
-    let mut world = World::load(&progs, "test", &map, files, LoadOptions::default()).unwrap();
+    let options = LoadOptions {
+        profile: qc_progs::GameProfile::own(qc_progs::Game::QuakeWorld),
+        ..LoadOptions::default()
+    };
+    let mut world = World::load(&progs, "test", &map, files, options).unwrap();
     world.settle(&progs).unwrap();
     let mut client = Client::quake_world(
         MissionPacks::Standard,

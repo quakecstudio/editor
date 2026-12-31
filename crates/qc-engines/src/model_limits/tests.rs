@@ -3,11 +3,12 @@
 #![expect(clippy::panic, reason = "test code: a missing bound is a failed test")]
 
 use crate::limits::Past;
-use crate::{Engine, ModelBound, ModelLimit};
+use crate::{ModelBound, ModelLimit, Source};
+use qc_progs::Engine;
 
 /// An engine's bound on a model limit, as its most and what it does past it.
 fn at(engine: Engine, limit: ModelLimit) -> (usize, Past) {
-    match engine.model_bound(limit) {
+    match ModelBound::of(engine, limit) {
         ModelBound::At(fact) => (fact.most, fact.past),
         other => panic!("{engine:?} {limit:?}: {other:?}"),
     }
@@ -35,7 +36,7 @@ fn ids_model_limits_are_glquakes() {
         (480, Past::Refused)
     );
     assert_eq!(
-        Engine::Vanilla.model_bound(ModelLimit::Frames),
+        ModelBound::of(Engine::Vanilla, ModelLimit::Frames),
         ModelBound::Unlimited
     );
 }
@@ -55,7 +56,7 @@ fn each_engines_model_bounds() {
         (1024, Past::Refused)
     );
     assert_eq!(
-        Engine::QuakeSpasm.model_bound(ModelLimit::Frames),
+        ModelBound::of(Engine::QuakeSpasm, ModelLimit::Frames),
         ModelBound::Unlimited
     );
     assert_eq!(
@@ -81,7 +82,7 @@ fn each_engines_model_bounds() {
     );
     // DarkPlaces bounds the header's frames, and no pose.
     assert_eq!(
-        Engine::DarkPlaces.model_bound(ModelLimit::Poses),
+        ModelBound::of(Engine::DarkPlaces, ModelLimit::Poses),
         ModelBound::Unlimited
     );
     for limit in ModelLimit::ALL {
@@ -93,12 +94,12 @@ fn each_engines_model_bounds() {
             );
         }
         assert_eq!(
-            Engine::Fteqw.model_bound(limit),
+            ModelBound::of(Engine::Fteqw, limit),
             ModelBound::Unlimited,
             "{limit:?}"
         );
         assert_eq!(
-            Engine::Kex.model_bound(limit),
+            ModelBound::of(Engine::Kex, limit),
             ModelBound::Unknown,
             "{limit:?}"
         );
@@ -109,15 +110,15 @@ fn each_engines_model_bounds() {
 #[test]
 fn each_engines_release() {
     assert_eq!(
-        Engine::QuakeSpasm.release(),
+        Source::release_of(Engine::QuakeSpasm),
         Some("0.97.0, two commits before its tag")
     );
     assert_eq!(
-        Engine::VkQuake.release(),
+        Source::release_of(Engine::VkQuake),
         Some("1.37.0 and six commits after it")
     );
-    assert_eq!(Engine::Vanilla.release(), None);
-    assert_eq!(Engine::Kex.release(), None);
+    assert_eq!(Source::release_of(Engine::Vanilla), None);
+    assert_eq!(Source::release_of(Engine::Kex), None);
     assert_eq!(ModelLimit::SkinHeight.name(), "texels of skin height");
     assert_eq!(ModelLimit::Poses.name(), "poses");
 }

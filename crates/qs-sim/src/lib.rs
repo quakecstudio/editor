@@ -56,7 +56,6 @@ pub use player::motion::{
 };
 pub use player::{CommandTimes, UserCmd, angle_vectors};
 pub use protocol::NET_PROTOCOL_VERSION;
-pub use qc_builtins::engine_state::EngineProfile;
 pub use qc_builtins::hexen2_strings;
 pub use qc_builtins::localization;
 pub use qc_edict::EdictNumber;

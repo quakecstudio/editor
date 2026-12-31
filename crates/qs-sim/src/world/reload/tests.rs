@@ -6,7 +6,7 @@
 )]
 
 use crate::world::Tracking;
-use qc_progs::{OpcodeSet, Progs};
+use qc_progs::{Engine, Progs};
 use qc_types::Number;
 use qc_types::{Etype, Slot};
 
@@ -14,7 +14,9 @@ use super::{Change, ChangeKind, Migration, Reason};
 use crate::LoadOptions;
 use crate::rerelease::BuiltinTable;
 use crate::world::QcValue;
-use crate::world::tests::{Running, compile, compile_for_fteqw, entity, ledge, running_from};
+use crate::world::tests::{
+    Running, compile, compile_for_fteqw, entity, ledge, quake_on, running_from,
+};
 
 /// A ticker whose think `tick` sets `frags` to `frags`, and the declarations `extra` adds.
 fn ticker(frags: &str, extra: &str) -> String {
@@ -340,7 +342,7 @@ fn running_fteqw(source: &str) -> Running {
         &entity("ticker", "0 0 0", ""),
         Vec::new(),
         LoadOptions {
-            opcodes: OpcodeSet::Fteqw,
+            profile: quake_on(Engine::Fteqw),
             ..LoadOptions::default()
         },
     );

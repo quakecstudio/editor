@@ -14,7 +14,7 @@
 
 use qc_builtins::INLINE_MODEL_PREFIX;
 use qc_builtins::engine_state::{
-    BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, EngineProfile, ModelBounds, Precache,
+    BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, BuiltinSet, ModelBounds, Precache,
 };
 use qc_builtins::info::InfoTable;
 use qc_builtins::userinfo::ClientSlot;
@@ -130,6 +130,14 @@ const H2_SETCLASS: u32 = 66;
 const DROP_DEPTH: f32 = 256.0;
 
 impl Server {
+    /// Whether the program's engine has the bot builtins, as vkQuake does (BUILTIN-18.45).
+    fn has_bot_builtins(&self) -> bool {
+        match BuiltinSet::from(self.builtins.engine().profile) {
+            BuiltinSet::VkQuake => true,
+            BuiltinSet::Id | BuiltinSet::QuakeWorld | BuiltinSet::Hexen2 => false,
+        }
+    }
+
     /// A builtin that may add a model to the precache list, then the model it added loaded
     /// (WORLD-8.2, H2-10.5).
     fn precache_model(
@@ -355,9 +363,9 @@ const CHECK_PLAYER_EX_FLAGS: u32 = 90;
 const WALK_PATH_TO_GOAL: u32 = 91;
 
 impl Builtins for Server {
-    fn limit(&self, game: qc_progs::Game) -> Option<u32> {
+    fn limit(&self) -> Option<u32> {
         match self.table {
-            BuiltinTable::Id => self.builtins.limit(game),
+            BuiltinTable::Id => self.builtins.limit(),
             BuiltinTable::Rerelease => Some(RRE_NUM_BUILTINS),
         }
     }
@@ -584,12 +592,11 @@ impl Builtins for Server {
                 ServerCall::in_builtin(context, self).set_spawn_parms();
                 Ok(())
             }
-            // BUILTIN-18.45, BUILTIN-18.46: the bot builtins act on the world's slots, under
-            // vkQuake's profile, whose table reaches them.
-            SPAWNCLIENT if self.builtins.engine().profile == EngineProfile::VkQuake => {
+            // BUILTIN-18.45, BUILTIN-18.46: the bot builtins act on the world's slots.
+            SPAWNCLIENT if self.has_bot_builtins() => {
                 ServerCall::in_builtin(context, self).spawn_client()
             }
-            DROPCLIENT if self.builtins.engine().profile == EngineProfile::VkQuake => {
+            DROPCLIENT if self.has_bot_builtins() => {
                 ServerCall::in_builtin(context, self).drop_client_builtin()
             }
             CLIENTTYPE => {

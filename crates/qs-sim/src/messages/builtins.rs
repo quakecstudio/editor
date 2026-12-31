@@ -15,7 +15,6 @@
 //! `qc-builtins` checks the call and counts its bytes; a `mirror_` function here then writes them.
 
 use qc_builtins::engine_state::Precache;
-use qc_progs::OpcodeSet;
 use qc_vm::RunError;
 use qc_vm::convert::float_to_int;
 
@@ -160,9 +159,10 @@ impl ServerCall<'_, '_, '_> {
     fn num_for_edict(&self, value: i32) -> Result<usize, RunError> {
         let edicts = self.vm.machine_view().edicts();
         let layout = edicts.layout();
-        let step = match layout.opcodes() {
-            OpcodeSet::Game => layout.edict_size(),
-            OpcodeSet::Fteqw => 1,
+        let step = if layout.profile().runs_fte_vm() {
+            1
+        } else {
+            layout.edict_size()
         };
         value
             .checked_div(step)

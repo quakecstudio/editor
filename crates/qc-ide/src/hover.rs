@@ -10,7 +10,8 @@
 
 use std::path::Path;
 
-use qc_engines::{Builtin, BuiltinRef, Engine};
+use qc_engines::{Builtin, BuiltinRef, EngineBuiltins};
+use qc_progs::{Engine, GameProfile};
 use qc_project::{Loader, ModuleKind};
 use qc_sema::{DefId, DefKind, Definition, Location};
 use qc_syntax::{SyntaxNode, SyntaxToken};
@@ -45,10 +46,10 @@ pub struct BuiltinInfo {
     pub key: BuiltinRef,
     /// The module's kind, which selects each engine's table (ENGT-3.11).
     pub kind: ModuleKind,
-    /// The engine the module targets.
+    /// The engine the module is checked against (ENGT-3.17).
     pub target: Engine,
-    /// Each engine of the target's game with a table for the module's kind, in `Engine::ALL`
-    /// order, with its entry for the builtin when it has one (ENGT-3.14, ENGT-3.15).
+    /// Each engine that plays the project's game with a table for the module's kind, in `Engine::ALL`
+    /// order, with its entry for the builtin when it has one (ENGT-3.14, ENGT-3.17).
     pub engines: Vec<(Engine, Option<Builtin>)>,
 }
 
@@ -151,14 +152,15 @@ fn builtin_info(state: &ModuleState, data: &ModuleData, def: &Definition) -> Opt
         return None;
     }
     let key = data.builtins.get(&def.name)?.clone();
-    let engines = Engine::of_game(state.engine.game())
-        .filter(|engine| engine.has_table(state.kind))
-        .map(|engine| (engine, key.lookup(engine, state.kind)))
+    let engines = GameProfile::of_game(state.profile.game())
+        .map(|profile| (profile.engine(), EngineBuiltins::new(profile, state.kind)))
+        .filter(|(_, builtins)| builtins.exist())
+        .map(|(engine, builtins)| (engine, key.lookup(builtins)))
         .collect();
     Some(BuiltinInfo {
         key,
         kind: state.kind,
-        target: state.engine,
+        target: state.profile.engine(),
         engines,
     })
 }

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use qc_ide::ModuleBuild;
-use qc_progs::{Game, OpcodeSet};
+use qc_progs::{Game, GameProfile};
 use qc_project::Loader;
 use qs_engine::Flavour;
 use qs_sim::debug::resolve;
@@ -43,7 +43,7 @@ struct LineProgram {
 }
 
 /// A project built to play: its root, its first program, the mod folder the program is in,
-/// the add-on of the game it is built on (PRJ-2.13) and the game it is for.
+/// the add-on of the game it is built on (PRJ-2.13) and what it is played as.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BuiltProgram {
     pub(crate) project: PathBuf,
@@ -51,9 +51,8 @@ pub(crate) struct BuiltProgram {
     pub(crate) mod_name: String,
     pub(crate) base: Option<String>,
     pub(crate) flavour: Flavour,
-    pub(crate) game: Game,
-    /// The opcodes the program is run with, its module's engine's.
-    pub(crate) opcodes: OpcodeSet,
+    /// The game and the engine its module is for (ENGT-3.17).
+    pub(crate) profile: GameProfile,
 }
 
 impl<L: Loader> Workbench<L> {
@@ -119,23 +118,21 @@ impl<L: Loader> Workbench<L> {
         // ADR-0008, PRJ-3.15: the game of the module played, which another module may not be for.
         let played = built.name.clone();
         let flavour = self.flavour_where(|module| module.name == played);
-        let game = self.module_game(&played);
-        let opcodes = self.module_opcodes(&played);
+        let profile = self.module_profile(&played);
         // L-173: the game folder is the project's mod, whatever folder the module builds to.
         let mod_name = self
             .host
             .project_mod()
             .map(str::to_owned)
             .ok_or(PreviewError::Build(WorkbenchError::NoProject))?;
-        let progs = place_program(&project, &mod_name, &built.output, game)?;
+        let progs = place_program(&project, &mod_name, &built.output, profile.game())?;
         Ok(BuiltProgram {
             project,
             progs,
             mod_name,
             base: self.host.project_base().map(str::to_owned),
             flavour,
-            game,
-            opcodes,
+            profile,
         })
     }
 
@@ -155,7 +152,7 @@ impl<L: Loader> Workbench<L> {
             Some(name) => modules.find(|(module, _, _)| *module == name),
             None => modules.next(),
         };
-        module.map_or(GameName::Quake, |(_, engine, _)| GameName::of(engine))
+        module.map_or(GameName::Quake, |(_, profile, _)| GameName::of(profile))
     }
 
     /// The game data the modules `wanted` is true of play over: [`Self::game_where`]'s.
@@ -171,7 +168,7 @@ impl<L: Loader> Workbench<L> {
             .project_modules()
             .iter()
             .filter(|module| wanted(module))
-            .map(|module| GameName::of(module.engine))
+            .map(|module| GameName::of(module.profile))
             .max()
             .unwrap_or(GameName::Quake)
     }

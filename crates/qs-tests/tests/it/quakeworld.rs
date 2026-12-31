@@ -12,11 +12,11 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use qc_builtins::{EngineProfile, MockBuiltins, Precache, Unimplemented};
+use qc_builtins::{EngineState, MockBuiltins, Precache, Unimplemented};
 use qc_codegen::compile_module;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
-use qc_progs::{Def, Definitions, Game, Progs, ReadError, ReadOptions};
+use qc_progs::{Def, Definitions, Game, GameProfile, Progs, ReadError, ReadOptions};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::{Etype, Slot};
 use qc_vm::{ErrorKind, Machine, NoObserver, RunError, ServerState};
@@ -128,7 +128,18 @@ struct Ran {
 }
 
 fn run_in(definitions: Definitions, source: &str) -> Ran {
-    run_with(definitions, source, MockBuiltins::default())
+    let builtins = builtins_of(GameProfile::own(definitions.game()));
+    run_with(definitions, source, builtins)
+}
+
+/// The mock builtins of `profile`.
+fn builtins_of(profile: GameProfile) -> MockBuiltins {
+    MockBuiltins::with_engine(EngineState::new(profile, "test", 0, 1))
+}
+
+/// The mock builtins of QuakeWorld's own server.
+fn quake_worlds() -> MockBuiltins {
+    builtins_of(GameProfile::own(Game::QuakeWorld))
 }
 
 /// `run` of `source` compiled against `definitions`, called through `builtins`.
@@ -237,24 +248,21 @@ fn quake_worlds_48_is_unimplemented() {
     run_in(Definitions::Quake, source).result.unwrap();
 }
 
-// spec QW-3.4: under vkQuake's profile QuakeWorld's #48 is still PF_Fixme, failing as that
-// profile's does, and #83 is still past the table; the compiler differential's mode returns 0
+// spec QW-3.4: on FTEQW QuakeWorld's #48 is still PF_Fixme and #83 is still past the table; the
+// compiler differential's mode returns 0
 #[test]
 fn quake_worlds_table_holds_under_every_profile() {
     let source = "void(vector o, vector d, float c, float n) b = #48;\n\
                   void() run = { b('0 0 0', '0 0 0', 0, 0); };\n";
-    let vkquake = || {
-        let mut builtins = MockBuiltins::default();
-        builtins.engine_mut().profile = EngineProfile::VkQuake;
-        builtins
-    };
-    let failed = run_with(Definitions::QuakeWorld, source, vkquake())
-        .result
-        .unwrap_err();
-    assert_eq!(failed.message(), "unimplemented builtin #48 - b");
-    let past = run_with(Definitions::QuakeWorld, &calling(83), vkquake()).result;
-    assert_eq!(past.map_err(|e| e.kind), Err(ErrorKind::BadBuiltin));
-    let mut zero = MockBuiltins::default();
+    for profile in GameProfile::of_game(Game::QuakeWorld) {
+        let run =
+            |source: &str| run_with(Definitions::QuakeWorld, source, builtins_of(profile)).result;
+        let failed = run(source).unwrap_err();
+        assert_eq!(failed.message(), "unimplemented bulitin", "{profile:?}");
+        let past = run(&calling(83)).map_err(|e| e.kind);
+        assert_eq!(past, Err(ErrorKind::BadBuiltin), "{profile:?}");
+    }
+    let mut zero = quake_worlds();
     zero.engine_mut().unimplemented = Unimplemented::ReturnsZero;
     run_with(Definitions::QuakeWorld, source, zero)
         .result
@@ -325,9 +333,9 @@ fn logfrag_checks_its_edicts() {
         .unwrap();
 }
 
-/// Builtins with `progs/x.mdl` and `misc/x.wav` precached.
-fn precached() -> MockBuiltins {
-    let mut builtins = MockBuiltins::default();
+/// `game`'s builtins with `progs/x.mdl` and `misc/x.wav` precached.
+fn precached(game: Game) -> MockBuiltins {
+    let mut builtins = builtins_of(GameProfile::own(game));
     let engine = builtins.engine_mut();
     engine.precache(Precache::Model, "progs/x.mdl").unwrap();
     engine.precache(Precache::Sound, "misc/x.wav").unwrap();
@@ -342,13 +350,13 @@ fn quake_worlds_setmodel_sizes_only_inline_models() {
                   void(entity e, vector min, vector max) setsize = #4;\n\
                   void() run = { setsize(self, '1 1 1', '2 2 2'); self.origin = '100 0 0';\n\
                   setmodel(self, \"progs/x.mdl\"); };\n";
-    let qw = run_with(Definitions::QuakeWorld, source, precached());
+    let qw = run_with(Definitions::QuakeWorld, source, precached(Game::QuakeWorld));
     qw.result.as_ref().unwrap();
     assert_eq!(qw.field("modelindex", 0).as_f32(), 2.0);
     assert_eq!(qw.vector("mins"), [1.0; 3]);
     assert_eq!(qw.vector("size"), [1.0; 3]);
     assert_eq!(qw.vector("absmin"), [0.0; 3], "not linked again");
-    let quake = run_with(Definitions::Quake, source, precached());
+    let quake = run_with(Definitions::Quake, source, precached(Game::Quake));
     quake.result.as_ref().unwrap();
     let mins = SystemDefs::QUAKE.field_by_name("mins").unwrap().slot;
     let quake_mins = quake.machine.edicts().field(quake.edict, mins).unwrap();
@@ -378,7 +386,12 @@ fn quake_worlds_sound_checks_volume_then_attenuation() {
         )
     };
     let qw = |volume: &str, atten: &str| {
-        run_with(Definitions::QuakeWorld, &source(volume, atten), precached()).result
+        run_with(
+            Definitions::QuakeWorld,
+            &source(volume, atten),
+            precached(Game::QuakeWorld),
+        )
+        .result
     };
     qw("0", "0").unwrap();
     qw("1", "4").unwrap();
@@ -411,14 +424,15 @@ fn quake_worlds_sound() {
              void() run = {{ sound({entity}, {channel}, \"{sample}\", 1, 1); }};\n"
         )
     };
-    let qw = |text: &str| run_with(Definitions::QuakeWorld, text, precached()).result;
+    let qw =
+        |text: &str| run_with(Definitions::QuakeWorld, text, precached(Game::QuakeWorld)).result;
     qw(&source("self", 15, "misc/x.wav")).unwrap();
     let past = qw(&source("self", 16, "misc/x.wav")).unwrap_err();
     assert_eq!(past.message(), "SV_StartSound: channel = 16");
     let quake = run_with(
         Definitions::Quake,
         &source("self", 8, "misc/x.wav"),
-        precached(),
+        precached(Game::Quake),
     );
     assert_eq!(
         quake.result.unwrap_err().message(),
@@ -429,7 +443,7 @@ fn quake_worlds_sound() {
                void() run = { sound(1, 0, \"misc/y.wav\", 1, 1); };\n";
     qw(bad).unwrap();
     qw(&bad.replace("misc/y.wav", "")).unwrap();
-    let mut full = precached();
+    let mut full = precached(Game::QuakeWorld);
     full.engine_mut().buffers.unreliable = usize::MAX;
     let read = run_with(
         Definitions::QuakeWorld,
@@ -562,7 +576,7 @@ fn quake_worlds_write_destinations() {
         ),
         (1, 2, 8, 6)
     );
-    let mut loaded = MockBuiltins::default();
+    let mut loaded = quake_worlds();
     loaded.engine_mut().server_active = true;
     let late = run_with(Definitions::QuakeWorld, source, loaded)
         .result
@@ -584,7 +598,7 @@ fn quake_worlds_buffers_overflow() {
         )
     };
     let full = |dest: u32, used: usize| {
-        let mut builtins = MockBuiltins::default();
+        let mut builtins = quake_worlds();
         let buffers = &mut builtins.engine_mut().buffers;
         match dest {
             0 => buffers.unreliable = used,

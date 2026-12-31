@@ -222,6 +222,6 @@ impl Args {
         Ok(Palette::read(&required(search_path, "gfx/palette.lmp")?)
             .map_err(|e| Error::Load(e.to_string()))?
             .with_gamma(gamma)
-            .with_glowing(self.definition.into()))
+            .with_glowing(self.profile.game().into()))
     }
 }

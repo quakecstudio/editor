@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use qc_ide::Precached;
-use qc_progs::OpcodeSet;
+use qc_progs::GameProfile;
 use qs_commands::{Precondition, Preconditions};
 use qs_engine::{Client, EmbeddedHost, Flavour, WindowPlacement};
 use qs_install::Title;
@@ -164,8 +164,8 @@ struct Live {
     host: Host,
     /// Whether it plays the open project or an install.
     played: Played,
-    /// The opcodes the host was started with, which it keeps for as long as it runs.
-    opcodes: OpcodeSet,
+    /// The game and the engine the host was started with, which it keeps for as long as it runs.
+    profile: GameProfile,
     /// The map the game is on, from its last `map/loaded` (BRIDGE-3.1).
     map: Option<String>,
     /// The classnames of the map's entities the game loaded, in order (BRIDGE-4.13).
@@ -411,7 +411,7 @@ impl Preview {
             client: running.client,
             host: Host::Process(running.child),
             played: Played::Project,
-            opcodes: OpcodeSet::Game,
+            profile: GameProfile::default(),
             map: Some(map.to_owned()),
             classnames: classnames.iter().map(|&name| name.to_owned()).collect(),
             step: Step::Unchecked,

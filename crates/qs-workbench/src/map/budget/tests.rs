@@ -10,7 +10,8 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use qc_engines::{Bound, Bsp2, Engine, MapFormat, MapLimit, Measure, Past};
+use qc_engines::{Bound, Bsp2, MapFormat, MapLimit, Measure, Past};
+use qc_progs::Engine;
 use qc_project::FsLoader;
 use qs_bsp::LumpId;
 use qs_bsp::write::BspCounts;
@@ -403,7 +404,7 @@ fn a_program_that_does_not_build() {
 fn each_limit_at_and_above_its_bound() {
     for engine in Engine::ALL {
         for limit in MapLimit::ALL {
-            let Bound::At(fact) = engine.bound(limit, MapFormat::Bsp29) else {
+            let Bound::At(fact) = Bound::of(engine, limit, MapFormat::Bsp29) else {
                 continue;
             };
             let at = (measured(fact.most, MapFormat::Bsp29)).engine_budget(engine);

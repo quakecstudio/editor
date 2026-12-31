@@ -210,7 +210,7 @@ impl PlayedLevel {
                         world.level.game.world_mut().set_focus(focus(overlay.dest));
                         let ran = world.level.game.frame(FRAME);
                         if let Some(action) = world.level.game.host_action() {
-                            if action.removes_console(args.definition) {
+                            if action.removes_console(args.profile.game()) {
                                 overlay.dest = KeyDest::Game;
                             }
                             let demos = (&mut world.level.demos, &mut world.level.client);

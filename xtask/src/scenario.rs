@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use qc_progs::{Game, OpcodeSet};
+use qc_progs::{Game, GameProfile};
 use qs_sim::scenario::Scenario;
 use qs_workbench::scenario::play_on_game;
 
@@ -35,8 +35,8 @@ pub(crate) fn main(_root: &Path, args: &Args) -> Result<bool, String> {
         Scenario::parse(&text).map_err(|e| format!("{}: {e}", args.scenario.display()))?;
     let mut words = args.engine.clone();
     words.extend(scenario.engine.iter().cloned());
-    let first =
-        play_on_game(&words, &scenario, args.game, OpcodeSet::Game).map_err(|e| e.to_string())?;
+    let profile = GameProfile::own(args.game);
+    let first = play_on_game(&words, &scenario, profile).map_err(|e| e.to_string())?;
     for check in &first.checks {
         println!(
             "{}  line {}: expect {} (found {})",
@@ -51,9 +51,7 @@ pub(crate) fn main(_root: &Path, args: &Args) -> Result<bool, String> {
     }
     let mut same = true;
     for run in 2..=args.repeat {
-        if play_on_game(&words, &scenario, args.game, OpcodeSet::Game).map_err(|e| e.to_string())?
-            != first
-        {
+        if play_on_game(&words, &scenario, profile).map_err(|e| e.to_string())? != first {
             println!("FAIL  run {run} gave another result than run 1 (SCN-2.5)");
             same = false;
         }

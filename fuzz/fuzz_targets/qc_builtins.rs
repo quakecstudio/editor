@@ -12,9 +12,9 @@
 use libfuzzer_sys::fuzz_target;
 use qc_builtins::localization::{Localization, RRE_VARSTRING_LEN};
 use qc_builtins::tokenize::{MAX_QC_TOKENS, MAX_SEPARATORS, TokenIndex, Tokens};
-use qc_builtins::{EngineProfile, EngineState, MockBuiltins};
+use qc_builtins::{EngineState, MockBuiltins};
 use qc_progs::opcode::Opcode;
-use qc_progs::{Function, Progs, ProgsFile, Statement, write};
+use qc_progs::{Engine, Function, Game, GameProfile, Progs, ProgsFile, Statement, write};
 use qc_types::{PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, Slot};
 use qc_vm::{Machine, NoObserver, ServerState};
 
@@ -191,8 +191,8 @@ fn run(number: u32, parms: &[Vec<u8>]) -> Option<(MockBuiltins, Slot)> {
             machine.set_global(base + offset, *slot).unwrap();
         }
     }
-    let mut engine = EngineState::new("fuzz", 0, 1);
-    engine.profile = EngineProfile::VkQuake;
+    let profile = GameProfile::new(Game::Quake, Engine::VkQuake).ok()?;
+    let engine = EngineState::new(profile, "fuzz", 0, 1);
     let mut builtins = MockBuiltins::with_engine(engine);
     machine
         .execute_program(

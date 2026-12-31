@@ -127,7 +127,6 @@ fn run(
         .map_err(|e| format!("{e:?}"))?
         .edition();
     let options = LoadOptions {
-        opcodes: qc_progs::OpcodeSet::Game,
         localization,
         // H2-6.1: only Hexen II loads strings.txt.
         host_strings: HostStrings::default(),
@@ -144,7 +143,7 @@ fn run(
         command_line: CommandLine::default(),
         room: None,
         maxplayers: qs_sim::MaxPlayers::SINGLE,
-        profile: qs_sim::EngineProfile::Id,
+        profile: qc_progs::GameProfile::default(),
         basedir: String::new(),
         files: qs_sim::Files::default(),
         cheats: qs_sim::Cheats::Refused,

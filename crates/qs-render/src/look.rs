@@ -243,11 +243,11 @@ impl Look {
         }
     }
 
-    /// The look `game` is drawn in when none is chosen: QuakeSpasm's for Quake and QuakeWorld
-    /// (REND-13.1), uHexen2's GL build's for Hexen II (H2-28.1).
+    /// The look `profile` is drawn in when none is chosen: QuakeSpasm's for Quake and QuakeWorld
+    /// (REND-13.1), uHexen2's GL build's for Hexen II (H2-28.1), whatever the engine.
     #[must_use]
-    pub const fn default_for(game: qc_progs::Game) -> Self {
-        match game {
+    pub const fn default_for(profile: qc_progs::GameProfile) -> Self {
+        match profile.game() {
             qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => Self::QuakeSpasm,
             qc_progs::Game::Hexen2 => Self::Hexen2,
         }

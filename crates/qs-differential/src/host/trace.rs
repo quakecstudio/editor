@@ -64,8 +64,8 @@ impl Builtins for StringBuiltins<'_> {
         result
     }
 
-    fn limit(&self, game: qc_progs::Game) -> Option<u32> {
-        self.builtins.limit(game)
+    fn limit(&self) -> Option<u32> {
+        self.builtins.limit()
     }
 
     fn engine_string(&self, value: i32) -> Option<&[u8]> {
