@@ -69,7 +69,9 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
         .map_err(|e| format!("cannot run the differential suite: {e}"))?;
     // FTE's opcodes against FTEQW's own virtual machine: a minute at most, so in both modes.
     let fte = oracles::fte::check(root, &oracles, &oracles::fte::Args::default())?;
-    Ok(status.success() && fte)
+    let fte_server = oracles::fte_server::Args::default();
+    let fte_server = oracles::fte_server::check(root, &oracles, &fte_server)?;
+    Ok(status.success() && fte && fte_server)
 }
 
 /// The asset cache root (`$QS_TEST_ASSETS`, else the default under the cache directory), where

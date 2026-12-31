@@ -13,6 +13,7 @@ use qc_vm::convert::{double_to_int, float_to_int, int_to_float};
 
 use super::{BIT_MASK, BYTE_SHIFT, Baseline, Message, ORIGIN_TOLERANCE, Overflow};
 use crate::ClientId;
+use crate::builtins::PARM0;
 use crate::clients::Lifecycle;
 use crate::protocol::{
     SVC_SPAWNBASELINE, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_FRAME, U_LONGENTITY, U_MODEL, U_MOREBITS,
@@ -277,6 +278,22 @@ impl ServerCall<'_, '_, '_> {
         line.extend_from_slice(b" not precached\n");
         self.server.console_out.extend_from_slice(&line);
         0
+    }
+
+    /// `dprintf` and `dprintv` (H2-4.15): prints `value` for a developer where the first
+    /// parameter, the format, has its `%s`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::con_dprintf`].
+    pub(crate) fn hexen2_dprint_value(&mut self, value: &str) -> Result<(), RunError> {
+        let format = self.string_text(self.vm.parm_raw(PARM0));
+        let Some(at) = format.windows(2).position(|two| two == b"%s") else {
+            return self.con_dprintf(&format);
+        };
+        let (before, rest) = format.split_at(at);
+        let after = rest.get(2..).unwrap_or_default();
+        self.con_dprintf(&[before, value.as_bytes(), after].concat())
     }
 
     /// `SV_GetLevelname` (H2-13.5): `(int)` of the world's float `message`, when it is from 1

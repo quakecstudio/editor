@@ -17,6 +17,7 @@ use qc_builtins::engine_state::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, ModelBounds, Precache,
 };
 use qc_builtins::info::InfoTable;
+use qc_builtins::math;
 use qc_builtins::userinfo::ClientSlot;
 use qc_edict::EdictNumber;
 use qc_progs::{Game, QW_LIMIT_MAX_CLIENTS};
@@ -259,6 +260,8 @@ impl Server {
                 | H2_WHITE_FLASH
                 | H2_UPDATESOUNDPOS
                 | H2_STOPSOUND
+                | H2_DPRINTF
+                | H2_DPRINTV
         ) {
             return None;
         }
@@ -288,6 +291,14 @@ impl Server {
             // A MSG_ONE write is not counted by `qc-builtins`: mirror it on success.
             H2_PLAQUE_DRAW => call.hexen2_plaque(),
             H2_STARTEFFECT => return Some(call.hexen2_start_effect()),
+            H2_DPRINTF => {
+                let number = math::ftos(call.vm.parm_float(PARM1));
+                return Some(call.hexen2_dprint_value(&number));
+            }
+            H2_DPRINTV => {
+                let vector = math::vtos(call.vm.parm_vector(PARM1));
+                return Some(call.hexen2_dprint_value(&vector));
+            }
             _ => {}
         }
         Some(Ok(()))
@@ -337,6 +348,9 @@ const H2_ENDEFFECT: u32 = 89;
 const H2_WHITE_FLASH: u32 = 104;
 const H2_UPDATESOUNDPOS: u32 = 105;
 const H2_STOPSOUND: u32 = 106;
+/// Hexen II's `dprintf` and `dprintv` (H2-4.15).
+const H2_DPRINTF: u32 = 60;
+const H2_DPRINTV: u32 = 64;
 /// Hexen II's `tracearea` (H2-14.7).
 const H2_TRACEAREA: u32 = 33;
 /// Hexen II's `movestep` (H2-14.6).
@@ -563,6 +577,12 @@ impl Builtins for Server {
                 self.builtins.call(number, context)?;
                 ServerCall::in_builtin(context, self).mirror_client_print(SVC_CENTERPRINT);
                 Ok(())
+            }
+            DPRINT => {
+                self.builtins.call(number, context)?;
+                let mut call = ServerCall::in_builtin(context, self);
+                let text = call.joined_text(0);
+                call.con_dprintf(&text)
             }
             STUFFCMD => {
                 self.builtins.call(number, context)?;

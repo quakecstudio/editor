@@ -536,6 +536,8 @@ groups:
         summary: |
           A builtin is a function of the engine that a program calls. This brings FTE's table of them, the search by name, FTE's temporary strings and the memory a program allocates. A builtin whose port has not landed gives an error that names it.
 
+          The console text of id's own builtins comes with it. The state that FTE's builtins print to is one that every builtin can print to, so the messages that `docs/spec/builtins.md` gives id's builtins, such as `tried to sprint to a non-client`, and what `eprint` and `coredump` print reach the preview host's console too. `dprint` already does (P9-02).
+
           **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
 
           - `crates/qc-builtins/src/fte/table.rs`
@@ -558,6 +560,7 @@ groups:
         acceptance:
           - A builtin declared with number 0 is found by its name, and one FTE does not have gives FTE's message when it is called
           - Two results of `ftos` kept by a program for FTEQW are two strings
+          - A console message of id's builtins (BUILTIN-3.4) is on the preview host's console, for Quake on id's engine too
           - A call of a builtin that is not ported yet names it in the error
           - Each statement of the spec has a test that cites it
           - The PR names what in the running preview host calls each new module
@@ -755,7 +758,7 @@ groups:
           - `crates/qs-sim/src/fteqw/pusher.rs`
           - `crates/qs-sim/src/fteqw/placing.rs`
 
-          **The spec.** FTEBI-21 and FTEBI-22 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEBI-21 and FTEBI-22 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands. FTEBI-21 also needs a statement for a move that is given the world to ignore. In FTE it ignores nothing (`World_Move`). In id's engine it ignores all that the world owns.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:

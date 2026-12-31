@@ -12,17 +12,20 @@ publish.workspace = true
 # The binaries' command lines.
 clap = { workspace = true, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 qc-builtins.workspace = true
+qc-codegen.workspace = true
 qc-edict.workspace = true
 qc-progs.workspace = true
+qc-sema.workspace = true
 qc-trace.workspace = true
 qc-types.workspace = true
 qc-vm.workspace = true
+qs-bsp.workspace = true
+qs-diff.workspace = true
 qs-map.workspace = true
+qs-map-bsp.workspace = true
 qs-sim.workspace = true
 
 [dev-dependencies]
-qc-codegen.workspace = true
-qc-sema.workspace = true
 qc-syntax.workspace = true
 
 [lints]

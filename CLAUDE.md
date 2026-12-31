@@ -115,6 +115,7 @@ cargo xtask oracles                       # build the oracles from id's sources,
 cargo xtask oracles maps                  # build id's qbsp, vis and light and ericw-tools (CMake, TBB, Embree 4) and compile a room with each (network)
 cargo xtask oracles models [--rounds n]   # build id's modelgen and compare the models it and qs-mdl write from the same generated scripts (L-47, MDL-8; network)
 cargo xtask oracles fte [--record]         # FTE's opcodes in our VM against FTEQW's own virtual machine: the vectors of docs/spec/vectors/fte-vm/ and random programs (FTEVM; network)
+cargo xtask oracles fte-server [--record]  # small programs in our server against FTEQW's own dedicated server: docs/spec/vectors/fte-server/ (network)
 cargo xtask oracles build                 # build the oracles (id's VM and qcc, the pinned FTEQCC) and print where they are, for the jobs that only need their programs
 cargo xtask oracles id101|rerelease <codebase dir>  # id 1.01 through qcc, or the rerelease's codebases through FTEQCC, and each through our compiler
 cargo xtask oracles fuzz all --time 600   # fuzz the VM oracle's own targets (scenario, init, progs) with libFuzzer (clang)
