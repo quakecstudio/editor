@@ -92,7 +92,7 @@ class CheckRules(unittest.TestCase):
                           "from a later phase")
 
     def test_unknown_milestone_is_a_problem_not_an_exception(self):
-        for milestone in ("P9", "Phase 1", None):
+        for milestone in ("P99", "Phase 1", None):
             self.assert_flags(lambda r, k, i, m=milestone: k[self.middle].update(milestone=m),
                               f"{self.middle}: unknown milestone {milestone}")
 
