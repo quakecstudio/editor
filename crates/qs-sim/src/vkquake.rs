@@ -30,6 +30,9 @@ const INFOKEY: u32 = 80;
 const TRACEBOX: u32 = 90;
 const FORCEINFOKEY: u32 = 213;
 const CLIENTCOMMAND: u32 = 440;
+/// `dropclient` and `spawnclient` (BUILTIN-18.46, BUILTIN-18.45).
+const DROPCLIENT: u32 = 453;
+const SPAWNCLIENT: u32 = 454;
 
 impl Server {
     /// Whether the program's engine is vkQuake, which adds these builtins and its bots'
@@ -55,6 +58,9 @@ impl Server {
             TRACEBOX => Some(ServerCall::in_builtin(context, self).tracebox()),
             MULTICAST => Some(self.multicast_vkquake(context)),
             INFOKEY | FORCEINFOKEY | CLIENTCOMMAND => Some(self.client_info(number, context)),
+            // The bot builtins act on the world's slots.
+            SPAWNCLIENT => Some(ServerCall::in_builtin(context, self).spawn_client()),
+            DROPCLIENT => Some(ServerCall::in_builtin(context, self).drop_client_builtin()),
             _ => None,
         }
     }

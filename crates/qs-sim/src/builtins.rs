@@ -109,10 +109,7 @@ pub(crate) const AMBIENTSOUND: u32 = 74;
 const CVAR_SET: u32 = 72;
 /// `setspawnparms` (BUILTIN-8.7).
 const SETSPAWNPARMS: u32 = 78;
-/// vkQuake's `dropclient`, `spawnclient` and `clienttype` (BUILTIN-18.46, BUILTIN-18.45,
-/// BUILTIN-18.20).
-const DROPCLIENT: u32 = 453;
-const SPAWNCLIENT: u32 = 454;
+/// vkQuake's `clienttype` (BUILTIN-18.20).
 const CLIENTTYPE: u32 = 455;
 /// `precache_model2`.
 const PRECACHE_MODEL2: u32 = 75;
@@ -586,13 +583,6 @@ impl Builtins for Server {
                 self.builtins.call(number, context)?;
                 ServerCall::in_builtin(context, self).set_spawn_parms();
                 Ok(())
-            }
-            // BUILTIN-18.45, BUILTIN-18.46: the bot builtins act on the world's slots.
-            SPAWNCLIENT if self.runs_vkquakes_builtins() => {
-                ServerCall::in_builtin(context, self).spawn_client()
-            }
-            DROPCLIENT if self.runs_vkquakes_builtins() => {
-                ServerCall::in_builtin(context, self).drop_client_builtin()
             }
             CLIENTTYPE => {
                 self.builtins.call(number, context)?;
