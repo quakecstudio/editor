@@ -25,6 +25,7 @@ use super::mesh::is_external_brush_model;
 use super::sound::{GameMusic, cd_sheet};
 use crate::args::{Args, engine_style};
 use crate::audio::{MusicFiles, MusicPlace, RootMusic};
+use crate::game::tests::quake_world_progs;
 use crate::rand::Rand;
 
 /// A game root removed when the test ends.
@@ -410,7 +411,7 @@ fn each_fte_mod_keeps_its_own_settings() {
 #[test]
 fn a_programs_header_names_its_game() {
     use qc_progs::Game;
-    let progs = crate::game::tests::quake_world_progs();
+    let progs = quake_world_progs();
     let root = quake("fte-header", &[("mod/progs.dat", &progs)]);
     let args = fte_args(&root, &["-game", "mod"]);
     assert_eq!(args.profile.game(), Game::Quake);

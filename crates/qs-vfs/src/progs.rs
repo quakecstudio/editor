@@ -56,7 +56,7 @@ impl<H: HostFs> Vfs<H> {
         }
         match profile.game() {
             Game::Hexen2 => self.hexen2_progs(map),
-            game @ (Game::Quake | Game::QuakeWorld) => self.own_progs(game).to_owned(),
+            Game::Quake | Game::QuakeWorld => self.own_progs(profile.game()).to_owned(),
         }
     }
 

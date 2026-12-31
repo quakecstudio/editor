@@ -170,22 +170,24 @@ impl Mended {
     }
 }
 
-/// The text that `set <name>` gives the setting: what is in the quotes, or the rest of the line
-/// without a comment and the spaces before it.
-fn set_text(words: &Words, rules: ParseRules) -> Vec<u8> {
-    let rest = tokenize(&words.args, rules).args;
-    if let ([_, _, text], Some(b'"')) = (words.argv.as_slice(), rest.first()) {
-        return text.clone();
+impl Words {
+    /// The text that `set <name>` gives the setting: what is in the quotes, or the rest of the line
+    /// without a comment and the spaces before it.
+    fn set_text(&self, rules: ParseRules) -> Vec<u8> {
+        let rest = tokenize(&self.args, rules).args;
+        if let ([_, _, text], Some(b'"')) = (self.argv.as_slice(), rest.first()) {
+            return text.clone();
+        }
+        let comment = rest.windows(2).position(|pair| pair == b"//");
+        let text = rest.get(..comment.unwrap_or(rest.len()));
+        let text = text.unwrap_or_default();
+        let end = text
+            .iter()
+            .rposition(|byte| !matches!(byte, b' ' | b'\t' | b'\r'));
+        text.get(..end.map_or(0, |end| end.saturating_add(1)))
+            .unwrap_or_default()
+            .to_vec()
     }
-    let comment = rest.windows(2).position(|pair| pair == b"//");
-    let text = rest.get(..comment.unwrap_or(rest.len()));
-    let text = text.unwrap_or_default();
-    let end = text
-        .iter()
-        .rposition(|byte| !matches!(byte, b' ' | b'\t' | b'\r'));
-    text.get(..end.map_or(0, |end| end.saturating_add(1)))
-        .unwrap_or_default()
-        .to_vec()
 }
 
 impl World {
@@ -211,7 +213,7 @@ impl World {
             self.print(format!("{command} {setting} <value>\n"));
             return;
         };
-        let text = set_text(words, ParseRules::of(self.game()));
+        let text = words.set_text(ParseRules::of(self.game()));
         let text = String::from_utf8_lossy(&text).into_owned();
         let cvars = &mut self.server.builtins.engine_mut().cvars;
         cvars.create_by_console(setting, &text);

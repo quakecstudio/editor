@@ -426,8 +426,8 @@ impl Args {
 
     /// QuakeWorld's game directory for a level's search path (QW-15.2, QW-15.8): a new host's
     /// last `-game`, which its startup text runs as the server's `gamedir`
-    /// ([`Self::startup_text`]); a kept host's, as its console last set it. `None` for Quake, and under FTE, whose search path has the folders
-    /// of the command line alone (FS-7.5).
+    /// ([`Self::startup_text`]); a kept host's, as its console last set it. `None` for Quake, and
+    /// under FTE, whose search path has the folders of the command line alone (FS-7.5).
     fn quake_world_gamedir(&self, host: Option<&HostState>) -> Option<String> {
         if self.profile.starts_as_fte() {
             return None;

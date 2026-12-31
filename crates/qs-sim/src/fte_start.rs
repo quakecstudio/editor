@@ -10,6 +10,8 @@
 //! [`FteStart`]: how FTE's engine starts the game that it found in the base directory (FTEBI-53): the
 //! commands it runs, the settings that say which game it is, and the map it opens on.
 
+use core::fmt::Write as _;
+
 use qs_vfs::{BaseFolders, FteqwGame, HostFs, Vfs};
 
 use crate::world::HostState;
@@ -75,7 +77,7 @@ impl<'a, H: HostFs> FteStart<'a, H> {
         for (command, words) in self.plus_sets() {
             text.push_str(command);
             for word in words {
-                text.push_str(&format!(" \"{word}\""));
+                let _infallible = write!(text, " \"{word}\"");
             }
             text.push('\n');
         }

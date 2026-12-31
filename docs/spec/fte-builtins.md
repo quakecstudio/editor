@@ -88,8 +88,8 @@ FS-7 says how the game's files are found, and what its manifest gives.
   tries two more aliases before it, `dedicated_start` on a server with no player of its own and `startmap_dm` for a
   deathmatch. Ours reads neither.
 - **FTEBI-53.9** Not FTE's: the preview host has a `config.cfg` of its own for each mod, as it has for each of its other games
-  (INPUT-4.5). It is `quakec-engine-fteqw-` and the mod's folder, in small letters, with `.cfg`. A character that is no
-  letter, digit, `-` or `_` becomes `_`. `default.cfg` is the game's, so that the keys its programs need are bound.
+  (INPUT-4.5). It is `quakec-engine-fteqw-` and the last `-game` folder, in small letters, with `.cfg`. With no `-game` it
+  has the name of the base folder. A character that is no letter, digit, `-` or `_` becomes `_`. `default.cfg` is the game's, so that the keys its programs need are bound.
   FTE saves its settings in the game's folder. What it does with a game's own `config.cfg` when a nearer folder has another
   `default.cfg` therefore has no part here.
 

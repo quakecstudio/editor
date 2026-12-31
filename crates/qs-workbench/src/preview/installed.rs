@@ -18,6 +18,7 @@ use qc_progs::{Engine, Game, GameProfile, NotPlayed, Progs, ReadOptions};
 use qs_commands::{Command, NoParams, Outcome, RegisterError, Registry};
 use qs_engine::{MISSION_PACK_OPTION, RunRoot};
 use qs_install::{GameBase, GameDir, Install, Release, Title, is_published};
+use qs_sim::FteStart;
 use qs_vfs::{H2_HEXENWORLD, H2_MISSION_PACK, LoadedFile, StdFs, Vfs, VfsError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -262,13 +263,17 @@ impl InstalledPlay {
         let mut args = vec!["-basedir".to_owned(), base.into_owned()];
         args.extend(run_root.game_words());
         args.extend_from_slice(words);
-        let vfs = match self.title() {
-            _ if loads.starts_as_fte() => Vfs::fteqw(StdFs, &args, "."),
-            Title::Quake => Vfs::new(StdFs, &args, ".")?,
-            Title::Hexen2 => Vfs::hexen2(StdFs, &args, ".")?,
+        let vfs = if loads.starts_as_fte() {
+            Vfs::fteqw(StdFs, &args, ".")
+        } else {
+            match self.title() {
+                Title::Quake => Vfs::new(StdFs, &args, ".")?,
+                Title::Hexen2 => Vfs::hexen2(StdFs, &args, ".")?,
+            }
         };
         let map = self.map_name().unwrap_or_default();
-        let name = vfs.server_progs(loads, &map, None);
+        let named = FteStart::new(&vfs, &args).named_program(None);
+        let name = vfs.server_progs(loads, &map, named.as_deref());
         Ok(vfs.load(name.as_bytes())?.map(LoadedFile::into_bytes))
     }
 
