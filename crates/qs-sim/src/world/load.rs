@@ -587,12 +587,9 @@ impl World {
         let game = self.game();
         let mut call = self.call(progs);
         for _ in 0..2 {
-            match game {
-                Game::Quake | Game::Hexen2 => call.physics(SETTLE_FRAMETIME, &clients),
-                // QW-7.3: QuakeWorld's physics take their time from its clock.
-                Game::QuakeWorld => call.physics_quakeworld(),
-            }
-            .map_err(WorldError::Frame)?;
+            // QW-7.3: QuakeWorld's physics take their time from its clock.
+            call.physics(SETTLE_FRAMETIME, &clients)
+                .map_err(WorldError::Frame)?;
         }
         // QW-7.3: then the level's movement settings.
         match game {

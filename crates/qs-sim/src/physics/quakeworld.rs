@@ -2,21 +2,16 @@
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_phys.c, SV_Physics, SV_ProgStartFrame, SV_RunEntity, SV_RunNewmis, SV_Push, SV_PushMove, SV_Physics_Pusher, SV_SetMoveVars
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_phys.c, SV_Physics, SV_RunEntity, SV_RunNewmis, SV_SetMoveVars
 
-//! QuakeWorld's server frame (`docs/spec/quakeworld.md`, QW-5 and QW-6): the physics run on the
-//! server's own clock, once enough time has passed, and the clients are moved from their packets
-//! instead. What QuakeWorld's movers share with Quake's is in the parent module, with each
-//! difference there.
+//! What only QuakeWorld's server frame has (`docs/spec/quakeworld.md`, QW-5): its state, the clock
+//! its physics run on, and the one run of an entity for each value of that clock.
 
-use qc_progs::QW_LIMIT_MAX_CLIENTS;
 use qc_types::Slot;
-use qc_vm::convert::{double_to_float, float_to_int};
-use qc_vm::{ErrorKind, RunError};
-use qs_units::{Axis, Vec3};
+use qc_vm::RunError;
+use qc_vm::convert::double_to_float;
 
-use super::{MoveType, test_entity_position};
-use crate::server::{FL_ONGROUND, ServerCall};
+use crate::server::ServerCall;
 use qs_bytes::crc::crc_block;
 
 use qs_bsp::MapChecksums;
@@ -34,9 +29,6 @@ use crate::world::quakeworld::{
 
 /// `SV_RunNewmis`'s `host_frametime = 0.05;` (QW-5.5).
 const NEWMIS_FRAMETIME: f64 = 0.05;
-/// `SV_Physics_Pusher`'s `if (l > 1.0/64)`: a think that moved its pusher further is pushed
-/// (QW-6.6).
-const SNAP_LENGTH: f64 = 1.0 / 64.0;
 
 /// QuakeWorld's server state the physics read: its clocks and the level's movement settings.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -157,13 +149,13 @@ impl ServerCall<'_, '_, '_> {
         };
     }
 
-    /// QuakeWorld's `SV_Physics` (QW-5.2, QW-5.3): nothing until `sv_mintic` has passed since
-    /// the last run, then `StartFrame` and every edict but the clients', in order.
-    pub(crate) fn physics_quakeworld(&mut self) -> Result<(), RunError> {
+    /// The start of QuakeWorld's `SV_Physics` (QW-5.2): the frame time of a run, or `None` until
+    /// `sv_mintic` has passed since the last one.
+    pub(super) fn begin_run(&mut self) -> Option<f64> {
         let realtime = self.server.quakeworld.realtime;
         let mut frametime = realtime - self.server.quakeworld.old_time;
         if frametime < f64::from(self.setting(Setting::MinTic)) {
-            return Ok(());
+            return None;
         }
         let maxtic = f64::from(self.setting(Setting::MaxTic));
         if frametime > maxtic {
@@ -171,40 +163,11 @@ impl ServerCall<'_, '_, '_> {
         }
         self.server.quakeworld.old_time = realtime;
         self.set_global("frametime", Slot::from_f32(double_to_float(frametime)));
-        self.prog_start_frame()?;
-        let mut n = 0;
-        while n < self.vm.machine_view().edicts().num_edicts() {
-            if !self.is_free(n) {
-                if self.global("force_retouch").as_f32() != 0.0 {
-                    self.link_and_touch(n)?;
-                }
-                // "clients are run directly from packets"
-                if n == 0 || n > QW_LIMIT_MAX_CLIENTS {
-                    self.run_entity(n, frametime)?;
-                    frametime = self.run_newmis(frametime)?;
-                }
-            }
-            n = n.saturating_add(1);
-        }
-        let retouch = self.global("force_retouch").as_f32();
-        if retouch != 0.0 {
-            self.set_global("force_retouch", Slot::from_f32(retouch - 1.0));
-        }
-        Ok(())
-    }
-
-    /// `SV_ProgStartFrame` (QW-5.3): `StartFrame` with `self` and `other` the world.
-    pub(crate) fn prog_start_frame(&mut self) -> Result<(), RunError> {
-        let world = self.value_of(0);
-        self.set_global("self", Slot::from_i32(world));
-        self.set_global("other", Slot::from_i32(world));
-        self.set_time(self.clock());
-        let start = self.global("StartFrame").as_i32();
-        self.run(start)
+        Some(frametime)
     }
 
     /// `SV_RunEntity` (QW-5.4): an entity runs once for each `realtime`.
-    fn run_entity(&mut self, ent: usize, frametime: f64) -> Result<(), RunError> {
+    pub(super) fn run_entity(&mut self, ent: usize, frametime: f64) -> Result<(), RunError> {
         let now = double_to_float(self.server.quakeworld.realtime);
         #[expect(
             clippy::float_cmp,
@@ -215,26 +178,7 @@ impl ServerCall<'_, '_, '_> {
             return Ok(());
         }
         self.set_float(ent, "lastruntime", now);
-        match self.movetype(ent) {
-            MoveType::Push => self.physics_pusher_quakeworld(ent, frametime),
-            MoveType::None => self.run_think(ent, frametime).map(drop),
-            MoveType::Noclip => self.physics_noclip(ent, frametime),
-            MoveType::Step => self.physics_step(ent, frametime),
-            MoveType::Toss | MoveType::Bounce | MoveType::Fly | MoveType::FlyMissile => {
-                self.physics_toss(ent, frametime)
-            }
-            other @ (MoveType::Walk
-            | MoveType::BounceMissile
-            | MoveType::Follow
-            | MoveType::PushPull
-            | MoveType::Swim
-            | MoveType::Other(_)) => {
-                let value = float_to_int(other.to_float());
-                Err(self.vm.run_error(ErrorKind::Fatal {
-                    message: format!("SV_Physics: bad movetype {value}"),
-                }))
-            }
-        }
+        self.move_entity(ent, frametime)
     }
 
     /// `SV_RunNewmis` (QW-5.5): the entity `newmis` names runs at once, a twentieth of a second,
@@ -249,155 +193,4 @@ impl ServerCall<'_, '_, '_> {
         self.run_entity(ent, NEWMIS_FRAMETIME)?;
         Ok(NEWMIS_FRAMETIME)
     }
-
-    /// QuakeWorld's `SV_Physics_Pusher` (QW-6.6): Quake's (PHYS-3.1) with QuakeWorld's push,
-    /// and a think that moved its pusher pushes the others along that move.
-    fn physics_pusher_quakeworld(&mut self, ent: usize, frametime: f64) -> Result<(), RunError> {
-        let oldltime = self.float(ent, "ltime");
-        let thinktime = self.float(ent, "nextthink");
-        // PHYS-9.7: `thinktime < ent->v.ltime + host_frametime` is compared in double, and
-        // `movetime = host_frametime` stored as a float.
-        let movetime = if f64::from(thinktime) < f64::from(oldltime) + frametime {
-            let movetime = thinktime - oldltime;
-            if movetime < 0.0 { 0.0 } else { movetime }
-        } else {
-            double_to_float(frametime)
-        };
-        if movetime != 0.0 {
-            self.push_move_quakeworld(ent, movetime)?;
-        }
-        if thinktime > oldltime && thinktime <= self.float(ent, "ltime") {
-            let oldorg = self.vector(ent, "origin");
-            self.set_float(ent, "nextthink", 0.0);
-            self.set_time(self.clock());
-            let value = self.value_of(ent);
-            let world = self.value_of(0);
-            self.set_global("self", Slot::from_i32(value));
-            self.set_global("other", Slot::from_i32(world));
-            let think = self.function(ent, "think");
-            self.run(think)?;
-            if self.is_free(ent) {
-                return Ok(());
-            }
-            let origin = self.vector(ent, "origin");
-            let moved = origin - oldorg;
-            if f64::from(moved.length()) > SNAP_LENGTH {
-                self.set_vector(ent, "origin", oldorg);
-                self.push(ent, moved)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// QuakeWorld's `SV_PushMove` (QW-6.5): the pusher's `ltime` advances only when its push
-    /// was not blocked.
-    fn push_move_quakeworld(&mut self, pusher: usize, movetime: f32) -> Result<(), RunError> {
-        let velocity = self.vector(pusher, "velocity");
-        if velocity.is_zero() {
-            let ltime = self.float(pusher, "ltime");
-            self.set_float(pusher, "ltime", ltime + movetime);
-            return Ok(());
-        }
-        let step = velocity * movetime;
-        if self.push(pusher, step)? {
-            let ltime = self.float(pusher, "ltime");
-            self.set_float(pusher, "ltime", ltime + movetime);
-        }
-        Ok(())
-    }
-
-    /// `SV_Push` (QW-6.4): moves `pusher` by `step` and each entity in its way or riding it,
-    /// none by a trace; whether nothing blocked it.
-    fn push(&mut self, pusher: usize, step: Vec3) -> Result<bool, RunError> {
-        let mins = self.vector(pusher, "absmin") + step;
-        let maxs = self.vector(pusher, "absmax") + step;
-        let pushorig = self.vector(pusher, "origin");
-        self.set_vector(pusher, "origin", pushorig + step);
-        self.link(pusher)?;
-        let mut moved: Vec<(usize, Vec3)> = Vec::new();
-        let mut check = 1;
-        while check < self.vm.machine_view().edicts().num_edicts() {
-            let n = check;
-            check = check.saturating_add(1);
-            if self.is_free(n)
-                || matches!(
-                    self.movetype(n),
-                    MoveType::Push | MoveType::None | MoveType::Noclip
-                )
-            {
-                continue;
-            }
-            // Already stuck with the pusher out of the way: left where it is.
-            let solid = self.solid_after_push(pusher);
-            self.set_float(pusher, "solid", 0.0);
-            let block = self.stuck(n)?;
-            self.set_float(pusher, "solid", solid);
-            if block {
-                continue;
-            }
-            let riding =
-                self.flags(n) & FL_ONGROUND != 0 && self.entity(n, "groundentity") == pusher;
-            if !riding {
-                let (absmin, absmax) = (self.vector(n, "absmin"), self.vector(n, "absmax"));
-                let apart = Axis::ALL.iter().any(|&axis| absmin[axis] >= maxs[axis])
-                    || Axis::ALL.iter().any(|&axis| absmax[axis] <= mins[axis]);
-                if apart || !self.stuck(n)? {
-                    continue;
-                }
-            }
-            let from = self.vector(n, "origin");
-            moved.push((n, from));
-            self.set_vector(n, "origin", from + step);
-            if !self.stuck(n)? {
-                // "pushed ok"
-                self.link(n)?;
-                continue;
-            }
-            // "if it is ok to leave in the old position, do it"
-            let origin = self.vector(n, "origin");
-            self.set_vector(n, "origin", origin - step);
-            if !self.stuck(n)? {
-                moved.pop();
-                continue;
-            }
-            let (mins_n, maxs_n) = (self.vector(n, "mins"), self.vector(n, "maxs"));
-            #[expect(clippy::float_cmp, reason = "spec QW-6.4: id tests mins[0] == maxs[0]")]
-            let flat = mins_n.x() == maxs_n.x();
-            if flat {
-                self.link(n)?;
-                continue;
-            }
-            if !self.solid(n).clips() {
-                // "corpse"
-                let corpse = Vec3::new(0.0, 0.0, mins_n.z());
-                self.set_vector(n, "mins", corpse);
-                self.set_vector(n, "maxs", corpse);
-                self.link(n)?;
-                continue;
-            }
-            self.set_vector(pusher, "origin", pushorig);
-            self.link(pusher)?;
-            let blocked = self.function(pusher, "blocked");
-            if blocked != 0 {
-                let (p, o) = (self.value_of(pusher), self.value_of(n));
-                self.set_global("self", Slot::from_i32(p));
-                self.set_global("other", Slot::from_i32(o));
-                self.run(blocked)?;
-            }
-            for (m, from) in moved {
-                self.set_vector(m, "origin", from);
-                self.link(m)?;
-            }
-            return Ok(false);
-        }
-        Ok(true)
-    }
-
-    /// `SV_TestEntityPosition`: whether entity `n` is in a solid where it stands.
-    fn stuck(&self, n: usize) -> Result<bool, RunError> {
-        test_entity_position(self, n).map_err(|e| self.error(e))
-    }
 }
-
-#[cfg(test)]
-mod tests;
