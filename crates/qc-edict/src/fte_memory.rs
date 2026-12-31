@@ -128,7 +128,8 @@ impl FteMemory {
         self.localstack
     }
 
-    /// The address of field slot 0 of entity `number`; `None` when it is past the last address below the heap.
+    /// The address of field slot 0 of entity `number`; `None` when it is past the last address below
+    /// the heap.
     #[must_use]
     pub fn fields(&self, number: EdictNumber) -> Option<u32> {
         let Some(before) = number.index().checked_sub(1) else {

@@ -88,14 +88,14 @@ fn a_table_that_cannot_be_read_is_an_error() {
 fn a_function_is_named_after_ftes() {
     let table = |functions: &[&str]| {
         let rows = functions.iter().map(|f| row("a", Some(f), &[1])).collect();
-        render(&[("MENU", "menu.c", rows)], "commit")
+        render(&[("SERVER", "server.c", rows)], "commit")
     };
     let text = table(&["PF_cs_SetOrigin", "PF_Remove", "PF_Remove_"]).unwrap();
     for line in [
         "/// `PF_cs_SetOrigin`.\nCsSetOrigin,",
         "/// `PF_Remove`.\nRemove,",
         "/// `PF_Remove_`.\nRemoveUnderscore,",
-        "Row::extension(\"a\", Some(Function::Remove), 1),",
+        "Row::server(\"a\", Some(Function::Remove), [1]),",
     ] {
         assert!(text.contains(line), "{line}");
     }

@@ -124,6 +124,20 @@ pub enum Answer {
     Missing,
 }
 
+impl Answer {
+    /// What answers a call of `function` as builtin `number` in a program of `game`.
+    fn of(function: Function, number: usize, game: Game) -> Self {
+        let mut rows = table::SERVER
+            .iter()
+            .filter(|row| row.function == Some(function) && row.is_games(game));
+        // The game may have a function at several numbers.
+        let first = rows.clone().next();
+        let row = rows.find(|row| row.game_number(game) == number).or(first);
+        row.and_then(|row| u32::try_from(row.game_number(game)).ok())
+            .map_or(Self::Fte(function), Self::Game)
+    }
+}
+
 /// Why a builtin that a program declares by name has no number (FTEBI-1.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unnamed {
@@ -140,6 +154,8 @@ pub struct Numbers {
     game: Game,
     /// By number; `None` is `PF_Fixme`.
     functions: Vec<Option<Function>>,
+    /// What answers a call of each number, looked up when the number is set.
+    answers: Vec<Answer>,
 }
 
 impl Numbers {
@@ -149,6 +165,7 @@ impl Numbers {
         Self {
             game,
             functions: (0..FTE_NUM_BUILTINS).map(|_| None).collect(),
+            answers: (0..FTE_NUM_BUILTINS).map(|_| Answer::Missing).collect(),
         }
     }
 
@@ -231,8 +248,12 @@ impl Numbers {
     fn set(&mut self, number: usize, function: Option<Function>) {
         if number != 0
             && let Some(slot) = self.functions.get_mut(number)
+            && let Some(answer) = self.answers.get_mut(number)
         {
             *slot = function;
+            *answer = function.map_or(Answer::Missing, |function| {
+                Answer::of(function, number, self.game)
+            });
         }
     }
 
@@ -244,20 +265,10 @@ impl Numbers {
     /// What answers a call of builtin `number`.
     #[must_use]
     pub fn answer(&self, number: u32) -> Answer {
-        let called = usize::try_from(number).unwrap_or(usize::MAX);
-        let Some(function) = self.function(called) else {
-            return Answer::Missing;
-        };
-        let mut rows = table::SERVER
-            .iter()
-            .filter(|row| row.function == Some(function) && row.is_games(self.game));
-        // The game may have a function at several numbers.
-        let first = rows.clone().next();
-        let row = rows
-            .find(|row| row.game_number(self.game) == called)
-            .or(first);
-        row.and_then(|row| u32::try_from(row.game_number(self.game)).ok())
-            .map_or(Answer::Fte(function), Answer::Game)
+        let answer = usize::try_from(number)
+            .ok()
+            .and_then(|number| self.answers.get(number));
+        answer.copied().unwrap_or(Answer::Missing)
     }
 
     /// Gives `number` the builtin `name`, as a line of `fte_bimap.txt` asks (FTEBI-1.7). `fixme` takes
@@ -299,8 +310,7 @@ impl Numbers {
         u32::try_from(number).map_err(|_| Unnamed::NoNumber)
     }
 
-    /// The names of the rows whose extension number is `number`, up to the first row whose function
-    /// is `NULL` (FTEBI-1.5).
+    /// The names of the rows whose extension number is `number` (FTEBI-1.5).
     pub(crate) fn listed(number: u32) -> impl Iterator<Item = &'static str> {
         let number = usize::try_from(number).unwrap_or(0);
         let rows = table::SERVER.iter();

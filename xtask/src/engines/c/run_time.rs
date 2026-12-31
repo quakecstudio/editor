@@ -177,21 +177,12 @@ pub(crate) fn render(tables: &[(&str, &str, Vec<Row>)], commit: &str) -> Result<
                 |f| format!("Some(Function::{})", variant(f)),
             );
             let numbers: Vec<String> = row.numbers.iter().map(ToString::to_string).collect();
-            let maker = if row.numbers.len() == 1 {
-                "extension"
-            } else {
-                "server"
-            };
             let obsolete = if row.obsolete { ".obsolete()" } else { "" };
             _ = writeln!(
                 out,
-                "Row::{maker}({:?}, {function}, {}){obsolete},",
+                "Row::server({:?}, {function}, [{}]){obsolete},",
                 row.name,
-                if row.numbers.len() == 1 {
-                    numbers.join(", ")
-                } else {
-                    format!("[{}]", numbers.join(", "))
-                }
+                numbers.join(", ")
             );
         }
         out.push_str("];\n\n");

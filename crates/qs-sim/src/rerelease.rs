@@ -59,8 +59,8 @@ pub enum BuiltinTable {
 /// The size of a function record, `dfunction_t` (PROGS-6).
 const FUNCTION_SIZE: usize = 36;
 
-/// `PR_PatchRereleaseBuiltins` on the bytes of a progs that `profile` runs (RRE-4.1): for each row of the table,
-/// the first function of the name, `ED_FindFunction`'s, is given the row's builtin when its
+/// `PR_PatchRereleaseBuiltins` on the bytes of a progs that `profile` runs (RRE-4.1): for each row
+/// of the table, the first function of the name, `ED_FindFunction`'s, is given the row's builtin when its
 /// `first_statement` is the row's. Returns the table the progs then runs with: the
 /// rerelease's when any function was patched, else id's. Two are left as they are:
 ///
