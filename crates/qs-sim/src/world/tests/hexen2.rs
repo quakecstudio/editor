@@ -18,6 +18,7 @@ use super::{
     run_on, running_from,
 };
 use crate::LoadOptions;
+use crate::collision::test_entity_position;
 use crate::fixtures::{MapSpec, node};
 use crate::scenario::{NoDriver, Scenario};
 use crate::world::WorldError;
@@ -1142,7 +1143,7 @@ fn a_slide_with_no_velocity_is_not_blocked() {
     for (mut run, stone) in slides {
         let progs = Progs::read_with(&run.progs, ReadOptions::UNCHECKED).unwrap();
         run.world.with_call(&progs, |call| {
-            assert!(crate::collision::test_entity_position(call, stone).unwrap());
+            assert!(test_entity_position(call, stone).unwrap());
             assert_eq!(call.fly_move(stone, 0.1, &mut None).unwrap(), 0);
         });
     }
