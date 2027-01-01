@@ -725,7 +725,9 @@ impl World {
                     .edict_room(engine.cvars.value(MAX_EDICTS).unwrap_or(0.0)),
                 precaches: match BuiltinSet::from(engine.profile) {
                     BuiltinSet::Id | BuiltinSet::QuakeWorld | BuiltinSet::Hexen2 => {
-                        self.protocol.precache_room()
+                        // FTE's lists are its own under any protocol (FTEBI-2.2).
+                        let room = self.protocol.precache_room();
+                        room.filter(|_| !engine.profile.starts_as_fte())
                     }
                     BuiltinSet::VkQuake => None,
                 },

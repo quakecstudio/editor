@@ -136,6 +136,17 @@ pub(super) struct Sounds {
 }
 
 impl Sounds {
+    /// Sound `number` is `name`, which the server added while the level went on (FTEBI-30.9).
+    pub(super) fn add_name(&mut self, number: usize, name: &str) {
+        let place = number.saturating_sub(1);
+        if place >= self.names.len() {
+            self.names.resize(number, String::new());
+        }
+        if let Some(own) = self.names.get_mut(place) {
+            name.clone_into(own);
+        }
+    }
+
     /// Keeps the sound `start` starts when the player at `viewentity` hears it, its volumes
     /// those `S_StartSound` gives it (SND-2.3).
     pub(super) fn start(&mut self, viewentity: usize, start: &SoundStart) {

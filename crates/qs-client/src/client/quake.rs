@@ -399,7 +399,8 @@ impl Client {
                         .ok_or(ParseError::LocalSound(sound))?;
                     events.push(Event::LocalSound(sound));
                 }
-                other => self.read_fteqw(other, &mut r, models, events)?,
+                // Nothing of this game's holds a model's number that may move.
+                other => drop(self.read_fteqw(other, &mut r, models, events)?),
             }
         }
     }

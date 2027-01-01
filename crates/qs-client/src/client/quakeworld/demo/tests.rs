@@ -185,6 +185,41 @@ fn record_writes_the_state_that_brings_a_client_here() {
     assert_eq!(demo.map().as_deref(), Some("room"));
 }
 
+// spec FTEBI-30.9, FTEBI-30.10: a demo has the lists in parts that a message has room for, and then
+// what FTE's server told of late
+#[test]
+fn a_demo_has_long_lists_in_parts() {
+    let files = Rc::new(MemoryFiles::default());
+    let mut client = active(&files).on_fteqw_server();
+    for n in 0..300 {
+        let name = format!("sound/with/a/long/name/{n}.wav");
+        client.qw_mut().unwrap().sound_names.push(name);
+        let style = format!("abcdefghijklmnopqrstuvwxyz{n}");
+        let [low, high] = u16::try_from(100 + n).unwrap().to_le_bytes();
+        let told = Msg::default().byte(57).byte(low).byte(0x47).byte(high);
+        let sent = packet(&client, told.string(&style));
+        client
+            .frame(0.0, &[sent], &mut AnyModel, &mut NoRand)
+            .unwrap();
+    }
+    client.record_quakeworld(&words("record d1")).unwrap();
+    let bytes = files.file(DEMO).unwrap();
+    for (_, body) in records(&bytes) {
+        assert!(body.len() <= 1450, "{} bytes", body.len());
+    }
+    assert!(records(&bytes).len() < 100, "and not one for each name");
+    let mut player = Client::quake_world(MissionPacks::Standard, 0, QPORT).on_fteqw_server();
+    let demo = QuakeWorldDemo::open(bytes);
+    player
+        .play_quakeworld_demo(demo, DemoPace::EveryFrame)
+        .unwrap();
+    while player.quakeworld_demo_playing() {
+        frame(&mut player, 0.0).unwrap();
+    }
+    assert_eq!(qw(&player).sound_names, qw(&client).sound_names);
+    assert_eq!(player.lightstyles(), client.lightstyles());
+}
+
 // spec QW-26.2: while recording, each packet read is written as it is read, and each command
 // sent with the view's angles
 #[test]

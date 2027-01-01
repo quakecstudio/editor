@@ -24,6 +24,7 @@ use qs_vfs::MissionPack;
 use super::save::{MAX_LIGHTSTYLES, SAVEGAME_VERSION, SaveError, next_block};
 use super::{SpawnWatch, Spawner, World};
 use crate::clients::{ClientId, NUM_SPAWN_PARMS};
+use crate::messages::split_saved;
 use crate::server::ServerCall;
 use crate::spawn::{ParseRules, Parser, Token};
 
@@ -384,6 +385,10 @@ impl World {
                 self.write_edict(progs, n, &mut out)?;
             }
         }
+        match scope {
+            GamestateScope::Level(_) => out.extend_from_slice(&self.server.saved_lines()),
+            GamestateScope::Clients => {}
+        }
         Ok(out)
     }
 
@@ -410,12 +415,13 @@ impl World {
                 _ => return Err(SaveError::Unreadable),
             }
         }
-        let engine = self.server.builtins.engine_mut();
-        for (slot, style) in engine.lightstyles.iter_mut().zip(&styles) {
-            *slot = Some(String::from_utf8_lossy(style).into_owned());
-        }
-        engine.effects = Effects::load(&mut scan).map_err(SaveError::Effects)?;
-        self.read_edicts(progs, scan.rest(), mode, None)?;
+        self.server.restore_styles(&styles);
+        let effects = Effects::load(&mut scan).map_err(SaveError::Effects)?;
+        self.server.builtins.engine_mut().effects = effects;
+        let (edicts, lines) = split_saved(scan.rest());
+        // The names first, since an entity may have a model that was added late (FTEBI-30.12).
+        self.call(progs).restore_lines(lines);
+        self.read_edicts(progs, edicts, mode, None)?;
         let time = f64::from(state.time);
         match mode {
             RestoreMode::Changelevel => {

@@ -419,6 +419,13 @@ fn signon_replies_check_the_client_and_the_level() {
         .unwrap();
     assert_eq!(reliable(&world, id), before + 4 + PRINT_EXTRA);
     world.link_mut(id).unwrap().netchan.message.clear();
+    // The number of names that a list starts after is one byte: 300 is 44.
+    world
+        .execute_user_command(&progs, id, b"soundlist 1 300")
+        .unwrap();
+    let reply = link(&world, id).netchan.message.data();
+    assert!(reply.starts_with(&[46, 44, 0, 0]), "{reply:?}");
+    world.link_mut(id).unwrap().netchan.message.clear();
     world
         .execute_user_command(&progs, id, b"modellist 7 0")
         .unwrap();

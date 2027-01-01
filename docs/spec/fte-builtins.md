@@ -763,8 +763,10 @@ the first program that has the name, and -3 the last. A game has one program her
 `SV_Prompt_Resend`, `PF_prompt_qex`, `PF_promptchoice_qex`; `server/sv_send.c`, `SV_PrintToClient`,
 `SV_BroadcastPrintf`, `SV_WriteCenterPrint`; `common/translate.c`, `TL_Reformat`.
 
-- **FTEBI-25.1** `bprint` prints to every client and on the server's console. `sprint` prints to one client. In a
-  program of QuakeWorld's a level comes before the text, and a client is not sent a print below its own level.
+- **FTEBI-25.1** `bprint` prints to every client. `sprint` prints to one client. In a program of QuakeWorld's a level
+  comes before the text, and a client is not sent a print below its own level. FTE prints a `bprint` on the system's
+  console too, and not on the one of the client that runs the server. Ours does that for a program of QuakeWorld's
+  alone. In the other games the preview host has one console, which prints what the player is sent (BRIDGE-3.7).
 - **FTEBI-25.2** While `ClientConnect` runs, the client that connects is not told what `bprint` prints.
 - **FTEBI-25.3** For an entity that is no client `sprint` and `centerprint` print "tried to sprint to a non-client" or
   "tried to centerprint to a non-client" on the console.
@@ -822,7 +824,7 @@ A level has a list of its models, one of its sounds, and one of its effects. A m
   - The name is a new one, and the level has started.
   - The list is full.
 - **FTEBI-30.7** `particleeffectnum` gives an effect's number, from 1, and adds the effect when it is not there. An
-  empty name is 0. Every client that plays is told of a new one, whatever `dimension_send` is. FTE tells only the
+  empty name is 0. Every client is told of a new one (FTEBI-30.11), whatever `dimension_send` is. FTE tells only the
   clients that see the dimension. A name for which there is no room is refused with "PF_precache_particles: overflow".
 - **FTEBI-30.8** DarkPlaces numbers its own effects first, and then those of the game's `effectinfo.txt`. That file
   names one in each line that starts with `effect`. They are added in that order before the program's first effect when
@@ -833,6 +835,7 @@ A level has a list of its models, one of its sounds, and one of its effects. A m
   0x4000 for an effect. The client takes the name into its list, so that it draws the model or plays the sound by that
   number:
   - A model that the client cannot read is not drawn, and the game goes on.
+  - A name that the client has at that number already changes nothing.
   - For a number outside the list the console says "svc_precache: model index", or `sound`, the number, and the range.
   - A demo whose recording starts later has these messages at its start, where FTE writes the lists again.
 
@@ -845,6 +848,25 @@ A level has a list of its models, one of its sounds, and one of its effects. A m
 
   **Source:** `server/sv_user.c`, `SV_SendClientPrespawnInfo`; `client/cl_parse.c`, `CL_ParseSoundlist`,
   `CL_ParseModellist`.
+- **FTEBI-30.11** A program may name hundreds of things in one frame, which no message has room for. So each client has
+  a set of what it is still to be told of: models, sounds, effects and light styles. Each frame a client that plays is
+  told of some of them, until its message is half full. It is told of a thing once, as the thing is then. A client that
+  comes in is told in this way of every effect, and of each style past id's 64 that is set. FTE's server sends the
+  clients that come in the effects and the styles a part at a time, and sends the others each change at once.
+
+  **Source:** `server/sv_user.c`, `SV_SendClientPrespawnInfo`.
+- **FTEBI-30.12** The format of a saved game has no place for a name that was added late, nor for a style's colour. So
+  FTE writes lines of its own after the entities, between `/*` and `*/`. The first says `// FTE extended savegame`. Each
+  other has a key, a number and a text. The keys are `sv.lightstyles`, `sv.model_precache`, `sv.sound_precache` and
+  `sv.particle_precache`. Ours has the text in quotes, and a style's three colours after it, which is the form that FTE
+  reads. Ours has the lines in a level of a Hexen II hub too. When a game is loaded, the 64 styles of its format are
+  white and the others are not set, and then the lines are read:
+  - A style is set with its colour.
+  - A name whose number is the next of its list is added. Any other is passed over, because the level's start has added
+    the names before it.
+  - FTE's other lines, such as `sv.serverflags`, are passed over.
+
+  **Source:** `server/savegame.c`, `SV_LegacySavegame`, `SV_Loadgame_Legacy`, `SV_ExtendedSaveData`.
 
 ## FTEBI-31 How an entity looks
 
@@ -883,6 +905,8 @@ A level has a list of its models, one of its sounds, and one of its effects. A m
   - Bit 0x40 says that the high byte of the number follows.
   - Bit 0x80 says that the three colours follow, each as a number of 1024ths. It is set when a colour is neither 0 nor
     1.
+
+  A client that comes in is sent id's 64 styles first, and the others wait (FTEBI-30.11).
 - **FTEBI-32.3** `getlightstyle` gives a style's text, and its colour in the second parameter. A style that was not set
   gives the null string, and the colour `'0 0 0'`.
 - **FTEBI-32.4** `getlightstylergb` gives a style's light now, which is its colour times a brightness. The text has ten
@@ -895,10 +919,11 @@ A level has a list of its models, one of its sounds, and one of its effects. A m
 - **FTEBI-32.7** `getlight` gives `'128 128 128'`. A dedicated server of FTE's loads no light of the map.
 - **FTEBI-32.8** The client draws a style's light as its brightness now (FTEBI-32.4) times each part of its colour. The
   brightness does not blend from one letter to the next. A part below 0 gives no light. The client cuts a text to 63
-  bytes, and a style whose text is empty is white.
+  bytes, and a style whose text is empty is white. A
+  model is lit by the colours of the face below it.
 
   **Source:** `client/cl_parse.c`, its case for `svcfte_lightstylecol`; `gl/gl_rlight.c`, `R_UpdateLightStyle`,
-  `R_AnimateLight`.
+  `R_AnimateLight`, `GLRecursiveLightPoint3C`.
 
 ## FTEBI-36 What the engine has
 

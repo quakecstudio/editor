@@ -442,7 +442,11 @@ impl Client {
                 SVC_MOD_NAME | SVC_SKYBOX => {
                     drop(r.string());
                 }
-                other => self.read_fteqw(other, &mut r, models, events)?,
+                other => {
+                    if let Some(moved) = self.read_fteqw(other, &mut r, models, events)? {
+                        h2.follow_model(moved);
+                    }
+                }
             }
         }
     }

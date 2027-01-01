@@ -14,7 +14,7 @@ use qc_vm::RunError;
 use qc_vm::convert::{double_to_int, float_to_int, int_to_float};
 use qs_units::Vec3;
 
-use super::Delivery;
+use super::waiting::Subject;
 use crate::builtins::{PARM0, PARM1, PARM2};
 use crate::protocol::SVC_LIGHTSTYLE;
 use crate::protocol::fteqw::{
@@ -30,7 +30,7 @@ const BYTE: i32 = 0xff;
 const BYTE_BITS: u32 = 8;
 
 /// `MAX_NET_LIGHTSTYLES`.
-const MOST_STYLES: usize = 0x1_0000;
+pub(super) const MOST_STYLES: usize = 0x1_0000;
 /// The length from which a style's text is longer than a client of id's has room for.
 const LONG_STYLE: usize = 64;
 /// `'m' - 'a'` times 22: what `getlightstylergb` makes of a style that is not set.
@@ -42,14 +42,7 @@ const LETTERS_A_SECOND: f64 = 10.0;
 const LAST_LETTER: i32 = 24;
 /// The light of a place that a server which loads no map lights gives.
 const PLAIN_LIGHT: Vec3 = Vec3::splat(128.0);
-const WHITE: Vec3 = Vec3::splat(1.0);
-
-/// Whether a client is told of a style as it comes in, or because the style has changed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Telling {
-    Entering,
-    Changed,
-}
+pub(super) const WHITE: Vec3 = Vec3::splat(1.0);
 
 /// How bright a letter of a style is: `a` is 0.
 fn brightness(letter: u8) -> i32 {
@@ -147,41 +140,35 @@ impl ServerCall<'_, '_, '_> {
                 b"WARNING: Style string is longer than standard (63). Some clients could crash.\n",
             )?;
         }
+        self.keep_style(number, text, color);
+        if self.server.builtins.engine().server_active {
+            self.tell_all_of(Subject::LightStyle(number));
+        }
+        Ok(())
+    }
+
+    /// Sets a style whose number is below [`MOST_STYLES`].
+    pub(super) fn keep_style(&mut self, number: usize, text: &[u8], color: Vec3) {
         let engine = self.server.builtins.engine_mut();
         if number >= engine.lightstyles.len() {
             engine.set_lightstyle_room(number.saturating_add(1));
         }
         engine.set_lightstyle(number, text);
-        let is_active = engine.server_active;
         self.server.fte.style_colors.insert(number, color);
-        if is_active && let Some(message) = self.style_message(number, Telling::Changed) {
-            self.send_to_all(Delivery::Reliable, &message)?;
-        }
-        Ok(())
     }
 
-    /// The messages that tell a client which comes in of every style: id's 64 (NET-2.4), and under
-    /// FTE the ones past them that are set (FTEBI-32.2).
+    /// The messages that tell a client which comes in of id's 64 styles (NET-2.4). Under FTE the
+    /// ones past them are told of later (FTEBI-32.2).
     pub(in crate::messages) fn style_messages(&self) -> Vec<Vec<u8>> {
-        let engine = self.server.builtins.engine();
-        let count = if engine.profile.starts_as_fte() {
-            engine.lightstyles.len()
-        } else {
-            LIMIT_MAX_LIGHTSTYLES
-        };
-        (0..count)
-            .filter_map(|style| self.style_message(style, Telling::Entering))
+        (0..LIMIT_MAX_LIGHTSTYLES)
+            .map(|style| self.style_message(style))
             .collect()
     }
 
-    /// `SV_SendLightstyle` (FTEBI-32.2): `None` for a style past id's that a client which comes in
-    /// needs no word of.
-    fn style_message(&self, style: usize, telling: Telling) -> Option<Vec<u8>> {
+    /// `SV_SendLightstyle` (FTEBI-32.2).
+    pub(super) fn style_message(&self, style: usize) -> Vec<u8> {
         let text = self.server.builtins.engine().lightstyles.get(style);
         let text = text.and_then(Option::as_ref);
-        if style >= LIMIT_MAX_LIGHTSTYLES && telling == Telling::Entering && text.is_none() {
-            return None;
-        }
         let number = i32::try_from(style).unwrap_or(0);
         let color = self.server.fte.style_colors.get(&style);
         let color = text.and(color).copied().unwrap_or(WHITE).get();
@@ -198,7 +185,7 @@ impl ServerCall<'_, '_, '_> {
         if number > BYTE {
             parts |= STYLE_WIDE;
         }
-        let message = self.message_of(|message| {
+        self.message_of(|message| {
             if parts == ALL_COLORS {
                 message.write_byte(SVC_LIGHTSTYLE);
                 message.write_byte(number);
@@ -217,7 +204,6 @@ impl ServerCall<'_, '_, '_> {
                 }
             }
             message.write_string(text.map_or_default(String::as_bytes));
-        });
-        Some(message)
+        })
     }
 }

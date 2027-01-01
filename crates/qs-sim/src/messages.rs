@@ -39,7 +39,7 @@ mod pvs;
 mod quakeworld;
 mod signon;
 
-pub(crate) use fteqw::{FteClient, FteLevel, MoveUse};
+pub(crate) use fteqw::{FteClient, FteLevel, MoveUse, split_saved};
 pub(crate) use hexen2::Inventory;
 pub use message::{Message, Overflow};
 #[cfg(test)]
@@ -455,6 +455,7 @@ impl ServerCall<'_, '_, '_> {
     /// muzzle flashes cleared.
     pub(crate) fn send_client_messages(&mut self) -> Result<(), RunError> {
         self.tell_centres()?;
+        self.tell_waiting()?;
         self.update_to_reliable_messages();
         for id in self.server.clients.max().ids() {
             let Some(slot) = self.server.clients.get(id) else {

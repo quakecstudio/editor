@@ -13,11 +13,14 @@ mod format;
 mod lights;
 mod models;
 mod names;
+mod saved;
 mod texts;
+mod waiting;
 
+pub(crate) use saved::split_saved;
 pub(crate) use texts::MoveUse;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use qc_builtins::fte::{FteError, Function};
 use qc_progs::Game;
@@ -26,6 +29,7 @@ use qs_units::Vec3;
 
 use self::models::ModelsGiven;
 use self::texts::{LastMove, Prompt};
+use self::waiting::Subject;
 use super::quakeworld::Delivery;
 use super::{Message, Overflow};
 use crate::clients::{ClientId, ClientSlot, SlotKind};
@@ -57,6 +61,8 @@ pub(crate) struct FteClient {
     /// What it is asked (FTEBI-25.11).
     prompt: Option<Prompt>,
     last_move: LastMove,
+    /// What it is still to be told of (FTEBI-30.11).
+    waiting: BTreeSet<Subject>,
 }
 
 impl ServerCall<'_, '_, '_> {
@@ -156,16 +162,6 @@ impl ServerCall<'_, '_, '_> {
                 Ok(())
             }
         }
-    }
-
-    /// Sends every client that plays the message `message`.
-    fn send_to_all(&mut self, delivery: Delivery, message: &[u8]) -> Result<(), RunError> {
-        for id in self.server.clients.max().ids() {
-            if self.is_playing(id) {
-                self.send(id, delivery, message)?;
-            }
-        }
-        Ok(())
     }
 
     /// Whether client `id` has reliable messages that wait for room, `num_backbuf>0`.

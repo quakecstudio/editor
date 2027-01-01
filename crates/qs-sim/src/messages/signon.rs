@@ -330,6 +330,7 @@ impl ServerCall<'_, '_, '_> {
     pub(crate) fn spawn_message(&mut self, client: ClientId) -> Result<(), RunError> {
         let time = double_to_float(self.clock());
         let styles = self.style_messages();
+        self.tell_entering(client);
         let stats = [
             (STAT_TOTALSECRETS, "total_secrets"),
             (STAT_TOTALMONSTERS, "total_monsters"),

@@ -446,8 +446,8 @@ impl ClientSlot {
     /// The client that it follows as a spectator.
     pub(crate) fn followed(&self) -> Option<ClientId> {
         match &self.lifecycle {
-            Lifecycle::QuakeWorld(client) if client.role == Role::Spectator => client.spec_track,
-            Lifecycle::QuakeWorld(_) | Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            Lifecycle::QuakeWorld(client) => client.spec_track,
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
         }
     }
 

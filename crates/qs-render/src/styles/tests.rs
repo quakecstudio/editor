@@ -212,7 +212,7 @@ fn ftes(strings: &[&[u8]], colors: Vec<(usize, Vec3)>) -> LightStyles {
 // brightness, and 264 without a text
 #[test]
 fn ftes_styles_run() {
-    let styles = ftes(&[b"acez", b"=0.5", b"=2", b"", b"b"], Vec::new());
+    let styles = ftes(&[b"aceza", b"=0.5", b"=2", b"", b"b"], Vec::new());
     let values = [0, 1, 2, 3, 4].map(|style| styles.value(style));
     assert_eq!(values, [88, 128, 512, 264, 22]);
     let many = vec![&b"b"[..]; 300];

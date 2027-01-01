@@ -165,7 +165,11 @@ impl ServerCall<'_, '_, '_> {
         let (level, first) = self.level_at(PARM0);
         let mut text = self.worded(wording, first)?;
         text.truncate(LONGEST_PRINT);
-        self.server.console_out.extend_from_slice(&text);
+        match self.game() {
+            Game::QuakeWorld => self.server.console_out.extend_from_slice(&text),
+            // The player's own console prints its copy (BRIDGE-3.7).
+            Game::Quake | Game::Hexen2 => {}
+        }
         for id in self.server.clients.max().ids() {
             let slot = self.server.clients.get(id);
             if slot.is_some_and(ClientSlot::is_in_use) && self.server.fte.connecting != Some(id) {

@@ -3,6 +3,7 @@
 //! What the clients of a program under FTE are told: its texts (FTEBI-25), names added to the lists
 //! (FTEBI-23, FTEBI-30) and light styles (FTEBI-32). The boxes of models are here too (FTEBI-31).
 
+use qc_builtins::engine_state::Precache;
 use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
 
 use super::hexen2::{hexen2_ledge, hexen2_with, two_vertex_model};
@@ -15,13 +16,13 @@ use crate::world::quakeworld::tests::{
     REPLY_FRAMES, checked_models, first, frames, quake_world_progs_with, second, settled_with,
     sign_on,
 };
-use crate::{ClientId, LoadOptions, MaxPlayers, Skill, UserCmd};
+use crate::{ClientId, LoadOptions, MaxPlayers, SaveGame, Skill, UserCmd};
 
 const TIC: f64 = 0.05;
 
 /// What the programs call. The harness has some builtins already, with one text each; `all_`,
 /// `one_`, `centre_` and `stuff_` are the same with more.
-const CALLS: &str = "void(string s, ...) print = #0;\nstring(float n) ftos = #0;\n\
+const CALLS: &str = "string(string s, ...) strcat = #0;\nvoid(string s, ...) print = #0;\nstring(float n) ftos = #0;\n\
     string(vector v) vtos = #0;\nentity(entity e) nextent = #0;\n\
     void(string s, ...) all_ = #23;\nvoid(entity e, string s, ...) one_ = #24;\n\
     void(entity e, string s, ...) centre_ = #73;\nvoid(entity e, string s, ...) stuff_ = #21;\n\
@@ -180,13 +181,13 @@ const SECOND: [bool; 2] = [false, true];
 /// A text that no other message has.
 const MARK: &[u8] = b"a mark\0";
 
-// spec FTEBI-25.1: a print to all, on the console too, and one to a player
+// spec FTEBI-25.1: a print to all, which each player's own console prints, and one to a player
 // spec FTEBI-25.3: an entity that is no player is told nothing
 #[test]
 fn a_program_prints_to_its_players() {
     let mut told = calling("all_(\"to \", \"all\");").played();
     assert_eq!(who(&told.go(), b"\x08to all\0"), ALL);
-    assert_eq!(told.printed(), "to all");
+    assert_eq!(told.printed(), "", "the server's own console");
     let mut told = calling("one_(second, \"to \", \"one\");").played();
     assert_eq!(who(&told.go(), b"\x08to one\0"), SECOND);
     assert_eq!(told.printed(), "");
@@ -216,6 +217,18 @@ fn the_last_centre_print_of_a_frame_is_shown() {
     let sent = calling("centre_(second, \"early\"); centre_(second, \"a \", \"mark\");").sent();
     assert_eq!(who(&sent, b"\x1aa mark\0"), SECOND);
     assert_eq!(who(&sent, b"early"), NONE);
+}
+
+// spec FTEBI-25.5: a centre print for a player that comes in waits until it plays
+#[test]
+fn a_centre_print_waits_for_the_player() {
+    let setup = Setup {
+        more: "void() ClientConnect = { centre_(self, \"a mark\"); };",
+        ..Setup::default()
+    };
+    let mut told = setup.loaded();
+    told.enter();
+    assert_eq!(who(&told.sent(), b"\x1aa mark\0"), ALL);
 }
 
 // spec FTEBI-25.6: the flags say who runs a command
@@ -326,7 +339,8 @@ fn a_question_stays_until_it_is_taken_away() {
 fn a_bot_is_sent_nothing() {
     let setup = Setup {
         calls: "entity bot = nextent(second); one_(bot, \"a mark\"); centre_(bot, \"a mark\"); \
-                stuff_(bot, \"a mark\"); all_(\"to all\");",
+                stuff_(bot, \"a mark\"); all_(\"to all\"); \
+                stuffcmdflags(first, 4, \"for all\"); particleeffectnum(\"late.smoke\");",
         empty_slots: 1,
         ..Setup::default()
     };
@@ -397,6 +411,15 @@ fn a_late_name_is_told() {
         ..Setup::default()
     };
     assert_eq!(hack.printed(), "1");
+}
+
+// spec FTEBI-30.2: a bad name ends the program's run
+#[test]
+fn a_bad_name_is_refused() {
+    let mut told = calling("precache_sound(\" bad\");").played();
+    told.run.world.set_float_field(P, "ammo_cells", 1.0);
+    let ended = format!("{:?}", told.run.frames(1, TIC).unwrap_err());
+    assert!(ended.contains("PF_precache_sound: Bad string"), "{ended}");
 }
 
 // spec FTEBI-30.1: what the program names while the level starts is in the lists, and told to nobody
@@ -504,7 +527,8 @@ fn a_player_that_comes_in_is_told_of_the_styles() {
     told.enter();
     let sent = told.sent();
     assert_eq!(who(&sent, b"\x39\x02\x01m\0\x0c\x03\0"), ALL);
-    assert_eq!(who(&sent, b"\x0c\x3f\0\x39\x2c\x47\x01abc\0"), ALL);
+    assert_eq!(who(&sent, b"\x39\x2c\x47\x01abc\0"), ALL);
+    assert_eq!(who(&sent, b"\x39\x40"), NONE, "one that is not set");
 }
 
 // spec FTEBI-32.1: which styles there are, and what the console says of a bad one
@@ -650,6 +674,39 @@ fn a_spectator_is_told_what_its_player_is_told() {
     assert_eq!(spectator, ["centre"]);
 }
 
+// spec FTEBI-25.5: a centre print waits while the client's other messages wait for room
+// spec FTEBI-25.7: the program is told that they do
+#[test]
+fn a_centre_print_waits_for_room() {
+    let bytes = quake_world_progs_with(
+        "",
+        "void(entity e, float level, string s) sprint = #24;\n\
+         void(entity e, string s) centerprint = #73;\nentity(entity e) nextent = #47;\n\
+         float(entity e) isbackbuffered = #234;\n\
+         void() StartFrame = { local entity e; local float i; e = nextent(world); \
+         if (!e.frags) return; e.frags = 0; centerprint(e, \"centre\"); \
+         if (isbackbuffered(e)) sprint(e, 2, \"too early\"); \
+         while (i < 60) { i = i + 1; \
+         sprint(e, 2, \"a text that is long enough to fill a message when it is sent often\"); } \
+         if (isbackbuffered(e)) sprint(e, 2, \"it waits\"); };",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let options = LoadOptions {
+        profile: GameProfile::new(Game::QuakeWorld, Engine::Fteqw).unwrap(),
+        ..LoadOptions::default()
+    };
+    let mut world = settled_with(&progs, 1, checked_models(), options);
+    sign_on(&mut world, &progs, first(), "\\name\\a");
+    frames(&mut world, &progs, REPLY_FRAMES);
+    drop(world.take_messages(first()));
+    world.set_float_field(P, "frags", 1.0);
+    frames(&mut world, &progs, 4 * REPLY_FRAMES);
+    let sent = world.take_messages(first()).packets.concat();
+    let at = |text: &[u8]| sent.windows(text.len()).position(|part| part == text);
+    assert_eq!(at(b"too early"), None);
+    assert!(at(b"it waits").unwrap() < at(b"centre").unwrap());
+}
+
 // spec FTEBI-31.5: Hexen II's boxes are 10 units wider than an alias model, and a sprite's are not
 #[test]
 fn hexen2s_boxes() {
@@ -685,4 +742,187 @@ fn hexen2s_boxes() {
     let sprite = ([-16.0, -16.0, -32.0], [16.0, 16.0, 32.0]);
     assert_eq!(box_of("models/a.spr", "0"), sprite);
     assert_eq!(box_of("models/none.mdl", "0"), ([1.0; 3], [2.0; 3]));
+}
+
+/// Names `count` of each thing that the clients are told of.
+fn naming(count: i32) -> String {
+    format!(
+        "float i; for (i = 0; i < {count}; i++) {{ \
+         precache_sound(strcat(\"sound/with/a/long/name/\", ftos(i), \".wav\")); \
+         precache_model(strcat(\"model/with/a/long/name/\", ftos(i), \".mdl\")); \
+         particleeffectnum(strcat(\"effect.with.a.long.name.\", ftos(i))); \
+         lightstyle(100 + i, strcat(\"abcdefghijklmnopqrstuvwxyz\", ftos(i))); }}"
+    )
+}
+
+/// The last of the things that [`naming`] names, as a client is told of them.
+fn last_named(count: i32) -> [String; 4] {
+    let last = count - 1;
+    [
+        format!("sound/with/a/long/name/{last}.wav\0"),
+        format!("model/with/a/long/name/{last}.mdl\0"),
+        format!("effect.with.a.long.name.{last}\0"),
+        format!("abcdefghijklmnopqrstuvwxyz{last}\0"),
+    ]
+}
+
+/// `MAX_MSGLEN` of id's Quake.
+const LONGEST_PACKET: usize = 8000;
+
+// spec FTEBI-30.11: what no message has room for is told over several frames, a thing once
+#[test]
+fn a_frame_names_more_than_a_message_has_room_for() {
+    let calls = naming(300);
+    let mut told = calling(&calls).played();
+    told.run.world.set_float_field(P, "ammo_cells", 1.0);
+    told.run.frames(20, TIC).unwrap();
+    for n in [0, 1] {
+        let packets = told
+            .run
+            .world
+            .take_messages(ClientId::new(n).unwrap())
+            .packets;
+        assert!(packets.iter().all(|packet| packet.len() < LONGEST_PACKET));
+        let sent = packets.concat();
+        for name in last_named(300) {
+            let times = sent
+                .windows(name.len())
+                .filter(|part| *part == name.as_bytes());
+            assert_eq!(times.count(), 1, "{name}");
+        }
+    }
+    told.run.frames(20, TIC).unwrap();
+    assert_eq!(who(&told.sent(), b"/long/name/"), NONE, "and not again");
+}
+
+// spec FTEBI-30.11: a style that changes again before a client is told of it is told of as it is
+#[test]
+fn a_client_is_told_of_a_style_once() {
+    let sent = calling("lightstyle(3, \"early\"); lightstyle(3, \"late\");").sent();
+    assert_eq!(who(&sent, b"early"), NONE);
+    assert_eq!(who(&sent, b"\x0c\x03late\0"), ALL);
+}
+
+// spec FTEBI-30.11: a client that comes in is told of every effect and style
+#[test]
+fn a_player_comes_in_to_many_names() {
+    let more = format!("void() worldspawn = {{ {} }};", naming(300));
+    let mut told = Setup {
+        more: &more,
+        ..Setup::default()
+    }
+    .loaded();
+    told.enter();
+    told.run.frames(20, TIC).unwrap();
+    let sent = told.sent();
+    for name in last_named(300) {
+        assert_eq!(who(&sent, name.as_bytes()), ALL, "{name}");
+    }
+}
+
+// spec FTEBI-30.11: a QuakeWorld client is told of them too, in its smaller messages
+#[test]
+fn a_quakeworld_player_comes_in_to_many_names() {
+    let bytes = quake_world_progs_with(
+        "local float i; local string n; i = 0; while (i < 300) { i = i + 1; n = ftos(i); \
+         n = strcat(\"effect.with.a.long.name.\", n); particleeffectnum(n); n = ftos(i); \
+         n = strcat(\"abcdefghijklmnopqrstuvwxyz\", n); lightstyle(100 + i, n); }",
+        "string(float n) ftos = #26;\nstring(string a, string b) strcat = #115;\n\
+         void(float style, string text) lightstyle = #35;\n\
+         float(string name) particleeffectnum = #335;\n",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let options = LoadOptions {
+        profile: GameProfile::new(Game::QuakeWorld, Engine::Fteqw).unwrap(),
+        ..LoadOptions::default()
+    };
+    let mut world = settled_with(&progs, 1, checked_models(), options);
+    sign_on(&mut world, &progs, first(), "\\name\\a");
+    frames(&mut world, &progs, 20 * REPLY_FRAMES);
+    let sent = world.take_messages(first()).packets.concat();
+    let [_, _, effect, style] = last_named(301);
+    assert!(holds(&sent, effect.as_bytes()));
+    assert!(holds(&sent, style.as_bytes()));
+}
+
+// spec FTEBI-2.2: FTE's lists are as long under any of Quake's protocols
+#[test]
+fn a_list_is_as_long_under_every_protocol() {
+    for protocol in [ProtocolVersion::NetQuake, ProtocolVersion::FitzQuake] {
+        let setup = Setup {
+            calls: "float i; for (i = 0; i < 3000; i++) precache_sound(strcat(\"s\", ftos(i))); \
+                    print(ftos(getsoundindex(\"s2999\", 1)));",
+            protocol,
+            ..Setup::default()
+        };
+        assert_eq!(setup.printed(), "3000", "{protocol:?}");
+    }
+}
+
+/// What a program does to name things late, when `frags` of the world is set.
+const NAMES_LATE: &str = "if (!world.frags) return; world.frags = 0; \
+    setmodel(nextent(nextent(world)), \"progs/late.mdl\"); precache_sound(\"late.wav\"); \
+    particleeffectnum(\"late.smoke\"); colored_(3, \"ab\", '1 0.5 0'); lightstyle(300, \"cd\");";
+
+/// What is written of the names that [`NAMES_LATE`] adds.
+const LATE_LINES: [&str; 3] = [
+    "sv.particle_precache 1 \"late.smoke\"",
+    "sv.lightstyles 3 \"ab\" 1 0.5 0",
+    "sv.lightstyles 300 \"cd\" 1 1 1",
+];
+
+/// Whether `run` has each of the late names, and its second entity the late model.
+fn has_late_names(run: &Running) -> bool {
+    let lines = String::from_utf8(run.world.server.saved_lines()).unwrap();
+    let engine = run.world.server.builtins.engine();
+    let number = |kind, name: &str| {
+        engine
+            .precache_names(kind)
+            .iter()
+            .position(|own| own == name)
+    };
+    let model = number(Precache::Model, "progs/late.mdl");
+    LATE_LINES.iter().all(|line| lines.contains(line))
+        && number(Precache::Sound, "late.wav").is_some()
+        && model.is_some_and(|number| {
+            run.world.float(2, "modelindex").to_string() == number.to_string()
+        })
+}
+
+// spec FTEBI-30.12: a saved game has the names and styles that the program set late
+#[test]
+fn a_saved_game_keeps_late_names() {
+    let source = format!(
+        "{CALLS}void() PutClientInServer = {{ self.health = 100; }};\n\
+         void() thing = {{ }};\nvoid() StartFrame = {{ {NAMES_LATE} }};\n"
+    );
+    let bytes = compile_for_fteqw(&source);
+    let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+    let start = || {
+        let options = LoadOptions {
+            profile: quake_on(Engine::Fteqw),
+            ..LoadOptions::default()
+        };
+        let things = entity("thing", "0 0 64", "");
+        running_from(&ledge(), bytes.clone(), &things, Vec::new(), options)
+    };
+    let mut run = start();
+    run.connect();
+    run.frames(2, TIC).unwrap();
+    run.world.set_float_field(0, "frags", 1.0);
+    run.frames(1, TIC).unwrap();
+    assert!(has_late_names(&run));
+    let text = run.world.save_game(&progs).unwrap();
+    let save = SaveGame::read(&text).unwrap();
+
+    // The game that loads it has set a style of its own.
+    let mut loaded = start();
+    loaded
+        .world
+        .call(&progs)
+        .restore_lines(b"sv.lightstyles 70 \"z\" 0 1 0\n");
+    assert!(!has_late_names(&loaded));
+    loaded.world.restore(&progs, &save).unwrap();
+    assert!(has_late_names(&loaded));
+    assert_eq!(loaded.world.light_style(70), None);
 }

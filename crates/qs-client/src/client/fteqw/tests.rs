@@ -15,6 +15,7 @@ const QUAKE: Protocol = Protocol::NETQUAKE;
 const LIGHT_STYLE: i32 = 12;
 const COLORED_STYLE: i32 = 57;
 const LATE_NAME: i32 = 77;
+const SOUND: i32 = 6;
 
 /// A client in a level of FTE's server, whose models are 1 to 3 and sounds 1 and 2.
 fn in_a_level() -> Client {
@@ -160,6 +161,7 @@ fn a_demo_has_what_the_server_told() {
     hear(&mut client, message(&[COLORED_STYLE, 3, 5], b"abc")).unwrap();
     hear(&mut client, message(&[COLORED_STYLE, 4, 5], b"old")).unwrap();
     hear(&mut client, message(&[LIGHT_STYLE, 4], b"new")).unwrap();
+    hear(&mut client, message(&[LIGHT_STYLE, 200], b"m")).unwrap();
     hear(&mut client, late_name(6, "progs/t.mdl")).unwrap();
     let state = client.demo_state();
 
@@ -169,10 +171,41 @@ fn a_demo_has_what_the_server_told() {
     assert_eq!(player.scene().style_colors, client.scene().style_colors);
     assert_eq!(player.scene().style_colors.len(), 1);
     assert_eq!(player.lightstyles(), client.lightstyles());
+    assert_eq!(player.lightstyles().get(200).unwrap(), b"m");
     assert_eq!(player.model_names(), client.model_names());
 
     // The next level has none of it.
     hear(&mut client, serverinfo(QUAKE)).unwrap();
     assert_eq!(client.scene().style_colors, []);
     assert_eq!(client.fteqw_messages().count(), 0);
+}
+
+// spec FTEBI-30.9: a name that the client has read in the list already changes nothing
+#[test]
+fn a_name_that_is_there_is_not_added_again() {
+    let mut client = in_a_level();
+    let names = client.model_names().to_vec();
+    assert_eq!(names.get(2).map(String::as_str), Some("progs/t.mdl"));
+    assert_eq!(hear(&mut client, late_name(2, "progs/t.mdl")).unwrap(), []);
+    assert_eq!(client.model_names(), names);
+}
+
+// spec FTEBI-30.9: an agent hears a late sound by its name
+#[test]
+fn a_late_sound_is_heard() {
+    let mut client = in_a_level();
+    hear(&mut client, late_name(-0x8000 + 9, "late.wav")).unwrap();
+    let mut start = msg(QUAKE);
+    for byte in [SOUND, 0] {
+        start.write_byte(byte);
+    }
+    start.write_short(1 << 3);
+    start.write_byte(9);
+    for _ in 0..3 {
+        start.write_coord(0.0);
+    }
+    hear(&mut client, start.take()).unwrap();
+    let (heard, _) = client.sounds_since(0);
+    let names: Vec<&str> = heard.iter().map(|sound| sound.name.as_str()).collect();
+    assert_eq!(names, ["late.wav"]);
 }

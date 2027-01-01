@@ -19,8 +19,8 @@ use qs_sim::protocol::fteqw::{
 use qs_units::Vec3;
 
 use super::game_state::GameState;
-use super::{Client, ClientLimits, Event, ModelIndex, Models, ParseError};
-use crate::message::Reader;
+use super::{CLIENT_MAX_LIGHTSTYLES, Client, ClientLimits, Event, ModelIndex, Models, ParseError};
+use crate::message::{Reader, SVC_LIGHTSTYLE};
 use crate::scene::StyleRates;
 
 /// `MAX_STYLESTRING`, the NUL included.
@@ -40,6 +40,13 @@ pub(super) struct Told {
     colors: BTreeMap<usize, Vec3>,
     /// The last message of each thing told of, which a demo started later begins with.
     messages: BTreeMap<Subject, Vec<u8>>,
+}
+
+/// A model of the client's own whose place the server gave another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct MovedModel {
+    pub(super) from: ModelIndex,
+    pub(super) to: ModelIndex,
 }
 
 /// What a message of FTE's tells of.
@@ -84,32 +91,38 @@ impl Client {
         self.fteqw.iter().flat_map(Told::messages)
     }
 
-    /// Reads message `cmd`, which is not one of its game's.
+    /// Reads message `cmd`, which is not one of its game's. Gives the model that it moved, which
+    /// Hexen II's effects hold by number.
     pub(super) fn read_fteqw(
         &mut self,
         cmd: i32,
         r: &mut Reader<'_>,
         models: &mut dyn Models,
         events: &mut Vec<Event>,
-    ) -> Result<(), ParseError> {
+    ) -> Result<Option<MovedModel>, ParseError> {
         if self.fteqw.is_none() {
             return Err(ParseError::Illegible(cmd));
         }
         match u8::try_from(cmd) {
             Ok(SVC_SOUNDLIST_SHORT) => {
                 let before = r.short() & SHORT_BITS;
-                return self.parse_soundlist(before, r, models, events);
+                self.parse_soundlist(before, r, models, events)?;
+                return Ok(None);
             }
             Ok(SVC_MODELLIST_SHORT) => {
                 let before = r.short() & SHORT_BITS;
-                return self.parse_modellist(before, r, models, events);
+                self.parse_modellist(before, r, models, events)?;
+                return Ok(None);
             }
             _ => {}
         }
         let body = r.rest();
-        let subject = match cmd {
-            SVC_LIGHTSTYLECOL => Subject::Style(self.read_colored_style(r)?),
-            SVC_PRECACHE => Subject::Name(self.read_name(r, models, events)),
+        let (subject, moved) = match cmd {
+            SVC_LIGHTSTYLECOL => (Subject::Style(self.read_colored_style(r)?), None),
+            SVC_PRECACHE => {
+                let (code, moved) = self.read_name(r, models, events);
+                (Subject::Name(code), moved)
+            }
             _ => return Err(ParseError::Illegible(cmd)),
         };
         if let Some(told) = &mut self.fteqw {
@@ -117,7 +130,7 @@ impl Client {
             message.extend_from_slice(r.read_since(body));
             told.messages.insert(subject, message);
         }
-        Ok(())
+        Ok(moved)
     }
 
     /// How many names a list of QuakeWorld's has room for: `own`, or FTE's `fteqw` (FTEBI-2.2).
@@ -175,7 +188,13 @@ impl Client {
         if let Some(told) = &mut self.fteqw {
             text.truncate(STYLE_TEXT.saturating_sub(1));
             told.colors.remove(&style);
+            // The demo writes id's own styles itself.
             told.messages.remove(&Subject::Style(style));
+            if style >= CLIENT_MAX_LIGHTSTYLES {
+                let head = [SVC_LIGHTSTYLE, number].map(|part| u8::try_from(part).unwrap_or(0));
+                let message = [head.as_slice(), &text, &[0]].concat();
+                told.messages.insert(Subject::Style(style), message);
+            }
             if style >= styles.len() {
                 styles.resize_with(style.saturating_add(1), Vec::new);
             }
@@ -187,13 +206,14 @@ impl Client {
         Ok(())
     }
 
-    /// `CL_ParsePrecache` (FTEBI-30.3): the name's number, with the bits of its list.
+    /// `CL_ParsePrecache` (FTEBI-30.3): the name's number, with the bits of its list, and the model
+    /// that it moved.
     fn read_name(
         &mut self,
         r: &mut Reader<'_>,
         models: &mut dyn Models,
         events: &mut Vec<Event>,
-    ) -> usize {
+    ) -> (usize, Option<MovedModel>) {
         let code = usize::try_from(r.short() & SHORT_BITS).unwrap_or(0);
         let name = String::from_utf8_lossy(&r.string()).into_owned();
         let index = code & !(PRECACHE_SOUND | PRECACHE_EFFECT);
@@ -206,9 +226,12 @@ impl Client {
             sounds: most_sounds,
             ..
         } = self.limits;
+        let mut moved = None;
         match code & (PRECACHE_SOUND | PRECACHE_EFFECT) {
+            // The client has read it in the list too, when it was added as the client came in.
+            0 if self.level.model_names.get(index) == Some(&name) => {}
             0 if (1..most_models).contains(&index) => {
-                self.add_model(index, name, models);
+                moved = self.add_model(index, name, models);
                 events.push(Event::PrecacheModel);
             }
             0 => events.push(complaint("model", most_models)),
@@ -218,12 +241,17 @@ impl Client {
             PRECACHE_SOUND => events.push(complaint("sound", most_sounds)),
             _ => {}
         }
-        code
+        (code, moved)
     }
 
     /// Puts the model `name` in the list at `index`. One that cannot be read leaves the place
     /// empty, as a model that `Mod_ForName` does not find is not drawn.
-    fn add_model(&mut self, index: usize, name: String, models: &mut dyn Models) {
+    fn add_model(
+        &mut self,
+        index: usize,
+        name: String,
+        models: &mut dyn Models,
+    ) -> Option<MovedModel> {
         match &mut self.state {
             GameState::QuakeWorld(qw) => qw.name_model(ModelIndex::new(index), &name),
             GameState::Quake | GameState::Hexen2(_) => {}
@@ -244,10 +272,14 @@ impl Client {
             .map(|own| core::mem::replace(own, name));
         // QW-14.2: the models that a QuakeWorld client adds are after the server's, which are
         // found by their names and so may move.
-        if let (Some(model), Some(name)) = (before, name_before) {
-            level.models.push(Some(model));
-            level.model_names.push(name);
-        }
+        let (model, name) = (before?, name_before?);
+        let to = ModelIndex::new(level.models.len());
+        level.models.push(Some(model));
+        level.model_names.push(name);
+        Some(MovedModel {
+            from: ModelIndex::new(index),
+            to,
+        })
     }
 
     /// How its light styles run.

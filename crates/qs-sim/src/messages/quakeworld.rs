@@ -77,7 +77,7 @@ const SKINS_BYTES: usize = 8;
 /// `SV_FullClientUpdateToClient`'s estimate, `24 + strlen(client->userinfo)`.
 const FULL_CLIENT_UPDATE_ESTIMATE: usize = 24;
 /// `MAX_MSGLEN/2`: a list reply stops once the message holds this much.
-const LIST_STOP: usize = MAX_MSGLEN.div_euclid(2);
+pub(super) const LIST_STOP: usize = MAX_MSGLEN.div_euclid(2);
 /// `DEFAULT_SOUND_PACKET_VOLUME`.
 const DEFAULT_VOLUME: i32 = 255;
 /// `PF_sound`'s `volume = G_FLOAT(OFS_PARM3) * 255;` and `PF_ambientsound`'s `vol*255`.
@@ -516,7 +516,7 @@ impl ServerCall<'_, '_, '_> {
             .and_then(ClientSlot::link_mut)
     }
 
-    fn client_link(&self, id: ClientId) -> Option<&Link> {
+    pub(super) fn client_link(&self, id: ClientId) -> Option<&Link> {
         self.server
             .clients
             .get(id)
@@ -1240,6 +1240,7 @@ impl ServerCall<'_, '_, '_> {
     /// `SZ_GetSpace`'s fatal error.
     pub(crate) fn update_to_reliable(&mut self) -> Result<(), RunError> {
         self.tell_centres()?;
+        self.tell_waiting()?;
         let ids: Vec<ClientId> = self.server.clients.max().ids().collect();
         for &id in &ids {
             if !self
@@ -2060,13 +2061,14 @@ impl ServerCall<'_, '_, '_> {
         self.reliable_block(id, SKINS_BYTES, msg.bytes())
     }
 
-    /// Tells client `id`, which comes in, of the light styles: id's 64, and under FTE each one that
-    /// is set, with its colour (FTEBI-32.2).
+    /// Tells client `id`, which comes in, of the light styles: id's 64, under FTE with their colours
+    /// (FTEBI-32.2). The ones past them wait.
     fn send_styles(&mut self, id: ClientId) -> Result<(), RunError> {
         if self.server.builtins.engine().profile.starts_as_fte() {
             for message in self.style_messages() {
                 self.reliable_block(id, message.len(), &message)?;
             }
+            self.tell_entering(id);
             return Ok(());
         }
         let styles: Vec<Option<Vec<u8>>> = self

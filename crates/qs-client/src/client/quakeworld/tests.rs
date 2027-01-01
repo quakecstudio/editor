@@ -279,9 +279,12 @@ fn a_long_list_is_asked_for_by_the_names_there_are() {
     let events = read(&mut client, 0.0, list(SVC_SOUNDLIST, 0, &names, 255)).unwrap();
     assert_eq!(commands(&events), ["soundlist 7 256"]);
     let part = Msg::default().byte(56).byte(0).byte(1).string("last.wav");
+    let events = read(&mut client, 0.0, part.byte(0).byte(1)).unwrap();
+    assert_eq!(commands(&events), ["soundlist 7 257"]);
+    let part = Msg::default().byte(56).byte(1).byte(1).string("end.wav");
     let events = read(&mut client, 0.0, part.byte(0).byte(0)).unwrap();
     assert_eq!(commands(&events), ["modellist 7 0"]);
-    assert_eq!(qw(&client).sound_names.len(), 257);
+    assert_eq!(qw(&client).sound_names.len(), 258);
 
     let part = Msg::default()
         .byte(60)
@@ -304,6 +307,28 @@ fn a_long_list_is_asked_for_by_the_names_there_are() {
         read(&mut client, 0.0, part.byte(0).byte(0)),
         Err(ParseError::Illegible(56))
     ));
+}
+
+// spec FTEBI-30.9: a model added late is one that the client finds by its name, as nails are
+#[test]
+fn a_late_model_is_found_by_its_name() {
+    let mut client = signed_on().on_fteqw_server();
+    let listed = qw(&client).model_names.len();
+    let late = |number: usize, name: &str| {
+        let [low, high] = u16::try_from(number).unwrap().to_le_bytes();
+        Msg::default().byte(77).byte(low).byte(high).string(name)
+    };
+    for (number, name) in [(5, "progs/far.mdl"), (1, "progs/late.mdl")] {
+        let sent = packet(&client, late(listed + number, name));
+        client
+            .frame(0.0, &[sent], &mut AnyModel, &mut NoRand)
+            .unwrap();
+    }
+    assert_eq!(qw(&client).model_names.len(), listed + 1);
+    assert_eq!(
+        qw(&client).model_names.last().map(String::as_str),
+        Some("progs/late.mdl")
+    );
 }
 
 // spec QW-14.2: the serverdata clears the client, takes the slot without the spectator bit,

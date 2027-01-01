@@ -11,21 +11,19 @@
 //! added to them after it has started (FTEBI-23).
 
 use qc_builtins::BaseBuiltins;
-use qc_builtins::engine_state::{MessageDest, Precache};
+use qc_builtins::engine_state::Precache;
 use qc_builtins::fte::{FteError, Function};
-use qc_progs::Game;
 use qc_vm::RunError;
 use qc_vm::convert::float_to_int;
 
-use super::Delivery;
+use super::waiting::Subject;
 use crate::builtins::{PARM0, PARM1};
-use crate::protocol::fteqw::{PRECACHE_EFFECT, PRECACHE_SOUND, SVC_PRECACHE};
 use crate::server::ServerCall;
 
 /// `MAX_QPATH-1`: the length from which a model's name is too long.
 const LONG_NAME: usize = 127;
 /// `MAX_SSPARTICLESPRE`, number 0 included, which is no effect's.
-const EFFECTS: usize = 1024;
+pub(super) const EFFECTS: usize = 1024;
 /// `MAX_VWEP_MODELS`.
 const WEAPON_MODELS: usize = 32;
 const EFFECT_FILE: &str = "effectinfo.txt";
@@ -235,7 +233,7 @@ impl ServerCall<'_, '_, '_> {
             Some(number) => {
                 let warning = format!("WARNING: SV_ModelIndex: model {name} not precached\n");
                 self.con_dprintf(warning.as_bytes())?;
-                self.send_name(number, name)?;
+                self.tell_all_of(Subject::Model(number));
                 number
             }
             None => {
@@ -250,41 +248,16 @@ impl ServerCall<'_, '_, '_> {
     pub(super) fn tell_of_name(&mut self, kind: Precache, name: &str) -> Result<usize, RunError> {
         let engine = self.server.builtins.engine();
         let number = engine.precache_index(kind, name).unwrap_or(0);
-        let (what, flag) = match kind {
-            Precache::Sound => ("sound", PRECACHE_SOUND),
-            Precache::Model => ("model", 0),
-        };
+        // One that comes in later reads it in the lists.
         if engine.server_active {
+            let (what, subject) = match kind {
+                Precache::Sound => ("sound", Subject::Sound(number)),
+                Precache::Model => ("model", Subject::Model(number)),
+            };
+            self.tell_all_of(subject);
             self.con_dprintf(format!("Delayed {what} precache: {name}\n").as_bytes())?;
         }
-        self.send_name(number | flag, name)?;
         Ok(number)
-    }
-
-    /// Tells the clients of a name added after the level's start. One that comes in later reads it
-    /// in the lists.
-    fn send_name(&mut self, number: usize, name: &str) -> Result<(), RunError> {
-        if !self.server.builtins.engine().server_active {
-            return Ok(());
-        }
-        let message = self.name_message(number, name.as_bytes());
-        match self.game() {
-            Game::QuakeWorld => self.write_quake_world(MessageDest::All, &message),
-            Game::Quake | Game::Hexen2 => {
-                let messages = &mut self.server.messages;
-                messages.reliable_datagram.write_bytes(&message);
-                Ok(())
-            }
-        }
-    }
-
-    /// `svcfte_precache` (FTEBI-30.3).
-    fn name_message(&self, number: usize, name: &[u8]) -> Vec<u8> {
-        self.message_of(|message| {
-            message.write_byte(SVC_PRECACHE);
-            message.write_short(i32::try_from(number).unwrap_or(0));
-            message.write_string(name);
-        })
     }
 
     /// `PF_precache_vwep_model` (FTEBI-30.6).
@@ -352,15 +325,9 @@ impl ServerCall<'_, '_, '_> {
             return Ok(None);
         }
         effects.push(name.to_vec());
-        let message = self.name_message(number | PRECACHE_EFFECT, name);
-        // Each client that comes in is told of the whole list.
-        match self.game() {
-            Game::QuakeWorld => self.write_quake_world(MessageDest::Init, &message)?,
-            Game::Quake | Game::Hexen2 => self.server.messages.signon.write_bytes(&message),
-        }
         if self.server.builtins.engine().server_active {
+            self.tell_all_of(Subject::Effect(number));
             self.con_dprintf(&[b"Delayed particle precache: ", name, b"\n"].concat())?;
-            self.send_to_all(Delivery::Reliable, &message)?;
         }
         Ok(Some(number))
     }

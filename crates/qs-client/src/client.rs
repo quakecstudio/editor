@@ -375,6 +375,7 @@ impl Client {
                 }
                 Event::Print(text) => self.heard.lines.read(Shown::Console, text),
                 Event::NewMap { sounds, .. } => self.heard.sounds.names.clone_from(sounds),
+                Event::PrecacheSound { index, name } => self.heard.sounds.add_name(*index, name),
                 Event::Sound(start) => self.heard.sounds.start(self.level.viewentity, start),
                 _ => {}
             }

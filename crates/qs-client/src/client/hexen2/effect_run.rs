@@ -16,8 +16,9 @@ use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float}
 use qs_sim::angle_vectors;
 use qs_units::{Axis, Vec3};
 
-use super::super::{Client, GameState, ModelIndex, ParseError};
 use super::Hexen2;
+use crate::client::fteqw::MovedModel;
+use crate::client::{Client, GameState, ModelIndex, ParseError};
 use crate::entity::Entity;
 use crate::models::{ModelKind, Models, Random};
 use crate::particles::hexen2::{Hexen2Trail, SnowFlags, normalize_fast, sin_cos};
@@ -742,6 +743,19 @@ impl Hexen2 {
             if let Some(slot) = self.effects.entities.get_mut(id.0) {
                 *slot = None;
             }
+        }
+    }
+
+    /// The effects and streams that run draw the model that moved by its new number.
+    pub(super) fn follow_model(&mut self, moved: MovedModel) {
+        let effects = &mut self.effects;
+        let drawn = effects.entities.iter_mut().flatten();
+        let beams = effects.streams.iter_mut();
+        let held = drawn
+            .map(|entity| &mut entity.model)
+            .chain(beams.flat_map(|stream| &mut stream.models));
+        for model in held.filter(|model| **model == moved.from) {
+            *model = moved.to;
         }
     }
 }
