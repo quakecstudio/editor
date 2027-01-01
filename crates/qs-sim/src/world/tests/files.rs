@@ -225,6 +225,23 @@ fn ftes_console_tells_of_a_file_left_open() {
     assert!(!console.contains("maps.txt was"), "{console}");
 }
 
+// spec FTEBI-12.6: a developer's console says so of a search that was left open
+#[test]
+fn ftes_console_tells_a_developer_of_an_open_search() {
+    let folder = quake("searching");
+    let search = "void(string name, string value) cvar_set = #72;\n\
+        float(string pattern, float flags, float quiet) search_begin = #0;";
+    for (developer, is_told) in [("0", false), ("1", true)] {
+        let body =
+            format!("cvar_set(\"developer\", \"{developer}\"); search_begin(\"*.txt\", 0, 1);");
+        let mut run = level_with(&folder, Engine::Fteqw, search, &body, None);
+        run.world.shut_down_server();
+        let console = String::from_utf8_lossy(&run.world.server.console_out);
+        let told = console.contains("search was still active (pattern: *.txt)\n");
+        assert_eq!(told, is_told, "{console}");
+    }
+}
+
 // spec FTEBI-7.6: the table that outlives a map has in the next level what it was given in this one
 #[test]
 fn one_table_outlives_the_level() {

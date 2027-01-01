@@ -355,6 +355,7 @@ as C's conversion to a `size_t` gives on id's machine.
   local time as `2024-01-31 23:59:59`, and nothing for a file in a pack.
 - **FTEBI-12.5** The fourth parameter chooses one pack by its name, and with flag 2 a pack or a folder by its path. With
   flag 8 too, the pack or folder need not be one that the engine reads.
+- **FTEBI-12.6** A search that is still open when the program ends is closed, and the console says so to a developer.
 
 ## FTEBI-53 How a game starts
 
