@@ -342,6 +342,43 @@ fn an_effect_is_told_before_it_is_shown() {
     }
 }
 
+// spec FTEBI-28.1: a developer's program goes on, and the effect has no number
+#[test]
+fn an_effect_made_late_has_no_number() {
+    let calls = "print(\"number \", ftos(RegisterTempEnt(1, \"late\")), \"\\n\");";
+    let mut told = Setup {
+        settings: &[("developer", "1")],
+        ..with(CUSTOM, calls)
+    }
+    .played();
+    told.go();
+    let said = told.printed();
+    assert!(said.contains("number -1\n"), "{said}");
+}
+
+// spec FTEBI-28.1: a level has up to 255 effects
+// spec FTEBI-28.3: and none of a higher number is shown
+#[test]
+fn a_level_has_so_many_effects() {
+    let more = "float(float style, string name, ...) RegisterTempEnt = #0;\n\
+        void(float kind, ...) CustomTempEnt = #0;\n\
+        void() worldspawn = { local float n, last; n = 0; \
+        while (n < 255) { last = RegisterTempEnt(0, ftos(n)); n = n + 1; } \
+        print(ftos(last), \" \", ftos(RegisterTempEnt(0, \"more\")), \"\\n\"); };\n";
+    let mut told = with(
+        more,
+        "CustomTempEnt(254, '8 16 24'); CustomTempEnt(255, '8 16 24');",
+    )
+    .loaded();
+    let said = told.printed();
+    assert!(said.contains("Too many custom effects\n254 -1\n"), "{said}");
+    told.enter();
+    let sent = told.go();
+    let place = at([8, 16, 24]);
+    assert_eq!(who(&sent, &joined(&[&[67, 254], &place])), ALL);
+    assert_eq!(who(&sent, &joined(&[&[67, 255], &place])), NONE);
+}
+
 // spec FTEBI-28.3: an effect has the parameters that its style says
 // spec FTEBI-28.4: one that stays is told by its entity, and goes away without a place
 #[test]
@@ -372,6 +409,11 @@ fn a_programs_effects_are_shown() {
         (
             "CustomTempEnt(glow, '8 16 24', '0 0 9');",
             joined(&[&[67, 3], &place, &[5]]),
+        ),
+        // No direction is the first of the normals.
+        (
+            "CustomTempEnt(glow, '8 16 24', '0 0 0');",
+            joined(&[&[67, 3], &place, &[0]]),
         ),
     ] {
         let (sent, said) = shown(call);
