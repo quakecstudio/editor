@@ -280,7 +280,7 @@ impl World {
         call.set_global("self", Slot::from_i32(value));
         for entry in ["ClientConnect", "PutClientInServer"] {
             let function = call.global(entry).as_i32();
-            call.run(function).map_err(WorldError::Frame)?;
+            call.run_entry(id, function).map_err(WorldError::Frame)?;
         }
         call.spawn_message(id).map_err(WorldError::Frame)
     }

@@ -75,6 +75,16 @@ pub enum Event {
         /// The sound names.
         sounds: Vec<String>,
     },
+    /// FTE's `svcfte_precache` for a model (FTEBI-30.3): the host reads the client's models
+    /// again, [`Client::model_names`](super::Client::model_names) having this one.
+    PrecacheModel,
+    /// FTE's `svcfte_precache` for a sound (FTEBI-30.3): the sound precached at its index.
+    PrecacheSound {
+        /// The sound precache index.
+        index: usize,
+        /// Its name.
+        name: String,
+    },
     /// `svc_signonnum`: the stage the server reached; the host answers it (CLIENT-1.5).
     Signon(i32),
     /// `svc_disconnect`.

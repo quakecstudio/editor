@@ -22,9 +22,10 @@ use crate::clients::connection::{Msg, NetAdr, Pace, Shown};
 use crate::clients::{
     ClientId, ClientSlot, Driver, Lifecycle, Link, NO_PING, NUM_SPAWN_PARMS, Phase, Role, SlotKind,
 };
-use crate::messages::{PRINT_HIGH, PrecacheList};
+use crate::messages::PRINT_HIGH;
 use crate::player::CommandTimes;
 use crate::pmove::MoveCmd;
+use crate::protocol::quakeworld::PrecacheList;
 use crate::protocol::quakeworld::{
     CLC_DELTA, CLC_MOVE, CLC_NOP, CLC_STRINGCMD, CLC_TMOVE, CLC_UPLOAD,
 };
@@ -1009,7 +1010,7 @@ impl World {
             call.set_time(call.clock());
             let value = call.value_of(ent);
             call.set_global("self", Slot::from_i32(value));
-            call.run(function).map_err(WorldError::Frame)?;
+            call.run_entry(id, function).map_err(WorldError::Frame)?;
         }
         // QW-9.5: the player and eye models' checksums looked up, `pmodel =
         // atoi(Info_ValueForKey (host_client->userinfo, "pmodel"));` and `emodel`'s, for a

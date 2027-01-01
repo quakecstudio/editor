@@ -18,17 +18,15 @@ use qc_progs::Game;
 use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, float_to_int};
 
-use super::{
-    Inventory, MAX_LIGHTSTYLES, NET_GAME_COOP, NET_GAME_DEATHMATCH, NET_VERSION, Overflow, hexen2,
-};
+use super::{Inventory, NET_GAME_COOP, NET_GAME_DEATHMATCH, NET_VERSION, Overflow, hexen2};
 use crate::clients::{ClientId, Lifecycle};
 use crate::protocol::hexen2::{SVC_MIDI_NAME, SVC_UPDATECLASS};
 use crate::protocol::{
     B_ALPHA, B_LARGEFRAME, B_LARGEMODEL, B_SCALE, EntAlpha, EntScale, HIGH_BYTE, ProtocolVersion,
-    STAT_MONSTERS, STAT_SECRETS, STAT_TOTALMONSTERS, STAT_TOTALSECRETS, SVC_CDTRACK,
-    SVC_LIGHTSTYLE, SVC_PRINT, SVC_SERVERINFO, SVC_SETANGLE, SVC_SETVIEW, SVC_SIGNONNUM,
-    SVC_SPAWNBASELINE, SVC_SPAWNBASELINE2, SVC_TIME, SVC_UPDATECOLORS, SVC_UPDATEFRAGS,
-    SVC_UPDATENAME, SVC_UPDATESTAT,
+    STAT_MONSTERS, STAT_SECRETS, STAT_TOTALMONSTERS, STAT_TOTALSECRETS, SVC_CDTRACK, SVC_PRINT,
+    SVC_SERVERINFO, SVC_SETANGLE, SVC_SETVIEW, SVC_SIGNONNUM, SVC_SPAWNBASELINE,
+    SVC_SPAWNBASELINE2, SVC_TIME, SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME,
+    SVC_UPDATESTAT,
 };
 use crate::server::ServerCall;
 use crate::spawn::c_atof;
@@ -331,17 +329,7 @@ impl ServerCall<'_, '_, '_> {
     /// `Host_Spawn_f`'s message, after the client has entered (NET-2.4).
     pub(crate) fn spawn_message(&mut self, client: ClientId) -> Result<(), RunError> {
         let time = double_to_float(self.clock());
-        let styles: Vec<Vec<u8>> = (0..MAX_LIGHTSTYLES)
-            .map(|i| {
-                self.server
-                    .builtins
-                    .engine()
-                    .lightstyles
-                    .get(i)
-                    .and_then(|s| s.as_ref())
-                    .map_or_default(|s| s.as_bytes().to_vec())
-            })
-            .collect();
+        let styles = self.style_messages();
         let stats = [
             (STAT_TOTALSECRETS, "total_secrets"),
             (STAT_TOTALMONSTERS, "total_monsters"),
@@ -405,11 +393,7 @@ impl ServerCall<'_, '_, '_> {
                 message.write_byte(i);
                 message.write_byte(*colors);
             }
-            for (i, style) in styles.iter().enumerate() {
-                message.write_byte(SVC_LIGHTSTYLE);
-                message.write_byte(i32::try_from(i).unwrap_or(0));
-                message.write_string(style);
-            }
+            message.write_bytes(&styles.concat());
             for (stat, value) in stats {
                 message.write_byte(SVC_UPDATESTAT);
                 message.write_byte(stat);

@@ -469,6 +469,16 @@ impl Audio {
                         .map(|name| self.table.precache(name).ok())
                         .collect();
                 }
+                // FTEBI-30.3: a sound that the server names while the level goes on.
+                Event::PrecacheSound { index, name } => {
+                    let place = index.saturating_sub(1);
+                    if place >= self.precache.len() {
+                        self.precache.resize(*index, None);
+                    }
+                    if let Some(sound) = self.precache.get_mut(place) {
+                        *sound = self.table.precache(name).ok();
+                    }
+                }
                 // `S_StopAllSounds (true);` (CLIENT-1.10, QW-21.13, QW-22.6).
                 Event::StopAllSounds => self.mixer.stop_all(),
                 Event::Sound(start) => self.start(start, rand),

@@ -105,6 +105,17 @@ impl<'a> Reader<'a> {
         self.at >= self.bytes.len()
     }
 
+    /// The bytes read since `rest` were left ([`Reader::rest`]).
+    pub(crate) fn read_since(&self, rest: &'a [u8]) -> &'a [u8] {
+        let read = rest.len().saturating_sub(self.rest().len());
+        rest.get(..read).unwrap_or_default()
+    }
+
+    /// The bytes not read yet.
+    pub(crate) fn rest(&self) -> &'a [u8] {
+        self.bytes.get(self.at..).unwrap_or_default()
+    }
+
     /// The next `count` bytes, or `None` once past the end, which marks the read bad.
     fn take(&mut self, count: usize) -> Option<&'a [u8]> {
         let end = self.at.checked_add(count)?;

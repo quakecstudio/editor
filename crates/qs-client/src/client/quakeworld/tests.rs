@@ -268,6 +268,44 @@ pub(super) fn qw(client: &Client) -> &QuakeWorld {
     client.game_state().quake_world().unwrap()
 }
 
+// spec FTEBI-30.10: the names after the 255th, whose next part is asked for by the names there are
+#[test]
+fn a_long_list_is_asked_for_by_the_names_there_are() {
+    let names: Vec<String> = (0..256).map(|n| format!("{n}.wav")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let quake_world = Client::quake_world(MissionPacks::Standard, MAP_CHECK, QPORT);
+    let mut client = quake_world.on_fteqw_server();
+    read(&mut client, 0.0, serverdata(0)).unwrap();
+    let events = read(&mut client, 0.0, list(SVC_SOUNDLIST, 0, &names, 255)).unwrap();
+    assert_eq!(commands(&events), ["soundlist 7 256"]);
+    let part = Msg::default().byte(56).byte(0).byte(1).string("last.wav");
+    let events = read(&mut client, 0.0, part.byte(0).byte(0)).unwrap();
+    assert_eq!(commands(&events), ["modellist 7 0"]);
+    assert_eq!(qw(&client).sound_names.len(), 257);
+
+    let part = Msg::default()
+        .byte(60)
+        .byte(0xff)
+        .byte(0x3f)
+        .string("past.mdl");
+    assert!(matches!(
+        read(&mut client, 0.0, part.byte(0).byte(0)),
+        Err(ParseError::TooManyPrecaches)
+    ));
+    // Another engine's client has room for 255 names, and does not know the message.
+    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK, QPORT);
+    read(&mut client, 0.0, serverdata(0)).unwrap();
+    assert!(matches!(
+        read(&mut client, 0.0, list(SVC_SOUNDLIST, 0, &names, 255)),
+        Err(ParseError::TooManyPrecaches)
+    ));
+    let part = Msg::default().byte(56).byte(0).byte(1).string("last.wav");
+    assert!(matches!(
+        read(&mut client, 0.0, part.byte(0).byte(0)),
+        Err(ParseError::Illegible(56))
+    ));
+}
+
 // spec QW-14.2: the serverdata clears the client, takes the slot without the spectator bit,
 // prints the level under the divider and asks for the first sound list; a protocol other than
 // 28 ends the connection

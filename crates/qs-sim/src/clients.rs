@@ -24,7 +24,7 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 pub(crate) use self::connection::{Connection, Driver, Link, NO_PING, Phase};
 use crate::builtins::PARM0;
 use crate::messages::hexen2::{ClientDatagram, EntityFrames, SentView};
-use crate::messages::{Message, NET_MAX_DATAGRAM, NET_MAX_MSGLEN, Overflow};
+use crate::messages::{FteClient, Message, NET_MAX_DATAGRAM, NET_MAX_MSGLEN, Overflow};
 use crate::player::UserCmd;
 use crate::pmove::MoveCmd;
 use crate::protocol::{SVC_DISCONNECT, SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME};
@@ -211,6 +211,8 @@ pub(crate) struct ClientSlot {
     /// `cls.challenge` of the world's own client for the slot, from the server's last
     /// `S2C_CHALLENGE` to it; `None` before one (QW-21.17).
     pub(crate) challenge: Option<i32>,
+    /// What FTEQW's server keeps of it (FTEBI-25).
+    pub(crate) fte: FteClient,
 }
 
 /// Whether a client is in a slot, and what the game's server keeps of it there.
@@ -370,6 +372,7 @@ impl Default for ClientSlot {
             stuffed: Vec::new(),
             centre: None,
             challenge: None,
+            fte: FteClient::default(),
         }
     }
 }
@@ -428,6 +431,34 @@ impl ClientSlot {
             Lifecycle::Quake(flags) => flags.active,
             Lifecycle::Hexen2(client) => client.flags.active,
             Lifecycle::QuakeWorld(client) => client.connection.is_in_use(),
+        }
+    }
+
+    /// The lowest level of the prints that it wants; `None` outside QuakeWorld, whose prints have no
+    /// level.
+    pub(crate) fn message_level(&self) -> Option<i32> {
+        match &self.lifecycle {
+            Lifecycle::QuakeWorld(client) => Some(client.message_level),
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+        }
+    }
+
+    /// The client that it follows as a spectator.
+    pub(crate) fn followed(&self) -> Option<ClientId> {
+        match &self.lifecycle {
+            Lifecycle::QuakeWorld(client) if client.role == Role::Spectator => client.spec_track,
+            Lifecycle::QuakeWorld(_) | Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+        }
+    }
+
+    /// Whether it has reliable messages that wait for room, `num_backbuf>0`. Only QuakeWorld keeps
+    /// any back.
+    pub(crate) fn is_backed_up(&self) -> bool {
+        match &self.lifecycle {
+            Lifecycle::QuakeWorld(client) => {
+                client.connection.link().is_some_and(Link::is_backed_up)
+            }
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => false,
         }
     }
 

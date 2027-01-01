@@ -641,6 +641,7 @@ pub fn q_rint_f64(x: f64) -> i32 {
     }
 }
 
+pub mod fteqw;
 pub mod hexen2;
 pub mod quakeworld;
 

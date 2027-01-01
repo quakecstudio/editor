@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use qs_client::{Scene, StyleRates};
+use qs_units::Vec3;
 
 use super::{LightStyles, MAX_LIGHTSTYLES, StyleLerp};
 
@@ -193,4 +194,36 @@ fn hexen2_styles_take_their_rate() {
     // Quake's reads the digit as a letter.
     let quake = LightStyles::of_scene(&scene(StyleRates::Quake, b"2az", 0.0), StyleLerp::Off);
     assert_eq!(quake.value(0), (i32::from(b'2') - i32::from(b'a')) * 22);
+}
+
+/// The styles of a scene of FTE's at 0.25 seconds.
+fn ftes(strings: &[&[u8]], colors: Vec<(usize, Vec3)>) -> LightStyles {
+    let scene = Scene {
+        lightstyles: strings.iter().map(|string| string.to_vec()).collect(),
+        style_rates: StyleRates::Fteqw,
+        style_colors: colors,
+        time: 0.25,
+        ..Scene::default()
+    };
+    LightStyles::of_scene(&scene, StyleLerp::Always)
+}
+
+// spec FTEBI-32.8: a letter for each tenth of a second, which does not blend with the next, or a
+// brightness, and 264 without a text
+#[test]
+fn ftes_styles_run() {
+    let styles = ftes(&[b"acez", b"=0.5", b"=2", b"", b"b"], Vec::new());
+    let values = [0, 1, 2, 3, 4].map(|style| styles.value(style));
+    assert_eq!(values, [88, 128, 512, 264, 22]);
+    let many = vec![&b"b"[..]; 300];
+    assert_eq!(ftes(&many, Vec::new()).value(254), 22, "past id's 64");
+}
+
+// spec FTEBI-32.8: a style's colour is a share of its brightness
+#[test]
+fn a_style_has_a_scale_for_each_color() {
+    let color = Vec3::from([1.0, 0.5, -1.0]);
+    let styles = ftes(&[b"=1", b"=1"], vec![(1, color)]);
+    assert_eq!(styles.scales(0), [256; 3]);
+    assert_eq!(styles.scales(1), [256, 128, 0]);
 }

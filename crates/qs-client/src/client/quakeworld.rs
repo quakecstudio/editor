@@ -280,6 +280,14 @@ pub struct QuakeWorld {
 }
 
 impl QuakeWorld {
+    /// Adds the server's model `name` to the list when it is the next one, `index`
+    /// (FTEBI-30.3).
+    pub(in crate::client) fn name_model(&mut self, model: ModelIndex, name: &str) {
+        if self.model_names.len().saturating_add(1) == model.get() {
+            self.model_names.push(name.to_owned());
+        }
+    }
+
     /// The players and the entities of the packet last read (AGPLAY-2.6): each player of
     /// `cl.frames[cl.parsecount]` whose state that packet held, numbered from 1, and its packet
     /// entities.

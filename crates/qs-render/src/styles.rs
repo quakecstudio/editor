@@ -2,20 +2,30 @@
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_rlight.c, R_AnimateLight
 // Ported from andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd: Quake/gl_rlight.c, R_AnimateLight
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/gl/gl_rlight.c, R_AnimateLight
 
-//! Light styles (REND-5): the brightness each of the 64 styles has at a time, from the light
+//! Light styles (REND-5): the brightness each of the styles has at a time, from the light
 //! strings the progs set with `lightstyle`, which scale a face's lightmaps and the light an
 //! alias model is shaded by.
 
 use qc_builtins::hexen2_math::animate_light;
+use qc_vm::convert::{double_to_int, float_to_uint, int_to_float};
+use qs_bytes::atof::atof;
 use qs_client::{Scene, StyleRates};
+use qs_units::Vec3;
+
+use crate::RGB;
 
 /// `MAX_LIGHTSTYLES`: how many styles there are (REND-5.1).
 pub const MAX_LIGHTSTYLES: usize = 64;
+
+/// How many styles a face can name, FTEQW's among them.
+const NAMED_STYLES: usize = 256;
 
 /// A style's value while no light string is set for it (REND-5.2).
 pub(crate) const UNSET_STYLE: i32 = 256;
@@ -46,8 +56,12 @@ pub enum StyleLerp {
 
 /// The value of every light style at one time, `d_lightstylevalue` (REND-5): an 8.8 fraction
 /// of a lightmap's stored light, 256 being the light as the map was lit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LightStyles([i32; MAX_LIGHTSTYLES]);
+#[derive(Clone, Debug, PartialEq)]
+pub struct LightStyles {
+    values: [i32; NAMED_STYLES],
+    /// The colours of the styles that FTEQW's server has coloured.
+    colors: Vec<(usize, Vec3)>,
+}
 
 impl Default for LightStyles {
     fn default() -> Self {
@@ -58,8 +72,21 @@ impl Default for LightStyles {
 impl LightStyles {
     /// Every style at 256, as before any light string is set (REND-5.2).
     #[must_use]
-    pub const fn unset() -> Self {
-        Self([UNSET_STYLE; MAX_LIGHTSTYLES])
+    pub fn unset() -> Self {
+        Self::of(MAX_LIGHTSTYLES, |_| UNSET_STYLE)
+    }
+
+    /// The first `count` styles, each of the value that `value` gives, and the rest without
+    /// light.
+    fn of(count: usize, value: impl Fn(usize) -> i32) -> Self {
+        let mut values = [0; NAMED_STYLES];
+        for (style, own) in values.iter_mut().enumerate().take(count) {
+            *own = value(style);
+        }
+        Self {
+            values,
+            colors: Vec::new(),
+        }
     }
 
     /// `R_AnimateLight` at `time` seconds, the letters blended as `lerp` says: each style
@@ -68,17 +95,15 @@ impl LightStyles {
     /// letter (REND-5.8); a style with no string, or an empty one, is 256 (REND-5.2, REND-5.3).
     #[must_use]
     pub fn at<'s>(strings: impl Fn(usize) -> Option<&'s [u8]>, time: f32, lerp: StyleLerp) -> Self {
-        let mut values = [UNSET_STYLE; MAX_LIGHTSTYLES];
-        for (style, value) in values.iter_mut().enumerate() {
+        Self::of(MAX_LIGHTSTYLES, |style| {
             let Some(string) = strings(style).filter(|s| !s.is_empty()) else {
-                continue;
+                return UNSET_STYLE;
             };
-            *value = match lerp {
+            match lerp {
                 StyleLerp::Off => letter_value(string, truncate(time * FRAMES_PER_SECOND)),
                 StyleLerp::SkipAbrupt | StyleLerp::Always => lerped_value(string, time, lerp),
-            };
-        }
-        Self(values)
+            }
+        })
     }
 
     /// The styles of `scene` at its time, as its game's `R_AnimateLight` animates them: id's,
@@ -95,29 +120,54 @@ impl LightStyles {
         };
         match scene.style_rates {
             StyleRates::Quake => Self::at(strings, scene.time, lerp),
-            StyleRates::Hexen2 => {
-                let mut values = [UNSET_STYLE; MAX_LIGHTSTYLES];
-                for (style, value) in values.iter_mut().enumerate() {
-                    if let Some(string) = strings(style) {
-                        *value = animate_light(string, f64::from(scene.time));
-                    }
-                }
-                Self(values)
-            }
+            StyleRates::Hexen2 => Self::of(MAX_LIGHTSTYLES, |style| {
+                strings(style).map_or(UNSET_STYLE, |string| {
+                    animate_light(string, f64::from(scene.time))
+                })
+            }),
+            StyleRates::Fteqw => Self {
+                colors: scene.style_colors.clone(),
+                ..Self::of(scene.lightstyles.len(), |style| {
+                    strings(style).map_or(FTEQW_UNSET, |string| fteqw_value(string, scene.time))
+                })
+            },
         }
     }
 
-    /// The value of style `style`; 0 for a style past the 64, which `R_BuildLightMap` never
+    /// The value of style `style`; 0 for a style that there is not, which `R_BuildLightMap` never
     /// reads, since 255 ends a face's styles.
     #[must_use]
     pub fn value(&self, style: u8) -> i32 {
-        self.0.get(usize::from(style)).copied().unwrap_or(0)
+        self.values.get(usize::from(style)).copied().unwrap_or(0)
     }
 
     /// The value as `R_BuildLightMap` multiplies by it, `unsigned scale` (REND-5.4).
     #[must_use]
     pub(crate) fn scale(&self, style: u8) -> u32 {
         self.value(style).cast_unsigned()
+    }
+
+    /// The same for each colour of the light (FTEBI-32.8).
+    #[must_use]
+    pub(crate) fn scales(&self, style: u8) -> [u32; RGB] {
+        let colored = |(number, _): &&(usize, Vec3)| *number == usize::from(style);
+        let Some((_, color)) = self.colors.iter().find(colored) else {
+            return [self.scale(style); RGB];
+        };
+        let value = int_to_float(self.value(style));
+        <[f32; RGB]>::from(*color).map(|share| float_to_uint((share * value).max(0.0)))
+    }
+}
+
+/// FTEQW's value of a style with no string: `('m'-'a')*22`.
+const FTEQW_UNSET: i32 = 264;
+
+/// FTEQW's `R_AnimateLight` with the settings that it starts with: a letter for each tenth of a
+/// second, or `=` and a brightness (FTEBI-32.8).
+fn fteqw_value(string: &[u8], time: f32) -> i32 {
+    match string.strip_prefix(b"=") {
+        Some(brightness) => double_to_int(atof(brightness) * f64::from(UNSET_STYLE)),
+        None => letter_value(string, truncate((time * FRAMES_PER_SECOND).max(0.0))),
     }
 }
 

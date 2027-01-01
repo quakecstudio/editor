@@ -1,0 +1,688 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the clients of a program under FTE are told: its texts (FTEBI-25), names added to the lists
+//! (FTEBI-23, FTEBI-30) and light styles (FTEBI-32). The boxes of models are here too (FTEBI-31).
+
+use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
+
+use super::hexen2::{hexen2_ledge, hexen2_with, two_vertex_model};
+use super::{
+    P, PLAYER_SIZE, Running, compile_for_fteqw, entity, ledge, quake_on, running_from, sprite_file,
+};
+use crate::fixtures::MapSpec;
+use crate::protocol::ProtocolVersion;
+use crate::world::quakeworld::tests::{
+    REPLY_FRAMES, checked_models, first, frames, quake_world_progs_with, second, settled_with,
+    sign_on,
+};
+use crate::{ClientId, LoadOptions, MaxPlayers, Skill, UserCmd};
+
+const TIC: f64 = 0.05;
+
+/// What the programs call. The harness has some builtins already, with one text each; `all_`,
+/// `one_`, `centre_` and `stuff_` are the same with more.
+const CALLS: &str = "void(string s, ...) print = #0;\nstring(float n) ftos = #0;\n\
+    string(vector v) vtos = #0;\nentity(entity e) nextent = #0;\n\
+    void(string s, ...) all_ = #23;\nvoid(entity e, string s, ...) one_ = #24;\n\
+    void(entity e, string s, ...) centre_ = #73;\nvoid(entity e, string s, ...) stuff_ = #21;\n\
+    void(entity e, float flags, string s, ...) stuffcmdflags = #0;\n\
+    float(entity e) isbackbuffered = #0;\nvoid(string s, ...) conprint = #0;\n\
+    void(entity e, string s, ...) ex_sprint = #0;\nvoid(string s, ...) ex_bprint = #0;\n\
+    void(entity e, string s, ...) ex_centerprint = #0;\n\
+    void(entity e, string s, float choices) ex_prompt = #0;\n\
+    void(entity e, string s, float impulse) ex_promptchoice = #0;\n\
+    void(entity e) ex_clearprompt = #0;\n\
+    void(float style, string text, vector color) colored_ = #35;\n\
+    void(float style, float value) lightstylestatic = #0;\n\
+    float(float style) lightstylevalue = #0;\n\
+    string(float style, optional __out vector color) getlightstyle = #0;\n\
+    vector(float style) getlightstylergb = #0;\nvector(vector place) getlight = #0;\n\
+    float(string name, optional float query) getmodelindex = #0;\n\
+    float(string name, optional float query) getsoundindex = #0;\n\
+    string(float n) modelnameforindex = #0;\nstring(float n) soundnameforindex = #0;\n\
+    float(string name) precache_vwep_model = #0;\n\
+    float(string name) particleeffectnum = #0;\n";
+
+/// A game of two players whose program does `calls` when it is told to ([`Told::go`]).
+#[derive(Clone, Default)]
+struct Setup<'a> {
+    calls: &'a str,
+    /// The rest of the program.
+    more: &'a str,
+    settings: &'a [(&'a str, &'a str)],
+    files: Vec<(String, Vec<u8>)>,
+    map: Option<MapSpec>,
+    /// Slots that no player is in.
+    empty_slots: i32,
+    protocol: ProtocolVersion,
+}
+
+struct Told {
+    run: Running,
+}
+
+impl Setup<'_> {
+    fn options(&self) -> LoadOptions {
+        LoadOptions {
+            profile: quake_on(Engine::Fteqw),
+            settings: self
+                .settings
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            maxplayers: MaxPlayers::new(2 + self.empty_slots),
+            protocol: self.protocol,
+            ..LoadOptions::default()
+        }
+    }
+
+    /// The level before its players.
+    fn loaded(self) -> Told {
+        let source = format!(
+            "{CALLS}entity first, second;\n{}\n\
+             void() PutClientInServer = {{ self.health = 100; self.solid = 3; self.movetype = 3; \
+             self.view_ofs = '0 0 22'; {PLAYER_SIZE} }};\n\
+             void() calls = {{ {} }};\n\
+             void() StartFrame = {{ first = nextent(world); \
+             second = nextent(first); if (!first.ammo_cells) return; first.ammo_cells = 0; \
+             calls(); }};\n",
+            self.more, self.calls
+        );
+        let options = self.options();
+        let map = self.map.unwrap_or_else(ledge);
+        let run = running_from(&map, compile_for_fteqw(&source), "", self.files, options);
+        Told { run }
+    }
+
+    /// The level with its players in it, who have read all that they were told as they came in.
+    fn played(self) -> Told {
+        let mut told = self.loaded();
+        told.enter();
+        told.sent();
+        told.printed();
+        told
+    }
+
+    /// What each player is sent for the calls.
+    fn sent(self) -> [Vec<u8>; 2] {
+        self.played().go()
+    }
+
+    fn printed(self) -> String {
+        let mut told = self.played();
+        told.go();
+        told.printed()
+    }
+}
+
+/// The game of a program that does `calls`.
+fn calling(calls: &str) -> Setup<'_> {
+    Setup {
+        calls,
+        ..Setup::default()
+    }
+}
+
+impl Told {
+    fn enter(&mut self) {
+        self.run.connect();
+        self.run.connect();
+        self.run.frames(2, TIC).unwrap();
+    }
+
+    /// Has the program do its calls, and gives what each player was sent for them.
+    fn go(&mut self) -> [Vec<u8>; 2] {
+        self.run.world.set_float_field(P, "ammo_cells", 1.0);
+        self.run.frames(1, TIC).unwrap();
+        self.sent()
+    }
+
+    /// What each player was sent since the last call.
+    fn sent(&mut self) -> [Vec<u8>; 2] {
+        [0, 1].map(|n| {
+            let id = ClientId::new(n).unwrap();
+            self.run.world.take_messages(id).packets.concat()
+        })
+    }
+
+    fn printed(&mut self) -> String {
+        let out = core::mem::take(&mut self.run.world.server.console_out);
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    /// What the first player is sent for a move ahead and to the side.
+    fn push(&mut self, forward: f32, side: f32) -> Vec<u8> {
+        let cmd = UserCmd {
+            forward,
+            side,
+            ..UserCmd::default()
+        };
+        self.run.world.set_command(ClientId::FIRST, cmd);
+        self.run.frames(1, TIC).unwrap();
+        let [first, _] = self.sent();
+        first
+    }
+}
+
+fn holds(sent: &[u8], bytes: &[u8]) -> bool {
+    sent.windows(bytes.len()).any(|window| window == bytes)
+}
+
+/// Which of the two players was sent `bytes`.
+fn who(sent: &[Vec<u8>; 2], bytes: &[u8]) -> [bool; 2] {
+    sent.each_ref().map(|sent| holds(sent, bytes))
+}
+
+const ALL: [bool; 2] = [true; 2];
+const NONE: [bool; 2] = [false; 2];
+const FIRST: [bool; 2] = [true, false];
+const SECOND: [bool; 2] = [false, true];
+/// A text that no other message has.
+const MARK: &[u8] = b"a mark\0";
+
+// spec FTEBI-25.1: a print to all, on the console too, and one to a player
+// spec FTEBI-25.3: an entity that is no player is told nothing
+#[test]
+fn a_program_prints_to_its_players() {
+    let mut told = calling("all_(\"to \", \"all\");").played();
+    assert_eq!(who(&told.go(), b"\x08to all\0"), ALL);
+    assert_eq!(told.printed(), "to all");
+    let mut told = calling("one_(second, \"to \", \"one\");").played();
+    assert_eq!(who(&told.go(), b"\x08to one\0"), SECOND);
+    assert_eq!(told.printed(), "");
+    let mut told = calling("one_(world, \"a mark\"); centre_(world, \"a mark\");").played();
+    assert_eq!(who(&told.go(), MARK), NONE);
+    assert_eq!(
+        told.printed(),
+        "tried to sprint to a non-client\ntried to centerprint to a non-client\n"
+    );
+}
+
+// spec FTEBI-25.2: a player that enters is not told what everyone is told of it
+#[test]
+fn a_player_is_not_told_that_it_enters() {
+    let setup = Setup {
+        more: "void() ClientConnect = { all_(\"a mark\"); };",
+        ..Setup::default()
+    };
+    let mut told = setup.loaded();
+    told.enter();
+    assert_eq!(who(&told.sent(), MARK), FIRST, "of the second alone");
+}
+
+// spec FTEBI-25.5: of the centre prints of a frame, the last is shown
+#[test]
+fn the_last_centre_print_of_a_frame_is_shown() {
+    let sent = calling("centre_(second, \"early\"); centre_(second, \"a \", \"mark\");").sent();
+    assert_eq!(who(&sent, b"\x1aa mark\0"), SECOND);
+    assert_eq!(who(&sent, b"early"), NONE);
+}
+
+// spec FTEBI-25.6: the flags say who runs a command
+#[test]
+fn a_command_is_for_whom_its_flags_say() {
+    let reached = |flags: i32| {
+        let calls = format!("stuffcmdflags(first, {flags}, \"a \", \"mark\");");
+        who(&calling(&calls).sent(), b"\x09a mark\0")
+    };
+    for (flags, players) in [
+        (0, FIRST),
+        (1, FIRST),
+        (2, NONE),
+        (4, ALL),
+        (6, NONE),
+        (8, FIRST),
+        (12, ALL),
+    ] {
+        assert_eq!(reached(flags), players, "{flags}");
+    }
+    let sent = calling("stuff_(first, \"disconnect\\n\"); stuff_(first, \"a \", \"mark\");").sent();
+    assert_eq!(who(&sent, b"disconnect"), NONE);
+    assert_eq!(who(&sent, b"\x09a mark\0"), FIRST);
+}
+
+// spec FTEBI-25.7: a player of ours reads all that it is sent, and the world is none
+#[test]
+fn a_player_has_nothing_that_waits() {
+    let calls = "print(ftos(isbackbuffered(first)), \"\\n\"); isbackbuffered(world);";
+    assert_eq!(
+        calling(calls).printed(),
+        "0\nPF_isbackbuffered: Not a client\n"
+    );
+}
+
+// spec FTEBI-25.8: the prints of the re-release have a format
+// spec FTEBI-25.9: `conprint` is for the console alone
+#[test]
+fn a_print_with_a_format() {
+    let sent = calling("ex_sprint(second, \"{1} {0}\", \"mark\", \"a\");").sent();
+    assert_eq!(who(&sent, b"\x08a mark\0"), SECOND);
+    let sent = calling("ex_bprint(\"{} {}\", \"a\", \"mark\");").sent();
+    assert_eq!(who(&sent, b"\x08a mark\0"), ALL);
+    let sent = calling("ex_centerprint(first, \"a {}\", \"mark\");").sent();
+    assert_eq!(who(&sent, b"\x1aa mark\0"), FIRST);
+    let mut told = calling("conprint(\"a \", \"mark\");").played();
+    assert_eq!(who(&told.go(), b"a mark"), NONE);
+    assert_eq!(told.printed(), "a mark");
+}
+
+const WHICH: &str = "ex_prompt(first, \"Which?\", 3); ex_promptchoice(first, \"One\", 11); \
+    ex_promptchoice(first, \"Two\", 12); ex_promptchoice(first, \"Three\", 13); \
+    centre_(first, \"hidden\");";
+
+// spec FTEBI-25.11: a player is shown the question, the answer that it is at and those beside it
+// spec FTEBI-25.12: its moves choose
+#[test]
+fn a_player_answers_with_its_moves() {
+    let setup = Setup {
+        calls: WHICH,
+        more: "void() PlayerPostThink = { if (self.impulse) { print(\"chose \", \
+               ftos(self.impulse), \"\\n\"); self.impulse = 0; } };",
+        ..Setup::default()
+    };
+    let mut told = setup.played();
+    let [shown, _] = told.go();
+    assert!(holds(&shown, b"\x1aWhich?\n \n^a[[ One ]]^a\nTwo\0"));
+    assert!(!holds(&shown, b"hidden"));
+    let shown = told.push(0.0, 0.0);
+    assert!(!holds(&shown, b"Which?"), "not each frame");
+    let shown = told.push(-200.0, 0.0);
+    assert!(holds(&shown, b"Which?\nOne\n^a[[ Two ]]^a\nThree\0"));
+    let shown = told.push(-200.0, 0.0);
+    assert!(!holds(&shown, b"Which?"), "the key is still down");
+    told.push(0.0, 0.0);
+    let shown = told.push(-200.0, 0.0);
+    assert!(holds(&shown, b"Which?\nTwo\n^a[[ Three ]]^a\n \0"));
+    told.push(0.0, 0.0);
+    let shown = told.push(-200.0, 0.0);
+    assert!(holds(&shown, b"^a[[ One ]]^a"), "round the end");
+    let shown = told.push(200.0, 0.0);
+    assert!(holds(&shown, b"^a[[ Three ]]^a"), "round the start");
+    told.push(0.0, 200.0);
+    told.push(0.0, 0.0);
+    assert_eq!(told.printed(), "chose 13\n");
+    assert_eq!(told.run.world.vector(P, "velocity")[0], 0.0);
+}
+
+// spec FTEBI-25.11: the question is shown again each second, until it is taken away
+#[test]
+fn a_question_stays_until_it_is_taken_away() {
+    let setup = Setup {
+        calls: "if (first.frags) ex_clearprompt(first); else ex_prompt(first, \"Which?\", 0); \
+                first.frags = 1;",
+        ..Setup::default()
+    };
+    let mut told = setup.played();
+    assert_eq!(who(&told.go(), b"\x1aWhich?\0"), FIRST);
+    told.run.frames(30, TIC).unwrap();
+    assert_eq!(who(&told.sent(), b"\x1aWhich?\0"), FIRST, "a second later");
+    assert_eq!(who(&told.go(), b"\x1a\0"), FIRST, "the screen is cleared");
+    told.run.frames(30, TIC).unwrap();
+    assert_eq!(who(&told.sent(), b"Which?"), NONE);
+}
+
+// spec FTEBI-25.10: a bot is sent nothing
+#[test]
+fn a_bot_is_sent_nothing() {
+    let setup = Setup {
+        calls: "entity bot = nextent(second); one_(bot, \"a mark\"); centre_(bot, \"a mark\"); \
+                stuff_(bot, \"a mark\"); all_(\"to all\");",
+        empty_slots: 1,
+        ..Setup::default()
+    };
+    let mut told = setup.played();
+    let progs = Progs::read_with(&told.run.progs, ReadOptions::UNCHECKED).unwrap();
+    let bot = told.run.world.add_bot(&progs, Skill::Normal, None);
+    let bot = bot.unwrap().unwrap();
+    told.run.frames(2, TIC).unwrap();
+    told.sent();
+    let sent = told.go();
+    assert_eq!(who(&sent, MARK), NONE);
+    assert_eq!(who(&sent, b"to all"), ALL);
+    assert!(told.run.world.is_spawned(bot));
+    let packets = told.run.world.take_messages(bot).packets;
+    assert!(packets.concat().is_empty());
+}
+
+// spec FTEBI-23.2: a model that a field names late is added to the list, and a developer reads of it
+// spec FTEBI-31.4: one that `setmodel` names is too, and the console warns of it
+#[test]
+fn a_model_named_late_is_added() {
+    let calls = "setmodel(second, \"progs/late.mdl\"); \
+        print(ftos(getmodelindex(\"progs/late.mdl\", 1) == second.modelindex), \"\\n\");";
+    let warning = "WARNING: SV_ModelIndex: model progs/late.mdl not precached\n";
+    let mut told = calling(calls).played();
+    assert_eq!(who(&told.go(), b"\x4d\x03\0progs/late.mdl\0"), ALL);
+    assert_eq!(told.printed(), format!("{warning}1\n"));
+
+    let held = |settings| {
+        let mut told = Setup {
+            calls: "first.weaponmodel = \"progs/late.mdl\";",
+            settings,
+            ..Setup::default()
+        }
+        .played();
+        told.go();
+        told.run.frames(1, TIC).unwrap();
+        told.printed()
+    };
+    assert_eq!(held(&[]), "");
+    assert_eq!(held(&[("developer", "1")]), warning);
+}
+
+// spec FTEBI-30.2: a sound is added once, and its name given back or its number
+// spec FTEBI-30.3: a model is added once; the clients are told of a name that is added late
+#[test]
+fn a_late_name_is_told() {
+    let mut told = Setup {
+        calls: "print(precache_sound(\"misc/late.wav\"), precache_sound(\"misc/late.wav\"), \
+                precache_model(\"progs/late.mdl\"), \"\\n\");",
+        settings: &[("developer", "1")],
+        ..Setup::default()
+    }
+    .played();
+    let sent = told.go();
+    assert_eq!(who(&sent, b"\x4d\x01\x80misc/late.wav\0"), ALL);
+    assert_eq!(who(&sent, b"\x4d\x03\0progs/late.mdl\0"), ALL);
+    let twice = sent[0].windows(4).filter(|part| part == b"late").count();
+    assert_eq!(twice, 2, "each once");
+    assert_eq!(
+        told.printed(),
+        "Delayed sound precache: misc/late.wav\nDelayed model precache: progs/late.mdl\n\
+         misc/late.wavmisc/late.wavprogs/late.mdl\n"
+    );
+    let hack = Setup {
+        calls: "float n = (__variant)precache_sound(\"misc/late.wav\"); print(ftos(n));",
+        settings: &[("dpcompat_precachesoundhack", "1")],
+        ..Setup::default()
+    };
+    assert_eq!(hack.printed(), "1");
+}
+
+// spec FTEBI-30.1: what the program names while the level starts is in the lists, and told to nobody
+#[test]
+fn a_name_of_the_levels_start_is_not_told() {
+    let mut told = Setup {
+        more: "void() worldspawn = { precache_sound(\"misc/early.wav\"); };",
+        ..Setup::default()
+    }
+    .loaded();
+    told.enter();
+    let sent = told.sent();
+    assert_eq!(who(&sent, b"misc/early.wav\0"), ALL, "in the list");
+    assert_eq!(who(&sent, b"\x4d\x01\x80"), NONE);
+}
+
+// spec FTEBI-30.4: the numbers of names, which are added unless the program says not to
+// spec FTEBI-30.5: the names of numbers
+#[test]
+fn names_and_numbers() {
+    let calls = "print(ftos(getmodelindex(\"progs/new.mdl\", 1)), \
+        ftos(getmodelindex(\"progs/new.mdl\")), ftos(getmodelindex(\"progs/new.mdl\", 1)), \"\\n\"); \
+        print(ftos(getsoundindex(\"new.wav\", 1)), ftos(getsoundindex(\"new.wav\")), \
+        ftos(getsoundindex(\"new.wav\", 1)), \"\\n\"); \
+        print(modelnameforindex(3), \" \", soundnameforindex(1), \"\\n\"); \
+        print(ftos(modelnameforindex(0) == __NULL__), ftos(modelnameforindex(99) == __NULL__), \
+        ftos(soundnameforindex(-1) == __NULL__));";
+    assert_eq!(
+        calling(calls).printed(),
+        "033\n011\nprogs/new.mdl new.wav\n111"
+    );
+}
+
+// spec FTEBI-30.6: the models of weapons, which a program names as the level starts
+#[test]
+fn a_model_of_a_weapon_in_hand() {
+    let setup = Setup {
+        calls: "print(ftos(precache_vwep_model(\"progs/b.mdl\")), \"\\n\"); \
+                precache_vwep_model(\"progs/c.mdl\"); precache_vwep_model(\"a;b\");",
+        more: "void() worldspawn = { precache_vwep_model(\"progs/a.mdl\"); \
+               precache_vwep_model(\"progs/b.mdl\"); };",
+        ..Setup::default()
+    };
+    assert_eq!(
+        setup.printed(),
+        "1\nPF_precache_vwep_model: not spawn-time\nPF_precache_vwep_model: bad string\n"
+    );
+}
+
+// spec FTEBI-30.7: an effect has a number from 1, and the clients are told of it
+// spec FTEBI-30.8: DarkPlaces' effects are added first when the program names one of its file
+#[test]
+fn an_effect_has_a_number() {
+    let calls = "print(ftos(particleeffectnum(\"late.smoke\")), \
+        ftos(particleeffectnum(\"late.fire\")), ftos(particleeffectnum(\"late.smoke\")), \
+        ftos(particleeffectnum(\"\")));";
+    let mut told = calling(calls).played();
+    let sent = told.go();
+    assert_eq!(who(&sent, b"\x4d\x01\x40late.smoke\0"), ALL);
+    assert_eq!(who(&sent, b"\x4d\x02\x40late.fire\0"), ALL);
+    assert_eq!(told.printed(), "1210");
+
+    let file = b"// effects\neffect smoke\ncount 1\neffect TE_GUNSHOT\neffect fire\n".to_vec();
+    let of_darkplaces = |settings, name: &str| {
+        let text = Setup {
+            calls: &format!("print(ftos(particleeffectnum(\"{name}\")));"),
+            settings,
+            files: vec![("effectinfo.txt".to_owned(), file.clone())],
+            ..Setup::default()
+        }
+        .printed();
+        text.parse::<f32>().unwrap()
+    };
+    assert!(of_darkplaces(&[], "effectinfo.fire") > 30.0);
+    assert!(of_darkplaces(&[("sv_listen_dp", "1")], "late.fire") > 30.0);
+    assert_eq!(of_darkplaces(&[], "late.fire"), 1.0);
+}
+
+// spec FTEBI-32.2: a style in id's message, and in FTE's when it has a colour or a high number
+#[test]
+fn a_light_style_is_told_with_its_color() {
+    for (call, message) in [
+        ("lightstyle(3, \"abc\");", b"\x0c\x03abc\0".as_slice()),
+        ("colored_(3, \"abc\", '1 1 1');", b"\x0c\x03abc\0"),
+        ("colored_(3, \"abc\", '1 0 1');", b"\x39\x03\x05abc\0"),
+        (
+            "colored_(3, \"abc\", '1 0.5 0');",
+            b"\x39\x03\x87\0\x04\0\x02\0\0abc\0",
+        ),
+        ("lightstyle(300, \"abc\");", b"\x39\x2c\x47\x01abc\0"),
+        ("lightstylestatic(3, 40);", b"\x0c\x03y\0"),
+    ] {
+        assert_eq!(who(&calling(call).sent(), message), ALL, "{call}");
+    }
+}
+
+// spec FTEBI-32.2: a client that comes in is told of each style that is set
+#[test]
+fn a_player_that_comes_in_is_told_of_the_styles() {
+    let mut told = Setup {
+        more: "void() worldspawn = { colored_(2, \"m\", '1 0 0'); lightstyle(300, \"abc\"); };",
+        ..Setup::default()
+    }
+    .loaded();
+    told.enter();
+    let sent = told.sent();
+    assert_eq!(who(&sent, b"\x39\x02\x01m\0\x0c\x03\0"), ALL);
+    assert_eq!(who(&sent, b"\x0c\x3f\0\x39\x2c\x47\x01abc\0"), ALL);
+}
+
+// spec FTEBI-32.1: which styles there are, and what the console says of a bad one
+// spec FTEBI-32.3, FTEBI-32.5: a style's text, colour and first letter
+// spec FTEBI-32.6: a style of one letter
+// spec FTEBI-32.7: the light of a place
+#[test]
+fn a_program_reads_its_styles() {
+    for (calls, text) in [
+        (
+            "lightstyle(65536, \"a\");",
+            "WARNING: Bad lightstyle 65536.\n",
+        ),
+        ("lightstyle(-1, \"a\");", "WARNING: Bad lightstyle -1.\n"),
+        (
+            "lightstyle(65535, \"c\"); print(getlightstyle(65535));",
+            "c",
+        ),
+        (
+            "colored_(5, \"cz\", '1 0 0.5'); vector c; print(getlightstyle(5, c)); \
+             print(ftos(c_x * 100 + c_y * 10 + c_z), \" \", ftos(lightstylevalue(5)));",
+            "cz100.5 2",
+        ),
+        (
+            "print(ftos(getlightstyle(40) == __NULL__), ftos(lightstylevalue(40)));",
+            "10",
+        ),
+        (
+            "lightstylestatic(5, -3); print(getlightstyle(5)); lightstylestatic(5, 3); \
+             print(getlightstyle(5)); lightstylestatic(5, 25); print(getlightstyle(5));",
+            "ady",
+        ),
+        ("print(ftos(getlight('1 2 3') == '128 128 128'));", "1"),
+    ] {
+        assert_eq!(calling(calls).printed(), text, "{calls}");
+    }
+    let long = format!("lightstyle(1, \"{}\");", "m".repeat(64));
+    let said = calling(&long).printed();
+    assert!(said.contains("Style string is longer"), "{said}");
+}
+
+// spec FTEBI-32.4: how bright a style is now
+#[test]
+fn a_style_is_as_bright_as_its_letter() {
+    for (style, bright) in [
+        ("colored_(5, \"i\", '1 0 0.5');", "1 0 0.5' * (8 / 256)"),
+        ("lightstyle(5, \"=0.5\");", "1 1 1' * 0.5"),
+        ("colored_(5, \"\", '1 1 0');", "1 1 0' * (264 / 256)"),
+    ] {
+        let calls = format!("{style} print(ftos(getlightstylergb(5) == '{bright}));");
+        assert_eq!(calling(&calls).printed(), "1", "{style}");
+    }
+}
+
+// spec FTEBI-31.5: the box of each kind of model
+#[test]
+fn a_model_has_a_box() {
+    let box_of = |model: &str, settings| {
+        let map = MapSpec {
+            submodels: vec![([-1.0, -2.0, -3.0], [4.0, 5.0, 6.0])],
+            ..ledge()
+        };
+        let calls = format!(
+            "entity e = spawn(); setsize(e, '1 1 1', '2 2 2'); setmodel(e, \"{model}\"); \
+             print(vtos(e.mins), vtos(e.maxs), vtos(e.size));"
+        );
+        let text = Setup {
+            calls: &calls,
+            more: "void() worldspawn = { precache_model(\"progs/a.spr\"); \
+                   precache_model(\"maps/none.bsp\"); };",
+            settings,
+            files: vec![("progs/a.spr".to_owned(), sprite_file(32, 64))],
+            map: Some(map),
+            ..Setup::default()
+        }
+        .printed();
+        let numbers = text.replace('\'', " ");
+        let numbers = numbers.split_whitespace();
+        numbers
+            .filter_map(|number| number.parse().ok())
+            .collect::<Vec<f32>>()
+    };
+    let kept = [1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0];
+    let plain = [-16.0, -16.0, -16.0, 16.0, 16.0, 16.0, 32.0, 32.0, 32.0];
+    assert_eq!(box_of("progs/a.spr", &[]), plain);
+    let own = [-1.0, -2.0, -3.0, 4.0, 5.0, 6.0, 5.0, 7.0, 9.0];
+    assert_eq!(box_of("*1", &[]), own);
+    assert_eq!(box_of("maps/none.bsp", &[]), kept);
+    let real = [("sv_gameplayfix_setmodelrealbox", "1")];
+    let sprite = [-16.0, -16.0, -32.0, 16.0, 16.0, 32.0, 32.0, 32.0, 64.0];
+    assert_eq!(box_of("progs/a.spr", &real), sprite);
+}
+
+// spec FTEBI-25.1: QuakeWorld's prints have a level, which a client may be above
+// spec FTEBI-25.4: a spectator is told what the player that it follows is told
+#[test]
+fn a_spectator_is_told_what_its_player_is_told() {
+    let bytes = quake_world_progs_with(
+        "",
+        "void(entity e, float level, string s) sprint = #24;\n\
+         void(entity e, string s) centerprint = #73;\nvoid(entity e, string s) stuffcmd = #21;\n\
+         entity(entity e) nextent = #47;\n\
+         void() StartFrame = { local entity e; e = nextent(world); \
+         if (!e.frags) return; e.frags = 0; sprint(e, 1, \"low\"); sprint(e, 2, \"high\"); \
+         centerprint(e, \"centre\"); stuffcmd(e, \"command\"); };",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let heard = |settings: &[(&str, &str)], userinfo: &str| {
+        let options = LoadOptions {
+            profile: GameProfile::new(Game::QuakeWorld, Engine::Fteqw).unwrap(),
+            settings: settings
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            ..LoadOptions::default()
+        };
+        let mut world = settled_with(&progs, 2, checked_models(), options);
+        let (player, spectator) = (first(), second());
+        sign_on(&mut world, &progs, player, "\\name\\a\\msg\\2");
+        let userinfo = format!("\\name\\s\\spectator\\1{userinfo}");
+        sign_on(&mut world, &progs, spectator, &userinfo);
+        world.client_command(spectator, "ptrack 0");
+        world.frame(&progs, TIC).unwrap();
+        for id in [player, spectator] {
+            drop(world.take_messages(id));
+        }
+        world.set_float_field(P, "frags", 1.0);
+        frames(&mut world, &progs, REPLY_FRAMES);
+        [player, spectator].map(|id| {
+            let sent = world.take_messages(id).packets.concat();
+            ["low", "high", "centre", "command"]
+                .into_iter()
+                .filter(|text| holds(&sent, text.as_bytes()))
+                .collect::<Vec<_>>()
+        })
+    };
+    let [player, spectator] = heard(&[], "");
+    assert_eq!(player, ["high", "centre", "command"]);
+    assert_eq!(spectator, ["low", "high", "centre"]);
+    let [_, spectator] = heard(&[("sv_specprint", "4")], "");
+    assert_eq!(spectator, ["command"]);
+    let [_, spectator] = heard(&[("sv_specprint", "7")], "\\sp\\1");
+    assert_eq!(spectator, ["centre"]);
+}
+
+// spec FTEBI-31.5: Hexen II's boxes are 10 units wider than an alias model, and a sprite's are not
+#[test]
+fn hexen2s_boxes() {
+    let source = "void() ticker = { precache_model(\"models/a.spr\"); \
+        precache_model(\"models/a.mdl\"); setsize(self, '1 1 1', '2 2 2'); \
+        setmodel(self, self.netname); };\n";
+    let files = vec![
+        ("models/a.spr".to_owned(), sprite_file(32, 64)),
+        ("models/a.mdl".to_owned(), two_vertex_model()),
+    ];
+    let box_of = |model: &str, real: &str| {
+        let options = LoadOptions {
+            profile: GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap(),
+            settings: vec![("sv_gameplayfix_setmodelrealbox".to_owned(), real.to_owned())],
+            ..LoadOptions::default()
+        };
+        let keys = format!("\"netname\" \"{model}\"\n");
+        let entities = entity("ticker", "0 0 0", &keys);
+        let run = hexen2_with(&hexen2_ledge(), source, &entities, files.clone(), options);
+        let world = &run.world;
+        let n = (1..run.num_edicts())
+            .filter_map(|n| usize::try_from(n).ok())
+            .find(|n| world.float(*n, "modelindex") != 0.0)
+            .unwrap();
+        (world.vector(n, "mins"), world.vector(n, "maxs"))
+    };
+    let (own_mins, own_maxs) = box_of("models/a.mdl", "1");
+    let wider = (
+        own_mins.map(|min| min - 10.0),
+        own_maxs.map(|max| max + 10.0),
+    );
+    assert_eq!(box_of("models/a.mdl", "0"), wider);
+    let sprite = ([-16.0, -16.0, -32.0], [16.0, 16.0, 32.0]);
+    assert_eq!(box_of("models/a.spr", "0"), sprite);
+    assert_eq!(box_of("models/none.mdl", "0"), ([1.0; 3], [2.0; 3]));
+}

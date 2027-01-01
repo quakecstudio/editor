@@ -493,10 +493,11 @@ impl Headless {
         self.level.game.take_printed();
         let seconds = frametime_f32(frametime);
         if let Some(events) = self.level.read_server(frametime, frametime, realtime) {
-            // QW-14.2: a QuakeWorld client's models arrive after its level loaded.
+            // QW-14.2: a QuakeWorld client's models arrive after its level loaded, and FTE's
+            // server names more while it goes on (FTEBI-30.3).
             if events
                 .iter()
-                .any(|event| matches!(event, Event::NewMap { .. }))
+                .any(|event| matches!(event, Event::NewMap { .. } | Event::PrecacheModel))
             {
                 self.level.load_models();
                 if let Some(drawer) = drawer {

@@ -9,6 +9,10 @@
 //! its server and clients send and the bits of their updates, as `QW/client/protocol.h`
 //! defines them for both.
 
+use qc_builtins::engine_state::Precache;
+
+use super::fteqw::{SVC_MODELLIST_SHORT, SVC_SOUNDLIST_SHORT};
+
 /// `PROTOCOL_VERSION`.
 pub const PROTOCOL_VERSION: i32 = 28;
 
@@ -170,6 +174,50 @@ pub const MAX_PACKET_ENTITIES: usize = 64;
 pub const MAX_CLIENTS: usize = 32;
 /// `MAX_MSGLEN`, a message's bytes.
 pub const MAX_MSGLEN: usize = 1450;
+
+/// The names that `SV_Soundlist_f` or `SV_Modellist_f` sends, a part at a time (QW-13.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrecacheList {
+    Sounds,
+    Models,
+}
+
+impl PrecacheList {
+    /// The bytes that begin a part which follows `names` names. Past 255 names they are FTE's
+    /// message, which has a short for the number (FTEBI-30.10).
+    #[must_use]
+    pub fn start(self, names: usize) -> Vec<u8> {
+        let (list, long_list) = match self {
+            Self::Sounds => (SVC_SOUNDLIST, SVC_SOUNDLIST_SHORT),
+            Self::Models => (SVC_MODELLIST, SVC_MODELLIST_SHORT),
+        };
+        match (u8::try_from(names), u16::try_from(names)) {
+            (Ok(names), _) => vec![list, names],
+            (Err(_), Ok(names)) => {
+                let [low, high] = names.to_le_bytes();
+                vec![long_list, low, high]
+            }
+            // No list is as long: a client asked for a part that there is not.
+            (Err(_), Err(_)) => vec![list, 0],
+        }
+    }
+
+    /// The byte that ends a part with another after it, `names` names having been sent: the low
+    /// byte of their number, and 255 for one of 0, which would end the list (FTEBI-30.10).
+    #[must_use]
+    pub fn next(names: usize) -> u8 {
+        let [low, ..] = names.to_le_bytes();
+        if low == 0 { u8::MAX } else { low }
+    }
+
+    /// The server's list of these names.
+    pub(crate) const fn precache(self) -> Precache {
+        match self {
+            Self::Sounds => Precache::Sound,
+            Self::Models => Precache::Model,
+        }
+    }
+}
 
 /// The stats, `STAT_*`.
 pub const STAT_HEALTH: usize = 0;

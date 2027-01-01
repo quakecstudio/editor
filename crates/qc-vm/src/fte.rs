@@ -2,7 +2,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_exec.c, PR_ExecuteCode16, PR_ExecuteCode32, PR_ExecuteCode, PR_ExecuteProgram
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_exec.c, PR_ExecuteCode16, PR_ExecuteCode32, PR_ExecuteCode, PR_ExecuteProgram, PR_AbortStack
 
 //! FTE's virtual machine, for a program that FTEQW runs.
 //!
@@ -77,6 +77,8 @@ pub(crate) struct FteState {
     cycle_wrapped: Option<i32>,
     /// The word the program watches (FTEVM-22).
     watch: Option<Watch>,
+    /// Whether the builtin that is running stops the run it was called from (FTEVM-21.2).
+    is_stopping: bool,
 }
 
 // Written out so that `clone_from` copies into the machine's own allocations, as `Machine`'s does.
@@ -92,6 +94,7 @@ impl Clone for FteState {
             pushed: self.pushed.clone(),
             cycle_wrapped: self.cycle_wrapped,
             watch: self.watch.clone(),
+            is_stopping: self.is_stopping,
         }
     }
 
@@ -105,6 +108,7 @@ impl Clone for FteState {
         self.pushed.clone_from(&source.pushed);
         self.cycle_wrapped = source.cycle_wrapped;
         self.watch.clone_from(&source.watch);
+        self.is_stopping = source.is_stopping;
     }
 }
 
@@ -113,6 +117,7 @@ impl FteState {
     pub(crate) fn reset_depth(&mut self) {
         self.pushed.clear();
         self.spushed = 0;
+        self.is_stopping = false;
     }
 
     /// The statements and where memory is, for a run to hold while it changes the machine.
@@ -139,6 +144,20 @@ struct FteRun<'r, 'p> {
 }
 
 impl Machine {
+    /// `PR_AbortStack`, for a builtin: when it returns, every function of the run that called it
+    /// returns too (FTEVM-21.2). Nothing happens in a machine that is not FTE's.
+    pub fn stop_run(&mut self) {
+        if let Some(fte) = self.fte.as_deref_mut() {
+            fte.is_stopping = true;
+        }
+    }
+
+    /// Whether the last builtin stopped the run, which is then seen to.
+    fn take_stop(&mut self) -> bool {
+        let fte = self.fte.as_deref_mut();
+        fte.is_some_and(|fte| core::mem::take(&mut fte.is_stopping))
+    }
+
     /// `PR_ExecuteProgram` on FTE's opcodes (FTEVM-15), the body of
     /// [`Machine::execute_program`] for a machine made for them.
     pub(crate) fn run_fte(
@@ -166,6 +185,9 @@ impl Machine {
         };
         if run.start(function)? {
             run.statements(&statements)?;
+        } else {
+            // The engine called the builtin itself: there is no function to stop.
+            run.machine.take_stop();
         }
         observer.exit(self);
         // FTEVM-20.2: `if (!prinst.pr_depth) PR_RunGC (progfuncs);`
@@ -178,7 +200,7 @@ impl Machine {
 
 impl FteRun<'_, '_> {
     /// `PR_ExecuteCode16` and 32: runs statements until the function the run started with
-    /// returns.
+    /// returns, or a builtin stops them all.
     fn statements(&mut self, statements: &[FteStatement]) -> Result<(), RunError> {
         // `prinst.exitdepth`: the depth before the run's function was entered.
         let exit_depth = self.machine.stack.len().saturating_sub(1);
@@ -208,11 +230,18 @@ impl FteRun<'_, '_> {
             };
             let (builtin, returned) = match self.execute(op, st)? {
                 Control::Next { builtin } => {
-                    // Only a builtin begins to watch a word.
+                    // Only a builtin begins to watch a word, or stops the run.
+                    let mut is_stopped = false;
                     if builtin.is_some() {
                         is_watching = self.is_watching();
+                        is_stopped = self.machine.take_stop();
                     }
-                    (builtin, false)
+                    if is_stopped {
+                        while self.machine.stack.len() > exit_depth {
+                            self.leave_function();
+                        }
+                    }
+                    (builtin, is_stopped)
                 }
                 Control::Jump(target) => {
                     self.machine.xstatement = target.wrapping_sub(1);

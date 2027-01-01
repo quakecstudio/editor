@@ -32,18 +32,20 @@ use crate::server::ServerCall;
 
 mod builtins;
 mod datagram;
+mod fteqw;
 pub(crate) mod hexen2;
 mod message;
 mod pvs;
 mod quakeworld;
 mod signon;
 
+pub(crate) use fteqw::{FteClient, FteLevel, MoveUse};
 pub(crate) use hexen2::Inventory;
 pub use message::{Message, Overflow};
 #[cfg(test)]
 pub(crate) use pvs::Pvs;
 pub(crate) use pvs::Vis;
-pub(crate) use quakeworld::{EntityState, PRINT_HIGH, PrecacheList, Redirect, RedirectTo};
+pub(crate) use quakeworld::{EntityState, PRINT_HIGH, Redirect, RedirectTo};
 use signon::Baseline;
 
 /// `MAX_DATAGRAM`: the unreliable and reliable datagrams' size (NET-1.2).
@@ -323,6 +325,9 @@ impl ServerCall<'_, '_, '_> {
             .and_then(|i| i32::try_from(i).ok());
         match index {
             Some(index) => Ok(index),
+            None if self.server.builtins.engine().profile.starts_as_fte() => {
+                self.late_model_number(&text)
+            }
             None => match self.game() {
                 Game::Hexen2 => Ok(self.hexen2_model_not_precached(name)),
                 Game::Quake | Game::QuakeWorld => {
@@ -449,6 +454,7 @@ impl ServerCall<'_, '_, '_> {
     /// its datagram when it is spawned, and its message when it holds anything, then the
     /// muzzle flashes cleared.
     pub(crate) fn send_client_messages(&mut self) -> Result<(), RunError> {
+        self.tell_centres()?;
         self.update_to_reliable_messages();
         for id in self.server.clients.max().ids() {
             let Some(slot) = self.server.clients.get(id) else {

@@ -80,8 +80,10 @@ impl BaseBuiltins {
         let number = read_parm_edict(context, PARM0)?;
         let min = read_parm_vector(context, PARM1)?;
         let max = read_parm_vector(context, PARM2)?;
-        // BUILTIN-9.2: fail before writing anything when min > max on any axis; NaN passes.
-        if min.iter().zip(&max).any(|(a, b)| a > b) {
+        // BUILTIN-9.2: fail before writing anything when min > max on any axis; NaN passes. FTE
+        // takes any size (FTEBI-31.3).
+        let is_checked = !self.engine.profile.starts_as_fte();
+        if is_checked && min.iter().zip(&max).any(|(a, b)| a > b) {
             return Err(BuiltinError::from(RuntimeError::BackwardsBounds));
         }
         set_size(

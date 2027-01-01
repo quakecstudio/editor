@@ -321,6 +321,11 @@ impl Link {
         ([cmd(2), cmd(1), cmd(0)], sequence)
     }
 
+    /// Whether reliable messages wait in a backbuffer, `num_backbuf>0`.
+    pub(crate) const fn is_backed_up(&self) -> bool {
+        !self.backbufs.is_empty()
+    }
+
     /// `ClientReliableCheckBlock (cl, maxsize)` (QW-12.6): a write of up to `maxsize` bytes
     /// that might not fit in the message goes to a backbuffer, a new one when the last might
     /// not take it; past the fourth the message is marked overflowed, which drops the client.

@@ -14,13 +14,14 @@ use std::sync::Arc;
 use qc_vm::convert::{double_to_float, float_to_int};
 use qs_sim::Files;
 use qs_sim::protocol::quakeworld::{
-    MAX_CL_STATS, MAX_CLIENTS, MAX_MSGLEN, PROTOCOL_VERSION, SVC_CDTRACK, SVC_DISCONNECT,
-    SVC_LIGHTSTYLE, SVC_MODELLIST, SVC_SERVERDATA, SVC_SOUNDLIST, SVC_SPAWNBASELINE,
-    SVC_SPAWNSTATIC, SVC_STUFFTEXT, SVC_UPDATEENTERTIME, SVC_UPDATEFRAGS, SVC_UPDATEPING,
-    SVC_UPDATEPL, SVC_UPDATESTATLONG, SVC_UPDATEUSERINFO,
+    MAX_CL_STATS, MAX_CLIENTS, MAX_MSGLEN, PROTOCOL_VERSION, PrecacheList, SVC_CDTRACK,
+    SVC_DISCONNECT, SVC_LIGHTSTYLE, SVC_SERVERDATA, SVC_SPAWNBASELINE, SVC_SPAWNSTATIC,
+    SVC_STUFFTEXT, SVC_UPDATEENTERTIME, SVC_UPDATEFRAGS, SVC_UPDATEPING, SVC_UPDATEPL,
+    SVC_UPDATESTATLONG, SVC_UPDATEUSERINFO,
 };
 
 use super::{MoveCmd, NetAdr, Netchan, QuakeWorld, Reply, SPECTATOR_BIT, Side, Stage};
+use crate::client::fteqw::Told;
 use crate::client::{
     CLIENT_MAX_MODELS, Client, DemoPace, Event, GameState, GameStateError, MissionPacks, ParseError,
 };
@@ -138,10 +139,11 @@ impl QuakeWorldDemo {
     }
 
     /// The map the demo is of (QW-26.6): its first model list's world, `maps/<map>.bsp`, read
-    /// by a client that plays it with every model there; none when the file names none.
+    /// by a client that plays it with every model there; none when the file names none. The
+    /// client reads the lists of FTE's server too (FTEBI-30.10).
     #[must_use]
     pub fn map(&self) -> Option<String> {
-        let mut client = Client::quake_world(MissionPacks::Standard, 0, 0);
+        let mut client = Client::quake_world(MissionPacks::Standard, 0, 0).on_fteqw_server();
         client
             .play_quakeworld_demo(self.clone(), DemoPace::EveryFrame)
             .ok()?;
@@ -500,17 +502,17 @@ impl QuakeWorld {
         buf.byte(i32::from(SVC_STUFFTEXT)).string(&serverinfo);
         flush(&mut self.demos, &mut buf);
         // soundlist, modellist
-        for (svc, names) in [
-            (SVC_SOUNDLIST, &self.sound_names),
-            (SVC_MODELLIST, &self.model_names),
+        for (list, names) in [
+            (PrecacheList::Sounds, &self.sound_names),
+            (PrecacheList::Models, &self.model_names),
         ] {
-            buf.byte(i32::from(svc)).byte(0);
+            buf.0.extend(list.start(0));
             for (n, name) in names.iter().take_while(|n| !n.is_empty()).enumerate() {
                 buf.string(name.as_bytes());
                 if buf.0.len() > FLUSH_AT {
-                    buf.byte(0).byte(number(n));
+                    buf.byte(0).byte(i32::from(PrecacheList::next(n)));
                     flush(&mut self.demos, &mut buf);
-                    buf.byte(i32::from(svc)).byte(number(n).saturating_add(1));
+                    buf.0.extend(list.start(n.saturating_add(1)));
                 }
             }
             if !buf.0.is_empty() {
@@ -588,6 +590,12 @@ impl QuakeWorld {
             buf.byte(i32::from(SVC_LIGHTSTYLE))
                 .byte(number(i))
                 .string(map);
+        }
+        for told in &client.told {
+            buf.0.extend_from_slice(told);
+            if buf.0.len() > FLUSH_AT {
+                flush(&mut self.demos, &mut buf);
+            }
         }
         for (i, stat) in client.stats.iter().enumerate().take(MAX_CL_STATS) {
             buf.byte(i32::from(SVC_UPDATESTATLONG))
@@ -692,6 +700,8 @@ struct RecordedState<'a> {
     statics: &'a [Entity],
     frags: Vec<i32>,
     lightstyles: &'a [Vec<u8>],
+    /// What FTE's server told ([`Client::fteqw_messages`]).
+    told: Vec<&'a [u8]>,
     stats: &'a [i32],
 }
 
@@ -815,6 +825,7 @@ impl Client {
             statics: &self.statics,
             frags,
             lightstyles: &self.level.lightstyles,
+            told: self.fteqw.iter().flat_map(Told::messages).collect(),
             stats: &self.player.stats,
         };
         match &mut self.state {

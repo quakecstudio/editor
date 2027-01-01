@@ -34,7 +34,7 @@ use crate::console::{CommandLine, ConsoleKind, LocalConsole};
 use crate::debug::Debugger;
 #[cfg(test)]
 use crate::messages::ServerMessages;
-use crate::messages::{ClientMessages, GameKind, Listeners, ServerCounts};
+use crate::messages::{ClientMessages, GameKind, Listeners, MoveUse, ServerCounts};
 use crate::player::{UserCmd, move_angle};
 use crate::protocol::ProtocolVersion;
 use crate::server::{ModelFiles, Server, ServerCall, field_slot};
@@ -464,7 +464,7 @@ impl World {
         slot.cmd.inventory = None;
         let ent = id.edict();
         let mut call = self.call(progs);
-        let cmd = match kind {
+        let mut cmd = match kind {
             SlotKind::Local => {
                 let now = call.clock();
                 if let Some(slot) = call.server.clients.get_mut(id) {
@@ -486,6 +486,13 @@ impl World {
                 ..UserCmd::default()
             },
         };
+        match call.answer_prompt(id, cmd.forward, cmd.side) {
+            MoveUse::Moves => {}
+            MoveUse::Answers => {
+                cmd.forward = 0.0;
+                cmd.side = 0.0;
+            }
+        }
         if !call.server.paused && held == ConsoleHold::Free {
             call.client_think(ent, &cmd, frametime)
                 .map_err(WorldError::Frame)?;

@@ -212,6 +212,8 @@ pub struct Scene {
     pub lightstyles: Vec<Vec<u8>>,
     /// How the light style strings animate.
     pub style_rates: StyleRates,
+    /// The light styles that are not white, each with its colour (FTEBI-32.2).
+    pub style_colors: Vec<(usize, Vec3)>,
     /// Each client slot's colours, shirt high and trousers low, `cl.scores[i].colors`
     /// (CLIENT-1.6), which its player's skin is drawn in (REND-4.13).
     pub colors: Vec<i32>,
@@ -228,6 +230,8 @@ pub enum StyleRates {
     /// Hexen II's (H2-4.18): a string starting `1`, `2` or `3` steps through the letters
     /// after it 10, 20 or 30 times a second, any other at 10.
     Hexen2,
+    /// FTE's for any game (FTEBI-32.8): id's rate, or `=` and a brightness.
+    Fteqw,
 }
 
 /// How the drawn players wear their colours.

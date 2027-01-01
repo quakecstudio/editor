@@ -32,7 +32,7 @@ pub(super) const TIC: f64 = 1.0 / 72.0;
 /// Frames enough for a signon reply to leave the server: `spawn`'s is near 1100 bytes, which
 /// at the default rate of 2500 bytes a second chokes the client's packets for a third of a
 /// second (QW-12.3).
-pub(super) const REPLY_FRAMES: usize = 60;
+pub(crate) const REPLY_FRAMES: usize = 60;
 
 /// `svc_print`, its level and its NUL, around a print's text.
 pub(super) const PRINT_EXTRA: usize = 3;
@@ -129,7 +129,7 @@ pub(super) fn connected(world: &World, id: ClientId) -> bool {
 
 /// Client `id` through `connect` with `userinfo`, then `spawn`, `soundlist` and `begin`, each
 /// given the frames its reply takes to be acknowledged before the next is sent.
-pub(super) fn sign_on(world: &mut World, progs: &Progs<'_>, id: ClientId, userinfo: &str) {
+pub(crate) fn sign_on(world: &mut World, progs: &Progs<'_>, id: ClientId, userinfo: &str) {
     connect(world, progs, id, userinfo);
     for text in ["spawn 1 0", "soundlist 1 0", "begin 1"] {
         world.client_command(id, text);
@@ -137,7 +137,7 @@ pub(super) fn sign_on(world: &mut World, progs: &Progs<'_>, id: ClientId, userin
     }
 }
 
-pub(super) fn frames(world: &mut World, progs: &Progs<'_>, n: usize) {
+pub(crate) fn frames(world: &mut World, progs: &Progs<'_>, n: usize) {
     for _ in 0..n {
         world.frame(progs, TIC).unwrap();
     }
@@ -172,11 +172,11 @@ pub(super) fn console_lines(world: &mut World, progs: &Progs<'_>, text: &str) ->
         .collect()
 }
 
-pub(super) fn first() -> ClientId {
+pub(crate) fn first() -> ClientId {
     ClientId::new(0).unwrap()
 }
 
-pub(super) fn second() -> ClientId {
+pub(crate) fn second() -> ClientId {
     ClientId::new(1).unwrap()
 }
 

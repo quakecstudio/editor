@@ -23,6 +23,7 @@ those lines by hand.
 | [`spawning.qc`](spawning.qc) | How a level's entities are read, chosen and spawned |
 | [`checking.qc`](checking.qc) | A program that chooses itself what is done with each entity |
 | [`surfaces.qc`](surfaces.qc) | The faces of brush models, what can be seen from a place, and names of the console |
+| [`lists.qc`](lists.qc) | The lists of models and sounds, the boxes of models, and light styles |
 | [`extensions.qc`](extensions.qc) | Every extension that FTE has, and builtins that get numbers |
 | [`server.qc`](server.qc) | The builtins that FTE has by id's numbers: numbers, vectors, contents, traces, entities and settings |
 
