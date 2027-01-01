@@ -532,6 +532,7 @@ mod tests {
                 "programs",
                 "server",
                 "settings",
+                "sounds",
                 "spawning",
                 "stores",
                 "surfaces",
@@ -556,6 +557,14 @@ mod tests {
     #[test]
     fn the_lists_are_ftes() {
         prints_what_ftes_printed("lists");
+    }
+
+    // spec FTEBI-23.1: a sound that is not in the list
+    // spec FTEBI-24.8, FTEBI-24.11: a client that is none, and numbers that do not fit
+    // spec FTEBI-26.1, FTEBI-26.6, FTEBI-26.7, FTEBI-26.8: what the console says of sounds
+    #[test]
+    fn the_sounds_are_ftes() {
+        prints_what_ftes_printed("sounds");
     }
 
     // spec FTEBI-2.6: a print of more than 4094 bytes loses the rest and its line end
