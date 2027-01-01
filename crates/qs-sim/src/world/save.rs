@@ -250,12 +250,8 @@ impl World {
             }
             let number = EdictNumber::new(n);
             self.machine.edicts_mut().clear_edict(number);
-            let mut spawner = Spawner {
-                world: self,
-                progs,
-                state: ServerState::Loading,
-                watch: SpawnWatch::Unwatched,
-            };
+            let mut spawner =
+                Spawner::new(self, progs, ServerState::Loading, SpawnWatch::Unwatched);
             let init = parser
                 .parse_saved_edict(&mut spawner, EdictNumber::new(n))
                 .map_err(SaveError::Parse)?;
@@ -327,12 +323,8 @@ impl World {
                 slot: usize::try_from(def.ofs).unwrap_or(usize::MAX),
                 kind: self.edict_printer(progs).value_type(def.def_type()),
             };
-            let mut spawner = Spawner {
-                world: self,
-                progs,
-                state: ServerState::Loading,
-                watch: SpawnWatch::Unwatched,
-            };
+            let mut spawner =
+                Spawner::new(self, progs, ServerState::Loading, SpawnWatch::Unwatched);
             parse_value(&mut spawner, field, &value, &mut |host, slot, value| {
                 if let Ok(slot) = i32::try_from(slot) {
                     // A slot past the globals is not written.

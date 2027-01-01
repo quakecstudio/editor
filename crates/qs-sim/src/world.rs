@@ -49,6 +49,7 @@ mod edit;
 mod evaluate;
 mod fire;
 mod fte_builtins;
+mod fte_level;
 mod hub;
 mod inspect;
 mod level_change;

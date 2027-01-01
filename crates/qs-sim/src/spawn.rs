@@ -28,12 +28,15 @@
 
 use crate::offsets::{FieldOffset, GlobalOffset};
 use crate::protocol::EntAlpha;
+use qc_builtins::fte::EntityWords;
 use qc_builtins::math::q_atof;
+pub use qc_builtins::music::MusicKey;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
 use qc_progs::{Definitions, Game};
 use qc_types::{Etype, Number, NumberType, Slot, ValueType, c_int};
 use qs_bytes::atof::atof;
+use qs_bytes::cursor::Cursor;
 use qs_bytes::integer::{strtoll, strtoull};
 
 /// `SPAWNFLAG_NOT_EASY` (EDICT-8.4), id's `WinQuake/server.h`.
@@ -82,6 +85,13 @@ pub enum SpawnError {
         /// The token found where `{` was expected.
         token: Vec<u8>,
     },
+    /// FTE's `Bad entity lump: '<token>' not recognised (last ent was <n>)` (FTEBI-49.3).
+    BadLump {
+        /// The word found where `{` was expected.
+        token: Vec<u8>,
+        /// The entity before it.
+        last: EdictNumber,
+    },
     /// id's `ED_ParseEntity: EOF without closing brace` (EDICT-8.8).
     EofInEntity,
     /// id's `ED_ParseEntity: closing brace without data` (EDICT-8.8).
@@ -109,6 +119,12 @@ impl core::fmt::Display for SpawnError {
                 "ED_LoadFromFile: found {} when expecting {{",
                 String::from_utf8_lossy(token)
             ),
+            Self::BadLump { token, last } => write!(
+                f,
+                "Bad entity lump: '{}' not recognised (last ent was {})",
+                String::from_utf8_lossy(token),
+                last.index()
+            ),
             Self::EofInEntity => f.write_str("ED_ParseEntity: EOF without closing brace"),
             Self::BraceWithoutData => f.write_str("ED_ParseEntity: closing brace without data"),
             Self::ParseError => f.write_str("ED_ParseEdict: parse error"),
@@ -132,10 +148,12 @@ impl core::error::Error for SpawnError {}
 pub struct Parser<'a> {
     data: &'a [u8],
     pos: usize,
+    /// Where the text of the entity that is being read starts.
+    entity: usize,
     rules: ParseRules,
 }
 
-/// Which `COM_Parse` reads the text: Quake's or QuakeWorld's (EDICT-8.8, QW-15.12).
+/// Which function splits the text into words (EDICT-8.8, QW-15.12, FTEBI-49.4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ParseRules {
     /// `WinQuake/common.c`'s, with the single-character tokens `{ } ) ( ' :`.
@@ -143,6 +161,8 @@ pub enum ParseRules {
     Quake,
     /// `QW/client/common.c`'s, which reads a word up to white space alone.
     QuakeWorld,
+    /// `QCC_COM_Parse` of `engine/qclib/qcc_cmdlib.c`, by which FTE reads a level's entities.
+    Fteqw,
 }
 
 impl ParseRules {
@@ -159,7 +179,16 @@ impl ParseRules {
     const fn is_single(self, byte: u8) -> bool {
         match self {
             Self::Quake => matches!(byte, b'{' | b'}' | b')' | b'(' | b'\'' | b':'),
-            Self::QuakeWorld => false,
+            // FTE's words are read by a tokenizer of their own.
+            Self::QuakeWorld | Self::Fteqw => false,
+        }
+    }
+
+    /// Why `token` may not stand where the `{` of the entity after `last` should be.
+    const fn unexpected(self, token: Vec<u8>, last: EdictNumber) -> SpawnError {
+        match self {
+            Self::Quake | Self::QuakeWorld => SpawnError::ExpectedBrace { token },
+            Self::Fteqw => SpawnError::BadLump { token, last },
         }
     }
 }
@@ -185,6 +214,7 @@ impl<'a> Parser<'a> {
         Self {
             data,
             pos: 0,
+            entity: 0,
             rules,
         }
     }
@@ -192,6 +222,21 @@ impl<'a> Parser<'a> {
     /// How far into the data the cursor is.
     pub(crate) const fn position(&self) -> usize {
         self.pos
+    }
+
+    /// The text of the entity that is being read, up to the cursor.
+    pub(crate) fn entity_text(&self) -> &'a [u8] {
+        self.data.get(self.entity..self.pos).unwrap_or_default()
+    }
+
+    /// The text after the cursor.
+    pub(crate) fn rest(&self) -> &'a [u8] {
+        self.data.get(self.pos..).unwrap_or_default()
+    }
+
+    /// Advances the cursor by `count` bytes.
+    pub(crate) fn skip(&mut self, count: usize) {
+        self.pos = self.pos.saturating_add(count);
     }
 
     /// The byte at the cursor, or `None` at the end.
@@ -211,6 +256,16 @@ impl<'a> Parser<'a> {
     /// of the slice and a NUL byte as the end, since the lump's one trailing NUL is the only
     /// NUL a map's entity text holds.
     pub fn next_token(&mut self) -> Token {
+        match self.rules {
+            ParseRules::Quake | ParseRules::QuakeWorld => {}
+            ParseRules::Fteqw => {
+                let (text, at) = (self.data, self.pos);
+                let mut words = Cursor { text, at };
+                let word = words.next_word();
+                self.pos = words.at;
+                return word.map_or(Token::End, Token::Word);
+            }
+        }
         // COM_Parse: skip whitespace; a 0 byte is end of file.
         loop {
             match self.peek() {
@@ -294,6 +349,42 @@ impl<'a> Parser<'a> {
             None => Parsed::NoSpawn,
         };
         Ok((parsed, classname))
+    }
+
+    /// Reads the entity whose `{` has been read into `edict`, and spawns it or frees it
+    /// (EDICT-8.2, EDICT-8.4 to EDICT-8.6).
+    ///
+    /// # Errors
+    ///
+    /// As [`load_from_file`].
+    pub(crate) fn load_entity<H: SpawnHost>(
+        &mut self,
+        host: &mut H,
+        edict: EdictNumber,
+        inhibit: Inhibit,
+    ) -> Result<LoadedEntity, LoadError> {
+        let (parsed, classname) = self.parse_edict(host, edict).map_err(LoadError::Spawn)?;
+        // EDICT-8.4: remove the things a setting excludes, after the keys are applied.
+        let function = match parsed {
+            Parsed::Spawn(function) if !inhibit.inhibits(host.spawnflags(edict)) => function,
+            Parsed::Spawn(_) | Parsed::NoSpawn => {
+                host.free(edict);
+                return Ok(LoadedEntity {
+                    classname,
+                    edict: None,
+                    counted: SpawnCounts::default(),
+                });
+            }
+        };
+        // BALANCE-1.1: the counters around the spawn function.
+        let before = SpawnCounts::now(host);
+        host.spawn(edict, function).map_err(LoadError::Run)?;
+        host.flush_signon().map_err(LoadError::Spawn)?;
+        Ok(LoadedEntity {
+            classname,
+            edict: Some(edict),
+            counted: SpawnCounts::now(host).since(before),
+        })
     }
 
     /// `ED_ParseEdict` for a saved game's edict (PHYS-10.5): its keys applied to `edict`, after
@@ -403,6 +494,29 @@ pub trait SpawnHost {
         SystemDefs::of(self.definitions())
     }
 
+    /// How the level's text is split into words.
+    fn parse_rules(&self) -> ParseRules {
+        ParseRules::of(self.game())
+    }
+
+    /// Reads the next entity of the level into `edict` and has it enter the level. `parser` has
+    /// read its `{`.
+    ///
+    /// # Errors
+    ///
+    /// As [`load_from_file`].
+    fn load_entity(
+        &mut self,
+        parser: &mut Parser<'_>,
+        edict: EdictNumber,
+        inhibit: Inhibit,
+    ) -> Result<LoadedEntity, LoadError>
+    where
+        Self: Sized,
+    {
+        parser.load_entity(self, edict, inhibit)
+    }
+
     /// Writes field slot `field` of edict `edict` (EDICT-8.2).
     fn set_field(&mut self, edict: EdictNumber, field: FieldOffset, value: Slot);
 
@@ -451,29 +565,6 @@ pub trait SpawnHost {
 pub struct Music {
     midi_name: Vec<u8>,
     cd_track: u8,
-}
-
-/// One of Hexen II's music keys (H2-13.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MusicKey {
-    /// `MIDI`: the MIDI file's name.
-    Midi,
-    /// `CD`: the CD track.
-    Cd,
-}
-
-impl MusicKey {
-    /// The music key `key` names, compared as `q_strcasecmp` compares, or `None`.
-    #[must_use]
-    pub fn named(key: &[u8]) -> Option<Self> {
-        if key.eq_ignore_ascii_case(b"MIDI") {
-            Some(Self::Midi)
-        } else if key.eq_ignore_ascii_case(b"CD") {
-            Some(Self::Cd)
-        } else {
-            None
-        }
-    }
 }
 
 impl Music {
@@ -698,7 +789,7 @@ pub struct SpawnCounts {
 
 impl SpawnCounts {
     /// The counters as `host` holds them now, 0 for one it cannot read.
-    fn now<H: SpawnHost>(host: &H) -> Self {
+    pub(crate) fn now<H: SpawnHost>(host: &H) -> Self {
         let read = |name: &str| {
             host.defs()
                 .global_by_name(name)
@@ -712,7 +803,7 @@ impl SpawnCounts {
     }
 
     /// What was added from `before` to `self`.
-    fn since(self, before: Self) -> Self {
+    pub(crate) fn since(self, before: Self) -> Self {
         Self {
             monsters: self.monsters - before.monsters,
             secrets: self.secrets - before.secrets,
@@ -924,14 +1015,6 @@ impl Inhibit {
         flags & by_skill != 0
     }
 
-    /// The `COM_Parse` the game's `ED_LoadFromFile` reads the lump with (QW-15.12).
-    const fn parse_rules(self) -> ParseRules {
-        match self {
-            Self::Quake { .. } | Self::Hexen2 { .. } => ParseRules::Quake,
-            Self::QuakeWorld => ParseRules::QuakeWorld,
-        }
-    }
-
     /// Whether an entity with `spawnflags`, truncated to an integer for the test, is freed
     /// (EDICT-8.4, QW-7.2).
     #[must_use]
@@ -978,54 +1061,29 @@ pub fn load_from_file<H: SpawnHost>(
     data: &[u8],
     inhibit: Inhibit,
 ) -> Result<Vec<LoadedEntity>, LoadError> {
-    let mut parser = Parser::new(data, inhibit.parse_rules());
+    let rules = host.parse_rules();
+    let mut parser = Parser::new(data, rules);
     let mut place = EdictPlace::World;
+    let mut last = EdictNumber::WORLD;
     let mut spawned = Vec::new();
     loop {
+        parser.entity = parser.pos;
         // parse the opening brace
-        match parser.next_token() {
-            Token::End => break,
-            Token::Word(word) if word == b"{" => {}
-            Token::Word(word) => {
-                return Err(LoadError::Spawn(SpawnError::ExpectedBrace { token: word }));
+        match (parser.next_token(), rules) {
+            (Token::End, _) => break,
+            (Token::Word(word), _) if word == b"{" => {}
+            // FTEBI-49.3: a saved level's version, which says nothing of its entities.
+            (Token::Word(word), ParseRules::Fteqw) if word == b"Version" => {
+                let _version = parser.next_token();
+                continue;
             }
+            (Token::Word(word), _) => return Err(LoadError::Spawn(rules.unexpected(word, last))),
         }
 
         // The first entity goes into edict 0 (EDICT-4.2); each later one from allocation.
-        let edict = host.allocate(place).map_err(LoadError::Spawn)?;
+        last = host.allocate(place).map_err(LoadError::Spawn)?;
         place = EdictPlace::Allocated;
-
-        let (parsed, classname) = parser.parse_edict(host, edict).map_err(LoadError::Spawn)?;
-
-        // EDICT-8.4: remove the things a setting excludes, after the keys are applied.
-        match parsed {
-            Parsed::Spawn(function) => {
-                let flags = host.spawnflags(edict);
-                let (edict, counted) = if inhibit.inhibits(flags) {
-                    host.free(edict);
-                    (None, SpawnCounts::default())
-                } else {
-                    // BALANCE-1.1: the counters around the spawn function.
-                    let before = SpawnCounts::now(host);
-                    host.spawn(edict, function).map_err(LoadError::Run)?;
-                    host.flush_signon().map_err(LoadError::Spawn)?;
-                    (Some(edict), SpawnCounts::now(host).since(before))
-                };
-                spawned.push(LoadedEntity {
-                    classname,
-                    edict,
-                    counted,
-                });
-            }
-            Parsed::NoSpawn => {
-                host.free(edict);
-                spawned.push(LoadedEntity {
-                    classname,
-                    edict: None,
-                    counted: SpawnCounts::default(),
-                });
-            }
-        }
+        spawned.push(host.load_entity(&mut parser, last, inhibit)?);
     }
     Ok(spawned)
 }

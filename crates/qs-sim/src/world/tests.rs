@@ -3123,6 +3123,7 @@ mod fte_entities;
 mod fte_map;
 mod fte_physics;
 mod fte_scripts;
+mod fte_spawning;
 pub(crate) mod hexen2;
 mod host;
 mod hub;

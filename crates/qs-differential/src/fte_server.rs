@@ -25,6 +25,9 @@ pub const VECTORS: &str = "docs/spec/vectors/fte-server";
 /// The name of the map every vector runs on.
 const MAP: &str = "room";
 
+/// The file that gives the map other entities, in the game's folder.
+const ENTITIES: &str = "maps/room.ent";
+
 /// The folder of the game both servers run, a mod of Quake's.
 const GAME_FOLDER: &str = "vectors";
 /// Quake's own folder, which has the map.
@@ -45,7 +48,7 @@ const GAME_FILES: [(&str, &[u8]); 8] = [
     ("words/more/c.lst", b"sea"),
 ];
 /// The folders of those files, in which a vector may leave its own.
-const FILE_FOLDERS: [&str; 3] = ["data", "configs", "words"];
+const FILE_FOLDERS: [&str; 4] = ["data", "configs", "words", "maps"];
 
 /// The line before what `test` prints, and the one after it.
 const BEGIN: &str = "@begin";
@@ -113,6 +116,8 @@ pub struct Vector {
     pub name: String,
     /// The `progs.dat` both servers run.
     pub progs: Vec<u8>,
+    /// The entities that the map has in place of its own, when the vector has some.
+    pub entities: Option<Vec<u8>>,
 }
 
 impl Vector {
@@ -135,6 +140,7 @@ impl Vector {
             Ok(Self {
                 name: name.to_string_lossy().into_owned(),
                 progs,
+                entities: std::fs::read(path.with_extension("ent")).ok(),
             })
         });
         vectors.collect()
@@ -289,7 +295,8 @@ impl Folders {
         }
         std::fs::create_dir_all(folder.join("words/more"))?;
         let program: (&str, &[u8]) = (PROGRAM, &vector.progs);
-        for (name, bytes) in GAME_FILES.into_iter().chain([program]) {
+        let entities = vector.entities.as_deref().map(|text| (ENTITIES, text));
+        for (name, bytes) in GAME_FILES.into_iter().chain([program]).chain(entities) {
             std::fs::write(folder.join(name), bytes)?;
         }
         Ok(())
@@ -411,6 +418,11 @@ impl Oracle {
     pub fn run(&self, vector: &Vector) -> Result<Vec<String>, Box<dyn Error>> {
         self.folders.set_out(vector)?;
         let base = &self.folders.base;
+        // A dedicated server of FTE's starts in deathmatch, which leaves out most of what a map has.
+        let play: &[&str] = match vector.entities {
+            Some(_) => &["+set", "deathmatch", "0"],
+            None => &[],
+        };
         let done = Command::new(&self.server)
             .current_dir(base)
             .arg("-basedir")
@@ -429,6 +441,7 @@ impl Oracle {
                 "developer",
                 "1",
             ])
+            .args(play)
             .args(["+map", MAP])
             .stdin(Stdio::null())
             .output()?;
@@ -502,6 +515,7 @@ mod tests {
         assert_eq!(
             names,
             [
+                "checking",
                 "engine",
                 "entities",
                 "extensions",
@@ -513,6 +527,7 @@ mod tests {
                 "programs",
                 "server",
                 "settings",
+                "spawning",
                 "stores",
                 "surfaces",
                 "text",
@@ -759,6 +774,25 @@ mod tests {
     #[test]
     fn monsters_step_as_ftes_do() {
         prints_what_ftes_printed("walking");
+    }
+
+    // spec FTEBI-49.3: the first entity is the world, and each later one a new entity
+    // spec FTEBI-49.4: how the names and values of an entity are read
+    // spec FTEBI-49.6: which entities the settings leave out
+    // spec FTEBI-49.7: the functions that run for an entity, and the text that it has
+    // spec FTEBI-49.8: classes that need no function
+    // spec FTEBI-49.9: the world's angles once the entities have been spawned
+    #[test]
+    fn a_level_starts_as_ftes_does() {
+        prints_what_ftes_printed("spawning");
+    }
+
+    // spec FTEBI-49.2: `initents` runs before the entities
+    // spec FTEBI-49.6: with `CheckSpawn` no flag leaves an entity out
+    // spec FTEBI-49.7: `CheckSpawn` runs in place of each function
+    #[test]
+    fn a_program_chooses_its_entities() {
+        prints_what_ftes_printed("checking");
     }
 
     // spec FTEBI-20.1: the corners of a face

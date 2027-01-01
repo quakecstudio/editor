@@ -842,7 +842,7 @@ groups:
           - `crates/qs-sim/src/fteqw/sending.rs`
           - `crates/qs-sound/src/fteqw.rs`
 
-          **The spec.** FTEBI-2.2, FTEBI-2.3 and FTEBI-23 to FTEBI-32 on the same branch. FTEBI-2.2 is the room for models and sounds, and FTEBI-23 the names added late, which clients are told of. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEBI-2.2, FTEBI-2.3 and FTEBI-23 to FTEBI-32 on the same branch. FTEBI-2.2 is the room for models and sounds, and FTEBI-23 the names added late, which clients are told of. An entity's `traileffect` and `emiteffect` name effects of that list (`SV_BadField`), and FTEBI-49.5 gets them here. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
@@ -1123,7 +1123,7 @@ groups:
           - `crates/qc-vm/src/fte/programs.rs`
           - `crates/qs-sim/src/fteqw/programs.rs`
 
-          **The spec.** FTEVM-24, FTEBI-52 and FTEBI-19.6 on the same branch. The builtins of FTEBI-16.8, FTEBI-19 and FTEBI-51 have one program until then, and this gives them every program. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEVM-24, FTEBI-52 and FTEBI-19.6 on the same branch. The builtins of FTEBI-16.8, FTEBI-19 and FTEBI-51 have one program until then, and this gives them every program. So has the start of a level (FTEBI-49.2, FTEBI-49.7): `initents` runs in each program, and a spawn function is looked for in the last program first. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
@@ -1244,7 +1244,7 @@ groups:
           - `crates/qs-client/src/client/fteqw/program_scene.rs`
           - `crates/qs-client/src/client/fteqw/weapon.rs`
 
-          **The spec.** CSM-17 to CSM-20 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** CSM-17 to CSM-20 on the same branch. The world's key `skyroom` says where the camera of the sky stands (`SV_BadField`), and FTEBI-49.5 gets it here. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:

@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+{
+"classname" "worldspawn"
+}
+{
+"classname" "known"
+"spawnflags" "1792"
+}
+{
+"classname" "nobody"
+}
+{
+"classname" "misc_model"
+}
+{
+"spawnflags" "1"
+}

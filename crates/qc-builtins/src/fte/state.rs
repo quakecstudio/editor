@@ -21,6 +21,7 @@ use super::hash::Tables;
 use super::loaded::HeldSettings;
 use super::search::Searches;
 use crate::engine_state::EngineState;
+use crate::music::MusicKey;
 
 /// What the builtins of a program that FTEQW runs keep between calls.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -43,6 +44,42 @@ pub struct FteState {
     pub(crate) held: HeldSettings,
     /// How many entities have had each number (FTEBI-15.2).
     pub versions: Versions,
+    /// What the texts of entities say to the server itself, until the server reads it
+    /// (FTEBI-49.5).
+    pub map_pairs: Vec<MapPair>,
+}
+
+/// A name in an entity's text that means something to the server, where no field has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapKey {
+    /// `alpha`: how much of what is behind the entity shows.
+    Alpha,
+    /// `MIDI` or `CD`, of the world.
+    Music(MusicKey),
+}
+
+impl MapKey {
+    /// `SV_BadField`: what `key` of `entity` means to the server.
+    pub(crate) fn named(entity: EdictNumber, key: &[u8]) -> Option<Self> {
+        if key == b"alpha" {
+            return Some(Self::Alpha);
+        }
+        if entity != EdictNumber::WORLD {
+            return None;
+        }
+        MusicKey::named(key.strip_prefix(b"_").unwrap_or(key)).map(Self::Music)
+    }
+}
+
+/// A name that means something to the server, with its value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MapPair {
+    /// The entity whose text has it.
+    pub entity: EdictNumber,
+    /// The name.
+    pub key: MapKey,
+    /// The value as the text has it.
+    pub text: Vec<u8>,
 }
 
 impl FteState {

@@ -39,8 +39,9 @@ pub use error::FteError;
 pub use extensions::{Logic, Mvdsv, Offered, Rules, Taken};
 use extensions::{MVDSV, RERELEASE};
 pub use settings::SECOND_NAMES;
-pub use state::{FteState, Versions};
+pub use state::{FteState, MapKey, MapPair, Versions};
 pub use table::Function;
+pub use value::EntityWords;
 pub use vectors::{Axes, MeshSigns, change_yaw};
 
 use crate::table as builtin;
