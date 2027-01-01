@@ -821,6 +821,17 @@ fn a_piece_of_a_puzzle_has_a_model() {
     assert!(!out.contains("not precached"), "{out}");
 }
 
+// spec FTEBI-30.5: number 0 has the null string, which is not an empty name
+#[test]
+fn number_0_of_a_list_has_no_name() {
+    let calls = "second.message = \"set\"; second.message = modelnameforindex(0); \
+        second.target = modelnameforindex(1);";
+    let mut told = calling(calls).played();
+    told.go();
+    assert_eq!(told.run.world.float(P + 1, "message").to_bits(), 0);
+    assert_ne!(told.run.world.float(P + 1, "target").to_bits(), 0);
+}
+
 // spec FTEBI-31.4: an entity without a model has the null string
 #[test]
 fn an_entity_loses_its_model() {
