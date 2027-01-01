@@ -21,10 +21,13 @@ int(float fhandle, void *ptr, int size, optional int offset) fread = #0;
 float(string fname) fremove = #0;
 float(string src, string dst) frename = #0;
 int(float fhandle, optional int newoffset) fseek = #0;
+int(float fhandle, optional __int64 newoffset) fseek64 = #0;
 int(float fhandle, optional int newsize) fsize = #0;
+__int64(float fhandle, optional __int64 newsize) fsize64 = #0;
 string(float) ftos = #0;
 int(float fhandle, void *ptr, int size, optional int offset) fwrite = #0;
 string(int) itos = #0;
+string(string, optional string, optional string, optional string, optional string, optional string, optional string, optional string) strcat = #0;
 __variant*(int size) memalloc = #0;
 void(__variant *ptr) memfree = #0;
 void(string text,...) print = #0;
@@ -76,12 +79,18 @@ void() names =
 	// FTEBI-11.1
 	show("both.txt", 0); show("data/both.txt", 0); show("lines.txt", 0);
 	show("", 0); show("/etc/hosts", 0); show("a:b", 0); show("a\\b", 0); show("../both.txt", 0); show("a..b", 0);
-	show("nothing.txt", 0); show("BOTH.TXT", 0);
+	show("nothing.txt", 0); show("BOTH.TXT", 0); show("tcp://a", 0); show("tcp://a", 1);
 	// FTEBI-11.2
 	show("secret.cfg", 0); show("configs/secret.cfg", 0);
 	// FTEBI-11.3
 	line(fopen("both.txt", 9)); line(fopen("both.txt"));
 	show("both.txt", 3); show("lines.txt", 4);
+	local float i, last;
+	for (i = 0; i < 256; i++)
+		last = fopen("both.txt", 0);
+	line(last); line(fopen("both.txt", 0));
+	for (i = 1000; i < 1256; i++)
+		fclose(i);
 };
 
 void() writing =
@@ -120,7 +129,9 @@ void() places =
 {
 	local float f;
 	local int size;
+	local __int64 far;
 	local float *p;
+	local string s;
 	print("places\n");
 	// FTEBI-11.9
 	f = fopen("lines.txt", 0);
@@ -133,6 +144,10 @@ void() places =
 	whole(fsize(f, 3)); whole(fsize(f)); whole(fsize(f, 5)); whole(fsize(f));
 	fclose(f);
 	show("room.txt", 0);
+	f = fopen("lines.txt", 0);
+	whole(fseek64(f, (__int64)1i)); quoted(fgets(f)); far = 0x40000000i; far = far * 4i; fseek64(f, far); quoted(fgets(f));
+	whole((int)fsize64(f)); line(fsize64(f) < far);
+	fclose(f);
 	// FTEBI-11.10
 	p = memalloc(16);
 	p[0] = 1; p[1] = 2; p[2] = 3; p[3] = 0;
@@ -147,6 +162,9 @@ void() places =
 	whole(fread(f, p, 8));
 	fclose(f);
 	whole(fread(1003, p, 4));
+	s = strcat("abc", "defg");
+	f = fopen("bytes.bin", 2); whole(fwrite(f, (void*)s, 3, 2)); whole(fwrite(f, (void*)s, 2)); fclose(f); show("bytes.bin", 0);
+	f = fopen("bytes.bin", 0); whole(fread(f, (void*)s, 2, 4)); quoted(s); whole(fread(f, (void*)s, 1)); quoted(s); fclose(f);
 	memfree(p);
 };
 
@@ -191,7 +209,7 @@ void() buffers =
 	c = buf_create();
 	bufstr_add(c, "a", 1); bufstr_add(c, "b", 1); bufstr_add(c, "c", 1); bufstr_add(c, "d", 1); bufstr_add(c, "e", 1); bufstr_free(c, 1);
 	f = fopen("list.txt", 2);
-	line(buf_writefile(f, c)); fputs(f, "-\n"); line(buf_writefile(f, c, 1)); fputs(f, "-\n"); line(buf_writefile(f, c, 2, 2)); fputs(f, "-\n"); line(buf_writefile(f, c, 9)); line(buf_writefile(1003, c)); line(buf_writefile(f, 9));
+	line(buf_writefile(f, c)); fputs(f, "-\n"); line(buf_writefile(f, c, 1)); fputs(f, "-\n"); line(buf_writefile(f, c, 2, 2)); fputs(f, "-\n"); line(buf_writefile(f, c, 1, 3)); fputs(f, "-\n"); line(buf_writefile(f, c, 9)); line(buf_writefile(1003, c)); line(buf_writefile(f, 9));
 	fclose(f);
 	line(buf_loadfile("list.txt", b));
 	quoted(buf_implode(b, "|"));

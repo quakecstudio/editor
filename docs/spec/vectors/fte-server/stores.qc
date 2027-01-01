@@ -20,6 +20,7 @@ float(float tabsize, optional float defaulttype) hash_createtab = #0;
 __variant(float table, string name) hash_delete = #0;
 void(float table) hash_destroytab = #0;
 __variant(float table, string name, optional __variant deflt, optional float requiretype, optional float index) hash_get = #0;
+void(float table, void(string keyname, __variant val) callback, optional string name) hash_getcb = #0;
 string(float table, float idx) hash_getkey = #0;
 void(string text,...) print = #0;
 float(string name, string value, optional float flags) registercvar = #0;
@@ -45,6 +46,17 @@ void(float buf) all =
 	for (i = 0; i < n; i++)
 		print("[", bufstr_get(buf, i), "] ");
 	print(ftos(n), "\n");
+};
+
+void(string keyname, __variant val) seen = { print("seen\n"); };
+
+void(float table) keys =
+{
+	local float i;
+	hash_add(table, "alpha", '1 0 0'); hash_add(table, "beta", '1 0 0'); hash_add(table, "gamma", '1 0 0'); hash_add(table, "delta", '1 0 0');
+	for (i = 0; i < 4; i++)
+		print(hash_getkey(table, i), " ");
+	print("\n");
 };
 
 void() buffers =
@@ -118,6 +130,10 @@ void() tables =
 	// FTEBI-7.6: table 0 is always there, for texts
 	hash_add(0, "kept", "for the next map"); quoted(hash_get(0, "kept"));
 	hash_destroytab(u); line(hash_createtab(4));
+	// it calls nothing
+	hash_getcb(t, seen, "alpha");
+	// FTEBI-7.5: a table of fewer than 4 lists has 64
+	keys(hash_createtab(2)); keys(hash_createtab(4));
 	cvar_set("developer", "1");
 	hash_destroytab(44); hash_add(44, "a", '1 1 1'); shown(hash_get(44, "a", '3 2 1'));
 	cvar_set("developer", "0");

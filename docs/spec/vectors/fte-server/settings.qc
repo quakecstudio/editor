@@ -39,8 +39,10 @@ void() test =
 	line(registercvar("mine2", "5", 0)); quoted(cvar_string("mine2")); line(registercvar("MINE2", "6", 0)); quoted(cvar_string("mine2"));
 	line(registercvar("odd", "5", 1)); line(registercvar("odd name", "5", 0));
 	line(registercvar("saved", "5", 32)); line(registercvar("hidden", "5", 2048));
+	line(registercvar("cheat", "5", 16)); line(registercvar("served", "5", 256)); line(registercvar("own", "5", 512)); line(registercvar("none", "5", 4));
 	quoted(cvar_description("mine"));
 	// FTEBI-8.4: what a setting is
+	line(cvar_type("cheat")); line(cvar_type("served")); line(cvar_type("own")); line(cvar_type("none"));
 	line(cvar_type("mine")); line(cvar_type("saved")); line(cvar_type("hidden")); line(cvar_type("no_such"));
 	quoted(cvar_string("hidden")); line(cvar("hidden"));
 	// FTEBI-8.5: these ask for a builtin's number

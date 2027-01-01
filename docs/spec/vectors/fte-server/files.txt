@@ -21,6 +21,10 @@ a..b -1
 nothing.txt -1
 BOTH.TXT 1000
 105 110 32 100 97 116 97 
+qcfopen(\"tcp://a\"): Access denied
+tcp://a -1
+qcfopen(\"tcp://a\"): Access denied
+tcp://a -1
 secret.cfg -1
 configs/secret.cfg -1
 -1
@@ -35,6 +39,9 @@ lines.txt 1000
 111 110 101 13 10 116 119 111 10 10 102 111 117 114 
 111 110 101 13 10 116 119 111 10 10 102 111 117 114 
 111 110 101 13 10 116 119 111 10 10 102 111 117 114 
+1255
+qcfopen(\"both.txt\"): too many files open
+-1
 writing
 made.txt -1
 0
@@ -93,6 +100,11 @@ places
 5
 room.txt 1000
 97 98 88 89 101 
+0
+[ne]
+[]
+28
+1
 12
 PF_fread: File not opened for reading
 0
@@ -107,6 +119,14 @@ PF_fread: File not opened for reading
 0
 PF_fread: File is not open
 0
+3
+2
+bytes.bin 1000
+99 100 101 97 98 
+2
+[abcdcdg]
+1
+[ebcdcdg]
 mapped
 -1
 [in data
@@ -160,10 +180,11 @@ qcfopen: Access denied: a:b
 1
 1
 1
+1
 0
 0
 1
-[one|two||four|last|a|c|d|e|-|c|d|-|c|d|-]
+[one|two||four|last|a|c|d|e|-|c|d|-|c|d|-|c|d|-]
 searching
 PF_search_begin: bad search pattern \"\"
 PF_search_getsize: Invalid search handle -1

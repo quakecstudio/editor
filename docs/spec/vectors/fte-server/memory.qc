@@ -54,7 +54,7 @@ void() test =
 	memcmp(__NULL__, &numbers[0], 4); memcmp(&numbers[0], __NULL__, 4); memcmp(&numbers[0], &numbers[1], -1);
 	memfill8(__NULL__, 0, 4); memfill8(&numbers[0], 0, -1);
 	// FTEBI-9.5: whole words forward only
-	p = memptradd(&numbers[0], 1.5); p = memptradd(&numbers[0], 2); p = memptradd(&numbers[0], -4);
+	p = memptradd(&numbers[0], 0); whole(p == &numbers[0]); p = memptradd(&numbers[0], 1.5); p = memptradd(&numbers[0], 2); p = memptradd(&numbers[0], -4);
 	// FTEBI-9.2: a temporary string grows to hold what is written, but has no more to read
 	s = strcat("abc", "def");
 	memcpy((int*)s, (int*)"XYZ", 2); quoted(s);
@@ -63,6 +63,10 @@ void() test =
 	s = strcat("abc", "defg");
 	memcpy((int*)s, (int*)s, 6, 0, 4); quoted(s);
 	memcmp((int*)s, (int*)"XY", 400);
+	s = strcat("abc", "defg"); print("as long\n"); memcmp((int*)s, (int*)s, 7); memcmp((int*)s, (int*)s, 8);
+	// FTEBI-9.3: an offset moves what is used of a temporary string
+	memfill8((int*)s, 65, 2, 3); quoted(s); memfill8((int*)s, 66, 1); quoted(s);
+	memcmp(&numbers[0], &numbers[1], 4, 0, 100000000i);
 	cvar_set("developer", "0");
 	memgetval(__NULL__, -5);
 };

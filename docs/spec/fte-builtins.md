@@ -198,7 +198,7 @@ as C's conversion to a `size_t` gives on id's machine.
   the newest of the type asked for, or the one a number of places after it.
 - **FTEBI-7.4** `hash_delete` takes the newest value of a name out and gives it.
 - **FTEBI-7.5** `hash_getkey` counts along the table's lists. `Hash_Key` says which list a name is in, and the newest
-  name of a list is first.
+  name of a list is first. A table asked for with fewer than 4 lists has 64. `hash_getcb` does nothing in FTE.
 - **FTEBI-7.6** Table 0 exists without being made and outlives the map. Its values are texts unless a value says
   otherwise.
 - **FTEBI-7.7** FTE's saved game has every table of the program (`PR_hash_savegame`). Ours has none of them yet. After a
@@ -217,6 +217,9 @@ as C's conversion to a `size_t` gives on id's machine.
   leaves out the zeros at the end.
 - **FTEBI-8.3** `registercvar` reads its value only when the program gives flags too. It gives 1 when it made the
   setting, and 0 when there was one or the name cannot be a setting's.
+  With flag 32 the setting is saved, with 256 the clients of a QuakeWorld server are told of it, and with 2048 it is
+  private. FTE marks a cheat with 16 and a player's own with 512, and ours does nothing for either. The console names
+  any other.
 - **FTEBI-8.4** `cvar_type` gives the sum of these numbers, and 0 when there is no such setting:
   - 1 for a setting that exists;
   - 2 for a saved one;
