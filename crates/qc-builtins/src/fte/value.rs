@@ -666,16 +666,14 @@ impl Values<'_, '_> {
         out
     }
 
-    /// The name that the class of entity `number` gives field `def`: a field after it, of the same
-    /// place, whose name starts with the `classname` and `:`.
+    /// The name that the class of entity `number` gives field `def`: the field of the same
+    /// place whose name starts with the `classname` and `:`.
     fn name_in_class(&mut self, number: EdictNumber, def: Def) -> Option<Vec<u8>> {
         let class = self.field_named(b"classname")?;
         let class = self.field(number, class).int();
         let class = self.text_of(class);
         self.fields()
             .into_iter()
-            .skip_while(|(_, other)| *other != def)
-            .skip(1)
             .filter(|(_, other)| other.ofs == def.ofs)
             .map(|(name, _)| name)
             .find(|name| {
