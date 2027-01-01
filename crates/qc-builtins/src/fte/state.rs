@@ -43,7 +43,7 @@ impl FteState {
 
 impl EngineState {
     /// The program of `machine` ends. The files that it left open are closed (FTEBI-11.7,
-    /// BUILTIN-18.52), and its buffers, tables and searches go with it.
+    /// BUILTIN-18.53), and its buffers, tables and searches go with it.
     pub fn end_program(&mut self, machine: &Machine) {
         self.files.close_all(self.host.system());
         for file in self.fte.files.close_all() {
