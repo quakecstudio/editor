@@ -6,6 +6,7 @@
 use std::rc::Rc;
 
 use qc_builtins::system::{Host, MemorySystem, System};
+use qc_edict::EdictNumber;
 use qc_progs::Progs;
 
 use super::host::on_fteqw;
@@ -24,6 +25,7 @@ const CALLS: &str = "entity(entity e) nextent = #0;\n\
     string(float n) ftos = #0;\nstring(string s, ...) strcat = #0;\n\
     void(string s, ...) localcmd = #0;\nvoid(string name, string value) cvar_set = #0;\n\
     void(string name, float type, void *at) setwatchpoint = #0;\n\
+    float(float clock) gettime = #0;\nvoid(...) callfunction = #0;\n\
     __variant(float program, string name, ...) externcall = #0;\n\
     float(string name, optional entity client) checkextension = #0;\n\
     .float t_float, drawflags, Version, dimension_see; .string t_name; .vector t_vector;\n";
@@ -263,11 +265,13 @@ fn a_global_holds_a_setting() {
     let source = "var float autocvar_t_speed = 5; var string autocvar_t_name = \"none\";\n\
         vector autocvar_t_way = '1 2 3'; float autocvar_t_set = 1; float autocvar_password = 3;\n\
         float autocvar_pr_maxedicts; float autocvar_max_edicts; float autocvar_t_part_x = 4;\n\
+        int autocvar_t_count = 7i; float autocvar_ = 6;\n\
         void() say = { print(\"+\", ftos(autocvar_t_speed), \" \", autocvar_t_name, \" \", \
         ftos(autocvar_t_way_y), \" \", ftos(autocvar_t_set)); print(\"\\n\"); };\n\
         void() call = { say(); cvar_set(\"t_speed\", \"12\"); cvar_set(\"t_name\", \"new\"); \
         cvar_set(\"t_way\", \"4 5\"); say(); cvar_set(\"t_name\", \"\"); \
-        if (!autocvar_t_name) print(\"null\\n\"); cvar_set(\"max_edicts\", \"2000\"); \
+        if (*(int *)&autocvar_t_name == 0i) print(\"null\\n\"); \
+        cvar_set(\"t_count\", \"9\"); if (autocvar_t_count == 9i) print(\"nine\\n\"); cvar_set(\"max_edicts\", \"2000\"); \
         if (autocvar_pr_maxedicts == 2000 && autocvar_max_edicts == 2000) print(\"both\\n\"); };\n";
     let options = LoadOptions {
         startup: b"set t_set 8\n".to_vec(),
@@ -275,12 +279,19 @@ fn a_global_holds_a_setting() {
     };
     let run = played(source, options).unwrap();
     let text = console(&run);
-    for said in ["+5 none 2 8\n", "+12 new 5 8\n", "null\n", "both\n"] {
+    for said in [
+        "+5 none 2 8\n",
+        "+12 new 5 8\n",
+        "null\n",
+        "nine\n",
+        "both\n",
+    ] {
         assert!(text.contains(said), "{said}{text}");
     }
     let cvars = &run.world.server.builtins.engine().cvars;
     assert_eq!(cvars.text("t_way"), Some("4 5"));
     assert_eq!(cvars.text("t_part_x"), None, "a part of a vector");
+    assert_eq!(cvars.text(""), None, "a setting has a name");
 }
 
 // spec FTEBI-51.3: a setting that the console changes is in the global when the next function runs
@@ -316,4 +327,67 @@ fn a_text_is_translated() {
     let run = played(source, options).unwrap();
     let text = console(&run);
     assert!(text.contains("Hallo Bye Ja Hello"), "{text}");
+}
+
+// spec FTEBI-51.1: a setting that a global makes has the global's value, a whole number too
+#[test]
+fn a_whole_number_makes_a_setting() {
+    let source = "int autocvar_t_count = 7i;\nvoid() call = {};\n";
+    let run = played(source, LoadOptions::default()).unwrap();
+    let cvars = &run.world.server.builtins.engine().cvars;
+    assert_eq!(cvars.text("t_count"), Some("7"));
+}
+
+// spec FTEBI-14.2: a clock that is not the computer's goes on by the time of each frame
+#[test]
+fn the_servers_clock_goes_on_with_its_frames() {
+    let source = "float first;\nvoid() later = { self.frags = gettime(0) - first; };\n\
+        void() call = { first = gettime(0); self.think = later; self.nextthink = time + 0.25; };\n";
+    let mut run = played(source, LoadOptions::default()).unwrap();
+    run.frames(3, 0.1).unwrap();
+    let passed = run.world.float(2, "frags");
+    assert!((0.15..0.35).contains(&passed), "{passed}");
+}
+
+// spec FTEBI-14.3: a builtin that is called by its name has the parameters before the name
+#[test]
+fn a_builtin_is_called_by_its_name() {
+    let text = printed("callfunction(\"one\", \"two\", \"print\"); print(\".\");");
+    assert!(text.contains("onetwo."), "{text}");
+}
+
+// spec FTEBI-15.9: an entity that is removed is out of the map, also when its number is used again
+#[test]
+fn a_removed_entity_is_out_of_the_map() {
+    let source = "float(entity e) num_for_edict = #0;\n\
+        float() stopped = { traceline('0 0 100', '0 0 200', 0, self); return trace_fraction; };\n\
+        void(entity e) box = { e.solid = 2; e.absmin = '-10 -10 140'; e.absmax = '10 10 160'; \
+        e.mins = '-10 -10 -10'; e.maxs = '10 10 10'; e.size = '20 20 20'; \
+        e.origin = '0 0 150'; };\n\
+        void() call = { local entity e = spawn(); box(e); setorigin(e, '0 0 150'); \
+        self.frags = stopped(); local float number = num_for_edict(e); remove(e); \
+        box(respawnedict(number)); self.health = stopped(); };\n";
+    let run = played(source, LoadOptions::default()).unwrap();
+    let in_the_map = run.world.float(2, "frags");
+    assert!(in_the_map < 1.0, "{in_the_map}");
+    assert_eq!(run.world.float(2, "health"), 1.0);
+}
+
+// spec FTEBI-15.9: an entity of the map that the program has no function for is freed
+#[test]
+fn an_entity_of_the_map_without_a_function_is_freed() {
+    let source = "void() ticker = {};\nvoid() worldspawn = {};\n";
+    let entities = [
+        entity("ticker", "0 0 0", ""),
+        entity("nothing_known", "0 0 0", ""),
+    ];
+    let options = LoadOptions {
+        profile: quake_on(qc_progs::Engine::Fteqw),
+        ..LoadOptions::default()
+    };
+    let program = compile_for_fteqw(source);
+    let run = running_from(&ledge(), program, &entities.concat(), Vec::new(), options);
+    let edicts = run.world.machine.edicts();
+    let is_free = |number| edicts.is_free(EdictNumber::new(number)).unwrap();
+    assert_eq!([0, 2, 3].map(is_free), [false, false, true]);
 }

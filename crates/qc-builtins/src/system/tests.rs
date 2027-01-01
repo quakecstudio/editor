@@ -6,6 +6,8 @@ use super::{GameFile, Holder, Host, MemorySystem, Refused, System};
 use crate::moment::Zone;
 
 const ZONE: i32 = 3600;
+const NOW: i64 = 1_000_000_000;
+const RUNNING: u32 = 2500;
 
 /// A host of one file, which has things that a folder in memory has not.
 struct Given(MemorySystem);
@@ -37,6 +39,14 @@ impl System for Given {
 
     fn rename(&self, from: &[u8], to: &[u8]) -> Result<(), Refused> {
         self.0.rename(from, to)
+    }
+
+    fn now(&self) -> i64 {
+        NOW
+    }
+
+    fn milliseconds(&self) -> u32 {
+        RUNNING
     }
 
     fn zone(&self, _time: i64) -> Zone {
@@ -73,6 +83,7 @@ fn a_folder_in_memory_has_its_files() {
     assert_eq!(game.read_listed(&listed(b"none", 0)), None);
     assert_eq!(game.other_package(b"mod"), []);
     assert_eq!(game.zone(0), Zone::default());
+    assert_eq!((game.now(), game.milliseconds()), (0, 0), "it has no clock");
 
     assert_eq!(game.rename(b"none", b"b"), Err(Refused));
     assert_eq!(game.rename(b"maps/a.txt", b"b"), Ok(()));
@@ -97,6 +108,8 @@ fn a_copy_to_try_reads_and_writes_nothing() {
         assert_eq!(tried.read_listed(&file).as_deref(), Some(&b"text"[..]));
         let others = |system: &dyn System| (system.other_package(b"mod"), system.zone(0));
         assert_eq!(others(tried), others(host.system()));
+        let clocks = |system: &dyn System| (system.now(), system.milliseconds());
+        assert_eq!(clocks(tried), clocks(host.system()));
         for change in [
             tried.write(b"new", b""),
             tried.rename(b"maps/a.txt", b"b"),

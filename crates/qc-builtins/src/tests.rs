@@ -1350,7 +1350,10 @@ mod bodies {
     use qc_types::{
         DefType, Etype, PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, Slot, ValueType,
     };
-    use qc_vm::{Builtins as _, ErrorKind, Machine, NoObserver, RunError, ServerState};
+    use qc_vm::{
+        Builtins as _, ErrorKind, Machine, NoObserver, RunError, ServerState, WatchChange,
+        WatchType, WatchedBy,
+    };
 
     /// A global slot holding the function value the entry's `CALL` calls: the first slot past
     /// the system globals (EDICT-2.1), so no builtin that writes one, such as `makevectors`
@@ -1714,8 +1717,13 @@ mod bodies {
 
     /// FTE's builtin that a program names `name`.
     fn named(name: &str, argc: u16, strings: Vec<u8>) -> Fixture {
+        named_for(name, argc, strings, 0)
+    }
+
+    /// [`named`] in a game of `maxclients` players.
+    fn named_for(name: &str, argc: u16, strings: Vec<u8>, maxclients: usize) -> Fixture {
         const NUMBER: u32 = 900;
-        let mut f = Fixture::under(super::fteqw(), NUMBER, argc, strings, 0);
+        let mut f = Fixture::under(super::fteqw(), NUMBER, argc, strings, maxclients);
         let numbers = f.builtins.engine_mut().fte_numbers.as_mut().unwrap();
         assert!(numbers.remap(i32::try_from(NUMBER).unwrap(), name.as_bytes()));
         f
@@ -1730,6 +1738,38 @@ mod bodies {
             f.run_ok(ServerState::Active);
             assert!(super::same_bits(f.return_f(), angle));
         }
+    }
+
+    // spec FTEBI-36.2: with no map, each client reads messages
+    #[test]
+    fn a_client_of_no_map_reads_messages() {
+        let strings = b"\0DP_ENT_ALPHA\0".to_vec();
+        let mut f = named_for("checkextension", 2, strings, 1);
+        let client = Slot::from(f.machine.edicts().edict_num(1).unwrap());
+        f.set_parm_i(0, 1);
+        f.set_parm(1, client);
+        f.run_ok(ServerState::Active);
+        assert!(super::same_bits(f.return_f(), 1.0));
+    }
+
+    // spec FTEVM-22.2: with no map, a change of a watched word is a line on the console too
+    #[test]
+    fn a_change_is_told_of_with_no_map() {
+        let mut f = named("setwatchpoint", 3, vec![0]);
+        let progs = Progs::read(&f.progs_bytes).unwrap();
+        let change = WatchChange {
+            name: b"score".to_vec(),
+            is: WatchType::Float,
+            from: Slot::from_f32(1.0),
+            to: Slot::from_f32(2.0),
+            by: WatchedBy::Engine,
+        };
+        f.builtins.watched(&mut f.machine, &progs, &change);
+        let console = String::from_utf8_lossy(&f.builtins.engine().console).into_owned();
+        assert!(
+            console.contains("\"score\" changed by engine from 1 to 2."),
+            "{console}"
+        );
     }
 
     // spec FTEBI-10.3: an empty separator is never found, and the others are

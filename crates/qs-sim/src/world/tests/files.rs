@@ -266,6 +266,21 @@ fn one_table_outlives_the_level() {
     assert_eq!(text(&second, "said"), "value");
 }
 
+// spec FTEBI-14.2: the time that the server has run goes on in the next level
+#[test]
+fn the_servers_clock_goes_on_in_the_next_level() {
+    let folder = quake("clock");
+    let clock = "float(float clock) gettime = #0;\n";
+    let body = "answer = gettime(0);";
+    let mut first = level_with(&folder, Engine::Fteqw, clock, body, None);
+    first.frames(30, 0.1).unwrap();
+    let mut host = first.world.host_state();
+    let _open = first.world.end_program(&mut host);
+    let second = level_with(&folder, Engine::Fteqw, clock, body, Some(host));
+    let answer = global_float(&second, "answer");
+    assert!(answer > 2.0, "{answer}");
+}
+
 // spec FTEBI-6.7, FTEBI-7.7: after a load the program has the buffers and the tables of its spawn
 // functions, as they made them, and none that it made or changed later
 #[test]
